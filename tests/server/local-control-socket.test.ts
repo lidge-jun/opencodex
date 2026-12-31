@@ -89,7 +89,6 @@ async function startHub(hostname = "0.0.0.0") {
   }
 }
 
-/** runCliAction reports a failure as exit code 1 and one stderr line; keep both. */
 async function runQuietly(args: string[], deps: Parameters<typeof runLinkCommand>[1]) {
   const out: string[] = [];
   const err: string[] = [];
@@ -805,7 +804,6 @@ describe("ocx link status socket selection", () => {
     expect((await runQuietly(["status"], deps("forbidden"))).err).toContain("(403)");
     expect(calls).toEqual([{ url: "http://localhost" + STATUS, unix: "/tmp/ocx-test.sock" }]);
     calls.length = 0;
-    // An explicit base URL is honoured as given.
     expect((await runQuietly(["status"], { ...deps("transport"), baseUrl: "http://127.0.0.1:4200" })).err).toContain("(403)");
     expect(calls).toEqual([{ url: "http://127.0.0.1:4200" + STATUS }]);
   });

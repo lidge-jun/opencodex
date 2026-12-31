@@ -121,8 +121,6 @@ for (const stream of [false, true]) {
       expect(response.status, text).toBe(200);
       expect(clientWireOf(response)).toBe("messages");
       expect(sent).toHaveLength(1);
-      // The final route owns signature forwarding; catalog capture keeps the conversation
-      // and current declaration without translating the signed history a second time.
       expect(JSON.stringify(sent[0])).toContain("Ready.");
       expect(JSON.stringify(sent[0])).toContain('"name":"lookup"');
       expect(text).toContain('"name":"lookup"');

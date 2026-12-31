@@ -8,10 +8,6 @@
 import type { OcxConfig } from "../../types";
 import type { RequestPolicyView } from "../auth-cors";
 
-/**
- * Returns undefined, synchronously, when the request is not one of these reads, so the routes
- * after this arm keep their admission capture in the same turn.
- */
 export function dispatchKeyScopedRead(
   req: Request,
   url: URL,

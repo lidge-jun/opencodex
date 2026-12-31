@@ -5,13 +5,13 @@ import { killTrackedClaudeProcesses } from "./shutdown";
 import { hashCanonicalClaudeMessage } from "./stable-replay";
 
 /** Default idle TTL for a live persistent Claude CLI child process (15 minutes). */
-export const CLAUDE_LIVE_TTL_MS = 15 * 60 * 1000;
+const CLAUDE_LIVE_TTL_MS = 15 * 60 * 1000;
 /** Default retention TTL for a cold-resumable `--resume=<session_id>` entry (30 minutes). */
-export const CLAUDE_RESUME_TTL_MS = 30 * 60 * 1000;
+const CLAUDE_RESUME_TTL_MS = 30 * 60 * 1000;
 /** Maximum number of concurrently kept conversation entries in process memory. */
-export const CLAUDE_MAX_KEPT_SESSIONS = 64;
+const CLAUDE_MAX_KEPT_SESSIONS = 64;
 /** Maximum number of concurrently alive idle Claude CLI children across all conversations. */
-export const CLAUDE_MAX_LIVE_SESSIONS = 8;
+const CLAUDE_MAX_LIVE_SESSIONS = 8;
 
 export type ClaudeResumeOwner = NonNullable<OcxParsedRequest["_acpResumeOwner"]>;
 
@@ -61,7 +61,7 @@ interface KeptClaudeSession<TLive extends LiveClaudeHandle = LiveClaudeHandle> {
   clearTimeoutFn: typeof clearTimeout;
 }
 
-export interface ClaimedClaudeSession<TLive extends LiveClaudeHandle = LiveClaudeHandle> {
+interface ClaimedClaudeSession<TLive extends LiveClaudeHandle = LiveClaudeHandle> {
   sessionId: string;
   workspace: ClaudeSessionWorkspace;
   deltaMessages: OcxMessage[];
@@ -80,7 +80,7 @@ export interface ClaudeSessionPoolOptions {
   clearTimeout?: typeof clearTimeout;
 }
 
-export interface KeepClaudeSessionInput<TLive extends LiveClaudeHandle = LiveClaudeHandle> {
+interface KeepClaudeSessionInput<TLive extends LiveClaudeHandle = LiveClaudeHandle> {
   sessionId: string;
   fingerprint: ClaudeSessionFingerprint;
   expectedHashes: readonly string[];
@@ -481,7 +481,7 @@ export async function retireClaudeSessionsForProfile(profileName: string): Promi
 }
 
 /** Retire every kept persistent session and await all in-flight retirements. */
-export async function retireAllClaudeSessions(): Promise<void> {
+async function retireAllClaudeSessions(): Promise<void> {
   for (const pool of [fallbackHistories, detachedHistories]) {
     for (const key of pool.keys()) forgetCheckpoint(pool, key);
   }
@@ -495,7 +495,6 @@ export async function retireAllClaudeSessions(): Promise<void> {
   }
 }
 
-/** Test hook: await all in-flight background retirements without fixed sleeps. */
 export async function waitForPendingClaudeRetirementsForTests(): Promise<void> {
   while (pendingRetirements.size > 0) {
     await Promise.all([...pendingRetirements]);

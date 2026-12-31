@@ -1,7 +1,3 @@
-/**
- * Grok Build keeps everything in one file, which is replaced in one step. A process that dies leaves the old or the new
- * file and never a mixture, so there is nothing to settle. What it must not leave is a lock nobody may take.
- */
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

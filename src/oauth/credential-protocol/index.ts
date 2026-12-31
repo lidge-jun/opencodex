@@ -56,27 +56,17 @@ export class CredentialShutdownError extends Error {
 export interface CredentialExchangeAttempt {
   /** Ends after the protocol's own time limit. A client that leaves never ends it. */
   readonly signal: AbortSignal;
-  /**
-   * Report the new refresh token as soon as the answer is parsed, before any other request. Resolves
-   * when the token is on disk.
-   */
   rotated(next: CredentialRecordNext): Promise<void>;
 }
 
 export interface CredentialExchangeRequest {
   policy: CredentialProviderPolicy;
-  /** The token that is really sent, which may come from a vendor CLI. */
   refreshToken: string;
   stores: CredentialStores;
-  /**
-   * Rows that receive the result, chosen under the lease. An empty answer means that the stored login
-   * changed. May throw to stop, for example for a paused account.
-   */
   select(rows: CredentialRow[]): CredentialRow[];
   send(attempt: CredentialExchangeAttempt): Promise<CredentialRecordNext>;
   /** Ends the wait for the locks. Has no effect once the token is sent. */
   signal?: AbortSignal;
-  /** Set by a login that has no account row yet. */
   origin?: "cli" | "import";
   /** The caller has another token to try and marks the account itself. */
   deferMark?: boolean;
@@ -87,9 +77,7 @@ export interface CredentialExchangeRequest {
    * holders are all logins with the token, also those of other accounts. It is not asked when one cannot be read.
    */
   mayTryAgain?(error: unknown, holders: readonly CredentialRow[]): boolean;
-  /** Runs right before the request leaves. */
   onDispatch?(): void;
-  /** Runs when the refresh token of an answer without a usable access token is in the record, before the rows are written. */
   onUnusableAccess?(next: CredentialRecordNext): Promise<void>;
   saveWaitMs?: number;
   home?: string;
@@ -159,9 +147,7 @@ const rowKey = (row: CredentialRow): string => JSON.stringify([row.store, row.pr
 interface CredentialReservation {
   /** free: nobody else works on this token, and it may be sent. */
   state: "free" | "changed" | "held";
-  /** Runs before the rows are read for the last time. If it rejects, nothing is sent. */
   prepare(): Promise<void>;
-  /** Checks these rows, the last ones read, right before the record is written. False: they changed. May throw. */
   beforeSend(rows: CredentialRow[]): boolean;
   release(): Promise<void>;
 }
@@ -170,7 +156,6 @@ interface CredentialReservation {
 async function reserveCredential(
   issuer: string, grant: string, stores: CredentialStores, chosen: () => CredentialRow[], signal: AbortSignal | undefined, home: string,
 ): Promise<CredentialReservation> {
-  // Step 2: the lease, then the locks that older versions respect, within one time limit.
   const deadline = performance.now() + CREDENTIAL_LEASE_WAIT_MS;
   const lease = await acquireCredentialLease(grant, { signal, home });
   let legacy: OlderVersionLocks | undefined;
@@ -195,6 +180,7 @@ async function reserveCredential(
     // is locked, also one that will not receive the result because nothing proves that it is the same account.
     const rows = [...new Map([...chosen(), ...holders(stores.rows(issuer, EVERY_STORE))].map(row => [rowKey(row), row])).values()];
     legacy = await stores.lockLegacy?.(issuer, rows, grant, { waitMs: Math.max(0, deadline - performance.now()), signal });
+    legacy?.settle();
     locked = new Set(rows.map(rowKey));
 
     // Step 3: finish an interrupted exchange of this token. It is never sent again.
@@ -287,7 +273,6 @@ async function runOwnerRefresh<T>(
     const now = owner(stores.rows(policy.issuer, new Set(["native"])));
     const before = owner(targets)!;
     if (now?.grant !== grant && (!now || now.identity !== before.identity)) {
-      // Logged out, or another account. It says nothing about the token that the old one had.
       await store(record);
       if ("error" in outcome) throw outcome.error;
       return { kind: "done", value: outcome.value };
@@ -345,10 +330,6 @@ async function waitForAdmission(home: string, writerEpoch: number | null, signal
   }
 }
 
-/**
- * Step 5: nothing is sent unless this record is on disk. From then on every new login with this token is stopped by
- * the record, so the rows are read once more for one that came just before it. If this fails, nothing was sent.
- */
 async function openRecord(record: CredentialRecord, stores: CredentialStores, beforeSend: CredentialReservation["beforeSend"],
   signal: AbortSignal | undefined, home: string, writerEpoch: number | null): Promise<boolean> {
   createCredentialRecord(record, home);
@@ -365,7 +346,6 @@ async function openRecord(record: CredentialRecord, stores: CredentialStores, be
 
 interface ResultSave {
   record: CredentialRecord;
-  /** The record on disk has this state already. */
   recorded: boolean;
   /** Another durable place has the new token too. */
   safeWithoutRecord: boolean;
@@ -434,7 +414,6 @@ async function runExchange(request: CredentialExchangeRequest): Promise<Credenti
     if (state !== "free") return { kind: state };
     await prepare();
 
-    // Step 4: the stored rows decide, not what the caller read before it waited.
     const rows = stores.rows(policy.issuer, EVERY_STORE);
     const targets = request.select(rows);
     if (targets.length === 0 && request.origin === undefined) return { kind: "changed" };
@@ -459,7 +438,6 @@ async function runExchange(request: CredentialExchangeRequest): Promise<Credenti
     };
 
     let unchanged = false;
-    // Step 7: the new token is on disk before anything else happens.
     const rotated = async (next: CredentialRecordNext, complete = false): Promise<void> => {
       if (!complete && next.partial && credentialGrant(policy.issuer, next.refresh) === grant) {
         // No new token. The old one stays valid only if the rest of the answer is complete, so until then the record
@@ -478,7 +456,6 @@ async function runExchange(request: CredentialExchangeRequest): Promise<Credenti
       }
     };
 
-    // Step 6: one send. Its time limit is the only thing that can end it.
     let credential: CredentialRecordNext;
     try {
       request.onDispatch?.();
@@ -507,7 +484,6 @@ async function runExchange(request: CredentialExchangeRequest): Promise<Credenti
         throw error;
       }
       if (record.state !== "rotated" && unchanged) {
-        // The provider answered, so not even a refusal of a later request proves anything about the token.
         record = { ...record, state: "unknown", next: null };
         replaceCredentialRecord(record, home);
         retireTokensBehind(record, stores, home);
@@ -532,7 +508,6 @@ async function runExchange(request: CredentialExchangeRequest): Promise<Credenti
   }
 }
 
-/** Every row for which the token was sent has to ask for a login. False: a mark is missing, which can happen without an error. */
 async function markSentRows(record: CredentialRecord, stores: CredentialStores, mark?: CredentialExchangeRequest["mark"]): Promise<boolean> {
   const open = () => stores.rows(record.issuer, credentialRecordStores(record))
     .filter(row => (row.grant === record.baseGrant || standsBehind(record, row)) && row.needsReauth !== true);
@@ -554,7 +529,6 @@ function readableHolders({ issuer, baseGrant }: CredentialRecord, stores: Creden
   } catch { return undefined; }
 }
 
-/** The provider did not return a new token. Decides whether the old one may ever be sent again. */
 async function endFailedExchange(request: CredentialExchangeRequest, record: CredentialRecord, error: unknown, home: string): Promise<void> {
   const { stores } = request;
   const failure = classifyExchangeFailure(error, request.policy);

@@ -1,13 +1,3 @@
-/**
- * DeepSeek Harness Account OAuth implementation (Import-first).
- *
- * Imports existing authenticated account from DeepSeek Harness Desktop
- * (`$DSH_HOME/.credentials.yaml`, default `~/.dsh/.credentials.yaml`).
- *
- * Invariant: The DSH credential store is strictly READ-ONLY to OpenCodeX.
- * OpenCodeX NEVER mutates, overwrites, deletes, or changes permissions of `~/.dsh/.credentials.yaml`.
- */
-
 import type { OAuthController, OAuthCredentials } from "./types";
 import { readBoundedResponseBytes } from "../lib/bounded-body";
 import { homedir } from "node:os";
@@ -46,7 +36,6 @@ export interface DshValidatedAccountIdentity {
   error?: string;
   /** HTTP status of a success answer that carried no profile (PROFILE_ENDPOINT_UNAVAILABLE only). */
   status?: number;
-  /** Whether that answer's body was read to completion and held zero bytes. */
   emptyBody?: boolean;
 }
 
@@ -165,10 +154,6 @@ export async function validateDshAccountToken(
       return response.status === 200 ? { valid: false, error: "PROFILE_VALIDATION_FAILED" } : profileUnavailable(response.status, false);
     }
 
-    // Missing or understated Content-Length still meets the cap on the raw stream
-    // itself: once an over-limit byte is observed the retained buffer is discarded
-    // and cancellation is requested on the body. The fetch signal carries the total
-    // deadline; the inactivity deadline covers a stalled body.
     let bytes: Uint8Array | undefined;
     try {
       const read = await readBoundedResponseBytes(response, {
@@ -220,7 +205,6 @@ export async function validateDshAccountToken(
     };
   } catch {
     if (signal?.aborted) throw signal.reason ?? new DOMException("DSH login aborted", "AbortError");
-    // Parser and transport errors may contain profile data or credential-file contents.
     return { valid: false, error: "PROFILE_VALIDATION_FAILED" };
   }
 }
@@ -229,10 +213,6 @@ export interface DshLoginOptions {
   forceLogin?: boolean;
 }
 
-/**
- * Explicit user login action for DSH Account.
- * Reuses the existing DSH local credential after live authoritative validation.
- */
 export async function loginDshAccount(
   ctrl: OAuthController,
   _opts: DshLoginOptions = {},
@@ -270,14 +250,7 @@ export async function loginDshAccount(
   };
 }
 
-/**
- * Token refresh for DSH Account.
- * DSH accounts use long-lived session grant tokens without an automatic rotation endpoint.
- * In accordance with the explicit-import contract, background or automatic refresh MUST NOT
- * automatically re-read or adopt new credentials from ~/.dsh/.credentials.yaml.
- * If the grant is rejected or expires, this throws a terminal error so the account transitions
- * to needsReauth, requiring explicit user re-import.
- */
+/** Token refresh for DSH Account. */
 export async function refreshDshAccountToken(
   _refreshToken: string,
   _signal?: AbortSignal,

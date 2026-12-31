@@ -233,7 +233,6 @@ describe("retired Spark response headers cannot supply account quota", () => {
     headers.set("x-codex-primary-used-percent", "17");
     headers.set("x-codex-primary-window-minutes", "10080");
     expect(parseUpstreamQuotaHeaders(headers)).toEqual({ weeklyPercent: 17 });
-    // The tombstone is exact; unrelated future/native and vendor names keep generic parsing.
     expect(parseUpstreamQuotaHeaders(headers, { modelId: "muse-spark-1.3" })).toEqual({ weeklyPercent: 17 });
   });
 
@@ -263,10 +262,6 @@ describe("retired Spark response headers cannot supply account quota", () => {
   });
 
   it("a retired-model header refresh is inert and cannot fabricate custom windows", () => {
-    // #4122 stopped new Spark writes into short*. Retirement goes further: the retired model is
-    // refused at the parser, so its response cannot write, drop or relabel anything. The elapsed
-    // short tuple below is left for the next genuine refresh to expire, covered by the
-    // weekly-only case that follows.
     clearAccountQuota();
     setAccountQuotaFromParsed("spark-stale", {
       weeklyPercent: 29,
@@ -281,15 +276,12 @@ describe("retired Spark response headers cannot supply account quota", () => {
       modelId: "gpt-5.3-codex-spark",
     });
     const quota = getAccountQuota("spark-stale");
-    // Nothing moves, including `updatedAt`: a retired refresh must not renew the disk TTL either.
     expect(quota).toEqual(before);
     expect(quota?.weeklyPercent).toBe(29);
     expect(quota?.customWindows).toBeUndefined();
   });
 
   it("drops an elapsed account-level short tuple on a WHAM weekly refresh carrying retired limits", () => {
-    // Live path for the 2026-09-12 Pro row: WHAM reports weekly primary + Spark additional
-    // limits and never rewrites shortObservedAt, so merge must drop the elapsed carry.
     clearAccountQuota();
     setAccountQuotaFromParsed("wham-stale", {
       weeklyPercent: 29,
@@ -419,7 +411,6 @@ describe("quota parser parity: headers and WHAM agree on window assignment", () 
     { name: "sub-hour burst", minutes: 15, seconds: 900, primary: 40, secondary: 5 },
   ] as const;
 
-  /** Which field each percent landed in — the only thing both wires can be compared on. */
   function assignment(quota: Record<string, unknown> | null): Record<string, unknown> {
     return {
       shortPercent: quota?.shortPercent,
@@ -466,14 +457,6 @@ describe("quota parser parity: headers and WHAM agree on window assignment", () 
   });
 });
 
-/**
- * The regression the parser fix would otherwise have introduced.
- *
- * `codexAccountQuotaEvidence` scored headroom from weekly and monthly only. That was survivable
- * while the broken parser wrote 5h readings into `weeklyPercent` — routing saw the burst by
- * accident. Correcting the parser without this fold would take a 5h-exhausted account from 3%
- * headroom to 88% and route straight into a 429.
- */
 describe("routing headroom accounts for the burst window", () => {
   it("a 5h-exhausted account keeps low headroom despite a healthy weekly", () => {
     clearAccountQuota();

@@ -17,11 +17,11 @@ export const AGENT_ASSERTION_HEADER = "x-openai-agent-assertion";
 /** Stable error code for `Authorization: AgentAssertion`, which opencodex does not route. */
 export const AGENT_ASSERTION_UNSUPPORTED_CODE = "agent_assertion_unsupported";
 
-export const AGENT_ASSERTION_UNSUPPORTED_MESSAGE = "Codex runtime agent assertion_only authentication "
+const AGENT_ASSERTION_UNSUPPORTED_MESSAGE = "Codex runtime agent assertion_only authentication "
   + "(Authorization: AgentAssertion) is not supported through opencodex pooling or routing. "
   + "Use dual_header mode, or turn off features.runtime_agent_instances.";
 
-export type AuthorizationScheme =
+type AuthorizationScheme =
   | { kind: "none" }
   | { kind: "bearer"; token: string }
   | { kind: "agent-assertion" }
@@ -43,10 +43,8 @@ export function parseAuthorizationScheme(value: string | null | undefined): Auth
   return credential ? { kind: "other", credential } : { kind: "none" };
 }
 
-/**
- * The credential the legacy `replace(/^Bearer\s+/i, "").trim()` read produced, except that an
- * AgentAssertion value yields nothing. Use this wherever that replace used to be.
- */
+// The credential the legacy `replace(/^Bearer\s+/i, "").trim()` read produced, except that an
+// AgentAssertion value yields nothing.
 export function authorizationCredential(headers: Pick<Headers, "get">): string | undefined {
   const parsed = parseAuthorizationScheme(headers.get("authorization"));
   if (parsed.kind === "bearer") return parsed.token;
@@ -54,7 +52,6 @@ export function authorizationCredential(headers: Pick<Headers, "get">): string |
   return undefined;
 }
 
-/** Whether the request authenticates with `Authorization: AgentAssertion` (assertion_only). */
 export function hasAgentAssertionAuthorization(headers: Pick<Headers, "get">): boolean {
   return parseAuthorizationScheme(headers.get("authorization")).kind === "agent-assertion";
 }

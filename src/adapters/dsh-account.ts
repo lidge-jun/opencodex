@@ -7,7 +7,7 @@ import { resolveProviderHeaders } from "../providers/provider-header-resolve";
 
 export { DSH_ACCOUNT_DEFAULT_MESSAGES_URL, resolveDshAccountMessagesUrl } from "../providers/dsh-account-destination";
 
-export const DSH_ACCOUNT_RESERVED_HEADERS = new Set([
+const DSH_ACCOUNT_RESERVED_HEADERS = new Set([
   "x-dsh-auth-token",
   "anthropic-version",
   "authorization",
@@ -81,7 +81,6 @@ export function createDshAccountAdapter(
         }
       }
 
-      // Set authoritative DeepSeek Harness Account headers strictly at the end
       headers["x-dsh-auth-token"] = token;
       headers["anthropic-version"] = "2023-06-01";
       if (!headers["Content-Type"]) headers["Content-Type"] = "application/json";

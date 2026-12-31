@@ -1,11 +1,4 @@
-/**
- * Input and tools a `codex app-server` turn cannot hold, read from the caller's original body.
- *
- * Both the Chat projection and the Responses parser drop or flatten content blocks they have no
- * branch for: an image in an instruction message, a file-backed image, a path-based block, or a hosted
- * tool. The turn would then answer without the attachment or the tool. This check sees the body before that happens.
- * Only typed content blocks are inspected, never text, and no payload is decoded or returned.
- */
+/** Input and tools a `codex app-server` turn cannot hold, read from the caller's original body. */
 import { chatImageUrlFromPart } from "../../chat/image-parts";
 import { audioContentFromRaw } from "../../responses/audio";
 import { chatAudioToResponsesPart } from "../../responses/input-media";
@@ -119,10 +112,7 @@ export function codexTurnRawMediaRefusal(body: unknown, resultIds?: ReadonlySet<
 
 const declaresAny = (tools: unknown): boolean => Array.isArray(tools) && tools.length > 0;
 
-/**
- * Whether the caller declared a tool the model may call. Hosted tools such as `file_search` never
- * reach the parsed catalog, so the declarations are read from the body.
- */
+/** Whether the caller declared a tool the model may call. */
 export function codexTurnDeclaresTools(body: unknown): boolean {
   if (!isRec(body)) return false;
   if (body.tool_choice === "none" || (body.tool_choice === undefined && body.function_call === "none")) return false;
@@ -130,7 +120,7 @@ export function codexTurnDeclaresTools(body: unknown): boolean {
     || (Array.isArray(body.input) && body.input.some(item => isRec(item) && item.type === "additional_tools" && declaresAny(item.tools)));
 }
 
-export interface CodexRawRefusal {
+interface CodexRawRefusal {
   code: "unsupported_input_modality" | "unsupported_capability";
   message: string;
 }

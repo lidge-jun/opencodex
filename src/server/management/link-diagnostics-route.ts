@@ -10,13 +10,6 @@ function integerParam(url: URL, name: string, min: number, max: number): number 
   return Number.isSafeInteger(value) && value >= min && value <= max ? value : null;
 }
 
-/**
- * The body of `GET /api/link/diagnostics`: this runtime's bounded link diagnostics, re-sanitized
- * on read by `readLinkDiagnostics`. It reads the file and nothing else, needs no link lifecycle,
- * and omits the local file path. Callers authorize first: `link-routes.ts` on a standalone, Home
- * or Hub, and `src/client/machine-listener.ts` (dashboard session only) on a connected Child.
- * Kept free of the link route state so the Child's listener can serve it without that graph.
- */
 export async function linkDiagnosticsResponse(url: URL): Promise<Response> {
   const limit = integerParam(url, "limit", 1, LINK_DIAGNOSTICS_MAX_LIMIT);
   const since = integerParam(url, "since", 0, Number.MAX_SAFE_INTEGER);

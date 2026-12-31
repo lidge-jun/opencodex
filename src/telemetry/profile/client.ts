@@ -10,8 +10,8 @@ import {
 } from "./contract";
 
 /** Collector base for profile calls. A constant, like the anonymous endpoint; not configurable. */
-export const TELEMETRY_PROFILE_API_BASE = "https://telemetry.opencodex.me";
-export const TELEMETRY_PROFILE_TIMEOUT_MS = 10_000;
+const TELEMETRY_PROFILE_API_BASE = "https://telemetry.opencodex.me";
+const TELEMETRY_PROFILE_TIMEOUT_MS = 10_000;
 const MAX_RETRY_AFTER_MS = 7 * 86_400_000;
 const DEFAULT_RETRY_AFTER_MS = 15 * 60 * 1000;
 
@@ -22,7 +22,7 @@ export interface ProfileClientOptions {
   signal?: AbortSignal;
 }
 
-export type ProfileCallResult<T> =
+type ProfileCallResult<T> =
   | { ok: true; status: number; body: T }
   | { ok: false; status?: number; error: string; code?: string; retryAfterMs?: number };
 
@@ -92,7 +92,7 @@ async function call<T>(
   }
 }
 
-export interface CreatedProfile {
+interface CreatedProfile {
   profile: PublicProfileV1;
   secret: string;
   /** The collector's own creation day; only later days are accepted, so it is the client's floor too. */

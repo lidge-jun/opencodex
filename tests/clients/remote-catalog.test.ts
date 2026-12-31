@@ -354,9 +354,6 @@ describe("remote catalog adversarial consumer", () => {
     const result = await downloadClientCatalog("https://hub.example.test", "ocx_data_test", {
       fetchImpl: async () => response(body, { ...JSON_HEADERS, "X-OpenCodex-Key-Id": "client-key-1" }),
     });
-    // No etag in the result: /v1/catalog emits no validator (Phase 1, D2), and the fixture's
-    // ETag header is deliberately left in place to prove the client ignores one even when a
-    // hub sends it.
     expect(result).toEqual({ kind: "fresh", body, keyId: "client-key-1" });
   });
 
@@ -425,11 +422,6 @@ describe("remote catalog adversarial consumer", () => {
   });
 
   test("any 304 is a protocol error and non-JSON content is refused", async () => {
-    // The client sends no conditional request — /v1/catalog emits no validator (Phase 1,
-    // D2) — so a 304 can only come from a hub that is misconfigured or being impersonated.
-    // Earlier revisions of this phase distinguished "304 with no last-known-good" from
-    // "304 whose ETag disagrees with the one we sent"; neither situation is reachable now,
-    // and the single refusal below is strictly wider than both.
     await expect(downloadClientCatalog("https://hub.example.test", "ocx_data_test", {
       fetchImpl: async () => new Response(null, { status: 304 }),
     })).rejects.toMatchObject({ code: "catalog_unexpected_304" });

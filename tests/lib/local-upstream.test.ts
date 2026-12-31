@@ -62,7 +62,6 @@ describe("isLocalUpstream", () => {
     test("classifies IPv6 link-local and unique-local", () => {
       expect(isLocalUpstream("fe80::1")).toBe(true);
       expect(isLocalUpstream("fd12:3456:789a::1")).toBe(true);
-      // A zone id does not defeat classification.
       expect(isLocalUpstream("fe80::1%eth0")).toBe(true);
     });
 

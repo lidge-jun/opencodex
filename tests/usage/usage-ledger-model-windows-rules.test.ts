@@ -1,4 +1,3 @@
-/** The same as usage-ledger-model.test.ts with the rules of Windows for open files, so that every system checks those branches. */
 import { describe } from "bun:test";
 import { testLedgerModel } from "../helpers/usage-ledger-model";
 

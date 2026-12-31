@@ -1,19 +1,11 @@
-/**
- * What a stored account looks like after an exchange, and whether its record is still needed.
- *
- * Pure rules without storage access. drain.mjs repeats them, because it may not import anything from
- * this repository; both run tests/fixtures/credential-target-states.json.
- */
 import type { CredentialRecordNext, CredentialRecordState, CredentialRecordTarget, CredentialStoreName } from "./wal";
 
 export type CredentialTargetState =
   /** Logged out or deleted. Never recreated. */
   | "missing"
-  /** The row is the one the exchange started from. */
   | "base"
   /** Same login, another field changed, and the used token is still stored. */
   | "spent"
-  /** The result is stored. */
   | "applied"
   /** A newer token or login. Never overwritten. */
   | "replaced"
@@ -38,7 +30,6 @@ export interface CredentialTargetRow {
   identity?: string;
 }
 
-/** One stored login, read from auth.json, codex-accounts.json or the native Codex login. */
 export interface CredentialRow extends CredentialTargetRow {
   store: CredentialStoreName;
   provider: string;
@@ -47,14 +38,14 @@ export interface CredentialRow extends CredentialTargetRow {
   access: string;
   expires: number;
   needsReauth?: boolean;
-  /** The provider wants the user to verify the account. No refresh ends that request. */
   needsVerification?: boolean;
   /** auth.json: older versions see this account as paused. */
   pausedForOlder?: boolean;
 }
 
-/** The locks of one exchange that releases before OCP1 respect. */
 export interface OlderVersionLocks {
+  /** The caller must own release before checking prior account state, which can throw. */
+  settle(): void;
   /** Store what stops an older version that loses us a lock or starts now. If it rejects, the token must not be sent. */
   prepare(): Promise<void>;
   /** The last check, right before the token leaves. If it throws, the token must not be sent. */
@@ -69,7 +60,6 @@ export interface OlderVersionLocks {
 export interface CredentialRowUpdate {
   row: CredentialRow;
   next: CredentialRecordNext;
-  /** The account already asked for a new login when the token was sent, so a complete result answers it. */
   clearMark?: boolean;
 }
 
@@ -94,7 +84,6 @@ export interface CredentialStores {
    * account that a newer version wrote. rows() leaves such an entry out, but it is not gone.
    */
   hides?(issuer: string, grant: string, targets: readonly CredentialRecordTarget[]): boolean;
-  /** One atomic write. Rows whose login or generation changed since rows() are skipped. Throws when the store is busy. */
   save(store: CredentialStoreName, updates: CredentialRowUpdate[]): Promise<void>;
   /** False for a row that this caller may read but not write: the native login without its claim. */
   writable?(row: CredentialRow): boolean;
@@ -126,10 +115,6 @@ export function credentialTargetState(
   return proven ? "foreign-spent" : "unproven";
 }
 
-/**
- * Accounts that the result belongs to. The recorded ones count, and for a target without an identity the one that the
- * same login has learned since. The identity of a login that replaced a target proves nothing.
- */
 export function identitiesOfRecord(
   targets: readonly CredentialTargetExpectation[], rowOf: (target: CredentialTargetExpectation) => CredentialTargetRow | null | undefined,
 ): Set<string> {
@@ -146,13 +131,8 @@ export function rowsOfLogin(rows: readonly CredentialRow[], own: CredentialRow, 
     || ((row.grant === own.grant || row.grant === sentGrant) && row.identity !== undefined && row.identity === own.identity));
 }
 
-/** The row still holds what the result replaces. */
 export const awaitsResult = (state: CredentialTargetState): boolean => state === "base" || state === "spent" || state === "foreign-spent";
 
-/**
- * holders are the grants of every stored row, listed as a target or not. sameToken means that the
- * provider finished the exchange and kept the refresh token, so rows that hold it are fine.
- */
 export function mayDeleteCredentialRecord(
   state: CredentialRecordState, targets: readonly CredentialTargetState[], holders: readonly string[], baseGrant: string, sameToken: boolean,
 ): boolean {

@@ -12,8 +12,6 @@ import { expect, test } from "bun:test";
 import { antigravityUserAgentForWireModel, ANTIGRAVITY_CLI_REQUEST_UA, ANTIGRAVITY_REQUEST_UA } from "../../../src/adapters/google-antigravity-wire";
 import { parseAntigravityAvailableModels, registerAntigravityDiscoveredWireModels, resolveAntigravityEffortWireModel } from "../../../src/providers/antigravity-models";
 
-// Vertex evidence 2026-11-13 from #8583's author; on CCA an entitled account listed exactly these
-// four tiers on 2026-11-12.
 test("discovered Hydrogen retains its four wire tiers", () => {
   const ids = ["low", "medium", "high", "xhigh"].map(tier => `gemini-4-hydrogen-${tier}`);
   const rows = parseAntigravityAvailableModels({ models: Object.fromEntries(ids.map(id => [id, {}])), agentModelSorts: [{ groups: [{ modelIds: ids }] }] })!;
@@ -141,7 +139,6 @@ test("an xhigh tier joins the family projection: selection, public collapse and 
   const family: AntigravityEffortFamilyRow = { provider, id: base,
     antigravityEffortWireModelIds: { low: tiers[0]!, medium: tiers[1]!, high: tiers[2]!, xhigh: tiers[3]! } };
   expect(antigravityEffortFamilyIds(family)).toEqual(tiers);
-  // A mismatched xhigh id is not exact family evidence; a three-tier family is unchanged.
   expect(antigravityEffortFamilyIds({ ...family, antigravityEffortWireModelIds: { ...family.antigravityEffortWireModelIds, xhigh: "other-xhigh" } })).toBeUndefined();
   expect(antigravityEffortFamilyIds({ ...family, antigravityEffortWireModelIds: { low: tiers[0]!, medium: tiers[1]!, high: tiers[2]! } })).toEqual(tiers.slice(0, 3));
 

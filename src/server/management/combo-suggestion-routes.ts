@@ -1,8 +1,3 @@
-/**
- * `GET|PUT /api/combo-suggestions`: the providers left out of the Combos page's suggested
- * combos (`comboSuggestionExcludedProviders`). Suggestions are computed in the dashboard; this
- * persists the exclusion list and saves suggested targets against current config policy.
- */
 import { throwNewerVersionRefusal } from "../../config/persisted-mutation";
 import { clearComboSelectionState, clearComboTargetCooldowns, comboPublicModelId } from "../../combos";
 import { comboConfigIssues } from "../../combos/types";
@@ -21,7 +16,7 @@ import { adoptPersistedCombos, adoptPersistedConfigField } from "../../config/li
 import { notifyLiveConfigObservers } from "../../lib/state-store-registrations";
 import { managementBodyTooLargeResponse, readManagementJsonBody } from "./body";
 import { hasHumanDashboardSession } from "./consent-session";
-import { isPlainRecord } from "./shared";
+import { isPlainRecord } from "./request-input";
 import { ConfigWritePublishedError } from "../../config/persist-unlocked";
 
 const MAX_PROVIDERS = 256;
@@ -29,10 +24,6 @@ const MAX_NAME_LENGTH = 256;
 
 type ConfigSnapshot = ReturnType<typeof readConfigFileSnapshot>;
 
-/**
- * Whether the live config can take over the saved combo, by the rules of config loading. The save itself was checked more
- * strictly. The other combos are not part of it, and the file with them has been read without an issue.
- */
 function comboLoadable(config: OcxConfig, id: string): boolean {
   const combo = Object.hasOwn(config.combos ?? {}, id) ? config.combos![id] : undefined;
   return !combo || comboConfigIssues(id, combo, config.providers, {
@@ -106,8 +97,7 @@ async function recoverPublishedSuggestion(
   }, 200, ctx.req, ctx.config);
 }
 
-/** Trimmed, deduplicated, in the order given; null when the value is not a list of names. */
-export function parseExcludedProviders(value: unknown): string[] | null {
+function parseExcludedProviders(value: unknown): string[] | null {
   if (!Array.isArray(value) || value.length > MAX_PROVIDERS) return null;
   const out: string[] = [];
   for (const entry of value) {

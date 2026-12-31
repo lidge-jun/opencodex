@@ -1,48 +1,3 @@
-/**
- * config-write-lock.ts — one advisory lock for every opencodex-originated
- * `config.toml` write.
- *
- * Why a second lock next to the existing two: the injector's SQLite lock N
- * serializes injection against injection, and the prompt-layers lock serializes
- * prompt edits against prompt edits. Neither covers the writers BETWEEN them —
- * the feature scalars in `features.ts`, the `ocx restore`/`removeCodexConfig`
- * transforms, and the journal replay each did their own unlocked read → edit →
- * `atomicWriteFile`. Each write is individually atomic, but a foreign rewrite
- * landing between any writer's read and its rename was silently discarded:
- * a features edit could drop an injection's freshly-written routing keys, a
- * remove could drop a prompt projection committed a millisecond earlier.
- *
- * This lock closes that class at its source rather than per call site: every
- * opencodex writer reads `config.toml` and renames over it while holding
- * `<config>.lock`, the lock every client integration uses
- * (src/integrations/writer-lock.ts), so no cooperating writer can be computed against
- * stale bytes and none can land mid-section.
- *
- * What it deliberately does NOT cover:
- * - Codex itself knows nothing about the file; upstream's own rewrites cannot
- *   be serialized from here. That residual is why the injector's witness and
- *   the drift healer still exist.
- * - Lock ordering: prompt-layers commit() takes the prompt store lock first,
- *   then this one; the injector takes this one first, then N, then C — and the
- *   coordinated restore path follows that same file-first order
- *   (`restoreNativeCodexAsyncImpl` acquires this lock before its `withCodexWriteLock`
- *   journal replay), so no cross-lock inversion remains. Synchronous
- *   acquisition fails fast; asynchronous acquisition has a bounded wait.
- * - The injector's held section contains awaits (`withCodexWriteLock` is
- *   async), so the lock must NOT be implicitly reentrant — a same-process
- *   writer that slipped inside on a process-global check would interleave
- *   mid-section. Reentrancy is explicit instead: a caller that already holds
- *   the file passes its handle (`heldConfigWriteLock`) to the writer it
- *   calls.
- * - Acquisition is a single attempt for synchronous writers: the section under
- *   this lock is a handful of file operations, so a busy result means the
- *   caller reports "locked" and the operator retries — the same contract the
- *   prompt store lock already exposes. Async callers (the injector) use the
- *   bounded wait in `acquireConfigWriteLock`.
- *
- * OpenCodex up to 2.100 knows only `<config>.ocx-write.lock`. Until 2.102.0 that lock is taken
- * too, always after `<config>.lock`, so an older process still running stays excluded.
- */
 import { atomicWriteFileStreamed, type AtomicWriteHooks } from "../config/atomic-write";
 import { lstatSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
@@ -90,7 +45,7 @@ function destination(path: string): Destination {
 export function configWriteLockPath(configPath: string): string {
   return `${destination(configPath).canonical}.lock`;
 }
-/** The lock of OpenCodex up to 2.100. Remove with `olderLocks` in 2.102.0. */
+/** Legacy `<config>.ocx-write.lock` for OpenCodex <= 2.100 (acquired after `<config>.lock`). Remove with `olderLocks` in 2.102.0. */
 function olderLockPath(canonical: string): string { return `${canonical}.ocx-write.lock`; }
 const olderLocks = new WeakMap<LockHandle, LockHandle>();
 
@@ -100,7 +55,6 @@ function holdLocks(canonical: string): AcquireResult {
   if (attempt.kind === "unsafe") return { ok: false, error: "unsafe", detail: `${canonical}.lock` };
   const handle: LockHandle = attempt.lock;
   let older: AcquireResult | undefined;
-  // The lock above already keeps every current writer out, so an owner proven dead gets no grace period here.
   try { older = acquireOlderLock(olderLockPath(canonical), { ...olderLockDefaults, staleAfterMs: 0 }); }
   finally { if (!older?.ok) releaseWriterLockSync(handle); }
   if (!older.ok) return older;
@@ -201,15 +155,13 @@ export function publishConfigWrite<T>(configPath: string, held: LockHandle, run:
 }
 /** config.toml no longer holds the bytes a writer decided from; nothing was written. */
 export class ConfigWriteContentChanged extends Error {
-  readonly retryable = true;
-  constructor() {
-    super("Codex config.toml changed while OpenCodex was writing it; nothing was overwritten. Retry the command.");
+  override readonly name = "ConfigWriteContentChanged";
+  constructor(message = "Codex config.toml changed while OpenCodex was writing it; nothing was overwritten. Retry the command.", readonly retryable = true) {
+    super(message);
   }
 }
-/**
- * The digest of the config.toml bytes this lock section last published, `null` for a removal,
- * `undefined` when it published none. Compensation reverts only a file still holding them.
- */
+/** Marks a failure result when the same command can succeed later. */
+export const retryHint = (error: unknown): { retryable?: true } => (error as { retryable?: unknown } | null | undefined)?.retryable === true ? { retryable: true } : {};
 const publishedConfigDigests = new WeakMap<LockHandle, string | null>();
 const payloadDigestPending = new WeakSet<LockHandle>();
 export function publishedConfigDigest(held: LockHandle): string | null | undefined {
@@ -220,10 +172,6 @@ export function recordPublishedConfigDigest(held: LockHandle, digest: string | n
   publishedConfigDigests.set(held, digest);
   payloadDigestPending.add(held);
 }
-/**
- * What this lock section made of opencodex.config.toml: the bytes it wrote, `null` for a removal, `undefined` when it
- * left the file alone. Compensation puts an older profile back only over this.
- */
 const publishedProfiles = new WeakMap<LockHandle, string | null>();
 export function publishedCodexProfile(held: LockHandle): string | null | undefined {
   return publishedProfiles.get(held);

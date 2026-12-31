@@ -1130,7 +1130,6 @@ describe("telemetry collector worker + D1", () => {
         "2026-11-07",
       ]);
 
-      // Stats query must execute in a single D1 batch call.
       expect(h.batchCalls.length).toBe(batchCountBeforeStats + 1);
 
       // Cache-busted repeat request within 300s TTL must be served from Worker cache without hitting D1.

@@ -1,7 +1,7 @@
 import { IconPlus, IconX } from "../icons";
 import { SettingRow } from "../components/shared/SettingRow";
 import { CodeBlock } from "../components/v2-connect/code-block";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { Trans } from "../i18n/provider";
 import { Select } from "../ui";
 import {
@@ -14,12 +14,8 @@ import {
 import { AutoConnectSetting, SettingToggle } from "./claude-code-settings";
 import type { ClaudeCodeState, MapRow } from "./claude-code-types";
 import { newClientId } from "./claude-code-types";
-import type { TFn, TKey } from "../i18n/shared";
+import type { TFn, TKey } from "../i18n/translation-context";
 
-/**
- * Which detector proved the Claude login. Falls back to a generic label so an
- * unrecognised source id from a newer backend never renders a raw key.
- */
 function authSourceLabel(source: string | undefined, t: TFn): string {
   const known = ["claude-json-oauth", "claude-credentials-file", "macos-keychain", "exported-env"];
   return source && known.includes(source)

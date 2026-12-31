@@ -28,7 +28,7 @@ lazily, caches a failed load as unavailable, and closes every handle in a `final
 - an exit watch: a handle opened at bind time and polled with `WaitForSingleObject(handle, 0)`;
 - the Task Scheduler service host PID through `QueryServiceStatusEx` on `Schedule`, only while it runs.
 
-The Link Child reads its live same-user creation proof in-process on one native handle, using `GetProcessTimes` and the token user SID; stop-owner argv is read through that same handle by `src/config/windows-process-command-line.ts`. It preserves the existing .NET tick identity at microsecond precision without spawning PowerShell or caching a PID proof. The process fallback compares that identity on the same handle used for termination. Unavailable native identity or handle binding refuses promptly; it does not fall back to repeated CIM subprocesses. `tests/windows/windows-stop-owner-identity.test.ts` covers handle ownership, stale identities and an actual-Windows-only repeated-read budget.
+The Link Child reads its live same-user creation proof in-process on one native handle, using `GetProcessTimes` and the token user SID; stop-owner argv is read through that same handle by `src/config/windows-process-command-line.ts`. It preserves the existing .NET tick identity at microsecond precision without spawning PowerShell or caching a PID proof. The process fallback compares that identity on the same handle used for termination. Unavailable native identity or handle binding refuses promptly; it does not fall back to repeated CIM subprocesses. tests/windows/windows-stop-owner-identity.test.ts covers handle ownership, stale identities and an actual-Windows-only repeated-read budget.
 
 The service API stays unavailable on Windows ARM64, other platforms and simulated platforms
 without an injected API.
@@ -36,7 +36,7 @@ without an injected API.
 one capped PowerShell snapshot that emits UTF-8 JSON and uses ISO UTC for `CreationDate`.
 It turns module auto-loading off and imports its two system modules by path
 (`src/lib/powershell-system-modules.ts`), because the search through all installed modules that a new
-user profile starts can use up the cap (`tests/windows/windows-helper-module-loading.test.ts`).
+user profile starts can use up the cap (tests/windows/windows-helper-module-loading.test.ts).
 It reads owner SIDs for command lines carrying this home's launcher or service script as complete
 tokens first, then other wrapper images, unreadable images, and command lines containing the fixed
 `opencodex-service` basename prefix. Owner enrichment admits at most 32 candidates within
@@ -171,10 +171,29 @@ terminate, the exit watch, the Part B port sampler and the listener identity.
 For Scheduler registration, Part A queries the exact root task with `schtasks /query /tn` and
 `/hresult`. On Windows x64 it prepares native exit-code capture during executable lookup,
 then reads the full exit code from the spawned process handle. Only
-`0x80070002` establishes absence. Bun's truncated process status cannot prove that result.
-Where a full exit code is unavailable, the local Scheduler COM API can still confirm the task
-or report `ERROR_FILE_NOT_FOUND` from `GetTask` within the remainder of the same 2 s budget.
-Denied access, incomplete evidence, and late answers keep the registration unknown.
+`0x80070002` establishes absence of the task itself. Bun's truncated process status cannot prove that
+result. Because `\opencodex-proxy` is a fixed machine-wide task name, existence alone does not prove
+the task belongs to this `OPENCODEX_HOME`. When the direct query finds the root task, Part A reads
+its XML with `schtasks /query /tn \opencodex-proxy /xml` within the remainder of the same 2 s
+registration-probe budget (and within any outer cap/signal) and classifies ownership with
+`classifyWindowsTaskXmlOwnership` (`src/service/windows-taskxml.ts`). A recognized OpenCodex task
+XML (interactive, legacy, or non-service-account headless, enabled or disabled, single unprefixed
+`Actions`/`Exec` running `wscript.exe /b /nologo "<launcher>"` with no non-empty working directory,
+restricted principal children rejecting service/built-in/localized-authority accounts, exact legacy
+or three-recovery-trigger scope parity, valid settings, no `Data` block, prefixed tags, or numeric
+XML character references) whose launcher matches this home (lexical, local realpath/junction/`subst`,
+or `#3064` console-lossy match) is `present`. Only a positively verified foreign home's valid
+OpenCodex task XML — an absolute local path with no traversal, trailing-dot/space, or ADS segments,
+no console non-ASCII/substitution ambiguity, no local realpath/junction/`subst` or Windows 8.3
+short-name alias ambiguity with this home, and a canonical `opencodex-service-launcher.vbs`/`.js`
+basename outside this home — maps to `absent`, so Part A skips `endTask()` and never touches another
+home's task. If console `schtasks /query /xml` did not match this home while either path involves
+non-ASCII or substitution characters (`?`, U+FFFD, OEMCP/1252 mojibake, or `WideCharToMultiByte`
+best-fit mapping), or where a full x64 exit code is unavailable, the local `Schedule.Service` COM
+API runs within the remainder of the same 2 s budget and either reports `ERROR_FILE_NOT_FOUND` from
+`GetTask` (`absent`) or returns base64 UTF-8 `$task.Xml` for the same strict lossless ownership
+check. Denied access, empty/truncated/malformed/tampered XML, ambiguous paths, and late answers keep
+the registration `unknown`.
 `src/service/windows-task-instance-stop.ts` keeps the root registration and its running instances
 in one Task Scheduler COM session. It passes the registered XML and the helper's current account as
 base64 UTF-8 to preserve Unicode through the console. The live adapter checks the recognized task
@@ -402,23 +421,23 @@ session in Task Manager, stop it if it is still running, then retry.
 
 ## Tests
 
-`tests/windows/windows-stop-binding.test.ts`, `tests/windows/windows-checked-stop.test.ts`,
-`tests/windows/windows-stop-confirm.test.ts` and `tests/windows/windows-process-evidence.test.ts`
+tests/windows/windows-stop-binding.test.ts, tests/windows/windows-checked-stop.test.ts,
+tests/windows/windows-stop-confirm.test.ts and tests/windows/windows-process-evidence.test.ts
 use injected deps, a virtual clock and simulated platforms. The owner-budget and Scheduler stop
 script tests run PowerShell against stubbed CIM and COM objects. Live CIM and FFI tests require
-Windows and the service FFI cases require x64. `tests/windows/windows-process-holder.test.ts`
+Windows and the service FFI cases require x64. tests/windows/windows-process-holder.test.ts
 covers ARM64 identity and checked termination with simulated DLLs and a live child on Windows x64 and ARM64.
 
-The callers are covered by `tests/windows/windows-checked-stop-live.test.ts` (adapters, ARM64
+The callers are covered by tests/windows/windows-checked-stop-live.test.ts (adapters, ARM64
 strict, whole-millisecond timeouts, the ancestry check, the bounded port sampler and the tri-state
-listener identity), `tests/windows/windows-service-stop-wiring.test.ts`
+listener identity), tests/windows/windows-service-stop-wiring.test.ts
 (the real Part A through the wiring: the own-wrapper refusal, the cap, admission, the deadline's
-two origins and the receipt record), `tests/windows/windows-stop-callers.test.ts` (the route, the
+two origins and the receipt record), tests/windows/windows-stop-callers.test.ts (the route, the
 service commands, the guarded order, `bound-stray`, the orphan-discovery cap and the bind on the
-evidence snapshot), `tests/windows/windows-guarded-manager.test.ts` (the not-running promotion
-behind its registration proof) and `tests/windows/windows-stop-ocx-stop.test.ts` (plain `ocx stop`
+evidence snapshot), tests/windows/windows-guarded-manager.test.ts (the not-running promotion
+behind its registration proof) and tests/windows/windows-stop-ocx-stop.test.ts (plain `ocx stop`
 through the real CLI with the platform simulated).
-`tests/cli/cli-stop-shared-teardown.test.ts` covers transient shared-teardown retries, closed
+tests/cli/cli-stop-shared-teardown.test.ts covers transient shared-teardown retries, closed
 `sharedTeardownFailures` reporting, redundant receipt pruning and Windows receipt sharing retries.
-`tests/windows/windows-stop-boundary.test.ts` covers trigger ownership, cap authorization,
+tests/windows/windows-stop-boundary.test.ts covers trigger ownership, cap authorization,
 mutation evidence and complete process-table retention across interrupted enrichment.

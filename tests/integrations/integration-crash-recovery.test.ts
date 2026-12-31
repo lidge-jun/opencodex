@@ -1,9 +1,3 @@
-/**
- * A process killed at every step of a client change, and the restart after it.
- *
- * Each case compares the recovered state with one of exactly two: the change never happened, or it completed. The
- * second half edits the client file between the crash and the restart. Those edits must survive byte for byte.
- */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -130,7 +124,6 @@ async function killAtEveryStep(clientId: IntegrationClientId, operation: CrashOp
     await crash(scene, operation, step, await prepare(scene, operation));
     const landed = index >= FIRST_LANDED_STEP;
     const where = `${clientId} ${operation} killed at ${step}`;
-    // The crash itself never leaves half a client file.
     expect({ where, text: scene.text() }).toEqual({ where, text: landed ? completed.text : untouched.text });
     expect({ where, unsettled: await scene.recover() }).toEqual({ where, unsettled: [] });
     expect({ where, ...scene.observe() }).toEqual({ where, ...(landed ? completed : untouched) });
@@ -143,7 +136,6 @@ async function killAtEveryStep(clientId: IntegrationClientId, operation: CrashOp
       expect({ where, ...scene.observe(), leftovers: scene.leftovers() }).toEqual({ where, ...completed, leftovers: [] });
       return;
     }
-    // The recovered history row still leads back to the exact bytes from before the change.
     const { opId } = scene.store.listOperations(clientId)[0]!;
     const undone = await restoreIntegrationCoordinated({ ...scene.input, opId });
     expect({ where, ok: undone.ok, text: scene.text() }).toEqual({ where, ok: true, text: untouched.text });

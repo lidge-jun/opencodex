@@ -39,7 +39,6 @@ function managementUrl(region: string): string {
 async function call(reply: KiroIamReply, access: string, region: string, operation: string,
   body: Record<string, unknown>): Promise<Record<string, unknown>> {
   const url = new URL(managementUrl(region));
-  // GetUsageLimits models its arguments in both the query and JSON body (the CLI contract).
   if (operation === "GetUsageLimits") for (const [key, value] of Object.entries(body)) url.searchParams.set(key, String(value));
   const result = await reply(url.href, body, {
     authorization: `Bearer ${access}`, "content-type": "application/x-amz-json-1.0",

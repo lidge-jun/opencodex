@@ -5,7 +5,7 @@
  */
 import { createHash } from "node:crypto";
 import { lstatSync, readFileSync, readdirSync, readlinkSync, realpathSync, statSync } from "node:fs";
-import { isAbsolute, join, relative, sep } from "node:path";
+import { isAbsolute, join, posix, relative, sep } from "node:path";
 import { isRealBunBinary } from "../lib/bun-binary-validator.mjs";
 import { launcherProbeDirectory, probeOptions } from "./bun-probe-policy.mjs";
 import { observedInstallIdentity } from "./lkg.mjs";
@@ -13,10 +13,14 @@ import { probeSpawnSync } from "./mutation-guard.mjs";
 import { installedPackageVersion } from "./transactional-install.mjs";
 
 const MAX_TREE_ENTRIES = 200_000;
-const MAX_TARBALL_BYTES = 512 * 1024 * 1024;
+const MAX_TARBALL_BYTES = 256 * 1024 * 1024;
+const MAX_LOCKFILE_BYTES = 64 * 1024 * 1024;
 const PROBE_TIMEOUT_MS = 30_000;
 /** A first start can lose its whole budget to an on-access virus scan. */
 const PROBE_ATTEMPTS = 2;
+const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const HTTP_URL = /^https?:\/\/[^\s\0-\x1f\x7f]+$/;
+const LIFECYCLE_SCRIPTS = ["preinstall", "install", "postinstall", "prepare"];
 
 function inside(path, root) {
   const rel = relative(root, path);
@@ -75,16 +79,217 @@ export function sameInstall(left, right) {
   return left.version === right.version && left.identity === right.identity && left.fingerprint === right.fingerprint;
 }
 
-/** The one regular .tgz file in a folder, or undefined. */
+/** The one regular .tgz file in a folder, or undefined. Used on the fallback pack+install path. */
 export function singleTarball(directory) {
-  const names = readdirSync(directory);
-  if (names.length !== 1 || !names[0].endsWith(".tgz")) return undefined;
-  const path = join(directory, names[0]), stat = lstatSync(path);
-  return stat.isFile() && stat.size > 0 && stat.size <= MAX_TARBALL_BYTES ? path : undefined;
+  try {
+    const names = readdirSync(directory);
+    if (names.length !== 1 || !names[0].endsWith(".tgz")) return undefined;
+    const path = join(directory, names[0]), stat = lstatSync(path);
+    return stat.isFile() && stat.size > 0 && stat.size <= MAX_TARBALL_BYTES ? path : undefined;
+  } catch { return undefined; }
 }
 
 export function sha512Integrity(path) {
   return "sha512-" + createHash("sha512").update(readFileSync(path)).digest("base64");
+}
+
+const isRecord = value => value !== null && typeof value === "object" && !Array.isArray(value);
+
+function readStageHiddenLock(stageRoot) {
+  try {
+    const lockPath = join(stageRoot, "node_modules", ".package-lock.json");
+    const stat = lstatSync(lockPath);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size <= 0 || stat.size > MAX_LOCKFILE_BYTES) return null;
+    if (realpathSync(lockPath) !== join(realpathSync(stageRoot), relative(stageRoot, lockPath))) return null;
+    const parsed = JSON.parse(readFileSync(lockPath, "utf8"));
+    const packages = parsed?.packages;
+    return isRecord(packages) ? packages : null;
+  } catch { return null; }
+}
+
+/**
+ * Whether npm's hidden lockfile in this stage is a direct regular file recording that the staged
+ * package was installed as a direct production entry with the exact target version and sha512.
+ */
+export function lockedInstallIntegrityMatches(stageRoot, pkgName, { version, integrity }) {
+  const packages = readStageHiddenLock(stageRoot);
+  const key = "node_modules/" + pkgName;
+  if (!packages || !Object.hasOwn(packages, key)) return false;
+  const entry = packages[key];
+  return Boolean(isRecord(entry)
+    && Object.hasOwn(entry, "version") && Object.hasOwn(entry, "integrity")
+    && entry.version === version && entry.integrity === integrity
+    && entry.link !== true && entry.inBundle !== true && entry.extraneous !== true
+    && entry.dev !== true && entry.optional !== true && entry.peer !== true && entry.devOptional !== true);
+}
+
+/**
+ * Whether shallow staging placed only the target package under <stage>/node_modules (no hoisted
+ * sibling packages from peer dependencies or pre-8.18 npm ignoring --install-strategy=shallow).
+ */
+export function stageHasOnlyTargetPackage(stageRoot, pkgName) {
+  try {
+    const modulesDir = join(stageRoot, "node_modules");
+    const parts = pkgName.split("/");
+    const top = readdirSync(modulesDir).filter(name => !name.startsWith("."));
+    if (top.length !== 1 || top[0] !== parts[0]) return false;
+    if (parts.length === 1) return true;
+    const scoped = readdirSync(join(modulesDir, parts[0])).filter(name => !name.startsWith("."));
+    return scoped.length === 1 && scoped[0] === parts[1];
+  } catch { return false; }
+}
+
+/**
+ * Whether the staged `bun` dependency is a real direct registry package under <stagedPackage>/node_modules/bun
+ * (not a symlink, bundled entry, extraneous entry, npm alias, or non-HTTP resolved spec).
+ */
+export function stagedBunEntrySafe(stageRoot, pkgName, stagedPackage) {
+  try {
+    const bunDir = join(stagedPackage, "node_modules", "bun");
+    const bunStat = lstatSync(bunDir);
+    if (!bunStat.isDirectory() || bunStat.isSymbolicLink()) return false;
+    const base = realpathSync(stagedPackage);
+    if (realpathSync(bunDir) !== join(base, "node_modules", "bun")) return false;
+    const pkgPath = join(bunDir, "package.json");
+    const pkgStat = lstatSync(pkgPath);
+    if (!pkgStat.isFile() || pkgStat.isSymbolicLink()) return false;
+    if (realpathSync(pkgPath) !== join(base, "node_modules", "bun", "package.json")) return false;
+    const bunPkg = JSON.parse(readFileSync(pkgPath, "utf8"));
+    if (!isRecord(bunPkg) || bunPkg.name !== "bun") return false;
+    const packages = readStageHiddenLock(stageRoot);
+    const key = "node_modules/" + pkgName + "/node_modules/bun";
+    if (!packages || !Object.hasOwn(packages, key)) return false;
+    // Refuse if any other bun package sits in the tree, so `npm rebuild bun` can only rebuild this direct verified entry.
+    for (const other of Object.keys(packages)) {
+      if (other !== key && (other === "node_modules/bun" || other.endsWith("/node_modules/bun"))) return false;
+    }
+    const entry = packages[key];
+    if (!isRecord(entry)) return false;
+    if (entry.link === true || entry.inBundle === true || entry.extraneous === true || entry.dev === true || entry.peer === true) return false;
+    if (Object.hasOwn(entry, "name") && entry.name !== "bun") return false;
+    if (Object.hasOwn(entry, "resolved") && (typeof entry.resolved !== "string" || !HTTP_URL.test(entry.resolved))) return false;
+    return true;
+  } catch { return false; }
+}
+
+/** Whether the staged `bun` package declares a lifecycle script or native build requiring `npm rebuild bun`. */
+export function bunNeedsRebuild(stagedPackage) {
+  try {
+    const bunDir = join(stagedPackage, "node_modules", "bun");
+    const pkgPath = join(bunDir, "package.json");
+    const stat = lstatSync(pkgPath);
+    if (!stat.isFile() || stat.isSymbolicLink()) return false;
+    const pkg = JSON.parse(readFileSync(pkgPath, "utf8"));
+    if (!isRecord(pkg)) return false;
+    if (pkg.gypfile === true || lstatSync(join(bunDir, "binding.gyp"), { throwIfNoEntry: false }) !== undefined) return true;
+    const scripts = pkg.scripts;
+    return isRecord(scripts) && LIFECYCLE_SCRIPTS.some(key => Object.hasOwn(scripts, key) && typeof scripts[key] === "string" && scripts[key].trim() !== "");
+  } catch { return false; }
+}
+
+/** Normalize package.json `bin` the same way npm's npm-normalize-package-bin does. */
+export function normalizePackageBin(bin, pkgName) {
+  if (bin === undefined || bin === "") return undefined;
+  let raw;
+  if (typeof bin === "string") {
+    if (typeof pkgName !== "string" || !pkgName) return null;
+    raw = { [pkgName]: bin };
+  } else if (isRecord(bin)) {
+    raw = bin;
+  } else {
+    return null;
+  }
+  const entries = [];
+  for (const key of Object.keys(raw)) {
+    if (FORBIDDEN_KEYS.has(key)) return null;
+    const value = raw[key];
+    if (typeof value !== "string") return null;
+    const base = posix.join("/", posix.basename(key.replace(/\\|:/g, "/"))).slice(1);
+    if (!base || FORBIDDEN_KEYS.has(base)) continue;
+    const target = posix.join("/", value.replace(/\\/g, "/")).slice(1);
+    if (!target) continue;
+    entries.push([base, target]);
+  }
+  if (entries.length === 0) return undefined;
+  entries.sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
+  const clean = {};
+  for (const [base, target] of entries) clean[base] = target;
+  return clean;
+}
+
+function stringMap(value) {
+  if (value === undefined) return {};
+  if (!isRecord(value)) return null;
+  const out = Object.create(null);
+  for (const [key, entry] of Object.entries(value)) {
+    if (FORBIDDEN_KEYS.has(key) || typeof entry !== "string") return null;
+    out[key] = entry;
+  }
+  return out;
+}
+
+function normalizedStringList(value) {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.some(item => typeof item !== "string")) return null;
+  return [...new Set(value)].sort();
+}
+
+function normalizedBundled(value, deps) {
+  if (value === undefined || value === false) return [];
+  // Matches npm's read-package-json-fast (fixBundled runs before pruneRepeatedOptionals):
+  // bundleDependencies: true expands to Object.keys(dependencies || {}) only.
+  if (value === true) return Object.keys(deps).sort();
+  if (!Array.isArray(value) || value.some(item => typeof item !== "string")) return null;
+  return [...new Set(value)].sort();
+}
+
+function normalizedDepGraph(source, pkgName) {
+  if (!isRecord(source)) return null;
+  const optional = stringMap(source.optionalDependencies);
+  const deps = stringMap(source.dependencies);
+  const peer = stringMap(source.peerDependencies);
+  if (!optional || !deps || !peer) return null;
+  const prod = Object.create(null);
+  for (const key of Object.keys(deps).sort()) if (!Object.hasOwn(optional, key)) prod[key] = deps[key];
+  const optSorted = Object.create(null);
+  for (const key of Object.keys(optional).sort()) optSorted[key] = optional[key];
+  const peerSorted = Object.create(null);
+  for (const key of Object.keys(peer).sort()) peerSorted[key] = peer[key];
+  const peerMeta = source.peerDependenciesMeta;
+  const optionalPeers = [];
+  if (peerMeta !== undefined) {
+    if (!isRecord(peerMeta)) return null;
+    for (const [key, meta] of Object.entries(peerMeta)) {
+      if (FORBIDDEN_KEYS.has(key) || !isRecord(meta)) return null;
+      if (meta.optional === true) optionalPeers.push(key);
+    }
+    optionalPeers.sort();
+  }
+  const bundleA = normalizedBundled(source.bundleDependencies, deps);
+  const bundleB = normalizedBundled(source.bundledDependencies, deps);
+  if (!bundleA || !bundleB) return null;
+  if (source.bundleDependencies !== undefined && source.bundledDependencies !== undefined
+    && JSON.stringify(bundleA) !== JSON.stringify(bundleB)) return null;
+  const bundled = source.bundleDependencies !== undefined ? bundleA : bundleB;
+  const os = normalizedStringList(source.os);
+  const cpu = normalizedStringList(source.cpu);
+  const bin = normalizePackageBin(source.bin, pkgName ?? source.name);
+  if (!os || !cpu || bin === null) return null;
+  return { prod, optSorted, peerSorted, optionalPeers, bundled, os, cpu, bin: bin ?? {} };
+}
+
+/**
+ * Whether the unpacked sha512-verified package.json declares the same dependency and runtime
+ * metadata (deps, optionalDeps, peerDeps, bundledDeps, os, cpu, bin, shrinkwrap) that
+ * resolveTarget pinned in package-lock.json before npm ran.
+ */
+export function manifestDepsMatch(manifest, expected, { pkgName, hasShrinkwrap = false } = {}) {
+  const name = pkgName ?? (isRecord(manifest) && typeof manifest.name === "string" ? manifest.name : undefined);
+  const actual = normalizedDepGraph(manifest, name);
+  const pinned = normalizedDepGraph(expected ?? {}, name);
+  if (!actual || !pinned) return false;
+  return Boolean(hasShrinkwrap) === Boolean(expected?.hasShrinkwrap)
+    && JSON.stringify(actual) === JSON.stringify(pinned);
 }
 
 /** Operator, up to three parts, prerelease. npm's grammar; build metadata has no meaning in it. */

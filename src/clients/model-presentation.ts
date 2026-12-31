@@ -11,11 +11,7 @@ function titleWord(word: string): string {
   return lower.charAt(0).toUpperCase() + lower.slice(1);
 }
 
-/**
- * Last-resort label when no catalog or operator name exists. Joins dotted version
- * tails (`5-1` → `5.1`, `2-5` → `2.5`) so Raycast reads like a product name
- * instead of a slug.
- */
+/** Last-resort label when no catalog or operator name exists. */
 function humanizeModelSlug(modelId: string): string {
   const parts = modelId.split("-");
   const words: string[] = [];
@@ -38,15 +34,7 @@ function wireModelId(model: ExportModel): string {
   return slash >= 0 ? model.namespaced.slice(slash + 1) : model.namespaced;
 }
 
-/**
- * Human-facing model label for clients whose picker shows `name` verbatim.
- *
- * Raycast has no second column for provider, so the shared `exportModelLabel`
- * suffix `(anthropic)` would be noise — and its fallback is the raw wire id
- * because management slugs are deliberately withheld from ExportModel. Resolve
- * operator labels first, then the canonical capability tables, then a slug
- * humanizer.
- */
+/** Human-facing model label for clients whose picker shows `name` verbatim. */
 export function exportPresentationLabel(model: ExportModel): string {
   const configured = model.displayName?.trim();
   if (configured) return configured;

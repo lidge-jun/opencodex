@@ -5,11 +5,6 @@ import { fetchProviderQuotaReports, providerApiKeyQuotaMode } from "../../provid
 import { isBuiltInChatGptForwardProvider, type ProviderQuotaReport } from "../../providers/quota/report-cache";
 import { routedProviderConfig } from "../../providers/routed-config";
 
-/**
- * Whether a provider other than the native ChatGPT/Codex account can still serve a turn.
- * A report takes precedence. Key routes without a quota probe can still be selected;
- * the provider enforces its own billing and limits when the turn is sent.
- */
 export function routedCapacityFromReports(config: Pick<OcxConfig, "providers">, reports: readonly ProviderQuotaReport[], now: number): boolean {
   return Object.entries(config.providers).some(([name, provider]) => {
     if (provider.disabled === true || isBuiltInChatGptForwardProvider(name, provider)) return false;
@@ -33,12 +28,6 @@ export async function hasRoutedProviderCapacity(): Promise<boolean> {
   return routedCapacityFromReports(config, reports, Date.now());
 }
 
-/**
- * Follows routed capacity across runtime ticks and refreshes usage streams only on a real change.
- * `period` names the current routed activation (its generation), or null outside routed mode.
- * Each activation starts from a fresh baseline, even when the mode changed between two ticks, and
- * a failed probe or one that finished under another activation is not a capacity change.
- */
 export function createRoutedCapacityWatch(read: () => Promise<boolean>, refresh: () => Promise<unknown>,
   period: () => number | null, intervalMs = 30000) {
   let lastCheck = 0, last: boolean | null = null, lastPeriod: number | null = null;

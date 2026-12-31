@@ -5,7 +5,7 @@ import { hostname } from "node:os";
 import { ownerScope as currentOwnerScope, samePidSpace, selfHolderIdentity, startIdentityDiffers, type ProcessHolderIo } from "../lib/process-holder.mjs";
 import { LockFileBusy, lockFileOperation } from "./prompt-lock-io";
 
-export interface HostIdentity { hostname: string; machine: string }
+interface HostIdentity { hostname: string; machine: string }
 /**
  * `startTime` and `ownerScope` are the owner's creation identity and PID space (src/lib/process-holder.mjs),
  * written from this version on; `processStart` stays for older readers.
@@ -36,7 +36,6 @@ function parseMachineGuid(output: string | undefined): string | undefined {
   if (lines?.length !== 2 || lines[0]!.trim().toLowerCase() !== "hkey_local_machine\\software\\microsoft\\cryptography") return undefined;
   return /^[ \t]+MachineGuid[ \t]+REG_SZ[ \t]+([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})[ \t]*$/i.exec(lines[1]!)?.[1]?.toLowerCase();
 }
-/** One lazy identity cache per process; unavailable results are cached too. */
 export function createOwnerIdentity({
   platform = process.platform, runCommand = command,
   powerShellExe = resolveTrustedWindowsPowerShellExe,
@@ -151,7 +150,6 @@ export function ownerState(record: OwnerEvidence | null, deps: OwnerDeps): "dead
     || !sameMachine(record, host, deps)) return "unsafe";
   try {
     if (record.ownerScope !== undefined) return identifiedOwnerState(record as OwnerEvidence & { ownerScope: object }, deps);
-    // Probe another PID's start only when liveness permits a takeover decision.
     if (deps.isProcessAlive(record.pid) !== false) return "live";
     const start = record.processStart === undefined ? undefined : deps.processStart(record.pid);
     // A reused PID is not permission to remove another process's record.

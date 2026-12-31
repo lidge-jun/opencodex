@@ -1,17 +1,4 @@
-/**
- * OpenAI reasoning-model sampling parameter policy (`temperature` / `top_p`).
- *
- * OpenAI's reasoning models (o1+, GPT-5+, GPT-6+; e.g. `gpt-6-luna`, `gpt-6.1-sol`,
- * `gpt-6.1-terra`, `gpt-6.3-astra`) reject `temperature` and `top_p` whenever reasoning is
- * active (any effort other than `"none"`, or default reasoning on models without a `"none"`
- * level). Sending them produces HTTP 400 on official OpenAI API, Azure OpenAI, and GitHub
- * Copilot:
- * - "Unsupported parameter: 'temperature' is not supported with this model."
- * - "Unsupported value: 'temperature' does not support 0.1 with this model. Only the default (1) value is supported."
- *
- * Scoped strictly to destinations where OpenAI's rules run (OpenAI API, Azure OpenAI, GitHub
- * Copilot); third-party relays, OpenRouter, and other vendors are left untouched.
- */
+/** OpenAI reasoning-model sampling parameter policy (`temperature` / `top_p`). */
 
 import type { OcxProviderConfig } from "../../types";
 
@@ -28,7 +15,7 @@ const DEFAULT_NONE_CAPABLE_MODELS = new Set([
   "gpt-6.1-terra",
 ]);
 
-export type SamplingEffortClass = "none" | "default" | "on";
+type SamplingEffortClass = "none" | "default" | "on";
 
 /** Classify a turn's reasoning effort for sampling compatibility & refusal caching. */
 export function samplingEffortClass(effort: unknown): SamplingEffortClass {
@@ -46,7 +33,7 @@ export function isOpenAIReasoningModel(modelId: string): boolean {
 }
 
 /** True when the provider destination runs OpenAI's reasoning sampling rules (OpenAI, Azure, Copilot). */
-export function appliesOpenAIReasoningSamplingRules(
+function appliesOpenAIReasoningSamplingRules(
   provider: Pick<OcxProviderConfig, "adapter" | "baseUrl">,
 ): boolean {
   if (provider.adapter === "azure-openai") return true;
@@ -64,12 +51,8 @@ export function appliesOpenAIReasoningSamplingRules(
     || host.endsWith(".cognitiveservices.azure.com");
 }
 
-/**
- * Whether `modelId` accepts sampling parameters when `reasoning_effort` is omitted upstream.
- * Determined from model identity rather than configured Codex-visible `reasoningEfforts` ladders,
- * since an advertised picker subset does not activate upstream reasoning when the field is omitted.
- */
-export function openAIReasoningModelSupportsNoneEffort(modelId: string): boolean {
+/** Whether `modelId` accepts sampling parameters when `reasoning_effort` is omitted upstream. */
+function openAIReasoningModelSupportsNoneEffort(modelId: string): boolean {
   const base = modelId.trim().toLowerCase().replace(/-\d{4}-\d{2}-\d{2}$/, "");
   return DEFAULT_NONE_CAPABLE_MODELS.has(base);
 }
@@ -102,11 +85,9 @@ const ONLY_DEFAULT_SAMPLING_RE =
   /\\?['"`](temperature|top_p)\\?['"`]\s+does not support\b.{0,120}?\bonly the default\b/gi;
 
 /**
- * Identify sampling fields (`temperature` / `top_p`) refused by an upstream HTTP 400 body,
- * including both "Unsupported parameter" and OpenAI's "does not support ... Only the default"
- * wording (while leaving out-of-range value errors untouched). On OpenAI reasoning models,
- * refusing either field expands to drop both carried sampling fields so a retry cannot 400
- * a second time on the sibling parameter.
+ * Identify sampling fields (`temperature` / `top_p`) refused by an upstream HTTP 400 body, including
+ * both "Unsupported parameter" and OpenAI's "does not support ... Only the default" wording (while
+ * leaving out-of-range value errors untouched).
  */
 export function detectRefusedSamplingFields(
   status: number,

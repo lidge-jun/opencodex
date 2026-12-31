@@ -28,7 +28,7 @@ effective account value so the dashboard drain marker matches runtime.
 preserves focus while a write is pending, and reconciles the draft to the persisted override after
 acceptance or rejection. Internal keyboard focus movement does not commit a dirty draft; leaving
 the control group does. An unrelated global refresh does not overwrite a dirty custom draft.
-Mounted coverage lives in `gui/tests/codex-account-pool-pinned-badge.test.tsx`.
+Mounted coverage lives in gui/tests/codex-account-pool-pinned-badge.test.tsx.
 
 ## Credits after the usage limit
 
@@ -69,9 +69,9 @@ may, on when all may, matching the quota auto-refresh control), and one switch p
 that card's "⋯" disclosure (the main card gets the same disclosure for it). Clicking the global
 switch from off or mixed allows every account; from on it clears them all. `CreditsOnBadge`
 marks an account allowed to spend, independent of the display switch, which still never changes
-routing. Coverage: `tests/codex-integration/codex-credits-after-limit.test.ts`,
-`tests/codex-integration/codex-credits-after-limit-main.test.ts` and
-`gui/tests/codex-credit-spend.test.tsx`.
+routing. Coverage: tests/codex-integration/codex-credits-after-limit.test.ts,
+tests/codex-integration/codex-credits-after-limit-main.test.ts and
+gui/tests/codex-credit-spend.test.tsx.
 
 
 ## Hard-lock fallback routing
@@ -87,7 +87,7 @@ protects:
   scoped-cooldown rules. An empty eligible list permits fallback; the lock excludes the main
   account from that list itself. Ultra Fast requests additionally require the sibling's roster
   grant, operator allowlist and usage window eligibility; ordinary requests retain their existing
-  model entitlement rules. Coverage: `tests/codex-integration/codex-ultrafast-hard-lock-interplay.test.ts`.
+  model entitlement rules. Coverage: tests/codex-integration/codex-ultrafast-hard-lock-interplay.test.ts.
 - Direct does not consult stored Pool accounts. Fallback applies only when the original source
   route's credential ownership selects stored-main substitution, or the caller's bearer and
   effective workspace match the currently observed main credential. Caller-owned checks wait
@@ -148,7 +148,7 @@ combo), so identity, ciphertext stripping and the credential-domain rewrite foll
 cross-provider compaction path, and `requestedModel` logs the conversation's own selector. A pre-turn
 compaction after a native-to-routed switch with no earlier routed turn on that thread is not inferred: it
 keeps the `usage_limit_reached` refusal, which current Codex clients retry on the newly selected model.
-Coverage: `tests/codex-integration/main-account-hard-lock-side-reroute.test.ts`.
+Coverage: tests/codex-integration/main-account-hard-lock-side-reroute.test.ts.
 
 The same reroute covers an auto-review request (`x-openai-subagent: guardian` or `thread_source:
 "guardian_review"`), a review or compact maintenance agent (`x-openai-subagent: review | compact`) and a
@@ -165,7 +165,7 @@ of the injected subagent roster guidance (`subagentModels`, `subagentModelFallba
 non-main account always stay) for a routed request while the lock blocks, so agents pick
 routed children; a routed child's own turns record `routed` for its thread. A native
 `default_subagent_model` the operator configured stays unchanged. Coverage:
-`tests/codex-integration/main-account-hard-lock-side-reroute-subagents.test.ts`.
+tests/codex-integration/main-account-hard-lock-side-reroute-subagents.test.ts.
 
 Codex's built-in web search (`/v1/alpha/search`) copies bytes to the ChatGPT search endpoint whenever a
 forward provider exists, so the lock refuses it too. `src/server/hard-lock-search.ts` runs when that relay
@@ -175,22 +175,22 @@ a ready non-OpenAI `webSearchSidecar` backend, the search is served by that back
 alpha-search fallback (never a backend the operator did not name). Otherwise the refusal stays. The search
 request carries a copy of its turn's user metadata, so this path only reads provenance and never records a
 selection. The vision sidecar's backend is explicit as well and has no named alternative when `openai` is
-chosen, so it keeps the lock behavior. Coverage: `tests/codex-integration/main-account-hard-lock-side-reroute-search.test.ts`.
+chosen, so it keeps the lock behavior. Coverage: tests/codex-integration/main-account-hard-lock-side-reroute-search.test.ts.
 
 The dashboard row mirrors the shadow-call row: the model pick, the effort and the switch each
 save immediately, and the switch writes `enabled: false` — a remembered pause that keeps the
 model — rather than clearing it. Settings projection and writes live beside the hard-lock keys in
 `src/server/management/config-routes.ts`; `null` clears the section. Coverage:
-`tests/codex-integration/main-account-hard-lock-fallback-routing.test.ts` and the fallback cases in
-`tests/config/settings-main-account-hard-lock.test.ts` plus
-`gui/tests/main-account-hard-lock-setting.test.tsx`. Startup-binding rechecks are covered by
-`tests/codex-integration/main-account-policy-binding-wait.test.ts`.
+tests/codex-integration/main-account-hard-lock-fallback-routing.test.ts and the fallback cases in
+tests/config/settings-main-account-hard-lock.test.ts plus
+gui/tests/main-account-hard-lock-setting.test.tsx. Startup-binding rechecks are covered by
+tests/codex-integration/main-account-policy-binding-wait.test.ts.
 
 ## Stored-account authentication policy
 
-Exact pool selectors also honor the credits-after-limit policy. `pool-credit-policy.ts` reads cached usage and configured plan metadata without credential I/O. Authentication checks before and after credential acquisition; provider overrides, materialization and recovery rechecks retain the live policy privately by context identity. `createCodexAuthDispatchGuard` rechecks live credit policy at HTTP and Responses WebSocket dispatch after pacing or retry backoff, alongside the independent Reserve guard. A policy refusal releases unused probes and never quarantines a valid credential. Coverage: `tests/codex-integration/codex-pool-credit-policy.test.ts`.
+Exact pool selectors also honor the credits-after-limit policy. `pool-credit-policy.ts` reads cached usage and configured plan metadata without credential I/O. Authentication checks before and after credential acquisition; provider overrides, materialization and recovery rechecks retain the live policy privately by context identity. `createCodexAuthDispatchGuard` rechecks live credit policy at HTTP and Responses WebSocket dispatch after pacing or retry backoff, alongside the independent Reserve guard. A policy refusal releases unused probes and never quarantines a valid credential. Coverage: tests/codex-integration/codex-pool-credit-policy.test.ts.
 
-`src/providers/openai-sidecar-credit.ts` carries the resolved stored-account policy into direct vision and search sends. Every physical helper send, including reset and 429 replays, rechecks the live policy before contacting the provider. The alpha/search relay uses the same callback and returns a reset-bound 429 on refusal. Optional helpers return a policy error without recording a connection failure; an unused probe is released. Caller-owned Direct authentication and native-main policy remain separate. Coverage: `tests/codex-integration/codex-sidecar-credit-policy.test.ts`.
+`src/providers/openai-sidecar-credit.ts` carries the resolved stored-account policy into direct vision and search sends. Every physical helper send, including reset and 429 replays, rechecks the live policy before contacting the provider. The alpha/search relay uses the same callback and returns a reset-bound 429 on refusal. Optional helpers return a policy error without recording a connection failure; an unused probe is released. Caller-owned Direct authentication and native-main policy remain separate. Coverage: tests/codex-integration/codex-sidecar-credit-policy.test.ts.
 ## Pool-only policy (#7410)
 
 `codexPool.poolOnly` (default off) keeps automatic Pool resolution off native main. The single decision is
@@ -206,7 +206,7 @@ check, and refuses with `CodexPoolAuthenticationError` if any selector still nam
 `fixedAccount` main-pool context pass `explicitAccountSelector`. `src/sidecar/auth.ts` (web-search and vision login presence)
 gets no opt-out, so main alone counts as no Codex login under the policy. Paused, duplicate-main, entitlement and cooldown checks are
 unchanged, and the policy never makes an ineligible stored account usable. Coverage:
-`tests/codex-integration/codex-pool-only-policy.test.ts`; `tests/codex-integration/codex-pool-caller-fallback-policy.test.ts`
+tests/codex-integration/codex-pool-only-policy.test.ts; tests/codex-integration/codex-pool-caller-fallback-policy.test.ts
 keeps the default-mode fallbacks.
 ## Hard-lock refusal read
 
@@ -232,8 +232,8 @@ observed main credential and its `MainQuotaDispatch` proof is still live, which 
 that advance the mutation epoch before the observed credential changes, and it takes a quota dispatch sequence so a response
 older than a published dispatch never overwrites it. Publishing an older sequence does not move that fence backwards. A Team response that reports credits without an amount uses the same workspace-balance fill as the main probe, then rechecks those fences before publishing. If that response omits its plan, the fill uses the plan on this bearer or the plan already published in this process, and does not read the login file. That fallback plan is not copied into the object quota parsing reads. An explicit plan in the response is left unchanged. An explicit stored-account selection is proxy-owned whatever bearer
 arrived. Coverage:
-`tests/codex-integration/main-account-hard-lock-refusal-read.test.ts` and the startup restore cases in
-`tests/codex-integration/main-account-hard-lock-auth.test.ts`.
+tests/codex-integration/main-account-hard-lock-refusal-read.test.ts and the startup restore cases in
+tests/codex-integration/main-account-hard-lock-auth.test.ts.
 
 ## Main-account hard lock
 
@@ -286,10 +286,10 @@ observations can still reach the limit.
 - Invalid hand-edited lock settings (non-boolean flag, thresholds outside 80-100 or reversed) are reported in load
   diagnostics and as `mainAccountHardLock.configIssues` in `GET /api/settings` instead of silently reverting.
 
-Coverage: `tests/codex-integration/main-account-hard-lock-release.test.ts`, `main-account-hard-lock-override.test.ts`,
+Coverage: tests/codex-integration/main-account-hard-lock-release.test.ts, `main-account-hard-lock-override.test.ts`,
 `main-account-hard-lock-release-recovery.test.ts`, `main-account-hard-lock-fallback-fresh-read.test.ts`,
 `main-account-unlock-credits.test.ts` and
-`tests/config/main-account-hard-lock-config-issues.test.ts`.
+tests/config/main-account-hard-lock-config-issues.test.ts.
 ## Hard-lock refusal presentation
 
 The main-account hard-lock refusal reports the blocking windows and their observed usage, thresholds and reset times without account identifiers. A missing reset receives a 60-second retry hint without a predicted reset. The request mode determines the available remedies, and a fresh refusal-time usage read updates the reported windows. Messages clients receive the same local guidance as an Anthropic `rate_limit_error`; Responses clients receive `usage_limit_reached`. An in-process marker identifies the final refusal in request logs; the Responses body logger records it on EOF, leaving cancellation and read failures to their own outcomes.

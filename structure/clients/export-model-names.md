@@ -119,10 +119,10 @@ drop bare native rows in Direct mode while keeping account-qualified ones,
 while the roster itself still exports bare rows for clients that select their
 own credential. When `providers.openai` is disabled or absent, every native row
 (bare and account-qualified alike) is omitted. The OpenCode-specific document builder and its Direct-mode filter live in `src/clients/config-export/opencode.ts`; that filter is separate from the shared `namedExportContext` check. Coverage:
-`tests/server/management-model-roster.test.ts` (the roster, both account modes
-and an absent provider), `tests/providers/opencode-cli.test.ts` (the launcher's
+tests/server/management-model-roster.test.ts (the roster, both account modes
+and an absent provider), tests/providers/opencode-cli.test.ts (the launcher's
 slug selection and proxy-row catalog, including account-qualified and Fast rows)
-and `tests/config/client-config-export.test.ts` (all exported clients in Direct
+and tests/config/client-config-export.test.ts (all exported clients in Direct
 and Pool modes, plus HTTP-layer `resolveResponsesCodexAuth` resolution across
 loopback, dedicated proxy header, proxy bearer admission, and distinct caller
 Codex JWT credentials).
@@ -145,10 +145,10 @@ rules; it never connects the client.
 
 ## Verification
 
-- `tests/clients/client-export-model-names.test.ts`: exact issue-fixture keys,
+- tests/clients/client-export-model-names.test.ts: exact issue-fixture keys,
   router identity, collision/unsafe fallback, unchanged defaults and client scope.
-- `tests/clients/integrations-model-names.test.ts`: mode persistence, omission,
+- tests/clients/integrations-model-names.test.ts: mode persistence, omission,
   rename/removal, idempotence, foreign edits, policy-only transactions and undo.
-- `tests/server/management-export-model-names.test.ts`: request validation,
+- tests/server/management-export-model-names.test.ts: request validation,
   passive preview and managed API intent.
-- `tests/cli/cli-export-model-names.test.ts`: flag admission and forwarding.
+- tests/cli/cli-export-model-names.test.ts: flag admission and forwarding.

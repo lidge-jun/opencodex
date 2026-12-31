@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, useLayoutEffect, useState, type ReactNode } from "react";
 import type { Root } from "react-dom/client";
 import { en } from "../src/i18n/en";
@@ -8,35 +8,19 @@ import { DashboardSidecarPanels } from "../src/pages/dashboard-overview-sections
 import { ClaudeCodeSettingsCard } from "../src/pages/claude-code-sections";
 import { claudeCodeSaveBody } from "../src/pages/claude-code-save";
 import type { ClaudeCodeState } from "../src/pages/claude-code-types";
-import { mergeSidecarSetting, sidecarPatchForSave, type SidecarData, type SidecarPatch } from "../src/pages/dashboard-shared";
+import { mergeSidecarSetting, sidecarPatchForSave, type SidecarData, type SidecarPatch } from "../src/pages/dashboard-settings";
 import type { useDashboardData } from "../src/pages/use-dashboard-data";
 
-const globals = ["document", "window", "navigator", "localStorage", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previousGlobals: Record<(typeof globals)[number], PropertyDescriptor | undefined>;
-let testWindow: Window;
+let dom: DomHarness;
 let root: Root | undefined;
 let host: HTMLDivElement;
 beforeEach(() => {
-  previousGlobals = Object.fromEntries(globals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)])) as typeof previousGlobals;
-  testWindow = new Window({ url: "http://localhost/" });
-  Object.defineProperty(testWindow.navigator, "language", { configurable: true, value: "en-US" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document }, window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator }, localStorage: { configurable: true, value: testWindow.localStorage },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true, writable: true },
-  });
-  host = document.createElement("div"); document.body.append(host);
+  dom = installDom({ navigatorLanguage: "en-US", createHost: true });
+  host = dom.host;
 });
 afterEach(async () => {
-  try { if (root) await act(async () => { root!.unmount(); }); }
-  finally {
-    root = undefined; testWindow.close();
-    for (const key of globals) {
-      const descriptor = previousGlobals[key];
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-      else Reflect.deleteProperty(globalThis, key);
-    }
-  }
+  await dom.teardown(root);
+  root = undefined;
 });
 async function mount(element: ReactNode) {
   const { createRoot } = await import("react-dom/client");

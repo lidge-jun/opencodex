@@ -1,13 +1,7 @@
-/**
- * StorageWorkspace - rail + main workspace for the Storage tab, mirroring the
- * Providers workspace DNA. Left rail lists buckets sorted by size; the main pane
- * shows either the overview (totals + largest files across buckets) or a
- * per-bucket detail view.
- */
 /* eslint-disable react-refresh/only-export-components -- bucket label helper co-locates with the rail rows */
 import { useMemo, useState } from "react";
 import { IconChevron, IconHardDrive } from "../../icons";
-import { useT, type TFn, type TKey, type Locale } from "../../i18n/shared";
+import { useT, type TFn, type TKey, type Locale } from "../../i18n/translation-context";
 import { logGuardLabel } from "../../i18n/log-guard-labels";
 import { logGuardOperationLabel } from "../../i18n/log-guard-operation-labels";
 import {
@@ -17,12 +11,12 @@ import {
 } from "../../i18n/log-guard-state-labels";
 import { formatBytes } from "../../format-bytes";
 
-export interface StorageLargestEntry {
+interface StorageLargestEntry {
   path: string;
   bytes: number;
 }
 
-export interface StorageBucket {
+interface StorageBucket {
   key: string;
   label: string;
   bytes: number;
@@ -41,13 +35,13 @@ type LogGuardSchema =
   | { state: "unreadable"; reason: "database_unreadable" }
   | { state: "unsupported"; reason: "unknown_schema" };
 
-export interface CodexLogGuardProtection {
+interface CodexLogGuardProtection {
   desiredMode: "off" | "compat" | "quiet";
   observedMode: "off" | "compat" | "quiet" | "collision";
   state: "off" | "active" | "drifted" | "unsupported" | "unknown";
 }
 
-export interface CodexLogGuardReport {
+interface CodexLogGuardReport {
   generatedAt: number;
   externalSqliteHome: boolean;
   snapshot: "checkpointed";
@@ -87,7 +81,7 @@ export interface StorageReport {
   error?: string;
 }
 
-export type CodexLogGuardAction =
+type CodexLogGuardAction =
   | { action: "protect"; mode: "compat" | "quiet" }
   | { action: "unprotect" }
   | { action: "repair" }
@@ -104,7 +98,7 @@ const BUCKET_TKEYS: Record<string, TKey> = {
   other: "storage.bucket.other",
 };
 
-export function bucketLabel(bucket: StorageBucket, t: TFn): string {
+function bucketLabel(bucket: StorageBucket, t: TFn): string {
   const tkey = BUCKET_TKEYS[bucket.key];
   return tkey ? t(tkey) : bucket.label;
 }
@@ -128,11 +122,6 @@ function mutationErrorLabel(locale: Locale, code: unknown): string {
     case "trigger_collision": return logGuardLabel(locale, "error.trigger_collision");
     case "unsafe_path": return logGuardOperationLabel(locale, "error.unsafe_path");
     case "database_error": return logGuardOperationLabel(locale, "error.database_error");
-    // Two distinct situations that previously collapsed into the generic
-    // message: an unsupported auto-vacuum configuration (nothing can be
-    // reclaimed without a full rebuild) versus a failed integrity check
-    // (the database itself is suspect). A user cannot act on "something
-    // went wrong".
     case "auto_vacuum_not_incremental": return logGuardOperationLabel(locale, "error.auto_vacuum_not_incremental");
     case "integrity_check_failed": return logGuardOperationLabel(locale, "error.integrity_check_failed");
     case "config_write_failed": return logGuardLabel(locale, "error.config_write_failed");
@@ -330,11 +319,6 @@ function CodexLogGuardPanel({
       )}
 
       {compaction && (
-        // Rendered OUTSIDE `reclaimAvailable` on purpose. A fully successful
-        // compaction drives reclaimableBytes to 0, which retires the reclaim
-        // section — so nesting the result inside it hid the outcome in exactly
-        // the best case. The POST's own result is also shown when the follow-up
-        // status refresh fails, since the mutation had already succeeded.
         <div className="stw-section">
           <p className="stw-kv-mono" role="status" data-testid="log-guard-compact-result">{compaction}</p>
         </div>
@@ -365,7 +349,7 @@ function CodexLogGuardUnavailablePanel({ locale, t }: { locale: Locale; t: TFn }
   );
 }
 
-export interface StorageWorkspaceProps {
+interface StorageWorkspaceProps {
   report: StorageReport;
   locale: Locale;
   apiBase?: string;
@@ -383,12 +367,6 @@ type GenerationScopedError = {
   message: string;
 };
 
-/**
- * The compaction POST's own report. Kept separately from the periodic status
- * refresh: the mutation already succeeded, so its outcome must survive even if
- * the follow-up GET fails. Without this, a successful compact whose refresh
- * failed showed the user nothing and invited them to run it again.
- */
 type GenerationScopedCompaction = {
   generation: number;
   summary: string;
@@ -467,11 +445,6 @@ export default function StorageWorkspace({
           return;
         }
         if (action.action === "compact") {
-          // Read the POST's own report FIRST. It is the authoritative record of
-          // what this mutation reclaimed; discarding it meant a successful
-          // compaction whose refresh then failed showed the user nothing at all,
-          // hiding pagesReclaimed/complete/stopReason and inviting them to
-          // repeat a mutation that already worked.
           const posted = await response.json().catch(() => null) as {
             report?: {
               pagesReclaimed?: number;
@@ -483,19 +456,11 @@ export default function StorageWorkspace({
           } | null;
           const postedReport = posted?.report;
           if (postedReport) {
-            // Both figures are shown because they answer different questions: an
-            // incremental vacuum can return pages to the free list without the
-            // file shrinking, so "logical > 0, physical 0" is normal progress
-            // rather than a failed run.
             const logical = formatBytes(postedReport.logicalBytesReclaimed ?? 0, locale);
             const physical = formatBytes(postedReport.physicalDatabaseBytesReclaimed ?? 0, locale);
             const state = postedReport.complete
               ? logGuardLabel(locale, "compactComplete")
               : logGuardLabel(locale, "compactPartial");
-            // stopReason is what distinguishes page_budget from no_progress from
-            // busy, and pagesReclaimed is the unit the budget is actually spent
-            // in. Reporting only bytes left a partial run indistinguishable from
-            // any other partial run.
             const pages = postedReport.pagesReclaimed ?? 0;
             const reason = !postedReport.complete && postedReport.stopReason
               ? ` (${postedReport.stopReason})`

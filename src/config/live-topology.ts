@@ -11,7 +11,6 @@ function snapshot(config: OcxConfig): Record<string, unknown> {
     .map(key => [key, structuredClone(record[key])]));
 }
 
-/** Track actual active values independently of the desired config last persisted. */
 export function captureLiveTopologyBaseline(config: OcxConfig): void {
   baselines.set(config, snapshot(config));
 }
@@ -23,7 +22,6 @@ export function withLiveTopologyBaseline(config: OcxConfig, baseline: OcxConfig)
   return Object.assign(merged, baselines.get(config));
 }
 
-/** Merge desired next-start settings without mutating active values. */
 export function projectLiveTopology(
   config: OcxConfig, persisted: OcxConfig,
   mergeRecord: (live: Record<string, unknown>, baseline: Record<string, unknown>, disk: Record<string, unknown>, skipped: ReadonlySet<string>) => void,

@@ -1,4 +1,4 @@
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { LoginHint } from "./login-url-block";
 import type { BrowserLaunch } from "../oauth-browser-launch";
 import type { StatusTone } from "./add-codex-account-reducer";

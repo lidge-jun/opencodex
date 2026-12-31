@@ -1,7 +1,7 @@
-import { useI18n } from "../i18n/shared";
+import { useI18n } from "../i18n/translation-context";
 import { card, cardHint, cardTitle } from "../components/v2-logs/classes";
-import type { ClaudeInboundEntry } from "./debug-shared";
-import { formatClaudeInboundTime } from "./debug-shared";
+import type { ClaudeInboundEntry } from "./debug-streams";
+import { formatClaudeInboundTime } from "./debug-streams";
 
 export function DebugClaudeInboundPanel({ entries }: { entries: ClaudeInboundEntry[] }) {
   const { t } = useI18n();

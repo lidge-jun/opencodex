@@ -1,14 +1,3 @@
-/**
- * With the operator opt-out saved, the Antigravity ACP provider refuses turns that no person drives
- * (plan 080). The spawn requests
- * here carry `x-openai-subagent: collab_spawn` and never `x-codex-parent-thread-id`: Codex labels
- * them spawned threads, which the policy refuses, and the typed fallback fact recorded where a
- * fallback is selected (ordinary site and agent-task-recovery site) is a second, independent
- * refusal. A Codex memory turn is labelled by Codex and refused the same way. A JEV combo's
- * decision call carries no conversation headers and is not a combo member, so its own
- * internal-decision fact is what refuses it.
- * No CLI is started: the binary path points nowhere, so a spawn would surface a different error.
- */
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";

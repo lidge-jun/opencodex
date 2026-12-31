@@ -1,8 +1,7 @@
 /**
- * The sign-in in progress for one account label (./relogin.ts), as a private file beside the profiles.
- *
- * It names the process that runs the sign-in. Its id also names the private directory a named account signs in to,
- * so whoever drops the ticket of a process that was killed can remove the credential it may have left there.
+ * The sign-in in progress for one account label (./relogin.ts), as a private file beside the
+ * profiles. Its id also names the private directory a named account signs in to, so whoever drops the
+ * ticket of a process that was killed can remove the credential it may have left there.
  */
 import { lstatSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -11,7 +10,7 @@ import { observeRecordedHolder, ownerScope, samePidSpace, type RecordedHolder } 
 /** How long a process that cannot be inspected, for example after the host was renamed, still holds its label. */
 const UNKNOWN_HOLD_MS = 60 * 60_000;
 
-export interface ReloginTicket {
+interface ReloginTicket {
   id: string;
   /** The process that runs the sign-in. Absent while the Terminal is still opening. */
   holder?: RecordedHolder;

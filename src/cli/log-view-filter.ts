@@ -7,7 +7,7 @@ import { CliUsageError, printData, runCliAction, takeFlag, takeOptionWithSyntax 
 import { ObservationError, withObserveStream, type ObserveStreamDeps } from "./observe-stream";
 
 type LogRow = Record<string, unknown>;
-export interface LogViewFilterDeps extends ObserveStreamDeps { now?: () => number }
+interface LogViewFilterDeps extends ObserveStreamDeps { now?: () => number }
 const MAX_WINDOW = 2000;
 const WINDOWS = { all: undefined, "15m": 15 * 60_000, "1h": 60 * 60_000, "24h": 24 * 60 * 60_000 };
 

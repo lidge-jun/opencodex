@@ -1,31 +1,3 @@
-/**
- * prompt-layers.ts — the Codex prompt-layer surface in `$CODEX_HOME/config.toml`.
- *
- * Scope boundary: this module owns the five `include_*` prompt toggles and the
- * generated `developer_instructions` projection. It is a SIBLING of
- * `features.ts`, not an extension of it: that module's header explicitly forbids
- * broadening itself past `multi_agent_v2`, so the technique is copied here
- * rather than the file being widened.
- *
- * Two design decisions are load-bearing and were forced by an adversarial audit
- * (devlog/_plan/260802_codex_set_prompt_composer/):
- *
- * 1. NO USER PROSE IS PARSED BACK OUT OF TOML. Custom layers live in
- *    `opencodex-prompt.json`, which we own outright; config.toml receives a
- *    write-only projection of the enabled subset. Layer identity never has to
- *    survive a round trip through a TOML parser.
- *
- * 2. NO TOML LIBRARY IS USED TO VERIFY WHAT WE WROTE. Measured on Bun 1.3.14,
- *    `Bun.TOML.parse` transposes `\t` and `\f`, rejects `\u0007`, and does not
- *    trim the newline after an opening `'''`. Codex parses with Rust
- *    `toml_edit`, so verifying through a JS parser could report success on a
- *    file Codex reads differently. Instead the accepted character set is
- *    restricted until escaping is total under three rules, and verification is
- *    a byte comparison.
- *
- * CODEX_HOME is resolved at CALL time (the `features.ts:58-67` pattern) so tests
- * can point fixtures via env or an explicit path.
- */
 import { existsSync, readdirSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { createHash, randomBytes } from "node:crypto";
@@ -48,26 +20,21 @@ import { release, stillHeld, tryAcquire } from "./prompt-lock";
 import { configWriteLockFailureMessage, withConfigWriteLockHeld, publishConfigWrite, publishConfigWriteTarget, watchConfigWriteTargets, type LockHandle } from "./config-write-lock";
 import { settleCodexChangeBeforeEdit } from "./change-record";
 
-// ---------------------------------------------------------------------------
-// Inventory — ONE definition, consumed by the route and the GUI alike.
-// Classes are the five in devlog 001 §4; the partition is total and disjoint.
-// ---------------------------------------------------------------------------
-
-export type LayerClass =
+type LayerClass =
   | "base"
   | "config-toggle"
   | "feature-gated"
   | "runtime-conditional"
   | "extension-unknown";
 
-export type ToggleId =
+type ToggleId =
   | "permissions"
   | "collaboration"
   | "environment"
   | "apps"
   | "skills";
 
-export interface LayerDescriptor {
+interface LayerDescriptor {
   id: string;
   class: LayerClass;
   /** config key for config-toggle and feature-gated rows; null otherwise */
@@ -78,16 +45,6 @@ export interface LayerDescriptor {
   order: number | null;
 }
 
-/**
- * Assembly order per `core/src/session/world_state.rs`. `base-instructions` is
- * NOT a world-state section — it travels in the Responses `instructions` field
- * — so it carries order 0 and sits ahead of the rest.
- *
- * `plugins` is `runtime-conditional`, not feature-gated: `core/src/mcp.rs:200`
- * computes `selected_plugin_available || !capability_summaries().is_empty()`,
- * so `[features] plugins` influences the right operand but does not gate
- * emission.
- */
 export const LAYER_INVENTORY: readonly LayerDescriptor[] = Object.freeze([
   { id: "base-instructions", class: "base", key: null, default: null, order: 0 },
   { id: "model-switch", class: "runtime-conditional", key: null, default: null, order: 1 },
@@ -104,23 +61,6 @@ export const LAYER_INVENTORY: readonly LayerDescriptor[] = Object.freeze([
   { id: "tools", class: "feature-gated", key: "features.deferred_tool_world_state", default: false, order: 12 },
   { id: "skills", class: "config-toggle", key: "skills.include_instructions", default: true, order: 13 },
   { id: "multi-agent-mode", class: "feature-gated", key: "features.multi_agent_v2.enabled", default: false, order: 14 },
-  /**
-   * Commit and pull-request attribution, contributed by `ext/git-attribution` rather
-   * than by a world_state.rs section — which is why it is absent from the order list
-   * above and carries `order: null`: it registers through
-   * `extensions.context_contributors()` (`core/src/session/world_state.rs:64-66`),
-   * whose position is registration-order dependent.
-   *
-   * `runtime-conditional`, NOT feature-gated. `ext/git-attribution/src/lib.rs:33-80`
-   * resolves enablement from the AUTH SERVER via `resolve_attribution_policy`, caches
-   * it on the thread store, and falls back to disabled when the lookup fails.
-   * `features/src/lib.rs:277` records the old config flag as removed, so there is no
-   * key for this GUI to write and nothing in [features] to point a user at.
-   *
-   * Both states emit text: enabled sends the `Co-authored-by: Codex` trailer plus the
-   * `Generated with Codex.` PR marker, disabled sends an explicit countermand. So the
-   * row's condition line must name the policy rather than claiming "always on".
-   */
   { id: "git-attribution", class: "runtime-conditional", key: null, default: null, order: null },
 ] as const);
 
@@ -144,16 +84,12 @@ export function isToggleId(value: string): value is ToggleId {
   return Object.prototype.hasOwnProperty.call(TOGGLE_KEYS, value);
 }
 
-export { activeConfigPath, activeStorePath, activeBaseVariantDir } from "./prompt-layers/paths";
 export type { Paths } from "./prompt-layers/paths";
-export { computeRevision, readFileBytes } from "./prompt-layers/revision";
+export { computeRevision } from "./prompt-layers/revision";
 export { normalizeBody, findInvalidCharacter, encodeBasicString, decodeBasicString } from "./prompt-layers/encoding";
-export type { CharacterFinding } from "./prompt-layers/encoding";
 export { inspectOwnership } from "./prompt-layers/toml-read";
-export type { Ownership } from "./prompt-layers/toml-read";
-
 import { activeConfigPath, activeStorePath, activeBaseVariantDir, journalPathFor, lockPathFor, type Paths } from "./prompt-layers/paths";
-import { readFileOrNull, computeRevision, updateFingerprintField } from "./prompt-layers/revision";
+import { readConfigOrNull, readFileOrNull, computeRevision, updateFingerprintField } from "./prompt-layers/revision";
 import { normalizeBody, findInvalidCharacter, decodeBasicString, decodeTomlBasicString } from "./prompt-layers/encoding";
 import { rootArrayEntries, hasRootKey, rootLines, rootValue, scopedBool, scopedRootLines, inspectOwnership } from "./prompt-layers/toml-read";
 import {
@@ -170,16 +106,9 @@ import { clientWriteRefusal } from "../features/kill-switches";
  */
 const PROBE_INSTRUCTION_FILES = ["AGENTS.override.md", "AGENTS.md"] as const;
 
-/**
- * The project-document filenames Codex would look for in a given home, in its own
- * order: the two built-ins first, then whatever `project_doc_fallback_filenames`
- * adds, de-duplicated (`core/src/agents_md.rs` `candidate_filenames`).
- *
- * Read from config rather than hard-coded, because a user who configures
- * `TEAM.md` renders TEAM.md, and a fingerprint that only knew about AGENTS.md
- * would let an edit to it pass unnoticed.
- *
- */
+// The project-document filenames Codex would look for in a given home, in its own order: the two
+// built-ins first, then whatever `project_doc_fallback_filenames` adds, de-duplicated
+// (`core/src/agents_md.rs` `candidate_filenames`).
 function probeInstructionFilenames(configBytes: string | null): string[] {
   const names: string[] = [...PROBE_INSTRUCTION_FILES];
   for (const entry of rootArrayEntries(configBytes, "project_doc_fallback_filenames")) {
@@ -192,22 +121,7 @@ function probeInstructionFilenames(configBytes: string | null): string[] {
   return names;
 }
 
-
-/**
- * The directories Codex would look in for a project document, given the home the
- * probe runs in.
- *
- * Upstream finds the nearest ancestor holding a `project_root_markers` entry
- * (default `.git`) and then searches every directory from that root down to the cwd,
- * inclusive; with no such ancestor it searches the cwd alone
- * (`core/src/agents_md.rs` `agents_md_paths`).
- *
- * This was originally written off as unreachable on the grounds that the probe runs
- * in CODEX_HOME with no checkout around it. That was wrong, and a review round caught
- * it: `~/.codex` inside a dotfiles repository is an ordinary setup, and there the
- * walk finds real documents. The walk is cheap — a bounded number of `existsSync`
- * calls beside a subprocess spawn — so it is performed rather than assumed away.
- */
+/** The directories Codex would look in for a project document, given the home the probe runs in. */
 function probeProjectDocDirs(home: string, configBytes: string | null): string[] {
   const markers = projectRootMarkers(configBytes);
   // An explicitly empty array disables root detection upstream, which is not the same
@@ -292,21 +206,16 @@ export function composeProjection(layers: readonly CustomLayer[]): string {
 // Snapshot
 // ---------------------------------------------------------------------------
 
-export interface ToggleState {
+interface ToggleState {
   id: ToggleId;
   key: string;
   /** null = the key is absent from the user file */
   userFileValue: boolean | null;
-  /**
-   * userFileValue ?? default. NOT the resolved Codex value: opencodex reads one
-   * of the eight config layers, so it reports this file's value under a name
-   * that says as much.
-   */
   defaultedUserValue: boolean;
   default: boolean;
 }
 
-export type Drift =
+type Drift =
   | "journal-present"
   | "projection-stale"
   | "store-missing"
@@ -314,29 +223,14 @@ export type Drift =
   | null;
 
 /** One authored base-prompt variant. `default` is never represented here. */
-export interface BaseVariant {
+interface BaseVariant {
   id: string;
   title: string;
   body: string;
   bytes: number;
 }
 
-/**
- * Which base prompt is in force. THREE values, not two.
- *
- * - `default` — `model_instructions_file` is absent, so Codex uses its own base prompt.
- *   This is the absence of a key, not a body we store: there is nothing to edit and
- *   nothing to delete, which is what makes the default structurally immutable rather
- *   than merely guarded.
- * - a variant id — the key points inside our own variant directory.
- * - `external` — the key is set and points somewhere else.
- *
- * The third value is load-bearing and an audit forced it. Collapsing it into `default`
- * would have shown a user "Codex's own base prompt" while their base prompt was in fact
- * replaced by a file they had set by hand. The panel already ships a notice for that
- * state in ten locales; this keeps reporting it instead of overwriting a key we do not
- * own.
- */
+/** Which base prompt is in force. */
 export type BaseSelection = { kind: "default" } | { kind: "variant"; id: string } | { kind: "external"; path: string };
 
 export interface PromptLayerSnapshot {
@@ -397,14 +291,7 @@ function readModelInstructionsFile(configBytes: string | null): string | null {
 /** Variant ids are ours to generate, so they stay in one narrow shape. */
 const BASE_VARIANT_ID = /^[a-z0-9]{6}$/;
 
-/**
- * The variant files on disk, newest-id-last so the picker order is stable.
- *
- * `default.md` is SKIPPED rather than read: `default` names the absence of a key, so a
- * file claiming that id would appear as a fourth variant whose selection could never be
- * expressed. Anything not matching our own id shape is skipped for the same reason - we
- * only report what we could also write.
- */
+/** The variant files on disk, newest-id-last so the picker order is stable. */
 export function readBaseVariants(opts?: Paths): BaseVariant[] {
   const dir = activeBaseVariantDir(opts);
   let names: string[];
@@ -437,14 +324,7 @@ export function readBaseVariants(opts?: Paths): BaseVariant[] {
   return out;
 }
 
-/**
- * Resolve which base prompt is in force, given the config bytes and the variants.
- *
- * Comparison is by RESOLVED path: `~/.codex/opencodex-prompt-base/abc123.md` and an
- * absolute spelling of the same file are the same selection, and treating them as
- * different would report `external` for a variant we wrote ourselves.
- */
-export function resolveBaseSelection(
+function resolveBaseSelection(
   configBytes: string | null,
   variants: readonly BaseVariant[],
   opts?: Paths,
@@ -474,7 +354,7 @@ export function readPromptLayers(opts?: Paths): PromptLayerSnapshot {
   const configPath = activeConfigPath(opts);
   const storePath = activeStorePath(opts);
   const configExists = existsSync(configPath);
-  const configBytes = readFileOrNull(configPath);
+  const configBytes = readConfigOrNull(configPath);
   const storeExists = existsSync(storePath);
   const storeBytes = readFileOrNull(storePath);
 
@@ -493,8 +373,6 @@ export function readPromptLayers(opts?: Paths): PromptLayerSnapshot {
   } else if (ownership.state === "owned-malformed") {
     drift = "owned-malformed";
   } else if (!storeExists && projection !== null && projection.length > 0) {
-    // The store is gone while a live projection remains. Treating this as an
-    // empty store would erase the active prompt on the next write.
     drift = "store-missing";
   } else if (layers !== null && projection !== null && composeProjection(layers) !== projection) {
     drift = "projection-stale";
@@ -516,36 +394,8 @@ export function readPromptLayers(opts?: Paths): PromptLayerSnapshot {
   };
 }
 
-/**
- * Identity for prompt-text probe admission, deliberately separate from the
- * optimistic-concurrency revision above. The revision covers only config/store
- * transaction bytes; an edit to the selected base variant changes the prompt
- * without changing that transaction contract.
- *
- * The instruction documents in CODEX_HOME are hashed for the same reason, and they
- * are read from `resolveCodexHomeDir()` rather than from `activeConfigPath`'s
- * directory. Those two are deliberately different under test — the route fixtures
- * inject `codexPromptPaths` at a temp root while CODEX_HOME points at a decoy — and
- * the probe renders whatever lives in the home it actually runs in. Deriving the
- * path from the injected config would name a file the probe never reads, which is
- * a fingerprint that cannot fail rather than evidence.
- *
- * A BOUNDED invalidation key, not prompt identity. It covers opencodex-managed writes,
- * the selected base prompt, the project documents Codex would discover from this home,
- * and each skill's manifest. Plugin manifests, live MCP availability, and the clock
- * also move the rendered prompt and are not files this process can name.
- *
- * The distinction is worth stating exactly, because the obvious phrasing is wrong: for
- * a COVERED input the key moves and a late caller is refused with `busy`. For an
- * UNCOVERED one the key does not move, so a late caller joins and reads the older
- * rendering. That is the residual, bounded to one in-flight window in a read-only view.
- *
- * "Hash every input" is only closable against a pinned Codex — the dependency graph is
- * upstream's and moves on its own. An enumeration-free alternative exists (admit only
- * when the probe started after the request arrived) and is recorded in the plan; it
- * costs the coalescing this work exists to provide unless arrivals are batched first.
- * See devlog/_plan/260829_bugpr_lane_h_residual_issues/130_pr2872_probe_fingerprint.md.
- */
+// Identity for prompt-text probe admission, deliberately separate from the optimistic-concurrency
+// revision above.
 export function computePromptProbeStateFingerprint(opts?: Paths): string {
   const configBytes = readFileOrNull(activeConfigPath(opts));
   const storeBytes = readFileOrNull(activeStorePath(opts));
@@ -558,20 +408,9 @@ export function computePromptProbeStateFingerprint(opts?: Paths): string {
     updateFingerprintField(hash, "variant-bytes", readFileOrNull(join(activeBaseVariantDir(opts), `${selection.id}.md`)));
   }
   if (selection.kind === "external") {
-    // The selected base file is hashed whether or not we manage it. Hashing the
-    // managed variant's bytes while recording an external selection as the bare
-    // word "external" would make the guarantee depend on who authored the file,
-    // which is not a distinction the probe's caller can see.
-    //
-    // Its path is part of the identity as well as its contents: pointing the key
-    // at a different file changes the prompt even when both files read alike.
     updateFingerprintField(hash, "external-path", selection.path);
     let externalBytes: string | null = null;
     try {
-      // Relative to the CONFIG FILE's directory, which is what Codex does with its
-      // relative path fields. resolve() alone would use this process's cwd — the
-      // proxy's working directory, which has nothing to do with either the config
-      // or the probe child's cwd — and would hash an unrelated file.
       externalBytes = readFileOrNull(resolve(dirname(activeConfigPath(opts)), expandUserPath(selection.path)));
     } catch {
       // An unresolvable path is a state, not a failure: it hashes as absent, and
@@ -603,22 +442,7 @@ export function computePromptProbeStateFingerprint(opts?: Paths): string {
   return `sha256:${hash.digest("hex")}`;
 }
 
-/**
- * `SKILL.md` manifests under the home's skills directory.
- *
- * These were written off as unobservable in an earlier version of this function's
- * comment. They are not: Codex reads each manifest's frontmatter and renders its
- * description into `<skills_instructions>`, and a review round demonstrated a live
- * description edit changing the probe's output while the fingerprint stood still.
- *
- * One directory listing plus one `readFileOrNull` per skill, beside a subprocess that
- * costs orders of magnitude more. Sorted, because `readdirSync` order is not a
- * contract and a digest must not depend on it.
- *
- * Only the top-level manifest per skill is read. A skill's bundled scripts and
- * references do not reach the rendered section, so hashing the whole tree would buy
- * redundant invalidations at a real cost on large skill sets.
- */
+/** `SKILL.md` manifests under the home's skills directory. */
 function probeSkillManifests(home: string): string[] {
   const root = join(home, "skills");
   let entries: string[];
@@ -662,7 +486,6 @@ export type WriteError =
    * quote). Refused before the transaction wrote anything.
    */
   | "unsupported_form"
-  /** The client-writers kill switch is on. Removing something is still allowed. */
   | "client_writers_disabled";
 
 export type WriteResult =
@@ -688,7 +511,6 @@ interface Mutation {
  * through here so the journal, the lock, and the per-target byte checks cannot
  * be bypassed by a future caller.
  */
-/** Whether a commit only takes something out. A function answers from the store as it is under the lock. */
 type Removing = boolean | ((storeBytes: string | null) => boolean);
 
 function commit(
@@ -730,7 +552,7 @@ function commitPrepared(
     if (!recovered.ok) return { ok: false, error: recovered.error, detail: recovered.detail };
 
     // 2. re-read and compare against the caller's edit base.
-    const configBytes = readFileOrNull(configPath);
+    const configBytes = readConfigOrNull(configPath);
     const storeBytes = readFileOrNull(storePath);
     if (existsSync(configPath) && configBytes === null) {
       return { ok: false, error: "config_unreadable" };
@@ -780,19 +602,7 @@ function commitPrepared(
     };
     publishConfigWriteTarget(configPath, configHandle, journalPath, (destination, hooks) => durableWrite(destination, encodeJournal(record), hooks));
 
-    // 4/5. each target re-verifies ITS OWN bytes immediately before its rename,
-    //      so a third party writing between step 2 and here is not overwritten.
-    //
-    //      Wrapped, because a THROW here used to escape the transaction entirely.
-    //      Only `config` readability is pre-checked, so an unwritable STORE — a
-    //      directory sitting on its path, a permission change, a full disk — raised
-    //      out of `durableWrite` after the config had already been renamed into
-    //      place. The caller saw an exception, the config carried a projection whose
-    //      store did not exist, and the journal stayed behind claiming an
-    //      uncommitted intent. Every later write then failed recovery_required.
-    //
-    //      Rolling back on the way out restores the pre-state we recorded and drops
-    //      the journal, so a failed write leaves the pair exactly as it was found.
+    // Wrapped, because a THROW here used to escape the transaction entirely.
     try {
       if (configChanged) {
         if (hashBytes(readFileOrNull(configPath)) !== record.preConfig) {
@@ -868,15 +678,7 @@ function rollback(record: JournalRecord, journalPath: string, error: WriteError,
   } catch { return { ok: false, error: "recovery_required" }; }
 }
 
-/**
- * Flip one of the five prompt toggles, or REMOVE its key with `enabled: null`.
- *
- * Removal is the "restore default" verb. A toggle's documented default lives in
- * Codex, not in this file: writing `key = true` for a layer whose default is
- * true produces the same prompt today but freezes the override - an upstream
- * change to the default would then never reach this user. Deleting the line is
- * the only state that keeps following it.
- */
+/** Flip one of the five prompt toggles, or REMOVE its key with `enabled: null`. */
 export function setToggle(id: string, enabled: boolean | null, revision: string, opts?: Paths): WriteResult {
   if (!isToggleId(id)) return { ok: false, error: "unknown_layer" };
   const off = enabled === null ? null : writesOff();
@@ -890,14 +692,7 @@ export function setToggle(id: string, enabled: boolean | null, revision: string,
   }), enabled === null);
 }
 
-/**
- * Point `model_instructions_file` at a variant, or remove it for the default.
- *
- * Refusals, each for a reason the GUI cannot be trusted to enforce alone:
- * - an unknown variant id, because the key would name a file Codex cannot read;
- * - the `external` state, because retargeting a key somebody else set silently
- *   discards their base prompt. Adopting it is a separate, explicit act.
- */
+/** Point `model_instructions_file` at a variant, or remove it for the default. */
 export function selectBaseVariant(selection: BaseSelection, revision: string, opts?: Paths): WriteResult {
   if (selection.kind === "external") return { ok: false, error: "unknown_layer", detail: "cannot select the external state" };
   const off = selection.kind === "default" ? null : writesOff();
@@ -924,17 +719,6 @@ export function selectBaseVariant(selection: BaseSelection, revision: string, op
 /** How many authored variants a user may keep. Two plus the default is the ask. */
 export const MAX_BASE_VARIANTS = 2;
 
-/**
- * Write or delete one authored variant body.
- *
- * Ordering is deliberate and was learned from a defect in this same module: the FILE is
- * written and verified before `config.toml` is ever pointed at it. Pointing first would
- * leave the key naming a file that may not exist, which is a worse failure than a written
- * file nothing references yet.
- *
- * Deleting the variant that is currently SELECTED also clears the key in the same
- * transaction, so the config can never outlive the file it names.
- */
 export function writeBaseVariant(
   input: { id: string | null; title: string; body: string } | { id: string; delete: true },
   revision: string,
@@ -971,10 +755,6 @@ export function writeBaseVariant(
     ? null
     : `# ${input.title.replace(/[\r\n]+/g, " ").trim() || targetId}\n${normalizeBody(input.body)}`;
 
-  // Whether this id is the live selection has to be decided while the file still
-  // EXISTS. Deleting first made `resolveBaseSelection` fall through to `external` - the
-  // path no longer matched a known variant - so the config half saw a state it refuses
-  // to touch and left the key pointing at a file that was already gone.
   const selectedBefore = resolveBaseSelection(readFileOrNull(activeConfigPath(opts)), existing, opts);
   const clearingKey = deleting
     && selectedBefore.kind === "variant"
@@ -1033,15 +813,7 @@ function newBaseVariantId(existing: readonly BaseVariant[]): string {
   }
 }
 
-// ---------------------------------------------------------------------------
 // Import — taking ownership of an externally authored model_instructions_file.
-//
-// The picker refuses the `external` state outright, which made it a dead end:
-// the only way to manage that prompt was to delete the line by hand and retype
-// the file. Import copies the external file's body into the variant directory
-// and points the key at our copy — one file, so nothing upstream can edit out
-// from under a stored variant.
-// ---------------------------------------------------------------------------
 
 /**
  * The single-line cap on a stored variant title — the same 80 characters the
@@ -1050,7 +822,7 @@ function newBaseVariantId(existing: readonly BaseVariant[]): string {
  * the serialized variant starts with stays a bounded prefix and never swallows
  * the body's byte budget silently.
  */
-export const MAX_BASE_TITLE_CHARS = 80;
+const MAX_BASE_TITLE_CHARS = 80;
 
 const IMPORT_FALLBACK_TITLE = "Imported base prompt";
 
@@ -1071,18 +843,13 @@ function boundTitle(raw: string | null | undefined): string | null {
   return bounded || null;
 }
 
-export interface BaseImportPreview {
+interface BaseImportPreview {
   /** The literal value of `model_instructions_file`, as configured. */
   rawPath: string | null;
   /** The absolute file the key resolves to, when it could be resolved. */
   resolvedPath: string | null;
   /** The normalized body — the file text after CRLF/tab normalization. */
   body: string | null;
-  /**
-   * The EXACT text a confirm would write to the variant file: the effective
-   * title as a `# ` heading line followed by the normalized body. What the
-   * user previews is what Codex reads — there is no second description.
-   */
   serialized: string | null;
   /**
    * sha256 of `serialized`, and REQUIRED on confirm. The hash covers the title
@@ -1090,11 +857,6 @@ export interface BaseImportPreview {
    * including the selected title — the caller previewed.
    */
   previewSha256: string | null;
-  /**
-   * The filename-derived title, already bounded to {@link MAX_BASE_TITLE_CHARS}
-   * so it is displayable and storable as-is. `null` when the path names no
-   * markdown file worth naming after.
-   */
   suggestedTitle: string | null;
   /** The title `serialized` was built with: requested, suggested, or fallback. */
   effectiveTitle: string | null;
@@ -1103,22 +865,9 @@ export interface BaseImportPreview {
   detail?: string;
 }
 
-/**
- * Read-only. Runs the same steps a confirm would — resolve, read, normalize,
- * title, serialize — so `serialized` is byte-identical to the stored file and
- * `previewSha256` binds a confirm to exactly it.
- *
- * `title` is the caller's choice for the variant title; omitting it previews
- * the suggested (or fallback) title. Re-preview with the edited title to get a
- * hash bound to that spelling.
- *
- * `slots_full` still returns the serialized text: the preview is the place to
- * say "this would be imported if a slot were free", and refusing to show the
- * text at all would make the cap look like a read failure.
- */
 export function previewBaseImport(opts?: Paths, title?: string): BaseImportPreview {
   const configPath = activeConfigPath(opts);
-  const configBytes = readFileOrNull(configPath);
+  const configBytes = readConfigOrNull(configPath);
   const variants = readBaseVariants(opts);
   const selection = resolveBaseSelection(configBytes, variants, opts);
   const empty: Omit<BaseImportPreview, "reason"> = {
@@ -1218,26 +967,7 @@ function variantStillReferenced(id: string, path: string, opts?: Paths): boolean
   }
 }
 
-/**
- * Copy the external file into the variant directory and retarget the key at it.
- *
- * Same ordering as `writeBaseVariant` and for the same reason: the .md is
- * written and verified before `config.toml` is ever pointed at it, and if the
- * transaction refuses, the file is deleted rather than left behind for a write
- * the caller was told did not happen — but ONLY when the refusal proves no
- * config references it. `write_superseded` and `recovery_required` can return
- * after the post-write state was applied or while its shape is unknown; in
- * that uncertainty the file AND the recovery evidence (the journal commit()
- * left behind) are preserved.
- *
- * `previewSha256` is REQUIRED — the hash binds the exact serialized text the
- * caller previewed, title line included, and a confirm without it (or one the
- * current file no longer matches) is refused without writing.
- *
- * The `external` state is RE-CHECKED inside the transaction. Between the
- * preview and the commit another writer could have adopted or cleared the key,
- * and silently repointing then would claim an import nobody asked for.
- */
+/** Copy the external file into the variant directory and retarget the key at it. */
 export function importBaseVariant(
   input: { title?: string; previewSha256?: string },
   revision: string,
@@ -1324,7 +1054,6 @@ export function importBaseVariant(
   return result;
 }
 
-/** Whether `next` is the stored list with layers taken out: nothing added, edited or moved. */
 function onlyRemovesLayers(next: readonly CustomLayer[], storeBytes: string | null): boolean {
   const stored = (parseStore(storeBytes) ?? []).values();
   return next.every(layer => {
@@ -1362,15 +1091,7 @@ export function writeCustomLayers(layers: readonly CustomLayer[], revision: stri
   }, removing);
 }
 
-// ---------------------------------------------------------------------------
-// Adoption — taking ownership of an externally authored key.
-//
-// Refusing alone was a dead end: the earlier answer was "delete your existing
-// instructions by hand", which is not a feature. Adoption previews the raw line
-// AND the exact body that will be committed, then imports on confirmation.
-// ---------------------------------------------------------------------------
-
-export interface AdoptPreview {
+interface AdoptPreview {
   rawLine: string | null;
   /** post-normalization body — byte-identical to what a confirm would store */
   decodedBody: string | null;
@@ -1463,15 +1184,7 @@ export function adoptDeveloperInstructions(revision: string, opts?: Paths): Writ
   });
 }
 
-// ---------------------------------------------------------------------------
-// Salvage — the store is gone while a live projection remains.
-//
-// This is salvage, NOT reconstruction. The projection is one concatenated
-// string: layer boundaries, ids, titles, order, disabled layers, and whether a
-// blank line separated two layers or was the user's own text are all gone.
-// ---------------------------------------------------------------------------
-
-export interface SalvagePreview {
+interface SalvagePreview {
   body: string | null;
   /** the DIRECTORY backups land in. A read-only preview reserves no filename. */
   backupDir: string;
@@ -1538,20 +1251,7 @@ export function salvageProjection(revision: string, opts?: Paths): WriteResult {
   });
 }
 
-/**
- * Recovery as a first-class operation, under the same file lock every mutation
- * takes. This is the journal-present repair: it replays the journal and writes
- * NOTHING else.
- *
- * A byte-identical PUT used to stand in for it, and it was not safe. When the
- * store file is missing, the snapshot's custom list reads [], so the "no-op"
- * write projected an empty developer_instructions over whatever the config
- * still carried — surviving instructions erased by the very repair that was
- * supposed to touch nothing. Recovery alone preserves exactly the bytes it can
- * account for — post where the pair proves the commit landed, pre where it
- * proves it did not — and refuses rather than guess when a target matches
- * neither image.
- */
+/** Recovery as a first-class operation, under the same file lock every mutation takes. */
 export function recoverPromptJournal(opts?: Paths): WriteResult {
   const configPath = activeConfigPath(opts);
   const storePath = activeStorePath(opts);

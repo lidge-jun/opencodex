@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { basename, join, sep } from "node:path";
 import { autoRestoreCodexShim, diagnoseCodexShim, installCodexShim, uninstallCodexShim } from "../../src/codex/shim";
 import { createWorkerCommitWindow, createCodexCliUpdateFence, codexCliUpdateSelectionGate } from "../../src/codex/cli-update-selection-gate";
-import { sameFingerprint, stableShimPathProbe } from "../../src/codex/shim-fingerprint";
+import { isCurrentShimProbe, sameFingerprint, stableShimPathProbe } from "../../src/codex/shim-fingerprint";
 import { ownedWrapperFingerprint, windowsShimContent, wrapperInodeIsOurs } from "../../src/codex/shim-wrapper-write";
 import { readBoundedRegularFile } from "../../src/codex/shim-state-file";
 import { tryAcquireShimRestoreLock } from "../../src/codex/shim-restore-lock";
@@ -541,6 +541,106 @@ describe("descriptor hygiene", () => {
 });
 
 describe("Windows codex.cmd self-overwrite protection (#10128)", () => {
+  // The short-lived revision-1 template launched Codex inside the ensure block as well.
+  function groupedCmd(current: string): string {
+    return current.replace(":ensure_ocx\r\nsetlocal", ":ensure_ocx\r\n(\r\nsetlocal")
+      .replace("endlocal\r\n:run_codex", 'endlocal\r\n"%OCX_REAL_CODEX%" %*\r\nexit /b\r\n)\r\n:run_codex');
+  }
+
+  test("install replaces a grouped revision-1 CMD wrapper once and keeps the backing launcher", () => {
+    const { wrapper, backing } = seed("cmd");
+    const grouped = groupedCmd(windowsShimContent(wrapper, backing));
+    expect(grouped).toContain(':ensure_ocx\r\n(\r\nsetlocal\r\nset "OCX_CODEX_CMD_SHIM=1"');
+    fs.writeFileSync(wrapper, grouped);
+    expect(diagnoseCodexShim().healthy).toBe(false);
+    expect(installCodexShim().installed).toBe(true);
+    expectCurrent("cmd", wrapper, backing);
+    expect(fs.readFileSync(wrapper, "utf8")).toContain("endlocal\r\n:run_codex\r\n");
+    expect(diagnoseCodexShim().healthy).toBe(true);
+    expect(installCodexShim().installed).toBe(false);
+  });
+
+  test("auto-restore waits for a grouped revision-1 CMD wrapper to finish before upgrading it", () => {
+    const { wrapper, backing } = seed("cmd");
+    const grouped = groupedCmd(buildWindowsCodexShim(backing, "C:\\Tools\\ocx.exe", "", "standalone"));
+    fs.writeFileSync(wrapper, grouped);
+    const restore = (env = {}) => autoRestoreCodexShim({ enabled: () => true, stabilitySleep: () => {}, env }).status;
+    expect(restore({ OCX_CODEX_CMD_SHIM: "1" })).toBe("deferred");
+    expect(fs.readFileSync(wrapper, "utf8")).toBe(grouped);
+    expect(restore()).toBe("restored");
+    expectCurrent("cmd", wrapper, backing);
+    expect(fs.readFileSync(wrapper, "utf8")).toContain("endlocal\r\n:run_codex\r\n");
+    expect(restore()).toBe("healthy");
+  });
+
+  test("a grouped CMD launch beyond the header is refreshed while both top-level variants stay untouched", () => {
+    const { wrapper, backing } = seed("cmd");
+    const restore = () => autoRestoreCodexShim({ enabled: () => true, stabilitySleep: () => {}, env: {} }).status;
+    for (const path of ["tools-within-a-deep-tree\\".repeat(190), "자료\\".repeat(1250)]) {
+      const base = "C:\\" + path;
+      const current = buildWindowsCodexShim(backing, base + "bun.exe", base + "cli.ts", "process", base + "token.txt");
+      const old = groupedCmd(current);
+      expect(Buffer.byteLength(old.slice(0, old.indexOf(":ensure_ocx")))).toBeGreaterThan(16 * 1024);
+      for (const text of [current, current.replace('set "OCX_CODEX_CMD_SHIM=1"\r\n', "")]) {
+        fs.writeFileSync(wrapper, text);
+        const before = fs.statSync(wrapper, { bigint: true });
+        expect(restore()).toBe("healthy");
+        expect(fs.readFileSync(wrapper, "utf8")).toBe(text);
+        expect(fs.statSync(wrapper, { bigint: true }).mtimeNs).toBe(before.mtimeNs);
+      }
+      fs.writeFileSync(wrapper, old);
+      expect(restore()).toBe("restored");
+      expectCurrent("cmd", wrapper, backing);
+      expect(restore()).toBe("healthy");
+    }
+  });
+
+  test("an unrecognized ending or a changed long CMD wrapper defers automatic repair", () => {
+    const { wrapper, backing } = seed("cmd");
+    const path = "C:\\" + "tools-within-a-deep-tree\\".repeat(190);
+    const current = buildWindowsCodexShim(backing, path + "bun.exe", path + "cli.ts", "process", path + "token.txt");
+    const old = groupedCmd(current);
+    const unknown = old + "rem unrecognized ending\r\n";
+    fs.writeFileSync(wrapper, unknown);
+    expect(autoRestoreCodexShim({ enabled: () => true, stabilitySleep: () => {}, env: {} }).status).toBe("deferred");
+    expect(fs.readFileSync(wrapper, "utf8")).toBe(unknown);
+    fs.writeFileSync(wrapper, old);
+    expect(autoRestoreCodexShim({
+      enabled: () => true, env: {}, stabilitySleep: () => { fs.writeFileSync(wrapper, current); },
+    }).status).toBe("deferred");
+    expect(fs.readFileSync(wrapper, "utf8")).toBe(current);
+    expect(fs.readFileSync(backing, "utf8")).toBe("native fixture launcher");
+  });
+
+  test("a short read cannot hide the grouped CMD launch or authorize repair after early EOF", () => {
+    const { wrapper, backing } = seed("cmd");
+    const old = groupedCmd(windowsShimContent(wrapper, backing));
+    fs.writeFileSync(wrapper, old);
+    const realRead = fs.readSync;
+    let earlyEOF = false;
+    const read = spyOn(fs, "readSync").mockImplementation(((fd: number, buffer: NodeJS.ArrayBufferView, offset: number, length: number, position: number | null) =>
+      earlyEOF && offset > 0 ? 0 : realRead(fd, buffer, offset, Math.min(length, 1), position)) as typeof fs.readSync);
+    try {
+      const probe = stableShimPathProbe(wrapper);
+      expect(probe?.prefix).toBe(old);
+      expect(isCurrentShimProbe(probe!, "win32")).toBe(false);
+      earlyEOF = true;
+      expect(stableShimPathProbe(wrapper)).toBeNull();
+    } finally { read.mockRestore(); }
+    expect(fs.readFileSync(wrapper, "utf8")).toBe(old);
+  });
+
+  test("only the grouped revision-1 CMD launch needs an upgrade", () => {
+    const current = buildWindowsCodexShim("C:\\Tools (test)\\codex.cmd", "C:\\bun.exe", "C:\\cli.ts", "process");
+    const earlier = current.replace('set "OCX_CODEX_CMD_SHIM=1"\r\n', "");
+    expect(earlier).not.toBe(current);
+    for (const good of [current, earlier]) {
+      expect(isCurrentWindowsShimText(good)).toBe(true);
+      expect(isCurrentWindowsShimText(good.slice(0, good.indexOf(":ensure_ocx")))).toBe(true);
+    }
+    expect(isCurrentWindowsShimText(groupedCmd(current).replaceAll("\r\n", "\n"))).toBe(false);
+  });
+
   test("new codex.cmd template scopes OCX_CODEX_CMD_SHIM=1 to ensure and launches codex at top-level :run_codex", () => {
     const script = buildWindowsCodexShim("C:\\Tools\\codex-real.exe", "C:\\Bun\\bun.exe", "C:\\ocx\\cli.ts", "bundled");
     const ensureBlock = script.slice(script.indexOf(":ensure_ocx"), script.indexOf(":run_codex"));

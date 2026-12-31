@@ -154,10 +154,7 @@ export function resolveCompatibilitySubjectsForInboundWire(
   }
 }
 
-/**
- * Resolve the subject identities a policy candidate may legitimately consume.
- * CL-06 policy evaluation is a Responses-surface lookup and remains unchanged.
- */
+/** Resolve the subject identities a policy candidate may legitimately consume. */
 export function resolvePolicyCompatibilitySubjects(
   config: OcxConfig,
   providerName: string,
@@ -186,10 +183,7 @@ export function resolvePolicyRouteSubject(
   return resolvePolicyCompatibilitySubjects(config, providerName, modelId, routed, configDir).route ?? null;
 }
 
-/**
- * Build the exact production-attempt RouteSubjectV1 identity for its actual
- * inbound wire. Returns null when no existing Lab salt/identity can be read.
- */
+/** Build the exact production-attempt RouteSubjectV1 identity for its actual inbound wire. */
 export function resolveProductionRouteSubject(
   config: OcxConfig,
   providerName: string,

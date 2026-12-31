@@ -72,57 +72,15 @@ interface Journal {
    * that as ours. Null when the key was preserved or not injected.
    */
   injectedRealtimeWsBaseUrl?: string | null;
-  /**
-   * The root `web_search` value this injection wrote, when it wrote one.
-   *
-   * Same reasoning as {@link injectedOpenaiBaseUrl}, for the one other root key whose value is a
-   * mode Codex reads: the marker comment above `web_search = "disabled"` does not survive a Codex
-   * app reserialize, and without value evidence the next injection cannot tell our line from the
-   * operator's. The failure that buys is quiet: a re-enabled sidecar whose client still has the
-   * native tool switched off has nothing to intercept, which is the empty state the switch exists
-   * to avoid.
-   */
+  /** The root `web_search` value this injection wrote, when it wrote one. */
   injectedRootWebSearch?: string | null;
-  /**
-   * The user-owned root `web_search` line this injection REMOVED while the sidecar was off.
-   *
-   * Two root keys of the same name are invalid TOML, so the operator's mode has to leave the file
-   * for as long as the switch is off. Recording the exact line is what puts it back when the
-   * sidecar is switched on again — including for a line the snapshot predates, which is the case
-   * `ocx restore` alone cannot cover.
-   */
+  /** The user-owned root `web_search` line this injection REMOVED while the sidecar was off. */
   replacedRootWebSearch?: string | null;
-  /**
-   * The resolved catalog path this injection actually wrote to. Older journals may store a
-   * config-relative binding.
-   *
-   * #1798: restore re-resolves the catalog from the CURRENT config, so a Codex app rewrite
-   * that dropped `model_catalog_json` sends restore to the default catalog while the
-   * proxy-written one is left routed. The injected path is the only durable record of which
-   * file we actually touched.
-   */
   injectedCatalogPath?: string | null;
   /** The root binding we wrote. Null means config.toml retained user ownership or had no binding. */
   injectedCatalogBinding?: string | null;
-  /**
-   * The marker-owned `[agents]` default values this injection wrote, keyed by TOML key.
-   *
-   * #7425: the marker comment proves OpenCodex wrote a line once, not that the value is still
-   * ours. A user (or a comment-preserving Codex settings writer) can change the value and keep
-   * the comment, and the next sync used to revert it. The recorded value is what tells an
-   * untouched managed line apart from an edited one. Null when no managed default was written.
-   */
   injectedSubagentDefaults?: WrittenSubagentDefaults | null;
-  /**
-   * Every root routing URL injections under this journal wrote, newest last, bounded.
-   *
-   * The latest-value fields above prove only the most recent write. The Codex app can rewrite
-   * config.toml from its own older copy, putting back an EARLIER injection's URL without the marker
-   * comment; with only the latest value as evidence, sync took that URL for the user's, snapshotted
-   * it as native and kept pointing Codex at a dead port that restore could never remove.
-   */
   injectedRootHistory?: InjectedRootHistory;
-  /** Injection binding survives native snapshot replacement and is released by native restore. */
   opencodexHome?: string;
   pid: number;
   owner?: JournalOwner;
@@ -266,11 +224,6 @@ export type JournalRestorePreview =
       profileAfter: string | null | undefined;
     };
 
-/**
- * Read-only twin of {@link restoreJournalState} for the plain restore path (no field-level
- * recovery, no client disconnect recovery): the same journal read and the same comparison,
- * and no lock, write or journal cleanup. Used by the Connections restore preview.
- */
 export function previewJournalRestore(currentConfig: string | null, currentProfile: string | null): JournalRestorePreview {
   const journal = readJournal(false);
   if (!journal) return { kind: "none" };
@@ -311,7 +264,6 @@ export interface WriteJournalOptions {
   owner?: { kind: "process" } | { kind: "client"; apiKeyId: string };
 }
 
-/** Whether a connection takes this config.toml for the original and replaces the journal with a new snapshot. */
 export function journalBaselineIsNative(nativeInput: string): boolean {
   // Value evidence survives an app rewrite that drops the ownership comments, including one that
   // puts back an EARLIER injection's URL from the app's own copy of the file.
@@ -322,17 +274,6 @@ export function journalBaselineIsNative(nativeInput: string): boolean {
   return !hasInjectedCodexRouting(nativeInput) && !ownsRoot("openai_base_url") && !ownsRoot(REALTIME_WS_BASE_URL_KEY);
 }
 
-/**
- * Snapshot the pre-injection Codex state.
- *
- * Only native (non-opencodex-owned) config may be journaled, and native config
- * always supersedes an older snapshot. The first half stops a re-inject from
- * recording opencodex's own routing as the user's original — which would survive
- * `ocx stop` and make the injection unremovable. The second half is the #477 fix:
- * without it the first snapshot a machine ever takes is the only one it ever has,
- * so an unclean shutdown days later replays a day-one config over the user's
- * plugins, model choice, and trusted projects.
- */
 export function writeJournal(options: WriteJournalOptions = {}, hooks: AtomicWriteHooks = {}): void {
   assertCodexHomeOwner(CODEX_HOME);
   if (!existsSync(CODEX_CONFIG_PATH)) return;
@@ -404,10 +345,6 @@ export function injectedJournalText(config: string, profile: string | null, owne
   if (inspection.kind === "unknown") throw new CodexHomeOwnerRefusal("owner-unknown");
   const journal = inspection.kind === "read" ? inspection.journal as unknown as Journal : null;
   if (!journal) return null;
-  // The first exact injected config is the only safe whole-snapshot restore boundary for
-  // the first native snapshot. A later reinjection may preserve user edits made while routed;
-  // hashing those newer bytes and restoring the first snapshot would delete those edits.
-  // Keep the first hash so changed/reinjected configs take the owned-field fallback path.
   journal.injectedConfigHash ??= sha256(config) ?? undefined;
   journal.injectedConfigFields = captureJournalConfigFields(config, ownership);
   // The profile file is wholly generated by OpenCodex, so its latest exact hash remains safe
@@ -436,14 +373,6 @@ export function injectedJournalText(config: string, profile: string | null, owne
   return JSON.stringify(journal);
 }
 
-/**
- * The root `openai_base_url` the last injection wrote, or null when it wrote none.
- *
- * #1798: the fallback strip recognizes an injected URL by the marker COMMENT above it,
- * and a Codex app rewrite keeps values while dropping comments. This is the evidence that
- * survives such a rewrite, so restore can still prove the URL is ours -- and, just as
- * importantly, prove that a DIFFERENT URL is not.
- */
 export function journaledInjectedOpenaiBaseUrl(options: { readOnly?: boolean } = {}): string | null {
   return readJournal(options.readOnly !== true)?.injectedOpenaiBaseUrl ?? null;
 }
@@ -453,7 +382,6 @@ export function journaledInjectedRealtimeWsBaseUrl(options: { readOnly?: boolean
   return readJournal(options.readOnly !== true)?.injectedRealtimeWsBaseUrl ?? null;
 }
 
-/** Every value injections under this journal wrote for a root routing URL, latest first. */
 export function journaledInjectedRootValues(key: InjectedRootKey, options: { readOnly?: boolean } = {}): string[] {
   const journal = readJournal(options.readOnly !== true);
   if (!journal) return [];
@@ -484,10 +412,6 @@ export function journaledOwnedCatalogBinding(options: { readOnly?: boolean } = {
   return journal ? ownedJournalCatalogBinding(journal) : null;
 }
 
-/**
- * The managed `[agents]` default values the last injection wrote, or null when there is no
- * record. The journal is read from disk, so only string values for the two known keys count.
- */
 export function journaledInjectedSubagentDefaults(options: { readOnly?: boolean } = {}): WrittenSubagentDefaults | null {
   return parseInjectedSubagentDefaults(readJournal(options.readOnly !== true)?.injectedSubagentDefaults);
 }
@@ -554,7 +478,6 @@ export function restoreJournalState(
       configChanged: false, profileChanged: false, complete: false, unverified: true, ownershipRefusal: error.reason };
   }
   beginCodexWriteSection(held);
-  // Settling can replace the journal, so it belongs behind the caller's check like every other write.
   const { beforeWrite } = options;
   const change = beforeWrite
     ? withConfigMutationLockSync(() => { beforeWrite(); return settleCodexChange(held); }) : settleCodexChange(held);
@@ -755,27 +678,8 @@ export interface ReconcileJournalOptions {
   adoptUpdateHandover?: boolean;
 }
 
-/**
- * Called by `connectClient` right after its connection commits, when its injection ran: the
- * client takes over a journal another owner wrote (a standalone proxy's injection it re-injected
- * over), keeping the original snapshot. Before the commit the journal stays its writer's, so a
- * runtime starting mid-connect sees a live process owner and leaves it alone. Without the takeover
- * the first start after that process exited (a supervisor relaunch after `ocx connect --link` and
- * `ocx restart`) read it as a crashed session and restored native Codex under the new link.
- * Only a process-written journal is taken: another client's journal belongs to a later connection
- * (a stale sync must never claim it), and `beforeWrite` re-runs the caller's connection guard under
- * the Codex config lock and the config mutation lock together with the write, so a connection that
- * changed since its injection writes nothing and none can change before the write lands.
- * Outcomes: `adopted`, `owned` (already this client's), `missing` (no journal), `foreign` (another
- * client's journal, left alone; see {@link journalHandoverIncomplete}).
- */
 export type JournalAdoption = "adopted" | "owned" | "missing" | "foreign";
 
-/**
- * Whether routing is still at risk after a handover. No journal (external providers leave none)
- * gives startup recovery nothing to restore; only another client's journal is restored over this
- * connection on the next start.
- */
 export function journalHandoverIncomplete(adoption: JournalAdoption): boolean {
   return adoption === "foreign";
 }
@@ -809,13 +713,6 @@ export function adoptJournalForClient(apiKeyId: string, beforeWrite: () => void 
 
 const FINISH_WAIT_MS = 1_000;
 
-/**
- * What a connection does before it decides anything. An injection that died before its coordinator commit left routing
- * without a row, which no later one may adopt, so its routing goes out first, as at every start. An unfinished restore is
- * taken to its end, so nothing half restored becomes the new original. Returns why nothing may be written, or null.
- * "automatic" is for a sync nobody asked for: it asks again under the lock whether a restore became unclear since it began.
- * "changed" is called with true when config.toml was written, and with false when that write was taken back.
- */
 export async function finishInterruptedCodexWork(allowed?: () => void, automatic = false, changed?: (written: boolean) => void): Promise<string | null> {
   try {
     const left = await finishInterrupted("connecting", !automatic ? allowed : () => {
@@ -850,14 +747,9 @@ export function finishBeforeExternalRestore(beforeWrite?: () => void, held?: Loc
   return finishOnce("restoring", beforeWrite, undefined, held)?.reason ?? null;
 }
 
-/**
- * "routing": it is still in the files, under the built-in provider, and the journal stays with it. "busy": somebody else has the
- * lock. "refused": nothing may be built on what is there.
- */
 type Unfinished = { kind: "routing" | "busy" | "refused"; reason: string };
 type FinishPurpose = "connecting" | "syncing" | "restoring";
 
-/** The lock can be held by this process, by an operation that waits for something. So this waits without blocking it. */
 async function finishInterrupted(purpose: FinishPurpose, beforeWrite?: () => void, changed?: (written: boolean) => void): Promise<Unfinished | null> {
   const deadline = performance.now() + FINISH_WAIT_MS;
   for (;;) {
@@ -867,10 +759,6 @@ async function finishInterrupted(purpose: FinishPurpose, beforeWrite?: () => voi
   }
 }
 
-/**
- * Settle what was interrupted and take it out. Judging and writing are one step under the config lock: another writer can
- * finish it while this waits, and connect again, and that connection is not ours to undo.
- */
 function finishOnce(purpose: FinishPurpose, beforeWrite?: () => void, changed?: (written: boolean) => void, heldLock?: LockHandle): Unfinished | null {
   if (!codexChangeRecorded() && !interruptedCodexRestore()) return null;
   const refused = (reason: string): Unfinished => ({ kind: "refused", reason });
@@ -910,10 +798,6 @@ function finishOnce(purpose: FinishPurpose, beforeWrite?: () => void, changed?: 
   throw new ConfigWriteLockRefusal(locked);
 }
 
-/**
- * Routing without a coordinator row, and without a record that says so: an older version died while connecting. It goes out
- * as at a start, and then a row can be made. A row that is there by now belongs to a connection that went through meanwhile.
- */
 export function takeOutRoutingWithoutRow(beforeWrite: () => void, changed?: (written: boolean) => void): boolean {
   try {
     return restoreJournalState({ preserveConfigEdits: true, configWritten: changed, beforeWrite: () => {
@@ -928,15 +812,11 @@ export function takeOutRoutingWithoutRow(beforeWrite: () => void, changed?: (wri
 
 class ConnectedMeanwhile extends Error {}
 
-/**
- * A recovery that found a file changed after it read it left that file alone and kept the journal.
- * That is a reason to retry on a later start, not to abort this one.
- */
 function deferOnConcurrentWrite(restore: () => RestoreJournalResult): RestoreJournalResult | null {
   try { return restore(); }
   catch (error) {
     if (!(error instanceof ConfigWriteContentChanged)) throw error;
-    console.error("⚠️ A Codex configuration file changed during journal recovery; the change was not overwritten and the journal was kept for the next start.");
+    console.error(`⚠️ ${error.retryable ? "A Codex configuration file changed during journal recovery; the change was not overwritten and the" : `${error.message}. The`} journal was kept for the next start.`);
     return null;
   }
 }

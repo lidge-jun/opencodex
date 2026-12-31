@@ -46,7 +46,6 @@ async function scenario(run: (deps: RepairServiceDeps, effects: string[]) => Pro
 test("scheduler restart stops the tracked proxy before wrapper cleanup and verifies before replacement", async () => {
   await scenario(async (deps, effects) => {
     await repairService(deps);
-    // The wrappers still supervise the proxy until it accepted its stop (#8416).
     expect(effects).toEqual(["stop", "tracked", "wrappers", "verify-stopped", "assets", "start", "state"]);
   });
 });
@@ -330,7 +329,6 @@ describe("the restart's deferred-teardown receipt", () => {
       { record: { pid: 5151, port: 10100 }, identity: { pid: 5151 }, proven: false },
       { record: { pid: 5151, port: 10100 }, identity: { pid: 5151 }, proven: true },
     ])).toBe(true);
-    // A listener that names a live pid but cannot prove the record's secret never releases it.
     expect(await check([{ record: { pid: 5151, port: 10100 }, identity: { pid: 5151 }, proven: false }], 3_000)).toBe(false);
     expect(await check([{ record: null }], 2_000)).toBe(false);
   });

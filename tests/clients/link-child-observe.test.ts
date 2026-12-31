@@ -63,7 +63,6 @@ describe("observeChild", () => {
       installKind: "ocx-child", runtimeOwner: null, updateRoute: "replant", updateReason: "ocx-child", targetVersion: null, updateInFlight: null } });
     expect(client.calls).toHaveLength(1);
     expect(client.calls[0]!.at(-1)).toContain("ocx-child-status");
-    // A Windows ocx-child is not asked: no script reads its status yet.
     expect((await observeChild(record({ childKind: "ephemeral", remotePlatform: "windows" }), client.value)).observation).toMatchObject({ installedVersion: null });
     expect(client.calls).toHaveLength(1);
   });

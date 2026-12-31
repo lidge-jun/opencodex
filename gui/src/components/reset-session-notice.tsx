@@ -1,5 +1,5 @@
 import { ConnectPairingForm } from "../connect-pairing";
-import type { TFn } from "../i18n/shared";
+import type { TFn } from "../i18n/translation-context";
 import { connectedToHub, inPagePairingTarget, sshForwardCommand, type ResetSessionPairing } from "../reset-session-pairing";
 import { useCopyFeedback } from "./use-copy-feedback";
 import "../styles/reset-session-notice.css";
@@ -34,11 +34,6 @@ function OpenElsewhere({ origin, hub, t }: { origin: string; hub: boolean; t: TF
   );
 }
 
-/**
- * Shown in place of a late 403 when the proxy says this dashboard sign-in cannot spend resets.
- * `id` lets the disabled button name this text as its description. An older proxy sends no
- * `pairing`, so the general guidance stays.
- */
 export function ResetSessionNotice({ id, t, pairing, onPaired }: {
   id: string;
   t: TFn;

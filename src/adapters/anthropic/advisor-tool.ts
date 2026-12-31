@@ -1,20 +1,12 @@
-/**
- * Anthropic's typed Advisor server tool (`advisor_20260301`, beta `advisor-tool-2026-03-01`) on the
- * translated Messages lane (#8448). Claude Code declares it by default; Anthropic runs the advisor
- * model server-side inside the same request and returns `server_tool_use` (name `advisor`, empty
- * input) followed by `advisor_tool_result`. Both blocks are kept verbatim for the next turn.
- *
- * Pure helpers shared by the inbound replay (`src/claude/inbound-content-options.ts`), the
- * adapter (`src/adapters/anthropic.ts`) and the Claude outbound. Nothing here reads, logs or
- * rewrites a result's text or `encrypted_content`; validation only checks field types.
- */
+// Anthropic's typed Advisor server tool (`advisor_20260301`, beta `advisor-tool-2026-03-01`) on the
+// translated Messages lane.
 import { credentialDomainFor } from "../../protocols/opaque-state";
 import type { OcxProviderConfig } from "../../types";
 import type { AdapterRequest } from "../base";
 
 type Rec = Record<string, unknown>;
 
-export const ADVISOR_TOOL_BETA = "advisor-tool-2026-03-01";
+const ADVISOR_TOOL_BETA = "advisor-tool-2026-03-01";
 export const ADVISOR_SERVER_TOOL_NAME = "advisor";
 
 /** The serializer's admitted auth, before operator or plugin header rewrites. */
@@ -46,8 +38,6 @@ export function isAdvisorServerToolType(type: unknown): boolean {
 /**
  * Whether a destination receives the declaration: an `anthropic`-adapter provider on first-party
  * Anthropic by default, an Anthropic-compatible gateway only with `forwardAdvisorTool: true`.
- * An explicit `false` keeps it off even `api.anthropic.com` (a relay that borrows the
- * first-party body builder, like Zed's, sets it).
  */
 export function advisorServerToolDestination(provider: Pick<OcxProviderConfig, "adapter" | "baseUrl" | "authMode" | "forwardAdvisorTool">): boolean {
   if (provider.adapter !== "anthropic" || provider.forwardAdvisorTool === false) return false;
@@ -60,7 +50,7 @@ export function isAdvisorCallInput(input: unknown): input is Rec {
 }
 
 /** A streamed call's assembled `input_json_delta` fragments; none at all is the empty input. */
-export function advisorCallInputFromJson(json: string): Rec | undefined {
+function advisorCallInputFromJson(json: string): Rec | undefined {
   if (json.trim() === "") return {};
   try {
     const input = JSON.parse(json) as unknown;
@@ -104,7 +94,7 @@ export function advisorReplayBlock(block: Rec): Rec | undefined {
 }
 
 /** Whether a declared catalog or replay run names the Advisor. */
-export function hasAdvisorDeclaration(tools: readonly Rec[] | undefined): boolean {
+function hasAdvisorDeclaration(tools: readonly Rec[] | undefined): boolean {
   return tools?.some(tool => isAdvisorServerToolType(tool.type)) === true;
 }
 
@@ -130,12 +120,7 @@ export function hasAdvisorServerTools(parsed: AdvisorServerToolState): boolean {
   return false;
 }
 
-/**
- * Withhold the caller's hosted Advisor: its declaration and its call/result blocks in validated
- * replay runs. Keep other completed exchanges at their original anchor. Later legs must not
- * restore Advisor history or beta, whether a ceiling withheld it or the proxy owns its name.
- * Returns whether a declaration was withheld.
- */
+/** Withhold the caller's hosted Advisor: its declaration and its call/result blocks in validated replay runs. */
 export function withholdAdvisorServerTools(parsed: AdvisorServerToolState): boolean {
   const declared = hasAdvisorDeclaration(parsed._anthropicServerTools);
   if (declared) parsed._anthropicServerTools = parsed._anthropicServerTools!.filter(tool => !isAdvisorServerToolType(tool.type));
@@ -155,7 +140,7 @@ export function withholdAdvisorServerTools(parsed: AdvisorServerToolState): bool
   return declared;
 }
 
-export interface AnthropicServerToolPlan {
+interface AnthropicServerToolPlan {
   /** Typed declarations this destination receives, in caller order. */
   declared: Rec[];
   /** Replayable runs this destination receives. */
@@ -164,12 +149,7 @@ export interface AnthropicServerToolPlan {
   betas: string[];
 }
 
-/**
- * Split the caller's out-of-body server tools by destination. Web tools keep their own audience
- * (`webDestination`); the Advisor goes to `advisorServerToolDestination` unless a function tool of
- * the same name owns it this turn (the proxy Advisor's synthetic tool, or a client function). A
- * shadowed or ineligible turn drops both the declaration and the Advisor history, as before #8448.
- */
+/** Split the caller's out-of-body server tools by destination. */
 export function planAnthropicServerTools(
   provider: Pick<OcxProviderConfig, "adapter" | "baseUrl" | "authMode" | "forwardAdvisorTool">,
   declared: readonly Rec[] | undefined,
@@ -191,11 +171,7 @@ export function planAnthropicServerTools(
   return { declared: tools, ...(runs ? { replay: runs } : {}), betas };
 }
 
-/**
- * A streamed `advisor_tool_result` paired with the open `server_tool_use` of the same response.
- * Undefined when the call is missing, its id differs, its input is not the documented empty object,
- * or the result content is not a documented variant: the exchange is dropped, never synthesized.
- */
+/** A streamed `advisor_tool_result` paired with the open `server_tool_use` of the same response. */
 export function advisorServerExchange(
   call: { id: string; name?: string; json: string } | undefined,
   result: Rec,

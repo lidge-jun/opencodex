@@ -1,7 +1,4 @@
-/**
- * SessionStorage helpers for non-secret GUI list/summary shapes (SWR seeds).
- * Never store API keys, tokens, or credentials here — XSS can read sessionStorage.
- */
+// Non-secret SWR cache in sessionStorage. Never store API keys, tokens, or credentials here (XSS-readable).
 
 /** Envelope marker: distinguishes a timestamped entry from a legacy raw value. */
 const CACHED_AT_KEY = "__ocxCachedAt";
@@ -32,11 +29,6 @@ function isEntryEnvelope(value: unknown): value is { [CACHED_AT_KEY]: number; da
     && "data" in value;
 }
 
-/**
- * Read a seed with its age. A legacy (untimestamped) value reads as `cachedAt: null`,
- * which every caller treats as stale — so an existing cache self-heals on first use
- * instead of pinning old data.
- */
 export function readSessionListCacheEntry<T>(key: string): SessionListEntry<T> | null {
   try {
     const raw = sessionStorage.getItem(key);

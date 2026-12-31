@@ -10,13 +10,13 @@ import { createAdapterPhysicalSend } from "./physical-send";
 import { SendBudgetExhaustedError } from "../lib/upstream-retry";
 
 const BOOTSTRAP_URL = "https://api.xiaomimimo.com/api/free-ai/bootstrap";
-export const MIMO_CHAT_URL = "https://api.xiaomimimo.com/api/free-ai/openai/chat";
+const MIMO_CHAT_URL = "https://api.xiaomimimo.com/api/free-ai/openai/chat";
 
 /**
  * Anti-abuse gate: the free chat endpoint returns 403 "Illegal access" unless
  * a system message contains this exact string as a substring.
  */
-export const MIMO_SYSTEM_MARKER =
+const MIMO_SYSTEM_MARKER =
   "You are MiMoCode, an interactive CLI tool that helps users with software engineering tasks.";
 
 // Chrome-like User-Agent required by the upstream anti-abuse gate.
@@ -54,14 +54,9 @@ function isCanonicalMimoFreeEndpoint(baseUrl: string): boolean {
   }
 }
 
-/**
- * Anonymous per-install client id for the bootstrap `client` field. A random UUID
- * persisted under the config dir (OPENCODEX_HOME-aware) — deliberately NOT derived
- * from machine attributes (hostname/username/CPU), which would be a stable
- * pseudonymous device fingerprint. Delete the file to rotate the id.
- */
+/** Anonymous per-install client id for the bootstrap `client` field. */
 let cachedClientId: string | null = null;
-export function getMimoClientId(): string {
+function getMimoClientId(): string {
   if (cachedClientId) return cachedClientId;
   const dir = getConfigDir();
   const file = join(dir, "mimo-client-id");
@@ -82,11 +77,6 @@ export function getMimoClientId(): string {
   } catch { /* persist best-effort; still usable for this process */ }
   cachedClientId = fresh;
   return fresh;
-}
-
-/** Test hook: clear the in-process client-id cache (file state is the test's concern). */
-export function resetMimoClientIdCache(): void {
-  cachedClientId = null;
 }
 
 function parseJwtExp(jwt: string): number {
@@ -176,7 +166,7 @@ function awaitForCaller(shared: Promise<string>, signal?: AbortSignal): Promise<
   });
 }
 
-export async function getMimoJwt(signal?: AbortSignal): Promise<string> {
+async function getMimoJwt(signal?: AbortSignal): Promise<string> {
   if (cachedJwt && Date.now() < jwtExpiresAt - JWT_EXPIRY_BUFFER_MS) {
     return cachedJwt;
   }
@@ -199,11 +189,8 @@ export async function getMimoJwt(signal?: AbortSignal): Promise<string> {
   return awaitForCaller(inFlightJwt, signal);
 }
 
-/**
- * Idempotently prepend the MiMo anti-abuse system marker if it is not already present.
- * The marker must appear in a system message; we prepend one if the request has none with it.
- */
-export function injectMimoSystemMarker(body: unknown): unknown {
+/** Idempotently prepend the MiMo anti-abuse system marker if it is not already present. */
+function injectMimoSystemMarker(body: unknown): unknown {
   if (!body || typeof body !== "object") return body;
   const parsed = body as Record<string, unknown>;
   const messages = parsed["messages"];
@@ -220,13 +207,7 @@ export function injectMimoSystemMarker(body: unknown): unknown {
   return { ...parsed, messages: [{ role: "system", content: MIMO_SYSTEM_MARKER }, ...messages] };
 }
 
-/**
- * Creates the MiMo Free adapter. Wraps openai-chat's request builder to inject:
- *   1. JWT from the bootstrap endpoint (cached, auto-refreshed).
- *   2. Anti-abuse system marker in the request body.
- *   3. Required headers (User-Agent, X-Mimo-Source, x-session-affinity).
- * On 401/403, flushes the JWT cache and retries once via fetchResponse.
- */
+/** Creates the MiMo Free adapter. */
 export function createMimoFreeAdapter(provider: OcxProviderConfig): ProviderAdapter {
   if (!isCanonicalMimoFreeEndpoint(provider.baseUrl)) {
     throw new Error(
@@ -286,10 +267,8 @@ export function createMimoFreeAdapter(provider: OcxProviderConfig): ProviderAdap
         try {
           return await send({ url: request.url, sendClass: "auth-recovery", recovery: "oauth-401",
             beforeDispatch: async () => {
-              // Drain the first response body and refresh the JWT only after admission: a
-              // refused replay still returns THIS response to the caller, body intact.
-              // Draining comes first within the block because getMimoJwt issues its own
-              // network call and may throw, and the 401 body would then never be released.
+              // Drain the first response body and refresh the JWT only after admission: a refused replay
+              // still returns THIS response to the caller, body intact.
               try { void response.body?.cancel().catch(() => {}); } catch { /* already consumed */ }
               resetMimoJwtCache();
               const freshJwt = await getMimoJwt(ctx?.abortSignal);

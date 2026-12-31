@@ -1,6 +1,6 @@
 # Account Quota Snapshots
 
-`src/codex/quota.ts` and `src/providers/account-quota-disk.ts` persist last-known account
+`src/codex/quota-persistence.ts` and `src/providers/account-quota-disk.ts` persist last-known account
 quotas for restart recovery. The Codex snapshot also carries bounded observation history
 and separately identity-bound main-policy evidence; provider snapshots include Kiro's
 identity-bound exhaustion verdicts. Their existing hydration and expiry rules govern readers.
@@ -158,8 +158,8 @@ cancels its pending snapshot; clearing one account persists the remaining rows w
 existing deadline. Provider cancellation discards the pending row and verdict callbacks.
 Atomic replacement and account identity checks stay with the existing writer and producer.
 
-`tests/codex-integration/codex-quota-persistence.test.ts` and
-`tests/providers/provider-account-quota-persistence.test.ts` check real disk contents under
+tests/codex-integration/codex-quota-persistence.test.ts and
+tests/providers/provider-account-quota-persistence.test.ts check real disk contents under
 controlled timers: idle debounce, consecutive sustained-update windows, cancellation and
 home reset, removed rows, latest provider callbacks, and recovery after a failed write.
 

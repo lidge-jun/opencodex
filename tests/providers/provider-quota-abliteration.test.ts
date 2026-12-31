@@ -3,10 +3,6 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-/**
- * Abliteration credit-balance probe (`GET /v1/credits`). Kept in its own file so the
- * grandfathered cap on provider-quota.test.ts stays untouched for one vendor's coverage.
- */
 import {
   clearProviderQuotaCache,
   fetchProviderQuotaReports,

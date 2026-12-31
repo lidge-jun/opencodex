@@ -59,7 +59,7 @@ beforeEach(() => {
   writeCliEntry(liveRoot);
   fixture.npm.after = (args, step) => {
     if (step.name !== "install") return;
-    writeCliEntry(stagedPackageIn(args[args.indexOf("--prefix") + 1]!));
+    writeCliEntry(stagedPackageIn(step.cwd ?? args[args.indexOf("--prefix") + 1]!));
   };
 });
 
@@ -165,7 +165,7 @@ describe("U-09a prepare/activate with U-07b startup selector", () => {
   test("after an interrupted U-09a swap with a prepared staging tree, selector restores LKG and leaves stages untouched", async () => {
     const script = [
       'import { createHash } from "node:crypto";',
-      'import { chmodSync, mkdirSync, truncateSync, writeFileSync } from "node:fs";',
+      'import { copyFileSync, chmodSync, mkdirSync, truncateSync, writeFileSync } from "node:fs";',
       'import { join } from "node:path";',
       "import { openLauncherActivation } from " + moduleUrl("src/update/launcher-update-flow.mjs") + ";",
       "import { activatePreparedNpmUpdate, transactionAdapter } from " + moduleUrl("src/update/npm-activate.mjs") + ";",
@@ -192,9 +192,8 @@ describe("U-09a prepare/activate with U-07b startup selector", () => {
       '  writeFileSync(join(dir, "node_modules", "zod", "package.json"), JSON.stringify({ name: "zod", version: "1.0.0" }));',
       "};",
       "const runNpm = async (args, step) => {",
-      '  if (step.name === "resolve") return { status: 0, stdout: JSON.stringify({ version: "2.0.0", "dist.integrity": integrity, "dist.tarball": "http://127.0.0.1/2.0.0.tgz" }) };',
-      '  if (step.name === "fetch") writeFileSync(join(args[args.indexOf("--pack-destination") + 1], "bitkyc08-opencodex-2.0.0.tgz"), bytes);',
-      '  else { const prefix = args[args.indexOf("--prefix") + 1]; writeTree(join(prefix, ...(process.platform === "win32" ? [] : ["lib"]), "node_modules", ...PKG.split("/")), "2.0.0"); }',
+      '  if (step.name === "resolve") return { status: 0, stdout: JSON.stringify({ version: "2.0.0", "dist.integrity": integrity, "dist.tarball": "http://127.0.0.1/2.0.0.tgz", dependencies: { bun: "1.5.0", zod: "1.0.0" }, engines: { node: ">=18" } }) };',
+      '  const prefix = step.cwd ?? args[args.indexOf("--prefix") + 1]; writeTree(join(prefix, "node_modules", ...PKG.split("/")), "2.0.0"); copyFileSync(join(prefix, "package-lock.json"), join(prefix, "node_modules", ".package-lock.json"));',
       "  return { status: 0, processTreeExited: true };",
       "};",
       'const probe = (_file, args) => ({ status: 0, signal: null, stdout: args.some(arg => arg.endsWith("ocx.mjs")) ? "opencodex v2.0.0\\n" : "1.5.0\\n" });',

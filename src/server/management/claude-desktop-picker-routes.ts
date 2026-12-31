@@ -1,14 +1,5 @@
 import { assertPersistedConfigNotNewer } from "../../config/persisted-mutation";
 import { ensureManagementClaudeIntercept, interceptStartRefusal } from "./claude-intercept-routes";
-/**
- * Claude Desktop picker mode over the management API, and the transition helpers every Desktop
- * mode change uses.
- *
- * While this server runs a picker controller (src/claude/desktop-picker.ts), every picker
- * mutation goes through it, serialized by its lock. With no controller (intercept disabled, client
- * role, a failed bind), `runPickerTransition` runs the same code with offline ops that only remove
- * leftover picker artifacts, and enabling reports `proxy_unavailable`.
- */
 import type { OcxConfig } from "../../types";
 import { afterClaudeModeChange } from "../../claude/mode-change-queue";
 import type { DesktopPickerController, DesktopPickerOps, DesktopPickerStatus } from "../../claude/desktop-picker";
@@ -16,14 +7,13 @@ import { loadConfig } from "../../config";
 import { jsonResponse } from "../auth-cors";
 import { readManagementJsonBody, rethrowManagementBodyTooLarge } from "./body";
 import type { ManagementContext } from "./context";
-import { isPlainRecord } from "./shared";
+import { isPlainRecord } from "./request-input";
 
 export async function currentPickerController(): Promise<DesktopPickerController | null> {
   const { getClaudePickerController } = await import("../../claude/intercept/runtime");
   return getClaudePickerController();
 }
 
-/** Picker status for status payloads: the controller's, or the static offline status. */
 export async function pickerStatusFor(config: OcxConfig): Promise<DesktopPickerStatus> {
   const controller = await currentPickerController();
   if (controller) return controller.status();
@@ -31,7 +21,6 @@ export async function pickerStatusFor(config: OcxConfig): Promise<DesktopPickerS
   return offlinePickerStatus(config);
 }
 
-/** Run a Desktop mode change under the picker lock (or with offline ops when no controller runs), after every other mode change. */
 export async function runPickerTransition<T>(config: OcxConfig, fn: (ops: DesktopPickerOps) => Promise<T>): Promise<T> {
   const [controller, { runDesktopTransition }] = await Promise.all([
     currentPickerController(),

@@ -8,12 +8,12 @@ import { parseStrictPublicJson } from "./strict-json";
 const MAX_ORIGIN_BYTES = 1024;
 const ORIGIN_RE = /^origin-([0-9a-f]{64})-([0-9a-f]{64})\.json$/;
 
-export interface PurgeOriginIdentity {
+interface PurgeOriginIdentity {
   publisherKeyId: string;
   bundleId: string;
 }
 
-export interface PurgeOriginRecovery {
+interface PurgeOriginRecovery {
   identities: PurgeOriginIdentity[];
   skipped: number;
 }

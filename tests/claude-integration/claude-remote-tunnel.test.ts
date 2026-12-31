@@ -211,7 +211,6 @@ test("the restricted remote listener refuses loopback, link-local, metadata, pri
     ]) {
       expect(await connectStatus(port!, `CONNECT ${authority} HTTP/1.1\r\n${auth}\r\n`)).toBe("HTTP/1.1 403 Forbidden");
     }
-    // Absolute-form is not a CONNECT authority at all.
     expect(await connectStatus(port!, `CONNECT https://api.anthropic.com:443 HTTP/1.1\r\n${auth}\r\n`)).toBe("HTTP/1.1 405 Method Not Allowed");
     expect(await connectStatus(port!, "CONNECT api.anthropic.com:443 HTTP/1.1\r\n\r\n")).toBe("HTTP/1.1 407 Proxy Authentication Required");
     // The one admitted authority is spliced onto the local TLS intercept, never dialed upstream.
@@ -284,7 +283,6 @@ test("tunnel supervisor tracks PIDs, reaps orphans safely, reconnects with bound
   await Bun.sleep(45);
   expect(supervisor.hostStatus("gpu-box")?.state).toBe("connected");
 
-  // Simulate unexpected tunnel drop -> transitions to reconnecting and respawns after backoff.
   spawned[0]!.emitExit(255);
   expect(supervisor.hostStatus("gpu-box")).toMatchObject({ state: "reconnecting", pid: null });
   await Bun.sleep(50);
@@ -474,7 +472,6 @@ test("a config file from a later build is refused before the remote host changes
   writeFileSync(getConfigPath(), older);
   // Too late to undo the remote host, so the answer says that it was set up.
   expect(await add(() => writeFileSync(getConfigPath(), newer))).toEqual([409, "CONFIG_NEWER_VERSION", true]);
-  // The host may already have had a tunnel, and that one was left alone.
   expect(message).toContain("no new tunnel was started");
   expect(message).not.toContain("has no tunnel");
   expect(provisioned).toBe(1);

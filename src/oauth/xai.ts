@@ -133,15 +133,7 @@ export class XaiTokenRequestError extends Error {
   }
 }
 
-/**
- * The endpoint answered with a redirect while the caller asked `redirect: "error"`.
- *
- * Non-retriable by construction: replaying the request would send the same body to a host
- * `validateXaiEndpoint` never approved. The message is fixed on purpose. Bun's redirect
- * `TypeError` embeds the target URL in its text, and the poll body carries the
- * bearer-equivalent `device_code`, so neither may reach a log, an error `cause`, a login
- * status payload, or the terminal.
- */
+/** The endpoint answered with a redirect while the caller asked `redirect: "error"`. */
 export class XaiRedirectRefusedError extends XaiTokenRequestError {
   constructor() {
     super(undefined, undefined, "xAI token request refused a redirect");
@@ -149,15 +141,7 @@ export class XaiRedirectRefusedError extends XaiTokenRequestError {
   }
 }
 
-/**
- * True when `fetch` refused a redirect because this caller passed `redirect: "error"`.
- *
- * The two runtimes signal it differently and both were checked against a real local server:
- * Bun throws `TypeError` with `code: "UnexpectedRedirect"`; Node/undici throws
- * `TypeError("fetch failed")` whose `cause` is `Error("unexpected redirect")`. Matching exactly
- * keeps a programming `TypeError` (no marker) and a real connection failure (Bun
- * `ECONNREFUSED`/`ENOTFOUND`, undici's own cause text) retriable.
- */
+/** True when `fetch` refused a redirect because this caller passed `redirect: "error"`. */
 function isRedirectRefusal(error: unknown): boolean {
   if (!(error instanceof TypeError)) return false;
   if ((error as { code?: unknown }).code === "UnexpectedRedirect") return true;
@@ -330,7 +314,7 @@ export async function postXaiToken(
    // No `cause`: a JSON parse error can quote the token response.
    throw new XaiTokenRequestError(undefined,undefined,"xAI token request failed: unreadable response");
   }
-  }const error=await readTokenError(response);last=error;if(!(response.status===429||(retryAmbiguous&&response.status>=500))||attempt===max)throw error;if(signal?.aborted)throw error;const delay=retryDelay(attempt,response.headers.get("retry-after"),random);if(delay===undefined)throw error;await sleepAbortable(delay,sleep,signal);}throw last;
+  }const error=await readTokenError(response);last=error;if(!(response.status===429||(retryAmbiguous&&response.status>=500))||attempt===max)throw error;if(signal?.aborted)throw error;const delay=retryDelay(attempt,response.headers.get("retry-after"),random);if(delay===undefined)throw error;await sleepAbortable(delay,sleep,signal).catch((reason:unknown)=>{throw retryAmbiguous?reason:error;});}throw last;
 }
 
 function credentialsFromTokenPayload(payload: XaiTokenPayload, refreshFallback = ""): OAuthCredentials {
@@ -448,14 +432,7 @@ function secondsToPositive(value: unknown): number | undefined {
   return Number.isFinite(seconds) && seconds > 0 ? seconds : undefined;
 }
 
-/**
- * Poll wait in ms: floored at 1s and capped at the grant lifetime.
- *
- * The lifetime cap is also the overflow guard. `setTimeout` stores its delay in a 32-bit signed
- * int, so anything above 2^31-1 ms fires on the next tick instead of waiting; a 30-minute ceiling
- * is 1.8e6 ms, three orders of magnitude below that, and the floor keeps a `0`, negative or
- * fractional `interval` from becoming a tight loop.
- */
+/** Poll wait in ms: floored at 1s and capped at the grant lifetime. */
 function deviceIntervalMs(raw: unknown, ttlMs: number): number {
   const seconds = secondsToPositive(raw) ?? XAI_DEVICE_DEFAULT_INTERVAL_S;
   return Math.min(ttlMs, Math.max(XAI_DEVICE_MIN_INTERVAL_MS, Math.round(seconds * 1000)));
@@ -509,10 +486,6 @@ export async function loginXaiDevice(
   ) {
     throw new Error("xAI device authorization response is incomplete");
   }
-  // Validate before the optional call: `onAuth?.(…)` skips evaluating its argument when unset.
-  // `validateXaiEndpoint` parses the URL, which percent-encodes control characters out of the
-  // path/query. The user code is kept exact here: `deviceCode` is structured data that every login
-  // surface renders, and escaping belongs at the terminal boundary that prints it.
   const url = validateXaiEndpoint(verificationUri);
   ctrl.onAuth?.({
     url,
@@ -525,8 +498,6 @@ export async function loginXaiDevice(
   const ttlMs = deviceGrantTtlMs(device.expires_in);
   const deadline = Date.now() + ttlMs;
   let waitMs = deviceIntervalMs(device.interval, ttlMs);
-  // Wait for the next iteration. `slow_down` raises the grant interval itself; a 429/5xx
-  // `Retry-After` applies to the response that carried it, so it is held for one poll.
   let nextWaitMs = waitMs;
   let lastFailure: unknown;
   for (let remaining = deadline - Date.now(); remaining > 0; remaining = deadline - Date.now()) {
@@ -534,7 +505,6 @@ export async function loginXaiDevice(
     nextWaitMs = waitMs;
     const left = deadline - Date.now();
     if (left <= 0) break;
-    // One request per interval, cut off at the grant deadline; the loop owns every retry.
     const pollSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(left)]) : AbortSignal.timeout(left);
     try {
       const payload = await postXaiToken(

@@ -51,7 +51,6 @@ function sameFile(left: BigIntStats, right: BigIntStats): boolean {
     && left.mtimeNs === right.mtimeNs && left.ctimeNs === right.ctimeNs;
 }
 
-/** Read at most the tail budget plus one byte to locate a complete first record. */
 function readTail(fd: number, size: number): Buffer {
   const start = Math.max(0, size - CATALOG_AUDIT_MAX_BYTES - 1);
   const bytes = Buffer.alloc(size - start);

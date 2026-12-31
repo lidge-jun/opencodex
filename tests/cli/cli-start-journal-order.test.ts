@@ -445,19 +445,6 @@ async function startSibling(
   return { child, runtime, output };
 }
 
-/**
- * The 2026-09-26 incident: a second `ocx start --port 10199` beside the user's proxy on 10100
- * (another OPENCODEX_HOME, the same CODEX_HOME) re-pointed Codex's `openai_base_url` at 10199,
- * and once it was killed every Codex thread failed with "Connection refused". A sibling must not
- * write, restore or revert the shared client routing at startup, at exit, or through `ocx stop`.
- *
- * The owner keeps Codex OFF so it never touches the seeded routing itself; the sibling keeps it
- * ON, so without the gate its startup sync injects and both of its shutdown paths replay the
- * journal. HOME, CODEX_HOME and both OPENCODEX_HOMEs are temporary, and no service definition is
- * written, so `ocx stop` has no manager to reach. Every stop runs with a service install recorded
- * from the default home (only its state record, never a plist or unit, so nothing can reach
- * launchctl), and after a hard kill `ocx stop` from the sibling's home must leave the owner running.
- */
 describe("a sibling instance leaves the live owner's client routing alone", () => {
   // INV-START-02 (structure/overview.md).
   test("start, ocx stop, SIGTERM and a hard kill of a sibling leave config.toml, the journal and the owner alone", async () => {
@@ -585,10 +572,6 @@ describe("a sibling instance leaves the live owner's client routing alone", () =
   }, JOURNAL_OWNERSHIP_BUDGET_MS);
 
   test("a sibling's replacement that starts while the owner is down stays a sibling", async () => {
-    // A sibling's drain-and-restart or recycle spawns a fresh `ocx start` that re-probes. With the
-    // owner down for that moment it used to start as an ordinary owner: it replayed the owner's
-    // journal, re-pointed Codex at itself and persisted config.port. The spawn now carries
-    // OCX_SIBLING_OF_PORT, which handleStart honors before any probe.
     const fx = fixture();
     const ownerPort = freeLoopbackPort();
     const injected = `# routed at the owner\nmodel_provider = "opencodex"\nopenai_base_url = "http://127.0.0.1:${ownerPort}/v1"\n`;

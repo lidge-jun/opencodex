@@ -4,50 +4,30 @@ import { bindRawDecisionWindows, publishAnthropicDecisionQuota } from "../quota-
 import { parseAnthropicFamilyHeaders, mergeAnthropicFamilyWindows } from "./anthropic-family-headers";
 import { anthropicModelQuotaFor, ANTHROPIC_PASSIVE_FAMILY_MAX_AGE_MS } from "../../oauth/anthropic-model-quota";
 import { createHash } from "node:crypto";
-import { getValidAccessTokenForAccount } from "../../oauth";
+import { accountCacheKey, accountQuotaCache, accountQuotaInflight, type AccountQuotaCacheEntry } from "./quota-cache-store";
+import { registerQuotaState } from "./quota-state-slot";
 import { anthropicCredentialEvidenceKey, credentialGeneration, getAccountCredential, getAccountCredentialWithStatus, getAccountSet, loadAuthStore, type AuthStore } from "../../oauth/store";
 import { isAnthropicInstanceId, type AnthropicInstanceId } from "../anthropic-instance-id";
 import type { GenerationContext } from "../../lib/state-store-sweeper";
 import { ACCOUNT_QUOTA_TTL_MS, toFiniteNumber } from "../quota-wire";
-import { clearKiroAccountUsageState, hydrateKiroUsageVerdict, kiroPersistableVerdicts, reconcileKiroAccountUsageState } from "../kiro-usage";
-import { kiroEvidenceIdentity, sanitizeKiroQuota, type KiroPersistedQuota } from "../kiro-account-state-disk";
+import {
+  clearKiroAccountUsageState, hydrateKiroUsageVerdict, kiroPersistableVerdicts, reconcileKiroAccountUsageState,
+  kiroEvidenceIdentity, sanitizeKiroQuota, type KiroPersistedQuota,
+} from "../kiro-usage-state";
 import { cancelPendingAccountQuotaPersist, readPersistedAccountQuotaSnapshot, readPersistedKiroVerdicts, schedulePersistAccountQuotas } from "../account-quota-disk";
 import type { ProviderAccount } from "../../oauth/types";
 import { replaceCachedProviderQuotas } from "../quota-routing-cache";
 import { getProviderRegistryEntry } from "../registry";
 import { getProviderQuotaReportCache, hasQuotaRows, routingEvidence, setProviderQuotaReportCache } from "./report-cache";
-import { isCanonicalCommandCodeBaseUrl, isCanonicalKimiCodeBaseUrl } from "./vendor-probes-key";
 import { isDisplayOnlyQuota, isWeeklyAllowancePercent, type AccountQuotaMode, type ProviderQuota, type ProviderQuotaWindow, type QuotaFailureCode } from "../quota-types";
 import type { OcxConfig, OcxProviderConfig } from "../../types";
 import type { ResetNearQuota } from "../../routing/machine-weighted-routing";
 import { generationAlreadyReconciled, generationWriterMayCommit } from "../../lib/generation-fence";
 
+export { accountCacheKey, accountQuotaCache, accountQuotaInflight, type AccountQuotaCacheEntry };
+
 /** Match oauth/index REFRESH_SKEW_MS — use stored access without refresh when still fresh. */
 const ACCOUNT_TOKEN_SKEW_MS = 60_000;
-
-/**
- * Anthropic and Kiro both report usage per CREDENTIAL, so every logged-in account can be
- * probed with its own bearer token — the active-account selection and the local usage log
- * are irrelevant here. Mirrors the Codex pool behaviour
- * (codex/auth-api.ts:fetchPoolAccountQuota), including a per-account TTL so N accounts cost
- * at most N upstream calls per window. `ACCOUNT_QUOTA_TTL_MS` lives in `quota-wire.ts`
- * because the Kiro exhaustion reader applies the same staleness bound.
- */
-export type AccountQuotaCacheEntry = {
-  ts: number;
-  quota: ProviderQuota | null;
-  /** Last probe failed (429 / network / expired login); still may hold last-good quota. */
-  unavailable?: true;
-  quotaFailure?: QuotaFailureCode;
-  quotaFailureIsCurrent?: () => boolean;
-  /** Private new-reader identity; never persisted or serialized. */
-  identity?: string;
-  /** Private Anthropic ownership fence, kept outside quota DTOs. */
-  anthropicCredentialKey?: string;
-  isCurrent?: () => boolean;
-  /** Proof for the quota itself, which may have been retained from an earlier read. Memory only. */
-  quotaOwnerIsCurrent?: () => boolean;
-};
 
 // Carried display bars keep their original clocks. Disk hydration has no live observation clocks.
 const anthropicUsageClocks = new WeakMap<ProviderQuota, Pick<ResetNearQuota, "fiveHourObservedAt" | "weeklyObservedAt">>();
@@ -168,7 +148,6 @@ function isAnthropicAccountCacheKey(key: string): boolean {
   return separator > 0 && isAnthropicInstanceId(key.slice(0, separator));
 }
 
-export const accountQuotaCache = new Map<string, AccountQuotaCacheEntry>();
 // Order fallback transitions independently of display-cache expiry and reset-grant eviction.
 const anthropicQuotaObservations = new Map<string, { planCommit: number; monthlyDispatch: number }>();
 let nextAnthropicQuotaRevision = 1;
@@ -203,14 +182,7 @@ export function captureProviderAccountQuotaEpoch(provider: string): number {
   return allAccountQuotaEpoch + (providerAccountQuotaEpochs.get(provider) ?? 0);
 }
 
-/**
- * Seed the cache from the last run, once.
- *
- * Without this a restart forgets every measurement, so the pool opens its next turn with
- * no idea which account has room — the exact blindness pre-dispatch selection exists to
- * remove. A hydrated row is still subject to the ordinary TTL, so it orders the first
- * request and is replaced by a live probe immediately after.
- */
+/** Seed the cache from the last run, once. */
 let diskHydrated = false;
 export function hydrateAccountQuotaCache(): void {
   if (diskHydrated) return;
@@ -276,7 +248,6 @@ export function persistAccountQuotaCache(): void {
     }
   }, () => kiroPersistableVerdicts());
 }
-export const accountQuotaInflight = new Map<string, Promise<AccountQuotaCacheEntry>>();
 let lastReconciledGeneration = 0;
 let liveAccountQuotaKeys = new Set<string>();
 let liveProviderQuotaKeys = new Set<string>();
@@ -314,20 +285,13 @@ export function providerOAuthAccountQuotaMode(provider: string): AccountQuotaMod
   return hasPassiveAccountQuota(provider) ? "passive" : supportsPerAccountQuota(provider) ? "probe" : "unsupported";
 }
 
-export function accountCacheKey(provider: string, accountId: string): string {
-  return `${provider}\u0000${accountId}`;
-}
-
 function anthropicCacheKeyIsCurrent(key: string, credentialKey: string, store: AuthStore = loadAuthStore()): boolean {
   const separator = key.indexOf("\0");
   const row = store[key.slice(0, separator)]?.accounts.find(account => account.id === key.slice(separator + 1));
   return !!row && anthropicCredentialEvidenceKey(row) === credentialKey;
 }
 
-/**
- * Synchronous last-good per-account quota read for routing. Never probes the network.
- * Returns null when nothing is cached (or the cached row has no bars).
- */
+/** Synchronous last-good per-account quota read for routing. */
 export function getCurrentAccountQuotaEntry(provider: string, accountId: string): AccountQuotaCacheEntry | undefined {
   const key = accountCacheKey(provider, accountId);
   const entry = accountQuotaCache.get(key);
@@ -388,6 +352,8 @@ export function getAnthropicResetNearQuota(instance: AnthropicInstanceId, accoun
   const quota = normalizeAnthropicQuota(stored, now);
   return quota ? { ...quota, ...clocks } : null;
 }
+
+registerQuotaState({ getCachedProviderAccountQuota, getAnthropicResetNearQuota });
 
 /** Test-only: seed or clear the per-account quota cache without probing upstream. */
 export function setCachedProviderAccountQuotaForTests(
@@ -465,10 +431,8 @@ export function recordAnthropicAccountQuotaFromHeadersForInstance(
   if (status !== undefined && status >= 200 && status < 300) clearAnthropicRequestedFamilyQuota(accountId, model);
   const observed = parseAnthropicRateLimitHeaders(headers, status);
   if (!observed) return;
-  // Hydrate before writing, for the same reason `recordPassiveAccountQuota` does: this write
-  // arrives unprompted from the request path, and `persistAccountQuotaCache` serializes the
-  // whole map. Landing before any reader has hydrated would persist this single row and erase
-  // every other provider's saved row.
+  // Hydrate before writing, for the same reason `recordPassiveAccountQuota` does: this write arrives
+  // unprompted from the request path, and `persistAccountQuotaCache` serializes the whole map.
   hydrateAccountQuotaCache();
   const candidate = accountQuotaCache.get(key);
   const generation = account && credentialGeneration(account.credential);
@@ -507,24 +471,14 @@ export function recordAnthropicAccountQuotaFromHeaders(
   recordAnthropicAccountQuotaFromHeadersForInstance("anthropic", accountId, headers, writerGeneration, status, model, decisionCredentialGeneration);
 }
 
-/**
- * Providers whose per-account quota is OBSERVED in-band, never probed.
- *
- * Deliberately separate from `supportsPerAccountQuota` rather than folded into it. That
- * predicate gates explicit upstream readers. Meta publishes no quota endpoint, so it
- * remains a cache-only observation even when every probe reader is account-scoped.
- */
+/** Providers whose per-account quota is OBSERVED in-band, never probed. */
 export function hasPassiveAccountQuota(provider: string): boolean {
   return provider === "meta-muse";
 }
 
 /**
- * Record a quota observed in-band on a streaming turn.
- *
- * The CALLER captures `writerGeneration` when it resolves the serving credential, not
- * this function at write time. A streaming turn is a long await, and a generation
- * captured immediately before the write cannot see a config or account change that
- * happened EARLIER in the same turn — which is exactly the case the fence exists for.
+ * Record a quota observed in-band on a streaming turn. The CALLER captures `writerGeneration` when it
+ * resolves the serving credential, not this function at write time.
  */
 export function recordPassiveAccountQuota(
   provider: string,
@@ -535,31 +489,16 @@ export function recordPassiveAccountQuota(
   if (!hasPassiveAccountQuota(provider) || !accountId) return;
   const key = accountCacheKey(provider, accountId);
   if (!mayCommitAccountQuotaKey(key, writerGeneration)) return;
-  // Hydrate BEFORE writing, not only on the read path. `persistAccountQuotaCache`
-  // serializes the whole in-memory map, so a passive write that lands before anything
-  // has read the cache would persist this one row and erase every other provider's
-  // saved row -- and `diskHydrated` would then stop any later reader from recovering
-  // them. A probe writer cannot hit this because its own read hydrates first; an
-  // observation arrives unprompted, so it must hydrate itself.
+  // Hydrate BEFORE writing, not only on the read path.
   hydrateAccountQuotaCache();
   accountQuotaCache.set(key, { ts: Date.now(), quota });
   // Persisted so a restart keeps the last observation: with no probe to re-establish it,
   // a forgotten row stays forgotten until the user happens to run another streaming turn.
   persistAccountQuotaCache();
-  // sweepExpiredOnWrite is deliberately NOT called. Existing probe writers call it
-  // because they run on a poll; this runs on the request path, where a state sweep does
-  // not belong. Passive rows are still reclaimed by generation reconciliation
-  // (reconcileProviderAccountQuotaRows) and by the disk reader's age bound.
+  // sweepExpiredOnWrite is deliberately NOT called.
 }
 
-/**
- * Cache-only per-account rows for a passive provider. Never probes, never refreshes.
- *
- * An account with no observation is OMITTED rather than returned with `quota: null` and
- * `unavailable`: that pair means "a probe was attempted and failed", and no probe was
- * ever attempted here. A user who has not yet run a streaming turn simply has no
- * measurement, which is not an error state.
- */
+/** Cache-only per-account rows for a passive provider. */
 export function readPassiveProviderAccountQuotas(provider: string): ProviderAccountQuota[] {
   if (!hasPassiveAccountQuota(provider)) return [];
   // Idempotent, and otherwise only reached from probe paths a passive provider never
@@ -675,17 +614,13 @@ export function forgetCachedProviderAccountQuota(provider: string, accountId: st
 }
 
 /**
- * Resolve a bearer for quota probing without silently adopting a newer global
- * Claude CLI credential into a background multiauth slot.
- *
- * - Fresh stored access → use as-is (no refresh).
- * - Active account with expired access → normal refresh path.
- * - Background `local-cli` with expired access → fail closed (unavailable):
- *   `getValidAccessTokenForAccount` can persist a mismatched Claude CLI identity.
- * - Background ordinary OAuth (`source !== "local-cli"`) → safe to refresh;
- *   Anthropic's lock only adopts disk credentials for `local-cli` rows.
+ * Resolve a bearer for quota probing without silently adopting a newer global Claude CLI credential
+ * into a background multiauth slot. Background `local-cli` with expired access → fail closed
+ * (unavailable): `getValidAccessTokenForAccount` can persist a mismatched Claude CLI identity.
  */
-export async function getTokenForAccountQuotaProbe(provider: string, accountId: string): Promise<string> {
+export async function getTokenForAccountQuotaProbe(
+  provider: string, accountId: string, refresh?: (provider: string, accountId: string) => Promise<string>,
+): Promise<string> {
   const row = getAccountCredentialWithStatus(provider, accountId);
   if (!row) throw new Error("account credential missing");
   // An operator-paused account is excluded from every automatic upstream use, quota reads included.
@@ -698,7 +633,8 @@ export async function getTokenForAccountQuotaProbe(provider: string, accountId: 
   if (activeId !== accountId && stored.source === "local-cli") {
     throw new Error("background local-cli token expired; skip CLI-adopting refresh for quota probe");
   }
-  return getValidAccessTokenForAccount(provider, accountId);
+  if (!refresh) throw new Error("account token expired; quota probe requires refresh");
+  return refresh(provider, accountId);
 }
 
 /**
@@ -736,13 +672,4 @@ export function quotaCredentialIdentity(provider: string, accountId: string, cre
     ...(provider === "devin" && credential.apiBaseUrl ? [credential.apiBaseUrl] : []),
     ...(provider === "workbuddy-ai" ? [credential.workbuddy] : []),
   ])).digest("hex");
-}
-
-export function explicitQuotaDestination(provider: string, config: OcxProviderConfig): boolean {
-  if (config.disabled === true || config.authMode !== "oauth") return false;
-  if (provider === "kimi") return isCanonicalKimiCodeBaseUrl(config.baseUrl);
-  if (provider === "command-code") return isCanonicalCommandCodeBaseUrl(config.baseUrl);
-  // These readers use fixed canonical billing origins, never config.baseUrl. Devin reads
-  // the credential's own allowlisted api-server host instead (fetchDevinQuota revalidates it).
-  return provider === "xai" || provider === "cursor" || provider === "devin" || provider === "workbuddy-ai" || provider === "dsh-account";
 }

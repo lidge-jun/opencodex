@@ -1,7 +1,7 @@
 import { constants, createHash, generateKeyPairSync, privateDecrypt, randomUUID } from "node:crypto";
 import { redactSecretString } from "../lib/redact";
 
-export const ZED_WEB_BASE_URL = "https://zed.dev";
+const ZED_WEB_BASE_URL = "https://zed.dev";
 export const ZED_CLOUD_BASE_URL = "https://cloud.zed.dev";
 export const ZED_HEADERS = Object.freeze({
   expiredToken: "x-zed-expired-token",
@@ -25,7 +25,7 @@ export interface ZedCredentials {
   systemId?: string;
 }
 
-export interface ZedNativeAuthData {
+interface ZedNativeAuthData {
   authUrl: string;
   privateKeyVerifier: string;
   nativeAppPort: number;
@@ -33,12 +33,12 @@ export interface ZedNativeAuthData {
   publicKey: string;
 }
 
-export interface ZedCallbackPayload {
+interface ZedCallbackPayload {
   userId: string;
   encryptedAccessToken: string;
 }
 
-export interface ZedModel {
+interface ZedModel {
   id: string;
   name: string;
   provider?: string;
@@ -54,7 +54,7 @@ export interface ZedModel {
   isDisabled: boolean;
 }
 
-export interface ZedModelCatalog {
+interface ZedModelCatalog {
   expiresAt: number;
   models: ZedModel[];
   rawById: Map<string, Record<string, unknown>>;
@@ -63,7 +63,7 @@ export interface ZedModelCatalog {
   recommendedModels: string[];
 }
 
-export type ZedFetch = typeof globalThis.fetch;
+type ZedFetch = typeof globalThis.fetch;
 
 interface ZedRequestOptions {
   fetchFn?: ZedFetch;
@@ -237,14 +237,9 @@ function containsZedCredential(text: string, credentials: ZedCredentials): boole
 
 /**
  * Rethrow a rejection from a credential-bearing Zed call without the account token or user id.
- *
- * The decision is made on content alone: a rejection that carries neither value is rethrown by
- * identity, so a clean abort stays the same object. One that carries either is replaced, keeping
- * its `name` (a DOMException stays a DOMException, so AbortError/TimeoutError still read as
- * cancellation) and any numeric `status`. The original is not kept as `cause`, because its
- * message is exactly what must not travel.
+ * Never attaches the original error as `cause` so its message cannot leak credentials.
  */
-export function scrubZedRejection(error: unknown, credentials: ZedCredentials): never {
+function scrubZedRejection(error: unknown, credentials: ZedCredentials): never {
   const message = rejectionMessage(error);
   const name = error instanceof Error ? error.name : "Error";
   if (!containsZedCredential(message, credentials) && !containsZedCredential(name, credentials)) throw error;
@@ -307,7 +302,7 @@ async function responseJson(response: Response, label: string, credentials: ZedC
   throw error;
 }
 
-export async function fetchZedAuthenticatedUser(
+async function fetchZedAuthenticatedUser(
   credentials: ZedCredentials,
   options: ZedRequestOptions = {},
 ): Promise<Record<string, unknown>> {
@@ -369,7 +364,7 @@ async function resolveOrganization(
   return organizationId;
 }
 
-export async function fetchZedLlmToken(
+async function fetchZedLlmToken(
   credentials: ZedCredentials,
   options: ZedRequestOptions = {},
 ): Promise<string> {
@@ -408,7 +403,7 @@ export async function fetchZedLlmToken(
   return token;
 }
 
-export function shouldRefreshZedLlmToken(response: Response): boolean {
+function shouldRefreshZedLlmToken(response: Response): boolean {
   return response.status === 401
     || response.headers.has(ZED_HEADERS.expiredToken)
     || response.headers.has(ZED_HEADERS.outdatedToken);

@@ -5,7 +5,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { clearAccountNeedsReauth } from "../../src/codex/auth-api";
-import { clearPoolRotationState } from "../../src/codex/pool-rotation";
+import { clearPoolRotationState } from "../../src/oauth/pool-kernel";
 import { clearAccountQuota, setAccountQuotaFromParsed } from "../../src/codex/quota";
 import { clearCodexUpstreamHealth, clearThreadAccountMap, getCodexUpstreamHealth } from "../../src/codex/routing";
 import { clearUpstreamHostHealth } from "../../src/codex/upstream-host-health";
@@ -26,12 +26,6 @@ import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { setTransientRetryBaseDelayMsForTests } from "../../src/lib/upstream-retry";
 
-/**
- * #6969 for native compact: a transient 5xx that survives the same-account ladder moves to one
- * alternate Pool account, as the regular Responses path does. Compact used to move only on 429/402.
- * The move is admitted under the alternate's identity, leaves the first answer intact when it is
- * refused, and records the first account once, as a transient failure.
- */
 
 const WORK = "work";
 const OTHER = "other";

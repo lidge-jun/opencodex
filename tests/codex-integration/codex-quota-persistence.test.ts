@@ -73,7 +73,6 @@ describe("Codex quota snapshot persistence", () => {
     setAccountQuotaFromParsed("pool-a", parsed, undefined, undefined, poolWhamPolicyObservation(usage, parsed),
       undefined, false, true, null, { data: usage });
   };
-  /** An empty WHAM leaves a topology read owed; then restart with that state, optionally edited on disk. */
   async function restartOwingTopologyRead(start: number, savedAt?: unknown) {
     saveCodexAccountCredential("pool-a", {
       accessToken: "fixture-access", refreshToken: "fixture-refresh", chatgptAccountId: "fixture-account",
@@ -304,11 +303,17 @@ describe("Codex quota snapshot persistence", () => {
     const path = join(home, FILE);
     const { accounts, samples } = legacyHistory();
     writeFileSync(path, JSON.stringify({ version: 1, quotas: {}, history: { version: 1, accounts } }));
+    let historyOffset: number | undefined;
     for (const weeklyPercent of [10, 100, 7]) {
       setAccountQuotaFromParsed("pool-0", { weeklyPercent });
       advance(250);
       await settleQuotaPersistenceForTests();
-      const file = JSON.parse(readFileSync(path, "utf8"));
+      const saved = readFileSync(path, "utf8");
+      const file = JSON.parse(saved);
+      const offset = saved.indexOf(JSON.stringify(file.history));
+      expect(offset).toBeGreaterThan(0);
+      historyOffset ??= offset;
+      expect(offset).toBe(historyOffset);
       expect(file.version).toBe(1);
       expect(file.quotas["pool-0"].weeklyPercent).toBe(weeklyPercent);
       expect(file.history).toEqual({ version: 1, accounts });
@@ -317,6 +322,9 @@ describe("Codex quota snapshot persistence", () => {
     advance(250);
     await settleQuotaPersistenceForTests();
     const persisted = readFileSync(path, "utf8");
+    const retained = { ...accounts };
+    delete retained["pool-1"];
+    expect(JSON.parse(persisted).history.accounts).toEqual(retained);
     clearAccountQuota();
     writeFileSync(path, persisted);
     expect(getAccountQuota("pool-0")?.weeklyPercent).toBe(7);

@@ -117,7 +117,6 @@ export async function areLoadedSshThreadsIdle(connection: LocalMetadataClient): 
   return true;
 }
 
-/** A bounded, read-only initialization handshake proves the listener accepts a client. */
 async function probe(socket: string, requireIdle: boolean): Promise<boolean> {
   const [{ MessageBudget }, { LocalMessageRpc }] = await Promise.all([
     import("../messaging/budget"),

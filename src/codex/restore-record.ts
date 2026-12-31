@@ -1,14 +1,3 @@
-/**
- * A native restore that has begun and is not finished.
- *
- * A restore replaces config.toml, the profile, the journal and the catalog. When its process dies, a later one cannot
- * always tell what is still ours and what somebody changed since. So nothing resumes it by itself: the client stays
- * recovering, with the reason, until a person restores, disconnects, connects again or sets the evidence aside.
- *
- * The record says which journal the restore started from, because the journal is gone once config and profile are done.
- *
- * Contract: structure/clients/integration-recovery.md.
- */
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -34,7 +23,6 @@ interface CodexRestoreRecord {
   /** The journal it started from, without the fields that only name an owner. Null: there was none. */
   began: string | null;
   profileBefore: string | null;
-  /** Flushed before config.toml is first replaced. From then on only a person can say what the file should hold. */
   configTouched: boolean;
   /** config.toml, profile and journal are done. Only the catalog and later steps can be left, and nothing is unclear. */
   configDone: boolean;
@@ -45,13 +33,12 @@ interface CodexRestoreRecord {
 }
 
 /** What a restore finds of an earlier one that did not finish. */
-export interface UnfinishedCodexRestore {
+interface UnfinishedCodexRestore {
   /** The generated profile is already gone, or the file is not the one the earlier restore found. */
   keepProfile: boolean;
   providerTable: string | null;
 }
 
-/** One restore of this process. Several can overlap, because an async one waits without the config lock. */
 export interface CodexRestoreOperation {
   record?: CodexRestoreRecord;
   earlier?: string | null;
@@ -149,10 +136,6 @@ function carriedOn(held: LockHandle): CodexRestoreRecord | null {
   return record && !superseded(record) && abandoned(record) ? record : null;
 }
 
-/**
- * Before config.toml is replaced. The returned function takes it back when the replacement was refused. "fromJournal": a start
- * or a connection carries an interrupted restore on, and can die there as well.
- */
 export function noteCodexRestorePublication(held: LockHandle, fromJournal: boolean): (() => void) | undefined {
   const record = writing.get(held)?.record ?? (fromJournal ? carriedOn(held) : null);
   if (!record || record.configTouched) return;
@@ -181,10 +164,6 @@ export function recordedCodexRestore(): string | null {
   try { return readRecord()?.opId ?? null; } catch { return null; } // no-excuse-ok: catch -- a record nobody can judge names nothing.
 }
 
-/**
- * A restore that is not over took this journal out of config.toml and the profile. Not the one that was there before the
- * connection, "earlier": the connection can have taken up the journal which that one kept, and then both name the same.
- */
 export function restoreTookOut(journal: string, earlier: string | null | undefined): boolean {
   try {
     const record = readRecord();
@@ -199,16 +178,11 @@ export function noteCodexConfigRestored(operation: CodexRestoreOperation): void 
   save(operation.record);
 }
 
-/** The record of the restore before this one comes back, unless that one ended meanwhile and left its note. */
 function putBack(earlier: string | null | undefined): void {
   if (earlier && !existsSync(notePath("done", (JSON.parse(earlier) as CodexRestoreRecord).opId))) atomicWriteFile(RESTORE_RECORD_PATH, earlier, undefined, { syncBeforeRename: true });
   else dropCodexRestore();
 }
 
-/**
- * Every file this restore replaced was put back, so an earlier unfinished one is unfinished again. The caller still holds the
- * config lock, and can try again under it: a record left here would look like a restore that died half way.
- */
 export function undoCodexRestore(operation: CodexRestoreOperation): void {
   const { record, earlier } = operation;
   if (!record) return;
@@ -232,7 +206,6 @@ export function endCodexRestore(operation: CodexRestoreOperation, success: boole
   }, note);
 }
 
-/** Close a record that is over. `note` says so beside it when the lock is not to be had right now: a server does not wait for it. */
 export function closeUnderConfigLock(close: (held: LockHandle) => void, note: () => void): void {
   try {
     if (withConfigWriteLock(CODEX_CONFIG_PATH, close).ok) return;
@@ -266,7 +239,6 @@ export function dropSupersededCodexRestore(): void {
 
 /** Codex is connected again, or a person set the evidence aside. The caller holds the config lock. */
 export function dropCodexRestore(): void {
-  // The record first: without its note a finished one would be reported again.
   rmSync(RESTORE_RECORD_PATH, { force: true });
   for (const name of readdirSync(CODEX_HOME)) if (Object.values(NOTE_PREFIXES).some(prefix => name.startsWith(prefix))) rmSync(join(CODEX_HOME, name), { force: true });
 }

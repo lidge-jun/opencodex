@@ -43,7 +43,7 @@ export const FAILURE_CLASSIFICATIONS = [
   "inconclusive",
 ] as const satisfies readonly FailureClassification[];
 
-export interface FixtureRecord {
+interface FixtureRecord {
   id: string;
   role: "client_request" | "upstream_response" | "adapter_vector" | "synthetic_tool";
   mediaType: string;
@@ -59,7 +59,7 @@ export interface AssertionSpec {
   required: boolean;
 }
 
-export interface ExpectedFailureSpec {
+interface ExpectedFailureSpec {
   controlKind: "conformance_negative_control" | "capability_absence_control";
   expectedClass: FailureClassification;
   expectedCode: string;
@@ -133,7 +133,7 @@ export interface ToolCallProjection {
   ordinal: number;
 }
 
-export interface McpCallProjection {
+interface McpCallProjection {
   namespace: string;
   name: string;
 }

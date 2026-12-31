@@ -29,7 +29,7 @@ The compiler preserves caller objects,
 aliases the namespace and three message functions, and removes only their true encryption marker.
 Declaration/reference collisions refuse the whole rewrite without changing the request. The request-level mode decision is captured once for combo children and internal retries; a disabled setting at normalization prevents compilation while keeping the captured replay scope strict.
 
-`src/adapters/openai-responses.ts` returns request-local alias capabilities. The Responses core
+`src/adapters/openai-responses/passthrough.ts` returns request-local alias capabilities. The Responses core
 refreshes them after every request rebuild and restores JSON, SSE and WebSocket identities after
 snapshot repair. Malformed, conflicting, unsupported or over-limit responses fail closed without
 retrying the model. Raw stream inspection cannot publish plaintext continuation state: only
@@ -220,7 +220,7 @@ its opt-in recovery unchanged: an unreadable current task still fails closed rat
 child with a marker where its assignment should be. An `agent_message` carrying unknown parts but
 no ciphertext still reaches the wire unchanged and still draws the destination's own 422, which is
 a compatibility gap rather than an egress one. Covered by
-`tests/server/v2-agent-message-failfast.test.ts`.
+tests/server/v2-agent-message-failfast.test.ts.
 
 ## Subagents
 
@@ -269,8 +269,8 @@ reads its pristine baseline and exact-slug retained fields directly from that fi
 both to the same builder. Missing, null or corrupt catalogs contribute empty inputs. This path
 never creates a backup or publishes a catalog. For equal inputs, live `/v1/models?client_version`,
 the published catalog and its `models_cache.json` copy carry equal priorities. Concurrent reads may
-observe the complete previous or next publication. Coverage: `tests/codex-integration/native-source-priority.test.ts`
-and `tests/server/server-native-catalog-priority.test.ts`.
+observe the complete previous or next publication. Coverage: tests/codex-integration/native-source-priority.test.ts
+and tests/server/server-native-catalog-priority.test.ts.
 
 When account selectors are active, one featured bare native id expands into a complete selector row
 group. Catalog priorities use the selector count as a stride so each group stays together without
@@ -423,7 +423,7 @@ not an enforcement mechanism or a change to native settings or tool access. Whil
 `subagentAnyModel` (default off) adds a separate `<opencodex_any_model>` developer message on V1 and V2: every visible, eligible
 catalog id in natural priority order, bounded by `ANY_MODEL_IDS_CHAR_BUDGET`, with rules for matching a model the user names.
 `src/server/responses/any-model-guidance.ts` owns it. It ignores `multiAgentGuidanceEnabled` and is sent under a stale catalog, since it
-only answers an explicit request and tells the agent what a refused id means. Its own tag keeps replay deduplication per family. Covered by `tests/codex-integration/codex-any-model-guidance.test.ts`.
+only answers an explicit request and tells the agent what a refused id means. Its own tag keeps replay deduplication per family. Covered by tests/codex-integration/codex-any-model-guidance.test.ts.
 
 Both guidance paths start from `collabSurface()`, which reads only what the request declares. A
 directly declared `spawn_agent` and its companions decide the surface as before. Codex
@@ -485,7 +485,7 @@ definitions an older version left behind (#7968). The reconcile is best effort: 
 leaves that file and the toggle still succeeds. A save that fails before publishing restores the in-memory block, so a
 retry on the same config is a real transition; one that published first keeps the new value. User-authored and symlinked `ocx-*` files are never
 touched, and a live sibling instance still owns the directory. Coverage:
-`tests/claude-integration/claude-first-party-agent-sync.test.ts`.
+tests/claude-integration/claude-first-party-agent-sync.test.ts.
 
 Claude Code `ocx-*` agent definitions consume the same effective `claudeCode.blockedSkills` policy
 as inbound bundle elision. When the list is non-empty (default: `claude-api`), generated definitions

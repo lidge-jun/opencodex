@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 import { lintPromptLayer } from "./prompt-lint";
 import {
   findInvalidCharacter,
@@ -35,19 +35,6 @@ const NEW_SLOT_KEY = "new";
 /** A stacked form field (caption over a full-width `.input`), like the custom-layer dialog's. */
 const FIELD = "field mt-3 grid gap-1";
 
-/**
- * The base-prompt variant picker.
- *
- * Three ways to move, because the ask names swipe but a settings page also has to be
- * operable without it: a horizontal pointer drag, ArrowLeft/ArrowRight, and explicit
- * prev/next buttons. The buttons are also what a screen reader announces, so they are
- * the accessible surface rather than a fallback.
- *
- * Slot 1 is the DEFAULT, read-only by construction rather than by a disabled attribute:
- * there is no stored body for it, so the dialog has nothing to put in an editor. It says
- * why instead of showing greyed-out controls, which would imply the capability exists and
- * is temporarily unavailable.
- */
 export default function BaseVariantDialog({
   variants,
   selection,
@@ -66,12 +53,6 @@ export default function BaseVariantDialog({
   selection: BaseSelectionDto;
   maxVariants: number;
   busy: boolean;
-  /**
-   * The serialized variant once a preview landed — the exact text a confirm
-   * installs, `# {title}` heading and normalized body included. `null` while
-   * the import offer is just a button; the confirm below it writes nothing
-   * until pressed.
-   */
   importPreview: {
     rawPath: string | null;
     resolvedPath: string | null;
@@ -85,10 +66,6 @@ export default function BaseVariantDialog({
   /** Why an import was refused, when it was — shown beside the offer. */
   importRefusal: string | null;
   onSelect: (selection: BaseSelectionDto) => void;
-  /**
-   * Reports the write's outcome: the dialog decides what a failed save keeps —
-   * drafts, the open confirmation — and an unresolved answer guesses either way.
-   */
   onSave: (input: { id: string | null; title: string; body: string }) => Promise<boolean>;
   onDelete: (id: string) => void;
   onImport: (confirm: boolean, title?: string) => void;
@@ -99,11 +76,6 @@ export default function BaseVariantDialog({
   const t = useT();
   const dialogRef = useRef<HTMLDialogElement>(null);
 
-  /**
-   * The ring. Default first because it is what a fresh install is on, then the authored
-   * variants in stored order, then one empty slot while there is room - so adding a
-   * variant is the same left/right gesture as choosing one.
-   */
   const slots: Slot[] = [
     { kind: "default" },
     ...variants.map(variant => ({ kind: "variant" as const, variant })),
@@ -119,40 +91,12 @@ export default function BaseVariantDialog({
   const [title, setTitle] = useState(slot.variant?.title ?? "");
   const [body, setBody] = useState(slot.variant?.body ?? "");
 
-  /**
-   * The draft identity for the visible slot: the variant id, NEW_SLOT_KEY for the
-   * empty slot, null for the read-only default which has no editor at all.
-   */
   const editingKey = slot.kind === "default" ? null : (slot.variant?.id ?? NEW_SLOT_KEY);
 
-  /**
-   * Unsaved edits parked while the user swipes between slots.
-   *
-   * Same hazard as the custom-layer editor: ring navigation swaps the editor's
-   * contents, so moving away from a half-written variant used to erase it. A draft
-   * that differs from its slot's saved value is live user work - it is restored on
-   * return, and it is part of what a close has to confirm.
-   */
   const draftsRef = useRef(new Map<string, { title: string; body: string }>());
   const lastKeyRef = useRef(editingKey);
-  /**
-   * The slot the outgoing draft belongs to, kept because by the time a
-   * transition runs its variant may already be gone from `variants` (a save
-   * landing, or a delete), and the park check still needs its stored values.
-   */
   const lastSlotRef = useRef(slot);
-  /**
-   * The save currently in flight, recorded so reconciliation can bind the
-   * landing to a stable variant id — never to "the slot I navigated to happens
-   * to carry the same text", which used to mistake an equal-content draft for
-   * a completed save and drop it.
-   */
   const pendingSaveRef = useRef<{ id: string | null; title: string; body: string } | null>(null);
-  /**
-   * Ids seen on the previous variants change. Starts empty rather than mapped
-   * from `variants`: the mount effect runs before any save can be in flight,
-   * and an eager initializer would pay a map+alloc on every render.
-   */
   const prevIdsRef = useRef<ReadonlySet<string>>(new Set());
   const liveRef = useRef({ title, body });
   useEffect(() => { liveRef.current = { title, body }; }, [title, body]);
@@ -200,22 +144,8 @@ export default function BaseVariantDialog({
     lastSlotRef.current = slot;
   }, [editingKey, slot, variants]);
 
-  /**
-   * A pending save-confirm pins the slot it was opened for (`targetKey`) and
-   * freezes navigation until answered - otherwise the user could swipe before
-   * confirming and the save would land on the wrong variant.
-   */
   const [discardAction, setDiscardAction] = useState<{ kind: "close" } | { kind: "save"; targetKey: string | null } | null>(null);
 
-  /**
-   * A parked draft that differs from its slot's stored value still counts as
-   * unsaved work. The visible slot is excluded: its inputs supersede the parked
-   * copy the moment the user navigates back to it.
-   *
-   * State refreshed by an effect, not computed in render: the drafts live in a
-   * ref, and reading ref.current during render is what the react-compiler rule
-   * rejects.
-   */
   const [parkedDirty, setParkedDirty] = useState(false);
   useEffect(() => {
     setParkedDirty([...draftsRef.current].some(([key, draft]) => {
@@ -230,12 +160,6 @@ export default function BaseVariantDialog({
     || (editingKey !== null
       && (title !== (slot.variant?.title ?? "") || body !== (slot.variant?.body ?? "")));
 
-  /**
-   * The title the user picked for the import, seeded from each preview's
-   * effectiveTitle. Editing it re-previews (the confirmation hash binds the
-   * title as well as the body), so the confirm stays locked until the rebind
-   * lands and `effectiveTitle` catches up with the field.
-   */
   const [importTitle, setImportTitle] = useState(importPreview?.effectiveTitle ?? "");
   const previewedTitle = importPreview?.effectiveTitle ?? null;
   const [lastSeededTitle, setLastSeededTitle] = useState(previewedTitle);
@@ -259,11 +183,6 @@ export default function BaseVariantDialog({
     if (dialog && !dialog.open) dialog.showModal();
   }, []);
 
-  /**
-   * Pointer swipe. The intent check is horizontal-DOMINANT, not merely past-threshold:
-   * without it a vertical scroll inside a long prompt body registers as a swipe and
-   * throws the user onto another variant mid-read.
-   */
   const dragStart = useRef<{ x: number; y: number } | null>(null);
   const onPointerDown = (event: React.PointerEvent) => {
     dragStart.current = { x: event.clientX, y: event.clientY };
@@ -293,11 +212,6 @@ export default function BaseVariantDialog({
     onClose();
   }, [dirty, onClose]);
 
-  /**
-   * Escape arrives as `cancel`. Without a preventDefault the native close fires
-   * before the dirty check can run, and a half-written variant was gone without
-   * a word - the same fix the custom-layer editor needed.
-   */
   const handleCancel = useCallback((event: React.SyntheticEvent) => {
     event.preventDefault();
     requestClose();
@@ -308,11 +222,6 @@ export default function BaseVariantDialog({
     : slot.kind === "variant" && selection.kind === "variant" && selection.id === slot.variant!.id;
   const external = selection.kind === "external";
 
-  /**
-   * Same courtesy validation the custom-layer editor gets: the route enforces
-   * these limits either way, but discovering a 64 KB overflow after pressing
-   * Save is worse than seeing it while typing.
-   */
   const normalized = normalizeBody(body);
   const bodyBytes = utf8Length(normalized);
   const invalid = findInvalidCharacter(normalized);

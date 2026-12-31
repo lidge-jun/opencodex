@@ -50,7 +50,8 @@ Para finalizar la tarea programada se inicia PowerShell, que puede tardar en un 
 ### Si la instalación npm de preparación agota el plazo
 
 En Windows, la instalación npm de preparación de `ocx update` tiene un plazo de seis minutos (la
-descarga del archivo mantiene un plazo de tres minutos). Si lo supera, informa `ETIMEDOUT` con ese presupuesto. El actualizador termina todo el árbol de
+reconstrucción posterior de `bun` tiene dos minutos y la descarga alternativa del archivo mantiene
+tres minutos). Si lo supera, informa `ETIMEDOUT`. El actualizador termina todo el árbol de
 procesos del instalador y confirma su salida antes de retirar el directorio de preparación y
 recuperar el servicio anterior. No sigue extrayendo archivos a un directorio eliminado después
 de que comience la recuperación.
@@ -255,14 +256,14 @@ Se sientan al lado del paquete en la carpeta global de npm, generalmente `%APPDA
 
 | Carpeta | Creado por | Qué hacer |
 |---|---|---|
-| `.opencodex-<random>` | npm en sí, mientras que la sustitución del paquete durante un `npm install -g` directo | Elimínelo una vez que no se ejecute el proceso OpenCodex |
-| `.ocx-staging-<timestamp>` | la instalación del actualizador OpenCodex | Se informa de una etapa marcada de más de media hora, pero se deja en su lugar; elimínelo a mano una vez que no se ejecute ningún proceso OpenCodex. Una etapa sin un marcador `.ocx-update-owner.json` tiene un origen no verificado: una actualización interrumpida puede dejarla, pero también puede hacerlo cualquier otra cosa que elija el prefijo, así que confirme que pertenece a OpenCodex antes de eliminarlo |
+| `.opencodex-<random>` | npm en sí, mientras que la sustitución del paquete durante un `npm install -g` directo | Elimínelo una vez que no se ejecute ningún proceso OpenCodex desde esa carpeta |
+| `.ocx-staging-<timestamp>` | la instalación del actualizador OpenCodex | Se informa de una etapa marcada de más de media hora, pero se deja en su lugar; elimínelo a mano una vez que `ocx start` funcione y no se ejecute ningún proceso OpenCodex desde esa carpeta. Una etapa sin un marcador `.ocx-update-owner.json` tiene un origen no verificado: una actualización interrumpida puede dejarla, pero también puede hacerlo cualquier otra cosa que elija el prefijo, así que confirme que pertenece a OpenCodex antes de eliminarlo |
 | `.ocx-backup-<timestamp>` | copia del actualizador de la versión anterior | Déjalo; se elimina automáticamente después de que la nueva versión comience saludable y se restaura si no lo hace. Si no se pudo restaurar tu configuración, permanece hasta que la hayas [resuelto](#if-an-update-could-not-put-your-settings-back). |
 | `.ocx-lkg-<version>` | copia del actualizador de la última versión que funcionó | Déjala. La siguiente actualización correcta la reemplaza |
 | `.ocx-failed-<id>` | una versión nueva que no arrancó y se revirtió | Puedes eliminarla. La siguiente actualización correcta la elimina |
 | `.ocx-removing-<id>` | una versión anterior que se está eliminando | Déjala. Si permanece, la siguiente actualización correcta la elimina |
 
-Ninguna carpeta de esta tabla bloquea por su nombre la siguiente actualización: cada intento usa un directorio de preparación nuevo. Una restauración sin terminar en `backups/update-<id>`, en el directorio de OpenCodex, sí la bloquea; consulta [Si una actualización no pudo restaurar tu configuración](#if-an-update-could-not-put-your-settings-back). Sin embargo, sus archivos siguen ocupando espacio y pueden hacer que una copia posterior falle con `ENOSPC`. El actualizador conserva esos directorios en los intentos posteriores e informa los que tengan más de media hora y un marcador de propiedad verificable. Elimina uno solo después de confirmar que pertenece a OpenCodex y que ningún proceso lo está usando.
+Ninguna carpeta de esta tabla bloquea por su nombre la siguiente actualización: cada intento usa un directorio de preparación nuevo. Una restauración sin terminar en `backups/update-<id>`, en el directorio de OpenCodex, sí la bloquea; consulta [Si una actualización no pudo restaurar tu configuración](#if-an-update-could-not-put-your-settings-back). Sin embargo, sus archivos siguen ocupando espacio y pueden hacer que una copia posterior falle con `ENOSPC`. El actualizador conserva esos directorios en los intentos posteriores e informa los que tengan más de media hora y un marcador de propiedad verificable. Elimina uno solo después de confirmar que `ocx start` funciona, que pertenece a OpenCodex y que ningún proceso lo está usando.
 
 Si una carpeta no se elimina, un proceso sigue ejecutándose desde ella. Al cerrar la sesión o reiniciar Windows, se libera el bloqueo.
 

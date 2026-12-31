@@ -836,7 +836,6 @@ describe("Google Antigravity OAuth upstream 401 replay", () => {
         expect(observed.chatAuth).toEqual(["Bearer rejected-access", "Bearer access-b"]);
         expect(observed.chatProjects).toEqual(["initial-project-id", "project-b"]);
         expect(observed.counts.refresh).toBe(0);
-        // Cooldowns are kept per quota family; postResponses asks for a Gemini model.
         expect(eligibleFailoverAccounts("google-antigravity", Date.now(),
           classifyModelFamilyForQuota("google-antigravity", "gemini-3.8-flash"))).not.toContain(failedId);
         for (const row of getAccountSet("google-antigravity")!.accounts) expect(row.needsReauth).not.toBe(true);
@@ -880,7 +879,6 @@ describe("Google Antigravity OAuth upstream 401 replay", () => {
     const failedId = getAccountSet("google-antigravity")!.activeAccountId;
     await seedSibling();
     saveConfig(antigravityConfig());
-    // Three physical sends on the first account (the transient ladder), then the sibling answers.
     const observed = installOAuthFetch([status, status, status, 200]);
     const server = startServer(0);
     try {

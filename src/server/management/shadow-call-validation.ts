@@ -4,10 +4,9 @@ import { routeConcreteModel, routeModel } from "../../router";
 import type { OcxConfig } from "../../types";
 
 /** Keep a persisted override small enough for the per-request prefix scan. */
-export const SHADOW_SOURCE_MODEL_LIMIT = 32;
-export const SHADOW_SOURCE_PREFIX_MAX_LENGTH = 128;
+const SHADOW_SOURCE_MODEL_LIMIT = 32;
+const SHADOW_SOURCE_PREFIX_MAX_LENGTH = 128;
 
-/** Validate a prospective persisted shadow-call target against its resolved source identities. */
 export function shadowCallTargetError(
   config: OcxConfig,
   targetModel: string | undefined,
@@ -69,7 +68,6 @@ export function shadowCallSourceModelsError(value: unknown): string | null {
   return null;
 }
 
-/** Trim and deduplicate only after `shadowCallSourceModelsError` accepted the list. */
 export function normalizeShadowCallSourceModels(value: readonly string[]): string[] {
   return [...new Set(value.map(entry => entry.trim()))];
 }
@@ -105,7 +103,7 @@ export function shadowCallFollowConversationError(config: OcxConfig, value: unkn
 }
 
 /** The shadow-call reference a provider change leaves behind, reported by disable and delete. */
-export interface ShadowInterceptDependency {
+interface ShadowInterceptDependency {
   model: string;
   enabled: boolean;
 }

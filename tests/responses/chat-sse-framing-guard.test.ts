@@ -134,7 +134,6 @@ describe("Responses-to-Chat shared SSE security framing", () => {
     expect(text).not.toContain('"error"');
     expect(result.cancelled()).toBe(true);
   });
-  // #6461 framing protection remains on the refusing inbound wire after #6648.
   test.each([[true, false], [false, false], [true, true], [false, true]])(
     "responses rejects CR-hidden undeclared calls (stream=%s, fragmented=%s)", async (stream, fragmented) => {
     const wire = event("unlisted_tool", "\r", "\r\r\n\n") + terminal("\n");

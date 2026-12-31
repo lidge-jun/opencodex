@@ -1,4 +1,3 @@
-/** Offline prompt/wire contracts only; these tests do not establish live model behavior. */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -44,7 +43,6 @@ describe("plaintext checkpoint historical framing", () => {
     expect(JSON.stringify(body)).toBe(before);
     expect(JSON.stringify(body)).not.toContain(HISTORICAL_REQUEST_START);
     expect(after.input).toHaveLength(body.input.length);
-    // Only the last retained request before the checkpoint carries the full guidance.
     for (const [index, start, end] of [[0, HISTORICAL_REQUEST_START_SHORT, HISTORICAL_REQUEST_END_SHORT],
       [1, HISTORICAL_REQUEST_START, HISTORICAL_REQUEST_END]] as const) {
       expect(after.input[index]!.content).toEqual([
@@ -88,8 +86,6 @@ describe("plaintext checkpoint historical framing", () => {
       addedCharacters += projected.reduce((sum, block) => sum + block.text.length, 0)
         - original.reduce((sum, block) => sum + block.text.length, 0);
     }
-    // Absolute budgets independent of marker constants: one full frame is allowed,
-    // but growing both full and short markers must not evade a relative-ratio check.
     expect(addedCharacters).toBeLessThanOrEqual((retained.length - 1) * 66 + 512);
     expect(after.instructions.split(CHECKPOINT_CONTINUATION_NOTE)).toHaveLength(2);
     expect(after.input.at(-2)).toBe(checkpoint);
@@ -154,7 +150,6 @@ describe("plaintext checkpoint historical framing", () => {
   });
 
   test("client-side compaction after a prior checkpoint stays a summarizer turn", () => {
-    // codex-rs local compaction appends its prompt as a user message, with no trigger item.
     for (const content of [COMPACT_PROMPT, [{ type: "input_text", text: COMPACT_PROMPT }]]) {
       const body = frozen({ model: "m", instructions: "Existing instruction.",
         input: [...history(), { role: "user", content }] });

@@ -2,14 +2,10 @@ import type { OcxProviderConfig } from "../../types";
 import { declaredModelCapabilities } from "../../providers/declared-model-capabilities";
 
 /**
- * A Chat model served without a tool-call parser (#9556). vLLM-style servers refuse any request that
- * offers tools ("\"auto\" tool choice requires --enable-auto-tool-choice and --tool-call-parser to be
- * set") even when the question needs none, so a client that always advertises optional tools cannot
- * chat with that model at all. An operator records the gap with
- * `modelCapabilities.<id>.toolCalling: false` on the provider. Both Chat builders then send no tool
- * definitions, tool choice or parallel-call flag for that model. A request whose tool choice obliges
- * a tool call is refused before it is sent, because a text answer cannot satisfy it. Other models on
- * the same provider keep native tools.
+ * A Chat model served without a tool-call parser. vLLM-style servers refuse any request that offers
+ * tools ("\"auto\" tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set")
+ * even when the question needs none, so a client that always advertises optional tools cannot chat
+ * with that model at all.
  */
 export function chatToolCallingDisabled(provider: OcxProviderConfig, modelId: string): boolean {
   return declaredModelCapabilities(provider.modelCapabilities, modelId)?.toolCalling === false;

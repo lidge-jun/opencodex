@@ -110,7 +110,7 @@ before the record goes, because no write to the client's file would notice an en
 - A record can name a file the client does not use any more, such as DSH's `settings.yaml` after its import. It is given up only when
   neither that file nor the one in use holds an entry. A path this home and environment do not name is never judged.
 
-`tests/integrations/uninstall-removed-block.test.ts` runs this for every file client.
+tests/integrations/uninstall-removed-block.test.ts runs this for every file client.
 
 ## When it runs
 
@@ -223,6 +223,14 @@ never leaves none. A row with a kind only a newer version knows is one of them, 
 fields is a row even when it also has a `tombstone` field. The Cline recovery and the removal of a backup are stricter: any
 line that is neither a valid row nor torn keeps them waiting.
 
+## Files that are not UTF-8
+
+An ordinary UTF-8 read replaces each byte it cannot decode with U+FFFD, and writing that text back would lose the
+person's own characters for good. So a file is decoded with `editableText` in `src/lib/editable-text.ts` before it is
+edited, and one that is not UTF-8 is refused and left as it is. That covers Claude Code's `settings.json`, the Grok
+Build and Codex `config.toml`, Codex role files, `omo.jsonc` and the Antigravity settings. `.zshrc` is not refused,
+because zsh reads any encoding: `src/server/system-env-shell.ts` edits it one character per byte, and the hook is ASCII.
+
 ## Not covered
 
 - No file system replaces or removes a file on the condition of its content. A save between the last comparison and the system call after
@@ -237,14 +245,14 @@ line that is neither a valid row nor torn keeps them waiting.
 
 ## Verification
 
-`tests/integrations/integration-crash-recovery.test.ts` kills real processes at every step and compares the restarted state
+tests/integrations/integration-crash-recovery.test.ts kills real processes at every step and compares the restarted state
 with the untouched and the completed one, with and without edits in between.
-`tests/integrations/gemini-cli-crash-recovery.test.ts` does the same for both files of Gemini CLI.
-`tests/integrations/gemini-cli-recovery-matrix.test.ts` stops every change to them at every step, edits them in every way, and checks the rules above.
-`tests/integrations/uninstall-removed-block.test.ts` covers a change that only gives up ownership.
-`tests/integrations/pending-operation.test.ts` covers the format, versions, damage and failures inside the process.
-`tests/integrations/interrupted-integrations.test.ts` covers start, uninstall, profile stores, the Copilot database and Cline.
-`tests/cli/cli-client-command.test.ts` covers recovery from the terminal, and `tests/integrations/settle-interrupted.test.ts` and `gui/tests/integrations-recovery-retry.test.tsx` cover Retry.
+tests/integrations/gemini-cli-crash-recovery.test.ts does the same for both files of Gemini CLI.
+tests/integrations/gemini-cli-recovery-matrix.test.ts stops every change to them at every step, edits them in every way, and checks the rules above.
+tests/integrations/uninstall-removed-block.test.ts covers a change that only gives up ownership.
+tests/integrations/pending-operation.test.ts covers the format, versions, damage and failures inside the process.
+tests/integrations/interrupted-integrations.test.ts covers start, uninstall, profile stores, the Copilot database and Cline.
+tests/cli/cli-client-command.test.ts covers recovery from the terminal, and tests/integrations/settle-interrupted.test.ts and gui/tests/integrations-recovery-retry.test.tsx cover Retry.
 
 ## Codex, Claude Code and Grok Build
 
@@ -262,6 +270,10 @@ dashboard renders the code in its own language (`gui/src/pages/integrations/reco
 | Codex, restoring | `opencodex-restore.json` in the Codex home (`src/codex/restore-record.ts`) | Which steps of the restore are done |
 | Claude Code | `opencodex-settings-change.json` beside the `settings.json` it changes, through links (`src/claude/intercept/settings-change.ts`) | The receipt for `NO_PROXY` |
 | Grok Build | None | Nothing: one file, replaced in one step, is the old or the new one |
+
+**Claude Code.** Claude Code and editors save `settings.json` without the lock. A change is made from one text of the file, and
+the file is compared with that text right before the rename. When it differs, the change starts over from the new text. After
+three attempts in total it reports `busy`. What such a program saves between that comparison and the rename is still replaced.
 
 **Connecting Codex.** The finished journal text is computed before `config.toml` is replaced and kept in the record. The write is
 proven when it was confirmed after the rename, or when the file still has the recorded identity (device, inode, size and
@@ -335,8 +347,8 @@ The dashboard shows the reason on the card. The switches of Codex and Claude Cod
 `conflict` or `unavailable`, because the request that switches them settles it. Switching Claude Code on settles it before the choice is saved, so a refusal leaves nothing half done. The other clients stay locked.
 
 **Claude Code.** `settings.json` holds the proxy token, so the record keeps digests of it. An interrupted connect whose write is
-proven gets its receipt. An earlier receipt comes back only for an interrupted disconnect, when `settings.json` still has the text
-from before and the receipt described its `NO_PROXY`. A connect drops an earlier receipt because it may describe another value.
+proven gets its receipt. An earlier receipt comes back only for a disconnect whose write is not proven, and only when it described the
+`NO_PROXY` of that time and `NO_PROXY` still holds that value. Other settings may have changed since. A connect drops an earlier receipt because it may describe another value.
 A step that fails after `settings.json` was replaced is settled the same way before the error is reported. A receipt that could not be
 written is tried once more, and then the record stays for the next writer. In a directory that never lets us write one
 (`EACCES`, `EPERM` or `EROFS`), no record stays, and a disconnect leaves our entries in `NO_PROXY`. An outdated receipt that cannot be

@@ -16,7 +16,7 @@ import {
   stepThinkingTokens,
   type StepProviderState,
 } from "./projection";
-import { resolveStepCliProfile, STEP_CLI_PROFILE, type StepCliProfile } from "./profiles";
+import { resolveStepCliProfile, type StepCliProfile } from "./profiles";
 import {
   beginTurn,
   clearStepCliSessions,
@@ -32,56 +32,21 @@ import type { StepConversationHost, StepConversationRef, StepConversationSession
 import { buildStepSdkTools, StepToolCatalogError } from "./tool-bridge";
 import type { StepFrame } from "./stdio-frames";
 
-/**
- * Codex turns against a Step Plan subscription.
- *
- * This module is the ORCHESTRATION layer and nothing else: it decides what one turn is, in what order
- * it runs, and when it has produced a terminal event. Converting between the client's request shape
- * and the CLI's is `projection`, mapping the CLI's frames back is `events`, conversation identity and
- * turn ordering are `conversation`, and everything that must outlive a request is `registry`.
- */
-export interface StepCliAdapterDeps extends StepSessionDeps {
+/** Codex turns against a Step Plan subscription. */
+interface StepCliAdapterDeps extends StepSessionDeps {
   /** Injection seam so tests drive the real `runTurn` path without a CLI. */
   openSession?: StepConversationHost;
 }
 
-/**
- * Per-request turn state, keyed by the process that owns it.
- *
- * `createStepCliAdapter` runs once per request, so nothing that has to survive a request boundary can
- * live in its closure: a reverse request arriving during request N+1 would be routed to an instance
- * that no longer exists, and the conversation would silently restart. `devin/trajectory.ts` keeps its
- * conversation map at module scope for the same reason.
- */
+/** Per-request turn state, keyed by the process that owns it. */
 
-/**
- * Hard ceiling on waiting for a terminal event from the CLI.
- *
- * The turn would otherwise wait for the client's abort, and a client that never aborts (or a CLI that
- * went quiet) would hold the conversation lock for the life of the process. Set well above
- * StepCode's own 120s tool window so a legitimate slow tool is never cut short.
- */
+/** Hard ceiling on waiting for a terminal event from the CLI. */
 const STEP_CLI_TERMINAL_DEADLINE_MS = 10 * 60_000;
 
-/**
- * Backoff for re-opening a query the runtime still considers busy.
- *
- * A turn settles when the CLI reports `turn_complete`, which can be a moment before the runtime frees
- * its single query slot. Measured on the real CLI: the very next request on the same conversation then
- * failed with `SESSION_BUSY`. The conversation lock means no other turn of ours is in flight while this
- * runs, so retrying here cannot collide with our own work — it is only bridging the runtime's own
- * handover delay.
- */
+/** Backoff for re-opening a query the runtime still considers busy. */
 const STEP_CLI_QUERY_RETRY_DELAYS_MS = [200, 600, 1500] as const;
 
-/**
- * Run Codex turns against a StepCode subscription.
- *
- * One StepCode process serves one conversation, and this adapter never executes a tool itself: it
- * declares the client's catalog as StepCode SDK tools, allows the permission check the client's own
- * request already implies, and holds the tool call open so the result the client computes on its next
- * request is delivered back into the query the model is running.
- */
+/** Run Codex turns against a StepCode subscription. */
 export function createStepCliAdapter(
   provider: OcxProviderConfig,
   deps: StepCliAdapterDeps = {},
@@ -131,9 +96,8 @@ export function createStepCliAdapter(
         if (!(error instanceof StepToolCatalogError)) throw error;
         // Name the numbers. Codex with many MCP servers flattens every remote tool into the function
         // catalog (measured on a real Codex 0.162.0 client: 1749 tools, 2.5 MB), and the shared
-        // CLI-family ceiling is 128 tools / 2 MiB — the same bound `qoder`, `codebuddy` and
-        // `claude-cli` enforce. An operator seeing only "exceeds tool count limit" cannot tell a
-        // malformed catalog from an oversized one.
+        // CLI-family ceiling is 128 tools / 2 MiB — the same bound `qoder`, `codebuddy` and `claude-cli`
+        // enforce.
         const declared = parsed.context.tools?.length ?? 0;
         emit(
           refusal(
@@ -213,12 +177,9 @@ export function createStepCliAdapter(
   };
 }
 
-/**
- * Open a query, retrying only while the runtime reports its single slot is still busy.
- *
- * Every other failure propagates immediately: a capability or transport problem must not be turned
- * into three silent attempts.
- */
+// Open a query, retrying only while the runtime reports its single slot is still busy. Every other
+// failure propagates immediately: a capability or transport problem must not be turned into three silent
+// attempts.
 async function startQueryWithBusyRetry(
   session: StepConversationSession,
   options: { model: string | undefined; maxThinkingTokens: number | undefined; sdkTools: readonly unknown[]; streamingInput: boolean },
@@ -271,11 +232,9 @@ async function driveTurn(
       // unwinding without a turn before the replacement is registered.
       const held = sessions.takeHeldTool(ref);
       const heldResult = held ? latestToolResult(parsed) : undefined;
-      // Matched by CALL ID, never by position: a client may follow a tool call with a new user
-      // message instead of a result, in which case the newest result in the transcript belongs to an
-      // earlier call and delivering it would answer the wrong question.
-      // A client that cancels the call and sends only new user text has no tool result in its
-      // transcript at all, so `heldResult` can be undefined while `held` exists.
+      // Matched by CALL ID, never by position: a client may follow a tool call with a new user message
+      // instead of a result, in which case the newest result in the transcript belongs to an earlier call
+      // and delivering it would answer the wrong question.
       const heldMatches = held !== undefined && heldResult !== undefined && heldResult.toolCallId === held.callId;
       // This turn IS the answer to a captured call: the model already has the instruction and is
       // mid-query, so nothing is prompted again.
@@ -393,9 +352,7 @@ async function driveTurn(
       if (currentTurn(session) === undefined) return;
 
       // The turn is still registered, so nothing terminated it: either the client aborted, or the CLI
-      // went quiet. Either way the query is still running inside StepCode, and since it serves one
-      // query at a time the NEXT request for this conversation would be rejected or blocked by it.
-      // Interrupt it, and close the session when the interrupt cannot be confirmed.
+      // went quiet.
       endTurn(session);
       emit({
         type: "error",
@@ -413,4 +370,4 @@ async function driveTurn(
       await session.close();
 }
 
-export { STEP_CLI_PROFILE, clearStepCliSessions };
+export { clearStepCliSessions };

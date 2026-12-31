@@ -1,13 +1,3 @@
-/**
- * Phase 3-Muse-Vibe tests for Mistral Vibe (ACP):
- * - D7 default-open delegation + 3-state OCX_VIBE_ACP_DELEGATION + persisted restrictToLocalInteractive
- * - Multi-profile isolation (VIBE_HOME + XDG pinned last, 0o700, symlink refusal) + D18 optional label
- * - Pure unified pool selection (sticky-cache default / round-robin / least-used / pinned)
- * - Strict D12 zero-output same-turn 429 failover (never mid-stream, never during tool-result wait,
- *   never after permission request, respects sendBudget, never falls back to Mistral API)
- * - Unified quota projection (`projectUnifiedQuotas`), circuit-breaker states (`unified-pool-contract`),
- *   and lazy management routes (`/api/vibe-acp/accounts`, `/api/vibe-acp/settings`).
- */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

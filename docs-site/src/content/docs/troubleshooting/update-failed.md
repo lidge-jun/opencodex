@@ -90,10 +90,11 @@ step can use up to ten seconds in the same way. An ordinary `ocx stop` keeps two
 
 ### If npm staging times out
 
-On Windows, the npm-backed `ocx update` staging install has a six-minute budget (the tarball
-download keeps a three-minute budget). A timeout reports `ETIMEDOUT` with that budget. On Windows,
-the updater terminates the installer's entire process tree and confirms its exit before removing
-the stage. The proxy keeps running, because the download comes before the stop.
+On Windows, the npm-backed `ocx update` staging install has a six-minute budget (the post-verify
+`bun` rebuild has a two-minute budget, and fallback tarball downloads keep a three-minute budget).
+A timeout reports `ETIMEDOUT`. On Windows, the updater terminates the installer's entire process
+tree and confirms its exit before removing the stage. The proxy keeps running, because the download
+comes before the stop.
 
 If installer exit cannot be confirmed, the update fails and keeps the staging folder and
 its ownership marker. Confirm that no installer or OpenCodex process runs from that folder
@@ -351,7 +352,7 @@ They sit next to the package in npm's global folder, usually
 | Folder | Created by | What to do |
 |---|---|---|
 | `.opencodex-<random>` | npm itself, while replacing the package during a direct `npm install -g` | Delete it once no OpenCodex process runs from it |
-| `.ocx-staging-<timestamp>` | the OpenCodex updater's staging install | A marked stage older than half an hour is reported but left in place; delete it by hand once no OpenCodex process runs from it. A stage without an `.ocx-update-owner.json` marker has an unverified origin — an interrupted update can leave one, but so can anything else that chose the prefix — so confirm it belongs to OpenCodex before deleting it |
+| `.ocx-staging-<timestamp>` | the OpenCodex updater's staging install | A marked stage older than half an hour is reported but left in place; delete it by hand once `ocx start` works and no OpenCodex process runs from it. A stage without an `.ocx-update-owner.json` marker has an unverified origin — an interrupted update can leave one, but so can anything else that chose the prefix — so confirm it belongs to OpenCodex before deleting it |
 | `.ocx-backup-<timestamp>` | the copy of the previous version that an older updater made | Leave it; it is removed automatically after a new version starts healthy, and restored if it does not. If your settings could not be put back, it stays until you have [settled them](#if-an-update-could-not-put-your-settings-back). At most two are kept |
 | `.ocx-lkg-<version>` | the updater's copy of the last working version | Leave it. The next successful update replaces it |
 | `.ocx-failed-<id>` | a new version that did not start and was rolled back | You can delete it. The next successful update removes it |
@@ -374,7 +375,8 @@ Every attempt stages into a new folder.
 Retained staging contents still consume disk space, though, and enough leftovers can make a later
 staging attempt fail with `ENOSPC`. The updater leaves leftover staging folders in place during
 later updates; it reports marked stages older than half an hour after checking their recorded
-ownership marker. Delete a leftover only after confirming that no OpenCodex process runs from it.
+ownership marker. Delete a leftover only after confirming that `ocx start` works and that no
+OpenCodex process runs from it.
 
 If a folder will not delete, a process is still running from it. Signing out or restarting Windows
 releases the lock.

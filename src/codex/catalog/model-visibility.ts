@@ -1,108 +1,17 @@
-import { effectiveProviderAlias, effectiveProviderAliasDecision } from "../../providers/default-aliases";
 import { isDeclaredEmbeddingModel } from "../../providers/embedding-models";
-import { antigravityFamilyDisabled, collapseAntigravityPublicModels, projectAntigravitySelectedModels } from "../../providers/antigravity-effort-families";
+import {
+  antigravityFamilyDisabled,
+  collapseAntigravityPublicModels,
+  projectAntigravitySelectedModels,
+} from "../../providers/antigravity-effort-families";
 import { XAI_OAUTH_FAST_VARIANT_IDS } from "../../providers/xai-fast-model";
 import { initialModelSelectionPending } from "../../providers/initial-model-selection";
-import { execFileSync } from "node:child_process";
-import { createHash, createHmac, randomBytes } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
-import { delimiter, dirname, join, resolve } from "node:path";
-import { atomicWriteFile, expandUserPath, getConfigDir, websocketsEnabled } from "../../config";
-import { resolveProviderApiKey } from "../../providers/key-store";
-import { CODEX_CONFIG_PATH, CODEX_MODELS_CACHE_PATH, DEFAULT_CATALOG_PATH, readRootTomlString, resolveCodexConfigPath } from "../paths";
-import {
-  clearModelCache,
-  clearProviderDiscoveryStatus,
-  captureModelCacheGeneration,
-  DEFAULT_MODEL_CACHE_TTL_MS,
-  getFreshCached,
-  getStaleCached,
-  isModelsFetchCoolingDown,
-  isModelCacheGenerationCurrent,
-  markModelsFetchFailure,
-  markProviderDiscoveryFailed,
-  markProviderDiscoveryOk,
-  shouldLogDiscoveryFailure,
-  setCached,
-  type ProviderModelDiscoveryFailure,
-} from "../model-cache";
-import {
-  buildModelsRequest,
-  getValidAccessTokenSnapshot,
-  observeActiveOAuthAccessToken,
-  resolveModelsAuthToken,
-  type OAuthActiveTokenObservation,
-} from "../../oauth";
 import type { OcxConfig, OcxProviderConfig } from "../../types";
 import { modelInList } from "../../types";
-import { CODEX_REASONING_LEVELS, codexEffortRank, configuredReasoningEfforts, modelRecordValue, sanitizeCodexReasoningEfforts } from "../../reasoning-effort";
-import { isModelVisionSidecarConsumer } from "../../vision/eligibility";
-import { getModelMetadata, getModelMetadataCaseInsensitive, listModelMetadata, resolveMetadataProvider, type ModelMetadata } from "../../generated/model-metadata";
-import { enrichProviderFromRegistry, shouldCaseFoldMetadataModelId } from "../../providers/derive";
-import {
-  captureFastPolicyAuthority,
-  fastPolicyForModel,
-  serviceTierSupportFromPolicy,
-} from "../../providers/service-tier";
-import type { FastPolicyAuthority } from "../../providers/fastwire";
-import { effectiveGoogleMode, getProviderRegistryEntry, providerMatchesRegistryTransport, registryEntryForProviderDestination } from "../../providers/registry";
-import { parseAntigravityAvailableModels, registerAntigravityDiscoveredWireModels } from "../../providers/antigravity-models";
-import { applyProviderContextCap, providerContextCap, resolveUnknownRoutedContextWindow } from "../../providers/context-cap";
-import { clampAutoCompactTokenLimit } from "../../providers/auto-compact-budget";
-import { effectiveModelAliases } from "../../providers/default-aliases";
-import { hasRoutedSlug, routedSlug, slugEquivalenceKey, slugsEquivalent } from "../../providers/slug-codec";
-import { CODEX_GPT5_IDENTITY_LINE } from "../../adapters/identity";
-import { filterCursorConfiguredModelsByLiveDiscovery } from "../../adapters/cursor/discovery";
-import { fetchCursorUsableModels } from "../../adapters/cursor/live-models";
-import { recordLiveCursorClaudeModels, recordLiveCursorMaxModeModels } from "../../adapters/cursor/catalog";
-import { fetchQoderModels } from "../../adapters/qoder/live-models";
-import { resolveQoderProfile } from "../../adapters/qoder/profiles";
-import { fetchDevinUsableModels } from "../../adapters/devin/live-models";
-import { isCanonicalOpenAiForwardProvider, OPENAI_API_PROVIDER_ID, OPENAI_CODEX_PROVIDER_ID } from "../../providers/openai-tiers";
-import {
-  COMBO_NAMESPACE,
-  comboModelId,
-  getCombo,
-  listComboIds,
-  quotaInactiveReason,
-  targetKey,
-} from "../../combos";
-import type { NormalizedComboConfig } from "../../combos/types";
-import {
-  ProviderOutboundPolicyError,
-  providerOutboundGet,
-  providerOutboundPost,
-  providerRedirectError,
-} from "../../lib/provider-outbound";
-import { redactSecretString } from "../../lib/redact";
-import {
-  extractProviderModelItems,
-  isRegistryModelDiscoveryUrl,
-  readBoundedDiscoveryJson,
-  resolveProviderModelDiscovery,
-  type ModelDiscoveryResponseFailure,
-  type ProviderModelsApiItem,
-  type ResolvedProviderModelDiscovery,
-} from "../../providers/model-discovery";
-import { extractGoogleAiStudioModelItems } from "../../providers/google-ai-studio-model-discovery";
-import { applyConfiguredHeadersLast, fetchOllamaShowEnrichment, ollamaShowEnrichable } from "../../providers/ollama-show";
-import upstreamModelsSnapshot from "../data/upstream-models.json";
-import { createAdmissionGate, ResourceAdmissionError, type AdmissionMetrics } from "../../lib/admission";
-import { CODEX_CUSTOM_MODEL_CATALOG_KIND, JAWCODE_CATALOG_AUGMENT_PROVIDERS, catalogModelSlug, shouldExposeRoutedModel } from "./parsing";
+import { hasRoutedSlug, routedSlug, slugEquivalenceKey } from "../../providers/slug-codec";
+import { COMBO_NAMESPACE } from "../../combos";
+import { catalogModelSlug } from "./parsing";
 import type { CatalogModel } from "./parsing";
-import { disabledNativeSlugs, hasComboTargets, hasNativeOpenAiCapabilityMetadata, NATIVE_GPT56_MAX_INPUT_TOKENS, nativeContextLimits, nativeOpenAiCapabilityDisplayName, nativeDefaultReasoningEffort, nativeInputModalities, nativeOpenAiAutoCompactTokenLimit, nativeOpenAiContextWindow, nativeOpenAiMaxInputTokens, nativeOpenAiMaxOutputTokens, nativeOpenAiSlugs, nativeParallelToolCalls, nativeReasoningEfforts } from "./metadata";
-import { deriveComboCatalogModel, normalizedOpenAiApiSignature, openAiApiCollisionWarnings, replaceLastComboCatalogOmissions, warnUncataloguedComboOnce } from "./aggregation";
-import type { ComboCatalogOmission } from "./aggregation";
-import type { CatalogGatherProviderAuthEvidence } from "./filesystem-evidence";
-import type {
-  CatalogAdmissionSnapshot,
-  CatalogDiscoveryPolicyField,
-  CatalogGatherAuthorityIdentity,
-  CatalogProviderDiscoveryPolicySnapshot,
-  CatalogProcessLocalEvidence,
-  CatalogSourceEvidence,
-  CatalogTrustedOpenAiApiPolicySnapshot,
-} from "../convergence-types";
 import { CALLABLE_CONFIGURED_COMPATIBILITY_MODELS, applyProviderConfigHints, copyReasoningHintSource } from "./model-hints";
 import { filterClientVisibleModels, readCodexModelVisibility } from "../../config/client-model-visibility";
 
@@ -110,7 +19,6 @@ const DATED_VARIANT_YYYYMMDD = /^(\d{4})(\d{2})(\d{2})$/;
 const DATED_VARIANT_YYMMDD = /^(2\d)(\d{2})(\d{2})$/;
 const DATED_VARIANT_MMDD_OR_YYMM = /^(\d{2})(\d{2})$/;
 
-/** Whether a Gregorian year contains February 29th. */
 function isLeapYear(year: number): boolean {
   return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
 }
@@ -129,20 +37,8 @@ function isValidCalendarDate(year: number | undefined, month: number, day: numbe
   return day <= daysInMonth[month - 1]!;
 }
 
-/**
- * Release-date suffixes providers actually publish: `YYYYMMDD` (`-20251001`), `YYMMDD`
- * (`-260806`), `MMDD` (`-0813`) and `YYMM` (`-2512`). A `\d{8}`-only rule matched none of
- * the dated ids on a real multi-provider install, so DeepSeek, Kimi, Mistral, Qwen and
- * Solar aliases all fell through to `droppedConfiguredIds` (#3024).
- *
- * Calendar validation rejects impossible month-end and leap-day values as well as ordinary
- * numeric suffixes such as `-2048`, `-4096` and `-8192`. `-1024` is the one irreducible
- * collision — it is a valid `MMDD` (October 24th) — so it reads as dated. That is a known,
- * accepted cost; the test table pins it so it cannot become a surprise later.
- *
- * Hyphenated ISO suffixes (`-2024-08-06`, `-05-06`) are deliberately out of scope: a
- * hyphenated suffix is ambiguous against ordinary name segments and needs its own call.
- */
+// Release-date suffixes providers actually publish: `YYYYMMDD` (`-20251001`), `YYMMDD` (`-260806`),
+// `MMDD` (`-0813`) and `YYMM` (`-2512`).
 function isDatedVariantSuffix(suffix: string): boolean {
   const yyyyMmDd = DATED_VARIANT_YYYYMMDD.exec(suffix);
   if (yyyyMmDd) {
@@ -166,7 +62,6 @@ function isDatedVariantSuffix(suffix: string): boolean {
     || (first >= 20 && first <= 29 && second >= 1 && second <= 12);
 }
 
-/** Whether `liveId` is a supported dated release of the configured base id. */
 export function isDatedVariantId(liveId: string, configuredId: string): boolean {
   if (!liveId.startsWith(`${configuredId}-`)) return false;
   return isDatedVariantSuffix(liveId.slice(configuredId.length + 1));
@@ -210,16 +105,8 @@ export function shouldRetainConfiguredProviderModel(
   return false;
 }
 
-/**
- * Fold dated-release aliases and retain configured rows that must survive an
- * authoritative live roster (compatibility allow-list, combo targets, Vertex
- * default). Used on every discovery return — live, fresh cache, stale, and
- * failure fallback — so a warm cache captured before a combo existed still
- * surfaces the configured target (OCX-111 / #1308).
- *
- * Cache writes should pass `retainComboTargets: false` so combo retention is
- * re-applied on read against the current capture, not frozen into the TTL entry.
- */
+// Fold dated-release aliases and retain configured rows that must survive an authoritative live
+// roster (compatibility allow-list, combo targets, Vertex default).
 export function mergeConfiguredModelsIntoLiveCatalog(opts: {
   name: string;
   provider: OcxProviderConfig;
@@ -275,34 +162,27 @@ export function mergeConfiguredModelsIntoLiveCatalog(opts: {
   return { models: out, droppedConfiguredIds };
 }
 
+export function projectedSelections(
+  providers: [string, OcxProviderConfig][],
+  models: CatalogModel[],
+  key: (provider: string, id: string) => string = (_, id) => id,
+): ReadonlyMap<string, ReadonlySet<string>> {
+  const selections = new Map<string, ReadonlySet<string>>();
+  for (const [name, { selectedModels }] of providers) {
+    if (!Array.isArray(selectedModels) || selectedModels.length === 0) continue;
+    const ids = projectAntigravitySelectedModels(name, selectedModels, models);
+    selections.set(name, new Set(ids.map(id => key(name, id))));
+  }
+  return selections;
+}
+
 export function filterCatalogVisibleModels(
   models: CatalogModel[],
   config: Pick<OcxConfig, "disabledModels" | "providers" | "modelDiscovery">,
 ): CatalogModel[] {
   const disabled = new Set(config.disabledModels ?? []);
-  const allowByProvider = new Map<string, Set<string>>();
-  for (const [name, prov] of Object.entries(config.providers)) {
-    const sel = prov.selectedModels;
-    // Keyed the way `sync.ts` keys the same list, so a slash-bearing native id and
-    // the encoded slug the Codex picker displays are one entry rather than two. A
-    // bare `Set(sel)` matched only the native form, so an allowlist written from the
-    // displayed slug — which `ocx models remove` also accepts — hid every model it
-    // was meant to keep.
-    //
-    // The key is deliberately lossy: `p/a/b` and `p/a-b` collapse to one entry, so a
-    // provider publishing both spellings has them selected together. That is a real
-    // limitation, pinned by the tests below and tracked as a follow-up; it is NOT
-    // fixed here. Resolving selections against the current roster instead was tried
-    // and rejected — the roster is an incomplete dictionary (live discovery can omit
-    // a published id), so it produces the same over-grant while additionally
-    // disagreeing with the `slugEquivalenceKey` contract `sync.ts` uses at merge time.
-    // Two catalog stages with different equivalence relations is the exact bug class
-    // this change exists to remove.
-    if (Array.isArray(sel) && sel.length > 0) {
-      allowByProvider.set(name, new Set(projectAntigravitySelectedModels(name, sel, models)
-        .map(model => slugEquivalenceKey(routedSlug(name, model)))));
-    }
-  }
+  const allowByProvider = projectedSelections(Object.entries(config.providers), models,
+    (name, id) => slugEquivalenceKey(routedSlug(name, id)));
   return collapseAntigravityPublicModels(models).filter(m => {
     if (initialModelSelectionPending(config.providers[m.provider])) return false;
     if (config.providers[m.provider]?.disabled === true) return false;
@@ -317,11 +197,6 @@ export function filterCatalogVisibleModels(
   });
 }
 
-/**
- * Codex-scoped routed model visibility (#9848): applies global `filterCatalogVisibleModels`
- * first, then narrows the Codex catalog/picker projection by `config.codexModelVisibility`
- * without affecting Claude Code, Claude Desktop, or other clients.
- */
 export function filterCodexCatalogVisibleModels(
   models: CatalogModel[],
   config: Pick<OcxConfig, "disabledModels" | "providers" | "modelDiscovery" | "codexModelVisibility">,

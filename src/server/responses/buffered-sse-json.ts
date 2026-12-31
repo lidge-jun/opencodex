@@ -292,8 +292,6 @@ export async function collectBufferedResponsesSse(
 
   const inspect = (chunk: Uint8Array): void => {
     if (chunk.byteLength === 0) return;
-    // Validate incrementally without retaining a second decoded transcript. The shared inspector
-    // independently owns SSE framing and JSON reconstruction over the same bytes.
     utf8.decode(chunk, { stream: true });
     state.inspector.feed(chunk);
     if (!retained) return;

@@ -17,8 +17,6 @@ type Rec = Record<string, unknown>;
 type Catalog = "empty" | "omitted" | "partial";
 type Lane = { name: string; inbound: Wire; upstream?: Wire; native?: boolean; combo?: boolean; direct?: boolean };
 
-// Both the current branch and its base can run these endpoint regressions. In particular,
-// the expected public error code is not imported from a newly introduced guard helper.
 const REFUSAL_CODE = "undeclared_tool_call";
 const NATIVE_MARKER = "native-response-extension-preserved";
 const MODEL = "fixture/model";
@@ -258,8 +256,6 @@ describe("explicit empty tool catalogs across endpoint delivery lanes", () => {
       // Refusing tools must not turn a native lane into a lossy translated response.
       if (lane.native) {
         expect(text).toContain(NATIVE_MARKER);
-        // Native Chat JSON preserves the upstream model; its SSE and native Messages echo
-        // the caller selector. Keep each existing wire contract while adding the refusal.
         expect(text).toContain(`"model":"${lane.inbound === "chat" && !stream ? "model" : model}"`);
       }
     });

@@ -1,14 +1,3 @@
-/**
- * The injection plan: every byte the artifact commit will write, plus the
- * journal baseline, derived from one native config.toml text.
- *
- * This is pure transformation and read-only preflight — no filesystem
- * mutation — so the caller derives once at admission time for the write
- * witness and pre-lock checks, and then AGAIN under the write lock when the
- * v1-surface reconcile changes config.toml there. Re-deriving from the
- * post-transition bytes is what keeps the committed file from re-enabling the
- * flag the reconcile just turned off.
- */
 import { existsSync, readFileSync } from "node:fs";
 import { websocketsEnabled } from "../../config";
 import {
@@ -56,9 +45,10 @@ import {
 } from "./routing-target";
 import { observeCodexRuntimeForHistory } from "../runtime";
 import { applyPaginatedOpenaiCompat, codexLocksResumeProvider, HISTORY_VERSION_UNVERIFIED } from "./paginated-openai-compat";
+import { editableText } from "../../lib/editable-text";
 
 /** Everything the plan needs that is not the config.toml input text. */
-export interface CodexInjectionPlanContext {
+interface CodexInjectionPlanContext {
   readonly config: OcxConfig | undefined;
   readonly routingTarget: CodexRoutingTarget;
   /** The caller's catalog path option — the RESOLVED path lands on the plan. */
@@ -76,16 +66,11 @@ export interface CodexInjectionPlanContext {
 /** The ok-variant of the plan: every derived artifact and reportable warning. */
 export interface CodexInjectionPlanOk {
   kind: "ok";
-  /** The input with marker-owned residue removed — what writeJournal snapshots. */
   baselineContent: string;
   /** The exact string about to replace config.toml. */
   content: string;
   /** The exact string about to replace the profile file. */
   profileContent: string;
-  /**
-   * The profile bytes `profileContent` preserved keys from (null when absent).
-   * Re-checked under the write lock so an edit landing meanwhile is not overwritten.
-   */
   profileSource: string | null;
   /** The resolved catalog path, never the raw option. */
   catalogPath: string | null;
@@ -102,12 +87,7 @@ export interface CodexInjectionPlanOk {
   injectedSubagentDefaults: WrittenSubagentDefaults | null;
   nativeSubagentDefaultsWarning: string | undefined;
   managedDefaultsMessage: string;
-  /**
-   * Mutable: the artifact commit re-observes the history store mid-write and
-   * records the outcome here so the caller's message reflects it.
-   */
   historyRelabelRefusal: string | null;
-  /** Read-only history preflight bound to this plan's candidate bytes. */
   historyPreflight(): string | null;
   /** The witness candidate: the bytes this plan commits. */
   candidate: CodexWriteCandidate;
@@ -211,20 +191,7 @@ export function deriveCodexInjectionPlan(
   }
   const baselineContent = nativeDefaultsBaseline.content;
 
-  /*
-   * The journal write happens inside the write lock, after this plan is
-   * derived. The lock's witness hashes the CANDIDATE BYTES, and those are not
-   * final until `profileContent` and the EOL-applied `content` exist.
-   * Opening the lock before them would leave nothing to hash; keeping the
-   * journal outside the lock would leave the first artifact-creating write
-   * unserialized.
-   *
-   * The split is safe because derivation performs no filesystem mutation — its
-   * only touch is `existsSync` on the catalog paths
-   * (`chooseCatalogPathForInjection`) — and because `writeJournal` is called
-   * with `configContent`, so it snapshots the baseline it is handed rather
-   * than rereading config.toml underneath the transforms.
-   */
+  // The journal write happens inside the write lock, after this plan is derived.
   // EOL boundary: transforms below are LF-pure; preserve the file's dominant ending on write.
   const eol = dominantEol(source);
   let content = applyEol(baselineContent, "\n");
@@ -248,8 +215,6 @@ export function deriveCodexInjectionPlan(
   for (const url of journaledInjectedRootValues(REALTIME_WS_BASE_URL_KEY, { readOnly: ctx.journalReadOnly })) {
     content = stripJournaledOpenaiBaseUrl(content, null, url);
   }
-  // Whether this home already published the provider id that its thread rows may reference.
-  // Design B strips the table below; it may only stay stripped if those rows can be relabeled.
   const hadOcxProviderTableOnDisk = hasOcxProviderTable(content);
   if (hadOcxProviderTableOnDisk) {
     content = removeOcxSection(content);
@@ -284,28 +249,7 @@ export function deriveCodexInjectionPlan(
 
   // Provider-table form: non-loopback admission or an explicit Desktop policy.
   const providerTableMode = usesProviderTable(routingTarget);
-  // Client compaction is the one table form that must not orphan existing threads. It changes
-  // the DEFAULT provider to `opencodex`, but a thread already tagged `openai` keeps resolving
-  // to Codex's built-in entry, and without the root override that entry is api.openai.com —
-  // the thread would resume outside this proxy and outside configured routing. Keeping the
-  // marker-owned root override alongside the table fixes that at the source: codex builds its
-  // provider map as merge_configured_model_providers(built_in_model_providers(openai_base_url),
-  // model_providers), so the override lands on the built-in `openai` entry when the map is
-  // built, independent of which id is the default, and the merge leaves that entry alone for
-  // every id except the two Amazon Bedrock ones. With the managed override in place both
-  // entries point at this proxy. That is a guarantee about the line we own: when the user owns
-  // the root line we inject nothing, and the built-in entry keeps whatever destination they
-  // chose, so an `openai`-tagged thread follows their configuration rather than this proxy.
-  //
-  // Re-tagging history was the alternative and it cannot be made durable: the length-preserving
-  // first-line repair cannot grow "openai" into "opencodex" without pre-existing padding, and
-  // codex re-appends that stale first line whenever it writes git or memory-mode metadata.
-  //
-  // Authless is excluded on purpose: its whole point is a provider that carries
-  // requires_openai_auth = false, and admission-token forms cannot use the root key at all.
-  // Those two forms therefore keep their existing behaviour, forward-tagging resume history with
-  // originals backed up, and that includes the case where a user enables authless and client
-  // compaction together. Only the compaction-only form skips the history unit.
+  // Client compaction is the one table form that must not orphan existing threads.
   let keepRootOverrideAlongsideTable = providerTableMode
     && routingTarget.clientCompaction === true
     && routingTarget.desktopAuthless !== true
@@ -319,7 +263,6 @@ export function deriveCodexInjectionPlan(
     // requires_openai_auth = false.
     // 1) Root key BEFORE the first table header (must be a global, not nested under a table).
     content = setRootModelProvider(content);
-    // 2) Provider table appended at EOF (position-independent).
     content =
       content.trimEnd() +
       "\n" +
@@ -436,12 +379,6 @@ export function deriveCodexInjectionPlan(
    * attempt. Treating those as a stand-down would record the transition as converged and
    * suppress the relabel permanently, so they keep the hard refusal and the rollback.
    */
-  /*
-   * Re-observed inside the artifact transaction. A store that migrates to paginated history
-   * mid-write can retire the relabel unit while its already-admitted candidate leaves
-   * existing provider references resolvable. Existing provider definitions are retained
-   * before the witness; no post-commit compensation may overwrite a newer native write.
-   */
   const preflight = historyPreflight();
   const compat = applyPaginatedOpenaiCompat(preflight, routingTarget, content, eol, ctx.codexVersion);
   content = compat.content;
@@ -503,15 +440,9 @@ export function deriveCodexInjectionPlan(
   };
 }
 
-
-/**
- * Current profile bytes, or null when absent. Read directly: a profile removed between an
- * existence check and the read is simply absent. If it reappears before the write lock, the
- * lock-time comparison refuses retryably; other read errors propagate.
- */
 export function readCodexProfileSource(): string | null {
   try {
-    return readFileSync(CODEX_PROFILE_PATH, "utf-8");
+    return editableText(readFileSync(CODEX_PROFILE_PATH), "Codex opencodex.config.toml");
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     return null;

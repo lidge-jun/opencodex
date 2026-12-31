@@ -1,11 +1,4 @@
-/**
- * Devin / Cognition / Windsurf adapter.
- *
- * Uses the unofficial cloud-direct Connect-RPC client (GetChatMessage).
- * OpenCodex injects the OAuth API key onto provider.apiKey
- * before runTurn. This adapter maps OcxContext <-> ChatHistoryItem and
- * streams CloudChatEvent into AdapterEvent.
- */
+/** Devin / Cognition / Windsurf adapter. */
 import type { AdapterEvent, OcxAssistantMessage, OcxContentPart, OcxMessage, OcxParsedRequest, OcxProviderConfig, OcxTool, OcxToolCall, OcxToolResultMessage, OcxUsage } from "../types";
 import { namespacedToolName } from "../types";
 import type { IncomingMeta, ProviderAdapter } from "./base";
@@ -20,12 +13,7 @@ import { SendBudgetExhaustedError } from "../lib/upstream-retry";
 import { devinContextOverflowEvent, isDevinHistoryOverflow } from "./devin/context-overflow";
 import { claimDevinTrajectory, type DevinTrajectoryClaim } from "./devin/trajectory";
 
-/**
- * Combine two usage frames from one turn by keeping the larger count per field.
- *
- * Devin's counters are cumulative within a turn, so a frame that reports less
- * than an earlier one is reporting a subset, not a correction.
- */
+/** Combine two usage frames from one turn by keeping the larger count per field. */
 export function mergeDevinUsage(previous: OcxUsage, next: OcxUsage): OcxUsage {
   const keys = [
     "inputTokens", "outputTokens",
@@ -47,13 +35,7 @@ export function mergeDevinUsage(previous: OcxUsage, next: OcxUsage): OcxUsage {
   return merged;
 }
 
-/**
- * The wording `isClientClosedMessage` recognises.
- *
- * "Devin turn was aborted." matched nothing, so a cancelled turn fell through to
- * the default inference and was logged as a 502 upstream failure rather than as
- * the client hanging up.
- */
+/** The wording `isClientClosedMessage` recognises. */
 const DEVIN_CLIENT_CLOSED_MESSAGE = "client closed request";
 
 /** Below the bridge's upstream stall deadline, so held reasoning never reads as a stall. */
@@ -116,53 +98,23 @@ export function devinErrorClassification(error: unknown): { status?: number; err
 
 export const DEVIN_API_SERVER = DEVIN_DEFAULT_API_SERVER;
 
-/**
- * Reasoning-effort values a CALLER may name. Deliberately not the same set as
- * the catalog suffix tokens: `priority` is a service tier that appears in a UID
- * but is not something a caller asks for as effort, and `max-1m` / `none-1m`
- * are compound values a caller can send that never appear as a trailing token.
- * The two sets share most members and mean different things; merging them would
- * both admit a tier as an effort and silently drop the compound values.
- */
+/** Reasoning-effort values a CALLER may name. */
 const CALLER_EFFORT_VALUES = new Set(["low", "medium", "high", "xhigh", "max", "none", "1m", "max-1m", "none-1m", "fast"]);
 
 /**
- * Cognition's catalog spells model ids with hyphens (`swe-1-7`), but the same
- * models appear elsewhere - other proxies, hand-written config - with the dotted
- * version number (`swe-1.7`). Left alone, a dotted id misses every catalog
- * lookup and then gets an effort suffix appended to a name the server does not
- * know, which Cognition answers with an opaque permission_denied.
+ * Cognition's catalog spells model ids with hyphens (`swe-1-7`), but the same models appear elsewhere
+ * - other proxies, hand-written config - with the dotted version number (`swe-1.7`).
  */
 export function normalizeDevinModelId(modelId: string): string {
   return modelId.replace(/\./g, "-");
 }
 
-/**
- * Does this id already carry a catalog effort/variant suffix?
- *
- * Delegates to the collapser so there is one answer to "what is a suffix".
- * The previous local set had drifted: it was missing `priority`, so
- * `gpt-5-6-sol-medium-priority` read as unsuffixed and got a second suffix
- * appended, producing a UID Cognition answers with an opaque permission_denied.
- * Delegating also handles compound suffixes, which testing only the final
- * hyphen-separated token never could.
- */
+/** Does this id already carry a catalog effort/variant suffix? */
 function hasEffortSuffix(modelId: string): boolean {
   return collapseDevinModelUid(modelId) !== modelId;
 }
 
-/**
- * Native effort lanes of Cognition's own SWE families. Cognition spells them as
- * the model id, not as a separate effort field, so an explicit caller effort has
- * to be resolved to the UID before the suffix shortcut below accepts whatever the
- * picker sent. SWE-2 ships three lanes; SWE-2.1 (live catalog 2026-11-25) ships
- * five, and its bare `swe-2-1` row is the Low lane rather than the default.
- *
- * Kept as a named table rather than an inline branch because the caller-effort
- * set does not carry `ultra`, `off`, or `minimal`, so the two would drift apart
- * silently. Longer ids come first so `swe-2-1` is never read as `swe-2` with a
- * `1` suffix.
- */
+/** Native effort lanes of Cognition's own SWE families. */
 const SWE_EFFORT_LANES: ReadonlyArray<readonly [family: string, lanes: readonly string[]]> = [
   ["swe-2-1", ["low", "medium", "high", "xhigh", "max"]],
   ["swe-2", ["medium", "high", "max"]],
@@ -174,12 +126,8 @@ const SWE_EFFORT_RANK: Record<string, number> = {
 };
 const SWE_LANE_RANK: Record<string, number> = { low: 1, medium: 2, high: 3, xhigh: 4, max: 5 };
 
-/**
- * Lane each family picks when nothing is asked for, matching the catalog's
- * isFamilyDefault row (live 2026-11-25), and the lane its bare row actually is.
- * SWE-2.1's bare `swe-2-1` and `swe-2-1-lightning` rows are Low, so sending
- * the bare id would quietly run the lowest lane; SWE-2 has no bare row.
- */
+// Lane each family picks when nothing is asked for, matching the catalog's isFamilyDefault row (live
+// 2026-11-25), and the lane its bare row actually is.
 const SWE_DEFAULT_LANE: Record<string, string> = { "swe-2-1": "medium", "swe-2": "high" };
 const SWE_BARE_ROW_LANE: Record<string, string> = { "swe-2-1": "low" };
 /** Ultrafast is spelled as a trailing `-lightning` on the lane, never `-fast`. */
@@ -200,12 +148,8 @@ function parseSweLaneId(modelId: string): SweLaneId | undefined {
   return undefined;
 }
 
-/**
- * The family's default row for a bare SWE family id whose bare catalog row is a
- * measured NON-default lane, e.g. `swe-2-1` (Low) → `swe-2-1-medium`. Families with
- * no such measurement keep a bare row the catalog lists: SWE-2 ships none, and a
- * catalog that does list one is trusted as named.
- */
+// The family's default row for a bare SWE family id whose bare catalog row is a measured NON-default
+// lane, e.g. `swe-2-1` (Low) → `swe-2-1-medium`.
 function sweFamilyDefaultUid(modelId: string): string | undefined {
   const parsed = parseSweLaneId(modelId);
   if (!parsed || parsed.lane || parsed.fast || !SWE_BARE_ROW_LANE[parsed.family]) return undefined;
@@ -213,18 +157,8 @@ function sweFamilyDefaultUid(modelId: string): string | undefined {
   return lane ? `${parsed.family}-${lane}` : undefined;
 }
 
-/**
- * Resolve an explicit effort onto a SWE lane, or undefined when this is not a
- * SWE-2/SWE-2.1 id or the caller named no usable effort. Reached only when the
- * catalog is unavailable or lacks family metadata; otherwise the catalog's family
- * rows decide, with the same rounding. Undefined leaves every existing
- * path untouched, which is what keeps other model families on suffix precedence.
- *
- * An effort lands on the lowest lane at or above it, or the top lane when none is:
- * a missing rung never quietly turns reasoning down, and below the lowest lane
- * the lowest lane is used rather than nothing. `fast`, or an id already carrying
- * `-lightning`, keeps the lane and selects its Ultrafast row.
- */
+// Resolve an explicit effort onto a SWE lane, or undefined when this is not a SWE-2/SWE-2.1 id or the
+// caller named no usable effort.
 function resolveSweLaneVariant(modelId: string, reasoningEffort?: string): string | undefined {
   const parsed = parseSweLaneId(modelId);
   if (!parsed) return undefined;
@@ -243,12 +177,6 @@ function resolveSweLaneVariant(modelId: string, reasoningEffort?: string): strin
 const VARIANT_EFFORT_TOKENS = new Set(["none", "minimal", "low", "medium", "high", "xhigh", "max"]);
 const EFFORT_ALIASES: Record<string, string> = { off: "none", ultra: "max" };
 
-/**
- * Read hyphen-separated variant tokens as a request. Any token outside the
- * vocabulary voids the whole value, so an unknown effort changes nothing
- * rather than half-applying. `priority` is the uid spelling of Fast Mode on
- * the GPT rows; a caller never sends it as effort (see CALLER_EFFORT_VALUES).
- */
 function variantRequestOf(tokens: string[], allowPriority: boolean): DevinVariantRequest | undefined {
   const request: DevinVariantRequest = {};
   for (const raw of tokens) {
@@ -269,17 +197,7 @@ function callerVariantRequest(reasoningEffort: string | undefined): DevinVariant
   return variantRequestOf(aliased.split("-"), false);
 }
 
-/**
- * Resolve through the catalog's family metadata (ClientModelConfig #23/#30/#31).
- * Returns undefined when the id belongs to no family, which leaves the
- * suffix-based path for legacy rows and catalogs without that metadata.
- *
- * The family id wins over an identical row uid on purpose: bare `swe-1-7` is
- * the Max row while the family default is `swe-1-7-medium`, and `glm-5-2` is
- * both the family id and its default row. A caller naming the family means the
- * family, so no effort selects the default member and an effort moves only the
- * effort axis. A caller naming a member row keeps that row's other axes.
- */
+/** Resolve through the catalog's family metadata (ClientModelConfig #23/#30/#31). */
 function resolveFamilyUid(catalog: CacheEntry, modelId: string, reasoningEffort?: string): string | undefined {
   const families = devinFamiliesOf(catalog);
   const caller = callerVariantRequest(reasoningEffort);
@@ -309,24 +227,15 @@ function resolveFamilyUid(catalog: CacheEntry, modelId: string, reasoningEffort?
     ...(caller?.fast || fromId.fast ? { fast: true } : {}),
     ...(caller?.longContext || fromId.longContext ? { longContext: true } : {}),
   };
-  // A disabled row the caller named keeps its uid when the request still lands
-  // on it (`swe-2-max` asked for at `max`), so the chat preflight reports that
-  // row's tier refusal instead of quietly serving a different tier. A request
-  // for a different variant still passes over disabled rows.
+  // A disabled row the caller named keeps its uid when the request still lands on it (`swe-2-max` asked
+  // for at `max`), so the chat preflight reports that row's tier refusal instead of quietly serving a
+  // different tier.
   if (anchor?.disabled && selectDevinFamilyMember(members, request, anchor, { includeDisabled: true }) === anchor) {
     return anchor.modelUid;
   }
   return selectDevinFamilyMember(members, request, anchor)?.modelUid;
 }
 
-/**
- * Resolve the wire model UID using the live catalog as the source of truth.
- *
- * With family metadata in the catalog, resolution picks a family member by
- * axis (see resolveFamilyUid). Without it — legacy rows, an older catalog, or
- * no catalog at all — the id is resolved by suffix: an exact or suffixed UID is
- * kept, otherwise the reasoning effort (or `medium`) is appended.
- */
 async function resolveWireModelUid(
   rawModelId: string,
   apiKey: string,
@@ -372,26 +281,15 @@ async function resolveWireModelUid(
 }
 
 /**
- * Test seam. The resolver stays module-private because it reaches the catalog;
- * exporting it under its bare name would make an async network-touching helper
- * part of the adapter public API. Mirrors sanitizeToolDescriptionForCognitionForTests.
+ * Test seam. The resolver stays module-private because it reaches the catalog; exporting it under its
+ * bare name would make an async network-touching helper part of the adapter public API.
  */
 export const resolveWireModelUidForTests = resolveWireModelUid;
 
 const positiveTokenCount = (value: unknown): number | undefined =>
   typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined;
 
-/**
- * Read a per-model token count for the exact UID selected for this turn.
- *
- * Tries the selected UID, then its catalog family id (the picker id, e.g.
- * `claude-sonnet-4-6` for `claude-sonnet-4-6-thinking`), then its collapsed
- * base id, preferring the
- * canonical spelling and accepting dotted or case-folded saved hints — the same
- * normalization the inference request applies to the model id. Where several
- * spellings match one id, the smallest wins: a ceiling stated twice is
- * satisfied by the lower statement.
- */
+/** Read a per-model token count for the exact UID selected for this turn. */
 function devinModelTokenHint(
   record: Record<string, number> | undefined,
   modelUid: string,
@@ -410,30 +308,7 @@ function devinModelTokenHint(
   return undefined;
 }
 
-/**
- * Resolve the OUTPUT ceiling for this turn, highest authority first:
- *
- * 1. the caller's explicit `max_output_tokens`, forwarded unchanged — an
- *    explicit cap is a request, so a small one is never widened into a
- *    configured larger one;
- * 2. the configured per-model cap (`modelMaxOutputTokens`), read through the
- *    through the UID-aware hint lookup above;
- * 3. the provider-wide `defaultMaxOutputTokens`;
- * 4. the catalog's own ceiling for the selected UID (ModelInfo #13) — without
- *    it every uncapped turn stopped at the encoder's 8192, far below the
- *    128k most rows advertise;
- * 5. undefined, which leaves the cloud-direct encoder's 8192 fallback in
- *    place when there is no catalog and nothing configured.
- *
- * A context window is not an output cap: feeding one into CompletionConfiguration
- * #2 would ask Cognition to generate a whole window's worth of output. Nothing
- * here reads `contextWindow` or `modelContextWindows` for that reason.
- *
- * Step 1 keeps the caller's raw value rather than `positiveTokenCount`: the
- * inbound parser owns what a caller may send, and re-filtering here would
- * silently promote a rejected value to a configured cap the caller never asked
- * for.
- */
+/** Resolve the OUTPUT ceiling for this turn, highest authority first. */
 function resolveDevinMaxOutputTokens(
   provider: OcxProviderConfig,
   modelUid: string,
@@ -446,9 +321,6 @@ function resolveDevinMaxOutputTokens(
     ?? positiveTokenCount(provider.defaultMaxOutputTokens)
     ?? positiveTokenCount(catalogRow?.maxOutputTokens);
 }
-
-/** Pure test seam; runtime uses the same resolver immediately before dispatch. */
-export const resolveDevinMaxOutputTokensForTests = resolveDevinMaxOutputTokens;
 
 /** The classifier reads the selected UID's catalog input window, capped by configured limits. */
 function resolveDevinContextWindow(
@@ -469,14 +341,14 @@ function resolveDevinContextWindow(
 /** Pure test seam for configured caps and selected-row lookup. */
 export const resolveDevinContextWindowForTests = resolveDevinContextWindow;
 
-export class DevinMissingCredentialError extends Error {
+class DevinMissingCredentialError extends Error {
   constructor() {
     super("Devin live transport requires a Devin API key. Run ocx login devin to sign in with your Cognition/Devin account.");
     this.name = "DevinMissingCredentialError";
   }
 }
 
-export function resolveDevinToken(provider: OcxProviderConfig, headers?: Headers): string {
+function resolveDevinToken(provider: OcxProviderConfig, headers?: Headers): string {
   const providerKey = provider.apiKey?.trim();
   if (providerKey) return providerKey;
   const forwarded = headers?.get("authorization") ?? headers?.get("Authorization");
@@ -503,19 +375,7 @@ function boundedDevinRemoteImageReference(imageUrl: string): string | undefined 
   }
 }
 
-/**
- * Convert inbound content parts to the multimodal shape the wire encoder accepts.
- *
- * The wire layer already carries images (ChatMessagePrompt field #10 ImageData),
- * but every image was discarded at this boundary: textFromParts returned a
- * text-only string and a message whose only content was an image was dropped
- * entirely, which is why a pasted screenshot killed the turn and the only
- * workaround was running OCR before sending. A data: URL carries everything
- * field #10 needs; a bounded remote https URL cannot be inlined without a fetch,
- * so it stays as an explicit text reference rather than pretending the model can
- * see a picture it cannot. Unsupported and oversized references become a fixed
- * omission marker, never attacker-sized prompt text. Video has no Devin field.
- */
+/** Convert inbound content parts to the multimodal shape the wire encoder accepts. */
 function mapOcxContentToWire(content: string | OcxContentPart[] | undefined): string | ContentPart[] {
   if (typeof content === "string" || !Array.isArray(content)) return content ?? "";
   const out: ContentPart[] = [];
@@ -552,10 +412,8 @@ function assistantToolCalls(message: OcxAssistantMessage): Array<{ id: string; n
 
 function assistantText(message: OcxAssistantMessage): string {
   return message.content
-    // Thinking stays out of the replayed TEXT: folding chain-of-thought into
-    // assistant text sends it back as visible prior output, which the model
-    // then treats as something it said to the user. It is replayed in its own
-    // field instead — see devinAssistantReasoning.
+    // Thinking stays out of the replayed TEXT: folding chain-of-thought into assistant text sends it back
+    // as visible prior output, which the model then treats as something it said to the user.
     .map((part) => (part.type === "text" ? part.text : ""))
     .filter(Boolean)
     .join("\n");
@@ -566,11 +424,9 @@ export function mapOcxMessagesToDevin(
   options: { withholdAnthropicSignatures?: boolean } = {},
 ): ChatHistoryItem[] {
   const items: ChatHistoryItem[] = [];
-  // Cognition is not an OpenAI host, and this adapter does advertise a real
-  // client tool catalog (proto #10 via `mapOcxToolsToDevin`), so the same
-  // contract paragraph the other non-OpenAI adapters inject belongs here. The
-  // wire name is the bare `tool.name` that encoder writes, not the namespaced
-  // form, so the nudge names exactly what the model is offered.
+  // Cognition is not an OpenAI host, and this adapter does advertise a real client tool catalog (proto
+  // #10 via `mapOcxToolsToDevin`), so the same contract paragraph the other non-OpenAI adapters inject
+  // belongs here.
   const toolCatalogNudge = buildNonOpenAIToolCatalogNudgeForTools(
     parsed.context.tools,
     parsed.options.toolChoice,
@@ -652,10 +508,9 @@ function mapOneMessage(
     };
   }
   if (message.role === "toolResult") {
-    // #9 alone is not enough: live, with a neutral "hello world" result flagged
-    // as an error, only gemini-3-8-flash reported a failure; swe-1-6,
-    // gpt-6-sol-low and gpt-5-6-luna-low read it as success. So the flag rides
-    // with the in-band marker rather than replacing it.
+    // #9 alone is not enough: live, with a neutral "hello world" result flagged as an error, only
+    // gemini-3-8-flash reported a failure; swe-1-6, gpt-6-sol-low and gpt-5-6-luna-low read it as
+    // success.
     const wireContent = mapOcxContentToWire(message.content);
     const toolContent = message.isError
       ? (typeof wireContent === "string"
@@ -672,7 +527,7 @@ function mapOneMessage(
   return undefined;
 }
 
-export function mapOcxToolsToDevin(tools: OcxTool[] | undefined): ToolDef[] | undefined {
+function mapOcxToolsToDevin(tools: OcxTool[] | undefined): ToolDef[] | undefined {
   if (!tools || tools.length === 0) return undefined;
   return tools.map((tool) => ({
     name: tool.name,
@@ -681,20 +536,8 @@ export function mapOcxToolsToDevin(tools: OcxTool[] | undefined): ToolDef[] | un
   }));
 }
 
-/**
- * Devin's request mapper advertises the local tool name, so a namespaced Codex tool such as
- * `mcp__cua_repl__js` is sent upstream as `js`. Restore a returned bare name to its canonical request
- * identity only when exactly one advertised tool owns it. A null owner is an ambiguous catalog and
- * must fail before dispatch; an absent owner remains unchanged for the shared undeclared-tool guard
- * to reject.
- *
- * Canonical names are registered as aliases of themselves because the adapter accepts them on return
- * too. Tracking only local names let one tool's canonical identity collide with another tool's local
- * name and resolve to the wrong owner: with `{ namespace: "a", name: "x" }` and
- * `{ namespace: "b", name: "a__x" }`, a returned `a__x` is both the first tool's canonical identity
- * and the second tool's advertised name, and it used to map to `b__a__x` — so the bridge dispatched
- * the call to the wrong client tool. That case is genuinely ambiguous and now fails closed.
- */
+// Devin's request mapper advertises the local tool name, so a namespaced Codex tool such as
+// `mcp__cua_repl__js` is sent upstream as `js`. That case is genuinely ambiguous and now fails closed.
 function buildDevinReturnedToolNameMap(
   tools: OcxTool[] | undefined,
 ): ReadonlyMap<string, string | null> {
@@ -742,31 +585,15 @@ function mapDevinToolCallStart(
   return { type: "tool_call_start", id, name: restoredName };
 }
 
-/** Test seam for the request-scoped tool-call event mapping used by runTurn. */
-export function mapDevinToolCallStartForTests(
-  id: string,
-  name: string,
-  tools: OcxTool[] | undefined,
-): DevinMappedToolCallStart {
-  return mapDevinToolCallStart(id, name, buildDevinReturnedToolNameMap(tools));
-}
-
-/**
- * Create the native Devin adapter with bounded per-instance cascade-ID state.
- * The configured provider ID selects the stored tenant slot; runTurn translates
- * native chat events and marks turn signatures for downstream output ownership.
- */
+/** Create the native Devin adapter with bounded per-instance cascade-ID state. */
 export function createDevinAdapter(
   provider: OcxProviderConfig,
   context: { providerId?: string } = {},
 ): ProviderAdapter {
-  // Which credential slot holds this row's tenant. The key is the configured
-  // provider id verbatim: `devin-cli` is a deprecated alias for the one merged
-  // `devin` provider, and the startup migration rekeys the config row and the
-  // credential slot together, so normalizing here would only misread a row that
-  // has not been migrated yet. Defaults to `devin` so every existing caller —
-  // including the tests that construct this adapter directly — behaves exactly
-  // as before.
+  // Which credential slot holds this row's tenant. The key is the configured provider id verbatim:
+  // `devin-cli` is a deprecated alias for the one merged `devin` provider, and the startup migration
+  // rekeys the config row and the credential slot together, so normalizing here would only misread a row
+  // that has not been migrated yet.
   const credentialProviderId = context.providerId ?? "devin";
   const cascadeIds = new Map<string, string>();
   const CASCADE_ID_MAX = 256;
@@ -794,11 +621,7 @@ export function createDevinAdapter(
       };
     },
 
-    /**
-     * Execute one native chat turn through admitted sends and emit adapter events.
-     * Keeps signed continuation and optional unsigned retries request-scoped; late
-     * provider attestations are marked afterOutput for downstream replay ownership.
-     */
+    /** Execute one native chat turn through admitted sends and emit adapter events. */
     async runTurn(parsed: OcxParsedRequest, incoming: IncomingMeta, emit: (event: AdapterEvent) => void) {
       if (incoming.abortSignal?.aborted) {
         emit({ type: "error", message: DEVIN_CLIENT_CLOSED_MESSAGE, status: 499, retryable: false });
@@ -829,10 +652,8 @@ export function createDevinAdapter(
       // entry: an EU or FedStart account that used provider.baseUrl would send
       // every RPC to the US server it is not provisioned on.
       const host = resolveDevinApiServer(provider.baseUrl, credentialProviderId, apiKey);
-      // One catalog read per turn serves model-UID resolution, the output
-      // cap, and the chat pre-flight inside streamChatEvents. Failures are
-      // not cached, so a second read would only pay another fetch timeout on
-      // an otherwise valid turn.
+      // One catalog read per turn serves model-UID resolution, the output cap, and the chat pre-flight
+      // inside streamChatEvents.
       const catalog = await getCachedCatalog(apiKey, host, incoming.abortSignal);
       if (incoming.abortSignal?.aborted) {
         emit({ type: "error", message: DEVIN_CLIENT_CLOSED_MESSAGE, status: 499, retryable: false });
@@ -879,10 +700,9 @@ export function createDevinAdapter(
         // emits. Without an explicit wait allowance, preserve the typed reset
         // delay in generated diagnostic wording and return immediately.
         const signedMessages = messages; // Reuse the history already mapped above.
-        // A Claude signature is replayed because it is what carries the reasoning into this
-        // turn, but Cognition streams Claude's thinking as a summary the signature does not
-        // cover, and some replays are refused with invalid_argument before any output. That
-        // refusal is retried once with the Anthropic signatures withheld and the text kept.
+        // A Claude signature is replayed because it is what carries the reasoning into this turn, but
+        // Cognition streams Claude's thinking as a summary the signature does not cover, and some replays
+        // are refused with invalid_argument before any output.
         const unsignedMessages = hasAnthropicSignature(signedMessages, parsed.modelId)
           ? mapOcxMessagesToDevin(parsed, { withholdAnthropicSignatures: true })
           : undefined;
@@ -917,10 +737,9 @@ export function createDevinAdapter(
             yield* request(signedMessages);
             return;
           }
-          // Events from the signed attempt are held until its outcome is known: a refusal
-          // after reasoning would otherwise leave the client with the refused attempt's
-          // reasoning and signature, and the next turn would replay that signature against
-          // the retry's thinking.
+          // Events from the signed attempt are held until its outcome is known: a refusal after reasoning
+          // would otherwise leave the client with the refused attempt's reasoning and signature, and the
+          // next turn would replay that signature against the retry's thinking.
           const held: CloudChatEvent[] = [];
           // Usage is still real: the refused attempt was processed, so its final counts are
           // added to every usage frame of the retry (frames are cumulative per request).
@@ -1026,19 +845,15 @@ export function createDevinAdapter(
           }
           if (event.kind === "finish") {
             closeOpenTool();
-            // A natural completion carries no stopReason: the bridge reads any
-            // truthy value as "this turn did not reach a final answer", so
-            // reporting "stop" costs every clean Devin turn its final_answer
-            // phase.
+            // A natural completion carries no stopReason: the bridge reads any truthy value as "this turn
+            // did not reach a final answer", so reporting "stop" costs every clean Devin turn its
+            // final_answer phase.
             stopReason = event.reason === "length" ? "max_tokens" : event.reason === "stop" ? undefined : event.reason;
             continue;
           }
           if (event.kind === "usage") {
             const next = toOcxDevinUsage(event);
-            // Merge rather than replace. A turn can carry more than one usage
-            // frame, and the counters are cumulative, so a later partial frame
-            // that omits a field used to zero a count the earlier frame had
-            // already reported.
+            // Merge rather than replace.
             usage = usage ? mergeDevinUsage(usage, next) : next;
             continue;
           }

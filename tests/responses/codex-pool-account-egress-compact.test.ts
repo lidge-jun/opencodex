@@ -12,7 +12,7 @@ import { resetCodexModelEntitlementCacheForTests } from "../../src/codex/model-e
 import { clearAccountNeedsReauth } from "../../src/codex/auth-api";
 import { clearAccountQuota, setAccountQuotaFromParsed } from "../../src/codex/quota";
 import { clearCodexUpstreamHealth, clearThreadAccountMap } from "../../src/codex/routing";
-import { clearPoolRotationState } from "../../src/codex/pool-rotation";
+import { clearPoolRotationState } from "../../src/oauth/pool-kernel";
 import { bindCodexAccountEgressConfig, resetCodexAccountEgressConfigForTests } from "../../src/codex/account-egress-runtime";
 import { clearPoolRecoveryState } from "../../src/routing/probe-lease";
 import { handleResponsesCompact } from "../../src/server/responses";

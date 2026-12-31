@@ -1,10 +1,6 @@
-/**
- * Budgets of one key: each with its consumption over the current period, and a form to add one.
- * Every change sends the whole list back, which is how `PATCH /api/keys` replaces it.
- */
 import { useId, useMemo, useState } from "react";
 import { IconPlus, IconTrash } from "../../icons";
-import { useT, type TKey } from "../../i18n/shared";
+import { useT, type TKey } from "../../i18n/translation-context";
 import { Notice, Select } from "../../ui";
 import { policyDestinations, type ExternalModelRow } from "../../api-access-models";
 import {
@@ -20,7 +16,7 @@ import {
   type ApiKeyPolicyPatch,
   type ApiKeyPolicySaveFailure,
   type ApiKeyPolicySaveResult,
-} from "../../pages/api-keys-utils";
+} from "../../pages/api-key-policy";
 import { budgetAmountExample, formatBudgetAmount, parseLocaleNumber } from "./api-key-policy-format";
 import ApiKeyPolicySaveError from "./ApiKeyPolicySaveError";
 
@@ -52,16 +48,6 @@ function storedBudget(budget: ApiKeyBudgetStatus): ApiKeyBudget {
   };
 }
 
-/**
- * Destinations a new budget can cover: the whole key, or one provider or model the key may reach.
- * A chosen model list is offered as written. Otherwise the catalog offers its models, limited to
- * the chosen providers, which the server compares case-insensitively.
- */
-/**
- * Model ids no budget can count. GitHub Copilot Auto (`github-copilot/auto`) is replaced by the
- * concrete model Copilot picks before the request is sent, and usage is recorded under that model,
- * so a budget on `auto` would never move. It stays a valid access-list entry.
- */
 const UNACCOUNTED_MODEL_TARGETS = new Set(["github-copilot/auto"]);
 
 function targetOptions(entry: ApiKeyEntry, models: readonly ExternalModelRow[], t: (key: TKey, vars?: Record<string, string | number>) => string) {

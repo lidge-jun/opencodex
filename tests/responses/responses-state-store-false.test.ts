@@ -436,7 +436,6 @@ describe("Responses unforced store:false ephemeral function call state", () => {
     // Simulate process restart
     clearResponseStateMemoryForTests();
 
-    // Replay with matching output succeeds after reload
     const validFollowUp = {
       model: "Qwen3.8-Flash",
       previous_response_id: response.id,

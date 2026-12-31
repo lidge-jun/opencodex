@@ -18,10 +18,6 @@ export interface ResetTicketBadgeProps {
   className?: string;
 }
 
-/**
- * Unified reset-ticket badge shared by Anthropic reset grants, Grok reset coupons,
- * and Codex reset credits. Reserves layout width while loading and never shifts rows.
- */
 export function ResetTicketBadge({
   status,
   count = 0,

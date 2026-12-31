@@ -1,43 +1,20 @@
-/**
- * Decide whether an upstream diagnostic is refusing the reasoning effort
- * itself or naming some other parameter.
- *
- * The models.dev snapshot and the learned-rung cache stay in
- * `src/providers/reasoning-metadata.ts`. This file only classifies the
- * diagnostic text those decisions consult.
- */
+/** Decide whether an upstream diagnostic is refusing the reasoning effort itself or naming some other parameter. */
 import {
   extractJsonEnvelope,
   extractJsonEnvelopeWithContext,
   isHardPolicyOrOriginRefusal,
 } from "../lib/hard-refusal";
 
-/**
- * Words an upstream uses when it is refusing the parameter it just named. Requiring one of
- * these beside the effort term is what separates "the gateway rejected reasoning effort" from
- * "the gateway rejected something else and echoed the request back".
- */
+/** Words an upstream uses when it is refusing the parameter it just named. */
 const REJECTION_LANGUAGE = /unsupported|not supported|does not support|invalid|not valid|unrecognized|unknown|not allowed|not permitted|must be|requires|required|cannot|can't|out of range/i;
 
-/**
- * How far from the effort term the rejection language may sit and still be about it. Kept
- * deliberately short: an error body that echoes the request back puts unrelated field names and
- * their complaints within a hundred characters of each other, so a generous window classifies
- * every 400 that mentions effort as a refusal of it.
- */
+/** How far from the effort term the rejection language may sit and still be about it. */
 const REJECTION_WINDOW = 48;
-/**
- * Optional effort repair only analyzes a complete, short diagnostic (UTF-16 code units).
- * Longer input is conflicting evidence, never a prefix to retry or learn from. This bounds
- * the remaining heuristic scans; it does not truncate the upstream response body.
- */
+/** Optional effort repair only analyzes a complete, short diagnostic (UTF-16 code units). */
 const MAX_REASONING_DIAGNOSTIC_CHARS = 1_024;
 
-/**
- * The `invalid_request_error` type tag rides along on essentially every 400 an OpenAI-shaped
- * gateway emits, so it is evidence of nothing. Blanked before the language scan rather than
- * dropped from the pattern, because `invalid` is real evidence when it is the message.
- */
+// The `invalid_request_error` type tag rides along on essentially every 400 an OpenAI-shaped gateway
+// emits, so it is evidence of nothing.
 const GENERIC_ERROR_TYPE = /invalid_request_error/gi;
 
 const EFFORT_COMPATIBLE_CODES = new Set([
@@ -56,11 +33,8 @@ const EFFORT_COMPATIBLE_TYPES = new Set([
   "bad_request",
 ]);
 
-/**
- * Error codes and types arrive as snake_case, kebab-case or PascalCase depending on the gateway
- * (Volcengine Ark sends `InvalidParameter` / `BadRequest`). Fold all three to snake_case before the
- * compatibility lookup so a generic vendor code is not read as naming some other field.
- */
+// Error codes and types arrive as snake_case, kebab-case or PascalCase depending on the gateway
+// (Volcengine Ark sends `InvalidParameter` / `BadRequest`).
 function normalizeErrorTag(value: string): string {
   return value.trim().replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase().replaceAll("-", "_");
 }
@@ -160,8 +134,8 @@ function isIncompleteStructuredWrapper(text: string): boolean {
       try {
         JSON.parse(bracketSlice);
       } catch {
-        // "reasoning_effort must be one of ['low','medium','high']" is a value list in prose, not
-        // a truncated or reflected envelope (#8173).
+        // "reasoning_effort must be one of ['low','medium','high']" is a value list in prose, not a
+        // truncated or reflected envelope.
         if (!isEffortValueEnumeration(bracketSlice)) return true;
       }
     }
@@ -185,41 +159,6 @@ const EFFORT_PARAM_NAMES = new Set([
 function cleanParam(str: string): string {
   return str.trim().toLowerCase().replaceAll("-", "_").replace(/[^a-z0-9_]+$/gi, "").replace(/^[^a-z0-9_]+/gi, "");
 }
-
-const KNOWN_NON_EFFORT_PARAMS = new Set([
-  "temperature",
-  "top_p",
-  "top_k",
-  "max_tokens",
-  "max_completion_tokens",
-  "max_output_tokens",
-  "min_tokens",
-  "stop",
-  "stop_sequences",
-  "presence_penalty",
-  "frequency_penalty",
-  "repetition_penalty",
-  "logit_bias",
-  "logprobs",
-  "top_logprobs",
-  "seed",
-  "tools",
-  "tool_choice",
-  "functions",
-  "function_call",
-  "response_format",
-  "stream",
-  "stream_options",
-  "user",
-  "service_tier",
-  "modalities",
-  "prediction",
-  "parallel_tool_calls",
-  "messages",
-  "prompt",
-  "n",
-  "best_of",
-]);
 
 const GENERIC_PARAM_WORDS = new Set([
   "request",
@@ -305,13 +244,7 @@ const EFFORT_RUNGS = new Set([
   "default",
 ]);
 
-/**
- * Words that describe a diagnostic, never name a request field.
- *
- * "Unsupported parameter: 'reasoning_effort'" puts an adjective exactly where a field name sits
- * in "`field` parameter", and "Unsupported value: 'max'" puts the refused value under a noun.
- * Reading either as the competing subject made genuine effort refusals terminal (#8173).
- */
+/** Words that describe a diagnostic, never name a request field. */
 const DIAGNOSTIC_NOISE_WORDS = new Set([
   "unsupported",
   "invalid",
@@ -352,10 +285,8 @@ const DIAGNOSTIC_NOISE_WORDS = new Set([
   "same",
 ]);
 
-/**
- * A bare number (or numeric literal) is a value in every diagnostic that names a limit, never a
- * field name, so "thinking budget 32000 is not supported" is not a competing-parameter refusal.
- */
+// A bare number (or numeric literal) is a value in every diagnostic that names a limit, never a field
+// name, so "thinking budget 32000 is not supported" is not a competing-parameter refusal.
 const NUMERIC_VALUE_TOKEN = /^[0-9]+(?:\.[0-9]+)?$/;
 
 /** Connectives and glue words allowed inside a published-value enumeration. */
@@ -373,14 +304,7 @@ const EFFORT_ENUMERATION_FILLER = new Set([
   "is",
 ]);
 
-/**
- * Whether a bracket slice is just a list of effort rungs, e.g. `['low','medium','high']`.
- *
- * "reasoning_effort must be one of ['low','medium','high']" is prose that lists the ladder. The
- * structured-wrapper checks treat any bracket payload with commas and quotes as a malformed or
- * reflected envelope, which made this genuine refusal terminal (#8173). A payload composed only
- * of rung names is a value list, not an envelope.
- */
+/** Whether a bracket slice is just a list of effort rungs, e.g. `['low','medium','high']`. */
 function isEffortValueEnumeration(slice: string): boolean {
   const tokens = slice.match(/[A-Za-z_][A-Za-z0-9_.\-]*|[0-9]+(?:\.[0-9]+)?/g);
   if (!tokens || tokens.length === 0) return false;
@@ -437,8 +361,8 @@ const EFFORT_DESCRIPTOR_WINDOW = 64;
 
 function isExplicitFieldOrParameter(text: string, matchIndex: number, param: string): boolean {
   if (SUBJECT_FOLLOWING_VERBS.has(param)) return false;
-  // "Unsupported parameter", "Invalid value", "Missing field" put a diagnostic word exactly
-  // where a field name sits. It is never the subject the sentence is about (#8173).
+  // "Unsupported parameter", "Invalid value", "Missing field" put a diagnostic word exactly where a field
+  // name sits. It is never the subject the sentence is about.
   if (DIAGNOSTIC_NOISE_WORDS.has(param)) return false;
   // A rung value is never a field name: "Invalid reasoning effort. The max field is invalid."
   // names its subject explicitly in the sentence before, and no diagnostic says "the max field"
@@ -459,11 +383,9 @@ function isExplicitFieldOrParameter(text: string, matchIndex: number, param: str
   return false;
 }
 
-/**
- * Whether the rung at `matchIndex` is introduced as a field in its own right — the shapes
- * "the max field", "Invalid field: max", "parameter max" — rather than as a value under a
- * diagnostic noun such as "Unsupported value: 'max'".
- */
+// Whether the rung at `matchIndex` is introduced as a field in its own right — the shapes "the max
+// field", "Invalid field: max", "parameter max" — rather than as a value under a diagnostic noun such as
+// "Unsupported value: 'max'".
 function namesRungAsDeclaredField(text: string, matchIndex: number, param: string): boolean {
   const pre = text.slice(Math.max(0, matchIndex - 48), matchIndex);
   if (/\b(?:parameter|param|argument|arg|field|property)\s*(?:[:=]\s*['"`]?|['"`]|\s+)\s*$/i.test(pre)) return true;
@@ -474,10 +396,7 @@ function namesRungAsDeclaredField(text: string, matchIndex: number, param: strin
 function isEffortDescriptorInContext(text: string, matchIndex: number, param: string): boolean {
   if (EFFORT_RUNGS.has(param)) {
     if (namesRungAsDeclaredField(text, matchIndex, param)) return false;
-    // A rung is an effort descriptor when the surrounding words tie it to effort. The context
-    // window is the whole diagnostic minus OTHER parameters: a message that ends
-    // "Supported values are: 'low','medium','high'" must not turn the refused 'max' into a
-    // competing field merely because the same sentence lists a ladder.
+    // A rung is an effort descriptor when the surrounding words tie it to effort.
     const pre = text.slice(Math.max(0, matchIndex - EFFORT_DESCRIPTOR_WINDOW), matchIndex);
     if (REASONING_EFFORT_CONTEXT_REGEX.test(pre)) return true;
     const post = text.slice(matchIndex + param.length, Math.min(text.length, matchIndex + param.length + EFFORT_DESCRIPTOR_WINDOW));
@@ -510,22 +429,11 @@ function isCompetingParameterToken(text: string, tokenIndex: number, rawToken: s
   return true;
 }
 
-/**
- * Concrete request fields a diagnostic can name instead of effort. Unlike the heuristic subject
- * patterns below, a member of this list is a real wire field, so naming one beside an
- * authoritative effort param really is a different subject.
- */
+/** Concrete request fields a diagnostic can name instead of effort. */
 const CONCRETE_FIELD_TERM =
   /\b(?:temperature|top_p|top_k|max_tokens|max_completion_tokens|max_output_tokens|min_tokens|stop|stop_sequences|presence_penalty|frequency_penalty|repetition_penalty|logit_bias|logprobs|top_logprobs|seed|tools|tool_choice|functions|function_call|response_format|stream|stream_options|user|safety_identifier|service_tier|modalities|prediction|parallel_tool_calls|messages|prompt|input|image_url)\b/gi;
 
-/**
- * Whether the text names a concrete non-effort request field while rejecting something.
- *
- * This is the only inference allowed to override a structured `param` that already names
- * reasoning effort. Everything heuristic in `diagnosticTextNamesOtherParameter` — adjective
- * subjects, quoted rungs, "value:" prefixes — must not, or it would re-break every canonical
- * effort refusal whose prose happens to quote the refused value (#8173).
- */
+/** Whether the text names a concrete non-effort request field while rejecting something. */
 function diagnosticTextNamesConcreteOtherField(text: string): boolean {
   for (const m of text.matchAll(new RegExp(CONCRETE_FIELD_TERM))) {
     const from = Math.max(0, m.index - REJECTION_WINDOW);
@@ -625,14 +533,7 @@ function isConflictingDiagnosticProse(str: string | undefined, authoritativeEffo
   return false;
 }
 
-/**
- * Whether a numeric code is the HTTP status echoed back rather than a vendor error code.
- *
- * Google answers a bad reasoning effort with `{"code":400,"error":{"message":"…"}}`, where the
- * numeric field is the response status. Treating it as an unrecognized semantic code made that
- * genuine refusal terminal (#8173). Only 4xx is accepted: a numeric 5xx is a server failure and
- * must keep its terminal verdict.
- */
+/** Whether a numeric code is the HTTP status echoed back rather than a vendor error code. */
 function isHttpStatusText(token: string): boolean {
   if (!NUMERIC_VALUE_TOKEN.test(token)) return false;
   const value = Number(token);
@@ -763,9 +664,7 @@ export function hasConflictingReasoningEffortCode(
         continue;
       }
       const rec = candidate as Record<string, unknown>;
-      // A structured param/field naming effort is authoritative about the subject. Text
-      // inference may only override it by naming a concrete other request field, never by
-      // reading a diagnostic adjective or the refused value as a field name (#8173).
+      // A structured param/field naming effort is authoritative about the subject.
       const authoritativeEffortSubject = typeof rec.param === "string" && EFFORT_PARAM_NAMES.has(rec.param.trim().toLowerCase());
       if (rec.param !== undefined && rec.param !== null) {
         if (typeof rec.param !== "string") return true;
@@ -926,13 +825,7 @@ function diagnosticRecordBlamesReasoningEffort(rec: Record<string, unknown>, dep
   return false;
 }
 
-/**
- * Evidence test for a rejection body: does it blame reasoning effort?
- *
- * Restricts inspections to authoritative diagnostic carriers (error, errors, details, detail, last_error, response)
- * so echoed request context (e.g. request.param: "reasoning_effort") does not falsely classify unrelated 400s
- * (such as temperature or max_tokens errors) as effort refusals (#8173).
- */
+/** Evidence test for a rejection body: does it blame reasoning effort? */
 export function isReasoningEffortRejection(text: string | undefined, depth = 0): boolean {
   if (!text || text.length > MAX_REASONING_DIAGNOSTIC_CHARS || depth > 4) return false;
   if (isHardPolicyOrOriginRefusal(text)) return false;

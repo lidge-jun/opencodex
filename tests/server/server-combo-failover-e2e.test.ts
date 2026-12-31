@@ -911,8 +911,6 @@ describe("server combo failover 030 activation matrix", () => {
           expect(chunk.done).toBe(false);
           text += decoder.decode(chunk.value, { stream: true });
         }
-        // Client-visible content proves preflight committed and copied childLog.
-        // There is still no terminal to inspect, so no finalized parent receipt.
         expect(logsFromApiBody(await (await fetch(new URL("/api/logs?tail=1", server.url))).json())).toHaveLength(0);
         held.release();
         for (;;) {
@@ -1062,8 +1060,6 @@ describe("server combo failover 030 activation matrix", () => {
         model: "m1",
         reason: "combo-pick",
       });
-      // Selection trace stays immutable: exactly one physical attempt happened
-      // and the trace still describes the combo decision, not the child route.
       expect(receipt.attempts).toHaveLength(1);
       expect(receipt.attempts![0]).toMatchObject({ provider: "a", model: "m1" });
     }
@@ -1587,7 +1583,6 @@ describe("server combo failover 030 activation matrix", () => {
       expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "acct-combo-reset",
     });
-    // A manually saved target can still dispatch; retirement removes native support and evidence.
     expect(codexQuotaScopeForModel("gpt-5.3-codex-spark")).toBe("shared");
     let calls = 0;
     customTransientResponse = async () => {
@@ -2341,7 +2336,6 @@ describe("server combo failover 030 activation matrix", () => {
     });
     expect(response.status).toBe(200);
     expect(hits).toBe(1);
-    // openai-chat upstream receives the bare model id after concrete routing.
     expect(bodies[0]?.model).toBe("m1");
   });
 
@@ -2388,7 +2382,6 @@ describe("server combo failover 030 activation matrix", () => {
     expect(response.status).toBe(200);
     expect(bodies).toHaveLength(1);
     const child = bodies[0]!;
-    // Parent already expanded; child must not keep previous_response_id (would double-prepend).
     expect(child.previous_response_id).toBeUndefined();
     const inputText = JSON.stringify(child.input ?? child.messages ?? child);
     expect(inputText.split("earlier text")).toHaveLength(2);
@@ -3032,12 +3025,6 @@ describe("server combo failover 030 activation matrix", () => {
     expect(response.status).toBe(200);
     expect(JSON.stringify(bodies[0]!.body)).not.toContain("data:image/png");
     expect(JSON.stringify(bodies[1]!.body)).toContain("data:image/png");
-    // #3108: the combo default is resolved against each target's ladder rather than
-    // dropped on an exact-membership miss. This combo's advertised default IS "low" —
-    // the catalog intersects member ladders (a: ["low"], b: ["low","high"]) to ["low"]
-    // and effectiveComboDefault("high", ["low"]) yields "low" — so sending "low" to the
-    // first target is what the served catalog promised. Previously nothing was sent and
-    // the provider default silently applied.
     expect(bodies[0]!.body.reasoning_effort).toBe("low");
     expect(bodies[1]!.body.reasoning_effort).toBe("high");
 
@@ -3420,10 +3407,6 @@ describe("server combo failover 030 activation matrix", () => {
       const parentTrace = parent.routeDecision;
       const parentAttempts = parent.attempts;
       parent.firstOutputMs = 17;
-      // Scope-boundary regression, not a claim about WS scheduling: the WS
-      // bridge can inspect into its parent log independently of child inspection.
-      // Populate that state through the real inspector after preflight committed;
-      // the held child terminal deliberately defines none of these four fields.
       inspectResponseLogSsePayload(parent, JSON.stringify({
         type: "response.incomplete",
         response: {
@@ -3923,8 +3906,6 @@ describe("combo compact failover", () => {
     const json = await response.json() as { output?: unknown[] };
     expect(JSON.stringify(json.output)).toContain("compact backup");
 
-    // The backup child received the synthetic summarizer turn as SSE, with the
-    // summarizer prompt present in its chat wire body.
     expect(childBodies).toHaveLength(1);
     expect(childBodies[0]!.stream).toBe(true);
     expect(JSON.stringify(childBodies[0]!.messages)).toContain("CONTEXT CHECKPOINT COMPACTION");
@@ -3971,15 +3952,11 @@ describe("combo compact failover", () => {
       if (!url.includes("api.openai.com")) {
         return originalFetch(input as RequestInfo, init);
       }
-      // Only the codex/responses child turn is under test; side probes (e.g. the
-      // wham/usage quota check) just get a tolerated non-2xx.
       if (!url.includes("api.openai.com/v1/responses")) {
         return Response.json({ error: { message: "probe not under test" } }, { status: 403 });
       }
       const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
       bodies.push(body);
-      // Canonical ChatGPT Responses rejects non-streaming turns; a stream:false child
-      // request would strand every canonical-only combo here before the SSE coercion.
       if (body.stream !== true) {
         return Response.json({ error: { message: "non-streaming turns are rejected" } }, { status: 400 });
       }

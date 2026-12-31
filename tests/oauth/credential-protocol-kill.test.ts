@@ -1,8 +1,3 @@
-/**
- * The kill table of the credential protocol (OCP1, 5.7), with real processes, SIGKILL and a token server
- * that revokes the account when it sees one refresh token twice. The files beside this one, credential-protocol-kill-*,
- * hold its rows that need the older version.
- */
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { bindAnthropicIdentity } from "../../src/oauth/anthropic-identity";

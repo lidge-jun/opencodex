@@ -1,17 +1,8 @@
 import { createCodexCliTestRoot } from "../helpers/codex-cli-fixture-root";
-/**
- * Worker-dispatch integration coverage for the Codex CLI update offload.
- *
- * The generic gate/fence and fixture-worker cases below prove the dispatch
- * contract; they do not by themselves prove the production callers are
- * protected — the real plan/apply worker path and the seven gated parent
- * operations have their own regression cases elsewhere.
- */
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { CodexCliApplyDeps } from "../../src/codex/cli-update-apply";
-import type { TrustedNodeLaunchContext } from "../../src/cli/launcher-context";
 import {
   runCodexCliUpdatePlanInWorker, runCodexCliUpdateApplyInWorker,
   cancelCodexCliUpdateWorkerJob, codexCliUpdateUnjoinedWorkerCount,
@@ -20,161 +11,24 @@ import {
 import {
   createCodexCliUpdateFence, cancelCodexCliUpdateFence, codexCliUpdateIsCancelled,
   codexCliUpdateSelectionGate, beginCodexCliSelectionParentWrite,
-  createWorkerCommitWindow, resetCodexCliSelectionGatesForTests,
+  createWorkerCommitWindow,
   allocateCodexCliUpdateGateOwner,
 } from "../../src/codex/cli-update-selection-gate";
 import { recoverClosedCodexCliUpdateWorker } from "../../src/codex/cli-update-worker-recovery";
 import { hardenSecretDirAsync } from "../../src/lib/windows-secret-acl";
 import { trustWindowsTempFixtureAncestry } from "../helpers/windows-temp-ancestry";
 import { codexCliUpdateInspectionDepsFromSnapshot } from "../../src/codex/cli-update-inspection-context";
-import { removeTreeAfterBackgroundWork } from "../helpers/remove-tree";
 import { spawnTestChild } from "../helpers/spawn-test-child";
 import { repoRoot } from "../helpers/repo-root";
 import { createCodexCliWorkerLifetime } from "../../src/codex/cli-update-worker";
 import { WindowsApplyAcquisition, WindowsApplyAuthorityPins } from "../../src/codex/cli-update-job-store-windows";
 import {
   FIXTURE_ENTERED, FIXTURE_RELEASE, FIXTURE_RUNS, FIXTURE_FINISHED,
-  FIXTURE_CONTROL_WORDS, type FixtureConfiguration,
 } from "../helpers/cli-update-fixture-worker";
-type Snapshot = TrustedNodeLaunchContext["codexCliInspectionEnv"];
-type RunMessage = {
-  type: "run"; requestId: string; jobId: string; operation: "plan" | "apply";
-  planId?: string; snapshot: Snapshot; gate: SharedArrayBuffer; fence: SharedArrayBuffer;
-  env?: { CODEX_HOME?: string; OPENCODEX_HOME?: string };
-};
 const planId = "a".repeat(32);
-const roots: string[] = [];
-let jobSequence = 0;
-const workers: OwnedWorker[] = [];
-function snapshot(configDir: string): NonNullable<Snapshot> {
-  return {
-    codexCliPath: join(configDir, "selected", "codex.cmd"),
-    path: "", pathExt: ".EXE;.CMD", home: configDir, nodePath: null,
-    managerRoots: {}, transportEnv: {}, arch: process.arch, configDir,
-  };
-}
-function home() {
-  const root = createCodexCliTestRoot("ocx-update-worker-");
-  roots.push(root);
-  return root;
-}
-// Deadline is only a stuck-fixture watchdog, never a performance threshold:
-// a cold production-worker module import on Windows legitimately takes
-// seconds, so the bound is generous and only failure paths ever reach it.
-// No main-thread Atomics.wait: it would invalidate the responsiveness test.
-async function until(check: () => boolean, label: string): Promise<void> {
-  const deadline = performance.now() + 15_000;
-  while (!check()) {
-    if (performance.now() >= deadline) throw new Error("fixture did not reach " + label);
-    await new Promise<void>(resolve => setTimeout(resolve, 0));
-  }
-}
-interface OwnedWorker {
-  worker: Worker;
-  control: Int32Array;
-  runMessages: RunMessage[];
-  messages: unknown[];
-  terminateCalls: number;
-  closed: boolean;
-  errors: string[];
-  finished: Promise<void>;
-  detach(): void;
-  release(): void;
-}
-function ownWorker(url: URL, config?: Omit<FixtureConfiguration, "type" | "control">): OwnedWorker {
-  const worker = new Worker(url, { type: "module" });
-  const control = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT * FIXTURE_CONTROL_WORDS));
-  let complete!: () => void;
-  const finished = new Promise<void>(resolve => { complete = resolve; });
-  const owner: OwnedWorker = {
-    worker, control, runMessages: [], messages: [], terminateCalls: 0,
-    closed: false, errors: [], finished,
-    release() { Atomics.store(control, FIXTURE_RELEASE, 1); Atomics.notify(control, FIXTURE_RELEASE); },
-    detach() {
-      worker.removeEventListener("message", onMessage);
-      worker.removeEventListener("error", onError);
-      worker.removeEventListener("close", onClose);
-    },
-  };
-  const onMessage = (event: MessageEvent) => { owner.messages.push(event.data); };
-  const onError = (event: ErrorEvent) => {
-    owner.errors.push(event.message);
-    event.preventDefault(); // host's own listener still observes the same error
-  };
-  const onClose = () => { owner.closed = true; complete(); };
-  worker.addEventListener("message", onMessage);
-  worker.addEventListener("error", onError);
-  worker.addEventListener("close", onClose);
-  const post = worker.postMessage.bind(worker);
-  Object.defineProperty(worker, "postMessage", {
-    configurable: true,
-    value: (...args: Parameters<Worker["postMessage"]>) => {
-      const message = args[0] as Partial<RunMessage> | undefined;
-      if (message?.type === "run") owner.runMessages.push(message as RunMessage);
-      return Reflect.apply(post, worker, args);
-    },
-  });
-  const terminate = worker.terminate.bind(worker);
-  Object.defineProperty(worker, "terminate", {
-    configurable: true,
-    value: (...args: Parameters<Worker["terminate"]>) => {
-      owner.terminateCalls++;
-      return Reflect.apply(terminate, worker, args);
-    },
-  });
-  workers.push(owner);
-  if (config) post({ type: "fixture-config", control: control.buffer, ...config });
-  return owner;
-}
-function fixture(config: Omit<FixtureConfiguration, "type" | "control"> = {}) {
-  const owner = ownWorker(new URL("../helpers/cli-update-fixture-worker.ts", import.meta.url), config);
-  const configDir = home(), jobId = "fixture-job-" + (++jobSequence);
-  const options = {
-    jobId, snapshot: snapshot(configDir),
-    env: { CODEX_HOME: join(configDir, "codex"), OPENCODEX_HOME: configDir },
-    spawnWorkerFn: (_url: string, _key: string) => owner.worker,
-  };
-  return { owner, options, jobId, configDir };
-}
-async function joined(owner: OwnedWorker) {
-  await until(() => owner.closed, "worker close");
-  await owner.finished;
-  expect(owner.terminateCalls).toBe(0);
-  expect(owner.runMessages).toHaveLength(1);
-}
-afterEach(async () => {
-  // Release every exact fixture even if an assertion failed. Never terminate a
-  // dispatched worker whose done result might conceal an owned native child.
-  // A failed close wait must not lose the remaining owners: every worker gets
-  // its release+join attempt, and one that still will not close is re-queued
-  // so a later afterEach still owns it instead of leaking it untracked.
-  const owned = workers.splice(0);
-  const abandoned: OwnedWorker[] = [];
-  let firstError: unknown;
-  for (const owner of owned) {
-    try {
-      owner.release();
-      if (!owner.closed) {
-        // A fixture before its RunMsg may be idle; FIFO close is harmless after run.
-        try { owner.worker.postMessage({ type: "fixture-close" }); }
-        catch { /* A concurrently closing worker still must emit the close observed below. */ }
-      }
-      await until(() => owner.closed, "owned worker close during cleanup");
-      await owner.finished;
-      expect(owner.terminateCalls).toBe(0);
-    } catch (error) {
-      if (firstError === undefined) firstError = error;
-      if (!owner.closed) abandoned.push(owner);
-    } finally {
-      owner.detach();
-    }
-  }
-  workers.push(...abandoned);
-  // Do not erase gate state or remove homes until every owned worker has closed.
-  resetCodexCliSelectionGatesForTests();
-  for (const root of roots.splice(0)) await removeTreeAfterBackgroundWork(root);
-  if (firstError !== undefined) throw firstError;
-});
+import { createWorkerHarness, type RunMessage } from "../helpers/codex-cli-worker-harness";
+const { roots, snapshot, home, until, ownWorker, fixture, joined, cleanup } = createWorkerHarness();
+afterEach(cleanup);
 describe("process-wide selection commit gate and cancellation fence", () => {
   test("only the dead pre-spawn owner's generation can recover installation admission", async () => {
     const root = createCodexCliTestRoot("ocx-generation-close-"), configDir = join(root, "config");
@@ -210,7 +64,6 @@ describe("process-wide selection commit gate and cancellation fence", () => {
     const lifetime = createCodexCliWorkerLifetime(() => { detached++; });
     const anchor: { acquisition?: WindowsApplyAcquisition } = {};
     const token = lifetime.retain(anchor);
-    // Model the actual callback order: ctx publication -> pin creation -> failure -> finally.
     anchor.acquisition = new WindowsApplyAcquisition({ fixtureContext: true }, pins);
     const exactPin = pins.keep(456n);
     try { throw new Error("fixture acquisition rejected"); }
@@ -242,7 +95,6 @@ describe("process-wide selection commit gate and cancellation fence", () => {
     expect(pins.remaining).toBe(1);
     lifetime.finish();
     expect(detached).toBe(0);
-    // Explicit fixture-only recovery of the same recorded handle, not production retry.
     fault = false;
     expect(pins.release(handle, kernel)).toBe(true);
     expect(pins.remaining).toBe(0);
@@ -595,7 +447,6 @@ describe("reply correlation, loss and run-once ownership", () => {
     expect(replies).toHaveLength(1);
     expect(replies[0]).toMatchObject({ requestId: run.requestId, jobId: run.jobId });
     expect(owner.terminateCalls).toBe(0);
-    // Two input messages are intentional here. No host retry/install replay occurred.
   });
 });
 describe("snapshot target does not fall back to ambient homes", () => {

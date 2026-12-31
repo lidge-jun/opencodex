@@ -7,11 +7,6 @@ import { encodeReasoningEnvelope } from "../../src/responses/reasoning-envelope"
 import { createTranslatedMessagesRequest } from "../../src/server/claude-internal-request";
 import { takeParsedRequestBody } from "../../src/server/request-decompress";
 
-/**
- * Handing a translated Messages body to the Responses handler used to serialize it, reserving three
- * times its size on top of the body's own charge. It now shares string values, so it must never be
- * charged more than that. These tests compute charges and do not measure memory.
- */
 const MODEL = "fixture/model";
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 type Body = Record<string, unknown>;
@@ -19,7 +14,6 @@ type Body = Record<string, unknown>;
 const formerPeak = (body: Body) => 4 * jsonUtf8Bytes(body, Number.MAX_SAFE_INTEGER);
 const formerRetained = (body: Body) => 2 * jsonUtf8Bytes(body, Number.MAX_SAFE_INTEGER);
 
-/** The charges of one handoff, in a budget too large to refuse it. */
 function handoff(body: Body): { peak: number; retained: number } {
   const budget = createTranslatorBudget({ maxTurnBytes: 1024 * 1024 * 1024 });
   try {
@@ -32,7 +26,6 @@ function handoff(body: Body): { peak: number; retained: number } {
   }
 }
 
-/** Translate and hand off a client body in the real budget, as the Messages handler does. */
 function admits(raw: Body): boolean {
   const budget = createTranslatorBudget();
   try {
@@ -118,7 +111,6 @@ test("generated bodies are charged by the documented formula and never more than
     const { peak, retained } = handoff(body);
     expect({ peak, retained }).toEqual({ peak: whole + 3 * copied, retained: whole + copied });
     expect(peak).toBeLessThanOrEqual(formerPeak(body));
-    // Without any text to share, nothing is charged less than before either.
     const bare = withoutText(body) as Body;
     if (handoff(bare).peak === formerPeak(bare)) containersOnly++;
   }

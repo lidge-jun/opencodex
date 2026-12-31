@@ -34,7 +34,7 @@ import { jsonResponse } from "../auth-cors";
 import { isJsonObject, readOptionalManagementJsonBody, rethrowManagementBodyTooLarge } from "./body";
 import type { ManagementContext } from "./context";
 
-export interface GrokLegacyOAuthRouteDeps {
+interface GrokLegacyOAuthRouteDeps {
   probeQuota?: typeof probeGrokLegacyCreditsQuota;
   getAccessSnapshot?: (accountId?: string) => Promise<{ accessToken: string; accountId: string; providerUserId?: string } | null>;
 }
@@ -51,7 +51,7 @@ function projectStoredAccounts(ctx: ManagementContext) {
   }));
 }
 
-export async function handleGrokLegacyOAuthLogin(ctx: ManagementContext): Promise<Response> {
+async function handleGrokLegacyOAuthLogin(ctx: ManagementContext): Promise<Response> {
   if (ctx.req.method === "GET") {
     const flowId = ctx.url.searchParams.get("flowId")?.trim() || undefined;
     const status = getLoginStatus(GROK_LEGACY_OAUTH_PROVIDER_ID, emailMaskingEnabled(ctx.config), flowId);
@@ -141,7 +141,7 @@ export async function handleGrokLegacyOAuthLogin(ctx: ManagementContext): Promis
   }
 }
 
-export async function handleGrokLegacyOAuthQuota(
+async function handleGrokLegacyOAuthQuota(
   ctx: ManagementContext,
   deps: GrokLegacyOAuthRouteDeps = {},
 ): Promise<Response> {

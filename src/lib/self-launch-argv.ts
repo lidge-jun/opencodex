@@ -3,7 +3,6 @@ interface SelfLaunchArgvOptions {
   sourceEntrypoint?: string;
 }
 
-/** Build argv for re-entering the current CLI in compiled or source mode. */
 export function selfLaunchArgv(
   args: readonly string[],
   options: SelfLaunchArgvOptions = {},

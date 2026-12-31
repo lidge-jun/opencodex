@@ -2,20 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import { canonicalHashPath } from "../app-routing";
 
 /** Getting started links here when OpenCodex Desktop keeps the proxy running. */
-export const STARTUP_DESKTOP_HASH = "startup/desktop";
+const STARTUP_DESKTOP_HASH = "startup/desktop";
 
 function atDesktopHash(): boolean {
   return typeof window !== "undefined" && canonicalHashPath(window.location.hash) === STARTUP_DESKTOP_HASH;
 }
 
-/**
- * Bring the Desktop card into view each time the page is reached through `#startup/desktop`.
- *
- * App mounts Startup without the sub-path, and navigating within the page changes only the hash,
- * so arrivals are counted from `hashchange`. Each arrival is spent once, after the card renders,
- * so later polls and stale refreshes never move focus. No card means nothing happens, and the
- * hash is left as it is.
- */
 export function useStartupDesktopFocus(cardRendered: boolean): void {
   const [arrival, setArrival] = useState(() => (atDesktopHash() ? 1 : 0));
   const handled = useRef(0);

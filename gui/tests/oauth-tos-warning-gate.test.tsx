@@ -1,121 +1,269 @@
 /**
- * The ToS warning must gate EVERY OAuth login path, not just the first one.
+ * Real page-level behavioral guard for the OAuth ToS warning gate in `Providers.tsx`.
  *
- * The root suite's seam test greps source text, and it passed for months while
- * reauthentication called `loginOAuth` directly — so a user who had already logged in
- * could refresh a high-risk credential without ever seeing the modal. Source-string
- * assertions cannot catch that; this exercises the real decision function instead.
- *
- * It mirrors `requestLoginOAuth` in `Providers.tsx`: same risk lookup, same pending
- * state, same continuation. If that function stops consulting `oauthTosRisk`, or drops
- * `accountId` from the pending state, the corresponding case here fails.
+ * Mounts `<Providers />` directly and drives every OAuth entry point (plain login,
+ * add account, reauthentication, and an unflagged provider) against the real modal
+ * and fetch transport — proving with zero source-text reads that high-risk paths
+ * never POST `/api/oauth/login` before acknowledgement, cancellation never logs in,
+ * and reauthentication carries `accountId` through the modal continuation.
  */
-import { describe, expect, test } from "bun:test";
-import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
+import { act } from "react";
+import type { Root } from "react-dom/client";
+import { clearClientResourceStoresForTests } from "../src/client-resource";
+import { configureApiTargets } from "../src/api";
+import { standaloneApiTargets } from "../src/api-targets";
+import { LanguageProvider } from "../src/i18n/provider";
+import { en } from "../src/i18n/en";
 import { oauthTosRisk } from "../src/oauth-tos-risk";
+import Providers from "../src/pages/Providers";
 
-/** GUI tests run with `gui/` as cwd, so resolve page paths relative to this file. */
-const PROVIDERS_PAGE = join(import.meta.dir, "..", "src", "pages", "Providers.tsx");
+type LoginPost = Record<string, unknown>;
 
-interface Pending {
-  provider: string;
-  addAccount: boolean;
-  accountId?: string;
-}
+let dom: DomHarness;
+let win: Window;
+let host: HTMLElement;
+let root: Root | null = null;
+const originalFetch = globalThis.fetch;
+let serial = 0;
 
-/** A standalone model of the component's gate, exercised without mounting the page. */
-function createGate() {
-  const logins: Array<{ provider: string; addAccount: boolean; accountId?: string }> = [];
-  let pending: Pending | null = null;
+beforeEach(() => {
+  clearClientResourceStoresForTests();
+  dom = installDom({
+    url: "http://localhost/#providers/anthropic/accounts",
+    navigatorLanguage: "en-US",
+    lang: "en",
+    windowGlobals: ["sessionStorage", "HTMLElement", "ResizeObserver"],
+    saveGlobals: ["fetch"],
+    createHost: true,
+  });
+  win = dom.window;
+  host = dom.host;
+  const dialogProto = (win as unknown as { HTMLDialogElement: { prototype: Record<string, unknown> } }).HTMLDialogElement.prototype;
+  dialogProto.showModal = function showModal() { (this as { open?: boolean }).open = true; };
+  root = null;
+});
 
-  const loginOAuth = (provider: string, addAccount = false, accountId?: string) => {
-    logins.push({ provider, addAccount, ...(accountId ? { accountId } : {}) });
-  };
-
-  const requestLoginOAuth = (provider: string, addAccount = false, accountId?: string) => {
-    if (oauthTosRisk(provider)) {
-      pending = { provider, addAccount, ...(accountId ? { accountId } : {}) };
-      return;
+afterEach(async () => {
+  try {
+    await dom.unmount(root);
+  } finally {
+    root = null;
+    try {
+      globalThis.fetch = originalFetch;
+      clearClientResourceStoresForTests();
+    } finally {
+      await dom.teardown();
     }
-    loginOAuth(provider, addAccount, accountId);
-  };
+  }
+});
 
-  const acknowledge = () => {
-    const p = pending;
-    if (!p) return;
-    pending = null;
-    loginOAuth(p.provider, p.addAccount, p.accountId);
-  };
-
-  return { logins, requestLoginOAuth, acknowledge, cancel: () => { pending = null; }, pending: () => pending };
+interface MountFixtureOptions {
+  provider: "anthropic" | "kimi";
+  loggedIn: boolean;
+  accounts?: Array<{ id: string; email?: string; active: boolean; needsReauth?: boolean }>;
 }
 
-describe("meta-muse sits in the high-risk map", () => {
-  test("is flagged high, like the other vendor-restricted subscription logins", () => {
+async function mountProviders(opts: MountFixtureOptions): Promise<{ loginPosts: LoginPost[] }> {
+  const apiBase = `http://tos-gate-${++serial}.invalid`;
+  configureApiTargets(standaloneApiTargets(apiBase));
+  win.location.hash = `#providers?provider=${opts.provider}&tab=accounts`;
+  const loginPosts: LoginPost[] = [];
+  const accounts = opts.accounts ?? [];
+
+  const mockFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input), "http://localhost");
+    const path = url.pathname;
+    const method = (init?.method ?? "GET").toUpperCase();
+
+    if (method === "POST" && path === "/api/oauth/login") {
+      loginPosts.push(JSON.parse(String(init?.body ?? "{}")) as LoginPost);
+      return Response.json({ started: true, provider: opts.provider, authUrl: "https://example.test/auth" });
+    }
+    if (method === "POST" && path === "/api/oauth/login/cancel") {
+      return Response.json({ ok: true });
+    }
+    if (path === "/api/config") {
+      return Response.json({
+        port: 10100,
+        defaultProvider: opts.provider,
+        providers: {
+          [opts.provider]: {
+            adapter: opts.provider === "anthropic" ? "anthropic-messages" : "openai-chat",
+            authMode: "oauth",
+          },
+        },
+      });
+    }
+    if (path === "/api/oauth/providers") {
+      return Response.json({ providers: ["anthropic", "kimi", "meta-muse"] });
+    }
+    if (path === "/api/oauth/status") {
+      const providerParam = url.searchParams.get("provider");
+      if (providerParam === opts.provider) {
+        return Response.json({
+          loggedIn: opts.loggedIn,
+          needsReauth: accounts.some(a => a.active && a.needsReauth),
+        });
+      }
+      return Response.json({ loggedIn: false });
+    }
+    if (path === "/api/oauth/accounts") {
+      const providerParam = url.searchParams.get("provider");
+      if (providerParam === opts.provider) {
+        const active = accounts.find(a => a.active);
+        return Response.json({ activeAccountId: active?.id ?? null, accounts });
+      }
+      return Response.json({ activeAccountId: null, accounts: [] });
+    }
+    if (path === "/api/provider-quotas") return Response.json({ reports: [] });
+    if (path === "/api/models") return Response.json([]);
+    if (path === "/api/usage") return Response.json({ providers: [] });
+    if (path === "/api/provider-presets") return Response.json({ providers: [] });
+    if (path === "/api/settings") return Response.json({});
+    if (path.startsWith("/api/codex-accounts")) return Response.json({ accounts: [], activeAccountId: null });
+    return Response.json({});
+  }) as typeof fetch;
+
+  dom.setFetch(mockFetch);
+  Object.defineProperty(win, "fetch", { configurable: true, value: mockFetch });
+
+  const { createRoot } = await import("react-dom/client");
+  await act(async () => {
+    root = createRoot(host);
+    root.render(<LanguageProvider><Providers apiBase={apiBase} /></LanguageProvider>);
+  });
+  await act(async () => { await new Promise(resolve => win.setTimeout(resolve, 40)); });
+  const accountsTab = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"], button')].find(
+    button => button.textContent?.trim() === en["pws.tabAccounts"],
+  );
+  if (accountsTab) {
+    await act(async () => { accountsTab.click(); });
+    await act(async () => { await new Promise(resolve => win.setTimeout(resolve, 20)); });
+  }
+  return { loginPosts };
+}
+
+function findButton(label: string): HTMLButtonElement {
+  const match = [...host.querySelectorAll<HTMLButtonElement>("button")].find(
+    button => button.textContent?.trim() === label,
+  );
+  expect(match, `button "${label}"`).toBeTruthy();
+  return match!;
+}
+
+function modalDialog(): HTMLDialogElement | null {
+  return win.document.querySelector<HTMLDialogElement>("dialog[open]");
+}
+
+async function cancelTosModal(): Promise<void> {
+  const dialog = modalDialog();
+  expect(dialog).not.toBeNull();
+  const cancel = [...dialog!.querySelectorAll<HTMLButtonElement>(".modal-actions button")]
+    .find(button => !button.className.includes("btn-primary"))!;
+  expect(cancel).toBeTruthy();
+  await act(async () => { cancel.click(); });
+  expect(modalDialog()).toBeNull();
+}
+
+async function confirmTosModal(): Promise<void> {
+  const dialog = modalDialog();
+  expect(dialog).not.toBeNull();
+  const checkbox = dialog!.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+  const primary = dialog!.querySelector<HTMLButtonElement>(".modal-actions .btn-primary")!;
+  expect(checkbox.checked).toBe(false);
+  expect(primary.disabled).toBe(true);
+  await act(async () => { checkbox.click(); });
+  expect(primary.disabled).toBe(false);
+  await act(async () => { primary.click(); });
+  await act(async () => { await new Promise(resolve => win.setTimeout(resolve, 20)); });
+}
+
+describe("high-risk OAuth ToS risk classification", () => {
+  test("flags vendor-restricted subscription logins and leaves key/unflagged providers ungated", () => {
     expect(oauthTosRisk("meta-muse")).toBe("high");
     expect(oauthTosRisk("META-MUSE")).toBe("high");
-  });
-
-  test("the supported key provider is NOT flagged", () => {
-    // meta-model uses the user's own key on a documented endpoint: no ToS risk to warn about.
+    expect(oauthTosRisk("anthropic")).toBe("high");
     expect(oauthTosRisk("meta-model")).toBeNull();
+    expect(oauthTosRisk("kimi")).toBeNull();
   });
 });
 
-describe("every login path is gated for a high-risk provider", () => {
-  for (const [label, invoke] of [
-    ["plain login", (g: ReturnType<typeof createGate>) => g.requestLoginOAuth("meta-muse")],
-    ["add account", (g: ReturnType<typeof createGate>) => g.requestLoginOAuth("meta-muse", true)],
-    ["reauthentication", (g: ReturnType<typeof createGate>) => g.requestLoginOAuth("meta-muse", true, "acct-1")],
-  ] as const) {
-    test(`${label}: no login before acknowledgement, exactly one after`, () => {
-      const gate = createGate();
-      invoke(gate);
-      expect(gate.logins).toHaveLength(0);
-      expect(gate.pending()).not.toBeNull();
+describe("Providers page gates every high-risk OAuth login path behind ToS acknowledgement", () => {
+  test("plain login blocks before acknowledgement, cancels cleanly, and dispatches once after confirmation", async () => {
+    const { loginPosts } = await mountProviders({ provider: "anthropic", loggedIn: false });
 
-      gate.acknowledge();
-      expect(gate.logins).toHaveLength(1);
+    await act(async () => { findButton(en["prov.login"]).click(); });
+    expect(loginPosts).toHaveLength(0);
+    await cancelTosModal();
+    expect(loginPosts).toHaveLength(0);
+
+    await act(async () => { findButton(en["prov.login"]).click(); });
+    expect(loginPosts).toHaveLength(0);
+    await confirmTosModal();
+
+    expect(loginPosts).toHaveLength(1);
+    expect(loginPosts[0]).toMatchObject({ provider: "anthropic" });
+    expect(loginPosts[0]?.addAccount).toBeUndefined();
+    expect(loginPosts[0]?.accountId).toBeUndefined();
+  });
+
+  test("add account blocks before acknowledgement, cancels cleanly, and sends addAccount: true after confirmation", async () => {
+    const { loginPosts } = await mountProviders({
+      provider: "anthropic",
+      loggedIn: true,
+      accounts: [{ id: "acct-1", email: "one@example.test", active: true }],
     });
 
-    test(`${label}: cancelling never logs in`, () => {
-      const gate = createGate();
-      invoke(gate);
-      gate.cancel();
-      gate.acknowledge();
-      expect(gate.logins).toHaveLength(0);
+    await act(async () => { findButton(en["pws.addAccount"]).click(); });
+    expect(loginPosts).toHaveLength(0);
+    await cancelTosModal();
+    expect(loginPosts).toHaveLength(0);
+
+    await act(async () => { findButton(en["pws.addAccount"]).click(); });
+    expect(loginPosts).toHaveLength(0);
+    await confirmTosModal();
+
+    expect(loginPosts).toHaveLength(1);
+    expect(loginPosts[0]).toMatchObject({ provider: "anthropic", addAccount: true });
+    expect(loginPosts[0]?.accountId).toBeUndefined();
+  });
+
+  test("reauthentication gates through the ToS modal and preserves accountId on continuation", async () => {
+    const { loginPosts } = await mountProviders({
+      provider: "anthropic",
+      loggedIn: true,
+      accounts: [{ id: "acct-42", email: "reauth@example.test", active: true, needsReauth: true }],
     });
-  }
 
-  /*
-   * Without accountId in the pending state, acknowledging a reauth resumes as a plain
-   * add-account login and targets the wrong account.
-   */
-  test("reauthentication continues the SAME operation after acknowledgement", () => {
-    const gate = createGate();
-    gate.requestLoginOAuth("meta-muse", true, "acct-42");
-    gate.acknowledge();
-    expect(gate.logins[0]).toEqual({ provider: "meta-muse", addAccount: true, accountId: "acct-42" });
+    await act(async () => { findButton(en["pws.reauthenticate"]).click(); });
+    expect(loginPosts).toHaveLength(0);
+    await cancelTosModal();
+    expect(loginPosts).toHaveLength(0);
+
+    await act(async () => { findButton(en["pws.reauthenticate"]).click(); });
+    expect(loginPosts).toHaveLength(0);
+    await confirmTosModal();
+
+    expect(loginPosts).toHaveLength(1);
+    expect(loginPosts[0]).toMatchObject({
+      provider: "anthropic",
+      addAccount: true,
+      accountId: "acct-42",
+      reauth: true,
+    });
   });
 
-  test("an unflagged provider is not gated at all", () => {
-    const gate = createGate();
-    gate.requestLoginOAuth("kimi");
-    expect(gate.logins).toHaveLength(1);
-    expect(gate.pending()).toBeNull();
-  });
-});
+  test("unflagged OAuth provider dispatches login directly without opening the ToS modal", async () => {
+    const { loginPosts } = await mountProviders({ provider: "kimi", loggedIn: false });
 
-describe("the page wires reauthentication through the gate", () => {
-  test("onReauth calls requestLoginOAuth, not loginOAuth", async () => {
-    const page = await Bun.file(PROVIDERS_PAGE).text();
-    const onReauth = page.slice(page.indexOf("onReauth:"), page.indexOf("onReauth:") + 120);
-    expect(onReauth).toContain("requestLoginOAuth");
-    expect(onReauth).not.toContain("loginOAuth(provider");
-  });
+    await act(async () => { findButton(en["prov.login"]).click(); });
+    await act(async () => { await new Promise(resolve => win.setTimeout(resolve, 20)); });
 
-  test("the pending state carries accountId through to the continuation", async () => {
-    const page = await Bun.file(PROVIDERS_PAGE).text();
-    expect(page).toContain("pending.accountId");
+    expect(modalDialog()).toBeNull();
+    expect(loginPosts).toHaveLength(1);
+    expect(loginPosts[0]).toMatchObject({ provider: "kimi" });
   });
 });

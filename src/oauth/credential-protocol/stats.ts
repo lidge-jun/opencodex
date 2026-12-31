@@ -1,11 +1,3 @@
-/**
- * How often a provider answered a refresh with a 5xx, and how often a new login followed
- * (credential-refresh-stats.sqlite). A token is never sent again after a 5xx, which can cost a login that
- * was still good. These numbers show for which provider that rule could be relaxed.
- *
- * One row for each token. It holds a hash and the provider name. Losing the file changes no refresh, so a
- * failure here is ignored.
- */
 import { Database } from "bun:sqlite";
 import { chmodSync, existsSync } from "node:fs";
 import { join } from "node:path";
@@ -19,7 +11,6 @@ const KEEP_MS = 180 * 24 * 60 * 60 * 1_000;
 
 export interface CredentialServerErrorCount {
   provider: string;
-  /** Refreshes that ended with a 5xx. */
   serverErrors: number;
   /** Of these, the ones after which the user signed in again. */
   newLogins: number;

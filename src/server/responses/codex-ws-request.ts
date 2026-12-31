@@ -21,9 +21,7 @@ export interface PreparedCodexWsRequest {
   /** Original HTTP body/framing/options with only the canonical routing hint re-derived. */
   httpInit: RequestInit;
   canonical: boolean;
-  /** The body is a complete streaming create without connection-bound state, so HTTP/SSE can carry it. */
   replayableOverHttp: boolean;
-  /** The request's model id, when the body names one: a model the relayed metadata may report. */
   model?: string;
 }
 

@@ -15,7 +15,7 @@ export const GUI_PAIR_CAPABILITY_TTL_MS = 10_000;
 
 const BASE64URL_256 = /^[A-Za-z0-9_-]{43}$/;
 
-export type ExpectedGuiPairPid =
+type ExpectedGuiPairPid =
   | { kind: "absent" }
   | { kind: "invalid" }
   | { kind: "present"; pid: number };
@@ -85,7 +85,6 @@ export function standaloneGuiPairingOrigin(config: {
   return new URL(`http://${hostname === "::1" ? "[::1]" : hostname}:${config.port}`).origin;
 }
 
-/** Whether this is a standalone proxy listening on every interface. */
 export function isWildcardStandalone(config: { runtimeRole?: string; hostname?: string }): boolean {
   return (config.runtimeRole ?? "standalone") === "standalone" && isWildcardHostname(config.hostname);
 }

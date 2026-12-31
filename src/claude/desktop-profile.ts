@@ -25,15 +25,9 @@ export interface RenderedDesktopModel extends DesktopProfileModel {
   supports1m: boolean;
 }
 
-// Managed-namespace date aliases run 2026-2035. The original 2026-only
-// (365 slots) design failed with "all 365 encoded date slots are occupied"
-// once a catalog exceeded 365 routes (stale assignments are retained by
-// design, so the set only grows). Years before 2026 stay rejected: dated
-// ids like `claude-opus-4-8-20250201` are real model snapshot ids, not
-// managed aliases, and the inbound decoder relies on that distinction.
-// The persisted slot stays date-shaped for stable allocation and migration.
-// renderDesktopProfile() converts it to a letter-first wire id because current
-// Claude Desktop strips terminal dates before comparing model identities.
+// Managed-namespace date aliases run 2026-2035. The original 2026-only (365 slots) design failed
+// with "all 365 encoded date slots are occupied" once a catalog exceeded 365 routes (stale
+// assignments are retained by design, so the set only grows).
 const DATE_ALIAS = /^claude-opus-4-8-(202[6-9]\d{4}|203[0-5]\d{4})$/;
 // Desktop 2.31226's effort fallback recognizes fable prefixes, while Opus
 // requires an exact canonical id. Keep the suffix so set_model stays distinct.
@@ -51,14 +45,12 @@ function daysInAliasYear(year: number): number {
   return isLeapYear(year) ? 366 : 365;
 }
 
-export const TOTAL_ALIAS_SLOTS = (() => {
+const TOTAL_ALIAS_SLOTS = (() => {
   let total = 0;
   for (let year = ALIAS_FIRST_YEAR; year <= ALIAS_LAST_YEAR; year += 1) total += daysInAliasYear(year);
   return total;
 })();
-export const ALIAS_YEAR_RANGE = { first: ALIAS_FIRST_YEAR, last: ALIAS_LAST_YEAR } as const;
-
-export class DesktopProfileError extends Error {
+class DesktopProfileError extends Error {
   constructor(message: string, readonly path = "profile") {
     super(`${path}: ${message}`);
     this.name = "DesktopProfileError";
@@ -130,14 +122,7 @@ export function validDateAlias(alias: string): boolean {
   return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
 }
 
-/**
- * Turn a persisted date slot into a unique non-date Desktop wire id.
- *
- * The 2026-2035 namespace has fewer than 3,888 days, so a `p`-prefixed
- * three-character base36 slot has ample room. The four-character suffix is
- * disjoint from both terminal dates and the historical three-character hash
- * namespace used by profiles written before this allocator existed.
- */
+/** Turn a persisted date slot into a unique non-date Desktop wire id. */
 export function desktopProfileWireAlias(alias: string): string {
   const match = DATE_ALIAS.exec(alias);
   if (!match || !validDateAlias(alias)) return alias;
@@ -148,18 +133,14 @@ export function desktopProfileWireAlias(alias: string): string {
   return `${PROFILE_WIRE_PREFIX}p${slot.toString(36).padStart(3, "0")}`;
 }
 
-/** Decode-only profile namespace emitted before the Desktop effort compatibility fix. */
 export function legacyDesktopProfileWireAlias(alias: string): string {
   return validDateAlias(alias)
     ? desktopProfileWireAlias(alias).replace(PROFILE_WIRE_PREFIX, "claude-opus-4-8-")
     : alias;
 }
 
-/**
- * Look up the configured route that owns a Desktop profile alias (current wire id, legacy wire id,
- * or persisted date slot). Read-only check used to distinguish a configured profile alias missing
- * from an incomplete in-memory registry from an unknown or retired alias.
- */
+// Look up the configured route that owns a Desktop profile alias (current wire id, legacy wire id,
+// or persisted date slot).
 export function desktopProfileRouteForAlias(
   profile: DesktopProfile | undefined,
   alias: string,

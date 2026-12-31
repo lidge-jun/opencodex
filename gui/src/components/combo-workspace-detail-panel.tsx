@@ -13,14 +13,14 @@ import {
   validateComboDraft,
 } from "../combo-workspace-data";
 import { IconChevron, IconTrash } from "../icons";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { Notice, Switch } from "../ui";
 import type { ModelOption, ProviderOption } from "./combo-workspace-types";
 import { ComboCapabilities, EffortSelect } from "./combo-workspace-controls";
 import { ComboRoutingEditor } from "./combo-workspace-fallback";
 import { applySavedTargetOrder, mergeComboDraft } from "./combo-workspace-merge";
 import { ComboJevDecisionSection } from "./combo-workspace-jev-decision";
-import { clampedNumberInput, comboDraftErrorText } from "./combo-workspace-utils";
+import { clampedNumberInput, comboDraftErrorText } from "./combo-draft";
 import type { JevDecisionRow } from "../jev-decision-service";
 import { JevStatsPanel } from "./jev-stats-panel";
 import { ComboProtocolPlan } from "./protocols/ComboProtocolPlan";
@@ -30,11 +30,6 @@ type DetailTab = "config" | "stats" | "about";
 const DETAIL_TABS: readonly DetailTab[] = ["config", "about"];
 const JEV_DETAIL_TABS: readonly DetailTab[] = ["config", "stats", "about"];
 
-/*
- * A combo id can be any string, so it cannot go in a DOM id without escaping. These
- * ids only have to be unique within one mounted DetailPanel — the workspace renders a
- * single detail at a time, keyed by combo id — so the tab name alone is enough.
- */
 const detailTabDomId = (tab: DetailTab) => `cws-detail-tab-${tab}`;
 const detailPanelDomId = (tab: DetailTab) => `cws-detail-panel-${tab}`;
 /** Stable default so an omitted combo list does not change identity every render. */
@@ -94,10 +89,6 @@ export function DetailPanel({
   const [tab, setTab] = useState<DetailTab>("config");
   const detailTabs = !isCreate && baseline.strategy === "jev" ? JEV_DETAIL_TABS : DETAIL_TABS;
 
-  /*
-   * Arrow/Home/End traversal, matching ProviderDetails. Without it the tablist is two
-   * ordinary tab stops, which is not what a `tablist` role promises.
-   */
   const onDetailTabKeyDown = useCallback((event: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
     let next: number;
     if (event.key === "ArrowRight") next = (index + 1) % detailTabs.length;

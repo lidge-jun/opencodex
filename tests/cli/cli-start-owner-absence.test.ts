@@ -255,6 +255,5 @@ test("an adopted update journal does not fence its own replacement process", asy
   // A malformed start time is not an absent one, wherever this process can read its own.
   if (result.owner.startTime !== undefined) expect(result.malformedStart).toBe(true);
   expect(result.foreign).toBe(true);
-  // A same-PID owner without a recorded identity is not proof of self (CodeRabbit on #9992).
   expect(result.unidentifiedSelf).toBe(true);
 }, watchdogMs(30_000));

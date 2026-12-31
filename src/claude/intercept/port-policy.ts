@@ -1,13 +1,6 @@
 import type { OcxConfig } from "../../types";
 
-/**
- * Port and enablement policy for the Claude intercept pair.
- *
- * These are pure functions of config, with no listener, CA, or picker dependency. They live
- * apart from `./runtime` because the first-party Desktop path reads them too: importing them
- * from `./runtime` made `desktop-first-party` reach the picker runtime, which reaches
- * `desktop-first-party` back. Keeping the policy in a leaf keeps that pair acyclic.
- */
+/** Port and enablement policy for the Claude intercept pair. */
 
 export const CLAUDE_INTERCEPT_PORT_OFFSET = 100;
 
@@ -25,7 +18,6 @@ export function claudeInterceptConfigured(config: InterceptConfig): boolean {
   return config.claudeCode?.intercept?.enabled !== false;
 }
 
-/** Starting a new pair or applying settings also requires a usable target port. */
 export function claudeInterceptEnabled(config: InterceptConfig, publicPort = config.port ?? 10100): boolean {
   return claudeInterceptConfigured(config) && claudeInterceptProxyPort(config, publicPort) !== null;
 }

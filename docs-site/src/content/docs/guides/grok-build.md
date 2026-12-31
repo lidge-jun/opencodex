@@ -42,7 +42,8 @@ default = true
 
 - **Additive:** your own config outside the fence is never touched. Before the first
   injection into a pre-existing file, a one-time backup is written to
-  `~/.grok/config.toml.bak-opencodex`.
+  `~/.grok/config.toml.bak-opencodex`. A file that is not UTF-8 text is left as it is, because
+  writing it back would damage the characters in it.
 - **Idempotent:** every `ocx start` (and `ocx ensure` while autostart is enabled) replaces
   the fenced block with the current catalog.
 - **Removed on teardown:** `ocx stop`, `ocx eject`, `ocx uninstall`, and graceful

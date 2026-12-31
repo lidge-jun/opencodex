@@ -115,7 +115,6 @@ const OWNER_PRINCIPAL = resolveContextPrincipal(new Request("http://localhost/",
   headers: { authorization: `Bearer ${config.apiKeys!.find(entry => entry.id === "owner")!.key}` },
 }), config, LOOPBACK)!;
 
-/** The reasoning the provider received on the assistant tool-call message of the latest send. */
 function replayedReasoning(): unknown {
   const last = outbound.at(-1)!;
   return last.messages.find((message: Rec) => message.role === "assistant" && message.tool_calls)?.reasoning_content;

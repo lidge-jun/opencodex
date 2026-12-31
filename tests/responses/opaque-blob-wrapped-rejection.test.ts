@@ -30,7 +30,6 @@ function outboundWithBlob(): string {
   });
 }
 
-/** An upstream error body as a gateway relays it: the real payload inside a prose message. */
 function wrapped(inner: unknown, trailing = ""): string {
   return JSON.stringify({
     error: {
@@ -90,11 +89,6 @@ describe("a relayed ciphertext rejection", () => {
 });
 
 describe("the wrapper admits the coded identity and nothing else", () => {
-  /**
-   * Each of these is accepted when the upstream states it DIRECTLY. None may be accepted through
-   * a relay: the wording evidence belongs to the upstream that produced it, and a gateway in
-   * between is not that evidence.
-   */
   const relayedButNotAdmitted: ReadonlyArray<readonly [string, unknown]> = [
     ["an unrelated parameter complaint", {
       error: { type: "invalid_request_error", code: "unknown_parameter", message: "Unknown parameter" },

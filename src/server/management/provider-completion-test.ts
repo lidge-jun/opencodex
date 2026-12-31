@@ -29,11 +29,11 @@ import type { ManagementContext } from "./context";
 import { managementBodyTooLargeResponse, readManagementJsonBody } from "./body";
 
 export const COMPLETION_TEST_PROMPT = "Reply exactly OK.";
-export const COMPLETION_TEST_OUTPUT_TOKEN_CAP = 32;
-export const COMPLETION_TEST_TIMEOUT_MS = 20_000;
+const COMPLETION_TEST_OUTPUT_TOKEN_CAP = 32;
+const COMPLETION_TEST_TIMEOUT_MS = 20_000;
 export const COMPLETION_TEST_MAX_BYTES = 64 * 1024;
 
-export type ProviderCompletionTestWire = "openai-chat" | "openai-responses" | "anthropic";
+type ProviderCompletionTestWire = "openai-chat" | "openai-responses" | "anthropic";
 type Wire = ProviderCompletionTestWire;
 const COMPLETION_TEST_WIRES: readonly Wire[] = ["openai-chat", "openai-responses", "anthropic"];
 type Code = "destination_refused" | "credential_missing" | "credential_changed" | "http_status" | "redirect"
@@ -65,12 +65,8 @@ export type ProviderCompletionTestResult = {
   termination: "completed" | "failed" | "timeout" | "aborted" | "too_large";
   error: null | { code: Code; status?: number; message: string };
 };
-/**
- * Optional request variant for the capability probe. It changes only the request body: an image
- * part beside the prompt, or a reasoning-effort field. Sender, credentials and limits are shared.
- */
-export interface ProviderCompletionTestVariant { image?: true; reasoningEffort?: string }
-export interface ProviderCompletionTestInput {
+interface ProviderCompletionTestVariant { image?: true; reasoningEffort?: string }
+interface ProviderCompletionTestInput {
   config: OcxConfig; name: string; model: string; signal?: AbortSignal; variant?: ProviderCompletionTestVariant;
   /** Optional allowlist of completion-probe wires admitted for this run. */
   allowedWires?: readonly ProviderCompletionTestWire[];
@@ -116,8 +112,6 @@ function derive(config: OcxConfig, name: string, row: OcxProviderConfig, model: 
     url = resolveAnthropicMessagesUrl(routed);
     rawHeaders = anthropicBaseRequestHeaders(true);
     applyAnthropicKeyAuth(rawHeaders, routed);
-    // Resolve ${ENV} references exactly as the Anthropic adapter does: an unset reference is
-    // omitted and the resolved value, not the reference text, is sent and fingerprinted.
     const providerHeaders = resolveProviderHeaders(routed.headers);
     const configured = new Set(Object.keys(providerHeaders).map(name => name.toLowerCase()));
     for (const name of Object.keys(rawHeaders)) if (configured.has(name.toLowerCase())) delete rawHeaders[name];

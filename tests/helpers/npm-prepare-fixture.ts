@@ -17,7 +17,12 @@ export const BUN_VERSION = "1.5.0";
 const BUN_BYTES = 10 * 1024 * 1024 + 4096;
 
 /** A package tree that passes verifyInstallTree. Its launcher and Bun really run on POSIX. */
-export function writePackageTree(packageDir: string, version: string, manifest: Record<string, unknown> = {}): void {
+export function writePackageTree(
+  packageDir: string,
+  version: string,
+  manifest: Record<string, unknown> = {},
+  bunManifest: Record<string, unknown> = {},
+): void {
   const bun = join(packageDir, "node_modules", "bun");
   mkdirSync(join(packageDir, "bin"), { recursive: true });
   mkdirSync(join(packageDir, "src", "update"), { recursive: true });
@@ -34,7 +39,7 @@ export function writePackageTree(packageDir: string, version: string, manifest: 
     "// " + "x".repeat(1200),
     "",
   ].join("\n"));
-  writeFileSync(join(bun, "package.json"), JSON.stringify({ name: "bun", version: BUN_VERSION }));
+  writeFileSync(join(bun, "package.json"), JSON.stringify({ name: "bun", version: BUN_VERSION, ...bunManifest }));
   writeFileSync(join(bun, "bin", "bun.exe"), "#!/bin/sh\necho " + BUN_VERSION + "\nexit 0\n");
   // Sparse: the size gate wants more than 10 MB, and the shell stops at "exit 0".
   truncateSync(join(bun, "bin", "bun.exe"), BUN_BYTES);
@@ -49,7 +54,10 @@ export function versionOf(packageDir: string): string | undefined {
 const tarballBytes = (version: string) => Buffer.from("tarball of " + version);
 export const integrityOf = (bytes: Uint8Array) => "sha512-" + createHash("sha512").update(bytes).digest("base64");
 const flag = (args: string[], name: string) => args[args.indexOf(name) + 1]!;
-export const stagedPackageIn = (stageRoot: string) => process.platform === "win32"
+/** Prepared stage package location on the shallow fast path (`<stage>/node_modules/<pkg>`). */
+export const stagedPackageIn = (stageRoot: string) => join(stageRoot, "node_modules", ...PKG.split("/"));
+/** Global-layout package location (fallback path and transaction stage: `<stage>/lib/node_modules/<pkg>` on POSIX). */
+export const transactionPackageIn = (stageRoot: string) => process.platform === "win32"
   ? join(stageRoot, "node_modules", ...PKG.split("/")) : join(stageRoot, "lib", "node_modules", ...PKG.split("/"));
 
 type Override = (args: string[], step: NpmStep) => NpmStepResult | undefined | Promise<NpmStepResult | undefined>;
@@ -57,31 +65,87 @@ type Override = (args: string[], step: NpmStep) => NpmStepResult | undefined | P
 /** npm as the updater sees it. The published version can move between two calls. */
 export class FakeNpm {
   published = "2.0.0";
-  integrity: string | undefined;
-  readonly calls: { step: NpmStep["name"]; args: string[] }[] = [];
+  integrity: unknown = undefined;
+  tarballUrl: string | undefined;
+  registryManifest: Record<string, unknown> = {};
+  installedIntegrity: string | undefined;
+  installedLockVersion: string | undefined;
+  installedLockExtra: Record<string, unknown> = {};
+  bunLockExtra: Record<string, unknown> = {};
+  writeHiddenLock = true;
+  writeBunLock = true;
+  tarballBytesOverride: ((version: string) => Uint8Array) | undefined;
+  readonly calls: { step: NpmStep["name"]; args: string[]; cwd?: string }[] = [];
   /** Runs before the default behaviour of a step; a returned result replaces it. */
   before: Override = () => undefined;
   /** Runs after npm wrote its files. */
   after: (args: string[], step: NpmStep) => void = () => {};
   manifest: Record<string, unknown> = {};
+  bunManifest: Record<string, unknown> = {};
 
   readonly run = async (args: string[], step: NpmStep): Promise<NpmStepResult> => {
-    this.calls.push({ step: step.name, args });
+    this.calls.push({ step: step.name, args, cwd: step.cwd });
     const replaced = await this.before(args, step);
     if (replaced) return replaced;
     if (step.name === "resolve") {
       const selector = args[1]!.slice(PKG.length + 1);
       const version = /^\d/.test(selector) ? selector : this.published;
       return { status: 0, stdout: JSON.stringify({
-        version, "dist.integrity": this.integrity ?? integrityOf(tarballBytes(version)), "dist.tarball": "http://127.0.0.1/" + version + ".tgz",
+        version,
+        "dist.integrity": this.integrity !== undefined ? this.integrity : integrityOf(tarballBytes(version)),
+        "dist.tarball": this.tarballUrl ?? ("http://127.0.0.1/" + version + ".tgz"),
+        dependencies: { bun: BUN_VERSION, zod: "1.0.0" },
+        engines: { node: ">=18" },
+        ...this.registryManifest,
       }) };
     }
     if (step.name === "fetch") {
       const version = args[1]!.slice(PKG.length + 1);
-      writeFileSync(join(flag(args, "--pack-destination"), "bitkyc08-opencodex-" + version + ".tgz"), tarballBytes(version));
-    } else {
-      const version = /^bitkyc08-opencodex-(.+)\.tgz$/.exec(basename(args.at(-1)!))![1]!;
-      writePackageTree(stagedPackageIn(flag(args, "--prefix")), version, this.manifest);
+      const destination = flag(args, "--pack-destination");
+      const bytes = this.tarballBytesOverride ? this.tarballBytesOverride(version) : tarballBytes(version);
+      writeFileSync(join(destination, "bitkyc08-opencodex-" + version + ".tgz"), bytes);
+      this.after(args, step);
+      return { status: 0, processTreeExited: true };
+    }
+    if (step.name === "rebuild") {
+      this.after(args, step);
+      return { status: 0, processTreeExited: true };
+    }
+    const prefix = step.cwd ?? flag(args, "--prefix");
+    if (args.includes("-g")) {
+      const tgz = args.at(-1)!;
+      const version = /-(\d+\.\d+\.\d+(?:-[^/\\]+)?)\.tgz$/.exec(basename(tgz))?.[1] ?? this.published;
+      writePackageTree(transactionPackageIn(prefix), version, this.manifest, this.bunManifest);
+      this.after(args, step);
+      return { status: 0, processTreeExited: true };
+    }
+    const lock = JSON.parse(readFileSync(join(prefix, "package-lock.json"), "utf8")) as {
+      packages: Record<string, { version: string; resolved: string; integrity: string }>;
+    };
+    const pinned = lock.packages["node_modules/" + PKG]!;
+    writePackageTree(stagedPackageIn(prefix), pinned.version, this.manifest, this.bunManifest);
+    if (this.writeHiddenLock) {
+      const packages: Record<string, unknown> = {
+        ["node_modules/" + PKG]: {
+          version: this.installedLockVersion ?? pinned.version,
+          resolved: pinned.resolved,
+          integrity: this.installedIntegrity ?? integrityOf(tarballBytes(pinned.version)),
+          ...this.installedLockExtra,
+        },
+      };
+      if (this.writeBunLock) {
+        packages["node_modules/" + PKG + "/node_modules/bun"] = {
+          version: BUN_VERSION,
+          resolved: "http://127.0.0.1/bun-" + BUN_VERSION + ".tgz",
+          ...this.bunLockExtra,
+        };
+      }
+      writeFileSync(join(prefix, "node_modules", ".package-lock.json"), JSON.stringify({
+        name: "ocx-stage",
+        lockfileVersion: 3,
+        requires: true,
+        packages,
+      }));
     }
     this.after(args, step);
     return { status: 0, processTreeExited: true };

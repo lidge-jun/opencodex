@@ -51,7 +51,6 @@ const request = (headers: Record<string, string> = {}) => new Request("http://12
   method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify({ model: "fixture/m", stream: true, input: "ping" }),
 });
 
-/** Pulls the upstream saw before the client read, and after each of its first reads; then the rest of the body. */
 async function stalledThenDrained(run: () => Promise<Response>, upstreamFrames: readonly string[] = frames) {
   releaseSpendHome = acquireOwnedSpendHome();
   const state = upstream(upstreamFrames);
@@ -92,7 +91,6 @@ describe("upstream read-ahead under a stalled reader (#8601)", () => {
   test("a relayed link turn reads the upstream only as its client drains", async () => {
     const token = registerLinkTurnToken(observer(true));
     const run = await stalledThenDrained(() => handleResponses(request({ [LINK_TURN_HEADER]: token }), config, { model: "", provider: "" }));
-    // One upstream chunk ahead of what the client has read, never the 32 MiB inspection allowance.
     run.pulls.forEach((pulls, reads) => expect(pulls).toBeLessThanOrEqual(reads + 1));
     expect(run.text).toBe(delivered);
   });
@@ -104,8 +102,6 @@ describe("upstream read-ahead under a stalled reader (#8601)", () => {
   });
 
   test("a relayed link turn routed through a combo reads paced, and its terminal notice fires once", async () => {
-    // A combo child runs on its own log context; it paces as the parent's link turn does, and only the parent's
-    // final log reports the terminal (PRRT_kwDOS-0Gi863w6KX, PRRT_kwDOS-0Gi863w6Ke).
     const comboConfig = { ...config, combos: { linked: { alias: "chain/linked", strategy: "failover", waitForCooldownMs: 0,
       targets: [{ provider: "fixture", model: "m" }] } } } as unknown as OcxConfig;
     const terminals: Array<string | undefined> = [];
@@ -115,8 +111,6 @@ describe("upstream read-ahead under a stalled reader (#8601)", () => {
       headers: { "content-type": "application/json", [LINK_TURN_HEADER]: token },
       body: JSON.stringify({ model: "chain/linked", stream: true, input: "ping" }) });
     const run = await stalledThenDrained(() => handleResponses(comboRequest, comboConfig, parentLog));
-    // About one upstream chunk ahead of the client, never the 32 MiB inspection allowance. Before the first read the combo's
-    // stream preflight also holds the first chunk it read to commit the target, which that read then delivers.
     run.pulls.forEach((pulls, reads) => expect(pulls).toBeLessThanOrEqual(Math.max(reads, 1) + 1));
     expect(run.text).toBe(delivered);
     // The server writes one final log, the parent's.
@@ -174,7 +168,6 @@ describe("the eager relay under a stalled reader (#8601)", () => {
 
 
 describe("request copies under a stalled reader (#8601)", () => {
-  // A provider whose readers need the outbound body after it was built: snapshot repair reads its tool defaults.
   const repairing = { port: 0, defaultProvider: "fixture", providers: { fixture: {
     adapter: "openai-responses", baseUrl: "https://fixture.test/v1", authMode: "key", apiKey: "fixture-key", models: ["m"], responsesSnapshotRepair: true,
   } } } as unknown as OcxConfig;
@@ -194,7 +187,6 @@ describe("request copies under a stalled reader (#8601)", () => {
       await reader.read();
       await settle();
       expect(rewrite).toHaveBeenCalledTimes(1);
-      // The tool scope only: the catalog, the selection and the input items that declare tools.
       expect(rewrite.mock.calls[0]![0]).toEqual({ tool_choice: "auto", tools, input: [toolsItem] });
       expect(parse).toHaveBeenCalledTimes(1);
       await reader.cancel();
@@ -208,7 +200,6 @@ describe("request copies under a stalled reader (#8601)", () => {
     try {
       const response = await handleResponses(new Request("http://127.0.0.1/v1/responses", { method: "POST", headers: { "content-type": "application/json" }, body: body(false) }),
         repairing, { model: "", provider: "" });
-      // Snapshot repair filled the request's defaults into the answer.
       expect(await response.json()).toMatchObject({ status: "completed", tool_choice: "auto", tools });
       expect(parse).toHaveBeenCalledTimes(1);
     } finally { parse.mockRestore(); }

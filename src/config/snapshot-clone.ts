@@ -1,5 +1,30 @@
-import { closeSync, constants, fchmodSync, fstatSync, ftruncateSync, lstatSync, openSync, opendirSync, unlinkSync, writeSync } from "node:fs";
+import { type BigIntStats, closeSync, constants, fchmodSync, fstatSync, ftruncateSync, lstatSync, openSync, opendirSync, unlinkSync, writeSync } from "node:fs";
 import { basename, dirname } from "node:path";
+import { assertAtomicIdentity, assertPrivateTempDescriptor, AtomicWriteSecretResidualError } from "./atomic-write-identity";
+
+// Only a refused verification open can select the ordinary writer. Metadata,
+// identity and hook failures must never be retried as another publication.
+export class CloneOpenUnavailable extends AtomicWriteSecretResidualError {}
+
+function openCloneForVerification(path: string, retry: boolean): number {
+  try { return openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK); }
+  catch (cause) {
+    const code = (cause as NodeJS.ErrnoException)?.code;
+    if (code === "EACCES" || code === "EPERM" || (retry && (code === "EMFILE" || code === "ENFILE"))) {
+      throw new CloneOpenUnavailable(path, { cause });
+    }
+    throw cause;
+  }
+}
+
+export function validateClone(tmp: string, identity: BigIntStats | undefined): void {
+  const current = assertAtomicIdentity(tmp, identity);
+  if (!identity || current.nlink !== 1n || current.uid !== identity.uid
+    || (current.mode & 0o7777n) !== 0o600n || current.size !== identity.size
+    || current.mtimeNs !== identity.mtimeNs || current.ctimeNs !== identity.ctimeNs) {
+    throw new Error("snapshot clone changed before publication");
+  }
+}
 
 // Darwin <sys/clonefile.h>. No native binding on other hosts or for small snapshots.
 function bindClone() {
@@ -79,6 +104,49 @@ export class SnapshotClone {
       closeSync(fd);
       throw error;
     }
+  }
+
+  verify(tmp: string, payload: string, admitted: (identity: BigIntStats) => void): void {
+    // Anchor cleanup to a no-follow descriptor before probing the name. A failed
+    // first fstat may be retried on that same descriptor for cleanup only.
+    let fd: number | undefined;
+    let ownsTemp = false;
+    let identity: BigIntStats;
+    try {
+      let beforeRetry: BigIntStats | undefined;
+      try { fd = openCloneForVerification(tmp, false); }
+      catch (error) {
+        const code = (error as NodeJS.ErrnoException)?.code;
+        if (code !== "EMFILE" && code !== "ENFILE") throw error;
+        // The private staging descriptor may occupy the last slot. The clone
+        // is independent now. Release staging and retry this save just once.
+        beforeRetry = lstatSync(tmp, { bigint: true });
+        this.reset();
+        fd = openCloneForVerification(tmp, true);
+      }
+      let probeError: Error | undefined;
+      try { identity = fstatSync(fd, { bigint: true }); }
+      catch (cause) {
+        probeError = new Error("snapshot clone descriptor probe failed", { cause });
+        identity = fstatSync(fd, { bigint: true });
+      }
+      if (beforeRetry && (identity.dev !== beforeRetry.dev || identity.ino !== beforeRetry.ino
+        || identity.ctimeNs !== beforeRetry.ctimeNs || identity.mtimeNs !== beforeRetry.mtimeNs)) {
+        throw new Error("snapshot clone changed during open retry");
+      }
+      if (!identity.isFile() || identity.nlink !== 1n || identity.uid !== BigInt(process.geteuid!())
+        || (identity.mode & 0o7777n) !== 0o600n || identity.size !== BigInt(Buffer.byteLength(payload))) {
+        throw new Error("unsafe snapshot clone");
+      }
+      admitted(identity);
+      ownsTemp = true;
+      if (probeError) throw probeError;
+      assertPrivateTempDescriptor(tmp, fd, true);
+    } catch (cause) {
+      if (cause instanceof CloneOpenUnavailable) throw cause;
+      if (!ownsTemp) throw new AtomicWriteSecretResidualError(tmp, { cause });
+      throw cause;
+    } finally { if (fd !== undefined) closeSync(fd); }
   }
 
   stage(target: string, temp: string, content: string): boolean {

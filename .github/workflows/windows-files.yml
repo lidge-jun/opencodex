@@ -38,6 +38,8 @@ jobs:
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:
           persist-credentials: false
+          # release-version-line and credential-protocol-kill* tests read the release tags.
+          fetch-tags: true
 
       - name: Setup project Bun
         uses: ./.github/actions/setup-project-bun

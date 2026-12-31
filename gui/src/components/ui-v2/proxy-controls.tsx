@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { IconX } from "../../icons";
 import { ProxyLever, type LeverPreview } from "./proxy-lever";
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/class-names";
 
 interface ProxyControlsProps {
   /** Card title, e.g. "Proxy". */
@@ -30,18 +30,6 @@ interface ProxyControlsProps {
   className?: string;
 }
 
-/*
- * Design system v2 proxy status, as one sidebar row: a status dot, the title and how long it has
- * been up, then one slot lever (proxy-lever.tsx) that reloads Codex models at its middle notch and
- * stops the proxy at the bottom. While the lever is hovered or pulled, the status line says what
- * letting go will do (red for the stop). Held at the bottom, the proxy's light is losing power:
- * the dot flickers red, the row dims and shudders. Each action has its own feel once it starts: a
- * stop brakes like a train and cuts the power (the row lurches and rocks back, the status word
- * slides in and pulls up, and the dot flickers out to an unlit ring); a reload runs a band of sky
- * light across the row, shines its status word and charges the lever's slot, and the handle
- * flashes green when it settles. The status word stays available to assistive tech
- * and as the row's tooltip.
- */
 export function ProxyControls({
   label,
   statusLabel,

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 import type { CustomLayerDto } from "../../pages/codex-set-prompt";
 import { lintPromptLayer } from "./prompt-lint";
 import {
@@ -11,16 +11,6 @@ import {
   validateDraft,
 } from "./custom-layer-state";
 
-/**
- * The editable dialog for a custom layer (ask item 7).
- *
- * Same scaffolding as the read-only built-in dialog; the difference is the editor
- * and the Save action, not a separate component family.
- *
- * Escape cancels and returns focus. When the body is dirty it asks first - a
- * textarea someone has typed into is not the same as a read-only dialog they
- * glanced at.
- */
 export default function CustomLayerDialog({
   layer,
   seed,
@@ -37,14 +27,6 @@ export default function CustomLayerDialog({
   others: readonly CustomLayerDto[];
   /** True while a write is in flight, so Save cannot be pressed twice. */
   busy: boolean;
-  /**
-   * Moving between saved layers without leaving the editor. Absent for a new
-   * layer, and absent when there is nothing to move between.
-   *
-   * This changes the EDIT TARGET only. Custom layers are not mutually exclusive -
-   * every enabled one composes into the projection together - so navigating must
-   * never toggle which layer is active.
-   */
   navigation?: {
     position: number;
     total: number;
@@ -59,27 +41,11 @@ export default function CustomLayerDialog({
   const [title, setTitle] = useState(layer?.title ?? seed?.title ?? "");
   const [body, setBody] = useState(layer?.body ?? seed?.body ?? "");
 
-  /**
-   * Unsaved edits, keyed by layer id, held while the user moves between layers.
-   *
-   * Navigation inside an editor is a new way to destroy someone's typing. Blocking
-   * navigation whenever the draft is dirty would avoid the loss and make the
-   * feature useless; keeping the drafts is what lets someone compare two layers
-   * mid-edit, which is the whole point of moving between them.
-   */
   const draftsRef = useRef(new Map<string, { title: string; body: string }>());
   const [parkedDirty, setParkedDirty] = useState(false);
   const editingId = layer?.id ?? null;
   const lastIdRef = useRef(editingId);
 
-  /**
-   * The live draft, mirrored into a ref by its own effect.
-   *
-   * The park effect needs the OUTGOING title/body, but naming them as deps would
-   * re-park on every keystroke. A ref carries them across without widening those
-   * deps - and the write happens in an effect, not during render, because
-   * mutating a ref while rendering is exactly what React Compiler rejects.
-   */
   const liveRef = useRef({ title, body });
   useEffect(() => { liveRef.current = { title, body }; }, [title, body]);
 

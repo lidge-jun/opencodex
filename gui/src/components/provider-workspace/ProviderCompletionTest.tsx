@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { confirmAction } from "../../action-dialogs";
 import { readJsonOrThrow } from "../../fetch-json";
-import { useI18n, useT } from "../../i18n/shared";
+import { useI18n, useT } from "../../i18n/translation-context";
 import { Select } from "../../ui";
 import ProviderBulkCompletionTest from "./ProviderBulkCompletionTest";
 import "./provider-completion-test.css";
@@ -20,13 +20,8 @@ export type CompletionTestResult =
       error: { code: string; status?: number; message: string } | null };
 
 export type CompletionProbeStatus = "untested" | "testing" | "ok" | "failed" | "not-applicable";
-export type CompletionFailureRecovery = "aborted" | "concurrency" | "auth" | "rate_limit" | "connection" | "model" | "upstream";
+type CompletionFailureRecovery = "aborted" | "concurrency" | "auth" | "rate_limit" | "connection" | "model" | "upstream";
 
-/**
- * The server admits one completion test per provider at a time and answers an overlap with 409.
- * Both probes share this gate so neither control can start while the other is confirming or running.
- * Each probe gets a stable gate; whether the other probe holds it arrives as the `blocked` prop.
- */
 export type ProbeGate = {
   claim(): boolean;
   release(): void;
@@ -91,7 +86,7 @@ export default function ProviderCompletionTest({
   return (
     <section className="pws-completion-test" aria-label={t("pws.completion.title")}>
       <h4 className="pws-section-title">{t("pws.completion.title")}</h4>
-        <Select label={t("pws.completion.model")} value={selectedModel}
+        <Select fullWidth label={t("pws.completion.model")} value={selectedModel}
           options={[{ value: "", label: t("pws.completion.choose") }, ...models.map(value => ({ value, label: value }))]}
           onChange={next => {
             if (next === selectedModel) return;

@@ -38,7 +38,7 @@ const resultSchema = z.discriminatedUnion("ok", [
 const resultsSchema = z.array(resultSchema).refine(rows => new Set(rows.map(row => row.profileId)).size === rows.length);
 
 /** Narrow owner seam: production always uses the established attested exchange. */
-export interface AsideSyncCliDeps extends RuntimeApiDeps {
+interface AsideSyncCliDeps extends RuntimeApiDeps {
   refreshAsideProfilesImpl?: typeof refreshAsideProfilesThroughServer;
 }
 

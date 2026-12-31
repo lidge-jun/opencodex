@@ -5,7 +5,6 @@ import { queueMcpWaitReply, REPLY_WAIT_PAUSE_MS } from "../../src/messaging/mcp-
 import { QUEUE_MCP_TARGET, REPLY_MCP_CLIENT, queueMcpFixture } from "../helpers/messaging-mcp-queue";
 
 const input = { threadId: QUEUE_MCP_TARGET, clientMessageId: REPLY_MCP_CLIENT };
-/** Pause between snapshots where the pause is not the subject; the two pause cases keep the shipped one. */
 const SHORT_PAUSE_MS = 50;
 const payload = (value: unknown) => value as Record<string, any>;
 const methods = (f: ReturnType<typeof queueMcpFixture>) => f.calls().filter(c => !["initialize", "initialized"].includes(c.frame.method));

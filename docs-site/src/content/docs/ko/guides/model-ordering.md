@@ -11,7 +11,7 @@ Codex 모델 선택기는 opencodex 설정에 적힌 프로바이더 선언 순�
 
 Codex의 models-manager는 선택기에 표시되는 카탈로그 항목을 `priority` 오름차순으로 정렬합니다.
 카탈로그 배열 순서는 버리므로 생성된 JSON 배열에서 항목을 앞으로 옮겨도 선택기에서는 앞으로
-이동하지 않습니다. 이 제약은 `src/codex/catalog/sync.ts`에 직접 기록되어 있습니다.
+이동하지 않습니다. 이 제약은 `src/codex/catalog/build-entries.ts`에 직접 기록되어 있습니다.
 
 따라서 opencodex는 배열 위치가 아니라 더 낮은 priority를 부여해 featured 위치를 제어합니다.
 이 표의 고정값과 아래 예시는 유효한 account selector가 없는 설정을 설명합니다. `N`개의 selector가
@@ -26,10 +26,10 @@ selector가 없을 때의 priority는 다음과 같습니다.
 
 | 카탈로그 항목 | Priority | 근거 |
 | --- | ---: | --- |
-| `subagentModels[i]` | `i` (`0`부터 `15`) | `src/codex/catalog/sync.ts`의 featured rank map |
-| 그 밖의 라우팅 모델 | `5` (`16`: `subagentModels.length > 5`) | `src/codex/catalog/sync.ts`의 라우팅 항목 생성 |
-| 기본 네이티브 GPT slug | `sourcePriority` | `src/codex/catalog/sync.ts`의 네이티브 항목 생성 |
-| featured 목록이 있을 때 선택되지 않은 네이티브 모델 | 최소 `featured.length + 100` | `src/codex/catalog/sync.ts`의 네이티브 카탈로그 병합 |
+| `subagentModels[i]` | `i` (`0`부터 `15`) | `src/codex/catalog/build-entries.ts`의 featured rank map |
+| 그 밖의 라우팅 모델 | `5` (`16`: `subagentModels.length > 5`) | `src/codex/catalog/build-entries.ts`의 라우팅 항목 생성 |
+| 기본 네이티브 GPT slug | `sourcePriority` | `src/codex/catalog/build-entries.ts`의 네이티브 항목 생성 |
+| featured 목록이 있을 때 선택되지 않은 네이티브 모델 | 최소 `featured.length + 100` | `src/codex/catalog/build-entries.ts`의 네이티브 카탈로그 병합 |
 
 관리 API는 `src/server/management/subagent-model-routes.ts`의 `slice(0, MAX_SUBAGENT_MODELS)`로 `subagentModels`를 최대
 16개로 제한합니다. 이는 처음 16개 모델 override만 광고하는 Codex `spawn_agent` 서피스와 맞습니다.
@@ -39,7 +39,7 @@ selector가 없을 때의 priority는 다음과 같습니다.
 
 일반 라우팅 모델은 모두 priority `5`이므로 동률 정렬이 필요합니다. 카탈로그 항목을 만들기 전에
 `gatherRoutedModels()`가 라우팅 모델 목록을 프로바이더 이름순, 그다음 모델 id순으로 알파벳 정렬합니다
-(`src/codex/catalog/provider-fetch.ts`).
+(`src/codex/catalog/routed-gather.ts`).
 
 따라서 다음 설정의 순서는 최종 정렬에 영향을 주지 않습니다.
 
@@ -48,14 +48,14 @@ selector가 없을 때의 priority는 다음과 같습니다.
 
 그다음 `orderForSubagents()`가 stable sort를 사용해 featured 모델을 `subagentModels`에 적힌 순서대로
 앞으로 옮깁니다. featured가 아닌 모델은 앞에서 정해진 프로바이더/id 알파벳 상대 순서를 유지합니다
-(`src/codex/catalog/sync.ts`). 항목 생성 시 featured rank도 priority `0`부터 `15`로 변환되므로
+(`src/codex/catalog/build-entries.ts`). 항목 생성 시 featured rank도 priority `0`부터 `15`로 변환되므로
 Codex의 priority 정렬에서도 이 선두 순서가 보존됩니다.
 
 ## 노출 여부와 순서는 별개
 
 `selectedModels`와 `disabledModels`는 어떤 라우팅 모델을 노출할지 정할 뿐, 정렬을 제어하지 않습니다.
 `filterCatalogVisibleModels()`는 두 선택 목록을 `Set` 조회로 변환하고, 배열을 rank로 사용하지 않은 채
-수집된 목록을 필터링합니다(`src/codex/catalog/provider-fetch.ts`).
+수집된 목록을 필터링합니다(`src/codex/catalog/model-visibility.ts`).
 
 따라서 `selectedModels`나 `disabledModels`의 배열 순서를 바꿔도 선택기 위치는 달라지지 않습니다.
 바뀔 수 있는 것은 모델의 포함 여부뿐입니다.

@@ -1,19 +1,3 @@
-/**
- * Hard-lock side-request reroute.
- *
- * While the main-account hard lock blocks native traffic, a native side request that Codex sends
- * during a session PROVEN to be routed for the same caller (see hard-lock-session-provenance.ts)
- * is moved to that session's routed model instead of receiving the lock's refusal. Only
- * affirmative side markers qualify; a request without one, a session without a routed record, or
- * a thread whose user chose a native model keeps today's behavior.
- *
- * Every guard of the existing fallback rewrite still applies, because the decision goes through
- * applyMainHardLockFallbackOverride with the proven selector as its target: the lock must read
- * blocked, the pool must have no eligible account (or the Direct caller must own the locked
- * main), Reserve, provider-qualified, combo and policy selectors are never rewritten, and the
- * fallback policy admits the hop. The configured lock fallback is used only when the proven
- * target cannot be resolved at all; a policy refusal of the proven target is returned as is.
- */
 import type { OcxConfig } from "../../types";
 import { previewRouteModel } from "../../router";
 import { ModelDeniedError } from "../../lib/denied-models";
@@ -52,16 +36,8 @@ const HELPER_FEATURE_THREAD_SOURCES = new Set(["thread_title", "ambient_suggesti
 /** Per-request sources that name an ordinary turn: they outrank a connection-level side header. */
 const ORDINARY_THREAD_SOURCES = new Set(["user", "subagent", "memory_consolidation", "tui_side_chat"]);
 
-/**
- * Affirmative side markers only; anything else, including missing or unknown metadata, is not a
- * side request. A compaction is a remote `compaction_trigger` input, turn metadata
- * `request_kind: "compaction"`, or `/responses/compact`, and follows its own thread. An auto-review
- * (`x-openai-subagent: guardian` or `thread_source: "guardian_review"`), a review or compact
- * maintenance agent (`x-openai-subagent: review | compact`) and a helper feature thread (an allowlisted
- * helper `thread_source`: `thread_title`, `ambient_suggestions`, `composer_predictions`) follow the
- * thread that started them when they name one, else their own thread. Memory requests carry no
- * thread identity and spawned children are never classified.
- */
+// Affirmative side markers only; anything else, including missing or unknown metadata, is not a side
+// request.
 export function hardLockSideKind(
   body: unknown, headers: Headers, provenance: SessionProvenance | undefined, endpoint: "responses" | "compact",
 ): HardLockSide | undefined {
@@ -118,10 +94,6 @@ export interface HardLockSideRerouteInput {
   now?: number;
 }
 
-/**
- * Rewrite a proven routed session's native side request. Returns the rewrite, or null when the
- * request keeps today's behavior. Throws FallbackRefusedError when the fallback policy refuses.
- */
 export async function applyHardLockSideReroute(input: HardLockSideRerouteInput): Promise<MainHardLockFallbackOverride | null> {
   const { body, config, provenance, side, shadowMatched, callerCheck, admission, now } = input;
   if (!side || shadowMatched) return null;

@@ -24,7 +24,7 @@ export type StopServiceOutcome =
   | "state-unknown"
   | "error";
 
-export type StopProxyOutcome =
+type StopProxyOutcome =
   | "stopped"
   | "stopped-orphan"
   | "not-running"
@@ -34,7 +34,7 @@ export type StopProxyOutcome =
   | "respawned"
   | "unknown";
 
-export type StopSharedTeardownOutcome =
+type StopSharedTeardownOutcome =
   | "restored"
   | "performed-by-proxy"
   | "refused"
@@ -48,7 +48,7 @@ export type StopSharedTeardownOutcome =
 export type StopServiceReason = "access-denied" | "evidence-unreadable" | "unbound-wrapper" | "unverified-budget";
 
 /** Closed per-substep identifiers for shared client teardown failures (#9674). */
-export type StopSharedTeardownStep =
+type StopSharedTeardownStep =
   | "link-file-routing"
   | "codex-ownership"
   | "codex-config"
@@ -78,12 +78,12 @@ export interface StopSharedTeardownFailure {
 }
 
 /** Additive stop-settlement evidence for updater recovery (#9273). */
-export type StopSettlementOwnership = "verified" | "unknown";
-export type StopSettlementManager = "settled" | "unsettled" | "unknown";
-export type StopSettlementTeardown = "certified" | "outstanding" | "unknown";
-export type StopSettlementEndpoint = "dead" | "live" | "foreign" | "unknown";
+type StopSettlementOwnership = "verified" | "unknown";
+type StopSettlementManager = "settled" | "unsettled" | "unknown";
+type StopSettlementTeardown = "certified" | "outstanding" | "unknown";
+type StopSettlementEndpoint = "dead" | "live" | "foreign" | "unknown";
 
-export interface StopSettlement {
+interface StopSettlement {
   version: 1;
   ownership: StopSettlementOwnership;
   manager: StopSettlementManager;
@@ -92,7 +92,7 @@ export interface StopSettlement {
 }
 
 /** Windows checked-stop facts recorded where their evidence is known. */
-export interface StopSettlementEvidence {
+interface StopSettlementEvidence {
   ownership: StopSettlementOwnership;
   manager: StopSettlementManager;
   endpoint: StopSettlementEndpoint;
@@ -125,7 +125,7 @@ export interface StopRunRecord {
 }
 
 /** The internal booleans that already pick the process exit code. */
-export interface StopRunSignals {
+interface StopRunSignals {
   failed: boolean;
   historyOnly: boolean;
   historyDeferred: boolean;

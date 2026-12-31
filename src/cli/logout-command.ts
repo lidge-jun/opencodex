@@ -3,7 +3,7 @@ import { oauthCredentialSiblingsOf, oauthCredentialSlot } from "../oauth/credent
 import { runCatalogAction } from "./catalog-command-result";
 import { CliUsageError, printData, runtimeBaseUrl, runtimeRequest, takeFlag, type RuntimeApiDeps } from "./runtime-api";
 
-export interface LogoutCommandDeps extends RuntimeApiDeps {
+interface LogoutCommandDeps extends RuntimeApiDeps {
   /** Atomic store disposition; test callers use a synthetic store only. */
   removeCredential?: (provider: string) => Promise<"removed" | "not-found">;
 }

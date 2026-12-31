@@ -68,7 +68,6 @@ describe("coding-agent incremental JSONL framing", () => {
     const bytes = Uint8Array.from([...new TextEncoder().encode('{"x":"'), 0xff, ...new TextEncoder().encode('"}\n')]);
     expect(await collect(bytes, { maxLineBytes: 11 })).toEqual([{ x: "�" }]);
     await expect(collect(bytes, { maxLineBytes: 10 })).rejects.toBeInstanceOf(CodingAgentStreamLimitError);
-    // A dangling leading byte expands to a three-byte replacement only at EOF.
     await expect(collect(Uint8Array.of(0xe4), { maxLineBytes: 2 })).rejects.toBeInstanceOf(CodingAgentStreamLimitError);
     await expect(collect(Uint8Array.of(0xe4), { maxLineBytes: 3 })).rejects.toBeInstanceOf(CodingAgentProtocolError);
   });

@@ -360,6 +360,48 @@ async fn cr16_policy_rejection_does_not_count_as_upstream_send() {
 }
 
 #[tokio::test]
+async fn rejected_url_advances_to_next_target_without_local_retries() {
+    let home = TestHome::new("combo-invalid-url");
+    let p2 = start_raw_upstream(|mut socket, _| async move {
+        socket
+            .write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}",
+            )
+            .await
+            .unwrap();
+    })
+    .await;
+    let mut cfg = make_host_config(9999, p2);
+    let p1 = cfg.providers.get_mut("p1").unwrap();
+    p1.allow_private_network = None;
+    p1.transient_retry_on_5xx = Some(TransientRetryConfig {
+        enabled: true,
+        attempts: 4,
+    });
+    let server = spawn_host(&home, cfg).await;
+    let (status, _, _) = send_http(
+        server.port(),
+        Method::POST,
+        "/v1/responses",
+        None,
+        Some(Bytes::from_static(
+            br#"{"model":"combo/fast","input":"test"}"#,
+        )),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK);
+    let logs = get_admin_json(server.port(), "/api/logs").await;
+    let attempts = logs["logs"][0]["attempts"].as_array().unwrap();
+    assert_eq!(attempts.len(), 2);
+    assert_eq!(attempts[0]["errorCode"], "invalid_upstream_url");
+    assert_eq!(attempts[0]["sendCount"], 0);
+    assert_eq!(attempts[1]["provider"], "p2");
+    assert_eq!(attempts[1]["sendCount"], 1);
+    server.shutdown().await;
+}
+
+#[tokio::test]
 async fn cr17_ambiguous_send_seals_turn_and_never_fails_over_to_p2() {
     let home = TestHome::new("cr17");
     let p1_hits = Arc::new(AtomicUsize::new(0));

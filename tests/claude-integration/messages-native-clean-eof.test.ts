@@ -1,8 +1,3 @@
-/**
- * A native Messages stream whose upstream ends cleanly (no reset) before the turn is over must
- * reach the client as a failure it can see, never as a finished partial answer. Covers the shared
- * stream tap (tapAnthropicSseForLog), the managed native lane end to end, and the non-stream fold.
- */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -11,7 +6,7 @@ import { saveConfig } from "../../src/config";
 import { collectAnthropicMessage } from "../../src/claude/outbound";
 import { clearKeyCooldowns } from "../../src/providers/key-failover";
 import { handleClaudeMessages } from "../../src/server/claude-messages";
-import { tapAnthropicSseForLog } from "../../src/server/messages-shared";
+import { tapAnthropicSseForLog } from "../../src/server/messages-sse-relay";
 import { getRequestLogEntries, type RequestLogContext } from "../../src/server/request-log";
 import type { OcxConfig } from "../../src/types";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
@@ -177,7 +172,6 @@ describe("non-stream fold of Messages SSE", () => {
   });
 });
 
-// --- Managed native lane, end to end against a local fake upstream ---
 
 let upstream: ReturnType<typeof Bun.serve> | undefined;
 let releaseSpendHome: (() => void) | undefined;
@@ -202,7 +196,6 @@ afterEach(async () => {
   if (testDir) removeTreeWithRetry(testDir);
 });
 
-/** An upstream that answers with the given SSE body and then ends it cleanly. */
 function cleanEofUpstream(body: string, eofTolerance = false): OcxConfig {
   upstream = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(req) {
     await req.json();

@@ -1,12 +1,4 @@
-/**
- * Lexeme-preserving JSON reading and exact decimal arithmetic for Kiro strict structured output.
- *
- * Strict validation has to judge the bytes it relays. `JSON.parse` rounds every number to a double,
- * so `9007199254740993` would compare equal to a `const` of `9007199254740992` and
- * `10.0000000000000001` would pass `maximum: 10`, while the client receives the original text.
- * This reader keeps each number's lexeme, and the decimal helpers compare and divide those lexemes
- * exactly, without converting them to doubles.
- */
+/** Lexeme-preserving JSON reading and exact decimal arithmetic for Kiro strict structured output. */
 
 /** One parsed JSON value with its byte span in the source text. */
 export type KiroJsonValue = { start: number; end: number } & (
@@ -19,13 +11,13 @@ export type KiroJsonValue = { start: number; end: number } & (
 );
 
 /** A parsed document and how many values it holds, which sizes the validation budget. */
-export interface KiroJsonDocument {
+interface KiroJsonDocument {
   value: KiroJsonValue;
   nodes: number;
 }
 
 /** Deepest array/object nesting the reader accepts; deeper values are reported as non-conforming. */
-export const KIRO_JSON_MAX_NESTING = 512;
+const KIRO_JSON_MAX_NESTING = 512;
 
 const WHITESPACE = new Set([" ", "\t", "\n", "\r"]);
 const NUMBER = /-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/y;
@@ -107,11 +99,7 @@ export function readKiroJson(text: string): KiroJsonDocument | undefined {
   }
 }
 
-/**
- * An exact decimal: `sign × 0.digits × 10^exponent`, with `digits` free of leading and trailing
- * zeros. Zero has sign 0 and empty digits. The exponent is a bigint because a lexeme such as
- * `1e99999999999999999999` is valid JSON.
- */
+/** An exact decimal: `sign × 0.digits × 10^exponent`, with `digits` free of leading and trailing zeros. */
 export interface KiroDecimal {
   sign: -1 | 0 | 1;
   digits: string;
@@ -120,12 +108,7 @@ export interface KiroDecimal {
 
 const DECIMAL = /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/;
 
-/**
- * Largest exponent magnitude kept exactly. A model-written exponent can be millions of digits long,
- * and converting it to a bigint costs more than linear time, so a longer one saturates here. No
- * lexeme within the answer size limits has as many digits, so a saturated value still compares,
- * and tests as an integer, exactly as its true value would against any schema bound.
- */
+/** Largest exponent magnitude kept exactly. */
 const EXPONENT_LIMIT = 10n ** 15n;
 
 /** The exponent text as a bigint, saturated at {@link EXPONENT_LIMIT}; linear in its length. */
@@ -169,23 +152,4 @@ export function compareKiroDecimal(a: KiroDecimal, b: KiroDecimal): number {
 /** Whether the decimal is a whole number. */
 export function isKiroDecimalInteger(value: KiroDecimal): boolean {
   return value.sign === 0 || BigInt(value.digits.length) <= value.exponent;
-}
-
-/** `base^power mod modulus` by square-and-multiply, so a huge exponent costs only its bit length. */
-function modPow(base: bigint, power: bigint, modulus: bigint): bigint {
-  let result = 1n % modulus;
-  let factor = base % modulus;
-  for (let rest = power; rest > 0n; rest >>= 1n) {
-    if (rest & 1n) result = (result * factor) % modulus;
-    factor = (factor * factor) % modulus;
-  }
-  return result;
-}
-
-/** Whether the decimal is an integer multiple of the positive integer `divisor`. */
-export function isKiroDecimalMultipleOf(value: KiroDecimal, divisor: bigint): boolean {
-  if (value.sign === 0) return true;
-  if (!isKiroDecimalInteger(value)) return false;
-  const zeros = value.exponent - BigInt(value.digits.length);
-  return (BigInt(value.digits) % divisor) * modPow(10n, zeros, divisor) % divisor === 0n;
 }

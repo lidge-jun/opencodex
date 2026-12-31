@@ -113,7 +113,6 @@ describe("Responses snapshot spill stub retention", () => {
       }));
       expect(replay).toContain(payload);
     }
-    // The stubs survive the reload, and their files remain on disk for replay.
     expect(responseStateMetrics().spillStubCount).toBe(2);
     for (const fileName of stubFileNames) {
       expect(existsSync(join(spillDir, fileName))).toBe(true);

@@ -20,14 +20,8 @@ const PRESERVED_PATTERN_SUBTREES = new Set([
 ]);
 
 /**
- * Codex multi-agent v2 stamps a Responses-only `encrypted: true` marker on collaboration tool
- * schemas (openai/codex 5f4d06ef; issue #85). It is an annotation for the ChatGPT backend only,
- * so translated provider schemas must drop it without removing properties or definitions
- * literally named `encrypted`.
- *
- * The schema is caller-supplied, so its nesting depth is attacker-influenced. Native recursion
- * would turn a deep schema into a stack overflow that takes down the request path, so this walks
- * an explicit stack instead: depth costs heap, which is bounded and recoverable.
+ * Codex multi-agent v2 stamps a Responses-only `encrypted: true` marker on collaboration tool schemas
+ * (openai/codex 5f4d06ef; issue #85).
  */
 export function stripResponsesOnlyEncryptedMarker(node: unknown, inNameBag = false): unknown {
   type Assign = (value: unknown) => void;
@@ -77,12 +71,9 @@ export function stripResponsesOnlyEncryptedMarker(node: unknown, inNameBag = fal
   return result;
 }
 
-/**
- * `\p{…}` is an escape only when the backslash introducing it is itself unescaped: in `\\p{2}`
- * the pair is a literal backslash and the `p{2}` that follows is an ordinary quantified `p`,
- * which Python compiles fine. Scanning for the raw substring would misread that as a property
- * escape and discard a working pattern.
- */
+// `\p{…}` is an escape only when the backslash introducing it is itself unescaped: in `\\p{2}` the pair
+// is a literal backslash and the `p{2}` that follows is an ordinary quantified `p`, which Python compiles
+// fine.
 function usesUnicodePropertyEscape(pattern: string): boolean {
   for (let i = 0; i < pattern.length; i++) {
     if (pattern[i] !== "\\") continue;
@@ -96,13 +87,7 @@ function usesUnicodePropertyEscape(pattern: string): boolean {
   return false;
 }
 
-/**
- * Rewrite each unescaped `\0` not followed by a digit to the equivalent `\x00`. Both spell NUL
- * in ECMAScript and Python `re`, but some destinations' schema validators refuse `\0` inside a
- * character class: Meta's Responses API answers 400 "is not a \"regex\"" to Claude Code's
- * Artifact tool, whose file-path parameters carry `^[^\0]*$`. `\0` followed by a digit is an
- * octal escape in Python, so it is left alone. Returns the input when nothing changed.
- */
+/** Rewrite each unescaped `\0` not followed by a digit to the equivalent `\x00`. */
 function rewriteNulEscapes(pattern: string): string {
   let out: string | undefined;
   let copied = 0;
@@ -119,21 +104,10 @@ function rewriteNulEscapes(pattern: string): string {
 }
 
 /**
- * Remove unsupported Unicode property escapes from scalar `pattern` constraints in ordinary
- * positive schema positions, and spell `\0` as `\x00` (rewriteNulEscapes). This keeps built-in
- * Artifact tools usable on Python-re backends and on Meta's Responses API;
- * the omitted constraint is not enforced by this proxy and tools must validate their inputs.
- *
- * Regex-keyed objects are preserved. Removing a matcher can lose evaluated-property annotations
- * needed by an ancestor's unevaluatedProperties, even when the local object appears open.
- * Negation, exclusive alternatives, conditions, contains and reusable definitions are also
- * preserved: loosening a nested constraint can instead reject an input in those contexts.
- * Unsupported patterns there remain the destination's validation responsibility.
- *
- * Returns `node` itself when nothing was dropped. Traversal keeps only the active path and clones
- * only ancestors of a removed constraint, so a broad no-op schema does not create an output tree
- * or one pending closure per sibling. The explicit stack still handles caller-controlled nesting
- * depth; the separate Responses-only encrypted-marker normalization is unchanged.
+ * Remove unsupported Unicode property escapes from scalar `pattern` constraints in ordinary positive
+ * schema positions, and spell `\0` as `\x00` (rewriteNulEscapes). Traversal keeps only the active
+ * path and clones only ancestors of a removed constraint, so a broad no-op schema does not create an
+ * output tree or one pending closure per sibling.
  */
 export function stripUnicodePropertyPatterns(node: unknown, inNameBag = false): unknown {
   interface Frame {

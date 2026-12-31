@@ -118,7 +118,6 @@ describe("late reasoning signatures keep Responses item indexes unique", () => {
           const events = wire.split("\n").filter(line => line.startsWith("data: {")).map(line => JSON.parse(line.slice(6)));
           const added = events.filter(event => event.type === "response.output_item.added");
           const done = events.filter(event => event.type === "response.output_item.done");
-          // A client keyed by output_index must never lose an open block to another ID.
           expect(new Set(added.map(event => event.output_index)).size).toBe(added.length);
           expect(added.map(event => event.output_index)).toEqual(added.map((_, i) => i));
           for (const event of added) {
@@ -200,7 +199,6 @@ describe("pending signature terminal safety", () => {
   }
   for (const afterOutput of [false, true]) {
     test(`malformed tool termination preserves signature afterOutput=${afterOutput}`, async () => {
-      /** Emit an invalid call followed by a provider signature and explicit call end. */
       async function* upstream(): AsyncGenerator<AdapterEvent> {
         yield { type: "tool_call_start", id: "call_malformed", name: "read" };
         yield { type: "tool_call_delta", arguments: "{" };
@@ -222,7 +220,6 @@ describe("pending signature terminal safety", () => {
   }
   for (const afterOutput of [false, true]) {
     test(`undeclared tool termination preserves signature afterOutput=${afterOutput}`, async () => {
-      /** Retain a completed allowed call while rejecting a later undeclared call. */
       async function* upstream(): AsyncGenerator<AdapterEvent> {
         yield { type: "tool_call_start", id: "call_allowed", name: "read" };
         yield { type: "tool_call_delta", arguments: "{}" };
@@ -529,7 +526,6 @@ describe("hidden thinking while a tool remains open", () => {
     } finally { release.resolve(); budget.dispose(); }
   });
 
-  /** Exercise hidden blocks between argument fragments without allowing thinking to issue a call. */
   async function checkHiddenTool(blocks: number, ending: typeof endings[number], afterOutput: boolean) {
     const usage = { inputTokens: 1, outputTokens: 1 };
     async function* upstream(): AsyncGenerator<AdapterEvent> {
@@ -730,7 +726,6 @@ describe("reasoning allocation admission", () => {
       const response = await handleClaudeMessages(request, { port: 0, providers: {} }, { model: "", provider: "" });
       expect(response.status).toBe(413);
       expect(await response.json()).toMatchObject({ type: "error", error: { type: "request_too_large", code: "translation_buffer_limit" } });
-      // The translated body fits; the reservation for its copy does not.
       expect(charge.mock.calls.filter(([, scope]) => scope.kind === "request_copies")).toHaveLength(1);
       expect(reserve.mock.calls.filter(([, scope]) => scope.kind === "request_copies")).toHaveLength(1);
       expect(budget.snapshot().overflows).toBe(1);
@@ -778,7 +773,6 @@ describe("reasoning allocation admission", () => {
       const source = new Set(containers(translated));
       expect(source.size).toBeGreaterThan(examples.length);
       expect(containers(handoff!.body).filter(container => source.has(container))).toHaveLength(0);
-      // Before the handoff the incoming body and the translated body are each charged once.
       expect(chargedBefore).toBeGreaterThan(Buffer.byteLength(incoming));
       expect(chargedBefore).toBeLessThan(Buffer.byteLength(incoming) + 2 * jsonUtf8Bytes(translated));
       expect(handoff!.charged - chargedBefore).toBe(3 * jsonUtf8BytesWithoutStringValues(translated));

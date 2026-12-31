@@ -705,8 +705,6 @@ test("retained and convergence writers resolve, clear, reject, and recover auto-
 
   for (const writer of ["retained", "convergence"] as const) {
     const write = async (nextConfig: OcxConfig): Promise<RawCatalog> => {
-      // A refresh may clear every routed row only while config.json is a readable file (#6529),
-      // and the provider-emptied step below does exactly that, as a real save would.
       saveConfig(nextConfig);
       if (writer === "retained") {
         const result = await syncCatalogModels(nextConfig);
@@ -751,8 +749,6 @@ test("retained and convergence writers resolve, clear, reject, and recover auto-
     expect(catalog.models?.find(entry => entry.slug === "static/deepseek-v4-flash"))
       .toHaveProperty("auto_review_model_override", null);
 
-    // Removing the configured model from the provider makes the target unresolved; recovery
-    // must stamp it again once the model is advertised by the next catalog.
     writeAutoReviewModel("static/deepseek-v4-flash");
     writeCatalog(autoReviewSeed());
     const removedWarning = spyOn(console, "warn").mockImplementation(() => {});
@@ -826,7 +822,6 @@ test("provider-scoped auto-review overrides win on routed rows in both writers",
       .toHaveProperty("auto_review_model_override", null);
     nextConfig.providers.static!.autoReviewModel = "deepseek-v4-flash";
     catalog = await write(nextConfig);
-    // Force a real changed write with the same reviewer provenance, without reseeding.
     nextConfig.providers.static!.modelDisplayNames = { "glm-5.2": "Updated label" };
     catalog = await write(nextConfig);
     expect(catalog.models?.find(entry => entry.slug === "gpt-5.5"))

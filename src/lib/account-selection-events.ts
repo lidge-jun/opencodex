@@ -1,16 +1,16 @@
 /** Process-local invalidations. Connection limits, buffering, and timers belong to consumers. */
-export type AccountSelectionEvent = {
+type AccountSelectionEvent = {
   provider: string;
   kind: "oauth" | "api-key";
   revision: number;
 };
 
-export type OAuthAccountSelectionSnapshot = Readonly<{
+type OAuthAccountSelectionSnapshot = Readonly<{
   accountId: string;
   revision?: string;
 }>;
 
-export type OAuthAccountRoutingPolicyChange = Readonly<{
+type OAuthAccountRoutingPolicyChange = Readonly<{
   provider: string;
   before: OAuthAccountSelectionSnapshot;
   after: OAuthAccountSelectionSnapshot;
@@ -53,10 +53,6 @@ export function subscribeOAuthAccountPauseChanges(listener: (provider: string) =
   return () => { oauthPauseListeners.delete(subscription); };
 }
 
-/**
- * Internal post-persistence signal for policy-only mutations that advance the
- * selection generation without changing the operator's selected account.
- */
 export function publishOAuthAccountRoutingPolicyChange(event: OAuthAccountRoutingPolicyChange): void {
   for (const listener of [...oauthRoutingPolicyListeners]) {
     try { listener(event); } catch { /* A process-local policy observer cannot undo persistence. */ }

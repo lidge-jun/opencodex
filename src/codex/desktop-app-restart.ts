@@ -43,14 +43,12 @@ import { windowsDesktopAppAdapter, windowsDefaultExec } from "./desktop-app/wind
 import { isTestHomeGuardArmed } from "../lib/test-home-guard";
 import { beginCodexCliSelectionParentWrite, withCodexCliSelectionParentWriteAsync, CodexCliSelectionMutationBusyError } from "./cli-update-selection-gate";
 
-export type { DesktopAppExecOptions } from "./desktop-app/types";
-
 /** How long a graceful close is given before the forced pass. */
 const GRACEFUL_EXIT_TIMEOUT_MS = 15_000;
 /** How long a forced kill is given before the target counts as surviving. */
 const FORCED_EXIT_TIMEOUT_MS = 5_000;
 
-export interface DesktopAppRestartHandoff {
+interface DesktopAppRestartHandoff {
   helperPid: number;
   logPath: string;
 }
@@ -66,11 +64,6 @@ export interface DesktopAppRestartIo {
   sleep?: (ms: number) => void;
   now?: () => number;
   lock?: DesktopRestartLockIo;
-  /**
-   * Hand the restart to a detached helper when this process is inside the tree.
-   * Supplied by wp5; absent here means the ladder refuses instead, which is the
-   * behaviour that shipped before the handoff existed.
-   */
   startHandoff?: () => DesktopAppRestartHandoff | null;
   /**
    * False forbids a handoff. The helper passes it so recursion is structurally
@@ -81,7 +74,7 @@ export interface DesktopAppRestartIo {
   allowHandoff?: boolean;
 }
 
-export type DesktopAppRestartReason =
+type DesktopAppRestartReason =
   | "unsupported_platform"
   | "test_environment"
   | "package_discovery_failed"
@@ -124,14 +117,6 @@ function defaultSleep(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
-/**
- * True when the pid still names the process we verified.
- *
- * Between listing and signalling there is a graceful-close window long enough for the
- * OS to recycle a pid, and the next step is a hard kill. A pid alone is not an
- * identity across that window; the start-time token is what distinguishes a process
- * from its replacement.
- */
 type IdentityCheck = "same" | "gone" | "unknown";
 
 function checkIdentity(
@@ -156,12 +141,6 @@ function checkIdentity(
   return current.createdAt === target.createdAt ? "same" : "gone";
 }
 
-/**
- * Pids of the running desktop-app tree, or null when discovery or the probe failed.
- *
- * Read-only. Used by the CLI to exclude app-servers the desktop restart is about to
- * take anyway, so an operator\u2019s in-flight turn is not interrupted twice in one command.
- */
 /**
  * Poll the platform's own process list until it stops listing this process.
  *
@@ -209,13 +188,6 @@ export function listCodexDesktopAppPids(io: DesktopAppRestartIo = {}): number[] 
   return processes === null ? null : processes.map(entry => entry.pid);
 }
 
-/**
- * Pids of the running desktop-app ROOT shells, or null when discovery or the probe failed.
- *
- * Read-only. The shell is the process whose renderer built the model picker, so its start
- * time is what tells `performCodexRestart` whether the picker predates the catalog (#4761).
- * `[]` means the probe ran and the app is not running.
- */
 export function listCodexDesktopShellPids(io: DesktopAppRestartIo = {}): number[] | null {
   const platform = io.platform ?? process.platform;
   const selected = ADAPTERS[platform];
@@ -247,17 +219,8 @@ export function restartCodexDesktopApp(io: DesktopAppRestartIo = {}): DesktopApp
   // reason test-home-guard gives: a real `NODE_ENV=test ocx ...` must still restart the app.
   if (!io.execFile && isTestHomeGuardArmed()) return skipped("test_environment");
 
-  // Step 0. Two restarts at once are destructive rather than merely wasteful: the
-  // first quits and relaunches, the second sees the freshly started shell as a target
-  // and kills it. Own-pid reentrancy means the wp5 helper runs this same step and
-  // finds the lock its caller made out to it.
-  // A cli-update worker holds this gate from its final process scan through
-  // installer termination and readback, so no new shell may appear inside. The
-  // admission check runs BEFORE the restart lock and every mutation this
-  // function performs: a busy refusal must leave the app, the lock and any
-  // handoff all untouched. Held through relaunch or a failed attempt's
-  // cleanup; a handoff helper's own delayed descendants stay the documented
-  // pre-existing residual.
+  // Two restarts at once are destructive rather than merely wasteful: the first quits and
+  // relaunches, the second sees the freshly started shell as a target and kills it.
   const selectionWrite = beginCodexCliSelectionParentWrite();
   if (!selectionWrite.entered) return skipped("selection_mutation_busy");
 
@@ -287,8 +250,6 @@ export function restartCodexDesktopApp(io: DesktopAppRestartIo = {}): DesktopApp
     if (shells.length === 0) return skipped("no_targets");
 
     const ancestryPids = io.ancestryPids ? io.ancestryPids() : adapter.ancestryPids(exec);
-    // An empty chain means "could not establish that we are outside the tree", which
-    // covers both an unreadable hop and a walk that hit its bound.
     const insideTree = ancestryPids.length === 0
       || processes.some(entry => ancestryPids.includes(entry.pid));
     if (insideTree) {

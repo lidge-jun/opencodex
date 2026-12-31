@@ -13,7 +13,6 @@ function record(value: unknown): Record<string, unknown> | undefined {
     ? value as Record<string, unknown> : undefined;
 }
 
-/** Write/diagnostic contract preserves A's historical nativeMessages and route validation. */
 function poolError(value: unknown, path: string): string | undefined {
   if (value === undefined) return undefined;
   const pool = record(value);
@@ -28,7 +27,6 @@ function poolError(value: unknown, path: string): string | undefined {
   return undefined;
 }
 
-/** Inspect raw locations before the tolerant load schema can discard a malformed field. */
 export function anthropicAccountPoolConfigError(value: unknown): string | undefined {
   const config = record(value);
   const primaryError = poolError(config?.anthropicAccountPool, "anthropicAccountPool");
@@ -76,7 +74,6 @@ export function anthropicOAuthInstanceConfigError(value: unknown): string | unde
   return inspect(value, []);
 }
 
-/** Validate explicit helper identity without materializing an absent instance preference. */
 export function anthropicSidecarConfigError(value: unknown): string | undefined {
   const config = record(value);
   const claude = record(config?.claudeCode);
@@ -111,7 +108,6 @@ export function anthropicSidecarConfigError(value: unknown): string | undefined 
   return undefined;
 }
 
-/** Validate the effective settings before either management route mutates live state. */
 export function anthropicSidecarPatchError(
   config: unknown,
   patches: Record<string, unknown>,

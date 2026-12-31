@@ -5,8 +5,6 @@ import { configSchema } from "../../src/config/schema/config-schema";
 import { warnDegradedTopLevelOptIns } from "../../src/config/load-degrade";
 import { resolveRoutedCatalogDefaults } from "../../src/config/schema/routed-catalog-defaults";
 
-// #6872: config-first defaults for routed catalog rows. The block accepts exactly the owner's
-// allowlist; every other shape is refused on write and dropped (whole block) on read.
 const invalid: unknown[] = [
   null, [], true, "high",
   { defaultVerbosity: "max" }, { defaultVerbosity: "LOW" }, { defaultVerbosity: null },

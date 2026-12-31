@@ -135,7 +135,6 @@ describe("Command Code client contract (published command-code@1.66.0)", () => {
 
   test("the exported provider is accepted by the published credential check", () => {
     const provider = buildCommandCodeClientConfig(CONTEXT).provider[OPENCODE_PROVIDER_ID]!;
-    // The literal "opencodex-loopback" this exporter used to write is NOT accepted.
     expect(publishedAcceptsApiKey("opencodex-loopback")).toBe(false);
     expect(publishedAcceptsApiKey(provider.apiKey)).toBe(true);
   });
@@ -284,11 +283,9 @@ describe("Command Code real integration writer root-precedence and lifecycle", (
     expect(applyRes.state).toBe("unsafe");
     expect(applyRes.reason).toBe("unsafe");
 
-    // File must be byte-for-byte unchanged
     expect(readFileSync(configPath, "utf8")).toBe(rawContent);
     // Zero journal entries recorded
     expect(store.listOperations("commandcode")).toHaveLength(0);
-    // State does not report current
     expect(readIntegrationState(input()).state).not.toBe("current");
   });
 
@@ -350,7 +347,6 @@ describe("Command Code real integration writer root-precedence and lifecycle", (
     expect(appliedDoc[root].acme).toBeDefined();
     expect(appliedDoc[root === "providers" ? "provider" : "providers"]).toBeUndefined();
 
-    // Consumer reads both
     expect(publishedCommandCodeRoot(appliedDoc)![OPENCODE_PROVIDER_ID]).toBeDefined();
     expect(publishedCommandCodeRoot(appliedDoc)!.acme).toBeDefined();
 
@@ -403,18 +399,6 @@ describe("Command Code real integration writer root-precedence and lifecycle", (
   });
 });
 
-/**
- * Command Code's credential store (`~/.commandcode/auth.json`) is NOT this
- * integration's file. The desktop app gates its workspace on a credential there,
- * but that store is shared with real Command Code logins and every other
- * provider's tokens; Command Code owns that file and its lifecycle.
- *
- * The product contract is therefore strict non-mutation: enabling Command Code
- * writes only `providers.json`. The desktop user signs in themselves. Every case
- * below is a behavior boundary on that promise, not an implementation detail —
- * they assert the file's exact bytes and, where it matters, that the writer never
- * even opens the path.
- */
 describe("Command Code desktop credential store is never written", () => {
   let base: string;
   let home: string;
@@ -550,8 +534,6 @@ describe("Command Code desktop credential store is never written", () => {
       readText: path => {
         if (path === authPath()) {
           authReads += 1;
-          // Simulate the read racing ahead of the vendor's write: report the
-          // keyless state that existed a moment ago, never the fresh token.
           return { kind: "text", text: "{}" };
         }
         return real.readText(path);
@@ -610,7 +592,6 @@ describe("Command Code desktop credential store is never written", () => {
     expect(commandCodeAuthPath({ HOME: envHome }, undefined, "win32")).toBe(join(envHome, ".commandcode", "auth.json"));
     const userProfile = "C:\\Users\\default";
     expect(commandCodeAuthPath({ USERPROFILE: userProfile }, homedir(), "win32")).toBe(join(userProfile, ".commandcode", "auth.json"));
-    // No relocation override, matching `commandCodeHomeDir`.
     expect(commandCodeAuthPath({ COMMANDCODE_HOME: "C:\\relocated" }, "/home/u")).toBe(join("/home/u", ".commandcode", "auth.json"));
   });
 });

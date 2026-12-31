@@ -4,7 +4,7 @@ import { debugProviderDiagnostic } from "../../lib/debug";
 import type { StreamMessage } from "../coding-agent/protocol";
 
 /** Allowed normalized prompt-cache miss causes (GOAT2 `usage.rs` allowlist). */
-export const ALLOWED_CLAUDE_CACHE_MISS_CAUSES: ReadonlySet<string> = new Set([
+const ALLOWED_CLAUDE_CACHE_MISS_CAUSES: ReadonlySet<string> = new Set([
   "messages_changed",
   "tools_changed",
   "system_prompt_changed",
@@ -131,7 +131,7 @@ export function buildControlRequest(
   return { type: "control_request", request_id: requestId, request };
 }
 
-export function buildControlSuccess(
+function buildControlSuccess(
   requestId: string,
   response: Record<string, unknown>,
 ): Record<string, unknown> {
@@ -141,7 +141,7 @@ export function buildControlSuccess(
   };
 }
 
-export function buildControlError(requestId: string, error: string): Record<string, unknown> {
+function buildControlError(requestId: string, error: string): Record<string, unknown> {
   return {
     type: "control_response",
     response: { subtype: "error", request_id: requestId, error },
@@ -162,20 +162,14 @@ export function buildInterruptControlRequest(cancelQueued?: boolean): Record<str
     : { subtype: "interrupt", cancel_queued: cancelQueued };
 }
 
-export interface InboundControlOptions {
+interface InboundControlOptions {
   /** True only while a proxy turn is actively running on this process. */
   activeTurn: boolean;
   /** Exact isolated MCP tool names (`mcp__opencodex__*`) allowed on the active turn. */
   allowedToolNames?: ReadonlySet<string>;
 }
 
-/**
- * Handle a CLI-to-host `control_request` fail-closed (GOAT2 `inner_control.rs`, R18-R23, R41).
- *
- * Built-in tools and undeclared MCP tools are always denied so tool execution ownership never
- * leaks into the nested Claude CLI. Only exact isolated capture-MCP names may pass during an
- * active tool-bridge turn (and the capture server itself never executes a tool).
- */
+/** Handle a CLI-to-host `control_request` fail-closed (GOAT2 `inner_control.rs`, R18-R23, R41). */
 export function handleInboundControlRequest(
   requestId: string,
   request: Record<string, unknown>,
@@ -226,7 +220,7 @@ export function handleInboundControlRequest(
 }
 
 /** Prompt-cache miss telemetry reported by Claude 2.1.346+ in `message.diagnostics`. */
-export interface ClaudeCacheMissTelemetry {
+interface ClaudeCacheMissTelemetry {
   messageId?: string;
   reasonType: string;
   cacheMissedInputTokens?: number;
@@ -295,7 +289,7 @@ export interface ClaudeSystemInitInfo {
   supportsInterruptCancelQueued: boolean;
 }
 
-export interface ClaudeApiRetryInfo {
+interface ClaudeApiRetryInfo {
   attempt?: number;
   maxRetries?: number;
   delayMs?: number;
@@ -305,7 +299,7 @@ export interface ClaudeApiRetryInfo {
 }
 
 /** Per-turn diagnostics state mirroring GOAT2 message-scoped cache-miss and system-frame rules. */
-export interface ClaudeTurnDiagnosticsState {
+interface ClaudeTurnDiagnosticsState {
   activeMessageId?: string;
   compactedMessageId?: string;
   measuredMessageIds: Set<string>;
@@ -362,7 +356,7 @@ function recordCacheMissEvent(
   });
 }
 
-export interface ClaudeDiagnosticsObservation {
+interface ClaudeDiagnosticsObservation {
   emitHeartbeat?: boolean;
   sessionId?: string;
   compactedPostTokens?: number;

@@ -2,15 +2,7 @@ import { adoptPersistedClaudeCode, deleteConfigTopLevelKey, mutatePersistedConfi
 import { getConfigDir as configRoot, withConfigDirHardeningSettled as settleConfigRoot } from "../../config/paths";
 import type { OcxConfig } from "../../types";
 
-/**
- * Mirror a durable desired-state transition onto the long-lived server snapshot.
- *
- * `setIntegrationEnabled` writes DISK only. The server reuses one `config` object
- * for every request, so leaving it stale makes the native GET report the opposite
- * of what was just persisted, and makes any later whole-snapshot save (the Desktop
- * profile PUT does exactly that) write the stale value back over the transition.
- * ON is the ABSENCE of the key, matching `setIntegrationEnabled`'s on-disk shape.
- */
+/** Mirror a durable desired-state transition onto the long-lived server snapshot. */
 export function mirrorDesiredEnabledOntoSnapshot(config: OcxConfig, client: "claude-desktop", enabled: boolean): void {
   const integrations = { ...(config.clientIntegrations ?? {}) };
   if (enabled) delete integrations[client];
@@ -19,17 +11,7 @@ export function mirrorDesiredEnabledOntoSnapshot(config: OcxConfig, client: "cla
   else config.clientIntegrations = integrations;
 }
 
-/**
- * Persist ONLY `claudeCode.desktopProfile`, field-scoped, against the CURRENT
- * on-disk config.
- *
- * `saveConfigPreservingClaudeCode(ctx.config)` writes the whole long-lived server
- * snapshot. On the apply path that snapshot still carries the `clientIntegrations`
- * it was loaded with, so a save right after `setIntegrationEnabled("claude-desktop",
- * true)` carried the stale OFF back over the enable and made the route cancel its
- * own apply. Mutating one field under the config-mutation lock cannot regress an
- * unrelated key another writer just committed.
- */
+/** Persist ONLY `claudeCode.desktopProfile`, field-scoped, against the CURRENT on-disk config. */
 export async function persistDesktopProfileField(
   config: OcxConfig,
   desktopProfile: NonNullable<OcxConfig["claudeCode"]>["desktopProfile"],

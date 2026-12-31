@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import {
   captureApiTarget,
   configureApiTargets,
@@ -15,7 +16,7 @@ const HUB_A = "https://hub-a.example";
 const HUB_B = "https://hub-b.example";
 const originalFetch = globalThis.fetch;
 let win: Window;
-let previous: Record<string, unknown>;
+let dom: DomHarness;
 
 function relayTargets(origin: string, relayTargetCheck?: "expected-target-v1"): ApiTargets {
   const base = standaloneApiTargets("");
@@ -34,20 +35,14 @@ function mutation(path = "/api/machine/hub-relay/api/providers?name=p"): Promise
 }
 
 beforeEach(() => {
-  previous = Object.fromEntries(["window", "document", "navigator", "IS_REACT_ACT_ENVIRONMENT"].map(key => [key, Reflect.get(globalThis, key)]));
-  win = new Window({ url: "http://127.0.0.1:4800/" });
-  for (const [key, value] of Object.entries({ window: win, document: win.document, navigator: win.navigator, IS_REACT_ACT_ENVIRONMENT: true })) {
-    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
-  }
+  dom = installDom({ url: "http://127.0.0.1:4800/", omit: ["localStorage"] });
+  win = dom.window;
 });
 
 afterEach(() => {
   resetApiAuthFetchForTests();
   globalThis.fetch = originalFetch;
-  win.close();
-  for (const [key, value] of Object.entries(previous)) {
-    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
-  }
+  dom.restore();
 });
 
 test("a captured target refuses before fetch after a target change and across A-B-A", async () => {

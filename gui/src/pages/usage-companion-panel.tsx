@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { confirmAction } from "../action-dialogs";
-import { useI18n } from "../i18n/shared";
+import { useI18n } from "../i18n/translation-context";
 import { hostOs } from "../lib/desktop-shell";
 import { Button } from "@/components/ui-v2/button";
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/class-names";
 import { UsageCompanionChart } from "./usage-companion-chart";
 import { CompanionCard, CompanionInstall, CompanionModels, CompanionSettingsForm, type InstallOs } from "./usage-companion-sections";
 import {
@@ -14,7 +14,7 @@ import {
   type CompanionSettings,
   type CompanionSettingsResponse,
   type UsageTimeline,
-} from "./usage-companion-utils";
+} from "./companion-timeline";
 
 interface CompanionProvider {
   provider: string;
@@ -217,10 +217,6 @@ export default function UsageCompanionPanel({
     availableModelsRef.current = availableModels;
   }, [availableModels]);
 
-  // Leaving the view (switching to the Usage report tab, navigating away) unmounts the panel, and
-  // the cleanup above cancels an edit still inside the 300 ms autosave delay. Send that edit now;
-  // `keepalive` lets the request outlive the unmount. A duplicate of an in-flight save is the same
-  // settings and harmless.
   useEffect(() => () => {
     const pending = settingsRef.current;
     if (!pending || !saveBaseline.current || saveBaseline.current === pending || saveStateRef.current !== "saving") return;

@@ -16,7 +16,7 @@ import {
 import { directLocalHttpFetch } from "./direct-local-http";
 import { probeHostname, type LiveProxy } from "./proxy-liveness";
 
-export type LocalManagementReadResult =
+type LocalManagementReadResult =
   | { kind: "response"; response: Response; targetPid: number }
   | {
     kind: "unavailable";
@@ -25,7 +25,6 @@ export type LocalManagementReadResult =
 
 export interface LocalManagementReadDeps {
   fetchImpl?: typeof fetch;
-  /** Default transport seam; receives the caller deadline. */
   directFetch?: typeof directLocalHttpFetch;
   readRuntime?: (pid: number) => RuntimePortState | null;
   createNonce?: () => string;
@@ -43,13 +42,6 @@ export interface LocalManagementReadRequestDeps extends LocalManagementReadDeps 
   requireResponseProof?: boolean;
 }
 
-/**
- * Read one exact local management endpoint without sending a reusable admin credential.
- *
- * The runtime record is the protected source of the per-process key. The server proves
- * it owns that key by accepting a single-use capability bound to this GET, path, PID,
- * port, and short expiry.
- */
 export async function fetchBoundLocalManagementRead(
   target: LiveProxy,
   path: LocalManagementReadPath | `${LocalManagementReadPath}?${string}`,

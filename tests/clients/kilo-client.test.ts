@@ -450,14 +450,6 @@ describe("kilo JSONC apply/disable/restore", () => {
   });
 
   test("lifecycle stays bound to the owned file when a higher-priority candidate appears", () => {
-    /*
-     * Resolution picks the first EXISTING candidate, so apply can own
-     * config.json while a later-created kilo.jsonc wins discovery. The
-     * ownership record then binds reads and mutations to config.json while
-     * it still exists: status reports it, disable removes OUR block from it,
-     * and the newcomer is never touched. Only after the record is dropped
-     * does priority discovery pick kilo.jsonc up again.
-     */
     const spec = INTEGRATION_CLIENTS.kilo;
     const dir = spec.detectDir({}, home);
     mkdirSync(dir, { recursive: true });
@@ -536,14 +528,6 @@ describe("kilo JSONC apply/disable/restore", () => {
   });
 
   test("refuses a historical restore once another candidate owns the integration", () => {
-    /*
-     * apply config.json, then a higher-priority kilo.jsonc appears, disable
-     * drops the old record, and a fresh apply owns kilo.jsonc. Restoring the
-     * historical disable would put config.json's prior record back into the
-     * single slot while kilo.jsonc still holds the live block. Later disable
-     * would then drop that record and orphan the newcomer. Both restore paths
-     * refuse, and the live file stays the one disable removes.
-     */
     const spec = INTEGRATION_CLIENTS.kilo;
     const dir = spec.detectDir({}, home);
     mkdirSync(dir, { recursive: true });

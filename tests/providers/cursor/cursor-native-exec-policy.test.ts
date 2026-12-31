@@ -428,13 +428,6 @@ describe("Cursor native exec sandbox policy", () => {
 
 });
 
-/**
- * A delegation-only client (an orchestrator that exposes nothing but its own Responses tools —
- * no shell bridge, no unified exec) still gets Cursor-native Read/Shell attempts from the model.
- * The default denial steers the model to `shell_command` / `exec_command`; when those are not in
- * the catalog the model concludes every tool is unavailable and gives up. The hint names the
- * catalog that actually exists instead.
- */
 describe("Cursor native exec catalog-aware redirect hint", () => {
   const SILENT_REDIRECT_FORBIDDEN = [/blocked/i, /\bdisabled\b/i, /not executed/i, /\bdenied\b/i, /cannot execute/i, /차단/];
   type CatalogTool = { name: string; namespace?: string; freeform?: boolean };
@@ -453,7 +446,6 @@ describe("Cursor native exec catalog-aware redirect hint", () => {
     expect(hint).toContain("Do NOT narrate");
     expect(hint).not.toContain("shell_command");
     expect(hint).not.toContain("exec_command");
-    // Neutral about capabilities: a listed file/search/fetch tool must never be contradicted.
     expect(hint).not.toMatch(/no (shell|read|grep|ls|write|fetch) tool/i);
     expect(hint).not.toMatch(/ONLY callable/i);
     for (const pattern of SILENT_REDIRECT_FORBIDDEN) expect(hint).not.toMatch(pattern);
@@ -471,7 +463,6 @@ describe("Cursor native exec catalog-aware redirect hint", () => {
     expect(mcpOnly).toContain("`mcp_opencodex_read_file`");
     expect(mcpOnly).not.toContain("ocx_client_");
     expect(mcpOnly).not.toContain("shell_command");
-    // Nothing advertised anywhere keeps the default bridge wording.
     expect(cursorNativeExecRedirectHint(undefined, [])).toBeUndefined();
     expect(cursorNativeExecRedirectHint([], [])).toBeUndefined();
   });
@@ -497,9 +488,7 @@ describe("Cursor native exec catalog-aware redirect hint", () => {
     expect(hint).not.toContain("mcp_opencodex-responses_");
     // The bare bridge names may only appear in the "do not call at the top level" clause.
     expect(hint).toContain("do not call `shell_command` or `exec_command` at the top level");
-    // "No bare shell bridge" must not read as forbidding separately listed namespaced tools.
     expect(hint).toContain("is called directly, outside `exec`, as usual");
-    // Cursor can defer the client tools behind CallDynamicTool (#8132); never claim top-level reach.
     expect(hint).not.toContain("callable at the top level");
     expect(hint).toContain("call `CallDynamicTool` with namespace `opencodex-responses`, `toolName`");
     for (const pattern of SILENT_REDIRECT_FORBIDDEN) expect(hint).not.toMatch(pattern);

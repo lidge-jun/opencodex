@@ -35,7 +35,6 @@ describe("early reset selection", () => {
     jest.useRealTimers();
   });
 
-  /** A prelude, then a connection reset once `gate` opens. */
   function gatedOriginal(gate: Promise<void>, state: { waiting?: () => void; cancels: number; hangCancel?: boolean }) {
     let sent = false;
     return new Response(new ReadableStream<Uint8Array>({
@@ -48,7 +47,6 @@ describe("early reset selection", () => {
       cancel() { state.cancels++; return state.hangCancel ? new Promise<void>(() => {}) : undefined; },
     }, { highWaterMark: 0 }), { headers: originalHeaders });
   }
-  /** A prelude, then a clean close once `gate` opens: the prelude-only EOF this PR recovers. */
   function cleanEofOriginal(gate: Promise<void>, state: { waiting?: () => void }) {
     let sent = false;
     return new Response(new ReadableStream<Uint8Array>({
@@ -172,7 +170,6 @@ describe("early reset selection", () => {
       expect(body).not.toContain("provider-private-detail");
     } else {
       expect(published.status).toBe(503);
-      // HTTP delivery still has the upstream evidence before client projection.
       expect(published.headers.get("x-should-retry")).toBe(directive ? "false" : null);
       expect(JSON.parse(body).error.code).toBe(directive ? undefined : code);
     }
@@ -292,7 +289,6 @@ describe("early reset selection", () => {
     jest.advanceTimersByTime(1);
     const published = await selected;
     order.push("returned");
-    // The owner is bound before the caller can publish the head.
     expect(order).toEqual(["commit:original", "returned"]);
     expect([...published.headers]).toEqual([...new Headers(originalHeaders)]);
     const reader = published.body!.getReader();
@@ -324,7 +320,6 @@ describe("early reset selection", () => {
       async () => { started.resolve(); return pending.promise; },
       { heartbeatIntervalMs: 15_000, inspectionWindowMs: 250, onCommit: (_r, owner) => commits.push(owner) });
     await started.promise;
-    // The original is already dead; only the replacement's own head is outstanding.
     jest.advanceTimersByTime(14_999);
     await flush();
     expect(commits).toEqual([]);
@@ -355,8 +350,6 @@ describe("early reset selection", () => {
 });
 
 describe("deferred response metadata", () => {
-  // A `Response` built from a string closes cleanly, so every case in this block is the
-  // prelude-only EOF path: the strict identity subset applies behind a committed head.
   const baseHeaders = { "content-type": "text/event-stream", "x-request-id": "id-one", "x-codex-turn-state": "turn-one", "x-ratelimit-remaining-requests": "7", "openai-model": "model-one" };
   test.each([
     ["status", { status: 201, headers: baseHeaders }],
@@ -391,7 +384,6 @@ describe("deferred response metadata", () => {
     const result = deferProtocolSafeResetRecovery(original, responseLog,
       async () => new Response(completed, replacementInit), { keepalive: "none" });
     expect(await result.text()).toBe(completed);
-    // The head the client already holds never changes, even when the body behind it does.
     expect([...result.headers]).toEqual([...original.headers]);
   });
 
@@ -756,7 +748,6 @@ describe("ambiguousResendAllowanceFor", () => {
     expect(grant.selfContained).toBe(true);
     expect(grant.claim()).toBe(true);
     expect(grant.claim()).toBe(false);
-    // Both questions were asked at the same ceiling, against the one request-wide counter.
     expect(limits).toEqual([1, 1]);
   });
 

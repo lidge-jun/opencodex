@@ -187,18 +187,7 @@ function hasOnlyOpenAiStrictKeywords(node: Record<string, unknown>, types: Set<s
   return true;
 }
 
-/**
- * Can this schema preserve its object contract under OpenAI strict mode?
- *
- * OpenAI's structured-output strict mode demands exactly that, and rejects anything else with
- * `'required' is required to be supplied and to be an array including every key in properties`.
- * Anthropic has no such rule, so a caller's legal optional field makes an otherwise identical
- * schema a 400 on one vendor and fine on the other.
- *
- * A caller that marks a field optional means it. Rewriting `required` to satisfy strict mode
- * would silently change the contract the caller asked for, so the only honest answer is to stop
- * claiming strict for these schemas -- the schema is still sent and still honoured as guidance.
- */
+/** Can this schema preserve its object contract under OpenAI strict mode? */
 export function satisfiesOpenAiStrictSchema(value: unknown, fineTuned = false): boolean {
   // Callers pass one schema node. Boolean/null/array schemas are outside the documented
   // Structured Outputs subset; schema lists such as anyOf are validated explicitly below.
@@ -236,12 +225,7 @@ export function satisfiesOpenAiStrictSchema(value: unknown, fineTuned = false): 
   const properties = node.properties;
   const objectType = types.has("object");
   if (objectType || Object.hasOwn(node, "properties")) {
-    // An object node must list every property in `required` AND close itself to extras. The
-    // caller's schema is forwarded verbatim -- `isAnthropicOutputSchema` normalizes a CLONE for
-    // its own acceptance check -- so an object that never said `additionalProperties: false`
-    // reaches the wire without it and is refused, however complete its `required` is.
-    // Anthropic's acceptance probe fills a missing/malformed property map on its clone;
-    // that must not certify the unchanged bare object which actually reaches the wire.
+    // An object node must list every property in `required` AND close itself to extras.
     if (!isRecord(properties) || node.additionalProperties !== false) return false;
     // Strict mode also requires `required` to be supplied at all, even for an empty
     // `properties` map, so a missing array is not the same as an empty one.

@@ -30,7 +30,7 @@ export interface ConnectionKeyChange {
   change: "add" | "update" | "remove";
 }
 
-export interface ConnectionRestorePreview {
+interface ConnectionRestorePreview {
   /** `restore` when the switch-off would run; otherwise the refusal or skip it would hit. */
   outcome: string;
   changes: ConnectionKeyChange[];

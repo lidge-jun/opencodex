@@ -1,13 +1,3 @@
-/**
- * Home-only file integration writes under route intent: the dashboard toggle, an integration
- * restore and every Aside profile change. Each is the Home's own decision. Before it writes, a
- * linked Home refuses an unreadable route-intent.json and saves every default its Children inherit
- * (src/routing/home-route-intent.ts), so the write cannot move one. Afterwards, once the Home uses
- * route intent, the result is recorded as a `devices.home` entry so `ocx sync` keeps it; that entry
- * is the Home's own row and never a default a Child inherits. A Home with no link saves no default,
- * and when its route-intent.json cannot be read it records nothing either: `ocx sync` cannot read
- * that file, so it cannot undo the write.
- */
 import { isConfigWriteRefusal } from "../../config/write-refusal";
 import { readConfigDiagnostics } from "../../config";
 import { isRouteClientId, type RouteClientIntent } from "../../link/route-intent";
@@ -70,10 +60,6 @@ export function prepareHomeIntegrationDecision(ctx: ManagementContext, clientId:
   }
 }
 
-/**
- * Runs after a successful write and returns the response to send. A file client's decision is
- * `intent`; Aside's is derived from the profiles the Home owns now.
- */
 export function recordHomeIntegrationDecision(ctx: ManagementContext, clientId: string, success: Response,
   intent?: () => RouteClientIntent): Response {
   try {

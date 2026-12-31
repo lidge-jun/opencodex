@@ -1,9 +1,3 @@
-/**
- * Finish what a record describes (OCP1, 5.4).
- *
- * The driver, the next refresh of the same token and the startup all end an exchange through
- * settleCredentialRecord, so an interrupted exchange and an uninterrupted one follow the same rules.
- */
 import { getConfigDir } from "../../config";
 import { credentialGrant, credentialIdentity } from "./grant";
 import { acquireCredentialLease, CredentialLeaseBusyError, type CredentialLease } from "./lease";
@@ -32,10 +26,6 @@ export function nextGrantOf(record: CredentialRecord): string | null {
   return record.next ? credentialGrant(record.issuer, record.next.refresh) : null;
 }
 
-/**
- * A provider can answer with the credential that is stored already. Its save changes nothing, so no generation shows it.
- * What the answer says about a login still has to be stored. drain.mjs repeats this in holdsAnswer().
- */
 function holds(row: CredentialRow, next: CredentialRecordNext, clearMark: boolean): boolean {
   // A pool account gets a new generation with its request for a login, and the native login has no such mark.
   if (next.needsLogin && (row.store === "codex" || row.store === "auth" && row.needsReauth !== true)) return false;
@@ -48,7 +38,6 @@ function holds(row: CredentialRow, next: CredentialRecordNext, clearMark: boolea
 const rowOf = (rows: readonly CredentialRow[], target: Pick<CredentialRecordTarget, "store" | "provider" | "account">): CredentialRow | undefined =>
   rows.find(entry => entry.store === target.store && entry.provider === target.provider && entry.account === target.account);
 
-/** The account that a Claude answer proved. Other answers were checked before, or name none. */
 function answeredIdentity({ issuer, next }: CredentialRecord): string | undefined {
   const uuid = issuer === credentialProviderPolicy("anthropic").issuer
     ? (next?.extra?.anthropicIdentity as { accountUuid?: unknown } | undefined)?.accountUuid : undefined;
@@ -82,20 +71,12 @@ async function saveByStore(stores: CredentialStores, updates: CredentialRowUpdat
   }
 }
 
-/**
- * The result was used up before every target had it. A target of the same record and identity that
- * already moved on can lend its current credential. Nothing else may be written.
- */
 function lentCredential(record: CredentialRecord, spentNext: string, rows: readonly CredentialRow[], home: string) {
   const current = credentialGrantSuccessor(spentNext, home);
   if (current === null) return undefined;
   return inspect(record, rows).map(entry => entry.row).find(row => row?.identity !== undefined && row.grant === current);
 }
 
-/**
- * Nobody knows how this exchange ended, but the vendor's own login has moved on to another token. That is the
- * proven new token for the other rows of the same account (OCP1, 5.6).
- */
 function vendorSuccessor(record: CredentialRecord, rows: readonly CredentialRow[], home: string): CredentialRecord | undefined {
   const targets = inspect(record, rows);
   const vendor = targets.find(entry => entry.row?.store === "native")?.row;
@@ -105,16 +86,11 @@ function vendorSuccessor(record: CredentialRecord, rows: readonly CredentialRow[
     targets: record.targets.filter((_, index) => targets[index]!.row?.identity === vendor.identity) };
 }
 
-/** The token of a vendor CLI was sent for this row, which holds another one, and nobody knows the result. */
 export function standsBehind(record: CredentialRecord, row: CredentialRow): boolean {
   return record.state !== "rotated" && record.targets.some(target => target.heldGrant === row.grant && target.store === row.store
     && target.provider === row.provider && target.account === row.account && target.loginId === row.loginId);
 }
 
-/**
- * The token of a vendor CLI was sent for a row that holds another one, and nobody knows the result. The stored
- * token was refused or replaced before, and an older version that tries it goes on to the CLI's token.
- */
 export function retireTokensBehind(record: CredentialRecord, stores: CredentialStores, home: string): void {
   if (record.state === "rotated") return;
   for (const row of stores.rows(record.issuer, credentialRecordStores(record))) if (standsBehind(record, row)) retireCredentialGrant(row.grant, null, home);
@@ -142,13 +118,7 @@ function successorGone(record: CredentialRecord, home: string, seen = new Set<st
   return following.record.state === "unknown" || (following.record.next?.unverified === true && successorGone(following.record, home, seen));
 }
 
-/**
- * Nobody checked yet whose token the answer holds. It stays in the record, and no row gets it. The next refresh of the
- * account finishes the check and stores the result (unverified-successor.ts).
- */
 function settleUnverified(record: CredentialRecord, stores: CredentialStores, home: string): CredentialRecordOutcome {
-  // The provider kept the token in a complete answer, so it is still valid and only this record holds it back. Once the
-  // access token expired, there is nothing left to check, and the token is sent like any other.
   const kept = nextGrantOf(record) === record.baseGrant && !record.next!.partial;
   if (kept && record.next!.expires <= Date.now()) {
     deleteCredentialRecord(record.baseGrant, home);
@@ -157,6 +127,8 @@ function settleUnverified(record: CredentialRecord, stores: CredentialStores, ho
   if (!kept) retireCredentialGrant(record.baseGrant, null, home);
   const rows = stores.rows(record.issuer, credentialRecordStores(record));
   if (rows.some(row => row.grant === record.baseGrant) || inspect(record, rows).some(unsaved)) return "held";
+  // As for a checked token: an entry that cannot be read now may still wait for it.
+  if (stores.hides?.(record.issuer, record.baseGrant, record.targets)) return "held";
   deleteCredentialRecord(record.baseGrant, home);
   return "settled";
 }
@@ -164,7 +136,6 @@ function settleUnverified(record: CredentialRecord, stores: CredentialStores, ho
 export type CredentialRecordOutcome =
   /** Nothing about this token is open any more. */
   | "settled"
-  /** The record stays and blocks the token. */
   | "held";
 
 /** The caller holds the lease of record.baseGrant. Throws when a store is busy; the call can be repeated. */
@@ -210,7 +181,6 @@ export async function settleCredentialRecord(
   if (record.state === "rotated" && usable && targets.some(entry => unsaved(entry) && mayWrite(entry.row!))) throw new CredentialLeaseBusyError();
   const holds = () => rows.map(row => row.grant);
   const states = () => usable ? targets.map(entry => entry.state) : [];
-  // The token of an answer for another account has no other copy, so it stays until the login that led to it is gone.
   const foreign = record.state === "unknown" && record.next !== null;
   const deletable = () => mayDeleteCredentialRecord(record.state, states(), holds(), record.baseGrant, sameToken)
     && !(foreign && rows.some(row => standsBehind(record, row)));
@@ -241,11 +211,9 @@ export async function settleCredentialRecord(
       replaceCredentialRecord(wider, home);
       return late.some(mayWrite) ? await settleCredentialRecord(wider, stores, home) : "held";
     }
-    // Only a login that nothing proves to be the same account still has the token, and no login has the new one. The
-    // record is its only place, so it stays until that login is gone.
+    // Only a login that nothing proves to be the same account has the token, so its record stays until that login is gone.
     if (next !== null && !rows.some(row => row.grant === next) && !isCredentialGrantRetired(next, home)) return "held";
   }
-  // The token of an answer for another account stays in an unknown record, which gives it to nobody.
   const behind = record.targets.filter(target => rows.some(row => standsBehind({ ...record, targets: [target] }, row)));
   replaceCredentialRecord({ ...record, state: "unknown", next: record.state === "rotated" ? null : record.next,
     targets: holders.length > 0 ? [...holders.map(row => credentialRecordTarget(row, record.baseGrant)), ...behind] : record.targets }, home);
@@ -256,7 +224,6 @@ export async function settleCredentialRecord(
 function settleWithoutTargets(record: CredentialRecord, stores: CredentialStores, home: string): CredentialRecordOutcome {
   if (record.state === "rotated") {
     const next = nextGrantOf(record)!;
-    // The token did not change, the login is stored, or the login was stored and has moved on since.
     const done = next === record.baseGrant || isCredentialGrantRetired(next, home) || stores.rows(record.issuer).some(row => row.grant === next);
     if (!done) return "held";
     if (next !== record.baseGrant) retireCredentialGrant(record.baseGrant, next, home);
@@ -303,6 +270,7 @@ async function recoverOnce(stores: CredentialStores, home: string, issuer: strin
         const rows = stores.rows(listed.record.issuer, credentialRecordStores(listed.record)).filter(row => row.grant === grant
           || listed.record.targets.some(target => target.store === row.store && target.provider === row.provider && target.account === row.account));
         legacy = await stores.lockLegacy?.(listed.record.issuer, rows, grant, { waitMs: 0 });
+        legacy?.settle();
         const read = readCredentialRecord(grant, home);
         if (read.kind === "absent") continue;
         if (read.kind === "blocked") { summary.blocked += 1; continue; }

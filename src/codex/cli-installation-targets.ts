@@ -2,19 +2,16 @@ import { win32 } from "node:path";
 import { SHIM_MARKER } from "./shim-templates";
 import type { CodexCliInstallationIdentityInput } from "./cli-installation-identity";
 
-/**
- * The proof-captured launcher snapshot used to identify the selected candidate.
- * Every field is optional because older launchers and direct Bun/source runs
- * supply no snapshot at all; derivation fails closed rather than reading the
- * ambient environment.
- */
+// The proof-captured launcher snapshot used to identify the selected candidate. Every field is
+// optional because older launchers and direct Bun/source runs supply no snapshot at all; derivation
+// fails closed rather than reading the ambient environment.
 export interface CodexCliInstallationSnapshot {
   readonly codexCliPath?: string | null;
   readonly path?: string | null;
   readonly pathExt?: string | null;
 }
 
-export type CodexCliInstallationTargetRefusal =
+type CodexCliInstallationTargetRefusal =
   | "unsupported_platform"
   | "candidate_unavailable"
   | "unsupported_layout"
@@ -24,7 +21,7 @@ export type CodexCliInstallationTargetDerivation =
   | { readonly kind: "derived"; readonly input: CodexCliInstallationIdentityInput }
   | { readonly kind: "unavailable"; readonly reason: CodexCliInstallationTargetRefusal };
 
-export interface CodexCliInstallationTargetDeps {
+interface CodexCliInstallationTargetDeps {
   readonly platform?: NodeJS.Platform;
   /** `refused` means the probe could not decide; a PATH scan must stop rather than
    *  attest a later candidate that the real launcher would never reach. */
@@ -38,12 +35,6 @@ const DEFAULT_PATH_EXT = ".COM;.EXE;.BAT;.CMD;.PS1";
 const SHIM_PROBE_BYTES = 8 * 1024;
 const CODEX_PACKAGE_SUFFIX = "\\node_modules\\@openai\\codex\\bin\\codex.js";
 
-/**
- * First match wins, mirroring PATH resolution: directories in order, and within
- * each directory every PATHEXT suffix in order (or the exact name when it
- * already carries an extension). Skipping a hit to keep scanning would attest
- * something other than the launcher that actually resolves.
- */
 async function scanPath(
   name: string,
   pathValue: string | null | undefined,

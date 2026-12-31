@@ -2,18 +2,7 @@
  * Derived from rsvedant/opencode-windsurf-auth (src/cloud-direct/), MIT licensed,
  * Copyright (c) 2026 Vedant. The full notice is in ./index.ts.
  */
-/**
- * `exa.codeium_common_pb.Metadata` proto builder.
- *
- * Field numbers come from src/plugin/discovery.ts (which reads the bundled
- * extension.js for live numbers). For cloud-direct we hard-code the canonical
- * set of fields the LS always populates — the IDE-extracted dynamic numbers
- * would help if Windsurf renumbers, but we don't have a way to refresh those
- * without the bundled extension.js path being present.
- *
- * Captured from real LS upstream traffic via mitm reverse-proxy. See
- * docs/CLOUD_DIRECT.md → "The exact captured request body (annotated)".
- */
+/** `exa.codeium_common_pb.Metadata` proto builder. */
 
 import {
   encodeMessage,
@@ -23,36 +12,16 @@ import {
 } from './wire.js';
 import { randomBytes } from 'node:crypto';
 
-/**
- * extension_version + ide_version sent to the cloud. It MUST be a string the
- * cloud recognizes as a real client release: an unknown version comes back as
- * an opaque "an internal error occurred", with no hint that the version is what
- * it objected to.
- *
- * Pinned to the version the shipped desktop client reports
- * (`product.json` -> `windsurfVersion`) rather than to anything of ours. The
- * previous pin of "2.0.0" predates the Devin rebrand and no longer chats.
- * `OPENCODEX_DEVIN_CLIENT_VERSION` overrides it, which is the escape hatch when
- * Cognition retires a version before this constant is updated.
- */
+/** extension_version + ide_version sent to the cloud. */
 const WINDSURF_VERSION_STRING = process.env.OPENCODEX_DEVIN_CLIENT_VERSION?.trim() || '3.9.19';
 
-/**
- * Identity the hosted chat RPC expects, which is not the desktop client's.
- * GetChatMessage is calibrated against a different client name and version, and
- * sending the IDE's own strings is one of the ways the request comes back as an
- * opaque "an internal error occurred".
- */
+/** Identity the hosted chat RPC expects, which is not the desktop client's. */
 const CLOUD_CHAT_CLIENT_NAME = 'chisel';
 const CLOUD_CHAT_CLIENT_VERSION = process.env.OPENCODEX_DEVIN_CHAT_CLIENT_VERSION?.trim() || '2026.8.18';
 const CLOUD_CHAT_OS = 'windows';
 
-/**
- * Metadata #31 is a device fingerprint, and the server checks its shape rather
- * than its value: 732 hex characters (366 bytes). Anything shorter — including
- * absent — is rejected with the same opaque internal error, and a fresh random
- * value per request is accepted, so nothing here identifies the machine.
- */
+// Metadata #31 is a device fingerprint, and the server checks its shape rather than its value: 732 hex
+// characters (366 bytes).
 const DEVICE_FINGERPRINT_BYTES = 366;
 
 /** Prefix every Cognition session key carries in `Metadata.api_key`. */
@@ -62,19 +31,10 @@ const DEVIN_SESSION_TOKEN_PREFIX = 'devin-session-token$';
 const BARE_JWT_PATTERN = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*$/;
 
 /**
- * Restore the `devin-session-token$` prefix on a bare JWT.
- *
- * Cognition reads `Metadata.api_key` as a prefixed session token. A key that
- * arrives without the prefix — a JWT pasted into `apiKey` by hand, or one
- * copied out of the CLI's file without its prefix — is sent verbatim and comes
- * back as an opaque `permission_denied`, which reads as a revoked account
- * rather than as a malformed credential.
- *
- * Only a bare JWT is reshaped. The other key formats this field has carried are
- * not JWTs and must pass through untouched: a Codeium-classic bare UUID, an
- * `sk-ws-01-…` Windsurf key, and a `cog_…` session key would all break if they
- * were prefixed. Anything already containing `$` is left alone for the same
- * reason.
+ * Restore the `devin-session-token$` prefix on a bare JWT. A key that arrives without the prefix — a
+ * JWT pasted into `apiKey` by hand, or one copied out of the CLI's file without its prefix — is sent
+ * verbatim and comes back as an opaque `permission_denied`, which reads as a revoked account rather
+ * than as a malformed credential.
  */
 export function normalizeDevinSessionToken(apiKey: string): string {
   const trimmed = apiKey.trim();
@@ -82,13 +42,10 @@ export function normalizeDevinSessionToken(apiKey: string): string {
   return BARE_JWT_PATTERN.test(trimmed) ? `${DEVIN_SESSION_TOKEN_PREFIX}${trimmed}` : apiKey;
 }
 
-export interface MetadataInput {
+interface MetadataInput {
   /** Persistent api_key from OAuth (`devin-session-token$<JWT>`). */
   apiKey: string;
-  /**
-   * Fresh user_jwt from GetUserJwt. The catalog RPC uses it; the hosted chat
-   * path does not need it and only sends it when an operator opts in.
-   */
+  /** Fresh user_jwt from GetUserJwt. */
   userJwt?: string;
   /** UUID — one per opencode session is fine. */
   sessionId: string;
@@ -100,16 +57,7 @@ export interface MetadataInput {
   windsurfVersion?: string;
   /** Optional override for the host OS string. */
   osName?: string;
-  /**
-   * Emit the exact field set the hosted chat RPC accepts.
-   *
-   * GetChatMessage validates this message far more strictly than
-   * GetCascadeModelConfigs does, which is why the catalog has always worked
-   * while chat did not. The shape is seven identity fields, the optional
-   * user_jwt, and the fingerprint — the telemetry fields this module otherwise
-   * sends (request_id, session_id, ls_timestamp, trigger_id, plan_name,
-   * ide_type) are not part of it.
-   */
+  /** Emit the exact field set the hosted chat RPC accepts. */
   cloudChatShape?: boolean;
   /** Override for Metadata #31; a random fingerprint is generated when absent. */
   deviceHex?: string;

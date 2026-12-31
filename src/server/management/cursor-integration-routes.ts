@@ -16,14 +16,14 @@ import { buildCursorLocalInstallerHint, type CursorLocalInstallerHint } from "..
 import { loadCursorEffortTable } from "../../integrations/cursor-effort-table";
 import { configuredApiAuthToken, isApiAuthRequired, jsonResponse } from "../auth-cors";
 import { localInferenceDestination } from "../../lib/local-destinations";
-import { fetchAllModels } from "./shared";
+import { fetchAllModels } from "./model-discovery";
 import { predictCursorEffort } from "../models-capabilities";
 import { expandCursorEffortRow, knownEffortRowIds } from "../effort-row";
 import type { ManagementContext } from "./context";
 import { unifiedIntegrationState, type UnifiedIntegrationState } from "../../integrations/unified-state";
 
-export const CURSOR_GATEWAY_PLACEHOLDER_KEY = "opencodex-loopback";
-export const CURSOR_GUIDE_URL = "https://lidge-jun.github.io/opencodex/guides/cursor-private-inference/";
+const CURSOR_GATEWAY_PLACEHOLDER_KEY = "opencodex-loopback";
+const CURSOR_GUIDE_URL = "https://lidge-jun.github.io/opencodex/guides/cursor-private-inference/";
 
 export interface CursorIntegrationStatus {
   state?: UnifiedIntegrationState;

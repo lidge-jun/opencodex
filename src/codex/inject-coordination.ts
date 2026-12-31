@@ -1,9 +1,3 @@
-/**
- * Coordination helpers for the native Codex write section.
- *
- * Split out of `inject.ts` so the injection function keeps reading as the
- * sequence it is, rather than doubling in length around the lock.
- */
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 
@@ -33,23 +27,7 @@ import { clientWriteRefusal } from "../features/kill-switches";
 /** Bounded so a stuck holder cannot wedge `ocx start` indefinitely. */
 export const DEFAULT_INJECT_LOCK_TIMEOUT_MS = 5_000;
 
-/**
- * Can this home be coordinated at all, decided BEFORE any lock attempt?
- *
- * The order matters and is not stylistic. `assertInitialStateCanBeCreated`
- * refuses to create the first coordinator row while native routing residue
- * exists (`transition-state.ts:268-280`) — correctly, because installing
- * `{0,null}` over routed bytes would erase the only evidence that an
- * interrupted transition needs salvage. But "already routed, no coordinator
- * row" is the state of every install predating this substrate, so a "try the
- * lock, fall back on refusal" shape would attempt acquisition on the entire
- * installed base. Deciding first means that refusal path is never entered.
- *
- * `legacy-uncoordinated` is a temporary boundary, not a design: the
- * compatibility-adoption contract (`005_contract.md:709-779`) records an
- * existing routed home into the coordinator, and once that lands this branch
- * narrows to homes not yet adopted.
- */
+/** Can this home be coordinated at all, decided BEFORE any lock attempt? */
 export type CodexWriteCoordinationEligibility =
   | { kind: "coordinated" }
   | { kind: "adopt" }
@@ -89,17 +67,7 @@ export function codexWriteCoordinationEligibility(deps: {
     return { kind: "refused", reason: `the coordinator path could not be resolved: ${String(error)}` };
   }
 
-  // Every existing coordinator remains authoritative unless it is proven to be
-  // an old, immutable SQLite-empty remnant. The age gate is part of that proof:
-  // a live creator exposes the same zero-byte pathname briefly before taking N,
-  // and sending that fresh file down the legacy path would bypass its lock.
-  // Non-empty, fresh, unsafe, changed, unversioned, and rowless files therefore
-  // stay coordinated and are validated/refused by the transaction owner.
-  //
-  // We do NOT initialize or adopt it here. Clean homes still enter the
-  // coordinated path, whose SQLite transaction safely initializes it. Routed
-  // or indeterminate legacy homes keep the same uncoordinated compatibility
-  // boundary they would have had if the remnant pathname were absent.
+  // We do NOT initialize or adopt it here.
   if (coordinatorExists && !coordinatorIsStableZeroByte) return { kind: "coordinated" };
 
   const record = deps.integrationRecord();
@@ -110,21 +78,7 @@ export function codexWriteCoordinationEligibility(deps: {
   const residue = deps.residue();
   if (residue.kind === "clean") return { kind: "coordinated" };
   if (residue.kind === "residue" && !coordinatorIsStableZeroByte) return { kind: "adopt" };
-  /*
-   * Everything else keeps the path it has always had.
-   *
-   * `residue` is a pre-substrate routed home; `indeterminate` means the
-   * classifier could not read what is there — a profile it cannot parse, for
-   * instance, which is an ordinary re-injection over an older file rather than
-   * a hazard.
-   *
-   * Neither may CREATE a coordinator row: doing that over unclassified or
-   * routed bytes would erase the evidence an interrupted transition needs. But
-   * refusing the injection outright, which an earlier draft of this function
-   * did for `indeterminate`, breaks re-injection on homes that work today —
-   * caught by the shipped restore tests rather than by review. Declining to
-   * coordinate is the correct scope of the refusal; declining to write is not.
-   */
+  // Everything else keeps the path it has always had.
   return {
     kind: "legacy-uncoordinated",
     reason: coordinatorIsStableZeroByte
@@ -190,47 +144,15 @@ export function captureCodexPreImages(): CodexPreImages {
   };
 }
 
-/** The profile bytes one injection published, set just before it writes them. */
+/** The profile bytes one injection published, set as soon as they are in place. */
 export interface CodexProfilePublish { published?: string }
 
-/**
- * How many transactions of evidence the ledger keeps.
- *
- * Each transaction appends three entries, and a `present` baseline embeds the artifact's exact
- * bytes as base64 — a 25 KB `config.toml` is ~34 KB per entry, so roughly 100 KB per transaction.
- * A machine that syncs on every start would grow this file without limit, and it is re-read and
- * re-serialized on every append, so the cost is quadratic rather than merely large.
- *
- * A ledger is evidence, not an archive. The most recent transactions are the ones anyone
- * diagnoses against, so the window keeps those and drops the oldest.
- */
+/** How many transactions of evidence the ledger keeps. */
 export const CODEX_PROVENANCE_MAX_TRANSACTIONS = 16;
 
-/**
- * How many serialized bytes of evidence the ledger keeps.
- *
- * The transaction window alone bounds the ledger only if each transaction is small, and a
- * baseline embeds the artifact's exact bytes. Those artifacts sit outside this proxy's trust
- * boundary: a native `config.toml` grown to hundreds of megabytes is copied into the record as
- * base64 and re-serialized on every append, so a single oversized file turns a 16-transaction
- * window into a multi-gigabyte write.
- *
- * The size is derived from the window above rather than picked: the 25 KB `config.toml` that
- * comment describes measures 100.8 KiB per transaction, so a full 16-transaction window is
- * 1.58 MiB. 4 MiB leaves that ordinary window untouched with room to spare while still refusing
- * the pathological case, and a regression test pins the ordinary window so the two cannot drift
- * apart silently.
- */
+/** How many serialized bytes of evidence the ledger keeps. */
 export const CODEX_PROVENANCE_MAX_BYTES = 4 * 1024 * 1024;
 
-/**
- * Measure the representation the integration-record writer actually emits.
- *
- * The minimal wrapper reproduces the final indentation depth of `provenance.entries`, including
- * structured unknown extension fields preserved from older records. Its fixed wrapper makes this
- * slightly conservative as a ledger-only ceiling, which is preferable to admitting an entry that
- * expands past the limit when `JSON.stringify(record, null, 2)` writes it.
- */
 function serializedProvenanceBytes(
   entries: readonly CodexProvenanceEntry[],
   ledger: CodexProvenanceLedger | undefined,
@@ -258,19 +180,7 @@ function provenancePostImage(path: string): string | null {
   }
 }
 
-/**
- * Keep the newest transactions that fit both the transaction window and the byte ceiling, whole.
- *
- * Trimming by ENTRY count would cut a transaction in half and leave evidence that says a
- * transaction touched two artifacts when it touched three — worse than dropping it outright,
- * because a partial record still reads as complete. Order is preserved; only whole transactions
- * are removed.
- *
- * The byte ceiling applies the same rule: a transaction that does not fit is omitted whole,
- * including the newest one — a record silently truncated to fit would be read as a faithful
- * pre-image. An oversized transaction is skipped rather than ending the scan, so one pathological
- * artifact cannot erase the smaller transactions that still fit and are still diagnosable.
- */
+/** Keep the newest transactions that fit both the transaction window and the byte ceiling, whole. */
 export function boundProvenanceEntries(
   entries: readonly CodexProvenanceEntry[],
   maxTransactions = CODEX_PROVENANCE_MAX_TRANSACTIONS,
@@ -365,17 +275,6 @@ export function recordCodexNativeTransactionProvenance(
   });
 }
 
-/**
- * Put back exactly what was there, and report honestly when that fails.
- *
- * Every surface is attempted even after one fails: a second failure is worth
- * knowing about, and stopping early would leave more unrestored than necessary.
- *
- * `profilePublish`, when given, limits the profile surface to bytes this
- * operation wrote: it is reverted only if `published` is set and the file still
- * holds exactly those bytes. A refusal before the publish, or a profile another
- * writer replaced since, is left as it is.
- */
 let afterCompensationDecisionForTests: ((surface: string) => void) | undefined;
 /** Test seam: runs after compensation decided a surface must be restored and before it publishes. */
 export function setAfterCompensationDecisionForTests(hook: typeof afterCompensationDecisionForTests): void {
@@ -392,16 +291,9 @@ export function restoreCodexPreImages(
     ["profile", CODEX_PROFILE_PATH, pre.profile],
     ["journal", JOURNAL_PATH, pre.journal],
   ];
-  /*
-   * What a surface needs. One already holding its preimage needs nothing, and must not be made to
-   * pass a destination check: a foreign atomic rename of config.toml would otherwise fail the
-   * untouched profile and journal too. With a held lock (every injection and restore section),
-   * config.toml is reverted only when this section published it and it still holds that
-   * publication; any other bytes there belong to another writer. A direct call without a held lock
-   * has no publication record and keeps the unconditional config restore it always had.
-   */
-  // Returns the bytes the decision was made on (undefined when unreadable), so the restore can
-  // refuse when the file changed after it was judged to be OpenCodex's.
+  // What a surface needs. One already holding its preimage needs nothing, and must not be made to
+  // pass a destination check: a foreign atomic rename of config.toml would otherwise fail the
+  // untouched profile and journal too.
   type Decision = readonly ["skip" | "foreign" | "restore", (string | null)?];
   const decide = (name: string, path: string, bytes: string | null, held: LockHandle | undefined): Decision => {
     let current: string | null;
@@ -425,7 +317,6 @@ export function restoreCodexPreImages(
   const locked = withConfigWriteLockHeld(CODEX_CONFIG_PATH, heldConfigWriteLock, held => {
   const unrestored: string[] = [];
   for (const [name, path, bytes] of surfaces) {
-    // The current journal remains recovery authority until both artifacts are restored.
     if (name === "journal" && unrestored.length > 0) { unrestored.push(name); continue; }
     try {
       const [need, decided] = decide(name, path, bytes, heldConfigWriteLock === undefined ? undefined : held);
@@ -439,7 +330,6 @@ export function restoreCodexPreImages(
         continue;
       }
       publishCodexArtifact(path, held, replaceIfUnchanged(decided, bytes));
-      // The config.toml that this injection made is gone again, and its record has to say so.
       if (name === "config" && bytes === null) codexConfigProgress(held, "")?.landed();
     } catch {
       unrestored.push(name);
@@ -480,14 +370,7 @@ export function buildInjectWitness(
   );
 }
 
-/**
- * The under-lock re-read.
- *
- * The candidate bytes are fixed — they were computed before acquisition and do
- * not change — so what is re-read is the EVIDENCE: the native input on disk, the
- * journal, the generation from the open transaction. A comparison that copied
- * those forward would match itself and prove nothing.
- */
+/** The under-lock re-read. */
 export function recomputeInjectWitness(options: {
   candidate: CodexWriteCandidate;
   canonicalTargets: CodexWriteEvidence["canonicalTargets"];

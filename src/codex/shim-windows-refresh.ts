@@ -73,7 +73,6 @@ function createExclusive(path: string, content: string): HeldFile {
   }
 }
 
-/** Open the regular file at `path` without following a link and confirm the entry is the opened file. */
 function holdExisting(path: string): HeldFile | null {
   const entry = entryIdentity(path);
   if (!entry || entry.link) return null;
@@ -87,17 +86,10 @@ function holdExisting(path: string): HeldFile | null {
     const identity: EntryIdentity = { dev: stat.dev, ino: stat.ino, link: false };
     if (stat.isFile() && same(identity, entry) && entryIs(path, identity)) return { fd, identity };
   } catch { /* unreadable descriptor: treated like a mismatch */ }
-  // Every unsuccessful path releases the descriptor; the caller then hands the moved file back.
   try { closeSync(fd); } catch { /* already closed */ }
   return null;
 }
 
-/**
- * Hard-link `source` onto the empty `destination` and keep the result only if the published entry
- * is exactly `expected`. If `source` was swapped (for another file or a link) between the caller's
- * check and the link, the entry this call created is withdrawn; an entry that matches neither the
- * source nor its target belongs to an independent later publisher and stays.
- */
 function linkExpected(source: string, destination: string, expected: EntryIdentity): "published" | "occupied" | "refused" {
   try {
     linkSync(source, destination);
@@ -112,7 +104,6 @@ function linkExpected(source: string, destination: string, expected: EntryIdenti
   return "refused";
 }
 
-/** Whether `directory` supports hard links, proven with a throwaway pair before anything is displaced. */
 function hardLinksWork(directory: string): boolean {
   const probe = join(directory, `.ocx-link-probe-${randomUUID()}`);
   const linked = `${probe}-linked`;
@@ -159,11 +150,6 @@ export function refreshObsoleteWindowsShim(
   const discard = (path: string, held: HeldFile | null): void => {
     if (held && entryIs(path, held.identity)) { try { unlinkSync(path); } catch { /* already gone, or the directory moved */ } }
   };
-  /**
-   * Put the moved wrapper back only onto an empty path, and only while the aside is still it. If the
-   * link fails (hard links became unavailable mid-refresh), an identity-checked rename keeps the
-   * launcher from staying missing.
-   */
   const restoreAside = (): void => {
     if (!moved || existsSync(wrapperPath) || !entryIs(aside, moved.identity)) return;
     if (linkExpected(aside, wrapperPath, moved.identity) === "published") { discard(aside, moved); return; }
@@ -227,16 +213,11 @@ export function isInvokedFromWindowsCmdShim(env: Readonly<Record<string, string 
 }
 
 /** True for Windows batch wrappers (`codex.cmd` / `codex.bat`) whose file `cmd.exe` re-reads by byte offset. */
-export function isWindowsBatchShimPath(path: string): boolean {
+function isWindowsBatchShimPath(path: string): boolean {
   const ext = extname(path).toLowerCase();
   return ext === ".cmd" || ext === ".bat";
 }
 
-/**
- * Exclude batch wrappers (`codex.cmd`/`codex.bat`) from an automatic refresh when this process
- * was launched by `codex.cmd` itself, while keeping non-batch siblings (such as `codex.ps1`)
- * eligible for safe refresh.
- */
 export function partitionObsoleteWindowsShimsForRefresh(
   obsolete: ReadonlyMap<string, StableShimPathProbe>,
   env: Readonly<Record<string, string | undefined>> = process.env,

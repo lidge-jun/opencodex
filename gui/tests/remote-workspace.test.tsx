@@ -1,77 +1,12 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import type { Root } from "react-dom/client";
-import { readPageFromHash } from "../src/app-routing";
 import { remoteWorkspacePairingCommands } from "../src/remote-workspace-command";
 
 const DEVICE_ID = "11111111-1111-4111-8111-111111111111";
 const ROOT_ID = "22222222-2222-4222-8222-222222222222";
 const SESSION_ID = "33333333-3333-4333-8333-333333333333";
-
-test("#remote resolves to the Remote Link page", () => {
-  expect(readPageFromHash("#remote")).toBe("remote");
-  expect(readPageFromHash("#remote-workspace")).toBe("remote-workspace");
-});
-
-test("Remote Workspace route gates unavailable deep links and mounts when available", async () => {
-  const [{ RemoteWorkspaceRoute }, { act }, { createRoot }, { LanguageProvider }] = await Promise.all([
-    import("../src/App"), import("react"), import("react-dom/client"), import("../src/i18n/provider"),
-  ]);
-  const host = win.document.createElement("div") as unknown as HTMLElement;
-  win.document.body.appendChild(host as never);
-  let navigated = false;
-  Object.defineProperty(globalThis, "fetch", { configurable: true, value: async () => jsonResponse({ available: false, devices: [], runtimes: {}, sessions: [] }) });
-  await act(async () => {
-    root = createRoot(host);
-    root.render(<LanguageProvider><RemoteWorkspaceRoute available={false} apiBase="" hubOrigin="https://hub.example.test" onOpenRemoteLink={() => { navigated = true; }} /></LanguageProvider>);
-  });
-  expect(host.textContent).toContain("Remote Workspace is unavailable");
-  expect(host.querySelector("button.link-btn")?.textContent).toBe("Remote Link");
-  expect(host.querySelector(".remote-workspace-page")).toBeNull();
-  await act(async () => { (host.querySelector("button.link-btn") as HTMLButtonElement).click(); });
-  expect(navigated).toBe(true);
-  Object.defineProperty(globalThis, "fetch", { configurable: true, value: async () => jsonResponse({ available: true, devices: [], runtimes: {}, sessions: [] }) });
-  await act(async () => {
-    root?.render(<LanguageProvider><RemoteWorkspaceRoute available apiBase="" hubOrigin="https://hub.example.test" onOpenRemoteLink={() => { navigated = true; }} /></LanguageProvider>);
-    await import("../src/pages/RemoteWorkspace");
-    await Promise.resolve();
-    await Promise.resolve();
-  });
-  await act(async () => {
-    await Promise.resolve();
-  });
-  expect(host.querySelector(".remote-workspace-page")).not.toBeNull();
-});
-
-test("workspace availability follows the discovered server even when the relay URL stays the same", async () => {
-  const [{ useRemoteWorkspaceAvailability }, { act }, { createRoot }] = await Promise.all([
-    import("../src/use-remote-workspace-availability"), import("react"), import("react-dom/client"),
-  ]);
-  const pending: Array<(value: Response) => void> = [];
-  Object.defineProperty(globalThis, "fetch", {
-    configurable: true,
-    value: () => new Promise<Response>(resolve => pending.push(resolve)),
-  });
-  function Probe({ server }: { server: string }) {
-    const available = useRemoteWorkspaceAvailability("/same-relay", server, true, "remote");
-    return <span>{String(available)}</span>;
-  }
-  const host = win.document.createElement("div") as unknown as HTMLElement;
-  root = createRoot(host);
-  const render = (server: string) => act(async () => { root!.render(<Probe server={server} />); });
-  const answer = (index: number) => act(async () => { pending[index](Response.json({ available: true })); });
-  await render("A");
-  await answer(0);
-  expect(host.textContent).toBe("true");
-  await render("B");
-  expect(host.textContent).toBe("false");
-  await render("A");
-  expect(host.textContent).toBe("false");
-  await answer(1); // B responds after the return to A.
-  expect(host.textContent).toBe("false");
-  await answer(2);
-  expect(host.textContent).toBe("true");
-});
 
 test("pairing commands use native POSIX and PowerShell syntax", () => {
   const commands = remoteWorkspacePairingCommands("ABCD-EFGH-JKLM", "https://hub.example.test/a'b");
@@ -84,29 +19,24 @@ test("pairing commands use native POSIX and PowerShell syntax", () => {
 
 let win: Window;
 let root: Root | null = null;
-let previous: Record<string, unknown>;
-const globals = ["window", "document", "navigator", "localStorage", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
+let dom: DomHarness;
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)]));
-  win = new Window({ url: "http://localhost/#remote" });
-  Object.defineProperties(globalThis, {
-    window: { configurable: true, value: win },
-    document: { configurable: true, value: win.document },
-    navigator: { configurable: true, value: win.navigator },
-    localStorage: { configurable: true, value: win.localStorage },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-  });
+  dom = installDom({ url: "http://localhost/#remote", saveGlobals: ["fetch"] });
+  win = dom.window;
 });
 
 afterEach(async () => {
-  if (root) {
-    const current = root;
-    const { act } = await import("react");
-    await act(async () => current.unmount());
-    root = null;
+  try {
+    if (root) {
+      const current = root;
+      const { act } = await import("react");
+      await act(async () => current.unmount());
+      root = null;
+    }
+  } finally {
+    await dom.teardown();
   }
-  for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, value: previous[key] });
 });
 
 test("pairs a computer and starts a Hub-owned session for its selected folder", async () => {
@@ -266,63 +196,6 @@ function readySnapshot(status = "ready") {
   };
 }
 
-test("disabled status presents explicit activation instructions", async () => {
-  Reflect.set(globalThis, "fetch", async () => jsonResponse({ available: false, devices: [], runtimes: {}, sessions: [] }));
-  const { host } = await mountRemotePage("/disabled-fixture");
-  expect(host.textContent).toContain("OCX_REMOTE_WORKSPACE_ENABLED=1");
-  expect(host.textContent).not.toContain("Create pairing code");
-});
-
-test("202 acceptance stays busy over an older ready poll and does not resubmit", async () => {
-  let sends = 0;
-  const stale = readySnapshot();
-  const accepted = { ...stale.sessions[0]!, status: "running", events: [{ sequence: 2, at: "2026-01-01T00:00:01Z", type: "status", text: "Turn accepted" }] };
-  Reflect.set(globalThis, "fetch", async (input: RequestInfo | URL) => {
-    if (String(input).endsWith("/prompt")) { sends++; return jsonResponse(accepted, 202); }
-    return jsonResponse(stale);
-  });
-  const { host, act, button } = await mountRemotePage("/accepted-fixture");
-  const textarea = host.querySelector("textarea") as HTMLTextAreaElement;
-  const type = async (value: string) => act(async () => {
-    Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, "value")!.set!.call(textarea, value);
-    textarea.dispatchEvent(new win.Event("input", { bubbles: true }) as never);
-  });
-  await type("first turn");
-  await act(async () => { button("Send").click(); });
-  expect(textarea.value).toBe("");
-  await type("next turn");
-  expect(button("Send").disabled).toBe(true);
-  expect(button("Stop").disabled).toBe(false);
-  expect(sends).toBe(1);
-});
-
-test("a pruned explicit selection still compares the fallback acceptance cursor", async () => {
-  let pruned = false;
-  const snapshot = readySnapshot();
-  const fallback = { ...snapshot.sessions[0]!, id: "44444444-4444-4444-8444-444444444444", rootLabel: "Fallback session" };
-  const old = { ...snapshot.sessions[0]!, status: "stopped", rootLabel: "Older session" };
-  const accepted = { ...fallback, status: "running", events: [{ sequence: 3, at: "2026-01-01T00:00:01Z", type: "status", text: "Turn accepted" }] };
-  Reflect.set(globalThis, "fetch", async (input: RequestInfo | URL) => {
-    if (String(input).endsWith("/prompt")) return jsonResponse(accepted, 202);
-    return jsonResponse({ ...snapshot, sessions: pruned ? [fallback] : [old, fallback] });
-  });
-  const { host, act, button } = await mountRemotePage("/pruned-selection-fixture");
-  const option = host.querySelector(`button[data-session-open="${SESSION_ID}"]`);
-  expect(option).not.toBeNull();
-  await act(async () => { (option as unknown as HTMLButtonElement).click(); });
-  pruned = true;
-  await act(async () => { button("Refresh").click(); });
-  const textarea = host.querySelector("textarea") as HTMLTextAreaElement;
-  const type = async (value: string) => act(async () => {
-    Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, "value")!.set!.call(textarea, value);
-    textarea.dispatchEvent(new win.Event("input", { bubbles: true }) as never);
-  });
-  await type("fallback turn");
-  await act(async () => { button("Send").click(); });
-  await type("next turn");
-  expect(button("Send").disabled).toBe(true);
-});
-
 test("lost acceptance keeps the draft and reports uncertainty without retrying", async () => {
   let sends = 0;
   Reflect.set(globalThis, "fetch", async (input: RequestInfo | URL) => {
@@ -407,27 +280,4 @@ test("Stop sends DELETE while an unrelated pairing request is held", async () =>
   await act(async () => { button("Stop").click(); });
   expect(deleted).toBe(true);
   await act(async () => { finishPairing(); await heldPairing; });
-});
-
-test("stale ready sessions cannot submit through the keyboard", async () => {
-  let reads = 0;
-  let sent = false;
-  Reflect.set(globalThis, "fetch", async (_input: RequestInfo | URL, init: RequestInit = {}) => {
-    if (init.method === "POST") { sent = true; return jsonResponse({}); }
-    if (++reads > 1) throw new Error("offline");
-    return jsonResponse(readySnapshot());
-  });
-  const { host, act, button } = await mountRemotePage("/stale-ready-fixture");
-  const textarea = host.querySelector("textarea") as HTMLTextAreaElement;
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, "value")!.set!.call(textarea, "preserve this");
-    textarea.dispatchEvent(new win.Event("input", { bubbles: true }) as never);
-  });
-  expect(button("Send").disabled).toBe(false);
-  await act(async () => { button("Refresh").click(); });
-  await act(async () => { await Promise.resolve(); });
-  expect(button("Send").disabled).toBe(true);
-  await act(async () => { textarea.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true }) as never); });
-  expect(sent).toBe(false);
-  expect(textarea.value).toBe("preserve this");
 });

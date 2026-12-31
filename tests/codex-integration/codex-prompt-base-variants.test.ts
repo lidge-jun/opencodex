@@ -52,14 +52,11 @@ describe("base variant selection", () => {
   test("a fresh install reports the default, with no variants", () => {
     const paths = fixture("model = \"x\"\n");
     const snap = readPromptLayers(paths);
-    // The default is the ABSENCE of the key, so there is nothing stored for it.
     expect(snap.baseSelection).toEqual({ kind: "default" });
     expect(snap.baseVariants).toEqual([]);
   });
 
   test("a hand-set key reads as external, NOT as default", () => {
-    // The blocker the plan audit found. Reporting this as "default" would tell the
-    // user Codex is using its own base prompt while it is in fact replaced.
     const paths = fixture("model_instructions_file = \"/etc/somebody-elses.md\"\n");
     expect(readPromptLayers(paths).baseSelection).toEqual({
       kind: "external",
@@ -111,22 +108,16 @@ describe("base variant selection", () => {
     // The file is TOML, so Windows backslashes appear in an encoded basic-string
     // literal rather than as the raw filesystem path.
     expect(withVariant).toContain(`model_instructions_file = ${JSON.stringify(selectedPath)}`);
-    // Assert the decoded behavior separately from its on-disk representation.
     expect(readPromptLayers(paths).baseSelection).toEqual({ kind: "variant", id });
 
     expect(selectBaseVariant({ kind: "default" }, rev(paths), paths).ok).toBe(true);
-    // Removed, not emptied: model_instructions_file = "" is a path Codex would try
-    // to read, which is not the same as an absent setting.
     expect(read(paths.configPath)!).not.toContain("model_instructions_file");
     expect(readPromptLayers(paths).baseSelection).toEqual({ kind: "default" });
-    // The user's own key survived the round trip.
     expect(read(paths.configPath)!).toContain("model = \"x\"");
   });
 
   test("the default has no stored body to edit or delete", () => {
     const paths = fixture("model = \"x\"\n");
-    // Structural, not guarded: `default` is not a variant id, so both verbs reject it
-    // by the same rule that rejects any unknown id.
     expect(writeBaseVariant({ id: "default", title: "x", body: "y" }, rev(paths), paths)).toMatchObject({
       ok: false, error: "unknown_layer",
     });
@@ -140,8 +131,6 @@ describe("base variant selection", () => {
     const paths = fixture("model = \"x\"\n");
     mkdirSync(paths.baseVariantDir, { recursive: true });
     writeFileSync(join(paths.baseVariantDir, "default.md"), "# Hand written\nbody", "utf8");
-    // Its selection could never be expressed, so listing it would offer the user a
-    // row they cannot pick.
     expect(readBaseVariants(paths)).toEqual([]);
   });
 
@@ -174,7 +163,6 @@ describe("base variant selection", () => {
     expect(read(paths.configPath)!).toContain("model_instructions_file");
 
     expect(writeBaseVariant({ id, delete: true }, rev(paths), paths).ok).toBe(true);
-    // Config must never outlive the file it names.
     expect(read(paths.configPath)!).not.toContain("model_instructions_file");
     expect(existsSync(join(paths.baseVariantDir, id + ".md"))).toBe(false);
     expect(readPromptLayers(paths).baseSelection).toEqual({ kind: "default" });
@@ -294,7 +282,6 @@ describe("base variant selection", () => {
     const names = existsSync(paths.baseVariantDir) ? readdirSync(paths.baseVariantDir) : [];
     expect(names).toHaveLength(1);
     expect(readFileSync(join(paths.baseVariantDir, names[0]!), "utf8")).toBe(preview.serialized);
-    // The journal is left for commit()'s recovery path, not swept away.
     expect(existsSync(journalPathFor(paths.storePath))).toBe(true);
     // And the config on disk still names the file — deleting it would have
     // produced exactly the dangling pointer this guard exists to prevent.
@@ -321,8 +308,6 @@ describe("base variant selection", () => {
   });
 
   test("a BOM-prefixed config survives a variant selection", () => {
-    // The same class the projection writer had: the key insert must not step over
-    // a byte that is only legal at position 0.
     const paths = fixture("\ufeffmodel = \"x\"\n");
     writeBaseVariant({ id: null, title: "One", body: "a" }, rev(paths), paths);
     const id = readBaseVariants(paths)[0]!.id;

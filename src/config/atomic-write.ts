@@ -1,20 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import { INIT_PID_NAMESPACE_SCOPE, provableOwnerScope } from "../lib/process-holder.mjs";
 import {
-  type BigIntStats,
-  chmodSync,
-  constants,
-  closeSync,
-  fchmodSync,
-  fsyncSync,
-  fstatSync,
-  linkSync,
-  lstatSync,
-  openSync,
-  realpathSync,
-  truncateSync,
-  unlinkSync,
-  writeFileSync,
+  type BigIntStats, chmodSync, closeSync, fchmodSync, fsyncSync, fstatSync, linkSync,
+  lstatSync, openSync, realpathSync, truncateSync, unlinkSync, writeFileSync,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { recordOwnedConfigPath } from "../lib/config-ownership";
@@ -38,12 +26,16 @@ import {
   setCatalogReadOnlyRepairForTests as setCatalogReadOnlyRepairOverride,
 } from "../lib/codex-catalog-read-only";
 import { getConfigDir } from "./paths";
-import { SnapshotClone } from "./snapshot-clone";
+import { CloneOpenUnavailable, SnapshotClone, validateClone } from "./snapshot-clone";
+import {
+  assertAtomicIdentity, assertPrivateTempDescriptor, AtomicWriteResidualTempError, AtomicWriteSecretResidualError,
+} from "./atomic-write-identity";
+
+export { AtomicWriteResidualTempError, AtomicWriteSecretResidualError };
 
 let atomicSequence = 0;
 const aclDestinations = new Map<string, Set<string>>();
 
-/** Track overlapping writes, refusing only children retained past their timeout belt. */
 function admitAtomicAclWork(target: string, temp: string, enabled: boolean): (() => void) | undefined {
   if (!enabled || !windowsHardeningApplies()) return undefined;
   const destination = join(realpathSync(dirname(target)), basename(target));
@@ -126,20 +118,6 @@ export function setCatalogReadOnlyRepairForTests(
   setCatalogReadOnlyRepairOverride(repair);
 }
 
-export class AtomicWriteResidualTempError extends Error {
-  constructor(readonly tempPath: string, readonly hardened = true, options?: ErrorOptions) {
-    super(`Atomic config write left a ${hardened ? "hardened " : ""}zero-byte temporary file`, options);
-    this.name = "AtomicWriteResidualTempError";
-  }
-}
-
-export class AtomicWriteSecretResidualError extends Error {
-  constructor(readonly tempPath: string, options?: ErrorOptions) {
-    super("Atomic config write could not scrub or remove a secret-bearing temporary file", options);
-    this.name = "AtomicWriteSecretResidualError";
-  }
-}
-
 /**
  * Resolve a write target through any symlink before the temp+rename dance so
  * dotfiles-managed links survive an atomic replacement.
@@ -179,21 +157,6 @@ function assertResolvedTargetAllowed(path: string, target: string): void {
     return;
   }
   assertNotRealHomeUnderTest(dirname(target));
-}
-
-// Zero dev/ino is refused only where publication relies on stable identity (exclusive
-// recovery copies); ordinary saves must keep working on filesystems that report zero.
-function assertPrivateTempDescriptor(path: string, descriptor: number, requireStableIdentity = false): void {
-  const opened = fstatSync(descriptor, { bigint: true });
-  const linked = lstatSync(path, { bigint: true });
-  if (!opened.isFile() || !linked.isFile()
-    || (requireStableIdentity && (opened.dev === 0n || opened.ino === 0n))
-    || opened.dev !== linked.dev || opened.ino !== linked.ino) {
-    throw new Error("atomic temporary file identity changed before write");
-  }
-  if (process.platform !== "win32" && (opened.mode & 0o777n) !== 0o600n) {
-    throw new Error("atomic temporary file permissions are not owner-only");
-  }
 }
 
 /**
@@ -332,19 +295,23 @@ async function writePrivateTempFileAsync(
   carryHardenAcrossContentWrite(path);
 }
 
-// Only a refused verification open can select the ordinary writer. Metadata,
-// identity and hook failures must never be retried as another publication.
-class CloneOpenUnavailable extends AtomicWriteSecretResidualError {}
-
-function openCloneForVerification(path: string, retry: boolean): number {
-  try { return openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK); }
-  catch (cause) {
-    const code = (cause as NodeJS.ErrnoException)?.code;
-    if (code === "EACCES" || code === "EPERM" || (retry && (code === "EMFILE" || code === "ENFILE"))) {
-      throw new CloneOpenUnavailable(path, { cause });
-    }
-    throw cause;
+function hardenPrivateTemp(tempPath: string, path: string, cleanupHarden: boolean): void {
+  // No chmod on the Windows branch: there it sets the read-only ATTRIBUTE,
+  // which is not the secret boundary and is not what protects this file, and
+  // its ChangeTime bump is what used to invalidate the harden memo one line
+  // later. On POSIX the mode IS the boundary, so it stays.
+  if (windowsHardeningApplies()) {
+    hardenSecretPath(tempPath, { required: true, timeoutMemoKey: path, retryTimedOutOnce: !cleanupHarden });
+    return;
   }
+  try { chmodSync(tempPath, 0o600); } catch { /* platform may ignore chmod */ }
+}
+
+function privateWritePayload(content: string | ((descriptor: number) => void), hooks: AtomicWriteHooks, io?: AtomicWriteIO) {
+  if (hooks.syncBeforeRename && io) throw new Error("Durable writes require the private descriptor writer");
+  return hooks.syncBeforeRename && typeof content === "string"
+    ? (fd: number) => writeFileSync(fd, content, "utf8")
+    : content;
 }
 
 function atomicWriteFileToTarget(
@@ -357,17 +324,14 @@ function atomicWriteFileToTarget(
   exclusive = false,
   snapshot?: SnapshotClone,
 ): void {
-  if (hooks.syncBeforeRename && io) throw new Error("Durable writes require the private descriptor writer");
-  const payload = hooks.syncBeforeRename && typeof content === "string"
-    ? (fd: number) => writeFileSync(fd, content, "utf8")
-    : content;
+  const payload = privateWritePayload(content, hooks, io);
   if (recordOwnership) recordOwnedConfigPath(getConfigDir(), path);
   assertResolvedTargetAllowed(path, target);
   const ordinaryTemp = () => `${target}.ocx.${process.pid}.${nextAtomicTempSequence()}.tmp`;
   let tmp = snapshot ? `${target}.ocx.${process.pid}.${randomUUID()}.tmp` : ordinaryTemp();
   const releaseAcl = admitAtomicAclWork(target, tmp, io === undefined);
   let hardened = false;
-  let ownsTemp = false;
+  let ownsTemp = io !== undefined;
   let cloned = false;
   // Cleanup must not consume the destination's recovery attempt for a later write.
   let cleanupHarden = false;
@@ -377,89 +341,31 @@ function atomicWriteFileToTarget(
     ownsTemp = true;
     if (exclusive) identity = fstatSync(descriptor, { bigint: true });
   };
-  const assertIdentity = (entry: string): BigIntStats => {
-    const current = lstatSync(entry, { bigint: true });
-    if (!identity?.isFile() || identity.dev === 0n || identity.ino === 0n || !current.isFile()
-      || current.dev !== identity.dev || current.ino !== identity.ino) {
-      throw new Error("atomic exclusive publication identity changed");
-    }
-    return current;
-  };
-  const validateClone = (): void => {
-    const current = assertIdentity(tmp);
-    if (!identity || current.nlink !== 1n || current.uid !== identity.uid
-      || (current.mode & 0o7777n) !== 0o600n || current.size !== identity.size
-      || current.mtimeNs !== identity.mtimeNs || current.ctimeNs !== identity.ctimeNs) {
-      throw new Error("snapshot clone changed before publication");
-    }
-  };
+  const assertIdentity = (entry: string) => assertAtomicIdentity(entry, identity);
   const effective: AtomicWriteIO = io ?? {
     write: (tempPath, value) => writePrivateTempFile(tempPath, value, path, created, exclusive),
-    harden: tempPath => {
-      // No chmod on the Windows branch: there it sets the read-only ATTRIBUTE,
-      // which is not the secret boundary and is not what protects this file, and
-      // its ChangeTime bump is what used to invalidate the harden memo one line
-      // later. On POSIX the mode IS the boundary, so it stays.
-      if (windowsHardeningApplies()) {
-        hardenSecretPath(tempPath, { required: true, timeoutMemoKey: path, retryTimedOutOnce: !cleanupHarden });
-        return;
-      }
-      try { chmodSync(tempPath, 0o600); } catch { /* platform may ignore chmod */ }
-    },
+    // A chmod would change the verified clone's ctime.
+    harden: tempPath => cloned && !cleanupHarden ? validateClone(tempPath, identity) : hardenPrivateTemp(tempPath, path, cleanupHarden),
     rename: hooks.rename ?? ((source, destination) => renameAtomicFile(source, destination, undefined, "config", cloned ? {
       validateBeforeRename: path => {
         hooks.validateBeforeRename?.(path);
-        validateClone();
+        validateClone(tmp, identity);
       },
     } : hooks)),
     truncate: tempPath => truncateSync(tempPath, 0),
     unlink: unlinkSync,
   };
   try {
-    if (io) ownsTemp = true;
     // A streaming writer bypasses the string form of `write` and nothing else. Every later
     // step -- harden, the pre-rename hooks, the rename and the whole residual-cleanup path,
     // which still scrubs through `effective.write(tmp, "")` -- is shared with the string form.
     if (typeof payload === "function") writePrivateTempFileWith(tmp, payload, path, created, exclusive);
     else if (snapshot?.stage(target, tmp, payload)) {
-      // Anchor cleanup to a no-follow descriptor before probing the name. A failed
-      // first fstat may be retried on that same descriptor for cleanup only.
-      let fd: number | undefined;
-      try {
-        let beforeRetry: BigIntStats | undefined;
-        try { fd = openCloneForVerification(tmp, false); }
-        catch (error) {
-          const code = (error as NodeJS.ErrnoException)?.code;
-          if (code !== "EMFILE" && code !== "ENFILE") throw error;
-          // The private staging descriptor may occupy the last slot. The clone
-          // is independent now. Release staging and retry this save just once.
-          beforeRetry = lstatSync(tmp, { bigint: true });
-          snapshot.reset();
-          fd = openCloneForVerification(tmp, true);
-        }
-        let probeError: Error | undefined;
-        try { identity = fstatSync(fd, { bigint: true }); }
-        catch (cause) {
-          probeError = new Error("snapshot clone descriptor probe failed", { cause });
-          identity = fstatSync(fd, { bigint: true });
-        }
-        if (beforeRetry && (identity.dev !== beforeRetry.dev || identity.ino !== beforeRetry.ino
-          || identity.ctimeNs !== beforeRetry.ctimeNs || identity.mtimeNs !== beforeRetry.mtimeNs)) {
-          throw new Error("snapshot clone changed during open retry");
-        }
-        if (!identity.isFile() || identity.nlink !== 1n || identity.uid !== BigInt(process.geteuid!())
-          || (identity.mode & 0o7777n) !== 0o600n || identity.size !== BigInt(Buffer.byteLength(payload))) {
-          throw new Error("unsafe snapshot clone");
-        }
+      snapshot.verify(tmp, payload, file => {
+        identity = file;
         cloned = true;
         ownsTemp = true;
-        if (probeError) throw probeError;
-        assertPrivateTempDescriptor(tmp, fd, true);
-      } catch (cause) {
-        if (cause instanceof CloneOpenUnavailable) throw cause;
-        if (!ownsTemp) throw new AtomicWriteSecretResidualError(tmp, { cause });
-        throw cause;
-      } finally { if (fd !== undefined) closeSync(fd); }
+      });
     } else {
       // UUID suffixes can exceed NAME_MAX on a resolved symlink target.
       // Use the original writer's budget on every fallback, including cooldown.
@@ -468,9 +374,7 @@ function atomicWriteFileToTarget(
     }
     hooks.afterTempWrite?.(tmp, target);
     if (exclusive) assertIdentity(tmp);
-    // The clone already has verified 0600 mode. chmod would change the ctime we guard.
-    if (cloned) validateClone();
-    else effective.harden(tmp);
+    effective.harden(tmp);
     hardened = true;
     hooks.beforeRename?.(tmp, target);
     hooks.validateBeforeRename?.(target);
@@ -499,8 +403,9 @@ function atomicWriteFileToTarget(
   } catch (cause) {
     if (!ownsTemp) throw cause;
     cleanupHarden = true;
+    const guardIdentity = exclusive || cloned;
     let sharedTemp = false;
-    if (exclusive || cloned) {
+    if (guardIdentity) {
       try { sharedTemp = assertIdentity(tmp).nlink > 1n; } catch (error) {
         if (isMissingPathError(error)) { forgetEphemeralSecretPath(tmp); throw cause; }
         // The named entry is no longer ours. Neither truncate nor unlink it.
@@ -520,13 +425,13 @@ function atomicWriteFileToTarget(
     }
     let removed = false;
     try {
-      if (exclusive || cloned) assertIdentity(tmp);
+      if (guardIdentity) assertIdentity(tmp);
       effective.unlink(tmp);
       removed = true;
     } catch (error) {
       if (isMissingPathError(error)) removed = true;
       else {
-        try { if (exclusive || cloned) assertIdentity(tmp); effective.unlink(tmp); removed = true; }
+        try { if (guardIdentity) assertIdentity(tmp); effective.unlink(tmp); removed = true; }
         catch (retryError) { if (isMissingPathError(retryError)) removed = true; }
       }
     }
@@ -587,15 +492,7 @@ export function atomicWriteFile(
   atomicWriteFileToTarget(path, content, resolveWriteTarget(path), io, hooks);
 }
 
-/**
- * Atomically replace a file with bytes produced straight into the temporary descriptor.
- *
- * Same publication contract as {@link atomicWriteFile}: an exclusively created private temp, the
- * identity assertions around the write, `hooks.validateBeforeRename` immediately before the
- * rename, the platform-aware replace, and the residual cleanup on any failure. A custom
- * {@link AtomicWriteIO} is not accepted, because the point of this form is that the default
- * writer owns the descriptor.
- */
+/** Atomically replace a file with bytes produced straight into the temporary descriptor. */
 export function atomicWriteFileStreamed(
   path: string,
   write: (descriptor: number) => void,
@@ -633,12 +530,8 @@ export function atomicWriteFileNoFollowStreamed(
   atomicWriteFileToTarget(path, write, join(resolveWriteTarget(dirname(path)), basename(path)), undefined, hooks);
 }
 
-/**
- * The no-follow replacement above, for rewriting a file whose uninstall ownership must stay as
- * it was: it does not record the path in the owner manifest. Used to rewrite the OAuth downgrade
- * backup, which a pre-registration install may have left deliberately unclaimed; claiming it
- * here would let a later uninstall delete recovery data it never owned.
- */
+// The no-follow replacement above, for rewriting a file whose uninstall ownership must stay as it
+// was: it does not record the path in the owner manifest.
 export function atomicWriteFileNoFollowUnclaimed(path: string, content: string, hooks: AtomicWriteHooks = {}): void {
   atomicWriteFileToTarget(path, content, join(resolveWriteTarget(dirname(path)), basename(path)), undefined, hooks, false);
 }
@@ -656,7 +549,6 @@ export interface AtomicWriteAsyncTestSeam {
   afterTempWrite?: (tempPath: string) => void | Promise<void>;
 }
 
-/** A shared home can span machines or containers whose PIDs mean different things. */
 export function atomicTempScope(): string | undefined {
   const scope = provableOwnerScope();
   if (!scope) return undefined;
@@ -670,7 +562,6 @@ export async function atomicWriteFileAsync<T extends string | Uint8Array = strin
   io?: AtomicWriteAsyncIO<T>,
   options?: AtomicWriteAsyncTestSeam & {
     scopedTemp?: boolean;
-    /** Runs right before every rename attempt. Throwing abandons the write and removes the temporary file. */
     validateBeforeRename?: (targetPath: string) => void;
     /** Runs right after the rename, before other queued work. It must not throw. */
     afterRename?: (targetPath: string) => void;

@@ -3,18 +3,14 @@ import { modelRecordValue } from "../reasoning-effort";
 import type { OcxConfig } from "../types";
 import { PROVIDER_REGISTRY } from "./registry";
 
-/**
- * Where an inferred capability came from. `registry` is a built-in original-vendor provider entry,
- * `vendor` / `aggregator` are bundled model metadata, `provider` is another configured provider's
- * explicit declaration for the same model id.
- */
-export interface CapabilityInferenceBasis {
+/** Where an inferred capability came from. */
+interface CapabilityInferenceBasis {
   source: "registry" | "vendor" | "provider" | "aggregator";
   provider: string;
   modelId: string;
 }
 
-export interface InferredCapability<T> {
+interface InferredCapability<T> {
   value: T;
   basis: CapabilityInferenceBasis;
 }
@@ -115,13 +111,7 @@ function staticTiersFor(axis: Axis) {
   return tiers;
 }
 
-/**
- * Builds a same-name capability lookup for one configuration. Authority order per axis: built-in
- * original-vendor registry, bundled vendor metadata, other configured providers' explicit
- * declarations, bundled aggregator metadata. These are estimates of the model, not measurements of
- * the gateway serving it; callers label them `inferred` and never let them outrank a declaration
- * or a provider report.
- */
+/** Builds a same-name capability lookup for one configuration. */
 export function createModelCapabilityInference(config?: OcxConfig): (modelId: string, excludeProvider?: string) => InferredModelCapabilities {
   const configured = new Map<string, Map<Axis, Tier>>();
   const configuredFor = (exclude: string | undefined, axis: Axis): Tier => {
@@ -147,8 +137,4 @@ export function createModelCapabilityInference(config?: OcxConfig): (modelId: st
     }
     return result;
   };
-}
-
-export function resetModelCapabilityInferenceForTests(): void {
-  staticTiers.clear();
 }

@@ -2,10 +2,6 @@ import type { ReactNode } from "react";
 import { modelLabel } from "../../model-display";
 import type { SelectOption } from "../../ui";
 
-/**
- * Ensures a currently saved/selected value remains present in a `Select` option list even
- * when it is no longer in the live available catalog (stale/offline/custom values).
- */
 export function withStaleSelectOption(
   options: readonly SelectOption[],
   current: string,
@@ -24,11 +20,6 @@ export function withStaleSelectOption(
   return config?.placement === "prepend" ? [stale, ...options] : [...options, stale];
 }
 
-/**
- * Builds model `SelectOption[]` from raw model IDs, keeping `ReactNode` labels from
- * `modelLabel()` intact (never coerced with `String()`, which renders `[object Object]`
- * for icon-bearing slugs).
- */
 export function buildModelSelectOptions(
   available: readonly string[] | undefined,
   config?: {
@@ -70,9 +61,6 @@ export function buildModelSelectOptions(
   return [...prefix, ...withStale];
 }
 
-/**
- * Background-helper picker options with an empty unset option and ReactNode model labels.
- */
 export function backgroundHelperOptions(
   available: readonly string[] | undefined,
   unsetLabel: string,

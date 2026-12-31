@@ -23,7 +23,7 @@ export const DISCOVERED_NATIVE_RENEW_INTERVAL_MS = 60 * 60 * 1000;
 const FILE_NAME = "discovered-native-models.json";
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 
-export interface DiscoveredNativeModel {
+interface DiscoveredNativeModel {
   slug: string;
   row: Record<string, unknown>;
   firstSeenAt: number;

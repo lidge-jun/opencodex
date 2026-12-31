@@ -1,17 +1,5 @@
-/**
- * Quarantine textual pseudo tool-call markers that Cursor models emit inside
- * `textDelta` instead of (or in addition to) real `toolCall*` frames.
- *
- * `#2305` only rewrote the display alias *inside* `[TOOL_CALL]…[ARGS]`. The
- * marker still reached Codex/Claude as assistant text, which few-shot-mimics
- * later calls as inert text and stalls multi-tool turns. This drain strips
- * every complete marker from visible text and yields the parsed calls so the
- * protobuf mapper can promote advertised names onto the real tool-call path.
- *
- * Incomplete markers (split across streaming deltas) stay in `pending` until
- * the JSON object closes. Once the retained prefix exceeds the byte cap, the
- * parser switches to a constant-space suppressed scan until the object closes.
- */
+// Quarantine textual pseudo tool-call markers that Cursor models emit inside `textDelta` instead of (or
+// in addition to) real `toolCall*` frames.
 import { debugProviderDiagnostic } from "../../lib/debug";
 import { normalizeCursorWireName } from "./tool-naming";
 
@@ -31,7 +19,7 @@ export interface SuppressedTextToolCallScan {
   escape: boolean;
 }
 
-export interface DrainTextToolCallsResult {
+interface DrainTextToolCallsResult {
   readonly text: string;
   readonly pending: string;
   readonly calls: readonly DrainedTextToolCall[];
@@ -145,12 +133,7 @@ function holdOrSuppress(hold: string, afterOpen: number): Pick<DrainTextToolCall
   return scanned.state ? { pending: "", suppressed: scanned.state } : { pending: "" };
 }
 
-/**
- * Fold `pending + chunk`, emit surrounding prose, and extract every complete
- * `[TOOL_CALL]name[ARGS]{…}` block. Names are folded through
- * `normalizeCursorWireName` so `mcp_opencodex-responses_*` display aliases
- * become the advertised wire name before promotion.
- */
+/** Fold `pending + chunk`, emit surrounding prose, and extract every complete `[TOOL_CALL]name[ARGS]{…}` block. */
 export function drainCursorTextToolCalls(
   pending: string,
   chunk: string,

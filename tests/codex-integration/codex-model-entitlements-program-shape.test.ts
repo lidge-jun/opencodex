@@ -14,7 +14,7 @@ import {
 import { applyNativeAccessPrograms } from "../../src/codex/catalog/access-programs";
 import { setDiscoveredNativeOpenAiModels } from "../../src/codex/catalog/native-models";
 import { CODEX_ACCOUNT_BOUND_CATALOG_KIND } from "../../src/codex/catalog/account-models";
-import { deriveEntry } from "../../src/codex/catalog/sync";
+import { deriveEntry } from "../../src/codex/catalog/derive-entry";
 import type { RawEntry } from "../../src/codex/catalog/parsing";
 
 const TEST_CLIENT_VERSION = "0.146.0";
@@ -61,14 +61,11 @@ describe("Codex roster access program metadata", () => {
     expect(codexForward).toHaveProperty("available_access_programs", { cyber: ["standard"] });
   });
   test("a routed row never inherits configuration_update support from a GPT-6 template", () => {
-    // Codex 0.164 sends positional `configuration_update` effort items only for rows declaring
-    // this flag; a routed provider must keep effort on the ordinary request parameter.
     const template: RawEntry = { slug: "gpt-6-sol", supports_reasoning_effort_updates: true, use_responses_lite: true };
     const routed = deriveEntry(template, "other/model", "Other provider", 5, { provider: "other", id: "model" });
     expect(routed).not.toHaveProperty("supports_reasoning_effort_updates");
     expect(routed).not.toHaveProperty("use_responses_lite");
     expect(template.supports_reasoning_effort_updates).toBe(true);
-    // The native row and the exact Codex-forward alias keep the upstream contract.
     expect(deriveEntry(template, "gpt-6-sol", "Native", 5)).toHaveProperty("supports_reasoning_effort_updates", true);
     const codexForward = deriveEntry(template, "openai/gpt-6-sol", "Codex forward", 5, {
       provider: "openai", id: "gpt-6-sol", codexForwardNativeCapabilityAlias: true,

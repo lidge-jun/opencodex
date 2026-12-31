@@ -1,9 +1,6 @@
 /**
- * Isolated MCP catalog used by the CodeBuddy adapter.
- *
- * This process advertises the current Codex tool schemas but deliberately never
- * executes a call. The parent adapter captures CodeBuddy's completed `tool_use`
- * frame, terminates this process tree, and returns the call to the Codex host,
+ * Isolated MCP catalog used by the CodeBuddy adapter. The parent adapter captures CodeBuddy's
+ * completed `tool_use` frame, terminates this process tree, and returns the call to the Codex host,
  * where the normal approval and sandbox boundary remains authoritative.
  */
 

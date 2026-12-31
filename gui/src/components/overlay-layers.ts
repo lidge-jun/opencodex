@@ -1,12 +1,3 @@
-/**
- * Which open overlay owns Escape (#8849). Several parts of the dashboard open overlays that can
- * coexist: the Add Provider modal card, plain confirmations (`.dialog-backdrop`), and native modal
- * `<dialog>`s. Escape belongs to the one the user sees on top:
- * - an open native modal dialog sits in the browser's top layer, above every in-page overlay, and
- *   the most recently opened one is on top;
- * - among in-page overlays, the higher computed z-index wins (`.dialog-backdrop` is 900,
- *   `.modal-overlay` uses --z-modal), and document order breaks ties.
- */
 const OVERLAY_LAYERS = "dialog[open], .modal-overlay, .dialog-backdrop";
 
 function zIndexOf(element: Element): number {
@@ -15,7 +6,7 @@ function zIndexOf(element: Element): number {
   return Number.isFinite(value) ? value : 0;
 }
 
-export function topmostOverlayLayer(): Element | undefined {
+function topmostOverlayLayer(): Element | undefined {
   const open = [...document.querySelectorAll(OVERLAY_LAYERS)]
     .filter(node => node.tagName !== "DIALOG" || (node as HTMLDialogElement).open);
   const dialogs = open.filter(node => node.tagName === "DIALOG");

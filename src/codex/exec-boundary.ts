@@ -216,11 +216,6 @@ export async function validatedCodexExecInvocationAsync(
   return target.invocation;
 }
 
-/** Assert a single already-located executable; returns the canonical target to exec. */
-export function assertCodexExecTargetTrusted(command: string, deps: CodexExecBoundaryDeps = {}): string {
-  return validatedCodexExecInvocation(command, [], deps).file;
-}
-
 export async function assertCodexExecTargetTrustedAsync(
   command: string,
   deps: CodexExecBoundaryAsyncDeps = {},

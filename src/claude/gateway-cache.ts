@@ -1,18 +1,3 @@
-/**
- * Claude Code gateway-model cache writer (devlog 260712 030).
- *
- * Claude Code 2.1.207 refreshes ~/.claude/cache/gateway-models.json ONLY when it
- * holds a credential (q5l(): `if(!ANTHROPIC_AUTH_TOKEN && !apiKey) return`). Our
- * subscription-preserving launch deliberately sets no token, so the CLI can never
- * refresh its picker list itself — it reads whatever cache exists. We therefore
- * pre-write the cache in the exact on-disk schema the CLI uses:
- *   { baseUrl, fetchedAt, models: [{ id, display_name?, description? }] }  (mode 0600)
- * mirroring the picker rule that the id must contain `claude` or `anthropic`.
- * Current aliases are `ocx-claude-*`, so an anchored `^(claude|anthropic)` filter
- * would drop every newly minted routed model. The picker validates
- * only `baseUrl === ANTHROPIC_BASE_URL`, so a foreign base URL is simply ignored.
- * `description` replaces the picker's generic "From gateway" line (Claude Code >= 2.1.257).
- */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -21,13 +6,13 @@ import { assertNotRealClaudeConfigUnderTest } from "../lib/test-home-guard";
 import type { OcxConfig } from "../types";
 import { clientWriteRefusal } from "../features/kill-switches";
 
-export interface GatewayModelRow {
+interface GatewayModelRow {
   id: string;
   display_name?: string;
   description?: string;
 }
 
-export interface GatewayModelCacheRefreshOptions {
+interface GatewayModelCacheRefreshOptions {
   timeoutMs?: number;
   configDir?: string;
   /**
@@ -40,7 +25,7 @@ export interface GatewayModelCacheRefreshOptions {
   fetchImpl?: typeof fetch;
 }
 
-export interface GatewayModelTarget {
+interface GatewayModelTarget {
   baseUrl: string;
   admissionToken: string;
 }
@@ -92,7 +77,7 @@ export function writeGatewayModelCache(baseUrl: string, models: readonly Gateway
   }
 }
 
-export interface GatewayModelSnapshot { baseUrl: string; models: GatewayModelRow[] }
+interface GatewayModelSnapshot { baseUrl: string; models: GatewayModelRow[] }
 
 /** Acquire fresh exposure independently of whether the local cache is writable. */
 export async function fetchGatewayModels(

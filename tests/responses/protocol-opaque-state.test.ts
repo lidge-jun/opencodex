@@ -99,7 +99,6 @@ describe("opaqueStateForDestination", () => {
     expect(JSON.stringify(result.body)).not.toContain(SIGNATURE);
     expect(JSON.stringify(result.body)).not.toContain(REDACTED);
     expect(source).toEqual(snapshot);
-    // Unaffected messages are shared, not copied.
     expect((result.body.messages as unknown[])[0]).toBe(source.messages[0]);
   });
 
@@ -128,7 +127,6 @@ describe("a fallback to another credential domain rebuilds from the envelope", (
     expect(fallback.body).toContain(SIGNATURE);
     expect(fallback.body).toContain(REDACTED);
 
-    // The same source body reused across builds gives the same answer: the builder never mutates.
     const source = envelope.freshBody();
     buildAnthropicMessagesPassthroughRequest(key("https://compatible.example"), "m", source);
     expect(buildAnthropicMessagesPassthroughRequest(key("https://api.anthropic.com"), "m", source).body).toContain(SIGNATURE);

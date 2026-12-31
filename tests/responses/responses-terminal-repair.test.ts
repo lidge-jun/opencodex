@@ -722,7 +722,6 @@ describe("DeepSeek Responses terminal repair", () => {
     );
 
     await settle();
-    // One chunk may be prefetched by each Web Stream layer; continuous read-ahead must stop there.
     expect(pulls).toBeLessThanOrEqual(2);
     await repaired.cancel("test cleanup");
   });

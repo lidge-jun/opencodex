@@ -1,9 +1,4 @@
-/**
- * Same-target retry of an explicit, pre-output 429 refusal with a stated
- * recovery delay. No event-producing attempt is ever automatically replayed.
- * This is a refusal-specific policy, not a claim that every eventless POST
- * is idempotent; ambiguous transport failures still propagate unchanged.
- */
+/** Same-target retry of an explicit, pre-output 429 refusal with a stated recovery delay. */
 import { parseRetryAfterFromMessage } from '../../../lib/retry-delay.js';
 import type { AdapterFetchContext } from '../../base.js';
 import { createAdapterPhysicalSend } from '../../physical-send.js';
@@ -15,7 +10,7 @@ export const STATED_RESET_MAX_REPLAYS = 2;
 /** Default cumulative wait allowance for one invocation (30 minutes). */
 export const STATED_RESET_MAX_WAIT_MS = 1_800_000;
 /** Absolute maximum cumulative allowance, including explicit overrides. */
-export const STATED_RESET_WAIT_CEILING_MS = 3_600_000;
+const STATED_RESET_WAIT_CEILING_MS = 3_600_000;
 
 function statedResetMaxWaitMs(defaultMs = STATED_RESET_MAX_WAIT_MS): number {
   const raw = process.env.OPENCODEX_DEVIN_STATED_RESET_WAIT_MS?.trim();
@@ -136,10 +131,7 @@ export async function* streamChatEventsWithResetRetry(
       }
       replays += 1;
       replaySourceError = retryableError;
-      // Charge the complete scheduled wait once, before sleeping. This is a
-      // sleep allowance, not a wall-clock deadline on generation or timer
-      // scheduling: waking a few milliseconds late must not reject an already
-      // approved one-hour retry. No later wait can spend this allowance again.
+      // Charge the complete scheduled wait once, before sleeping.
       waitedMs += waitMs;
       const heartbeat = options?.onWaitHeartbeat;
       if (waitMs > 0) heartbeat?.();

@@ -1,13 +1,4 @@
-/**
- * Contract for the OpenAI API prepaid credit balance (#10201).
- *
- * Shared by the proxy, the CLI and the dashboard, so it holds no server imports. It describes the
- * platform.openai.com organization balance that funds `openai-apikey`, and never ChatGPT or Codex
- * credits, rate limits, or an amount derived from local usage.
- *
- * The two states are separate shapes: an unavailable balance has no amount field, so a consumer
- * cannot read a missing balance as $0.
- */
+/** Contract for the OpenAI API prepaid credit balance. */
 import { parseQuotaUnknownReason, type QuotaUnknownReason } from "../quota-types";
 
 export const OPENAI_PREPAID_PROVIDER_ID = "openai-apikey";
@@ -22,7 +13,7 @@ interface OpenAiPrepaidBalanceBase {
   organizationKeyCount?: number;
 }
 
-export interface OpenAiPrepaidBalanceAvailable extends OpenAiPrepaidBalanceBase {
+interface OpenAiPrepaidBalanceAvailable extends OpenAiPrepaidBalanceBase {
   status: "available";
   currency: "USD";
   /** Remaining USD exactly as the balance source reported it. */
@@ -31,7 +22,7 @@ export interface OpenAiPrepaidBalanceAvailable extends OpenAiPrepaidBalanceBase 
   updatedAt: number;
 }
 
-export interface OpenAiPrepaidBalanceUnavailable extends OpenAiPrepaidBalanceBase {
+interface OpenAiPrepaidBalanceUnavailable extends OpenAiPrepaidBalanceBase {
   status: "unavailable";
   reason: QuotaUnknownReason;
 }

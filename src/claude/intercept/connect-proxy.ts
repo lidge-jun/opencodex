@@ -82,7 +82,6 @@ interface ConnectTarget {
   port: number;
 }
 
-/** Parse `CONNECT host:port HTTP/1.1` from a request head; `null` for anything else. */
 export function parseConnectRequestLine(head: string): ConnectTarget | null {
   const requestLine = head.split("\r\n", 1)[0] ?? "";
   const match = /^CONNECT\s+(\S+)\s+HTTP\/1\.[01]$/.exec(requestLine);
@@ -270,7 +269,6 @@ function handleConnection(socket: Socket, options: ResolvedConnectProxyOptions):
   socket.on("data", onData);
 }
 
-/** Bind the CONNECT proxy on 127.0.0.1. Rejects when the port is unavailable. */
 export function startConnectProxy(port: number, options: ConnectProxyOptions): Promise<ConnectProxyHandle> {
   // Snapshot caller-owned policy before listening. Reuse the request parser's
   // host normalization; malformed policy must not silently disable restrictions.

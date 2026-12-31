@@ -67,7 +67,6 @@ describe("access token expiry", () => {
     for (const token of ["opaque", "a.b", "a..c", "h.!!!.s", raw("null"), raw("[1]"), raw('"text"'), raw("{"), raw("{}")]) {
       expect(strictJwtExpiryMs(token, now)).toBeUndefined();
     }
-    // The bounds themselves are valid; the far one is capped like any other long lifetime.
     expect(strictJwtExpiryMs(fakeChatGptJwt({ exp: 1_700_000_000 }), now)).toBe(1_700_000_000_000);
     expect(strictJwtExpiryMs(fakeChatGptJwt({ exp: 4_102_444_800 }), now)).toBe(now + CODEX_TOKEN_MAX_LIFETIME_MS);
   });
@@ -263,7 +262,6 @@ describe("a guardian warmup is a model request", () => {
         return new Response('data: {"type":"response.completed"}\n\n', { headers: { "content-type": "text/event-stream" } });
       })).toMatchObject({ warmed: ["codex:a"], failed: [] });
     } finally { release(); }
-    // It could not be saved, so nothing has changed. It is not recorded as a failure either.
     expect(record("a")).toMatchObject({ lastCodexValidationCode: "token_invalidated", lastCodexValidationError: "token_invalidated" });
     expect(record("a").lastCodexValidatedAt).toBeUndefined();
   });
@@ -601,7 +599,6 @@ describe("a rejected token that a refresh returns unchanged", () => {
     unlinkSync(lock);
     expect(await waiting).toMatchObject({ code: "same_bearer_401" });
     expect(sent).toEqual([]);
-    // The grant itself was not refused, so no fence is written for it.
     expect(record("a").refreshGrantFailedFingerprint).toBeUndefined();
   });
 
@@ -635,7 +632,6 @@ describe("a rejected token that a refresh returns unchanged", () => {
     await recover("a");
     await recover("b");
     for (const id of ["a", "b"]) markAccountNeedsReauth(id, undefined, record(id).generation);
-    // The answer to a request that was sent before the second rejection.
     recordCodexUpstreamOutcome(poolConfig(["a", "b"]), "a", 200, { credentialGeneration: 1 });
     for (const id of ["a", "b"]) {
       expect(record(id).lastCodexValidationTerminal).toBeUndefined();
@@ -730,7 +726,6 @@ describe("a rejected token that a refresh returns unchanged", () => {
     expect(await late).toMatchObject({ kind: "rejected", quarantine: false });
     expect(sent).toEqual([]);
     expect(record("a").sameBearer401State).toBeUndefined();
-    // The next round is the first one since the success.
     expect(await recover()).toMatchObject({ quarantine: false });
     expect(record("a").lastCodexValidationTerminal).toBeUndefined();
   });
@@ -779,7 +774,6 @@ describe("a rejected token that a refresh returns unchanged", () => {
       if (url.includes("/oauth/token")) return sameBearer(++refreshes);
       if (!url.endsWith("/alpha/search")) return new Response("unexpected", { status: 404 });
       searches++;
-      // Both rounds end while the search runs, and each one rotates the grant.
       await recover();
       expect(await recover()).toMatchObject({ quarantine: true });
       if (replaced) {
@@ -818,7 +812,6 @@ describe("a rejected token that a refresh returns unchanged", () => {
     setCredentialCommitTimingForTests(null);
     expect(record("a").sameBearer401State?.rejected).toBeUndefined();
     expect(record("b").sameBearer401State?.rejected).toEqual(expect.any(String));
-    // The next round on "b" is its second one. "a" has succeeded since its only rejection.
     clearAccountNeedsReauth("b");
     expect(await recover("b")).toMatchObject({ quarantine: true });
     expect(record("a").lastCodexValidationTerminal).toBeUndefined();
@@ -841,7 +834,6 @@ describe("a rejected token that a refresh returns unchanged", () => {
     answers[0]!.resolve();
     expect(await first).toMatchObject({ kind: "rejected", quarantine: false });
     expect(record("a").sameBearer401State).toBeUndefined();
-    // The next round is the first one again, and the one after it ends the account.
     for (const quarantine of [false, true]) {
       const round = recover();
       const { length } = answers;
@@ -1320,7 +1312,6 @@ describe("a refresh that answers for another workspace", () => {
     await Bun.sleep(20);
     answer.resolve();
     expect(await owner).toMatchObject({ code: "workspace_mismatch" });
-    // The spent grant is not sent again for "c", and the mismatch is not its verdict in either case.
     expect(await joined).toMatchObject(rotated ? { code: "refresh_token_reused" } : { accessToken: forC });
     expect(sent).toEqual(rotated ? ["grant-1"] : ["grant-1", "grant-1"]);
     expect(record("c").lastCodexValidationCode).toBeUndefined();

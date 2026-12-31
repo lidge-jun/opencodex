@@ -30,21 +30,20 @@ import { inspectDesktopPickerProfile, type DesktopPickerProfileInspection } from
  * proxy surfaces it never prints the proxy value, which can carry credentials.
  */
 
-export const FIRST_PARTY_API_HOST = "api.anthropic.com";
+const FIRST_PARTY_API_HOST = "api.anthropic.com";
 
-export type DesktopSystemProxyVerdict = "no-proxy" | "bypassed" | "conflict" | "pac" | "auto-detect" | "unreadable";
+type DesktopSystemProxyVerdict = "no-proxy" | "bypassed" | "conflict" | "pac" | "auto-detect" | "unreadable";
 
 export type DesktopSystemProxyAssessment =
   | { kind: "not-applicable" }
   | {
     kind: DesktopSystemProxyVerdict;
-    /** settings.json carries an owned first-party env that no longer matches the port or token. */
     settingsStale: boolean;
     /** WPAD detection is on (or unknown) next to a static proxy; a WPAD script would win. */
     autoDetectAlsoOn: boolean;
   };
 
-export type DesktopFirstPartySettingsState = "applied" | "stale" | "off";
+type DesktopFirstPartySettingsState = "applied" | "stale" | "off";
 
 export interface DesktopSystemProxyInput {
   platform: NodeJS.Platform;

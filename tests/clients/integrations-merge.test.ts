@@ -57,7 +57,6 @@ describe("parseSegment", () => {
     expect(parseSegment("[model_id=anthropic/claude-opus-5]"))
       .toEqual({ kind: "select", criteria: [{ field: "model_id", value: "anthropic/claude-opus-5" }] });
     expect(parseSegment("providers")).toEqual({ kind: "key", key: "providers" });
-    // Near misses stay keys: a client whose map literally has such a key keeps working.
     expect(parseSegment("[id=]")).toEqual({ kind: "key", key: "[id=]" });
     expect(parseSegment("[=x]")).toEqual({ kind: "key", key: "[=x]" });
     expect(parseSegment("[id=x")).toEqual({ kind: "key", key: "[id=x" });
@@ -101,7 +100,6 @@ describe("setPath with a selector", () => {
     const next = setPath(doc, SELECT, OURS) as typeof doc;
     expect(next.providers).toEqual([THEIRS, OURS, { id: "other" }]);
     expect(next.keep).toBe(true);
-    // The input is not mutated.
     expect(doc.providers[1]).toEqual({ id: "opencodex", name: "old" });
   });
 
@@ -115,7 +113,6 @@ describe("setPath with a selector", () => {
     expect(createdContainerPaths({ providers: {} }, contribution(SELECT))).toEqual(["providers"]);
     expect(createdContainerPaths({ providers: [THEIRS] }, contribution(SELECT))).toEqual([]);
     expect(setPath({}, SELECT, OURS)).toEqual({ providers: [OURS] });
-    // A record where the array belongs is replaced, exactly as a scalar under a key is.
     expect(setPath({ providers: {} }, SELECT, OURS)).toEqual({ providers: [OURS] });
   });
 

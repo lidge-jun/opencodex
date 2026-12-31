@@ -10,11 +10,8 @@ import { projectDevinCliAuthMode } from "./devin-cli-authmode-migration";
 import type { OcxConfig } from "../types";
 
 /**
- * The startup projection: registry model renames, then the context-window, vision-classification
- * and model-roster repairs. Each fixes a saved row the registry can no longer reach on its own —
- * `enrichProviderFromRegistry` backfills a missing field and never rewrites a
- * present one — so they share this pass rather than adding a second boot step
- * with its own persistence, adopt, and failure handling.
+ * The startup projection: registry model renames, then the context-window, vision-classification and
+ * model-roster repairs.
  */
 export function projectStartupConfigRepairs(config: OcxConfig): ReturnType<typeof projectModelRenames> {
   const renames = projectModelRenames(config);
@@ -56,7 +53,7 @@ function persistProjection(deps: ModelRenameStartupDeps, recordIntent: (before: 
   }
 }
 
-export interface ModelRenameStartupDeps {
+interface ModelRenameStartupDeps {
   project: typeof projectModelRenames;
   /** Injected writer for tests and callers that own their own persistence. */
   save?: (config: OcxConfig) => void;
@@ -82,14 +79,7 @@ function adoptRecord(live: Record<string, unknown>, next: Record<string, unknown
   }
 }
 
-/**
- * Copy `source` onto `target` in place, touching only the keys that actually differ.
- *
- * A clear-and-reassign preserves the top-level object identity while silently detaching every
- * nested sub-object a caller still holds a live reference to. The renames rewrite one provider
- * row at a time, so every sibling row — and the `providers` container itself — must survive
- * with its identity intact.
- */
+/** Copy `source` onto `target` in place, touching only the keys that actually differ. */
 function adoptConfig(target: OcxConfig, source: OcxConfig): void {
   if (target === source) return;
   adoptRecord(
@@ -98,19 +88,7 @@ function adoptConfig(target: OcxConfig, source: OcxConfig): void {
   );
 }
 
-/**
- * Apply registry model renames to the saved config at startup (issue #1610).
- *
- * No backup is taken, unlike the OpenAI tier and Alibaba region migrations: those
- * rewrite credentials and provider identity, where a bad projection is not
- * recoverable from the config alone. This one only rewrites model ids that the
- * registry itself no longer seeds, and the pre-migration value is a string this
- * file still names, so the change is reversible by hand.
- *
- * Persistence failure is not fatal. This runs inside `startServer`, so a missing, malformed or
- * contended config degrades to a warning plus the in-memory projection rather than taking the
- * boot path down.
- */
+/** Apply registry model renames to the saved config at startup. */
 export function runModelRenameStartupMigration(
   config: OcxConfig,
   deps: ModelRenameStartupDeps = { project: projectStartupConfigRepairs },

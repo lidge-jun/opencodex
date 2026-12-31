@@ -1,27 +1,11 @@
 import type { UnknownField } from "@bufbuild/protobuf";
 import { BinaryReader, WireType } from "@bufbuild/protobuf/wire";
 import type { AgentServerMessage, InteractionUpdate, TurnEndedUpdate } from "./gen/agent_pb";
+import { MAX_CURSOR_PROTO_FIELDS, readBoundedProtoFields } from "./wire-decode";
 
-/**
- * Cursor Connect wire extensions for TurnEndedUpdate and InteractionUpdate: decoders for
- * newer `agent.v1` protobuf fields that are preserved in `@bufbuild/protobuf` `$unknown` entries
- * without modifying the generated `gen/agent_pb.ts` descriptor file.
- *
- * Field layout:
- *   - TurnEndedUpdate: 1=input_tokens (int64), 2=output_tokens (int64),
- *     3=cache_read_tokens (int64), 4=cache_write_tokens (int64), 5=reasoning_tokens (int64)
- *   - InteractionUpdate oneof `message` extensions:
- *     24=routed_model (RoutedModelUpdate { 1=display_name }),
- *     27=tool_requests_listed,
- *     28=thinking_note (ThinkingNoteUpdate { 1=text }),
- *     31=model_call_completed (ModelCallCompletedUpdate {
- *       1=model_call_id, 2=input_tokens, 3=output_tokens,
- *       4=cache_read_tokens, 5=cache_write_tokens, 6=reasoning_tokens
- *     })
- *   - AgentServerMessage: 8=ttft_breakdown
- */
+// Cursor Connect wire extensions for TurnEndedUpdate and InteractionUpdate: decoders for newer `agent.v1`
+// protobuf fields preserved in `@bufbuild/protobuf` `$unknown` entries without modifying `gen/agent_pb.ts`.
 
-const MAX_UNKNOWN_FIELDS = 128;
 const MAX_EXTENSION_TEXT_BYTES = 256 * 1024;
 const utf8Decoder = new TextDecoder("utf-8");
 
@@ -33,11 +17,27 @@ export interface CursorWireTokenUsage {
   reasoningTokens?: number;
 }
 
-export type CursorInteractionUpdateExtension =
+type CursorInteractionUpdateExtension =
   | { kind: "thinkingNote"; text: string }
   | { kind: "routedModel"; displayName: string }
   | { kind: "toolRequestsListed" }
   | { kind: "modelCallCompleted"; modelCallId?: string; usage: CursorWireTokenUsage };
+
+const TURN_ENDED_USAGE_FIELDS: Readonly<Record<number, keyof CursorWireTokenUsage>> = {
+  1: "inputTokens",
+  2: "outputTokens",
+  3: "cacheReadTokens",
+  4: "cacheWriteTokens",
+  5: "reasoningTokens",
+};
+
+const MODEL_CALL_USAGE_FIELDS: Readonly<Record<number, keyof CursorWireTokenUsage>> = {
+  2: "inputTokens",
+  3: "outputTokens",
+  4: "cacheReadTokens",
+  5: "cacheWriteTokens",
+  6: "reasoningTokens",
+};
 
 function nonNegativeSafeInt(raw: bigint | string): number | undefined {
   let value: bigint;
@@ -63,8 +63,7 @@ function readVarintInt64(data: Uint8Array): number | undefined {
 
 function unwrapLengthDelimited(data: Uint8Array): Uint8Array | undefined {
   try {
-    const reader = new BinaryReader(data);
-    return reader.bytes();
+    return new BinaryReader(data).bytes();
   } catch {
     return undefined;
   }
@@ -72,22 +71,17 @@ function unwrapLengthDelimited(data: Uint8Array): Uint8Array | undefined {
 
 function decodeSingleStringField(bytes: Uint8Array, targetField: number): string | undefined {
   try {
-    const reader = new BinaryReader(bytes);
-    let fields = 0;
     let result: string | undefined;
-    while (reader.pos < reader.len) {
-      if (++fields > MAX_UNKNOWN_FIELDS) break;
-      const [field, wire] = reader.tag();
-      if (wire === WireType.StartGroup || wire === WireType.EndGroup) return undefined;
+    const ok = readBoundedProtoFields(bytes, MAX_CURSOR_PROTO_FIELDS, "stop", (field, wire, reader) => {
       if (field === targetField && wire === WireType.LengthDelimited) {
         const raw = reader.bytes();
-        if (raw.byteLength > MAX_EXTENSION_TEXT_BYTES) return undefined;
+        if (raw.byteLength > MAX_EXTENSION_TEXT_BYTES) return "reject";
         result = utf8Decoder.decode(raw);
-      } else {
-        reader.skip(wire);
+        return "handled";
       }
-    }
-    return result;
+      return "skip";
+    });
+    return ok ? result : undefined;
   } catch {
     return undefined;
   }
@@ -95,30 +89,23 @@ function decodeSingleStringField(bytes: Uint8Array, targetField: number): string
 
 function decodeModelCallCompleted(bytes: Uint8Array): { modelCallId?: string; usage: CursorWireTokenUsage } | undefined {
   try {
-    const reader = new BinaryReader(bytes);
-    let fields = 0;
     let modelCallId: string | undefined;
     const usage: CursorWireTokenUsage = {};
-    while (reader.pos < reader.len) {
-      if (++fields > MAX_UNKNOWN_FIELDS) break;
-      const [field, wire] = reader.tag();
-      if (wire === WireType.StartGroup || wire === WireType.EndGroup) return undefined;
+    const ok = readBoundedProtoFields(bytes, MAX_CURSOR_PROTO_FIELDS, "stop", (field, wire, reader) => {
       if (field === 1 && wire === WireType.LengthDelimited) {
         const raw = reader.bytes();
         if (raw.byteLength <= 1024) modelCallId = utf8Decoder.decode(raw);
-      } else if (wire === WireType.Varint && field >= 2 && field <= 6) {
-        const value = nonNegativeSafeInt(reader.int64());
-        if (value === undefined) continue;
-        if (field === 2) usage.inputTokens = value;
-        else if (field === 3) usage.outputTokens = value;
-        else if (field === 4) usage.cacheReadTokens = value;
-        else if (field === 5) usage.cacheWriteTokens = value;
-        else if (field === 6) usage.reasoningTokens = value;
-      } else {
-        reader.skip(wire);
+        return "handled";
       }
-    }
-    return { ...(modelCallId ? { modelCallId } : {}), usage };
+      const usageKey = wire === WireType.Varint ? MODEL_CALL_USAGE_FIELDS[field] : undefined;
+      if (usageKey) {
+        const value = nonNegativeSafeInt(reader.int64());
+        if (value !== undefined) usage[usageKey] = value;
+        return "handled";
+      }
+      return "skip";
+    });
+    return ok ? { ...(modelCallId ? { modelCallId } : {}), usage } : undefined;
   } catch {
     return undefined;
   }
@@ -139,15 +126,10 @@ export function addCursorWireTokenUsage(
   delta: CursorWireTokenUsage,
 ): CursorWireTokenUsage {
   const next: CursorWireTokenUsage = acc ? { ...acc } : {};
-  const add = (key: keyof CursorWireTokenUsage) => {
+  for (const key of ["inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens", "reasoningTokens"] as const) {
     const value = delta[key];
     if (value !== undefined) next[key] = (next[key] ?? 0) + value;
-  };
-  add("inputTokens");
-  add("outputTokens");
-  add("cacheReadTokens");
-  add("cacheWriteTokens");
-  add("reasoningTokens");
+  }
   return next;
 }
 
@@ -156,18 +138,14 @@ export function decodeTurnEndedUsage(turnEnded: TurnEndedUpdate): CursorWireToke
   const unknown: readonly UnknownField[] | undefined = turnEnded.$unknown;
   if (!unknown || unknown.length === 0) return undefined;
   const usage: CursorWireTokenUsage = {};
-  const limit = Math.min(unknown.length, MAX_UNKNOWN_FIELDS);
+  const limit = Math.min(unknown.length, MAX_CURSOR_PROTO_FIELDS);
   for (let i = 0; i < limit; i++) {
     const entry = unknown[i]!;
     if (entry.wireType !== WireType.Varint) continue;
-    if (entry.no < 1 || entry.no > 5) continue;
+    const key = TURN_ENDED_USAGE_FIELDS[entry.no];
+    if (!key) continue;
     const value = readVarintInt64(entry.data);
-    if (value === undefined) continue;
-    if (entry.no === 1) usage.inputTokens = value;
-    else if (entry.no === 2) usage.outputTokens = value;
-    else if (entry.no === 3) usage.cacheReadTokens = value;
-    else if (entry.no === 4) usage.cacheWriteTokens = value;
-    else if (entry.no === 5) usage.reasoningTokens = value;
+    if (value !== undefined) usage[key] = value;
   }
   return hasAnyCursorWireTokenUsage(usage) ? usage : undefined;
 }
@@ -178,7 +156,7 @@ export function decodeInteractionUpdateExtension(
 ): CursorInteractionUpdateExtension | undefined {
   const unknown: readonly UnknownField[] | undefined = update.$unknown;
   if (!unknown || unknown.length === 0) return undefined;
-  const limit = Math.min(unknown.length, MAX_UNKNOWN_FIELDS);
+  const limit = Math.min(unknown.length, MAX_CURSOR_PROTO_FIELDS);
   for (let i = 0; i < limit; i++) {
     const entry = unknown[i]!;
     if (entry.wireType !== WireType.LengthDelimited) continue;

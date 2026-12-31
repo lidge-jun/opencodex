@@ -1,38 +1,14 @@
-/**
- * The Home's own upkeep of the filtered-usage projection (L1).
- *
- * Only active reads refresh `usage-filter-index.sqlite`. A Remote Link Home serves its Children's
- * keyed usage through passive reads, which must not write (#6959), so after an upgrade that bumped
- * the projection schema nothing on the Home rebuilt it and every distinct Child key streamed the
- * whole ledger after each restart (measured on an 8.6 GB ledger: minutes of a full core per key).
- *
- * This loop is the Home acting for itself, on its own timer, never inside a request: shortly after
- * start and then every `USAGE_INDEX_MAINTENANCE_INTERVAL_MS` it inspects the projection read-only and
- * refreshes it when a passive read could not use it (another schema version, a replaced ledger,
- * nothing published, an unreadable file) or would stream more than
- * `USAGE_INDEX_MAINTENANCE_MAX_LAG_BYTES` of suffix per caller. A missing projection is created only
- * on a Home that serves keyed passive usage (a hub, or any Remote Link) and only once the ledger
- * itself exceeds that bound: elsewhere nothing passive needs it and the first filtered dashboard
- * read builds it on demand, and below the bound a passive caller's scan costs no more than the
- * suffix it already accepts. A file at the path that is not this projection is left alone.
- *
- * Until the first inspection finishes, the loop holds a startup gate in
- * `src/usage/filter-index-home-work.ts`, so a Child read that arrives right after a restart waits for
- * the rebuild instead of starting its own pass. Every timer is unref'd and the projection module
- * loads only inside a tick.
- */
 import type { OcxConfig } from "../types";
 import { trackHomeUsageFilterIndexWork } from "../usage/filter-index-home-work";
 import type { UsageFilterIndexHealth } from "../usage/filter-index";
 
-export const USAGE_INDEX_MAINTENANCE_INTERVAL_MS = 5 * 60_000;
+const USAGE_INDEX_MAINTENANCE_INTERVAL_MS = 5 * 60_000;
 /** A passive keyed read streams the unindexed suffix itself; beyond this the Home appends it once. */
-export const USAGE_INDEX_MAINTENANCE_MAX_LAG_BYTES = 16 * 1024 * 1024;
+const USAGE_INDEX_MAINTENANCE_MAX_LAG_BYTES = 16 * 1024 * 1024;
 
-export type UsageIndexMaintenanceOutcome = "skipped" | "refreshed" | "failed" | "stopped";
+type UsageIndexMaintenanceOutcome = "skipped" | "refreshed" | "failed" | "stopped";
 
-export interface UsageIndexMaintenanceOptions {
-  /** Whether this Home serves keyed passive usage reads; only then is a missing projection created. */
+interface UsageIndexMaintenanceOptions {
   servesKeyedPassiveUsage: () => boolean | Promise<boolean>;
   startupDelayMs?: number;
   intervalMs?: number;
@@ -42,21 +18,12 @@ export interface UsageIndexMaintenanceOptions {
 }
 
 export interface UsageIndexMaintenance {
-  /** Settles with the outcome of the startup inspection (or `stopped`). */
   readonly firstRun: Promise<UsageIndexMaintenanceOutcome>;
-  /**
-   * Stops the timers and aborts a refresh this loop started, before it publishes. A refresh an
-   * active read started and this loop only joined keeps running for that read.
-   */
   stop(): void;
-  /**
-   * Settles once the loop's own work has unwound after `stop`: an aborted refresh has discarded
-   * its staging and closed its handle. A joined refresh is not waited for.
-   */
   drain(): Promise<void>;
 }
 
-export function usageIndexNeedsMaintenance(
+function usageIndexNeedsMaintenance(
   health: UsageFilterIndexHealth,
   options: { servesKeyedPassiveUsage: boolean; maxLagBytes: number },
 ): boolean {

@@ -183,8 +183,6 @@ describe("formatPassthroughUpstreamError Retry-After (#507)", () => {
   });
 
   test("a refusal whose body did not survive the read still gets no Retry-After", () => {
-    // The bounded reader answers "" for anything not display-safe, and the empty-body branch
-    // is the one that invents the default. Caller provenance is what covers this case.
     expect(formatPassthroughUpstreamError(429, "").headers.get("Retry-After"))
       .toBe(DEFAULT_RETRYABLE_429_RETRY_AFTER_SEC);
     expect(formatPassthroughUpstreamError(429, "", { replayRefusal: true }).headers.get("Retry-After"))
@@ -200,7 +198,6 @@ describe("formatPassthroughUpstreamError Retry-After (#507)", () => {
   });
 
   test("empty-body quota 429 does not invent Retry-After", () => {
-    // Message used for classification comes from the body text.
     const response = formatPassthroughUpstreamError(
       429,
       JSON.stringify({ error: { message: "exceeded your current quota" } }),

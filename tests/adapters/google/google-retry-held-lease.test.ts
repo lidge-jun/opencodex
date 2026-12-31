@@ -1,6 +1,6 @@
 import { expect, spyOn, test } from "bun:test";
 import { fetchGoogleWithRetry } from "../../../src/adapters/google-http";
-import { providerFetch } from "../../../src/server/responses/fetch-helpers";
+import { providerFetch } from "../../../src/server/responses/provider-fetch";
 import {
   providerRequestPacingStatus,
   REQUEST_PACING_UNCONSUMED_BODY_MS,

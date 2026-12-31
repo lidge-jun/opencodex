@@ -23,7 +23,7 @@ const COUNTABLE_TABLES = [
   "corruption",
 ] as const;
 
-export type CountableTable = (typeof COUNTABLE_TABLES)[number];
+type CountableTable = (typeof COUNTABLE_TABLES)[number];
 
 const COUNT_TABLE_SQL: Record<CountableTable, string> = {
   events: "SELECT COUNT(*) AS c FROM events",
@@ -35,7 +35,7 @@ const COUNT_TABLE_SQL: Record<CountableTable, string> = {
   corruption: "SELECT COUNT(*) AS c FROM corruption",
 };
 
-export function resolveLabSqlitePath(configDir?: string): string {
+function resolveLabSqlitePath(configDir?: string): string {
   return labSqlitePath(configDir);
 }
 

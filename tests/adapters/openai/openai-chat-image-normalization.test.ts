@@ -351,10 +351,6 @@ describe("openai-chat inline image normalization", () => {
   });
 
   test("an image this wire cannot drop keeps counting toward the budget", async () => {
-    // Instrumented for #4997: this case and imageTierBias below both overran the lane's 60s
-    // ceiling in the unsharded control while passing in every shard that ran the same file. The
-    // probe is the normalizer's own encode counter, so a tick can tell a contended-but-advancing
-    // ladder walk apart from one that has stopped doing work.
     const timing = phaseTimer("openai-chat non-droppable", () => getNormalizeStatsForTests().encodeCalls);
     // The drop callback here is a no-op, so an undecodable image stays on the wire. The
     // shared core normally stops counting a dropped target, which is only correct when
@@ -380,9 +376,7 @@ describe("openai-chat inline image normalization", () => {
     const parts = imageParts(prepared.messages as ChatMsg[]);
     const total = parts.reduce((sum, p) => sum + (p.image_url?.url.split(",")[1]?.length ?? 0), 0);
     expect(parts).toHaveLength(4);
-    // The undecodable image is retained, unchanged.
     expect(parts[0]?.image_url?.url).toBe(dataUrl(prepared.corrupt));
-    // And the turn as a whole still lands under budget.
     expect(total).toBeLessThanOrEqual(OPENAI_CHAT_IMAGE_BASE64_BUDGET);
   });
 
@@ -416,13 +410,6 @@ describe("openai-chat inline image normalization", () => {
   });
 
   test("a delegating adapter awaits the built request instead of reading an undefined body", async () => {
-    // mimo-free wraps this adapter and reads baseReq.body. When an image turn makes
-    // buildRequest return a promise, a synchronous cast there yields undefined and the
-    // JSON.parse of the delegated body throws.
-    // mimo-free's buildRequest bootstraps a JWT over the network, so the stub below is
-    // what keeps this suite hermetic. Both cache resets matter: the first stops a JWT
-    // cached by an earlier test from bypassing the stub, the second stops this test's
-    // synthetic token from escaping into a later one.
     const originalFetch = globalThis.fetch;
     const bootstrapUrl = "https://api.xiaomimimo.com/api/free-ai/bootstrap";
     const fetched: string[] = [];
@@ -483,9 +470,6 @@ describe("openai-chat inline image normalization", () => {
   });
 
   test("appending screenshots past the budget preserves earlier sent images byte-for-byte (#9670)", async () => {
-    // Reproduce #9670: 5 distinct 672x448 screenshot-like PNGs sit under the 3.5 MiB budget (~640 KiB
-    // base64 each -> ~3.2 MiB); appending screenshots 6..10 crosses the budget and must keep every
-    // previously sent image (including image 1 at index 0) byte-identical across all five appends.
     const makeScreenshot = async (index: number): Promise<string> => {
       const width = 580;
       const height = 390;
@@ -681,8 +665,6 @@ test("oversized image async construction preserves current JSON schema downgrade
   expect(JSON.parse(request.body as string).response_format).toEqual({ type: "json_object" });
 });
 
-// Venice rejects a request carrying any image under 64x64 with a 400. A wide screenshot
-// floored by budget normalization (320x25) then breaks every later turn of the session.
 describe("openai-chat minimum image edge", () => {
   const venice: OcxProviderConfig = {
     adapter: "openai-chat",

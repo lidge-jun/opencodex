@@ -340,7 +340,6 @@ describe("rotated Codex credential under config lock contention", () => {
     await waitUntil(() => listCredentialRecords().filter(read => read.kind === "record" && read.record.state === "rotated").length === 2);
     expect(["one", "two"].map(storedRefreshToken)).toEqual(["one-grant-1", "two-grant-1"]);
     release!();
-    // An unrelated writer gets in before either retry; each commit must reload the store after it.
     saveCodexAccountCredential("bystander", credential("bystander", { expiresAt: Date.now() + HOUR }));
     await Promise.all([one, two]);
     expect(["one", "two", "bystander"].map(storedRefreshToken)).toEqual(["one-grant-2", "two-grant-2", "bystander-grant-1"]);
@@ -515,7 +514,6 @@ describe("rotated Codex credential under config lock contention", () => {
   test("a failed COMMIT after the credential was written is not reported as a failed refresh", async () => {
     saveCodexAccountCredential("solo", credential("solo"));
     singleUseTokenEndpoint(() => {
-      // A fresh database makes this commit write a page, so a reader that never leaves blocks COMMIT.
       rmSync(join(home, "config-mutation.sqlite"));
       hold("config-mutation.sqlite", "CREATE TABLE reader (id INTEGER); BEGIN; SELECT * FROM reader");
     });
@@ -587,7 +585,6 @@ describe("accounts joined to a contended refresh", () => {
     const plans = () => loadConfig().codexAccounts!.map(({ plan, planSource, planCredentialGeneration }) =>
       [plan, planSource, planCredentialGeneration]);
     expect(plans()).toEqual([["plus", "jwt", 2], ["pro", "wham", 1]]);
-    // The same holds for the account that runs the refresh itself.
     await forceRefreshCodexPoolToken("alias", { rejectedGeneration: 2, rejectedAccessToken: jwt("plus") });
     expect(plans()[1]).toEqual(["pro", "wham", 1]);
     expect(readCodexAccountRecord("alias")).toMatchObject({ generation: 3, accessTokenGeneration: 1 });
@@ -656,7 +653,6 @@ describe("accounts joined to a contended refresh", () => {
   });
 
   test("a caller that still finds the refresh is always served by it", async () => {
-    // Join at every step between the store write and the end of the refresh.
     for (let step = 0; step < 40; step += 1) {
       const grant = `step${step}-grant-1`;
       saveCodexAccountCredential("owner", credential("owner", { ...shared, grant }));

@@ -11,9 +11,7 @@ export interface LinkWebsocketLimits {
   maxMessageBytes: number;
   /** Bun's per-socket send-buffer limit. Sends above it are refused, never dropped silently. */
   backpressureLimitBytes: number;
-  /** Open plus upgrading link sockets per link (D3). */
   perLinkSockets: number;
-  /** Open plus upgrading link sockets across all links (D3). */
   totalSockets: number;
   /** The transport worst case one link socket reserves at admission (design 6.3). */
   socketReservationBytes: number;
@@ -56,13 +54,9 @@ export const LINK_WS_LIMITS: Readonly<LinkWebsocketLimits> = Object.freeze({
   holdsTotal: 1024,
 });
 
-/** Close code for a socket whose link, key or fingerprint no longer authorizes it. */
 export const LINK_WS_REVOKED_CLOSE = { code: 4401, reason: "link revoked" } as const;
-/** Close code for a socket closed because the feature was switched off. */
 export const LINK_WS_DISABLED_CLOSE = { code: 1000, reason: "link websocket disabled" } as const;
-/** Close code for a link socket idle for idleCloseMs. */
 export const LINK_WS_IDLE_CLOSE = { code: 1000, reason: "link websocket idle" } as const;
-/** Close code for a link socket past maxAgeMs, at its next idle moment. */
 export const LINK_WS_AGE_CLOSE = { code: 1000, reason: "link websocket reauthenticate" } as const;
 
 /**
@@ -91,7 +85,7 @@ export function setLinkWebsocketLimitsForTests(overrides: Partial<LinkWebsocketL
 }
 
 /** The link pump's stall timer (sendStallMs); tests replace it to fire the bound without waiting. */
-export interface LinkPumpTimer {
+interface LinkPumpTimer {
   start(callback: () => void, ms: number): unknown;
   stop(handle: unknown): void;
 }
@@ -121,11 +115,6 @@ export function setLinkPumpWaitObserverForTests(observer: ((waiting: boolean) =>
   pumpWaitObserver = observer;
 }
 
-/**
- * Test-only: told when a relayed HTTP link response has handed its reader a chunk and waits for the next read (true),
- * and when that wait ends (false). Bun stops reading a body whose socket does not drain, so a stalled Child reader
- * leaves its relay waiting: the HTTP counterpart of the pump wait above (#8600).
- */
 let relayWaitObserver: ((waiting: boolean) => void) | null = null;
 
 export function linkRelayWaitObserver(): ((waiting: boolean) => void) | null { return relayWaitObserver; }

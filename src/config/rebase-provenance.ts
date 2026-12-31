@@ -28,7 +28,7 @@ const pendingTopLevelDeletions = new WeakMap<OcxConfig, Set<string>>();
 const pendingObjectChildDeletions = new WeakMap<OcxConfig, Map<string, Set<string>>>();
 export const CONFIG_REBASE_PROVENANCE_KEY = "configRebaseProvenance";
 
-export type ConfigObjectChildDeletions = Map<string, Set<string>>;
+type ConfigObjectChildDeletions = Map<string, Set<string>>;
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;

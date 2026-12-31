@@ -14,7 +14,7 @@ import { routedProviderConfig } from "../../src/providers/routed-config";
 import { parseRequest } from "../../src/responses/parser";
 import { handleResponses } from "../../src/server/responses";
 import { handleChatCompletions } from "../../src/server/chat-completions";
-import { fetchWithHeaderTimeout } from "../../src/server/responses/fetch-helpers";
+import { fetchWithHeaderTimeout } from "../../src/server/responses/header-timeout";
 import type { OcxConfig, OcxProviderConfig } from "../../src/types";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 
@@ -333,7 +333,6 @@ describe("Mistral observed budget pacing", () => {
         method: "POST", headers: { authorization: "Bearer synthetic-key" }, body: JSON.stringify({ model }),
       });
       expect(result).toBe(response);
-      // Only same-key replays stop: key rotation and unsanitized error delivery stay available.
       expect(isSameTargetRetryHold(result)).toBe(true);
       expect(isNonReplayableResponse(result)).toBe(false);
       expect(isSameTargetRetryHold(carryReplayRefusal(result, new Response(null, { status: 429 })))).toBe(true);

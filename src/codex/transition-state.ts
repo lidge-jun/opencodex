@@ -1,14 +1,3 @@
-/**
- * CODEX_HOME-keyed transition state and coordinator transaction ownership.
- *
- * The original JSON read/compare/replace was called a CAS while native and
- * history writers held different locks. It was not one: an old Worker could
- * replace N+1 with stale N. This module owns the SQLite row, the conditional
- * UPDATE, and the opaque one-shot capability backed by an already-open
- * `BEGIN IMMEDIATE` transaction.
- *
- * Design record: devlog/_fin/260804_codex_write_substrate/005_contract.md §1.
- */
 import { randomUUID } from "node:crypto";
 import {
   chmodSync,
@@ -180,7 +169,7 @@ interface BrandedCodexCoordinatorTransaction extends CodexCoordinatorTransaction
   readonly [codexCoordinatorTransactionBrand]: true;
 }
 
-export class CodexCoordinatorTransactionError extends Error {
+class CodexCoordinatorTransactionError extends Error {
   constructor(message: string, options?: ErrorOptions) {
     super(message, options);
     this.name = "CodexCoordinatorTransactionError";
@@ -277,9 +266,9 @@ function rowToState(row: TransitionRow | null): CodexTransitionState {
   };
 }
 
-export type CodexCoordinatorAdoptionCheckpoint = "temp-created" | "temp-committed" | "published";
+type CodexCoordinatorAdoptionCheckpoint = "temp-created" | "temp-committed" | "published";
 
-export interface CodexCoordinatorAdoptionOptions {
+interface CodexCoordinatorAdoptionOptions {
   readonly direction: "apply" | "remove";
   readonly onCheckpoint?: (checkpoint: CodexCoordinatorAdoptionCheckpoint) => void;
 }

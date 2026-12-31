@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { setClientResourceData, useKeyedClientResource } from "../client-resource";
-import { useI18n } from "../i18n/shared";
+import { useI18n } from "../i18n/translation-context";
 import { Notice } from "../ui";
 import { useDataSurface } from "../data-surface";
 import { DataSurfaceSkeleton } from "../components/data-surface";
@@ -16,7 +16,7 @@ import {
   type DebugSettings,
   type LogStream,
   isStreamEnabled,
-} from "./debug-shared";
+} from "./debug-streams";
 
 function debugSettingsKey(apiBase: string): string {
   return `debug-settings:${apiBase}`;
@@ -43,7 +43,7 @@ export default function Debug({ apiBase, embedded, active = true }: { apiBase: s
   const streamScope = `${apiBase}:${stream}`;
   const [logFailure, setLogFailure] = useState<{ scope: string; message: string } | null>(null);
   const logError = logFailure?.scope === streamScope ? logFailure.message : null;
-  const [entries, setEntries] = useState<import("./debug-shared").DebugLogEntry[]>([]);
+  const [entries, setEntries] = useState<import("./debug-streams").DebugLogEntry[]>([]);
   const [follow, setFollow] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const afterRef = useRef(0);
@@ -77,8 +77,8 @@ export default function Debug({ apiBase, embedded, active = true }: { apiBase: s
     [apiBase, debug?.claude],
     async (signal) => {
       const res = await fetch(`${apiBase}/api/claude/inbound-debug`, { signal });
-      if (!res.ok) return [] as import("./debug-shared").ClaudeInboundEntry[];
-      const data = await res.json() as { entries?: import("./debug-shared").ClaudeInboundEntry[] };
+      if (!res.ok) return [] as import("./debug-streams").ClaudeInboundEntry[];
+      const data = await res.json() as { entries?: import("./debug-streams").ClaudeInboundEntry[] };
       return Array.isArray(data.entries) ? data.entries : [];
     },
     { pollMs: 2000, enabled: active && !!debug?.claude },
@@ -138,7 +138,7 @@ export default function Debug({ apiBase, embedded, active = true }: { apiBase: s
         }
         return;
       }
-      const next = await res.json() as import("./debug-shared").DebugLogEntry[];
+      const next = await res.json() as import("./debug-streams").DebugLogEntry[];
       if (signal?.aborted || generation !== logGenerationRef.current) return;
       setLogFailure(null);
       if (next.length === 0) return;

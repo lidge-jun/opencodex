@@ -1,8 +1,3 @@
-/**
- * Local token auto-detection — reads an existing Grok CLI credential (~/.grok/auth.json).
- * Read-only: never writes to external credential stores.
- * Ported from jawcode packages/ai/src/utils/oauth/local-token-detect.ts (xAI portion).
- */
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";

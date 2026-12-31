@@ -3,7 +3,7 @@ import { buildExecArgv } from "./ssh-argv";
 import type { SshRunner } from "./ssh-runner";
 import type { LinkRecord } from "./store";
 
-export const CHILD_STATUS_TIMEOUT_MS = 30_000;
+const CHILD_STATUS_TIMEOUT_MS = 30_000;
 const CHILD_STATUS_MAX_BYTES = 65_536;
 
 /** A release version an ocx-child gave, or null. A source build gives its crate's version, which names no release. */
@@ -56,7 +56,7 @@ function provenRelay(text: string, linkId: string): { pid: number; sha256: strin
 }
 
 /** The version this link's relay runs and starts with next time, or null when the two answers do not prove one. */
-export function parseRunningChildVersion(stdout: string, linkId: string): string | null {
+function parseRunningChildVersion(stdout: string, linkId: string): string | null {
   const answers = stdout.split(STATUS_AGAIN + "\n").map(text => provenRelay(text, linkId));
   const [first, second] = answers;
   if (answers.length !== 2 || !first || !second) return null;

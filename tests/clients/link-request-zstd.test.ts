@@ -241,7 +241,6 @@ describe("per-body zstd from Child to Home (#3023)", () => {
       headers: { "content-type": "application/json", "content-length": String(bytes.byteLength) } } as RequestInit);
     expect(req.headers.get("content-length")).toBe(String(bytes.byteLength));
     const res = await relay(req, h.port, { requestCompression: { budget } });
-    // The Home's session layer counts every request it dispatched: only the first one got there.
     expect(h.book.snapshot(linkId)).toMatchObject({ requests: 1 });
     expect(res.status).toBe(400);
     expect(await res.json()).toMatchObject({ error: "link relay request body unreadable" });

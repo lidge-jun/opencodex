@@ -5,7 +5,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { clearAccountNeedsReauth } from "../../src/codex/auth-api";
-import { clearPoolRotationState } from "../../src/codex/pool-rotation";
+import { clearPoolRotationState } from "../../src/oauth/pool-kernel";
 import { clearAccountQuota, setAccountQuotaFromParsed } from "../../src/codex/quota";
 import { clearCodexUpstreamHealth, clearThreadAccountMap } from "../../src/codex/routing";
 import { handleResponses } from "../../src/server/responses";
@@ -229,8 +229,6 @@ describe("a Codex Pool quota retry preserves permitted client metadata on every 
 
     expect(response.status).toBe(200);
     const installations = observedHeaders().map(headers => headers["x-codex-installation-id"]);
-    // A Pool send never carries the caller's installation id; it carries the selected
-    // account's derived identity, which the alternate send must derive again for ITS account.
     expect(installations).toEqual([
       codexInstallationIdForAccount("acc-work"),
       codexInstallationIdForAccount("acc-other"),
@@ -244,7 +242,6 @@ describe("a Codex Pool quota retry preserves permitted client metadata on every 
     const { response } = await send(config);
 
     expect(response.status).toBe(200);
-    // The caller opted the header in, but the operator's configured value is authoritative.
     expect(observedHeaders().map(headers => headers["x-codex-app-version"]))
       .toEqual(["provider-app-version", "provider-app-version"]);
   });
@@ -280,7 +277,6 @@ describe("a Codex Pool quota retry preserves permitted client metadata on every 
     const { response } = await send(poolConfig());
 
     expect(response.status).toBe(200);
-    // User-Agent keeps the existing Responses fallback; the app version needs its own opt-in.
     expect(observedHeaders()).toEqual([
       { authorization: "Bearer work-access", "user-agent": CALLER_USER_AGENT, "x-codex-app-version": null, "x-codex-installation-id": null },
       { authorization: "Bearer other-access", "user-agent": CALLER_USER_AGENT, "x-codex-app-version": null, "x-codex-installation-id": null },

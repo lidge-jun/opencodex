@@ -18,13 +18,12 @@ import { closeLiveSideband } from "./live-sideband";
 /** While any key-admitted sideband is open, each one's admission is re-checked this often. */
 export const LIVE_SIDEBAND_ADMISSION_SWEEP_MS = 30_000;
 /** Close code for a sideband whose key no longer admits it; the same code a revoked link socket gets. */
-export const LIVE_SIDEBAND_REVOKED_CLOSE = { code: 4401, reason: "api key revoked" } as const;
+const LIVE_SIDEBAND_REVOKED_CLOSE = { code: 4401, reason: "api key revoked" } as const;
 
 export function createLiveSidebandAdmissionWatch(config: Pick<OcxConfig, "apiKeys">) {
   const sockets = new Set<ServerWebSocket<WsData>>();
   let sweepHandle: ReturnType<typeof setInterval> | undefined;
 
-  /** Whether the socket may keep relaying; a socket that may not is closed here. */
   const admitted = (ws: ServerWebSocket<WsData>): boolean => {
     if (isAdmissionCurrent(ws.data.admission, config)) return true;
     closeLiveSideband(ws, LIVE_SIDEBAND_REVOKED_CLOSE.code, LIVE_SIDEBAND_REVOKED_CLOSE.reason);
