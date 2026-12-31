@@ -341,7 +341,9 @@ A Child sync already running can continue after the Home times out its local SSH
 ### Checking Children from the Home (`ocx link check`)
 
 `ocx link check --link-id <id>` (repeatable) or `ocx link check --all` runs one observe job on the
-Home (60 seconds per Child, three at a time). On a Home-initiated link to a full install, it runs
+Home (up to three Children at a time). The 60-second limit covers the plan call. The CLI budgets
+120 seconds per group of up to three checks plus a 30-second margin. Queue time can extend the wait
+up to the three-hour job limit. On a Home-initiated link to a full install, the Home runs
 `ocx update --plan` over SSH without changing the install. A POSIX Child older than 2.97.0
 needs one more read-only call for its version (item `owner-action`, reason `legacy-ocx`).
 A Windows Child that old reports the version it sent over the link instead.
