@@ -1,5 +1,5 @@
 import { formatErrorResponse } from "../../bridge";
-import { FORWARD_HEADERS } from "../../adapters/openai-responses";
+import { FORWARD_HEADERS } from "../../adapters/openai-responses/passthrough";
 import { codexAuthContextLogLabel } from "../../codex/account-label";
 import { applyCodexAuthContextToProvider, materializeCodexUpstreamAuthAsync, releaseCodexAuthContextProbeLease, resolveCodexAuthContext, type CodexAuthContext } from "../../codex/auth-context";
 import { acquireUpstreamHostAdmission, releaseUpstreamHostAdmission, type UpstreamHostAdmissionLease } from "../../codex/upstream-host-health";

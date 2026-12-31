@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createBoundedFetch } from "../bounded-fetch";
 import { readJsonOrThrow } from "../fetch-json";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { Select, Switch } from "../ui";
 import { startVisibilityPoll } from "../visibility-poll";
 

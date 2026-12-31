@@ -69,7 +69,7 @@ function generationToken(generation: CodexWriteEvidence["generation"]): string {
   return present && value > 0 ? `gen:${value}` : "gen:0";
 }
 
-export function hashCodexWriteCoordination(
+function hashCodexWriteCoordination(
   candidate: CodexWriteCandidate,
   evidence: CodexWriteEvidence,
 ): string {

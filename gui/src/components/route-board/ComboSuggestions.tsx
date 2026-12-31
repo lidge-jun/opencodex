@@ -12,7 +12,7 @@ import {
 } from "../../combo-suggestions";
 import { isValidComboId, type ComboDraftError, type ComboItem } from "../../combo-workspace-data";
 import { remainingPercentFromUsed } from "../../quota/unified-model";
-import { useT, type TKey } from "../../i18n/shared";
+import { useT, type TKey } from "../../i18n/translation-context";
 import { makeCollapseStore } from "../../pages/collapse-store";
 import { formatProviderDisplayName } from "../../provider-icons";
 function moveChannel<T>(list: readonly T[], from: number, to: number): T[] {

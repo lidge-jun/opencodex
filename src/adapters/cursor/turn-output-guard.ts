@@ -16,8 +16,6 @@ import { cursorRequestHasShellAlias, cursorRequestUsesCodeMode } from "./tool-de
 import { cursorUsesPlainToolWording } from "./tool-wording";
 import type { CursorRunRequest } from "./types";
 
-export { CURSOR_OUTPUT_GUARD_MAX_HOLD_BYTES };
-
 const GUARD_EVENT_OVERHEAD_BYTES = 64;
 const ECHO_SNIFF_FEED_MAX_CHARS = 512;
 const ROUTING_SNIFF_FEED_MAX_CHARS = 2048;
@@ -36,7 +34,7 @@ function boundedSniffText(text: string, maxChars: number): string {
   return text.length > maxChars ? text.slice(0, maxChars) : text;
 }
 
-export interface CursorTurnOutputGuardOptions {
+interface CursorTurnOutputGuardOptions {
   parsed: OcxParsedRequest;
   activeRequest: CursorRunRequest;
   emit: (event: AdapterEvent) => void;

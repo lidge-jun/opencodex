@@ -31,7 +31,7 @@ export function setVideoOutboundDependenciesForTests(dependencies: VideoOutbound
 }
 
 /** Largest rendered asset relayed from `/content` (matches the bridge's video artifact cap). */
-export const VIDEO_CONTENT_MAX_BYTES = 200 * 1024 * 1024;
+const VIDEO_CONTENT_MAX_BYTES = 200 * 1024 * 1024;
 /** Largest multipart `input_reference` file accepted (OpenAI's documented data URL bound is 20 MiB). */
 const MAX_INPUT_REFERENCE_BYTES = 15 * 1024 * 1024;
 const INPUT_REFERENCE_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);

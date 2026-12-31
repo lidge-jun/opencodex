@@ -1,6 +1,6 @@
 import { isProtocol } from "../../../../src/protocols/contract";
 import { parseProtocolTraceV1 } from "../../../../src/protocols/dto";
-import type { TFn } from "../../i18n/shared";
+import type { TFn } from "../../i18n/translation-context";
 import { openCompatibilityPair, protocolPairUpstream } from "../../protocol-deep-links";
 import { FEATURE_DISPOSITION_KEYS, PROTOCOL_MODE_KEYS, protocolHopLabel, protocolPathLabel } from "./protocol-labels";
 

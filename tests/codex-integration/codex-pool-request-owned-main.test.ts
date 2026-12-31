@@ -1,4 +1,4 @@
-import { clearPoolRotationState } from "../../src/codex/pool-rotation";
+import { clearPoolRotationState } from "../../src/oauth/pool-kernel";
 import {
   clearCodexUpstreamHealth,
   clearThreadAccountMap,

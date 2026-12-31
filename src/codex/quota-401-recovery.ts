@@ -7,7 +7,7 @@ import { QUOTA_RECOVERY_LEASE_MS } from "./quota-recovery-timing";
 
 /** Kept through a claim and a backoff: the last refresh of this lineage returned the token it was sent for. */
 interface SameToken { sameToken?: true }
-export type RecoveryRecord = SameToken & (
+type RecoveryRecord = SameToken & (
   /** `accepted`: an ordinary usage read succeeded with the token while its refresh was running. */
   | { state: "claimed"; lineage: number; claimId: string; expiresAt: number; accepted?: true }
   /**
@@ -19,7 +19,7 @@ export type RecoveryRecord = SameToken & (
   | { state: "backoff"; lineage: number; nextAttemptAt: number }
 );
 
-export type ClaimResult =
+type ClaimResult =
   | { granted: true; claimId: string }
   | { granted: false; reason: "spent" | "in-flight" | "backoff" };
 

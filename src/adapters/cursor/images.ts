@@ -11,11 +11,10 @@ import {
 } from "./image-codec";
 
 export {
-  CURSOR_VISION_IMAGE_HISTORY_MARKER, CURSOR_VISION_IMAGE_OMITTED, CURSOR_VISION_MAX_EDGE,
+  CURSOR_VISION_IMAGE_OMITTED,
   CURSOR_VISION_SOFT_MAX_BYTES, CURSOR_VISION_SOFT_MAX_BYTES_HIGH, CursorImageError, MAX_CURSOR_IMAGES,
-  MAX_CURSOR_IMAGE_BYTES, MAX_CURSOR_IMAGE_DECODE_BYTES, MAX_CURSOR_IMAGE_DECODE_EDGE, MAX_CURSOR_IMAGE_PIXELS,
-  cursorImageAttachmentPath, decodeCursorImageDataUrl, prepareCursorImageForWire,
-  sniffCursorImageDimensions, sniffCursorImageFormat, type PrepareCursorImageOutcome, type ResolvedCursorImage,
+  MAX_CURSOR_IMAGE_BYTES, MAX_CURSOR_IMAGE_DECODE_BYTES, MAX_CURSOR_IMAGE_DECODE_EDGE, MAX_CURSOR_IMAGE_PIXELS, decodeCursorImageDataUrl, prepareCursorImageForWire,
+  sniffCursorImageDimensions, sniffCursorImageFormat, type ResolvedCursorImage,
 } from "./image-codec";
 
 function isImagePart(part: OcxContentPart): part is OcxImageContent {
@@ -27,13 +26,13 @@ export function extractCursorImageUrls(content: string | readonly OcxContentPart
   return extractCursorImageParts(content).map(part => part.imageUrl);
 }
 
-export interface CursorImagePartRef {
+interface CursorImagePartRef {
   imageUrl: string;
   detail?: string;
 }
 
 /** Collect image parts (URL + optional detail) from one message's content. */
-export function extractCursorImageParts(
+function extractCursorImageParts(
   content: string | readonly OcxContentPart[],
 ): CursorImagePartRef[] {
   if (typeof content === "string" || !Array.isArray(content)) return [];
@@ -69,7 +68,7 @@ export async function resolveCursorImages(
   return out;
 }
 
-export async function resolveCursorImageParts(
+async function resolveCursorImageParts(
   parts: readonly CursorImagePartRef[],
   signal?: AbortSignal,
 ): Promise<ResolvedCursorImage[]> {
@@ -132,7 +131,7 @@ function imageDataUrlFromPrepared(image: ResolvedCursorImage): string {
 }
 
 /** Re-encode a single image URL through {@link prepareCursorImageForWire}. data: URLs only. */
-export async function prepareCursorImageDataUrl(
+async function prepareCursorImageDataUrl(
   imageUrl: string,
   detail?: string,
   signal?: AbortSignal,
@@ -188,7 +187,7 @@ export function cursorVisionPrepareStartIndex(messages: readonly OcxMessage[]): 
   return messages.length;
 }
 
-export interface PreparedCursorRawMessages {
+interface PreparedCursorRawMessages {
   messages: readonly OcxMessage[] | undefined;
   images: ResolvedCursorImage[];
 }

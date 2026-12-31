@@ -47,7 +47,7 @@ export interface CursorBlobMetrics {
   oldestAt: number | null;
 }
 
-export interface CursorBlobClassAccounting {
+interface CursorBlobClassAccounting {
   localBytes: number;
   pinnedBytes: number;
   evictableBytes: number;

@@ -1,7 +1,7 @@
 import { useId, useState } from "react";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { Select } from "../ui";
-import { KIRO_IAM_REGIONS, validKiroIamOptions, type KiroIamOptions, type KiroIamProfile } from "../kiro-device-login-helpers";
+import { KIRO_IAM_REGIONS, validKiroIamOptions, type KiroIamOptions, type KiroIamProfile } from "../kiro-device-authorization";
 
 export function KiroIamLoginForm({ disabled, onStart, onBack }: {
   disabled: boolean; onStart: (options: KiroIamOptions) => void; onBack: () => void;

@@ -1,7 +1,7 @@
 import { QuotaPolicy } from "./v2-accounts/quota-policy";
 import { QuotaDiagnostics } from "./v2-accounts/quota-diagnostics";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { IconPlus } from "../icons";
 import type { NoticeTone } from "../ui";
 import { Panel } from "./v2-accounts/surface";
@@ -22,7 +22,7 @@ import { CodexAccountPoolCards, CodexAccountPoolReauthBanner } from "./codex-acc
 import { CodexAccountSwitchModal } from "./codex-account-switch-modal";
 import { useCodexResetCreditPopup } from "./use-codex-reset-credit-popup";
 import { CodexAccountPoolActions, CodexAccountPoolAddButton, CodexAccountPoolLoadStates, CodexAccountPoolMainCard, CodexAccountPoolPageHead } from "./codex-account-pool-main-card";
-import type { CodexAccountEntry } from "./codex-account-pool-types";
+import type { CodexAccountEntry } from "../hooks/useCodexAccountPool";
 import { accountNeedsReauth, oauthHealthIsCooldown } from "../oauth-health-display";
 import CircuitBreakerPill from "./pool/CircuitBreakerPill";
 import type { PoolCircuitState } from "../pool-settings";

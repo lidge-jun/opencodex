@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useI18n } from "./i18n/shared";
+import { useI18n } from "./i18n/translation-context";
 import { describeCodexRestart, requestCodexRestart } from "./codex-restart";
 import type { CodexRestartCode } from "./codex-restart";
 import { confirmAction } from "./action-dialogs";

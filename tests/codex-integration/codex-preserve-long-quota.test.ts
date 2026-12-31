@@ -5,7 +5,7 @@ import { captureMainQuotaWriter, observeMainQuotaIdentity } from "../../src/code
 import { preserveLongQuotaCandidates } from "../../src/codex/routing/preserve-long-quota";
 import { clearAccountQuota, getAccountQuota, parseMainPolicyUsageQuota, parseUsageQuota, poolWhamPolicyObservation, setAccountQuotaFromParsed } from "../../src/codex/quota";
 import type { StoredAccountQuota, WhamUsageResponse } from "../../src/codex/quota-types";
-import { clearPoolRotationState, parseAccountPoolStrategy, parseCodexAccountPoolStrategy } from "../../src/codex/pool-rotation";
+import { clearPoolRotationState, parseAccountPoolStrategy, parseCodexAccountPoolStrategy } from "../../src/oauth/pool-kernel";
 import { setCodexAccountPriority } from "../../src/codex/account-priority";
 import { clearCodexUpstreamHealth, clearThreadAccountMap, getEffectiveActiveCodexAccountId, pickAlternateCodexAccount, previewCodexAccountForRequest, recordCodexUpstreamOutcome, resolveCodexAccountForThread, resolveCodexAccountForThreadDetailed } from "../../src/codex/routing";
 import { codexAccountHasFreshAvailableUsage, codexAccountHasFreshConfirmedUsageLimit } from "../../src/codex/routing/selection";

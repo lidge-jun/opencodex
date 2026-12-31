@@ -10,11 +10,11 @@ import {
 import type { CursorStreamHealthClock, CursorStreamHost } from "./transport";
 
 /** T04: fail after first frame if no decoded inbound frame arrives for this long. */
-export const CURSOR_STREAM_SILENCE_FAIL_MS = 30_000;
+const CURSOR_STREAM_SILENCE_FAIL_MS = 30_000;
 /** T04: fail if only liveness frames (heartbeat/checkpoint) arrive for this long. */
-export const CURSOR_STREAM_HEARTBEAT_ONLY_FAIL_MS = 90_000;
+const CURSOR_STREAM_HEARTBEAT_ONLY_FAIL_MS = 90_000;
 /** T03: close our side after turnEnded so a held-open socket cannot hit the bridge stall watchdog. */
-export const TURN_ENDED_CLOSE_GRACE_MS = 500;
+const TURN_ENDED_CLOSE_GRACE_MS = 500;
 
 /** The production T04 clock. */
 export const REAL_STREAM_HEALTH_CLOCK: CursorStreamHealthClock = {

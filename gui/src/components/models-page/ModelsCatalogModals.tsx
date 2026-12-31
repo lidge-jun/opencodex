@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { TFn } from "../../i18n/shared";
+import type { TFn } from "../../i18n/translation-context";
 import ErrorBoundary from "../ErrorBoundary";
 import ModelDisplayNameDialog from "../ModelDisplayNameDialog";
 import ModelPriceDialog from "../ModelPriceDialog";

@@ -53,7 +53,7 @@ counters that are stale or older than their own window without a reset time. Ant
 family, where a family with an expired reading counts as unknown. A spent credit allowance stays `critical`
 while `routingQuota` says the provider is available. A provider row appears beside its accounts when it carries something they do not, including a newer
 reading, because a refresh of some providers updates the report and not the account cache.
-Coverage: `tests/cli/cli-quota.test.ts`.
+Coverage: tests/cli/cli-quota.test.ts.
 
 ## OpenAI API prepaid balance
 
@@ -116,8 +116,9 @@ appears as `extensions.openaiPrepaidBalance` in `GET /api/unified-quotas` and as
   `muse-observation.ts` populates `/api/provider-quotas` and `/api/unified-quotas`.
 - `gui/src/i18n/unified-quota-copy.ts` carries all 12 locales in one self-contained module without
   modifying the per-locale catalog files.
-- `gui/src/components/QuotaBars.tsx` stays a legacy-compatible wrapper delegating core formatting,
-  thresholds, and timestamp normalization to `gui/src/quota/unified-model.ts`.
+- `gui/src/components/QuotaBars.tsx` renders the rows from `gui/src/quota/bar-model.ts`, which also
+  formats observation ages and reset times. `gui/src/quota/unified-model.ts` owns the shared
+  thresholds and timestamp normalization.
 
 ## Remaining quota
 
@@ -133,7 +134,7 @@ status at 90%. Account switching thresholds, window selection, model allowances 
 wire percentages retain their original meanings. See [Companion usage](companion.md)
 for native surfaces.
 
-Coverage lives in `tests/providers/unified-quota-projection.test.ts`,
-`tests/providers/provider-openai-prepaid-balance.test.ts`, `gui/tests/openai-prepaid-balance.test.tsx`,
-`tests/server/unified-quota-routes.test.ts`, `gui/tests/unified-quota-ui.test.tsx`,
-`gui/tests/codex-remaining-quota.test.tsx`, and `gui/tests/unified-quota-copy.test.ts`.
+Coverage lives in tests/providers/unified-quota-projection.test.ts,
+tests/providers/provider-openai-prepaid-balance.test.ts, gui/tests/openai-prepaid-balance.test.tsx,
+tests/server/unified-quota-routes.test.ts, gui/tests/unified-quota-ui.test.tsx,
+gui/tests/codex-remaining-quota.test.tsx, and gui/tests/unified-quota-copy.test.ts.

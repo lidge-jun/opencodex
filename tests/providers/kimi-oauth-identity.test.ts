@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync} from "node:fs";
 import { join } from "node:path";
-import { fetchProviderModels } from "../../src/codex/catalog/provider-fetch";
+import { fetchProviderModels } from "../../src/codex/catalog/provider-models";
 import { clearModelCache } from "../../src/codex/model-cache";
 import { identityFromKimiTokens, refreshKimiToken } from "../../src/oauth/kimi";
 import { getAccountSet, getCredential, listAccounts, markAccountNeedsReauth, saveCredential, setActiveAccount } from "../../src/oauth/store";

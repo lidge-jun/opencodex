@@ -1,6 +1,6 @@
 import { IconAlert } from "../icons";
-import { useT, type TFn } from "../i18n/shared";
-import type { HealthData } from "./dashboard-shared";
+import { useT, type TFn } from "../i18n/translation-context";
+import type { HealthData } from "./dashboard-settings";
 
 interface Blocker { kind: string; id: string; message: string }
 interface Selection { requested: string; engine: string; blockers: Blocker[] }

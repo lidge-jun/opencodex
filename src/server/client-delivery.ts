@@ -1,5 +1,4 @@
 import {
-  clientDeliveryField,
   type ClientDeliveryFacts,
   type ClientStreamPreference,
 } from "../usage/client-delivery";
@@ -12,16 +11,10 @@ import {
   type RequestLogEntry,
 } from "./request-log";
 
-export { clientDeliveryField } from "../usage/client-delivery";
-
 /** The log context side: what the handler observed so far. */
 export interface ClientDeliveryLogContext { clientDelivery?: ClientDeliveryFacts }
 
 export interface ClientDeliveryEntryField { clientDelivery?: ClientDeliveryFacts }
-
-export function clientDeliveryLogField(logCtx: ClientDeliveryLogContext): { clientDelivery?: ClientDeliveryFacts } {
-  return clientDeliveryField(logCtx.clientDelivery);
-}
 
 export function clientStreamPreference(body: unknown): ClientStreamPreference {
   if (body === null || typeof body !== "object" || Array.isArray(body)) return "unknown";
@@ -92,4 +85,3 @@ export function deferFinalRequestLogUntilTranslated(
     commit();
   };
 }
-

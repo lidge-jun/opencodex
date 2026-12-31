@@ -1,7 +1,7 @@
 import { readdirSync } from "node:fs";
 import { getConfigDir } from "../config/paths";
 
-export const REQUEST_HISTORY_MAINTENANCE_INTERVAL_MS = 86_400_000;
+const REQUEST_HISTORY_MAINTENANCE_INTERVAL_MS = 86_400_000;
 const HISTORY_FILE_PREFIX = "routing-history.sqlite";
 
 /** The returned tick does nothing once `stopped` says that the proxy is shutting down. */

@@ -56,7 +56,7 @@ export const CODEX_APP_SERVER_IDENTITY_URL = "https://developers.openai.com/code
 
 const DEFAULT_TURN_TIMEOUT_MS = 10 * 60 * 1000;
 const INTERRUPT_SETTLE_MS = 3_000;
-export { codexAppServerFailure, MAX_HELD_OUTPUT_CODE_UNITS, MAX_HELD_OUTPUT_EVENTS, type CodexAppServerFailureCode } from "./turn-output";
+export { MAX_HELD_OUTPUT_CODE_UNITS, MAX_HELD_OUTPUT_EVENTS } from "./turn-output";
 
 /** An app-server that predates a native input or turn option rejects `turn/start` as invalid. */
 function turnStartRejection(error: unknown, plan: CodexTurnPlan): ErrorEvent | undefined {
@@ -78,7 +78,7 @@ function classifyRpcFailure(error: unknown): CodexAppServerFailureCode {
   return "codex_app_server_protocol";
 }
 
-export interface CodexAppServerAdapterDeps {
+interface CodexAppServerAdapterDeps {
   configDir?: string;
   profilesRoot?: string;
   defaultCodexHome?: string;

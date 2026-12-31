@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { createBoundedFetch, type BoundedFetch } from "../bounded-fetch";
 import { authorizeDesktop, CompatibilityApiError } from "../desktop-compatibility-api";
 

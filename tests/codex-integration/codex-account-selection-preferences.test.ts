@@ -15,7 +15,7 @@ import { bindModelDetourAffinity, getModelDetourAffinity, getThreadAffinity } fr
 import { setAccountHealth } from "../../src/codex/routing/health-store";
 import { getEligiblePoolAccounts } from "../../src/codex/routing/selection";
 import { setObservedDenialGenerationCheck } from "../../src/codex/observed-model-denials";
-import { clearPoolRotationState } from "../../src/codex/pool-rotation";
+import { clearPoolRotationState } from "../../src/oauth/pool-kernel";
 import { beginCodexAccountGenerationLiveCheck, readCodexAccountRecord, saveCodexAccountCredential } from "../../src/codex/account-store";
 import { getEffectiveActiveCodexAccountId, rememberActiveCodexAccount } from "../../src/codex/routing/active-account";
 import {

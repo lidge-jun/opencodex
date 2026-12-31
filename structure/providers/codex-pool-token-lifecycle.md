@@ -2,8 +2,8 @@
 
 `src/codex/token-expiry.ts` decides when a pool access token is due, `src/codex/refresh-grant-state.ts`
 holds what a refusal proves, and `src/codex/account-store.ts` owns the file and its locks.
-`tests/codex-integration/codex-team-token-lifecycle.test.ts` covers this document, and
-`tests/codex-integration/codex-team-token-crossing.test.ts` the order of failures and successes.
+tests/codex-integration/codex-team-token-lifecycle.test.ts covers this document, and
+tests/codex-integration/codex-team-token-crossing.test.ts the order of failures and successes.
 
 ## Credential storage
 
@@ -24,12 +24,12 @@ and workspace. A further rotation of that grant updates the pending credential. 
 workspace leaves only the grant and the reauthentication verdict. The
 [recovery record](credential-refresh.md#recovery) stays as well, so a process exit does not lose the rotation.
 A settlement keeps its lease until all affected holders have been accounted for or the
-writer loses its authority. `tests/codex-integration/codex-team-token-recovery.test.ts`
+writer loses its authority. tests/codex-integration/codex-team-token-recovery.test.ts
 covers failed writes and lease lifetime.
 
 The [credential storage rules](generic-account-pool.md#credential-storage) also apply here.
 Only pool login publication in `src/codex/auth-api/login-flow.ts` can recover broken JSON.
-`tests/codex-integration/codex-account-store-preservation.test.ts` covers these writes.
+tests/codex-integration/codex-account-store-preservation.test.ts covers these writes.
 
 ## Expiry
 

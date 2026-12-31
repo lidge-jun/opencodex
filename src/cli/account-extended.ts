@@ -21,7 +21,7 @@ import {
   MIN_ACCOUNT_PRIORITY,
   normalizeAccountPriority,
   parseAccountPriority,
-} from "../codex/pool-rotation";
+} from "../oauth/pool-kernel";
 import {
   apiError,
   apiJson,

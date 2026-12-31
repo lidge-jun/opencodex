@@ -13,7 +13,7 @@ yönlendirilmiş modeller için belirleyici bir alfabetik sırayla birlikte kata
 Codex'in models-manager'ı, seçicide görünen katalog girdilerini artan sırada
 `priority`'ye göre sıralar. Katalog dizi sırasını atar, bu nedenle oluşturulan
 bir JSON dizisinde bir girdiyi daha öne taşımak onu seçicide daha öne taşımaz.
-Uygulama bu kısıtlamayı doğrudan `src/codex/catalog/sync.ts` içine kaydeder.
+Uygulama bu kısıtlamayı doğrudan `src/codex/catalog/build-entries.ts` içine kaydeder.
 
 Bu nedenle opencodex, dizi konumuna güvenmek yerine daha düşük öncelikler
 atayarak öne çıkan yerleşimi denetler. Aksi belirtilmedikçe, aşağıdaki sabit
@@ -32,10 +32,10 @@ Aşağıdaki öncelik tabloları ve örnek, seçicinin tamamını sıralama modu
 
 | Katalog girdisi | Öncelik | Kaynak |
 | --- | ---: | --- |
-| `subagentModels[i]` | `i` (`0` - `15`) | `src/codex/catalog/sync.ts` içindeki öne çıkan sıra haritası |
-| Diğer yönlendirilen modeller | `5` (`16`: `subagentModels.length > 5`) | `src/codex/catalog/sync.ts` içindeki yönlendirilen girdi oluşturma |
-| Varsayılan olarak yerel GPT slug'ları | `sourcePriority` | `src/codex/catalog/sync.ts` içindeki yerel girdi oluşturma |
-| Öne çıkan bir liste varken seçilmeyen yerel modeller | En az `featured.length + 100` | `src/codex/catalog/sync.ts` içindeki yerel katalog birleştirme |
+| `subagentModels[i]` | `i` (`0` - `15`) | `src/codex/catalog/build-entries.ts` içindeki öne çıkan sıra haritası |
+| Diğer yönlendirilen modeller | `5` (`16`: `subagentModels.length > 5`) | `src/codex/catalog/build-entries.ts` içindeki yönlendirilen girdi oluşturma |
+| Varsayılan olarak yerel GPT slug'ları | `sourcePriority` | `src/codex/catalog/build-entries.ts` içindeki yerel girdi oluşturma |
+| Öne çıkan bir liste varken seçilmeyen yerel modeller | En az `featured.length + 100` | `src/codex/catalog/build-entries.ts` içindeki yerel katalog birleştirme |
 
 Yönetim API'si `src/server/management/subagent-model-routes.ts` içinde `slice(0,
 MAX_SUBAGENT_MODELS)` ile `subagentModels`'ı 16 girdiyle sınırlar. Bu, yalnızca ilk 16 model
@@ -49,7 +49,7 @@ Tüm sıradan yönlendirilen modellerin önceliği `5`'tir, bu nedenle bir eşit
 bozucuya ihtiyaçları vardır. Katalog girdileri oluşturulmadan önce
 `gatherRoutedModels()`, yönlendirilen model listesini sağlayıcı adına ve
 ardından model kimliğine göre alfabetik olarak sıralar
-(`src/codex/catalog/provider-fetch.ts`).
+(`src/codex/catalog/routed-gather.ts`).
 
 Bu, aşağıdaki yapılandırma ayrıntılarının hiçbirinin nihai sırayı değiştirmediği
 anlamına gelir:
@@ -60,7 +60,7 @@ anlamına gelir:
 `orderForSubagents()` daha sonra yapılandırılmış öne çıkan seçimleri
 `subagentModels` ile aynı sırada öne taşımak için kararlı bir sıralama kullanır.
 Öne çıkmayan modeller daha önce belirlenen sağlayıcı/kimlik alfabetik göreli
-sırasını korur (`src/codex/catalog/sync.ts`). Girdiler oluşturulduğunda öne
+sırasını korur (`src/codex/catalog/build-entries.ts`). Girdiler oluşturulduğunda öne
 çıkan sıra da `0` ile `4` arasındaki önceliklere dönüştürülür, böylece Codex'in
 öncelik sıralaması bu öndeki diziyi korur.
 
@@ -70,7 +70,7 @@ sırasını korur (`src/codex/catalog/sync.ts`). Girdiler oluşturulduğunda ön
 gösterileceğine karar verir; bunlar sıralama denetimleri değildir.
 `filterCatalogVisibleModels()` her iki seçimi de `Set` aramalarına dönüştürür ve
 dizileri sıra olarak kullanmadan toplanan listeyi filtreler
-(`src/codex/catalog/provider-fetch.ts`).
+(`src/codex/catalog/model-visibility.ts`).
 
 Sonuç olarak `selectedModels` veya `disabledModels`'ı yeniden sıralamanın seçici
 konumu üzerinde hiçbir etkisi yoktur. Yalnızca bir modelin dahil edilip

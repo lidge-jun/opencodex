@@ -95,7 +95,7 @@ export function catalogRefreshIsPending(disposition: CatalogDisposition): boolea
   return disposition.status !== "committed";
 }
 
-export interface CatalogAutoRefreshOutcome {
+interface CatalogAutoRefreshOutcome {
   readonly at: number;
   readonly disposition: CatalogDisposition;
   readonly changed: boolean;

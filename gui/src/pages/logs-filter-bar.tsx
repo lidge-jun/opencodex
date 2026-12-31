@@ -1,10 +1,10 @@
 import { useId, useRef, useState, type ReactNode } from "react";
-import type { TFn, TKey } from "../i18n/shared";
+import type { TFn, TKey } from "../i18n/translation-context";
 import { IconFilter, IconSearch, IconX } from "../icons";
 import { formatProviderDisplayName } from "../provider-icons";
 import { PROTOCOL_MODE_KEYS } from "../components/protocols/protocol-labels";
 import { chip, fieldControl, fieldLabel, quietButton } from "../components/v2-logs/classes";
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/class-names";
 import { Select } from "../ui";
 import { LOG_PROTOCOL_MODE_FILTERS, type ClassifierStageFilter, type LogFilterState, type LogProtocolModeFilter, type LogStatusFilter, type LogTimeWindow } from "./logs-filter";
 

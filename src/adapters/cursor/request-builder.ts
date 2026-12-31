@@ -29,7 +29,7 @@ import type { CursorRequestMessage, CursorRequestedModelParameter, CursorRunRequ
 export { CURSOR_TOOL_BYTES_LIMIT, CURSOR_TOOL_COUNT_LIMIT, applyCursorToolBudget };
 
 /** True when this turn should take Cursor's fast variant. */
-export function cursorFastRequested(parsed: OcxParsedRequest): boolean {
+function cursorFastRequested(parsed: OcxParsedRequest): boolean {
   return parsed.options.tierDecision?.kind === "set";
 }
 
@@ -95,12 +95,12 @@ export function cursorRequestMessagesFromRaw(
     .filter((message): message is CursorRequestMessage => !!message);
 }
 
-export function generatedCursorConversationId(): string {
+function generatedCursorConversationId(): string {
   return `cursor_${crypto.randomUUID().replace(/-/g, "")}`;
 }
 
 /** Derive an opaque provider-scoped Cursor id from the upstream client's conversation identity. */
-export function cursorConversationIdFromClientThread(threadId: string, identityScope?: string): string {
+function cursorConversationIdFromClientThread(threadId: string, identityScope?: string): string {
   const digest = createHash("sha256")
     .update("ocx:cursor:thread:")
     .update(normalizeCursorIdentityScope(identityScope))
@@ -112,7 +112,7 @@ export function cursorConversationIdFromClientThread(threadId: string, identityS
 }
 
 /** Resolve the Cursor conversation id for this turn. */
-export function resolveCursorConversationId(
+function resolveCursorConversationId(
   parsed: OcxParsedRequest,
   _wireModelId: string,
   options: CreateCursorRequestOptions = {},
@@ -170,7 +170,7 @@ export function cursorCoveredPrefixDigest(parsed: OcxParsedRequest, coveredMessa
   return hash.digest("hex");
 }
 
-export interface CreateCursorRequestOptions {
+interface CreateCursorRequestOptions {
   /** Force a brand-new Cursor conversation id even when remembered state exists. */
   forceFreshConversation?: boolean;
   /** Credential-bound scope for live Cursor model spelling and Max-Mode evidence. */

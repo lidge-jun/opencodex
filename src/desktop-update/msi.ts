@@ -10,7 +10,7 @@
  */
 import type { AcquireTimers } from "./acquire";
 
-export interface InstallerProcess {
+interface InstallerProcess {
   /** Resolves with the exit code, or null when the process ended without one. */
   exited: Promise<number | null>;
 }
@@ -26,11 +26,11 @@ export type MsiOutcome =
   | { kind: "uncertain"; code: null };
 
 /** Fixed arguments: the verified package, no UI, no reboot, and a verbose log. */
-export function msiexecArguments(msiPath: string, logPath: string): string[] {
+function msiexecArguments(msiPath: string, logPath: string): string[] {
   return ["/i", msiPath, "/qn", "/norestart", "/l*v", logPath];
 }
 
-export function classifyMsiExit(code: number | null): MsiOutcome {
+function classifyMsiExit(code: number | null): MsiOutcome {
   if (code === 0) return { kind: "installed", code };
   if (code === 3010 || code === 1641) return { kind: "installed-reboot-required", code };
   if (code === 1618) return { kind: "busy", code };

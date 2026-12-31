@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { clearPoolRotationState } from "../../../src/codex/pool-rotation";
+import { clearPoolRotationState } from "../../../src/oauth/pool-kernel";
 import { bindAnthropicSessionAffinity, clearAnthropicAccountPoolState, promoteAnthropicActiveAccount,
   resetAnthropicRoutingForManualSelection, resolveAnthropicAccountForSession } from "../../../src/oauth/anthropic-routing";
 import { captureOAuthAccountSelection, getAccountSet, saveCredential, setActiveAccount,

@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
-import { fetchWithHeaderTimeout } from "../../src/server/responses/fetch-helpers";
+import { fetchWithHeaderTimeout } from "../../src/server/responses/header-timeout";
 import { fetchWithHeaderDeadline } from "../../src/server/claude-messages";
 import { clearableDeadline } from "../../src/lib/abort";
 import { readBoundedResponseBody } from "../../src/lib/bounded-body";

@@ -9,7 +9,7 @@ import { CodexAccountPoolMainCard } from "../src/components/codex-account-pool-m
 import CodexSetMultiauth from "../src/pages/codex-set-multiauth";
 import type { CodexAccountEntry, MainAccountHardLockStatus } from "../src/hooks/useCodexAccountPool";
 import { LanguageProvider } from "../src/i18n/provider";
-import { useT } from "../src/i18n/shared";
+import { useT } from "../src/i18n/translation-context";
 
 let dom: DomHarness;
 let testWindow: Window;

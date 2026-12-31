@@ -29,7 +29,7 @@ mock.module("node:dns/promises", () => ({
 
 // Install the seam before loading production modules that capture lookup.
 const { saveConfig } = await import("../../src/config");
-const { fetchProviderModels } = await import("../../src/codex/catalog/provider-fetch");
+const { fetchProviderModels } = await import("../../src/codex/catalog/provider-models");
 const { providerOutboundGet } = await import("../../src/lib/provider-outbound");
 const { handleManagementAPI } = await import("../../src/server/management-api");
 const { ManagementRequest: Request } = await import("../helpers/management-auth");

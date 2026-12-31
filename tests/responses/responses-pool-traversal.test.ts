@@ -10,7 +10,7 @@ import { clearCodexUpstreamHealth, clearThreadAccountMap, getCodexQuotaHealthSna
 import { clearCodexPoolRefreshFailure, noteCodexPoolRefreshFailure } from "../../src/codex/pool-refresh-backoff";
 import { clearComboTargetCooldowns } from "../../src/combos/failover";
 import { clearComboSelectionState } from "../../src/combos/resolve";
-import { clearPoolRotationState } from "../../src/codex/pool-rotation";
+import { clearPoolRotationState } from "../../src/oauth/pool-kernel";
 import { recordCodexModelDenialEvidence, resetCodexModelEntitlementCacheForTests } from "../../src/codex/model-entitlements";
 import { isNonReplayableResponse, markResponseNonReplayable } from "../../src/lib/upstream-retry";
 import { setAccountHealth } from "../../src/codex/routing/health-store";

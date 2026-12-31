@@ -25,9 +25,9 @@ import {
 
 export { AcpProfileError as VibeProfileError, validAcpProfileName as validVibeProfileName };
 
-export const VIBE_ACP_PROVIDER_ID = "mistral-vibe-acp";
-export const VIBE_ACP_DISPLAY_NAME = "Mistral Vibe (ACP)";
-export const VIBE_ACP_SELECTED_FILE = "vibe-acp-selected-account";
+const VIBE_ACP_PROVIDER_ID = "mistral-vibe-acp";
+const VIBE_ACP_DISPLAY_NAME = "Mistral Vibe (ACP)";
+const VIBE_ACP_SELECTED_FILE = "vibe-acp-selected-account";
 export const VIBE_ACP_PROFILES_META_FILE = "vibe-acp-profiles-meta.json";
 
 export const MAX_LABEL_LEN = 64;
@@ -40,13 +40,13 @@ const CREDENTIAL_MARKER_FILES = [
   ".env",
 ] as const;
 
-export interface VibeProfileMetadata {
+interface VibeProfileMetadata {
   displayLabel?: string;
   identity?: string;
   updatedAt: number;
 }
 
-export type VibeProfileMetadataMap = Record<string, VibeProfileMetadata>;
+type VibeProfileMetadataMap = Record<string, VibeProfileMetadata>;
 
 export function vibeProfileRoot(home?: string): string {
   const envHome = process.platform === "win32"
@@ -165,7 +165,7 @@ export function updateVibeProfileMeta(
   }, configDir);
 }
 
-export function deleteVibeProfileMeta(name: string, configDir = getConfigDir()): void {
+function deleteVibeProfileMeta(name: string, configDir = getConfigDir()): void {
   withConfigMutationLockSync(() => {
     const meta = readVibeProfilesMeta(configDir, "mutation");
     if (!(name in meta)) return;
@@ -216,7 +216,7 @@ function slugifyOptionalLabel(label: string): string | undefined {
   return validAcpProfileName(candidate) ? candidate : undefined;
 }
 
-export interface AllocatedVibeProfile {
+interface AllocatedVibeProfile {
   name: string;
   displayLabel?: string;
   autoAssigned: boolean;

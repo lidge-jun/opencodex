@@ -18,7 +18,7 @@ const CODEX_ENTRYPOINT_BASENAMES = new Set([
   "codex.ts",
 ]);
 
-export interface NativeProcessExecOptions {
+interface NativeProcessExecOptions {
   encoding: "utf8";
   timeout: number;
   maxBuffer: number;
@@ -33,7 +33,7 @@ export type NativeProcessExecutor = (
   options: NativeProcessExecOptions,
 ) => Promise<string>;
 
-export interface NativeCodexProcessProbeOptions {
+interface NativeCodexProcessProbeOptions {
   platform?: NodeJS.Platform;
   execFile?: NativeProcessExecutor;
   pid?: number;
@@ -44,7 +44,7 @@ export type NativeCodexProcessProbe =
   | { status: "busy"; count: number }
   | { status: "unknown"; count: 0 };
 
-export interface CodexClientProcess {
+interface CodexClientProcess {
   pid: number;
   commandLine: string;
 }
@@ -64,7 +64,7 @@ export type CodexClientProcessList =
   | { status: "enumerated"; processes: CodexClientProcess[] }
   | { status: "unavailable" };
 
-export interface ListCodexClientProcessesOptions {
+interface ListCodexClientProcessesOptions {
   platform?: NodeJS.Platform;
   pid?: number;
   getuid?: () => number | undefined;

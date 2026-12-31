@@ -37,7 +37,7 @@ tool-result repair), or a `previous_response_id` continuation whose history live
 (`[Tool Result]`, `[Tool Error]`, `[tool_result]`, `[Tool Call]`, trailing whitespace allowed) or a
 `[Tool call:` line counts (`isWholeLineEchoMarker` in `src/lib/tool-envelope-echo-filter.ts`): prose that
 merely starts with a result or error marker, such as `[Tool Result] shows the build passed.`, is an
-answer and reaches the client whole (`tests/adapters/tool-envelope-echo-whole-line.test.ts`). The same filter preserves leading prose and
+answer and reaches the client whole (tests/adapters/tool-envelope-echo-whole-line.test.ts). The same filter preserves leading prose and
 normalizes text-done events, completed snapshots, non-streaming JSON, and the stored
 continuation snapshot. It does not rotate an xAI upstream conversation. Stream text and pending
 delta metadata share the request's translator budget until relay teardown. Only cumulative streams retain a raw snapshot cursor.
@@ -57,7 +57,7 @@ Shared parsing and streaming follow the [request-copy](../transports/byte-accoun
 
 ## Responses request compatibility
 
-`src/providers/xai-transport.ts` recognizes the exact HTTPS hosts `api.x.ai`, `us.api.x.ai` and `cli-chat-proxy.grok.com` on the standard port as xAI Responses destinations. The Responses passthrough's `stripUnsupportedOutputInclude` removes only the rejected `output.encrypted_content` include entry, omits `include` when nothing remains, and preserves other entries. The same exact-entry normalization applies to Meta at `api.meta.ai`; unrelated destinations remain unchanged. `tests/providers/xai/xai-responses-adjacency.test.ts` covers the global, US regional and non-xAI request bodies; `tests/providers/xai/xai-transport.test.ts` rejects lookalikes, HTTP and nonstandard ports.
+`src/providers/xai-transport.ts` recognizes the exact HTTPS hosts `api.x.ai`, `us.api.x.ai` and `cli-chat-proxy.grok.com` on the standard port as xAI Responses destinations. The Responses passthrough's `stripUnsupportedOutputInclude` removes only the rejected `output.encrypted_content` include entry, omits `include` when nothing remains, and preserves other entries. The same exact-entry normalization applies to Meta at `api.meta.ai`; unrelated destinations remain unchanged. tests/providers/xai/xai-responses-adjacency.test.ts covers the global, US regional and non-xAI request bodies; tests/providers/xai/xai-transport.test.ts rejects lookalikes, HTTP and nonstandard ports.
 
 ### Reasoning ciphertext refusal
 
@@ -85,8 +85,8 @@ compaction apply the resolved destination policy: empty messages, `compaction_tr
 dropped; and a compaction checkpoint counts only when it decodes to readable summary text or the
 destination decodes the native blob without a serving-identity strip. An opaque checkpoint that
 projects to `OPAQUE_COMPACTION_NOTE` never counts as history. Routed compaction then sends its
-synthetic prompt without counting it as readable conversation history. Coverage comes from `tests/responses/responses-xai-ciphertext-veto-memo.test.ts` and
-`tests/responses/responses-xai-compact-ciphertext-veto.test.ts`.
+synthetic prompt without counting it as readable conversation history. Coverage comes from tests/responses/responses-xai-ciphertext-veto-memo.test.ts and
+tests/responses/responses-xai-compact-ciphertext-veto.test.ts.
 
 ### Reasoning-model sampling parameters
 
@@ -96,7 +96,7 @@ reasoning ids (`grok-4.7`, `grok-4.6`, `grok-4.5`, `grok-4.3`, `grok-4.20-multi-
 `grok-4.20-0309-reasoning`, `grok-build-0.1`) into `noPenaltyModels`, so the openai-chat
 adapter, the Chat passthrough and the Responses passthrough omit `presence_penalty` / `frequency_penalty` for them.
 `grok-4.20-0309-non-reasoning` and `grok-composer-2.5-fast` keep caller penalties.
-Regression coverage: `tests/providers/xai/xai-transport.test.ts`
+Regression coverage: tests/providers/xai/xai-transport.test.ts
 ("xAI reasoning models reject penalty parameters").
 
 The same ids are seeded into `noStopModels` (provider config, registry, derive fill, resolved
@@ -106,7 +106,7 @@ translated from `stop_sequences` (`stripRejectedSamplingParams` in
 `src/adapters/openai-responses/request-strips.ts`), because `grok-4.20-multi-agent-0309` has only
 the Responses wire. Claude Code auto-mode always sends `stop_sequences`; forwarding it made its
 classifier mark Grok temporarily unavailable. Regression coverage:
-`tests/providers/xai/xai-no-stop.test.ts`.
+tests/providers/xai/xai-no-stop.test.ts.
 
 `grok-4.7-build-fast` joins these lists, `preserveReasoningContentModels`, the grok-4.7
 context/effort/vision rows and grok-4.7's OAuth Responses wire default, because xAI documents Grok
@@ -114,7 +114,7 @@ context/effort/vision rows and grok-4.7's OAuth Responses wire default, because 
 API) and the 2026-09-30 probe confirmed identical capabilities
 (`devlog/_fin/260930_grok47_build_unify/010_probe-evidence.md`). It stays out of the lineup seed and
 `modelSupportsServiceTier`, and it is not published as a row of its own; see "Grok 4.7 Fast lane" below.
-Regression coverage: `tests/providers/xai/grok-47-build-fast-metadata.test.ts`.
+Regression coverage: tests/providers/xai/grok-47-build-fast-metadata.test.ts.
 
 ### Legacy privacy mode 403
 
@@ -139,7 +139,7 @@ bare-string and provider-test error bodies all use proxy-owned copy when the mar
 Catalog discovery logs the guidance alongside its normal fallback. The billing probe logs the
 same guidance, drops the stale quota
 row and stops before the monthly fallback when the weekly endpoint proves the account setting.
-Coverage: `tests/server/server-xai-oauth-401-replay.test.ts`.
+Coverage: tests/server/server-xai-oauth-401-replay.test.ts.
 
 ### Policy-refusal 403
 
@@ -150,7 +150,7 @@ exact normalized phrases after unwrapping JSON and `Provider error 403:` bodies;
 model-access wording stays an error, and those xAI cues are checked by the refusal matcher alone so
 the global subscription classifier is unchanged. The rewrite itself is owned by
 [policy-refusal.ts](../transports/responses.md#core-module-ownership). Regression coverage:
-`tests/server/errors-adapter-failure.test.ts` ("xAI policy-refusal 403").
+tests/server/errors-adapter-failure.test.ts ("xAI policy-refusal 403").
 
 `src/adapters/xai-web-search.ts` omits `auto`/`none` tool selection after normalization if no tools
 remain in either the top-level catalog or `additional_tools`. Cached-only search removal follows
@@ -160,7 +160,7 @@ The whole web-search normalization also runs for any `grok-*` model whose final 
 exactly `https://opencode.ai/zen/go/v1/responses`: OpenCode Go relays Grok to xAI and returns xAI's
 schema errors verbatim (`external_web_access` and `search_context_size` -> 400,
 `web_search_preview` -> 422), while sibling Go models accept the OpenAI fields and keep them.
-Regression coverage: `tests/providers/opencode-go-grok46-responses.test.ts`.
+Regression coverage: tests/providers/opencode-go-grok46-responses.test.ts.
 `src/adapters/openai-responses/request-strips.ts` preserves valid xAI custom-call item ids and
 repairs missing/invalid ids from a stable digest of the JSON-encoded `(call_id, name, input)`
 string tuple. Incomplete tuples remain unchanged, and call/result pairing uses the original call id.
@@ -172,7 +172,7 @@ Other destinations retain their existing item-id behavior, including OpenAI `sto
 for the raw `/v1/models` list. It preserves the supplied ladder and labels, selecting the
 configured default when present and otherwise medium, high, then the first tier. An empty ladder
 emits no Grok effort fields; native and routed rows use this same projection from
-`src/server/index/serve-options.ts`. `tests/providers/xai/grok-models-effort-list.test.ts`
+`src/server/index/serve-options.ts`. tests/providers/xai/grok-models-effort-list.test.ts
 covers the HTTP discovery contract.
 
 Grok's Responses path shares `src/responses/apply-patch-envelope.ts` for freeform restoration.
@@ -244,8 +244,8 @@ The shared Responses path follows the [bounded multipart recovery contract](../s
   polls that ID and requires its own successful completion. Cancellation with an xAI flow ID targets only that attempt; malformed IDs are rejected and unknown or successfully completed IDs do not affect a later flow. Discovery HTTP 429/5xx and network failures classify as `provider_unreachable`. An older proxy without an ID cannot
   safely support the waiting CLI path. The inherited browser-callback, code-exchange
   and refresh requests keep the runtime's default redirect policy. Regression coverage:
-  `tests/providers/xai/xai-device-login.test.ts`, `tests/oauth/oauth-login-cli-errors.test.ts`,
-  `tests/oauth/oauth-code-login.test.ts`.
+  tests/providers/xai/xai-device-login.test.ts, tests/oauth/oauth-login-cli-errors.test.ts,
+  tests/oauth/oauth-code-login.test.ts.
 - **Two-lock refresh transaction:** per-provider+account intent lock held across the IdP
   exchange plus a short global store-write lock + async mutation funnel around every
   `auth.json` load-merge-persist (`src/oauth/store.ts`); generation-guarded persist
@@ -393,8 +393,8 @@ upstream `model` echo (`grok-4.7-build-fast`, as plain turns already relay `grok
 translated deliveries answer with `grok-4.7`. Key auth never switches lanes, because build-fast is not
 on the public API, so it keeps priority processing. An explicit `xai/grok-4.7-build-fast` request, a
 `retainModels` entry or a combo target keeps working and stays visible where the user configured it.
-Regression coverage: `tests/providers/xai/grok-47-fast-model.test.ts`,
-`tests/providers/xai/grok-47-fast-model-wire.test.ts`.
+Regression coverage: tests/providers/xai/grok-47-fast-model.test.ts,
+tests/providers/xai/grok-47-fast-model-wire.test.ts.
 
 The upstream tier echo relays to the client on every Chat Completions delivery shape
 (`src/chat/outbound.ts` projections and `src/server/chat-native-sse.ts` chunks), matching

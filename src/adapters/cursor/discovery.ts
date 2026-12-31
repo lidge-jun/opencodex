@@ -15,17 +15,17 @@ import {
 } from "./catalog-capabilities";
 import { evictOldestMapEntries, normalizeCursorIdentityScope, touchLruMapEntry } from "./bounded-map";
 
-export interface CursorModelInfo {
+interface CursorModelInfo {
   id: string;
   contextWindow?: number;
   supportsReasoningEffort?: boolean;
   inputModalities?: string[];
 }
 
-export const CURSOR_DEFAULT_CONTEXT_WINDOW = 128_000;
+const CURSOR_DEFAULT_CONTEXT_WINDOW = 128_000;
 
 const CURSOR_DEFAULT_INPUT_MODALITIES = ["text", "image"] as const;
-export const CURSOR_OBSERVED_CONTEXT_WINDOW_MAX_ENTRIES = 2_048;
+const CURSOR_OBSERVED_CONTEXT_WINDOW_MAX_ENTRIES = 2_048;
 
 /** Process-local ceilings from `ConversationTokenDetails.maxTokens` on live checkpoints. */
 const observedCursorContextWindows = new Map<string, number>();
@@ -51,7 +51,7 @@ export function recordObservedCursorContextWindow(
   evictOldestMapEntries(observedCursorContextWindows, CURSOR_OBSERVED_CONTEXT_WINDOW_MAX_ENTRIES);
 }
 
-export function observedCursorContextWindow(
+function observedCursorContextWindow(
   modelId: string,
   options: Pick<CursorContextWindowOptions, "identityScope"> = {},
 ): number | undefined {
@@ -96,7 +96,7 @@ function normalizeInputModalities(input: string[] | undefined): string[] {
   return values.length > 0 ? [...new Set(values)] : [...CURSOR_DEFAULT_INPUT_MODALITIES];
 }
 
-export function normalizeCursorModels(models: readonly CursorModelInfo[]): CursorModelInfo[] {
+function normalizeCursorModels(models: readonly CursorModelInfo[]): CursorModelInfo[] {
   const byId = new Map<string, CursorModelInfo>();
   for (const model of models) {
     const id = model.id.trim();
@@ -140,17 +140,17 @@ export function isCursorModelAvailableForAccount(modelId: string, liveIds: reado
 }
 
 /** Codex-facing id for Cursor's auto-router. Always kept in the catalog even when live discovery omits it. */
-export const CURSOR_AUTO_MODEL_ID = "auto";
+const CURSOR_AUTO_MODEL_ID = "auto";
 
 /** Cursor Router's public optimization modes (cost -> intelligence Pareto frontier). */
-export const CURSOR_ROUTING_LEVELS = ["cost", "balance", "intelligence"] as const;
+const CURSOR_ROUTING_LEVELS = ["cost", "balance", "intelligence"] as const;
 export type CursorRoutingLevel = typeof CURSOR_ROUTING_LEVELS[number];
 
 /**
  * Codex cannot render Cursor's model-specific parameter control, so expose each optimization mode
  * as a first-class routed model next to the backwards-compatible `cursor/auto` entry.
  */
-export const CURSOR_ROUTER_MODEL_IDS = [
+const CURSOR_ROUTER_MODEL_IDS = [
   CURSOR_AUTO_MODEL_ID,
   ...CURSOR_ROUTING_LEVELS.map(level => `${CURSOR_AUTO_MODEL_ID}-${level}`),
 ] as const;
@@ -166,9 +166,9 @@ export const CURSOR_NO_VISION_MODELS = [
 ] as const;
 
 /** Wire id Cursor Connect expects for the auto-router (GetUsableModels returns `default`, not `auto`). */
-export const CURSOR_AUTO_WIRE_MODEL_ID = "default";
+const CURSOR_AUTO_WIRE_MODEL_ID = "default";
 
-export interface CursorWireModelSelection {
+interface CursorWireModelSelection {
   modelId: string;
   routingLevel?: CursorRoutingLevel;
 }
@@ -187,26 +187,26 @@ export function cursorWireModelSelection(modelId: string): CursorWireModelSelect
   return { modelId: normalized };
 }
 
-export function cursorCodexToWireModelId(modelId: string): string {
+function cursorCodexToWireModelId(modelId: string): string {
   return cursorWireModelSelection(modelId).modelId;
 }
 
 /** Synthetic ultra/big-context picker marker. */
-export const CURSOR_ULTRA_1M_MODEL_IDS: ReadonlySet<string> = new Set([
+const CURSOR_ULTRA_1M_MODEL_IDS: ReadonlySet<string> = new Set([
   "kimi-k3-1m",
 ]);
 
 const CURSOR_ULTRA_1M_SUFFIX = "-1m";
 
 /** Resolve a synthetic ultra marker id to its wire base, or undefined for ordinary ids. */
-export function cursorUltraBaseModelId(modelId: string): string | undefined {
+function cursorUltraBaseModelId(modelId: string): string | undefined {
   const normalized = modelId.startsWith("cursor/") ? modelId.slice("cursor/".length) : modelId;
   if (!CURSOR_ULTRA_1M_MODEL_IDS.has(normalized)) return undefined;
   return normalized.slice(0, -CURSOR_ULTRA_1M_SUFFIX.length);
 }
 
 /** Cursor-native wire models keep server-side conversation state reliably. */
-export function isCursorNativeWireModel(modelId: string): boolean {
+function isCursorNativeWireModel(modelId: string): boolean {
   const wire = cursorCodexToWireModelId(modelId).trim().toLowerCase();
   const bare = stripCursorEffortSuffix(wire);
   if (bare === CURSOR_AUTO_WIRE_MODEL_ID || bare === CURSOR_AUTO_MODEL_ID) return true;
@@ -254,7 +254,7 @@ export function cursorCheckpointModelAffinityId(modelId: string): string {
   return stripCursorEffortSuffix(withoutPrefix);
 }
 
-export function isCursorRouterModelId(modelId: string): boolean {
+function isCursorRouterModelId(modelId: string): boolean {
   return (CURSOR_ROUTER_MODEL_IDS as readonly string[]).includes(modelId);
 }
 
@@ -282,10 +282,10 @@ export function filterCursorConfiguredModelsByLiveDiscovery<T extends { id: stri
  * the capability marks the regular VARIANT quarantined, the bare slug routes the healthy thinking
  * variant, and the base row stays in the seed.
  */
-export const CURSOR_KNOWN_UNCALLABLE_MODEL_IDS: ReadonlySet<string> = new Set([]);
+const CURSOR_KNOWN_UNCALLABLE_MODEL_IDS: ReadonlySet<string> = new Set([]);
 
 /** Cursor products that are NOT a dimension of any capability base. */
-export const CURSOR_PRODUCT_MODELS: readonly (CursorModelInfo & { displayName: string })[] = [
+const CURSOR_PRODUCT_MODELS: readonly (CursorModelInfo & { displayName: string })[] = [
   { id: "claude-4.5-haiku", displayName: "Claude Haiku 4.5", contextWindow: CURSOR_CONTEXT_200K },
   { id: "composer-1", displayName: "Composer 1", contextWindow: CURSOR_CONTEXT_200K },
   { id: "composer-2.5", displayName: "Composer 2.5", contextWindow: CURSOR_CONTEXT_200K },
@@ -305,19 +305,11 @@ export const CURSOR_PRODUCT_MODELS: readonly (CursorModelInfo & { displayName: s
  * Real upstream wire ids that LOOK like a dimension of a cataloged base but are served as their own
  * catalog row by Cursor, so they stay rows rather than folding into a base.
  */
-export const CURSOR_REAL_ID_EXCEPTIONS: readonly (CursorModelInfo & { displayName: string })[] = [
+const CURSOR_REAL_ID_EXCEPTIONS: readonly (CursorModelInfo & { displayName: string })[] = [
   { id: "claude-4-sonnet-1m", displayName: "Claude Sonnet 4 (1M)", contextWindow: CURSOR_CONTEXT_1M },
   { id: "gpt-5-fast", displayName: "GPT-5 Fast", contextWindow: CURSOR_CONTEXT_272K },
   { id: "composer-2.5-fast", displayName: "Composer 2.5 Fast", contextWindow: CURSOR_CONTEXT_200K },
 ];
-
-/** Picker labels for the auto-router rows, which have no capability record. */
-const CURSOR_ROUTER_DISPLAY_NAMES: Readonly<Record<string, string>> = {
-  auto: "Auto",
-  "auto-cost": "Auto (Cost)",
-  "auto-balance": "Auto (Balanced)",
-  "auto-intelligence": "Auto (Intelligence)",
-};
 
 /**
  * The published Cursor row set. Windows and effort ladders come from the capability record; the two
@@ -333,22 +325,6 @@ export const CURSOR_STATIC_MODELS: readonly CursorModelInfo[] = normalizeCursorM
   ...CURSOR_PRODUCT_MODELS,
   ...CURSOR_REAL_ID_EXCEPTIONS,
 ]);
-
-/** Picker labels for providers.cursor.modelDisplayNames. */
-export function cursorModelDisplayNames(): Record<string, string> {
-  const labels: (readonly [string, string])[] = [
-    ...CURSOR_ROUTER_MODEL_IDS.map(id => [id, CURSOR_ROUTER_DISPLAY_NAMES[id] ?? id] as const),
-    ...cursorUmbrellaRows().map(row => [row.id, row.displayName] as const),
-    ...CURSOR_PRODUCT_MODELS.map(model => [model.id, model.displayName] as const),
-    ...CURSOR_REAL_ID_EXCEPTIONS.map(model => [model.id, model.displayName] as const),
-  ];
-  return Object.fromEntries(labels.filter(([, label]) => isCursorBrandedLabel(label)));
-}
-
-/** A label Cursor itself brands with its name, e.g. "Cursor Grok 4.6". */
-export function isCursorBrandedLabel(label: string): boolean {
-  return /^cursor\b/i.test(label.trim());
-}
 
 export function cursorModelIds(models: readonly CursorModelInfo[] = CURSOR_STATIC_MODELS): string[] {
   return normalizeCursorModels(models).map(model => model.id);

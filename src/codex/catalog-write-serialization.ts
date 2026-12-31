@@ -31,7 +31,7 @@ declare const catalogWritePermitBrand: unique symbol;
 
 export type { CatalogWriteIntent } from "./catalog/write-audit-contract";
 
-export interface CatalogWriteOptions {
+interface CatalogWriteOptions {
   readonly intent: CatalogWriteIntent;
   readonly writer: string;
 }

@@ -5,7 +5,7 @@ import { clearGatherRoutedModelsInflight } from "../../codex/catalog/routed-gath
 import type { OcxProviderConfig } from "../../types";
 import { jsonResponse } from "../auth-cors";
 
-export interface QoderProbeDeps {
+interface QoderProbeDeps {
   deadlineMs?: number;
   resyncDelaysMs?: readonly number[];
   sleep?: (ms: number) => Promise<void>;
@@ -13,7 +13,7 @@ export interface QoderProbeDeps {
 }
 
 /** Re-sync attempts after a late success: at once, then while a busy or stale convergence clears. */
-export const QODER_LATE_RESYNC_DELAYS_MS = [0, 2_000, 5_000, 10_000] as const;
+const QODER_LATE_RESYNC_DELAYS_MS = [0, 2_000, 5_000, 10_000] as const;
 
 function retryable(disposition: unknown): boolean {
   const outcome = disposition as { status?: unknown; retryable?: unknown } | null | undefined;

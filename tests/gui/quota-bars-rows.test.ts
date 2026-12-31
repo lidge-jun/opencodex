@@ -4,9 +4,9 @@ import {
   formatResetFuture,
   isCustomQuotaWindowIncomplete,
   maxQuotaUtilisation,
-} from "../../gui/src/components/QuotaBars";
+} from "../../gui/src/quota/bar-model";
 import { classifyQuotaTier, isQuotaPercentExhausted, remainingPercentFromUsed } from "../../gui/src/quota/unified-model";
-import { quotaAutoRefreshAvailability, type AccountQuota } from "../../gui/src/codex-quota-utils";
+import { quotaAutoRefreshAvailability, type AccountQuota } from "../../gui/src/codex-quota-scoring";
 import { formatRemainingTime } from "../../gui/src/intl-formatters";
 import type { TFn } from "../../gui/src/i18n";
 

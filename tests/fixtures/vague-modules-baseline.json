@@ -1,42 +1,10 @@
 {
   "schemaVersion": 1,
-  "vagueFiles": [
-    "gui/src/codex-quota-utils.ts",
-    "gui/src/components/codex-account-pool-helpers.tsx",
-    "gui/src/components/codex-account-pool-utils.ts",
-    "gui/src/components/combo-workspace-utils.ts",
-    "gui/src/i18n/shared.ts",
-    "gui/src/kiro-device-login-helpers.ts",
-    "gui/src/lib/utils.ts",
-    "gui/src/pages/api-keys-utils.ts",
-    "gui/src/pages/compatibility-matrix-shared.ts",
-    "gui/src/pages/dashboard-shared.ts",
-    "gui/src/pages/debug-shared.ts",
-    "gui/src/pages/models-shared.ts",
-    "gui/src/pages/providers-page-utils.ts",
-    "gui/src/pages/providers-shared.ts",
-    "gui/src/pages/startup-shared.ts",
-    "gui/src/pages/usage-companion-utils.ts",
-    "src/adapters/cursor/native-exec-common.ts",
-    "src/clients/orca/helper.ts",
-    "src/oauth/chatgpt-shared.ts",
-    "src/server/management/shared.ts",
-    "src/server/messages-shared.ts",
-    "src/server/responses/fetch-helpers.ts"
-  ],
+  "vagueFiles": [],
   "wrapperReexports": [
-    "gui/src/components/codex-account-pool-types.ts",
-    "gui/src/components/ui-v2/segment-thumb-features.ts",
-    "src/adapters/kiro.ts",
-    "src/adapters/openai-responses.ts",
     "src/bridge.ts",
     "src/codex/catalog.ts",
-    "src/codex/catalog/provider-fetch.ts",
-    "src/codex/catalog/sync.ts",
-    "src/codex/pool-rotation.ts",
-    "src/server/management/route-handlers.ts",
     "src/service.ts",
-    "src/types.ts",
-    "src/update/sync-update-mutex.ts"
+    "src/types.ts"
   ]
 }

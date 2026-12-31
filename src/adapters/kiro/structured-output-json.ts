@@ -11,13 +11,13 @@ export type KiroJsonValue = { start: number; end: number } & (
 );
 
 /** A parsed document and how many values it holds, which sizes the validation budget. */
-export interface KiroJsonDocument {
+interface KiroJsonDocument {
   value: KiroJsonValue;
   nodes: number;
 }
 
 /** Deepest array/object nesting the reader accepts; deeper values are reported as non-conforming. */
-export const KIRO_JSON_MAX_NESTING = 512;
+const KIRO_JSON_MAX_NESTING = 512;
 
 const WHITESPACE = new Set([" ", "\t", "\n", "\r"]);
 const NUMBER = /-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/y;
@@ -152,23 +152,4 @@ export function compareKiroDecimal(a: KiroDecimal, b: KiroDecimal): number {
 /** Whether the decimal is a whole number. */
 export function isKiroDecimalInteger(value: KiroDecimal): boolean {
   return value.sign === 0 || BigInt(value.digits.length) <= value.exponent;
-}
-
-/** `base^power mod modulus` by square-and-multiply, so a huge exponent costs only its bit length. */
-function modPow(base: bigint, power: bigint, modulus: bigint): bigint {
-  let result = 1n % modulus;
-  let factor = base % modulus;
-  for (let rest = power; rest > 0n; rest >>= 1n) {
-    if (rest & 1n) result = (result * factor) % modulus;
-    factor = (factor * factor) % modulus;
-  }
-  return result;
-}
-
-/** Whether the decimal is an integer multiple of the positive integer `divisor`. */
-export function isKiroDecimalMultipleOf(value: KiroDecimal, divisor: bigint): boolean {
-  if (value.sign === 0) return true;
-  if (!isKiroDecimalInteger(value)) return false;
-  const zeros = value.exponent - BigInt(value.digits.length);
-  return (BigInt(value.digits) % divisor) * modPow(10n, zeros, divisor) % divisor === 0n;
 }

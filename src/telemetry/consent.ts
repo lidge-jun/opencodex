@@ -1,6 +1,6 @@
 import type { OcxTelemetryConfig, OcxTelemetryDecision } from "../types/telemetry";
 
-export type TelemetryStatusReason =
+type TelemetryStatusReason =
   | "env-ocx-telemetry"
   | "env-do-not-track"
   | "declined"
@@ -8,7 +8,7 @@ export type TelemetryStatusReason =
   | "default-on"
   | "awaiting-notice";
 
-export type TelemetryEnvOverride = "OCX_TELEMETRY" | "DO_NOT_TRACK" | null;
+type TelemetryEnvOverride = "OCX_TELEMETRY" | "DO_NOT_TRACK" | null;
 
 export interface TelemetryConsentStatus {
   effective: boolean;

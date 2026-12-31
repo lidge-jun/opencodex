@@ -3,7 +3,6 @@ import { debugProviderDiagnostic } from "../../lib/debug";
 import type { AdapterEvent, OcxContentPart, OcxMessage, OcxParsedRequest } from "../../types";
 import {
   ACP_AUTH_REQUIRED,
-  ACP_METHOD_NOT_FOUND,
   MAX_ACP_LINE_BYTES,
   MAX_ACP_PROMPT_BYTES,
   MAX_ACP_TOTAL_BYTES,
@@ -14,7 +13,6 @@ import {
   buildSessionCancelFrame,
   buildSessionNewFrame,
   buildSessionPromptFrame,
-  classifyAcpFrame,
   type ClassifiedAcpFrame,
   type JsonRpcFrame,
   type JsonRpcId,
@@ -22,8 +20,6 @@ import {
 import { sanitizeVibeIdentity } from "./profiles";
 
 export {
-  ACP_AUTH_REQUIRED,
-  ACP_METHOD_NOT_FOUND,
   MAX_ACP_LINE_BYTES,
   MAX_ACP_PROMPT_BYTES,
   MAX_ACP_TOTAL_BYTES,
@@ -32,7 +28,6 @@ export {
   buildPermissionCancelledFrame as permissionCancelledFrame,
   buildSessionCancelFrame as sessionCancelFrame,
   buildSessionPromptFrame as sessionPromptFrame,
-  classifyAcpFrame as classifyFrame,
 };
 export type { ClassifiedAcpFrame as ClassifiedFrame, JsonRpcId };
 
@@ -69,14 +64,14 @@ export function isVibeToolActivityUpdate(params: unknown, sessionId: string): bo
 
 export const VIBE_RETRYING_NOTIFICATION_METHOD = "_session/retrying";
 
-export type VibeRetryingCategory =
+type VibeRetryingCategory =
   | "rate_limited"
   | "server_error"
   | "timed_out"
   | "connection"
   | "unknown";
 
-export interface VibeRetryingNotification {
+interface VibeRetryingNotification {
   sessionId: string;
   category: VibeRetryingCategory;
   detail: string;
@@ -109,9 +104,9 @@ export function parseVibeRetryingNotification(
 }
 
 /** Mistral Vibe JSON-RPC error code for usage/budget exhaustion. */
-export const VIBE_ACP_ALLOWANCE_ERROR_CODE = -31001;
+const VIBE_ACP_ALLOWANCE_ERROR_CODE = -31001;
 
-export type VibeFailureKind = "auth_required" | "allowance_exhausted" | "protocol";
+type VibeFailureKind = "auth_required" | "allowance_exhausted" | "protocol";
 
 const AUTH_SHAPE = /\b(?:auth(?:entication|orization)?[ _-]?required|not (?:signed|logged) in|sign[ -]?in|log[ -]?in required|unauthori[sz]ed|invalid api key|api key (?:missing|not set)|401)\b/i;
 const ALLOWANCE_SHAPE = /\b(?:quota|allowance|usage limit|rate[ -]?limit(?:ed)?|too many requests|insufficient (?:credits?|balance|funds)|out of credits?|budget (?:exceeded|exhausted)|limit (?:reached|exceeded)|429|payment required|402)\b/i;
@@ -241,7 +236,7 @@ export function buildVibePrompt(parsed: OcxParsedRequest, maxBytes = MAX_ACP_PRO
 /** Identity URL only: the transport is stdio and this URL is never fetched. */
 export const VIBE_ACP_IDENTITY_URL = "https://docs.mistral.ai/vibe/code/use-vibe-in-other-ides";
 
-export type VibeErrorEvent = Extract<AdapterEvent, { type: "error" }>;
+type VibeErrorEvent = Extract<AdapterEvent, { type: "error" }>;
 export type VibeAcpFailureCode =
   | "vibe_acp_unavailable" | "vibe_acp_auth_required" | "vibe_acp_allowance_exhausted"
   | "vibe_acp_protocol" | "vibe_acp_refused" | "vibe_acp_turn_limit" | "vibe_acp_timeout" | "vibe_acp_invalid_proxy";

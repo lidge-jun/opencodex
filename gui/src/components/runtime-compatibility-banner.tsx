@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { IconAlert, IconRefresh } from "../icons";
-import { useT, type TKey } from "../i18n/shared";
+import { useT, type TKey } from "../i18n/translation-context";
 import { isDashboardPartMissing, subscribeDashboardParts } from "../lib/chunk-recovery";
 import {
   isReadOnlyState, refreshDashboard, refreshDidNotHelp, type RuntimeCompatibilitySnapshot, type ServerStatus,

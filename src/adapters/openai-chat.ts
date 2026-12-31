@@ -58,8 +58,6 @@ import { observeChatResponseFacts, observeChatResponseProvider } from "./openai-
 
 export { stripBracketedModelSuffix } from "./openai-chat/wire";
 export { buildOpenAIChatPassthroughRequest } from "./openai-chat/passthrough";
-export { formatOpenAIChatErrorBody } from "./openai-chat/errors";
-
 function thinkingBudgetForEffort(parsed: OcxParsedRequest, reasoningEffort: string, maxOutputTokens?: number): number | undefined {
   if (parsed.options.reasoning === "minimal") return 0;
   const maxBudget = maxOutputTokens ?? 32768;

@@ -9,7 +9,7 @@ import { EXIT_DRAIN_MS, killOrphanedGroup, redactSecrets } from "./turn-support"
 import type { CodingAgentTurnInput } from "./turn-contract";
 
 export { baseScopedEnv, codeBuddyMcpInvocation, EXIT_DRAIN_MS, killOrphanedGroup, redactSecrets } from "./turn-support";
-export type { CodingAgentDeps, CodingAgentFailure, CodingAgentToolBridgeInput, CodingAgentTurnInput, SpawnFn } from "./turn-contract";
+export type { CodingAgentDeps, CodingAgentFailure, CodingAgentToolBridgeInput, SpawnFn } from "./turn-contract";
 import { prepareHeadlessTurn } from "./headless-turn-setup";
 import { runHeadlessTurnStream } from "./headless-turn-stream";
 import { emitHeadlessTerminalOutcome } from "./headless-turn-finalize";

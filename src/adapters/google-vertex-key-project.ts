@@ -49,7 +49,7 @@ export function parseVertexProbeProjectNumber(body: string): string | undefined 
   return PROJECT_NUMBER.exec(body)?.[1];
 }
 
-export interface VertexKeyProjectOptions {
+interface VertexKeyProjectOptions {
   fetch?: typeof fetch;
   signal?: AbortSignal;
   provider?: OcxProviderConfig;

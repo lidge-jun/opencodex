@@ -57,7 +57,7 @@ const RUNTIME_FAILURE_GUIDANCE: ReadonlyArray<{ marker: string; guidance: string
   },
 ];
 
-export interface NormalizedToolResultText {
+interface NormalizedToolResultText {
   text: string;
   isError: boolean;
   /** True when normalization changed either field (lets callers skip work on the common path). */

@@ -19,7 +19,7 @@ import type { OcxConfig } from "../../src/types";
 import { markNativeGeminiProtocol, protocolTraceForRequest } from "../../src/protocols/trace";
 import { buildRouteDecisionTrace } from "../../src/routing/trace";
 import { closeRequestHistoryIndex } from "../../src/routing/history/indexer";
-import { summarizeUsage } from "../../src/usage/summary";
+import { summarizeUsage } from "../helpers/usage-summary";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { refreshUserCostOverlays } from "../../src/usage/user-cost-overlays";
 
@@ -883,7 +883,7 @@ describe("estimated decode rate (#4038)", () => {
     // there — firstOutputMs does survive into a persisted-usage row — so the exclusion is a
     // scope decision rather than a correctness one, and it has to be asserted or it silently
     // reverses the first time someone touches the DTO.
-    const { requestLogDto } = await import("../../src/server/management/shared");
+    const { requestLogDto } = await import("../../src/server/management/request-log-dto");
     const entry = baseEntry({
       durationMs: 10_000,
       firstOutputMs: 2_000,

@@ -82,7 +82,7 @@ admission callback; `src/server/responses/codex-ws-request.ts` carries the reque
 `src/server/responses/codex-ws-exchange.ts` checks frame sizes, handles HTTP fallback, records dispatch and seeds completed prefixes;
 `src/server/responses/codex-ws-session.ts` and `src/server/responses/codex-ws-pool.ts` hold
 socket lifetime and retention limits;
-`src/server/responses/fetch-helpers.ts` keeps the explicit-proxy WS path and history slimming;
+`src/server/responses/provider-fetch.ts` keeps the explicit-proxy WS path and history slimming;
 `src/server/responses/codex-ws-send-accounting.ts` keeps observe-only combo bookings at the physical
 receipt. The selected WebSocket executor captures recovery admission for a proxy delta.
 Auto observes the model and tier on each accepted create, including continuations and recovery.
@@ -91,14 +91,14 @@ through turn-state redemption and input slimming only when each replacement matc
 
 `src/server/management/system-routes.ts` exposes content-free send/reference byte counters.
 They compare WS JSON frames with full JSON, not compressed HTTP or interface billing.
-`tests/responses/codex-ws-incremental.test.ts` covers prefix changes, one-shot sockets for
+tests/responses/codex-ws-incremental.test.ts covers prefix changes, one-shot sockets for
 unidentified callers, named route separation, unknown completion, ciphertext changes,
 references and image-policy composition.
-`tests/responses/codex-ws-cache-miss.test.ts` covers bounded continuation recovery and its
+tests/responses/codex-ws-cache-miss.test.ts covers bounded continuation recovery and its
 caller, admission, cancellation, output-commit and full-frame-size exclusions.
-`tests/responses/codex-ws-recovery-budget.test.ts` covers admission to the selected Combo
+tests/responses/codex-ws-recovery-budget.test.ts covers admission to the selected Combo
 account's spend ceiling for a full resend.
-`tests/responses/codex-ws-pool-contention.test.ts` checks continuation across the old
+tests/responses/codex-ws-pool-contention.test.ts checks continuation across the old
 idle/age deadlines and expiry at the bounded replacement deadlines. These are retention
 limits, not upstream availability guarantees; peer closure still drops all socket state.
 
@@ -138,7 +138,7 @@ state unchanged. The native `/responses/compact` endpoint receives the full cont
 Before the latest user message, oversized inline images become text
 placeholders and oversized tool text keeps bounded head/tail excerpts. Current-turn
 items, remote URLs and file references remain intact. This is a lossy context policy,
-not an exactly-once image cache; its default is off. `tests/responses/upstream-history-slim.test.ts`
+not an exactly-once image cache; its default is off. tests/responses/upstream-history-slim.test.ts
 exercises current-turn retention, UTF-8 excerpts and destination/encoding gating.
 Socket continuation follows the [incremental contract](#incremental-websocket-continuation).
 
@@ -214,6 +214,6 @@ A turn sent over HTTP this way records the attempt fallback `recent-disconnects`
 that rewrites only the WebSocket transport does not see it, as with every other HTTP fallback.
 Emitted diagnostics contain only bounded `transport`, `reason`, `stage` and numeric
 `closeCode` fields.
-`tests/responses/ws-upstream-cooldown.test.ts` covers the deterministic state machine,
+tests/responses/ws-upstream-cooldown.test.ts covers the deterministic state machine,
 exact boundaries, concurrent probes, stale callbacks, pressure, incremental turns,
 retryOnReset settings and pooled account/egress separation.

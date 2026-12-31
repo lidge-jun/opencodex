@@ -1,5 +1,5 @@
 import ClaudeCode from "./ClaudeCode";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import "../styles/claude-page.css";
 
 export default function Claude({ apiBase, active = true, embedded = false }: { apiBase: string; active?: boolean; embedded?: boolean }) {

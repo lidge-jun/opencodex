@@ -5,7 +5,7 @@ import type { ResponsesTerminalStatus } from "../bridge";
 import { sealedCredentialRefusals } from "./request-log-attempt-recovery";
 
 /** The subset of the log context this derivation may see. Narrow on purpose. */
-export interface FinalRequestAttributionFacts {
+interface FinalRequestAttributionFacts {
   readonly status: number;
   readonly terminalStatus?: ResponsesTerminalStatus | undefined;
   readonly closeReason?: "terminal" | "client_cancel" | "non_stream" | "body_stall" | "body_overflow" | undefined;
@@ -18,7 +18,7 @@ export interface FinalRequestAttributionFacts {
   readonly attempt?: PersistedUsageAttempt | undefined;
 }
 
-export interface StampedAttribution {
+interface StampedAttribution {
   failureStage?: RequestFailureStage;
   failureCause?: RequestFailureCause;
 }

@@ -28,8 +28,6 @@ import {
   type GrokTurnParams,
 } from "./turn-protocol";
 
-export type { GrokTurnParams };
-
 const CANCEL_SETTLE_MS = 3_000;
 const MAX_PARKED_TAIL_BYTES = 1 * 1024 * 1024;
 

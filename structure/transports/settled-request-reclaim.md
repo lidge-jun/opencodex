@@ -33,5 +33,5 @@ serialized, and none stays referenced for the turn. The ordinary passthrough rel
 The combo guard reads the outbound request during setup. A web-search bridge keeps the body for continuation, and
 opt-in deferred reset selection can keep the dispatch request while its held response streams.
 An [incremental upstream WebSocket](upload-reduction.md) drops the delta's full recovery text at response commitment.
-`tests/server/image-turn-memory-reclaim.test.ts` covers the trigger, the rest, both transports under overlap,
+tests/server/image-turn-memory-reclaim.test.ts covers the trigger, the rest, both transports under overlap,
 chained turns and the copies a running WebSocket turn holds.

@@ -67,7 +67,9 @@ export function codexLaunchFixtureHasProtectedAncestors(): boolean {
 /** Gate only assertions that need a protected starting point, with an executed refusal proof. */
 export function codexLaunchOwnershipTest(name: string, body: () => void | Promise<void>, timeout?: number): void {
   const support = fixtureLocation();
-  if (support.owned) { test(name, body, timeout); return; }
+  const suffix = support.owned ? "" : " (no protected Windows fixture ancestor chain; ownership refusal proved)";
+  test.skipIf(!support.owned)(name + suffix, body, timeout);
+  if (support.owned) return;
   test(`${name}: unsafe Windows fixture refuses before token read`, () => {
     const root = createCodexLaunchFixtureRoot("ocx-refused-fixture-");
     try {
@@ -85,7 +87,6 @@ export function codexLaunchOwnershipTest(name: string, body: () => void | Promis
       expect(support.refusals.length).toBeGreaterThan(0);
     } finally { removeTreeWithRetry(root); }
   });
-  test.skip(`${name} (no protected Windows fixture ancestor chain; ownership refusal proved)`, body);
 }
 
 /** Still exercise the mutating negative scenario when its later diagnostic is unreachable. */

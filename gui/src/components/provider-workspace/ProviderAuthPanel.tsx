@@ -4,13 +4,13 @@ import { anthropicSubscriptionLabel } from "../../../../src/providers/anthropic-
 import { anthropicInstanceRowShapeMatches, isAnthropicInstanceId } from "../../../../src/providers/anthropic-instance-id";
 import { normalizeCloudCodeAppealText, normalizeCloudCodeAppealUrl } from "../../../../src/lib/cloud-code-appeal-link";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useT, useI18n } from "../../i18n/shared";
+import { useT, useI18n } from "../../i18n/translation-context";
 import { formatAccountPauseTooltip } from "../../account-pause-display";
 import { IconLock, IconRefresh, IconTrash } from "../../icons";
 import type { WorkspaceItem } from "../../provider-workspace/catalog";
 import { oauthAccountDisplayLabel, providerAuthSurface } from "../../provider-workspace/auth";
 import { oauthCredentialSlot } from "../../../../src/oauth/credential-siblings";
-import { oauthLabel } from "../../pages/providers-shared";
+import { oauthLabel } from "../../pages/provider-auth";
 import AccountAutoSwitchControl from "../AccountAutoSwitchControl";
 import AccountPriorityControl from "../AccountPriorityControl";
 import { normalizeAccountPriority } from "../../account-priority";
@@ -40,7 +40,7 @@ import type { CodexAccountPoolController } from "../../hooks/useCodexAccountPool
 import { useGrokResetCoupons } from "../../hooks/useGrokResetCoupons";
 import { useAnthropicResetGrants } from "../../hooks/useAnthropicResetGrants";
 import { Switch } from "../../ui";
-import { kiroSkipReasonKey } from "../../kiro-device-login-helpers";
+import { kiroSkipReasonKey } from "../../kiro-device-authorization";
 import { isApiTargetCaptureCurrent, targetFetch, type ApiTargetCapture } from "../../api";
 import { useRenderTargetCapture } from "../../use-render-target-capture";
 import KiroDeviceLoginDialog from "../KiroDeviceLoginDialog";

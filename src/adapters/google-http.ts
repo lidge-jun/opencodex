@@ -45,7 +45,7 @@ function googleRetryAfterDelayMs(headers: Headers): number | undefined {
   return dateMs === undefined ? undefined : Math.max(0, dateMs - now);
 }
 
-export interface GoogleRetryOptions {
+interface GoogleRetryOptions {
   /** Repair-and-replay structurally invalid 400 bodies (Vertex/Antigravity behavior). */
   repairInvalid400?: boolean;
   toolSchemaProfile?: GoogleToolSchemaProfile;

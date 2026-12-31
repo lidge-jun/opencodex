@@ -1,7 +1,7 @@
 /* eslint-disable react-refresh/only-export-components -- bucket label helper co-locates with the rail rows */
 import { useMemo, useState } from "react";
 import { IconChevron, IconHardDrive } from "../../icons";
-import { useT, type TFn, type TKey, type Locale } from "../../i18n/shared";
+import { useT, type TFn, type TKey, type Locale } from "../../i18n/translation-context";
 import { logGuardLabel } from "../../i18n/log-guard-labels";
 import { logGuardOperationLabel } from "../../i18n/log-guard-operation-labels";
 import {

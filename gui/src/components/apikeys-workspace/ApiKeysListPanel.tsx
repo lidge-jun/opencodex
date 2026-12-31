@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { IconTrash } from "../../icons";
-import { useT, type TKey } from "../../i18n/shared";
+import { useT, type TKey } from "../../i18n/translation-context";
 import {
   formatCreatedDate,
   mostUsedBudget,
@@ -8,7 +8,7 @@ import {
   type ApiKeyBudgetMetric,
   type ApiKeyEntry,
   type RevealKeyResult,
-} from "../../pages/api-keys-utils";
+} from "../../pages/api-key-policy";
 import ApiKeyStatusBadge from "./ApiKeyStatusBadge";
 import { formatBudgetAmount } from "./api-key-policy-format";
 import type { UsageReadMetadata } from "../../usage-summary-resource";

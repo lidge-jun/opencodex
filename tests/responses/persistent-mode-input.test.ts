@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { parseRequest } from "../../src/responses/parser";
-import { createResponsesPassthroughAdapter } from "../../src/adapters/openai-responses";
+import { createResponsesPassthroughAdapter } from "../../src/adapters/openai-responses/passthrough";
 import { withPersistentModeInput } from "../../src/adapters/openai-responses/persistent-mode-input";
 import { persistentModeTexts } from "../../src/codex/catalog/persistent-reasoning";
 import { withTestTranslatorBudget } from "../helpers/translator-budget";

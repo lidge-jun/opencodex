@@ -13,14 +13,14 @@ export type QoderModelsResult =
   | { ok: true; models: string[] }
   | { ok: false; error: "auth" | "cli_not_found" | "timeout" | "process" | "invalid_output" | "empty" | "too_large"; detail?: string };
 
-export interface QoderExecResult { stdout: string; stderr: string }
-export type QoderExecFn = (
+interface QoderExecResult { stdout: string; stderr: string }
+type QoderExecFn = (
   command: string,
   args: readonly string[],
   options: { env: Record<string, string>; timeout: number; maxBuffer: number; windowsHide: boolean; windowsVerbatimArguments?: boolean },
 ) => Promise<QoderExecResult>;
 
-export interface QoderModelsDeps {
+interface QoderModelsDeps {
   which?: WhichFn;
   platform?: NodeJS.Platform;
   timeoutMs?: number;

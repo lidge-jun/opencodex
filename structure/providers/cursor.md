@@ -59,7 +59,7 @@ and brace ranges. Empty filters keep the unfiltered search. The existing directo
 at most 1,000,000 bytes, and returns at most 200 files with text matches. A search that stops at
 either count with files left reports `clientTruncated: true`. Glob matching never
 expands or changes the search root. Explicit single-file searches retain their existing behavior.
-`tests/providers/cursor/cursor-native-grep-globs.test.ts` exercises the dispatch gate, file selection,
+tests/providers/cursor/cursor-native-grep-globs.test.ts exercises the dispatch gate, file selection,
 all three output modes, traversal exclusions and runtime-specific syntax.
 
 Foreground `shellArgs` and `shellStreamArgs` are unavailable on every platform, including with
@@ -111,7 +111,7 @@ tool-envelope echo guards remain active under their existing predicates.
 on every turn. The flag also covers catalog-less fallback and apply-patch mutation refusals.
 Other targets, including Auto/default whose underlying family is unknown, retain byte-identical
 legacy wording. Execution policy, tool names, argument schemas, and denial wire shapes are unchanged.
-`tests/providers/cursor/cursor-tool-wording.test.ts` covers encoded roots, per-turn target changes,
+tests/providers/cursor/cursor-tool-wording.test.ts covers encoded roots, per-turn target changes,
 all denied fs/shell/fetch frame kinds, empty catalogs, factual-prose continuations through the next
 tool call, and pre-change non-Claude wording snapshots.
 
@@ -131,7 +131,7 @@ Registration, guidance, denied-native-exec redirects, live call mapping, and pro
 replay use this catalog-dependent rule. Return mapping restores the client's semantic tool name.
 Claude factual redirects resolve each tool against the complete visible request catalog, regardless
 of declaration order, so their listed names match registration with or without a bare shell bridge.
-`tests/providers/cursor/cursor-tool-wording.test.ts` checks both bridge orders and no-bridge catalogs
+tests/providers/cursor/cursor-tool-wording.test.ts checks both bridge orders and no-bridge catalogs
 through redirect guidance and live transport request preparation.
 Request construction resolves accepted bare wire aliases in forced and allowed-tool choices to
 semantic names against the original catalog, retaining only the originally selected identities
@@ -144,7 +144,7 @@ same catalog context for tool-choice matching and wire naming as registration.
 eviction size calculation, so both serialized name fields include alias bytes. The transport
 budget remains 330 tools and 120,000 bytes. If a bridge is omitted, surviving Claude tools can
 use shorter bare names; the eligible-catalog measurement remains conservative in that case.
-`tests/providers/cursor/cursor-blob-claude-client-tools.test.ts` covers replay naming and mixed
+tests/providers/cursor/cursor-blob-claude-client-tools.test.ts covers replay naming and mixed
 catalogs exactly at, and immediately above, the byte limit.
 
 ## Structured final output
@@ -156,8 +156,8 @@ system roots and repeats it in active user-message actions, including tool-resul
 This is a prompt fallback, not constrained decoding or response-schema validation. Tool calls
 remain available before the final answer; ordinary text requests receive no JSON instruction.
 The checkpoint instruction digest includes the format, so a changed schema forces full replay.
-`tests/providers/cursor/cursor-request-compat.test.ts` checks the encoded action and
-`tests/providers/cursor/cursor-request-builder.test.ts` checks checkpoint invalidation.
+tests/providers/cursor/cursor-request-compat.test.ts checks the encoded action and
+tests/providers/cursor/cursor-request-builder.test.ts checks checkpoint invalidation.
 
 ## Cursor parameterized models
 
@@ -168,8 +168,8 @@ during parsing, live-discovery availability matching, and roster spelling preser
 `src/adapters/cursor/claude-id.ts` recognizes the
 numeric Claude base before parsing thinking, fast, and effort markers with linear string
 operations. Both retain legacy spelling, marker precedence, and unknown-ID behavior;
-`tests/providers/cursor/cursor-catalog.test.ts` and
-`tests/providers/cursor/cursor-claude-id.test.ts` compare legacy regex results and exercise
+tests/providers/cursor/cursor-catalog.test.ts and
+tests/providers/cursor/cursor-claude-id.test.ts compare legacy regex results and exercise
 long repeated-delimiter inputs without wall-clock assertions.
 
 Cursor Router's parameterized `default` model is represented in Codex by four catalog rows:
@@ -260,7 +260,7 @@ decodes them from preserved unknown fields so `protobuf-events.ts` surfaces auth
 `totalTokens` active-context semantics intact when a checkpoint also arrived; `ThinkingNoteUpdate`
 (field 28) emits thinking deltas and newer progress frames (`routed_model`,
 `tool_requests_listed`, `model_call_completed`, `ttft_breakdown`) emit liveness heartbeats.
-Coverage lives in `tests/providers/cursor/cursor-wire-extensions.test.ts`.
+Coverage lives in tests/providers/cursor/cursor-wire-extensions.test.ts.
 
 > Decision record: [ADR-0054](../decisions/ADR-0054-cursor-conversation-checkpoint-reuse.md)
 
@@ -283,7 +283,7 @@ Copyable shell examples emit results through `text()`. Missing output is recover
 read-only state check; existing observations inform the next action or requested final answer.
 Repetition maxima reset at user/developer boundaries, including a fresh active user action.
 Counts produce conditional advice, not a failure verdict: requested polling remains valid.
-`tests/providers/cursor/cursor-continuation-invariants.test.ts` covers scope preservation through
+tests/providers/cursor/cursor-continuation-invariants.test.ts covers scope preservation through
 repeated summaries, result-normalization idempotence, and executable code-mode examples.
 On an envelope-echo corrective retry, tool evidence uses the user wire role with an explicit
 system instruction to treat it as data; truncation and argument restoration preserve that role.
@@ -321,8 +321,8 @@ answering (#8538); that reverses the #2318 omission, whose envelope echo the fil
 catches. Continuation action selection and checkpoint retention stay on
 `cursorNeedsExternalToolContinuation`: Auto's checkpoint carries pending tool state that full
 replay does not rebuild, so elided root text must not discard it.
-`tests/providers/cursor/cursor-auto-tool-result-replay.test.ts` covers Auto. Coverage lives in
-`tests/providers/cursor/cursor-tool-result-invocation.test.ts`.
+tests/providers/cursor/cursor-auto-tool-result-replay.test.ts covers Auto. Coverage lives in
+tests/providers/cursor/cursor-tool-result-invocation.test.ts.
 
 ## Cursor executable tool schema ownership
 
@@ -343,9 +343,9 @@ field from `freeformFallbackKeys` (for example `code` on bare `exec`) — re-emi
 names with their value kinds and counts every other key; values and request-derived key
 names never reach the persisted log. Freeform string args decode without JSON re-parsing, so a body that is itself
 valid JSON stays a string (#7049). Coverage lives in
-`tests/providers/cursor/cursor-freeform-args.test.ts`.
+tests/providers/cursor/cursor-freeform-args.test.ts.
 Namespaced tools do not acquire bare-shell behavior. Regression coverage lives in
-`tests/providers/cursor/cursor-tool-definitions.test.ts`.
+tests/providers/cursor/cursor-tool-definitions.test.ts.
 
 Google's [tool-schema loss report](google.md#google-tool-schema-loss-reporting) is confined to the
 Google final compiler and does not change Cursor's advertised or normalized schema ownership.
@@ -370,7 +370,7 @@ and per-turn translator budgets. It flushes them onto the atomic tool-call path 
 contained no real client-tool frame; any real frame, including one left incomplete, wins and
 drops the whole textual buffer and releases its charges. A missing advertised-name set is fail-closed. Finalize also
 clears any held or suppressed prefix. Coverage lives in
-`tests/providers/cursor/cursor-protobuf-events.test.ts`.
+tests/providers/cursor/cursor-protobuf-events.test.ts.
 
 ## Observed checkpoint window
 
@@ -386,8 +386,8 @@ first checkpoint is often 0. The next turn's
 overflow vs 429 prior so a tiny request against a plan-gated 32k ceiling stays
 on the 429 class, while a request that is large relative to the real window
 classifies as overflow. Coverage lives in
-`tests/providers/cursor/cursor-errors.test.ts` and
-`tests/providers/cursor/cursor-protobuf-events.test.ts`.
+tests/providers/cursor/cursor-errors.test.ts and
+tests/providers/cursor/cursor-protobuf-events.test.ts.
 
 ## Overflow remint boundary
 
@@ -433,7 +433,7 @@ turn. The current send is never retried because leading prose may already have e
 The unresolved marker uses the shared [pending-line bound](../transports/byte-accounting.md#stream-buffer-accounting),
 including trailing whitespace. Overflow terminates the turn with 502 `translation_buffer_limit`
 and closes the transport; it does not release the held candidate or emit a successful terminal.
-`tests/providers/cursor/cursor-auto-tool-result-replay.test.ts` exercises this through the Auto
+tests/providers/cursor/cursor-auto-tool-result-replay.test.ts exercises this through the Auto
 adapter with a tool result in history and an injected transport, without an upstream resend.
 Markers inside a Markdown fenced code block are quoted examples. Fences follow CommonMark: an
 opener is a run of at least three backticks or tildes indented at most three spaces, and only a run
@@ -505,7 +505,7 @@ timers without also asserting that the machine keeps up: showing that a deadline
 means keeping a synthetic server ahead of the silence budget for several multiples of it, which
 is what failed in the unsharded macOS lane while the watchdog was correct. Scaling the budget
 lengthens the window rather than shrinking the exposure. Every claim of that shape therefore lives
-under the seam in `tests/providers/cursor/cursor-stream-health.test.ts`: that meaningful frames
+under the seam in tests/providers/cursor/cursor-stream-health.test.ts: that meaningful frames
 re-arm both clocks, that liveness-only frames refresh the silence clock while the progress clock
 still expires, and that the silence deadline is the one that fires when it is the earlier of the
 two. That last one is load-bearing: a watchdog that dropped the `min()` and read only the progress
@@ -525,7 +525,7 @@ details from overriding explicit Connect codes. `src/adapters/cursor/http1-bidi.
 bounded error body (16 KiB) on non-200 `RunSSE` and `BidiAppend` responses to preserve Connect
 JSON errors and `ErrorDetails`, and `src/adapters/cursor/stream-pipeline.ts` decodes numeric gRPC trailer statuses
 plus percent-encoded `grpc-message` values. Coverage lives in
-`tests/providers/cursor/cursor-error-details.test.ts`.
+tests/providers/cursor/cursor-error-details.test.ts.
 
 `src/adapters/cursor/connect-decompress.ts` handles `CONNECT_FLAG_COMPRESSED` (`0x01`) frames with
 asynchronous zlib callbacks. Each decode is bounded by `CURSOR_MAX_EFFECTIVE_CONNECT_PAYLOAD_BYTES`,
@@ -541,7 +541,7 @@ each asynchronous decode, so a failed turn cannot continue decompressing or pars
 that reject the active stream. `src/adapters/cursor/h2-pool.ts` evicts sessions on `GOAWAY` and
 `frameError`, letting accepted streams (`id <= lastStreamID`) finish on graceful `NO_ERROR`
 `GOAWAY` while immediately destroying rejected or errored streams. Coverage lives in
-`tests/providers/cursor/cursor-transport-hardening.test.ts`.
+tests/providers/cursor/cursor-transport-hardening.test.ts.
 
 ### Held runs (#8986)
 
@@ -559,7 +559,7 @@ connections and limits, and the request's tool catalog and choices. A mismatch t
 When the trailing tool results answer every pending call id with text, the matching run gets a fresh event state and pipeline, one counted send,
 and one `mcpResult` per exec echoing both exec ids. A stream gone before the first result is
 `HeldCursorRunGoneError`, which the retry wrapper replays; every other case closes the held run and
-replays history. Coverage: `tests/providers/cursor/cursor-held-run.test.ts`.
+replays history. Coverage: tests/providers/cursor/cursor-held-run.test.ts.
 
 ## Single-turn client-tool metadata trace (#8866)
 
@@ -578,4 +578,4 @@ Trace rows are never copied to `/api/debug/logs` or logs and store no prompts, a
 raw frames, headers, credentials, or session/account identifiers; the view retains at most the eight
 most recent entries. Arming and each completed step that awaits results start a five-minute window.
 Expired steps cannot record an entry or renew that window. Coverage lives in
-`tests/providers/cursor/cursor-tool-continuation.test.ts` and `tests/server/api-debug.test.ts`.
+tests/providers/cursor/cursor-tool-continuation.test.ts and tests/server/api-debug.test.ts.

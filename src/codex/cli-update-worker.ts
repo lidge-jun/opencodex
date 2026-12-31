@@ -35,7 +35,7 @@ export function createCodexCliWorkerCommitWindow(message: Pick<CodexCliUpdateWor
 }
 
 /** Async half of cancellation; the fence CAS is the synchronous half. */
-export interface CodexCliUpdateWorkerCancelMessage {
+interface CodexCliUpdateWorkerCancelMessage {
   readonly type: "cancel";
   readonly requestId?: string;
   readonly jobId?: string;

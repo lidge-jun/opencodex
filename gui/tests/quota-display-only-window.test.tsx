@@ -11,7 +11,7 @@ import { createRoot, type Root } from "react-dom/client";
 import QuotaBars from "../src/components/QuotaBars";
 import { en } from "../src/i18n/en";
 import { LanguageProvider } from "../src/i18n/provider";
-import { interpolate, type TFn } from "../src/i18n/shared";
+import { interpolate, type TFn } from "../src/i18n/translation-context";
 import { accountQuotaFromReport } from "../src/provider-workspace/report";
 
 let testWindow: Window;

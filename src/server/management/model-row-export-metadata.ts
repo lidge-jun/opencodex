@@ -11,7 +11,7 @@ import {
 } from "../../clients/config-export/contracts";
 
 /** The stored-override fields a custom row carries, exactly as `config.customModels` writes them. */
-export interface CustomRowOverrideSource {
+interface CustomRowOverrideSource {
   provider: string;
   id: string;
   contextWindow?: number;

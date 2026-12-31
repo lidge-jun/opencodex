@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { createResponsesPassthroughAdapter } from "../../src/adapters/openai-responses";
+import { createResponsesPassthroughAdapter } from "../../src/adapters/openai-responses/passthrough";
 import { validateConfigCandidate } from "../../src/config";
 import {
   canonicalFastTierMarker,

@@ -3,7 +3,7 @@ import { canDisconnectClient, fileClientState } from "../../../../src/integratio
 import { useDataSurface } from "../../data-surface";
 import { DataSurfaceSkeleton } from "../../components/data-surface";
 import { InlineEmptyState, RetryNotice } from "../../components/shared/FeedbackBanner";
-import { useT, type TKey } from "../../i18n/shared";
+import { useT, type TKey } from "../../i18n/translation-context";
 import { Notice, Switch } from "../../ui";
 import type { AdvisorDto } from "../Advisor";
 import type { AdvisorMcpClientStatusDto } from "../advisor/AdvisorClientMcpPanel";
