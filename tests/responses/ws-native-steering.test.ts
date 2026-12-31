@@ -397,7 +397,6 @@ test("a large continuation is refused for its own turn without retry advice and 
   const stub = { type: "function_call_output", call_id: "call-1" };
   socket.emit({ type: "response.steer.pending", steer: { id: "s1", previous_response_id: id }, reason: "waiting_for_required_input", required_input: [stub] });
   const next = { type: "response.create", model: "gpt-5.5", previous_response_id: id, input: [{ ...stub, output: "saved" }, ...largeInput()] };
-  // Capacity held solely by this running turn: releasing every other turn would still not fit the continuation.
   const own = requestContainerBudget.tryCharge(MAX_ACTIVE_REQUEST_CONTAINERS - 1_000, ws.data.nativeControlTurn!)!;
   try {
     send(next);
@@ -405,12 +404,9 @@ test("a large continuation is refused for its own turn without retry advice and 
     expect(sent.at(-1)?.headers?.["retry-after"]).toBeUndefined();
     expect(socket.frames).toHaveLength(2); expect(ws.data.nativeControl).toBeDefined();
     expect(charged()).toBe(MAX_ACTIVE_REQUEST_CONTAINERS - 1_000);
-    // Waiting alone cannot recover the turn's own charge, so the same continuation is refused again.
     send(next);
     expect(sent.at(-1)).toMatchObject({ type: "error", status: 413, error: { code: "inbound_body_too_large" } });
   } finally { own.release(); }
-
-  // Another turn holding capacity only defers the frame: retry advice, no delivery, and no charge kept.
   const others = requestContainerBudget.tryCharge(MAX_ACTIVE_REQUEST_CONTAINERS - 1_000)!;
   try { send(next); } finally { others.release(); }
   expect(sent.at(-1)).toMatchObject({ type: "error", status: 503, error: { type: "server_error", code: "server_busy" }, headers: { "retry-after": "5" } });
@@ -442,6 +438,10 @@ test("a large new create on a steering socket is counted once, as its own turn",
     send({ type: "response.create", model: "gpt-5.5", previous_response_id: id, input: [...largeInput(), ...largeInput()] });
     await waitFor(() => sent.some(frame => frame.type === "error"));
     expect(sent.at(-1)).toMatchObject({ type: "error", status: 503, error: { type: "server_error", code: "server_busy" }, headers: { "retry-after": "5" } });
+    send({ type: "response.steer", previous_response_id: id, input: largeInput() });
+    expect(sent.at(-1)).toMatchObject({ type: "error", status: 413, error: { code: "inbound_body_too_large" } });
+    expect(sent.at(-1)?.headers).toEqual({});
+    expect(socket.frames).toHaveLength(1);
   } finally { own.release(); }
   expect(charged()).toBe(held);
   send({ type: "response.steer", previous_response_id: id, input: "small" });
