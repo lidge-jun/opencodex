@@ -11,7 +11,7 @@ import { cursorHeldRunTransportFactory } from "./cursor/held-run";
 import { createCursorKvStore, type CursorKvStore } from "./cursor/kv-store";
 import { capturedCursorCheckpointBytes, createLiveCursorTransport, rekeyCursorContextUsage } from "./cursor/live-transport";
 import { mapCursorServerMessage } from "./cursor/message-mapper";
-import { createCursorRequest, cursorRequestEmitsFastVariant } from "./cursor/request-builder";
+import { createCursorRequest, cursorReasoningLog, cursorRequestEmitsFastVariant } from "./cursor/request-builder";
 import { CURSOR_OVERFLOW_REMINT_MAX } from "./cursor/thread-continuity";
 import type { CursorTransportFactory } from "./cursor/transport";
 import { CURSOR_RETRY_ATTEMPTS, runCursorTurnWithRetry } from "./cursor/transport-retry";
@@ -94,8 +94,13 @@ async function runCursorSingleAttempt(input: {
     onEmittedOutput: () => { tracker.emittedOutput = true; },
     onMidstreamEcho: () => { tracker.sawMidstreamEnvelopeEcho = true; },
   });
+  // Resuming a held run sends only tool results, so it skips this factory.
+  const freshTransport: CursorTransportFactory = options => {
+    incoming.onReasoningLog?.(cursorReasoningLog(activeRequest, parsed.options.reasoning));
+    return makeTransport(options);
+  };
   await runCursorTurnWithRetry(
-    cursorHeldRunTransportFactory(makeTransport, activeRequest, provider, token),
+    cursorHeldRunTransportFactory(freshTransport, activeRequest, provider, token),
     {
       provider,
       headers: incoming.headers,

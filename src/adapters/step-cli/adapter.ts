@@ -1,4 +1,5 @@
 import type { AdapterEvent, OcxParsedRequest, OcxProviderConfig } from "../../types";
+import { isNewReasoningLevel } from "../../reasoning-effort";
 import type { AdapterRequest, IncomingMeta, ProviderAdapter } from "../base";
 import { getConfigDir } from "../../config/paths";
 import { CODING_AGENT_TOOL_LIMITS } from "../coding-agent/tool-catalog";
@@ -184,12 +185,13 @@ async function startQueryWithBusyRetry(
   session: StepConversationSession,
   options: { model: string | undefined; maxThinkingTokens: number | undefined; sdkTools: readonly unknown[]; streamingInput: boolean },
   signal: AbortSignal | undefined,
+  onWrite?: () => void,
   delay: (ms: number) => Promise<void> = ms => new Promise(resolve => setTimeout(resolve, ms)),
 ): Promise<{ queryId: string; sessionId: string } | undefined> {
   let attempt = 0;
   while (!signal?.aborted) {
     try {
-      return await session.startQuery(options);
+      return await session.startQuery(options, onWrite);
     } catch (error) {
       const busy = error instanceof StepSessionError && error.code === "step_cli_session_busy";
       if (!busy || attempt >= STEP_CLI_QUERY_RETRY_DELAYS_MS.length) throw error;
@@ -313,12 +315,17 @@ async function driveTurn(
       let deadlineTimer: unknown;
       try {
         if (!continuedQuery) {
+          const maxThinkingTokens = stepThinkingTokens(parsed);
           const started = await startQueryWithBusyRetry(session, {
             model: stepModelId(parsed.modelId),
-            maxThinkingTokens: stepThinkingTokens(parsed),
+            maxThinkingTokens,
             sdkTools: tools.sdkTools,
             streamingInput: true,
-          }, incoming.abortSignal);
+          }, incoming.abortSignal, isNewReasoningLevel(parsed.options.reasoning)
+            ? () => incoming.onReasoningLog?.(typeof maxThinkingTokens === "number"
+              ? { effectiveEffort: "high", wireField: "thinking_budget", wireValue: maxThinkingTokens }
+              : { effectiveEffort: "default" })
+            : undefined);
           if (!started) {
             endTurn(session);
             settle();

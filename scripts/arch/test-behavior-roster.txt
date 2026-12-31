@@ -41966,6 +41966,15 @@
 1	classification is bounded and never returns upstream text
 1	the neighbouring Google 400 classes stay distinct
 1	the reported 400 classifies as a turn-adjacency rejection
+# google, cursor, step-cli and devin log what a new level actually sent (#10038)
+1	credential-rotation runTurn replay keeps sealed attempt reasoning and records or clears replacement reasoning
+1	cursor logs the resolved wire tier, effort parameter, or default end-to-end through /v1/responses
+1	devin logs the resolved model UID and effective effort across degraded, family-default, and bare-model paths
+1	google Vertex and Cloud Code Assist buildRequest report exact sent effort, wire model, or provider default
+1	google direct AI Studio logs provider default when a new level is omitted, and thinkingLevel when mapped
+1	recordAdapterReasoning accepts thinkingLevel, model, effort, and omitted provider-default entries safely
+1	reportsPhysicalSends runTurn does not log reasoning before a physical send succeeds
+1	step-cli logs the fallback high thinking_budget (32768) for a new level, and skips known or continued queries
 # google-antigravity Fake-IP TUN quota probes without HTTP proxy (#3781)
 2	`canonical ${fallback ? "fetchAvailableModels fallback" : "retrieveUserQuotaSummary"} admits Fake-IP DNS with no HTTP proxy`
 4	canonical Fake-IP exception still rejects %s (%s)
