@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createResponsesPassthroughAdapter } from "../../src/adapters/openai-responses";
+import { createResponsesPassthroughAdapter } from "../../src/adapters/openai-responses/passthrough";
 import { rewriteResponsesIncompleteReasonJson } from "../../src/responses/incomplete-reason";
 import { createTranslatorBudget } from "../../src/lib/translator-budget";
 import { normalizeResponsesWsRelayEvent } from "../../src/server/responses/codex-ws-wire";

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef } from "react";
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 import { navigateHash } from "../../hash-routing";
 import type { LayerDescriptorDto, PromptProbeDto, ToggleStateDto } from "../../pages/codex-set-prompt";
 import { CLASS_LABEL_KEYS, LAYER_ABOUT_KEYS, LAYER_CONDITION_KEYS, LAYER_LABEL_KEYS } from "./prompt-layer-copy";

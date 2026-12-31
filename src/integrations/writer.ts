@@ -20,7 +20,7 @@ import { shouldInjectApiAuthHeader } from "../codex/inject";
 import { detachedConfigSnapshot } from "../config/admitted-identity";
 import { copyPlainData } from "../lib/plain-data";
 import type { OcxConfig } from "../types";
-import { IntegrationWriteSizeError, PARSE_FAILED, defaultIntegrationIO, loadTarget, parseConfig, type IntegrationIO } from "./config-io";
+import { IntegrationWriteSizeError, PARSE_FAILED, defaultIntegrationIO, loadTarget, parseConfig, targetFailureMessage, type IntegrationIO } from "./config-io";
 import { inspectKiloCandidates } from "./kilo-candidates";
 import {
   fingerprint,
@@ -33,6 +33,7 @@ import {
   protectedContributionFingerprint,
   fragmentFingerprintsOf,
   refreshablePathsOf,
+  replacedPaths,
   semanticProtectedContributionFingerprint,
 } from "./ownership-policy";
 import { AmbiguousSelectorError, createdContainerPaths, mergeContribution, parseSegment, removeFragments } from "./merge";
@@ -491,24 +492,11 @@ function applyOrRefreshIntegration(
       const retainedRow = sourceRoot && parseSegment(sourceRoot).kind === "select" ? sourceRoot : null;
       const priorCreated = record?.createdContainers ?? [];
       const prunable = new Set(priorCreated.filter(path => path !== retainedRow));
-      const base = classified.state === "stale" && record
-        ? removeFragments(parsed, record.fragmentPaths, prunable).doc
-        : classified.state === "conflict" && record
-          /*
-           * A forced overwrite of a `foreign-edit` conflict drops what the previous
-           * record owned for the same reason a stale refresh does: the replacement
-           * record covers the paths we are about to write, so a path the old record
-           * owned and the new one does not would be stranded forever, unremovable by
-           * any later disable.
-           *
-           * With NO record -- an `unowned-key` conflict -- there is nothing to drop and
-           * the merge runs against the user's document directly. That is correct:
-           * createdContainerPaths then attributes every container they already had to
-           * them, so a later disable removes our leaves and leaves their structure
-           * standing.
-           */
-          ? removeFragments(parsed, record.fragmentPaths, prunable).doc
-          : parsed;
+      // A forced overwrite of an edited block drops what the previous record owned, like a stale refresh.
+      // With no record (an `unowned-key` conflict) nothing is dropped, so a later disable removes our
+      // leaves and leaves the containers the user already had standing.
+      const taken = replacedPaths(record, classified.state, parsed, contribution);
+      const base = removeFragments(parsed, taken, prunable).doc;
       // Computed against the document as it stands BEFORE the merge: afterwards
       // every container exists and "did we create this?" is unanswerable.
       created = createdContainerPaths(base, contribution);
@@ -533,7 +521,7 @@ function applyOrRefreshIntegration(
       } else if (target.sourcePreserving) {
         const patched = patchSource({
           format: target.format, jsonc: exportSpec.jsonc ?? false, before,
-          remove: base === parsed ? [] : record!.fragmentPaths, upsert: contribution.fragments, expected: nextDocument,
+          remove: base === parsed ? [] : taken, upsert: contribution.fragments, expected: nextDocument,
         });
         // Our entries are in it, so the text is never the one of a file that can go.
         if (!patched || patched.text === null) return refuse(clientId, "unsafe", "unsafe", sourceRefusalReason(target.format, configPath, "it was left alone"));
@@ -842,10 +830,7 @@ export function restoreIntegration(input: IntegrationRestoreInput): WriteOutcome
   const target = loadTarget(io, configPath);
   if (!target.ok) {
     return refuse(clientId, "unsafe", "unsafe",
-      target.why === "read-failed"
-        ? `${configPath} exists but could not be read; the backup is at ${backupHint ?? "(none)"}`
-        : `${configPath} is not a regular file; the backup is at ${backupHint ?? "(none)"}`,
-      backupHint);
+      `${targetFailureMessage(configPath, target)}; the backup is at ${backupHint ?? "(none)"}`, backupHint);
   }
   const current = target.before;
 

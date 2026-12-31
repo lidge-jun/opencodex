@@ -31,7 +31,10 @@ Bounded mitigation and visibility help diagnose retention; they do not establish
   retention. When zero turns are active and free JavaScriptCore heap reserve
   (`heapCapacity - heapSize` from `bun:jsc`) is at least 32 MiB, the watchdog
   also runs a conservative idle `Bun.gc(true)` at most once every 60 seconds so
-  reclaimed reserve does not sit idle between bursts.
+  reclaimed reserve does not sit idle between bursts. With turns still active,
+  a sample at or above 4 GiB can trigger collection before any turn finishes.
+  Both sample rules wait at least 60 seconds after the last collection started,
+  even when the warning message is rate-limited.
 - **Reclaim while other turns run** — overlapping sessions may never leave a
   moment with zero active turns, so the watchdog also counts the decoded request
   bodies of turns that ended, including history restored for

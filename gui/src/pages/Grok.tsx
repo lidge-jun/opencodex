@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useState } from "react";
 import { EmptyState, Notice, Switch } from "../ui";
 import { IconChevron } from "../icons";
-import { useT, type TKey } from "../i18n/shared";
+import { useT, type TKey } from "../i18n/translation-context";
 import { formatContextWindow } from "../intl-formatters";
 import { readJsonOrThrow } from "../fetch-json";
 import { readSessionListCacheEntry, writeSessionListCacheEntry } from "../session-list-cache";

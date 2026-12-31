@@ -1,6 +1,7 @@
 import { isConfigWriteRefusal } from "../../config/write-refusal";
 import { activateAdvisor } from "../../lib/advisor-activation";
 import { jsonResponse } from "../auth-cors";
+import { isRec, parseAdvisorSettingsPatch, type AdvisorPatch, type Rec } from "./advisor-settings-patch";
 import { readManagementJsonBodyOr } from "./body";
 import type { ManagementContext } from "./context";
 import { ConfigNewerVersionError } from "../../config/newer-version";
@@ -20,10 +21,8 @@ import {
 } from "../../advisor/client-mcp";
 import { runExternalAdvisorConsult } from "../../advisor/external-consult";
 
-import { isRec, parseAdvisorSettingsPatch, type AdvisorPatch, type Rec } from "./advisor-settings-patch";
-export { parseAdvisorSettingsPatch } from "./advisor-settings-patch";
-
 const INVALID_BODY = Symbol("invalid-body");
+
 function advisorInfo(config: ManagementContext["config"], mcpSync?: AdvisorMcpSyncResult): Record<string, unknown> {
   const settings = resolveAdvisorSettings(config);
   const warning = settings.enabled && settings.model.trim() === ""

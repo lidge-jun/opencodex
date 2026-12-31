@@ -2,14 +2,14 @@
 import { PROVIDER_REGISTRY, providerMatchesRegistryTransport } from "./registry";
 import type { OcxConfig } from "../types";
 
-export interface StaleNoVisionSeed {
+interface StaleNoVisionSeed {
   /** Registry provider id whose saved rows may carry the retired list. */
   provider: string;
   /** Every list the registry ever seeded, in seed order; only an exact match is removed. */
   seeds: readonly (readonly string[])[];
 }
 
-export interface StaleNoVisionSeedProjection {
+interface StaleNoVisionSeedProjection {
   config: OcxConfig;
   changed: boolean;
   warnings: string[];

@@ -65,7 +65,7 @@ import { spawnReplacementStart } from "../restart-replacement";
 import { retireRestartParentOwnership } from "../restart-parent-ownership";
 
 export { MEMORY_DRAIN_RESTART_MS, REPLACEMENT_READY_TIMEOUT_MS } from "../../lib/system-restart-contract";
-export { waitForReplacementReady, type ReplacementReadinessIo } from "../restart-replacement";
+export { waitForReplacementReady } from "../restart-replacement";
 export const DEADLINE_LISTENER_STOP_TIMEOUT_MS = 5_000;
 const RESTART_RESPONSE_FLUSH_DELAY_MS = 200;
 
@@ -98,12 +98,12 @@ export interface SystemRestartIo {
   now?: () => number;
 }
 
-export interface SystemRestartOptions {
+interface SystemRestartOptions {
   /** Explicit API opt-in; omission preserves the existing 60s drain. */
   drainGraceMs?: number;
 }
 
-export interface SystemRestartAdmission {
+interface SystemRestartAdmission {
   /** Only the caller that created this pending restart receives its veto. */
   onAccepted?: (veto: () => void) => void;
   /** Recheck external authority before draining or handing off. */

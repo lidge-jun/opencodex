@@ -107,14 +107,12 @@ import {
   resolveAnthropicMessagesUrl,
 } from "./anthropic-wire";
 export {
-  isLikelyRealAnthropicThinkingSignature,
   formatAnthropicErrorBody,
   anthropicMessagesUrl,
   ANTHROPIC_API_VERSION,
   anthropicBaseRequestHeaders,
   anthropicApiKeyForRequest,
   applyAnthropicKeyAuth,
-  resolveTranslatedAnthropicSessionKey,
   applyAnthropicOAuthAuth,
   resolveAnthropicMessagesUrl,
 } from "./anthropic-wire";

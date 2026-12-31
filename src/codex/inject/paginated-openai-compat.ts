@@ -7,7 +7,7 @@ import { compareCodexVersions } from "../runtime";
 import { applyEol, setRootOpenaiBaseUrlForTarget, stripInjectedOpenaiBaseUrl } from "./config-toml";
 import type { CodexRoutingTarget } from "./routing-target";
 
-export interface PaginatedOpenaiCompatDecision {
+interface PaginatedOpenaiCompatDecision {
   /** The refusal that survives. `null` only when the preflight raised none. */
   readonly refusal: string | null;
   /** Candidate config bytes, carrying the retained root override when one was written. */
@@ -43,7 +43,7 @@ function admissionTokenRefusal(): string {
 export const HISTORY_VERSION_UNVERIFIED = "history_paginated_openai_version_unverified";
 
 /** The first Codex that refuses to resume a thread under another provider (codex-cli 0.166.0-alpha). */
-export const CODEX_PROVIDER_LOCKED_SINCE = "0.166.0-alpha.0";
+const CODEX_PROVIDER_LOCKED_SINCE = "0.166.0-alpha.0";
 
 /** True when the known Codex refuses to resume a thread under another provider. */
 export function codexLocksResumeProvider(codexVersion?: string | null): boolean {

@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { createOpenAIChatAdapter } from "../../src/adapters/openai-chat";
+import { createTestTranslatorBudget } from "../helpers/translator-budget";
 import { bridgeToResponsesSSE } from "../../src/bridge";
 import { createClaudeStructuredOutputEmitter, type ClaudeStructuredOutputSpec } from "../../src/adapters/claude-cli/structured-output";
 import type { AdapterEvent } from "../../src/types";
@@ -230,33 +232,33 @@ describe("bridge stall watchdog budget", () => {
   });
 
   test("an armed budget still kills a silent upstream (watchdog intact for public)", async () => {
-    // Guard against over-correction: a positive budget on a public upstream must still terminate a
-    // silent stream. stallTimeoutSec 1 → maxStallTicks = ceil(1000/50) = 20 silent beats.
-    const heartbeatMs = 50;
-    const stallTimeoutSec = 1;
-    const maxStallTicks = Math.ceil((stallTimeoutSec * 1000) / heartbeatMs);
-    const { timers, tick } = beatSeam();
-
-    async function* silent(): AsyncGenerator<AdapterEvent> {
-      await new Promise<void>(() => {}); // never emits
+    const adapter = createOpenAIChatAdapter({ adapter: "openai-chat", baseUrl: "https://example.test/v1", apiKey: "key" });
+    for (const finish of [false, true]) {
+      const { timers, tick } = beatSeam();
+      let source!: ReadableStreamDefaultController<Uint8Array>;
+      const stream = new ReadableStream<Uint8Array>({ start(controller) { source = controller; } });
+      const events = adapter.parseStream(new Response(stream), createTestTranslatorBudget());
+      const result = collectSse(bridgeToResponsesSSE(
+        events, "model", undefined, undefined, undefined, () => source.close(), 500,
+        { stallTimeoutSec: 1, localUpstream: false, timers },
+      ));
+      const send = (line: string) => source.enqueue(new TextEncoder().encode(line + "\n\n"));
+      for (let i = 0; i < 3; i++) {
+        send(": prefill");
+        await flush();
+        tick();
+      }
+      if (finish) {
+        send('data: {"choices":[{"delta":{"content":"ok"}}]}');
+        send("data: [DONE]");
+        source.close();
+      } else {
+        tick(); tick();
+      }
+      const frames = await result;
+      expect(frames.some(f => stallReason(f) === "upstream_stall_timeout")).toBe(!finish);
+      expect(frames.some(f => f.event === "response.completed")).toBe(finish);
     }
-
-    const framesPromise = collectSse(bridgeToResponsesSSE(
-      silent(),
-      "model",
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      heartbeatMs,
-      { stallTimeoutSec, localUpstream: false, timers },
-    ));
-
-    await flush();
-    for (let i = 0; i < maxStallTicks + 2; i++) tick();
-
-    const frames = await framesPromise;
-    expect(frames.some(f => stallReason(f) === "upstream_stall_timeout")).toBe(true);
   });
 
   test("buffered structured text heartbeats keep the stall watchdog alive while a silent CLI still times out", async () => {

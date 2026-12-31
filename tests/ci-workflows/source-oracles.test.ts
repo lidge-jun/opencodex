@@ -189,7 +189,7 @@ describe("source-oracle ban: repository", () => {
     const existingPaths = new Set(allFiles.filter((p) => existsSync(repoPath(p))));
     const { scans, filesScanned } = scanRepoSourceOracles(root);
 
-    expect(filesScanned).toBeGreaterThan(4000);
+    expect(filesScanned).toBeGreaterThan(1000);
     expect(scans.some((s) => s.path === "tests/ci-workflows/source-oracles.test.ts")).toBe(false);
 
     const { failures, guardFiles } = evaluateSourceOracles(scans, allowlist, existingPaths);

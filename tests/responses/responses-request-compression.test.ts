@@ -7,7 +7,8 @@ import { applyProxyEnvWith } from "../../src/config/proxy-env";
 import { setLiveStateStoreConfig } from "../../src/lib/state-store-registrations";
 import { OutboundCredentialRegistry, setOutboundCredentialRegistryForTests } from "../../src/lib/outbound-credential-registry";
 import { registerUpstreamRewriter, resetUpstreamRewritersForTests } from "../../src/plugins/upstream-hooks";
-import { physicalSendGuardInit, physicalSendObserverInit, providerFetch, sendWithConnectionPolicy } from "../../src/server/responses/fetch-helpers";
+import { physicalSendGuardInit, physicalSendObserverInit, sendWithConnectionPolicy } from "../../src/server/responses/http-send";
+import { providerFetch } from "../../src/server/responses/provider-fetch";
 import { readAttemptWire } from "../../src/server/responses/attempt-wire-marks";
 import {
   bindUpstreamRequestCompressionConfig,

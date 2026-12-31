@@ -3,10 +3,10 @@ import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
-import { DICTS } from "../src/i18n/shared";
+import { DICTS } from "../src/i18n/translation-context";
 import { ApiKeysUsagePanel } from "../src/pages/api-keys-panels";
 import { ApiKeysEndpointsPanel } from "../src/pages/api-keys-endpoints-panel";
-import { parseApiSurfaces, type ApiSurfacesInfo } from "../src/pages/api-keys-utils";
+import { parseApiSurfaces, type ApiSurfacesInfo } from "../src/pages/api-key-policy";
 import { patchProtocolSettings } from "../src/protocol-api";
 
 const en = DICTS.en;

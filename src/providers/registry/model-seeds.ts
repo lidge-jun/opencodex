@@ -32,7 +32,7 @@ export const ANTHROPIC_MODEL_MAX_OUTPUT_TOKENS: Record<string, number> = {
   "claude-sonnet-4-6": 128_000,
 };
 /** The effort rungs opencodex exposes for native Anthropic models. */
-export const ANTHROPIC_REASONING_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+const ANTHROPIC_REASONING_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 export const ANTHROPIC_MODEL_REASONING_EFFORTS: Record<string, string[]> = Object.fromEntries(
   ANTHROPIC_MODELS.map(id => [id, [...ANTHROPIC_REASONING_EFFORTS]]),
 );
@@ -40,7 +40,7 @@ export const ANTHROPIC_MODEL_REASONING_EFFORTS: Record<string, string[]> = Objec
 // docs.bigmodel.cn/cn/coding-plan/latest-model.md); the pay-as-you-go Model API is still pending.
 // docs.z.ai/guides/llm/glm-5.4.md: 1M context, 128K output, video/image/text/file input, and the
 // same low/high/max effort fold (default max) as GLM-5.3.
-export const ZAI_GLM_54_MODELS = ["glm-5.4", "glm-5.4[1m]"];
+const ZAI_GLM_54_MODELS = ["glm-5.4", "glm-5.4[1m]"];
 /** Static roster of the Z.ai and BigModel Chat Coding Plan rows (one list, two hosts). */
 export const ZAI_CODING_PLAN_MODELS = [...ZAI_GLM_54_MODELS, "glm-5.3", "glm-5.3[1m]", "glm-5.3-flash", "glm-5.2", "glm-5.2[1m]", "glm-5.1", "glm-5", "glm-4.6"];
 /** Static roster of the BigModel Coding Plan Responses row. */
@@ -48,12 +48,12 @@ export const BIGMODEL_RESPONSES_MODELS = ["glm-5.4", "glm-5.3", "glm-5.3-flash",
 /** Static Gemini API (AI Studio) roster; Argon is retained in metadata for saved-request compatibility. */
 export const GOOGLE_GEMINI_API_MODELS = ["gemini-4-neon", "gemini-4-hydrogen", "gemini-helium", "gemini-4-carbon", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-pro-preview"];
 // 260710 MiniMax models and context windowsmd. The live /v1/models roster may omit it.
-export const MINIMAX_M4 = "MiniMax-M4";
+const MINIMAX_M4 = "MiniMax-M4";
 export const MINIMAX_M31_FLASH = "MiniMax-M3.1-Flash";
 /** The preview id MiniMax retired when M3.1-Flash went GA (2026-10-19); see MODEL_RENAMES. */
 export const MINIMAX_M31_FLASH_PREVIEW_RETIRED = "MiniMax-M3.1-Flash-Preview";
 /** MiniMax's published M3.1-Flash output ceiling (512K). */
-export const MINIMAX_M31_FLASH_MAX_OUTPUT_TOKENS = 524_288;
+const MINIMAX_M31_FLASH_MAX_OUTPUT_TOKENS = 524_288;
 export const MINIMAX_MODELS_BEFORE_M31 = [
   "MiniMax-M3",
   "MiniMax-M2.7", "MiniMax-M2.7-highspeed",
@@ -63,14 +63,14 @@ export const MINIMAX_MODELS_BEFORE_M31 = [
 ];
 export const MINIMAX_MODELS_BEFORE_M4 = [MINIMAX_M31_FLASH, ...MINIMAX_MODELS_BEFORE_M31];
 /** DeepSeek-Flash, served by MiniMax on the Token Plan / Coding Plan (M Plan). */
-export const MINIMAX_DEEPSEEK_FLASH = "DeepSeek-Flash";
+const MINIMAX_DEEPSEEK_FLASH = "DeepSeek-Flash";
 /** The MiniMax roster before DeepSeek-Flash was added. */
 export const MINIMAX_MODELS_BEFORE_DEEPSEEK_FLASH = [MINIMAX_M31_FLASH, MINIMAX_M4, ...MINIMAX_MODELS_BEFORE_M31];
 export const MINIMAX_MODELS = [MINIMAX_M31_FLASH, MINIMAX_DEEPSEEK_FLASH, MINIMAX_M4, ...MINIMAX_MODELS_BEFORE_M31];
 export const MINIMAX_MODEL_CONTEXT_WINDOWS: Record<string, number> = Object.fromEntries(
   MINIMAX_MODELS.map(id => [id, id === "MiniMax-M3" || id === MINIMAX_M31_FLASH || id === MINIMAX_M4 || id === MINIMAX_DEEPSEEK_FLASH ? 1_000_000 : 204_800]),
 );
-export const MINIMAX_M31_DEFAULT_REASONING_EFFORT = "max";
+const MINIMAX_M31_DEFAULT_REASONING_EFFORT = "max";
 export const MINIMAX_MODEL_MAX_OUTPUT_TOKENS = { [MINIMAX_M31_FLASH]: MINIMAX_M31_FLASH_MAX_OUTPUT_TOKENS, [MINIMAX_M4]: 262_144 };
 export const MINIMAX_MODEL_DEFAULT_REASONING_EFFORTS = {
   "MiniMax-M3": "medium", [MINIMAX_M31_FLASH]: MINIMAX_M31_DEFAULT_REASONING_EFFORT, [MINIMAX_M4]: "max",
@@ -80,7 +80,7 @@ export const META_MUSE_CONTEXT_WINDOW = 1_048_576;
 export const META_MUSE_EMBER_MODEL = "muse-ember-1.1";
 export const META_MUSE_EMBER_MAX_OUTPUT_TOKENS = 524_288;
 export const META_MUSE_MODELS_BEFORE_EMBER = ["muse-spark-1.3", "muse-spark-1.3-contributor"];
-export const META_MUSE_MODELS = [...META_MUSE_MODELS_BEFORE_EMBER, META_MUSE_EMBER_MODEL];
+const META_MUSE_MODELS = [...META_MUSE_MODELS_BEFORE_EMBER, META_MUSE_EMBER_MODEL];
 /** Muse Wonder (preview), announced 2026-10-12 (research.meta.ai/blog/muse-wonder). */
 export const META_MUSE_WONDER_MODEL = "muse-wonder-1.0";
 export const META_MODEL_API_MODELS_BEFORE_EMBER = [...META_MUSE_MODELS_BEFORE_EMBER, META_MUSE_WONDER_MODEL];
@@ -107,18 +107,14 @@ export const THINKING_BUDGET_EFFORTS = ["low", "medium", "high", "xhigh", "max"]
 // medium->high, max->xhigh) on Chat Completions, Responses and Anthropic Messages.
 // Evidence: https://www.alibabacloud.com/help/en/model-studio/qwen4-max (2026-11-26).
 export const QWEN4_MAX = "qwen4-max";
-export const THINKING_BUDGET_MODELS = [
-  "qwen3.5-397b", "qwen3.6-35b",
-  "qwen3.5-plus", "qwen3.6-plus", "qwen3.7-max", "qwen3.7-plus",
-];
-export const DEEPSEEK_PRO_REASONING_MAP: Record<string, string> = {
+const DEEPSEEK_PRO_REASONING_MAP: Record<string, string> = {
   low: "low",
   medium: "high",
   high: "high",
   xhigh: "high",
   max: "max",
 };
-export const DEEPSEEK_FLASH_REASONING_MAP: Record<string, string> = {
+const DEEPSEEK_FLASH_REASONING_MAP: Record<string, string> = {
   low: "low",
   medium: "high",
   high: "high",
@@ -129,7 +125,7 @@ export const DEEPSEEK_FLASH_REASONING_MAP: Record<string, string> = {
  * Flash-versus-Pro classification for DeepSeek V4 model ids, including prefixed
  * (`deepseek/deepseek-v4.1-flash`) and suffixed (`deepseek-v4-flash-free`) forms.
  */
-export const isDeepseekFlashModel = (modelId: string): boolean =>
+const isDeepseekFlashModel = (modelId: string): boolean =>
   modelId.toLowerCase().includes("flash");
 export const deepseekReasoningMapFor = (modelId: string): Record<string, string> =>
   isDeepseekFlashModel(modelId) ? DEEPSEEK_FLASH_REASONING_MAP : DEEPSEEK_PRO_REASONING_MAP;
@@ -194,19 +190,19 @@ export const ALIBABA_TOKEN_PLAN_PRESERVE_REASONING = [
   "deepseek-v4-pro", "deepseek-v4-pro-0813", "deepseek-v4-flash-0731",
   "deepseek-v4.1-flash", "deepseek-v4.1-flash-1017", "glm-5.2", "glm-5.3",
 ];
-export const KIMI_K3_1M_CONTEXT_WINDOW = 1_048_576;
+const KIMI_K3_1M_CONTEXT_WINDOW = 1_048_576;
 // 2026-10-28: models.md recommends K3.1 Pro; K2.5 ended 2026-08-31. Other K2 ids retire in December.
-export const KIMI_LEGACY_API_MODELS = ["kimi-k2.7-code", "kimi-k2.7-code-highspeed", "kimi-k2.6"];
+const KIMI_LEGACY_API_MODELS = ["kimi-k2.7-code", "kimi-k2.7-code-highspeed", "kimi-k2.6"];
 // 261025 Kimi K3.1 Pro on the Moonshot API: the platform model list names kimi-k3.1-pro and
 // kimi-k3.1-pro-highspeed (same model, 2-3x speed) on both the International and China platforms.
-export const KIMI_API_K31_MODELS = ["kimi-k3.1-pro", "kimi-k3.1-pro-highspeed"];
-export const KIMI_API_K3_SERIES_MODELS = ["kimi-k3", ...KIMI_API_K31_MODELS];
+const KIMI_API_K31_MODELS = ["kimi-k3.1-pro", "kimi-k3.1-pro-highspeed"];
+const KIMI_API_K3_SERIES_MODELS = ["kimi-k3", ...KIMI_API_K31_MODELS];
 export const KIMI_API_MODELS = [...KIMI_API_K3_SERIES_MODELS, ...KIMI_LEGACY_API_MODELS];
 // The moonshot roster saved by installs between the K3 seed (260717) and K3.1 Pro. A literal on
 // purpose: stale-model-roster-migration refreshes only rows still identical to it, and a later
 // K2 retirement must not change what that refresh matches.
 export const KIMI_API_MODELS_BEFORE_K31 = ["kimi-k3", "kimi-k2.7-code", "kimi-k2.7-code-highspeed", "kimi-k2.6", "kimi-k2.5"];
-export const KIMI_CODING_K3_REASONING_EFFORT_MAP: Record<string, string> = {
+const KIMI_CODING_K3_REASONING_EFFORT_MAP: Record<string, string> = {
   none: "none",
   low: "low",
   medium: "high",
@@ -243,7 +239,6 @@ const NEURALWATT_FAMILIES: {
     efforts: ["none", "high"], defaultEffort: "high", replay: true },
   { models: ["qwen-3.8-27b", "qwen-3.8-27b-flex", "nw-small", "nw-small-flex"],
     context: 262_128, output: 131_072, efforts: ["none", "low", "medium", "xhigh"], defaultEffort: "xhigh", replay: true },
-  // qwen3.6-35b keeps the thinking_budget ladder from the earlier seed (THINKING_BUDGET_MODELS).
   { models: ["qwen3.6-35b"], context: 262_128, efforts: THINKING_BUDGET_EFFORTS, replay: true },
   { models: ["qwen3.6-35b-flex"], context: 262_128, efforts: ["none", "high"], defaultEffort: "high", replay: true },
   { models: ["qwen3.6-35b-fast"], context: 262_128, efforts: [], defaultEffort: "none" },
@@ -367,8 +362,6 @@ export const CLINE_PASS_IMAGE_MODELS = new Set([
   // Native VLM (docs.z.ai/guides/vlm/), so its images do not go through the proxy's sidecar.
   "cline-pass/glm-5.3-flash",
 ]);
-export const CLINE_PASS_MODALITY_KNOWN_MODELS = CLINE_PASS_MODELS.filter(id => id !== "cline-pass/qwen3.8-max");
-export const CLINE_PASS_TEXT_ONLY_MODELS = CLINE_PASS_MODALITY_KNOWN_MODELS.filter(id => !CLINE_PASS_IMAGE_MODELS.has(id));
 
 /** Step Plan catalog as the StepCode CLI serves it (`GET {step_plan}/v1/models`, 2026-10-17). */
 export const STEP_CLI_MODELS = [

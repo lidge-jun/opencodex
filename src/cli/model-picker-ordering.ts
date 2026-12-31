@@ -1,5 +1,6 @@
-import { rankPickerUsage } from "../codex/catalog/picker-order-policy";
-// Mirrors the dashboard ordering; usage attribution is shared with the catalog policy.
+import { rankPickerUsage, type PickerModelIdentity } from "../codex/catalog/picker-order-policy";
+
+export type { PickerModelIdentity };
 export type ModelPickerOrderMode = "default" | "alphabetical" | "provider" | "most-used" | "custom";
 export type SavedModelPickerOrderMode = Exclude<ModelPickerOrderMode, "default" | "custom">;
 export interface ModelPickerUsage {
@@ -8,7 +9,6 @@ export interface ModelPickerUsage {
   resolvedModel?: string;
   requests: number;
 }
-export interface PickerModelIdentity { provider: string; id: string; namespaced: string }
 export interface PickerOrderSaved {
   pickerOrder: string[];
   pickerOrderMode: SavedModelPickerOrderMode | null;

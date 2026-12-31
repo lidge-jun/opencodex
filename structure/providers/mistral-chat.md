@@ -16,8 +16,8 @@ registry seeds `foldDeveloperRoleToSystem: true`; explicit false still wins.
 deltas, including a JSON upstream answered as SSE or an SSE upstream collected as JSON. Typed text joins
 into string `content`, and typed thinking joins `reasoning_content`; arrays never reach native clients.
 Other choice fields, tool calls and usage survive. Unsupported blocks fail through the existing upstream
-error policy. Tests: `tests/adapters/openai/openai-chat-mistral-policy.test.ts` and
-`tests/responses/chat-native-mistral-content.test.ts`.
+error policy. Tests: tests/adapters/openai/openai-chat-mistral-policy.test.ts and
+tests/responses/chat-native-mistral-content.test.ts.
 
 The paired budget and subscription probes in `src/providers/quota/vendor-probes-key.ts` produce
 display-only API and Vibe budgets, including for per-key quota selection in `src/providers/key-failover.ts`.
@@ -25,13 +25,13 @@ Measured windows keep stable API and Vibe labels for reset identity and carry am
 allow-listed plan separately as display text; neither contributes to inference eligibility.
 Either endpoint's terminal denial invalidates earlier readings even if the other request fails;
 transient failures leave the quota unavailable and retain only bounded last-good display data.
-`tests/providers/mistral-budget-quota.test.ts` covers both probe and key-selection behavior.
+tests/providers/mistral-budget-quota.test.ts covers both probe and key-selection behavior.
 
 The Mistral registry preset (`data/providers/registry.v1.json`) declares `modelReasoningEfforts`
 for `zai-glm-5-3`, `zai-glm-5-3-flash`, `zai-glm-5-4` (`low`, `high`, `max`), `mistral-large-4`,
 `mistral-large-4-0` (`low`, `medium`, `high`), and `deepseek-v4-1-flash-1017` (`low`, `high`, `xhigh`, `max`);
 `zai-glm-5-4` retains native vision support rather than being restricted in `modelInputModalities`.
-`tests/providers/mistral-reasoning-efforts.test.ts` pins those ladders and wire clamping.
+tests/providers/mistral-reasoning-efforts.test.ts pins those ladders and wire clamping.
 
 `src/providers/mistral-key-scope-refusal.ts` recognizes canonical Mistral Chat (`isCanonicalMistralChat`)
 HTTP 403 bodies matching `Model <id> is not available for API key with scope APIKeyScope.<scope>`
@@ -52,5 +52,5 @@ supplies the final status, error details and retry advice. Cancellation, selecti
 failures after physical dispatch retain their own outcomes. For a terminal scope denial,
 `mistralKeyScopeRefusalResponse` returns HTTP 403 with secret-free scope guidance and stamps
 `causeHint: "policy-refusal"` rather than `credential-rejected`.
-`tests/providers/mistral-key-scope-refusal.test.ts` covers parsing, host guards, auto-pause exclusion,
+tests/providers/mistral-key-scope-refusal.test.ts covers parsing, host guards, auto-pause exclusion,
 request-local pool rotation, and terminal 403 responses across both lanes.

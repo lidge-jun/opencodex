@@ -15,7 +15,7 @@ import type {
 } from "../integrations/connection-view";
 import { CliUsageError, printData, rejectArgs, runCliAction, runtimeRequest, takeFlag, takeOption, type RuntimeApiDeps } from "./runtime-api";
 
-export const CONNECTIONS_USAGE = `Usage:
+const CONNECTIONS_USAGE = `Usage:
   ocx connections [--client <codex|claude-code|claude-desktop>] [--json]
   ocx integration connections [--client <codex|claude-code|claude-desktop>] [--json]`;
 
@@ -66,7 +66,7 @@ function changeLines(changes: readonly ConnectionKeyChange[]): string[] {
   return [...counts].map(([line, count]) => `    ${line}${count > 1 ? ` x${count}` : ""}`);
 }
 
-export function connectionLines(view: ConnectionView): string[] {
+function connectionLines(view: ConnectionView): string[] {
   const home = view.homeSource === "default" ? " (default home)"
     : view.homeSource === "extra" ? ` (registered home ${view.homeOrdinal ?? "?"})` : "";
   const lines = [

@@ -1,5 +1,5 @@
 // In-page replacements for confirm/alert/prompt: wry/WKWebView does not implement those WKUIDelegate panels.
-import { getActiveLocale, type Locale } from "./i18n/shared";
+import { getActiveLocale, type Locale } from "./i18n/translation-context";
 import { getCatalogOrFallback, getLoadedCatalog, loadLocaleCatalog } from "./i18n/loader";
 
 /** Keeps element ids unique when two dialogs are opened in one document. */

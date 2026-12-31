@@ -1,12 +1,10 @@
 import { fixturePath, repoPath } from "../helpers/repo-root";
 import { expect, test } from "bun:test";
 import { resolve } from "node:path";
-import {
-  ClaudeRemoteWorkspaceRuntimeFactory,
-  PiRemoteWorkspaceRuntimeFactory,
-  RemoteWorkspaceCoordinator,
-  type RemoteWorkspaceSessionEvent,
-} from "../../src/remote-control";
+import { ClaudeRemoteWorkspaceRuntimeFactory } from "../../src/remote-control/workspace-claude-runtime";
+import { PiRemoteWorkspaceRuntimeFactory } from "../../src/remote-control/workspace-pi-runtime";
+import { RemoteWorkspaceCoordinator } from "../../src/remote-control/workspace-coordinator";
+import type { RemoteWorkspaceSessionEvent } from "../../src/remote-control/workspace-sessions";
 
 function coordinator(): RemoteWorkspaceCoordinator {
   return new RemoteWorkspaceCoordinator({

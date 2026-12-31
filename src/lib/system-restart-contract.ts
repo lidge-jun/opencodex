@@ -88,7 +88,7 @@ export function takeDesktopSupervisedMarker(env: RestartEnv, actualParentPid: nu
   return desktopParentPid !== null;
 }
 
-export interface DesktopSupervisionIo {
+interface DesktopSupervisionIo {
   parentPid?: () => number;
   isAlive?: (pid: number) => boolean;
 }
@@ -122,7 +122,7 @@ export function resetDesktopSupervisionForTests(): void {
 
 const BASE64URL_256 = /^[A-Za-z0-9_-]{43}$/;
 
-export type ExpectedSystemRestartPid =
+type ExpectedSystemRestartPid =
   | { kind: "absent" }
   | { kind: "invalid" }
   | { kind: "present"; pid: number };

@@ -133,9 +133,9 @@ An unreadable registry, a failed sweep or a failed registration suspends launche
 With the opt-out set, recovery neither checks the recorded children nor suspends launches for them, except
 that a tunnel still cannot start while a record with its key is not proved to have exited.
 
-`tests/lib/owned-processes.test.ts` exercises crash recovery and refusal with real processes.
+tests/lib/owned-processes.test.ts exercises crash recovery and refusal with real processes.
 Windows ends children that are not detached together with a killed server, so there the test adds detached ones.
-`tests/lib/owned-processes-recovery.test.ts` covers exits that are observed late or as unknown.
+tests/lib/owned-processes-recovery.test.ts covers exits that are observed late or as unknown.
 
 ### Windows batch launchers
 
@@ -156,8 +156,8 @@ everything else by its unchanged path, so a multi-call launcher keeps its `argv[
   npm 6 or older behind another launcher.
 - `ComSpec` comes from the scoped environment of the child in any casing, and otherwise is the cmd.exe in System32.
 
-`tests/windows/windows-acp-cmd-shim.test.ts` and `tests/windows/win-exec.test.ts` run real shims on Windows.
-`tests/adapters/acp-launcher-name.test.ts` covers the symlinked launcher elsewhere.
+tests/windows/windows-acp-cmd-shim.test.ts and tests/windows/win-exec.test.ts run real shims on Windows.
+tests/adapters/acp-launcher-name.test.ts covers the symlinked launcher elsewhere.
 
 ### Retiring records after a PID namespace change
 
@@ -194,7 +194,7 @@ It leaves the epoch, the `holder` record,
 Claiming the home costs three synced commits, about 0.2
 seconds on a hosted Windows runner. A mutation started inside a check is refused. Loading the config is allowed
 and can save its backup of a damaged file, which takes no lease anywhere.
-`tests/lib/home-lease-check.test.ts` covers it.
+tests/lib/home-lease-check.test.ts covers it.
 
 `BEGIN IMMEDIATE` still admits readers and an owner's `BEGIN EXCLUSIVE` does not. A command that finds the lock
 busy therefore tries to read `home-lease.sqlite` before it trusts `home-lease.json`. Unless that read is refused as
@@ -239,4 +239,4 @@ A filesystem that reports a held lock for every attempt cannot be told apart fro
 One that grants every lock without excluding anyone is noticed only when the previous holder is still
 running on the same machine.
 
-`tests/lib/home-lease.test.ts` and `tests/cli/cli-start-home-lease.test.ts` cover this document.
+tests/lib/home-lease.test.ts and tests/cli/cli-start-home-lease.test.ts cover this document.

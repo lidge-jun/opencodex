@@ -8,7 +8,7 @@ import {
   type RawEntry,
 } from "../../src/codex/catalog/parsing";
 import { CODEX_NATIVE_ALIAS_CATALOG_KIND } from "../../src/codex/catalog/kinds";
-import { buildCatalogEntriesFromObservedState } from "../../src/codex/catalog/sync";
+import { buildCatalogEntriesFromObservedState } from "../../src/codex/catalog/build-entries";
 import { cmdV2 } from "../../src/cli/v2";
 import * as recovery from "../../src/codex/cli-update-recovery";
 import * as gate from "../../src/codex/cli-update-selection-gate";

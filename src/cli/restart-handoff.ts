@@ -50,13 +50,13 @@ export interface OwnerProbeResult {
   live: { pid: number | null; port: number } | null;
 }
 
-export interface RestartParentOwnerInput {
+interface RestartParentOwnerInput {
   restartParentPid: number | null;
   requestedPort: number | undefined;
   ocxService: string | undefined;
 }
 
-export interface RestartParentWaitIo {
+interface RestartParentWaitIo {
   isAlive?: (pid: number) => boolean;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;

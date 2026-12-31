@@ -40,7 +40,7 @@ import type { OcxConfig } from "../types";
 import { PROVIDER_DEFAULT_MODELS_VERSION } from "../config/default-model-versions";
 import { modelRecordValue } from "../reasoning-effort";
 
-export interface StaleModelRoster {
+interface StaleModelRoster {
   /** Registry provider id whose saved rows may carry the old roster. */
   provider: string;
   /** The exact saved roster this migration may replace, and nothing else. */
@@ -67,7 +67,7 @@ export interface StaleModelRoster {
   destinationBaseUrls?: readonly string[];
 }
 
-export interface StaleModelRosterProjection {
+interface StaleModelRosterProjection {
   config: OcxConfig;
   changed: boolean;
   warnings: string[];

@@ -26,8 +26,8 @@ credentials never trigger an automatic grant: an explicit paste may recover the 
 Neither the OAuth account token nor an imported email is reused by a manual-key recovery.
 `src/oauth/login-cli.ts` prints instruction-only hints without announcing or launching a browser.
 
-`tests/providers/meta-muse-keychain.test.ts` exercises the subprocess deadline and cleanup
-without invoking the real Keychain. `tests/oauth/oauth-meta-muse-login-diagnostics.test.ts`
+tests/providers/meta-muse-keychain.test.ts exercises the subprocess deadline and cleanup
+without invoking the real Keychain. tests/oauth/oauth-meta-muse-login-diagnostics.test.ts
 covers public projection, shape refusals, cancellation and explicit paste recovery.
 
 `src/providers/meta-muse-plan-refusal.ts` recognizes Meta's runtime refusal (#8352): a 403
@@ -47,7 +47,7 @@ replaces the relayed body, and both `src/server/responses/passthrough-delivery.t
 `src/server/responses/adapter-dispatch.ts` stamp the `quota-exhausted` failure cause, whose
 resend verdict is `refused-futile`. The refusal is never retried, never rotates a key or
 account, never reaches the account auto-pause roster, and never impersonates the Muse Code
-client. `tests/providers/meta-muse-plan-refusal.test.ts` covers the bounded match, the
+client. tests/providers/meta-muse-plan-refusal.test.ts covers the bounded match, the
 classification, the diagnostic code, the client sentence and the registry/docs wording.
 
 ## Unified quota and CLI probes
@@ -66,4 +66,4 @@ including when there is no stored OAuth login.
 `src/providers/account-pool/unified-pool-contract.ts` applies them to circuit and routing health. A manual
 clear in `src/oauth/generic-account-health-store.ts` retires observations through the clear time for that
 account. Clearing a retained hold reports success even without a generic cooldown entry. A later
-request can establish a new hold. See `tests/providers/meta-muse-unified-pool.test.ts`.
+request can establish a new hold. See tests/providers/meta-muse-unified-pool.test.ts.

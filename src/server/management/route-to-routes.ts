@@ -19,7 +19,7 @@ import { withConfigMutationLockSync } from "../../config/mutation-lock";
 import { assertPersistedConfigNotNewer } from "../../config/persisted-mutation";
 import { isConfigWriteRefusal } from "../../config/write-refusal";
 
-export interface RouteToRouteDeps {
+interface RouteToRouteDeps {
   applyHome?: (ctx: ManagementContext, overwriteConflict: boolean, overwriteClient?: RouteClientId) => Promise<RouteClientOutcome[]>;
   /** Isolated transaction test seam; production uses the shared local materializer. */
   materializeHome?: (config: OcxConfig, version: string, overwriteConflict: boolean, overwriteClient?: RouteClientId) => Promise<RouteClientOutcome[]>;

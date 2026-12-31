@@ -1,12 +1,12 @@
 import type { Virtualizer } from "@tanstack/react-virtual";
-import { useI18n } from "../i18n/shared";
+import { useI18n } from "../i18n/translation-context";
 import { IconRefresh } from "../icons";
 import { SegmentedControl } from "@/components/ui-v2/segmented-control";
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/class-names";
 import { panel, panelBody, quietIconButton } from "../components/v2-logs/classes";
 import { LiveToggle } from "../components/v2-logs/live-toggle";
-import type { DebugLogEntry, DebugSettings, LogStream } from "./debug-shared";
-import { formatLogTime } from "./debug-shared";
+import type { DebugLogEntry, DebugSettings, LogStream } from "./debug-streams";
+import { formatLogTime } from "./debug-streams";
 
 const STREAM_LABEL = {
   provider: "debug.streamProvider",

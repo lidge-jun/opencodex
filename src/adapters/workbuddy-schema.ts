@@ -4,7 +4,7 @@ const schemaValues = new Set(["items", "additionalProperties", "unevaluatedPrope
 const jsonTypes = new Set(["string", "number", "integer", "boolean", "object", "array", "null"]);
 
 /** Normalize schemas only; defaults, examples and property names are data, never schemas. */
-export function workBuddySchema(value: unknown, depth = 0): Record<string, unknown> {
+function workBuddySchema(value: unknown, depth = 0): Record<string, unknown> {
   if (depth > 64) throw new Error("WorkBuddy AI tool schema exceeds maximum depth");
   if (value === false) return { not: {} };
   if (!value || typeof value !== "object" || Array.isArray(value)) return {};

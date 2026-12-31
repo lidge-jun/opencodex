@@ -3,7 +3,7 @@ import { nativeUserIdClaims } from "./native-user-claims";
 import { extractChatgptPlanType } from "./plan";
 
 /** A workspace rollover may retain an older ID token, but never a different user or subject. */
-export function sameNativeWorkspaceUser(idToken: string, accessToken: string): boolean {
+function sameNativeWorkspaceUser(idToken: string, accessToken: string): boolean {
   const id = nativeUserIdClaims(idToken), access = nativeUserIdClaims(accessToken);
   const idSubject = decodeJwtPayload(idToken)?.sub, accessSubject = decodeJwtPayload(accessToken)?.sub;
   const idEmail = extractEmail(idToken), accessEmail = extractEmail(undefined, accessToken);

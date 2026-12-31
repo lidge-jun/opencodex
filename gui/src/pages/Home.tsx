@@ -2,7 +2,7 @@ import { usageSessionSnapshot } from "../api";
 import { homeSessionCurrent } from "../home-session-cache";
 import { useMemo, useRef, useState } from "react";
 import { useKeyedClientResource } from "../client-resource";
-import { useT, getActiveLocale } from "../i18n/shared";
+import { useT, getActiveLocale } from "../i18n/translation-context";
 import type { Page } from "../app-routing";
 import { IconRefresh } from "../icons";
 import { Button } from "@/components/ui-v2/button";
@@ -11,7 +11,7 @@ import { ChecklistProgressBar, ChecklistStepRow, type ChecklistStepItem } from "
 import { InlineEmptyState } from "@/components/shared/FeedbackBanner";
 import { ProviderBadge } from "@/components/shared/ProviderBadge";
 import { StatusPill } from "@/components/shared/StatusPill";
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/class-names";
 import { recentFailures, type HomeLogRow } from "./home-failures";
 import { startupChecklistStep } from "../startup-health-ui";
 import { useStartupChecklist } from "../hooks/useStartupChecklist";

@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { createBoundedFetch } from "../bounded-fetch";
-import type { TFn } from "../i18n/shared";
+import type { TFn } from "../i18n/translation-context";
 import type { NoticeTone } from "../ui";
 
 /** Display preference only. A saved preference survives a failed account reload. */

@@ -6,7 +6,7 @@
  * en, ko, de, fr, zh, zh-TW, ru, ja, tr, vi, pt, es.
  */
 import { useContext } from "react";
-import { getActiveLocale, I18nContext, interpolate, type Locale, type Vars } from "./shared";
+import { getActiveLocale, I18nContext, interpolate, type Locale, type Vars } from "./translation-context";
 
 export const UNIFIED_QUOTA_LOCALES: readonly Locale[] = [
   "en",
@@ -153,35 +153,6 @@ const ROWS = {
     "Observado",
   ],
 
-  // Usage / remaining share labels
-  usedPercent: [
-    "{pct}% used",
-    "{pct}% 사용",
-    "{pct}% verbraucht",
-    "{pct}% utilisé",
-    "已用 {pct}%",
-    "已用 {pct}%",
-    "Использовано {pct}%",
-    "{pct}% 使用",
-    "%{pct} kullanıldı",
-    "Đã dùng {pct}%",
-    "{pct}% usado",
-    "{pct}% usado",
-  ],
-  remainingPercent: [
-    "{pct}% left",
-    "{pct}% 남음",
-    "{pct}% übrig",
-    "{pct}% restant",
-    "剩余 {pct}%",
-    "剩餘 {pct}%",
-    "Осталось {pct}%",
-    "残り {pct}%",
-    "%{pct} kaldı",
-    "Còn {pct}%",
-    "{pct}% restante",
-    "{pct}% restante",
-  ],
   unknownBudget: [
     "Quota unknown",
     "할당량 알 수 없음",

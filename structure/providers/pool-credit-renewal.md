@@ -34,15 +34,15 @@ All prime reasons share one in-flight pass. A renewal joining an older startup p
 credits untouched until the next sweep; it does not start a competing pass. Failures retain the
 existing query backoff, and this contract does not promise uninterrupted credit availability.
 
-Regression coverage: `tests/codex-integration/codex-quota-prime.test.ts` exercises pre-expiry and
+Regression coverage: tests/codex-integration/codex-quota-prime.test.ts exercises pre-expiry and
 expired evidence, admission after a fresh read, the sweep entry, no native-main work, exclusions
 and failed-read backoff. Tests use fake metadata and private homes, not paid inference.
-`tests/codex-integration/codex-direct-credit-renewal.test.ts` adds schema-valid Direct bindings,
+tests/codex-integration/codex-direct-credit-renewal.test.ts adds schema-valid Direct bindings,
 the registered sweep callback, real auth admission, coalescing, next-sweep recovery, queued policy
-revocation and credential-replacement fencing. `tests/responses/direct-credit-renewal-ingress.test.ts`
+revocation and credential-replacement fencing. tests/responses/direct-credit-renewal-ingress.test.ts
 checks fresh success, expired local refusal, metadata renewal and terminal success on the same
 stored account through the Responses ingress, with fake upstream HTTP only.
-`tests/codex-integration/codex-direct-renewal-revocation.test.ts` suspends token preparation to
+tests/codex-integration/codex-direct-renewal-revocation.test.ts suspends token preparation to
 verify policy revocation, credential deletion/replacement, current-generation acceptance, replay
 revocation and ordinary metadata isolation through the real primer and quota reader.
 

@@ -21,7 +21,7 @@ import {
   type RecordScreenArgs,
   type RecordScreenResult,
 } from "./gen/agent_pb";
-import { errorText, execBytes } from "./native-exec-common";
+import { errorText, execBytes } from "./native-exec-wire";
 import { OCX_RESPONSES_TOOL_PROVIDER } from "./tool-definitions";
 
 export interface CursorNativeToolDeps {

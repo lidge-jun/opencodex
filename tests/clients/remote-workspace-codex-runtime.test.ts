@@ -8,13 +8,9 @@ import {
   beginCodexCliSelectionParentWrite,
   createWorkerCommitWindow, createCodexCliUpdateFence,
 } from "../../src/codex/cli-update-selection-gate";
-import {
-  CodexRemoteWorkspaceRuntimeFactory,
-  RemoteWorkspaceCoordinator,
-  type RemoteWorkspaceRuntimeFactory,
-  type RemoteWorkspaceSessionEvent,
-  type RemoteWorkspaceTransport,
-} from "../../src/remote-control";
+import { CodexRemoteWorkspaceRuntimeFactory } from "../../src/remote-control/workspace-codex-runtime";
+import { RemoteWorkspaceCoordinator, type RemoteWorkspaceTransport } from "../../src/remote-control/workspace-coordinator";
+import type { RemoteWorkspaceRuntimeFactory, RemoteWorkspaceSessionEvent } from "../../src/remote-control/workspace-sessions";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
 test("Codex Remote Workspace runtime owns the model process on the Hub", async () => {

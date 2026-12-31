@@ -79,7 +79,7 @@ if [ "$status" -gt 1 ]; then
 fi
 
 # Anchored extended regexes over repository-relative paths.
-full_lane_paths='^(\.github/(workflows|actions|scripts)/|scripts/ci/|scripts/test(\.ts$|-[^/]*\.ts$)|tests/preload\.ts$|tests/fixtures/|bunfig\.toml$|tsconfig\.json$|package\.json$|bun\.lock$|gui/package\.json$|gui/bun\.lock$)'
+full_lane_paths='^(\.github/(workflows|actions|scripts)/|scripts/ci/|scripts/test(\.ts$|-[^/]*\.ts$)|tests/preload\.ts$|tests/fixtures/|\.oxlintrc\.json$|bunfig\.toml$|tsconfig\.json$|package\.json$|bun\.lock$|gui/package\.json$|gui/bun\.lock$)'
 status=0
 grep -Eq "$full_lane_paths" "$changed.lane" || status=$?
 case "$status" in

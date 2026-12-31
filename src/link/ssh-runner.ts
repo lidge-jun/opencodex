@@ -171,9 +171,9 @@ export class SshDiagnosticError extends Error {
 }
 
 /** SIGTERM to SIGKILL, and SIGKILL to giving up on observing the exit, for confirmed-termination runs. */
-export const RUN_KILL_GRACE_MS = 2_000;
+const RUN_KILL_GRACE_MS = 2_000;
 
-export interface SshRunnerClock {
+interface SshRunnerClock {
   setTimeout: (callback: () => void, ms: number) => unknown;
   clearTimeout: (timer: unknown) => void;
 }

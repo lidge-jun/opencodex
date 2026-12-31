@@ -28,7 +28,7 @@ export interface ParsedFastRowId {
   baseId: string;
 }
 
-export interface ParsedSyntheticRow {
+interface ParsedSyntheticRow {
   fastRow: ParsedFastRowId | null;
   effortRow: ParsedEffortRowId | null;
 }
@@ -155,7 +155,7 @@ export function parseFastRowId(
 
 // True when an effort-row base still carries a fast marker, i.e. the selector nested the two
 // grammars.
-export function effortBaseCarriesFastMarker(
+function effortBaseCarriesFastMarker(
   baseId: string,
   knownIds: EffortRowKnownIds | undefined,
 ): boolean {

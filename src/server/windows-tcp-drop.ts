@@ -5,7 +5,7 @@
 import { dlopen, ptr, type Pointer } from "bun:ffi";
 import { execFileSync } from "node:child_process";
 
-export type TcpQuad = {
+type TcpQuad = {
   localAddr: string;
   localPort: number;
   remoteAddr: string;
@@ -77,7 +77,7 @@ export function isBareIpv6Address(addr: string): boolean {
   return host.includes(":");
 }
 
-export type WindowsTcpDropResult = {
+type WindowsTcpDropResult = {
   /** Successful SetTcpEntry(DELETE_TCB) calls for IPv4 rows. */
   dropped: number;
   /** IPv6 (or unparseable) rows skipped — never coerced into IPv4 wildcards. */

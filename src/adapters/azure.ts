@@ -1,6 +1,6 @@
 import type { IncomingMeta, ProviderAdapter } from "./base";
 import type { OcxParsedRequest, OcxProviderConfig } from "../types";
-import { createResponsesPassthroughAdapter } from "./openai-responses";
+import { createResponsesPassthroughAdapter } from "./openai-responses/passthrough";
 import { isPlainObject } from "./openai-responses/internal";
 import { resolveProviderHeaders } from "../providers/provider-header-resolve";
 

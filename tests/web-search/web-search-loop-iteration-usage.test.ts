@@ -8,7 +8,7 @@ import type { AdapterEvent, OcxParsedRequest, OcxProviderConfig, OcxUsage } from
 import { RequestPacingQueueOverloadError } from "../../src/providers/request-pacing";
 import { createAnthropicThinkingRecovery } from "../../src/server/responses/anthropic-thinking-recovery";
 import { createAdvisorSidecarStep } from "../../src/server/responses/advisor-slot";
-import { providerFetch, type ProviderFetch } from "../../src/server/responses/fetch-helpers";
+import { providerFetch, type ProviderFetch } from "../../src/server/responses/provider-fetch";
 import { runWithWebSearch } from "../../src/web-search/loop";
 import { buildWebSearchTool } from "../../src/web-search/synthetic-tool";
 import { createTestTranslatorBudget } from "../helpers/translator-budget";

@@ -35,7 +35,7 @@ const classField = (value: JsonRecord | undefined, key: string): string | undefi
  * outbound mask; every reader also refuses copy that contains a credential this process sent, and
  * refuses all copy while the registry cannot vouch for every sent credential (one too large to keep).
  */
-export type BareCopyMask = (text: string) => string;
+type BareCopyMask = (text: string) => string;
 export function guardBareCopy(raw: string, mask?: BareCopyMask): string {
   const masked = mask ? mask(raw) : raw;
   const registry = outboundCredentials();
@@ -190,11 +190,4 @@ export function reduceBareUpstreamEvidence(
   if (!isBarePolicyTerminal(payload, verdict.errorCode)) return { typed, ...(verdict.replayProjection && { terminal: true }), verdict };
   return { typed, terminal: true, verdict: { ...verdict, refusalCode: CYBER_POLICY_ERROR_CODE,
     terminalType: "invalid_request_error", terminalCode: CYBER_POLICY_ERROR_CODE, terminalStatus: 400, httpStatus: 400 } };
-}
-
-// The reducer returns the previous evidence for a frame that is not bare, so a caller that must
-// distinguish "no new evidence" from "a weaker frame lost" asks this first.
-export function isBareUpstreamErrorPayload(payload: unknown): boolean {
-  const root = record(payload);
-  return !!root && (root.type === "error" || isUntypedBareUpstreamError(payload));
 }

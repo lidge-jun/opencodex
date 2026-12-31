@@ -37,14 +37,9 @@ import { createFinalRequestLog } from "./inference/final-log";
 import { createMessagesSseErrorFilter } from "./messages-sse-error-filter";
 import { messagesSelectorTargetsSecondaryInstance } from "./messages-native-selector";
 import { messagesSuccessContentType, upstreamMessagesRequestIdHeaders } from "./messages-response-headers";
-import {
-  anthropicUsageToOcx,
-  resolvePassthroughBodyGuard,
-  sanitizePassthroughToolCallIds,
-  tapAnthropicSseForLog,
-  type PassthroughBodyGuard,
-  type PassthroughCloseReason,
-} from "./messages-shared";
+import { anthropicUsageToOcx } from "./messages-sse-inspection";
+import { resolvePassthroughBodyGuard, tapAnthropicSseForLog, type PassthroughBodyGuard, type PassthroughCloseReason } from "./messages-sse-relay";
+import { sanitizePassthroughToolCallIds } from "./messages-request-normalization";
 import type { RequestLogContext } from "./request-log";
 import { recordLocalFailureDetail, recordSyntheticReplayRefusal, type FailureDetail } from "./request-log-failure-detail";
 import { nativeAutoSendObserver, prepareNativeAutoSpeed } from "./native-auto-speed";

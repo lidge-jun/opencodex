@@ -7,7 +7,7 @@ const HUB_RELAY_TOKEN_PATTERN = /ocx_hub_relay_[A-Za-z0-9_-]{43}/g;
 // Match inside quoted strings and identifiers as well as standalone tokens.
 export const OPEN_CODEX_CREDENTIAL_PATTERN = /ocx_(?:(?:admin|session|device|proof|pair|catalog)_[A-Za-z0-9_-]{43}|data_[0-9a-f]{40})|ocxrw_[A-Za-z0-9_-]{43}/g;
 
-export function redactOpenCodexCredentials(value: string): string {
+function redactOpenCodexCredentials(value: string): string {
   return value.replace(OPEN_CODEX_CREDENTIAL_PATTERN, REDACTED_SECRET);
 }
 

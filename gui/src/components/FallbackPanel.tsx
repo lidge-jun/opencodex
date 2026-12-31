@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 import { createBoundedFetch } from "../bounded-fetch";
 import { startVisibilityPoll } from "../visibility-poll";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { Notice } from "../ui";
 import { parseFallbackState, type FallbackState, type FallbackSwitches, type FallbackWrite } from "../fallback-api";
 import "../styles-fallback.css";

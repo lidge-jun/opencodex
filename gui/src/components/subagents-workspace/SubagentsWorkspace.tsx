@@ -8,12 +8,12 @@ import {
   IconSearch,
   IconX,
 } from "../../icons";
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 import { Trans } from "../../i18n/provider";
 import { modelLabel } from "../../model-display";
 import { SectionTabs } from "../section-tabs";
 import { sectionAnchorId } from "../../section-anchors";
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/class-names";
 import { CountPill, Frame, FrameBody } from "../v2-subagents/frame";
 import { iconButton, stepIndicator } from "../shared/classes";
 import { InlineEmptyState } from "../shared/FeedbackBanner";

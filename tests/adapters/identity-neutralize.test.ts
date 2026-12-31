@@ -11,7 +11,7 @@ import {
 } from "../../src/adapters/identity";
 import { createGoogleAdapter } from "../../src/adapters/google";
 import { createAnthropicAdapter } from "../../src/adapters/anthropic";
-import { createKiroAdapter } from "../../src/adapters/kiro";
+import { createKiroAdapter } from "../../src/adapters/kiro/adapter";
 import { createOpenAIChatAdapter } from "../../src/adapters/openai-chat";
 import type { OcxParsedRequest, OcxProviderConfig } from "../../src/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";

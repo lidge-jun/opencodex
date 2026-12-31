@@ -25,7 +25,7 @@ import { applyThinkingDisplayPatchFields } from "./provider-thinking-display-pat
 import { applyOpenRouterRoutingPatchFields } from "./provider-openrouter-routing-patch";
 import { XAI_RESPONSES_OPT_IN_MODELS, XAI_RESPONSES_DEFAULT_VERSION } from "../../providers/xai-responses-opt-in";
 import { githubCopilotHostConfigError, normalizeGithubCopilotHost } from "../../oauth/github-copilot-host";
-import { isPlainRecord } from "./shared";
+import { isPlainRecord } from "./request-input";
 
 type ProviderPatchApplication =
   | { error: string }

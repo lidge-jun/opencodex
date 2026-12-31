@@ -2,7 +2,7 @@ import { CodexInstallationIdUnavailableError } from "../../codex/installation-id
 import { capturePoolQuotaWriter } from "../../codex/account-store";
 import { formatErrorResponse } from "../../bridge";
 import { resolveProviderApiKey } from "../../providers/key-store";
-import { FORWARD_HEADERS } from "../../adapters/openai-responses";
+import { FORWARD_HEADERS } from "../../adapters/openai-responses/passthrough";
 import type { CodexAccountMode, OcxConfig, OcxProviderConfig } from "../../types";
 import {
   applyCodexAuthContextToProvider,

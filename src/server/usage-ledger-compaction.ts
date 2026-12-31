@@ -21,7 +21,7 @@ const FAILURE_RETRY_MS = DAY_MS;
 const OLDER_INSTALL_DAYS = 30;
 const FORGET_INSTALLS = "Update or remove every other OpenCodex install that uses it. Then delete both files, if they are there, and restart OpenCodex";
 
-export interface UsageLedgerCompactionSettings { enabled: boolean; maxBytes?: number }
+interface UsageLedgerCompactionSettings { enabled: boolean; maxBytes?: number }
 
 export interface UsageLedgerCompactionOptions {
   settings: () => UsageLedgerCompactionSettings;

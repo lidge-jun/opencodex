@@ -21,7 +21,7 @@ import { claimPendingTeardown, type PendingTeardownPartA } from "../config/pendi
 import { readRuntimePort } from "../config/process-state";
 import type { GracefulStopIo } from "../lib/process-control";
 
-export interface UninstallProxyStopIo {
+interface UninstallProxyStopIo {
   platform: NodeJS.Platform;
   /** Detailed Part A outcome, or null when the service-stop step threw. */
   serviceStop: "absent" | "stopped" | "stopped-respawnable" | "failed" | "state-unknown" | null;
@@ -46,7 +46,7 @@ export interface UninstallProxyStopIo {
   portWaitOwned: () => boolean;
 }
 
-export interface UninstallProxyStopResult {
+interface UninstallProxyStopResult {
   changed: boolean;
   provenDown: boolean;
   /** The deferred-teardown receipt this step claimed, for the caller to discharge. */

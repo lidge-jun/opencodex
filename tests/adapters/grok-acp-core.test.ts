@@ -3,7 +3,12 @@ import { EventEmitter } from "node:events";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { OcxParsedRequest } from "../../src/types";
+import { PassThrough } from "node:stream";
+import {
+  resetOptionalShutdownHooksForTests,
+  runOptionalShutdownHooks,
+} from "../../src/lib/optional-shutdown-hooks";
+import type { AdapterEvent, OcxParsedRequest } from "../../src/types";
 import {
   AcpProfileError,
   AcpTreeCleanupError,
@@ -28,7 +33,10 @@ import {
   createAcpProcessRegistry,
   createAcpProfileStore,
   createAcpSessionPool,
+  createAcpToolBatcher,
+  createAcpVersionProbeCache,
   createPrivateTurnWorkspace,
+  createRawLinePump,
   currentAcpSelection,
   ensurePrivateProfileDir,
   findAcpConfigSelector,
@@ -36,13 +44,22 @@ import {
   mapAcpUsageUpdate,
   matchAcpSelectValue,
   mintAcpToolCallId,
+  parkLiveAcpChild,
+  parseAcpAgentCapabilities,
   parseAcpConfigOptions,
+  parseNumericVersionToken,
+  patchAcpConfigOptionValue,
+  patchRawAcpConfigOptionValue,
+  readAcpExecutable,
   reapAcpProcessTree,
+  reduceCodeModeCatalog,
   runBoundedCliCommand,
   trackAcpChild,
   validAcpProfileName,
+  waitForCancelSettlement,
   type AcpChildProcess,
   type AcpLiveChildHandle,
+  type AcpParkedTurn,
 } from "../../src/adapters/acp-core";
 
 const tempDirs: string[] = [];
@@ -586,5 +603,196 @@ describe("acp-core parked/live session pool and prefix guard", () => {
     expect(supervisedReleased).toBe(true);
 
     await pool.clear();
+  });
+
+  test("session pool re-registers shutdown hook, propagates incomplete shutdown, and returns reaping on dead/unclaimable live child", async () => {
+    const owner = { key: "conv-p1", signal: new AbortController().signal };
+    const wsDir = makeTempDir("ocx-p1-ws-");
+    const ws = { dir: wsDir, tmp: join(wsDir, ".tmp"), remove: async () => {} };
+    const req1 = baseParsedRequest({ context: { systemPrompt: ["Sys"], messages: [{ role: "user", content: "hi", timestamp: 0 }, { role: "assistant", content: [{ type: "text", text: "ok" }], timestamp: 0 }], tools: [] } });
+    const req2 = baseParsedRequest({ context: { systemPrompt: ["Sys"], messages: [...req1.context.messages, { role: "user", content: "next", timestamp: 0 }], tools: [] } });
+    const sysKey = canonicalSystemPromptHash(req1);
+    const toolsKey = canonicalToolsDigest(req1);
+    const makeLive = (exitCode: number | null, claim: () => string | undefined, release: () => Promise<void>): AcpLiveChildHandle => ({
+      child: Object.assign(new EventEmitter(), { exitCode, signalCode: null }) as unknown as AcpChildProcess,
+      nextId: 2, configOptions: [], modes: undefined, allowsImage: true, supportsResume: true, supportsLoad: false,
+      toolsKey, executableIdentity: "exe-1", profileKey: "p1", seenToolCalls: new Set(), claim, release,
+    });
+    const keepSpec = { owner, workspace: ws, model: "grok-4.7", systemKey: sysKey, toolsKey, profileKey: "p1", executableIdentity: "exe-1", prefixMessages: req1.context.messages, supportsResume: true, supportsLoad: false };
+
+    const pool = createAcpSessionPool({ shutdownKey: "test-acp-core-p1-reap" });
+    for (const mode of ["dead", "unclaimable"] as const) {
+      let released = false;
+      pool.keep({ ...keepSpec, sessionId: `sess-${mode}`, live: makeLive(mode === "dead" ? 1 : null, () => (mode === "unclaimable" ? undefined : ""), async () => { released = true; }) });
+      const taken = pool.take({ owner, parsed: req2, model: "grok-4.7", systemKey: sysKey, toolsKey, profileKey: "p1", executableIdentity: "exe-1" });
+      expect(taken?.live).toBeUndefined();
+      expect(taken?.reaping).toBeDefined();
+      await taken?.reaping;
+      expect(released).toBe(true);
+    }
+
+    // Same pool re-registers after hook reset, succeeds on clean release, and propagates keep() & in-flight park() failures.
+    resetOptionalShutdownHooksForTests();
+    let fallbackCalled = 0;
+    const shutdownPool = createAcpSessionPool({ shutdownKey: "test-acp-core-p1-shutdown", onShutdownIncomplete: () => { fallbackCalled += 1; } });
+    shutdownPool.keep({ ...keepSpec, sessionId: "sess-pre", live: makeLive(null, () => "", async () => {}) });
+    expect(await runOptionalShutdownHooks({ deadlineMs: Date.now() + 1000 })).toBe(true);
+    expect(fallbackCalled).toBe(0);
+
+    resetOptionalShutdownHooksForTests();
+    shutdownPool.keep({ ...keepSpec, sessionId: "sess-shut", live: makeLive(null, () => "", async () => { throw new Error("reap failed"); }) });
+    expect(await runOptionalShutdownHooks({ deadlineMs: Date.now() + 1000 })).toBe(false);
+    expect(fallbackCalled).toBe(1);
+
+    resetOptionalShutdownHooksForTests();
+    const parkAbort = new AbortController();
+    let rejectInFlight!: (err: Error) => void;
+    const inFlightRelease = new Promise<void>((_, reject) => { rejectInFlight = reject; });
+    const fakeTurn = {
+      account: "default", sessionId: "sess-park", promptId: 1, callIds: ["call_1"], state: () => "parked",
+      settled: new Promise(() => {}), onLost: () => {}, deliver: () => false, settle: () => {}, claimIdle: () => false, dispose: () => {},
+    } as unknown as AcpParkedTurn;
+    shutdownPool.park({
+      owner: { key: "conv-park", signal: parkAbort.signal }, turn: fakeTurn, workspace: ws, model: "grok-4.7",
+      systemKey: sysKey, toolsKey, profileKey: "p1", executableIdentity: "exe-1",
+      historyMessages: req1.context.messages, live: makeLive(null, () => "", () => inFlightRelease),
+    });
+    parkAbort.abort();
+    const shutdownPromise = runOptionalShutdownHooks({ deadlineMs: Date.now() + 1000 });
+    rejectInFlight(new Error("in-flight park reap failed"));
+    expect(await shutdownPromise).toBe(false);
+    expect(fallbackCalled).toBe(2);
+    resetOptionalShutdownHooksForTests();
+  });
+});
+
+describe("acp-core binary, config-options, and client-tools", () => {
+  test("binary probe cache runs beforeCache before hits, skips caching unreadable verdicts, and invalidates on file change", async () => {
+    const binPath = join(makeTempDir("ocx-acp-bin-"), "fake-cli");
+    writeFileSync(binPath, "#!/bin/sh\necho 1.2.3\n", { mode: 0o755 });
+    expect(readAcpExecutable(binPath)?.path).toBeTruthy();
+    expect(parseNumericVersionToken("cursor-agent v2026.12.01 (abc)")).toBe("2026.12.01");
+
+    const cache = createAcpVersionProbeCache<{ ok: boolean; tag: string }>();
+    let runs = 0;
+    let block = false;
+    const probeOnce = (output: string | undefined) => cache.probe({
+      binary: binPath, run: async () => { runs += 1; return output; },
+      onMissing: () => ({ ok: false, tag: "missing" }), onChanged: () => ({ ok: false, tag: "changed" }),
+      onUnreadable: () => ({ ok: false, tag: "unreadable" }),
+      beforeCache: () => (block ? { ok: false, tag: "blocked" } : undefined),
+      evaluate: out => ({ verdict: { ok: true, tag: out }, cache: true }),
+    });
+    expect(await probeOnce(undefined)).toEqual({ ok: false, tag: "unreadable" });
+    expect(await probeOnce("v1.0.0")).toEqual({ ok: true, tag: "v1.0.0" });
+    expect(await probeOnce("v2.0.0")).toEqual({ ok: true, tag: "v1.0.0" });
+    expect(runs).toBe(2);
+    block = true;
+    expect(await probeOnce("v3.0.0")).toEqual({ ok: false, tag: "blocked" });
+    block = false;
+    writeFileSync(binPath, "#!/bin/sh\necho 2.0.0-longer-body\n", { mode: 0o755 });
+    expect(await probeOnce("v2.0.0")).toEqual({ ok: true, tag: "v2.0.0" });
+    expect(runs).toBe(3);
+  });
+
+  test("patchAcpConfigOptionValue, patchRawAcpConfigOptionValue, and parseAcpAgentCapabilities preserve structure", () => {
+    const raw = [{ id: "model", category: "model", type: "select", currentValue: "a", options: [{ value: "a", name: "A" }, { value: "b", name: "B" }] }];
+    const parsed = parseAcpConfigOptions(raw)!;
+    expect(patchAcpConfigOptionValue(parsed, "model", "b")[0]?.currentValue).toBe("b");
+    expect(parsed[0]?.currentValue).toBe("a");
+    expect((patchRawAcpConfigOptionValue(raw, "model", "b") as Array<{ currentValue: string }>)[0]?.currentValue).toBe("b");
+    expect(parseAcpAgentCapabilities({ loadSession: true, promptCapabilities: { image: false }, sessionCapabilities: { resume: {} } }))
+      .toEqual({ allowsImage: false, supportsResume: true, supportsLoad: true });
+  });
+
+  test("reduceCodeModeCatalog reduces oversized code-mode catalogs to exec/wait and rejects non-code-mode overflows", () => {
+    const filler = Array.from({ length: 130 }, (_, i) => ({ name: `tool_${i}`, description: `Helper ${i}`, parameters: { type: "object", properties: {} } }));
+    const codeModeReq = baseParsedRequest({
+      context: {
+        systemPrompt: [], messages: [{ role: "user", content: "hi", timestamp: 0 }],
+        tools: [{ name: "exec", freeform: true, description: "Run JS using ALL_TOOLS", parameters: { type: "object" } }, { name: "wait", description: "Wait", parameters: { type: "object" } }, ...filler],
+      },
+    });
+    const reduced = reduceCodeModeCatalog(codeModeReq, { providerLabel: "Test ACP", createError: msg => new Error(msg) });
+    expect(reduced.declared).toBe(132);
+    expect(reduced.request.context.tools?.map(t => t.name)).toEqual(["exec", "wait"]);
+    expect(() => reduceCodeModeCatalog(
+      baseParsedRequest({ context: { systemPrompt: [], messages: [{ role: "user", content: "hi", timestamp: 0 }], tools: filler } }),
+      { providerLabel: "Test ACP", createError: msg => new Error(msg) },
+    )).toThrow("can expose at most");
+  });
+});
+
+describe("acp-core turn-io, live-child, and capture-turn", () => {
+  test("createRawLinePump stops immediately on settle leaving unread tail intact and distinguishes leading JSON errors", () => {
+    const frames: unknown[] = [];
+    let malformed = 0;
+    let settled = false;
+    const pump = createRawLinePump({
+      isSettled: () => settled, onFrame: parsed => { frames.push(parsed); settled = true; },
+      onMalformedLine: () => { malformed += 1; }, onLineLimit: () => {}, onTotalLimit: () => {},
+    });
+    pump.push("starting banner\n");
+    expect(malformed).toBe(0);
+    pump.push("{broken-json\n");
+    expect(malformed).toBe(1);
+    pump.push('{"id":1}\n{"id":2}\npartial');
+    expect(frames).toEqual([{ id: 1 }]);
+    expect(pump.takeBuffer()).toBe('{"id":2}\npartial');
+  });
+
+  test("parkLiveAcpChild tracks idle JSON updates and marks child gone on callback rejection or buffer overflow", async () => {
+    const makeFakeChild = (pid: number, stdout = new PassThrough(), stdin = new PassThrough()) =>
+      Object.assign(new EventEmitter(), { pid, exitCode: null, signalCode: null, stdin, stdout, stderr: new PassThrough(), kill: () => true }) as unknown as AcpChildProcess;
+    const stdout = new PassThrough();
+    const seen: unknown[] = [];
+    let gone = false;
+    const parked = parkLiveAcpChild({
+      child: makeFakeChild(9999, stdout), pendingTail: "", reap: async () => {},
+      onIdleJsonLine: frame => (frame.reject === true ? false : void seen.push(frame)),
+      onGone: () => { gone = true; },
+    });
+    stdout.write('{"method":"session/update","params":{"ok":true}}\n');
+    await Promise.resolve();
+    expect(seen).toEqual([{ method: "session/update", params: { ok: true } }]);
+    stdout.write('{"reject":true}\n');
+    await Promise.resolve();
+    expect(gone).toBe(true);
+    expect(parked.isGone()).toBe(true);
+    expect(parked.claim()).toBeUndefined();
+    await parked.release();
+
+    const stdout2 = new PassThrough();
+    const stdin2 = new PassThrough();
+    const overflowed = parkLiveAcpChild({ child: makeFakeChild(9998, stdout2, stdin2), pendingTail: "x".repeat(64), maxBufferedBytes: 16, reap: async () => {} });
+    expect(overflowed.isGone()).toBe(true);
+    expect(stdout2.listenerCount("data")).toBe(0);
+    expect(stdin2.listenerCount("error")).toBe(1);
+    overflowed.detach();
+  });
+
+  test("createAcpToolBatcher coalesces siblings on microtask, rejects failed siblings, and preserves permission-cancelled calls", async () => {
+    const settled: string[] = [];
+    const batcher = createAcpToolBatcher<{ id: string; events: AdapterEvent[] }>({
+      capture: raw => (typeof (raw as { toolCallId?: unknown }).toolCallId === "string" ? { id: (raw as { toolCallId: string }).toolCallId, events: [] } : undefined),
+      canCapture: () => true, hasPromptReplied: () => false,
+      onSettleToolUse: () => settled.push("tool_use"), onSettleDeferred: () => settled.push("deferred"),
+    });
+    expect(batcher.captureCall({ toolCallId: "t1" }, true)).toBe(true);
+    expect(batcher.captureCall({ toolCallId: "t2" }, false)).toBe(true);
+    expect(batcher.captureCall({ toolCallId: "t2", status: "failed" }, false)).toBe(true);
+    expect(batcher.captureCall({ toolCallId: "t1", status: "cancelled" }, false)).toBe(true);
+    await Promise.resolve();
+    expect(settled).toEqual(["tool_use"]);
+    expect(batcher.allCapturedTools().map(t => t.id)).toEqual(["t1"]);
+
+    const ac = new AbortController();
+    ac.abort();
+    const stdout = new PassThrough();
+    const cancelChild = Object.assign(new EventEmitter(), { pid: 9997, exitCode: null, signalCode: null, stdin: new PassThrough(), stdout, stderr: new PassThrough(), kill: () => true }) as unknown as AcpChildProcess;
+    expect((await waitForCancelSettlement({ child: cancelChild, sessionId: "s1", promptId: 5, promptReplied: false, initialTail: "", settleMs: 50, abortSignal: ac.signal, onFrame: () => {} })).replied).toBe(false);
+    const waiting = waitForCancelSettlement({ child: cancelChild, sessionId: "s1", promptId: 5, promptReplied: false, initialTail: "", settleMs: 200, onFrame: frame => { if (frame.throwMe) throw new RangeError("oversized"); } });
+    stdout.write('{"throwMe":true}\n{"jsonrpc":"2.0","id":5,"result":{"stopReason":"cancelled"}}\n');
+    expect((await waiting).replied).toBe(true);
   });
 });

@@ -1,5 +1,5 @@
 import { useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/class-names";
 
 interface ProxyLeverProps {
   /** Action at the middle notch, e.g. "Reload Codex models". */

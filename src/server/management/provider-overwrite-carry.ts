@@ -57,7 +57,7 @@ export const PROVIDER_COMPAT_CARRY_FIELDS = [
   ...RETRY_POLICY_FIELDS,
 ] as const satisfies readonly (keyof OcxProviderConfig)[];
 
-export const PROVIDER_DISPLAY_CARRY_FIELDS = [
+const PROVIDER_DISPLAY_CARRY_FIELDS = [
   "hideRawReasoning",
   "rawReasoningAsSummary",
   // The Anthropic thinking display policy (#8363) is operator configuration the dashboard form
@@ -85,7 +85,7 @@ type ProviderDisplayCarryField = typeof PROVIDER_DISPLAY_CARRY_FIELDS[number];
  * kept on a same-destination overwrite that omits it, dropped when the provider moves. It is a
  * separate group because it changes discovery, not the request the compatibility cases probe.
  */
-export const PROVIDER_DISCOVERY_CARRY_FIELDS = ["modelDiscovery"] as const satisfies readonly (keyof OcxProviderConfig)[];
+const PROVIDER_DISCOVERY_CARRY_FIELDS = ["modelDiscovery"] as const satisfies readonly (keyof OcxProviderConfig)[];
 type ProviderDiscoveryCarryField = typeof PROVIDER_DISCOVERY_CARRY_FIELDS[number];
 
 /**
@@ -95,7 +95,7 @@ type ProviderDiscoveryCarryField = typeof PROVIDER_DISCOVERY_CARRY_FIELDS[number
  * provider moves, where the validator would refuse it anyway (canonical OpenRouter over
  * `openai-chat` only). A separate group because the compatibility cases probe a generic relay.
  */
-export const PROVIDER_ROUTING_CARRY_FIELDS = ["openRouterRouting", "modelOpenRouterRouting"] as const satisfies
+const PROVIDER_ROUTING_CARRY_FIELDS = ["openRouterRouting", "modelOpenRouterRouting"] as const satisfies
   readonly (keyof OcxProviderConfig)[];
 type ProviderRoutingCarryField = typeof PROVIDER_ROUTING_CARRY_FIELDS[number];
 
@@ -104,7 +104,7 @@ export const PROVIDER_REASONING_WIRE_FORMATS: readonly NonNullable<OcxProviderCo
   "gateway-object",
 ];
 
-export interface ProviderOverwriteSample {
+interface ProviderOverwriteSample {
   readonly submitted: ReadonlySet<
     ProviderCompatCarryField | ProviderDisplayCarryField | ProviderDiscoveryCarryField | ProviderRoutingCarryField
   >;

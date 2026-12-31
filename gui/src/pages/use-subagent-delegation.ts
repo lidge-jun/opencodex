@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { requireJson } from "./dashboard-shared";
+import { requireJson } from "./dashboard-settings";
 import { normalizeInjectionSelection } from "./dashboard-core-poll";
 import type { SubagentSurfaceMode } from "../subagent-surface";
 

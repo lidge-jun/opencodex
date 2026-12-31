@@ -12,7 +12,7 @@ import {
 } from "../../src/codex/catalog-auto-refresh";
 import { clearModelCache } from "../../src/codex/model-cache";
 import * as siblingStart from "../../src/codex/sibling-start";
-import * as managementShared from "../../src/server/management/shared";
+import * as managementShared from "../../src/server/management/model-discovery";
 import { getConfigPath, getDefaultConfig } from "../../src/config";
 import type { OcxConfig } from "../../src/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";

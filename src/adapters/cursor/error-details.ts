@@ -1,11 +1,10 @@
-import { BinaryReader, WireType } from "@bufbuild/protobuf/wire";
+import { WireType } from "@bufbuild/protobuf/wire";
 import { cursorPolicyErrorExplanation } from "./policy-error";
+import { findCursorErrorDetail, MAX_CURSOR_PROTO_FIELDS, readBoundedProtoFields } from "./wire-decode";
 
-const MAX_VALUE_CHARS = 16_384;
-const MAX_FIELDS = 128;
 const MAX_GRPC_MESSAGE_CHARS = 512;
 
-export type CursorErrorDetailCategory =
+type CursorErrorDetailCategory =
   | "auth"
   | "rate_limit"
   | "context_limit"
@@ -14,7 +13,7 @@ export type CursorErrorDetailCategory =
   | "overload"
   | "network";
 
-export interface CursorErrorDetailInfo {
+interface CursorErrorDetailInfo {
   readonly code: number;
   readonly name: string;
   readonly category: CursorErrorDetailCategory;
@@ -102,67 +101,36 @@ const GRPC_STATUS_CODE_NAMES: Readonly<Record<string, string>> = {
 };
 
 function validateBoundedProtoMessage(bytes: Uint8Array): boolean {
-  const reader = new BinaryReader(bytes);
-  let fields = 0;
-  while (reader.pos < reader.len) {
-    if (++fields > MAX_FIELDS) return false;
-    const [, wire] = reader.tag();
-    if (wire === WireType.StartGroup || wire === WireType.EndGroup) return false;
-    reader.skip(wire);
-  }
-  return true;
+  return readBoundedProtoFields(bytes, MAX_CURSOR_PROTO_FIELDS, "reject", () => "skip");
 }
 
 function decodeErrorDetailEnum(bytes: Uint8Array): number | undefined {
-  const reader = new BinaryReader(bytes);
-  let fields = 0;
   let errorCode: number | undefined;
-  while (reader.pos < reader.len) {
-    if (++fields > MAX_FIELDS) return undefined;
-    const [field, wire] = reader.tag();
-    if (wire === WireType.StartGroup || wire === WireType.EndGroup) return undefined;
+  const ok = readBoundedProtoFields(bytes, MAX_CURSOR_PROTO_FIELDS, "reject", (field, wire, reader) => {
     if (field === 1 && wire === WireType.Varint) {
-      if (errorCode !== undefined) return undefined;
+      if (errorCode !== undefined) return "reject";
       errorCode = reader.uint32();
-    } else if (field === 2 && wire === WireType.LengthDelimited) {
-      if (!validateBoundedProtoMessage(reader.bytes())) return undefined;
-    } else {
-      reader.skip(wire);
+      return "handled";
     }
-  }
-  return errorCode;
+    if (field === 2 && wire === WireType.LengthDelimited) {
+      return validateBoundedProtoMessage(reader.bytes()) ? "handled" : "reject";
+    }
+    return "skip";
+  });
+  return ok ? errorCode : undefined;
 }
 
 /** Extract the structured `aiserver.v1.ErrorDetails` enum from a Connect error object, if present. */
-export function decodeCursorErrorDetails(error: unknown, connectCode?: string): CursorErrorDetailInfo | undefined {
-  if (!error || typeof error !== "object") return undefined;
-  const details = (error as { details?: unknown }).details;
-  if (!Array.isArray(details)) return undefined;
+function decodeCursorErrorDetails(error: unknown, connectCode?: string): CursorErrorDetailInfo | undefined {
   const normalizedCode = connectCode?.trim().toLowerCase() || "unknown";
-  for (const entry of details.slice(0, 8)) {
-    if (!entry || typeof entry !== "object") continue;
-    const { type, value } = entry as { type?: unknown; value?: unknown };
-    if (
-      type !== "aiserver.v1.ErrorDetails"
-      || typeof value !== "string"
-      || value.length === 0
-      || value.length > MAX_VALUE_CHARS
-      || !/^[A-Za-z0-9+/]+={0,2}$/.test(value)
-    ) continue;
-    try {
-      const bytes = Buffer.from(value, "base64");
-      if (bytes.toString("base64").replace(/=+$/, "") !== value.replace(/=+$/, "")) continue;
-      const code = decodeErrorDetailEnum(bytes);
-      if (code === undefined) continue;
-      const mapped = CURSOR_ERROR_DETAILS_MAP[code];
-      if (!mapped) continue;
-      if (!ALLOWED_CONNECT_CODES_BY_CATEGORY[mapped.category].has(normalizedCode)) continue;
-      return { code, ...mapped };
-    } catch {
-      /* Ignore malformed details; fall back to the generic Connect error envelope. */
-    }
-  }
-  return undefined;
+  return findCursorErrorDetail(error, bytes => {
+    const code = decodeErrorDetailEnum(bytes);
+    if (code === undefined) return undefined;
+    const mapped = CURSOR_ERROR_DETAILS_MAP[code];
+    if (!mapped) return undefined;
+    if (!ALLOWED_CONNECT_CODES_BY_CATEGORY[mapped.category].has(normalizedCode)) return undefined;
+    return { code, ...mapped };
+  });
 }
 
 /**

@@ -10,10 +10,10 @@ import { hasSpendableCodexCredits, MAIN_ACCOUNT_HARD_LOCK_PERCENT, resolveMainAc
 
 export { MAIN_ACCOUNT_HARD_LOCK_PERCENT };
 
-export type MainHardLockWindowState = "ready" | "blocked" | "unknown" | "reset-passed" | "unlocked";
-export type MainHardLockUnlockReason = "override" | "use-remaining" | "credits";
+type MainHardLockWindowState = "ready" | "blocked" | "unknown" | "reset-passed" | "unlocked";
+type MainHardLockUnlockReason = "override" | "use-remaining" | "credits";
 
-export interface MainAccountHardLockWindowStatus {
+interface MainAccountHardLockWindowStatus {
   kind: MainHardLockWindowKind;
   period: MainHardLockWindowPeriod;
   state: MainHardLockWindowState;
@@ -177,7 +177,7 @@ let recheckHandler: RecheckHandler | undefined;
 const lastRecheckSignalAt = new Map<string, number>();
 const RECHECK_SIGNAL_LIMIT = 32;
 /** Matches the recovery's base interval: a skipped attempt is offered again after it. */
-export const MAIN_HARD_LOCK_RECHECK_SIGNAL_INTERVAL_MS = 60_000;
+const MAIN_HARD_LOCK_RECHECK_SIGNAL_INTERVAL_MS = 60_000;
 
 /** Core-owned slot: the recovery worker registers the reader (with its own config) that serves passed-reset rechecks. */
 export function registerMainHardLockRecheckHandler(handler: RecheckHandler): () => void {

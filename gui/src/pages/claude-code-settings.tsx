@@ -1,6 +1,6 @@
 import { SettingRow } from "../components/shared/SettingRow";
 import { Trans } from "../i18n/provider";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { Select, type SelectOption } from "../ui";
 
 export function SettingToggle({

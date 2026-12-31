@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { applyCodexAuthContextToProvider, headersForCodexAuthContext, materializeCodexUpstreamAuthAsync, type CodexAuthContext } from "../../src/codex/auth-context";
-import { createResponsesPassthroughAdapter } from "../../src/adapters/openai-responses";
+import { createResponsesPassthroughAdapter } from "../../src/adapters/openai-responses/passthrough";
 import { prepareCodexWsRequest, CODEX_RESPONSES_HTTP_URL } from "../../src/server/responses/codex-ws-request";
 import { selectForwardHeaders } from "../../src/server/ws-bridge";
 import { codexWsReuseIdentity } from "../../src/server/responses/codex-ws-pool";

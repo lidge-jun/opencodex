@@ -28,13 +28,8 @@ const BASIC_BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 const PRINTABLE_USER_PASS = /^[\x20-\x7e]*:[\x20-\x7e]*$/;
 
 /** True for a header (or config field) name whose value is a credential by its name. */
-export function isCredentialName(name: string): boolean {
+function isCredentialName(name: string): boolean {
   return SENSITIVE_KEY_PATTERN.test(name) || CREDENTIAL_HEADER_NAME.test(name);
-}
-
-/** True for a request-correlation header: an identifier, not a credential, and never recorded. */
-export function isCorrelationHeaderName(name: string): boolean {
-  return CORRELATION_HEADER_NAME.test(name);
 }
 
 /** Characters of a text a sent-value guard reads: a caller emits no copy beyond them. */
@@ -484,7 +479,7 @@ export function credentialContainmentIndex(values: Iterable<string>, minLength =
   return new SecretIndex(eligible);
 }
 
-export interface OutboundCredentialRegistryOptions {
+interface OutboundCredentialRegistryOptions {
   maxEntries?: number;
   maxBytes?: number;
   maxValueBytes?: number;

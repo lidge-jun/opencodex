@@ -24,7 +24,7 @@ import { ExplicitRouteError, explicitRouteSshOptions, type ExplicitRoute } from 
 import { REMOTE_SERVED_PATH_TRUST } from "./remote-runtime-trust";
 import { POWERSHELL_ENCODED_MAX, PowerShellCommandTooLongError, ROUTE_OVERWRITE_MIN_CHILD_VERSION, windowsGatedOcxArgv, windowsOcxArgv, windowsOverwriteSyncArgv } from "./remote-windows";
 
-export type TunnelDirection = "R" | "L";
+type TunnelDirection = "R" | "L";
 
 const ALIAS_PATTERN = /^[A-Za-z0-9_][A-Za-z0-9._@%+:\[\]-]{0,252}$/;
 
@@ -71,7 +71,7 @@ function optionPath(path: string): string {
 }
 
 /** ERROR everywhere; DEBUG1 only for a tunnel spawned while opt-in SSH capture is on (src/link/ssh-capture.ts). */
-export type SshLogLevel = "ERROR" | "DEBUG1";
+type SshLogLevel = "ERROR" | "DEBUG1";
 
 /**
  * The link's explicit route (src/link/explicit-route.ts) as command-line options, which ssh takes before
@@ -127,7 +127,7 @@ function commonOptions(alias: string, knownHostsFile: string, strict: "yes" | "a
   ];
 }
 
-export interface TunnelArgvOptions {
+interface TunnelArgvOptions {
   alias: string;
   /**
    * Where ssh connects, when it is another route to the same machine. HostKeyAlias stays alias, so
@@ -167,7 +167,7 @@ export function buildTunnelArgv(options: TunnelArgvOptions): string[] {
   ];
 }
 
-export interface ExecArgvOptions {
+interface ExecArgvOptions {
   alias: string;
   /** Another route to the same machine; HostKeyAlias stays alias. Omitted: alias. */
   destination?: string;
@@ -315,7 +315,7 @@ export function remoteOcxArgv(args: readonly string[], platform: "posix" | "wind
   return platform === "windows" ? windowsOcxArgv(args) : ["sh", "-c", REMOTE_OCX_SCRIPT, "ocx", ...args];
 }
 
-export interface ProbeArgvOptions {
+interface ProbeArgvOptions {
   alias: string;
   /** An empty, private, temporary file. The probe records the offered host key here. */
   tempKnownHostsFile: string;
@@ -342,7 +342,7 @@ export function buildProbeArgv(options: ProbeArgvOptions): string[] {
   ];
 }
 
-export interface RouteProbeArgvOptions {
+interface RouteProbeArgvOptions {
   /** The link's alias: the name its host key is pinned under. */
   alias: string;
   /** The route being tried. */
@@ -404,11 +404,6 @@ export function buildFingerprintArgv(tempKnownHostsFile: string): string[] {
   return ["ssh-keygen", "-l", "-f", assertKnownHostsPath(tempKnownHostsFile)];
 }
 
-/** `ssh -G <alias>`: resolve an alias the same way ssh itself does, without connecting. */
-export function buildResolveArgv(alias: string): string[] {
-  return ["ssh", "-G", "--", assertSshAlias(alias)];
-}
-
 /** Emit only sh in command position; single-quote every argument for the remote shell. */
 export function quoteRemote(argv: readonly string[]): string {
   if (argv[0] === "powershell.exe") {
@@ -429,9 +424,9 @@ export function quoteRemote(argv: readonly string[]): string {
 
 /** Minimum served ocx for a gated command. Closed set: the literals are spliced into awk and PowerShell. */
 export { ROUTE_OVERWRITE_MIN_CHILD_VERSION };
-export type GatedMinVersion = "2.93.0" | "2.97.0" | "2.100.0";
-export type GatedLacksMarker = "child-ocx-lacks-expect-link" | "child-ocx-lacks-orchestrated-update" | "child-ocx-lacks-overwrite";
-export interface GatedOcxCommand {
+type GatedMinVersion = "2.93.0" | "2.97.0" | "2.100.0";
+type GatedLacksMarker = "child-ocx-lacks-expect-link" | "child-ocx-lacks-orchestrated-update" | "child-ocx-lacks-overwrite";
+interface GatedOcxCommand {
   minVersion: GatedMinVersion;
   lacksMarker: GatedLacksMarker;
   /** false: a selected ocx-child exits 121 with ocx-fanout:child-ocx-ephemeral before args run. */
@@ -452,7 +447,7 @@ export interface GatedOcxCommand {
   launcher: "none" | "report" | "apply";
   args: readonly string[];
 }
-export const GATED_VERSION_PARTS: Readonly<Record<GatedMinVersion, readonly [string, string, string]>> = {
+const GATED_VERSION_PARTS: Readonly<Record<GatedMinVersion, readonly [string, string, string]>> = {
   "2.93.0": ["2", "93", "0"], "2.97.0": ["2", "97", "0"], "2.100.0": ["2", "100", "0"],
 };
 const LACKS_MARKERS: ReadonlySet<string> = new Set(["child-ocx-lacks-expect-link", "child-ocx-lacks-orchestrated-update", "child-ocx-lacks-overwrite"]);
@@ -584,7 +579,7 @@ export function remoteGatedOcxArgv(cmd: GatedOcxCommand, platform: "posix" | "wi
 }
 
 export type ChildRestartRequest = "app-server" | "codex";
-export interface PinnedSyncOptions { restart?: ChildRestartRequest; overwrite?: boolean; overwriteClient?: RouteClientId }
+interface PinnedSyncOptions { restart?: ChildRestartRequest; overwrite?: boolean; overwriteClient?: RouteClientId }
 const RESTART_FLAG: Readonly<Record<ChildRestartRequest, string>> = { "app-server": "--restart-app-server-only", codex: "--restart-codex" };
 
 export function remotePinnedSyncArgv(linkId: string, platform: "posix" | "windows" = "posix", opts: PinnedSyncOptions | boolean = {}, overwriteClient?: RouteClientId): string[] {

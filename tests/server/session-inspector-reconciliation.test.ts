@@ -3,14 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, ut
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
-import {
-  attachSessionTurnResponse, captureSessionTurn, finalizeSessionTurn, getCapturedSessionTurn,
-  deleteCapturedSession, getCapturedSessionDetail,
-  clearCapturedSessions, listCapturedSessions,
-  getSessionInspectorMemoryUsageForTests, getSessionInspectorSettingsState, resetSessionInspectorForTests,
-  setSessionInspectorLoadLimitsForTests, setSessionInspectorMemoryLimitsForTests, updateSessionInspectorSettings,
-  type CapturedTurn,
-} from "../../src/session-inspector";
+import { attachSessionTurnResponse, captureSessionTurn, finalizeSessionTurn, getCapturedSessionTurn, deleteCapturedSession, getCapturedSessionDetail, clearCapturedSessions, listCapturedSessions, getSessionInspectorMemoryUsageForTests, getSessionInspectorSettingsState, resetSessionInspectorForTests, setSessionInspectorLoadLimitsForTests, setSessionInspectorMemoryLimitsForTests, updateSessionInspectorSettings } from "../../src/session-inspector/store";
+import type { CapturedTurn } from "../../src/session-inspector/types";
 import * as removal from "../../src/session-inspector/snapshot-removal";
 import * as analyzer from "../../src/session-inspector/analyzer";
 import { handleSessionInspectorRoutes } from "../../src/server/management/session-inspector-routes";

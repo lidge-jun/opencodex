@@ -210,6 +210,3 @@ export function stripRoutedIdentity(text: string): string {
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 }
-
-/** The catalog (static, on-disk) replacement for `base_instructions`. Same neutral wording. */
-export const NEUTRAL_IDENTITY_CATALOG = NEUTRAL_IDENTITY_LINE;

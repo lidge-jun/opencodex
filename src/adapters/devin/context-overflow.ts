@@ -10,7 +10,7 @@ const WORD_PIECE = /[A-Z]?[a-z]{1,8}|[A-Z]{1,8}(?![a-z])|\d{1,3}|\S/g;
 /** Text size that counts as oversized when the model's window is unknown. */
 const UNKNOWN_WINDOW_CHARS = 512 * 1024;
 
-export const DEVIN_CONTEXT_OVERFLOW_MESSAGE =
+const DEVIN_CONTEXT_OVERFLOW_MESSAGE =
   "Devin rejected this turn and its history is at or past the model's context window. Compact the conversation or start a new session.";
 
 /** Text the model would tokenize; image bytes are excluded so a screenshot cannot look like a long history. */

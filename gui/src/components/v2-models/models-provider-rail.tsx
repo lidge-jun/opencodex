@@ -1,6 +1,6 @@
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 import { formatProviderDisplayName } from "../../provider-icons";
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/class-names";
 import { ProviderMark } from "./provider-mark";
 
 interface RailItem {

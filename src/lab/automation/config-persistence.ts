@@ -34,7 +34,7 @@ interface ConfigLockMeta {
   token: string;
 }
 
-export interface LabAutomationConfigV1 {
+interface LabAutomationConfigV1 {
   schemaVersion: typeof CONFIG_SCHEMA_VERSION;
   policy: LabAutomationPolicyV1;
   routes: LabAutomationRoutesV1;

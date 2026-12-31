@@ -14,5 +14,5 @@ test("the side-effect rule covers every i18n data module and no stateful one", a
   const modules = [...new Bun.Glob("**/*.{ts,tsx}").scanSync({ cwd: root })].map(path => path.replaceAll("\\", "/"));
   expect(modules.filter(path => path.startsWith("locales/")).length).toBeGreaterThan(200);
   expect(modules.filter(path => !pure.test(`/src/i18n/${path}`)).sort())
-    .toEqual(["index.ts", "loader.ts", "provider.tsx", "shared.ts"]);
+    .toEqual(["index.ts", "loader.ts", "provider.tsx", "translation-context.ts"]);
 });

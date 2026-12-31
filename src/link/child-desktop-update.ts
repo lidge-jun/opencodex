@@ -17,7 +17,7 @@ import { readGatedFraming, type SshResult } from "./child-gated-ocx";
 import type { UpdateApplyVerdict, UpdateRoute } from "./child-update-contract";
 import { parseStrictSemver } from "../lib/strict-semver";
 
-export const DESKTOP_RESULT_SCHEMA = "ocx.desktop.headless-update/1";
+const DESKTOP_RESULT_SCHEMA = "ocx.desktop.headless-update/1";
 export const DESKTOP_OUTPUT_MAX_BYTES = 65_536;
 /** The read-only check: one feed read (at most 256 KiB, 10 s connect, 30 s idle) and local facts. */
 export const DESKTOP_CHECK_TIMEOUT_MS = 60_000;
@@ -27,7 +27,7 @@ export const DESKTOP_CHECK_TIMEOUT_MS = 60_000;
  */
 export const DESKTOP_APPLY_TIMEOUT_MS = 1_740_000;
 
-export type DesktopOutcome = "up-to-date" | "available" | "updated" | "runtime-replaced" | "installed-stopped"
+type DesktopOutcome = "up-to-date" | "available" | "updated" | "runtime-replaced" | "installed-stopped"
   | "installed-restart-required" | "refused" | "failed" | "busy" | "elevation-required" | "installer-failed" | "installer-uncertain"
   | "reboot-required" | "installed-version-mismatch" | "rolled-back" | "recovery-required" | "old-runtime-serving"
   | "unsupported-installation" | "usage";
@@ -43,7 +43,7 @@ const SHA256 = /^[0-9a-f]{64}$/;
 const TOKEN = /^[a-z][a-z0-9_-]{0,63}$/;
 
 /** What the Home keeps of one document: closed values and versions only. */
-export interface DesktopDocument {
+interface DesktopDocument {
   outcome: DesktopOutcome; exitCode: number; platform: "windows" | "macos" | "linux" | null; installKind: string | null;
   installedVersion: string | null; targetVersion: string | null; artifactSha256: string | null;
   capability: { supported: boolean; elevation: string | null } | null; runtimeVersion: string | null;
@@ -121,7 +121,7 @@ function readRun(result: SshResult): DesktopDocument | null {
   return document && document.exitCode === framing.code ? document : null;
 }
 
-export interface DesktopRoute { updateRoute: UpdateRoute; updateReason: string }
+interface DesktopRoute { updateRoute: UpdateRoute; updateReason: string }
 /** No answer, an older Child, or a document the Home cannot read: the plan's own row stands. */
 export const DESKTOP_UNCHANGED: DesktopRoute = { updateRoute: "owner-action", updateReason: "desktop-app-owned" };
 /** The same for a Debian-package install: its apt guidance (debChildUpdateHint) stands. */

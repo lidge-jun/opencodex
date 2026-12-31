@@ -9,7 +9,7 @@ import { isNonReplayableUpstreamCode } from "./upstream-retry";
 const SERIALIZED_HARD_CODE =
   /\bcode\s*[:=]\s*["']?(?:cyber_policy|origin_rejected|bio_policy|misalignment_policy_violation|invalid_prompt|upstream_no_response|upstream_closed_before_response|upstream_reset_replay_refused)\b/i;
 
-export interface ExtractedJsonEnvelope {
+interface ExtractedJsonEnvelope {
   value: unknown;
   prefix: string;
   suffix: string;

@@ -16,7 +16,7 @@ import { bindThreadAffinity, getThreadAffinity } from "../../src/codex/routing/t
 import { clearAllManualPreferences, manualPreferenceBlocks, rememberActiveCodexAccount } from "../../src/codex/routing/active-account";
 import { codexPoolKeyForScope, getAccountHealth, scopedHealthFor, isIndependentCodexQuotaScope, NATIVE_MODEL_QUOTA_SCOPES, setAccountHealth, setScopedHealth } from "../../src/codex/routing/health-store";
 import { MAIN_CODEX_ACCOUNT_ID } from "../../src/codex/main-account";
-import { clearPoolRotationState, peekRoundRobinAccount } from "../../src/codex/pool-rotation";
+import { clearPoolRotationState, peekRoundRobinAccount } from "../../src/oauth/pool-kernel";
 import type { OcxConfig } from "../../src/types";
 
 let TEST_DIR = "";

@@ -169,7 +169,7 @@ interface BrandedCodexCoordinatorTransaction extends CodexCoordinatorTransaction
   readonly [codexCoordinatorTransactionBrand]: true;
 }
 
-export class CodexCoordinatorTransactionError extends Error {
+class CodexCoordinatorTransactionError extends Error {
   constructor(message: string, options?: ErrorOptions) {
     super(message, options);
     this.name = "CodexCoordinatorTransactionError";
@@ -266,9 +266,9 @@ function rowToState(row: TransitionRow | null): CodexTransitionState {
   };
 }
 
-export type CodexCoordinatorAdoptionCheckpoint = "temp-created" | "temp-committed" | "published";
+type CodexCoordinatorAdoptionCheckpoint = "temp-created" | "temp-committed" | "published";
 
-export interface CodexCoordinatorAdoptionOptions {
+interface CodexCoordinatorAdoptionOptions {
   readonly direction: "apply" | "remove";
   readonly onCheckpoint?: (checkpoint: CodexCoordinatorAdoptionCheckpoint) => void;
 }

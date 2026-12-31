@@ -23,7 +23,7 @@ import {
 } from "./gen/agent_pb";
 import type { McpCallResult } from "./mcp-manager";
 import { CursorMcpManager, decodedBase64Length } from "./mcp-manager";
-import { errorText } from "./native-exec-common";
+import { errorText } from "./native-exec-wire";
 import type { CursorNativeToolDeps } from "./native-exec-tools";
 import { encodeCursorInputSchema } from "./tool-definitions";
 

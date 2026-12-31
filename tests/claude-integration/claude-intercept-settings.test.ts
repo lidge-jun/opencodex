@@ -48,6 +48,25 @@ test("model default preview is read-only and apply changes only explicitly selec
   expect(applyClaudeModelDefaults(models, previewClaudeModelDefaults(models, configDir).fingerprint, configDir, backups).changed).toBe(false);
 });
 
+test("settings that are not UTF-8 are left alone by every writer", () => {
+  const configDir = dir();
+  const file = join(configDir, "settings.json");
+  const stale = buildClaudeInterceptEnv(9000, CA, "old-token");
+  const [before, after] = JSON.stringify({ statusLine: "HERE", env: stale }).split("HERE");
+  // "한글" in the Korean code page. It decodes to U+FFFD, and the JSON around it still parses.
+  const bytes = Buffer.concat([Buffer.from(before!), Buffer.from([0xc7, 0xd1, 0xb1, 0xdb]), Buffer.from(after!)]);
+  writeFileSync(file, bytes);
+
+  expect(inspectClaudeInterceptSettings(env, configDir)).toEqual({ kind: "unreadable", path: file });
+  for (const write of [
+    () => applyClaudeInterceptSettings(env, configDir),
+    () => migrateClaudeInterceptSettings(env, configDir),
+    () => removeClaudeInterceptSettings(CA, configDir),
+  ]) expect(write()).toEqual({ ok: false, reason: "unreadable", path: file });
+  expect(() => previewClaudeModelDefaults({ opus: "combo/opus" }, configDir)).toThrow("settings_unreadable");
+  expect(readFileSync(file).equals(bytes)).toBe(true);
+});
+
 test("model default apply refuses stale settings or a changed saved tier", () => {
   const configDir = dir();
   const file = join(configDir, "settings.json");

@@ -55,7 +55,7 @@ export const CODEX_WRITE_LOCK_MAX_TIMEOUT_MS = 30_000;
 const RETRY_MIN_MS = 25;
 const RETRY_MAX_MS = 75;
 
-export type CodexWriteLockRefusalReason =
+type CodexWriteLockRefusalReason =
   | "codex_home_missing"
   | "codex_home_unsafe"
   | "authority_not_proven"
@@ -78,7 +78,7 @@ export type CodexWriteLockResult<T> =
       routedWithoutRow?: boolean;
     };
 
-export interface CodexWriteLockOptions {
+interface CodexWriteLockOptions {
   /** Defaults to the ambient home. An explicit value must MATCH it — see below. */
   codexHome?: string;
   timeoutMs: number;
@@ -106,11 +106,11 @@ export function setBeforeCoordinatorCommitForTests(hook: typeof beforeCoordinato
  * a caller cannot re-read under N and C, which is how a comparison starts
  * matching itself instead of detecting drift.
  */
-export interface CodexWriteWitness {
+interface CodexWriteWitness {
   readonly authoritySnapshotId: string;
 }
 
-export interface CodexWriteCommitContext {
+interface CodexWriteCommitContext {
   readonly canonicalCodexHome: string;
   readonly lockId: string;
   readonly admission: CodexWriteWitness;
@@ -169,7 +169,7 @@ function expandLeadingTilde(path: string): string {
   return path;
 }
 
-export interface CanonicalCodexHome {
+interface CanonicalCodexHome {
   readonly path: string;
   /** Stable id for one home, independent of which spelling reached us. */
   readonly lockId: string;

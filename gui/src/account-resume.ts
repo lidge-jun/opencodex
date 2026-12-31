@@ -1,4 +1,4 @@
-import type { TKey } from "./i18n/shared";
+import type { TKey } from "./i18n/translation-context";
 
 /** Only project known refusal reasons. Never display the server's free-form error. */
 export function resumeFailure(status: number, result: { code?: unknown; reason?: unknown } | null): TKey {

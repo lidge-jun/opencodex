@@ -8,7 +8,7 @@ import { configuredOutboundFetch, effectiveProxyFor, configureSocks5Fetch } from
 import { providerOutboundGet } from "../../src/lib/provider-outbound";
 import { socks5Fetch } from "../../src/lib/socks5-fetch";
 import { applyProxyEnv } from "../../src/config";
-import { providerFetch } from "../../src/server/responses/fetch-helpers";
+import { providerFetch } from "../../src/server/responses/provider-fetch";
 import type { OcxConfig, OcxProviderConfig } from "../../src/types";
 
 const proxyEnvKeys = [

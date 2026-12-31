@@ -4,11 +4,11 @@ import { ACP_METHOD_NOT_FOUND, type JsonRpcFrame, type JsonRpcId } from "../adap
 import type { ProviderQuota, ProviderQuotaWindow } from "./quota-types";
 import { asRecord, toFiniteNumber } from "./quota-wire";
 
-export const MUSE_MSP_SCHEMA_VERSION = 1;
-export const MUSE_MSP_MAX_EPOCH_MS = 8.64e15;
+const MUSE_MSP_SCHEMA_VERSION = 1;
+const MUSE_MSP_MAX_EPOCH_MS = 8.64e15;
 export const MUSE_MSP_MAX_CLOCK_SKEW_MS = 5 * 60_000;
-export const MUSE_MSP_MAX_RESET_HORIZON_MS = 366 * 24 * 60 * 60_000;
-export const MUSE_MSP_FIVE_HOUR_MINS = 300;
+const MUSE_MSP_MAX_RESET_HORIZON_MS = 366 * 24 * 60 * 60_000;
+const MUSE_MSP_FIVE_HOUR_MINS = 300;
 export const MUSE_MSP_WEEKLY_MINS = 10_080;
 
 export const MUSE_RPC_OVERLOADED = -32001;
@@ -71,7 +71,7 @@ export function buildMuseMethodNotFoundFrame(id: JsonRpcId): JsonRpcFrame {
   };
 }
 
-export interface MuseInitializeSchemaInfo {
+interface MuseInitializeSchemaInfo {
   version: 1;
   fingerprint: string;
 }
@@ -138,7 +138,7 @@ export function parseMuseModelListResult(result: unknown): MuseMspModelEntry[] {
   return out;
 }
 
-export interface MuseMspRpcErrorVerdict {
+interface MuseMspRpcErrorVerdict {
   code?: number;
   kind?: string;
   /** True for `overloaded` (-32001) and `backpressured` (-32031): nothing admitted, D12 zero-output safe. */
@@ -247,7 +247,7 @@ function validMspWindowDurationMins(value: unknown): number | undefined {
   return rounded >= 1 ? rounded : undefined;
 }
 
-export interface MuseMspUsageProjection {
+interface MuseMspUsageProjection {
   observedAtMs: number;
   quota: ProviderQuota;
   windowDurationMins?: number;

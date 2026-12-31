@@ -15,7 +15,7 @@ import {
   getCodexAccountCooldownUntil,
   getCodexQuotaHealthSnapshot,
 } from "../../src/codex/routing";
-import { clearPoolRotationState } from "../../src/codex/pool-rotation";
+import { clearPoolRotationState } from "../../src/oauth/pool-kernel";
 import { clearAccountQuota, updateAccountQuota } from "../../src/codex/quota";
 import { captureConfigGeneration } from "../../src/lib/state-store-sweeper";
 import {

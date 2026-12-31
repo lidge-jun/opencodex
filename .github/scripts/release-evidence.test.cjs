@@ -16,9 +16,14 @@ test('full dispatch fixes path scopes and identifies its lane and SHA', () => {
 
 test('CI runs all release and Pages Node contract suites', () => {
   const ci = fs.readFileSync(path.join(root, '.github/workflows/ci.yml'), 'utf8');
-  const step = ci.split('\n').find(line => line.includes('node --test') && line.includes('release-evidence.test.cjs'));
+  const step = ci.split('\n').find(line => line.includes('node --test') && line.includes('deploy-docs.test.cjs'));
   assert.ok(step);
-  for (const suite of ['release-dispatch-guard.test.cjs','release-evidence.test.cjs','release-history.test.cjs','release-resume.test.cjs','deploy-docs.test.cjs']) assert.ok(step.includes(suite), suite);
+  const scriptsDir = fs.readdirSync(path.join(root, '.github/scripts'));
+  const usesGlob = step.includes('.github/scripts/*.test.cjs');
+  for (const suite of ['release-dispatch-guard.test.cjs','release-evidence.test.cjs','release-history.test.cjs','release-resume.test.cjs']) {
+    assert.ok(usesGlob ? scriptsDir.includes(suite) : step.includes(suite), suite);
+  }
+  assert.ok(step.includes('deploy-docs.test.cjs'), 'deploy-docs.test.cjs');
 });
 
 test('service dispatch validates and binds the same full SHA in each job and checkout', () => {

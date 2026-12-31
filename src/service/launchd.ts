@@ -140,7 +140,7 @@ export function reusePreviousPlistPathVariable(previous: string, rendered: strin
 }
 
 /** The homes a launchd plist pins, resolved once per definition. */
-export type LaunchdPinnedHomes = { codexHome: string; opencodexHome: string };
+type LaunchdPinnedHomes = { codexHome: string; opencodexHome: string };
 
 function currentLaunchdPinnedHomes(): LaunchdPinnedHomes {
   return { codexHome: currentCodexHome(), opencodexHome: currentOpenCodexHome() };

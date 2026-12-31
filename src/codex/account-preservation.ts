@@ -2,7 +2,7 @@ import type { OcxConfig } from "../types";
 import { MAIN_CODEX_ACCOUNT_ID, isSelectableCodexPoolAccount } from "./account-id";
 import { getCodexAccountCredential } from "./account-store";
 import { codexAccountPriorityLookup } from "./account-priority";
-import { MIN_ACCOUNT_PRIORITY, MAX_ACCOUNT_PRIORITY } from "./pool-rotation";
+import { MIN_ACCOUNT_PRIORITY, MAX_ACCOUNT_PRIORITY } from "../oauth/pool-kernel";
 import { codexLoginIdentity, getSignedInCodexIdentity, sameCodexLogin } from "./signed-in-identity";
 
 /** Resolve current rows afresh: a pool replacement must not inherit the prior login's role. */

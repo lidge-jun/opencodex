@@ -20,7 +20,7 @@ import { isRemainderOf, ownedRemainder } from "./ownership-policy";
 import type { TargetFormat } from "./serialize";
 import type { IntegrationStateStore } from "./store";
 
-export interface PendingRecovery {
+interface PendingRecovery {
   operation: PendingOperation;
   io: IntegrationIO;
   store: IntegrationStateStore;

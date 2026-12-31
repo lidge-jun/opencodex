@@ -2,17 +2,10 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  RemoteWorkspaceHub,
-  connectRemoteWorkspaceAgent,
-  generateRemoteControlIdentityKeyPair,
-  pairRemoteWorkspaceDevice,
-  type RemoteWorkspaceDeviceState,
-  type RemoteWorkspaceDeviceStateStore,
-  type RemoteWorkspaceHubState,
-  type RemoteWorkspaceHubStateStore,
-  type RemoteWorkspaceSessionService,
-} from "../../src/remote-control";
+import { RemoteWorkspaceHub, type RemoteWorkspaceHubState, type RemoteWorkspaceHubStateStore } from "../../src/remote-control/workspace-hub";
+import { connectRemoteWorkspaceAgent, pairRemoteWorkspaceDevice, type RemoteWorkspaceDeviceState, type RemoteWorkspaceDeviceStateStore } from "../../src/remote-control/workspace-device";
+import { generateRemoteControlIdentityKeyPair } from "../../src/remote-control/crypto";
+import type { RemoteWorkspaceSessionService } from "../../src/remote-control/workspace-sessions";
 import { startServer, waitForFailedStartRollback } from "../../src/server";
 import { AuxiliaryListenerBindError, findAvailablePort, isAddrInUse } from "../../src/server/ports";
 import type { ManagementAuthState } from "../../src/server/management-auth";

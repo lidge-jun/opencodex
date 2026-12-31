@@ -213,7 +213,7 @@ export function isInvokedFromWindowsCmdShim(env: Readonly<Record<string, string 
 }
 
 /** True for Windows batch wrappers (`codex.cmd` / `codex.bat`) whose file `cmd.exe` re-reads by byte offset. */
-export function isWindowsBatchShimPath(path: string): boolean {
+function isWindowsBatchShimPath(path: string): boolean {
   const ext = extname(path).toLowerCase();
   return ext === ".cmd" || ext === ".bat";
 }

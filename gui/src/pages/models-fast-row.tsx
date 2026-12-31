@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { readJsonOrThrow } from "../fetch-json";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import type { ConfiguredProviderSummary } from "../models-groups";
 
 export function ProviderFastRow({ summary, apiBase, onSaved }: {

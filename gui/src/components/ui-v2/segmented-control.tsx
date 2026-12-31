@@ -1,5 +1,5 @@
 import { useId, useRef, type KeyboardEvent, type ReactNode } from "react";
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/class-names";
 import { SegmentThumb, SegmentThumbGroup } from "./segment-thumb";
 
 interface SegmentedItem<V extends string> {

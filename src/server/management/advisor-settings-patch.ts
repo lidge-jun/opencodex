@@ -1,4 +1,3 @@
-/** Strict parser for PUT /api/advisor/settings. Messages name the field, never the value. */
 import {
   ADVISOR_CONTEXT_SHARING_CONSENT_VERSION,
   ADVISOR_EFFORTS,

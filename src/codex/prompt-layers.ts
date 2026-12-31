@@ -20,21 +20,21 @@ import { release, stillHeld, tryAcquire } from "./prompt-lock";
 import { configWriteLockFailureMessage, withConfigWriteLockHeld, publishConfigWrite, publishConfigWriteTarget, watchConfigWriteTargets, type LockHandle } from "./config-write-lock";
 import { settleCodexChangeBeforeEdit } from "./change-record";
 
-export type LayerClass =
+type LayerClass =
   | "base"
   | "config-toggle"
   | "feature-gated"
   | "runtime-conditional"
   | "extension-unknown";
 
-export type ToggleId =
+type ToggleId =
   | "permissions"
   | "collaboration"
   | "environment"
   | "apps"
   | "skills";
 
-export interface LayerDescriptor {
+interface LayerDescriptor {
   id: string;
   class: LayerClass;
   /** config key for config-toggle and feature-gated rows; null otherwise */
@@ -84,16 +84,12 @@ export function isToggleId(value: string): value is ToggleId {
   return Object.prototype.hasOwnProperty.call(TOGGLE_KEYS, value);
 }
 
-export { activeConfigPath, activeStorePath, activeBaseVariantDir } from "./prompt-layers/paths";
 export type { Paths } from "./prompt-layers/paths";
-export { computeRevision, readFileBytes } from "./prompt-layers/revision";
+export { computeRevision } from "./prompt-layers/revision";
 export { normalizeBody, findInvalidCharacter, encodeBasicString, decodeBasicString } from "./prompt-layers/encoding";
-export type { CharacterFinding } from "./prompt-layers/encoding";
 export { inspectOwnership } from "./prompt-layers/toml-read";
-export type { Ownership } from "./prompt-layers/toml-read";
-
 import { activeConfigPath, activeStorePath, activeBaseVariantDir, journalPathFor, lockPathFor, type Paths } from "./prompt-layers/paths";
-import { readFileOrNull, computeRevision, updateFingerprintField } from "./prompt-layers/revision";
+import { readConfigOrNull, readFileOrNull, computeRevision, updateFingerprintField } from "./prompt-layers/revision";
 import { normalizeBody, findInvalidCharacter, decodeBasicString, decodeTomlBasicString } from "./prompt-layers/encoding";
 import { rootArrayEntries, hasRootKey, rootLines, rootValue, scopedBool, scopedRootLines, inspectOwnership } from "./prompt-layers/toml-read";
 import {
@@ -210,7 +206,7 @@ export function composeProjection(layers: readonly CustomLayer[]): string {
 // Snapshot
 // ---------------------------------------------------------------------------
 
-export interface ToggleState {
+interface ToggleState {
   id: ToggleId;
   key: string;
   /** null = the key is absent from the user file */
@@ -219,7 +215,7 @@ export interface ToggleState {
   default: boolean;
 }
 
-export type Drift =
+type Drift =
   | "journal-present"
   | "projection-stale"
   | "store-missing"
@@ -227,7 +223,7 @@ export type Drift =
   | null;
 
 /** One authored base-prompt variant. `default` is never represented here. */
-export interface BaseVariant {
+interface BaseVariant {
   id: string;
   title: string;
   body: string;
@@ -328,7 +324,7 @@ export function readBaseVariants(opts?: Paths): BaseVariant[] {
   return out;
 }
 
-export function resolveBaseSelection(
+function resolveBaseSelection(
   configBytes: string | null,
   variants: readonly BaseVariant[],
   opts?: Paths,
@@ -358,7 +354,7 @@ export function readPromptLayers(opts?: Paths): PromptLayerSnapshot {
   const configPath = activeConfigPath(opts);
   const storePath = activeStorePath(opts);
   const configExists = existsSync(configPath);
-  const configBytes = readFileOrNull(configPath);
+  const configBytes = readConfigOrNull(configPath);
   const storeExists = existsSync(storePath);
   const storeBytes = readFileOrNull(storePath);
 
@@ -556,7 +552,7 @@ function commitPrepared(
     if (!recovered.ok) return { ok: false, error: recovered.error, detail: recovered.detail };
 
     // 2. re-read and compare against the caller's edit base.
-    const configBytes = readFileOrNull(configPath);
+    const configBytes = readConfigOrNull(configPath);
     const storeBytes = readFileOrNull(storePath);
     if (existsSync(configPath) && configBytes === null) {
       return { ok: false, error: "config_unreadable" };
@@ -826,7 +822,7 @@ function newBaseVariantId(existing: readonly BaseVariant[]): string {
  * the serialized variant starts with stays a bounded prefix and never swallows
  * the body's byte budget silently.
  */
-export const MAX_BASE_TITLE_CHARS = 80;
+const MAX_BASE_TITLE_CHARS = 80;
 
 const IMPORT_FALLBACK_TITLE = "Imported base prompt";
 
@@ -847,7 +843,7 @@ function boundTitle(raw: string | null | undefined): string | null {
   return bounded || null;
 }
 
-export interface BaseImportPreview {
+interface BaseImportPreview {
   /** The literal value of `model_instructions_file`, as configured. */
   rawPath: string | null;
   /** The absolute file the key resolves to, when it could be resolved. */
@@ -871,7 +867,7 @@ export interface BaseImportPreview {
 
 export function previewBaseImport(opts?: Paths, title?: string): BaseImportPreview {
   const configPath = activeConfigPath(opts);
-  const configBytes = readFileOrNull(configPath);
+  const configBytes = readConfigOrNull(configPath);
   const variants = readBaseVariants(opts);
   const selection = resolveBaseSelection(configBytes, variants, opts);
   const empty: Omit<BaseImportPreview, "reason"> = {
@@ -1095,7 +1091,7 @@ export function writeCustomLayers(layers: readonly CustomLayer[], revision: stri
   }, removing);
 }
 
-export interface AdoptPreview {
+interface AdoptPreview {
   rawLine: string | null;
   /** post-normalization body — byte-identical to what a confirm would store */
   decodedBody: string | null;
@@ -1188,7 +1184,7 @@ export function adoptDeveloperInstructions(revision: string, opts?: Paths): Writ
   });
 }
 
-export interface SalvagePreview {
+interface SalvagePreview {
   body: string | null;
   /** the DIRECTORY backups land in. A read-only preview reserves no filename. */
   backupDir: string;

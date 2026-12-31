@@ -210,7 +210,7 @@ function validateTaskSubject(raw: Record<string, unknown>): TaskSubjectV1 {
   };
 }
 
-export function validateSubject(raw: unknown, layer: EvidenceLayer): EvidenceSubjectV1 {
+function validateSubject(raw: unknown, layer: EvidenceLayer): EvidenceSubjectV1 {
   if (!isPlainObject(raw)) throw new LabValidationError("invalid_subject", "subject must be object");
   const kind = raw.subjectKind;
   if (layer === "protocol_conformance") {
