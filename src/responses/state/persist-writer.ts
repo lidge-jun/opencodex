@@ -5,7 +5,7 @@ import type { StoredResponseState } from "../state";
 import { noteWrittenStoreFile, StateStoreForwardFormatError } from "../../state/format-guard";
 import { isResponseStateMemoryOnly, refuseResponseStatePersistence, responseStateFormatRefusal } from "./persistence-mode";
 import { assertSnapshotFormatSupported, snapshotOnDiskMatches, unknownStoreFingerprint, type SnapshotLoadResult } from "./snapshot-codec";
-import { selectSnapshotEntriesWithIds, snapshotPayload } from "./snapshot-select";
+import { assembleSnapshot } from "./snapshot-select";
 import {
   appendDeltaJournalAsync,
   baseSnapshotIdentityStillIntact,
@@ -359,8 +359,8 @@ export class ResponseStatePersistWriter {
         }
 
         // Full bounded snapshot write / compaction.
-        const selected = selectSnapshotEntriesWithIds(states, snapshotTotalBytes, residentEntryMaxBytes);
-        const payload = snapshotPayload(selected.entries);
+        const selected = assembleSnapshot(states, snapshotTotalBytes, residentEntryMaxBytes);
+        const payload = selected.payload;
         named = spillFilesOf(selected.ids, states);
         const payloadBytes = payload.byteLength;
         const payloadDigest = Bun.hash(payload).toString(36);
