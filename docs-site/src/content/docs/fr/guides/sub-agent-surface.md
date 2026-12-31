@@ -23,8 +23,7 @@ Choisissez le mode pour les **nouvelles sessions**. Les sessions existantes cons
 
 En **v2**, l'option facultative **Garder ChatGPT sur v1** (`keepNativeChatGptOnV1`) laisse Sol/Terra
 sur la surface v1 afin qu'ils puissent encore lancer Grok ou Claude. Les parents natifs ChatGPT
-chiffrent les corps `NEW_TASK` v2 ; les modèles routés ne peuvent pas les lire. Les parents routés
-restent sur v2, où les tâches enfants sont en texte clair. C'est un interrupteur *à l'intérieur*
+chiffrent les corps `NEW_TASK` v2 ; les modèles routés ne peuvent pas les lire. Les parents routés utilisent la v2 par défaut. Si un fournisseur Responses tiers génère des tâches chiffrées que le sous-agent ne peut pas lire, choisissez la v1 pour ce parent. C'est un interrupteur *à l'intérieur*
 de v2, distinct du mode `v2-plaintext`. CLI : `ocx v2 mode v2` puis `ocx v2 keep-native-v1 on`.
 
 :::tip[Pas sûr ?]
@@ -34,7 +33,7 @@ uniquement lorsque vous souhaitez spécifiquement son modèle de session le plus
 
 ## Comment ça marche
 
-Le mode sélectionné contrôle le champ `multi_agent_version` dans chaque entrée de catalogue Codex lit :
+Le mode choisi détermine la valeur de `multi_agent_version` pour les modèles sans réglage individuel dans `multiAgentModeByModel`.
 
 - **v1** inscrit `multi_agent_version = "v1"` sur chaque modèle.
 - **base** restaure les paramètres en amont. Les entrées sans valeur explicite suivent l’indicateur de fonctionnalité natif `multi_agent_v2`.
@@ -43,9 +42,9 @@ Le mode sélectionné contrôle le champ `multi_agent_version` dans chaque entr�
 opencodex applique cela comme passe finale à la fois au catalogue `/v1/models` en direct et au catalogue synchronisé
 sur le disque. C'est pourquoi un changement de mode affecte de manière cohérente les sessions App, CLI et TUI nouvellement créées.
 
-Pour une liste v2, l'éligibilité a trois états : une entrée estampillée `"v2"`, explicitement définie sur `null`, ou
-sans champ `multi_agent_version` est admissible. Une valeur explicite `"v1"` est exclue, car elle indique
-que le modèle appartient à l’autre surface de collaboration.
+Un agent v2 peut confier une tâche à un modèle dont le champ `multi_agent_version` vaut `"v1"` ou
+`null`, ou dont ce champ est absent. Ce sous-agent peut terminer la tâche. Seul un modèle marqué
+`"v2"` peut la déléguer à son tour. En v2, Codex ignore les entrées marquées `"disabled"`.
 
 ## Modèles annoncés par `spawn_agent`
 
@@ -202,7 +201,7 @@ canoniques pour les tâches chiffrées.
 
 ### GUI
 
-- **Tableau de bord** → première cellule statistique : choisissez **v1**, **base** ou **v2**.
+- **Tableau de bord** → choisissez **v1**, **base** ou **v2**. Si **v2-plaintext** est disponible, son activation exige une confirmation.
 - **Modèles** → contrôle segmenté de la rangée supérieure : choisissez le même mode global.
 - **Modèles** → **Garder ChatGPT sur v1** : activez cette option uniquement lorsque le mode global est **v2**. Elle est ignorée en **v1** et **base**.
 - **Tableau de bord** → **Délégation de sous-agent** : définissez les conseils model/effort et l'activation explicite natif par défaut.
@@ -278,8 +277,9 @@ un décompte partiel positif avant de passer un dépassement de modèle ou d'eff
 
 ### Pourquoi un modèle configuré manque-t-il dans la liste v2 ?
 
-Il peut être masqué par le sélecteur, en dehors de la limite d'affichage de 16 modèles, absent du catalogue ou épinglé
-à la v1. Une valeur de surface `"v2"`, `null` ou absente est admissible ; une valeur explicite `"v1"` ne l’est pas.
+Vérifiez que le modèle figure au catalogue, apparaît dans le sélecteur et fait partie des 16 premières
+entrées admissibles par ordre de priorité. En v2, `"disabled"` exclut le modèle. Avec `"v1"`, il reste
+disponible sans pouvoir déléguer à son tour.
 
 ### Pourquoi `spawn_agent` liste-t-il des modèles que je n'ai pas mis en avant ?
 

@@ -31,8 +31,7 @@ daha yeni oturum modelini özellikle istediğinizde **v2**'ye zorlayın.
 
 ## Nasıl çalışır?
 
-Seçilen mod, Codex'in okuduğu her katalog girdisindeki `multi_agent_version`
-alanını denetler:
+`multiAgentModeByModel` içinde ayrı ayarı olmayan modellerin `multi_agent_version` alanını seçilen mod belirler.
 
 - **v1**, her modele `multi_agent_version = "v1"` damgalar.
 - **base**, yukarı akış sabitlemelerini geri yükler. Sabitlenmemiş girdiler
@@ -43,10 +42,9 @@ opencodex bunu hem canlı `/v1/models` kataloğuna hem de diske senkronize edile
 kataloğa son geçiş olarak uygular. Bir mod değişikliğinin yeni oluşturulan App,
 CLI ve TUI oturumlarını tutarlı bir şekilde etkilemesinin nedeni budur.
 
-Bir v2 kadrosu için uygunluğun üç durumu vardır: `"v2"` damgalı, açıkça `null`
-olarak ayarlanmış veya `multi_agent_version` alanı olmayan bir girdi uygundur.
-Gerçek bir `"v1"` sabitlemesi hariç tutulur çünkü modelin diğer işbirliği
-yüzeyine ait olduğunu belirtir.
+Bir v2 üst ajanı, `multi_agent_version` değeri `"v1"` veya `null` olan ya da bu alanı içermeyen
+bir modele görev verebilir. Bu modeller görevi tamamlayabilir. Yalnızca `"v2"` olan bir model
+görevi başka bir ajana devredebilir. Codex v2'de `"disabled"` olanları atlar.
 
 ## `spawn_agent` hangi modelleri sunar?
 
@@ -224,8 +222,7 @@ için yalnızca kurallı yerel ChatGPT hedeflerini değerlendirmeye devam eder.
 
 ### GUI
 
-- **Kontrol Paneli** → ilk istatistik hücresi: **v1**, **base** veya **v2**'yi
-  seçin.
+- **Kontrol Paneli** üzerinden **v1**, **base** veya **v2** seçin. **v2-plaintext** seçeneği sunuluyorsa etkinleştirmek için onay gerekir.
 - **Modeller** → üst satır bölümlenmiş kontrol: aynı küresel modu seçin.
 - **Kontrol Paneli** → **Alt ajan yetkilendirmesi**: rehberlik modelini/çabasını
   ve yerel varsayılan katılımını ayarlayın.
@@ -298,9 +295,9 @@ sayıya ayarlayan bir spawn kullanın.
 
 ### Yapılandırılmış bir model neden v2 kadrosunda eksik?
 
-Seçicide gizlenmiş olabilir, 16 modelli görüntüleme sınırının dışında olabilir,
-katalogda eksik olabilir veya v1'e sabitlenmiş olabilir. Bir `"v2"`, `null` veya
-bulunmayan arayüz değeri uygundur; gerçek bir `"v1"` sabitlemesi uygun değildir.
+Modelin katalogda yer aldığını, seçicide göründüğünü ve öncelik sırasına göre ilk 16 uygun model
+arasında olduğunu doğrulayın. v2'de `"disabled"` modeli dışarıda bırakır. `"v1"` olan bir model
+görevi başkasına devretmeden çalışabilir.
 
 ### `spawn_agent` neden öne çıkarmadığım modelleri listeliyor?
 

@@ -65,7 +65,7 @@ Trois configurations restent possibles, ce qui éclaire la forme de l'échec :
 | Topologie | v1 | v2 |
 | --- | --- | --- |
 | Parent ChatGPT vers enfant routé | fonctionne | **échoue par défaut** ; voir le relais optionnel ci-dessous |
-| Parent routé vers enfant routé | fonctionne | fonctionne |
+| Parent routé vers enfant routé | fonctionne | selon que le sous-agent peut lire la tâche ou non |
 | Parent ChatGPT vers enfant ChatGPT | fonctionne | fonctionne — le backend peut déchiffrer ce qu'il a produit |
 
 Le backend peut toujours lire son propre texte chiffré. Seul le franchissement
@@ -128,8 +128,7 @@ devraient les essayer :
    Sol et Terra sur la surface v1 pour qu'ils puissent toujours lancer Grok ou
    Claude, tandis que les parents routés utilisent v2. C'est la solution la
    plus proche d'une combinaison des deux.
-2. **Delegate within one provider.** Un parent routé lançant un enfant routé
-   transmet du texte clair en v2 et fonctionne normalement.
+2. **Vérifiez la route du parent.** Un fournisseur Responses tiers peut envoyer une tâche chiffrée illisible pour le sous-agent. Sélectionnez v1 pour ce parent avec `ocx v2 model-mode <modèle> v1`.
 3. **Trust a direct key-auth Responses relay.** Un fournisseur explicitement
    marqué `allowEncryptedV2AgentTasks: true` reçoit la charge opaque au lieu
    de l'erreur 400. Réservez ce réglage aux destinations dont vous savez

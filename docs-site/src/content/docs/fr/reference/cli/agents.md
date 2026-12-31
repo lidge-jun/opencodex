@@ -29,19 +29,21 @@ qu'elle a déclenchée (`codexWebSearch` avec `--json`, une ligne `Codex config:
 sinon) et renvoie vers `ocx sync` quand elle n'a pas pu avoir lieu. L'option fonctionne aussi
 pour `vision`.
 
-### `ocx v2 <status|on|off|mode <v1|default|v2|v2-plaintext>|threads <n>|mode-hint <text|--clear>>`
+### `ocx v2 <status|on|off|mode <v1|default|v2|v2-plaintext>|model-mode <model> <v1|v2|v2-plaintext|default>|keep-native-v1 <on|off>|threads <n>|mode-hint <text|--clear>>`
 
 Gérez l'indicateur de fonctionnalité Codex `multi_agent_v2` et le mode surface multi-agents.
 
 | Sous-commande | Actions |
 | --- | --- |
 | `status` (par défaut) | Signalez l’indicateur v2 actuel, le mode multi-agent et la concurrence des threads. |
-| `on` | Activez la fonctionnalité `multi_agent_v2` et resynchronisez le catalogue. |
+| `on` | Active `multi_agent_v2` et resynchronise le catalogue. Refusé en mode v2 hybride, en mode `v2-plaintext` ou si un modèle a une entrée `v1`. |
 | `off` | Désactivez la fonctionnalité `multi_agent_v2` et resynchronisez le catalogue. |
-| `mode v1` | Forcez tous les modèles à v1, désactivez la v2 native et préservez la limite de threads actifs. |
+| `mode v1` | Choisit v1 par défaut, désactive le forçage global de V2 et conserve la limite de fils. |
 | `mode default` | Respecter les axes de surface du modèle en amont. |
-| `mode v2` | Forcez tous les modèles à v2, activez la v2 native et préservez la limite de threads actifs. |
+| `mode v2` | Sélectionne v2 par défaut et conserve la limite de fils. Active le forçage global de V2 uniquement si `keep-native-v1` est désactivé et si aucun modèle n’a d’entrée `v1`. Sinon, le désactive et utilise les réglages du catalogue. |
 | `mode v2-plaintext --acknowledge-plaintext-agent-messages` | Sélectionnez V2 pour les nouvelles sessions et activez les tâches en clair admissibles sans priorité V2 globale. |
+| `model-mode <model> v1\|v2\|v2-plaintext\|default` | Définit le mode pour cet identifiant du catalogue. `default` supprime son entrée. Pour choisir `v1` en mode de base, désactivez d’abord le forçage global avec `ocx v2 off`. Pour activer `v2-plaintext`, ajoutez `--acknowledge-plaintext-agent-messages`. |
+| `keep-native-v1 on\|off` | Définit v1 par défaut pour les modèles natifs de ChatGPT et v2 pour les modèles routés en mode v2. Les entrées individuelles restent prioritaires. |
 | `threads <n>` | Définissez la limite de thread v1/v2 active sur un nombre entier d'au moins 1. |
 | `mode-hint <text>` | Définissez l’indice de délégation proactive (mode Ultra) pour chaque modèle et effort. |
 | `mode-hint --clear` | Supprimez l'indice pour que la politique dérivée de l'effort (ultra = proactive) reprenne. |

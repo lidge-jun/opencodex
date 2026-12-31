@@ -31,7 +31,7 @@ komut tetiklediği Codex tarafı yazmayı bildirir (`--json` içinde `codexWebSe
 halde son satırda `Codex config:`) ve yazma yapılamadığında `ocx sync` adresini gösterir.
 Bayrak `vision` için de çalışır.
 
-### `ocx v2 <status|on|off|mode <v1|default|v2|v2-plaintext>|keep-native-v1 <on|off>|threads <n>|mode-hint <text|--clear>>`
+### `ocx v2 <status|on|off|mode <v1|default|v2|v2-plaintext>|model-mode <model> <v1|v2|v2-plaintext|default>|keep-native-v1 <on|off>|threads <n>|mode-hint <text|--clear>>`
 
 Codex `multi_agent_v2` özellik bayrağını ve dört durumlu çoklu ajan yüzey modunu
 yönetin.
@@ -39,12 +39,13 @@ yönetin.
 | Alt komut | Eylem |
 | --- | --- |
 | `status` (varsayılan) | Geçerli v2 bayrağını, çoklu ajan modunu ve iş parçacığı eşzamanlılığını bildirin. |
-| `on` | `multi_agent_v2` özelliğini etkinleştirin ve kataloğu yeniden senkronize edin. |
+| `on` | `multi_agent_v2` özelliğini açar ve kataloğu eşitler. Karma v2 veya `v2-plaintext` modunda ya da herhangi bir modele özel `v1` kaydı varsa komut reddedilir. |
 | `off` | `multi_agent_v2` özelliğini devre dışı bırakın ve kataloğu yeniden senkronize edin. |
-| `mode v1` | Tüm modelleri v1'e zorlayın, yerel v2'yi devre dışı bırakın ve aktif iş parçacığı sınırını koruyun. |
+| `mode v1` | Varsayılanı v1 yapar, genel V2 zorlamasını kapatır ve iş parçacığı sınırını korur. |
 | `mode default` | Yukarı akış model yüzeyi sabitlemelerine saygı gösterin. |
-| `mode v2` | İş parçacığı sınırını koruyarak modelleri v2 yapın. `keep-native-v1` kapalıysa genel yerel v2 etkinleşir; açıksa genel zorlama kapatılır ve katalog sabitlemeleri kullanılır. |
-| `keep-native-v1 on\|off` | `mode v2` içinde ChatGPT yerel modellerini v1, yönlendirilen modelleri v2 üzerinde tutun. Etkinleştirme katalog eşitlemesinden önce genel V2 zorlamasını kapatır. |
+| `mode v2` | Varsayılanı v2 yapar ve iş parçacığı sınırını korur. Yalnızca `keep-native-v1` kapalıysa ve modele özel `v1` kaydı yoksa genel V2 zorlamasını açar. Aksi durumda zorlamayı kapatıp katalog ayarlarını kullanır. |
+| `model-mode <model> v1\|v2\|v2-plaintext\|default` | Katalog kimliğine göre mod seçer. `default` bu kaydı kaldırır. Temel modda `v1` seçmeden önce `ocx v2 off` ile genel zorlamayı kapatın. `v2-plaintext` için `--acknowledge-plaintext-agent-messages` gerekir. |
+| `keep-native-v1 on\|off` | v2 modunda yerel ChatGPT modelleri için v1, yönlendirilen modeller için v2 varsayılan olur. Modele özel ayarlar önceliklidir. |
 | `mode v2-plaintext --acknowledge-plaintext-agent-messages` | Yeni oturumlar için V2 seçer ve genel zorlamayı kapalı tutarak uygun görevleri düz metin iletir. Giriş için `--acknowledge-plaintext-agent-messages` gerekir. |
 | `threads <n>` | Aktif v1/v2 iş parçacığı sınırını en az 1 olan bir tamsayıya ayarlayın. |
 | `mode-hint <text>` | Her model ve çaba için Proaktif yetkilendirme ipucunu (Ultra modu) ayarlayın. |

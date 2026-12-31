@@ -24,20 +24,21 @@ Codex 整合會把 `web_search = "disabled"` 寫入 `~/.codex/config.toml`，這
 指令會回報由此觸發的 Codex 端寫入（`--json` 中的 `codexWebSearch`，否則為結尾的
 `Codex config:` 行），並在無法寫入時提示 `ocx sync`。該旗標對 `vision` 同樣有效。
 
-### `ocx v2 <status|on|off|mode <v1|default|v2|v2-plaintext>|threads <n>>`
+### `ocx v2 <status|on|off|mode <v1|default|v2|v2-plaintext>|model-mode <model> <v1|v2|v2-plaintext|default>|keep-native-v1 <on|off>|threads <n>|mode-hint <text|--clear>>`
 
 管理 Codex 的 `multi_agent_v2` 功能旗標與四態多代理介面模式。
 
 | 子指令 | 動作 |
 | --- | --- |
 | `status`（預設） | 回報目前 v2 旗標、多代理模式與執行緒並行數。 |
-| `on` | 啟用 `multi_agent_v2` 功能並重新同步目錄；`v2-plaintext` 或混合 pin 生效時會拒絕，因為全域強制會蓋過目錄 pin。 |
+| `on` | 啟用 `multi_agent_v2` 並重新同步目錄。使用混合 v2 模式、`v2-plaintext` 模式，或有任何模型個別指定 `v1` 時，系統會拒絕此命令。 |
 | `off` | 停用 `multi_agent_v2` 功能並重新同步目錄。 |
-| `mode v1` | 將所有模型強制為 v1、停用原生 v2，並保留現用執行緒上限。 |
+| `mode v1` | 預設使用 v1，關閉全域 V2 強制並保留執行緒上限。 |
 | `mode default` | 遵循上游模型介面 pin。 |
-| `mode v2` | 將所有模型設為 v2 並保留執行緒上限；`keep-native-v1` 關閉時啟用全域原生 v2，開啟時關閉全域強制並使用目錄 pin。 |
+| `mode v2` | 預設使用 v2 並保留執行緒上限。只有在 `keep-native-v1` 關閉且沒有任何模型個別指定 `v1` 時，才啟用全域 V2 強制。否則會關閉全域強制並採用目錄設定。 |
 | `mode v2-plaintext --acknowledge-plaintext-agent-messages` | 為新工作階段選擇 V2、關閉全域強制，並以明文傳遞符合條件的工作。進入需要 `--acknowledge-plaintext-agent-messages`。 |
-| `keep-native-v1 on\|off` | 在 `mode v2` 下讓原生 ChatGPT 使用 v1、路由模型使用 v2；啟用時關閉全域 V2 強制。 |
+| `model-mode <model> v1\|v2\|v2-plaintext\|default` | 依目錄 ID 指定模式。`default` 刪除該筆設定。在 base 模式下，先用 `ocx v2 off` 關閉全域強制，再指定 `v1`。啟用 `v2-plaintext` 時需要 `--acknowledge-plaintext-agent-messages`。 |
+| `keep-native-v1 on\|off` | 在 v2 模式下，原生 ChatGPT 模型預設使用 v1，路由模型預設使用 v2。個別設定優先。 |
 | `mode-hint <text>` | 為所有模型與推理強度設定主動委派提示。 |
 | `mode-hint --clear` | 移除提示，恢復依推理強度決定的策略。 |
 | `threads <n>` | 將現用 v1/v2 執行緒上限設為不小於 1 的整數。 |

@@ -57,7 +57,7 @@ La comparación de estas tres combinaciones muestra dónde aparece el límite:
 | Combinación | v1 | v2 |
 | --- | --- | --- |
 | Agente ChatGPT a subagente enrutado | funciona | **falla de forma predeterminada**; excepciones: `keepNativeChatGptOnV1` conserva el agente nativo en v1, un destino autorizado usa `allowEncryptedV2AgentTasks: true` o la recuperación experimental `agentTaskRecovery` recupera la tarea |
-| Agente enrutado a subagente enrutado | funciona | funciona |
+| Agente enrutado a subagente enrutado | funciona | depende de si el subagente puede leer la tarea |
 | Agente ChatGPT a subagente ChatGPT | funciona | funciona: el backend puede descifrar lo que generó |
 
 El backend puede leer su propio texto cifrado. El problema aparece al cruzar hacia otro proveedor.
@@ -105,7 +105,7 @@ Las asignaciones del catálogo se aplican a las sesiones **nuevas** de Codex; el
 Además de `v2-plaintext`, hay cuatro opciones:
 
 1. **Mantener ChatGPT en v1.** Dentro de v2, `keepNativeChatGptOnV1` conserva Sol y Terra en v1 para que puedan crear subagentes Grok o Claude; los agentes principales enrutados utilizan v2.
-2. **Delegar dentro del mismo proveedor.** Un agente enrutado que crea otro subagente enrutado utiliza texto sin cifrar en v2 y funciona normalmente.
+2. **Compruebe la ruta del agente principal.** Un proveedor de Responses de terceros puede enviar una tarea cifrada que el subagente no pueda leer. Asigne v1 a ese agente principal con `ocx v2 model-mode <modelo> v1`.
 3. **Confiar en un relay directo de Responses con clave API.** Un proveedor marcado explícitamente con `allowEncryptedV2AgentTasks: true` recibe la carga opaca en lugar de HTTP 400. Utilícelo únicamente con un destino que sepa que puede procesarla.
 4. **Activar `agentTaskRecovery`.** Es experimental y está desactivado de forma predeterminada. Recupera los elementos cifrados ilegibles `NEW_TASK`, `MESSAGE`, `FOLLOWUP_TASK` y `FINAL_ANSWER` mediante el backend de ChatGPT, con consumo de cuota, latencia y dependencia de un comportamiento no documentado. La recuperación de Combo sigue limitada a los turnos de subagentes creados; los fragmentos de tokens divididos no son compatibles.
 

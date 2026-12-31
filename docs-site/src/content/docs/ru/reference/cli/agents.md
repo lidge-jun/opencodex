@@ -30,19 +30,20 @@ ocx agent sidecar web --enabled off
 иначе завершающая строка `Codex config:`) и предлагает `ocx sync`, если запись не
 удалась. Флаг работает и для `vision`.
 
-### `ocx v2 <status|on|off|mode <v1|default|v2|v2-plaintext>|threads <n>>`
+### `ocx v2 <status|on|off|mode <v1|default|v2|v2-plaintext>|model-mode <model> <v1|v2|v2-plaintext|default>|keep-native-v1 <on|off>|threads <n>|mode-hint <text|--clear>>`
 
 Управляйте feature flag'ом Codex `multi_agent_v2` и четырёхсостоянием multi-agent surface mode.
 
 | Подкоманда | Действие |
 | --- | --- |
 | `status` (default) | Показать текущий v2 flag, multi-agent mode и thread concurrency. |
-| `on` | Включить feature `multi_agent_v2` и пересинхронизировать каталог. |
+| `on` | Включает `multi_agent_v2` и синхронизирует каталог. Команда отклоняется в гибридном режиме v2, в режиме `v2-plaintext` или при наличии любой записи `v1` для отдельной модели. |
 | `off` | Выключить `multi_agent_v2` и пересинхронизировать каталог. |
-| `mode v1` | Принудительно перевести все модели на v1, отключить native v2 и сохранить текущий thread limit. |
+| `mode v1` | Выбирает v1 по умолчанию, отключает принудительный режим V2 и сохраняет лимит потоков. |
 | `mode default` | Уважать upstream pin'ы surface у моделей. |
-| `mode v2` | Выбрать v2 для моделей и сохранить thread limit. При выключенном `keep-native-v1` включается глобальный native v2; при включённом глобальное принуждение отключается и используются pin'ы каталога. |
-| `keep-native-v1 on\|off` | В режиме v2 оставить нативные модели ChatGPT на v1, а маршрутизируемые — на v2; включение отключает глобальное принуждение V2 перед синхронизацией каталога. |
+| `mode v2` | Выбирает v2 по умолчанию и сохраняет лимит потоков. Включает принудительный режим V2 только при выключенном `keep-native-v1` и отсутствии записей `v1` для отдельных моделей. Иначе отключает его и использует настройки каталога. |
+| `model-mode <model> v1\|v2\|v2-plaintext\|default` | Задаёт режим по идентификатору каталога. Значение `default` удаляет запись. В базовом режиме перед выбором `v1` отключите принудительный режим командой `ocx v2 off`. Для активации `v2-plaintext` нужен флаг `--acknowledge-plaintext-agent-messages`. |
+| `keep-native-v1 on\|off` | В режиме v2 задаёт по умолчанию v1 для собственных моделей ChatGPT и v2 для маршрутизируемых. Индивидуальные настройки имеют приоритет. |
 | `mode-hint <text>` | Задать подсказку проактивного делегирования для всех моделей и уровней effort. |
 | `mode-hint --clear` | Удалить подсказку и вернуть политику, зависящую от effort. |
 | `mode v2-plaintext --acknowledge-plaintext-agent-messages` | Выбирает V2 для новых сессий и передаёт подходящие задачи открытым текстом без глобального принуждения. Для включения нужен `--acknowledge-plaintext-agent-messages`. |

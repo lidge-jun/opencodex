@@ -24,20 +24,21 @@ Codex 集成会把 `web_search = "disabled"` 写入 `~/.codex/config.toml`，这
 命令会报告由此触发的 Codex 侧写入（`--json` 中的 `codexWebSearch`，否则为末尾的
 `Codex config:` 行），并在无法写入时提示 `ocx sync`。该标志对 `vision` 同样有效。
 
-### `ocx v2 <status|on|off|mode <v1|default|v2|v2-plaintext>|keep-native-v1 <on|off>|threads <n>|mode-hint <text|--clear>>`
+### `ocx v2 <status|on|off|mode <v1|default|v2|v2-plaintext>|model-mode <model> <v1|v2|v2-plaintext|default>|keep-native-v1 <on|off>|threads <n>|mode-hint <text|--clear>>`
 
 管理 Codex 的 `multi_agent_v2` 功能标志和四态多代理 surface 模式。
 
 | 子命令 | 动作 |
 | --- | --- |
 | `status`（默认） | 报告当前的 v2 标志、多代理模式和线程并发数。 |
-| `on` | 启用 `multi_agent_v2` 功能并重新同步目录。 |
+| `on` | 启用 `multi_agent_v2` 并重新同步目录。混合 v2 模式、`v2-plaintext` 模式或存在任意 `v1` 单独设置时，命令会被拒绝。 |
 | `off` | 禁用 `multi_agent_v2` 功能并重新同步目录。 |
-| `mode v1` | 强制所有模型使用 v1，禁用原生 v2，并保留当前线程上限。 |
+| `mode v1` | 默认使用 v1，关闭全局 V2 强制并保留线程上限。 |
 | `mode default` | 遵循上游模型的 surface 固定配置。 |
-| `mode v2` | 强制模型使用 v2 并保留线程上限。关闭 `keep-native-v1` 时启用全局原生 v2；开启时关闭全局强制并使用目录固定值。 |
+| `mode v2` | 默认使用 v2 并保留线程上限。仅当 `keep-native-v1` 关闭且没有任何模型单独指定 `v1` 时，才启用全局 V2 强制。否则关闭全局强制并使用目录设置。 |
 | `mode v2-plaintext --acknowledge-plaintext-agent-messages` | 为新会话选择 V2，关闭全局强制，并以明文传递符合条件的任务。进入需要 `--acknowledge-plaintext-agent-messages`。 |
-| `keep-native-v1 on\|off` | 在 `mode v2` 下让 ChatGPT 原生模型保持 v1、路由模型使用 v2；开启时先关闭全局 V2 强制，再同步目录。 |
+| `model-mode <model> v1\|v2\|v2-plaintext\|default` | 按目录 ID 指定模式。`default` 删除该项设置。在 base 模式下，先用 `ocx v2 off` 关闭全局强制，再指定 `v1`。启用 `v2-plaintext` 时需要 `--acknowledge-plaintext-agent-messages`。 |
+| `keep-native-v1 on\|off` | 在 v2 模式下，ChatGPT 原生模型默认使用 v1，路由模型默认使用 v2。单独设置优先。 |
 | `threads <n>` | 将当前 v1/v2 线程上限设为一个至少为 1 的整数。 |
 | `mode-hint <text>` | 为所有模型和 effort 设置主动委派提示（Ultra mode）。 |
 | `mode-hint --clear` | 移除提示，恢复由 effort 决定的策略（ultra 为主动委派）。 |

@@ -24,7 +24,7 @@ description: 控制 Codex 如何在所有模型上生成和管理子代理。
 
 ## 工作原理
 
-所选模式会控制 Codex 读取的每个目录条目中的 `multi_agent_version` 字段：
+对于在 `multiAgentModeByModel` 中没有单独设置的模型，所选模式决定目录中的 `multi_agent_version` 值。
 
 - **v1** 会把所有模型的 `multi_agent_version` 设为 `"v1"`。
 - **base** 会恢复上游固定值。未固定的条目会遵循原生 `multi_agent_v2` 功能开关。
@@ -33,7 +33,7 @@ description: 控制 Codex 如何在所有模型上生成和管理子代理。
 
 opencodex 会把这一点作为最后一步同时应用到实时的 `/v1/models` 目录和同步到磁盘的目录。因此，模式更改会一致影响新建的 App、CLI 和 TUI 会话。
 
-对于 v2 roster，资格有三种状态：标记为 `"v2"` 的条目、显式设为 `null` 的条目，或者没有 `multi_agent_version` 字段的条目。真正的 `"v1"` 固定值会被排除，因为它说明该模型属于另一种协作界面。
+v2 主代理可以把任务交给 `multi_agent_version` 为 `"v1"`、`null` 或缺少该字段的模型。这些子代理可以完成任务，只有标为 `"v2"` 的模型才能继续委派。v2 会跳过标为 `"disabled"` 的模型。
 
 ## `spawn_agent` 列出哪些模型
 
@@ -132,7 +132,7 @@ opencodex 会安全失败，而不是转发空任务或不可读任务：
 
 ### GUI
 
-- **Dashboard** → 第一个状态单元：选择 **v1**、**base** 或 **v2**。
+- 在 **Dashboard** 中选择 **v1**、**base** 或 **v2**。如果支持 **v2-plaintext**，启用前需要确认。
 - **Models** → 顶部一行的分段控件：选择相同的全局模式。
 - **Dashboard** → **Sub-agent delegation**：设置指引模型/effort，以及原生默认值启用项。
 - **Subagents**：选择并排序 roster，并配置全局 fallback chain。
@@ -199,7 +199,7 @@ curl -X PUT http://localhost:10100/api/injection-model \
 
 ### 为什么配置的模型没有出现在 v2 roster 中？
 
-它可能在 picker 中被隐藏、超出了 16 个模型的显示上限、从目录中缺失，或者被固定到 v1。`"v2"`、`null` 或缺失的界面值都可以；真正的 `"v1"` 固定值不可以。
+请检查模型是否在目录中、是否在选择器中可见，以及按优先级是否排在符合条件的前 16 个模型之内。v2 会排除标为 `"disabled"` 的模型。标为 `"v1"` 的子代理仍可执行任务，但无法继续委派。
 
 ### 为什么 `spawn_agent` 列出了我没有设置的模型？
 
