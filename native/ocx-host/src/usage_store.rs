@@ -90,16 +90,15 @@ impl GapState {
         sink: &mut impl FnMut(&str, &str, UsageKind) -> Result<(), String>,
         request: Option<(&str, &str, UsageKind)>,
         last_queued: bool,
+        queue_empty: impl Fn() -> bool,
     ) -> Result<(), String> {
         if let Some((id, line, kind)) = request {
             if let Err(err) = sink(id, line, kind) {
                 if *self != Self::Persisted {
                     let first_loss = *self == Self::Clean;
-                    *self = Self::Pending;
-                    if (first_loss || last_queued || kind == UsageKind::ZeroSend)
-                        && sink("gap", PERSISTENCE_GAP, UsageKind::Gap).is_ok()
-                    {
-                        *self = Self::Persisted;
+                    if first_loss || last_queued || kind == UsageKind::ZeroSend {
+                        let final_loss = first_loss && last_queued && kind == UsageKind::Accounting;
+                        let _ = self.append_marker(sink, || final_loss && queue_empty());
                     }
                 }
                 return Err(err);
@@ -111,11 +110,21 @@ impl GapState {
             return Ok(());
         }
 
+        self.append_marker(sink, || request.is_none())
+    }
+
+    fn append_marker(
+        &mut self,
+        sink: &mut impl FnMut(&str, &str, UsageKind) -> Result<(), String>,
+        may_retry: impl Fn() -> bool,
+    ) -> Result<(), String> {
         *self = Self::Pending;
         let mut result = sink("gap", PERSISTENCE_GAP, UsageKind::Gap);
-        if result.is_err() && request.is_none() {
+        if result.is_err() && may_retry() {
             std::thread::sleep(std::time::Duration::from_millis(25));
-            result = sink("gap", PERSISTENCE_GAP, UsageKind::Gap);
+            if may_retry() {
+                result = sink("gap", PERSISTENCE_GAP, UsageKind::Gap);
+            }
         }
         if result.is_ok() {
             *self = Self::Persisted;
@@ -553,28 +562,46 @@ mod tests {
         use std::sync::mpsc;
         use std::time::Duration;
 
-        let (sent, seen) = mpsc::channel();
-        let writer = crate::state::UsageLogWriter::spawn_with_typed_sink(move |id, line, kind| {
-            sent.send((id.to_owned(), line.to_owned())).unwrap();
-            if kind == super::UsageKind::Accounting {
-                return Err("temporary append failure".to_owned());
+        for marker_failures in 0..=2 {
+            let (sent, seen) = mpsc::channel();
+            let mut attempts = 0;
+            let writer =
+                crate::state::UsageLogWriter::spawn_with_typed_sink(move |id, line, kind| {
+                    let saved = kind == super::UsageKind::Gap && {
+                        attempts += 1;
+                        attempts > marker_failures
+                    };
+                    sent.send((id.to_owned(), line.to_owned(), saved)).unwrap();
+                    if saved {
+                        Ok(())
+                    } else {
+                        Err("temporary append failure".to_owned())
+                    }
+                });
+            writer.enqueue_line("lost".into(), "{}".into());
+            assert!(writer.flush_bounded(Duration::from_secs(2)));
+            assert_eq!(writer.failures(), 1);
+            drop(writer);
+            let calls: Vec<_> = seen.try_iter().collect();
+            assert_eq!(calls[0].0, "lost");
+            assert_eq!(calls.len(), if marker_failures == 0 { 2 } else { 3 });
+            for (id, marker, _) in &calls[1..] {
+                assert_eq!(id, "gap");
+                assert_eq!(marker, super::PERSISTENCE_GAP);
             }
-            Ok(())
-        });
-        writer.enqueue_line("lost".into(), "{}".into());
-        assert!(writer.flush_bounded(Duration::from_secs(2)));
-        assert_eq!(writer.failures(), 1);
-        assert_eq!(seen.try_recv().unwrap().0, "lost");
-        let (id, marker) = seen.try_recv().unwrap();
-        assert_eq!(id, "gap");
-        assert_eq!(marker, super::PERSISTENCE_GAP);
-        drop(writer);
-        assert!(seen.try_recv().is_err());
-        let (replayed, skipped) = super::LogStore::default()
-            .read_history(marker.as_bytes(), 0, 4096)
-            .unwrap();
-        assert_eq!((replayed.total_count, skipped), (0, 0));
-        assert!(replayed.persistence_warning);
+            let mut saved = Vec::new();
+            for (_, line, ok) in calls {
+                if ok {
+                    saved.extend_from_slice(line.as_bytes());
+                    saved.push(b'\n');
+                }
+            }
+            let (replayed, skipped) = super::LogStore::default()
+                .read_history(saved.as_slice(), 0, 4096)
+                .unwrap();
+            assert_eq!((replayed.total_count, skipped), (0, 0));
+            assert_eq!(replayed.persistence_warning, marker_failures < 2);
+        }
     }
 
     #[test]

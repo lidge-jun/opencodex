@@ -380,8 +380,13 @@ fn pending_gap_recovers_after_repair_when_only_a_marker_fits() {
     let row = "x".repeat(65);
     for id in ["offline", "repaired", "later"] {
         assert!(
-            gap.append(&mut sink, Some((id, &row, UsageKind::ZeroSend)), false)
-                .is_err()
+            gap.append(
+                &mut sink,
+                Some((id, &row, UsageKind::ZeroSend)),
+                false,
+                || false
+            )
+            .is_err()
         );
     }
     assert_eq!(calls, ["offline", "gap", "repaired", "gap", "later"]);

@@ -89,9 +89,11 @@ already have been refused.
    and check `usage_write_failures()`. A true result means the queue drained,
    even if an append failed. Both HTTP endpoints always read from memory.
    Neither they nor the CLI report the flush result. Check diagnostics for
-   failures and timeouts and reconcile any unconfirmed writes. If a marker
-   fails, the last queued settlement can try to record the gap again. A
-   persistent storage failure can still prevent any warning on restart.
+   failures and timeouts and reconcile any unconfirmed writes. If the first
+   failed accounting row was last in the queue and its marker also fails,
+   the writer waits 25 ms and tries only the marker once more if the queue
+   stays empty. A later settlement can still record a pending gap. Persistent
+   storage failure can prevent any warning on restart.
 3. Request normal shutdown. Confirm all writers have exited and released the
    home before rotating. A bounded shutdown can return while an admitted turn
    or blocked write still holds the home lock in a running process. Let it

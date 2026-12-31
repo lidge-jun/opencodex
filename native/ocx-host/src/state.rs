@@ -318,7 +318,9 @@ impl UsageLogWriter {
                         UsageLine::Gap => (0, None),
                     };
                     let explicit_gap = request.is_none();
-                    if let Err(msg) = gap.append(&mut sink, request, last_queued) {
+                    if let Err(msg) = gap.append(&mut sink, request, last_queued, || {
+                        worker_shared.queue().lines.is_empty()
+                    }) {
                         worker_shared.write_failures.fetch_add(1, Ordering::Relaxed);
                         diagnostics::emit(msg);
                     }
