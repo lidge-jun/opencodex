@@ -1,5 +1,5 @@
 import type { AnthropicInstanceId } from "../../../src/providers/anthropic-instance-id";
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createBoundedFetch } from "../bounded-fetch";
 import { parseResetSessionPairing, type ResetSessionPairing } from "../reset-session-pairing";
 
@@ -173,13 +173,18 @@ export function useAnthropicResetGrants({ apiBase, provider = "anthropic", accou
   const namespace = `${apiBase}\0${provider}`;
   // Entries are stored with the pool namespace that produced them. A render for another
   // namespace treats them as absent, so equal account IDs in A and B never share a row.
-  const [store, setStore] = useState<{ namespace: string; entries: Record<string, AnthropicGrantEntry> }>(
-    () => ({ namespace, entries: {} }),
-  );
+  const identity = enabled ? accountIds.join("\u0000") : "";
+  const eligible = useMemo(() => new Set(identity ? identity.split("\u0000") : []), [identity]);
+  const [store, setStore] = useState(() => ({ namespace, eligible, entries: NO_ENTRIES }));
+  if (store.namespace !== namespace || store.eligible !== eligible) {
+    const entries = store.namespace === namespace
+      ? Object.fromEntries(Object.entries(store.entries).filter(([id]) => eligible.has(id)))
+      : NO_ENTRIES;
+    setStore({ namespace, eligible, entries });
+  }
   const epoch = useRef(0);
   const tokens = useRef(new Map<string, symbol | null>());
   const gate = useRef<{ active: number; waiting: Array<() => void> }>({ active: 0, waiting: [] });
-  const identity = accountIds.join("\u0000");
   useLayoutEffect(() => {
     epoch.current += 1;
     tokens.current.clear();
@@ -193,10 +198,9 @@ export function useAnthropicResetGrants({ apiBase, provider = "anthropic", accou
   }, [namespace]);
 
   const setEntry = useCallback((accountId: string, entry: AnthropicGrantEntry) => {
-    setStore(current => ({
-      namespace,
-      entries: { ...(current.namespace === namespace ? current.entries : {}), [accountId]: entry },
-    }));
+    setStore(current => current.namespace === namespace && current.eligible.has(accountId)
+      ? { ...current, entries: { ...current.entries, [accountId]: entry } }
+      : current);
   }, [namespace]);
 
   const read = useCallback(async (accountId: string, rosterEpoch: number) => {
@@ -233,8 +237,13 @@ export function useAnthropicResetGrants({ apiBase, provider = "anthropic", accou
     }
   }, [apiBase, provider, setEntry]);
 
+  const activeRead = useRef<typeof read | null>(null);
   useLayoutEffect(() => {
-    const eligible = new Set(enabled && identity ? identity.split("\u0000") : []);
+    activeRead.current = read;
+    return () => { activeRead.current = null; };
+  }, [read]);
+
+  useLayoutEffect(() => {
     for (const id of tokens.current.keys()) {
       if (!eligible.has(id)) tokens.current.delete(id);
     }
@@ -251,9 +260,10 @@ export function useAnthropicResetGrants({ apiBase, provider = "anthropic", accou
         void read(id, poolEpoch);
       }
     });
-  }, [enabled, identity, read, setEntry]);
+  }, [eligible, read, setEntry]);
 
   const refresh = useCallback(async (accountId: string, options: { keepSnapshot?: boolean } = {}) => {
+    if (activeRead.current !== read || !tokens.current.has(accountId)) return;
     if (!options.keepSnapshot) setEntry(accountId, { status: "loading" });
     await read(accountId, epoch.current);
   }, [read, setEntry]);

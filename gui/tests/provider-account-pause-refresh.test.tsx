@@ -72,6 +72,8 @@ test("a newer roster read can overtake a saved pause without a failure notice", 
   const started = Promise.withResolvers<void>();
   const first = Promise.withResolvers<Response>();
   const saved = { activeAccountId: "b", accounts: [row("a", false, true), row("b", true)] };
+  const quotaRefreshes: boolean[] = [];
+  fetchProviderQuotas = async refresh => { quotaRefreshes.push(refresh === true); };
   respond = async (_url, init) => {
     if (init?.method === "PUT") return Response.json({ ok: true, activeAccountId: "b", activeAccountChanged: true });
     started.resolve();
@@ -82,12 +84,35 @@ test("a newer roster read can overtake a saved pause without a failure notice", 
     await started.promise;
     respond = async () => Response.json(saved);
     await pools.refreshAccountRosters({ provider: "fixture", kind: "oauth" });
-    first.resolve(Response.json(saved));
+    first.resolve(Response.json({ activeAccountId: "a", accounts: [row("a", true), row("b", false)] }));
     await pause;
   });
   expect(pools.accountLoadStates.fixture).toBe("ready");
+  expect(pools.accountSets.fixture?.activeAccountId).toBe("b");
   expect(pools.accountSets.fixture?.accounts[0]?.paused).toBe(true);
   expect(notices).toEqual([{ key: "codexAuth.pauseSucceeded", ok: true }]);
+  expect(quotaRefreshes).toEqual([true]);
+
+  const resuming = Promise.withResolvers<void>();
+  const late = Promise.withResolvers<Response>();
+  respond = async (_url, init) => {
+    if (init?.method === "PUT") return Response.json({ ok: true, activeAccountId: "a", activeAccountChanged: true });
+    resuming.resolve();
+    return late.promise;
+  };
+  let resume!: Promise<void>;
+  await act(async () => {
+    resume = pools.pauseAccount("fixture", row("a", false, true), false);
+    await resuming.promise;
+  });
+  await act(async () => { root!.render(<Harness apiBase="/other-server" />); });
+  await act(async () => {
+    late.resolve(new Response(null, { status: 503 }));
+    await resume;
+  });
+  expect(pools.accountSets.fixture).toBeUndefined();
+  expect(notices).toEqual([{ key: "codexAuth.pauseSucceeded", ok: true }, { key: "codexAuth.resumeSucceeded", ok: true }]);
+  expect(quotaRefreshes).toEqual([true]);
 });
 
 test("a failed current roster read still reports the saved pause and the read failure", async () => {

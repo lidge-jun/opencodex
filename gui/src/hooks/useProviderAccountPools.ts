@@ -644,8 +644,7 @@ export function useProviderAccountPools(deps: {
   const pauseAccount = async (provider: string, account: OAuthAccount, paused: boolean, mode?: "ifHealthy" | "retry") => {
     const retryAffinityReset = mode === "retry";
     const guarded = !paused && mode === "ifHealthy";
-    const capture = renderCapture;
-    const currentTarget = () => aliveRef.current && mountedRef.current && serverRef.current === serverIdentity && captureIsCurrent(capture);
+    const currentTarget = () => aliveRef.current && mountedRef.current && serverRef.current === serverIdentity && captureIsCurrent(renderCapture);
     // Pausing a shared account also stops the owner row (the Kimi Chat row) from using it: say so first.
     const owner = sharedAccountsOwner(provider);
     if (owner && paused && !retryAffinityReset) {
@@ -669,7 +668,7 @@ export function useProviderAccountPools(deps: {
     let result: { activeAccountId?: string | null; activeAccountChanged?: boolean;
       provider?: string; accountId?: string; paused?: boolean; unchanged?: boolean; reason?: string; code?: string; retryable?: boolean; pauseCommitted?: boolean };
     try {
-      const res = await targetFetch(capture, `${apiBase}/api/oauth/accounts/pause`, {
+      const res = await targetFetch(renderCapture, `${apiBase}/api/oauth/accounts/pause`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ provider, accountId: account.id, paused, ...(guarded ? { ifHealthy: true } : {}), ...(retryAffinityReset ? { retryAffinityReset: true } : {}) }),
@@ -727,14 +726,15 @@ export function useProviderAccountPools(deps: {
     // A selection event can supersede the follow-up read. Only the current read owns the error notice.
     if (!currentTarget()) return;
     notify(guarded && result.unchanged ? t("accountsV2.unchanged", { name: label }) : t(paused ? "codexAuth.pauseSucceeded" : "codexAuth.resumeSucceeded", { email: label }), true);
+    const pending = refreshAccountRosters({ provider, kind: "oauth" });
+    const generation = rosterGenerationRef.current[key];
+    const currentRoster = () => currentTarget() && rosterGenerationRef.current[key] === generation;
     try {
-      const pending = refreshAccountRosters({ provider, kind: "oauth" });
-      const generation = rosterGenerationRef.current[key];
       const refreshed = await pending;
-      if (result.activeAccountChanged) await Promise.all([fetchOauth(), fetchProviderQuotas(true)]);
-      if (!refreshed && currentTarget() && rosterGenerationRef.current[key] === generation) notify(t("pws.accountsLoadFailed"), false);
+      if (result.activeAccountChanged && currentTarget()) await Promise.all([fetchOauth(), fetchProviderQuotas(true)]);
+      if (!refreshed && currentRoster()) notify(t("pws.accountsLoadFailed"), false);
     } catch {
-      if (currentTarget()) notify(t("pws.accountsLoadFailed"), false);
+      if (currentRoster()) notify(t("pws.accountsLoadFailed"), false);
     }
   };
 

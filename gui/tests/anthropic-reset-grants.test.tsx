@@ -62,6 +62,7 @@ test("switching pools rejects stale equal-ID reset reads and sends the selected 
   try {
     await act(async () => { root.render(<PoolHarness provider="anthropic2" />); });
     expect(reads[0]?.provider).toBe("anthropic2");
+    const previous = controller;
     await act(async () => { root.render(<PoolHarness provider="anthropic" />); });
     expect(reads[1]?.provider).toBe("anthropic");
     await act(async () => {
@@ -72,6 +73,8 @@ test("switching pools rejects stale equal-ID reset reads and sends the selected 
       reads[0]!.resolve(Response.json({ ...SNAPSHOT, provider: "anthropic2", atLimit: true }));
       await Promise.resolve();
     });
+    await act(async () => { void previous.refresh("acct-1"); });
+    expect(reads.map(read => read.provider)).toEqual(["anthropic2", "anthropic"]);
     const current = controller.entries["acct-1"];
     expect(current?.status).toBe("ready");
     if (current?.status === "ready") expect(current.snapshot.atLimit).toBe(false);
@@ -161,6 +164,11 @@ test("a pause preserves other grant reads and a resume ignores the pre-pause res
   await act(async () => { removed.resolve(new Response(null, { status: 502 })); });
   expect(ids).toEqual(["acct-1", "acct-2", "acct-2"]);
   expect(harnessController!.entries["acct-2"]?.status).toBe("ready");
+  await render(["acct-1"]);
+  expect(harnessController!.entries["acct-2"]).toBeUndefined();
+  await act(async () => { await harnessController!.refresh("acct-2"); });
+  expect(harnessController!.entries["acct-2"]).toBeUndefined();
+  expect(ids).toEqual(["acct-1", "acct-2", "acct-2"]);
   await act(async () => { root.unmount(); });
 });
 
