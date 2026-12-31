@@ -8,7 +8,7 @@ state behind the default-off `codexWsIncrementalUpload` switch. The process flag
 transport from a Child or Hub client; the transport subscribes to clear its state on disable.
 It implies cross-turn reuse for requests with a resolved data-plane caller principal.
 Unidentified requests, including keyless loopback requests, use one-shot sockets and neither
-send a delta nor retain a prefix. Caller identity comes from admission, never the request body.
+send a delta nor retain a prefix. The planner counts them as `unidentifiedCaller`. Caller identity comes from admission, never the request body.
 Ordinary canonical ChatGPT creates can send only newly
 appended input and the acknowledged response ID when the envelope and full prefix match.
 Previously sent input items must match every field of the adapter-prepared input. Only
