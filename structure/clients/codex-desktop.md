@@ -247,8 +247,11 @@ exhausted ChatGPT account whose user routes turns to other OpenCodex providers. 
 account-wide consent and identity check but no exhaustion observation, and it has no trial
 deadline. Each eligible record is corrected only while `routed-capacity.ts` finds a configured,
 enabled provider other than the native ChatGPT forward provider with a non-exhausted quota report,
-or a route with a resolvable active API key for which OpenCodex has no quota probe. If a report
-exists, its exhaustion result takes precedence. A failed supported quota probe does not count as
+or a route with a resolvable active API key for which OpenCodex has no quota probe. At the Vercel
+AI Gateway registry destination, an absent or display-only credits report leaves the same active-key
+check in force. Desktop uses the resolved destination even when an older saved preset names a different
+adapter or base URL. A spent pass cannot rule out paid usage, and a balance cannot enable a disabled or
+missing key. Other reports take precedence, and other failed supported probes do not count as
 capacity. API routes retain the limits enforced by their upstream provider. Otherwise the
 original record passes. The runtime rechecks capacity every 30 seconds
 and closes bound usage streams when it changes, so the app reads a matching snapshot. A failed
