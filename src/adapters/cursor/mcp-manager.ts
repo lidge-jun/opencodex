@@ -16,7 +16,7 @@ export class McpCatalogLimitError extends Error {
   readonly code = "MCP_CATALOG_LIMIT";
   constructor() { super("Cursor MCP catalog limit exceeded"); this.name = "McpCatalogLimitError"; }
 }
-export class McpPayloadTooLargeError extends Error {
+class McpPayloadTooLargeError extends Error {
   readonly code = "MCP_PAYLOAD_TOO_LARGE";
   constructor(readonly kind: "result" | "resource") { super(`Cursor MCP ${kind} too large`); this.name = "McpPayloadTooLargeError"; }
 }
@@ -34,7 +34,7 @@ function payloadBytes(value: unknown): number {
 }
 
 /** A tool discovered on a connected MCP server, with its opencodex-advertised name. */
-export interface McpToolHandle {
+interface McpToolHandle {
   serverName: string;
   toolName: string;
   /** Name advertised to the Cursor agent (toolPrefix applied). */
@@ -49,7 +49,7 @@ export interface McpCallResult {
   content: Array<{ type: string; text?: string; data?: string; mimeType?: string }>;
 }
 
-export interface McpResourceListing {
+interface McpResourceListing {
   uri: string;
   name?: string;
   description?: string;
@@ -57,14 +57,14 @@ export interface McpResourceListing {
   server: string;
 }
 
-export interface McpResourceContent {
+interface McpResourceContent {
   uri: string;
   mimeType?: string;
   text?: string;
   blob?: Uint8Array;
 }
 
-export interface CursorMcpManagerOptions {
+interface CursorMcpManagerOptions {
   connectTimeoutMs?: number;
   callTimeoutMs?: number;
   /** Test seam: provide a transport factory instead of spawning real processes. */

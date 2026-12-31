@@ -4,6 +4,7 @@ import { dirname } from "node:path";
 import { probeProcessAlive } from "./mutation-guard.mjs";
 import { assertNotRealHomeUnderTest } from "./test-home-guard.mjs";
 import { observeRecordedHolder, startIdentityOf } from "../lib/process-holder.mjs";
+import { retryWindowsTransientFs } from "./windows-fs-retry.mjs";
 
 // The Windows installer runs inside a private kill-on-close Job Object whose only handle lives in
 // its PowerShell supervisor (npm-install-job.ps1). Once that supervisor process is gone, the job is
@@ -28,7 +29,7 @@ function supervisorGone(pid, marker) {
 export function publishWindowsInstallerPid(markerPath, pid, { gone = supervisorGone } = {}) {
   assertNotRealHomeUnderTest(dirname(markerPath));
   if (!Number.isSafeInteger(pid) || pid <= 0) throw Error("invalid installer supervisor pid");
-  const marker = JSON.parse(readFileSync(markerPath, "utf8"));
+  const marker = JSON.parse(retryWindowsTransientFs(() => readFileSync(markerPath, "utf8")));
   if (!marker || typeof marker !== "object" || marker.phase !== "mutating" || marker.terminationUnconfirmed !== true
     || !Number.isSafeInteger(marker.pid) || !Number.isSafeInteger(marker.startedAt) || marker.installerPgid !== undefined) {
     throw Error("update marker is not awaiting an installer");
@@ -44,7 +45,7 @@ export function publishWindowsInstallerPid(markerPath, pid, { gone = supervisorG
     if (!installerStartTime) delete next.installerStartTime;
     writeFileSync(temp, JSON.stringify(next), { flag: "wx", mode: 0o600 });
     created = true;
-    renameSync(temp, markerPath);
+    retryWindowsTransientFs(() => renameSync(temp, markerPath));
     created = false;
   } finally {
     if (created) try { unlinkSync(temp); } catch (error) { if (error.code !== "ENOENT") throw error; }

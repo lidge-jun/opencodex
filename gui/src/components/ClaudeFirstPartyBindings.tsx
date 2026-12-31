@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { IconChevron, IconX } from "../icons";
 import { withStaleSelectOption } from "./shared/model-picker-options";
 import { Notice, Select } from "../ui";
-import { useI18n } from "../i18n/shared";
+import { useI18n } from "../i18n/translation-context";
 import { readJsonOrThrow } from "../fetch-json";
 
 /** The slice of DesktopModel this card needs; the page's full model is compatible. */

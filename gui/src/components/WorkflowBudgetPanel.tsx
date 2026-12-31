@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { createBoundedFetch } from "../bounded-fetch";
 import { clampNumberDraft } from "../clamp-draft";
-import { requireJson } from "../pages/dashboard-shared";
+import { requireJson } from "../pages/dashboard-settings";
 import { Button } from "./ui-v2/button";
 import { HelpTip } from "./shared/HelpDisclosure";
 import { useHelpDisclosure } from "./shared/use-help-disclosure";
@@ -184,7 +184,7 @@ function WorkflowBudgetControls({ apiBase, id }: { apiBase: string; id?: string 
         </SettingRow>;
       })}
     </FrameBody>
-    <FrameFoot className="sticky bottom-0 z-[1] rounded-b-[12px] bg-surface">
+    <FrameFoot className="rounded-b-[12px] bg-surface">
       <span className="mr-auto min-w-0 max-sm:basis-full" aria-live="polite">
         {feedback === "failed" ? <span className="text-danger" role="alert">{t("workflowBudget.saveFailed")}</span>
           : feedback === "saved" ? <span className="text-success" role="status">{t("workflowBudget.saved")}</span>

@@ -86,7 +86,8 @@ The refusal names the home-relative profile and asks the user to restore the com
 or the saved original profile before retrying. The CLI and uninstall surface the same repair message.
 Disconnect records the expected hash before a path-wise write so a retry can verify profiles whose
 restore already finished.
-Antigravity uses the same refusal for a managed settings conflict or a settings file it cannot parse.
+Antigravity uses the same refusal for a managed settings conflict or a settings file it cannot parse,
+including one that is not UTF-8.
 
 `src/cli/uninstall-client-state.ts` disconnects every gateway client with a restore record before
 removing config. The production dependency set supplies the current user and config directory.

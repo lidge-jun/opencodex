@@ -2,11 +2,9 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  ClaudeRemoteWorkspaceRuntimeFactory,
-  RemoteWorkspaceCoordinator,
-  RemoteWorkspaceExecutor,
-} from "../../src/remote-control";
+import { ClaudeRemoteWorkspaceRuntimeFactory } from "../../src/remote-control/workspace-claude-runtime";
+import { RemoteWorkspaceCoordinator } from "../../src/remote-control/workspace-coordinator";
+import { RemoteWorkspaceExecutor } from "../../src/remote-control/workspace-executor";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
 const roots: string[] = [];

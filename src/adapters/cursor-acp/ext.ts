@@ -4,19 +4,19 @@ const MAX_TODOS = 200;
 const MAX_TODO_SESSIONS = 64;
 const MAX_TOOL_SESSIONS = 1024;
 
-export interface CursorTodoEntry {
+interface CursorTodoEntry {
   content: string;
   status: "pending" | "in_progress" | "completed";
   priority: "low" | "medium" | "high";
 }
 
-export interface CursorQuestionOption {
+interface CursorQuestionOption {
   id: string;
   label: string;
   description: string;
 }
 
-export interface CursorQuestion {
+interface CursorQuestion {
   id: string;
   prompt: string;
   options: CursorQuestionOption[];
@@ -196,7 +196,7 @@ export function buildCursorCreatePlanAnswer(choice?: "accept" | "reject"): Recor
   return { outcome: { outcome } };
 }
 
-export type CursorExtRequestOutcome =
+type CursorExtRequestOutcome =
   | { handled: true; response: Record<string, unknown>; todos?: { sessionId?: string; entries: CursorTodoEntry[] } }
   | { handled: false };
 

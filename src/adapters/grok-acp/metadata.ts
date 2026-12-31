@@ -6,19 +6,19 @@ export const GROK_ACP_ACCOUNT_TYPE = "grok-acp-profile" as const;
 /** Identity URL only: the transport is stdio over the local `grok` binary. Never fetched. */
 export const GROK_ACP_IDENTITY_URL = "https://grok.com/build";
 
-export type GrokFamilyProviderId =
+type GrokFamilyProviderId =
   | "grok-acp"
   | "cursor"
   | "grok-legacy-oauth"
   | "xai";
 
-export type GrokFamilyAccountType =
+type GrokFamilyAccountType =
   | "grok-acp-profile"
   | "cursor-oauth"
   | "xai-legacy-oauth"
   | "xai-api-key";
 
-export interface GrokProviderSeparationDescriptor {
+interface GrokProviderSeparationDescriptor {
   readonly id: GrokFamilyProviderId;
   readonly displayName: string;
   readonly accountType: GrokFamilyAccountType;
@@ -65,7 +65,7 @@ export const GROK_FOUR_WAY_PROVIDERS: Readonly<Record<GrokFamilyProviderId, Grok
   },
 } as const;
 
-export interface CursorAcpMigrationMetadata {
+interface CursorAcpMigrationMetadata {
   readonly legacyProviderId: "cursor-acp";
   readonly deprecatedInPhase: "phase3-grok-acp-foundation";
   readonly retainedForCompatibility: true;

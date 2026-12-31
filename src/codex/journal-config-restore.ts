@@ -98,7 +98,7 @@ export function captureJournalConfigFields(content: string, ownership: Ownership
 export type InjectedRootKey = "openai_base_url" | "experimental_realtime_ws_base_url";
 export type InjectedRootHistory = Partial<Record<InjectedRootKey, string[]>>;
 const INJECTED_ROOT_KEYS: readonly InjectedRootKey[] = ["openai_base_url", "experimental_realtime_ws_base_url"];
-export const INJECTED_ROOT_HISTORY_LIMIT = 8;
+const INJECTED_ROOT_HISTORY_LIMIT = 8;
 
 /** Only string arrays for the known keys count; the journal is read from disk. */
 export function parseInjectedRootHistory(recorded: unknown): InjectedRootHistory {

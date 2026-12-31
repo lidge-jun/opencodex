@@ -1,5 +1,5 @@
 import { isValidCodexAccountId, MAIN_CODEX_ACCOUNT_ID } from "./account-id";
-import { DEFAULT_ACCOUNT_PRIORITY, normalizeAccountPriority } from "./pool-rotation";
+import { DEFAULT_ACCOUNT_PRIORITY, normalizeAccountPriority } from "../oauth/pool-kernel";
 import type { OcxConfig } from "../types";
 import { deleteConfigTopLevelKey } from "../config/rebase-provenance";
 import { getEffectiveCodexAutoSwitchThreshold } from "./account-auto-switch";
@@ -76,10 +76,6 @@ export function codexAccountPriorityLookup(config: OcxConfig): (accountId: strin
  */
 export function pinnedCodexAccountId(config: OcxConfig): string | undefined {
   return config.activeCodexAccountPinned;
-}
-
-export function isCodexAccountPinned(config: OcxConfig, accountId: string): boolean {
-  return config.activeCodexAccountPinned === accountId;
 }
 
 export function setCodexAccountPin(config: OcxConfig, accountId: string): void {

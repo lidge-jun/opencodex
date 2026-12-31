@@ -1,18 +1,8 @@
-/** Command Code's System One decision models. */
-import type { ProviderModelDiscoveryFilter } from "./registry/types";
-
-/** The native id fragment every decision model carries. */
-export const COMMAND_CODE_DECISION_MODEL_ID_FRAGMENT = "typesafe/jev";
-/** The same fragment with the slash folded to a dash, as Codex-facing encoded slugs carry it. */
+/** Codex-facing slugs fold the slash in typesafe/jev to a dash. */
 const ENCODED_DECISION_MODEL_ID_FRAGMENT = "typesafe-jev";
 
-/** Discovery admission shared by both Command Code presets: decision rows are not chat rows. */
-export const COMMAND_CODE_DECISION_MODEL_DISCOVERY_FILTER: ProviderModelDiscoveryFilter = {
-  noneOf: [{ path: ["id"], containsAny: [COMMAND_CODE_DECISION_MODEL_ID_FRAGMENT, ENCODED_DECISION_MODEL_ID_FRAGMENT], caseInsensitive: true }],
-};
-
 /** Where Command Code serves the decision models. */
-export const COMMAND_CODE_SYSTEMONE_ENDPOINT = "https://api.commandcode.ai/provider/v1/systemone";
+const COMMAND_CODE_SYSTEMONE_ENDPOINT = "https://api.commandcode.ai/provider/v1/systemone";
 
 /** Command Code's API host, shared by the OAuth (`command-code`) and API-key (`commandcode`) presets. */
 export const COMMAND_CODE_API_HOST = "api.commandcode.ai";

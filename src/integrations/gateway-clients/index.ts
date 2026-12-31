@@ -14,8 +14,6 @@ import { AGY_BIN_ENV, isAgyExecutable, resolveAgyBinary } from "../../adapters/a
 import { clientWriteRefusal } from "../../features/kill-switches";
 
 export type * from "./types";
-export { GATEWAY_PLACEHOLDER_KEY } from "./io";
-
 export const GATEWAY_CLIENTS: Readonly<Record<GatewayClientId, GatewayClientConnector>> = {
   antigravity: ANTIGRAVITY_CONNECTOR,
   agy: AGY_CONNECTOR,
@@ -29,7 +27,7 @@ export function productionGatewayClientContext(): GatewayClientContext {
   return { home: homedir(), platform: process.platform, env: process.env, stateDir: getConfigDir() };
 }
 
-export type GatewayTargetResolution = { ok: true; target: GatewayTarget } | { ok: false; code: "requires-admission-token" | "invalid-model"; message: string };
+type GatewayTargetResolution = { ok: true; target: GatewayTarget } | { ok: false; code: "requires-admission-token" | "invalid-model"; message: string };
 
 /** The URL a local client dials plus a non-secret placeholder key; refuses binds that demand a real credential. */
 export function resolveGatewayTarget(config: Pick<OcxConfig, "hostname" | "unauthenticatedLoopbackListener">, port: number, model?: string): GatewayTargetResolution {
@@ -78,7 +76,7 @@ function publicGatewayStatus(status: GatewayClientSafetyStatus, ctx: GatewayClie
   };
 }
 
-export type GatewayActionOutcome =
+type GatewayActionOutcome =
   | (GatewayClientResult & { id: GatewayClientId; action: "connect" | "disconnect"; status: GatewayClientStatus })
   | { ok: false; id: GatewayClientId; action: "connect"; code: "requires-admission-token" | "invalid-model"; message: string };
 

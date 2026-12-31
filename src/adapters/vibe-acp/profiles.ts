@@ -4,8 +4,7 @@
  * `VIBE_HOME` directory under `<homedir>/.vibe/opencodex-acp-profiles/<name>` with isolated XDG
  * subdirectories, keeping its sign-in state separate from `~/.vibe` and from every other provider.
  */
-import { randomUUID } from "node:crypto";
-import { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { withConfigMutationLockSync } from "../../config/mutation-lock";
@@ -21,13 +20,14 @@ import {
   isPrivateDirectory,
   isPrivateNonEmptyFile,
   validAcpProfileName,
+  writePrivateFileAtomic,
 } from "../acp-core/profiles";
 
 export { AcpProfileError as VibeProfileError, validAcpProfileName as validVibeProfileName };
 
-export const VIBE_ACP_PROVIDER_ID = "mistral-vibe-acp";
-export const VIBE_ACP_DISPLAY_NAME = "Mistral Vibe (ACP)";
-export const VIBE_ACP_SELECTED_FILE = "vibe-acp-selected-account";
+const VIBE_ACP_PROVIDER_ID = "mistral-vibe-acp";
+const VIBE_ACP_DISPLAY_NAME = "Mistral Vibe (ACP)";
+const VIBE_ACP_SELECTED_FILE = "vibe-acp-selected-account";
 export const VIBE_ACP_PROFILES_META_FILE = "vibe-acp-profiles-meta.json";
 
 export const MAX_LABEL_LEN = 64;
@@ -40,13 +40,13 @@ const CREDENTIAL_MARKER_FILES = [
   ".env",
 ] as const;
 
-export interface VibeProfileMetadata {
+interface VibeProfileMetadata {
   displayLabel?: string;
   identity?: string;
   updatedAt: number;
 }
 
-export type VibeProfileMetadataMap = Record<string, VibeProfileMetadata>;
+type VibeProfileMetadataMap = Record<string, VibeProfileMetadata>;
 
 export function vibeProfileRoot(home?: string): string {
   const envHome = process.platform === "win32"
@@ -124,15 +124,7 @@ export function readVibeProfilesMeta(configDir = getConfigDir(), mode: "display"
 }
 
 function writeVibeProfilesMetaUnlocked(meta: VibeProfileMetadataMap, configDir: string): void {
-  mkdirSync(configDir, { recursive: true, mode: 0o700 });
-  const file = join(configDir, VIBE_ACP_PROFILES_META_FILE);
-  const temp = `${file}.${randomUUID()}`;
-  try {
-    writeFileSync(temp, `${JSON.stringify(meta, null, 2)}\n`, { mode: 0o600, flag: "wx" });
-    renameSync(temp, file);
-  } finally {
-    rmSync(temp, { force: true });
-  }
+  writePrivateFileAtomic(configDir, VIBE_ACP_PROFILES_META_FILE, `${JSON.stringify(meta, null, 2)}\n`);
 }
 
 export function updateVibeProfileMeta(
@@ -173,7 +165,7 @@ export function updateVibeProfileMeta(
   }, configDir);
 }
 
-export function deleteVibeProfileMeta(name: string, configDir = getConfigDir()): void {
+function deleteVibeProfileMeta(name: string, configDir = getConfigDir()): void {
   withConfigMutationLockSync(() => {
     const meta = readVibeProfilesMeta(configDir, "mutation");
     if (!(name in meta)) return;
@@ -224,7 +216,7 @@ function slugifyOptionalLabel(label: string): string | undefined {
   return validAcpProfileName(candidate) ? candidate : undefined;
 }
 
-export interface AllocatedVibeProfile {
+interface AllocatedVibeProfile {
   name: string;
   displayLabel?: string;
   autoAssigned: boolean;

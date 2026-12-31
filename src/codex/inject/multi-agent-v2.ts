@@ -21,7 +21,7 @@ import type { CodexCliSelectionAsyncParentWrite } from "../cli-update-selection-
  * would outrank those pins and change the native agent-enable and thread-limit semantics,
  * so the flag is disabled the same way.
  */
-export type InjectedV1SurfaceReconcile =
+type InjectedV1SurfaceReconcile =
   | { ok: true; content: string; changed: boolean }
   | { ok: false; message: string; retryable?: boolean };
 
@@ -35,7 +35,7 @@ export function setCodexMultiAgentV2ToggleForTests(
 }
 
 /** A reconcile whose dependencies are resolved ahead of the Codex write lock. */
-export interface PreparedV1SurfaceReconcile {
+interface PreparedV1SurfaceReconcile {
   readonly enabledAtPrepare: boolean;
   /** Acquire before the config lock; an already-v1 home needs no selection lease. */
   admit(): Promise<boolean>;

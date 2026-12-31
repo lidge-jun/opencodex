@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Database, constants } from "bun:sqlite";
 import { resolveCodexHomeDir } from "../codex/home";
-import { TRASH_DIR } from "./cleanup";
+import { TRASH_DIR } from "./cleanup/paths";
 
 // SQLITE_OPEN_READONLY alone is not filesystem-read-only for a WAL-mode DB: Bun's
 // `{ readonly: true }` can still materialize *.sqlite-wal/-shm sidecars the first time a
@@ -15,7 +15,7 @@ import { TRASH_DIR } from "./cleanup";
 // which is the right tradeoff for a passive diagnostics scan that must never write.
 const IMMUTABLE_READONLY_FLAGS = constants.SQLITE_OPEN_READONLY | constants.SQLITE_OPEN_URI;
 
-export type StorageBucketKey =
+type StorageBucketKey =
   | "sessions"
   | "archived_sessions"
   | "logs_db"
@@ -24,7 +24,7 @@ export type StorageBucketKey =
   | "deletion_manifests"
   | "other";
 
-export interface StorageLargestEntry {
+interface StorageLargestEntry {
   /** Path relative to CODEX_HOME, forward-slash separated on every platform. */
   path: string;
   bytes: number;

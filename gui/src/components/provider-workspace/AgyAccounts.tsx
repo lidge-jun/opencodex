@@ -3,7 +3,7 @@ import { validProfileName } from "../../../../src/adapters/agy-acp/profile-name"
 import { ACCOUNT_POOL_STRATEGIES, type AccountPoolStrategy } from "../../../../src/providers/account-pool/selector";
 import { isApiTargetCaptureCurrent, targetFetch } from "../../api";
 import { setClientResourceData, useKeyedClientResource } from "../../client-resource";
-import { useT, type TKey } from "../../i18n/shared";
+import { useT, type TKey } from "../../i18n/translation-context";
 import { Select } from "../../ui";
 import { useRenderTargetCapture } from "../../use-render-target-capture";
 import AcpAccountCard from "./AcpAccountCard";

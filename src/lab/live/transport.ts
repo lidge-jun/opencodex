@@ -5,14 +5,14 @@ import type {
   LabTransportResponse, LiveRunConfig, TransportErrorCode,
 } from "./types";
 
-export interface MockTransportEntry {
+interface MockTransportEntry {
   matchPath?: string | RegExp;
   status: number;
   headers?: Record<string, string>;
   body: string;
   error?: TransportErrorCode;
 }
-export interface MockTransportOptions { entries?: MockTransportEntry[]; onRequest?: (req: LabTransportRequest) => void }
+interface MockTransportOptions { entries?: MockTransportEntry[]; onRequest?: (req: LabTransportRequest) => void }
 
 /** Test seam only. No live runner path creates this implicitly. */
 export function createMockTransport(opts: MockTransportOptions = {}): LabTransport {
@@ -34,7 +34,7 @@ export function createMockTransport(opts: MockTransportOptions = {}): LabTranspo
   };
 }
 
-export interface PinnedTransportOptions {
+interface PinnedTransportOptions {
   destination: LabDestinationV1;
   lease: LabCredentialLeaseV1;
   sender: LabPinnedSender;

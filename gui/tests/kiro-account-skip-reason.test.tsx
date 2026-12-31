@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { kiroSkipReasonKey, kiroVerificationLink, parseKiroDeviceView } from "../src/kiro-device-login-helpers";
+import { kiroSkipReasonKey, kiroVerificationLink, parseKiroDeviceView } from "../src/kiro-device-authorization";
 
 test("Kiro exclusion labels appear only for eligible rows and avoid duplicate health badges", () => {
   expect(kiroSkipReasonKey({ autoSelectable: false, skipReason: "suspended" }, "kiro")).toBe("kiroSelection.suspended");

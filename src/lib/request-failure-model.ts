@@ -10,11 +10,7 @@ import {
 // The vocabulary this module decides over is DECLARED in `src/usage/telemetry-contract.ts` and
 // re-exported here, so every importer of this module keeps its path while the dashboard can reach
 // the same rosters without pulling this file's import graph into the browser project.
-export {
-  REQUEST_FAILURE_CAUSES,
-  REQUEST_FAILURE_STAGES,
-  RESEND_PERMISSIONS,
-} from "../usage/telemetry-contract";
+export { REQUEST_FAILURE_CAUSES, REQUEST_FAILURE_STAGES } from "../usage/telemetry-contract";
 export type {
   RequestFailureCause,
   RequestFailureStage,
@@ -32,7 +28,7 @@ export function stageRank(stage: RequestFailureStage): number {
  * Named separately from the rank so a reader can see WHY a stage refuses rather than inferring it
  * from a position, and so the three committed stages stay distinguishable in a record.
  */
-export type StageCommitment = "nothing-observed" | "output-observed" | "effect-observed" | "answer-delivered";
+type StageCommitment = "nothing-observed" | "output-observed" | "effect-observed" | "answer-delivered";
 
 const STAGE_COMMITMENT = {
   "pre-header": "nothing-observed",
@@ -54,7 +50,7 @@ export function stageCommitment(stage: RequestFailureStage): StageCommitment {
  * budget left: a request whose upstream execution state is unknown is not replayable merely
  * because a counter allows another send.
  */
-export type UpstreamProcessingEvidence = "not-processed" | "declined" | "processed" | "unknown";
+type UpstreamProcessingEvidence = "not-processed" | "declined" | "processed" | "unknown";
 
 const CAUSE_EVIDENCE = {
   "transport-unsent": "not-processed",
@@ -78,7 +74,7 @@ export function causeEvidence(cause: RequestFailureCause): UpstreamProcessingEvi
   return CAUSE_EVIDENCE[cause];
 }
 
-export type ResendDisposition = "resend-may-help" | "resend-after-repair" | "resend-is-futile";
+type ResendDisposition = "resend-may-help" | "resend-after-repair" | "resend-is-futile";
 
 const CAUSE_DISPOSITION = {
   "transport-unsent": "resend-may-help",

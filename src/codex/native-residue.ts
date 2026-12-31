@@ -38,7 +38,7 @@ import {
   resolveCodexStateDbPath,
 } from "./paths";
 
-export type NativeResidueSurface =
+type NativeResidueSurface =
   | "config"
   | "profile"
   | "catalog"
@@ -48,7 +48,7 @@ export type NativeResidueSurface =
   | "history"
   | "history-backup";
 
-export type NativeRoutedResidueResult =
+type NativeRoutedResidueResult =
   | { kind: "clean" }
   | { kind: "residue"; surface: NativeResidueSurface; path: string }
   | { kind: "indeterminate"; surface: NativeResidueSurface; path: string; reason: string };

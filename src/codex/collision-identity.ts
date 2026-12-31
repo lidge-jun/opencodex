@@ -6,8 +6,6 @@ import { captureMainAccountIdentityGeneration, isMainAccountIdentityGenerationLi
 import { codexPlanKey, extractChatgptPlanType } from "./plan";
 import { nativeUserIdClaims } from "./native-user-claims";
 import { resolveNativeWorkspace } from "./native-workspace";
-export { sameNativeWorkspaceUser } from "./native-workspace";
-
 export interface CodexCollisionIdentity {
   accountId: string;
   userId?: string;
@@ -118,7 +116,7 @@ export function getObservedMainCodexMember(): VerifiedMember | undefined {
   return liveObservation()?.member;
 }
 
-export function isStoredCodexMainDuplicate(account: CodexAccount): boolean {
+function isStoredCodexMainDuplicate(account: CodexAccount): boolean {
   const main = getObservedMainCodexCollisionIdentity();
   if (account.isMain || !main) return false;
   const credential = getCodexAccountCredential(account.id);

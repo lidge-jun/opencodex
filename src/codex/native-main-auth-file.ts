@@ -21,7 +21,7 @@ export interface BoundedReadTestSeam {
   onRead?: (requestedBytes: number, bytesRead: number, totalBytesRead: number) => void;
 }
 
-export type NativeMainAuthReadMode = "plain" | "bounded" | "local-bounded";
+type NativeMainAuthReadMode = "plain" | "bounded" | "local-bounded";
 
 export function readNativeMainAuthBytes(path: string, mode: NativeMainAuthReadMode, limit?: number): Buffer {
   if (mode === "plain") return readFileSync(path);

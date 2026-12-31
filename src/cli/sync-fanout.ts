@@ -6,13 +6,17 @@ import { LinkStatusError } from "./sync-link-status";
 import { childSkipHint } from "../link/sync-fanout-classify";
 import { OPTIONAL_CLIENT_WARNINGS_HINT, OPTIONAL_CLIENT_WARNINGS_REASON } from "../link/route-sync-warnings";
 
-export { classifySyncResult, classifyVersionProbe, parseOcxVersion, REMOTE_LINK_SYNC_MESSAGE,
-  STALE_REMOTE_CATALOG_MESSAGE, type ChildVerdict } from "../link/sync-fanout-classify";
-export const SYNC_FANOUT_PARTIAL_EXIT = 6;
+export {
+  classifySyncResult,
+  classifyVersionProbe,
+  REMOTE_LINK_SYNC_MESSAGE,
+  STALE_REMOTE_CATALOG_MESSAGE,
+} from "../link/sync-fanout-classify";
+const SYNC_FANOUT_PARTIAL_EXIT = 6;
 
 export type HomeResult = { state: "synced" | "stale" | "skipped" | "failed"; exit: number };
 export type ChildResult = { linkId: string; alias: string; state: "synced" | "skipped" | "failed" | "timed-out"; reason: string | null; exit: number | null; hint?: string };
-export type FanoutDocument = { schema: "ocx.sync.fanout/1"; home: HomeResult; fanout: { state: "ran" | "disabled" | "not-applicable" | "failed"; reason: string | null }; children: ChildResult[] };
+type FanoutDocument = { schema: "ocx.sync.fanout/1"; home: HomeResult; fanout: { state: "ran" | "disabled" | "not-applicable" | "failed"; reason: string | null }; children: ChildResult[] };
 /** The reason on a synced row whose requested restart did not certainly happen (040 decision 1). Each one exits 6. */
 export type RestartNote = "restart-skipped:link-active" | "restart-skipped:activity-unknown" | "restart-skipped:child-busy" | "restart-skipped:windows"
   | "restart-unsupported:ocx-child" | "restart-not-run" | "restart-result-unknown";

@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useT, type TKey } from "../i18n/shared";
+import { useT, type TKey } from "../i18n/translation-context";
 import { IconAlert, IconInfo, IconX } from "../icons";
 import { Select } from "../ui";
 import { createBoundedFetch } from "../bounded-fetch";
-import { requireJson, useModalDialog, type ModelInfo } from "../pages/dashboard-shared";
+import { requireJson, useModalDialog, type ModelInfo } from "../pages/dashboard-settings";
 import { formatNamespacedModelId } from "../provider-icons";
 
 type Phase = "extract" | "consolidation";
@@ -181,7 +181,7 @@ function MemoryModelsControls({ apiBase, models }: { apiBase: string; models: Mo
       {row("consolidation", consolidationModel, consolidationEffort, setConsolidationModel, setConsolidationEffort)}
       <div className="spread" style={{ alignItems: "center", flexWrap: "wrap", gap: 8, marginTop: 12 }}>
         <div className="muted setting-hint" style={{ flex: "1 1 18rem", minWidth: 0 }}>{t("memoryModels.dataNotice")}</div>
-        <button type="button" className="btn btn-primary btn-sm" disabled={disabled || !dirty} onClick={() => { void save(); }}>
+        <button type="button" className="btn btn-primary btn-sm" style={{ marginLeft: "auto" }} disabled={disabled || !dirty} onClick={() => { void save(); }}>
           {busy ? t("common.saving") : t("common.save")}
         </button>
       </div>

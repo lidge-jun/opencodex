@@ -11,7 +11,7 @@ import { probeUpdateRestartSupervision, type UpdateRestartSupervisionDeps } from
  * cannot be: an NTFS file id carries the MFT sequence in its high bits, so above 2^53 a replacement
  * directory with a nearby MFT index can round to the same `ino` as the one it replaced.
  */
-export interface UpdateRestartDirectory { path: string; dev: number; ino: number; fileId: string }
+interface UpdateRestartDirectory { path: string; dev: number; ino: number; fileId: string }
 
 export interface UpdateRestartHome {
   config: UpdateRestartDirectory;
@@ -21,7 +21,7 @@ export interface UpdateRestartHome {
   diagnosedHostname: string | null;
 }
 
-export type UpdateRestartDirectoryStat = Pick<BigIntStats, "dev" | "ino" | "isDirectory">;
+type UpdateRestartDirectoryStat = Pick<BigIntStats, "dev" | "ino" | "isDirectory">;
 
 function physicalDirectory(path: string, stat: (path: string) => UpdateRestartDirectoryStat): UpdateRestartDirectory {
   const canonical = realpathSync.native(path);

@@ -1,19 +1,11 @@
-import { useT, type TKey } from "../../i18n/shared";
+import { useT, type TKey } from "../../i18n/translation-context";
 import { IconExternal } from "../../icons";
 import type { WorkspaceItem } from "../../provider-workspace/catalog";
 import { matchingWorkspacePreset, type CatalogPreset } from "../provider-catalog/provider-presets";
 
 type SponsorBrand = { name: string; title: TKey; description: TKey };
 
-const ORCAROUTER: SponsorBrand = {
-  name: "OrcaRouter", title: "pws.sponsor.orcaTitle", description: "pws.sponsor.orcaDescription",
-};
-
-const SPONSOR_BRANDS: Readonly<Record<string, SponsorBrand>> = {
-  orcarouter: ORCAROUTER,
-  "orcarouter-oauth": ORCAROUTER,
-  tokenlab: { name: "TokenLab", title: "pws.sponsor.tokenlabTitle", description: "pws.sponsor.tokenlabDescription" },
-};
+const SPONSOR_BRANDS: Readonly<Record<string, SponsorBrand>> = {};
 
 function webLink(value?: string): string | undefined {
   if (!value) return undefined;

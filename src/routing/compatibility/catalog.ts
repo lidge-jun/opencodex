@@ -5,7 +5,7 @@ import type {
   RoutingCompatibilityEvidenceLayer,
 } from "./types";
 
-export interface CompatibilityCatalogSuite {
+interface CompatibilityCatalogSuite {
   suiteId: string;
   evidenceLayer: RoutingCompatibilityEvidenceLayer;
   suiteVersion: string;

@@ -3,7 +3,7 @@
  * over a searchable scroll list. Presentational; selection lifts up to AddProviderModal.
  */
 import { Fragment, useEffect, useId, useMemo, useRef, useState } from "react";
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 import { Trans } from "../../i18n/provider";
 import {
   bucketPresets,

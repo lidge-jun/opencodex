@@ -12,7 +12,8 @@ import { commitClaudeCodeBlock } from "../../claude/claude-code-block";
 import { resolveSubagentForceModel, SAFE_AGENT_MODEL_ID } from "../../claude/subagent-model";
 import { inspectSubagentForceStatus } from "../../claude/subagent-force-status";
 import { jsonResponse } from "../auth-cors";
-import { isPlainRecord, fetchInitializedModels as fetchAllModels } from "./shared";
+import { isPlainRecord } from "./request-input";
+import { fetchInitializedModels as fetchAllModels } from "./model-discovery";
 import { readManagementJsonBody, rethrowManagementBodyTooLarge } from "./body";
 
 export async function handleSubagentModelRoutes(ctx: ManagementContext, autoApplyDesktopBestEffort: () => Promise<void>): Promise<Response | null> {

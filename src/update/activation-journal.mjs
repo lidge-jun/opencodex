@@ -7,27 +7,10 @@
  * change, and a journal write failure after a change never authorizes another change.
  */
 import { randomUUID } from "node:crypto";
-import {
-  closeSync,
-  constants as fsConstants,
-  existsSync,
-  fstatSync,
-  fsyncSync,
-  linkSync,
-  lstatSync,
-  mkdirSync,
-  openSync,
-  readdirSync,
-  readFileSync,
-  rmdirSync,
-  readSync,
-  realpathSync,
-  renameSync,
-  unlinkSync,
-  writeFileSync,
-} from "node:fs";
+import { closeSync, constants as fsConstants, existsSync, fstatSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, rmdirSync, readSync, realpathSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import { observeRecordedHolder, ownerScope, selfHolderIdentity } from "../lib/process-holder.mjs";
+import { retryWindowsTransientFs } from "./windows-fs-retry.mjs";
 
 export const ACTIVATION_JOURNAL_SCHEMA = 1;
 export const UPDATE_JOURNAL_KIND = "update";
@@ -148,9 +131,9 @@ export function attemptDirectory(home, attempt, kind = UPDATE_JOURNAL_KIND) {
   return join(dirname(journalPath(home, kind)), ATTEMPTS_DIR, attempt);
 }
 
-function readBytes(path, maxBytes) {
+function readBytes(path, maxBytes, fs) {
   const flags = fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0) | (fsConstants.O_NOFOLLOW ?? 0);
-  const fd = openSync(path, flags);
+  const fd = retryWindowsTransientFs(() => openSync(path, flags), fs);
   try {
     const stat = fstatSync(fd);
     if (!stat.isFile() || stat.size > maxBytes) throw codeError("activation record is not a bounded regular file", "EJOURNALFORMAT");
@@ -237,10 +220,10 @@ function scoped(record, scopeRoot) {
 }
 
 /** Read without rewriting. Unknown and malformed bytes are returned exactly as read. */
-export function readActivationJournal({ home, kind = UPDATE_JOURNAL_KIND, scopeRoot } = {}) {
+export function readActivationJournal({ home, kind = UPDATE_JOURNAL_KIND, scopeRoot, fs } = {}) {
   const path = journalPath(home, kind);
   try {
-    const result = classifyBytes(readBytes(path, JOURNAL_MAX_BYTES), kind);
+    const result = classifyBytes(readBytes(path, JOURNAL_MAX_BYTES, fs), kind);
     if (result.status === "known" && !checkSnapshotBinding(result.value, home)) return { ...result, status: "malformed", path };
     if (result.status === "known" && !scoped(result.value, scopeRoot)) {
       return { ...result, status: "out_of_scope", path, reason: "journal.to.root is outside the selected scope" };
@@ -271,6 +254,7 @@ function durableWrite(path, bytes, { fs = {}, mode = 0o600, replace = true } = {
   const close = fs.closeSync ?? closeSync;
   const rename = fs.renameSync ?? renameSync;
   const remove = fs.unlinkSync ?? unlinkSync;
+  const link = fs.linkSync ?? linkSync;
   const parent = dirname(path);
   mkdirSync(parent, { recursive: true, mode: 0o700 });
   const temporary = `${path}.${randomUUID()}.tmp`;
@@ -281,8 +265,11 @@ function durableWrite(path, bytes, { fs = {}, mode = 0o600, replace = true } = {
     sync(fd);
     close(fd);
     fd = undefined;
-    if (replace) rename(temporary, path);
-    else { linkSync(temporary, path); remove(temporary); }
+    if (replace) retryWindowsTransientFs(() => rename(temporary, path), fs);
+    else {
+      retryWindowsTransientFs(() => link(temporary, path), fs);
+      retryWindowsTransientFs(attempt => { try { remove(temporary); } catch (error) { if (attempt === 0 || error?.code !== "ENOENT") throw error; } }, fs);
+    }
     durableDirectory(parent, fs);
   } catch (error) {
     // The first error is what the caller has to see. Neither step below changes the record that is in place.
@@ -304,13 +291,13 @@ function archiveBytes(path, bytes, fs) {
   try {
     const stat = lstatSync(path);
     if (!stat.isFile() || stat.isSymbolicLink() || stat.size > JOURNAL_MAX_BYTES) throw codeError("recovery archive is not a bounded regular file", "EJOURNALARCHIVE");
-    const existing = readBytes(path, JOURNAL_MAX_BYTES);
+    const existing = readBytes(path, JOURNAL_MAX_BYTES, fs);
     if (Buffer.compare(Buffer.from(existing), Buffer.from(bytes)) === 0) return;
     throw codeError("recovery archive contains different bytes", "EJOURNALARCHIVE");
   } catch (error) {
     if (error?.code !== "ENOENT") throw error;
     durableWrite(path, bytes, { fs, replace: false });
-    const written = readBytes(path, JOURNAL_MAX_BYTES);
+    const written = readBytes(path, JOURNAL_MAX_BYTES, fs);
     if (Buffer.compare(Buffer.from(written), Buffer.from(bytes)) !== 0) throw codeError("recovery archive readback mismatch", "EJOURNALREADBACK");
   }
 }
@@ -321,7 +308,7 @@ function lockSnapshot(fs, path) {
     const owner = stat.isDirectory() ? join(path, "claim.json") : path;
     if (!stat.isDirectory() && (!stat.isFile() || stat.size > LOCK_MAX_BYTES)) return null;
     if (stat.isDirectory() && !lstatSync(owner).isFile()) return null;
-    const record = JSON.parse(new TextDecoder().decode(readBytes(owner, LOCK_MAX_BYTES)));
+    const record = JSON.parse(new TextDecoder().decode(readBytes(owner, LOCK_MAX_BYTES, fs)));
     return { record, ownerPath: owner, dev: stat.dev, ino: stat.ino, size: stat.size, mtimeMs: stat.mtimeMs };
   } catch { return null; }
 }
@@ -353,8 +340,8 @@ function lockBusy(path, record, now) {
 }
 
 function removeTakeoverClaim(path, parent, fs) {
-  try { unlinkSync(join(path, "claim.json")); } catch (error) { if (error?.code !== "ENOENT") throw error; }
-  try { rmdirSync(path); } catch (error) { if (error?.code !== "ENOENT") throw error; }
+  retryWindowsTransientFs(() => { try { (fs.unlinkSync ?? unlinkSync)(join(path, "claim.json")); } catch (error) { if (error?.code !== "ENOENT") throw error; } }, fs);
+  retryWindowsTransientFs(() => { try { (fs.rmdirSync ?? rmdirSync)(path); } catch (error) { if (error?.code !== "ENOENT") throw error; } }, fs);
   durableDirectory(parent, fs);
 }
 
@@ -481,7 +468,7 @@ function retireClaim(file, snapshot, fs) {
   // claim.json. POSIX rename can replace an empty directory.
   const temporary = basename(file).includes(".tmp.")
     ? file : file + ".tmp." + snapshot.record.token;
-  if (temporary !== file) (fs.renameSync ?? renameSync)(file, temporary);
+  if (temporary !== file) retryWindowsTransientFs(() => (fs.renameSync ?? renameSync)(file, temporary), fs);
   removeTakeoverClaim(temporary, dirname(file), fs);
 }
 
@@ -507,9 +494,10 @@ function withClaim(context, file, operation) {
     durableDirectory(dirname(path), fs);
     snapshot = lockSnapshot(fs, temporary);
     if (!snapshot || JSON.stringify(snapshot.record) !== JSON.stringify(claim)) throw changedOwner();
-    try { (fs.renameSync ?? renameSync)(temporary, file); }
-    catch (error) {
-      if (existsSync(file)) throw lockBusy(path, lockRecord(fs, file), now());
+    try {
+      retryWindowsTransientFs(() => { if (existsSync(file)) throw lockBusy(path, lockRecord(fs, file), now()); (fs.renameSync ?? renameSync)(temporary, file); }, fs);
+    } catch (error) {
+      if (error?.code !== "EJOURNALBUSY" && existsSync(file)) throw lockBusy(path, lockRecord(fs, file), now());
       throw error;
     }
     published = true;
@@ -557,16 +545,16 @@ export function acquireActivationLock({ home, kind = UPDATE_JOURNAL_KIND, now = 
     if (existing) {
       verifyClaims(context, claims, ours);
       if (!unchanged(path, existing, deadLock(context))) throw changedOwner();
-      (fs.unlinkSync ?? unlinkSync)(path);
+      retryWindowsTransientFs(() => { if (unchanged(path, existing, deadLock(context))) (fs.unlinkSync ?? unlinkSync)(path); }, fs);
       durableDirectory(parent, fs);
     }
-    try { (fs.linkSync ?? linkSync)(temporary, path); }
+    try { retryWindowsTransientFs(() => (fs.linkSync ?? linkSync)(temporary, path), fs); }
     catch (error) {
       if (error?.code === "EEXIST") throw lockBusy(path, lockRecord(fs, path), now());
       throw error;
     }
     published = true;
-    (fs.unlinkSync ?? unlinkSync)(temporary);
+    retryWindowsTransientFs(attempt => { try { (fs.unlinkSync ?? unlinkSync)(temporary); } catch (error) { if (attempt === 0 || error?.code !== "ENOENT") throw error; } }, fs);
     pending = false;
     durableDirectory(parent, fs);
     verifyClaims(context, claims, ours);
@@ -612,10 +600,7 @@ function createLockHandle(path, record, fs, snapshot) {
     assertHeld,
     release() {
       if (released) return;
-      if (unchanged(path, snapshot, lockSnapshot(fs, path))) {
-        unlinkSync(path);
-        durableDirectory(dirname(path), fs);
-      }
+      retryWindowsTransientFs(() => { if (unchanged(path, snapshot, lockSnapshot(fs, path))) { (fs.unlinkSync ?? unlinkSync)(path); durableDirectory(dirname(path), fs); } }, fs);
       released = true;
     },
   });
@@ -671,8 +656,8 @@ export function assertActivationLock(lock, home, kind = UPDATE_JOURNAL_KIND) {
   return lock;
 }
 
-function readKnownForMutation(home, kind, scopeRoot) {
-  const result = readActivationJournal({ home, kind, scopeRoot });
+function readKnownForMutation(home, kind, scopeRoot, fs) {
+  const result = readActivationJournal({ home, kind, scopeRoot, fs });
   if (!["absent", "known"].includes(result.status)) throw codeError("activation journal is unknown or unusable", "EJOURNALUNKNOWN", { result });
   return result;
 }
@@ -690,7 +675,7 @@ function publishActivationJournalInternal({ home, kind = UPDATE_JOURNAL_KIND, re
     if (!inside(resolve(record.from.root), resolve(scopeRoot))) throw codeError("journal.from.root is outside the selected scope", "EJOURNALSCOPE");
   }
   const path = journalPath(home, kind);
-  const existing = readActivationJournal({ home, kind, scopeRoot });
+  const existing = readActivationJournal({ home, kind, scopeRoot, fs });
   if (existing.status === "absent" && (!["pre_snapshot", "activating"].includes(record.phase) || record.revision !== 0)) throw codeError("new activation journal must start at pre_snapshot or activating with revision zero", "EJOURNALPHASE");
   // beginActivationJournal archived exactly these bytes.
   const archived = replaces !== undefined && ["known", "out_of_scope"].includes(existing.status) && Buffer.compare(Buffer.from(existing.raw), Buffer.from(replaces)) === 0;
@@ -712,7 +697,7 @@ function publishActivationJournalInternal({ home, kind = UPDATE_JOURNAL_KIND, re
   // The folder of a first record may be new, and only its parent can make that durable.
   if (existing.status === "absent") durableDirectory(dirname(dirname(path)), fs);
   durableWrite(path, bytes, { fs });
-  const verify = readActivationJournal({ home, kind, scopeRoot });
+  const verify = readActivationJournal({ home, kind, scopeRoot, fs });
   if (verify.status !== "known" || Buffer.compare(Buffer.from(verify.raw), bytes) !== 0) throw codeError("activation journal readback mismatch", "EJOURNALREADBACK");
   return verify.value;
 }
@@ -725,7 +710,7 @@ export function publishActivationJournal(options = {}) {
 /** CAS by attempt and revision. A mismatch is re-read and returned to the caller. */
 export function transitionActivationJournal({ home, kind = UPDATE_JOURNAL_KIND, expectedAttempt, expectedRevision, patch = {}, lock, scopeRoot, fs = {} } = {}) {
   requireLock(lock, home, kind);
-  const current = readKnownForMutation(home, kind, scopeRoot);
+  const current = readKnownForMutation(home, kind, scopeRoot, fs);
   if (current.status === "absent") throw codeError("activation journal is absent", "EJOURNALABSENT");
   const record = current.value;
   if (record.attempt !== expectedAttempt || record.revision !== expectedRevision) {
@@ -758,7 +743,7 @@ function requireLapsed(record) {
 /** Only a caller that found the current record to belong to another installation may pass foreign. */
 export function beginActivationJournal({ home, kind = UPDATE_JOURNAL_KIND, record, lock, integrity, scopeRoot, foreign = false, fs = {} } = {}) {
   requireLock(lock, home, kind);
-  const current = readActivationJournal({ home, kind, scopeRoot });
+  const current = readActivationJournal({ home, kind, scopeRoot, fs });
   if (current.status === "absent") return publishActivationJournal({ home, kind, record, lock, scopeRoot, fs });
   if (current.status !== "known" && !(foreign && current.status === "out_of_scope")) throw codeError("cannot begin over an unknown activation journal", "EJOURNALUNKNOWN", { result: current });
   if (foreign) requireLapsed(current.value);
@@ -781,7 +766,7 @@ export function beginActivationJournal({ home, kind = UPDATE_JOURNAL_KIND, recor
 export function archiveRecoveryJournal({ home, kind = UPDATE_JOURNAL_KIND, integrity, lock, scopeRoot, fs = {} } = {}) {
   requireLock(lock, home, kind);
   if (!scopeRoot) throw codeError("journal archive requires an installation scope", "EJOURNALSCOPE");
-  const current = readActivationJournal({ home, kind, scopeRoot });
+  const current = readActivationJournal({ home, kind, scopeRoot, fs });
   if (current.status !== "known" || current.value.phase !== "recovery_required") {
     throw codeError("recovery journal is not eligible for archival", "EJOURNALRECOVERY");
   }
@@ -797,7 +782,7 @@ export function archiveRecoveryJournal({ home, kind = UPDATE_JOURNAL_KIND, integ
   durableDirectory(dirname(attempt), fs);
   archiveBytes(archived, current.raw, fs);
   durableDirectory(attempt, fs);
-  const archivedBytes = readBytes(archived, JOURNAL_MAX_BYTES);
+  const archivedBytes = readBytes(archived, JOURNAL_MAX_BYTES, fs);
   if (Buffer.compare(Buffer.from(archivedBytes), Buffer.from(current.raw)) !== 0) throw codeError("recovery archive readback mismatch", "EJOURNALREADBACK");
   return { archived, record: current.value };
 }

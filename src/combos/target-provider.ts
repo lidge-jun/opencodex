@@ -18,7 +18,7 @@ export function comboCodexAccountBindingForTarget(
   return accountId === undefined ? undefined : { namespace: provider, accountId };
 }
 
-export interface ResolvedComboTargetProvider {
+interface ResolvedComboTargetProvider {
   /** True when the target names a configured Codex account namespace. */
   readonly namespaced: boolean;
   /** Physical provider key used for the provider row and dispatch. */

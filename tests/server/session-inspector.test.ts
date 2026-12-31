@@ -4,24 +4,9 @@ import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, r
 import { gunzipSync, gzipSync } from "node:zlib";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  attachSessionTurnResponse,
-  captureSessionTurn,
-  clearCapturedSessions,
-  computeCacheCutoff,
-  computePrefixDivergence,
-  deleteCapturedSession,
-  finalizeSessionTurn,
-  getCapturedSessionDetail,
-  getCapturedSessionTurn,
-  getSessionInspectorSettingsState,
-  isSessionInspectorEnabled,
-  listCapturedSessions,
-  parsePromptPayload,
-  placeTurnInTree,
-  resetSessionInspectorForTests,
-  updateSessionInspectorSettings,
-} from "../../src/session-inspector";
+import { attachSessionTurnResponse, captureSessionTurn, clearCapturedSessions, deleteCapturedSession, finalizeSessionTurn, getCapturedSessionDetail, getCapturedSessionTurn, getSessionInspectorSettingsState, isSessionInspectorEnabled, listCapturedSessions, resetSessionInspectorForTests, updateSessionInspectorSettings } from "../../src/session-inspector/store";
+import { computeCacheCutoff, computePrefixDivergence, placeTurnInTree } from "../../src/session-inspector/analyzer";
+import { parsePromptPayload } from "../../src/session-inspector/parser";
 import {
   getSessionInspectorMemoryUsageForTests,
   setSessionInspectorDirHardenerForTests,

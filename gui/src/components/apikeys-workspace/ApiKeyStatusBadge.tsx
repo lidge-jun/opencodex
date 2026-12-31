@@ -1,6 +1,6 @@
 /** Status of a key as a badge. An active key shows nothing in the list, so only exceptions stand out. */
-import { useT } from "../../i18n/shared";
-import type { ApiKeyStatus } from "../../pages/api-keys-utils";
+import { useT } from "../../i18n/translation-context";
+import type { ApiKeyStatus } from "../../pages/api-key-policy";
 
 export default function ApiKeyStatusBadge({ status, quietWhenActive = false }: { status?: ApiKeyStatus; quietWhenActive?: boolean }) {
   const t = useT();

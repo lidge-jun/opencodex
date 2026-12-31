@@ -11,7 +11,7 @@ import { ManagementRequest as Request } from "../helpers/management-auth";
 import { listManagementModelRows, type ManagementModelRow } from "../../src/server/management/model-rows";
 import { routedSlug } from "../../src/providers/slug-codec";
 import { clearModelCache } from "../../src/codex/model-cache";
-import { fetchAllModels } from "../../src/server/management/shared";
+import { fetchAllModels } from "../../src/server/management/model-discovery";
 import { modelRowPrice } from "../../src/server/management/model-row-price";
 import { refreshUserCostOverlays } from "../../src/usage/user-cost-overlays";
 import type { OcxConfig } from "../../src/types";

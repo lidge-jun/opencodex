@@ -12,21 +12,33 @@ import { repoPath } from "../helpers/repo-root";
 describe("run-static-checks planner and concurrent runner", () => {
   test("docs-only pull request runs privacy and structure checks; ci-scoped PR runs all 11 checks with base roster comparison", () => {
     const docsOnly = planStaticChecks({ eventName: "pull_request", ciScope: false, guiChanged: false });
-    expect(docsOnly.map(s => s.id)).toEqual(["privacy", "structure"]);
+    expect(docsOnly.map(s => s.id)).toEqual([
+      "privacy", "structure", "file-size", "baseline-tamper", "comments",
+      "lint-root", "function-budgets", "ratchets", "source-oracles",
+      "test-quality", "vague-modules", "unused-exports",
+    ]);
 
     const scopedPr = planStaticChecks({ eventName: "pull_request", ciScope: true, guiChanged: false });
     expect(scopedPr.map(s => s.id)).toEqual([
-      "privacy", "structure",
+      "privacy", "structure", "file-size", "baseline-tamper", "comments",
+      "lint-root", "function-budgets", "ratchets", "source-oracles",
+      "test-quality", "vague-modules", "unused-exports",
       "tsc-root", "tsc-doctor", "typecheck-bun", "tsc-docker",
       "i18n", "test-roster", "arch", "state-registry", "skill-surface",
     ]);
     expect(scopedPr.find(s => s.id === "test-roster")!.cmd).toEqual(["bun", "run", "check:test-roster", "--base", "HEAD^1"]);
+    expect(scopedPr.find(s => s.id === "baseline-tamper")!.cmd).toEqual(["bun", "run", "check:baseline-tamper", "--base", "HEAD^1"]);
+    expect(scopedPr.find(s => s.id === "comments")!.cmd).toEqual(["bun", "run", "check:comments", "--base", "HEAD^1"]);
+    expect(scopedPr.find(s => s.id === "function-budgets")!.cmd).toEqual(["bun", "run", "check:function-budgets", "--base", "HEAD^1"]);
 
     const withGui = planStaticChecks({ eventName: "pull_request", ciScope: true, guiChanged: true });
     expect(withGui.at(-1)!.id).toBe("lint-gui");
 
     const dispatch = planStaticChecks({ eventName: "workflow_dispatch", ciScope: false, guiChanged: true });
     expect(dispatch.find(s => s.id === "test-roster")!.cmd).toEqual(["bun", "run", "check:test-roster"]);
+    expect(dispatch.find(s => s.id === "function-budgets")!.cmd).toEqual(["bun", "run", "check:function-budgets"]);
+    expect(dispatch.map(s => s.id)).not.toContain("baseline-tamper");
+    expect(dispatch.map(s => s.id)).not.toContain("comments");
     expect(dispatch.map(s => s.id)).toContain("lint-gui");
   });
 

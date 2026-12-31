@@ -1,5 +1,5 @@
 import type { CursorRunRequest, CursorServerMessage } from "./types";
-import type { CursorTransport, CursorTransportFactory, CursorTransportFactoryInput } from "./transport";
+import type { CursorTransport, CursorTransportFactoryInput } from "./transport";
 import type { RequestExecutionBudget } from "../../lib/request-execution-budget";
 import type { AttemptRecoveryKind } from "../../usage/log";
 import { SendBudgetExhaustedError, providerErrorDestinationLabel, abortError, retryBackoffDelayMs, sleepWithAbort } from "../../lib/upstream-retry";
@@ -11,18 +11,18 @@ import { HeldCursorRunGoneError } from "./held-run";
 export { sleepWithAbort as abortAwareSleep } from "../../lib/upstream-retry";
 
 export const CURSOR_RETRY_ATTEMPTS = 3;
-export const CURSOR_RETRY_BASE_MS = 250;
-export const CURSOR_RETRY_MAX_MS = 2_000;
+const CURSOR_RETRY_BASE_MS = 250;
+const CURSOR_RETRY_MAX_MS = 2_000;
 
 /**
  * Fixed identity for the Cursor upstream in the request budget's target ledger. A literal, not
  * anything derived from the turn: the ledger is read back in diagnostics, so it must not become
  * a place where a session or credential identity leaks.
  */
-export const CURSOR_BUDGET_TARGET_KEY = "cursor";
+const CURSOR_BUDGET_TARGET_KEY = "cursor";
 
 /** How one Cursor turn participates in the enclosing logical request. */
-export interface CursorTurnExecutionOptions {
+interface CursorTurnExecutionOptions {
   /** Absent means unlimited; present means every retry is a physical send the request pays for. */
   sendBudget?: RequestExecutionBudget;
   beforePhysicalSend?: () => void;
@@ -167,5 +167,3 @@ export async function runCursorTurnWithRetry(
     }
   }
 }
-
-export type { CursorTransportFactory };

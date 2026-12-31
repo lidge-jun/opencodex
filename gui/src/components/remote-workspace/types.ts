@@ -1,4 +1,4 @@
-import type { TKey } from "../../i18n/shared";
+import type { TKey } from "../../i18n/translation-context";
 
 export type RuntimeProfile = "codex" | "claude" | "pi";
 type RemoteCapability = "workspace.read" | "workspace.write" | "workspace.exec";

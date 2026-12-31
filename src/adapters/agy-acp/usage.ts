@@ -12,9 +12,9 @@ import { agyAcpNetworkEnv, agyAcpProbeEnv } from "./env";
 import { AgyAcpCleanupError, createTurnWorkspace, defaultAgyAcpSpawn, reapProcessTree, type AgyAcpChild, type AgyAcpSpawn } from "./process";
 import { agyAccountAuthority, defaultFileStorage, namedProfileDir, profileRoot } from "./profiles";
 
-export const MIN_USAGE_VERSION = [1, 5, 20] as const;
-export const MIN_LOGIN_STATUS_VERSION = [1, 5, 28] as const;
-export const AGY_USAGE_TTL_MS = 60_000;
+const MIN_USAGE_VERSION = [1, 5, 20] as const;
+const MIN_LOGIN_STATUS_VERSION = [1, 5, 28] as const;
+const AGY_USAGE_TTL_MS = 60_000;
 /** A failed attempt keeps showing the last reading, marked stale, up to this age. */
 const LAST_GOOD_MAX_AGE_MS = 30 * 60_000;
 const PROBE_BUDGET_MS = 30_000;
@@ -68,12 +68,12 @@ export function parseAgyUsageGroups(value: unknown): QuotaGroup[] | undefined {
   return groups.size ? [...groups.values()] : undefined;
 }
 
-export interface AgyCommandResult { code: number | null; stdout: string; stderr: string }
+interface AgyCommandResult { code: number | null; stdout: string; stderr: string }
 type Reading =
   | { status: "ok"; groups: QuotaGroup[]; email?: string; planLabel?: string }
   | { status: Exclude<QuotaStatus, "ok">; detail?: QuotaDetail };
 
-export interface AgyLoginStatusInfo {
+interface AgyLoginStatusInfo {
   email?: string;
   planLabel?: string;
 }
@@ -139,7 +139,7 @@ export function agyUsageArgs(profileDir: string | undefined, subcommand: boolean
   ];
 }
 
-export interface AgyChildIo {
+interface AgyChildIo {
   spawn: AgyAcpSpawn;
   reap: (child: AgyAcpChild) => Promise<void>;
   platform: NodeJS.Platform;
@@ -149,7 +149,7 @@ const defaultChildIo: AgyChildIo = {
   reap: child => reapProcessTree(child, { graceMs: 0, reapTimeoutMs: 5000 }),
   platform: process.platform,
 };
-export interface AgyCommandOptions { cwd: string; env: Record<string, string>; timeout: number; signal?: AbortSignal }
+interface AgyCommandOptions { cwd: string; env: Record<string, string>; timeout: number; signal?: AbortSignal }
 
 /**
  * Collect one bounded command. After a natural Windows exit taskkill can no longer address the tree

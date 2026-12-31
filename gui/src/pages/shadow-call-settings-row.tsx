@@ -1,12 +1,12 @@
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { IconInfo } from "../icons";
 import { Select, Switch, Tooltip, type SelectOption } from "../ui";
 import { SettingsRow } from "./models-settings-panel";
 import { shadowBackgroundModelBadge, shadowSourceModelLabel } from "./shadow-call-source";
 import { ShadowCallSourceToggles } from "./shadow-call-source-toggles";
 import { ShadowCallFollowConversation } from "./shadow-call-follow-conversation";
-import type { ModelInfo } from "./dashboard-shared";
-import type { ShadowCallData } from "./models-shared";
+import type { ModelInfo } from "./dashboard-settings";
+import type { ShadowCallData } from "./model-options";
 
 /** The Models workspace's shadow-call row, including the source toggles. */
 export function ShadowCallSettingsRow({

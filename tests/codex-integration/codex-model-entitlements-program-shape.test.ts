@@ -14,7 +14,7 @@ import {
 import { applyNativeAccessPrograms } from "../../src/codex/catalog/access-programs";
 import { setDiscoveredNativeOpenAiModels } from "../../src/codex/catalog/native-models";
 import { CODEX_ACCOUNT_BOUND_CATALOG_KIND } from "../../src/codex/catalog/account-models";
-import { deriveEntry } from "../../src/codex/catalog/sync";
+import { deriveEntry } from "../../src/codex/catalog/derive-entry";
 import type { RawEntry } from "../../src/codex/catalog/parsing";
 
 const TEST_CLIENT_VERSION = "0.146.0";

@@ -74,7 +74,7 @@ export async function waitForPortAvailable(
   }
 }
 
-export type FindAvailablePortOptions = {
+type FindAvailablePortOptions = {
   /** How long to keep retrying the preferred port before falling back to an ephemeral port. */
   preferRetryMs?: number;
   preferRetryIntervalMs?: number;

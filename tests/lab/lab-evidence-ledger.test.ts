@@ -3,36 +3,16 @@ import * as nodeFs from "node:fs";
 import { chmodSync, existsSync, mkdirSync, writeFileSync, symlinkSync, linkSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import {
-  appendLabEvent,
-  assignEventId,
-  buildInvalidationIndex,
-  claimKeyString,
-  claimSourceManifestDigest,
-  createArtifactStore,
-  eventIdForPayload,
-  isSha256Hex,
-  jcsStringify,
-  observationFromConformanceResult,
-  openTrustedArtifactDir,
-  persistConformanceResult,
-  projectVerdicts,
-  purgeSensitiveEvidence,
-  readVerdictSnapshot,
-  rebuildLabProjection,
-  replayLabLedger,
-  resolveClaimStates,
-  subjectIdForSubject,
-  validateClaimSourceManifest,
-  validateLabEvent,
-  validateSortedUniqueHexIds,
-  LAB_EVENT_SCHEMA_VERSION,
-  LAB_PRODUCER,
-  LAB_PROJECTION_SPEC_VERSION,
-  behaviorFingerprintForCase,
-} from "../../src/lab";
-import { appendLabEventIfAbsent } from "../../src/lab/ledger/store";
-import { ArtifactFsError, closeTrustedArtifactDir, putArtifactBytes, putNamedDigestBytes, readArtifactBytes, digestFileName } from "../../src/lab/artifacts/secure-fs";
+import { createArtifactStore } from "../../src/lab/artifacts/store";
+import { LAB_EVENT_SCHEMA_VERSION, LAB_PRODUCER, LAB_PROJECTION_SPEC_VERSION } from "../../src/lab/constants";
+import { claimSourceManifestDigest, eventIdForPayload, isSha256Hex, jcsStringify, subjectIdForSubject } from "../../src/lab/digest";
+import { assignEventId, validateClaimSourceManifest, validateLabEvent, validateSortedUniqueHexIds } from "../../src/lab/events/validate";
+import { buildInvalidationIndex } from "../../src/lab/ledger/invalidation";
+import { appendLabEvent, appendLabEventIfAbsent, replayLabLedger } from "../../src/lab/ledger/store";
+import { behaviorFingerprintForCase, observationFromConformanceResult, persistConformanceResult } from "../../src/lab/observe/from-conformance";
+import { rebuildLabProjection, readVerdictSnapshot } from "../../src/lab/projection/rebuild";
+import { claimKeyString, projectVerdicts, resolveClaimStates } from "../../src/lab/projection/verdicts";
+import { ArtifactFsError, closeTrustedArtifactDir, openTrustedArtifactDir, putArtifactBytes, putNamedDigestBytes, readArtifactBytes, digestFileName } from "../../src/lab/artifacts/secure-fs";
 import { expandSuiteManifest } from "../../src/lab/conformance/suite-manifest";
 import { evaluateAllApplicableRequiredPassV1 } from "../../src/lab/projection/verification";
 import { discoverScenarios, expandScenario, loadCaseAuthority } from "../../src/lab/conformance/manifest";
@@ -685,39 +665,6 @@ describe("CL-02 projection rebuild determinism", () => {
       expect(snap.length).toBe(0);
     });
   });
-
-  test("projection after purge drops purged evidence", () => {
-    withHome((home) => {
-      const authority = loadCaseAuthority();
-      const caseRecord = discoverScenarios(authority, ["chat-core"])[0]!;
-      const { event } = persistConformanceResult(
-        {
-          scenarioId: caseRecord.id,
-          suite: caseRecord.suite,
-          passed: true,
-          classification: "inconclusive",
-          assertionResults: [],
-          diagnostics: [],
-          executionContext: resolveProtocolExecutionContext(caseRecord),
-        },
-        caseRecord,
-        authority,
-        { configDir: home, recordedAt: 1000, startedAt: 999, completedAt: 1000 },
-      );
-      purgeSensitiveEvidence({
-        configDir: home,
-        targetEventIds: [event.eventId],
-        targetArtifactDigests: event.fixtureDigests.slice().sort(),
-        recordedAt: 2000,
-      });
-      const rebuilt = rebuildLabProjection(home);
-      const snap = readVerdictSnapshot(rebuilt.sqlitePath);
-      expect(snap.every((row) => {
-        const ids = JSON.parse((row as { contributing_event_ids_json: string }).contributing_event_ids_json) as string[];
-        return !ids.includes(event.eventId);
-      })).toBe(true);
-    });
-  });
 });
 
 describe("CL-02 CL-01 integration", () => {
@@ -832,43 +779,6 @@ describe("CL-02 review regression coverage", () => {
       const projected = projectVerdicts(replay.events);
       expect(projected.verdicts.length).toBe(1);
       expect(projected.verdicts[0]!.contributingEventIds.length).toBe(2);
-    });
-  });
-
-  test("shared artifact survives partial purge when another observation still references it", () => {
-    withHome((home) => {
-      const authority = loadCaseAuthority();
-      const scenarios = discoverScenarios(authority, ["responses-core"]).filter((c) =>
-        c.requirements.upstreamProtocols[0] === "openai-responses" &&
-        c.requirements.surfaces.includes("responses-sse"),
-      ).slice(0, 2);
-      let t = 1000;
-      const events = scenarios.map((caseRecord) => {
-        const store = createArtifactStore(join(home, "lab", "artifacts"));
-        try {
-          return persistConformanceResult(syntheticPassResult(caseRecord), caseRecord, authority, {
-            configDir: home,
-            recordedAt: t++,
-            artifactStore: store,
-          }).event;
-        } finally {
-          store.close();
-        }
-      });
-      const sharedDigest = events[0]!.suiteManifestDigest;
-      expect(events[1]!.suiteManifestDigest).toBe(sharedDigest);
-      purgeSensitiveEvidence({
-        configDir: home,
-        targetEventIds: [events[0]!.eventId],
-        targetArtifactDigests: [],
-        recordedAt: 5000,
-      });
-      const store = createArtifactStore(join(home, "lab", "artifacts"));
-      try {
-        expect(store.get(sharedDigest).byteLength).toBeGreaterThan(0);
-      } finally {
-        store.close();
-      }
     });
   });
 
@@ -1143,60 +1053,6 @@ describe("CL-02 phase-2 review regressions", () => {
       const rebuilt = rebuildLabProjection(home);
       const snap = readVerdictSnapshot(rebuilt.sqlitePath);
       expect(snap.every((row) => (row as { verdict: string }).verdict !== "CLAIMED")).toBe(true);
-    });
-  });
-
-  test("explicit sensitive shared artifact purge removes bytes and dependent events", () => {
-    withHome((home) => {
-      const authority = loadCaseAuthority();
-      const scenarios = discoverScenarios(authority, ["responses-core"]).slice(0, 2);
-      const events = scenarios.map((caseRecord, i) =>
-        persistConformanceResult(syntheticPassResult(caseRecord), caseRecord, authority, {
-          configDir: home,
-          recordedAt: 1000 + i,
-        }).event,
-      );
-      const sharedDigest = events[0]!.suiteManifestDigest;
-      purgeSensitiveEvidence({
-        configDir: home,
-        targetEventIds: [events[0]!.eventId],
-        targetArtifactDigests: [sharedDigest],
-        recordedAt: 5000,
-      });
-      const store = createArtifactStore(join(home, "lab", "artifacts"));
-      try {
-        expect(() => store.get(sharedDigest)).toThrow();
-      } finally {
-        store.close();
-      }
-      const replay = replayLabLedger(join(home, "lab", "compatibility.jsonl"));
-      expect(replay.events.some((e) => e.eventId === events[0]!.eventId)).toBe(false);
-    });
-  });
-
-  test("scratch and export purge actions remove bounded lab directories", () => {
-    withHome((home) => {
-      const authority = loadCaseAuthority();
-      const caseRecord = discoverScenarios(authority, ["responses-core"])[0]!;
-      const { event } = persistConformanceResult(syntheticPassResult(caseRecord), caseRecord, authority, {
-        configDir: home,
-        recordedAt: 1000,
-      });
-      const scratch = join(home, "lab", "scratch");
-      const exportDir = join(home, "lab", "export");
-      mkdirSync(scratch, { recursive: true });
-      mkdirSync(exportDir, { recursive: true });
-      writeFileSync(join(scratch, "temp.txt"), "x");
-      writeFileSync(join(exportDir, "bundle.json"), "{}");
-      purgeSensitiveEvidence({
-        configDir: home,
-        targetEventIds: [event.eventId],
-        targetArtifactDigests: [],
-        purgeActions: ["ledger", "sqlite", "scratch", "export"],
-        recordedAt: 5000,
-      });
-      expect(existsSync(join(scratch, "temp.txt"))).toBe(false);
-      expect(existsSync(join(exportDir, "bundle.json"))).toBe(false);
     });
   });
 

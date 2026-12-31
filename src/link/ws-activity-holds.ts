@@ -19,19 +19,19 @@ import { linkDir } from "./paths";
  * when the process died. Nothing here reads or writes a file until a fence exists or is armed.
  */
 
-export type UnknownReason = "crash" | "unreadable" | "overflow" | "write-failed" | "key-rotated" | "key-unavailable";
+type UnknownReason = "crash" | "unreadable" | "overflow" | "write-failed" | "key-rotated" | "key-unavailable";
 
 /** Why a hold keeps a link in flight (the operator's view, D8). */
-export type HoldReason = "pending-results" | "running-turn" | "running-unknown" | "untracked" | "no-thread";
+type HoldReason = "pending-results" | "running-turn" | "running-unknown" | "untracked" | "no-thread";
 
 /** One hold as the operator sees it: reasons and counts only, no hash, key or id. */
-export interface HoldSummary { since: number; reasons: HoldReason[]; pendingResults: number; runningTurns: number; runningUnknown: number }
+interface HoldSummary { since: number; reasons: HoldReason[]; pendingResults: number; runningTurns: number; runningUnknown: number }
 
 export interface LinkHoldsSummary { holds: HoldSummary[]; unknown: UnknownReason | null }
 
 export type ClearHoldsResult = { ok: true; cleared: LinkHoldsSummary | null } | { ok: false; reason: "write-failed" | "links-unreadable" };
 
-export interface HoldInput {
+interface HoldInput {
   /** HMAC of the socket's own thread id; null when it had none (operator only). */
   threadHash: string | null;
   /** Hashed result keys the socket was waiting for (CodexWebSocketActivity). */
@@ -89,7 +89,7 @@ interface LinkHolds { holds: Hold[]; unknown: UnknownReason | null }
 
 interface HoldsFile { version: 1; keyId: string | null; links: Record<string, LinkHolds> }
 
-export interface ActivityHoldsDeps {
+interface ActivityHoldsDeps {
   /** Directory of the files; defaults to <configDir>/link. */
   dir?: string;
   /** Link ids in links.json, read when crash evidence must become unknown holds; null when unreadable. */
@@ -104,7 +104,7 @@ export interface ActivityHoldsDeps {
   writeHooks?: HoldWriteHooks;
 }
 
-export interface HoldWriteHooks {
+interface HoldWriteHooks {
   /** Test seam: runs after the temporary file is opened, before its content is written. */
   afterOpen?: (temp: string) => void;
   beforeRename?: (temp: string, target: string) => void;

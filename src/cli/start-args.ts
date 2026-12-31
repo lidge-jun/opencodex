@@ -1,5 +1,4 @@
 export const START_USAGE = "Usage: ocx start [--port <port>] [--socks5 [host:port] | --socks5-off]";
-export const START_USAGE_LINE = "ocx start [--port <port>] [--socks5 [host:port] | --socks5-off]";
 export const DEFAULT_SOCKS5_PROXY = "socks5://127.0.0.1:10808";
 
 export class StartArgsError extends Error {
@@ -9,14 +8,14 @@ export class StartArgsError extends Error {
   }
 }
 
-export type StartOptions = {
+type StartOptions = {
   port?: number;
   /** SOCKS5 URL to persist. */
   socks5?: string;
   socks5Off?: boolean;
 };
 
-export function isSocksProxyUrl(proxy: string): boolean {
+function isSocksProxyUrl(proxy: string): boolean {
   return /^socks5h?:\/\//i.test(proxy.trim());
 }
 

@@ -1,10 +1,4 @@
 import { resolveProviderApiKey } from "../key-store";
-import {
-  ollamaBalanceInferenceQuota,
-  parseOllamaCloudBalance,
-  parseOllamaCloudQuota,
-} from "./vendor-probes-ollama";
-export { parseOllamaCloudBalance, parseOllamaCloudQuota };
 import { getProviderRegistryEntry, registryEntryForProviderDestination } from "../registry";
 import { isCanonicalOllamaCloudUrl } from "../../adapters/ollama-native-url";
 import { providerEgressFetchInit, resolveProviderEgress } from "../../lib/provider-egress";
@@ -19,7 +13,6 @@ import {
   type ProviderQuotaProbeResult,
   type ProviderQuotaReport,
 } from "./report-cache";
-import { getTokenForAccountQuotaProbe } from "./account-cache";
 import type { AccountQuotaMode, ProviderQuota, ProviderQuotaCreditsUsd, ProviderQuotaWindow } from "../quota-types";
 import { markDisplayOnlyQuota } from "../quota-types";
 import type { OcxProviderConfig } from "../../types";
@@ -33,6 +26,7 @@ import {
   commandCodeClientHeaders,
 } from "../command-code-client";
 import { probeVolcenginePlanQuota } from "./volcengine";
+import { ollamaBalanceInferenceQuota, parseOllamaCloudBalance, parseOllamaCloudQuota } from "./vendor-probes-ollama";
 
 // A quota probe must use the provider's inference route so it neither reports a false healthy path nor leaks a key through another exit.
 async function quotaFetch(providerName: string, config: OcxProviderConfig, url: string, init: RequestInit): Promise<Response> {
@@ -530,7 +524,6 @@ async function fetchClineQuota(provider: string, config: OcxProviderConfig): Pro
 
 // Ollama Cloud quota. `GET https://ollama.com/api/balance` is the live source: it returns the included
 // (plan) balance plus purchased credits.
-
 async function fetchOllamaCloudQuota(provider: string, config: OcxProviderConfig): Promise<ProviderQuotaProbeResult> {
   const effectiveBaseUrl = config.baseUrl ?? getProviderRegistryEntry(provider)?.baseUrl ?? "";
   if (!isCanonicalOllamaCloudBaseUrl(effectiveBaseUrl)) return null;
@@ -1250,21 +1243,6 @@ function parseKimiQuotaPayload(value: unknown): ProviderQuota | null {
   return hasQuotaRows(quota) ? quota : null;
 }
 
-async function resolveKimiQuotaBearer(config: OcxProviderConfig, accountId?: string): Promise<string | null> {
-  if (config.authMode === "oauth") {
-    try {
-      return accountId ? await getTokenForAccountQuotaProbe("kimi", accountId) : null;
-    } catch {
-      return null;
-    }
-  }
-  // ACTIVE key only: silently walking apiKeyPool when the primary env reference is
-  // unresolved would render a quota bar for a DIFFERENT account than the one routing
-  // requests — a wrong meter is worse than no meter.
-  const primary = resolveProviderApiKey(config.apiKey)?.trim();
-  return primary || null;
-}
-
 export async function fetchKimiQuota(provider: string, config: OcxProviderConfig, accessToken: string): Promise<ProviderQuotaReport | null> {
   // Never release credentials to a user-edited or lookalike provider host.
   const baseUrl = kimiCodeQuotaBaseUrl(config);
@@ -1359,20 +1337,6 @@ async function fetchCommandCodeSpend(
       };
 }
 
-/** OAuth access token or ACTIVE Provider-API key for the Command Code quota probe. */
-async function resolveCommandCodeQuotaBearer(config: OcxProviderConfig, accountId?: string): Promise<string | null> {
-  if (config.authMode === "oauth") {
-    try {
-      return accountId ? await getTokenForAccountQuotaProbe("command-code", accountId) : null;
-    } catch {
-      return null;
-    }
-  }
-  // ACTIVE key only: a quota bar for a different account than the one routing
-  // requests is a wrong meter, not a helpful one.
-  return resolveProviderApiKey(config.apiKey)?.trim() || null;
-}
-
 /**
  * Command Code `GET /v1/billing/credits` — the same Bearer surface the CLI's
  * usage view uses (windowLimits.fiveHour / windowLimits.weekly), plus soft
@@ -1421,6 +1385,10 @@ export async function fetchCommandCodeQuota(provider: string, config: OcxProvide
   return keyReport(provider, "command-code:credits", quota, config, bearer, quota);
 }
 
+async function resolveKeyQuotaBearer(config: OcxProviderConfig): Promise<string | null> {
+  // Only the active key can represent the account used for routing.
+  return config.authMode === "oauth" ? null : resolveProviderApiKey(config.apiKey)?.trim() || null;
+}
 
 type KeyQuotaReader = (name: string, provider: OcxProviderConfig) => Promise<ProviderQuotaProbeResult>;
 
@@ -1429,7 +1397,7 @@ export function keyQuotaReaderForProvider(name: string, provider: OcxProviderCon
   if (provider.disabled === true || (provider.authMode ?? "key") !== "key") return null;
   if (kimiCodeQuotaBaseUrl(provider)) {
     return async (id, config) => {
-      const bearer = await resolveKimiQuotaBearer(config);
+      const bearer = await resolveKeyQuotaBearer(config);
       return bearer ? fetchKimiQuota(id, config, bearer) : null;
     };
   }
@@ -1437,7 +1405,7 @@ export function keyQuotaReaderForProvider(name: string, provider: OcxProviderCon
   // name (e.g. a second Command Code account) still probes, and a lookalike host dispatches nothing.
   if (isCanonicalCommandCodeBaseUrl(provider.baseUrl)) {
     return async (id, config) => {
-      const bearer = await resolveCommandCodeQuotaBearer(config);
+      const bearer = await resolveKeyQuotaBearer(config);
       return bearer ? fetchCommandCodeQuota(id, config, bearer) : null;
     };
   }

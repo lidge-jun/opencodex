@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { createM365CopilotAdapter, clearM365CopilotConversations } from "../../src/adapters/m365-copilot";
 import { M365_COPILOT_BASE_URL } from "../../src/providers/m365-copilot-models";
 import { createTranslatorBudget } from "../../src/lib/translator-budget";
-import { providerFetch } from "../../src/server/responses/fetch-helpers";
+import { providerFetch } from "../../src/server/responses/provider-fetch";
 import { markEgressTransparentExecutor } from "../../src/lib/provider-egress";
 import { m365SocketDialOptions } from "../../src/adapters/m365-copilot/transport";
 import type { AdapterEvent, OcxParsedRequest, OcxProviderConfig } from "../../src/types";

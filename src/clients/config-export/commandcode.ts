@@ -1,6 +1,6 @@
 // Command Code config export.
 import type { ExportContext, ManagedContribution } from "./contracts";
-import { normalizeExportModels, authoritativeContextWindow, singleFragment } from "./model-metadata";
+import { exportModelRecord, singleFragment } from "./model-metadata";
 import { OPENCODE_PROVIDER_ID, LOOPBACK_API_KEY_PLACEHOLDER } from "./constants";
 import { sanitizeCodexReasoningEfforts } from "../../reasoning-effort";
 
@@ -31,31 +31,24 @@ function canonicalSpellingOf(namespaced: string): string {
 }
 
 export function buildCommandCodeClientConfig(ctx: ExportContext): CommandCodeGeneratedConfig {
-  const models: Record<string, CommandCodeModelEntry> = {};
   // Fold interchangeable spellings of one model onto a single key. The first
   // occurrence wins per provider+id identity; distinct model ids that happen to
   // share a lossy spelling collision must both remain addressable.
   const emittedIdentitiesByCollision = new Map<string, Set<string>>();
-  for (const model of normalizeExportModels(ctx.models)) {
-    const emittedKey = model.namespaced;
+  const models = exportModelRecord<CommandCodeModelEntry>(ctx.models, (model, context) => {
     const collisionKey = canonicalSpellingOf(model.namespaced);
     const identity = `${model.provider}\u0000${model.id}`;
     const identities = emittedIdentitiesByCollision.get(collisionKey) ?? new Set<string>();
-    if (identities.has(identity)) continue;
+    if (identities.has(identity)) return undefined;
     identities.add(identity);
     emittedIdentitiesByCollision.set(collisionKey, identities);
     const entry: CommandCodeModelEntry = {};
-    const context = authoritativeContextWindow(model.contextWindow);
-    if (context !== undefined) {
-      entry.contextWindow = context;
-    }
+    if (context !== undefined) entry.contextWindow = context;
     const efforts = sanitizeCodexReasoningEfforts(model.reasoningEfforts)
       ?.filter(effort => ["low", "medium", "high", "xhigh", "max"].includes(effort));
-    if (efforts && efforts.length > 0) {
-      entry.reasoningEfforts = efforts;
-    }
-    models[emittedKey] = entry;
-  }
+    if (efforts?.length) entry.reasoningEfforts = efforts;
+    return entry;
+  });
   return {
     provider: {
       [OPENCODE_PROVIDER_ID]: {

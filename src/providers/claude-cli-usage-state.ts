@@ -33,7 +33,7 @@ export type ClaudeProfileQuotaStatus =
   | "quota_exhausted"
   | "unavailable";
 
-export interface ClaudeProfileUsageSnapshot extends ClaudeUsageSnapshot {
+interface ClaudeProfileUsageSnapshot extends ClaudeUsageSnapshot {
   profileName: string;
   status?: ClaudeProfileQuotaStatus;
   detail?: string;

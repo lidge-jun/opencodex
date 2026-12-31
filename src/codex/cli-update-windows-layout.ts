@@ -1,3 +1,4 @@
+import { win32 } from "node:path";
 import { createHash } from "node:crypto";
 import { backingReference, codexCliArtifactSet, codexCliArtifactSetDigest, verifyCodexCliArchive,
   type CodexArchiveFiles, type CodexCliArtifactSet } from "./cli-update-artifacts";
@@ -24,7 +25,7 @@ const PACKAGE = "@openai/codex-win32-x64";
 // Exact cmd-shim@8.0.0 (ISC) output for the supported node shebang/global-prefix linkage.
 // Independent captured outputs live in tests/fixtures/codex-windows-npm-shims.json.
 // This is a readback contract, not a shim writer or a claim about every npm version.
-const SHIMS: readonly WindowsCodexExpectedFile[] = [
+export const WINDOWS_NPM_LAUNCHERS: readonly WindowsCodexExpectedFile[] = [
   { relativePath: "codex", size: 421, digest: "e4cfdce20603991a0cc30e79b7080277f934100a317f9c8b2779c0a2f8213ab2" },
   { relativePath: "codex.cmd", size: 341, digest: "0ea5e45d176e31ed39d5b9aad97b58afd6b41f40023508ae5362e151335db803" },
   { relativePath: "codex.ps1", size: 869, digest: "1f82c9b7d42cb3293d459d7304e67f9da76297d1cc33230a3f786c297ee0cc6a" },
@@ -77,7 +78,7 @@ export async function verifyWindowsCodexCliLayout(set: CodexCliArtifactSet, main
     throw new Error("artifact_backing_unverified");
   }
   validateNative(backing);
-  const files: WindowsCodexExpectedFile[] = SHIMS.map(file => ({ ...file }));
+  const files: WindowsCodexExpectedFile[] = WINDOWS_NPM_LAUNCHERS.map(file => ({ ...file }));
   for (const [root, archive] of [[MAIN, main], [BACKING, backing]] as const) {
     for (const [relative, proof] of archive) {
       // npm aliases are installed as explicit sibling packages. No embedded package may shadow that lookup.
@@ -103,4 +104,24 @@ export function matchesWindowsCodexCliLayout(expected: WindowsCodexArchiveLayout
     const other = actual.get(file.relativePath);
     return other?.size === file.size && other.digest === file.digest;
   });
+}
+
+export function desktopShimRecordMatches(bytes: Uint8Array, prefix: string): boolean {
+  try {
+    const record = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    if (!record || record.platform !== "win32" || record.mode !== undefined || record.schema !== undefined
+      || !Array.isArray(record.wrappers) || record.wrappers.length !== 3) return false;
+    const expected = new Set(WINDOWS_NPM_LAUNCHERS.map(item => win32.join(prefix, item.relativePath)));
+    for (const entry of record.wrappers) {
+      if (!expected.delete(entry.wrapperPath) || entry.originalPath !== entry.wrapperPath
+        || entry.backupPath !== desktopBackupName(entry.wrapperPath) || entry.preserveOnly !== undefined
+        || entry.realPath !== undefined) return false;
+    }
+    return record.wrapperPath === record.wrappers[0].wrapperPath && record.originalPath === record.wrapperPath
+      && record.backupPath === desktopBackupName(record.wrapperPath) && !record.preserveOnly && !record.realPath;
+  } catch { return false; }
+}
+
+export function desktopBackupName(path: string): string {
+  return win32.join(win32.dirname(path), win32.basename(path).replace(/^codex/, "codex.opencodex-real"));
 }

@@ -289,7 +289,6 @@ export const combos: Record<keyof typeof source, string> = {
   "comboSuggest.tier.metered": "оплата по факту",
   "comboSuggest.draft.id": "ID комбо",
   "comboSuggest.draft.orderHint": "Пробуются сверху вниз: сначала подписки, затем кредит Vertex, а ключи с оплатой по факту и ретрансляторы — в конце. Измените порядок или удалите лишнее перед сохранением.",
-  "comboSuggest.draft.left": "осталось {percent}%",
   "comboSuggest.draft.strategy": "Стратегия: Failover. Изменить можно в строке после сохранения.",
   "comboSuggest.allowPaid": "Разрешить платные цели (необходимо для сохранения). Возможны списания платных кредитов или оплата за использование.",
   "comboSuggest.enablePaid": "Выполните {command}, чтобы разрешить платные цели. Изменение отразится в предложениях при следующем обновлении комбинаций.",

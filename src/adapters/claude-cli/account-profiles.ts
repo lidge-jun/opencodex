@@ -39,8 +39,8 @@ import { retireClaudeSessionsForProfile } from "./session-pool";
 export { claudeConfigDirKeychainService } from "./named-keychain";
 
 export const DEFAULT_CLAUDE_CLI_PROFILE_NAME = "default";
-export const CLAUDE_CLI_PROFILES_DIR = "claude-cli-profiles";
-export const CLAUDE_CLI_SETTINGS_FILE = "claude-cli-settings.json";
+const CLAUDE_CLI_PROFILES_DIR = "claude-cli-profiles";
+const CLAUDE_CLI_SETTINGS_FILE = "claude-cli-settings.json";
 
 const PROFILE_SLUG_RE = /^[a-z][a-z0-9-]{0,31}$/;
 const MAX_JSON_FILE_BYTES = 4 * 1024 * 1024;
@@ -71,13 +71,13 @@ export interface ClaudeCliProfileIdentity {
   accountUuid?: string;
 }
 
-export interface ClaudeCliProfileMetadata extends ClaudeCliProfileIdentity {
+interface ClaudeCliProfileMetadata extends ClaudeCliProfileIdentity {
   label?: string;
   createdAt?: number;
   lastProbedAt?: number;
 }
 
-export interface ClaudeCliSettings {
+interface ClaudeCliSettings {
   selected: string;
   strategy: ClaudeCliPoolStrategy;
   delegationMode: ClaudeCliDelegationMode;
@@ -137,14 +137,14 @@ function assertPinnable({ strategy, selected }: ClaudeCliSettings, root: string)
   }
 }
 
-export interface CreateClaudeCliProfileInput {
+interface CreateClaudeCliProfileInput {
   /** Optional explicit slug; if omitted, derived from `label` or auto-assigned (`account-2`, ...). */
   name?: string;
   /** Optional user-friendly label (may be omitted or blank). */
   label?: string;
 }
 
-export interface NamedProfileCredentialRead {
+interface NamedProfileCredentialRead {
   credentials: OAuthCredentials;
   subscriptionTier?: string;
 }
@@ -153,7 +153,7 @@ export function validClaudeCliProfileName(name: string): boolean {
   return PROFILE_SLUG_RE.test(name) && name !== DEFAULT_CLAUDE_CLI_PROFILE_NAME;
 }
 
-export function resolveClaudeCliProfilesRoot(configDir = getConfigDir()): string {
+function resolveClaudeCliProfilesRoot(configDir = getConfigDir()): string {
   return join(configDir, CLAUDE_CLI_PROFILES_DIR);
 }
 
@@ -373,7 +373,7 @@ const pendingNamedKeychainReads = new Map<string, Promise<string | null>>();
  * Async, non-killing macOS Keychain reader for a named profile's exact suffixed service name.
  * Never kills a blocked `security` child (#8161) and never queries the default Keychain item.
  */
-export async function readNamedProfileKeychainPayloadAsync(
+async function readNamedProfileKeychainPayloadAsync(
   profileDir: string,
   options: {
     platform?: NodeJS.Platform;

@@ -5,7 +5,7 @@ import { freeformFallbackKeys } from "../../responses/apply-patch-envelope";
  * single faithful reading and re-emits it canonically; anything ambiguous or non-string still fails
  * closed.
  */
-export type CursorFreeformArgs =
+type CursorFreeformArgs =
   | { ok: true; args: string }
   | { ok: false; reason: string };
 

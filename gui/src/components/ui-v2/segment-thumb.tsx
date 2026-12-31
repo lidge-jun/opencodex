@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { LazyMotion, m, useReducedMotion } from "motion/react";
 import { loadChunk } from "../../lib/chunk-recovery";
 
-const loadLayoutFeatures = () => loadChunk(() => import("./segment-thumb-features"), { part: "segment-thumb-features" }).then(mod => mod.default);
+const loadLayoutFeatures = () => loadChunk(() => import("./layout-motion"), { part: "segment-thumb-features" }).then(mod => mod.layoutMotion);
 const SPRING = { type: "spring", stiffness: 420, damping: 36 } as const;
 const INSTANT = { duration: 0 } as const;
 

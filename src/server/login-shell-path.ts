@@ -19,7 +19,7 @@ import { basename, isAbsolute } from "node:path";
 
 const BEGIN = "__OCX_LOGIN_PATH_BEGIN__";
 const END = "__OCX_LOGIN_PATH_END__";
-export const LOGIN_SHELL_PATH_TIMEOUT_MS = 5_000;
+const LOGIN_SHELL_PATH_TIMEOUT_MS = 5_000;
 export const LOGIN_SHELL_PATH_CACHE_MS = 5 * 60_000;
 const MAX_OUTPUT_BYTES = 64 * 1024;
 /** After the shell exits, how long its stdout may stay open before a background job is assumed to hold it. */
@@ -50,7 +50,7 @@ export function mergePathLists(preferred: string, fallback: string | undefined):
   return [...new Set([...preferred.split(":"), ...(fallback ?? "").split(":")].filter(Boolean))].join(":");
 }
 
-export interface LoginShellPathDeps {
+interface LoginShellPathDeps {
   platform?: NodeJS.Platform;
   shell?: string | null;
   env?: NodeJS.ProcessEnv;

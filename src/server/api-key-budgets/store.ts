@@ -41,7 +41,7 @@ export interface KeyUsageAlias {
 export type BudgetImportState = "pending" | "complete" | "incomplete";
 
 /** A file at the store's path that is not this store. It is never modified. */
-export class ApiKeyBudgetStoreForeignError extends Error {
+class ApiKeyBudgetStoreForeignError extends Error {
   constructor() {
     super("api-key budget storage path holds a foreign database");
     this.name = "ApiKeyBudgetStoreForeignError";

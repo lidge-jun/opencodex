@@ -7,7 +7,7 @@ import {
   type ProxyCapableRequestInit,
 } from "../../src/lib/proxy-env";
 import { providerEgressFetchInit, resolveProviderEgress } from "../../src/lib/provider-egress";
-import { providerFetch } from "../../src/server/responses/fetch-helpers";
+import { providerFetch } from "../../src/server/responses/provider-fetch";
 import { registerUpstreamRewriter } from "../../src/plugins/upstream-hooks";
 import { resetProviderTlsProfileForTests, setProviderTlsRuntimeForTest } from "../../src/lib/provider-tls-profile";
 import type { OcxProviderConfig } from "../../src/types";

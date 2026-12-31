@@ -89,7 +89,7 @@ describe("a spent send budget is reported as this proxy's refusal", () => {
   test("reservation denials preserve unbound-history detail on HTTP and SSE response paths", () => {
     const adapter = source("src/server/responses/adapter-dispatch.ts");
     const refusal = source("src/server/workflow-refusal.ts");
-    const passthrough = source("src/server/responses/passthrough-dispatch.ts");
+    const passthrough = source("src/server/responses/passthrough-send-recovery.ts");
     const runTurn = source("src/server/responses/run-turn-execution.ts");
     expect(adapter.match(/adapterSendBudgetRefusal\(logCtx, sendBudgetState\.workflowRootId, err\.message\)/g)).toHaveLength(2);
     expect(refusal).toContain("unboundPoolSpendRefusalResponse(logCtx) ?? workflowSendCeilingRefusalResponse(logCtx, rootId)");

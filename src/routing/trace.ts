@@ -68,7 +68,7 @@ export interface RouteQuotaEvidence {
  * Stable wire outcome for `limits.maxEstimatedCostUsd` against this candidate's cost evidence.
  * Present only when a cap is configured.
  */
-export type RouteCostCapOutcome =
+type RouteCostCapOutcome =
   | "satisfied"
   | "exceeded"
   | "unknown-allowed"
@@ -84,7 +84,7 @@ export interface RouteCostEvidence {
   capOutcome?: RouteCostCapOutcome;
 }
 
-export interface RouteCompatibilitySuiteTrace {
+interface RouteCompatibilitySuiteTrace {
   suiteId: string;
   evidenceLayer: string;
   /** Privacy-safe prefix of the exact subject used for this layer/suite. */
@@ -211,7 +211,7 @@ export interface TraceCandidateInput {
   compatibility?: RouteCompatibilityEvidence;
 }
 
-export interface TraceBuildInput {
+interface TraceBuildInput {
   requestedModel: string;
   routeKind: RouteDecisionKind;
   selected: {

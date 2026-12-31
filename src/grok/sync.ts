@@ -10,7 +10,7 @@ export interface GrokSyncDeps {
 }
 
 async function defaultFetchAllModels(config: OcxConfig): Promise<CatalogModel[]> {
-  const { fetchAllModels } = await import("../server/management/shared");
+  const { fetchAllModels } = await import("../server/management/model-discovery");
   return fetchAllModels(config);
 }
 

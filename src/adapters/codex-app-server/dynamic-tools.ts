@@ -27,7 +27,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 
 type ContentItem = { type: "inputText"; text: string } | { type: "inputImage"; imageUrl: string };
-export interface DynamicToolCallResult {
+interface DynamicToolCallResult {
   contentItems: ContentItem[];
   success: boolean;
 }

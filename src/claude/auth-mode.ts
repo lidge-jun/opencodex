@@ -1,11 +1,11 @@
 import type { OcxConfig } from "../types";
 import type { AuthDetectResult, AuthSourceId } from "./auth-detect";
 
-export type MarkerMode = "proxy" | "subscription";
+type MarkerMode = "proxy" | "subscription";
 
-export type AuthModeOrigin = "manual" | "auto-present" | "auto-absent" | "auto-unknown";
+type AuthModeOrigin = "manual" | "auto-present" | "auto-absent" | "auto-unknown";
 
-export interface ResolvedAuthMode {
+interface ResolvedAuthMode {
   /** Proxy-owned auth mode for launchers. NOT a claim about native auth. */
   markerMode: MarkerMode;
   origin: AuthModeOrigin;
@@ -43,7 +43,7 @@ export function resolveClaudeAuthMode(config: OcxConfig, detection: AuthDetectRe
 }
 
 /** The three-state intent as the API and GUI express it. */
-export type AuthModeIntent = "auto" | "proxy" | "subscription";
+type AuthModeIntent = "auto" | "proxy" | "subscription";
 
 export function authModeIntent(config: OcxConfig): AuthModeIntent {
   return config.claudeCode?.authMode ?? "auto";

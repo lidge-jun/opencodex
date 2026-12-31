@@ -1,7 +1,7 @@
 import type { CompatibilityVerdict, EvidenceLayer } from "../../lab/constants";
 import { closeLabReadConnection, openLabReadConnection } from "../../lab/query/connection";
 
-export interface VerdictRow {
+interface VerdictRow {
   subjectId: string;
   evidenceLayer: EvidenceLayer;
   suiteId: string;
@@ -12,7 +12,7 @@ export interface VerdictRow {
   notes: string[];
 }
 
-export interface CompatibilityEvidenceSnapshot {
+interface CompatibilityEvidenceSnapshot {
   projectionAvailable: boolean;
   projectionIncompatible: boolean;
   bySubject: Map<string, VerdictRow[]>;

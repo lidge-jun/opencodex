@@ -8,7 +8,7 @@ import { boundedFailureDetail, providerErrorTypeOf, providerFailureDetailOf, typ
 
 export type { FailureDetail };
 
-export const FAILURE_DETAIL_MAX_LENGTH = 500;
+const FAILURE_DETAIL_MAX_LENGTH = 500;
 
 /** Contexts whose upstreamError currently holds proxy text rather than upstream evidence. */
 const localOnly = new WeakSet<object>();

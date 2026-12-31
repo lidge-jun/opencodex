@@ -180,6 +180,7 @@ async function reserveCredential(
     // is locked, also one that will not receive the result because nothing proves that it is the same account.
     const rows = [...new Map([...chosen(), ...holders(stores.rows(issuer, EVERY_STORE))].map(row => [rowKey(row), row])).values()];
     legacy = await stores.lockLegacy?.(issuer, rows, grant, { waitMs: Math.max(0, deadline - performance.now()), signal });
+    legacy?.settle();
     locked = new Set(rows.map(rowKey));
 
     // Step 3: finish an interrupted exchange of this token. It is never sent again.

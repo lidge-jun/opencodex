@@ -122,11 +122,14 @@ export function appendToIndexFile(
       || metaValue(index, HISTORY_META_KEYS.sourceIno) !== String(revision.ino)) {
       throw new RequestHistoryIndexStaleError("the index was replaced before the append");
     }
-    return ingestSourceTail(index, revision.path, fromOffset, {
+    const inserted = ingestSourceTail(index, revision.path, fromOffset, {
       expected: revision,
       endOffset: Number(revision.size),
       onProgress,
     });
+    // Match inline catch-up. An unfinished line alone does not supersede a rebuild.
+    if (inserted > 0) setMeta(index, HISTORY_META_KEYS.lastError, "");
+    return inserted;
   } finally {
     index.close();
   }

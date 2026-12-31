@@ -48,7 +48,7 @@ export function messagesSseEchoRenamedError(frame: string): boolean {
   return sseFieldValue(lines[0] ?? "", "event") === "error"
     && lines.map(line => sseFieldValue(line, "event")).filter(value => value !== null).at(-1) === "error";
 }
-export type MessagesSseFrameOrigin = { echoRenamedError: true } | { client: Uint8Array };
+type MessagesSseFrameOrigin = { echoRenamedError: true } | { client: Uint8Array };
 /** One request's complete-frame handoffs. Input bytes alone can never create an origin. */
 export class MessagesSseFrameContext {
   private readonly frames = new WeakMap<Uint8Array, MessagesSseFrameOrigin>();

@@ -29,10 +29,10 @@ credential. No default-provider change accompanies that publication. CLI preflig
 config ownership before tolerant loading and reports a custom-row collision or unreadable/malformed
 config through the fixed `configuration_error` reporter before prompting.
 
-Regression coverage: `tests/providers/provider-anthropic-instance.test.ts`,
-`tests/config/config-anthropic-instance-pool.test.ts`,
-`tests/oauth/oauth-anthropic-instance-registration.test.ts`, and
-`tests/oauth/oauth-anthropic-instance-refresh.test.ts`.
+Regression coverage: tests/providers/provider-anthropic-instance.test.ts,
+tests/config/config-anthropic-instance-pool.test.ts,
+tests/oauth/oauth-anthropic-instance-registration.test.ts, and
+tests/oauth/oauth-anthropic-instance-refresh.test.ts.
 
 ## Subscription labels
 
@@ -55,7 +55,7 @@ policy in `gui/src/provider-workspace/auth.ts` covers reset-grant dialogs and ac
 confirmations/notifications through `gui/src/hooks/useProviderAccountPools.ts`. The roster label
 `maskedLabel`, which tray surfaces read, never follows the unmasked email projection; malformed
 identities are omitted from both labels in masked mode.
-`gui/src/pages/providers-page-utils.ts` also strips
+`gui/src/pages/provider-account-rows.ts` also strips
 Claude email metadata from the catalog/Add Provider account-status projection without mutating
 the source OAuth status; generic/custom account-status labels remain intact. The current quota section keeps
 that label even if usage is unavailable. Pro, Max 5x and Team retain the measured weekly window regardless
@@ -87,7 +87,7 @@ when building the final models request; Pool 2 OAuth authorization is scoped to
 the target authorized by its marked configuration. Connection probes capture the
 provider row and recheck live ownership and target before sending. A custom key provider named `anthropic2`
 continues to use its own configured key, including legacy rows with no auth mode.
-Coverage: `tests/oauth/anthropic2-discovery-ownership.test.ts`.
+Coverage: tests/oauth/anthropic2-discovery-ownership.test.ts.
 
 ## Instance-scoped runtime
 
@@ -105,8 +105,8 @@ within that instance's roster. Pure protocol/model transformations remain shared
 Responses dispatch, continuation, sidecar and native Messages share the [finite funded-roster
 and physical-send intersection](../transports/responses-spend.md#credential-hop-reservations).
 Cooldown writes cannot shrink that request's snapshot; new accounts cannot enlarge it.
-`tests/adapters/anthropic/anthropic-funded-roster.test.ts` exercises local HTTP dispatch and native Messages;
-`tests/adapters/anthropic/anthropic-sidecar-account-failover.test.ts` covers the sidecar hook.
+tests/adapters/anthropic/anthropic-funded-roster.test.ts exercises local HTTP dispatch and native Messages;
+tests/adapters/anthropic/anthropic-sidecar-account-failover.test.ts covers the sidecar hook.
 Pause, policy and selection notifications affect only the matching existing state.
 
 `src/oauth/anthropic-model-quota.ts`, `src/oauth/anthropic-rate-limit-policy.ts` and `src/providers/quota/anthropic-cooldown-recovery.ts`
@@ -213,14 +213,14 @@ supersedes older probes. It informs display and advisory ranking. Plan admission
 
 Only active scoped rows inform routing. Inactive rows go into `AccountQuota.displayWindows` for display
 alone, with routed labels taking precedence. `gui/src/components/QuotaBars.tsx` marks them as not in
-effect (`gui/tests/quota-display-only-window.test.tsx`). An authoritative inactive family row can retire
+effect (gui/tests/quota-display-only-window.test.tsx). An authoritative inactive family row can retire
 a previous passive family refusal. Shared cooldown recovery requires finite headroom for each rejected window.
 
 `weekly_scoped_shares[]` identifies a routed or display-only scoped row by its raw `limits` index and
 gives its share of the weekly limit. The bar shows the family's own `percent` with the allowance
 (`weeklyAllowancePercent`) below the label. Shares come from upstream. Conflicting shares, shares outside
 (0, 100], and shares without a recognized scoped row are ignored.
-`tests/providers/provider-anthropic-usage-windows.test.ts` covers source precedence, scoped admission, raw precision, pool projection, weekly shares and legacy compatibility.
+tests/providers/provider-anthropic-usage-windows.test.ts covers source precedence, scoped admission, raw precision, pool projection, weekly shares and legacy compatibility.
 
 Profile tiers in `src/oauth/anthropic-identity.ts` accept both `default_claude_`
 and `claude_` prefixes and the Ultra display spelling. `max_20x` remains the legacy
@@ -233,7 +233,7 @@ flight on the credential actually dispatched, and publishes only while the insta
 quota epoch, configured row, account incarnation and credential revision are unchanged. `src/oauth/store.ts` advances the persisted revision under the auth store lock when a login or credential replacement changes its owner. Alias edits preserve the revision.
 `captureProviderAccountQuotaEpoch(instance)` and the cache keys in
 `src/providers/quota/account-cache.ts` are per instance, so clearing Pool 2 quota never
-invalidates the primary pool. With the pool on and two or more accounts, `fetchAnthropicQuota` (`src/providers/quota/vendor-probes-oauth.ts`) reports a display-only estimate via `aggregateCodexPoolCapacity`: seats weigh 1, inactive seats use their last-good row (no extra probes), paused, reauth or stale seats count as incomplete coverage. Report ownership includes the pool switch, each seat's credential revision and routing status, and the active selection. Quota reset detection observes the active seat's own reading (`observedQuotaFor`), never the estimate, which has no reset times (`tests/providers/provider-anthropic-pool-capacity.test.ts`).
+invalidates the primary pool. With the pool on and two or more accounts, `fetchAnthropicQuota` (`src/providers/quota/vendor-probes-oauth.ts`) reports a display-only estimate via `aggregateCodexPoolCapacity`: seats weigh 1, inactive seats use their last-good row (no extra probes), paused, reauth or stale seats count as incomplete coverage. Report ownership includes the pool switch, each seat's credential revision and routing status, and the active selection. Quota reset detection observes the active seat's own reading (`observedQuotaFor`), never the estimate, which has no reset times (tests/providers/provider-anthropic-pool-capacity.test.ts).
 
 Each failed probe names one closed `quotaFailure` code from `src/providers/quota/failure-codes.ts`: `account_unavailable` if a credential is unusable (no request is sent), the HTTP status class (`access_denied`, `rate_limited`, `upstream_error`, `redirect_blocked`), `response_unusable` for a body without usable quota, or `timeout` or `transport_error` for a thrown dispatch.
 Both probe writers cache `unavailable: true` and `quotaFailure: "response_unusable"` on retirement-only responses.
@@ -270,14 +270,14 @@ label and grouping while pricing it from the shared Anthropic family metadata.
 `desktop/src-tauri/src/provider_icons.rs`; GUI query keys and mutation state carry the
 provider.
 
-Regression coverage: `tests/vision/vision-anthropic-instance-sidecar.test.ts`,
-`tests/web-search/web-search-anthropic-instance.test.ts`,
-`tests/providers/provider-anthropic-instance-quota.test.ts`,
-`tests/server/anthropic2-management.test.ts`,
-`tests/server/management-sidecar-anthropic-instance.test.ts`,
-`tests/cli/cli-anthropic2-account.test.ts`, `tests/codex-integration/anthropic2-catalog.test.ts`,
-`tests/usage/anthropic2-usage-attribution.test.ts`, `gui/tests/anthropic2-provider-mark.test.ts`
-and `gui/tests/anthropic-instance-helper-controls.test.tsx`.
+Regression coverage: tests/vision/vision-anthropic-instance-sidecar.test.ts,
+tests/web-search/web-search-anthropic-instance.test.ts,
+tests/providers/provider-anthropic-instance-quota.test.ts,
+tests/server/anthropic2-management.test.ts,
+tests/server/management-sidecar-anthropic-instance.test.ts,
+tests/cli/cli-anthropic2-account.test.ts, tests/codex-integration/anthropic2-catalog.test.ts,
+tests/usage/anthropic2-usage-attribution.test.ts, gui/tests/anthropic2-provider-mark.test.ts
+and gui/tests/anthropic-instance-helper-controls.test.tsx.
 
 ## Anthropic account pause
 
@@ -313,10 +313,10 @@ pause/prior-429 recovery uses `only-eligible`, and logs name the committed accou
 
 > Decision record: [ADR-6013](../decisions/ADR-6013-anthropic-account-pause.md)
 
-Regression coverage: `tests/adapters/anthropic/anthropic-account-pause.test.ts`,
-`tests/oauth/local-token-detect.test.ts`, `tests/oauth/oauth-refresh.test.ts`,
-`tests/adapters/anthropic/anthropic-model-routes.test.ts`, `tests/oauth/oauth-accounts-api.test.ts`,
-`tests/cli/cli-account-pool-verbs.test.ts`, and `gui/tests/provider-quota-refresh-controls.test.tsx`.
+Regression coverage: tests/adapters/anthropic/anthropic-account-pause.test.ts,
+tests/oauth/local-token-detect.test.ts, tests/oauth/oauth-refresh.test.ts,
+tests/adapters/anthropic/anthropic-model-routes.test.ts, tests/oauth/oauth-accounts-api.test.ts,
+tests/cli/cli-account-pool-verbs.test.ts, and gui/tests/provider-quota-refresh-controls.test.tsx.
 
 ## Claude credential identity
 
@@ -347,8 +347,8 @@ may be repeated. So does a refused first connection (#8577), in either transport
 Bun fetch's `ECONNREFUSED` naming this token URL in `path` (direct or through an HTTP proxy that
 is not listening), or the SOCKS5 transport's node `ECONNREFUSED` on `syscall: "connect"` to its
 proxy. Redirects, message text, a refusal for another URL or outside connect, and every other
-transport failure keep the record. `tests/oauth/oauth-refresh.test.ts` and
-`tests/oauth/oauth-refresh-connection-refused.test.ts` cover this boundary.
+transport failure keep the record. tests/oauth/oauth-refresh.test.ts and
+tests/oauth/oauth-refresh-connection-refused.test.ts cover this boundary.
 An already-expired identityless row whose old bearer no longer authenticates cannot establish
 continuity to a fully rotated pair automatically; explicit import can create a separate slot.
 
@@ -357,12 +357,12 @@ verified-UUID slot, retaining that slot's ID and selection. It preserves unrelat
 slots. If profile evidence is unavailable, import remains identityless with the same automatic
 recovery limitation. These rules do not authenticate the local host owner who can edit the store.
 
-Regression coverage: `tests/oauth/oauth-anthropic-identity.test.ts`, `tests/oauth/oauth-refresh.test.ts`.
+Regression coverage: tests/oauth/oauth-anthropic-identity.test.ts, tests/oauth/oauth-refresh.test.ts.
 
 On macOS the local Claude Code credential is read from the Keychain with `security -w`, and `src/oauth/claude-keychain-read.ts` never signals that child: killing `security` while an unlock prompt is pending can crash `securityd` and re-lock the keychain (#8161).
 Every lookup is asynchronous, because a synchronous child can only be bounded by killing it. A credential read resolves null after five seconds and leaves the child to exit on its own, keeps one child per process, and backs off for sixty seconds after a timeout; a child that never exits keeps that slot, so the process stays on the credentials file rather than raising a second prompt. Only the child's own close frees the slot once it has a process: an error event after spawn does not prove it ended.
 The metadata probe (`probe()`, no `-w` or `-g`, output discarded) shares that slot and backoff: exit 0 is `present`, 44 is `absent`, and a 1.5-second deadline, busy slot, active backoff or other failure is `unknown`, never `absent`. `resolveClaudeKeychainPresence` in `src/claude/auth-detect.ts` runs it once per asynchronous boundary (`GET /api/claude-code`, system-env injection and its shell env file, `ocx claude`) and hands the result to the synchronous detector through `defaultAuthDetectDeps`, which reads `unknown` on macOS when none was resolved. Every null falls back to the credentials file.
-`tests/oauth/claude-keychain-read.test.ts`, `tests/oauth/local-token-detect.test.ts` and `tests/claude-integration/claude-auth-detect.test.ts` cover the reader and detectors; `tests/claude-integration/claude-keychain-healthz.test.ts` holds a probe open in a separate server process and requires `/healthz` to answer within 750 ms.
+tests/oauth/claude-keychain-read.test.ts, tests/oauth/local-token-detect.test.ts and tests/claude-integration/claude-auth-detect.test.ts cover the reader and detectors; tests/claude-integration/claude-keychain-healthz.test.ts holds a probe open in a separate server process and requires `/healthz` to answer within 750 ms.
 
 ## Model routes
 
@@ -402,7 +402,7 @@ published search call cannot rotate on 403. Non-streaming buffered continuations
 No eligible replacement preserves the upstream 403; generic 401 handling is unchanged.
 Reactive recovery also works with proactive pooling disabled when multiple accounts are stored.
 
-Regression coverage: `tests/adapters/anthropic/anthropic-quota-dispatch.test.ts`.
+Regression coverage: tests/adapters/anthropic/anthropic-quota-dispatch.test.ts.
 
 ## Revoked OAuth access-token recovery
 
@@ -419,12 +419,12 @@ Native Messages, translated Responses, pre-output continuations and fetch search
 bridges may select an eligible sibling within the same instance under existing send
 and failover limits. Model routes and exclusions remain binding. Pool-off reactive
 recovery uses quota ordering. No eligible sibling preserves the original 401.
-Native `src/server/messages-native-oauth.ts` validates captured selection/revision and model route before admitting a proposed recovery sibling; ordinary active admission is retained when those proposal fences no longer match. Credential usability and selection CAS still precede physical dispatch. With the pool enabled, native Messages and Responses keep a chosen account when only automatic rotation moved the selection since (`sameAutomaticSelectionLine` in `src/oauth/store.ts`): the pool moves the active account for every conversation it places, so another request must not take away an account that is still usable. This holds for the check before a send and for the CAS of a pool selection. A replacement proposed after a refusal still needs an unmoved selection and is otherwise chosen again, so one conversation stays together. A manual choice, pause, policy edit, removal or write by another process starts a new line and ends both. A native binding with a session key also stays current while its session affinity resolves to the same usable account. A pool selection takes its rotation turn in the same synchronous step (`takeAnthropicRotationTurn`), so conversations that start together are spread; until the commit, simultaneous requests of one new conversation share an in-memory placement that ends with the line. `tests/adapters/anthropic/anthropic-pool-concurrent-rotation.test.ts` runs many conversations at once, with and without 429s.
+Native `src/server/messages-native-oauth.ts` validates captured selection/revision and model route before admitting a proposed recovery sibling; ordinary active admission is retained when those proposal fences no longer match. Credential usability and selection CAS still precede physical dispatch. With the pool enabled, native Messages and Responses keep a chosen account when only automatic rotation moved the selection since (`sameAutomaticSelectionLine` in `src/oauth/store.ts`): the pool moves the active account for every conversation it places, so another request must not take away an account that is still usable. This holds for the check before a send and for the CAS of a pool selection. A replacement proposed after a refusal still needs an unmoved selection and is otherwise chosen again, so one conversation stays together. A manual choice, pause, policy edit, removal or write by another process starts a new line and ends both. A native binding with a session key also stays current while its session affinity resolves to the same usable account. A pool selection takes its rotation turn in the same synchronous step (`takeAnthropicRotationTurn`), so conversations that start together are spread; until the commit, simultaneous requests of one new conversation share an in-memory placement that ends with the line. tests/adapters/anthropic/anthropic-pool-concurrent-rotation.test.ts runs many conversations at once, with and without 429s.
 Committed output disables this account-refusal branch. A new login clears the flag
 through existing registration. Recovery sends use the existing oauth-401 telemetry.
 
-Regression coverage: `tests/adapters/anthropic/anthropic-revoked-token.test.ts` and
-`tests/claude-integration/messages-revoked-token.test.ts`.
+Regression coverage: tests/adapters/anthropic/anthropic-revoked-token.test.ts and
+tests/claude-integration/messages-revoked-token.test.ts.
 
 ## Classified 429 admission
 
@@ -444,7 +444,7 @@ and committed streaming output forbid replay. Inline retries add a send to the c
 Native Messages, translated Responses, continuations and sidecars split the attempt on a credential change.
 Default single-account users acquire no new retry or admission pause.
 
-Regression coverage: `tests/adapters/anthropic/anthropic-429-policy.test.ts`.
+Regression coverage: tests/adapters/anthropic/anthropic-429-policy.test.ts.
 
 ## Quota exhaustion answer and fresh-read recovery
 
@@ -480,8 +480,8 @@ generation so that read settles nothing. An aggregate refusal names no window: i
 the spent windows as the ones to reopen, or none when both are open, which leaves it unclaimable until its deadline (#9032).
 Entitlement 403 cooldowns are never claimed.
 
-Regression coverage: `tests/adapters/anthropic/anthropic-pool-usage-limit.test.ts` and
-`tests/adapters/anthropic/anthropic-quota-cooldown-recovery.test.ts`.
+Regression coverage: tests/adapters/anthropic/anthropic-pool-usage-limit.test.ts and
+tests/adapters/anthropic/anthropic-quota-cooldown-recovery.test.ts.
 
 ## Family weekly admission
 
@@ -500,7 +500,7 @@ at 60% of a 50% allowance ranks at 80, because it has 20 weekly points left. The
 let a fresh seat's 50 mask lower five-hour readings. Auto-switch thresholds keep it too, so
 a fresh Fable seat does not read as half spent. Exhaustion is unchanged, since both scales
 reach 100 together, and a passive header reading keeps the allowance the last usage probe read.
-`tests/adapters/anthropic/anthropic-account-threshold.test.ts` covers both sides.
+tests/adapters/anthropic/anthropic-account-threshold.test.ts covers both sides.
 
 Passive family evidence expires after thirty minutes or its known reset. An expired
 exclusion admits one request-driven revalidation send at a time, released at response
@@ -512,7 +512,7 @@ Credential replacement discards old passive ownership. Active non-enumerating pr
 limits array retires absent families. Shared rejection and family rejection keep independent
 resets, so Fable must wait for both relevant windows while Sonnet need only wait for shared quota.
 
-Regression coverage: `tests/adapters/anthropic/anthropic-model-weekly-admission.test.ts`.
+Regression coverage: tests/adapters/anthropic/anthropic-model-weekly-admission.test.ts.
 
 ## Native Messages dispatch
 
@@ -575,9 +575,9 @@ preserving unrelated eligible bindings even when no routing owner observed the p
 503 `affinity_reset_not_persisted` with `selectionCommitted` or `pauseCommitted` and `retryable: true`; repeating the
 selection request finishes the pending reset; pause retries preserve the account and desired state and add `retryAffinityReset: true` to rebuild reset intent even after restart. Without an active-account change, this uses reset-only confirmation and creates no manual one-dispatch preference or rotation-ring seed. The synchronous routing-reset API is preserved. Account deletion with that explicit retry flag and the provider-only affinity-reset endpoint re-arm and confirm a global reset independently of the removed account, including an empty roster; failure after deletion reports `deletionCommitted` while retaining a retryable warning. This explicit retry also clears bindings formed since the first failure but never selects or resumes an account. Plain deletion preserves surviving bindings and only flushes an already pending reset. UI absence is not proof of durable publication, and a reset-only response must carry `affinityResetConfirmed: true` before its warning clears.
 Explicit best-effort and shutdown flushes remain distinct from confirmed operator publication. Failures emit identifier-free
-warnings and preserve the previous snapshot. `tests/adapters/anthropic/anthropic-affinity-restart.test.ts` and
-`tests/adapters/anthropic/anthropic-affinity-store.test.ts` exercise routing and persistence boundaries.
-Responses captures the routing-reset generation before credential resolution and checks it before and after the asynchronous OAuth commit. A changed generation rejects obsolete admission or recovery rather than restoring an old session binding; a fresh request can admit under the new generation. This does not roll back a completed OAuth selection commit or cancel sends already admitted to transport. `tests/adapters/anthropic/anthropic-quota-dispatch.test.ts` covers reset interleavings during credentials, commit and refusal recovery.
+warnings and preserve the previous snapshot. tests/adapters/anthropic/anthropic-affinity-restart.test.ts and
+tests/adapters/anthropic/anthropic-affinity-store.test.ts exercise routing and persistence boundaries.
+Responses captures the routing-reset generation before credential resolution and checks it before and after the asynchronous OAuth commit. A changed generation rejects obsolete admission or recovery rather than restoring an old session binding; a fresh request can admit under the new generation. This does not roll back a completed OAuth selection commit or cancel sends already admitted to transport. tests/adapters/anthropic/anthropic-quota-dispatch.test.ts covers reset interleavings during credentials, commit and refusal recovery.
 
 ## JEV advisory publication
 

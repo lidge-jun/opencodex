@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { useDataSurface } from "../data-surface";
 import { setClientResourceData } from "../client-resource";
 import { DataSurfaceSkeleton, DataSurfaceStatus } from "../components/data-surface";
@@ -713,11 +713,11 @@ export default function CodexSetPrompt({ apiBase }: { apiBase: string }) {
                 <>
                   <pre className="api-code codex-set-custom__adopt-preview">{adoptPreview.decodedBody}</pre>
                   <div className="modal-actions">
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => setAdoptPreview(null)}>
+                      {t("common.cancel")}
+                    </button>
                     <button type="button" className="btn btn-primary btn-sm" disabled={busyId !== null} onClick={() => { void adopt(true); }}>
                       {t("codexSet.custom.adoptConfirm")}
-                    </button>
-                    <button type="button" className="btn btn-sm" onClick={() => setAdoptPreview(null)}>
-                      {t("common.cancel")}
                     </button>
                   </div>
                 </>
@@ -835,6 +835,9 @@ export default function CodexSetPrompt({ apiBase }: { apiBase: string }) {
               <span id="codex-set-delete-confirm">{t("codexSet.custom.deleteConfirmNamed", {
                 title: snapshot.custom.find(l => l.id === confirmingDelete)?.title ?? "",
               })}</span>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setConfirmingDelete(null)}>
+                {t("common.cancel")}
+              </button>
               <button
                 type="button"
                 className="btn btn-danger btn-sm"
@@ -855,9 +858,6 @@ export default function CodexSetPrompt({ apiBase }: { apiBase: string }) {
                 }}
               >
                 {t("common.delete")}
-              </button>
-              <button type="button" className="btn btn-sm" onClick={() => setConfirmingDelete(null)}>
-                {t("common.cancel")}
               </button>
             </div>
           )}

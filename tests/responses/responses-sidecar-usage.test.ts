@@ -10,7 +10,7 @@ import { handleResponses } from "../../src/server/responses/core";
 import { responseWithDeferredRequestLog } from "../../src/server/relay";
 import type { RequestLogContext } from "../../src/server/request-log";
 import { readUsageEntries, resetUsageReadCacheForTests } from "../../src/usage/log";
-import { summarizeUsage } from "../../src/usage/summary";
+import { summarizeUsage } from "../helpers/usage-summary";
 import type { OcxConfig } from "../../src/types";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import { installIsolatedCodexHome, type IsolatedCodexHome } from "../helpers/isolated-codex-home";

@@ -3,7 +3,7 @@ import { createBoundedFetch, type BoundedFetch } from "../../bounded-fetch";
 import { setClientResourceData } from "../../client-resource";
 import { useDataSurface } from "../../data-surface";
 import { readJsonOrThrow } from "../../fetch-json";
-import type { TFn } from "../../i18n/shared";
+import type { TFn } from "../../i18n/translation-context";
 import {
   isModelPickerUsage,
   isPickerOrderSaved,
@@ -15,7 +15,7 @@ import {
   type PickerOrderSaved,
   type PickerOrderSettings,
 } from "../../model-picker-order";
-import type { ModelRow } from "../../pages/models-shared";
+import type { ModelRow } from "../../pages/model-options";
 import { readSessionListCache, writeSessionListCache } from "../../session-list-cache";
 
 interface UseModelsPickerOrderOptions {

@@ -1,39 +1,16 @@
 /**
- * Single-pass repository bloat ratchet checker.
- *
- * Computes 14 structural and code-hygiene metrics in one lexical pass over the
- * repository and enforces downward-only ceilings stored in `scripts/ratchets.json`.
- *
- * Usage:
- *   bun scripts/check-ratchets.ts            # enforce ceilings, exit 1 on regressions
- *   bun scripts/check-ratchets.ts --update   # tighten ceilings downward only (Math.min)
- *   bun scripts/check-ratchets.ts --json     # emit JSON report
+ * --update refreshes advisory snapshots and only tightens ceilings.
+ * --json includes advisory changes even when a hard limit fails.
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { extname, join, resolve } from "node:path";
+import { RATCHETS_FILE, RATCHET_NAMES, RATCHET_POLICY, validateRatchets } from "./check-baseline-tamper";
 import { GENERATED_PATHS, PROD_SLOC_CAP, TESTS_LINE_CAP } from "./file-size-ratchet";
 import { withoutGitRepositoryEnv } from "./git-repository-env";
 import { countRawLines, scanSource, type CommentSpan } from "./lib/source-scan";
 
-export const RATCHETS_FILE = "scripts/ratchets.json";
+export { RATCHETS_FILE, RATCHET_NAMES };
 export const ARCH_EXCEPTIONS_FILE = "scripts/arch/exceptions.json";
-
-export const RATCHET_NAMES = [
-  "test-files-total",
-  "test-lines-total",
-  "test-files-over-800",
-  "test-files-over-1000",
-  "prod-files-over-500-sloc",
-  "prod-comment-lines-total",
-  "repo-comment-lines-total",
-  "prod-comment-blocks-over-4-lines",
-  "bare-issue-ref-comments",
-  "wave-archaeology-and-permission-slip-comments",
-  "ascii-divider-comments",
-  "prod-as-any",
-  "suppression-without-reason",
-  "arch-exceptions-total",
-] as const;
 
 export type RatchetName = (typeof RATCHET_NAMES)[number];
 export type RatchetCounts = Record<RatchetName, number>;
@@ -53,6 +30,7 @@ export interface RatchetFinding {
 export interface RatchetReport {
   counts: RatchetCounts;
   failures: RatchetFinding[];
+  advisories: RatchetFinding[];
   improvements: RatchetFinding[];
   filesScanned: number;
   ms: number;
@@ -312,33 +290,27 @@ export function measureRepo(repoRoot: string): { counts: RatchetCounts; filesSca
 }
 
 export function loadRatchets(text: string): RatchetConfig {
-  const raw = JSON.parse(text) as Partial<RatchetConfig>;
-  if (raw.version !== 1 || typeof raw.ratchets !== "object" || raw.ratchets === null || Array.isArray(raw.ratchets)) {
-    throw new Error(`invalid ${RATCHETS_FILE}: expected { version: 1, ratchets: { ... } }`);
-  }
-  for (const name of RATCHET_NAMES) {
-    const val = (raw.ratchets as Record<string, unknown>)[name];
-    if (typeof val !== "number" || !Number.isInteger(val) || val < 0) {
-      throw new Error(`invalid ${RATCHETS_FILE}: missing or non-integer ratchet "${name}"`);
-    }
-  }
-  return raw as RatchetConfig;
+  return validateRatchets(JSON.parse(text));
 }
 
-export function evaluateRatchets(counts: RatchetCounts, ceilings: RatchetCounts): {
-  failures: RatchetFinding[];
-  improvements: RatchetFinding[];
-} {
+export function evaluateRatchets(
+  counts: RatchetCounts,
+  ceilings: RatchetCounts,
+): Pick<RatchetReport, "failures" | "advisories" | "improvements"> {
   const failures: RatchetFinding[] = [];
+  const advisories: RatchetFinding[] = [];
   const improvements: RatchetFinding[] = [];
   for (const name of RATCHET_NAMES) {
     const current = counts[name];
     const ceiling = ceilings[name];
     const delta = current - ceiling;
-    if (delta > 0) failures.push({ name, current, ceiling, delta });
-    else if (delta < 0) improvements.push({ name, current, ceiling, delta });
+    if (delta === 0) continue;
+    const finding = { name, current, ceiling, delta };
+    if (RATCHET_POLICY[name] === "advisory") advisories.push(finding);
+    else if (delta > 0) failures.push(finding);
+    else improvements.push(finding);
   }
-  return { failures, improvements };
+  return { failures, advisories, improvements };
 }
 
 export function updateRatchets(
@@ -353,7 +325,7 @@ export function updateRatchets(
       if (!seed) throw new Error(`missing ceiling for "${name}" (pass --seed to initialize)`);
       next[name] = counts[name];
     } else {
-      next[name] = Math.min(prev, counts[name]);
+      next[name] = RATCHET_POLICY[name] === "advisory" ? counts[name] : Math.min(prev, counts[name]);
     }
   }
   return { version: 1, ratchets: next };
@@ -381,13 +353,18 @@ if (import.meta.main) {
     process.exit(1);
   }
 
-  const { failures, improvements } = evaluateRatchets(counts, existing.ratchets);
+  const findings = evaluateRatchets(counts, existing.ratchets);
   const ms = Math.round(performance.now() - started);
-  const report: RatchetReport = { counts, failures, improvements, filesScanned, ms };
+  const report: RatchetReport = { counts, ...findings, filesScanned, ms };
+  const { failures, advisories, improvements } = report;
 
   if (process.argv.includes("--json")) {
     console.log(JSON.stringify(report, null, 2));
     process.exit(failures.length === 0 ? 0 : 1);
+  }
+
+  for (const { name, current, ceiling, delta } of advisories) {
+    console.log(`  advisory: ${name}: ${current} vs snapshot ${ceiling} (${delta > 0 ? "+" : ""}${delta})`);
   }
 
   if (failures.length > 0) {
@@ -399,6 +376,6 @@ if (import.meta.main) {
   }
 
   console.log(
-    `check:ratchets passed (${RATCHET_NAMES.length} ratchets, ${filesScanned} files, ${improvements.length} tightened, ${ms} ms)`,
+    `check:ratchets passed (${RATCHET_NAMES.length} ratchets, ${filesScanned} files, ${improvements.length} below ceiling, ${ms} ms)`,
   );
 }

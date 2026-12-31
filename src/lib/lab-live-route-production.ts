@@ -21,7 +21,7 @@ import { resolveProviderHeaders } from "../providers/provider-header-resolve";
 
 const CREDENTIAL_HEADER = /(authorization|api[-_]?key|token|secret|credential|cookie)/i;
 
-export interface ProductionLabRouteExecutorDeps {
+interface ProductionLabRouteExecutorDeps {
   configDir?: string;
   loadConfig: () => OcxConfig;
 }

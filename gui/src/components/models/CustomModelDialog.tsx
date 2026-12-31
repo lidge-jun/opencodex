@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { readJsonOrThrow } from "../../fetch-json";
-import type { TFn } from "../../i18n/shared";
+import type { TFn } from "../../i18n/translation-context";
 import {
   CUSTOM_OPTION,
   fmtK,
@@ -9,7 +9,7 @@ import {
   reasoningLevelChoices,
   reasoningLevelLabel,
   type ModelRow,
-} from "../../pages/models-shared";
+} from "../../pages/model-options";
 import { formatProviderDisplayName } from "../../provider-icons";
 import { Notice, Select } from "../../ui";
 

@@ -1,7 +1,7 @@
 import { isValidDateTimestampMs } from "./quota-types";
 
 /** The two fields of a main hard-lock refusal that decide its retry time. */
-export interface MainHardLockRetryEvidence {
+interface MainHardLockRetryEvidence {
   resetAt?: number;
   poolRecoveryAt?: number;
 }

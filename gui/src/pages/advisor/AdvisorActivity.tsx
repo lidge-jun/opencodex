@@ -2,9 +2,9 @@ import { useState } from "react";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { InboxIcon } from "@hugeicons/core-free-icons";
 import { useDataSurface } from "../../data-surface";
-import { useT, type TKey } from "../../i18n/shared";
+import { useT, type TKey } from "../../i18n/translation-context";
 import { Notice } from "../../ui";
-import { cn } from "../../lib/utils";
+import { cn } from "../../lib/class-names";
 import { HelpButton } from "../../components/v2-proxy/settings-layout";
 
 interface AdvisorActivityEntry {

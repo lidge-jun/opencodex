@@ -11,8 +11,6 @@ import {
   parseOllamaCloudQuota,
   setProviderQuotaBeforePublishForTests,
 } from "../../src/providers/quota";
-import { parseOllamaCloudBalance as parseOllamaBalanceOwner, parseOllamaCloudQuota as parseOllamaQuotaOwner } from "../../src/providers/quota/vendor-probes-ollama";
-import { parseOllamaCloudBalance as parseOllamaBalanceKey, parseOllamaCloudQuota as parseOllamaQuotaKey } from "../../src/providers/quota/vendor-probes-key";
 import type { OcxConfig } from "../../src/types";
 import { clearComboTargetCooldowns, pickComboTarget } from "../../src/combos";
 
@@ -557,14 +555,5 @@ describe("ollama cloud quota probe", () => {
     expect(parseOllamaCloudBalance({
       included: { balance_usd: 7.25, allowance_usd: 10 },
     })?.creditsUsd).toMatchObject({ used: 2.75, limit: 10, remaining: 7.25, percent: 27.5 });
-  });
-});
-
-describe("Ollama parsers stay on the quota import", () => {
-  test("quota.ts and the key dispatcher re-export the owner parsers", () => {
-    expect(parseOllamaCloudBalance).toBe(parseOllamaBalanceOwner);
-    expect(parseOllamaCloudQuota).toBe(parseOllamaQuotaOwner);
-    expect(parseOllamaBalanceKey).toBe(parseOllamaBalanceOwner);
-    expect(parseOllamaQuotaKey).toBe(parseOllamaQuotaOwner);
   });
 });

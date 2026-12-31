@@ -1,19 +1,13 @@
-import { resolveAnthropicHelperSnapshot, fetchAnthropicHelper, anthropicHelperMessagesUrl } from "../sidecar/anthropic-binding";
-import { isAnthropicInstanceId } from "../providers/anthropic-instance-id";
-import type { OAuthAccessSnapshot } from "../oauth";
 import type { OcxConfig, OcxProviderConfig } from "../types";
-import { sidecarThinkingOff } from "../adapters/anthropic-model-contract";
-import { CLAUDE_CODE_HEADERS, claudeCodeSessionId } from "../adapters/client-fingerprint";
-import { signalWithTimeout, cancelBodyOnAbort } from "../lib/abort";
-import { sidecarEnter } from "../lib/sidecar-tracker";
-import { applyUpstreamRecoveryInit, fetchWithResetRetry } from "../lib/upstream-retry";
-import { publicOAuthAuthenticationErrorMessage } from "../oauth";
-import { getAnthropicSidecarAccessToken } from "../oauth/anthropic-routing";
-import { ANTHROPIC_OAUTH_BETA, CLAUDE_CODE_SYSTEM_INSTRUCTION } from "../oauth/anthropic";
-import { CLAUDE_CLI_USER_AGENT } from "../providers/claude-cli-identity";
-import { resolveProviderHeaders } from "../providers/provider-header-resolve";
-import type { DescribeOutcome, VisionSettings } from "./describe";
 import { runOutsideTurnReplay } from "../lib/turn-replay-gate";
+import { cancelBodyOnAbort, signalWithTimeout } from "../lib/abort";
+import { sidecarEnter } from "../lib/sidecar-tracker";
+import { anthropicHelperMessagesUrl } from "../sidecar/anthropic-binding";
+import { publicOAuthAuthenticationErrorMessage } from "../oauth";
+import { CLAUDE_CODE_SYSTEM_INSTRUCTION } from "../oauth/anthropic";
+import { sidecarThinkingOff } from "../adapters/anthropic-model-contract";
+import type { DescribeOutcome, VisionSettings } from "./describe";
+import { anthropicSession, readSidecarError } from "../lib/sidecar-anthropic";
 
 const ANTHROPIC_VISION_MAX_TOKENS = 1024;
 const ALLOWED_IMAGE_MIME = new Set(["image/png", "image/jpeg", "image/jpg", "image/webp", "image/gif"]);
@@ -51,34 +45,6 @@ function buildImageBlock(imageUrl: string): { block?: AnthropicImageBlock; error
     return { block: { type: "image", source: { type: "url", url: imageUrl } } };
   }
   return { error: "unsupported image URL scheme (expected data: or https:)" };
-}
-
-/** Read at most `MAX_SIDECAR_RESPONSE_BYTES` of an untrusted upstream body, then stop reading. */
-async function readBoundedText(res: Response): Promise<string> {
-  if (!res.body) return "";
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let out = "";
-  let seen = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      const remaining = MAX_SIDECAR_RESPONSE_BYTES - seen;
-      const accepted = value.byteLength <= remaining ? value : value.subarray(0, remaining);
-      seen += accepted.byteLength;
-      out += decoder.decode(accepted, { stream: true });
-      if (seen >= MAX_SIDECAR_RESPONSE_BYTES) {
-        try { void reader.cancel("vision sidecar error body byte limit reached").catch(() => undefined); }
-        catch { /* best-effort body teardown */ }
-        break;
-      }
-    }
-    out += decoder.decode();
-  } catch {
-    /* a failed error-body read must not mask the HTTP status we are about to report */
-  }
-  return out;
 }
 
 /** Fold Anthropic Messages text deltas into one description. Malformed frames are ignored. */
@@ -164,38 +130,8 @@ async function describeImageAnthropicInHelperScope(
   const image = buildImageBlock(imageUrl);
   if (!image.block) return { text: "", error: image.error ?? "invalid image" };
 
-  let token: string;
-  let snapshot: OAuthAccessSnapshot | undefined;
-  const capturedTarget = provider.baseUrl;
-  try {
-    if (config && isAnthropicInstanceId(providerName)) {
-      snapshot = await resolveAnthropicHelperSnapshot(config, providerName, settings.model);
-      token = snapshot.accessToken;
-    } else {
-      token = await getAnthropicSidecarAccessToken(providerName, settings.model, config);
-    }
-  } catch (error) {
-    return { text: "", error: `anthropic vision sidecar auth failed: ${publicOAuthAuthenticationErrorMessage(error)}` };
-  }
-
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-    "anthropic-version": "2023-06-01",
-    "Accept": "text/event-stream",
-    "User-Agent": CLAUDE_CLI_USER_AGENT,
-    "Authorization": `Bearer ${token}`,
-    "anthropic-beta": ANTHROPIC_OAUTH_BETA,
-    ...CLAUDE_CODE_HEADERS,
-    "X-Claude-Code-Session-Id": claudeCodeSessionId(token),
-    "x-client-request-id": crypto.randomUUID(),
-  };
-  const providerHeaders = resolveProviderHeaders(provider.headers);
-  for (const name of Object.keys(providerHeaders)) {
-    for (const existing of Object.keys(headers)) {
-      if (existing.toLowerCase() === name.toLowerCase() && existing !== name) delete headers[existing];
-    }
-  }
-  Object.assign(headers, providerHeaders);
+  const session = await anthropicSession(providerName, provider, settings, config);
+  if (!session.post) return { text: "", error: `anthropic vision sidecar auth failed: ${session.error}` };
 
   const content: unknown[] = [];
   if (contextText) content.push({ type: "text", text: `The user's request about this image: ${contextText}` });
@@ -215,26 +151,14 @@ async function describeImageAnthropicInHelperScope(
   // Anthropic image blocks have no detail field, but detail remains part of the cache identity.
   void detail;
   const url = anthropicHelperMessagesUrl(provider.baseUrl);
-  const dispatch = (target: string, init: RequestInit) => snapshot && config
-    ? fetchAnthropicHelper(config, snapshot, settings.model, capturedTarget, target, init)
-    : fetch(target, init);
   const linkedSignal = signalWithTimeout(settings.timeoutMs, abortSignal);
   const sidecarExit = sidecarEnter("vision");
   const startedAt = Date.now();
   try {
-    const res = await fetchWithResetRetry(
-      recovery => dispatch(url, applyUpstreamRecoveryInit({
-        method: "POST",
-        redirect: "manual",
-        headers,
-        body: JSON.stringify(body),
-        signal: linkedSignal.signal,
-      }, recovery)),
-      { replaySafe: true, abortSignal: linkedSignal.signal, label: "vision-sidecar-anthropic" },
-    );
+    const res = await session.post(url, JSON.stringify(body), linkedSignal.signal, "vision-sidecar-anthropic");
     if (!res.ok) {
       // The body is untrusted and only feeds one auth-failure message, so read a bounded prefix.
-      const responseText = await readBoundedText(res);
+      const responseText = await readSidecarError(res, MAX_SIDECAR_RESPONSE_BYTES, "vision ");
       console.warn(`[vision] anthropic sidecar HTTP ${res.status} (${Date.now() - startedAt}ms)`);
       if (res.status === 401) {
         return { text: "", error: `anthropic vision sidecar auth failed: ${publicOAuthAuthenticationErrorMessage(new Error(responseText))}` };

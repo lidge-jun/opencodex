@@ -16,7 +16,7 @@ import {
   snapshotProtocolSettings,
 } from "./protocol-settings-patch";
 
-export const PROTOCOL_PLAN_LIMITS = { modelLength: 200, features: 24 } as const;
+const PROTOCOL_PLAN_LIMITS = { modelLength: 200, features: 24 } as const;
 export const PROTOCOL_PROVIDER_QUERY_LIMIT = 200;
 
 const PLAN_BODY_KEYS = new Set(["model", "inbound", "features"]);

@@ -12,7 +12,7 @@ import { parseStrictSemver } from "../lib/strict-semver";
 import { readRunningChildVersion } from "./child-running-version";
 
 export const OBSERVE_TIMEOUT_MS = 60_000;
-export const OBSERVE_MAX_OUTPUT_BYTES = 65_536;
+const OBSERVE_MAX_OUTPUT_BYTES = 65_536;
 
 export interface ObserveDeps {
   runner: Pick<SshRunner, "run">; knownHostsFile: string; homeVersion: string;
@@ -24,7 +24,7 @@ export interface ObserveDeps {
  * Set only for a parsed plan. childNowMs is the Child's clock from the gate; startedAt is the Home's clock when the probe
  * was sent; platform is the one observe resolved, so the wp3 update runner never probes it again.
  */
-export interface ObserveProbe { classification: PlanClassification; childNowMs: number | null; startedAt: number; platform: "posix" | "windows" }
+interface ObserveProbe { classification: PlanClassification; childNowMs: number | null; startedAt: number; platform: "posix" | "windows" }
 
 /** observation is a whole ChildObservation with every carried field null; writers strip them with withoutCarriedFields. */
 export interface ObserveOutcome {

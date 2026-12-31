@@ -1,6 +1,6 @@
 import type { AdapterRequest } from "../../adapters/base";
 import type { OcxMessage, OcxParsedRequest, OcxProviderContinuationOwner } from "../../types";
-import type { ProviderFetchOptions } from "./fetch-helpers";
+import type { ProviderFetchOptions } from "./provider-fetch";
 
 /** Authority from the physical send that returned a 413. Only that credential may read the history. */
 export interface AnthropicImageRecoveryPin {

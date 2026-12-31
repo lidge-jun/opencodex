@@ -6,7 +6,7 @@ import { planProtocol } from "../../src/protocols/plan";
 import { FEATURE_SOURCES, PROTOCOL_FEATURES } from "../../src/protocols/features";
 import { ComboProtocolPlan } from "../src/components/protocols/ComboProtocolPlan";
 import { LanguageProvider } from "../src/i18n/provider";
-import { DICTS } from "../src/i18n/shared";
+import { DICTS } from "../src/i18n/translation-context";
 import { clearProtocolPlanCache } from "../src/protocol-api";
 
 let dom: DomHarness;

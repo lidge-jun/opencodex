@@ -18,7 +18,7 @@ export const workflowBudgetSchema = z.object({
   maxDistinctChildren: bounded("maxDistinctChildren"),
 }).strict();
 
-export type WorkflowBudgetConfig = z.infer<typeof workflowBudgetSchema>;
+type WorkflowBudgetConfig = z.infer<typeof workflowBudgetSchema>;
 
 export const WORKFLOW_BUDGET_SHAPE_HINT = "accepts only optional integer maxConcurrentChildren (2-64), maxPhysicalSends (1-10000) and maxDistinctChildren (1-1024)";
 

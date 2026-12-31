@@ -163,7 +163,7 @@ function chatObservation(body: string, status: number): NormalizedObservation {
       if (!line) continue;
       const payload = line.slice(5).trim();
       if (!payload || payload === "[DONE]") { if (payload === "[DONE]") terminal = true; continue; }
-      let json: any;
+      let json: Record<string, unknown>;
       try { json = JSON.parse(payload); } catch { continue; }
       for (const choice of Array.isArray(json.choices) ? json.choices : []) {
         if (typeof choice?.delta?.content === "string") text += choice.delta.content;
@@ -182,7 +182,7 @@ function chatObservation(body: string, status: number): NormalizedObservation {
       output.push({ type: "function_call", call_id: row.id, name: row.name, arguments: row.arguments });
     }
   } else {
-    const json = JSON.parse(body) as any;
+    const json = JSON.parse(body) as Record<string, unknown>;
     const choice = Array.isArray(json.choices) ? json.choices[0] : undefined;
     if (typeof choice?.message?.content === "string") text = choice.message.content;
     terminal = choice?.finish_reason != null;
