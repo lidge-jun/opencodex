@@ -28,9 +28,14 @@ affected parent to v1.
 
 ### Choose a mode for one model
 
-With the proxy running, copy the full ID from `ocx models live`. Include the provider prefix
-for a routed parent. For example, `ZQ/gpt-6.2-sol` and the native `gpt-6.2-sol` are different
-entries. These commands select v1 for the routed parent in new sessions and show the saved settings.
+For a routed model, copy the full ID from `ocx models live` while the proxy is running.
+Keep the provider prefix. For example, `ZQ/gpt-6.2-sol` and the native `gpt-6.2-sol` are separate entries.
+
+For a native model tied to one account, copy `<selector>/<model>` from the synced Codex catalog.
+The prefix is the configured account selector. For standard native models, `ocx models live`
+shows only the bare ID, which selects a different entry.
+
+These commands select v1 for the routed parent in new sessions and show the saved settings.
 
 ```bash
 ocx v2 model-mode ZQ/gpt-6.2-sol v1
