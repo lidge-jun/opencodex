@@ -26,7 +26,7 @@ import {
   visionTimeoutPatch,
   VISION_MAX_DESCRIPTIONS_DEFAULT,
   VISION_TIMEOUT_MS_DEFAULT,
-} from "./dashboard-shared";
+} from "./dashboard-settings";
 import { DashboardMultiAgentControl, DashboardMultiAgentHelp } from "./dashboard-overview-head";
 import { VisionAdvancedPopover } from "./dashboard-vision-popover";
 import { shadowBackgroundModelBadge } from "./shadow-call-source";

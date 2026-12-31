@@ -2,7 +2,7 @@ import { readUsageResponseJson, usageSummary30dResourceKey, type UsageReadMetada
 import { UsageIncompleteNotice } from "./usage-incomplete-notice";
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { IconX } from "../icons";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { useKeyedClientResource } from "../client-resource";
 import {
   buildProviderPostBody,

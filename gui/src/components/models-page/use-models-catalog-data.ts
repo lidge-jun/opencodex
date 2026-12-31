@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useRef, useState } from "react";
-import type { TFn } from "../../i18n/shared";
+import type { TFn } from "../../i18n/translation-context";
 import { readJsonIfOk } from "../../fetch-json";
 import { readSessionListCache, writeSessionListCache } from "../../session-list-cache";
 import { setClientResourceData } from "../../client-resource";
@@ -23,7 +23,7 @@ import {
   type ModelPresetView,
   type ModelRow,
   type V2Status,
-} from "../../pages/models-shared";
+} from "../../pages/model-options";
 import {
   applyModelPresetRequest,
   deleteCustomModelRequest,

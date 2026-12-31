@@ -1,8 +1,8 @@
 /** Anthropic per-request image limits (docs.anthropic.com Vision, verified 2026-07-06). */
 
-export const MANY_IMAGE_THRESHOLD = 20;
-export const MANY_IMAGE_MAX_DIMENSION = 2000;
-export const ABSOLUTE_MAX_DIMENSION = 8000;
+const MANY_IMAGE_THRESHOLD = 20;
+const MANY_IMAGE_MAX_DIMENSION = 2000;
+const ABSOLUTE_MAX_DIMENSION = 8000;
 export const MAX_IMAGES_PER_REQUEST = 100;
 
 /**
@@ -10,9 +10,6 @@ export const MAX_IMAGES_PER_REQUEST = 100;
  * dimensions or count.
  */
 export const MAX_IMAGE_BASE64_LENGTH = 5 * 1024 * 1024;
-
-/** @deprecated Renamed — the cap is measured in base64 chars. Use MAX_IMAGE_BASE64_LENGTH. */
-export const MAX_IMAGE_FILE_BYTES = MAX_IMAGE_BASE64_LENGTH;
 
 /**
  * Anthropic rejects raw HTTP bodies over ~32MB with 413 request_too_large, and base64 image data
@@ -24,7 +21,7 @@ export const TOTAL_IMAGE_BASE64_BUDGET = 20 * 1024 * 1024;
 /** Opt-in prompt-cache stability (`anthropicStableImageHistory`, #7307). */
 export const STABLE_IMAGE_EVICTION_BLOCK = 20;
 
-export interface AnthropicImageLimitOptions {
+interface AnthropicImageLimitOptions {
   /** Round oldest-first drops up to STABLE_IMAGE_EVICTION_BLOCK images (provider opt-in). */
   stableHistory?: boolean;
 }

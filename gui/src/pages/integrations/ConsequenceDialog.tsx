@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { useT, type TKey } from "../../i18n/shared";
+import { useT, type TKey } from "../../i18n/translation-context";
 import { Notice } from "../../ui";
 import IntegrationPlanDetails, { type LabeledIntegrationPlan } from "./IntegrationPlanDetails";
 import { IntegrationApiError, type IntegrationMutationPlan } from "./integration-api";

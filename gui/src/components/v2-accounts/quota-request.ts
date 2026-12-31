@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { isApiTargetCaptureCurrent, targetFetch, type ApiTargetCapture } from "../../api";
 import { withFetchDeadline } from "../../bounded-fetch";
-import type { TKey } from "../../i18n/shared";
+import type { TKey } from "../../i18n/translation-context";
 
 export function record(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);

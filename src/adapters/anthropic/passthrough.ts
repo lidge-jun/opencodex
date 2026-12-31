@@ -23,8 +23,6 @@ import { shouldPreserveNativeClientPreamble } from "./native-client-preamble";
 import { allowlistAnthropicBetas } from "./beta-allowlist";
 import { pairAnthropicBetaBody } from "./beta-body-pairs";
 import { applyAnthropicNativeCacheTtlDefault, resolveAnthropicCacheRetention } from "./cache-retention";
-export { contextManagementForWire } from "./beta-body-pairs";
-
 /** Top-level Messages fields the native lane forwards. */
 export const ANTHROPIC_MESSAGES_PASSTHROUGH_FIELDS = [
   "model",
@@ -65,7 +63,7 @@ export interface AnthropicMessagesPassthroughRequest {
   oauthToolNames?: ReadonlyMap<string, string>;
 }
 
-export interface AnthropicMessagesPassthroughOptions {
+interface AnthropicMessagesPassthroughOptions {
   /** The caller's `anthropic-beta` header, handed over by the ingress. */
   callerAnthropicBeta?: string | null;
   /** Provider UUID captured with the serving OAuth credential; never a local account slot id. */
@@ -79,7 +77,7 @@ export interface AnthropicMessagesPassthroughOptions {
 }
 
 /** The allowlisted copy of `body` with `model` set to the wire model. Shallow: nothing is cloned. */
-export function anthropicMessagesPassthroughBody(
+function anthropicMessagesPassthroughBody(
   body: Readonly<Record<string, unknown>>,
   modelId: string,
 ): Record<string, unknown> {

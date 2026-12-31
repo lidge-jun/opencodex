@@ -14,7 +14,7 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { NativeProfileContext } from "./native-profile-store";
 import { NativeProfileError } from "./native-profile-types";
 
-export const NATIVE_STAGE_LEASE_MS = 30 * 60_000;
+const NATIVE_STAGE_LEASE_MS = 30 * 60_000;
 export const NATIVE_STAGE_HEARTBEAT_INTERVAL_MS = 60_000;
 export const NATIVE_STAGE_SWEEP_INTERVAL_MS = 60_000;
 const MAX_STAGE_REGISTRY_BYTES = 1024 * 1024;
@@ -23,7 +23,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-
 const HASH_RE = /^[0-9a-f]{64}$/;
 const TOKEN_DOMAIN = "opencodex-native-stage-writer-v1\0";
 
-export type NativeStageState = "creating" | "open" | "cleanup-required";
+type NativeStageState = "creating" | "open" | "cleanup-required";
 export type NativeStageTerminalOutcome = null | "imported" | "rejected" | "cancelled" | "expired";
 
 export interface NativeStageRecordV1 {
@@ -57,7 +57,7 @@ export interface NativeStageProof {
   expired: boolean;
 }
 
-export interface NativeStageReservation {
+interface NativeStageReservation {
   stageId: string;
   leaseId: string;
   writerToken: string;
@@ -67,7 +67,7 @@ export interface NativeStageReservation {
 
 type AtomicWriter = (path: string, content: string) => Promise<void>;
 
-export interface NativeStageStoreOptions {
+interface NativeStageStoreOptions {
   context: NativeProfileContext;
   now: () => number;
   randomUUID: () => string;

@@ -16,9 +16,9 @@ import { forgetBuild, REPLANT_RECORD_HINT, resolveBuildWithFetch, runReplantItem
 
 export const SYNC_TIMEOUT_MS = 180_000;
 /** The --not-after window, counted on the Child's clock from the plan probe (M9). */
-export const APPLY_NOT_AFTER_MS = 120_000;
+const APPLY_NOT_AFTER_MS = 120_000;
 /** Less than this left of the window when the apply would be sent ⇒ do not send; the next run re-plans. */
-export const APPLY_MIN_REMAINING_MS = 15_000;
+const APPLY_MIN_REMAINING_MS = 15_000;
 export const APPLY_GRACE_MS = 120_000;
 /**
  * The documented bound of an orchestrated apply (ORCHESTRATED_MUTATION_BOUND_MS on the Child). A Child that reports a
@@ -76,7 +76,7 @@ function ignoresActivity(record: LinkRecord, job: Readonly<Pick<ChildJob, "trigg
  * Item hints never embed the SSH alias (up to 253 characters, and already on the item as alias), so each one is a
  * bounded sentence under the job document's 256-character string limit and is never cut by the engine's cap.
  */
-export const HINT_SUBJECT = "this Child";
+const HINT_SUBJECT = "this Child";
 /** A4 owner action: the npm or pnpm launcher route needs a Node the Child's SSH session can find. */
 export const LAUNCHER_HINT = "Install Node.js where the npm or pnpm that installed OpenCodex on this Child can find it, or update there with ocx update.";
 export const CLOCK_SKEW_HINT = "The clocks of this Home and this Child differ (clock-skew); correct the Child's clock or run the update again.";
@@ -229,7 +229,7 @@ export const runObserveItem: ItemRunner = async (record, _job, env) => {
  * they were planned against another Home version (or before observations recorded one), or the sync selected an ocx of
  * another version than the one observed. An ephemeral link has no install facts (D10).
  */
-export function observationStale(record: LinkRecord, cached: ChildObservation | null, selected: string | null, homeVersion: string): boolean {
+function observationStale(record: LinkRecord, cached: ChildObservation | null, selected: string | null, homeVersion: string): boolean {
   if (record.childKind === "ephemeral" || record.direction === "client-initiated") return false;
   if (!cached || (cached.source === "inspect" && cached.updateRoute === "none")) return true;
   if (cached.homeVersion !== homeVersion) return true;

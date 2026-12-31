@@ -2,7 +2,7 @@ import { googleVertexLocationConfigError } from "../providers/google-vertex-loca
 import { VERTEX_PROJECT_AUTO } from "./google-vertex-key-project";
 
 /** Vertex endpoint selection, shared by inference and replay identity. */
-export type VertexEndpointSelection =
+type VertexEndpointSelection =
   | { kind: "express" }
   | { kind: "project"; project: string; location: string };
 
@@ -41,7 +41,7 @@ export function vertexReplayModelKey(selection: VertexEndpointSelection, modelId
 const VERTEX_MODEL_PATH_REJECT = /[/?#\\%]/;
 
 /** The model id is interpolated as one URL path segment after a fixed Google authority. */
-export function vertexModelPathError(modelId: string): string | undefined {
+function vertexModelPathError(modelId: string): string | undefined {
   if (!modelId || VERTEX_MODEL_PATH_REJECT.test(modelId) || modelId.includes("..")) {
     return "Vertex AI model id must be a single path segment without '/', '?', '#', '\\', '%' or '..'.";
   }

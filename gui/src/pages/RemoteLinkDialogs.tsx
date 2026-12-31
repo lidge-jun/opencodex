@@ -1,7 +1,7 @@
 import type { ReactElement, RefObject } from "react";
 import type { BoundRefusal, LinkRowWire } from "../remote-link-api";
 import { Trans } from "../i18n/provider";
-import { type TKey, useT } from "../i18n/shared";
+import { type TKey, useT } from "../i18n/translation-context";
 import { Banner } from "../components/v2-startup/primitives";
 import { Button } from "@/components/ui-v2/button";
 

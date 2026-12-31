@@ -1,5 +1,5 @@
 import { Fragment, useState } from "react";
-import type { TFn } from "../../i18n/shared";
+import type { TFn } from "../../i18n/translation-context";
 import { formatTokens } from "../../format-tokens";
 import { decodeRateLabelKeys } from "../../pages/logs-decode-rate";
 import { requestTimingRows } from "../../pages/logs-attempt-wire";

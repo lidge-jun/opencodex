@@ -37,7 +37,7 @@ import { hasMainUsageObservation } from "./main-usage-read-flight";
 // account it was read from.
 let mainResetCreditsProvenance: { accountId: string; credits: number } | null = null;
 
-export function rememberMainResetCredits(accountId: string | null, credits: number | undefined): void {
+function rememberMainResetCredits(accountId: string | null, credits: number | undefined): void {
   if (accountId === null || credits === undefined) return;
   mainResetCreditsProvenance = { accountId, credits };
 }
@@ -92,7 +92,7 @@ export interface MainResetQuotaProof {
   credentialGeneration: number;
 }
 
-export interface MainAccountInfoFetchResult {
+interface MainAccountInfoFetchResult {
   info: MainAccountInfo;
   /** Parsed ordinary info from a stale credential; callers must not display it as shared state. */
   infoUnpublished?: true;
@@ -140,7 +140,7 @@ export async function fetchMainAccountInfo(forceRefresh = false, config?: OcxCon
   return (await fetchMainAccountInfoSnapshot(forceRefresh, config)).info;
 }
 
-export interface MainAccountInfoProbeOptions {
+interface MainAccountInfoProbeOptions {
   /** Metadata-only renewal never sets or clears the traffic reauth quarantine. */
   passive?: boolean;
   /** Exact owned result obtained before entering WHAM's shared credential claim. Never serialized. */
@@ -158,7 +158,7 @@ export async function prepareMainAccountInfoToken(): Promise<MainAccountToken | 
   return getValidMainAccountToken({ preserveReauth: true });
 }
 
-export async function retryMainAccountInfoIfIdentityChanged(
+async function retryMainAccountInfoIfIdentityChanged(
   requestAccountId: string | null,
   retriesRemaining: number,
   nativeMainLease: AdmissionLease,
@@ -237,7 +237,7 @@ export async function fetchMainAccountInfoAttempt(
  * A replaced same-account bearer may return its parsed ordinary info without mutating shared
  * state or supplying recovery proof. Conflicting identities and stale errors return cached info.
  */
-export async function fetchMainAccountInfoWhileOwned(
+async function fetchMainAccountInfoWhileOwned(
   forceRefresh: boolean,
   retriesRemaining: number,
   nativeMainLease: AdmissionLease,

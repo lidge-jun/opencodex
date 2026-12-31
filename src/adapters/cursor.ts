@@ -22,10 +22,8 @@ import {
 } from "./cursor/turn-recovery";
 import type { CursorRunRequest } from "./cursor/types";
 
-export const CURSOR_API_URL = "https://api2.cursor.sh";
-export { CURSOR_EXEC_CASES_DENIED, cursorExecDeniedMessage, type CursorDeniedExecCase } from "./cursor/exec-policy";
-
-export interface CursorAdapterDeps {
+const CURSOR_API_URL = "https://api2.cursor.sh";
+interface CursorAdapterDeps {
   createTransport?: CursorTransportFactory;
   kv?: CursorKvStore;
   /** Test seam: observe/replace context-usage rekeying on conversation-id rotation. */

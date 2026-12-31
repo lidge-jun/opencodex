@@ -18,15 +18,8 @@ import { jcsStringify } from "../digest";
 import { MAX_SERIALIZED_EVENT_BYTES } from "../constants";
 import type { LabEvent, LedgerCorruption, ReplayResult } from "../events/types";
 import { LabValidationError, validateLabEvent } from "../events/validate";
-import { ensureLabDirs, labLedgerPath } from "../paths";
 
-export interface LedgerStore {
-  path: string;
-  append(event: LabEvent): void;
-  replay(): ReplayResult;
-}
-
-export interface LedgerMutationContext {
+interface LedgerMutationContext {
   replay(): ReplayResult;
   append(event: LabEvent): void;
   appendIfAbsent(event: LabEvent): boolean;
@@ -516,21 +509,4 @@ export function replayLabLedger(ledgerPath: string): ReplayResult {
     validLineCount: events.length,
     totalLineCount,
   };
-}
-
-export function openLedgerStore(configDir?: string): LedgerStore {
-  const paths = ensureLabDirs(configDir);
-  return {
-    path: paths.ledgerPath,
-    append(event: LabEvent) {
-      appendLabEvent(paths.ledgerPath, event);
-    },
-    replay() {
-      return replayLabLedger(paths.ledgerPath);
-    },
-  };
-}
-
-export function defaultLedgerPath(configDir?: string): string {
-  return labLedgerPath(configDir);
 }

@@ -2,7 +2,7 @@ import type { OcxApiKeyEntry } from "../../types";
 import { apiKeyStatus, type ApiKeyStatus } from "./policy";
 import { apiKeyBudgetStatuses, type ApiKeyBudgetStatus } from "./runtime";
 
-export interface ApiKeyPolicyView {
+interface ApiKeyPolicyView {
   status: ApiKeyStatus;
   allowedProviders?: string[];
   allowedModels?: string[];

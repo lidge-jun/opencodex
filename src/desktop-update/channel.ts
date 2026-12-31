@@ -35,7 +35,7 @@ export function listedPreviews(index: Uint8Array): string[] {
   return versions.sort((left, right) => compareStrictSemver(right, left)).map(version => version.raw);
 }
 
-export interface ResolveInput {
+interface ResolveInput {
   channel: DesktopChannel;
   installed: string;
   target: DesktopTarget;

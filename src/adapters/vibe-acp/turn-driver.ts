@@ -71,7 +71,7 @@ export interface VibeAttemptResult {
   cancelled: boolean;
 }
 
-export interface VibeAttemptParams {
+interface VibeAttemptParams {
   provider: OcxProviderConfig;
   hostEnv: NodeJS.ProcessEnv;
   clientVersion: string;

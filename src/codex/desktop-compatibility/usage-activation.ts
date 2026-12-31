@@ -1,5 +1,5 @@
 /** Account-bound, time-limited compatibility activation; no persistent settings or timers. */
-export type Observation = 'exhausted' | 'available' | 'protected';
+type Observation = 'exhausted' | 'available' | 'protected';
 export type ApplyScope = 'selected-external-model' | 'account-ui-compatibility' | 'routed-provider-capacity';
 type RefreshResult = {requested:number;closed:number;failed:number};
 export class UsageActivation {

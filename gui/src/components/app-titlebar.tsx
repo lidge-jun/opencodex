@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { IconPanelLeft } from "../icons";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { windowChromeHandlers } from "../lib/window-chrome";
 import "./app-titlebar.css";
 

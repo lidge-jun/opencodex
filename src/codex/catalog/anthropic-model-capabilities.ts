@@ -12,7 +12,7 @@ function supported(value: unknown): boolean | undefined {
   return typeof flag === "boolean" ? flag : undefined;
 }
 
-export interface AnthropicModelCapabilities {
+interface AnthropicModelCapabilities {
   maxOutputTokens?: unknown;
   /** The supported levels, or false when the model takes no effort at all. */
   efforts?: string[] | false;

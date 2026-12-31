@@ -25,7 +25,7 @@ Max and average aggregation iterate request-map values without temporary per-req
 or variadic function calls. Same-model attempts are combined before request weighting; the
 `other` series aggregates individual request values rather than averaging series averages.
 Aggregation scratch storage is constant beyond the retained request maps, which still scale
-with traffic. `tests/usage/usage-timeline.test.ts` covers large single-series and folded populations.
+with traffic. tests/usage/usage-timeline.test.ts covers large single-series and folded populations.
 
 Repeated `hiddenProvider` query values are explicit, bounded to 100 entries and normalized.
 Each exclusion matches either the raw logged provider or its base label: a base name hides all its
@@ -34,7 +34,7 @@ accumulator excludes them before available-model discovery, series allocation an
 Its additive `appliedFilters` response echoes the validated model ids as requested and records
 deduplicated, sorted `hiddenProviders`; it introduces no credential or account-identity field.
 
-Query builders in `gui/src/pages/usage-companion-utils.ts`,
+Query builders in `gui/src/pages/companion-timeline.ts`,
 `desktop/src-tauri/src/companion_query.rs` and `app/Sources/MenuBarCore/ProxyClient.swift`
 encode nested model ids and repeated exclusions. Their projections compare filter sets
 semantically, independently of ordering and duplicate entries:
@@ -82,7 +82,7 @@ the surface's "No quota data" line rather than a row of dashes.
 
 Native panel provider headers carry the dashboard's own marks. `desktop/src-tauri/src/provider_icons.rs`
 embeds the SVG files from `gui/public/provider-icons` and mirrors the alias table and paint modes of
-`gui/src/provider-icons.ts`; `gui/tests/provider-icons-native.test.ts` fails when they drift. The
+`gui/src/provider-icons.ts`; gui/tests/provider-icons-native.test.ts fails when they drift. The
 panel snapshot sends optional `iconSvg` and `iconPaint` per provider, and
 `app/Sources/NativeTray/ProviderMark.swift` decodes the SVG with `NSImage`, painting `mask` marks
 in the label color and `plate`/`dark-plate` marks on a constant plate; an unreadable mark shows
@@ -103,7 +103,7 @@ when an older server supplies a legacy email; raw account IDs remain available f
 Codex and API-key account labels retain their existing projection. Rust inline tests cover these
 selection and compatibility rules.
 
-The web tray (`gui/src/pages/Tray.tsx`, the Windows and Linux popup) uses the same account switching rules. In `gui/src/pages/tray-data.ts`, `providerSources` names each provider's switch kind, `parseAccounts` derives `switchState` and `blockedReason`, and `accountSwitchRequest` builds the same route and body. Its `exhausted` indicator follows the [dashboard display cutoff](unified-quota.md#shared-frontend-core-and-component-family) of 99.5% on the governing windows. This rounding has no effect on switching. The popup sends it with the dashboard session instead of the desktop capability, then reloads. The popup is its own entry point, so before its first request `gui/src/pages/tray-targets.ts` runs App's target sequence (discover, configure, bootstrap the hub's shared session on a connected client) and every read and switch goes to the shared-plane base (the hub origin or the local relay prefix) instead of the local client runtime; nothing is polled until that resolves, and a failed discovery shows a retryable error. `gui/tests/tray-targets.test.ts` and `gui/tests/tray-hub-routing-dom.test.tsx` pin that routing. Provider headings use the dashboard's `ProviderIcon`, and bars use `quotaSeverity` (warn 70%, critical 90%). `gui/tests/tray-data.test.ts` pins the parity.
+The web tray (`gui/src/pages/Tray.tsx`, the Windows and Linux popup) uses the same account switching rules. In `gui/src/pages/tray-data.ts`, `providerSources` names each provider's switch kind, `parseAccounts` derives `switchState` and `blockedReason`, and `accountSwitchRequest` builds the same route and body. Its `exhausted` indicator follows the [dashboard display cutoff](unified-quota.md#shared-frontend-core-and-component-family) of 99.5% on the governing windows. This rounding has no effect on switching. The popup sends it with the dashboard session instead of the desktop capability, then reloads. The popup is its own entry point, so before its first request `gui/src/pages/tray-targets.ts` runs App's target sequence (discover, configure, bootstrap the hub's shared session on a connected client) and every read and switch goes to the shared-plane base (the hub origin or the local relay prefix) instead of the local client runtime; nothing is polled until that resolves, and a failed discovery shows a retryable error. gui/tests/tray-targets.test.ts and gui/tests/tray-hub-routing-dom.test.tsx pin that routing. Provider headings use the dashboard's `ProviderIcon`, and bars use `quotaSeverity` (warn 70%, critical 90%). gui/tests/tray-data.test.ts pins the parity.
 
 The Tauri title reads `usage_today()`, matching the widget and retained Swift client. Every refresh
 applies the resulting optional title so icon-only clears an old counter. A nonblank custom template
@@ -129,9 +129,9 @@ schedules a stale entry at `WidgetSnapshot.staleDate` (two heartbeats after the 
 `app/Sources/MenuBarCore/WidgetSnapshot.swift`). Coverage: `widget::macos` Rust tests and
 `WidgetSnapshotSuite`.
 
-Behavior coverage lives in `tests/usage/usage-timeline.test.ts`,
-`tests/server/companion-settings.test.ts`, the GUI companion utility/data tests, Rust inline tests,
-and `app/Sources/MenuBarCoreTests/TransportSuite.swift` and `WidgetSnapshotSuite.swift`.
+Behavior coverage lives in tests/usage/usage-timeline.test.ts,
+tests/server/companion-settings.test.ts, the GUI companion utility/data tests, Rust inline tests,
+and app/Sources/MenuBarCoreTests/TransportSuite.swift and `WidgetSnapshotSuite.swift`.
 
 Malformed optional timeline filter receipts use the older-server fallback without discarding valid series. Active filters omit untrusted folded totals and mark the projection incomplete.
 
@@ -146,5 +146,5 @@ Timeline model rows and available ids merge historical pool providers under thei
 while account grouping keeps separate labels. Legacy account-qualified model filters select the
 whole merged row; hiding a base provider removes all its accounts, and hiding a raw provider removes
 that account's attributions. Loaded and updated companion model selections normalize older
-account-qualified ids to canonical timeline ids and deduplicate them. Coverage: `tests/usage/usage-timeline.test.ts`
-and `tests/server/companion-settings.test.ts`.
+account-qualified ids to canonical timeline ids and deduplicate them. Coverage: tests/usage/usage-timeline.test.ts
+and tests/server/companion-settings.test.ts.

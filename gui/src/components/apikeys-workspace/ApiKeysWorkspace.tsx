@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { IconChevron, IconTrash } from "../../icons";
 import { SectionTabs } from "../section-tabs";
 import { sectionAnchorId } from "../../section-anchors";
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 import type { ExternalModelRow, GatewayInboundProtocol } from "../../api-access-models";
 import {
   API_KEY_NAME_MAX_LENGTH,
@@ -17,7 +17,7 @@ import {
   type ApiSurfacesInfo,
   type ModelTests,
   type RevealKeyResult,
-} from "../../pages/api-keys-utils";
+} from "../../pages/api-key-policy";
 import {
   ApiKeysEndpointsPanel,
   ApiKeysManagePanel,

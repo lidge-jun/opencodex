@@ -910,6 +910,29 @@ export function saveConfigPreservingClaudeCode(
         }
       }
     }
+    if (claudeCodeBaseline.has(config) && onDisk !== undefined && !deleted.has("claudeCode")) {
+      const baseline = claudeCodeBaseline.get(config);
+      const persistedClaudeCode = normalizePersistedClaudeCode(knownConfigBlock(onDisk, "claudeCode"));
+      const diskChanged = !deepEqual(persistedClaudeCode, baseline);
+      if (diskChanged) {
+        const liveChanged = !deepEqual(config.claudeCode, baseline);
+        config.claudeCode = liveChanged
+          ? withLaterClaudeCodeFields(
+              config.claudeCode, baseline, persistedClaudeCode, reconcileConfigRecord, deepEqual,
+            )
+          : persistedClaudeCode;
+      }
+    }
+    if (claudeTierEdits === null) {
+      if (config.claudeCode) {
+        config.claudeCode = { ...config.claudeCode };
+        delete config.claudeCode.tierModels;
+      }
+    } else if (claudeTierEdits && onDisk !== undefined) {
+      const tierModels = applyClaudeTierEdits(normalizePersistedClaudeCode(knownConfigBlock(onDisk, "claudeCode"))?.tierModels, claudeTierEdits);
+      config.claudeCode = { ...config.claudeCode, tierModels };
+      if (!tierModels) delete config.claudeCode.tierModels;
+    }
     observeAccountAutoPauseRevisions(config, onDisk ?? config, pauseBefore);
     applyConfigObjectChildDeletions(config, childDeletions);
     // Recursive three-way merging preserves sibling rows; explicit PUT/reset
@@ -924,29 +947,6 @@ export function saveConfigPreservingClaudeCode(
       const absent = [...diskDeletedKeys].filter(key => !Object.hasOwn(config, key));
       applyRebasedPoolEdit();
       for (const key of absent) if (Object.hasOwn(config, key)) diskDeletedKeys.delete(key);
-    }
-    if (claudeCodeBaseline.has(config)) {
-      if (onDisk !== undefined) {
-        const baseline = claudeCodeBaseline.get(config);
-        const persistedClaudeCode = normalizePersistedClaudeCode(knownConfigBlock(onDisk, "claudeCode"));
-        const diskChanged = !deepEqual(persistedClaudeCode, baseline);
-        const weChanged = !deepEqual(config.claudeCode, baseline);
-        if (diskChanged && !weChanged) {
-          config.claudeCode = persistedClaudeCode;
-        } else if (diskChanged) {
-          config.claudeCode = withLaterClaudeCodeFields(config.claudeCode, baseline, persistedClaudeCode, reconcileConfigRecord);
-        }
-      }
-    }
-    if (claudeTierEdits === null) {
-      if (config.claudeCode) {
-        config.claudeCode = { ...config.claudeCode };
-        delete config.claudeCode.tierModels;
-      }
-    } else if (claudeTierEdits && onDisk !== undefined) {
-      const tierModels = applyClaudeTierEdits(normalizePersistedClaudeCode(knownConfigBlock(onDisk, "claudeCode"))?.tierModels, claudeTierEdits);
-      config.claudeCode = { ...config.claudeCode, tierModels };
-      if (!tierModels) delete config.claudeCode.tierModels;
     }
     const desired = persistedSnapshot && !detachedConfigSnapshots.has(config)
       ? projectLiveTopology(config, persistedSnapshot, reconcileConfigRecord) : config;

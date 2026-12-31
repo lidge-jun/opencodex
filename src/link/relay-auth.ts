@@ -19,7 +19,7 @@ export const LINK_RELAY_AUTH_FAILED_CODE = "link_relay_auth_failed";
 export const LINK_RELAY_CONNECTION_HEADER = "x-opencodex-link-connection";
 export const LINK_RELAY_CONNECTION_PROOF_HEADER = "x-opencodex-link-connection-proof";
 /** Chosen once per process, so a runtime restart always changes every connection generation. */
-export const LINK_RUNTIME_INSTANCE = randomUUID();
+const LINK_RUNTIME_INSTANCE = randomUUID();
 const CONNECTION_GENERATION = /^[\x21-\x7e]{1,256}$/;
 
 export function isLinkConnectionGeneration(value: unknown): value is string {
@@ -27,7 +27,7 @@ export function isLinkConnectionGeneration(value: unknown): value is string {
 }
 
 /** This process's name for a tunnel connection; the counter advances on every connect. */
-export function linkConnectionGeneration(counter: number): string {
+function linkConnectionGeneration(counter: number): string {
   return `${LINK_RUNTIME_INSTANCE}:${counter}`;
 }
 

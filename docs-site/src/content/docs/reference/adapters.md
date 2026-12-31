@@ -505,8 +505,11 @@ endpoint. The `tokenlab` provider uses the same endpoint-bound pin for `claude-*
 TokenLab declares for Chat and Messages only, on `https://api.tokenlab.sh/v1/messages`.
 Command Code supports forwarding `prompt_cache_key`; this is separate
 from the OAuth adapter's session header and does not guarantee a provider cache hit.
-The OAuth `command-code` preset streams `/v1/generate` as NDJSON. MiMo tool-call
-markup echoed by the gateway as text is removed when it duplicates a real call. Markup
+The OAuth `command-code` preset streams `/v1/generate` as NDJSON. If the stream ends
+before a finish event or reports a connection failure, the proxy reports an error. Clients
+can distinguish a partial answer from a completed turn and must respect any retry veto.
+
+MiMo tool-call markup echoed by the gateway as text is removed when it duplicates a real call. Markup
 after ordinary prose, including a marker split across later deltas of the same text block,
 is held and removed only if a native call carries the same content. Otherwise it is
 released as text and never restored as a call. It waits only while a native call it could
@@ -1071,6 +1074,24 @@ compatibility pair: `agent.v1.AgentService/RunSSE` for server output and
   a catalog that carries neither — an orchestrator client exposing only its own Responses tools,
   for example — is redirected to the request's actual wire names, so the model is pointed at a
   tool that exists rather than at an alias it cannot see.
+- A unified diff sent to `apply_patch` is converted to a Codex patch when its file lines have the Git
+  form `--- a/name` and `+++ b/name`, with `/dev/null` for an added or deleted file. A date after such
+  a name, as `diff -u` writes it, is ignored, and file mode changes in such a diff are left out.
+  - Cursor leaves the entire diff unchanged if a file name appears on the wrong side or the file
+    lines disagree with `diff --git`, a rename, or a new or deleted file mode. Codex can then reject
+    the patch before changing any files.
+  - Use Git prefixes throughout. Plain names such as `--- old.txt` and `+++ new.txt` prevent conversion.
+    A deletion can use `--- old.txt` if `diff --git a/old.txt b/old.txt` confirms the name.
+  - One file that is binary, copied, or renamed without text changes keeps the whole diff from being
+    converted.
+  - A diff of several files without `diff --git` lines is usually still split correctly when the line
+    counts of a hunk are off by one, but the text can be ambiguous. A pair of file lines with two
+    different names, as in a rename, can be read as an edit of the file before it.
+  - Without `diff --git` lines, a `--- a/name` line and a `+++ b/name` line with the same name right
+    before `@@` always start a new file, even in a diff of one file with exact counts. If a hunk ends
+    by removing the text `-- a/name` and adding `++ b/name`, these two edits are lost and the next
+    hunk is applied to `name`.
+  - `diff --git` lines with exact hunk counts avoid the last two cases.
 - A recognized Cursor data-policy gate is reported with its title, the action it requires, and the
   Cursor Dashboard review URL instead of a bare `failed_precondition: Error`. Recognition is limited
   to the known structured detail: unknown or malformed details keep the generic Connect error, no

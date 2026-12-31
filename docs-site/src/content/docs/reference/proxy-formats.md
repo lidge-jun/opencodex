@@ -319,9 +319,18 @@ does not promise timestamps, diarization, subtitles, or token-usage metadata.
 
 With an OpenAI API-key provider, `model=gpt-transcribe` takes repeated `keywords[]`
 and `languages[]` fields (up to 100 entries each) instead of `language`; that model
-refuses the singular field, and every other model refuses the list fields. An upload
+refuses the singular field. Of the other models, only `gemini-transcribe-1` takes the
+list fields. An upload
 whose filename has no extension is named and typed from its audio signature (WAV, MP3,
 M4A, Ogg, WebM or FLAC) before it is sent upstream; anything else keeps the `.webm` name.
+HEIC, AVIF and Canon raw photos are refused with HTTP 400 and not sent.
+
+`model=gemini-transcribe-1` uses the API key of an enabled Google Gemini provider that
+points at Google's own API, and that provider's `proxy` and `noProxy` settings; Vertex AI
+and Antigravity are not used. It takes WAV, MP3, M4A, FLAC, Ogg, WebM, AAC or AIFF,
+recognized from the start of the file, and either `language` or `languages[]`. Put names and
+terms in `keywords[]`; `prompt` is refused. If Gemini stops before the end of the
+transcript, the request fails with HTTP 502 instead of returning a partial text.
 
 The ChatGPT subscription path uses `gpt-4o-transcribe` as a compatibility identifier
 and does not send a model name to the private transcription endpoint. It is not
@@ -634,6 +643,9 @@ after Codex Browser Use is delivered as commentary. An answer following the mark
 separately. If the provider ends the turn with just the marker, the terminal guard can ask for
 the answer once. This extra request counts toward the send and spend limits. If the provider
 again ends without an answer or a tool call, the client receives `terminal_continuation_failed`.
+Turns that offer hosted web search or image and video generation are handled the same way, and the
+request for the answer keeps the search and media results already gathered. An image and video turn
+reports the usage of all its requests together, with or without this one.
 
 When the terminal continuation guard re-asks within a turn, a successful completion that reports
 usage shows the final leg's usage for that re-ask. In Chat Completions, this includes

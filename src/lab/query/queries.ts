@@ -14,7 +14,6 @@ import {
   decodeLabCursor,
   encodeLabCursor,
   eventCursor,
-  filterKeyFor,
   observationCursor,
   subjectCursor,
   verdictCursor,
@@ -440,5 +439,3 @@ export function queryLabCatalogEntries(
     suiteId: filters.suiteId,
   });
 }
-
-export { filterKeyFor };

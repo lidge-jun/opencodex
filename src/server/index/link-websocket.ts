@@ -83,7 +83,7 @@ export class LinkUpgradeLeases {
   }
 }
 
-export function linkResponsesUpgradeShape(req: Request): boolean {
+function linkResponsesUpgradeShape(req: Request): boolean {
   if (req.method !== "GET") return false;
   let url: URL;
   try { url = new URL(req.url); } catch { return false; }
@@ -95,7 +95,7 @@ export function linkResponsesUpgradeShape(req: Request): boolean {
   return !headers.has("origin") && !headers.has("sec-websocket-protocol") && !headers.has("sec-websocket-extensions");
 }
 
-export interface LinkWebsocketTimers {
+interface LinkWebsocketTimers {
   setInterval(callback: () => void, ms: number): unknown;
   clearInterval(handle: unknown): void;
 }
@@ -162,7 +162,7 @@ function turnIdOf(body: Record<string, unknown>): string | null {
 }
 
 /** Design 5 capture: the expanded input's length and HMAC, with the turn reference. */
-export function fingerprintCapture(holds: ActivityHolds, body: unknown): FingerprintMark | "unknown" {
+function fingerprintCapture(holds: ActivityHolds, body: unknown): FingerprintMark | "unknown" {
   const record = bodyRecord(body);
   const turnId = turnIdOf(record);
   if (!turnId) return "unknown";
@@ -664,5 +664,3 @@ export function createLinkWebsocketGate(deps: LinkWebsocketGateDeps) {
     },
   };
 }
-
-export type LinkWebsocketGate = ReturnType<typeof createLinkWebsocketGate>;

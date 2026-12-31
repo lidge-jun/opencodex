@@ -1,6 +1,6 @@
-import type { TFn } from "../../i18n/shared";
+import type { TFn } from "../../i18n/translation-context";
 import type { ConfiguredProviderSummary, ProviderModelGroup } from "../../models-groups";
-import { PAGE, type ModelRow } from "../../pages/models-shared";
+import { PAGE, type ModelRow } from "../../pages/model-options";
 import { ModelCatalogRow } from "../models/ModelCatalogRow";
 import { ModelsProviderFilters, ModelsSearchEmptyState } from "../models/ModelsProviderFilters";
 import type { useModelsCatalogState } from "./use-models-catalog-state";

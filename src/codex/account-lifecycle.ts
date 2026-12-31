@@ -49,7 +49,7 @@ export class CodexAccountDeleteRollbackError extends Error {
   }
 }
 
-export function purgeCodexAccountRuntimeState(accountId: string): void {
+function purgeCodexAccountRuntimeState(accountId: string): void {
   clearAccountNeedsReauth(accountId);
   clearAccountQuota(accountId);
   clearThreadAccountMapForAccount(accountId);

@@ -12,7 +12,7 @@ export const AGY_ACP_ARGS = ["acp", "--sandbox"] as const;
 export const AGY_ACP_CANCEL_GRACE_MS = 1_500;
 export const AGY_ACCOUNT_HINT = "Check the selected account with ocx account agy list and use agy 1.5.18+ for named accounts.";
 
-export type AgyErrorEvent = Extract<AdapterEvent, { type: "error" }>;
+type AgyErrorEvent = Extract<AdapterEvent, { type: "error" }>;
 
 const LOGIN_MESSAGE = "Antigravity CLI is not signed in. Run `agy acp --login` (or `agy`) and sign in.";
 const FAILURE_MESSAGES: Record<Exclude<AcpFailureCode, "agy_login_required">, string> = {

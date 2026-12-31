@@ -119,7 +119,7 @@ function iso(at: number): string {
 }
 
 /** One route of a multi-route link on the wire. The class is a fixed word, never ssh output. */
-export interface LinkRouteWire {
+interface LinkRouteWire {
   name: string;
   eligibleAt: string | null;
   lastOutcome: { class: "transient" | "readiness" | "grant_unobserved" | "forward" | "auth" | "hostkey"; at: string } | null;
@@ -168,7 +168,7 @@ export interface LinkWsCounters {
   refused: Partial<Record<LinkWsRefusal, number>>;
   closes: Partial<Record<LinkWsCloseReason, number>>;
 }
-export interface LinkWsStatus extends LinkWsCounters { holds: number }
+interface LinkWsStatus extends LinkWsCounters { holds: number }
 
 /** `?transport=1`: every row gets `ws`; a Home without counters reports zeros. Rows are the current links only. */
 export function attachLinkTransport(dto: LinkStatusDto, counters: (linkId: string) => LinkWsCounters | null,
@@ -233,7 +233,7 @@ export interface LinkChildOpsStatus {
   acpQuota?: ChildAcpQuotaStatus;
 }
 
-export interface LinkChildOpsSources {
+interface LinkChildOpsSources {
   homeVersion: string; now: number; idleAfterMs: number;
   peerVersion(linkId: string): string | null; observation(linkId: string): ChildObservation | null;
   activity(linkId: string): LinkActivitySnapshot | null; catalogPull(linkId: string): CatalogPull | null;
@@ -311,7 +311,7 @@ const HOME_BOUND_ROUTES: ReadonlySet<string> = new Set(["orchestrated", "desktop
  * route reads as owner-action recheck-required until a check, an update or a sync's refresh plans it again. Owner
  * actions that no Home version decides (installer, Desktop ownership, legacy) keep their reason.
  */
-export function homeBoundRoute(observed: Pick<ChildObservation, "source" | "updateRoute" | "updateReason" | "homeVersion">, homeVersion: string):
+function homeBoundRoute(observed: Pick<ChildObservation, "source" | "updateRoute" | "updateReason" | "homeVersion">, homeVersion: string):
   { route: ChildObservation["updateRoute"]; reason: string | null } {
   if (observed.source === "plan" && observed.homeVersion !== homeVersion && HOME_BOUND_ROUTES.has(observed.updateRoute)) {
     return { route: "owner-action", reason: "recheck-required" };
@@ -321,7 +321,7 @@ export function homeBoundRoute(observed: Pick<ChildObservation, "source" | "upda
 
 export interface ClientLinkIdentity { direction: "hub-initiated" | "client-initiated"; alias?: string }
 
-export interface LinkListenerStatusProjection {
+interface LinkListenerStatusProjection {
   state: "off" | "listening" | "failed";
   port: number | null;
 }

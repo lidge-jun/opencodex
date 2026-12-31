@@ -3,7 +3,7 @@ import type {
   CodexRestartResponse,
 } from "../../src/lib/codex-restart-contract";
 import { isCodexRestartResponse } from "../../src/lib/codex-restart-contract";
-import type { TFn } from "./i18n/shared";
+import type { TFn } from "./i18n/translation-context";
 
 // Re-exported so callers import the vocabulary from one place.
 export type { CodexRestartCode, CodexRestartResponse };

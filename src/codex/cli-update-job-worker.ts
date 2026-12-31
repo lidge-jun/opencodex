@@ -4,6 +4,7 @@ import type { CodexCliUpdateChannel, CodexCliUpdatePlan } from "./cli-update-pla
 import type { CodexCliUpdateInspectionSnapshot } from "./cli-update-inspection-context";
 import { trustedNodeLauncherContext } from "../cli/launcher-context";
 import { spawnWorker } from "../lib/worker-embed";
+import { isStandaloneBinary } from "../lib/standalone";
 import { recoverClosedCodexCliUpdateWorker } from "./cli-update-worker-recovery";
 import {
   codexCliSelectionGateState,
@@ -82,6 +83,8 @@ export function codexCliUpdateWorkerDiagnostics(): CodexCliUpdateWorkerDiagnosti
 export interface CodexCliUpdateWorkerSpawnOptions {
   /** Frozen launcher snapshot; default captures the trusted context at call time. */
   readonly snapshot?: CodexCliUpdateInspectionSnapshot;
+  /** Only the existing management routes opt in. No candidate travels with this flag. */
+  readonly desktopDashboard?: true;
   /** Optional external abort: fires the same fence CAS as cancelCodexCliUpdateWorkerJob. */
   readonly signal?: AbortSignal;
   /** Test seam: spawn a fixture Worker instead of the bundled entrypoint. */
@@ -286,6 +289,8 @@ async function runInWorker(
       ...(fields.planId !== undefined ? { planId: fields.planId } : {}),
       ...(fields.channel !== undefined ? { channel: fields.channel } : {}),
       snapshot,
+      ...(options.desktopDashboard === true && !snapshot && process.platform === "win32" && isStandaloneBinary()
+        ? { desktopDashboard: true as const } : {}),
       gate: codexCliUpdateSelectionGate(),
       fence,
       owner,

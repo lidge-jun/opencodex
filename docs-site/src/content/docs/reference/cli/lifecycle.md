@@ -1383,9 +1383,9 @@ and restores the shim before dispatch. The zero-effect
 `ocx system codex-cli-update check` inspection command and malformed invocations in its reserved
 `ocx system codex-cli-update` namespace never perform that repair. `ocx status`, `ocx doctor`, and
 `ocx codex-shim status` also skip shim auto-repair and report the observed state.
-A launcher that is still changing is left untouched and retried later. Repair failures warn without failing the requested
-command; manual fallback: `ocx codex-shim install`. Set `codexShimAutoRestore` to `false`, or set
-`OPENCODEX_CODEX_SHIM_AUTO_RESTORE=0` for a process-level opt-out.
+OpenCodex leaves a changing launcher untouched and retries later. A repair failure prints a warning and lets the requested command continue.
+For manual repair, run `ocx codex-shim install`. If a Windows batch file stops after `call codex.cmd`, run the repair from a separate prompt. This replaces the affected revision 1 wrapper and keeps the saved launcher. Automatic repair waits until a command runs outside that wrapper.
+To disable automatic repair, set `codexShimAutoRestore` to `false`. For one process, set `OPENCODEX_CODEX_SHIM_AUTO_RESTORE=0`.
 
 The Unix wrapper retains its recorded native launcher path. Package-manager changes behind that
 durable entry are followed automatically; removing that entry requires package-manager repair.

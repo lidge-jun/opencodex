@@ -1,7 +1,7 @@
 import { IconCheck } from "../../icons";
 import { Button } from "../ui-v2/button";
 import { StatusPill } from "./StatusPill";
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/class-names";
 
 export interface ChecklistStepItem {
   key: string;

@@ -67,7 +67,7 @@ import {
   codexModelEntitlementStateForAccount,
 } from "../../codex/model-entitlements";
 import { resolveAdmittedCodexModelEntitlements } from "../../codex/model-entitlement-admission";
-import { CatalogGatherBusyError } from "../../codex/catalog/provider-fetch";
+import { CatalogGatherBusyError } from "../../codex/catalog/routed-gather";
 import {
   registerCodexWebSocket,
   tryReserveCodexWebSocket,
@@ -153,10 +153,8 @@ import {
 } from "../live";
 import { handleAudioTranscriptions } from "../audio-transcriptions";
 import { handleLiveSessionCreate } from "../audio-live-sessions";
-import {
-  resolveAudioAdmission,
-  TRANSCRIPTION_MODEL,
-} from "../audio-upstream";
+import { TRANSCRIPTION_MODEL } from "../../lib/transcription-models";
+import { resolveAudioAdmission } from "../audio-upstream";
 import { resolveAudioClient } from "../audio-client";
 import { resolveDictationSocket } from "../audio-dictation";
 import {
@@ -240,7 +238,6 @@ import { runWithFeatureSnapshot } from "../../features/kill-switches";
 import { interceptedRequestPeerAddress } from "../../claude/intercept/listener";
 
 export {
-  claudeInterceptRouteAllowed,
   trustedLoopbackForIngress,
   type ServerIngress,
   type ServeOptionsContext,

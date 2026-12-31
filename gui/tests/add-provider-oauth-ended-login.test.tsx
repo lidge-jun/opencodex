@@ -4,7 +4,7 @@ import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, useEffect, useRef } from "react";
 import type { Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
-import { useT } from "../src/i18n/shared";
+import { useT } from "../src/i18n/translation-context";
 import { en } from "../src/i18n/en";
 import { OAUTH_LOGIN_POLL_INTERVAL_MS, useAddProviderOAuth } from "../src/components/use-add-provider-oauth";
 import { BROWSER_LOGIN_POLL_ATTEMPTS } from "../src/oauth-login-budget";

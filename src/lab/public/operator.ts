@@ -32,11 +32,11 @@ const MAX_PUBLIC_FILE_BYTES = 2 * 1024 * 1024;
 const EMPTY_PREVIEW_DAY = "1970-01-01";
 const PRIVATE_STORAGE_LOCATOR = "<private>";
 
-export interface ProjectPublicEvidenceInput {
+interface ProjectPublicEvidenceInput {
   records: ProjectPublicEvidenceRecordInput[];
 }
 
-export function projectPublicEvidence(input: ProjectPublicEvidenceInput): {
+function projectPublicEvidence(input: ProjectPublicEvidenceInput): {
   bundle: PublicEvidencePreviewBundleV1;
   excluded: Array<{ index: number; reason: PublicProjectionNotExportableReason }>;
 } {
@@ -71,24 +71,24 @@ export function projectPublicEvidence(input: ProjectPublicEvidenceInput): {
   };
 }
 
-export type PublicOperatorExclusionReason =
+type PublicOperatorExclusionReason =
   | PublicProjectionNotExportableReason
   | "event_not_found"
   | "not_observation"
   | "event_excluded"
   | "no_canonical_verdict";
 
-export interface PublicOperatorExclusionV1 {
+interface PublicOperatorExclusionV1 {
   selectionIndex: number;
   reason: PublicOperatorExclusionReason;
 }
 
-export interface LocalPublicPreviewV1 {
+interface LocalPublicPreviewV1 {
   bundle: PublicEvidencePreviewBundleV1;
   excluded: PublicOperatorExclusionV1[];
 }
 
-export interface LocalPublicExportV1 {
+interface LocalPublicExportV1 {
   bundle: PublicEvidenceBundleV1;
   stored: { path: typeof PRIVATE_STORAGE_LOCATOR; created: boolean };
   excluded: PublicOperatorExclusionV1[];

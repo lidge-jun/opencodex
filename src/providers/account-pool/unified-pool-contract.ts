@@ -1,12 +1,18 @@
 // Unified multi-account pool contract across Codex, Anthropic OAuth, Generic OAuth, API-key pools, and
 // Mistral Vibe ACP profiles.
+import { createHash } from "node:crypto";
 import type { CacheAffinityMode, OcxConfig, OcxProviderConfig } from "../../types";
+import { getRoutingCached } from "../../codex/model-cache";
 import {
   getEffectiveActiveCodexAccountId,
   listLiveCodexAccountIds,
 } from "../../codex/routing";
 import { runPassiveReadSync } from "../../lib/passive-read";
+import { anthropicModelQuotaFor } from "../../oauth/anthropic-model-quota";
+import { resolveAnthropicModelRouteForInstance } from "../../oauth/anthropic-model-routes";
+import { anthropicRatePolicyFor } from "../../oauth/anthropic-rate-limit-policy";
 import { anthropicRoutingFor } from "../../oauth/anthropic-routing";
+import { isAnthropicPoolCredentialUsable } from "../../oauth/anthropic-routing-health";
 import { isGenericFailoverProvider } from "../../oauth/generic-account-failover";
 import { genericAccountEffectiveCooldownSnapshot } from "../../oauth/generic-account-health-store";
 import { isPoolKernelActive } from "../../oauth/pool-kernel";
@@ -15,6 +21,11 @@ import type { RouteHealthEvidence } from "../../routing/trace";
 import { configuredAnthropicInstance, isAnthropicOAuthInstance, type AnthropicInstanceId } from "../anthropic-instance";
 import { getKeyCooldownUntil } from "../api-key-cooldowns";
 import { apiKeyPoolEntryId, isKeyAuthProvider } from "../api-keys";
+import { resolveModelAlias } from "../default-aliases";
+import { getProviderRegistryEntry } from "../registry";
+import { registryModelIdKeys } from "../registry/model-ids";
+import { decodeRoutedModelId } from "../slug-codec";
+import { providerMatchesRegistryTransportWithStaticGuards } from "../static-model-discovery";
 import { codexAccountCircuitState, deriveAccountCircuitState, type PoolCircuitState } from "./circuit-state";
 import { getRequestLogEntries } from "../../server/request-log";
 import {
@@ -230,11 +241,90 @@ export function collectProviderCircuitStates(
   };
 }
 
+function knownAnthropicModelIds(
+  config: OcxConfig,
+  provider: AnthropicInstanceId,
+  row: OcxProviderConfig,
+  set: NonNullable<ReturnType<typeof getAccountSet>>,
+  now: number,
+): string[] {
+  const ids = new Set<string>(row.models ?? []);
+  if (row.defaultModel) ids.add(row.defaultModel);
+  const registry = providerMatchesRegistryTransportWithStaticGuards(provider, row)
+    ? getProviderRegistryEntry(provider)
+    : undefined;
+  for (const id of registry?.models ?? []) ids.add(id);
+  for (const id of registry ? registryModelIdKeys(registry) : []) ids.add(id);
+  const cached = getRoutingCached(provider, () => {
+    const active = set.accounts.find(account => account.id === set.activeAccountId);
+    if (!active || active.needsReauth || !Number.isFinite(active.credential.expires)
+      || active.credential.expires <= now || !active.credential.access) return undefined;
+    return createHash("sha256").update(active.credential.access).digest("hex");
+  });
+  for (const entry of cached ?? []) ids.add(entry.id);
+  for (const custom of config.customModels ?? []) {
+    if (custom.provider === provider && custom.modelId) ids.add(custom.modelId);
+  }
+  return [...ids];
+}
+
+function resolveAnthropicPoolModel(
+  config: OcxConfig,
+  provider: AnthropicInstanceId,
+  model: string,
+  set: NonNullable<ReturnType<typeof getAccountSet>>,
+  now: number,
+): string {
+  const row = config.providers?.[provider];
+  if (!row) return model;
+  const known = knownAnthropicModelIds(config, provider, row, set, now);
+  const qualified = `${provider}/${model}`;
+  if (known.includes(qualified)) return qualified;
+  const decoded = decodeRoutedModelId(model, known);
+  return known.includes(decoded)
+    ? decoded
+    : resolveModelAlias(config, row, known, model, provider) ?? decoded;
+}
+
+function anthropicPoolHealthEvidence(
+  config: OcxConfig, provider: AnthropicInstanceId, now: number, model?: string,
+): Pick<RouteHealthEvidence, "cooldownUntilMs" | "softAvoidUntilMs"> | undefined {
+  const set = getAccountSet(provider);
+  if (!set?.accounts.length) return undefined;
+  const resolvedModel = model ? resolveAnthropicPoolModel(config, provider, model, set, now) : undefined;
+  const route = resolvedModel ? resolveAnthropicModelRouteForInstance(provider, config, resolvedModel) : undefined;
+  if (route?.error) return undefined;
+  const decision = route?.decision;
+  const routing = anthropicRoutingFor(provider);
+  const rate = anthropicRatePolicyFor(provider);
+  const quota = anthropicModelQuotaFor(provider);
+  let until = 0;
+  let soft = false;
+  for (const account of set.accounts) {
+    if (account.paused || account.needsReauth) continue;
+    if (decision && !decision.fallback && !decision.accounts.includes(account.id)) continue;
+    if (!isAnthropicPoolCredentialUsable(provider, account.credential, now, () => account.id === set.activeAccountId)) continue;
+    const cooldown = routing.getAnthropicAccountHealthSnapshot(account.id, now)?.cooldownUntil;
+    if (cooldown !== undefined && cooldown > now) {
+      until = Math.max(until, cooldown);
+      continue;
+    }
+    const pause = rate.anthropicRatePauseUntil(account.id, now);
+    const family = resolvedModel ? quota.anthropicFamilyRetryAt(account.id, resolvedModel, now) : undefined;
+    if (!pause && !family) return undefined;
+    soft = true;
+    until = Math.max(until, pause ?? 0, family ?? 0);
+  }
+  if (!until) return undefined;
+  return soft ? { softAvoidUntilMs: until } : { cooldownUntilMs: until };
+}
+
 /** Live cooldown evidence for non-Codex providers consumed by `src/routing/health.ts`. */
 export function nonCodexLivePoolHealthEvidence(
   config: Partial<OcxConfig> | undefined,
   provider: string,
   now = Date.now(),
+  model?: string,
 ): Pick<RouteHealthEvidence, "cooldownUntilMs" | "softAvoidUntilMs"> | undefined {
   const row = config?.providers?.[provider];
   if (!row || row.disabled === true) return undefined;
@@ -242,20 +332,7 @@ export function nonCodexLivePoolHealthEvidence(
   // Anthropic OAuth instances (primary and Pool 2)
   if (isAnthropicOAuthInstance(provider) && row.authMode === "oauth") {
     if (provider === "anthropic2" && !configuredAnthropicInstance(config as OcxConfig, provider)) return undefined;
-    return runPassiveReadSync(() => {
-      const set = getAccountSet(provider);
-      if (!set || set.accounts.length === 0) return undefined;
-      const routing = anthropicRoutingFor(provider as AnthropicInstanceId);
-      const usable = set.accounts.filter(account => account.paused !== true && account.needsReauth !== true);
-      if (usable.length === 0) return undefined;
-      const cooldowns: number[] = [];
-      for (const account of usable) {
-        const until = routing.getAnthropicAccountHealthSnapshot(account.id, now)?.cooldownUntil;
-        if (typeof until === "number" && until > now) cooldowns.push(until);
-      }
-      if (cooldowns.length === usable.length) return { cooldownUntilMs: Math.max(...cooldowns) };
-      return undefined;
-    });
+    return runPassiveReadSync(() => anthropicPoolHealthEvidence(config as OcxConfig, provider, now, model));
   }
 
   // Mistral Vibe (ACP) multi-profile pool cooldowns

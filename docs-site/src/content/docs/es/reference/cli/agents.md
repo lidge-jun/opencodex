@@ -19,7 +19,7 @@ Utilice `ocx effort` para consultar o cambiar los límites de esfuerzo.
 ocx agent subagents set ark/model-a,openai/gpt-5.5
 ```
 
-`ocx agent roles` es para omo (Codex / LazyCodex). Enumera cada rol de agente Codex en `$CODEX_HOME/agents` con su pin de modelo y si `~/.omo/omo.jsonc` se puede actualizar, o dice que LazyCodex no está instalado, en cuyo caso `set` es rechazado. `ocx agent roles set <role> <model> [--effort <level>]` reescribe solo la línea de la raíz `model` de ese rol, y su línea `model_reasoning_effort` con `--effort`, y refleja tanto en omo.jsonc como `[codex].agents.<role>` como `model` y `reasoning`. Un esfuerzo para el que LazyCodex no tiene nivel, como `ultra`, se escribe solo en el archivo de rol. Una falta omo.jsonc, o uno que contiene comentarios, se deja sin cambios y el comando lo dice. Véase [omo ( Codex / LazyCodex) modelos de rol](/es/guides/integrations/#omo-codex--lazycodex-role-models).
+`ocx agent roles` es para omo (Codex / LazyCodex). Enumera cada rol de agente Codex en `$CODEX_HOME/agents` con su pin de modelo y si `~/.omo/omo.jsonc` se puede actualizar, o dice que LazyCodex no está instalado, en cuyo caso `set` es rechazado. `ocx agent roles set <role> <model> [--effort <level>]` reescribe solo la línea de la raíz `model` de ese rol, y su línea `model_reasoning_effort` con `--effort`, y refleja tanto en omo.jsonc como `[codex].agents.<role>` como `model` y `reasoning`. Un esfuerzo para el que LazyCodex no tiene nivel, como `ultra`, se escribe solo en el archivo de rol. Los comentarios y el formato de omo.jsonc se conservan. Si omo.jsonc no existe, no se crea y el comando lo dice. Si no se puede editar con seguridad, se deja sin cambios y el comando muestra `invalid`. Véase [omo ( Codex / LazyCodex) modelos de rol](/es/guides/integrations/#omo-codex--lazycodex-role-models).
 
 ```bash
 ocx agent roles set explorer xai/grok-4.5 --effort medium
@@ -358,7 +358,7 @@ ocx logs get <request-id> --json
 
 `ocx observe logs history` y `ocx observe logs get` son las formas familiares equivalentes. Estos leen el índice de historial de solicitudes derivado, no el reciente anillo `ocx logs`. `--limit` es 1-100 (por defecto 50). `--from` y `--to` aceptan milisegundos de época o fechas ISO completas con una zona horaria y son inclusivos. `--json` devuelve `{entries,hasMore,nextCursor,index}`. `--jsonl` emite filas solamente; cuando existen más páginas, `nextCursor=…` se imprime en stderr para que un llamante pueda reanudar sin mezclar el token en el flujo de filas. Los partidos vacíos tienen éxito. `get` devuelve una fila canónica por ID de solicitud; `ocx logs explain` sigue siendo la vista de decisión de ruta para ese mismo ID.
 
-En `ocx logs`, `ocx logs history` y `ocx logs get`, la etiqueta `kind=alpha_search` identifica una búsqueda independiente (`POST /v1/alpha/search`), aunque use el mismo modelo que un turno de chat. En JSON y JSONL, el campo `requestKind` tiene el valor `alpha_search`. Los registros anteriores pueden carecer de este campo. Si el proveedor no informa del consumo, este se desconoce.
+En `ocx logs`, `ocx logs history` y `ocx logs get`, la etiqueta `kind=advisor` identifica una consulta interna de Advisor. Una solicitud de chat enviada directamente al mismo modelo no lleva esa etiqueta. La etiqueta `kind=alpha_search` identifica una búsqueda independiente (`POST /v1/alpha/search`). En JSON, JSONL y `usage.jsonl`, busca el campo `requestKind` con el valor `advisor` o `alpha_search`. Los registros anteriores pueden carecer de este campo. Si el proveedor no informa del consumo, este se desconoce.
 
 El filtro acepta el identificador de la conversación, su hash almacenado o un enlace de chat de Codex. Una conversación principal puede incluir solicitudes de sus subagentes. Añade un filtro de modelo o de tiempo para acotar los resultados.
 
@@ -934,9 +934,11 @@ En Windows, un comando desnudo capturado como `CODEX_CLI_PATH=codex`, una ruta r
 ocx system codex-cli-update plan --channel latest --json
 ```
 
+En **Codex → Codex CLI** en Windows x64, busca actualizaciones. La aplicación de escritorio puede actualizar la instalación npm estándar del usuario si esta copia de OpenCodex creó los tres lanzadores de inicio automático y los originales de npm siguen intactos. Usa la ubicación predeterminada de Node.js. Cierra las sesiones activas de Codex antes de confirmar. Se conservan los lanzadores y se verifica la versión instalada. La CLI incluida en la aplicación Codex se actualiza por separado.
+
 Ejecuta el comando mediante el lanzador Node publicado con el `CODEX_CLI_PATH` deseado en el entorno
 del shell. El plan requiere una instalación npm-global certificada y una versión vinculada del
-manifiesto del paquete. Windows solo admite un `codex.cmd` npm estándar indicado mediante una ruta
+manifiesto del paquete. En Windows, este comando solo admite un `codex.cmd` npm estándar con ruta
 absoluta explícita, con las herramientas Node/npm vinculadas mediante handles mantenidos abiertos:
 se usa el par del prefijo cuando existe y, en caso contrario, el par del PATH capturado ligado a la
 arquitectura del lanzador. La selección solo por PATH, los envoltorios de arranque automático de
@@ -990,7 +992,7 @@ conoce su estado, rechaza la actualización.
 
 Windows admite prefijos compartidos con ACL verificadas y sin rutas con puntos de reanálisis.
 La observación incluye paquetes y shims ajenos, con límites de 4096 entradas, 512 MiB en total
-y 384 MiB por archivo. Deben conservarse sus bytes e identidades. Los prefijos mayores o inseguros,
+y 384 MiB por archivo (416 MiB solo para el ejecutable de Codex para Windows x64). Deben conservarse sus bytes e identidades. Los prefijos mayores o inseguros,
 ARM64, la reparación de shims, las aplicaciones nativas y otros gestores de instalación siguen sin
 admitirse. Si no se conoce la duración de los hijos o la limpieza de handles queda incompleta,
 se conservan la preparación y el bloqueo de instalación. No borres el bloqueo mientras pueda seguir activo

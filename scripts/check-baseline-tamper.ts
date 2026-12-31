@@ -3,6 +3,26 @@ import { extname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { baseFiles, git, resolveCommit, workingPaths } from "./lib/repo-snapshot";
 
+export const RATCHETS_FILE = "scripts/ratchets.json";
+export const RATCHET_POLICY = {
+  "test-files-total": "advisory",
+  "test-lines-total": "advisory",
+  "test-files-over-800": "hard",
+  "test-files-over-1000": "hard",
+  "prod-files-over-500-sloc": "hard",
+  "prod-comment-lines-total": "advisory",
+  "repo-comment-lines-total": "advisory",
+  "prod-comment-blocks-over-4-lines": "hard",
+  "bare-issue-ref-comments": "hard",
+  "wave-archaeology-and-permission-slip-comments": "hard",
+  "ascii-divider-comments": "hard",
+  "prod-as-any": "hard",
+  "suppression-without-reason": "hard",
+  "arch-exceptions-total": "hard",
+} as const satisfies Record<string, "advisory" | "hard">;
+type RatchetName = keyof typeof RATCHET_POLICY;
+export const RATCHET_NAMES = Object.keys(RATCHET_POLICY) as readonly RatchetName[];
+
 const FILE_SIZE_BASELINE = "tests/fixtures/file-size-baseline.json";
 const SURFACES = ["prod", "scripts", "tests", "rust", "css", "other"] as const;
 type Surface = (typeof SURFACES)[number];
@@ -52,6 +72,34 @@ function parse(text: string, path: string): Value {
   }
   if (value === null || typeof value !== "object") throw new Error("Expected an object or array in " + path);
   return value;
+}
+
+export function validateRatchets(value: Value): { version: 1; ratchets: Record<RatchetName, number> } {
+  if (!value || typeof value !== "object" || Array.isArray(value) || value.version !== 1 ||
+      Object.keys(value).length !== 2 || !value.ratchets || typeof value.ratchets !== "object" ||
+      Array.isArray(value.ratchets)) {
+    throw new Error(`Invalid ${RATCHETS_FILE}: expected { version: 1, ratchets: { ... } }`);
+  }
+  const counts = value.ratchets;
+  for (const name of RATCHET_NAMES) {
+    const count = counts[name];
+    if (!Object.hasOwn(counts, name) || typeof count !== "number" || !Number.isSafeInteger(count) || count < 0) {
+      throw new Error(`Invalid ${RATCHETS_FILE}: missing or invalid ratchet "${name}"`);
+    }
+  }
+  if (Object.keys(counts).length !== RATCHET_NAMES.length) throw new Error(`Unknown ratchet in ${RATCHETS_FILE}`);
+  return { version: 1, ratchets: counts as Record<RatchetName, number> };
+}
+
+function checkRatchetCaps(prior: Value | undefined, after: Value): void {
+  const next = validateRatchets(after).ratchets;
+  if (prior === undefined) return;
+  const previous = validateRatchets(prior).ratchets;
+  for (const name of RATCHET_NAMES) {
+    if (RATCHET_POLICY[name] !== "advisory" && next[name] > previous[name]) {
+      throw new Error(`${RATCHETS_FILE}.ratchets.${name} increased from ${previous[name]} to ${next[name]}`);
+    }
+  }
 }
 
 function fileCaps(value: Value): Record<string, number> {
@@ -201,6 +249,10 @@ export function checkBaselines(root: string, args: string[], remote = process.en
     const after = parse(readFileSync(file, "utf8"), path);
     const previous = before.get(path);
     const prior = previous === undefined ? undefined : parse(previous, path);
+    if (path === RATCHETS_FILE) {
+      checkRatchetCaps(prior, after);
+      if (prior !== undefined) continue;
+    }
     if (path === FILE_SIZE_BASELINE) checkFileSizeRetirements(prior, after, inventory);
     if (prior === undefined) {
       if (path === FILE_SIZE_BASELINE && isV2(after) && !v2Caps(after)) {

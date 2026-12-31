@@ -52,7 +52,9 @@ export type PassthroughDeliveryDeps = {
   transportState: Pick<ResponsesTransport, "requestBindings">;
   sidecarState: Pick<ResponsesSidecarAuth, "openAiSidecar">;
   responseEffects: PassthroughDeliveryEffects;
-  nativeExchange: PassthroughDeliveryExchange;
+  nativeExchange: Omit<PassthroughDeliveryExchange, "request"> & {
+    request: Pick<PassthroughDeliveryExchange["request"], "headers">;
+  };
 };
 
 export function providerKnownModels(provider: OcxProviderConfig): string[] {

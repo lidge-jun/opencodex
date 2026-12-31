@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MainHardLockBanner } from "../src/components/main-hard-lock-banner";
-import { DICTS, I18nContext, interpolate } from "../src/i18n/shared";
+import { DICTS, I18nContext, interpolate } from "../src/i18n/translation-context";
 import { LanguageProvider } from "../src/i18n/provider";
 
 test("blocked windows display their individual limits and actions", () => {

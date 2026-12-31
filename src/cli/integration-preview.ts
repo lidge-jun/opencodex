@@ -1,5 +1,7 @@
 /** Preview and explicitly bound mutations use the existing management authority. */
-import type { IntegrationMutationPlan, IntegrationPlanOperation } from "../integrations/mutation-plan";
+import type {
+  IntegrationMutationPlan, IntegrationPlanChange, IntegrationPlanChangeKind, IntegrationPlanForeignEdit, IntegrationPlanOperation,
+} from "../integrations/mutation-plan";
 import type { IntegrationClientId } from "../integrations/registry";
 import { redactSecretString, redactUserPath } from "../lib/redact";
 import {
@@ -13,7 +15,13 @@ import {
 import {
   filePreviewRequest, fileRestorePreviewRequest, fileRestoreRequest, fileSwitchRequest, type ClientRequest,
 } from "../integrations/client-contract";
-import { decodeIntegrationPlan, FILE_INTEGRATION_CLIENTS, INTEGRATION_STATES, INTEGRATION_REFUSAL_REASONS } from "./integration-plan-dto";
+import { decodeIntegrationPlan, isPlanOperation, FILE_INTEGRATION_CLIENTS, INTEGRATION_STATES, INTEGRATION_REFUSAL_REASONS } from "./integration-plan-dto";
+
+// Check planner vocabulary here so the dashboard never type-checks the server dependency graph.
+type DecodedPlan = ReturnType<typeof decodeIntegrationPlan>;
+type DecodedChange = DecodedPlan["changes"][number];
+type CoveredByDecoder<T extends [DecodedChange, DecodedChange["kind"], DecodedPlan["foreignEdit"]]> = T;
+type PlannerVocabulary = CoveredByDecoder<[IntegrationPlanChange, IntegrationPlanChangeKind, IntegrationPlanForeignEdit]>;
 
 const USAGE = `Usage:
   ocx integration client preview --client ID --operation <apply|overwrite|disable> [--profile P] [--json]
@@ -28,6 +36,19 @@ type Intent = {
   preview: boolean; json: boolean; client?: string; profile?: string;
   operation: IntegrationPlanOperation; request: ClientRequest;
 };
+
+function planOperation(
+  action: string | undefined, selectedOperation: string | undefined, overwrite: boolean, opId: string | undefined, confirmDrift: boolean,
+): IntegrationPlanOperation {
+  if (selectedOperation !== undefined && action !== "preview") throw new CliUsageError("--operation applies only to preview", USAGE);
+  if (overwrite && action !== "enable") throw new CliUsageError("--overwrite-conflict applies only to enable", USAGE);
+  if ((opId !== undefined || confirmDrift) && action !== "restore") throw new CliUsageError("--op and --confirm-drift apply only to restore", USAGE);
+  if (action === "preview") {
+    if (!isPlanOperation(selectedOperation) || selectedOperation === "restore") throw new CliUsageError("--operation must be apply, overwrite or disable", USAGE);
+    return selectedOperation;
+  }
+  return action === "restore" ? "restore" : action === "disable" ? "disable" : overwrite ? "overwrite" : "apply";
+}
 
 /** Checks the arguments of a preview, a switch or an undo, and sends nothing. */
 export function parseIntegrationIntent(argv: string[], expectedClientId?: IntegrationClientId): Intent {
@@ -52,14 +73,7 @@ export function parseIntegrationIntent(argv: string[], expectedClientId?: Integr
   if (previewFlag && action !== "restore") throw new CliUsageError("--preview applies only to restore; use the preview command", USAGE);
   const preview = action === "preview" || previewFlag;
   if (preview && token !== undefined) throw new CliUsageError("Preview cannot be combined with --plan-fingerprint", USAGE);
-  if (selectedOperation !== undefined && action !== "preview") throw new CliUsageError("--operation applies only to preview", USAGE);
-  if (overwrite && action !== "enable") throw new CliUsageError("--overwrite-conflict applies only to enable", USAGE);
-  if ((opId !== undefined || confirmDrift) && action !== "restore") throw new CliUsageError("--op and --confirm-drift apply only to restore", USAGE);
-  let operation: IntegrationPlanOperation;
-  if (action === "preview") {
-    if (selectedOperation !== "apply" && selectedOperation !== "overwrite" && selectedOperation !== "disable") throw new CliUsageError("--operation must be apply, overwrite or disable", USAGE);
-    operation = selectedOperation;
-  } else operation = action === "restore" ? "restore" : action === "disable" ? "disable" : overwrite ? "overwrite" : "apply";
+  const operation = planOperation(action, selectedOperation, overwrite, opId, confirmDrift);
   const modelNames = integrationModelNames(args, client, operation, USAGE);
   if (args.length) throw new CliUsageError("Unexpected integration argument(s)", USAGE);
   if (action !== "restore" && !client) throw new CliUsageError("--client is required", USAGE);

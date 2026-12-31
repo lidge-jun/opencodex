@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { clearPoolRotationState } from "../../../src/codex/pool-rotation";
+import { clearPoolRotationState } from "../../../src/oauth/pool-kernel";
 import { fetchProviderModels } from "../../../src/codex/catalog/provider-models";
 import { clearModelCache } from "../../../src/codex/model-cache";
 import * as outbound from "../../../src/lib/provider-outbound";

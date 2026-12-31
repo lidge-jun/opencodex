@@ -5,10 +5,10 @@ import { MAIN_CODEX_ACCOUNT_ID } from "./account-id";
 import { PERMANENT_PAUSE_REASONS, type ResumeHealthRefusal } from "../oauth/account-resume-health";
 import type { PoolQuotaResult } from "./auth-api/pool-quota-probe";
 
-export type CodexResumeHealthVerdict = { ok: true; pauseRevision: string | undefined } | { ok: false; reason: ResumeHealthRefusal };
+type CodexResumeHealthVerdict = { ok: true; pauseRevision: string | undefined } | { ok: false; reason: ResumeHealthRefusal };
 
 /** An explicit refresh probe of one pool account: forced, operator-initiated, never a cached read. */
-export type CodexHealthProbe = (accountId: string, plan: string | undefined) => Promise<PoolQuotaResult>;
+type CodexHealthProbe = (accountId: string, plan: string | undefined) => Promise<PoolQuotaResult>;
 
 const defaultProbe: CodexHealthProbe = async (accountId, plan) => {
   const { fetchPoolAccountQuota } = await import("./auth-api/pool-quota-probe");

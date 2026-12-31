@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactElement } from "react";
 import { Button } from "@/components/ui-v2/button";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { Banner } from "../components/v2-startup/primitives";
 import { fetchLinkOperation, fetchLinkRecovery, recoverLink, resolveLinkOperation, type LinkOperationView, type LinkRecoveryTombstoneView, type LinkRecoveryView } from "../remote-link-parity-api";
 import { LinkApiError } from "../remote-link-api";

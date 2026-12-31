@@ -2,13 +2,13 @@ import { usageSessionSnapshot } from "../api";
 import { homeSessionCurrent } from "../home-session-cache";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { IconRefresh } from "../icons";
-import { type TFn, useI18n } from "../i18n/shared";
+import { type TFn, useI18n } from "../i18n/translation-context";
 import { readSessionListCache, writeSessionListCache } from "../session-list-cache";
 import { writeStartupChecklistCache } from "../home-session-cache";
 import { useDataSurface } from "../data-surface";
 import { DataSurfaceSkeleton } from "../components/data-surface";
 import { Button } from "@/components/ui-v2/button";
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/class-names";
 import { Banner, CopyButton, PageHeader } from "../components/v2-startup/primitives";
 import { startupPresentation } from "../startup-health-ui";
 import { useStartupDesktopFocus } from "./startup-desktop-focus";
@@ -23,7 +23,7 @@ import {
   type StartupHealthData,
   type StartupInstallAction,
   type TrayStatusData,
-} from "./startup-shared";
+} from "./startup-status";
 
 type CodexRuntimeSettings = {
   version?: string | null;

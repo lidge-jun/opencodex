@@ -42,7 +42,7 @@ function formatVisibleCatalogNames(
 }
 
 /** Factual catalog wording for Claude-family Cursor targets. */
-export function cursorPlainNativeExecRedirectHint(
+function cursorPlainNativeExecRedirectHint(
   tools: readonly Pick<OcxTool, "namespace" | "name" | "freeform">[] | undefined,
   mcpToolDefs: readonly Pick<McpToolDefinition, "name" | "providerIdentifier">[],
 ): string | undefined {

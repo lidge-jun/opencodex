@@ -1,5 +1,5 @@
-import type { QuotaWindowReading } from "../codex-quota-utils";
-import type { Locale } from "../i18n/shared";
+import type { QuotaWindowReading } from "../codex-quota-scoring";
+import type { Locale } from "../i18n/translation-context";
 import { OPENAI_PREPAID_PROVIDER_ID, parseOpenAiPrepaidBalance, type OpenAiPrepaidBalance } from "../../../src/providers/quota-unified/openai-prepaid-balance";
 import { formatRemainingTime } from "../intl-formatters";
 import { accountQuotaFromReport, capacityAggregationFromReport, type ProviderQuotaReportView } from "../provider-workspace/report";

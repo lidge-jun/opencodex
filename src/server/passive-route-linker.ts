@@ -1,7 +1,7 @@
 import type { OcxConfig, OcxProviderConfig } from "../types";
 import type { InboundWire } from "../providers/registry";
 
-export type PassiveRouteLinker = (
+type PassiveRouteLinker = (
   config: OcxConfig,
   providerName: string,
   modelId: string,

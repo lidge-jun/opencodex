@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { Notice, Switch } from "../ui";
-import { useI18n, type TKey } from "../i18n/shared";
+import { useI18n, type TKey } from "../i18n/translation-context";
 import { navigateHash } from "../hash-routing";
 import { patchProtocolSettings } from "../protocol-api";
-import type { ApiEndpointInfo, ApiSurfaceInfo, ApiSurfaceSource, ApiSurfacesInfo } from "./api-keys-utils";
+import type { ApiEndpointInfo, ApiSurfaceInfo, ApiSurfaceSource, ApiSurfacesInfo } from "./api-key-policy";
 import { EndpointUrl } from "./api-keys-copy";
 
 const CLAUDE_HASH = "claude/code";

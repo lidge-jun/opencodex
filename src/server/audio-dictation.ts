@@ -3,7 +3,8 @@ import type { CodexAuthContext } from "../codex/auth-context";
 import type { AdmissionLease } from "../lib/admission";
 import type { OcxConfig } from "../types";
 import type { AudioClient } from "./audio-client";
-import { resolveAudioUpstream, TRANSCRIPTION_MODEL, type AudioUpstream } from "./audio-upstream";
+import { TRANSCRIPTION_MODEL } from "../lib/transcription-models";
+import { resolveAudioUpstream, type AudioUpstream } from "./audio-upstream";
 import type { RequestLogContext } from "./request-log";
 import { authorizationCredential } from "../lib/authorization-scheme";
 

@@ -3,6 +3,7 @@
  * Field facts and the stash-and-restore idea follow Magpie (MIT, (c) yetone), internal/agent/antigravity.go.
  */
 import { dirname, join } from "node:path";
+import { editableText } from "../../lib/editable-text";
 import {
   GATEWAY_PLACEHOLDER_KEY, adminGatewayOverride, dropStash, envGatewayOverride, mkdirTracked, normalizeUrl,
   assertClientSize, checkedClientDestination, clientRefusal, inspectClientFile, inspectStashPresence, isRestoreFile, mutateClient,
@@ -45,7 +46,8 @@ interface Parsed { doc: Json; indent: string | number | undefined; eol: string; 
 /** A note code instead of a parse when the file cannot be round-tripped. */
 function parseSettings(bytes: Buffer | null): Parsed | GatewayNoteCode {
   if (!bytes) return { doc: {}, indent: 2, eol: "\n", trailing: true, bom: false };
-  let text = bytes.toString("utf8");
+  let text: string;
+  try { text = editableText(bytes, "settings"); } catch { return "settings-not-utf8"; }
   const bom = text.startsWith(BOM);
   if (bom) text = text.slice(1);
   const eol = text.includes("\r\n") ? "\r\n" : "\n";

@@ -69,7 +69,7 @@ round-robin a manually chosen lower-tier account is not held for the rest of its
 The pool-off rule covers 429 recovery too, matching how stored thresholds behave there.
 
 When every tier is drained the unordered list is used, which keeps the legacy ranking and
-fallback. Covered by `tests/adapters/anthropic/anthropic-account-priority.test.ts`.
+fallback. Covered by tests/adapters/anthropic/anthropic-account-priority.test.ts.
 
 Model-scoped weekly evidence follows the [family admission contract](anthropic-account-pool.md#family-weekly-admission).
 The configured quota window still determines the shared usage preference, with the requested

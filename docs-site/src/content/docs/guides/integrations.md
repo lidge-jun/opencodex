@@ -644,6 +644,10 @@ Back up the client configuration yourself, then remove unneeded entries or reduc
 exported model list before retrying. **Replace** does not bypass the limit. If the
 configuration must stay larger, manage it manually instead of using the client's switch on the Route page.
 
+**These files must be UTF-8 text.** A file in another encoding, for example a `.env` with a comment that was
+saved in a Windows code page, is left unchanged. Connect, Replace, disconnect and restore then refuse, and the
+message names the file. Save it as UTF-8 in your editor and try again.
+
 For GitHub Copilot Desktop App, the 4 MiB limit applies to the serialized managed provider
 and model rows, not to the size of `data.db`. Do not reduce the database to meet this limit.
 
@@ -1127,9 +1131,11 @@ the role keeps inheriting its model:
   The role's instructions, other comments, and other keys are left exactly as they were.
 - The model is written to `[codex].agents.<role>.model` in `~/.omo/omo.jsonc`, which
   LazyCodex 5.1.1 and later reads, and a changed effort LazyCodex supports goes to
-  `[codex].agents.<role>.reasoning` in the same entry. If that file does not exist it is not created. If it contains
-  comments it is left untouched, because saving would remove them; the tab says so, and you can
-  set the value there by hand. Symlinks and non-regular files are rejected; on macOS and Linux,
+  `[codex].agents.<role>.reasoning` in the same entry. If that file does not exist it is not created. A save
+  changes only those values in the text of the file, so its comments, key order and formatting stay
+  as they are. If the file is not valid, repeats the key to change, or has a comment between the name
+  and value of a key to remove, it is left alone and a message says so; edit that entry by hand.
+  Symlinks and non-regular files are rejected; on macOS and Linux,
   a FIFO is rejected without waiting for a writer. A skipped mirror does not undo the role-file save.
 
 If the role-file save succeeds but the omo.jsonc write fails, the row's button becomes
@@ -1223,6 +1229,8 @@ an effort proposal, and Apply or `--apply` inserts or replaces its `model_reason
 The effort is placed on the chosen model's own levels: its lowest, its default, one above the
 default, or its highest. An empty ladder gives no effort proposal (`proposedEffort: null`);
 Apply omits `effort` and leaves any existing effort pin as it was. A null proposal never clears a pin.
+
+**Apply all** counts saved role files. If `omo.jsonc` could not be updated for a role, the dashboard keeps that role’s warning visible even after the next role saves successfully.
 
 ```bash
 ocx agent roles suggest

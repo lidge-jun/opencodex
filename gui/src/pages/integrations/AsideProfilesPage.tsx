@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fileClientState } from "../../../../src/integrations/client-contract";
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 import { useDataSurface } from "../../data-surface";
 import { DataSurfaceSkeleton } from "../../components/data-surface";
 import { InlineEmptyState, RetryNotice } from "../../components/shared/FeedbackBanner";

@@ -4,7 +4,7 @@ import { buildQuotaSummary } from "../src/quota-summary";
 import { parseAccounts, quotaWindows } from "../src/pages/tray-data";
 import { expect, test } from "bun:test";
 import { accountQuotaFromReport } from "../src/provider-workspace/report";
-import { buildQuotaRows, maxQuotaUtilisation } from "../src/components/QuotaBars";
+import { buildQuotaRows, maxQuotaUtilisation } from "../src/quota/bar-model";
 
 test("provider quota projection preserves bounded exact Antigravity model IDs", () => {
   expect(accountQuotaFromReport({

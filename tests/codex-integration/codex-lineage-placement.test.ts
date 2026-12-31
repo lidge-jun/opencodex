@@ -38,7 +38,7 @@ import {
   recordCodexThreadLineage,
   setCodexConversationAnchorObserver,
 } from "../../src/codex/lineage";
-import { clearPoolRotationState } from "../../src/codex/pool-rotation";
+import { clearPoolRotationState } from "../../src/oauth/pool-kernel";
 import { saveCodexAccountCredential } from "../../src/codex/account-store";
 import { clearAccountQuota, updateAccountQuota } from "../../src/codex/auth-api";
 import { flushConfigDirHardeningForTests } from "../../src/config/paths";

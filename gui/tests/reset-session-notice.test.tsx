@@ -9,7 +9,7 @@ import { act, type ReactNode } from "react";
 import type { Root } from "react-dom/client";
 import { captureApiTarget, configureApiTargets, hasApiSession, resetApiAuthFetchForTests } from "../src/api";
 import { standaloneApiTargets, targetsFromMachineStatus } from "../src/api-targets";
-import type { CodexAccountEntry } from "../src/components/codex-account-pool-types";
+import type { CodexAccountEntry } from "../src/hooks/useCodexAccountPool";
 import { AnthropicResetGrantModal } from "../src/components/provider-workspace/AnthropicResetGrants";
 import { GrokResetCouponModal } from "../src/components/provider-workspace/GrokResetCoupons";
 import { ResetSessionNotice } from "../src/components/reset-session-notice";
@@ -18,7 +18,7 @@ import { useAnthropicResetGrants } from "../src/hooks/useAnthropicResetGrants";
 import { useGrokResetCoupons } from "../src/hooks/useGrokResetCoupons";
 import { LanguageProvider } from "../src/i18n/provider";
 import { resetSessionCopy } from "../src/i18n/reset-session-copy";
-import { useT } from "../src/i18n/shared";
+import { useT } from "../src/i18n/translation-context";
 import { parseResetSessionPairing, sshForwardCommand, type ResetSessionPairing } from "../src/reset-session-pairing";
 
 const ORIGIN = "http://127.0.0.1:10100";

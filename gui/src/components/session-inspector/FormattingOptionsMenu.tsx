@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
-import { useI18n } from "../../i18n/shared";
+import { useI18n } from "../../i18n/translation-context";
 import { IconCode } from "../../icons";
 import { Switch } from "../../ui";
 import { quietButton } from "../v2-logs/classes";

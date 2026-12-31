@@ -35,14 +35,14 @@ interface TakeoverIo {
  * can outlive a forced kill). Reporting it as a live owner would take the stay-out exit, which the Windows
  * wrapper reads as "do not respawn"; the caller must instead fail in a way the supervisor retries.
  */
-export class StaleProxyStoppedUnconfirmedError extends Error {
+class StaleProxyStoppedUnconfirmedError extends Error {
   constructor(readonly pid: number, readonly port: number) {
     super(`Stopped the older OpenCodex proxy (PID ${pid}) but port ${port} did not free in time; exiting so the service manager retries the start.`);
     this.name = "StaleProxyStoppedUnconfirmedError";
   }
 }
 
-export async function takeOverStaleProxy(live: LiveProxy, io: TakeoverIo): Promise<boolean> {
+async function takeOverStaleProxy(live: LiveProxy, io: TakeoverIo): Promise<boolean> {
   const refuse = (reason: string) => { io.log(`Stale proxy takeover refused: ${reason}.`); return false; };
   const now = io.now ?? Date.now;
   const sleep = io.sleep ?? ((ms: number) => Bun.sleep(ms));

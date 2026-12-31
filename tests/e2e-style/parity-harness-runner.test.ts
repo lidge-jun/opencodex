@@ -90,8 +90,8 @@ function fakeEngine(options: { setup?: string; onTerm?: string } = {}): string {
 
 /** Leaves the engine's tree on purpose: its parent ends at once, and it has a new session and an empty environment. */
 function escapedGrandchild(marker: string, ignoresSigterm: boolean): string {
-  const body = (ignoresSigterm ? "trap : TERM; " : "") + "while :; do sleep 0.2; done";
-  return 'Bun.spawnSync(["sh", "-c", ' + JSON.stringify("setsid env -i sh -c '" + body + "' " + marker + " >/dev/null 2>&1 &") + "]);";
+  const body = (ignoresSigterm ? "trap : TERM; " : "") + ': > "$0"; while :; do sleep 0.2; done';
+  return `Bun.spawnSync(${JSON.stringify(["sh", "-c", `setsid env -i sh -c '${body}' "$0" >/dev/null 2>&1 &`, join(scratch, marker)])});`;
 }
 
 const launch = (argv: string[], options: Partial<Parameters<typeof launchIsolated>[0]> = {}) =>
@@ -413,10 +413,10 @@ describe.skipIf(!LINUX)("process tree teardown", () => {
   test("a grandchild that ignores SIGTERM in its own session and environment fails and is gone afterwards", async () => {
     const marker = newMarker();
     const engine = await start(fakeEngine({ setup: escapedGrandchild(marker, true) }));
-    await waitFor(() => processesWith(marker).length === 1);
+    await waitFor(() => existsSync(join(scratch, marker)) && processesWith(marker).length === 1);
     const [pid] = processesWith(marker);
     expect(readProcess(pid!)!.groupId).toBe(pid!);
-    expect(readFileSync("/proc/" + pid + "/environ", "utf8")).not.toContain("OPENCODEX_HOME");
+    expect(readFileSync("/proc/" + pid + "/environ", "utf8").includes("OPENCODEX_HOME")).toBe(false);
     expect(await failureOf(engine.stop())).toContain("were killed: sh (pid " + pid + ")");
     expect(processesWith(marker)).toEqual([]);
   }, 30_000);
@@ -424,7 +424,7 @@ describe.skipIf(!LINUX)("process tree teardown", () => {
   test("a grandchild that outlives the engine but obeys SIGTERM is recorded", async () => {
     const marker = newMarker();
     const engine = await start(fakeEngine({ setup: escapedGrandchild(marker, false) }));
-    await waitFor(() => processesWith(marker).length === 1);
+    await waitFor(() => existsSync(join(scratch, marker)) && processesWith(marker).length === 1);
     const [pid] = processesWith(marker);
     const report = (await engine.stop())!;
     expect(report.leftovers.map((note) => note.pid)).toContain(pid!);
@@ -537,7 +537,7 @@ describe.skipIf(!LINUX)("process tree teardown", () => {
 
     const marker = newMarker();
     const engine = await start(fakeEngine({ setup: escapedGrandchild(marker, true), onTerm: signalGroup("SIGKILL") }));
-    await waitFor(() => processesWith(marker).length === 1);
+    await waitFor(() => existsSync(join(scratch, marker)) && processesWith(marker).length === 1);
     const error = await engine.stop().catch((reason: unknown) => reason);
     expect((error as TeardownError).report).toMatchObject({ exit: { code: null, signal: "SIGKILL" }, treeGone: true });
     expect(processesWith(marker)).toEqual([]);
@@ -575,7 +575,7 @@ describe.skipIf(!LINUX)("process tree teardown", () => {
     ].join("\n"));
     const proc = Bun.spawn([process.execPath, harness], { env: { ...process.env, TMPDIR: folder }, stdout: "pipe", stderr: "inherit" });
     expect(new TextDecoder().decode((await proc.stdout.getReader().read()).value)).toContain("ready");
-    await waitFor(() => processesWith(marker).length === 1);
+    await waitFor(() => existsSync(join(scratch, marker)) && processesWith(marker).length === 1);
     expect(readdirSync(folder)).toHaveLength(1);
     proc.kill("SIGKILL");
     await waitFor(() => processesWith(marker).length === 0 && processesWith(engine).length === 0 && readdirSync(folder).length === 0);

@@ -1,5 +1,5 @@
-import { cn } from "@/lib/utils";
-import type { TFn } from "../../i18n/shared";
+import { cn } from "@/lib/class-names";
+import type { TFn } from "../../i18n/translation-context";
 import { formatProviderDisplayName } from "../../provider-icons";
 import { formatTokens } from "../../format-tokens";
 import { modelLabel } from "../../model-display";

@@ -491,7 +491,7 @@ export async function fetchClaudeCodeState(config: OcxConfig, port: number, time
     const token = configuredAdminToken();
     if (token) headers.set("x-opencodex-api-key", token);
     const res = await fetch(`${localManagementOrigin(config, port)}/api/claude-code?view=launch`, {
-      headers,
+      headers, proxy: false,
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!res.ok) return { contextWindows: {} };
@@ -859,7 +859,7 @@ export function rootSkipPermissionsNotice(env: ClaudeLaunchEnv): string {
  * An empty hub roster is honoured as empty, not treated as "no answer": an operator who cleared
  * the hub's featured list meant it.
  */
-export async function resolveHubRosterForClaude(
+async function resolveHubRosterForClaude(
   connection: { serverUrl: string; apiKeyId: string; connectedAt: string },
   token: string,
   deps: { resolve?: typeof resolveHubState; warn?: (message: string) => void } = {},

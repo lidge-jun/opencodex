@@ -33,7 +33,7 @@ import { adoptPublishedRuntimeConfig, getRuntimeConfig, configuredPoolAccount, n
 const CODEX_CREDENTIAL_PERSISTENCE_ERROR = "Account was saved, but credential setup did not complete. Reauthenticate or remove the account.";
 const CODEX_CREDENTIAL_PERSISTENCE_CODE = "codex_credential_persistence_failed";
 
-export function codexAccountPersistenceConflict(
+function codexAccountPersistenceConflict(
   config: OcxConfig,
   accountId: string,
   mode: "create" | "reauth",
@@ -51,7 +51,7 @@ export function codexAccountPersistenceConflict(
     : undefined;
 }
 
-export async function verifyCodexAccountWarmup(
+async function verifyCodexAccountWarmup(
   accountId: string,
   accessToken: string,
   chatgptAccountId: string,
@@ -87,16 +87,16 @@ export async function verifyCodexAccountWarmup(
   }
 }
 
-export interface StagedNewCodexAccountState {
+interface StagedNewCodexAccountState {
   credential: CodexAccountCredentials;
   validatedAt?: number;
 }
 
-export type PersistNewCodexAccountOutcome =
+type PersistNewCodexAccountOutcome =
   | { status: "committed"; pickerVisibilityChanged: boolean }
   | { status: "publication-failed"; pickerVisibilityChanged: boolean };
 
-export function codexCredentialPersistenceFailure(accountId: string, catalogRefreshPending: boolean) {
+function codexCredentialPersistenceFailure(accountId: string, catalogRefreshPending: boolean) {
   return {
     error: CODEX_CREDENTIAL_PERSISTENCE_ERROR,
     code: CODEX_CREDENTIAL_PERSISTENCE_CODE,
@@ -177,7 +177,7 @@ export function persistNewCodexAccount(
 /** Bounded catalog-convergence callback supplied by the management dispatcher. */
 export type CodexAuthCatalogConvergence = () => Promise<CatalogDisposition>;
 
-export interface AccountNamespaceCatalogRefresh {
+interface AccountNamespaceCatalogRefresh {
   catalogRefreshPending: boolean;
 }
 

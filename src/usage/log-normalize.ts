@@ -317,7 +317,7 @@ export function normalizeRequestSpend(value: unknown): PersistedRequestSpend | u
 
 export interface PersistedUsageEntry extends LinkRequestLogCarrier, DaybreakProgramFields, InferenceProviderFields {
   /** Explicit ingress only. Older rows and ordinary model requests have no marker. */
-  requestKind?: "alpha_search";
+  requestKind?: "alpha_search" | "advisor";
   /** Existing Claude classifier decision; absent on unattributed traffic and older rows. */
   classifierStage?: ClaudeClassifierStage;
   requestedAlias?: string;
@@ -499,7 +499,7 @@ export function isKnownInboundProtocol(value: unknown): value is NonNullable<Per
 
 /** Never record a raw path, query or caller-supplied label as a request kind. */
 export function requestKindField(value: unknown): Pick<PersistedUsageEntry, "requestKind"> | undefined {
-  return value === "alpha_search" ? { requestKind: value } : undefined;
+  return value === "alpha_search" || value === "advisor" ? { requestKind: value } : undefined;
 }
 
 const KNOWN_TRANSPORT_PHASES: ReadonlySet<string> = new Set(REQUEST_TRANSPORT_PHASES);

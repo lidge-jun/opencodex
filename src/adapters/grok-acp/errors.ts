@@ -23,7 +23,7 @@ export type GrokAcpFailureCode =
   | "grok_acp_tool_catalog"
   | "unsupported_input_modality";
 
-export type GrokErrorEvent = Extract<AdapterEvent, { type: "error" }>;
+type GrokErrorEvent = Extract<AdapterEvent, { type: "error" }>;
 
 const GROK_FALLBACK_MESSAGES: Record<string, string> = {
   grok_acp_unavailable: "Grok Build (ACP) CLI could not be started.",

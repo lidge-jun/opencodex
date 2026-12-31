@@ -20,7 +20,7 @@ export const TUNNEL_CAUSES: readonly TunnelCause[] = [
   "spawn_failed", "listener_unavailable",
 ];
 
-export interface TunnelTransitionRecord {
+interface TunnelTransitionRecord {
   from: TunnelState["kind"];
   to: TunnelState["kind"];
   at: number;
@@ -47,7 +47,7 @@ function retryFailedAgain(before: TunnelState, after: TunnelState): boolean {
   return before.inFlight === true || (after.retries ?? 0) > (before.retries ?? 0);
 }
 
-export interface TunnelHistoryBook {
+interface TunnelHistoryBook {
   /** Count one ssh attempt for the link. */
   spawned(linkId: string): void;
   /** Record a failed attempt that leaves the link in its current state. */

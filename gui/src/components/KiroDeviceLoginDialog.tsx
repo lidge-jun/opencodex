@@ -1,7 +1,7 @@
 import { useId, useState, type RefObject } from "react";
-import { useT } from "../i18n/shared";
-import { useModalDialog } from "../pages/dashboard-shared";
-import { kiroVerificationLink } from "../kiro-device-login-helpers";
+import { useT } from "../i18n/translation-context";
+import { useModalDialog } from "../pages/dashboard-settings";
+import { kiroVerificationLink } from "../kiro-device-authorization";
 import { useCopyFeedback } from "./use-copy-feedback";
 import { useKiroDeviceLogin } from "./use-kiro-device-login";
 import KiroLoginChooser from "./KiroLoginChooser";

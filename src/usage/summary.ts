@@ -341,17 +341,6 @@ export function restoreUsageSummaryAccumulator(lines: readonly string[]): UsageS
   return new StreamingUsageSummaryAccumulator({ mode: "row-unique" }).restoreLines(lines);
 }
 
-export function summarizeUsage(
-  entries: PersistedUsageEntry[],
-  range: UsageRange,
-  now: number,
-  surface: UsageSurface = "all",
-): UsageSummary {
-  const accumulator = createUsageSummaryAccumulator();
-  for (const entry of entries) accumulator.add(entry);
-  return accumulator.summarize(range, now, surface);
-}
-
 /** Narrow an already-summarised window to one provider and/or model. */
 export function projectUsageSummary<T extends UsageSummary>(
   summary: T,

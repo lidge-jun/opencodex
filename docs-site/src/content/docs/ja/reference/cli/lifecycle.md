@@ -304,6 +304,8 @@ brew/fnm の PATH 設定後に、インストール時に表示された有効�
 
 Unix の自動修復は専用 wrapper の更新だけを行い、パッケージマネージャーのランチャーを書き換えたり古いその場の shim を移行したりしません。Windows では、完了した外部更新で shim が上書きされると、次の通常の `ocx` コマンドが安定した新しいランチャーを保存して shim を復元します。変更中のランチャーはそのままにして後で再試行します。`ocx status`、`ocx doctor`、`ocx codex-shim status`、`ocx system codex-cli-update check` とその予約名前空間の不正な呼び出しは、この自動修復を実行しません。失敗しても要求されたコマンドは失敗せず、警告を表示します。手動の対処は `ocx codex-shim install` です。`codexShimAutoRestore` を `false` にするか、プロセス単位で `OPENCODEX_CODEX_SHIM_AUTO_RESTORE=0` を設定すると無効になります。
 
+Windows のバッチファイルが `call codex.cmd` の後で停止する場合は、別のコマンドプロンプトで `ocx codex-shim install` を実行してください。問題のあるリビジョン 1 のラッパーを置き換え、保存済みのランチャーは保持します。自動修復は、そのラッパーの外でコマンドが実行されるまで待ちます。
+
 |サブコマンド |アクション |
 | --- | --- |
 | `install` |シムを取り付けます（または古い場合は修理します）。 |

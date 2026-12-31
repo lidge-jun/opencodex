@@ -1,7 +1,7 @@
 import type { AdapterEvent } from "../../types";
 
 /** Error code for a CodeBuddy turn whose output contains vendor agent scaffolding. */
-export const CODEBUDDY_SCAFFOLD_ERROR_CODE = "vendor_scaffold_detected";
+const CODEBUDDY_SCAFFOLD_ERROR_CODE = "vendor_scaffold_detected";
 
 // The observed control protocols use FULLWIDTH VERTICAL LINE (U+FF5C).
 interface ScaffoldGrammar {
@@ -16,7 +16,7 @@ const SCAFFOLD_GRAMMARS: readonly ScaffoldGrammar[] = [
   { callsLine: "<｜tool▁calls｜>", invokePrefix: "<｜tool▁invoke name=\"" },
 ];
 
-export interface CodeBuddyScaffoldFilterResult {
+interface CodeBuddyScaffoldFilterResult {
   /** Bytes released from a suffix withheld by an earlier event on this channel. */
   releasedPending: string;
   /** Safe bytes belonging to the event currently being processed. */
@@ -206,7 +206,7 @@ function scan(
 }
 
 /** Streaming vendor control-sequence filter for one text or reasoning channel. */
-export class CodeBuddyScaffoldFilter {
+class CodeBuddyScaffoldFilter {
   private pending = "";
   private failed = false;
   private fence: FenceState | null = null;

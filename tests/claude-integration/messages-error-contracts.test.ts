@@ -164,7 +164,7 @@ const ingressProducerRows: [string, number, string[]][] = [
   ["src/protocols/codecs/messages-ir.ts", 9, ["tool_result requires tool_use_id", "tool_use requires id and name", "MALFORMED_REASONING_SIGNATURE", "OpenCodex reasoning continuity cannot be replayed as an Anthropic signature", "each message must be an object", "unsupported message role: unsupported", "request body must be a JSON object", "model is required", "messages must be a non-empty array"]],
   ["src/claude/inbound-content-options.ts", 2, ["tool_choice.tool requires a name", "Restricted web search cannot be forced on a translated route without an available search declaration"]],
   ["src/claude/inbound-model-options.ts", 1, ["Unknown Claude Desktop alias; reapply the Desktop profile from the connected hub"]],
-  ["src/server/messages-shared.ts", 1, ["tool_use block has an empty id", "tool_result block has an empty tool_use_id"]],
+  ["src/server/messages-request-normalization.ts", 1, ["tool_use block has an empty id", "tool_result block has an empty tool_use_id"]],
   ["src/server/claude-messages.ts", 1, ["Invalid JSON body"]],
 ];
 test("C1/C2 ingress constructors have explicit producer rows and local identity", async () => {
@@ -186,7 +186,8 @@ test("C1/C2 ingress constructors have explicit producer rows and local identity"
 const envelopeWriterRows = [
   ["src/claude/intercept/listener.ts", 1, "local refusal of a body with too many objects and arrays"],
   ["src/claude/outbound.ts", 6, "shared baseline helpers, original verdict and incomplete/unfinished presentation construction"],
-  ["src/protocols/encoders/messages.ts", 4, "original verdict construction and fixed local collection failures"],
+  ["src/protocols/encoders/messages-response.ts", 3, "collected Messages response status and failure projection"],
+  ["src/protocols/encoders/messages.ts", 1, "direct Messages stream failure projection"],
   ["src/server/messages-native.ts", 5, "local/evidence legacy formatters, original combo and fold envelopes, owned workflow refusal projection"],
   ["src/server/claude-messages.ts", 33, "route and search-sidecar provider capability refusals, mapped local ingress/bypass constructors (including the forced tool_choice refusal and the refusal of a body with too many objects and arrays), original combo and defensive JSON presentation envelopes"],
   ["src/server/claude-native-passthrough.ts", 1, "native passthrough thread-unsupported error_code annotation, moved out of claude-messages.ts (#9642)"],

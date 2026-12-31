@@ -75,7 +75,7 @@ export function nativeEffectiveLadder(slug: string): string[] {
   return ladder.filter(r => r !== "ultra" && (nativeEffortClamp(slug, r) ?? r) === r);
 }
 
-export interface AnthropicModelInfo {
+interface AnthropicModelInfo {
   id: string;
   display_name: string;
   type: "model";
@@ -126,7 +126,7 @@ export function configuredRoutedDisplayName(config: Pick<OcxConfig, "providers" 
  * `claude-fable-5-p<code>` ids (legacy no-profile callers use hash aliases). Both families
  * decode in resolveInboundModel regardless of the style served here.
  */
-export type AnthropicIdStyle = "desktop3p" | "readable";
+type AnthropicIdStyle = "desktop3p" | "readable";
 
 export function buildAnthropicModelInfos(
   nativeSlugs: readonly string[],

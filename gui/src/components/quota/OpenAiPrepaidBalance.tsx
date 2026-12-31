@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { OPENAI_BILLING_OVERVIEW_URL, type OpenAiPrepaidBalance as Balance } from "../../../../src/providers/quota-unified/openai-prepaid-balance";
-import { useI18n, useT } from "../../i18n/shared";
+import { useI18n, useT } from "../../i18n/translation-context";
 import { useUnifiedQuotaCopy } from "../../i18n/unified-quota-copy";
 import { IconExternal } from "../../icons";
 import { formatProviderDisplayName } from "../../provider-icons";

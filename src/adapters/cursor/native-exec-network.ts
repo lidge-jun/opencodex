@@ -1,6 +1,6 @@
 import { create } from "@bufbuild/protobuf";
 import { FetchErrorSchema, FetchResultSchema, FetchSuccessSchema, type ExecServerMessage } from "./gen/agent_pb";
-import { errorText, execBytes } from "./native-exec-common";
+import { errorText, execBytes } from "./native-exec-wire";
 
 export interface CursorNativeNetworkDeps {
   fetch?: typeof fetch;

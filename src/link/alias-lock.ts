@@ -26,7 +26,7 @@ export interface AliasLockDeps {
   signal?: AbortSignal;
 }
 
-export interface AliasLock { release(): void }
+interface AliasLock { release(): void }
 
 /**
  * Two minutes: a third of the CLI's 360 s enrollment deadline (ENROLLMENT_DEADLINE_MS in src/cli/link-enrollment.ts),

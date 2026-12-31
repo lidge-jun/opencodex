@@ -23,7 +23,7 @@ import {
 import { codeBuddyMcpInvocation } from "../coding-agent/turn";
 import { mintAcpToolCallId } from "./framing";
 
-export const ACP_TOOL_ARGUMENT_SHAPE = { maxDepth: 64, maxNodes: 10_000 } as const;
+const ACP_TOOL_ARGUMENT_SHAPE = { maxDepth: 64, maxNodes: 10_000 } as const;
 const CODE_MODE_WAIT_TOOL_NAME = "wait";
 const MAX_REDUCED_EXEC_DESCRIPTION_BYTES = 16 * 1024;
 const REDUCED_EXEC_DESCRIPTION_MARKER =
@@ -36,7 +36,7 @@ export interface AcpMcpServerSpec {
   env: Array<{ name: string; value: string }>;
 }
 
-export function boundedCodeModeDescription(text: string): string {
+function boundedCodeModeDescription(text: string): string {
   if (Buffer.byteLength(text, "utf8") <= MAX_REDUCED_EXEC_DESCRIPTION_BYTES) return text;
   const budget = MAX_REDUCED_EXEC_DESCRIPTION_BYTES - Buffer.byteLength(REDUCED_EXEC_DESCRIPTION_MARKER, "utf8");
   let used = 0;
@@ -50,7 +50,7 @@ export function boundedCodeModeDescription(text: string): string {
   return text.slice(0, end) + REDUCED_EXEC_DESCRIPTION_MARKER;
 }
 
-export interface ReduceCodeModeCatalogOptions {
+interface ReduceCodeModeCatalogOptions {
   providerLabel: string;
   createError: (message: string) => Error;
   /** Optional provider-specific check run before tool-count inspection (e.g. forced choice refusal). */

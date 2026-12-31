@@ -16,7 +16,7 @@ import {
   resetCodexWsCooldownForTests,
   type CodexWsCooldownEvent,
 } from "../../src/server/responses/codex-ws-cooldown";
-import { providerFetch } from "../../src/server/responses/fetch-helpers";
+import { providerFetch } from "../../src/server/responses/provider-fetch";
 import { readAttemptWire } from "../../src/server/responses/attempt-wire-marks";
 import { handleResponses } from "../../src/server/responses";
 import { codexWsCallerKey, setCodexWsIncrementalUpload } from "../../src/server/responses/codex-ws-incremental";
@@ -26,7 +26,7 @@ import { codexWsExchange } from "../../src/server/responses/codex-ws-exchange";
 import { CodexWsSession } from "../../src/server/responses/codex-ws-session";
 import { prepareCodexWsRequest } from "../../src/server/responses/codex-ws-request";
 import { clearAccountNeedsReauth } from "../../src/codex/auth-api";
-import { clearPoolRotationState } from "../../src/codex/pool-rotation";
+import { clearPoolRotationState } from "../../src/oauth/pool-kernel";
 import { clearAccountQuota, setAccountQuotaFromParsed } from "../../src/codex/quota";
 import { clearCodexUpstreamHealth, clearThreadAccountMap } from "../../src/codex/routing";
 import { forgetRuntimeActiveCodexAccount } from "../../src/codex/routing/active-account";

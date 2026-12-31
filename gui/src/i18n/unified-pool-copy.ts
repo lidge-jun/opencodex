@@ -7,7 +7,7 @@
  * all 12 supported locales.
  */
 import { useCallback } from "react";
-import { interpolate, useI18n, type Locale, type Vars } from "./shared";
+import { interpolate, useI18n, type Locale, type Vars } from "./translation-context";
 
 const LOCALES_ORDER: readonly Locale[] = [
   "en", "ko", "de", "fr", "zh", "zh-TW", "ru", "ja", "tr", "vi", "pt", "es",

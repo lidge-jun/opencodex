@@ -1,4 +1,4 @@
-import { useT, useI18n } from "../../i18n/shared";
+import { useT, useI18n } from "../../i18n/translation-context";
 import { cachedDateFormatter, cachedNumberFormat, formatMediumDateTime } from "../../intl-formatters";
 import {
   accountQuotaFromReport,
@@ -8,7 +8,7 @@ import {
   type ProviderQuotaReportView,
 } from "../../provider-workspace/report";
 import { bcp47ForLocale, normalizeResetEpochMs } from "../../quota/unified-model";
-import { type QuotaWindowKey } from "../QuotaBars";
+import { type QuotaWindowKey } from "../../quota/bar-model";
 import QuotaBars from "../QuotaBars";
 import { WorkBuddyCredits } from "./WorkBuddyCredits";
 

@@ -16,7 +16,7 @@ export const CHILD_OPS = ["observe", "sync", "restart-codex", "update"] as const
 export const CHILD_OPS_MAX_LINK_IDS = 64;
 export type ChildRestart = "none" | "app-server" | "codex";
 export type ChildTrigger = "manual" | "auto";
-export const CHILD_ITEM_STATES = ["queued", "running", "succeeded", "up-to-date", "busy", "offline",
+const CHILD_ITEM_STATES = ["queued", "running", "succeeded", "up-to-date", "busy", "offline",
   "refused", "owner-action", "unsupported", "failed", "uncertain"] as const;
 export type ChildItemState = typeof CHILD_ITEM_STATES[number];
 /**

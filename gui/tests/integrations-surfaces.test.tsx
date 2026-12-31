@@ -10,7 +10,7 @@ let container: HTMLElement;
 let requests: RecordedRequest[];
 let mountCount = 0;
 let apiBase: string;
-let stateResponse: () => Response;
+let stateResponse: (request: RecordedRequest) => Response;
 let putResponse: (request: RecordedRequest) => Response;
 let orcaRoute: (request: RecordedRequest) => Response | Promise<Response>;
 let previewResponse: (body: PreviewRequest, signal?: AbortSignal | null) => Response | Promise<Response>;
@@ -83,7 +83,7 @@ beforeEach(() => {
     }
     if (url.includes("/api/claude-code")) return json({ enabled: false });
     if (url.includes("/api/grok")) return json({ present: false, models: [] });
-    return stateResponse();
+    return stateResponse(request);
   }) as typeof fetch, true);
 });
 
@@ -338,4 +338,78 @@ test("bulk stale plans require reconfirmation without repeating completed disabl
   expect(piPuts[1]?.body).toEqual({ enabled: false, operation: "disable", planFingerprint: `p1:${"9".repeat(32)}` });
   expect(container.querySelector("dialog")).toBeNull();
   expect(container.textContent).toContain("dsh");
+});
+
+test("Apply all keeps each role's omo.jsonc warning until its mirror succeeds", async () => {
+  const roles = ["alpha", "beta", "delta", "gamma"].map(role => ({ role, model: "old", effort: "high", omoJsoncModel: "old" }));
+  const outcomes = ["invalid", "write_failed", "skipped_comments", "written", "written", "invalid", "invalid", "written"];
+  const before = { model: "old", effort: "high" };
+  const change = { role: "alpha", path: "alpha.toml", before, after: { model: "new", effort: "low" } };
+  stateResponse = ({ url }) => {
+    if (url.endsWith("/api/codex-agent-roles")) return json({ lazycodex: { detected: true }, roles, omoJsonc: { state: "present" } });
+    if (url.endsWith("/api/codex-agent-roles/auto-assign")) return json({
+      sizingModel: "sizer",
+      proposals: roles.map(row => ({ ...row, status: "proposed", proposedModel: "new", proposedEffort: "low" })),
+    });
+    if (url.endsWith("/api/injection-model")) return json({ efforts: ["low", "high"] });
+    if (url.endsWith("/api/subagent-models")) return json({ available: ["gpt-5.6-sol"] });
+    if (url.endsWith("/history")) return json({ points: [{ batch: "one", at: "2026-01-01", changes: [change] }] });
+    if (url.endsWith("/history/restore/preview")) return json({
+      batch: "one", fingerprint: "preview", canApply: true, omoJsonc: { status: "change" },
+      roles: [{ ...change, current: change.after, target: before, status: "change" },
+        { role: "delta", path: "delta.toml", current: change.after, target: change.after, status: "unchanged" }],
+    });
+    if (url.endsWith("/history/restore")) {
+      Object.assign(roles[0]!, before);
+      return json({ ok: true, restores: "one" });
+    }
+    return json({}, 404);
+  };
+  putResponse = request => {
+    const row = roles.find(r => request.url.endsWith("/" + r.role))!;
+    const status = outcomes.shift();
+    Object.assign(row, request.body);
+    if (status === "written") row.omoJsoncModel = "new";
+    return json({ batch: "batch-one", omoJsonc: { status } });
+  };
+  const { default: History } = await import("../src/pages/integrations/OmoHistory");
+  const { default: RoleModels } = await import("../src/pages/integrations/LazyCodexRoleModels");
+  await render(<>
+    <RoleModels apiBase={apiBase} active />
+    <History apiBase={apiBase} active rows={[]} loading={false} failed={false} refresh={() => {}} onDelete={() => {}} />
+  </>);
+  await act(async () => { buttonByText("Auto-assign").click(); });
+  await act(async () => { buttonByText("Apply all").click(); });
+  const writes = () => requests.filter(request => request.method === "PUT");
+  expect(writes().map(request => request.url.split("/").pop())).toEqual(["alpha", "beta", "delta", "gamma"]);
+  expect(writes()[3]!.body).toEqual({ model: "new", effort: "low", batch: "batch-one" });
+  expect(container.textContent).toContain("[codex].agents.alpha");
+  expect(container.textContent).toContain("beta now runs on new · low, but omo.jsonc could not be written.");
+  const retryBeta = [...container.querySelectorAll("button")].find(
+    button => button.textContent === "Retry omo.jsonc" && button.closest("tr")?.textContent?.includes("beta"),
+  );
+  await act(async () => retryBeta!.click());
+  expect(writes().at(-1)!.url).toBe(apiBase + "/api/codex-agent-roles/beta");
+  expect(container.textContent).toContain("delta now runs on new · low, but omo.jsonc could not be written.");
+  expect(container.textContent).not.toContain("beta now runs on new · low, but omo.jsonc could not be written.");
+  expect(container.textContent).toContain("[codex].agents.alpha");
+  const alpha = () => container.querySelector("tbody tr")!;
+  async function pick(index: number, label: string) {
+    await act(async () => alpha().querySelectorAll<HTMLButtonElement>('[role="combobox"]')[index]!.click());
+    const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(item => item.textContent?.trim() === label);
+    await act(async () => option!.click());
+    await act(async () => alpha().querySelector<HTMLButtonElement>("button.btn-primary")!.click());
+  }
+  await pick(1, "Inherit effort");
+  await pick(0, "gpt-5.6-sol");
+  expect(writes().at(-1)!.body).toEqual({ model: "gpt-5.6-sol", effort: null });
+  expect(container.textContent).toContain("[codex].agents.alpha");
+  await act(async () => buttonByText("Restore this point…").click());
+  await act(async () => buttonByText("Restore").click());
+  expect(container.textContent).not.toContain("[codex].agents.alpha");
+  expect(alpha().textContent).toContain("old · high");
+  expect(alpha().textContent).not.toContain("Retry omo.jsonc");
+  expect(container.textContent).toContain("delta now runs on new · low");
+  await pick(0, "gpt-5.6-sol");
+  expect(writes().at(-1)!.body).toEqual({ model: "gpt-5.6-sol" });
 });

@@ -54,10 +54,11 @@ test("grok config.toml writer scanner ignores comments but catches code writes",
 });
 
 test("the management routes reach the writer only through syncGrokConfig", () => {
-  const routes = stripComments(readFileSync(join(SRC, "server/management/agent-settings-routes.ts"), "utf8"));
-  expect(routes).toContain("syncGrokConfig");
+  const routes = stripComments(readFileSync(join(SRC, "server/management/agent-grok-routes.ts"), "utf8"));
+  const support = stripComments(readFileSync(join(SRC, "server/management/agent-settings-routes-support.ts"), "utf8"));
+  expect(support).toContain("syncGrokConfig");
   // No direct write primitive in the route file at all — the HTTP surface can only
   // ask the existing writer to run.
-  expect(routes).not.toContain("atomicWriteFile");
-  expect(routes).not.toContain("writeFileSync");
+  expect(`${routes}\n${support}`).not.toContain("atomicWriteFile");
+  expect(`${routes}\n${support}`).not.toContain("writeFileSync");
 });

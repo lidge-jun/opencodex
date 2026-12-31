@@ -1,5 +1,5 @@
 import { catalogValue, type TKey } from "../i18n/loader";
-import { getActiveLocale } from "../i18n/shared";
+import { getActiveLocale } from "../i18n/translation-context";
 import type { ChunkFailureReason } from "../lib/chunk-recovery";
 import { refreshDashboard } from "../runtime-compatibility";
 

@@ -1,5 +1,5 @@
 import { confirmedResume, resumeFailure } from "../account-resume";
-import type { TKey } from "../i18n/shared";
+import type { TKey } from "../i18n/translation-context";
 import { parseHardLockOverrides, parseHardLockWindows } from "../main-hard-lock-parse";
 import { readUsageResponseJson, usageSummary30dResourceKey } from "../usage-summary-resource";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -11,7 +11,7 @@ import { useKeyedClientResource } from "../client-resource";
 import { isApiTargetCaptureCurrent, targetFetch, type ApiTargetCapture } from "../api";
 import { useRenderTargetCapture } from "../use-render-target-capture";
 import { extractAutoSwitchThresholdPayload } from "../codex-auto-switch";
-import { quotaAutoRefreshAvailability, type AccountQuota } from "../codex-quota-utils";
+import { quotaAutoRefreshAvailability, type AccountQuota } from "../codex-quota-scoring";
 import { accountNeedsReauth } from "../oauth-health-display";
 import {
   codexAccountMutationCompletion,

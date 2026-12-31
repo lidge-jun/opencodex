@@ -1,8 +1,8 @@
 import CatalogAccountRow from "../src/components/provider-catalog/CatalogAccountRow";
-import { buildAccountLoginStatus, buildAddModalAccountRows } from "../src/pages/providers-page-utils";
-import type { ProvidersConfig } from "../src/pages/providers-shared";
+import { buildAccountLoginStatus, buildAddModalAccountRows } from "../src/pages/provider-account-rows";
+import type { ProvidersConfig } from "../src/pages/provider-auth";
 import { en } from "../src/i18n/en";
-import type { TFn } from "../src/i18n/shared";
+import type { TFn } from "../src/i18n/translation-context";
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Window } from "happy-dom";

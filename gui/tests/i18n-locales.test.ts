@@ -5,7 +5,7 @@ import {
   LOCALES,
   localeDisplayName,
   detectInitial,
-} from "../src/i18n/shared";
+} from "../src/i18n/translation-context";
 import { en } from "../src/i18n/en";
 import { formatUptime } from "../src/formatUptime";
 import { readLocaleModules } from "./helpers/locale-modules";
