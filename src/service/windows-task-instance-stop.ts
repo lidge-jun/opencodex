@@ -117,8 +117,6 @@ export function windowsTaskInstanceStopScript(nativeOwners: boolean): string {
   return (nativeOwners ? "$nativeOwners = $true\n" : "$nativeOwners = $false\n") + TASK_INSTANCE_STOP_BODY;
 }
 
-export const WINDOWS_TASK_INSTANCE_STOP_SCRIPT = windowsTaskInstanceStopScript(false);
-
 interface TaskStopProof {
   sid: string;
   count?: number;

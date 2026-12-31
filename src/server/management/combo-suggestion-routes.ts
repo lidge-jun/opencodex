@@ -16,7 +16,7 @@ import { adoptPersistedCombos, adoptPersistedConfigField } from "../../config/li
 import { notifyLiveConfigObservers } from "../../lib/state-store-registrations";
 import { managementBodyTooLargeResponse, readManagementJsonBody } from "./body";
 import { hasHumanDashboardSession } from "./consent-session";
-import { isPlainRecord } from "./shared";
+import { isPlainRecord } from "./request-input";
 import { ConfigWritePublishedError } from "../../config/persist-unlocked";
 
 const MAX_PROVIDERS = 256;
@@ -97,7 +97,7 @@ async function recoverPublishedSuggestion(
   }, 200, ctx.req, ctx.config);
 }
 
-export function parseExcludedProviders(value: unknown): string[] | null {
+function parseExcludedProviders(value: unknown): string[] | null {
   if (!Array.isArray(value) || value.length > MAX_PROVIDERS) return null;
   const out: string[] = [];
   for (const entry of value) {

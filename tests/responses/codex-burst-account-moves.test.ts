@@ -11,7 +11,7 @@ import {
 } from "../../src/routing/probe-lease";
 import { handleResponses } from "../../src/server/responses";
 import { clearCodexUpstreamHealth, clearThreadAccountMap } from "../../src/codex/routing";
-import { clearPoolRotationState } from "../../src/codex/pool-rotation";
+import { clearPoolRotationState } from "../../src/oauth/pool-kernel";
 import { clearAccountQuota, updateAccountQuota } from "../../src/codex/quota";
 import { saveCodexAccountCredential } from "../../src/codex/account-store";
 import { clearResponseStateForTests } from "../../src/responses/state";

@@ -11,7 +11,7 @@ import { configureApiTargets, hasApiSession, installApiAuthFetch, installApiSess
 import { clearClientResourceStoresForTests } from "../src/client-resource";
 import { standaloneApiTargets } from "../src/api-targets";
 import { readSessionListCacheEntry } from "../src/session-list-cache";
-import type { RevealKeyResult } from "../src/pages/api-keys-utils";
+import type { RevealKeyResult } from "../src/pages/api-key-policy";
 
 const origin = "http://127.0.0.1:10100";
 const full = "ocx_data_" + "a".repeat(40);

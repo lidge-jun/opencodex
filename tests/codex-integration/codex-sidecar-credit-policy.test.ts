@@ -9,7 +9,7 @@ import { isAccountNeedsReauth } from "../../src/codex/account-runtime-state";
 import { clearAccountNeedsReauth, clearAccountQuota, updateAccountQuota } from "../../src/codex/auth-api";
 import { setAccountQuotaFromParsed } from "../../src/codex/quota";
 import { clearCodexUpstreamHealth, clearThreadAccountMap, getCodexUpstreamHealth, CODEX_QUOTA_PROBE_INTERVAL_MS, recordCodexUpstreamOutcome, tryAcquireCodexQuotaProbeLease } from "../../src/codex/routing";
-import { clearPoolRotationState } from "../../src/codex/pool-rotation";
+import { clearPoolRotationState } from "../../src/oauth/pool-kernel";
 import { listOpenAiForwardSidecarCandidates, resolveFirstUsableOpenAiSidecar } from "../../src/providers/openai-sidecar";
 import * as sidecarModule from "../../src/providers/openai-sidecar";
 import { describeImage } from "../../src/vision/describe";

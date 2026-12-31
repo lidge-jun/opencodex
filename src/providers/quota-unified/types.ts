@@ -4,7 +4,7 @@
  */
 
 /** How the reading was made. A new integration adds its own member. */
-export type QuotaSource =
+type QuotaSource =
   | "agy-cli"
   | "claude-agent-sdk"
   | "codex-app-server"
@@ -70,7 +70,7 @@ export interface UnifiedAccountQuota {
   stale: boolean;
 }
 
-export const QUOTA_EXHAUSTED_USED_PERCENT = 99.5;
+const QUOTA_EXHAUSTED_USED_PERCENT = 99.5;
 const MAX_BELOW_EXHAUSTED_USED_PERCENT = 99.49999999999999;
 
 /**

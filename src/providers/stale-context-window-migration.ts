@@ -2,7 +2,7 @@
 import { PROVIDER_REGISTRY } from "./registry";
 import type { OcxConfig } from "../types";
 
-export interface StaleContextWindow {
+interface StaleContextWindow {
   /** Registry provider id whose saved rows may carry the wrong window. */
   provider: string;
   model: string;
@@ -11,7 +11,7 @@ export interface StaleContextWindow {
   to: number;
 }
 
-export interface StaleContextWindowProjection {
+interface StaleContextWindowProjection {
   config: OcxConfig;
   changed: boolean;
   warnings: string[];
@@ -67,4 +67,3 @@ export function projectStaleContextWindows(
 
   return { config, changed: repaired.size > 0, warnings };
 }
-

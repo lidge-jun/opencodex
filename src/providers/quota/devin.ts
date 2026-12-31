@@ -19,7 +19,7 @@ const STATUS_WIRES = new Map<number, number>([[1, 2], [3, 2], ...[4, 5, 6, 7, 8,
 const PLAN_WIRES = new Map([[1, 0], [2, 2], [13, 0], [35, 0], [36, 0], [37, 0]]);
 const TIMESTAMP_WIRES = new Map([[1, 0], [2, 0]]);
 
-export interface DevinPlanInfo {
+interface DevinPlanInfo {
   teamsTier: number;
   planName: string;
   monthlyFlowCredits: number;
@@ -28,7 +28,7 @@ export interface DevinPlanInfo {
   hideWeeklyQuota: boolean;
 }
 
-export interface DevinUserStatus {
+interface DevinUserStatus {
   plan: DevinPlanInfo;
   planEndMs?: number;
   usedPromptCredits: number;

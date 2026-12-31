@@ -1,4 +1,4 @@
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 import { navigateHash } from "../../hash-routing";
 import type { LayerDescriptorDto, ToggleStateDto } from "../../pages/codex-set-prompt";
 import { LAYER_CONDITION_KEYS, LAYER_LABEL_KEYS } from "./prompt-layer-copy";

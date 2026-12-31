@@ -48,7 +48,7 @@ export interface IncomingMeta {
   onRecoveryWithheld?: (withheld: { reason: AttemptRecoveryWithheld }) => void;
 }
 
-export interface AdapterStreamContext {
+interface AdapterStreamContext {
   /** Per-exchange authority: this parser feeds a bridge with signed structural output IDs. */
   completedToolBlocks?: boolean;
 }
@@ -174,6 +174,6 @@ export interface AdapterFetchContext {
 }
 
 /** An adapter's decision that a turn needs no upstream inference at all. */
-export interface AdapterLocalTerminal {
+interface AdapterLocalTerminal {
   reason: string;
 }

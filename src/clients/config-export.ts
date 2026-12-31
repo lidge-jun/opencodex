@@ -1,10 +1,9 @@
 /** Client-neutral config export core. No secret is ever serialized. Configs carry only the client's documented env */
 import { homedir } from "node:os";
 import { gentleShellPaths } from "./gentle-shell-path";
-import { absoluteClientPath, ClientPathError, isAbsoluteClientPath, piAgentDir } from "./client-path";
-import { hermesConfigPath, hermesHomeDir, ompAgentDir, ompModelsConfigPath, piConfigPath } from "./config-export-paths";
-export { hermesConfigPath, hermesHomeDir, ompAgentDir, ompModelsConfigPath, piConfigPath } from "./config-export-paths";
-export { ClientPathError, piAgentDir } from "./client-path";
+import { absoluteClientPath, ClientPathError, isAbsoluteClientPath } from "./client-path";
+import { hermesConfigPath, ompModelsConfigPath, piConfigPath } from "./config-export-paths";
+export { ClientPathError };
 import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { buildGeminiCliClientConfig, buildGeminiCliContribution, geminiCliEnvPath, summarizeGeminiCli } from "./config-export/gemini-cli";
@@ -103,6 +102,8 @@ import {
 } from "./config-export/github-copilot-app";
 import { buildGithubCopilotClientConfig, summarizeGithubCopilot, buildGithubCopilotContribution, githubCopilotApplyRefusal, githubCopilotConfigPath } from "./config-export/github-copilot";
 export { buildGithubCopilotClientConfig, githubCopilotConfigPath, githubCopilotHomeDir, type GithubCopilotGeneratedConfig } from "./config-export/github-copilot";
+
+/** OpenClaw's EFFECTIVE home: `OPENCLAW_HOME` outranks the OS home. */
 function openclawEffectiveHome(env: OpencodeLaunchEnv, home: string): string {
   const override = env.OPENCLAW_HOME?.trim();
   return override ? absoluteClientPath(override, home, "OPENCLAW_HOME") : home;

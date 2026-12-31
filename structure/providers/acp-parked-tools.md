@@ -73,5 +73,5 @@ refusal.
   account, no guard of that request starts another one. Output that another layer of the request wrote is not visible to
   the guard.
 
-Tests: `tests/adapters/acp-parked-mcp.test.ts` and `tests/adapters/acp-parked-mcp-edges.test.ts`, against the agent in
+Tests: tests/adapters/acp-parked-mcp.test.ts and tests/adapters/acp-parked-mcp-edges.test.ts, against the agent in
 `tests/fixtures/acp-parked-mcp/agent.ts`.

@@ -1,4 +1,3 @@
-/** Path resolution for Pi, Oh My Pi, and Hermes config export. */
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -25,7 +24,6 @@ function ompProfileName(env: OpencodeLaunchEnv): string | undefined {
   }
   return profile;
 }
-
 
 /** Pi's canonical custom-provider catalog. */
 export function piConfigPath(env: OpencodeLaunchEnv = process.env, home: string = homedir()): string {
@@ -71,5 +69,3 @@ export function hermesHomeDir(env: OpencodeLaunchEnv = process.env, home: string
 export function hermesConfigPath(env: OpencodeLaunchEnv = process.env, home: string = homedir()): string {
   return join(hermesHomeDir(env, home), "config.yaml");
 }
-
-/** OpenClaw's EFFECTIVE home: `OPENCLAW_HOME` outranks the OS home. */

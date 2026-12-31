@@ -6,17 +6,17 @@
  */
 
 /** Where a domain answer comes from. Order of trust: operator > provider docs > nothing. */
-export type IdentityDomainProvenance = "operator-declared" | "provider-documented" | "unknown";
+type IdentityDomainProvenance = "operator-declared" | "provider-documented" | "unknown";
 
 /** What a domain key is evidence FOR, which is two facts rather than one. */
-export type DomainEvidence = "separates" | "separates-and-shares";
+type DomainEvidence = "separates" | "separates-and-shares";
 
 /**
  * An opaque, comparable domain. `key` is only meaningful for equality when both sides are known; two
  * "unknown" domains never compare shared because each carries a key derived from its own credential
  * id.
  */
-export interface IdentityDomain {
+interface IdentityDomain {
   readonly key: string;
   readonly provenance: IdentityDomainProvenance;
   readonly evidence: DomainEvidence;
@@ -27,7 +27,7 @@ export interface IdentityDomain {
  * optional evidence; a documented rule that needs a field this ref does not have yields
  * "unknown", never a guess.
  */
-export interface CredentialDomainRef {
+interface CredentialDomainRef {
   readonly credentialId: string;
   readonly provider?: string;
   readonly organizationId?: string;
@@ -56,7 +56,7 @@ export interface CredentialIdentity {
  * treating it as "distinct" rotates within a shared limit (paying a cold prefix for zero capacity)
  * and treating it as "shared" strands capacity that may be independent.
  */
-export type DomainRelation = "shared" | "distinct" | "unknown";
+type DomainRelation = "shared" | "distinct" | "unknown";
 
 /**
  * Operator-declared grouping from `pool.credentialGroups`. `credentials` holds PROVIDER-QUALIFIED
@@ -283,7 +283,7 @@ export function relateCacheDomain(a: CredentialIdentity, b: CredentialIdentity):
  * What a quota refusal on `from` means for rotating to `to`. "unknown" hands the decision back to the
  * caller, which applies its own conservative rule.
  */
-export type QuotaRotationVerdict = "same-domain" | "distinct-domain" | "unknown";
+type QuotaRotationVerdict = "same-domain" | "distinct-domain" | "unknown";
 
 export function assessQuotaRotation(
   from: CredentialIdentity,
@@ -313,7 +313,7 @@ export function countQuotaCapacity(identities: readonly CredentialIdentity[]): {
 }
 
 /** Why a conversation cannot be replayed onto a different credential. */
-export type PortabilityDenial =
+type PortabilityDenial =
   | "previous-response-id"
   | "provider-conversation-id"
   | "uploaded-file-ids"
@@ -323,14 +323,14 @@ export type PortabilityDenial =
  * The parts of a request that bind it to the credential that produced them. Presence
  * is what matters; the values stay opaque so nothing here logs or inspects ids.
  */
-export interface ConversationStateCarriers {
+interface ConversationStateCarriers {
   readonly previousResponseId?: string | null;
   readonly providerConversationId?: string | null;
   readonly fileIds?: readonly string[];
   readonly encryptedReasoning?: unknown;
 }
 
-export type PortabilityVerdict =
+type PortabilityVerdict =
   | { readonly portable: true }
   | { readonly portable: false; readonly reason: PortabilityDenial };
 

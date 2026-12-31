@@ -1,4 +1,4 @@
-import { useT, type TKey } from "../../i18n/shared";
+import { useT, type TKey } from "../../i18n/translation-context";
 import type { FileIntegrationClientId, IntegrationMutationPlan, IntegrationPlanChangeKind, IntegrationPlanForeignEdit, IntegrationPlanOperation } from "./integration-api";
 import { copilotRefusalKey } from "./refusal-copy";
 

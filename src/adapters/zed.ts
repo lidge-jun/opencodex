@@ -4,7 +4,7 @@ import { createAnthropicAdapter } from "./anthropic";
 import type { AnthropicCacheRetention } from "./anthropic/cache-retention";
 import { createGoogleAdapter } from "./google";
 import { createOpenAIChatAdapter } from "./openai-chat";
-import { createResponsesPassthroughAdapter } from "./openai-responses";
+import { createResponsesPassthroughAdapter } from "./openai-responses/passthrough";
 import { liftZedAdditionalTools, translateZedOpenAiStream } from "./zed-openai-stream";
 import { zedDiagnosticUsage } from "./zed-diagnostic-usage";
 import { adapterSupportExecutor } from "../lib/executor-physical-send-receipt";

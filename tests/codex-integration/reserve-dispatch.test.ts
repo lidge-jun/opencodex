@@ -18,7 +18,8 @@ import {
   CODEX_RESERVE_OPT_IN_REQUIRED_MESSAGE,
 } from "../../src/codex/loopback-target";
 import { clearUpstreamHostHealth, getUpstreamHostHealth, upstreamHostHealthKey } from "../../src/codex/upstream-host-health";
-import { providerFetch, fetchWithHeaderTimeout } from "../../src/server/responses/fetch-helpers";
+import { providerFetch } from "../../src/server/responses/provider-fetch";
+import { fetchWithHeaderTimeout } from "../../src/server/responses/header-timeout";
 import { handleResponses } from "../../src/server/responses/core";
 import { handleResponsesCompact } from "../../src/server/responses/compact";
 import { UpstreamRetryEvidenceError } from "../../src/lib/upstream-retry";

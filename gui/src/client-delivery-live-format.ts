@@ -1,6 +1,6 @@
 import type { ClientDeliveryFacts } from "../../src/usage/client-delivery";
 import { formatBytes } from "./format-bytes";
-import type { Locale, TKey } from "./i18n/shared";
+import type { Locale, TKey } from "./i18n/translation-context";
 
 /** Formatting and URL helpers for live client-delivery progress (#9692). */
 

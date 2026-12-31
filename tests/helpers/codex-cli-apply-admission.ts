@@ -33,7 +33,8 @@ mock.module("../../src/codex/cli-install-provenance", () => ({ ...provenance,
 const { applyCodexCliUpdate } = await import("../../src/codex/cli-update-apply");
 const { createCodexCliUpdatePlan } = await import("../../src/codex/cli-update-plan");
 const gate = await import("../../src/codex/cli-update-selection-gate");
-const { CodexRemoteWorkspaceRuntimeFactory, RemoteWorkspaceCoordinator } = await import("../../src/remote-control");
+const { CodexRemoteWorkspaceRuntimeFactory } = await import("../../src/remote-control/workspace-codex-runtime");
+const { RemoteWorkspaceCoordinator } = await import("../../src/remote-control/workspace-coordinator");
 const { restartCodexDesktopApp } = await import("../../src/codex/desktop-app-restart");
 const { linuxDesktopAppAdapter } = await import("../../src/codex/desktop-app/linux");
 

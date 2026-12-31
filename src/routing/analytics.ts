@@ -10,7 +10,7 @@ export const ANALYTICS_MAX_ROWS = 50_000;
 /** Default row cap for the management API (full cap remains available via `limit`). */
 export const ANALYTICS_API_DEFAULT_ROWS = 5_000;
 
-export interface RoutingAnalyticsFilters {
+interface RoutingAnalyticsFilters {
   provider?: string;
   model?: string;
   profileId?: string;
@@ -19,9 +19,9 @@ export interface RoutingAnalyticsFilters {
   to?: number;
 }
 
-export type AnalyticsConfidence = "high" | "medium" | "low";
+type AnalyticsConfidence = "high" | "medium" | "low";
 
-export interface AnalyticsBreakdownRow {
+interface AnalyticsBreakdownRow {
   provider: string;
   model: string;
   accountRef?: string;
@@ -35,7 +35,7 @@ export interface AnalyticsBreakdownRow {
   estimatedCostUsdPerSuccessfulRequest?: number | null;
 }
 
-export interface AnalyticsProfileRow {
+interface AnalyticsProfileRow {
   profileId: string;
   profileRevision?: string;
   requests: number;
@@ -45,7 +45,7 @@ export interface AnalyticsProfileRow {
   successRate: number | null;
 }
 
-export interface RoutingAnalyticsResult {
+interface RoutingAnalyticsResult {
   generatedAt: number;
   totalRequests: number;
   scannedRows: number;

@@ -42,11 +42,11 @@ export const TELEMETRY_CLI_DISCLOSURE_LINES = Object.freeze([
   ...TELEMETRY_DISCLOSURE_POINTS.map(point => `  • ${point}`),
 ]);
 
-export function printTelemetryDisclosure(): void {
+function printTelemetryDisclosure(): void {
   console.log(TELEMETRY_CLI_DISCLOSURE_LINES.join("\n"));
 }
 
-export function isTelemetryDeferralCurrent(record: string | null, version: string, now: number): boolean {
+function isTelemetryDeferralCurrent(record: string | null, version: string, now: number): boolean {
   if (!record) return false;
   const match = /^(\S+)\s+(\S+)\s*$/.exec(record.trim());
   if (!match) return false;
@@ -57,7 +57,7 @@ export function isTelemetryDeferralCurrent(record: string | null, version: strin
   return age >= 0 && age < DEFERRAL_MAX_AGE_MS;
 }
 
-export interface TelemetryPromptTestDeps {
+interface TelemetryPromptTestDeps {
   interactiveConfirm?: typeof interactiveConfirm;
   isTty?: () => boolean;
 }
@@ -256,5 +256,3 @@ export async function handleTelemetryCommand(argv: string[], deps: RuntimeApiDep
     throw new CliUsageError(`unknown telemetry command ${sub}`, USAGE);
   });
 }
-
-export const TELEMETRY_USAGE = USAGE;

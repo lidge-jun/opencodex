@@ -7,13 +7,8 @@ import type { NormalizedRoutingProfile } from "../profile";
 import { quotaEvidenceForCandidate } from "../quota";
 import { resolveCompatibilityEvidenceProvider, type CoreEvidenceOptions } from "./provider-slot";
 
-export type RoutedProviderResolver = (
-  providerName: string,
-  provider: OcxProviderConfig,
-) => OcxProviderConfig;
-
 /** Options the core assembler needs. */
-export type AssemblePolicyEvidenceOptions = CoreEvidenceOptions;
+type AssemblePolicyEvidenceOptions = CoreEvidenceOptions;
 
 /** Assemble production policy candidate evidence including compatibility snapshots. */
 export function assemblePolicyCandidateEvidence(

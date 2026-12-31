@@ -12,13 +12,13 @@ import { accessSync, constants, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 
-export const CODEX_APP_SERVER_BIN_ENV = "OPENCODEX_CODEX_APP_SERVER_BIN";
-export const CODEX_APP_SERVER_COMMAND = "codex";
+const CODEX_APP_SERVER_BIN_ENV = "OPENCODEX_CODEX_APP_SERVER_BIN";
+const CODEX_APP_SERVER_COMMAND = "codex";
 export const CODEX_APP_SERVER_INSTALL_HINT =
   "Install Codex CLI (`npm i -g @openai/codex`), sign in via an isolated profile, or set OPENCODEX_CODEX_APP_SERVER_BIN to an absolute path.";
 
 /** Standard POSIX install locations tried after PATH, in order. */
-export function codexAppServerInstallCandidates(
+function codexAppServerInstallCandidates(
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform,
 ): string[] {

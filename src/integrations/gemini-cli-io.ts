@@ -26,7 +26,7 @@ export function createGeminiCliIO(base: IntegrationIO, configPath: string, env: 
 
   const readFile = (path: string): string | null => {
     const read = base.readText(path);
-    if (read.kind === "failed") throw new Error(`${path} cannot be read`);
+    if (read.kind === "failed") throw Object.assign(new Error(`${path} cannot be read`), { code: read.code, path });
     return read.kind === "text" ? read.text : null;
   };
   const readFiles = (): GeminiCliFiles => ({ env: readFile(paths.env), settings: readFile(paths.settings) });
@@ -74,8 +74,9 @@ export function createGeminiCliIO(base: IntegrationIO, configPath: string, env: 
         const text = encodeGeminiCliFiles(readFiles());
         if (text === null) return { kind: "missing" };
         return isTooLarge(text) ? { kind: "failed" } : { kind: "text", text };
-      } catch {
-        return { kind: "failed" };
+      } catch (error) {
+        const { code, path: file } = error as { code?: string; path?: string };
+        return { kind: "failed", ...(code ? { code, path: file } : {}) };
       }
     },
     writeText: (path, text, expected) => {

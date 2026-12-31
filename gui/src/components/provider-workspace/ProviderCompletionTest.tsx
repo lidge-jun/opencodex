@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { confirmAction } from "../../action-dialogs";
 import { readJsonOrThrow } from "../../fetch-json";
-import { useI18n, useT } from "../../i18n/shared";
+import { useI18n, useT } from "../../i18n/translation-context";
 import { Select } from "../../ui";
 import ProviderBulkCompletionTest from "./ProviderBulkCompletionTest";
 import "./provider-completion-test.css";
@@ -86,7 +86,7 @@ export default function ProviderCompletionTest({
   return (
     <section className="pws-completion-test" aria-label={t("pws.completion.title")}>
       <h4 className="pws-section-title">{t("pws.completion.title")}</h4>
-        <Select label={t("pws.completion.model")} value={selectedModel}
+        <Select fullWidth label={t("pws.completion.model")} value={selectedModel}
           options={[{ value: "", label: t("pws.completion.choose") }, ...models.map(value => ({ value, label: value }))]}
           onChange={next => {
             if (next === selectedModel) return;

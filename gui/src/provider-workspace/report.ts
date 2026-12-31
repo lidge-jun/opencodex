@@ -1,7 +1,7 @@
 import { normalizeKiroCreditPools } from "../../../src/providers/quota-types";
 import { OPENAI_PREPAID_PROVIDER_ID, parseOpenAiPrepaidBalance, type OpenAiPrepaidBalance } from "../../../src/providers/quota-unified/openai-prepaid-balance";
 import { normalizeWorkBuddyCredits } from "../../../src/providers/workbuddy-credit-balance";
-import type { AccountQuota } from "../codex-quota-utils";
+import type { AccountQuota } from "../codex-quota-scoring";
 
 /** Wire shape of one /api/provider-quotas report row as the workspace consumes it. */
 export interface ProviderQuotaReportView {

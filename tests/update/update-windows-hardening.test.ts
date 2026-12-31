@@ -1,6 +1,6 @@
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
-import { constants, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { constants, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { journaledNpmUpdate } from "../helpers/journaled-npm-update";
@@ -10,6 +10,7 @@ import { installDirWriteRemediation, isWindowsSystemInstallDir, probeInstallDire
 import { detectWindowsPathShadowing } from "../../src/update/windows-path-shadow.mjs";
 import { npmUpdateFailureGuidance } from "../../src/update/update-failure-guidance.mjs";
 import { createOrchestratedChildSession, createOrchestratedResultChannel } from "../../src/update/orchestrated-session.mjs";
+import { acquireActivationLock, beginActivationJournal, createUpdateRecord, readActivationJournal, transitionActivationJournal } from "../../src/update/activation-journal.mjs";
 import { classifyOrchestratedOutcome } from "../../src/update/orchestrated-outcome.mjs";
 import { orchestratedUpdateStderrLine } from "../../src/update/orchestrated-stderr.mjs";
 import { createUpdateServiceHomePolicy } from "../../src/update/service-home-policy.mjs";
@@ -575,6 +576,195 @@ describe("Windows binary replacement, MSI elevation admission, and transactional
       expect(existsSync(join(home, "sync-update.mutation.lock"))).toBe(false);
     } finally {
       channel.dispose();
+    }
+  });
+
+  test("orchestrated session atomicJson retries transient Windows locks and fails closed on persistent locks", async () => {
+    const transient = (code: string) => Object.assign(new Error(`${code}: busy`), { code });
+    const home = realpathSync.native(makeTempDir("ocx-orch-win-retry-"));
+    const waits: number[] = [];
+    const faults = ["EBUSY", "EPERM", "EACCES"];
+    let finishRenames = 0;
+    const session = createOrchestratedChildSession({
+      home,
+      verifyIdentity: () => true,
+      io: {
+        platform: "win32",
+        sleep: (ms: number) => { waits.push(ms); },
+        replaceFile: (from: string, to: string) => {
+          if (finishRenames > 0 && faults.length > 0) throw transient(faults.shift()!);
+          renameSync(from, to);
+        },
+      },
+    });
+    expect(session.start()).toEqual({ ok: true });
+    expect(await session.enterMutation()).toEqual({ ok: true });
+    finishRenames = 1;
+    session.finish({ phase: "failed", error: "update-failed" });
+    expect(waits).toEqual([20, 40, 80]);
+    expect(JSON.parse(readFileSync(join(home, "update-orchestrated.json"), "utf8"))).toMatchObject({ phase: "failed" });
+    expect(readdirSync(home).filter(name => name.endsWith(".tmp"))).toEqual([]);
+
+    const persistentWaits: number[] = [];
+    const stuckHome = realpathSync.native(makeTempDir("ocx-orch-win-stuck-"));
+    let stuckActive = false;
+    const stuck = createOrchestratedChildSession({
+      home: stuckHome,
+      verifyIdentity: () => true,
+      io: {
+        platform: "win32",
+        sleep: (ms: number) => { persistentWaits.push(ms); },
+        replaceFile: (from: string, to: string) => {
+          if (stuckActive) throw transient("EBUSY");
+          renameSync(from, to);
+        },
+      },
+    });
+    expect(stuck.start()).toEqual({ ok: true });
+    expect(await stuck.enterMutation()).toEqual({ ok: true });
+    stuckActive = true;
+    expect(() => stuck.finish({ phase: "failed", error: "update-failed" })).toThrow(/EBUSY/);
+    expect(persistentWaits).toEqual([20, 40, 80, 160, 320, 640]);
+    expect(readdirSync(stuckHome).filter(name => name.endsWith(".tmp"))).toEqual([]);
+
+    const nonWinWaits: number[] = [];
+    const posixHome = realpathSync.native(makeTempDir("ocx-orch-posix-noretry-"));
+    const posixSession = createOrchestratedChildSession({
+      home: posixHome,
+      verifyIdentity: () => true,
+      io: {
+        platform: "linux",
+        sleep: (ms: number) => { nonWinWaits.push(ms); },
+        replaceFile: () => { throw transient("EBUSY"); },
+      },
+    });
+    expect(() => posixSession.start()).toThrow(/EBUSY/);
+    expect(nonWinWaits).toEqual([]);
+
+    const nonTransientWaits: number[] = [];
+    const enoentHome = realpathSync.native(makeTempDir("ocx-orch-win-enoent-"));
+    const enoentSession = createOrchestratedChildSession({
+      home: enoentHome,
+      verifyIdentity: () => true,
+      io: {
+        platform: "win32",
+        sleep: (ms: number) => { nonTransientWaits.push(ms); },
+        replaceFile: () => { throw transient("ENOENT"); },
+      },
+    });
+    expect(() => enoentSession.start()).toThrow(/ENOENT/);
+    expect(nonTransientWaits).toEqual([]);
+  });
+
+  test("activation journal durableWrite and lock.release retry transient Windows locks and fail closed when persistent", () => {
+    const transient = (code: string) => Object.assign(new Error(`${code}: busy`), { code });
+    const home = realpathSync.native(makeTempDir("ocx-journal-win-retry-"));
+    const scopeRoot = realpathSync.native(makeTempDir("ocx-journal-scope-"));
+    const liveRoot = join(scopeRoot, "opencodex");
+    mkdirSync(liveRoot, { recursive: true });
+    const renameWaits: number[] = [];
+    const releaseWaits: number[] = [];
+    const renameFaults = ["EBUSY", "EPERM", "EACCES"];
+    let releaseFaults = 2;
+    const lock = acquireActivationLock({
+      home,
+      fs: {
+        platform: "win32",
+        sleep: (ms: number) => { releaseWaits.push(ms); },
+        unlinkSync: (path: string) => {
+          if (path.endsWith("journal.lock") && releaseFaults > 0) {
+            releaseFaults -= 1;
+            if (releaseFaults === 0) unlinkSync(path);
+            throw transient(releaseFaults === 1 ? "EBUSY" : "EPERM");
+          }
+          unlinkSync(path);
+        },
+      },
+    } as never);
+    const base = beginActivationJournal({
+      home,
+      lock,
+      scopeRoot,
+      record: createUpdateRecord({
+        manager: "bun",
+        phase: "pre_snapshot",
+        snapshotPolicy: "not-required",
+        from: { root: liveRoot, version: "1.0.0", identity: "1:1" },
+        to: { root: liveRoot, version: "2.0.0" },
+      }),
+    });
+    const cancelled = transitionActivationJournal({
+      home,
+      lock,
+      scopeRoot,
+      expectedAttempt: base.attempt,
+      expectedRevision: base.revision,
+      patch: { phase: "cancelled" },
+      fs: {
+        platform: "win32",
+        sleep: (ms: number) => { renameWaits.push(ms); },
+        renameSync: (from: string, to: string) => {
+          if (renameFaults.length > 0) throw transient(renameFaults.shift()!);
+          renameSync(from, to);
+        },
+      },
+    } as never);
+    expect(cancelled.phase).toBe("cancelled");
+    expect(renameWaits).toEqual([20, 40, 80]);
+    expect(readActivationJournal({ home, scopeRoot })).toMatchObject({ status: "known", value: { phase: "cancelled" } });
+    lock.release();
+    expect(releaseWaits).toEqual([20, 40]);
+    expect(existsSync(join(home, "update", "journal.lock"))).toBe(false);
+
+    const persistentWaits: number[] = [];
+    const lock2 = acquireActivationLock({ home });
+    try {
+      const prior = beginActivationJournal({
+        home,
+        lock: lock2,
+        scopeRoot,
+        record: createUpdateRecord({
+          manager: "bun",
+          phase: "pre_snapshot",
+          snapshotPolicy: "not-required",
+          from: { root: liveRoot, version: "1.0.0", identity: "1:1" },
+          to: { root: liveRoot, version: "2.0.0" },
+        }),
+      });
+      expect(() => transitionActivationJournal({
+        home,
+        lock: lock2,
+        scopeRoot,
+        expectedAttempt: prior.attempt,
+        expectedRevision: prior.revision,
+        patch: { phase: "cancelled" },
+        fs: {
+          platform: "win32",
+          sleep: (ms: number) => { persistentWaits.push(ms); },
+          renameSync: () => { throw transient("EACCES"); },
+        },
+      } as never)).toThrow(/EACCES/);
+      expect(persistentWaits).toEqual([20, 40, 80, 160, 320, 640]);
+      expect(readActivationJournal({ home, scopeRoot })).toMatchObject({ status: "known", value: { phase: "pre_snapshot" } });
+      expect(readdirSync(join(home, "update")).filter(name => name.endsWith(".tmp"))).toEqual([]);
+
+      const linuxWaits: number[] = [];
+      expect(() => transitionActivationJournal({
+        home,
+        lock: lock2,
+        scopeRoot,
+        expectedAttempt: prior.attempt,
+        expectedRevision: prior.revision,
+        patch: { phase: "cancelled" },
+        fs: {
+          platform: "linux",
+          sleep: (ms: number) => { linuxWaits.push(ms); },
+          renameSync: () => { throw transient("EBUSY"); },
+        },
+      } as never)).toThrow(/EBUSY/);
+      expect(linuxWaits).toEqual([]);
+    } finally {
+      lock2.release();
     }
   });
 });

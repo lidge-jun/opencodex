@@ -1,7 +1,7 @@
 /** Account-scoped Kiro refusals. Unknown data never convicts an account. */
 import { BOUNDED_BODY_MAX_BYTES } from "../lib/bounded-body";
 export type KiroRefusalKind = "rate" | "monthly_quota" | "suspended" | "profile" | "other";
-export interface KiroRefusal { kind: KiroRefusalKind; resetAt?: number }
+interface KiroRefusal { kind: KiroRefusalKind; resetAt?: number }
 
 /** The vendor's own name for the body validator that rejects a request for this identity. */
 const VALIDATION_EXCEPTION = "ValidationException";

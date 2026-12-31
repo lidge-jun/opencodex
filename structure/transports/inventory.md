@@ -52,7 +52,7 @@ Transient keys use `json:` plus that JSON when it fits 64 UTF-8 bytes; larger re
 `body:` plus SHA-256. String IDs retain the distinct `id:` namespace. Body keys remain at most
 69 bytes, without skipping duplicate, relative-order or same-ID content checks in
 `native-response-output.ts`. Exported fingerprints retain their SHA-256 format. The unchanged
-750,000-item replay cases and `tests/responses/responses-native-output-identity.test.ts` cover
+750,000-item replay cases and tests/responses/responses-native-output-identity.test.ts cover
 key-order equivalence, both key families, sparse output, contradictions and byte bounds.
 
 The sections above cover the transports with load-bearing invariants. The rest of the transport
@@ -61,19 +61,19 @@ surface is listed here so a maintainer can find the owner without grepping:
 | Transport | Owner | Invariant worth knowing |
 | --- | --- | --- |
 | Azure OpenAI Responses | `src/adapters/azure.ts` | Deployment-shaped URLs on top of the Responses contract. |
-| Tool identity digests | `src/adapters/tool-call-id.ts`, `src/adapters/google-wire-compiler.ts`, `src/adapters/kiro-wire.ts`, `src/responses/muse-tool-name-alias.ts` | Rewritten Anthropic call IDs and Google, Kiro and Muse tool names take eight lowercase hexadecimal characters from `Bun.SHA256.hash(..., "hex")` over the original or salted UTF-8 string. Prefix limits and collision policies are adapter-specific. Request-scoped allocators keep distinct identities separate even when UTF-8 encoding produces the same bytes; tool-name maps restore the original names. `tests/adapters/tool-identity-hash.test.ts` pins the wire bytes, numeric and salted collisions, and Google declaration/call/result/selector agreement. |
-| AWS eventstream | `src/lib/eventstream-decoder.ts` | Kiro's prelude and message checksums use `Bun.hash.crc32` over the supplied byte view, with unsigned IEEE CRC-32 results and incremental seed support. Corrupt or truncated frames fail decoding. The streaming decoder rejects advertised sizes above 16 MiB per frame or 128 KiB per header block once the corresponding prelude bytes are available. `tests/responses/eventstream-decoder.test.ts` covers fixed wire bytes, offset views, seeded checksums, corruption, and fragmented input. |
+| Tool identity digests | `src/adapters/tool-call-id.ts`, `src/adapters/google-wire-compiler.ts`, `src/adapters/kiro-wire.ts`, `src/responses/muse-tool-name-alias.ts` | Rewritten Anthropic call IDs and Google, Kiro and Muse tool names take eight lowercase hexadecimal characters from `Bun.SHA256.hash(..., "hex")` over the original or salted UTF-8 string. Prefix limits and collision policies are adapter-specific. Request-scoped allocators keep distinct identities separate even when UTF-8 encoding produces the same bytes; tool-name maps restore the original names. tests/adapters/tool-identity-hash.test.ts pins the wire bytes, numeric and salted collisions, and Google declaration/call/result/selector agreement. |
+| AWS eventstream | `src/lib/eventstream-decoder.ts` | Kiro's prelude and message checksums use `Bun.hash.crc32` over the supplied byte view, with unsigned IEEE CRC-32 results and incremental seed support. Corrupt or truncated frames fail decoding. The streaming decoder rejects advertised sizes above 16 MiB per frame or 128 KiB per header block once the corresponding prelude bytes are available. tests/responses/eventstream-decoder.test.ts covers fixed wire bytes, offset views, seeded checksums, corruption, and fragmented input. |
 | Responses custom-tool preview | `src/bridge/sse.ts`, `src/server/responses-custom-tool-repair.ts`, `src/responses/progressive-freeform-input.ts`, `src/responses/freeform-wrapper-scan.ts` | Direct adapter events and routed function restoration share one progressive wrapper decoder over one bounded JSON classification of the prefix, so property order and escaped key spellings preview as the wrapper completion unwraps them. Fence-shaped and decorated-opening `exec`/`apply_patch` prefixes stay held. Routed canonical `apply_patch` publishes only the stable prefix after its exact opening line, recognizes a rewritable terminal decoration from a bounded suffix, and fails before successful completion if the authoritative repaired input no longer extends emitted progress. Each caller retains its own patch-envelope and byte-budget policy. |
-| Meta Muse Responses tool names | `src/responses/muse-tool-name-alias.ts`, `src/adapters/openai-responses.ts` | `api.meta.ai` only: function names over 64 characters or containing characters outside `[a-zA-Z0-9_-]` become collision-safe wire aliases and are restored before the client sees them. |
+| Meta Muse Responses tool names | `src/responses/muse-tool-name-alias.ts`, `src/adapters/openai-responses/passthrough.ts` | `api.meta.ai` only: function names over 64 characters or containing characters outside `[a-zA-Z0-9_-]` become collision-safe wire aliases and are restored before the client sees them. |
 | Google / Vertex / Antigravity | `src/adapters/google.ts`, `src/adapters/google-http.ts`, `src/adapters/google-wire-compiler.ts`, `src/adapters/google-tool-schema.ts`, `src/adapters/google-truncation.ts`, `src/adapters/google-errors.ts`, `src/adapters/google-antigravity-wire.ts`, `src/adapters/google-antigravity-replay.ts`, `src/adapters/google-wire-shape.ts` | Vertex and Antigravity install a Google-family `fetchResponse` and so own their retry policy, while AI Studio Gemini leaves it undefined and uses the default server fetch path. Its transient ladder uses the shared `TRANSIENT_RETRY_MAX_ATTEMPTS` constant, also used to fund each eligible generic OAuth account in the [request send budget](responses-spend.md#credential-hop-reservations). Hard quota exhaustion is checked first and stops the wrapper's retry ladder. For other 429s, a parseable `Retry-After` header (including zero) qualifies independently of the body and takes precedence over its delay. An invalid or absent header falls back to the body delay for scheduling and the final response. Body evidence comes from a display-safe read capped at 64 KiB and 5 s. A valid `RetryInfo.retryDelay` or `ErrorInfo.metadata.quotaResetDelay` qualifies, including an explicit `0s`. An allowlisted `ErrorInfo.reason` also qualifies. A detail with an absent `@type` can supply either kind of evidence. When present, `@type` must be a string whose final path segment exactly names the owning message, `google.rpc.RetryInfo` or `google.rpc.ErrorInfo`. The wording check uses only the selected JSON envelope's `message` and `status`, selecting the `error` object or the first entry of `error[]` when it is an object and falling back to the root object. For a plain-text body, the check searches that text for transient rate-limit or capacity wording such as `please try again later`. Without evidence, the wrapper returns the 429 after the first send. `Retry-After` on a retryable 429/503 is the earliest resend: the two-second local maximum bounds only the wrapper's own jittered backoff, and an instruction past the shared `RETRY_AFTER_CEILING_MS` (60 seconds) returns that upstream response with `Retry-After` intact. Vertex also applies the [configured 429 wait ceiling](../providers/google.md#google-error-classification) across same-target retry layers. Antigravity 403/404 normalization reads at most 4096 bytes for at most two seconds and emits a validation marker only for a complete structured `VALIDATION_REQUIRED` reason; an unsafe, incomplete or erroring body falls back to status-only text with the original HTTP status; caller cancellation propagates. Model-404 denial provenance requires an exact model ResourceInfo under the [account refusal contract](responses-failover.md#account-refusal-and-rotation-boundaries). The Google-family wrapper reuses shared abort/deadline helpers, upstream error normalization, and policy-aware wire-body repair: strict initial schema loss sends nothing, while strict repair withholding returns the original 400 without a changed send. The final compiler produces the [content-free tool-schema loss contract](../providers/google.md#google-tool-schema-loss-reporting). `google-wire-shape.ts` remains diagnostic-only. |
 | Mimo Free | `src/adapters/mimo-free.ts` | Client identity and JWT handling are transport-local; the per-install client id lives in the opencodex state root. |
-| Anthropic image ingress | `src/adapters/anthropic-image-guard.ts`, `src/adapters/anthropic-image-normalize.ts`, `src/adapters/anthropic-image-codec.ts` | Oversized or unsupported images are normalized or rejected before reaching upstream. An image's ladder position is pinned to its own fixed-size digest of content and canonical media type rather than recomputed from recency each request (#4532); appending a newer image therefore cannot demote and re-encode older images and bust Anthropic's prompt prefix cache. Position bytes count toward the shared retained-memory budget but are pinned — the shared evictor clears normalization cache slots first and never drops a position mid-request; positions shrink only through the store's own entry-count cap at request end. Unseen images still take the age-tier pyramid's first position, the total byte budget still binds, and a 413 `tierBias` retry still applies. Recorded positions only move down the ladder, so the store is monotonic. The provider opt-in `anthropicStableImageHistory` (#7307) rounds the guard's 100-image-cap drops up to blocks of `STABLE_IMAGE_EVICTION_BLOCK` and lowers the normalizer's aggregate demotion target to `STABLE_IMAGE_DEMOTION_RATIO` of the byte budget, so appending an image past a limit leaves earlier blocks unchanged until the next block or budget crossing. It also starts unseen images at position 0 instead of their age tier and sends PNG and JPEG images above `RECODE_MIN_BASE64_LENGTH` as WebP when the result is at most `RECODE_MAX_RATIO` of the original and within the position's hard cap, so the budget is reached later. Lower positions encode WebP at their own first quality, so a demotion or a 413 retry never returns to a larger original; an image WebP does not help takes the ordinary path. Emitted positions of the opt-in are keyed apart from those of providers without it. Until the budget first demotes an image, a proxy restart re-emits the same bytes; positions live in memory, so a restart after that, like a WebP encode that failed once, can rewrite the affected images one time; `tests/adapters/anthropic/anthropic-image-prefix-pressure.test.ts` records both modes. |
+| Anthropic image ingress | `src/adapters/anthropic-image-guard.ts`, `src/adapters/anthropic-image-normalize.ts`, `src/adapters/anthropic-image-codec.ts` | Oversized or unsupported images are normalized or rejected before reaching upstream. An image's ladder position is pinned to its own fixed-size digest of content and canonical media type rather than recomputed from recency each request (#4532); appending a newer image therefore cannot demote and re-encode older images and bust Anthropic's prompt prefix cache. Position bytes count toward the shared retained-memory budget but are pinned — the shared evictor clears normalization cache slots first and never drops a position mid-request; positions shrink only through the store's own entry-count cap at request end. Unseen images still take the age-tier pyramid's first position, the total byte budget still binds, and a 413 `tierBias` retry still applies. Recorded positions only move down the ladder, so the store is monotonic. The provider opt-in `anthropicStableImageHistory` (#7307) rounds the guard's 100-image-cap drops up to blocks of `STABLE_IMAGE_EVICTION_BLOCK` and lowers the normalizer's aggregate demotion target to `STABLE_IMAGE_DEMOTION_RATIO` of the byte budget, so appending an image past a limit leaves earlier blocks unchanged until the next block or budget crossing. It also starts unseen images at position 0 instead of their age tier and sends PNG and JPEG images above `RECODE_MIN_BASE64_LENGTH` as WebP when the result is at most `RECODE_MAX_RATIO` of the original and within the position's hard cap, so the budget is reached later. Lower positions encode WebP at their own first quality, so a demotion or a 413 retry never returns to a larger original; an image WebP does not help takes the ordinary path. Emitted positions of the opt-in are keyed apart from those of providers without it. Until the budget first demotes an image, a proxy restart re-emits the same bytes; positions live in memory, so a restart after that, like a WebP encode that failed once, can rewrite the affected images one time; tests/adapters/anthropic/anthropic-image-prefix-pressure.test.ts records both modes. |
 | Adapter execution support | `src/adapters/run-turn-queue.ts`, `src/adapters/tool-catalog-nudge.ts`, `src/adapters/identity.ts`, `src/adapters/image.ts`, `src/adapters/upstream-http-error.ts` | Shared machinery: turn ordering, tool-catalog nudging, client fingerprinting, image conversion, upstream error normalization. |
 | Cursor (beyond the sections above) | `src/adapters/cursor/live-transport.ts`, `src/adapters/cursor/http1-bidi.ts`, `src/adapters/cursor/live-models.ts`, `src/adapters/cursor/transport-retry.ts`, `src/adapters/cursor/mcp-manager.ts`, `src/adapters/cursor/thread-continuity.ts`, `src/adapters/cursor/checkpoint-store.ts` | Thread continuity is the point: a retry must not start a new Cursor thread, and a validated checkpoint must not rebuild the full root history. HTTP/2 remains the default; an explicit `http1.1`/`h1` pin maps the bidi run onto Cursor's `RunSSE` receive stream plus sequenced `BidiAppend` sends, and applies to live discovery too. |
 | Antigravity CLI over ACP | `src/adapters/agy-acp/`, `src/lib/request-peer-scope.ts`, `src/server/responses/agy-acp-preflight.ts` | A local `agy acp --sandbox` child in a private workspace outside the OpenCodex home with a scoped environment, started for a turn and kept live only for a follow-up in the same conversation; the CLI owns its sign-in; Gemini and Claude turns from every admitted client, or only local and interactive turns under the [operator opt-out](../providers/antigravity-acp.md#use-policy); permission requests refused. Workspace removal requires [confirmed tree exit](../adapters/registry.md). |
 | Mistral Vibe over ACP | `src/adapters/vibe-acp/`, `src/server/responses/vibe-acp-preflight.ts` | A local `vibe-acp` child per attempt in a private workspace with an allowlisted environment that never carries a Mistral API key; Vibe owns its sign-in, admits delegated turns by default with a local-interactive opt-out, and declines permission requests. Refusals and failures never hop to the Mistral API. See [Mistral Vibe (ACP, local)](../providers/mistral-vibe-acp.md). |
 | Claude Messages | `src/server/claude-messages.ts` | Routed translation, a native Anthropic passthrough branch, and `count_tokens`. |
-| Chat Completions inbound | `src/server/chat-completions.ts`, `src/server/chat-native.ts`, `src/chat/`, `src/adapters/openai-chat.ts` | Inbound translation onto the same routing pipeline. The content mapper preserves image URLs and supported detail, including screenshot-bearing tool results; target adapters own image placement on their wire. Image-free tool results stay strings. The native handler owns pin/cap normalization; both adapter builders share explicit gateway-object and tool-bearing effort-omission policy, while the native builder preserves unknown or undeclared raw behavior and removes effort for explicit empty declarations or no-reasoning models. On the response side, the upstream `service_tier` echo relays on every delivery shape (`src/chat/outbound.ts` projections, `src/server/chat-native-sse.ts` chunks); an upstream without the field gets no injected key. A failed Responses stream whose code is a terminal refusal (`isTerminalRefusalCode`, including the `invalid_prompt` a later sidecar-iteration plan refusal ends with) is answered as a client refusal instead of a status inferred from its wording: the buffered collector returns HTTP 400 `invalid_request_error` with that code, while an already committed stream keeps its HTTP status and ends with an SSE error frame carrying `invalid_request_error` and the code (`tests/providers/command-code-plan-denial.test.ts`). |
+| Chat Completions inbound | `src/server/chat-completions.ts`, `src/server/chat-native.ts`, `src/chat/`, `src/adapters/openai-chat.ts` | Inbound translation onto the same routing pipeline. The content mapper preserves image URLs and supported detail, including screenshot-bearing tool results; target adapters own image placement on their wire. Image-free tool results stay strings. The native handler owns pin/cap normalization; both adapter builders share explicit gateway-object and tool-bearing effort-omission policy, while the native builder preserves unknown or undeclared raw behavior and removes effort for explicit empty declarations or no-reasoning models. On the response side, the upstream `service_tier` echo relays on every delivery shape (`src/chat/outbound.ts` projections, `src/server/chat-native-sse.ts` chunks); an upstream without the field gets no injected key. A failed Responses stream whose code is a terminal refusal (`isTerminalRefusalCode`, including the `invalid_prompt` a later sidecar-iteration plan refusal ends with) is answered as a client refusal instead of a status inferred from its wording: the buffered collector returns HTTP 400 `invalid_request_error` with that code, while an already committed stream keeps its HTTP status and ends with an SSE error frame carrying `invalid_request_error` and the code (tests/providers/command-code-plan-denial.test.ts). |
 | Hosted search relay | `src/server/search.ts`, `src/web-search/devin-executor.ts` | A resolved Devin route uses Cognition's bounded non-inference `GetWebSearchResults` RPC with the active account's credential and allowlisted tenant; other routes use the verbatim ChatGPT relay, or an explicitly configured web-search sidecar backend when no forward provider exists. Distinct from the web-search sidecar loop below. |
 | Image/video generation loop | `src/images/loop.ts`, `src/images/plan.ts`, `src/images/fulfill.ts`, `src/images/xai-client.ts`, `src/images/xai-video-client.ts`, `src/images/openai-video-client.ts`, `src/images/video-wire.ts`, `src/images/artifacts.ts` | A provider-returned image URL is downloaded into a local artifact once, then served locally; warnings stay URL-free because provider CDN URLs may embed credentials. Artifact downloads go through the pinned-IP transport with a 10 s connect deadline (`DOWNLOAD_CONNECT_TIMEOUT_MS`) that bounds TCP/TLS setup on its own, in addition to the 60 s idle timer, and `pinnedHttpsGet` accepts a per-call `connectTimeoutMs`. |
 | GitHub Copilot | `src/providers/xai-transport.ts` (`resolveProviderTransport`), `src/providers/github-copilot-transport.ts` | `resolveProviderTransport` selects the Copilot transport when the routed provider name is `github-copilot`; the Copilot module then resolves its headers and base URL, and the registry seeds the provider row and model fallback. Auto session and intent requests stay on the credential-captured origin; adapter construction follows the [Copilot Auto contract](../providers-and-adapters.md#github-copilot-auto-selection). |
@@ -121,7 +121,7 @@ delta into its buffered tail, and a merged delta costs only its appended payload
 pre-merge envelope would abort a turn on roughly a thirtieth of the documented limit whenever a
 producer streams token-granular deltas ahead of its consumer. These bounds do
 not cap process RSS or the conversation messages accumulated across completed media iterations.
-`tests/images/loop.test.ts` covers early producer cancellation, byte boundaries, iteration reset,
+tests/images/loop.test.ts covers early producer cancellation, byte boundaries, iteration reset,
 opaque metadata, normal tool passthrough, coalesced-tail accounting, and consumer cancellation on
 both execution paths. Final client tool output also follows the [explicit empty client-catalog
 boundary](responses-wire-shapes.md#declared-tool-membership-by-inbound-wire); internal media tool
@@ -142,7 +142,7 @@ then rejects with the same reason by identity. An abort during consumption likew
 the signal reason. Cancellation is best-effort: synchronous throws and rejected cancellation
 promises are observed, and a cancellation that never settles cannot extend the read's deadline.
 After an attached read, cleanup removes the abort listener, cancels any inactivity timer, and
-attempts to release the reader lock. `tests/server/bounded-body.test.ts` covers these paths.
+attempts to release the reader lock. tests/server/bounded-body.test.ts covers these paths.
 
 Both bounded readers give abort and deadline callbacks one current-read settlement slot. The slot
 is cleared after every read; completed read results and transport chunks are not retained by
@@ -160,7 +160,7 @@ characters instead of rejecting, and a result that reached EOF carries `utf8Vali
 results omit the field. `consumeComboFailure` uses it for 5xx bodies: only a valid body supplies
 quota evidence, usage, or classification, and a malformed body keeps the status-only fallback
 unless its lenient decode identifies a cyber-policy refusal, which must still stop the combo
-(`tests/providers/cyber-policy-error-fidelity.test.ts`).
+(tests/providers/cyber-policy-error-fidelity.test.ts).
 
 `src/oauth/orcarouter.ts` applies this reader to a successful `POST /api/v1/auth/keys` response
 with a 65,536-byte (64 KiB) ceiling. One 30-second signal, combined with caller cancellation,
@@ -173,11 +173,11 @@ body-read failures share a fixed invalid-JSON error without upstream text or an 
 Body-phase aborts preserve the combined signal's reason by identity; fetch-phase timeout errors
 retain the existing network-error wrapper. Non-success HTTP responses retain status-only errors
 and do not enter this reader. These limits govern login key exchange, not inference payloads or
-other providers' token grants. `tests/providers/orcarouter-provider.test.ts` covers the login
+other providers' token grants. tests/providers/orcarouter-provider.test.ts covers the login
 contract with synthetic responses and local callback fixtures, not live provider authentication.
 
 Other raw-byte consumers of this reader supply their own byte and deadline budgets and inherit the
-same best-effort cancellation behavior. `src/server/responses/fetch-helpers.ts` keeps its own
+same best-effort cancellation behavior. `src/server/responses/header-timeout.ts` keeps its own
 transport budgets, so the 64 KiB login ceiling never caps Responses inference payloads. Because a
 rejected body returns no credentials, an oversized, malformed, or aborted key response ends the
 login before credential persistence or dashboard convergence, leaving only the fixed size-limit or
@@ -187,7 +187,7 @@ invalid-JSON message described above.
 before throwing its status-only `CloudChatError`. The same error object is the cancellation
 reason. Cancellation is attempted once without draining, cloning, or waiting; a synchronous
 throw, rejection, or never-settling cancellation cannot replace or delay the status error.
-A bodyless error follows the same status path. `tests/providers/devin-hardening.test.ts`
+A bodyless error follows the same status path. tests/providers/devin-hardening.test.ts
 covers these cases with a synthetic executor, without provider credentials or network traffic.
 
 ## Per-provider egress coverage
@@ -208,13 +208,13 @@ matches at least as broadly as Bun: `bunNoProxyMatches` ports the `NO_PROXY` mat
 (comma and whitespace separators, subdomains, CIDR blocks, numeric ports, canonical addresses), unioned
 with `noProxyMatches`, for either spelling. While a bypass list is set, an explicit-proxy request in `follow` mode is sent with `redirect: "manual"`
 and a redirect answer is refused (`ExplicitProxyRedirectRefusedError`) instead of being followed, because
-Bun would apply the bypass list to the next hop; callers that handle redirects pass `manual` themselves. `tests/lib/explicit-proxy-no-proxy.test.ts` checks the route on real loopback sockets.
+Bun would apply the bypass list to the next hop; callers that handle redirects pass `manual` themselves. tests/lib/explicit-proxy-no-proxy.test.ts checks the route on real loopback sockets.
 
 | Request path | Per-provider route | Current contract |
 | --- | --- | --- |
-| Main routed inference through `providerFetch` in `src/server/responses/fetch-helpers.ts` | Honoured | Applied at the physical send in `sendWithConnectionPolicy`, so a request rebuilt against a different destination or a reselected provider transport resolves its route against the destination actually used. The built-in executor passes direct, HTTP(S)-proxy, and SOCKS5(H)-proxy choices through `configuredOutboundFetch` in `src/lib/proxy-env.ts`; an inherited route leaves the global decision unchanged. Native Chat in `src/server/chat-native.ts` and the Responses transport in `src/server/responses/request-transport.ts` bind their own sends. |
-| Codex pool inference and native compact for an account with `codexAccounts[].egress` | Honoured | `providerFetch`'s `account` option (`codexAccountEgressRoute` over the current Codex auth context in `src/server/responses/passthrough-dispatch.ts`, `src/server/responses/compact.ts`, and the alternate-account retry in `src/server/responses/core-codex-account.ts`) is read at each physical send, so a request moved to another pool account takes that account's route. `tests/lib/provider-egress-account.test.ts` covers two accounts and a moved request on real loopback proxies; `tests/responses/codex-pool-account-egress-compact.test.ts` covers a compact moved by a 429 with a fake transport. |
-| Codex pool token refresh, usage probes (initial and 401 replay), model discovery, reset-credit inspect/consume, warmups (token guardian, quota auto-refresh, deferred validation), and the login usage read and warmup | Honoured | `codexAccountFetch` in `src/codex/account-egress-runtime.ts` resolves the account's route over the `openai` provider's at each send, against the config the server binds for its background lifecycle (`src/server/background-lifecycle.ts`, detached on final release) or, without a binding for the current home, the loaded file. It refuses when that config is missing or could not be read, or a stored credential has no row (removed, even if cleanup failed, or orphaned); only a new login, whose row does not exist yet, takes the provider's route, and a direct caller's own bearer keeps the process-wide route. Each background-lifecycle owner carries its config, so a release restores the surviving owner's routes. Sends go through `configuredOutboundFetch`, so the explicit-proxy guards apply. `tests/lib/provider-egress-account-calls.test.ts` and `tests/codex-integration/codex-account-egress-background.test.ts` assert the route each call receives with a fake transport, plus the refusals; no real proxy is exercised for these vendor endpoints. |
+| Main routed inference through `providerFetch` in `src/server/responses/provider-fetch.ts` | Honoured | Applied at the physical send in `sendWithConnectionPolicy`, so a request rebuilt against a different destination or a reselected provider transport resolves its route against the destination actually used. The built-in executor passes direct, HTTP(S)-proxy, and SOCKS5(H)-proxy choices through `configuredOutboundFetch` in `src/lib/proxy-env.ts`; an inherited route leaves the global decision unchanged. Native Chat in `src/server/chat-native.ts` and the Responses transport in `src/server/responses/request-transport.ts` bind their own sends. |
+| Codex pool inference and native compact for an account with `codexAccounts[].egress` | Honoured | `providerFetch`'s `account` option (`codexAccountEgressRoute` over the current Codex auth context in `src/server/responses/passthrough-dispatch.ts`, `src/server/responses/compact.ts`, and the alternate-account retry in `src/server/responses/core-codex-account.ts`) is read at each physical send, so a request moved to another pool account takes that account's route. tests/lib/provider-egress-account.test.ts covers two accounts and a moved request on real loopback proxies; tests/responses/codex-pool-account-egress-compact.test.ts covers a compact moved by a 429 with a fake transport. |
+| Codex pool token refresh, usage probes (initial and 401 replay), model discovery, reset-credit inspect/consume, warmups (token guardian, quota auto-refresh, deferred validation), and the login usage read and warmup | Honoured | `codexAccountFetch` in `src/codex/account-egress-runtime.ts` resolves the account's route over the `openai` provider's at each send, against the config the server binds for its background lifecycle (`src/server/background-lifecycle.ts`, detached on final release) or, without a binding for the current home, the loaded file. It refuses when that config is missing or could not be read, or a stored credential has no row (removed, even if cleanup failed, or orphaned); only a new login, whose row does not exist yet, takes the provider's route, and a direct caller's own bearer keeps the process-wide route. Each background-lifecycle owner carries its config, so a release restores the surviving owner's routes. Sends go through `configuredOutboundFetch`, so the explicit-proxy guards apply. tests/lib/provider-egress-account-calls.test.ts and tests/codex-integration/codex-account-egress-background.test.ts assert the route each call receives with a fake transport, plus the refusals; no real proxy is exercised for these vendor endpoints. |
 | Every caller of `providerOutboundGet` or `providerOutboundPost` in `src/lib/provider-outbound.ts` | Honoured | This includes provider discovery and model-catalog gathering in `src/codex/catalog/provider-models.ts`, management provider tests in `src/server/management/provider-routes.ts`, and the Ollama show probe in `src/providers/ollama-show.ts`. An optional caller authorization predicate is rechecked after DNS and immediately before each physical send, including injected executors and proxy fallback. |
 | API-key quota probes in `src/providers/quota/vendor-probes-key.ts` | Honoured | Each probe receives its provider config and sends through `configuredOutboundFetch` with the resolved route, so a quota reading and the inference it describes leave by the same exit. |
 | OAuth token exchange and refresh under `src/oauth/` | Not honoured | These reach fixed vendor endpoints from modules that hold no provider config, so no provider route is in scope at the call site. A provider pinned to its own proxy or to direct still refreshes credentials by the process-wide route. |
@@ -371,7 +371,7 @@ from headroom and from reset-time selection, including family-less requests.
 The passthrough, adapter, continuation, sidecar and run-turn execution owners pass
 the same routed model during account rotation, without bypassing their send-budget
 admission or account-snapshot pairing. The forwarding contract is covered in
-`tests/oauth/oauth-account-quota-rank.test.ts`; the core facade remains orchestration-only.
+tests/oauth/oauth-account-quota-rank.test.ts; the core facade remains orchestration-only.
 
 Generic OAuth pools accept `reset-first` under `pool.kernel` (`activeGenericStrategy` in
 `src/oauth/generic-account-failover.ts`). `rankAccountsByResetFirst` orders non-exhausted
@@ -381,8 +381,8 @@ evidence for only part of the ring keeps headroom order. The first-attempt pick 
 eligible set as round-robin, including per-account model listings, and needs headroom evidence.
 Kiro passes account-bound quota evidence through both selection paths, preserving headroom
 ordering and explicit exhaustion when reset times are unknown. The Anthropic kind refuses
-the strategy. Coverage: `tests/oauth/oauth-account-quota-rank.test.ts`
-and `tests/server/account-pool-management-api.test.ts`.
+the strategy. Coverage: tests/oauth/oauth-account-quota-rank.test.ts
+and tests/server/account-pool-management-api.test.ts.
 
 ## SOCKS5 dispatch boundary
 
@@ -396,14 +396,14 @@ the response timer takes over; timeout, caller cancellation, error and premature
 close release the owned socket and listeners. Certificate verification stays enabled.
 After the handshake, a positive fetch `timeout` sets the tunnel's response idle timer in
 milliseconds. Otherwise the existing 200-second response idle limit applies.
-`tests/lib/socks5-tls-lifecycle.test.ts` exercises stalled and interrupted handshakes.
+tests/lib/socks5-tls-lifecycle.test.ts exercises stalled and interrupted handshakes.
 
 `src/config/proxy-env.ts` activates configured SOCKS5 through `src/lib/proxy-env.ts`;
 the compatibility config facade does not own a second activation path.
 The library captures `startupOutboundProxyConfigured` at module evaluation, before config
 mutates proxy environment keys. Anthropic token-host DNS failure proves an unsent request
 only when both this immutable startup snapshot and the current environment are proxy-free.
-`src/server/responses/fetch-helpers.ts` routes the built-in HTTP executor through
+`src/server/responses/provider-fetch.ts` routes the built-in HTTP executor through
 configured outbound fetch, preserving physical-send admission and dispatch override.
 Native WebSocket selection stays on HTTP SSE while SOCKS5 is configured.
 Proxy-selected discovery peers remain unpinnable, and private destinations still
@@ -414,7 +414,7 @@ waits for new input, and caps headers even when the terminating delimiter arrive
 in the same chunk. Cancellation removes the exact queued waiter; socket errors
 remain errors on later reads rather than turning into clean EOF. Buffered body
 reads pause the socket at the local high-water mark, and an upload failure is observed
-by the caller rather than lost behind the answer. `tests/lib/socks5-fetch.test.ts` covers
+by the caller rather than lost behind the answer. tests/lib/socks5-fetch.test.ts covers
 fragmented framing, header limits and explicit-route snapshot preservation.
 Explicit `http2` / `h2` pins reject before network I/O: this HTTP/1.1 tunnel cannot
 honor them and must not silently downgrade the provider contract.
@@ -429,11 +429,11 @@ the reader terminal before rejecting waiters, so an already-queued framing conti
 register a new waiter or abort listener after socket listeners are detached. Owned handshake
 and response timeout callbacks are removed at their phase/terminal boundaries; disabling the
 clock or destroying the socket does not release those callbacks. Unrelated timeout observers
-are preserved. `tests/lib/socks5-reader-lifecycle.test.ts` and
-`tests/lib/socks5-timeout-cleanup.test.ts` bind these cleanup contracts. Payload reads
+are preserved. tests/lib/socks5-reader-lifecycle.test.ts and
+tests/lib/socks5-timeout-cleanup.test.ts bind these cleanup contracts. Payload reads
 use existing byte views instead of accumulating an exact-length copy. Coding limits,
 certificate verification, proxy selection and upload ownership are unchanged.
-`tests/lib/socks5-tls-lifecycle.test.ts` also covers partial payloads, compressed SSE, delayed
+tests/lib/socks5-tls-lifecycle.test.ts also covers partial payloads, compressed SSE, delayed
 framing, truncation, cancellation and connection release.
 
 The upload and the answer are read together. One reader consumes the socket for the whole
@@ -445,7 +445,7 @@ upload without writing a terminating chunk into a finished conversation, and a s
 during a stalled read surfaces as the failure instead of a promise that never settles. The
 request body is cancelled without being awaited, since a caller's cancel algorithm may itself
 never settle. Chunked uploads skip zero-length stream chunks so only explicit stream completion
-emits the terminating `0\r\n\r\n` chunk. `tests/lib/socks5-upload-lifecycle.test.ts` covers these
+emits the terminating `0\r\n\r\n` chunk. tests/lib/socks5-upload-lifecycle.test.ts covers these
 upload outcomes.
 
 Content-coding is this transport's own obligation. `fetch` decodes a coded body below the
@@ -471,7 +471,7 @@ Native delivery also matches JSON exactly before bounded decoding; unrelated typ
 Its canonical missing-type SSE fallback and plaintext V2 typed-event classification retain their own
 admission rules. The buffered required-tool guard inspects only exact JSON media types. Native delivery,
 missing-type fallback, plaintext classification and required-tool body ownership are covered by
-`tests/responses/passthrough-media-type.test.ts`.
+tests/responses/passthrough-media-type.test.ts.
 
 ## Raw transport null-body statuses
 
@@ -482,7 +482,7 @@ and the two disagreed — the SOCKS helper excluded 204 and the pinned helper ex
 204, 205 and 304 resolve with a null body and release the connection instead of waiting for a
 peer that is entitled to keep it alive, and their representation headers are preserved as they
 arrived rather than decoded or refused, because there are no coded bytes to act on.
-`tests/lib/transport-null-body.test.ts` covers both transports against a keep-alive peer.
+tests/lib/transport-null-body.test.ts covers both transports against a keep-alive peer.
 
 ## Raw transport content coding
 
@@ -501,7 +501,7 @@ small coded response cannot expand past the limit a caller set to bound what it 
 failure surfaces as a named `PinnedHttpError`. Connection teardown belongs to the responses that
 end early — a decode failure, an exceeded ceiling, a cancelled read; a response that completed
 is left to the HTTP agent, which may pool or destroy it.
-`tests/lib/pinned-http-content-coding.test.ts` covers both routes on the same payload.
+tests/lib/pinned-http-content-coding.test.ts covers both routes on the same payload.
 Only the Antigravity per-account probe opts in to 4xx and 5xx bodies on the pinned route.
 Its 8 KiB limit applies to both wire and decoded bytes. Redirects and other callers'
 non-success responses keep their status and headers without a body.
@@ -542,7 +542,7 @@ Only the proxy handshake carries proxy credentials. The raw upgraded socket rema
 the relay does not decode WebSocket payloads. After CONNECT the paused outer stream resumes
 before TLS-over-TLS negotiation. Test fixture CA trust is confined to child processes or
 injected test socket options, never the user's OS trust store.
-`tests/lib/optional-desktop-upstream.test.ts` exercises the production dialer; `tests/clients/desktop-compatibility-relay.test.ts`
+tests/lib/optional-desktop-upstream.test.ts exercises the production dialer; tests/clients/desktop-compatibility-relay.test.ts
 preserves the real relay’s fixed-target and opaque upgrade contracts. The managed PAC launch uses the
 [verified Windows package identity](../clients/codex-desktop.md#optional-compatibility-runtime).
 
@@ -572,13 +572,13 @@ remote-DNS behavior and existing zero-to-255-byte credential-field limits, inclu
 colon usernames. Bounded reads preserve coalesced opaque bytes after CONNECT.
 There is no retry or replay before or after establishment. The caller retains the
 fixed target, explicit DIRECT selection and whole-connection deadline described above.
-`tests/lib/opaque-proxy-tunnel.test.ts` and
-`tests/lib/opaque-proxy-tunnel-protocol.test.ts` cover framing, TLS, authentication,
-timeout, cancellation and half-close; `tests/lib/optional-desktop-upstream.test.ts`
+tests/lib/opaque-proxy-tunnel.test.ts and
+tests/lib/opaque-proxy-tunnel-protocol.test.ts cover framing, TLS, authentication,
+timeout, cancellation and half-close; tests/lib/optional-desktop-upstream.test.ts
 checks all four proxy schemes close cleanly when the production consumer sees EOF.
 
 Generic OAuth conversation ownership and request-local selection receipts follow [generic OAuth affinity](../providers/generic-account-pool.md#conversation-affinity).
 
 ## Microsoft 365 Copilot
 
-`src/adapters/m365-copilot/transport.ts` connects to the fixed Microsoft ChatHub WebSocket endpoint using account-bound conversation IDs and temporary-chat memory settings. It participates in the existing physical-send and translator-budget boundaries. `src/server/responses/fetch-helpers.ts` binds native socket-route authority only to built-in request executors without custom fetch, TLS replacement or dispatch overrides; opaque incoming executors are refused before uploads or dialing under [the provider contract](../providers/m365-copilot.md). Browser capture is login-only; no standalone HTTP relay is involved.
+`src/adapters/m365-copilot/transport.ts` connects to the fixed Microsoft ChatHub WebSocket endpoint using account-bound conversation IDs and temporary-chat memory settings. It participates in the existing physical-send and translator-budget boundaries. `src/server/responses/provider-fetch.ts` binds native socket-route authority only to built-in request executors without custom fetch, TLS replacement or dispatch overrides; opaque incoming executors are refused before uploads or dialing under [the provider contract](../providers/m365-copilot.md). Browser capture is login-only; no standalone HTTP relay is involved.

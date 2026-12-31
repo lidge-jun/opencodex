@@ -2,7 +2,7 @@ import { classifyDataSurface } from "../data-surface";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { useKeyedClientResource } from "../client-resource";
 import { replaceHash } from "../hash-routing";
-import { useI18n } from "../i18n/shared";
+import { useI18n } from "../i18n/translation-context";
 import { openDesktopUpdatePage } from "../lib/desktop-shell";
 import { reloadAfterUpdate } from "../runtime-compatibility";
 import { clearSessionListCache, readSessionListCache, writeSessionListCache } from "../session-list-cache";
@@ -59,8 +59,8 @@ import {
   webSearchModelOptionsForPicker,
   visionModelOptions,
   useModalDialog,
-} from "./dashboard-shared";
-import { shadowCallSaveErrorKey } from "./models-shared";
+} from "./dashboard-settings";
+import { shadowCallSaveErrorKey } from "./model-options";
 
 const CONTROLS_CACHE_PREFIX = "ocx.dash.controls.v1:";
 const OVERVIEW_CACHE_PREFIX = "ocx.dash.overview.v1:";

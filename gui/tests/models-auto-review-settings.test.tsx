@@ -3,7 +3,7 @@ import { act, useLayoutEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { en } from "../src/i18n/en";
-import { interpolate, type TFn } from "../src/i18n/shared";
+import { interpolate, type TFn } from "../src/i18n/translation-context";
 import { useAutoReviewSettings, type AutoReviewSettingsController } from "../src/pages/use-auto-review-settings";
 
 const t: TFn = (key, vars) => interpolate(en[key], vars);

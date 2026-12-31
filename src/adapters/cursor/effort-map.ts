@@ -1,4 +1,5 @@
 import { composeCursorClaudeWireId, normalizeCursorClaudeId } from "./claude-id";
+import { clampCursorEffortLevel } from "./catalog-capabilities";
 
 /** Per-model Cursor reasoning-effort mapping. */
 
@@ -135,34 +136,10 @@ export const CURSOR_THINKING_MODEL_IDS = Object.keys(CURSOR_THINKING_FAMILIES);
 /** Picker order, which is the canonical ladder plus the declared sentinels that rank below `low`. */
 const CURSOR_PICKER_EFFORT_ORDER = ["minimal", ...CANONICAL_CODEX_EFFORT_ORDER] as const;
 
-function normalizeRequestedEffort(reasoning: string | undefined): string | undefined {
-  const normalized = reasoning?.toLowerCase();
-  return normalized === "ultra" ? "max" : normalized;
-}
-
 function cursorEffortLookupId(modelId: string): string {
   const claude = normalizeCursorClaudeId(modelId);
   if (!claude) return modelId;
   return `${claude.canonicalBaseId}${claude.thinking ? "-thinking" : ""}${claude.fast ? "-fast" : ""}`;
-}
-
-/** Collapse a Codex reasoning-effort label to a low/medium/high rank for clamping onto a model's tiers. */
-function codexEffortRank(reasoning: string | undefined): "low" | "medium" | "high" {
-  switch (normalizeRequestedEffort(reasoning) ?? "") {
-    case "none":
-    case "minimal":
-    case "low":
-      return "low";
-    case "medium":
-      return "medium";
-    case "high":
-    case "max":
-    case "xhigh":
-      return "high";
-    default:
-      // No explicit effort: a bare reasoning-model id is invalid, so pick the model's top tier.
-      return "high";
-  }
 }
 
 /**
@@ -171,17 +148,7 @@ function codexEffortRank(reasoning: string | undefined): "low" | "medium" | "hig
  */
 export function cursorEffortSuffix(baseModelId: string, reasoning: string | undefined): string | undefined {
   const tiers = CURSOR_MODEL_EFFORT_TIERS[cursorEffortLookupId(baseModelId)];
-  if (!tiers || tiers.length === 0) return undefined;
-  const requested = normalizeRequestedEffort(reasoning);
-  if (requested && tiers.includes(requested)) return requested;
-  switch (codexEffortRank(reasoning)) {
-    case "low":
-      return tiers[0];
-    case "high":
-      return tiers[tiers.length - 1];
-    case "medium":
-      return tiers[Math.floor((tiers.length - 1) / 2)];
-  }
+  return tiers ? clampCursorEffortLevel(tiers, reasoning) : undefined;
 }
 
 /** The Codex-facing picker ladder for a Cursor model, sorted in canonical Codex effort order. */

@@ -60,7 +60,7 @@ function carriesBridgeRewrittenText(body: Readonly<Rec>): boolean {
 }
 
 /** Request facts the body and config cannot carry, supplied by a caller that is about to send. */
-export interface AntigravityDirectRuntime {
+interface AntigravityDirectRuntime {
   /**
    * The cache diagnostic recorder is observing inbound bodies. It records the body the core
    * receives, which on the lane has no conversation, so the request keeps the bridge while it

@@ -8,7 +8,7 @@ import {
   CLAUDE_CLI_SDK_PACKAGE_VERSION,
 } from "../providers/claude-cli-identity";
 
-export function stainlessOsName(platform: string = process.platform): string {
+function stainlessOsName(platform: string = process.platform): string {
   switch (platform.toLowerCase()) {
     case "darwin":
       return "MacOS";
@@ -25,7 +25,7 @@ export function stainlessOsName(platform: string = process.platform): string {
   }
 }
 
-export function stainlessArchName(arch: string = process.arch): string {
+function stainlessArchName(arch: string = process.arch): string {
   if (arch === "x64" || arch === "x86_64") return "x64";
   if (arch === "arm64" || arch === "aarch64") return "arm64";
   if (arch === "arm") return "arm";
@@ -80,7 +80,7 @@ export function antigravityUserAgent(version = ANTIGRAVITY_IDE_VERSION, authMeth
 
 // ── Antigravity CLI ──
 /** Antigravity CLI version whose User-Agent CCA was verified to serve Gemini 4 Argon to. */
-export const ANTIGRAVITY_CLI_VERSION = "1.3.4";
+const ANTIGRAVITY_CLI_VERSION = "1.3.4";
 const ANTIGRAVITY_CLI_PLATFORM = "darwin/arm64";
 
 /**

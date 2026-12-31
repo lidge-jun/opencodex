@@ -14,7 +14,7 @@ import { withHistoryWriteSerialization } from "../history-lock";
 import { shouldSyncCodexOnStart } from "../desired-state";
 import { siblingOfLivePort, siblingSkipMessage } from "../sibling-start";
 import { withCatalogWriteSerialization } from "../catalog-write-serialization";
-import { restoreCodexCatalogWithPermit } from "../catalog/sync";
+import { restoreCodexCatalogWithPermit } from "../catalog/restore";
 import { readCodexCatalogPath } from "../catalog/parsing";
 import { notifyCatalogPublication } from "../catalog/publication-observer";
 import { withCodexWriteLock, CodexWriteLockSkipped } from "../codex-write-lock";
@@ -74,7 +74,7 @@ import {
   releaseConfigWriteLock,
   configWriteLockFailureMessage,
   withConfigWriteLockHeld,
-  ConfigWriteContentChanged,
+  ConfigWriteContentChanged, retryHint,
   CONFIG_WRITE_LOCKED_MESSAGE,
   CONFIG_WRITE_LOCK_WAIT_MS,
   ConfigWriteLockRefusal,
@@ -274,7 +274,7 @@ export function finishApprovedProviderRestore(result: CodexNativeRestoreResult, 
     if (error instanceof CodexHomeOwnerRefusal) throw error;
     const message = `Approved Codex provider URL restoration failed: ${error instanceof Error ? error.message : String(error)}`;
     return { ...result, success: false, message: `${result.message} ${message}`, artifacts: {
-      ...result.artifacts, config: { ...result.artifacts.config, state: "failed", action: "failed", message },
+      ...result.artifacts, config: { ...result.artifacts.config, state: "failed", action: "failed", message, ...retryHint(error) },
     } };
   }
   const message = "Approved Codex provider URLs restored; identity, other settings and history preserved.";
@@ -434,7 +434,7 @@ function historyPreflightRefusalEnvelope(historyError: string): CodexNativeResto
  * translates it into the separate question the restore actually needs answered: may
  * OpenCodex routing come out of `config.toml`, and what has to stay if it does.
  */
-export type RestoreHistoryDisposition =
+type RestoreHistoryDisposition =
   | { kind: "proceed" }
   | { kind: "stand-down"; retainProviderTable: boolean }
   | { kind: "refuse"; reason: string };
@@ -812,7 +812,7 @@ function restoreCodexConfigInlineImpl(
     if (error instanceof CodexHomeOwnerRefusal) throw error;
     return {
       state: "failed", changed: false, action: "failed", message: error instanceof Error ? error.message : String(error),
-      ...(error instanceof ConfigWriteContentChanged ? { retryable: true } : {}),
+      ...(error instanceof ConfigWriteContentChanged ? retryHint(error) : {}),
     };
   }
 }

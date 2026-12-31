@@ -6,7 +6,7 @@ import { createAnthropicAdapter } from "../../src/adapters/anthropic";
 import { buildAnthropicMessagesPassthroughRequest } from "../../src/adapters/anthropic/passthrough";
 import { buildOpenAIChatPassthroughRequest, createOpenAIChatAdapter } from "../../src/adapters/openai-chat";
 import { openAIChatTransport } from "../../src/adapters/openai-chat/wire";
-import { createResponsesPassthroughAdapter } from "../../src/adapters/openai-responses";
+import { createResponsesPassthroughAdapter } from "../../src/adapters/openai-responses/passthrough";
 import { buildResponsesTransport } from "../../src/adapters/openai-responses/transport";
 import { createTranslatorBudget } from "../../src/lib/translator-budget";
 import {

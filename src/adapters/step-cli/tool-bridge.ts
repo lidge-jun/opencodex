@@ -6,19 +6,11 @@ import { STEP_CLI_TOOL_SERVER } from "./constants";
 export { STEP_CLI_TOOL_SERVER };
 
 /** One declared SDK tool, exactly the descriptor shape `query.start.options.sdkTools` accepts. */
-export interface StepSdkToolDescriptor {
+interface StepSdkToolDescriptor {
   readonly serverName: string;
   readonly toolName: string;
   readonly description: string;
   readonly inputSchema: Record<string, unknown>;
-}
-
-/** A tool call the client owns, recovered from a `${serverName}__${toolName}` wire name. */
-export interface StepCapturedToolCall {
-  /** Name the client originally declared, without the StepCode namespace prefix. */
-  readonly wireName: string;
-  readonly callId: string;
-  readonly input: Record<string, unknown>;
 }
 
 export class StepToolCatalogError extends Error {

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { Buffer } from "node:buffer";
 import { createOpenAIChatAdapter } from "../../src/adapters/openai-chat";
-import { createResponsesPassthroughAdapter as createResponsesPassthroughAdapterProduction } from "../../src/adapters/openai-responses";
+import { createResponsesPassthroughAdapter as createResponsesPassthroughAdapterProduction } from "../../src/adapters/openai-responses/passthrough";
 import { openaiResponsesUrl } from "../../src/adapters/openai-responses-url";
 import { normalizeResponsesCodeMode } from "../../src/adapters/responses-code-mode";
 import { CODE_MODE_HOST_CONTRACT_SENTENCE, CODE_MODE_RESULT_ECHO_SENTENCE, EMPTY_EXEC_OUTPUT_MESSAGE, FAILED_EXEC_OUTPUT_MESSAGE } from "../../src/adapters/exec-tool-result-normalize";
@@ -4146,7 +4146,7 @@ describe("routed namespace and custom-tool identity", () => {
     }
   });
 
-  test("adapter custom provenance does not add excluded or colliding namespace aliases", () => {
+  test("adapter custom provenance does not add excluded or colliding namespace aliases", async () => {
     const adapter = createResponsesPassthroughAdapter(config.providers.fixture!);
     const build = (tools: unknown[], tool_choice: unknown) => adapter.buildRequest({
       modelId: "routed-model", context: { messages: [] }, stream: false, options: {},
@@ -4165,6 +4165,15 @@ describe("routed namespace and custom-tool identity", () => {
     expect(collision.convertedRoutedNamespaceToolAliases?.get(`${customNamespace}__read`)?.kind).toBe("custom");
     expect(() => build([...rawTools, { type: "function", name: `${customNamespace}__read`, parameters: {} }], "auto"))
       .toThrow("namespace tool wire-name collision");
+    takeSpendHome();
+    const refused = await handleResponses(new Request("http://localhost/v1/responses", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: "fixture/routed-model", input: "read", tools: [
+        { type: "function", name: "files__read", parameters: {} }, { type: "namespace", name: "files", tools: [{ name: "read" }] },
+      ] }),
+    }), config, { model: "", provider: "" });
+    expect(refused.status).toBe(400);
+    expect(await refused.text()).toContain("namespace tool wire-name collision");
   });
 
   test("round-trips same-named namespaced custom and function calls through JSON and SSE", async () => {
@@ -4246,19 +4255,9 @@ describe("routed namespace and custom-tool identity", () => {
         body: JSON.stringify(requestBody(false)),
       }), config, { model: "", provider: "" });
       const json = await jsonResponse.json() as { output: Array<Record<string, unknown>> };
-      expect(json.output[0]).toMatchObject({
-        type: "custom_tool_call",
-        namespace: customNamespace,
-        name: "read",
-        input: "freeform payload",
-      });
+      expect(json.output[0]).toMatchObject({ type: "custom_tool_call", namespace: customNamespace, name: "read", input: "freeform payload" });
       expect(json.output[0]).not.toHaveProperty("arguments");
-      expect(json.output[1]).toMatchObject({
-        type: "function_call",
-        namespace: functionNamespace,
-        name: "read",
-        arguments: "{}",
-      });
+      expect(json.output[1]).toMatchObject({ type: "function_call", namespace: functionNamespace, name: "read", arguments: "{}" });
 
       takeSpendHome();
       const sseResponse = await handleResponses(new Request("http://localhost/v1/responses", {
@@ -4274,18 +4273,8 @@ describe("routed namespace and custom-tool identity", () => {
       const completed = payloads.find(payload => payload.type === "response.completed") as {
         response: { output: Array<Record<string, unknown>> };
       } | undefined;
-      expect(completed?.response.output[0]).toMatchObject({
-        type: "custom_tool_call",
-        namespace: customNamespace,
-        name: "read",
-        input: "freeform payload",
-      });
-      expect(completed?.response.output[1]).toMatchObject({
-        type: "function_call",
-        namespace: functionNamespace,
-        name: "read",
-        arguments: "{}",
-      });
+      expect(completed?.response.output[0]).toMatchObject({ type: "custom_tool_call", namespace: customNamespace, name: "read", input: "freeform payload" });
+      expect(completed?.response.output[1]).toMatchObject({ type: "function_call", namespace: functionNamespace, name: "read", arguments: "{}" });
       expect(payloads.some(payload => payload.type === "response.custom_tool_call_input.done")).toBe(true);
       expect(payloads.some(payload => payload.type === "response.function_call_arguments.done")).toBe(true);
 

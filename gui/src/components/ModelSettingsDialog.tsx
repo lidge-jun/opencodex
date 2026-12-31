@@ -2,9 +2,9 @@ import { useEffect, useId, useRef, useState } from "react";
 import { confirmAction } from "../action-dialogs";
 import { createBoundedFetch, type BoundedFetch } from "../bounded-fetch";
 import { readJsonOrThrow } from "../fetch-json";
-import { useT, type TKey } from "../i18n/shared";
+import { useT, type TKey } from "../i18n/translation-context";
 import { Notice, Select } from "../ui";
-import { CUSTOM_OPTION, REASONING_EFFORT_LEVELS, reasoningLevelChoices, reasoningLevelLabel, type ModelRow } from "../pages/models-shared";
+import { CUSTOM_OPTION, REASONING_EFFORT_LEVELS, reasoningLevelChoices, reasoningLevelLabel, type ModelRow } from "../pages/model-options";
 
 /** The modalities the API accepts. `video` is absent: the wire carries text and image parts. */
 const MODALITIES = ["text", "image", "audio"] as const;

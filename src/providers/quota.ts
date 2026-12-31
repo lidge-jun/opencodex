@@ -1,4 +1,6 @@
-import { listCodexAuthAccountsSnapshot } from "../codex/auth-api";
+import { effectiveCodexAuthAccountId, fetchMainAccountInfoSnapshot, listCodexAuthAccountsSnapshot } from "../codex/auth-api";
+import { registerCodexQuotaReader, type CodexAuthAccountsSnapshotPromise } from "./quota/codex-quota-reader";
+import { getValidAccessTokenForAccount } from "../oauth";
 import { isAnthropicInstanceId, configuredAnthropicInstance } from "./anthropic-instance";
 import { ANTIGRAVITY_OAUTH_STORE_KEY } from "./antigravity-quota-identity";
 import { fetchAnthropicAccountQuota } from "./quota/anthropic-account-quota";
@@ -37,7 +39,6 @@ import {
   keyQuotaProbeOutcome, routingEvidence, publishCollectedDecisionQuota, keyReportCredentialIds, keyReportCredentialCurrent, validateJoinedReports,
   setProviderQuotaReportCache,
   TERMINAL_QUOTA_FAILURE,
-  type CodexAuthAccountsSnapshotPromise,
   type ProviderQuotaProbeResult,
   type ProviderQuotaReport,
   type ProviderQuotaResponse,
@@ -48,7 +49,7 @@ import {
   accountQuotaInflight,
   explicitAccountEpoch,
   explicitAccountReader,
-  explicitQuotaConfig, explicitQuotaDestination, explicitQuotaIdentity, quotaCredentialIdentity,
+  explicitQuotaConfig, explicitQuotaIdentity, quotaCredentialIdentity,
   accountQuotaProbeSkip, getTokenForAccountQuotaProbe,
   hasPassiveAccountQuota,
   hydrateAccountQuotaCache,
@@ -69,7 +70,7 @@ import {
   fetchPassiveProviderQuota,
   fetchXaiQuota,
 } from "./quota/vendor-probes-oauth";
-import { fetchCommandCodeQuota, fetchKimiQuota, keyQuotaReaderForProvider } from "./quota/vendor-probes-key";
+import { fetchCommandCodeQuota, fetchKimiQuota, isCanonicalKimiCodeBaseUrl, isCanonicalCommandCodeBaseUrl, keyQuotaReaderForProvider } from "./quota/vendor-probes-key";
 import { antigravityQuotaDiagnosticIdentity, fetchAntigravityQuota, probeAntigravityUsageQuota } from "./quota/antigravity";
 import { persistKiroAccountState } from "./kiro-account-state-disk";
 import { kiroProbeCurrent, kiroProbeIdentity } from "./quota/kiro-account-probe";
@@ -102,6 +103,13 @@ export {
 export { fetchAntigravityUsageQuota, isCanonicalAntigravityQuotaUrl, setAntigravityAccountQuotaTransportForTests } from "./quota/antigravity";
 export { parseOllamaCloudBalance, parseOllamaCloudQuota, parseZaiQuotaLimits, providerApiKeyQuotaMode } from "./quota/vendor-probes-key";
 export { parseXaiCreditsResponse } from "./quota/vendor-probes-oauth";
+
+registerCodexQuotaReader({
+  effectiveCodexAuthAccountId: config => effectiveCodexAuthAccountId(config),
+  listCodexAuthAccountsSnapshot: (config, force) => listCodexAuthAccountsSnapshot(config, force),
+  fetchMainAccountInfoSnapshot: (force, config) => fetchMainAccountInfoSnapshot(force, config),
+});
+
 export async function fetchProviderApiKeyQuotas(config: OcxConfig, name: string, forceRefresh = false): Promise<ProviderApiKeyQuota[]> {
   const provider = config.providers[name];
   if (!provider || !keyQuotaReaderForProvider(name, provider)) return [];
@@ -312,6 +320,16 @@ export async function fetchProviderQuotaReports(config: OcxConfig, forceRefresh 
     if (inflight.get(key) === entry) inflight.delete(key);
   }
 }
+
+function explicitQuotaDestination(provider: string, config: OcxProviderConfig): boolean {
+  if (config.disabled === true || config.authMode !== "oauth") return false;
+  if (provider === "kimi") return isCanonicalKimiCodeBaseUrl(config.baseUrl);
+  if (provider === "command-code") return isCanonicalCommandCodeBaseUrl(config.baseUrl);
+  // These readers use fixed canonical billing origins, never config.baseUrl. Devin reads
+  // the credential's own allowlisted api-server host instead (fetchDevinQuota revalidates it).
+  return provider === "xai" || provider === "cursor" || provider === "devin" || provider === "workbuddy-ai" || provider === "dsh-account";
+}
+
 async function readExplicitAccountQuota(provider: string, accountId: string, configured?: OcxProviderConfig): Promise<{
   result: ProviderQuotaProbeResult;
   identity: string | undefined;
@@ -321,7 +339,7 @@ async function readExplicitAccountQuota(provider: string, accountId: string, con
   if (!target || !explicitQuotaDestination(provider, target)) return null;
   const config = { ...target };
   const epoch = explicitAccountEpoch;
-  const accessToken = await getTokenForAccountQuotaProbe(provider, accountId);
+  const accessToken = await getTokenForAccountQuotaProbe(provider, accountId, getValidAccessTokenForAccount);
   const credential = getAccountCredential(provider, accountId);
   if (!credential || credential.access !== accessToken) return null;
   // Pair the post-renewal credential with the destination captured before renewal.
@@ -457,7 +475,7 @@ async function fetchAccountQuota(
         kiroSnapshot = await fetchKiroUsageSnapshot(await kiroUsageContextForAccount(accountId));
         quota = kiroSnapshot?.quota ?? null;
       } else {
-        const token = await getTokenForAccountQuotaProbe(provider, accountId);
+        const token = await getTokenForAccountQuotaProbe(provider, accountId, getValidAccessTokenForAccount);
         if (provider === "google-antigravity") {
           // Per-account Gem/Cla windows. The project id is part of the stored credential; without it the
           // probe cannot be made, and that is "unavailable", never 0%.

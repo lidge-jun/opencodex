@@ -14,7 +14,7 @@ export interface DiscoveryModelRow {
  * Deliberately conservative: a bare `decision` or `jev` token, `systemone`, and the hyphenated
  * spelling. Substring hits like `jeveux` do not qualify, because a false candidate costs a probe.
  */
-export const DECISION_MODEL_HINT = /(?:^|[^a-z0-9])(?:jev|systemone|system-one|decision)(?:[^a-z0-9]|$)/i;
+const DECISION_MODEL_HINT = /(?:^|[^a-z0-9])(?:jev|systemone|system-one|decision)(?:[^a-z0-9]|$)/i;
 
 const normalize = (value: string) => value.trim().toLowerCase();
 
@@ -24,7 +24,7 @@ const normalize = (value: string) => value.trim().toLowerCase();
  * An explicit query replaces the heuristic: an operator searching for a term knows what they mean,
  * and a search that silently keeps the built-in filter would hide the model they asked for.
  */
-export function isDecisionModelCandidate(row: DiscoveryModelRow, query = ""): boolean {
+function isDecisionModelCandidate(row: DiscoveryModelRow, query = ""): boolean {
   const term = normalize(query);
   const haystack = `${row.id} ${row.owned_by ?? ""} ${row.displayName ?? ""}`.toLowerCase();
   if (term.length > 0) return haystack.includes(term);

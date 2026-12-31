@@ -13,7 +13,7 @@ cannot breach the lookup budget on x64 because no child process starts (#7544).
 Unsupported FFI retains the bounded trusted PowerShell helper; native API failures refuse.
 `src/lib/windows-native-principal.ts` reuses that token reader for the ACL identity pair and
 translates its live SID with `LookupAccountSidW`, preserving native UTF-16 account/domain names.
-The async resolver runs native work in `src/lib/windows-native-principal-worker.ts`; callers have
+`scripts/build-standalone.ts` embeds the principal resolver inside the CLI update worker so compiled Desktop jobs can perform the same ACL checks. The async resolver runs native work in `src/lib/windows-native-principal-worker.ts`. Callers have
 independent monotonic deadlines while one shared job stays owned through Worker closure. Expired
 results do not enter the identity cache or the ACL timeout memo. The sync resolver rejects an
 elapsed budget before caching; unsupported architectures retain the trusted PowerShell helper.
@@ -53,7 +53,7 @@ The canonical name, version 1 owner records, member names and legacy live-PID ve
 remain compatible. This does not stop an old in-flight executable that ignores the
 gate and already decided to rename/delete a previous generation. Finish pre-update
 test runners before upgrading; metadata compatibility is not mixed-version race
-freedom. `tests/ci-workflows/test-run-lock-generation.test.ts` exercises private
+freedom. tests/ci-workflows/test-run-lock-generation.test.ts exercises private
 paths, delayed generation transitions, member/release ordering and gate-holder death.
 
 ## Sandbox lifecycle
@@ -65,7 +65,7 @@ the preload refuses to run tests if any of those keys are present. Use `bun run 
 inherited keys. Remove the listed keys from any dotenv files Bun loads, including `.env.test`,
 because Bun can load those files again in the test process. Both paths match names
 case-insensitively on Windows and case-sensitively on POSIX.
-`tests/ci-workflows/test-runner.test.ts` covers the scrub, bare-run refusal, and child inheritance.
+tests/ci-workflows/test-runner.test.ts covers the scrub, bare-run refusal, and child inheritance.
 
 The batch runner's per-process home isolation and live-home/service-manager guards remain active
 because the preload installs them before the lock boundary. `tests/preload.ts` resolves cleanup
@@ -73,7 +73,7 @@ dependencies after home/lock admission and before test cases. Teardown awaits na
 releases and config hardening, followed by the sandbox's registered ACL child reaps before removing
 that root. Its synchronous exit fallback leaves an undrained root for ownership-checked stale
 recovery instead of blocking child cleanup with removal retries.
-`tests/ci-workflows/test-sandbox-cleanup.test.ts` pins that ordering with a delayed reap.
+tests/ci-workflows/test-sandbox-cleanup.test.ts pins that ordering with a delayed reap.
 
 `scripts/test.ts` pins `OCX_OWNER_REGISTRY_DIR` beneath each sandbox's OpenCodex home,
 including the sandbox created by the preload. It never inherits a host registry override.
@@ -81,14 +81,14 @@ Under the armed guard, `src/config/owner-registry.ts` also resolves an absent ov
 under the selected `OPENCODEX_HOME`, rather than Bun's cached startup home. Its resolver
 rejects protected-home ancestors before reads, registration or retirement, including explicit
 overrides and symlink aliases. Production keeps the shared default-home registry.
-`tests/config/owner-registry-isolation.test.ts` verifies guarded child reads, writes,
+tests/config/owner-registry-isolation.test.ts verifies guarded child reads, writes,
 retirement and fixture switches against a foreign startup-home record, plus production behavior.
 
 Under the armed test-home guard, `src/service/state.ts` resolves service-state reads and
 writes only within the selected `OPENCODEX_HOME`, including captured-home lookups. Bun
 caches the startup home, so a legacy mirror resolved through `os.homedir()` would otherwise
 be shared by parallel workers and serial fixture homes. Production retains the legacy
-default-home mirror and migration lookup. `tests/service/service-state-isolation.test.ts`
+default-home mirror and migration lookup. tests/service/service-state-isolation.test.ts
 plants a foreign startup-home record and verifies isolated reads, writes and fixture switches,
 alongside the unchanged production mirror behavior.
 
@@ -105,7 +105,7 @@ real Claude config directory, its default and the developer's override alike. Wr
 directory they touch, so a sandbox child linked into the real directory is judged by its target;
 protected roots resolve at check time and compare case-insensitively on macOS and Windows. That
 directory is also a protected removal tree.
-`tests/claude-integration/claude-config-home-isolation.test.ts` pins each layer.
+tests/claude-integration/claude-config-home-isolation.test.ts pins each layer.
 
 The write guard arms without the preload too. Bun reads `bunfig.toml` from the current working
 directory, so `bun test` started outside the repository loads no preload and keeps the real HOME.
@@ -114,7 +114,7 @@ test-file name, and publishes `OCX_TEST_HOME_GUARD=1` so the processes it spawns
 production entrypoint has such a name, and `NODE_ENV` is never consulted. An explicit
 `OCX_TEST_HOME_GUARD=0` disarms, which is how a case exercises a production branch. Such a run
 refuses OAuth, Codex account-pool, refresh-intent, `auth.json` and config writes instead of
-sandboxing them; `tests/ci-workflows/test-home-guard-unpreloaded.test.ts` drives each one from a
+sandboxing them; tests/ci-workflows/test-home-guard-unpreloaded.test.ts drives each one from a
 cwd without `bunfig.toml` against a fake real home, and checks that a plain `bun` process still persists (#7407).
 
 `tests/helpers/test-sandbox-cleanup.ts` exposes case-scoped lifecycle ownership: cancellation
@@ -125,13 +125,13 @@ draining producers/reaps and restoring or removing a home. The helper does not r
 fixture-specific cleanup or claim OS ACL coverage for synthetic tests.
 The response-state stalled-runner child proves queue settlement while its synthetic runner remains held, then releases and drains that work before removing its home.
 
-The CC-Switch fixtures in `tests/providers/cc-switch-import.test.ts` close connections with
+The CC-Switch fixtures in tests/providers/cc-switch-import.test.ts close connections with
 uncached prepared statements using `Database.close(true)`. This finalizes those statements and
 releases Windows file handles before unlinking hard-link aliases or removing the fixture home;
 cleanup does not depend on garbage collection. The real-home removal guard remains in force.
 
 `tests/helpers/fixture-teardown.ts` owns management-auth, OAuth live-update, Codex quota-auto-refresh
-case roots (`tests/codex-integration/codex-quota-auto-refresh.test.ts`), and Anthropic instance
+case roots (tests/codex-integration/codex-quota-auto-refresh.test.ts), and Anthropic instance
 root removal (`tests/helpers/anthropic-instance-fixture.ts`).
 It settles producers, then each root's config flights, closes the request-history SQLite index,
 drains each root's ACL work, then asks `nativeMainOwnerHomesOpenAtOrBelow` whether a native-main
@@ -142,7 +142,7 @@ A producer or history failure blocks every removal; a root-specific drain or own
 preserves that root while other ready roots can be removed. Removal failures do not stop later
 roots. Environment restoration runs in finally, and the first failure is rethrown. Undrained roots
 remain for run-level sandbox cleanup.
-`tests/ci-workflows/fixture-teardown-helper.test.ts` verifies ordering and failure gating with injected
+tests/ci-workflows/fixture-teardown-helper.test.ts verifies ordering and failure gating with injected
 owners, and with a real owner whose hardener is paused mid-acquisition.
 
 `tests/helpers/spawn-test-child.ts` owns behavior and warm-up children on the parent's live
@@ -156,7 +156,7 @@ flights/reaps before normal exit. Child work deadlines remain separate from oute
 which reserve time for termination and teardown. The shared warm-up regressions exercise a live
 interval after work completes and a descendant retaining stdout after its parent exits.
 
-The completed-drain fixture in `tests/server/system-restart-ownership.test.ts` uses
+The completed-drain fixture in tests/server/system-restart-ownership.test.ts uses
 `tests/helpers/restart-fixture-processes.ts` before loading the runner. On Windows each entry
 joins a private Job before spawning; descendants inherit membership, including detached
 replacements. Teardown kills through the held Job handle and requires zero active members.
@@ -203,7 +203,7 @@ linked worktree on that host.
   undone before the next check is invisible, another worktree's legitimate change to a guarded key
   fails one case per worker, and config.worktree is not watched.
 
-Enforced by `tests/ci-workflows/test-git-isolation.test.ts`, whose fixture and script cases were
+Enforced by tests/ci-workflows/test-git-isolation.test.ts, whose fixture and script cases were
 red against the pre-fix helpers.
 
 ## Network egress
@@ -226,11 +226,11 @@ connection failure, the same answer an offline runner gives.
   because real fetch follows them internally past both hooks; every hop must pass, the final
   response keeps `redirected`, and `redirect: "manual"` / `"error"` callers are untouched.
   `allowOwnInterfaceAddressesForTest()` admits this machine's own interface addresses until its
-  returned function runs; only `tests/server/loopback-listener-integration.test.ts` needs it.
+  returned function runs; only tests/server/loopback-listener-integration.test.ts needs it.
 - Child processes never run the preload. Pass `NETWORK_EGRESS_GUARD_PRELOAD` as `--preload` to a
   Bun child, or call `installNetworkEgressGuard()` first in a child entrypoint, as
   `tests/helpers/native-profile-startup-child.ts` and the children of
-  `tests/codex-integration/codex-retained-root-serialization.test.ts` do.
+  tests/codex-integration/codex-retained-root-serialization.test.ts do.
 
-Enforced by `tests/ci-workflows/test-network-egress-guard.test.ts`, whose refusal cases were red
+Enforced by tests/ci-workflows/test-network-egress-guard.test.ts, whose refusal cases were red
 without the preload line.

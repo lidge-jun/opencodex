@@ -114,14 +114,10 @@ import type { AnthropicClientIdentity } from "../adapters/anthropic/client-ident
 import { logDroppedAnthropicBetas } from "../adapters/anthropic/beta-allowlist";
 import type { OcxConfig, OcxProviderConfig, OcxUsage } from "../types";
 import { resolveWireProtocolOverride } from "./adapter-resolve";
-import {
-  anthropicUsageToOcx,
-  estimateClaudeRequestTokens,
-  normalizeNativeCacheControlScope,
-  resolvePassthroughBodyGuard,
-  sanitizePassthroughToolCallIds,
-  tapAnthropicSseForLog,
-} from "./messages-shared";
+import { anthropicUsageToOcx } from "./messages-sse-inspection";
+import { estimateClaudeRequestTokens } from "./messages-token-estimate";
+import { normalizeNativeCacheControlScope, sanitizePassthroughToolCallIds } from "./messages-request-normalization";
+import { resolvePassthroughBodyGuard, tapAnthropicSseForLog } from "./messages-sse-relay";
 import { beginInferenceAttempt, type InferenceAttempt } from "./inference/attempt";
 import type { ComboProtocolSource } from "./responses/core-combo-native";
 import { nativeAutoSendObserver, prepareNativeAutoSpeed } from "./native-auto-speed";
@@ -151,7 +147,10 @@ import {
 } from "./request-log";
 import { recordKeyAttemptFailure } from "./request-log-key-failure";
 import { recordObservedServedModel } from "../usage/log";
-import { fetchWithHeaderTimeout, physicalSendObserverInit, providerFetch, safeHostLabel, sendWithConnectionPolicy } from "./responses/fetch-helpers";
+import { fetchWithHeaderTimeout } from "./responses/header-timeout";
+import { physicalSendObserverInit, sendWithConnectionPolicy } from "./responses/http-send";
+import { providerFetch } from "./responses/provider-fetch";
+import { safeHostLabel } from "./responses/upstream-host";
 import { adoptAttemptWire } from "./responses/attempt-wire-marks";
 import { isLocalUpstream } from "../lib/local-upstream";
 import { resolveConnectTimeoutMs, resolveJsonBodyReadTimeoutMs } from "../stall-timeout";

@@ -7,12 +7,10 @@ import {
   classifyQuotaTier,
   formatCompactCountdown,
   formatCountdownHms,
-  formatQuotaSharePercent,
   normalizeResetEpochMs,
   parseUnifiedQuotaSnapshot,
   peakWindowUsedPercent,
   remainingPercentFromUsed,
-  unifiedBarWidthPercent,
   UNIFIED_QUOTA_SCHEMA,
   type UnifiedProviderQuotaView,
 } from "../src/quota/unified-model";
@@ -59,7 +57,7 @@ async function mount(node: React.ReactElement): Promise<HTMLElement> {
 }
 
 describe("unified quota model & polling cadence", () => {
-  test("3-tier severity, rounding, and remaining/used symmetry stay consistent", () => {
+  test("displayed remaining capacity stays aligned with raw severity", () => {
     expect(classifyQuotaTier(undefined)).toBe("unknown");
     expect(classifyQuotaTier(0)).toBe("normal");
     expect(classifyQuotaTier(69.9)).toBe("normal");
@@ -69,23 +67,8 @@ describe("unified quota model & polling cadence", () => {
     expect(classifyQuotaTier(99.4)).toBe("critical");
     expect(classifyQuotaTier(99.5)).toBe("exhausted");
 
-    // Used + remaining always sum cleanly to 100%, and displayed integer stays on the
-    // same side of 70/90 severity thresholds as classifyQuotaTier (no "70%" green mismatch).
-    expect(formatQuotaSharePercent(69.6, { mode: "used" })).toBe(69);
-    expect(classifyQuotaTier(69.6)).toBe("normal");
-    expect(formatQuotaSharePercent(89.9, { mode: "used" })).toBe(89);
-    expect(classifyQuotaTier(89.9)).toBe("warn");
-    expect(formatQuotaSharePercent(99.5, { mode: "used" })).toBe(100);
-    expect(formatQuotaSharePercent(99.5, { mode: "remaining" })).toBe(0);
-    expect(unifiedBarWidthPercent(99.5, "remaining")).toBe(0);
-    expect(unifiedBarWidthPercent(100, "remaining")).toBe(0);
-
-    for (const sample of [0, 12.4, 33.6, 69.6, 70, 89.9, 99.4, 99.5, 100]) {
-      const used = formatQuotaSharePercent(sample, { mode: "used" })!;
-      const rem = formatQuotaSharePercent(sample, { mode: "remaining" })!;
-      expect(used + rem).toBe(100);
-    }
-    expect(remainingPercentFromUsed(35)).toBe(65);
+    expect([0, 12.4, 33.6, 69.6, 70, 89.9, 90, 99.4, 99.5, 100].map(remainingPercentFromUsed))
+      .toEqual([100, 88, 67, 31, 30, 11, 10, 1, 0, 0]);
   });
 
   test("timestamp normalization and locale-aware countdown formatters handle seconds, ms, and elapsed resets", () => {
@@ -152,8 +135,8 @@ describe("shared unified quota UI component family", () => {
       const full = host.querySelector('[data-quota-tier="exhausted"]')!;
       expect(full.textContent).toContain("Model");
       expect(full.textContent).toContain("Opus");
-      expect(full.textContent).toContain("100% used");
-      expect(full.querySelector('[role="progressbar"]')?.getAttribute("aria-valuenow")).toBe("100");
+      expect(full.textContent).toContain("0% left");
+      expect(full.querySelector('[role="progressbar"]')?.getAttribute("aria-valuenow")).toBe("0");
     });
   }
 
@@ -202,38 +185,34 @@ describe("shared unified quota UI component family", () => {
     expect(host.textContent).toContain("Limit reached");
   });
 
-  test("QuotaBarRow renders both used and remaining modes with accessible progressbar", async () => {
+  test("QuotaBarRow keeps card and table progress bars aligned with remaining labels", async () => {
     const host = await mount(
       <div>
         <QuotaBarRow
           window={{ id: "5h", kind: "five_hour", label: "5h", usedPercent: 72, resetAt: now + 3_600_000 }}
           now={now}
-          displayMode="used"
         />
         <QuotaBarRow
           window={{ id: "wk", kind: "weekly", label: "Weekly", usedPercent: 72, resetAt: now + 86_400_000 }}
           now={now}
-          displayMode="remaining"
         />
         <QuotaBarRow
           variant="table"
           window={{ id: "tbl-rem", kind: "five_hour", label: "5h", usedPercent: 20, resetAt: now + 3_600_000 }}
           now={now}
-          displayMode="remaining"
         />
         <QuotaBarRow
           variant="table"
           window={{ id: "tbl-exh", kind: "weekly", label: "Weekly", usedPercent: 100, resetAt: now + 86_400_000 }}
           now={now}
-          displayMode="remaining"
         />
       </div>,
     );
-    expect(host.textContent).toContain("72% used");
+    expect(host.textContent).not.toContain("% used");
     expect(host.textContent).toContain("28% left");
     const bars = host.querySelectorAll('[role="progressbar"]');
     expect(bars).toHaveLength(4);
-    expect(bars[0]?.getAttribute("aria-valuenow")).toBe("72");
+    expect(bars[0]?.getAttribute("aria-valuenow")).toBe("28");
     expect(bars[1]?.getAttribute("aria-valuenow")).toBe("28");
     expect(bars[2]?.getAttribute("aria-valuenow")).toBe("80");
     expect((bars[2]?.querySelector(".bar-fill") as unknown as HTMLElement | null)?.style.getPropertyValue("--bar-scale")).toBe("0.8");
@@ -382,6 +361,7 @@ describe("shared unified quota UI component family", () => {
       expect(host.querySelector('[data-unified-quota-provider="openai"]')).toBeNull();
       expect(host.querySelector('[data-unified-quota-provider="anthropic"]')).not.toBeNull();
       expect(host.textContent).toContain("Other provider limits");
+      expect(host.textContent).toContain("55% left");
     } finally {
       clearClientResourceStoresForTests();
       if (prevFetch) Object.defineProperty(globalThis, "fetch", prevFetch);

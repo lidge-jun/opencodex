@@ -1,5 +1,4 @@
 export declare const CHILD_RELEASE_DIGESTS_PATH: string;
-export declare const CHILD_RELEASE_REPOSITORY: string;
 export declare const CHILD_CACHE_ARTIFACT_FILES: readonly string[];
 export declare function childReleaseAssetUrl(version: string, file: string): string;
 /** "ocx-child-builds": the fill's own directory under OPENCODEX_HOME. */

@@ -3,8 +3,9 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { readCodexAccountRecord } from "../../src/codex/account-store";
+import { trustedWindowsSystemDirectory } from "../../src/service/desktop-supervision.mjs";
 import { drainForDowngrade } from "../../src/update/credential-drain.mjs";
-import { helperPath } from "../helpers/repo-root";
+import { helperPath, repoPath } from "../helpers/repo-root";
 import { accessFor, authRow, blockDatabase, children, codexHome, expired, hasPrevious, home, idp, killAfter, kimi, type Login, nativeAuth, operate, pool, PREVIOUS, previousRoot, recordOf, setUpKillTests, start, storedAuth, tmp, until } from "../helpers/credential-kill-harness";
 import { removeTreeAfterBackgroundWork } from "../helpers/remove-tree";
 
@@ -108,13 +109,71 @@ describe("going back to an older version after a kill", () => {
     expect(idp.used).toEqual(["rt-a"]);
   });
 
+  const nativeText = (refresh: string) => JSON.stringify({ auth_mode: "chatgpt",
+    tokens: { id_token: accessFor("id"), access_token: expired.access, refresh_token: refresh, account_id: "org-1" }, last_refresh: "2026-01-01T00:00:00Z" });
+  const native: Login = { ...pool, refresh: ["native"], stored: () => nativeAuth().tokens.refresh_token,
+    // The native login is written under its own fence, so stop the process where it retires the token instead.
+    block: () => blockDatabase("local-credential-publication.sqlite", "BEGIN EXCLUSIVE") };
+
+  const initial = nativeText("rt-a").replace("{", '{"note":"\uFFFD",');
+  const recoded = Buffer.from(initial.replace("\uFFFD", "\xff"), "latin1");
+  async function drainDuringEdit(hook: string) {
+    const path = join(codexHome, "auth.json");
+    writeFileSync(path, initial);
+    await killAfter(7, native);
+    const preload = join(tmp, "codex-writes.mjs");
+    writeFileSync(preload, `import fs from "node:fs"; import { syncBuiltinESMExports } from "node:module";
+      const path = ${JSON.stringify(path)};
+      ${hook}
+      syncBuiltinESMExports();`);
+    const run = Bun.spawnSync([process.execPath, "--no-env-file", "--preload", preload, repoPath("src/oauth/credential-protocol/drain.mjs"), home, codexHome,
+      ...(process.platform === "win32" ? [trustedWindowsSystemDirectory()] : [])], { cwd: tmp, stdout: "pipe", stderr: "pipe" });
+    return JSON.parse(run.stdout.toString());
+  }
+
+  test("a temporary edit between native login reads is never copied into the recovered login", async () => {
+    const result = await drainDuringEdit(`
+      const read = fs.readFileSync;
+      let original;
+      fs.readFileSync = (file, ...args) => {
+        const value = read(file, ...args);
+        if (file === path && original === undefined && fs.existsSync(${JSON.stringify(join(home, "auth.store.lock"))})) {
+          original = value;
+          fs.writeFileSync(path, value.toString().replace("\uFFFD", "temporary"));
+        } else if (original && file === ${JSON.stringify(join(home, "config.json"))}) {
+          fs.writeFileSync(path, original);
+          original = null;
+        }
+        return value;
+      };`);
+    expect(result.status).toBe("drained");
+    expect(nativeAuth()).toMatchObject({ note: "\uFFFD", tokens: { refresh_token: "rt-1" } });
+  });
+
+  test.each([
+    ["signs in", Buffer.from(nativeText("rt-login"))], ["signs out", null], ["changes the encoding", recoded],
+  ] as const)("a Codex that %s while the files are written keeps its own result", async (_name, written) => {
+    const path = join(codexHome, "auth.json"), now = () => existsSync(path) ? readFileSync(path) : null;
+    const result = await drainDuringEdit(`
+      const real = fs.closeSync, bytes = ${JSON.stringify(written?.toString("base64") ?? null)};
+      let done = false;
+      fs.closeSync = fd => {
+        real(fd);
+        if (done || !fs.readdirSync(${JSON.stringify(codexHome)}).some(name => name.endsWith(".tmp"))) return;
+        done = true;
+        if (bytes === null) fs.unlinkSync(path); else fs.writeFileSync(path, Buffer.from(bytes, "base64"));
+      };`);
+    expect(now()).toEqual(written);
+    expect(result).toMatchObject({ status: "recovery_required", reason: "login-busy" });
+    expect(recordOf(native)).toBe("rotated");
+    if (written === recoded) return;
+    expect(drain().refused).toBeNull();
+    expect(now()).toEqual(written);
+  });
+
   test.each([[5, "refused"], [6, "refused"], [7, "saved"]] as const)("after step %i the native login is %s", async (step, outcome) => {
-    writeFileSync(join(codexHome, "auth.json"), JSON.stringify({ auth_mode: "chatgpt",
-      tokens: { id_token: accessFor("id"), access_token: expired.access, refresh_token: "rt-a", account_id: "org-1" }, last_refresh: "2026-01-01T00:00:00Z" }));
+    writeFileSync(join(codexHome, "auth.json"), nativeText("rt-a"));
     const before = readFileSync(join(codexHome, "auth.json"), "utf8");
-    const native: Login = { ...pool, refresh: ["native"], stored: () => nativeAuth().tokens.refresh_token,
-      // The native login is written under its own fence, so stop the process where it retires the token instead.
-      block: () => blockDatabase("local-credential-publication.sqlite", "BEGIN EXCLUSIVE") };
     await killAfter(step, native);
     const { refused } = drain();
     if (outcome === "refused") {

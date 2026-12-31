@@ -1,6 +1,6 @@
 import { type ComponentType } from "react";
 import ErrorBoundary from "./components/ErrorBoundary";
-import { detectInitial } from "./i18n/shared";
+import { detectInitial } from "./i18n/translation-context";
 import { catalogValue, loadLocaleCatalog } from "./i18n/loader";
 import { LanguageProvider } from "./i18n/provider";
 import { retryableLazy } from "./lib/retryable-lazy";

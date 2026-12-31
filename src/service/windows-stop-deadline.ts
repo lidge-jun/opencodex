@@ -14,7 +14,7 @@
 import { DEFAULT_WINDOWS_STOP_DEADLINE_MS, WINDOWS_UPDATE_STOP_DEADLINE_MS } from "./windows-stop-budget";
 
 export const STOP_DEADLINE_ENV = "OCX_STOP_DEADLINE_MS";
-export const UPDATE_STOP_ENV = "OCX_WINDOWS_UPDATE_STOP";
+const UPDATE_STOP_ENV = "OCX_WINDOWS_UPDATE_STOP";
 
 /** A positive decimal integer of milliseconds, or null (absent, empty or invalid). */
 export function parseStopDeadlineMs(raw: string | undefined | null): number | null {

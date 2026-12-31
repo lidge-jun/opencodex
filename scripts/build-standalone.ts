@@ -42,17 +42,33 @@ const executable = join(output, standaloneExecutableName(target));
 // URLs: oven-sh/bun#29124 breaks nested worker entrypoints resolved from
 // $bunfs, so `new Worker(new URL(...))` dies with ModuleNotFound otherwise.
 const WORKER_ENTRIES: Record<string, string> = {
+  "windows-native-principal-worker": join(repoRoot, "src", "lib", "windows-native-principal-worker.ts"),
   "policy-worker": join(repoRoot, "src", "storage", "policy-worker.ts"),
   "restore-worker": join(repoRoot, "src", "storage", "restore-worker.ts"),
   "history-worker": join(repoRoot, "src", "codex", "history-worker.ts"),
   "cli-update-worker": join(repoRoot, "src", "codex", "cli-update-worker.ts"),
   "request-history-rebuild-worker": join(repoRoot, "src", "routing", "history", "rebuild-worker.ts"),
   "usage-ledger-compaction-worker": join(repoRoot, "src", "usage", "ledger-compaction-worker.ts"),
-  "windows-native-principal-worker": join(repoRoot, "src", "lib", "windows-native-principal-worker.ts"),
 };
 const workerBundles: Record<string, string> = {};
 const workerOut = join(output, ".worker-bundles");
 for (const [key, entry] of Object.entries(WORKER_ENTRIES)) {
+  if (key === "cli-update-worker") {
+    // The installer itself is a Blob worker. It cannot fetch a sibling by URL.
+    // Give it only its Windows principal worker, never the recursive parent table.
+    const principal = workerBundles["windows-native-principal-worker"];
+    if (!principal) throw new Error("Windows principal worker must be built before the CLI update worker");
+    const nested = await Bun.build({
+      entrypoints: [entry], target: "bun", outdir: workerOut,
+      files: {
+        [join(repoRoot, "src", "generated", "worker-bundles.gen.ts")]:
+          `export const WORKER_BUNDLES = ${JSON.stringify({ "windows-native-principal-worker": principal })};\n`,
+      },
+    });
+    if (!nested.success || nested.outputs.length !== 1) throw new Error("Could not bundle the CLI update worker");
+    workerBundles[key] = await nested.outputs[0]!.text();
+    continue;
+  }
   const bundled = Bun.spawnSync([process.execPath, "build", entry, "--target", "bun", "--outdir", workerOut], {
     stdout: "inherit",
     stderr: "inherit",

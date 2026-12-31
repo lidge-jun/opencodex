@@ -15,7 +15,7 @@ export function modelAliasIdPromoter(config: OcxConfig) {
 }
 
 /** Promote only a short alias whose ordinary route is this exact upstream model. */
-export function preferredModelAliasId(
+function preferredModelAliasId(
   config: OcxConfig, provider: string, model: string, alias: string, fastEligible: boolean,
   fastBases: () => (id: string) => boolean = () => fastRowBases(config),
 ): string | undefined {

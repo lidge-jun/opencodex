@@ -42,7 +42,7 @@ export function proveExportSelector(config: OcxConfig, model: ExportModel, candi
 }
 
 /** Keep only candidates that claim no selector another row also claims. */
-export function uniqueExportCandidates(
+function uniqueExportCandidates(
   models: readonly ExportModel[],
   candidates: readonly (string | undefined)[],
 ): (string | undefined)[] {
@@ -67,29 +67,33 @@ export function uniqueExportCandidates(
   });
 }
 
+export function attachExportCandidates(
+  input: readonly ExportModel[],
+  field: "aliasNamespaced" | "nestedNamespaced",
+  candidateFor: (model: ExportModel) => string | undefined,
+): ExportModel[] {
+  // Only this roster's proof is current. Keep the other selector's metadata intact.
+  const models = input.map(({ [field]: _priorCandidate, ...model }) => model);
+  const unique = uniqueExportCandidates(models, models.map(candidateFor));
+  return models.map((model, index) => unique[index] === undefined ? model : { ...model, [field]: unique[index] });
+}
+
 /** One context per full roster, before visibility filtering; never a serializer lookup. */
 export function attachExportAliasSelectors(config: OcxConfig, input: readonly ExportModel[]): ExportModel[] {
-  // A roster may predate a config/cache change during discovery. Candidate
-  // metadata is evidence to refresh, never authority to reuse across that change.
-  const models = input.map(({ aliasNamespaced: _priorCandidate, ...model }) => model);
   // A minimal or partially repaired config can omit providers; it then has no aliases.
   const aliases = new Map(Object.entries(config.providers ?? {}).map(([name, provider]) => [name, {
     namespace: effectiveProviderAlias(name, provider, config) ?? name,
     models: effectiveModelAliases(config, provider, knownModelIdsForProvider(name, provider, config), name),
   }]));
-  const candidates = models.map(model => {
+  const candidateFor = (model: ExportModel) => {
     if (model.native || model.provider === "combo") return undefined;
     const provider = aliases.get(model.provider);
     const alias = provider?.models.get(model.id)?.alias;
     if (!provider || !alias || !MODEL_ALIAS_PATTERN.test(provider.namespace)) return undefined;
     const candidate = `${provider.namespace}/${alias}`;
     return proveExportSelector(config, model, candidate) ? candidate : undefined;
-  });
-  const unique = uniqueExportCandidates(models, candidates);
-  return models.map((model, index) => {
-    const candidate = unique[index];
-    return candidate === undefined ? model : { ...model, aliasNamespaced: candidate };
-  });
+  };
+  return attachExportCandidates(input, "aliasNamespaced", candidateFor);
 }
 
 export function namedExportContext(client: ExportClientId, ctx: ExportContext): ExportContext {

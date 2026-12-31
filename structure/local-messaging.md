@@ -151,23 +151,23 @@ UUID; the daemon's submission ID remains separate. Neither is a processing recei
 
 ## Verification boundaries
 
-- `tests/codex-integration/messaging-local-discovery.test.ts` exercises complete
+- tests/codex-integration/messaging-local-discovery.test.ts exercises complete
   loaded-only lookup, exact matching, incomplete/malformed responses and bounded
   metadata concurrency.
-- `tests/codex-integration/messaging-local-lifecycle.test.ts` exercises no import
+- tests/codex-integration/messaging-local-lifecycle.test.ts exercises no import
   allocations, command-local literal imports, cancellation/close and frame limits.
   The parser inventory is not an exhaustive dynamic dependency graph or proof
   about arbitrary computed imports.
-- `tests/codex-integration/messaging-local-send.test.ts` exercises correlated
+- tests/codex-integration/messaging-local-send.test.ts exercises correlated
   text-only queueing, zero spawned helpers, stale targets, sanitized rejection
   mappings and pre/post-write failures without replay or reconnect.
-- `tests/codex-integration/messaging-local-socket.test.ts` exercises real private
+- tests/codex-integration/messaging-local-socket.test.ts exercises real private
   and symlinked homes, writable-parent and non-socket rejection, plus injected
   ownership, ancestor modes and root-owned sticky-directory fixtures.
-- `tests/codex-integration/messaging-local-envelope.test.ts` covers metadata-only
+- tests/codex-integration/messaging-local-envelope.test.ts covers metadata-only
   routes, unknown sender, bounded input, kind/correlation, no ack loops and
   preservation of peer permission claims as text rather than header authority.
-- `tests/codex-integration/messaging-local-cli.test.ts` exercises the actual CLI
+- tests/codex-integration/messaging-local-cli.test.ts exercises the actual CLI
   against an offline fake daemon with helper spawns forbidden, all exit statuses,
   pure syntax rejection and effective home selection.
 - `tests/helpers/messaging-local.ts` rejects unexpected/lifecycle RPCs and joins
@@ -216,8 +216,8 @@ child exit. Cleanup targets invocation-owned groups, never the recipient.
 The native CLI may maintain state in its selected home; OpenCodex adds no store.
 Local-user MCP access is not per-project/thread isolation.
 
-`tests/codex-integration/messaging-mcp-queue.test.ts` covers offline protocol,
-limits, privacy, failure receipts and cancellation. `tests/cli/cli-message-mcp.test.ts`
+tests/codex-integration/messaging-mcp-queue.test.ts covers offline protocol,
+limits, privacy, failure receipts and cancellation. tests/cli/cli-message-mcp.test.ts
 exercises the actual CLI/MCP handshake, inert initialization, the four-helper
 bound and disconnect cleanup. The fixtures use disposable native helpers, not
 real accounts. They prove queue contracts rather than app consumption, goal
@@ -266,13 +266,13 @@ bounds. Native read rejection/unsupported methods, malformed data, invalid posit
 and cancellation are unavailable, not empty success. No raw native error reaches
 MCP output. Legacy stores have no unbounded includeTurns fallback.
 
-`tests/codex-integration/messaging-mcp-replies.test.ts` covers correlation, projection,
+tests/codex-integration/messaging-mcp-replies.test.ts covers correlation, projection,
 position scoping/revalidation, late finalization, missing/ambiguous inputs, page and
 UTF-8 limits, inherited budget/cancellation and failure privacy. The deadline regression
 waits for the second helper request barrier before firing the captured outer timer;
 helper startup speed does not determine its result. Cursor repetition coverage
 rejects immediate repeats, not arbitrary multi-page cycles. The actual CLI
-opt-in handshake is exercised by `tests/cli/cli-message-mcp.test.ts`; existing inert
+opt-in handshake is exercised by tests/cli/cli-message-mcp.test.ts; existing inert
 activation and default-tool tests remain in force. Offline helpers prove protocol
 contracts, not native app processing, goal behavior or cross-client registration.
 
@@ -305,7 +305,7 @@ parent cancellation takes precedence over a stale success. Owned pause timers
 and helpers are cancelled on disconnect. Same-turn association and pagination,
 UTF-8 truncation and cursor revalidation retain the read owner's contract.
 
-`tests/codex-integration/messaging-mcp-wait.test.ts` exercises immediate, late and
+tests/codex-integration/messaging-mcp-wait.test.ts exercises immediate, late and
 absent final text, stored terminal summaries, pagination, ambiguity, invalid input,
 read failures and inherited deadlines/cancellation. The CLI test checks exposure
 and invocation; imports remain inert. These fixtures do not prove client wake-up.
@@ -357,10 +357,10 @@ and preflight, with ten-second RPC / 1 MiB frame limits. Cancellation closes onl
 the owned connection, never the shared server or target turn. Approval requests
 are not answered. The tool stays read-only while execution is blocked.
 
-`tests/codex-integration/messaging-mcp-resume.test.ts` covers the fail-closed path,
+tests/codex-integration/messaging-mcp-resume.test.ts covers the fail-closed path,
 peer-load window, host/home/state/UUID and permission preflight checks, default
 refusal and cancellation before execution. The local fixture rejects thread/resume
-even in preflight mode. `tests/cli/cli-message-mcp-resume.test.ts` covers sequential
+even in preflight mode. tests/cli/cli-message-mcp-resume.test.ts covers sequential
 option parsing, inert registration, explicit refusal, overlap/admission and cleanup.
 
 
@@ -382,6 +382,6 @@ through `queueMessage` with a generated clientUserMessageId and a fixed peer-han
 keeping its not_sent / queued / unknown contract; queued is storage, and the read-then-queue
 step is not atomic. No cwd, history or native error reaches MCP output. Per-UUID overlap
 refuses with `handoff_busy` before shared admission; the 20-second budget and four-operation
-limit apply. `tests/codex-integration/messaging-mcp-handoff.test.ts` and
-`tests/cli/cli-message-mcp-resume.test.ts` cover loaded, unloaded, workspace, link, missing,
+limit apply. tests/codex-integration/messaging-mcp-handoff.test.ts and
+tests/cli/cli-message-mcp-resume.test.ts cover loaded, unloaded, workspace, link, missing,
 unhealthy, rejected and uncertain cases plus option parsing and the CLI handshake.

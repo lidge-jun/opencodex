@@ -40,8 +40,8 @@ because T3 Code would send only the marker. The writer's admission gate protects
 permitting cleanup after a bind change. `ocx export --client t3code` asks the live
 `/api/client-config` route, like Qoder, Raycast and Factory Droid. Owned-catalog refresh in
 `ocx sync`, `/api/sync` and catalog refresh includes T3 Code. The managed path template lives in
-`src/integrations/mutation-plan.ts`, and `tests/clients/t3code-client.test.ts` covers the
-contract. `tests/clients/t3code-client-lifecycle.test.ts` also covers relocated-home
+`src/integrations/mutation-plan.ts`, and tests/clients/t3code-client.test.ts covers the
+contract. tests/clients/t3code-client-lifecycle.test.ts also covers relocated-home
 detection, apply and Undo, cross-platform Windows drive/UNC and tilde admission,
 shared `ClientPathError` refusal, owned cleanup after
 the bind changes to require admission, and the Messages-surface refusal.

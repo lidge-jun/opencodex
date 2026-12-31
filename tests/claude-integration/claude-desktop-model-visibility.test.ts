@@ -23,8 +23,8 @@ import {
 import type { OcxConfig } from "../../src/types";
 import type { OcxClaudeDesktopModelVisibility as LegacyVisibility } from "../../src/types/config";
 import type { OcxClaudeDesktopModelVisibility as LeafVisibility } from "../../src/types/claude-code-config";
-import { buildClaudeDesktopState } from "../../src/server/management/shared";
-import * as desktopState from "../../src/server/management/shared";
+import { buildClaudeDesktopState } from "../../src/server/management/claude-desktop-state";
+import * as desktopState from "../../src/server/management/claude-desktop-state";
 import { installIsolatedCodexHome, type IsolatedCodexHome } from "../helpers/isolated-codex-home";
 import { removeTreeAfterBackgroundWork } from "../helpers/remove-tree";
 import { isolateClientLifecycleLock } from "../helpers/client-lifecycle-lock";

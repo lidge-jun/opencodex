@@ -254,9 +254,9 @@ the previous package is still needed.
 
 A version that answers once and crashes later, a package-only update and a second restart by the
 dashboard worker are not rolled back; the previous package stays. The Windows service wrapper does not read
-`.ocx-swap.json`, so a manual `npm install -g` still has to stop the service first. `tests/update/update-backup-health.test.ts`
-covers older backups, their adoption and the confirmation, `tests/update/npm-activation.test.ts` the swap and its
-reversal. `tests/update/update-rollback-launcher.test.ts`
+`.ocx-swap.json`, so a manual `npm install -g` still has to stop the service first. tests/update/update-backup-health.test.ts
+covers older backups, their adoption and the confirmation, tests/update/npm-activation.test.ts the swap and its
+reversal. tests/update/update-rollback-launcher.test.ts
 runs the published launcher over real proxies and drives the managed-service rollback and its refusals.
 
 ## Service home authority
@@ -292,7 +292,7 @@ Port reclaim passes its sticky gate into the termination ladder after identity p
 and into TCP reclamation. Both Bun updater entrypoints use the update-owned
 `src/update/guarded-port-reclaim.ts` adapter, which requires a synchronous gate and refuses
 an omitted or invalid gate before shared reclaim I/O. Ordinary non-update reclaim callers
-retain the shared helper's defaults. `tests/update/update-reclaim-authorizer.test.ts` covers
+retain the shared helper's defaults. tests/update/update-reclaim-authorizer.test.ts covers
 omission, invalid gates, denial and the stable available-port result.
 Each prepared native TCP row is authorized immediately before
 SetTcpEntry, after FFI loading, netstat inspection and pointer preparation. Availability
@@ -551,50 +551,50 @@ probe and cleanup exceptions. The orchestrated-update modules keep their rows in
 static imports may be reviewed in only one table. These snapshots confer no runtime authority.
 The helper inventory scans update modules and the launcher's direct source imports using known
 function/call/count patterns; detected unclassified sites fail the regression check. The launcher
-resolver-body snapshot and `tests/update/update-capability-policy.test.ts` are likewise auxiliary.
+resolver-body snapshot and tests/update/update-capability-policy.test.ts are likewise auxiliary.
 These lint cases parse through TypeScript 7's sync client, which cannot start under Bun on POSIX
 (`tests/helpers/update-lint-parser.ts`); there they are skipped, while every runtime guard case runs.
 Thus the lint executes only on Windows. In the package-manager launcher it permits exit 10 after
 `homePolicy` only in the exact mutation-entry refusal branch: the immediately preceding declaration
 awaits `session.enterMutation()`, and the `!entered.ok` block releases the update lease and exits 10.
-`tests/update/update-mutation-scanner.test.ts` rejects raw named-options, spread and member-read
+tests/update/update-mutation-scanner.test.ts rejects raw named-options, spread and member-read
 mutants, native import aliases, Bun shell imports/references and tagged-template execution.
 It also rejects direct worker/process and file-write primitives outside exact reviewed
-private-artifact and read-probe exceptions. `tests/update/update-effect-authority.test.ts`
+private-artifact and read-probe exceptions. tests/update/update-effect-authority.test.ts
 executes signal, TCP, service/tray and state-removal leaves with injected OS I/O.
-`tests/update/update-guarded-ops.test.ts` exercises
+tests/update/update-guarded-ops.test.ts exercises
 getter, accessor, Proxy and function-bearing arguments at the runtime copy/gate boundary.
-`tests/update/update-windows-wrapper-authority.test.ts` executes
+tests/update/update-windows-wrapper-authority.test.ts executes
 the complete wrapper helper and worker restart bodies with injected external I/O for
 stable, absent, unknown and foreign homes, including throwing backend and stop calls.
 
-`tests/update/update-supervised-recovery.test.ts` pins the manager commands, the label and unit
+tests/update/update-supervised-recovery.test.ts pins the manager commands, the label and unit
 against `src/service/state.ts`, the manager-PID-against-serving-PID verdict, the test guard, and
-the Bun lane's ordering. `tests/update/update-desktop-owner.test.ts` drives the launcher lane: a
+the Bun lane's ordering. tests/update/update-desktop-owner.test.ts drives the launcher lane: a
 proven manager restart skips the detached start, and the fallback returns `unsupervised` for a
 non-zero exit.
-`tests/update/update-job-supervised-restart.test.ts` drives the dashboard worker: the proof
+tests/update/update-job-supervised-restart.test.ts drives the dashboard worker: the proof
 against stale and foreign records, a supervised restart skipping the direct start, an unsettled
 restart failing the job, and a healthy direct fallback failing it as UNSUPERVISED.
-`tests/update/update-service-home.test.ts` covers real two-home records, stable foreign foreground
+tests/update/update-service-home.test.ts covers real two-home records, stable foreign foreground
 recovery, unknown evidence, aliases, SQLite homes, state changes, post-release refusal, pinned-start
 service-stop authority and matching-home recovery. Manager, probe and process side effects are injected.
-`tests/update/update-service-home-policy.test.ts` covers schema/capability validation and transition
-semantics; `tests/update/update-home-launcher.test.ts` and `tests/update/update-home-recovery.test.ts`
+tests/update/update-service-home-policy.test.ts covers schema/capability validation and transition
+semantics; tests/update/update-home-launcher.test.ts and tests/update/update-home-recovery.test.ts
 exercise the actual Node/Bun helper bodies with injected lease, manager, owner and spawn boundaries.
-`tests/update/update-recovery-authority.test.ts` executes the production pinned-preparation body,
+tests/update/update-recovery-authority.test.ts executes the production pinned-preparation body,
 both ghost-wait call paths and CLI lease refusals with injected OS I/O, including home changes
 at preparation mutation boundaries, mid-wait changes and latched transient denials.
 The launcher suite also runs the complete Node update function in an isolated Node child with
-replacement/control I/O intercepted; `tests/update/update-bun-ownership-lease.test.ts` runs the actual
+replacement/control I/O intercepted; tests/update/update-bun-ownership-lease.test.ts runs the actual
 Bun updater child. Both enforce the delegated baseline before replacement, retain stable-unknown
 package-only success, and reject malformed baselines. The Bun child also rejects a changed
-post-replacement home before shim/tray/service commands. `tests/update/update-home-worker.test.ts`
+post-replacement home before shim/tray/service commands. tests/update/update-home-worker.test.ts
 executes tray handoff and command injection on every platform, covering both a previously running
 and a stopped tray so refusal can restore only the former, without install or refresh.
 The worker suite changes absent/foreign authority under the restart lease, after the worker's last
 check, and reaches the real recovery policy with no service repair or direct start permitted.
 The Node child and executable Bun refusal body also cover stopped/unverified tray cleanup.
-`tests/update/update-tray-handoff.test.ts` also drives the default Windows worker path in isolated
+tests/update/update-tray-handoff.test.ts also drives the default Windows worker path in isolated
 children with native tray I/O mocked: running, idle, absent, missing initial evidence, and post-stop
 status plus native-restore failures, including a launcher cleanup failure. No handoff override is used.

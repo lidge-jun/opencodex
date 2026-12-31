@@ -45,6 +45,7 @@ import {
   type SubprocessDeadlineScheduler,
 } from "./bounded-subprocess";
 import { icaclsNamesPath } from "./icacls-output.mjs";
+import { describeAclFailure } from "./windows-secret-acl-failure";
 import { resolveTrustedWindowsIcaclsExe } from "./windows-elevation";
 import { verifyWindowsEntriesAcl, verifyWindowsEntriesAclAsync, verifyWindowsPrivateEntries, verifyWindowsPrivateEntriesAsync } from "./windows-owner-acl";
 import {
@@ -1194,33 +1195,6 @@ async function runIcaclsAsync(targetPath: string, directory: boolean, deadline: 
   return principal;
 }
 
-/**
- * Sanitize an error from a failed ACL operation into a safe diagnostic string.
- * The raw path must not appear in the returned string (it may contain
- * sensitive username components or PII from the home directory path).
- */
-function sanitizeDiagnostics(error: unknown): string {
-  // We do not expose the raw error message or any path-like fragments —
-  // just an honest, code-specific cause (issue #160: a transient icacls stall
-  // must not read like filesystem non-support).
-  const code = error instanceof Error && "code" in error ? String((error as NodeJS.ErrnoException).code) : "";
-  switch (code) {
-    case "ETIMEDOUT":
-      return "ACL hardening timed out (ETIMEDOUT) — transient icacls stall; the volume may still support per-user NTFS ACLs";
-    case "EPERM":
-    case "EACCES":
-      return `ACL hardening failed (${code}) — permission denied running icacls`;
-    case "EICACLS":
-      return "ACL hardening failed (EICACLS) — icacls command error; filesystem may not support per-user NTFS ACLs";
-    case "EACLIDENTITY":
-      return "ACL hardening failed (EACLIDENTITY) — the effective Windows account SID could not be resolved";
-    case "EACLVERIFY":
-      return "ACL hardening failed (EACLVERIFY) — the resulting permissions could not be verified";
-    default:
-      return `ACL hardening failed${code ? ` (${code})` : ""} — filesystem may not support per-user NTFS ACLs`;
-  }
-}
-
 function isTimeoutError(error: unknown): boolean {
   return error instanceof Error && "code" in error
     && String((error as NodeJS.ErrnoException).code) === "ETIMEDOUT";
@@ -1284,7 +1258,7 @@ function sanitizeAclFailure(cause: unknown): AclFailureDiagnostics | undefined {
 }
 
 /** Preserve only the bounded machine-readable cause on a sanitized public error. */
-function sanitizedAclError(diagnostics: string, cause: unknown): NodeJS.ErrnoException {
+function sanitizedAclError(diagnostics: string, cause: unknown, aclFailure?: AclFailureDiagnostics): NodeJS.ErrnoException {
   const error = new Error(diagnostics) as NodeJS.ErrnoException & { aclFailure?: AclFailureDiagnostics };
   const code = cause && typeof cause === "object" && "code" in cause
     ? String((cause as { code?: unknown }).code)
@@ -1303,7 +1277,6 @@ function sanitizedAclError(diagnostics: string, cause: unknown): NodeJS.ErrnoExc
   ) {
     error.code = code;
   }
-  const aclFailure = sanitizeAclFailure(cause);
   if (aclFailure) error.aclFailure = aclFailure;
   return error;
 }
@@ -1466,16 +1439,17 @@ function hardenEntry(
     }
   }
 
-  const diagnostics = sanitizeDiagnostics(lastErr);
+  const failure = sanitizeAclFailure(lastErr);
+  const diagnostics = describeAclFailure(lastErr, failure);
   if (isTimeoutError(lastErr)) {
     recordTimeout(memoKey);
     const state = describeAclStateAfterTimeout(targetPath, deadline);
     const annotated = `${diagnostics}; ${state}`;
-    if (opts.required) throw sanitizedAclError(annotated, lastErr);
+    if (opts.required) throw sanitizedAclError(annotated, lastErr, failure);
     console.warn(`[opencodex] ${annotated} — continuing without NTFS ACL harden`);
     return { ok: false, diagnostics: annotated };
   }
-  if (opts.required) throw sanitizedAclError(diagnostics, lastErr);
+  if (opts.required) throw sanitizedAclError(diagnostics, lastErr, failure);
   if ((lastErr as NodeJS.ErrnoException | undefined)?.code === "EACLVERIFY") console.warn(`[opencodex] ${diagnostics} — continuing without NTFS ACL harden`);
   return { ok: false, diagnostics };
 }
@@ -1572,16 +1546,17 @@ async function runHardenEntryAsync(
     }
   }
 
-  const diagnostics = sanitizeDiagnostics(lastErr);
+  const failure = sanitizeAclFailure(lastErr);
+  const diagnostics = describeAclFailure(lastErr, failure);
   if (isTimeoutError(lastErr)) {
     recordTimeout(memoKey);
     const state = await describeAclStateAfterTimeoutAsync(targetPath, deadline);
     const annotated = `${diagnostics}; ${state}`;
-    if (opts.required) throw sanitizedAclError(annotated, lastErr);
+    if (opts.required) throw sanitizedAclError(annotated, lastErr, failure);
     console.warn(`[opencodex] ${annotated} — continuing without NTFS ACL harden`);
     return { ok: false, diagnostics: annotated };
   }
-  if (opts.required) throw sanitizedAclError(diagnostics, lastErr);
+  if (opts.required) throw sanitizedAclError(diagnostics, lastErr, failure);
   if ((lastErr as NodeJS.ErrnoException | undefined)?.code === "EACLVERIFY") console.warn(`[opencodex] ${diagnostics} — continuing without NTFS ACL harden`);
   return { ok: false, diagnostics };
 }

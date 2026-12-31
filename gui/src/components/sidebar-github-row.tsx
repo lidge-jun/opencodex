@@ -2,7 +2,7 @@
 import { useState, type ReactNode } from "react";
 import { useKeyedClientResource } from "../client-resource";
 import { IconDownload, IconGithub, IconStar, IconTerminal } from "../icons";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { isDesktopShell } from "../lib/desktop-shell";
 import type { SidebarUpdateBadge } from "./use-sidebar-update-badge";
 

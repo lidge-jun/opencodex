@@ -1,5 +1,5 @@
 import { modelVisible, type ModelVisibilityTarget, type ProviderModelMap } from "./model-visibility";
-import type { ModelRow } from "./pages/models-shared";
+import type { ModelRow } from "./pages/model-options";
 
 export type VisibilityRow = Pick<ModelRow, "provider" | "id" | "namespaced" | "native">;
 

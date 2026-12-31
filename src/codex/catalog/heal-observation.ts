@@ -10,7 +10,7 @@ export interface CatalogObservation {
   readonly catalog: RawCatalog | null;
 }
 
-export type CatalogHealPathComparison = "same" | "different" | "unknown";
+type CatalogHealPathComparison = "same" | "different" | "unknown";
 export const CATALOG_HEAL_MAX_LINKS = 40;
 // Small catalog-path comparisons need only a handful of reads; unusual paths defer.
 export const CATALOG_HEAL_MAX_PATH_READS = 64;

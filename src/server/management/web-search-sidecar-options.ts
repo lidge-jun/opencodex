@@ -58,12 +58,12 @@ export function sidecarSettingsAfterPatch<T extends { backend?: string; model?: 
   return next;
 }
 
-export interface WebSearchCandidateRow extends SidecarCandidate {
+interface WebSearchCandidateRow extends SidecarCandidate {
   /** Executor backend that admitted this exact candidate row. */
   backend: WebSearchBackend;
 }
 
-export interface WebSearchModelOption {
+interface WebSearchModelOption {
   value: string;
   label: string;
   /** Exact runnable pair represented by this picker row. */

@@ -1,4 +1,4 @@
-export type MediaDataUrlRefusal =
+type MediaDataUrlRefusal =
   | "not_data_url"
   | "malformed_header"
   | "not_base64"

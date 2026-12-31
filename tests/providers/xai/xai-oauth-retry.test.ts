@@ -39,6 +39,20 @@ describe("xAI abort handling",()=>{
  test("caller abort during a Retry-After wait rejects promptly",async()=>{const c=new AbortController();const reason=new Error("cancel during wait");globalThis.fetch=(async()=>new Response("",{status:429,headers:{"retry-after":"60"}})) as typeof fetch;const d:number[]=[];const pending=postXaiToken("https://auth.x.ai/token",body,c.signal,{sleep:async x=>{d.push(x);await new Promise(()=>{});}});while(!d.length)await Bun.sleep(1);c.abort(reason);await expect(pending).rejects.toBe(reason);expect(d).toEqual([60000]);});
 });
 
+describe("xAI refresh time limit",()=>{
+ test("a limit that ends the wait after a 429 reports the refusal, because nothing else was sent",async()=>{
+  const c=new AbortController();let calls=0;
+  globalThis.fetch=(async()=>{calls++;return new Response("",{status:429,headers:{"retry-after":"50"}});}) as typeof fetch;
+  const sent=postXaiToken("https://auth.x.ai/token",body,c.signal,{retryAmbiguous:false,sleep:()=>{queueMicrotask(()=>c.abort(new DOMException("timed out","TimeoutError")));return new Promise<void>(()=>{});}});
+  await expect(sent).rejects.toMatchObject({status:429});expect(calls).toBe(1);
+ });
+ test("a limit that ends the request after the wait stays an unknown outcome",async()=>{
+  const c=new AbortController();const reason=new DOMException("timed out","TimeoutError");let calls=0;
+  globalThis.fetch=(async()=>{if(++calls===1)return new Response("",{status:429,headers:{"retry-after":"1"}});c.abort(reason);throw reason;}) as typeof fetch;
+  await expect(postXaiToken("https://auth.x.ai/token",body,c.signal,{retryAmbiguous:false,sleep:async()=>{}})).rejects.toBe(reason);expect(calls).toBe(2);
+ });
+});
+
 describe("xAI endpoint validation",()=>{
  const discover=(authorization_endpoint:string,token_endpoint:string)=>{globalThis.fetch=(async()=>Response.json({authorization_endpoint,token_endpoint})) as typeof fetch;return discoverXaiOAuthEndpoints();};
  test("accepts the live discovery shape",async()=>{const d=await discover("https://auth.x.ai/oauth2/authorize","https://auth.x.ai/oauth2/token");expect(d).toEqual({authorizationEndpoint:"https://auth.x.ai/oauth2/authorize",tokenEndpoint:"https://auth.x.ai/oauth2/token"});});

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import { costResult } from "../../src/server/management/shared";
+import { costResult } from "../../src/server/management/request-log-metrics";
 import { aggregateAttemptUsage } from "../../src/server/request-log-attempt-usage";
 import { estimateAttemptCost, estimateComboCost, estimateRequestCost, resolveMatchedPrice } from "../../src/usage/cost";
 import { normalizePersistedUsageRow, type PersistedUsageAttempt } from "../../src/usage/log";

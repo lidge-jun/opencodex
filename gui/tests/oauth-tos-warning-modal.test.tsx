@@ -13,7 +13,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import OAuthTosWarningModal from "../src/components/OAuthTosWarningModal";
 import { LanguageProvider } from "../src/i18n/provider";
-import { DICTS, LOCALES } from "../src/i18n/shared";
+import { DICTS, LOCALES } from "../src/i18n/translation-context";
 
 let dom: DomHarness;
 let testWindow: Window;

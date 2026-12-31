@@ -1,5 +1,5 @@
 import { Notice } from "../ui";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import type { ClientCatalogRefreshFailure } from "../model-visibility";
 import { describeIntegrationRefusalParts } from "../pages/integrations/refusal-copy";
 

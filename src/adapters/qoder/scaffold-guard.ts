@@ -46,7 +46,7 @@ function indexOfMarker(text: string, marker: string, from = 0): number {
 const MAX_SUPPRESSED_CHARS = 64 * 1024;
 
 /** Result of feeding one chunk: the text safe to forward, and a refusal reason once tripped. */
-export interface ScaffoldFilterResult {
+interface ScaffoldFilterResult {
   /** Text cleared for the client. Empty when everything in the chunk was held or dropped. */
   text: string;
   /** Non-null exactly once, on the chunk that trips the guard. */

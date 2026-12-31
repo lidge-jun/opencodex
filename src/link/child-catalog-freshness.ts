@@ -18,7 +18,7 @@ export interface CatalogPullRecorder {
   flush(): void;
 }
 
-export const CATALOG_PULL_WRITE_INTERVAL_MS = 30_000;
+const CATALOG_PULL_WRITE_INTERVAL_MS = 30_000;
 
 const errorName = (error: unknown): string => error instanceof Error ? error.name : "unknown";
 

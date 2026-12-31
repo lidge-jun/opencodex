@@ -6,7 +6,7 @@ import type { Root } from "react-dom/client";
 import { clearClientResourceStoresForTests } from "../src/client-resource";
 import { LanguageProvider } from "../src/i18n/provider";
 import Models from "../src/pages/Models";
-import type { ModelRow } from "../src/pages/models-shared";
+import type { ModelRow } from "../src/pages/model-options";
 
 type Rates = { input: number; output: number; cacheRead: number; cacheWrite: number };
 type PricingPolicy = { mode: "automatic" } | { mode: "flat" }

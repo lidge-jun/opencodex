@@ -1,7 +1,7 @@
 import { useId, type ReactNode } from "react";
 import { IconAlert, IconCheck, IconInfo } from "../../icons";
-import { useT } from "../../i18n/shared";
-import { cn } from "@/lib/utils";
+import { useT } from "../../i18n/translation-context";
+import { cn } from "@/lib/class-names";
 
 /** Outer panel: title row plus an inset body. `bodyClassName` styles the inset. */
 export function Panel({ title, meta, actions, children, className, bodyClassName, labelledBy, as: Tag = "section" }: {

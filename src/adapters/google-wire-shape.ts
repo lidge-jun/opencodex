@@ -1,28 +1,23 @@
 import { MAX_DEBUG_LINE_BYTES } from "../lib/debug-log-buffer";
 import { THOUGHT_SIGNATURE_BYPASS } from "./google-antigravity-replay";
 import type { AntigravitySessionAnchor } from "./google-antigravity-wire";
-import { isGoogleThinkingConfigErrorText, isGoogleToolSchemaErrorText } from "./google-wire-compiler";
-
 /** Content-free structural projection of a compiled Google-family wire request. */
 
 /** Per-turn detail beyond this many turns is dropped; totals are unaffected. */
-export const GOOGLE_WIRE_SHAPE_TURN_CEILING = 64;
+const GOOGLE_WIRE_SHAPE_TURN_CEILING = 64;
 
 /** Per-turn ordinal lists are cut here; the turn's own counts are unaffected. */
-export const GOOGLE_WIRE_SHAPE_ORDINAL_CEILING = 16;
-
-/** Longest error text inspected by classifyGoogleWireUpstreamError. */
-const UPSTREAM_ERROR_SCAN_LIMIT = 2048;
+const GOOGLE_WIRE_SHAPE_ORDINAL_CEILING = 16;
 
 /**
  * Serialized ceiling for one summary, held at half the debug buffer's per-line cap so the event
  * prefix and any redaction copy still fit under it.
  */
-export const GOOGLE_WIRE_SHAPE_MAX_SERIALIZED_BYTES = Math.floor(MAX_DEBUG_LINE_BYTES / 2);
+const GOOGLE_WIRE_SHAPE_MAX_SERIALIZED_BYTES = Math.floor(MAX_DEBUG_LINE_BYTES / 2);
 
-export type GoogleWireTurnRole = "user" | "model" | "other";
+type GoogleWireTurnRole = "user" | "model" | "other";
 
-export type GoogleWirePartKind =
+type GoogleWirePartKind =
   | "text"
   | "thought"
   | "functionCall"
@@ -31,7 +26,7 @@ export type GoogleWirePartKind =
   | "other";
 
 /** Ordering classes transcribed from the upstream error text, not inferred from it. */
-export type GoogleWireOrderingViolation =
+type GoogleWireOrderingViolation =
   | "call-turn-opens-request"
   | "call-turn-after-model-turn"
   | "call-turn-after-unknown-turn"
@@ -39,14 +34,14 @@ export type GoogleWireOrderingViolation =
   | "request-ends-with-model-turn";
 
 /** Bounded classes for an upstream rejection. The error text itself is never retained. */
-export type GoogleWireUpstreamErrorClass =
+type GoogleWireUpstreamErrorClass =
   | "turn-adjacency"
   | "thought-signature"
   | "tool-schema"
   | "thinking-config"
   | "other";
 
-export interface GoogleWireTurnShape {
+interface GoogleWireTurnShape {
   /** Position in contents. */
   index: number;
   role: GoogleWireTurnRole;
@@ -66,7 +61,7 @@ export interface GoogleWireTurnShape {
 }
 
 /** Facts the caller knows and the wire body does not carry. */
-export interface GoogleWireShapeFacts {
+interface GoogleWireShapeFacts {
   /** Which anchor class produced the Antigravity session id. Never the id itself. */
   sessionAnchor?: AntigravitySessionAnchor;
   /**
@@ -82,7 +77,7 @@ export interface GoogleWireShapeFacts {
   errorClass?: GoogleWireUpstreamErrorClass;
 }
 
-export type GoogleWireShapeSummary = {
+type GoogleWireShapeSummary = {
   version: 1;
   /** Per-turn detail was cut by a ceiling. Totals below remain exact. */
   truncated: boolean;
@@ -355,19 +350,4 @@ export function summarizeGoogleWireShape(
       : { ordinal: facts.sendOrdinal, errorClass: facts.errorClass ?? null },
     turnShapes,
   });
-}
-
-/** Classify an upstream rejection into one of a fixed set of classes. */
-export function classifyGoogleWireUpstreamError(message: unknown): GoogleWireUpstreamErrorClass {
-  if (typeof message !== "string" || message.length === 0) return "other";
-  const scanned = message.slice(0, UPSTREAM_ERROR_SCAN_LIMIT);
-  if (/function\s+call\s+turn|function\s+response\s+turn|model\s+turn\s+are\s+not\s+supported|assistant\s+message\s+prefill/i.test(scanned)) {
-    return "turn-adjacency";
-  }
-  if (/thought[_\s-]?signature|TYPE_BYTES/i.test(scanned)) return "thought-signature";
-  // Shared with the wire compiler's repair path so a payload cannot be repaired as one class
-  // and described as another.
-  if (isGoogleToolSchemaErrorText(scanned)) return "tool-schema";
-  if (isGoogleThinkingConfigErrorText(scanned)) return "thinking-config";
-  return "other";
 }

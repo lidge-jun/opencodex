@@ -11,7 +11,7 @@ import { disableIntegrationCoordinated, type CoordinatedIntegrationOptions, type
 import { loadExportModels } from "../server/management/model-rows";
 import type { OcxConfig } from "../types";
 
-export interface UninstallIntegrationCleanupDeps {
+interface UninstallIntegrationCleanupDeps {
   createStore: () => IntegrationStateStore;
   loadConfig: () => OcxConfig;
   loadModels: (config: OcxConfig) => Promise<ExportModel[]>;
@@ -27,7 +27,7 @@ const defaults: UninstallIntegrationCleanupDeps = {
   disable: (input, options) => disableIntegrationCoordinated(input, options),
 };
 
-export interface UninstallIntegrationCleanupResult {
+interface UninstallIntegrationCleanupResult {
   attempted: number;
   changed: number;
 }

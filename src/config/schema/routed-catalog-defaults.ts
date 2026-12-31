@@ -4,7 +4,7 @@ import type { OcxRoutedCatalogDefaultsConfig } from "../../types/routed-catalog-
 
 // Operator defaults for routed Codex catalog rows, stored as top-level `routedCatalogDefaults` in
 // config.json.
-export const ROUTED_CATALOG_VERBOSITIES = ["low", "medium", "high"] as const;
+const ROUTED_CATALOG_VERBOSITIES = ["low", "medium", "high"] as const;
 
 export const routedCatalogDefaultsSchema = z.object({
   includeSkillsUsageInstructions: z.boolean().optional(),

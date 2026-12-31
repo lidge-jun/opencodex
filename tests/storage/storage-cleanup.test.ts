@@ -15,19 +15,16 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { normalizeArchivedRolloutPath } from "../../src/storage/cleanup/paths";
 import {
   computePreviewDigest,
-  executeArchivedCleanup,
   listArchivedCandidates,
-  listTrashEntries,
-  normalizeArchivedRolloutPath,
-  pickWireCleanupTestHooks,
   previewArchivedCleanup,
   previewExactArchivedCleanup,
-  restoreTrashEntry,
   selectOldestPercent,
-  type ExecuteCleanupOptions,
-} from "../../src/storage/cleanup";
+} from "../../src/storage/cleanup/preview";
+import { executeArchivedCleanup, pickWireCleanupTestHooks, type ExecuteCleanupOptions } from "../../src/storage/cleanup/execute";
+import { listTrashEntries, restoreTrashEntry } from "../../src/storage/cleanup/restore";
 import { STORE_BUDGET_MS } from "../helpers/test-budget";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 

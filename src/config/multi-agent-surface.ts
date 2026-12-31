@@ -210,7 +210,7 @@ export function multiAgentSurfaceAdvisoryRequired(config: AdvisoryConfig): boole
   return (config.multiAgentSurfaceAdvisoryVersion ?? 0) < MULTI_AGENT_SURFACE_ADVISORY_VERSION;
 }
 
-export type MultiAgentSurfaceAdvisory = {
+type MultiAgentSurfaceAdvisory = {
   required: boolean;
   /** The surface stored today. */
   mode: MultiAgentMode;

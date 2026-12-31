@@ -45,14 +45,12 @@ function daysInAliasYear(year: number): number {
   return isLeapYear(year) ? 366 : 365;
 }
 
-export const TOTAL_ALIAS_SLOTS = (() => {
+const TOTAL_ALIAS_SLOTS = (() => {
   let total = 0;
   for (let year = ALIAS_FIRST_YEAR; year <= ALIAS_LAST_YEAR; year += 1) total += daysInAliasYear(year);
   return total;
 })();
-export const ALIAS_YEAR_RANGE = { first: ALIAS_FIRST_YEAR, last: ALIAS_LAST_YEAR } as const;
-
-export class DesktopProfileError extends Error {
+class DesktopProfileError extends Error {
   constructor(message: string, readonly path = "profile") {
     super(`${path}: ${message}`);
     this.name = "DesktopProfileError";

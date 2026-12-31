@@ -31,7 +31,7 @@ export function markAntigravityModelNotFound(response: Response, requestBody: st
   modelNotFoundResponses.set(response, true);
 }
 
-export type AntigravityRefusalKind = "verify_account" | "tos_violation" | "other";
+type AntigravityRefusalKind = "verify_account" | "tos_violation" | "other";
 export interface AntigravityRefusal { kind: AntigravityRefusalKind }
 
 const VERIFY_ACCOUNT_WORDS = [

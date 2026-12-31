@@ -11,15 +11,7 @@ export interface CompatibilitySuiteRequirement {
   evidenceLayer: RoutingCompatibilityEvidenceLayer;
 }
 
-export interface NormalizedCompatibilityPolicy {
-  requiredSuites: CompatibilitySuiteRequirement[];
-  minStatus?: "PROBED" | "VERIFIED";
-  maxEvidenceAgeMs?: number;
-  unknownEvidence: OcxRoutingUnknownEvidenceMode;
-  degradedEvidence: OcxRoutingUnknownEvidenceMode;
-}
-
-export interface ObservedSuiteVerdict {
+interface ObservedSuiteVerdict {
   subjectId: string;
   suiteId: string;
   evidenceLayer: RoutingCompatibilityEvidenceLayer;

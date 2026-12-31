@@ -89,7 +89,7 @@ describe("a header deadline before the physical send is an ordinary timeout", ()
     new Promise<never>((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
 
   test("a WS-eligible dispatch reselected to direct HTTP refuses replay after the send", async () => {
-    const { codexWsExecutorBinding, providerFetch, sendWithConnectionPolicy } = await import("../../src/server/responses/fetch-helpers");
+    const [{ codexWsExecutorBinding, providerFetch }, { sendWithConnectionPolicy }] = await Promise.all([import("../../src/server/responses/provider-fetch"), import("../../src/server/responses/http-send")]);
     const { BOUNDED_WS_RUNTIME, streamingInit } = await import("../helpers/ws-upstream-fixtures");
     const received = Promise.withResolvers<void>();
     const deadline = holdTimer(123_457);
@@ -125,7 +125,7 @@ describe("a header deadline before the physical send is an ordinary timeout", ()
   });
 
   test("a WS-eligible dispatch override still preparing remains unsent", async () => {
-    const { providerFetch } = await import("../../src/server/responses/fetch-helpers");
+    const { providerFetch } = await import("../../src/server/responses/provider-fetch");
     const { BOUNDED_WS_RUNTIME, streamingInit } = await import("../helpers/ws-upstream-fixtures");
     const state = createTurnReplayState();
     const executor = providerFetch({} as OcxProviderConfig, BOUNDED_WS_RUNTIME, {
@@ -138,7 +138,7 @@ describe("a header deadline before the physical send is an ordinary timeout", ()
   });
 
   test("a Codex WebSocket upgrade still pending sends nothing, so the turn is not sealed", async () => {
-    const { providerFetch } = await import("../../src/server/responses/fetch-helpers");
+    const { providerFetch } = await import("../../src/server/responses/provider-fetch");
     const { BOUNDED_WS_RUNTIME, streamingInit } = await import("../helpers/ws-upstream-fixtures");
     const previousSocket = globalThis.WebSocket;
     const frames: string[] = [];
@@ -163,7 +163,7 @@ describe("a header deadline before the physical send is an ordinary timeout", ()
   });
 
   test.each([false, true])("a dispatch override that sends (%p) decides between timeout and refusal", async sends => {
-    const { providerFetch } = await import("../../src/server/responses/fetch-helpers");
+    const { providerFetch } = await import("../../src/server/responses/provider-fetch");
     let httpSends = 0;
     const provider = { adapter: "openai-chat", baseUrl: "https://fixture.test/v1", authMode: "key", apiKey: "fixture",
       fetch: (async (_input, init) => { httpSends++; return stallUntilAbort(init!.signal!); }) as typeof fetch } as OcxProviderConfig;
@@ -184,7 +184,7 @@ describe("a header deadline before the physical send is an ordinary timeout", ()
   });
 
   test("a receipt the caller already attached still fires at the send", async () => {
-    const { providerFetch } = await import("../../src/server/responses/fetch-helpers");
+    const { providerFetch } = await import("../../src/server/responses/provider-fetch");
     const { EXECUTOR_PHYSICAL_SEND_RECEIPT } = await import("../../src/lib/executor-physical-send-receipt");
     let receipts = 0;
     const provider = { adapter: "openai-chat", baseUrl: "https://fixture.test/v1", authMode: "key", apiKey: "fixture",
@@ -347,7 +347,7 @@ describe("#2567 the upstream fetch disables Bun's per-request idle timeout", () 
   }
 
   test("providerFetch passes timeout: 0 to the underlying fetch", async () => {
-    const { providerFetch } = await import("../../src/server/responses/fetch-helpers");
+    const { providerFetch } = await import("../../src/server/responses/provider-fetch");
     const { calls, fetch } = recordingFetch();
     const provider = {
       adapter: "openai-chat",
@@ -412,7 +412,7 @@ describe("#2567 the upstream fetch disables Bun's per-request idle timeout", () 
 
 describe("replacement key admission excludes the response-header deadline", () => {
   async function replacementFixture(physicalFetch: typeof fetch) {
-    const { providerFetch } = await import("../../src/server/responses/fetch-helpers");
+    const { providerFetch } = await import("../../src/server/responses/provider-fetch");
     const { waitForProviderRequestSlot, resetProviderRequestPacingForTest } = await import("../../src/providers/request-pacing");
     resetProviderRequestPacingForTest();
     const provider = { adapter: "openai-chat", baseUrl: "https://fixture.test/v1", authMode: "key", apiKey: "fixture-A",
@@ -485,7 +485,7 @@ for (const policy of [
   { enabled: true, keySelection: "round-robin", minIntervalMs: 1 },
   { enabled: true, keys: { minIntervalMs: 1 } },
 ] as const) test(`key pacing keeps WebSocket requests on the guarded HTTP path: ${JSON.stringify(policy)}`, async () => {
-  const { providerFetch } = await import("../../src/server/responses/fetch-helpers");
+  const { providerFetch } = await import("../../src/server/responses/provider-fetch");
   const { resetProviderRequestPacingForTest } = await import("../../src/providers/request-pacing");
   const { BOUNDED_WS_RUNTIME } = await import("../helpers/ws-upstream-fixtures");
   const previousSocket = globalThis.WebSocket;

@@ -1,7 +1,7 @@
 import type { LinkContinuationReason, LinkRequestLogCarrier, LinkTransport } from "../usage/link-log-fields";
 
 /** What a link observer contributes to the request log; null when it describes nothing. */
-export interface LinkTurnLogFields { transport: LinkTransport; first: boolean; threadRef?: string; turnRef?: string }
+interface LinkTurnLogFields { transport: LinkTransport; first: boolean; threadRef?: string; turnRef?: string }
 
 export interface LinkTurnObserver {
   /**
@@ -23,7 +23,7 @@ export interface LinkTurnObserver {
 }
 
 /** The continuation outcome preparation saw: expanded locally, left for the upstream, or none sent. */
-export type LinkTurnChain = "chained" | "unexpanded" | "none";
+type LinkTurnChain = "chained" | "unexpanded" | "none";
 
 export const LINK_TURN_HEADER = "x-opencodex-link-turn";
 

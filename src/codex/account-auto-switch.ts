@@ -3,9 +3,9 @@ import { deleteConfigObjectChildKey } from "../config/rebase-provenance";
 import { isValidCodexAccountId, MAIN_CODEX_ACCOUNT_ID } from "./account-id";
 import { codexAccountUsesRemainingQuota } from "./account-use-remaining";
 
-export const DEFAULT_CODEX_AUTO_SWITCH_THRESHOLD = 80;
-export const MIN_CODEX_AUTO_SWITCH_THRESHOLD = 0;
-export const MAX_CODEX_AUTO_SWITCH_THRESHOLD = 100;
+const DEFAULT_CODEX_AUTO_SWITCH_THRESHOLD = 80;
+const MIN_CODEX_AUTO_SWITCH_THRESHOLD = 0;
+const MAX_CODEX_AUTO_SWITCH_THRESHOLD = 100;
 
 export function parseCodexAutoSwitchThreshold(value: unknown): number | null {
   return typeof value === "number"

@@ -45,11 +45,11 @@ type LocatedPath =
   // A populated flow container. Still refused, but nameable as its own cause.
   | { kind: "unsupported-style" };
 
-export type YamlFragmentMutation =
+type YamlFragmentMutation =
   | { kind: "upsert"; value: unknown }
   | { kind: "remove"; createdContainers: readonly string[] };
 
-export type OmpYamlMutation =
+type OmpYamlMutation =
   | { kind: "upsert"; value: unknown }
   | { kind: "remove"; removeEmptyProviders: boolean };
 

@@ -1,4 +1,4 @@
-export type ResponsesJsonEventFrame = Record<string, unknown>;
+type ResponsesJsonEventFrame = Record<string, unknown>;
 
 export const MAX_SYNTHESIZED_OUTPUT_ITEMS = 10_000;
 
@@ -38,15 +38,6 @@ function* iterateResponsesJsonEvents(
     type: `response.${finalStatus}`,
     response: { ...response, status: finalStatus },
   });
-}
-
-export function responsesJsonToSseBody(
-  response: Record<string, unknown>,
-  rewritePayload?: (payload: Record<string, unknown>) => Record<string, unknown>,
-): string {
-  const frames = responsesJsonEventSequence(response, rewritePayload)
-    .map(frame => `data: ${JSON.stringify(frame)}\n\n`);
-  return `${frames.join("")}data: [DONE]\n\n`;
 }
 
 /** Stream synthesized SSE frames without retaining the expanded body in memory. */

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import * as store from "../../src/oauth/store";
 import * as modelRows from "../../src/server/management/model-rows";
-import * as managementShared from "../../src/server/management/shared";
+import * as managementShared from "../../src/server/management/model-discovery";
 import { armClaudeCodeBaseline, getConfigPath, loadConfig, saveConfig } from "../../src/config";
 import * as systemEnv from "../../src/server/system-env";
 import { buildClaudeReplayConfig } from "../../src/server/claude-messages";

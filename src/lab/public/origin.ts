@@ -19,7 +19,7 @@ const MAX_ORIGINS = 1024;
 const MAX_ORIGIN_BYTES = 1024;
 const ORIGIN_RE = /^origin-([0-9a-f]{64})-([0-9a-f]{64})\.json$/;
 
-export interface PublicOriginIdentityV1 {
+interface PublicOriginIdentityV1 {
   publisherKeyId: string;
   bundleId: string;
 }

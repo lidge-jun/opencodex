@@ -1,9 +1,9 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { AudioApiError, connectLiveAudio, transcribeAudio, type AudioErrorCode, type LiveAudioState } from "../../audio-api-client";
 import { IconLink, IconPlay, IconX } from "../../icons";
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 import { CopyableExample, EndpointUrl } from "../../pages/api-keys-copy";
-import type { AudioApiInfo } from "../../pages/api-keys-utils";
+import type { AudioApiInfo } from "../../pages/api-key-policy";
 import { audioSocketExample, audioUploadExample } from "../../audio-api-examples";
 
 function AudioKeyInput({ value, onChange }: { value: string; onChange: (value: string) => void }) {

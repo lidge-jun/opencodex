@@ -20,7 +20,7 @@ import {
   type RequestLogContext, type RequestLogEntry,
 } from "../../src/server/request-log";
 import { normalizeUsageEntryForTest, readUsageEntries, type PersistedUsageEntry } from "../../src/usage/log";
-import { summarizeUsage } from "../../src/usage/summary";
+import { summarizeUsage } from "../helpers/usage-summary";
 import type { OcxConfig, OcxProviderConfig } from "../../src/types";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import { removeTreeWithRetry } from "../helpers/remove-tree";

@@ -64,11 +64,11 @@ export const CODEX_LINEAGE_MAX_ENTRIES = 2048;
 /** Distinct authenticated callers retained. Without this the scope map is the unbounded one. */
 export const CODEX_LINEAGE_MAX_SCOPES = 64;
 /** Sibling hints kept per parent, most recently used first. */
-export const CODEX_LINEAGE_MAX_SIBLINGS = 8;
+const CODEX_LINEAGE_MAX_SIBLINGS = 8;
 
 const LOCAL_LINEAGE_SCOPE = "local";
 
-export type CodexWorkflowLane = "worker" | "interactive";
+type CodexWorkflowLane = "worker" | "interactive";
 
 interface CodexLineageRecord {
   threadId: string;
@@ -107,7 +107,7 @@ export interface CodexThreadLineage {
 }
 
 /** The identity the pool affinity key and the lineage record are both derived from. */
-export interface CodexConversationIdentity {
+interface CodexConversationIdentity {
   readonly conversationKey: string;
   /** Thread id this request records under: its own, or the parent's on a parent-only request. */
   readonly recordThreadId: string;

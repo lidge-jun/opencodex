@@ -84,7 +84,7 @@ function customRowAcceptsImageInput(
 }
 
 /** The two sides every deployment has; also the empty-auth fallback set. */
-export type UniversalVisionBackend = "openai" | "anthropic";
+type UniversalVisionBackend = "openai" | "anthropic";
 
 /**
  * Default entry per backend: cheap, image-capable, and present in every deployment. Offered
@@ -113,7 +113,7 @@ export interface VisionCandidateModel {
  * callers and unit tests keep compiling; a caller that omits it is simply silent about custom
  * rows rather than wrong about them.
  */
-export type VisionCapabilityConfig =
+type VisionCapabilityConfig =
   Pick<OcxConfig, "providers"> & { customModels?: OcxConfig["customModels"] };
 
 export interface VisionModelOption {

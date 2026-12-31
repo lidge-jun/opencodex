@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { formatOptionalPct } from "../intl-formatters";
 
 type Analytics = {

@@ -1,4 +1,4 @@
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 import { Select } from "../../ui";
 import type { DroidReasoningStatus } from "./integration-api";
 

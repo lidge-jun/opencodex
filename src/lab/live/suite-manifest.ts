@@ -2,8 +2,8 @@ import { scenarioManifestDigest, suiteManifestDigest } from "../digest";
 import type { CaseAuthority, CaseRecord, VerificationRole } from "../conformance/types";
 import { expandLiveScenario } from "./manifest";
 
-export interface LiveSuiteScenarioRefV1 { id: string; version: string; role: VerificationRole; manifestDigest: string }
-export interface LiveSuiteManifestV1 {
+interface LiveSuiteScenarioRefV1 { id: string; version: string; role: VerificationRole; manifestDigest: string }
+interface LiveSuiteManifestV1 {
   schemaVersion: 1; id: string; version: string; evidenceLayer: string; capability: string;
   assertionDslVersion: string; evidenceSchemaVersion: string; freshness: { maxAgeMs: number | null };
   contradictionRule: string; scenarios: LiveSuiteScenarioRefV1[]; verificationRule: string;
@@ -18,7 +18,7 @@ function casesForSuiteManifest(suiteId: string, authority: CaseAuthority): { own
   return { own, referenced: [...own, prerequisite] };
 }
 
-export function expandLiveSuiteManifest(suiteId: string, authority: CaseAuthority): LiveSuiteManifestV1 {
+function expandLiveSuiteManifest(suiteId: string, authority: CaseAuthority): LiveSuiteManifestV1 {
   const { own, referenced } = casesForSuiteManifest(suiteId, authority);
   const defaults = authority.manifestDefaults;
   const scenarios = referenced.map((caseRecord) => ({

@@ -9,7 +9,7 @@ import { clearConfigTopLevelDeletionIntent } from "../../config/rebase-provenanc
 import { routeComboTargetModel } from "../../router";
 import type { OcxComboConfig, OcxConfig } from "../../types";
 import { decisionModelDestination, normalizeDecisionModelSelector, routeDestination } from "./decision-model-validation";
-import { isPlainRecord } from "./shared";
+import { isPlainRecord } from "./request-input";
 
 export function comboRevision(combo: OcxComboConfig): string {
   const canonical = (value: unknown): unknown => Array.isArray(value) ? value.map(canonical)

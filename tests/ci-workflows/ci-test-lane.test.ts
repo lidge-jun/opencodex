@@ -85,7 +85,7 @@ describe.skipIf(process.platform === "win32")("pull-request test lane", () => {
     for (const path of [
       ".github/workflows/ci.yml", ".github/actions/setup-project-bun/action.yml", ".github/scripts/x.mjs",
       "scripts/ci/run-changed-tests.sh", "scripts/test.ts", "scripts/test-durations.ts",
-      "tests/preload.ts", "tests/fixtures/example.json", "tests/fixtures/nested/file-size-baseline.json", "bunfig.toml", "tsconfig.json",
+      "tests/preload.ts", "tests/fixtures/example.json", "tests/fixtures/nested/file-size-baseline.json", ".oxlintrc.json", "bunfig.toml", "tsconfig.json",
       "package.json", "bun.lock", "gui/package.json", "gui/bun.lock",
     ]) {
       expect(`${path}:${select({ path }).fast}`).toBe(`${path}:false`);

@@ -1,6 +1,6 @@
 import { OPENAI_CODEX_PROVIDER_ID } from "../../providers/openai-tiers-destination";
 
-export interface CodexAccountModelRow {
+interface CodexAccountModelRow {
   readonly id: string;
   /** The native slug whose metadata the row reuses. */
   readonly metadataId: string;

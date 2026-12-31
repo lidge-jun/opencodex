@@ -5,7 +5,7 @@ import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, useLayoutEffect, useState } from "react";
 import type { Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
-import { useT } from "../src/i18n/shared";
+import { useT } from "../src/i18n/translation-context";
 import { spendableGrant, useAnthropicResetGrants, type AnthropicResetGrantSnapshot } from "../src/hooks/useAnthropicResetGrants";
 import { AnthropicGrantBadge, AnthropicResetGrantModal } from "../src/components/provider-workspace/AnthropicResetGrants";
 
@@ -166,6 +166,8 @@ test("the badge counts unspent resets and the dialog retries an unknown outcome 
 
   await click(container, "[data-anthropic-grant-badge]");
   expect(container.textContent).toContain("Launch reset");
+  expect(container.textContent).toContain("5-hour limit · 97% left");
+  expect(container.textContent).toContain("Weekly limit · 86% left");
   expect(container.textContent).toContain("1 of 1 left");
 
   await click(container, "[data-anthropic-grant-use]");

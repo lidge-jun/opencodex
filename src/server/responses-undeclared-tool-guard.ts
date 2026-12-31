@@ -33,7 +33,7 @@ export type ProviderExecutedCallType = Readonly<{
 
 type ProviderExecutedCallTypes = ReadonlySet<ProviderExecutedCallType>;
 
-export const PROVIDER_EXECUTED_DECLARATION_CALL_TYPES = new Map<string, ProviderExecutedCallType>([
+const PROVIDER_EXECUTED_DECLARATION_CALL_TYPES = new Map<string, ProviderExecutedCallType>([
   ["x_search", { itemType: "custom_tool_call", callIdPrefix: "xs_call-" }],
 ]);
 

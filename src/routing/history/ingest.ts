@@ -147,7 +147,7 @@ function parsedEntryFromLine(line: string): PersistedUsageEntry | null {
   return null;
 }
 
-export interface IngestOptions {
+interface IngestOptions {
   /** Ledger file the caller recorded; a different file at the path makes the ingest stale. */
   expected?: Pick<UsageLogRevision, "dev" | "ino">;
   /**

@@ -16,7 +16,7 @@ export interface WindowsSecurityDescriptor {
 }
 export type WindowsPermissionRead = WindowsSecurityDescriptor | "unknown" | "unavailable";
 export type WindowsPermissionReader = (path: string) => WindowsPermissionRead;
-export interface WindowsPermissionJudgment {
+interface WindowsPermissionJudgment {
   readonly state: "private" | "no-access" | "other" | "unknown";
   readonly ownerIsUser: boolean | "unknown";
 }

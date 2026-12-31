@@ -9,17 +9,17 @@
 import { MODEL_FAMILIES, parseCalendarUtcDayMs, type TelemetryModelFamily } from "../contract";
 
 export const PROFILE_SCHEMA_VERSION = 1 as const;
-export const PROFILE_HANDLE_MIN = 3;
-export const PROFILE_HANDLE_MAX = 24;
+const PROFILE_HANDLE_MIN = 3;
+const PROFILE_HANDLE_MAX = 24;
 export const PROFILE_HANDLE_RE = /^[a-z0-9][a-z0-9-]{1,22}[a-z0-9]$/;
-export const PROFILE_DISPLAY_NAME_MAX = 32;
-export const PROFILE_MAX_DAY_REQUESTS = 1_000_000;
+const PROFILE_DISPLAY_NAME_MAX = 32;
+const PROFILE_MAX_DAY_REQUESTS = 1_000_000;
 export const PROFILE_MAX_DAY_TOKENS = 10_000_000_000;
-export const PROFILE_SUBMIT_MAX_AGE_DAYS = 7;
+const PROFILE_SUBMIT_MAX_AGE_DAYS = 7;
 /** `ocxp_` + base64url of 32 random bytes. */
 export const PROFILE_SECRET_RE = /^ocxp_[A-Za-z0-9_-]{43}$/;
 
-export const PROFILE_RESERVED_HANDLES: readonly string[] = Object.freeze([
+const PROFILE_RESERVED_HANDLES: readonly string[] = Object.freeze([
   "about", "admin", "administrator", "anthropic", "api", "app", "dashboard", "deepseek", "delete", "docs",
   "everyone", "github", "google", "help", "leaderboard", "lidge", "login", "logout", "me", "mod",
   "moderator", "new", "null", "ocx", "official", "openai", "opencodex", "owner", "privacy", "profile",
@@ -38,7 +38,7 @@ export const PROFILE_PERIOD_DAYS: Readonly<Record<ProfilePeriod, number>> = Obje
 export const PROFILE_METRICS = Object.freeze(["tokens", "requests"] as const);
 export type ProfileMetric = typeof PROFILE_METRICS[number];
 
-export interface ProfileTokensV1 {
+interface ProfileTokensV1 {
   input: number;
   cacheRead: number;
   cacheWrite: number;
@@ -121,7 +121,7 @@ function isBoundedInt(value: unknown, max: number): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= max;
 }
 
-export function normalizeProfileHandle(raw: string): string {
+function normalizeProfileHandle(raw: string): string {
   return raw.trim().toLowerCase();
 }
 
@@ -172,7 +172,7 @@ export function validateProfileCreateV1(input: unknown): Result<ProfileCreateV1>
   };
 }
 
-export function sumProfileTokens(tokens: ProfileTokensV1): number {
+function sumProfileTokens(tokens: ProfileTokensV1): number {
   return tokens.input + tokens.cacheRead + tokens.cacheWrite + tokens.output + tokens.reasoning;
 }
 
@@ -225,7 +225,7 @@ function utcMidnight(epochMs: number): number {
  * True for a completed UTC day no older than {@link PROFILE_SUBMIT_MAX_AGE_DAYS}. Today and the
  * future are never submittable: only whole, finished days are ranked.
  */
-export function isSubmittableProfileDay(day: string, now: number): boolean {
+function isSubmittableProfileDay(day: string, now: number): boolean {
   const dayMs = parseCalendarUtcDayMs(day);
   if (dayMs === null) return false;
   const todayMs = utcMidnight(now);

@@ -7,7 +7,7 @@ import {
 } from "../usage/client-delivery-live";
 import type { RequestLogContext } from "./request-log";
 
-export const MAX_ACTIVE_CLIENT_DELIVERY_LIVE = 64;
+const MAX_ACTIVE_CLIENT_DELIVERY_LIVE = 64;
 
 interface ActiveClientDelivery {
   requestId: string;

@@ -335,7 +335,7 @@ export function warnForegroundStartService(
   }
 }
 
-export interface SystemdServiceDiagnosticInputs {
+interface SystemdServiceDiagnosticInputs {
   installed: boolean;
   enabled: boolean;
   running: boolean;

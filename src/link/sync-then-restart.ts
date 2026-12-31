@@ -14,7 +14,7 @@ type Verdict = { state: string; reason: string | null; executable?: "ocx-child";
 /** One pinned sync: its verdict and whether it certainly ran nothing on the Child (F2). */
 export interface PinnedRun<S extends Verdict> { sync: S; notRun: boolean }
 /** Why no restart went out. In process only; never serialized into a job or ocx.sync.fanout/1. */
-export type RestartWithheld = "platform" | "ocx-child" | "sync-failed" | "activity-unknown" | "link-active" | "second-not-run"
+type RestartWithheld = "platform" | "ocx-child" | "sync-failed" | "activity-unknown" | "link-active" | "second-not-run"
   /** The Child found its SSH Codex app-server not idle and sent no signal. */
   | "child-busy";
 
