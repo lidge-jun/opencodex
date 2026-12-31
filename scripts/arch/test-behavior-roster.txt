@@ -23951,15 +23951,18 @@
 9	rejects invalid arguments before reading credentials: %j
 # Orca is launched explicitly from the local dashboard
 1	a clean installation prepares a private helper only on launch and leaves no partial update
+1	a missing or non-file Codex executable cannot select a command from PATH
 1	an existing unmanaged Codex executable is never replaced or added to PATH
 1	only the child inherits a route, never service credentials
 1	only the two Orca handshakes select per-process Codex overrides
 1	saving never launches, stale launches conflict and the server supplies the port
 1	strict payloads and local sessions for both mutations
+1	the native Codex lookup accepts the npm sibling layout and prefers the nested package
 # Orca usage projection
 1	accept only an aggregate for routable Codex accounts
 1	native bytes survive a disconnected proxy, RPC failure or unrelated request
 1	overlapping quota reads share a lookup and match out-of-order replies by typed ID
+1	pooled usage matches the dashboard's 99.5% exhaustion cutoff
 1	preserves real account, credit, other limit and error data, with no invented reset
 1	streamed reads match only the requested result and preserve malformed or unrelated lines
 # OrcaRouter dual authentication
