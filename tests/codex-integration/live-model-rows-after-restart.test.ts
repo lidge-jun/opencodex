@@ -4,8 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { captureProviderGather } from "../../src/codex/catalog/gather-capture";
 import { fetchProviderModelsWithAuth } from "../../src/codex/catalog/provider-models";
-import { clearModelCache, getProviderLiveModelCount, getStaleCached } from "../../src/codex/model-cache";
+import { clearModelCache, getProviderDiscoveryStatus, getProviderLiveModelCount, getStaleCached } from "../../src/codex/model-cache";
 import { fetchAllModels } from "../../src/server/management/model-discovery";
+import { loadExportModels } from "../../src/server/management/model-rows";
 import type { OcxConfig, OcxProviderConfig } from "../../src/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
@@ -23,10 +24,15 @@ const on = async () => Response.json({ data: [{ id: "glow-30b", context_length: 
 const off = async (): Promise<Response> => { throw new TypeError("connection refused"); };
 const status = (code: number) => async () => new Response("{}", { status: code });
 
+function withEngine(cfg: OcxConfig, engine: () => Promise<Response>) {
+  Object.assign(cfg.providers[NAME]!, { fetch: engine });
+  return cfg;
+}
+
 /** The provider's rows as a client list shows them: `id: context window`. */
 async function listed(cfg: OcxConfig, engine: () => Promise<Response>): Promise<Record<string, number | undefined>> {
-  cfg.providers[NAME]!.fetch = engine as unknown as typeof fetch;
-  return Object.fromEntries((await fetchAllModels(cfg, { skipCodexRuntimeProbe: true })).filter(model => model.provider === NAME).map(model => [model.id, model.contextWindow]));
+  const models = await fetchAllModels(withEngine(cfg, engine), { skipCodexRuntimeProbe: true });
+  return Object.fromEntries(models.filter(model => model.provider === NAME).map(model => [model.id, model.contextWindow]));
 }
 /** A new process has the files in its home and nothing in memory. */
 const restart = () => clearModelCache(NAME);
@@ -53,6 +59,23 @@ test("a provider that is off after a restart keeps its models and their limits",
   expect(getStaleCached(NAME)).toBeNull();
   expect(getProviderLiveModelCount(NAME)).toBeUndefined();
   // Within the failure cooldown the provider is not asked again.
+  expect(await listed(config(), off)).toEqual(REPORTED);
+
+  restart();
+  const started = Promise.withResolvers<void>();
+  const held = Promise.withResolvers<Response>();
+  const exporting = loadExportModels(withEngine(config({ models: ["manual"] }), () => {
+    started.resolve();
+    return held.promise;
+  }));
+  await started.promise;
+  try {
+    expect(await listed(config(), status(503))).toEqual(REPORTED);
+  } finally {
+    held.resolve(new Response(null, { status: 403 }));
+  }
+  expect((await exporting).filter(row => row.provider === NAME).map(row => row.id)).toEqual(["manual"]);
+  expect(getProviderDiscoveryStatus(NAME)).toMatchObject({ reason: "http", httpStatus: 503 });
   expect(await listed(config(), off)).toEqual(REPORTED);
 });
 
@@ -125,7 +148,7 @@ test("another destination never sees the rows, and a new answer replaces them", 
   const observed = async (oauthAccountId: string, engine: typeof on) => {
     restart();
     const resolver = { kind: "observed" as const, resolve: () => ({ observed: true, apiKey: `fixture-${oauthAccountId}`, oauthAccountId }) };
-    const provider = config({ authMode: "oauth", apiKey: undefined, fetch: engine as unknown as typeof fetch }).providers[NAME]!;
+    const provider = withEngine(config({ authMode: "oauth", apiKey: undefined }), engine).providers[NAME]!;
     const result = await fetchProviderModelsWithAuth(captureProviderGather(NAME, provider, resolver), 0, undefined, resolver);
     return result.models.map(row => row.id);
   };

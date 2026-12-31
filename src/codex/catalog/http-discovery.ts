@@ -114,13 +114,12 @@ function prepareDiscoveryRequest(
       });
   const rowsDestination = () => catalogAuthority === undefined && !cloudCodeAssist
     ? session.currentRowsDestination(auth.oauthAccountId) : undefined;
-  const discoveryFallbackRows = (): { models: CatalogModel[]; fallback: "stale" | "configured" } => {
+  const discoveryFallbackRows = (failure?: ProviderModelDiscoveryFailure): { models: CatalogModel[]; fallback: "stale" | "configured" } => {
     const stale = getStaleCached(name, catalogAuthority);
     if (stale) return { models: withConfiguredRetention(withVertexDefaultSeed(applyHints(stale))), fallback: "stale" };
-    const status = getProviderDiscoveryStatus(name);
-    const silent = status?.status === "failed" && (status.reason === "network" || status.reason === "invalid_response"
-      || status.httpStatus === 408 || status.httpStatus === 429 || (status.httpStatus ?? 0) >= 500);
-    const saved = silent ? rememberedLiveModelRows(name, rowsDestination()) : null;
+    const allowSaved = failure && (failure.reason === "network" || failure.reason === "invalid_response"
+      || failure.httpStatus === 408 || failure.httpStatus === 429 || (failure.httpStatus ?? 0) >= 500);
+    const saved = allowSaved ? rememberedLiveModelRows(name, rowsDestination()) : null;
     if (!saved) return { models: withConfiguredRetention(failedDiscoveryConfigured), fallback: "configured" };
     // Resolve dated aliases from the reported rows before a bare configured id can mask them.
     const savedById = new Map(withConfiguredRetention(applyHints(saved)).map(row => [row.id, row]));
@@ -131,7 +130,8 @@ function prepareDiscoveryRequest(
   const fresh = getFreshCached(name, ttlMs, Date.now(), catalogAuthority);
   if (fresh) return observed(withConfiguredRetention(withVertexDefaultSeed(applyHints(fresh))), "authoritative");
   if (isModelsFetchCoolingDown(name, undefined, undefined, catalogAuthority)) {
-    return observed(discoveryFallbackRows().models, "degraded");
+    const status = getProviderDiscoveryStatus(name);
+    return observed(discoveryFallbackRows(status?.status === "failed" ? status : undefined).models, "degraded");
   }
   if (effectiveGoogleMode(name, prov) === "vertex" && !apiKey) {
     return observed(withConfiguredRetention(withVertexDefaultSeed(configured)), "degraded");
@@ -179,7 +179,7 @@ function prepareDiscoveryRequest(
     const shouldLog = shouldLogDiscoveryFailure(name, failure, warningCondition);
     markModelsFetchFailure(name, undefined, catalogAuthority);
     markProviderDiscoveryFailed(name, failure, warningCondition, discoveryObservation);
-    return { ...discoveryFallbackRows(), shouldLog };
+    return { ...discoveryFallbackRows(failure), shouldLog };
   };
   const degraded = (models: CatalogModel[]) => observed(models, "degraded", vertexResponseRevoked ? false : undefined);
   const cancelled = () => {
