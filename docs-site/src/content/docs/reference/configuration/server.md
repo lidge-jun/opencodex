@@ -419,6 +419,13 @@ A `0.0.0.0` bind exposes the proxy and configured provider access to the LAN. Us
 networks with a strong token.
 :::
 
+A specific `hostname`, such as a Tailscale address, must be on one of this computer's network interfaces
+when the proxy starts. While it is not, for example because the VPN is not connected yet, startup is
+refused with the reason `address-unavailable`. A background service checks for the address every 5
+seconds during its retry wait and starts by itself once it is there. If the address will not return,
+change `hostname`. The address in the runtime record of the last run counts too: when no OpenCodex proxy
+is running for this home, delete the two files that the message names.
+
 ### Local clients that cannot receive the token
 
 A remote bind requires a credential from every caller, including local ones. That breaks a specific
