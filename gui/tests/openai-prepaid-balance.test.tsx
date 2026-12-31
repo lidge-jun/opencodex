@@ -11,7 +11,7 @@ import ProviderWorkspaceShell from "../src/components/provider-workspace/Provide
 import { UnifiedQuotaCard } from "../src/components/quota/UnifiedQuotaCard";
 import { openAiBalanceCopy } from "../src/i18n/openai-balance-copy";
 import { LanguageProvider } from "../src/i18n/provider";
-import { LOCALES } from "../src/i18n/shared";
+import { LOCALES } from "../src/i18n/translation-context";
 import {
   freshQuotaReportsFromResponse,
   withOpenAiPrepaidBalance,
@@ -152,7 +152,7 @@ describe("provider workspace", () => {
     quotas = failure;
     await mount("openai-apikey", 1);
     expect(balance()).toBe("");
-    expect(host.textContent).toContain("41% used");
+    expect(host.textContent).toContain("59% left");
   });
 });
 

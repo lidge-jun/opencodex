@@ -18,7 +18,7 @@ import { liveBearerGraceUntil } from "./token-expiry";
 type RecordStore = Record<string, CodexAccountCredentialRecord>;
 
 /** What `account-store.ts` lends to this module. It imports this one, so it hands these over at load. */
-export interface AccountStorePort {
+interface AccountStorePort {
   load(): RecordStore;
   update<R>(attempt: (store: RecordStore) => { value: R; changed: boolean; routable?: boolean }): R;
   isContention(error: unknown): boolean;
@@ -85,7 +85,7 @@ export function unsavedChangesStored(store: RecordStore): void {
 }
 
 /** Apply a change in this process from now on, without saving it. The next write of any kind does that. */
-export function keepUnsaved(key: string, change: RecordChange, settled?: () => void, targets: readonly string[] = []): UnsavedChange {
+function keepUnsaved(key: string, change: RecordChange, settled?: () => void, targets: readonly string[] = []): UnsavedChange {
   const id = homeKey(key);
   const entry: UnsavedChange = { home: getConfigDir(), targets, change, ...(settled ? { settled } : {}) };
   const unsaved = unsavedChanges ??= new Map();
@@ -232,7 +232,7 @@ export function accountEvidence(id: string, generation: number): EvidenceByAccou
 
 /** The evidence of the 401 that answered a request, kept with the request's account context. */
 const requestRejections = new WeakMap<object, AccountEvidence>();
-export function noteRequestRejection(context: object, evidence: AccountEvidence): void { requestRejections.set(context, evidence); }
+function noteRequestRejection(context: object, evidence: AccountEvidence): void { requestRejections.set(context, evidence); }
 /** For a 401 whose body is read before the outcome is recorded. */
 export function noteArrivedRejection(context: { kind: string; accountId?: string | null; generation?: number } | undefined, status: number): void {
   if (status !== 401 || context?.kind !== "pool" || !context.accountId || context.generation === undefined) return;
@@ -636,7 +636,7 @@ export function onBearerVerdictLifted(listener: (id: string, generation: number)
   liftListeners.add(listener);
 }
 /** Call after the cleared records are saved. */
-export function announceLiftedVerdicts(lifted: readonly LiftedVerdict[]): void {
+function announceLiftedVerdicts(lifted: readonly LiftedVerdict[]): void {
   for (const { id, generation } of lifted) for (const listener of liftListeners) listener(id, generation);
 }
 
@@ -709,7 +709,7 @@ export function noteCodexBearerAccepted(id: string, generation: number): void {
 
 // Upstream accepted this token: forget its rejections on every account holding it, and the terminal
 // verdict that rested on them.
-export function clearBearerRejections(
+function clearBearerRejections(
   store: RecordStore, bearerFingerprint: string, seen: BearerAcceptance, remaining?: ReadonlySet<string>,
 ): { changed: boolean; lifted: LiftedVerdict[] } {
   let changed = false;
@@ -814,7 +814,7 @@ function claimAbandoned(claim: ActiveClaim): boolean {
   return !holderPidMayBeAlive(claim.ownerPid) || startsDiffer(claim.processStartTimeMs, processStartTimeMs(claim.ownerPid));
 }
 
-export type SameBearerClaim =
+type SameBearerClaim =
   /** The stored token is no longer the rejected one. */
   | { kind: "superseded" }
   | { kind: "exhausted"; generation: number }
@@ -965,7 +965,7 @@ export function usedUpBearerRecovered(id: string, error: { code?: string; creden
   } catch { return false; /* The next request finds the same and tries again. */ }
 }
 
-export function claimSameBearerRefresh(
+function claimSameBearerRefresh(
   store: RecordStore, id: string, rejected: RejectedBearer, outcome: Promise<unknown>,
 ): { claim: SameBearerClaim; changed: boolean } {
   const { rejectedAccessToken: accessToken, rejectedGeneration } = rejected;
@@ -1014,7 +1014,7 @@ export function claimSameBearerRefresh(
   };
 }
 
-export function settleSameBearerRefresh(
+function settleSameBearerRefresh(
   store: RecordStore, id: string, claimId: string, outcome: ForcedRefreshOutcome, grantDead: boolean, rejection?: AccountEvidence, remaining?: ReadonlySet<string>,
 ): { quarantine: boolean; changed: boolean } {
   let quarantine = false;
@@ -1057,7 +1057,7 @@ export type SameBearerRecovery<T> =
   /** Another process is refreshing this token. */
   | { kind: "busy" };
 
-export interface SameBearerRecoveryStore<T> {
+interface SameBearerRecoveryStore<T> {
   update<R>(attempt: (store: RecordStore) => { value: R; changed: boolean }): R;
   isContention(error: unknown): boolean;
   isGrantDead(error: unknown): boolean;
@@ -1160,7 +1160,7 @@ export async function recoverSameBearer<T extends { rotated: boolean; generation
 }
 
 /** The generation of the credential a failure is about, when the error carries it. */
-export function failedCredentialGeneration(cause: unknown): number | undefined {
+function failedCredentialGeneration(cause: unknown): number | undefined {
   const generation = cause instanceof Error ? (cause as { credentialGeneration?: unknown }).credentialGeneration : undefined;
   return typeof generation === "number" ? generation : undefined;
 }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 import { Notice } from "../../ui";
 import { describeRefusal } from "./refusal-copy";
 import IntegrationPlanDetails from "./IntegrationPlanDetails";

@@ -32,7 +32,7 @@ import { sameFileIdentity, type FileIdentity } from "../lib/file-identity";
  * selected refresh owner exactly as an unavailable file would.
  */
 
-export type NativeMainAuthObservation =
+type NativeMainAuthObservation =
   | {
     kind: "complete";
     raw: string;
@@ -48,7 +48,7 @@ export type NativeMainAuthObservation =
   | { kind: "missing" }
   | { kind: "unreadable" };
 
-export type NativeMainRetentionInvalidation =
+type NativeMainRetentionInvalidation =
   | "logout"
   | "missing"
   | "unreadable"
@@ -58,7 +58,7 @@ export type NativeMainRetentionInvalidation =
   | "refresh-mode-change"
   | "ownership-loss";
 
-export interface NativeMainLoginOwner {
+interface NativeMainLoginOwner {
   readonly codexHome: string;
   readonly path: string;
 }
@@ -69,7 +69,7 @@ export interface NativeMainObservationTicket {
   readonly identityGeneration: number;
 }
 
-export interface RetainNativeMainLoginOptions {
+interface RetainNativeMainLoginOptions {
   /** Content fingerprint; an unchanged login keeps its entry, descriptor and configured mode. */
   fingerprint: string;
   configuredRefreshMode: () => string;

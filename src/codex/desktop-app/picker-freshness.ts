@@ -26,7 +26,7 @@ export function classifyDesktopPicker(
   return "unknown";
 }
 
-export interface DesktopPickerIo extends DesktopAppRestartIo {
+interface DesktopPickerIo extends DesktopAppRestartIo {
   readStartMs?: (pids: readonly number[]) => Map<number, number | null>;
   /** The catalog `config.toml` binds, or null when it binds none or cannot be read. */
   catalogBinding?: () => string | null;

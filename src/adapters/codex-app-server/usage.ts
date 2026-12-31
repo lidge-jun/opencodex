@@ -21,13 +21,8 @@ import { disabledFeatures } from "../../features/kill-switches";
 
 export {
   mergeRateLimitsUpdate,
-  parseRateLimitWindow,
   parseRateLimitsResponse,
-  type CodexAppServerCredits,
-  type CodexAppServerQuotaWindow,
-  type CodexAppServerUsageFailureCode,
   type CodexAppServerUsageResult,
-  type CodexAppServerUsageStatus,
 } from "./usage-parse";
 
 const DEFAULT_USAGE_TIMEOUT_MS = 15_000;

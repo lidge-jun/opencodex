@@ -6,7 +6,7 @@ import { isProxyAdmissionSecret, type DataPlaneAdmission, type DataPlaneAdmissio
 import { resolveAudioAdmission } from "./audio-upstream";
 import { authorizationCredential } from "../lib/authorization-scheme";
 
-export const AUDIO_WEBSOCKET_PROTOCOL = "opencodex-audio";
+const AUDIO_WEBSOCKET_PROTOCOL = "opencodex-audio";
 const KEY_PROTOCOL_PREFIX = "opencodex-key.";
 
 export interface AudioClient {

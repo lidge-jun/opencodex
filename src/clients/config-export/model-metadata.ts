@@ -19,12 +19,7 @@ export function authoritativeContextWindow(contextWindow: number | undefined): n
 
 /** Known model output limit, with a schema-required fallback, clamped to context. */
 export function outputBudgetFor(context: number, model: OpencodeCatalogModel): number {
-  const provider = model.provider ?? "";
-  const metadata = getModelMetadata(resolveMetadataProvider(provider) ?? provider, model.id ?? model.namespaced);
-  const limit = authoritativeContextWindow(model.maxTokens)
-    ?? authoritativeContextWindow(metadata?.maxTokens)
-    ?? SCHEMA_REQUIRED_OUTPUT_BUDGET;
-  return Math.min(limit, context);
+  return knownOutputBudget(context, model) ?? Math.min(SCHEMA_REQUIRED_OUTPUT_BUDGET, context);
 }
 
 /** Known model output limit without the schema stand-in, clamped to context. */
@@ -40,6 +35,12 @@ export function knownOutputBudget(context: number, model: OpencodeCatalogModel):
 export function inputBudgetFor(context: number, model: OpencodeCatalogModel): number | undefined {
   const limit = authoritativeContextWindow(model.maxInputTokens);
   return limit === undefined ? undefined : Math.min(limit, context);
+}
+
+export function opencodeModelLimit(model: OpencodeCatalogModel, context: number | undefined) {
+  if (context === undefined) return undefined;
+  const input = inputBudgetFor(context, model);
+  return { context, output: outputBudgetFor(context, model), ...(input === undefined ? {} : { input }) };
 }
 
 /** Modalities a given client's schema will actually accept. */
@@ -105,6 +106,27 @@ export function exportModelLabel(model: OpencodeCatalogModel): string {
 export function normalizeExportModels(models: readonly ExportModel[]): ExportModel[] {
   return expandFastExportModels(models)
     .sort((a, b) => (a.namespaced < b.namespaced ? -1 : a.namespaced > b.namespaced ? 1 : 0));
+}
+
+type ModelProjection<T> = (model: ExportModel, context: number | undefined) => T | undefined;
+
+function projectModels<T>(models: readonly ExportModel[], project: ModelProjection<T>, emit: (entry: T, id: string) => void) {
+  for (const model of normalizeExportModels(models)) {
+    const entry = project(model, authoritativeContextWindow(model.contextWindow));
+    if (entry !== undefined) emit(entry, model.namespaced);
+  }
+}
+
+export function exportModelRecord<T>(models: readonly ExportModel[], project: ModelProjection<T>): Record<string, T> {
+  const entries: Record<string, T> = {};
+  projectModels(models, project, (entry, id) => { entries[id] = entry; });
+  return entries;
+}
+
+export function exportModelList<T>(models: readonly ExportModel[], project: ModelProjection<T>): T[] {
+  const entries: T[] = [];
+  projectModels(models, project, entry => entries.push(entry));
+  return entries;
 }
 
 /** Extra headers a non-loopback bind needs, or nothing on loopback. */

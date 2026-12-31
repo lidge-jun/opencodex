@@ -5,7 +5,7 @@ import { PROVIDER_QUOTA_MAX_AGE_MS } from "../../src/providers/quota-types";
 import { normalizeJevSessionPin, type JevSessionPinConfig } from "../../src/combos/jev-session-pin-config";
 import { isComboSpeedTiers, type OcxComboSpeedTier } from "../../src/types/combo-speed-tier";
 import { isJevCostTier, type JevCostTier } from "../../src/combos/jev-decision-contract";
-import type { TKey } from "./i18n/shared";
+import type { TKey } from "./i18n/translation-context";
 import {
   CANONICAL_JEV_DECISION_PROVIDER,
   JEV_DECISION_TIMEOUT_MAX_MS,

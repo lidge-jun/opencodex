@@ -115,7 +115,7 @@ describe("GitHub Actions hardening", () => {
     // since 8034cd7c0 — a single leg reached 30m on a green suite and was killed
     // in cleanup. Linux shards hold 60m for the hosted fallback, whose two serial
     // shards need up to 50m. Shards were cancelled at 15m without a failing test (#8651).
-    expect(ci.jobs?.static?.["timeout-minutes"]).toBe(5);
+    expect(ci.jobs?.static?.["timeout-minutes"]).toBe(10);
     expect(ci.jobs?.test?.["timeout-minutes"]).toBe(45);
     expect(ci.jobs?.gates?.["timeout-minutes"]).toBe(15);
     // 45 with four shards: run 52227922968 cancelled three of them at the 30-minute
@@ -1102,13 +1102,7 @@ describe("GitHub Actions hardening", () => {
 
     const resolver = workflow.jobs?.["resolve-pr"] as WorkflowJob | undefined;
     expect(resolver).toBeDefined();
-    expect(Object.keys(resolver ?? {}).sort()).toEqual([
-      "if",
-      "outputs",
-      "permissions",
-      "runs-on",
-      "steps",
-    ]);
+    expect(Object.keys(resolver ?? {}).sort()).toEqual(["if", "outputs", "permissions", "runs-on", "steps", "timeout-minutes"]);
     expect(resolver?.["runs-on"]).toBe("ubuntu-latest");
     expect(resolver?.permissions).toEqual({
       contents: "read",
@@ -5252,7 +5246,7 @@ describe("GitHub Actions hardening", () => {
     // remains.
     expect(triggers?.push).toBeUndefined();
 
-    expect(workflow).toContain("actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8");
+    expect(workflow).toContain("actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0");
     expect(workflow).toContain("millionco/react-doctor@01820bb4fd4d0a4aebcd8df2b2a143a098649cb2");
     expect(workflow).not.toMatch(
       /^\s*-\s+uses:\s+\S+@(?![0-9a-f]{40}(?=[ \t]*(?:#.*)?$))\S+/m,

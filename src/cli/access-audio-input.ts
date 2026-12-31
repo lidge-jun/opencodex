@@ -3,7 +3,7 @@ import { constants } from "node:fs";
 import { open, stat, type FileHandle } from "node:fs/promises";
 import { CliUsageError, readSecretBytes } from "./runtime-api";
 
-export const AUDIO_FILE_MAX_BYTES = 25_000_000;
+const AUDIO_FILE_MAX_BYTES = 25_000_000;
 export const AUDIO_BODY_MAX_BYTES = 32 * 1024 * 1024;
 const FILE_TIMEOUT_MS = 30_000;
 

@@ -11,7 +11,7 @@ import {
 import { getCachedProviderAccountQuota } from "../providers/quota";
 import type { RouteQuotaEvidence } from "./trace";
 
-export interface QuotaEvidenceInput {
+interface QuotaEvidenceInput {
   provider: string;
   model: string;
   accountRef?: string;
@@ -19,7 +19,7 @@ export interface QuotaEvidenceInput {
   codexAccountPlan?: string;
 }
 
-export interface CodexPoolQuotaAccount {
+interface CodexPoolQuotaAccount {
   accountId: string;
   plan?: string;
 }

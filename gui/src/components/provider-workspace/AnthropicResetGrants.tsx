@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { useI18n, type TFn, type TKey } from "../../i18n/shared";
+import { useI18n, type TFn, type TKey } from "../../i18n/translation-context";
+import { formatQuotaPercent } from "../../quota-summary";
 import { IconAlert, IconTicket } from "../../icons";
 import { ResetTicketBadge } from "../quota/ResetTicketBadge";
-import { CreditExpiry } from "../codex-account-pool-helpers";
+import { CreditExpiry } from "../codex-account-pool-badges";
 import { formatCreditDate, formatCreditDateTime } from "../../intl-formatters";
 import { ResetSessionNotice } from "../reset-session-notice";
 import {
@@ -80,12 +81,6 @@ export function AnthropicGrantBadge({ entry, onClick, t }: {
   );
 }
 
-const WINDOW_KEYS = {
-  five_hour: "anthropicGrant.windowFiveHour",
-  seven_day: "anthropicGrant.windowWeekly",
-  seven_day_overage_included: "anthropicGrant.windowOverage",
-} as const satisfies Record<string, TKey>;
-
 const CLEARS_KEYS = {
   five_hour: "anthropicGrant.clearsFiveHour",
   seven_day: "anthropicGrant.clearsWeekly",
@@ -162,7 +157,7 @@ function GrantOption({ grant, snapshot, checked, tabStop, selectable, optionRef,
         <div className="anthropic-grant-windows">
           {grant.clears.map(window => (
             <span key={window} className="anthropic-grant-window">
-              {t(WINDOW_KEYS[window], { percent: String(grant.percentUsed[window] ?? 0) })}
+              {t(CLEARS_KEYS[window])} · {formatQuotaPercent(grant.percentUsed[window], t)}
             </span>
           ))}
         </div>

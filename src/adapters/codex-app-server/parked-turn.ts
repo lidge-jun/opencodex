@@ -10,7 +10,7 @@ import {
   codexAppServerFailure, invalidRequest, MAX_HELD_OUTPUT_CODE_UNITS, MAX_HELD_OUTPUT_EVENTS, type createTurnOutput,
 } from "./turn-output";
 
-export const PARK_TTL_MS = 150_000;
+const PARK_TTL_MS = 150_000;
 const MAX_PARKED = 16;
 const MAX_QUEUED = 32;
 const INTERRUPT_GRACE_MS = 250;
@@ -55,7 +55,7 @@ function responseSink(incoming: IncomingMeta, emit: Emit) {
 }
 
 /** A binding may have parallel requests. The first external id selects a batch within it. */
-export class CodexParkedTurnStore {
+class CodexParkedTurnStore {
   private readonly turns = new Set<CodexTurn>();
 
   /** Reserve before the first client-visible call. Only delivery makes the batch claimable. */

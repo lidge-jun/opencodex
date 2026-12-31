@@ -120,7 +120,7 @@ export function codexTurnDeclaresTools(body: unknown): boolean {
     || (Array.isArray(body.input) && body.input.some(item => isRec(item) && item.type === "additional_tools" && declaresAny(item.tools)));
 }
 
-export interface CodexRawRefusal {
+interface CodexRawRefusal {
   code: "unsupported_input_modality" | "unsupported_capability";
   message: string;
 }

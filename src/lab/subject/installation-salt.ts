@@ -4,11 +4,11 @@ import { dirname } from "node:path";
 import { labInstallationSaltPath, labRoot } from "../paths";
 
 const SALT_BYTES = 32;
-export const INSTALLATION_SALT_CACHE_MAX_ENTRIES = 16;
-export const installationSaltCache = new Map<string, Uint8Array>();
+const INSTALLATION_SALT_CACHE_MAX_ENTRIES = 16;
+const installationSaltCache = new Map<string, Uint8Array>();
 const UNSUPPORTED_DIRECTORY_FSYNC_CODES = new Set(["EINVAL", "ENOTSUP", "EOPNOTSUPP", "ENOSYS"]);
 
-export function rememberInstallationSalt(path: string, salt: Uint8Array): void {
+function rememberInstallationSalt(path: string, salt: Uint8Array): void {
   installationSaltCache.delete(path);
   installationSaltCache.set(path, salt);
   while (installationSaltCache.size > INSTALLATION_SALT_CACHE_MAX_ENTRIES) {

@@ -35,7 +35,7 @@ const FORCE_STOP_MS = 1_000;
 const DEFAULT_BATCH_QUIET_MS = 75;
 const DEFAULT_BATCH_MAX_MS = 500;
 
-export interface AcpMcpTool {
+interface AcpMcpTool {
   name: string;
   description: string;
   inputSchema: Record<string, unknown>;
@@ -57,7 +57,7 @@ export interface AcpMcpToolResult {
   isError?: true;
 }
 
-export type AcpAnswerOutcome =
+type AcpAnswerOutcome =
   | { ok: true }
   | { ok: false; callId: string; reason: "unknown" | "already_answered" };
 

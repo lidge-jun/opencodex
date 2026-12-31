@@ -5,15 +5,14 @@ import { isCanonicalOpenRouterTarget, type OpenRouterEndpointSummary } from "../
 import { jsonResponse } from "../auth-cors";
 import type { ManagementContext } from "./context";
 
-export type { OpenRouterEndpointSummary };
-export const OPENROUTER_ENDPOINTS_TIMEOUT_MS = 10_000;
+const OPENROUTER_ENDPOINTS_TIMEOUT_MS = 10_000;
 /** A 60-endpoint model answers in about 40 KiB; this leaves room without trusting the upstream. */
-export const OPENROUTER_ENDPOINTS_MAX_BYTES = 1024 * 1024;
+const OPENROUTER_ENDPOINTS_MAX_BYTES = 1024 * 1024;
 const OPENROUTER_API = "https://openrouter.ai/api/v1";
 const MODEL_ID = /^[A-Za-z0-9._~:+@-]+(?:\/[A-Za-z0-9._~:+@-]+)*$/;
 const MAX_MODEL_ID_LENGTH = 256;
 
-export interface OpenRouterEndpointsDependencies {
+interface OpenRouterEndpointsDependencies {
   outboundGet?: typeof providerOutboundGet;
   timeoutMs?: number;
   /** The body reader's own idle deadline (its default otherwise); shortened by tests. */
@@ -51,7 +50,7 @@ function nonBlankString(value: unknown, maxLength = 128): string | undefined {
 }
 
 /** Project OpenRouter's endpoint list onto the fields the routing picker shows. */
-export function summarizeOpenRouterEndpoints(payload: unknown): OpenRouterEndpointSummary[] | null {
+function summarizeOpenRouterEndpoints(payload: unknown): OpenRouterEndpointSummary[] | null {
   if (!isRecord(payload) || !isRecord(payload.data) || !Array.isArray(payload.data.endpoints)) return null;
   const summaries: OpenRouterEndpointSummary[] = [];
   const seen = new Set<string>();

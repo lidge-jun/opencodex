@@ -19,12 +19,12 @@ import {
   volcengineArkRegionForBaseUrl,
 } from "../volcengine-ark-plan";
 
-export type VolcengineQuotaFetchResult =
+type VolcengineQuotaFetchResult =
   | { kind: "quota"; source: "volcengine:afp" | "volcengine:coding-plan"; quota: ProviderQuota; credentialId: string }
   | { kind: "terminal" }
   | { kind: "unavailable" };
 
-export const VOLCENGINE_OPENAPI_HOST = "open.volcengineapi.com";
+const VOLCENGINE_OPENAPI_HOST = "open.volcengineapi.com";
 const VOLCENGINE_API_VERSION = "2024-01-01";
 const VOLCENGINE_SERVICE = "ark";
 const VOLCENGINE_CONTENT_TYPE = "application/json; charset=utf-8";
@@ -193,7 +193,7 @@ export function parseVolcengineAfpQuota(payload: unknown, now = Date.now()): Pro
 }
 
 /** Parse `GetCodingPlanUsage` response Result into a `ProviderQuota`, or undefined if empty. */
-export function parseVolcengineCodingPlanQuota(payload: unknown, now = Date.now()): ProviderQuota | undefined {
+function parseVolcengineCodingPlanQuota(payload: unknown, now = Date.now()): ProviderQuota | undefined {
   const root = asRecord(payload);
   if (!root) return undefined;
   const result = asRecord(root.Result) ?? root;

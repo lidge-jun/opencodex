@@ -30,7 +30,7 @@ import {
 import { createClineIO, ClineTransactionError } from "./cline-io";
 import { clientFileIO } from "./client-file-io";
 import { parseClineDocument } from "./cline-document";
-import { PARSE_FAILED, defaultIntegrationIO, loadTarget, parseConfig, type IntegrationIO, type IntegrationWriteRefusal } from "./config-io";
+import { PARSE_FAILED, defaultIntegrationIO, loadTarget, parseConfig, targetFailureMessage, type IntegrationIO, type IntegrationWriteRefusal } from "./config-io";
 import {
   INTEGRATION_CLIENTS,
   boundIntegrationConfigPath,
@@ -75,9 +75,9 @@ export type IntegrationPlanForeignEdit = "none" | "unowned" | "foreign-edit" | "
  * Effects that are not places in the client's document. They carry no disk location and no value,
  * so an operator learns that history will be written without learning where it lives.
  */
-export const PLAN_SNAPSHOT_PATH = "$snapshot";
-export const PLAN_OWNERSHIP_PATH = "$ownership";
-export const PLAN_JOURNAL_PATH = "$journal";
+const PLAN_SNAPSHOT_PATH = "$snapshot";
+const PLAN_OWNERSHIP_PATH = "$ownership";
+const PLAN_JOURNAL_PATH = "$journal";
 
 /**
  * Upper bound on reported changes. Above the largest contribution any registered client builds and
@@ -613,7 +613,7 @@ export function restoreStoreDirectoryRefusal(
  * that was readable but unparseable, which is the state that most needs restoring, and accepted a
  * row recorded against a previous home, which is the single case path equality exists to refuse.
  */
-export function observeRestore(
+function observeRestore(
   input: IntegrationWriteInput,
   opId: string,
   effects: ObservationEffects,
@@ -900,7 +900,7 @@ export interface IntegrationWriteInput {
 }
 
 /** A refusal in the planner's own vocabulary, so observation does not depend on the writer's result type. */
-export interface IntegrationObservationFailure {
+interface IntegrationObservationFailure {
   readonly reason: RefusalReason;
   readonly state: IntegrationState;
   readonly message: string;
@@ -926,7 +926,7 @@ function observationFailure(
  * writes; `recover` lets the Cline adapter repair a pending transaction, which also writes. A
  * preview that quietly inherited either would be a mutation wearing a read's name.
  */
-export interface ObservationEffects {
+interface ObservationEffects {
   readonly maintenance: boolean;
   readonly recover: boolean;
 }
@@ -1060,10 +1060,7 @@ export function observeIntegration(
   const loaded = loadTarget(io, configPath);
   if (!loaded.ok) {
     return {
-      failed: observationFailure("unsafe", "unsafe",
-        loaded.why === "read-failed"
-          ? `${configPath} exists but could not be read`
-          : `${configPath} is not a regular file`),
+      failed: observationFailure("unsafe", "unsafe", targetFailureMessage(configPath, loaded)),
     } as const;
   }
   const before = loaded.before;

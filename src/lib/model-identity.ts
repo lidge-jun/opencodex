@@ -3,7 +3,7 @@ import { pinnedNativeModelRows } from "../codex/catalog/pinned-models";
 import { getModelMetadata, resolveMetadataProvider } from "../generated/model-metadata";
 
 /** Longest model identity a row or relayed header may carry. */
-export const MAX_MODEL_IDENTITY_LENGTH = 128;
+const MAX_MODEL_IDENTITY_LENGTH = 128;
 
 /**
  * A model identity (served, resolved, or a relayed model header) is an identifier, never free-form

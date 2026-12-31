@@ -9,7 +9,7 @@ function isPrereleaseIdentifier(part: string): boolean {
   return ALPHANUMERIC_IDENTIFIER_RE.test(part) && !/^\d+$/.test(part);
 }
 
-export interface StrictSemver {
+interface StrictSemver {
   readonly raw: string;
   readonly core: readonly [bigint, bigint, bigint];
   readonly prerelease: readonly (bigint | string)[];

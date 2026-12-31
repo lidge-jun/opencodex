@@ -12,7 +12,7 @@ import { CODEX_CONFIG_PATH } from "../paths";
 export type CodexRoutingKind =
   "native" | "opencodex-local" | "custom-local" | "custom-remote" | "unknown";
 
-export type RoutingEndpointKind = "local" | "remote" | "unknown";
+type RoutingEndpointKind = "local" | "remote" | "unknown";
 
 function ipv4Octets(hostname: string): number[] | null {
   const dotted = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(hostname);

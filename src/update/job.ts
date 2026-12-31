@@ -66,7 +66,7 @@ import { debPackageOwning, debUpdateHint } from "./deb-ownership";
 
 import { RELEASE_NOTES_URL, sanitizePersistedUpdateJob, withheldSummary } from "./job-text";
 import { summarizeCommandOutput } from "./job-command-summary";
-export { summarizeCommandOutput };
+
 const UPDATE_JOB_FILENAME = "update-job.json";
 export const UPDATE_TIMEOUT_MS = 480_000; // in launcher order: 75 s stop, 180 s install, 10 s tree join, one 150 s repair, 60 s status read (#9273)
 const RESTART_TIMEOUT_MS = 60_000;
@@ -228,6 +228,11 @@ function ensureJobDir(): void {
   const dir = getConfigDir();
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true, mode: 0o700 });
 }
+
+
+
+
+
 
 
 function writeJob(job: UpdateJobState, authorizeMutation: UpdateMutationAuthorizer = () => false,

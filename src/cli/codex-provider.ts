@@ -2,7 +2,7 @@ import { allowCodexProviderRouting, approvedCodexProviders, previewCodexProvider
 import { interactiveConfirm } from "./interactive-confirm";
 import { terminalSafeError, terminalSafeText } from "./runtime-api";
 
-export const CODEX_PROVIDER_USAGE = "Usage: ocx codex-provider <status|allow <id> [--yes]|revoke <id>>";
+const CODEX_PROVIDER_USAGE = "Usage: ocx codex-provider <status|allow <id> [--yes]|revoke <id>>";
 
 export async function handleCodexProviderCommand(args: string[]): Promise<number> {
   const [verb, id, flag] = args;

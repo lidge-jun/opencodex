@@ -5,7 +5,7 @@ const RETRY_MIN_MS = 25;
 const RETRY_MAX_MS = 250;
 const OVERDUE_RETRY_MS = 5_000;
 
-export interface CredentialCommitTiming {
+interface CredentialCommitTiming {
   now(): number;
   /** `background` timers must not keep a finished process alive. */
   sleep(ms: number, background: boolean): Promise<void>;

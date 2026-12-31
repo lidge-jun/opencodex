@@ -14,7 +14,7 @@ import { parseTomlDocument } from "./project-config-warnings";
 import { previewApprovedCodexProviderRestore } from "./provider-routing";
 import { siblingOfLivePort } from "./sibling-start";
 
-export type CodexRestoreOutcome =
+type CodexRestoreOutcome =
   /** The restore would run; `changes` lists what it rewrites (possibly nothing). */
   | "restore"
   | "skipped_sibling"
@@ -27,14 +27,14 @@ export type CodexRestoreOutcome =
   | "provider_evidence_invalid"
   | "unreadable";
 
-export interface CodexRestoreChange {
+interface CodexRestoreChange {
   file: "config.toml" | "opencodex.config.toml";
   /** Root key, `section.key`, or `*` for the whole file. */
   key: string;
   change: "add" | "update" | "remove";
 }
 
-export interface CodexRestorePreview {
+interface CodexRestorePreview {
   outcome: CodexRestoreOutcome;
   changes: CodexRestoreChange[];
   /** Kept `[model_providers.opencodex]` because tagged conversations still need it. */

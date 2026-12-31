@@ -17,7 +17,7 @@ import {
   peekRoundRobinAccount,
   pickRoundRobinAccount,
   selectPriorityTier,
-} from "../pool-rotation";
+} from "../../oauth/pool-kernel";
 import { CODEX_UNKNOWN_USAGE_SCORE, getAccountQuota, resetAtToMs } from "../quota";
 import { CODEX_EXHAUSTED_USAGE_PERCENT, TERMINAL_SHORT_WINDOW_FRESHNESS_MS, isTerminalShortWindow, type StoredAccountQuota } from "../quota-types";
 import { codexPlanKey, isThirtyDayOnlyCodexPlan } from "../plan";
@@ -135,7 +135,7 @@ export function codexPoolHasConfirmedUsageLimit(config: OcxConfig, now: number, 
   return ids.length > 0 && ids.every(id => id === refusedId || isCodexAccountHeldAtUsageLimit(config, id, now));
 }
 
-export interface CodexPoolAccountIdentity {
+interface CodexPoolAccountIdentity {
   id: string;
   generation: number;
 }
@@ -309,7 +309,7 @@ export function codexPoolAccountExclusion(
 }
 
 /** Drop accounts a confirmed roster says cannot serve this model, unless that leaves nothing. */
-export function withoutModelDeniedAccounts(
+function withoutModelDeniedAccounts(
   ids: readonly string[],
   denied: ReadonlySet<string> | undefined,
   pinned?: string,

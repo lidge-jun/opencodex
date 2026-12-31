@@ -5,7 +5,7 @@ import {
   type DesktopFirstPartyOptions,
 } from "./desktop-first-party";
 
-export interface ClaudeFirstPartyTransition {
+interface ClaudeFirstPartyTransition {
   /** The whole `claudeCode` block the switch writes. */
   nextBlock: NonNullable<OcxConfig["claudeCode"]>;
   /** The stored CLI flag before the switch, for a conditional rollback. */

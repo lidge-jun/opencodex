@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { createKiroAdapter } from "../../../src/adapters/kiro";
+import { createKiroAdapter } from "../../../src/adapters/kiro/adapter";
 import { KIRO_COMPLETION_TOOL_NAME } from "../../../src/adapters/kiro-constants";
 import { resetKiroThrottleStateForTests } from "../../../src/adapters/kiro-retry";
 import { buildResponseJSON } from "../../../src/bridge";

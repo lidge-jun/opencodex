@@ -1,5 +1,5 @@
 import type { NativeRecovery, NativeRecoveryCode } from "../../../../src/integrations/native-recovery";
-import type { Locale, TFn, TKey } from "../../i18n/shared";
+import type { Locale, TFn, TKey } from "../../i18n/translation-context";
 import { formatMediumDateTime } from "../../intl-formatters";
 
 const KEYS = {

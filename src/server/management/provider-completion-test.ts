@@ -29,11 +29,11 @@ import type { ManagementContext } from "./context";
 import { managementBodyTooLargeResponse, readManagementJsonBody } from "./body";
 
 export const COMPLETION_TEST_PROMPT = "Reply exactly OK.";
-export const COMPLETION_TEST_OUTPUT_TOKEN_CAP = 32;
-export const COMPLETION_TEST_TIMEOUT_MS = 20_000;
+const COMPLETION_TEST_OUTPUT_TOKEN_CAP = 32;
+const COMPLETION_TEST_TIMEOUT_MS = 20_000;
 export const COMPLETION_TEST_MAX_BYTES = 64 * 1024;
 
-export type ProviderCompletionTestWire = "openai-chat" | "openai-responses" | "anthropic";
+type ProviderCompletionTestWire = "openai-chat" | "openai-responses" | "anthropic";
 type Wire = ProviderCompletionTestWire;
 const COMPLETION_TEST_WIRES: readonly Wire[] = ["openai-chat", "openai-responses", "anthropic"];
 type Code = "destination_refused" | "credential_missing" | "credential_changed" | "http_status" | "redirect"
@@ -65,8 +65,8 @@ export type ProviderCompletionTestResult = {
   termination: "completed" | "failed" | "timeout" | "aborted" | "too_large";
   error: null | { code: Code; status?: number; message: string };
 };
-export interface ProviderCompletionTestVariant { image?: true; reasoningEffort?: string }
-export interface ProviderCompletionTestInput {
+interface ProviderCompletionTestVariant { image?: true; reasoningEffort?: string }
+interface ProviderCompletionTestInput {
   config: OcxConfig; name: string; model: string; signal?: AbortSignal; variant?: ProviderCompletionTestVariant;
   /** Optional allowlist of completion-probe wires admitted for this run. */
   allowedWires?: readonly ProviderCompletionTestWire[];

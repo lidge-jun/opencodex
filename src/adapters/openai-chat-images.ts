@@ -12,7 +12,7 @@ import {
 export const OPENAI_CHAT_IMAGE_BASE64_BUDGET = 3_670_016; // 3.5MiB
 
 /** Longest edge an undersized image may be stretched to while reaching the minimum edge. */
-export const OPENAI_CHAT_UPSCALE_MAX_EDGE = 4096;
+const OPENAI_CHAT_UPSCALE_MAX_EDGE = 4096;
 
 /** Wire image formats OpenAI Chat destinations accept verbatim without transcoding. */
 const WIRE_PASSTHROUGH_IMAGE_MEDIA_TYPES = new Set(["image/jpeg", "image/png", "image/gif", "image/webp"]);
@@ -47,10 +47,10 @@ export function resetOpenAIChatImageStateForTests(): void {
 }
 
 /** Resizes decoded image bytes to exactly `width` x `height` and returns base64 plus media type. */
-export type UpscaleFn = (input: Buffer, width: number, height: number) => Promise<{ data: string; mediaType: string }>;
+type UpscaleFn = (input: Buffer, width: number, height: number) => Promise<{ data: string; mediaType: string }>;
 
 /** Default upscaler: Bun.Image resize, re-encoded as PNG so small text strips stay sharp. */
-export const bunImageUpscale: UpscaleFn = async (input, width, height) => {
+const bunImageUpscale: UpscaleFn = async (input, width, height) => {
   const image = new Bun.Image(input);
   const { width: sourceWidth, height: sourceHeight } = await image.metadata();
   if (!Number.isSafeInteger(sourceWidth) || !Number.isSafeInteger(sourceHeight) ||
@@ -61,7 +61,7 @@ export const bunImageUpscale: UpscaleFn = async (input, width, height) => {
   return { data: Buffer.from(out).toString("base64"), mediaType: "image/png" };
 };
 
-export interface NormalizeOpenAIChatImagesOptions
+interface NormalizeOpenAIChatImagesOptions
   extends Pick<NormalizeOptions, "encode" | "tierBias" | "validate"> {
   abortSignal?: AbortSignal;
 }
@@ -118,7 +118,7 @@ export function upscaledImageSize(width: number, height: number, minEdge: number
 }
 
 /** Whether any inline image has a sniffable short edge below `minEdge`. */
-export function hasUndersizedOpenAIChatImages(messages: unknown, minEdge: number): boolean {
+function hasUndersizedOpenAIChatImages(messages: unknown, minEdge: number): boolean {
   let found = false;
   forEachImagePart(messages, (_imageUrl, url) => {
     const source = parseDataUrl(url);

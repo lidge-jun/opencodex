@@ -5,7 +5,7 @@ import { lookupReplayThoughtSignature } from "../../responses/thought-signature-
 import type { OcxProviderConfig, OcxReasoningReplayScopeRef, OcxToolCall } from "../../types";
 import { isLikelyRealThoughtSignature } from "../google-antigravity-wire";
 
-export function isGoogleOpenAICompatBaseUrl(baseUrl: string | undefined): boolean {
+function isGoogleOpenAICompatBaseUrl(baseUrl: string | undefined): boolean {
   if (typeof baseUrl !== "string" || !baseUrl.trim()) return false;
   let host: string;
   try {

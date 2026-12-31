@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getConfigPath, loadConfig, saveConfig, setPersistedConfigMutationBeforeCommitForTests } from "../../src/config";
-import { clearGatherRoutedModelsInflight, gatherRoutedModels, gatherRoutedModelsForCatalogGather } from "../../src/codex/catalog/provider-fetch";
+import { clearGatherRoutedModelsInflight, gatherRoutedModels, gatherRoutedModelsForCatalogGather } from "../../src/codex/catalog/routed-gather";
 import { captureProviderGather } from "../../src/codex/catalog/gather-capture";
 import { fetchProviderModelsWithAuth, observedModelsAuthResolver, refreshingModelsAuthResolver } from "../../src/codex/catalog/provider-models";
 import { clearModelCache } from "../../src/codex/model-cache";

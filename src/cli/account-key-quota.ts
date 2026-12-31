@@ -1,5 +1,6 @@
 /** Public API-key quota projection; private probe identity stays on the server. */
 import { parseQuotaFailureCode, parseQuotaUnknownReason, type AccountQuotaFields, type ProviderQuota, type ProviderQuotaWindow, type ProviderQuotaCreditsUsd, type QuotaUnknownReason } from "../providers/quota-types";
+import { remainingPercentFromUsed } from "../providers/quota-unified/types";
 import { projectCircuitState } from "./account-next-actions";
 import { terminalSafeText } from "./runtime-api";
 import type { AccountRow, FamilyRows } from "./account-api";
@@ -146,7 +147,8 @@ export function apiKeyQuotaText(row: AccountRow): string {
   if (!quota) return unknown ? `${mode}: ${unknown.slice(2)}${read}` : `${mode}: not measured${read}`;
   const parts: string[] = [];
   for (const [label, percent] of [["5h", quota.fiveHourPercent], ["wk", quota.weeklyPercent], ["mo", quota.monthlyPercent]] as const) {
-    if (percent !== undefined) parts.push(`${label} ${percent}%`);
+    const left = remainingPercentFromUsed(percent);
+    if (left !== null) parts.push(`${label} ${left}% left`);
   }
   for (const window of quota.customWindows ?? []) {
     // Labels are upstream text: keep terminal controls out of the human table.
@@ -155,7 +157,8 @@ export function apiKeyQuotaText(row: AccountRow): string {
     // provider keeps the dev-era text byte for byte.
     const resetAt = window.displayLabel === undefined || window.resetAt === undefined ? undefined : new Date(window.resetAt);
     const reset = resetAt && Number.isFinite(resetAt.getTime()) ? `; resets ${resetAt.toISOString()}` : "";
-    parts.push(`${label} ${window.percent}%${window.rejected ? " (rejected)" : ""}${reset}`);
+    const left = remainingPercentFromUsed(window.percent);
+    parts.push(`${label} ${left ?? "?"}% left${window.rejected ? " (rejected)" : ""}${reset}`);
   }
   for (const window of quota.unknownBudgetWindows ?? []) {
     const resetAt = window.resetAt === undefined ? undefined : new Date(window.resetAt);
@@ -164,8 +167,17 @@ export function apiKeyQuotaText(row: AccountRow): string {
   }
   if (quota.creditsUsd) {
     const c = quota.creditsUsd;
-    parts.push(`USD ${c.used}/${c.unlimited ? "unlimited" : c.limit} used; ${c.remaining} remaining (${c.percent}%)`);
+    if (c.unlimited) {
+      parts.push("USD unlimited");
+    } else {
+      const left = remainingPercentFromUsed(c.percent);
+      parts.push(`USD ${c.remaining}/${c.limit} left (${left ?? "?"}% left)`);
+    }
   }
-  if (quota.kiroCreditsUsed !== undefined || quota.kiroCreditsLimit !== undefined) parts.push(`credits ${quota.kiroCreditsUsed ?? "?"}/${quota.kiroCreditsLimit ?? "?"}`);
+  if (quota.kiroCreditsUsed !== undefined && quota.kiroCreditsLimit !== undefined) {
+    parts.push(`credits ${Math.max(0, quota.kiroCreditsLimit - quota.kiroCreditsUsed)}/${quota.kiroCreditsLimit} left`);
+  } else if (quota.kiroCreditsUsed !== undefined || quota.kiroCreditsLimit !== undefined) {
+    parts.push(`credits ?/${quota.kiroCreditsLimit ?? "?"} left`);
+  }
   return `${mode}: ${parts.join("; ") || "not measured"}${read}`;
 }

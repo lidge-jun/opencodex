@@ -2,7 +2,7 @@ import { getProviderRegistryEntry, providerMatchesRegistryTransport } from "./re
 import type { OcxConfig } from "../types";
 
 export const ZAI_PROVIDER_ID = "zai";
-export const ZAI_RESPONSES_DEFAULT_VERSION = 1;
+const ZAI_RESPONSES_DEFAULT_VERSION = 1;
 
 /** Persist the Responses destination the router already applies to the `zai` row. */
 export function migrateZaiResponsesDefault(config: OcxConfig): boolean {

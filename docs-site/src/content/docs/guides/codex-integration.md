@@ -523,7 +523,7 @@ in another directory and resolves `~/` against your user home on macOS and Linux
 
 If the Codex home exists but Codex has not written `config.toml` yet (for example a fresh Desktop install
 that was never signed in to OpenAI), opencodex creates an empty `config.toml` there and continues. If
-the home directory itself does not exist, start Codex once so it creates it, or set `CODEX_HOME`.
+the home directory itself does not exist, start Codex once so it creates it, or set `CODEX_HOME`. Codex cannot load a `config.toml` that is not UTF-8 text, and OpenCodex leaves it as it is so its characters are not damaged. Save it as UTF-8, then run `ocx sync`.
 
 Codex can keep SQLite-backed thread state in a separate directory. OpenCodex history operations use
 the same precedence as Codex: root `sqlite_home` in `config.toml`, then `CODEX_SQLITE_HOME`, then the

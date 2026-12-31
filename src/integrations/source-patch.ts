@@ -16,7 +16,7 @@ import { patchTomlTablesSource } from "./toml-source";
 
 type Path = readonly string[];
 
-export interface SourcePatch {
+interface SourcePatch {
   format: TargetFormat;
   jsonc?: boolean;
   /** Null when the file does not exist. */

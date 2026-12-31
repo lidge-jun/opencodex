@@ -2,7 +2,7 @@ import { jsonResponse } from "../auth-cors";
 import { jevDecisionEndpointUrl } from "../../combos/jev-decision-contract";
 import type { ManagementContext } from "./context";
 import { readManagementJsonBody, rethrowManagementBodyTooLarge } from "./body";
-import { isPlainRecord } from "./shared";
+import { isPlainRecord } from "./request-input";
 import { systemOneEndpoint, uniqueDiscoveryCandidates, type DiscoveryModelRow } from "./decision-discovery";
 
 const PROBE_TASK = "Verify the configured decision method with a two-option probe.";

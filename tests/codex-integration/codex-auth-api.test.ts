@@ -54,7 +54,7 @@ import {
   resolveCodexAccountForThread,
 } from "../../src/codex/routing";
 import { pinnedCodexAccountId, setCodexAccountPin } from "../../src/codex/account-priority";
-import { clearPoolRotationState } from "../../src/codex/pool-rotation";
+import { clearPoolRotationState } from "../../src/oauth/pool-kernel";
 import {
   clearCodexWebSocketRegistry,
   getTrackedCodexWebSocketCountForAccount,

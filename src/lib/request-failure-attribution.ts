@@ -97,7 +97,7 @@ export function deriveRequestFailureCause(facts: RequestFailureFacts): RequestFa
   return "transport-ambiguous";
 }
 
-export interface RequestFailureAttribution {
+interface RequestFailureAttribution {
   stage: RequestFailureStage;
   cause?: RequestFailureCause;
 }

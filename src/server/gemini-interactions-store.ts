@@ -17,13 +17,13 @@ import type { RetainedStoreSnapshot } from "../lib/app-owned-memory";
 
 export const KEYLESS_INTERACTION_OWNER = "loopback";
 export const INTERACTION_TTL_MS = 24 * 60 * 60 * 1_000;
-export const MAX_STORED_INTERACTIONS = 1_000;
+const MAX_STORED_INTERACTIONS = 1_000;
 export const MAX_INTERACTION_STORE_BYTES = 64 * 1024 * 1024;
 export const MAX_OWNER_INTERACTIONS = 200;
 export const MAX_OWNER_INTERACTION_BYTES = 16 * 1024 * 1024;
 export const MAX_INTERACTION_BYTES = 8 * 1024 * 1024;
 
-export interface StoredInteraction {
+interface StoredInteraction {
   id: string;
   owner: string;
   /** Chat messages that continue the conversation (no system role). */

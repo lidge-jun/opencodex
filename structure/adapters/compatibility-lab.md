@@ -3,7 +3,7 @@
 ## Core isolation and synchronous activation
 
 The protected core request-path files carry no load-time import chain into Lab runtime code:
-the guard in `tests/lab/core-lab-boundary.test.ts` walks static imports, side-effect imports,
+the guard in tests/lab/core-lab-boundary.test.ts walks static imports, side-effect imports,
 and re-exports transitively from the guard-owned `PROTECTED` list and prints the offending
 chain on failure. A dynamic `import()` is a deferred edge the walk deliberately does not
 follow, because lazy loading behind a namespace or activation check is the sanctioned remedy —
@@ -22,7 +22,7 @@ guard test.
 
 CL-03 live-route evidence is generated only for an exact `RouteSubjectV1` and remains separate from protocol-conformance and task-effectiveness evidence.
 
-`src/routing/compatibility/version.ts` computes the implementation identity from the generated compatibility manifest. Source and npm runs read the prepared manifest from disk; `scripts/build-standalone.ts` requires and validates it and embeds it in the compiled executable. Missing or invalid source manifests fail closed, and invalid standalone build inputs fail the build. `tests/ci-workflows/standalone-compatibility-version.test.ts` checks the identity outside the checkout.
+`src/routing/compatibility/version.ts` computes the implementation identity from the generated compatibility manifest. Source and npm runs read the prepared manifest from disk; `scripts/build-standalone.ts` requires and validates it and embeds it in the compiled executable. Missing or invalid source manifests fail closed, and invalid standalone build inputs fail the build. tests/ci-workflows/standalone-compatibility-version.test.ts checks the identity outside the checkout.
 
 The live runner fails closed before destination resolution unless the selected scenario is applicable and every route precondition, including explicit `lab_run_approval`, is satisfied. Destination resolution is bounded by the CL-03 connect timeout, policy-checks every resolved address, freezes the approved address set, and fingerprints only the immutable destination snapshot. Raw URLs and resolved addresses are not persisted as Lab evidence.
 
@@ -134,32 +134,6 @@ Live projection preserves the frozen `RouteSubjectV1` schema. Claim-gated scenar
 
 The two machine-readable Live V1 authority copies are required to be byte-identical. Runtime loading fails closed on byte drift before parsing. Scenario limits use `perArtifactBytes` as the single per-artifact execution-limit key; the artifact policy retains its independent per-artifact policy ceiling.
 
-## CL-07 producer supervision
-
-An isolated fabric producer child is supervised through process exit, not through
-its protocol stream: a parsed `result` line is stored, never settled, so an
-executor cannot end its supervision early and keep mutating its scratch tree.
-Protocol `error` lines, stream failures, and expired budgets latch a kill reason,
-SIGKILL the child, and settle only at the run's decision point — so scratch
-cleanup can never race a live producer. `exit` is the authoritative end of the
-budget window: an already-met deadline still applies, otherwise both budget
-timers are disarmed, and protocol bytes drained afterwards are judged at the
-exit timestamp. A stored result is accepted only on a clean `code 0` exit
-observed at `close`; a nonzero or signaled exit is a harness failure, and a
-latched failure always wins settlement. `close` also waits for the child's
-stdio, so after `exit` a bounded drain (`EXIT_DRAIN_MS`) lets in-flight protocol
-data arrive; if `close` never follows, the run is rejected as an inconclusive
-harness failure — a held-open pipe may mean a descendant escaped supervision or
-simply that drainage stalled, so the result cannot be trusted and its scratch
-cannot be cleaned while reporting success under a possibly-live process.
-Rejections that could not observe `close` — a kill that produced neither `exit`
-nor `close`, and any `exit` whose `close` never arrived — carry the deferred-
-cleanup contract of an unconfirmed kill: the executor retains scratch and emits a fixed
-manual-review warning without writing into producer-controlled paths. Later task creation
-never sweeps these trees. Marker age and inherited-pipe closure are not termination leases.
-After independently confirming all producer/descendant processes stopped, the operator may
-review and remove the exact retained tree; parent exit does not grant automatic cleanup.
-
 ## Scope guard
 
 CL-03 does not expose a management CLI/API or UI. Those surfaces remain CL-04+ work. Production request routing must not synchronously trigger Compatibility Lab probing or rebuild Lab evidence.
@@ -187,7 +161,7 @@ transaction, this build still refuses to run beside such a directory whose owner
 within the seven-day ceiling, or which is ownerless and less than a day old, and fails closed when
 that path is not a directory. It never creates, moves or removes that directory. It removes
 older builds' UUID-named detached copies while preserving a live older holder.
-`tests/lab/lab-community-mutation-lock.test.ts`
+tests/lab/lab-community-mutation-lock.test.ts
 covers cross-process refusal, release on crash, and that acquire and release never rename or
 remove the canonical lock path.
 

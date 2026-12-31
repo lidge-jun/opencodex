@@ -16,24 +16,11 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import {
-  REMOTE_WORKSPACE_DYNAMIC_TOOLS,
-  REMOTE_WORKSPACE_MAX_TOOL_RESULT_BYTES,
-  REMOTE_WORKSPACE_TOOL_NAMESPACE,
-  EncryptedRemoteWorkspaceExecutorEndpoint,
-  EncryptedRemoteWorkspaceTransport,
-  RemoteControlClientHandshake,
-  RemoteWorkspaceCoordinator,
-  RemoteWorkspaceExecutor,
-  acceptRemoteControlClientHello,
-  generateRemoteControlIdentityKeyPair,
-  remoteWorkspaceThreadStartParams,
-  type AppServerDynamicToolRequest,
-  type RemoteWorkspaceCommandRunner,
-  type RemoteWorkspaceExecutionRequest,
-  type RemoteWorkspaceToolResult,
-  type RemoteWorkspaceTransport,
-} from "../../src/remote-control";
+import { REMOTE_WORKSPACE_DYNAMIC_TOOLS, REMOTE_WORKSPACE_MAX_TOOL_RESULT_BYTES, REMOTE_WORKSPACE_TOOL_NAMESPACE, type RemoteWorkspaceToolResult } from "../../src/remote-control/workspace-tools";
+import { EncryptedRemoteWorkspaceExecutorEndpoint, EncryptedRemoteWorkspaceTransport } from "../../src/remote-control/workspace-rpc";
+import { RemoteControlClientHandshake, acceptRemoteControlClientHello, generateRemoteControlIdentityKeyPair } from "../../src/remote-control/crypto";
+import { RemoteWorkspaceCoordinator, remoteWorkspaceThreadStartParams, type AppServerDynamicToolRequest, type RemoteWorkspaceTransport } from "../../src/remote-control/workspace-coordinator";
+import { RemoteWorkspaceExecutor, type RemoteWorkspaceCommandRunner, type RemoteWorkspaceExecutionRequest } from "../../src/remote-control/workspace-executor";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { repoPath } from "../helpers/repo-root";
 

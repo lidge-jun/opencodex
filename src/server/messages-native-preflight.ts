@@ -6,7 +6,7 @@ import { httpStatusFromTerminalError } from "../lib/errors";
 import { redactSecretString } from "../lib/redact";
 import { sseFieldValue } from "../lib/sse-decoder";
 import type { TranslatorBudget } from "../lib/translator-budget";
-import { anthropicUsageToOcx } from "./messages-shared";
+import { anthropicUsageToOcx } from "./messages-sse-inspection";
 import type { RequestLogContext } from "./request-log";
 import { BoundedSseFrameBuffer, MAX_CLIENT_SSE_FRAME_BYTES, SseFrameCountLimitError, SseFrameTooLargeError } from "./sse-frame-buffer";
 import { UNDECLARED_TOOL_CALL_ERROR_CODE } from "./responses-undeclared-tool-guard";

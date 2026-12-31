@@ -1,6 +1,6 @@
 import { carryPacedStream, isPacedStream, PACED_READ_AHEAD_BYTES } from "../lib/paced-stream";
 
-export const MAX_INSPECTION_READ_AHEAD_BYTES = 32 * 1024 * 1024;
+const MAX_INSPECTION_READ_AHEAD_BYTES = 32 * 1024 * 1024;
 
 /**
  * Relay a body in slices of at most `maxChunkBytes`, reading the source only when the last slice was taken.
@@ -36,7 +36,7 @@ export function sliceChunks(source: ReadableStream<Uint8Array>, maxChunkBytes: n
   }, { highWaterMark: 0 });
 }
 
-export interface InspectionTeeOptions {
+interface InspectionTeeOptions {
   /** Release pacing so the inspection owner's existing bounded drain can run. */
   clientGoneSignal?: AbortSignal;
   /** Internal test seam; callers must not take this value from upstream data. */

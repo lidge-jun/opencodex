@@ -87,7 +87,7 @@ export function readConfigGenerationInTransaction(database: Database): ConfigGen
   return { value: Number(row.value) };
 }
 
-export function bumpConfigGenerationInTransaction(
+function bumpConfigGenerationInTransaction(
   database: Database,
   expected: ConfigGeneration,
 ): ConfigGenerationBump {

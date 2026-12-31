@@ -4,7 +4,7 @@ import type { UnifiedIntegrationState } from "../../../../src/integrations/unifi
 import { useDataSurface } from "../../data-surface";
 import { DataSurfaceSkeleton } from "../../components/data-surface";
 import { StatusPill, type StatusPillTone } from "../../components/shared/StatusPill";
-import { useT, type TKey } from "../../i18n/shared";
+import { useT, type TKey } from "../../i18n/translation-context";
 import { Notice } from "../../ui";
 import {
   loadGatewayClients,
@@ -36,6 +36,7 @@ const NOTE_KEYS: Record<GatewayNoteCode, TKey | null> = {
   "no-google-sign-in": "gatewayClients.noteNoGoogleSignIn",
   "agy-follows-app": "gatewayClients.noteAgyFollowsApp",
   "settings-not-json": "gatewayClients.noteSettingsNotJson",
+  "settings-not-utf8": "gatewayClients.noteSettingsNotUtf8",
   "settings-not-object": "gatewayClients.noteSettingsNotObject",
   "no-restore-record": "gatewayClients.noteNoRestoreRecord",
   "agy-version": "gatewayClients.noteAgyVersion",

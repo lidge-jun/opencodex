@@ -19,10 +19,10 @@ import { macosTarget } from "./targets";
 // A macOS bundle path is POSIX on every host this module is tested or compiled on.
 const { basename, dirname, join } = posix;
 
-export const MAC_BUNDLE_ID = "com.opencodex.desktop";
-export const MAC_EXECUTABLE = "opencodex-desktop";
-export const STAGE_PREFIX = ".ocx-desktop-update-";
-export const STAGE_PATTERN = /^\.ocx-desktop-update-[0-9a-f]{32}$/;
+const MAC_BUNDLE_ID = "com.opencodex.desktop";
+const MAC_EXECUTABLE = "opencodex-desktop";
+const STAGE_PREFIX = ".ocx-desktop-update-";
+const STAGE_PATTERN = /^\.ocx-desktop-update-[0-9a-f]{32}$/;
 export const JOURNAL = "transaction.json";
 export const JOURNAL_SCHEMA = "ocx.desktop.update-transaction/1";
 const STAGED_APP = "OpenCodex.app";
@@ -35,7 +35,7 @@ export interface MacDesktopInstall {
   desktopExe: string;
 }
 
-export interface MacInstallProbe {
+interface MacInstallProbe {
   platform?: NodeJS.Platform;
   standalone?: boolean;
   execPath?: string;

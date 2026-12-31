@@ -2,11 +2,8 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  createKiroAdapter as createKiroAdapterProduction,
-  isRetryableKiroStreamCatchError,
-  parseKiroStream,
-} from "../../../src/adapters/kiro";
+import { createKiroAdapter as createKiroAdapterProduction } from "../../../src/adapters/kiro/adapter";
+import { isRetryableKiroStreamCatchError, parseKiroStream } from "../../../src/adapters/kiro/stream";
 import {
   KIRO_COMPLETION_RETRY_MESSAGE,
   KIRO_COMPLETION_TOOL_NAME,

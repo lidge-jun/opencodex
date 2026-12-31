@@ -3,7 +3,7 @@ import { validResetAtToMs } from "./quota-types";
 export type MainHardLockWindowKind = "short" | "long";
 export type MainHardLockWindowPeriod = "short" | "weekly" | "monthly";
 
-export interface MainHardLockOverrideEntry {
+interface MainHardLockOverrideEntry {
   window: MainHardLockWindowKind;
   identityKey: string;
   /** Unix ms. Absent when the window's reset was unknown at unlock time. */
@@ -30,14 +30,14 @@ interface StoredOverride {
 const HOUR_MS = 60 * 60_000;
 const DAY_MS = 24 * HOUR_MS;
 /** A hand-off bound for any single unlock; real ones end at their reset long before this. */
-export const MAIN_HARD_LOCK_OVERRIDE_MAX_MS = 31 * DAY_MS;
+const MAIN_HARD_LOCK_OVERRIDE_MAX_MS = 31 * DAY_MS;
 const MAX_LIVE = 4;
 const MAX_TERMINATED = 16;
 
 const overrides = new Map<string, StoredOverride>();
 
 /** Seconds below 1e10, otherwise milliseconds; the same rule the lock uses for reset times. */
-export function mainHardLockResetMs(value: number | undefined): number | undefined {
+function mainHardLockResetMs(value: number | undefined): number | undefined {
   const milliseconds = validResetAtToMs(value);
   return milliseconds !== undefined && milliseconds > 0 ? milliseconds : undefined;
 }
@@ -46,7 +46,7 @@ export function mainHardLockResetMs(value: number | undefined): number | undefin
  * The shortest length the window can have, so every bound derived from it ends an unlock early
  * rather than late: 5 h (or the declared short window), 7 days, 28 days for a monthly window.
  */
-export function mainHardLockWindowMinLengthMs(period: MainHardLockWindowPeriod, shortWindowSeconds?: number): number {
+function mainHardLockWindowMinLengthMs(period: MainHardLockWindowPeriod, shortWindowSeconds?: number): number {
   if (period === "short") {
     return typeof shortWindowSeconds === "number" && Number.isFinite(shortWindowSeconds) && shortWindowSeconds > 0
       ? shortWindowSeconds * 1000 : 5 * HOUR_MS;
@@ -173,7 +173,7 @@ export function activeMainHardLockOverrides(
     });
 }
 
-export interface MainHardLockUnlockWindowInput {
+interface MainHardLockUnlockWindowInput {
   kind: MainHardLockWindowKind;
   period: MainHardLockWindowPeriod;
   /** Unix seconds or ms; absent when the reading carries no reset. */

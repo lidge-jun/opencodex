@@ -3,7 +3,7 @@ import { canDisconnectClient, fileClientState } from "../../../../src/integratio
 import { useDataSurface } from "../../data-surface";
 import { DataSurfaceSkeleton } from "../../components/data-surface";
 import { navigateHash } from "../../hash-routing";
-import { useI18n, useT } from "../../i18n/shared";
+import { useI18n, useT } from "../../i18n/translation-context";
 import { Notice, Switch, type NoticeTone } from "../../ui";
 import ClientMark from "../../components/ClientMark";
 import { InlineEmptyState, RetryNotice } from "../../components/shared/FeedbackBanner";

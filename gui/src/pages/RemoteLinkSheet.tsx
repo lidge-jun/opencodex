@@ -7,9 +7,9 @@ import {
 } from "../remote-link-api";
 import { IconLink, IconRefresh, IconX } from "../icons";
 import { Trans } from "../i18n/provider";
-import { type TKey, useT } from "../i18n/shared";
+import { type TKey, useT } from "../i18n/translation-context";
 import { Button } from "@/components/ui-v2/button";
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/class-names";
 import { Banner, IconButton } from "../components/v2-startup/primitives";
 import { SheetSteps } from "../components/v2-startup/remote-link-parts";
 import { Switch } from "../ui";

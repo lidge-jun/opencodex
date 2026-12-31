@@ -16,7 +16,7 @@ export const AUTO_CONTEXT_FLOOR = 200_000;
 export const AUTO_COMPACT_WINDOW_DEFAULT = 829_800;
 
 /** The floor is fixed on purpose: a custom compact window must not re-admit a 372k route. */
-export function isLongContextWindow(window: number | undefined): boolean {
+function isLongContextWindow(window: number | undefined): boolean {
   if (typeof window !== "number" || window <= 0) return false;
   return window >= ONE_MILLION || (window > AUTO_CONTEXT_FLOOR && window >= AUTO_COMPACT_WINDOW_DEFAULT);
 }

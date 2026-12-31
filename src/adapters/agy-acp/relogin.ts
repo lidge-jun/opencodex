@@ -145,7 +145,7 @@ function commitRelogin(
   }, config);
 }
 
-export interface ReloginOptions {
+interface ReloginOptions {
   config: string;
   root: string;
   /** The reservation of the dashboard request that opened this Terminal. */

@@ -8,7 +8,7 @@ import {
   buildCatalogEntries,
   mergeCatalogEntriesForSync,
   mergeCatalogModelsWithNativeRecovery,
-} from "../../src/codex/catalog/sync";
+} from "../../src/codex/catalog/build-entries";
 import { CODEX_NATIVE_ALIAS_CATALOG_KIND } from "../../src/codex/catalog/kinds";
 
 function aliasModel(slug: string): CatalogModel {

@@ -54,14 +54,14 @@ export function localControlSocketWanted(config: Pick<OcxConfig, "hostname">): b
   return localControlSocketSupported() && !isLoopbackHostname(config.hostname ?? "127.0.0.1");
 }
 
-export interface LocalControlStartContext<T> {
+interface LocalControlStartContext<T> {
   config: OcxConfig;
   publicPort: number;
   dispatch: (req: Request, server: Server<T>) => Promise<Response>;
   configDir?: string;
 }
 
-export interface LocalControlListener<T> {
+interface LocalControlListener<T> {
   ownsListener(server: Server<T>): boolean;
   socketPath(): string | null;
   start(ctx: LocalControlStartContext<T>): void;

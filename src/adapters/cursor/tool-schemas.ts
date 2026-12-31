@@ -170,7 +170,7 @@ function shellBridgeArgNormalizeSchema(tool: OcxTool): unknown {
 }
 
 /** Required command payload keys for a shell bridge tool, derived from the advertised schema when present. */
-export function shellBridgeRequiredCommandKeys(
+function shellBridgeRequiredCommandKeys(
   toolName: string,
   schema?: unknown,
 ): readonly ("cmd" | "command")[] {

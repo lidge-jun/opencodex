@@ -54,7 +54,7 @@ export interface XaiVideoSubmitRequest {
   referenceImages?: string[];
 }
 
-export interface XaiVideoSubmitResult {
+interface XaiVideoSubmitResult {
   requestId: string;
 }
 

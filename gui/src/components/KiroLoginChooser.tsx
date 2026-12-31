@@ -1,5 +1,5 @@
-import { useT } from "../i18n/shared";
-import type { KiroDeviceMethod } from "../kiro-device-login-helpers";
+import { useT } from "../i18n/translation-context";
+import type { KiroDeviceMethod } from "../kiro-device-authorization";
 
 export default function KiroLoginChooser({ disabled, onCli, onMethod }: {
   disabled: boolean;

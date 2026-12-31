@@ -12,7 +12,6 @@ import {
   findStepCliBinary,
   stepCliSessionDir,
   STEP_CLI_PROFILE,
-  type StepCliProfile,
 } from "./profiles";
 import {
   encodeStepFrame,
@@ -26,7 +25,7 @@ import {
   type StepFrame,
 } from "./stdio-frames";
 
-export type StepSpawnFn = (command: string, args: readonly string[], options: SpawnOptions) => ChildProcess;
+type StepSpawnFn = (command: string, args: readonly string[], options: SpawnOptions) => ChildProcess;
 
 /** Capabilities this route cannot work without. */
 const REQUIRED_CAPABILITIES = ["streaming-input", "sdk-tools"] as const;
@@ -760,6 +759,3 @@ export function stepCliProcessEnvironment(openCodexHome: string): { env: Record<
   const sessions = stepCliSessionDir(openCodexHome);
   return { env: buildStepCliEnv(openCodexHome), cwd: dirname(sessions) };
 }
-
-export { buildStepCliEnv } from "./env";
-export type { StepCliProfile };

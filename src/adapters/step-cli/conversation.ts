@@ -5,7 +5,7 @@ import type { IncomingMeta } from "../base";
 /** Conversation identity and turn ordering. */
 
 /** Identify the conversation this request belongs to. */
-export function conversationHandle(parsed: OcxParsedRequest, incoming: IncomingMeta): string | undefined {
+function conversationHandle(parsed: OcxParsedRequest, incoming: IncomingMeta): string | undefined {
   const own = incoming.headers.get("thread-id")?.trim() || parsed._codexOwnThreadId?.trim();
   if (own) return `own:${own}`;
   const affinity =
@@ -46,7 +46,7 @@ export function ownedConversationHandle(
 }
 
 /** How many turns may queue behind one conversation before a caller is told to retry. */
-export const MAX_QUEUED_TURNS = 2;
+const MAX_QUEUED_TURNS = 2;
 
 /** Hard ceiling on waiting for a terminal event from the CLI. */
 

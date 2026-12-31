@@ -33,7 +33,7 @@ interface CodexRestoreRecord {
 }
 
 /** What a restore finds of an earlier one that did not finish. */
-export interface UnfinishedCodexRestore {
+interface UnfinishedCodexRestore {
   /** The generated profile is already gone, or the file is not the one the earlier restore found. */
   keepProfile: boolean;
   providerTable: string | null;

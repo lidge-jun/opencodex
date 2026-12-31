@@ -14,7 +14,7 @@ import { siblingOfLivePort } from "../codex/sibling-start";
 import { PERSISTENT_REASONING_EFFORT } from "../reasoning-effort";
 import { clientWriteRefusal } from "../features/kill-switches";
 
-export interface ClaudeAgentDef {
+interface ClaudeAgentDef {
   file: string;
   name: string;
   model: string;
@@ -42,7 +42,7 @@ function pickerDefaultModel(configDir: string): string | null {
   }
 }
 
-export function buildClaudeAgentDefs(
+function buildClaudeAgentDefs(
   config: OcxConfig,
   windows: Record<string, number>,
   configDir = claudeConfigDir(),

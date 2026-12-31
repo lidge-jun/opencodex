@@ -11,11 +11,6 @@ import type {
 } from "../constants";
 import type { FailureClassification } from "../conformance/types";
 
-export interface LabProducer {
-  name: string;
-  version: string;
-}
-
 export interface ProtocolSubjectV1 {
   subjectSchemaVersion: 1;
   subjectKind: "protocol";
@@ -80,7 +75,7 @@ export interface ArtifactRefV1 {
   artifactClass: ArtifactClass;
 }
 
-export interface AssertionRecordV1 {
+interface AssertionRecordV1 {
   id: string;
   operator: string;
   required: boolean;
@@ -97,7 +92,7 @@ export interface FailureRecordV1 {
   attribution: "opencodex" | "route" | "environment" | "harness";
 }
 
-export interface LabEventBase {
+interface LabEventBase {
   schemaVersion: number;
   eventId: string;
   eventKind: LabEventKind;

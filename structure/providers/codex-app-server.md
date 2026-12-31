@@ -199,9 +199,9 @@ or shutdown interrupts the turn, reaps its process tree and removes its workspac
 - `ocx account codex-app-server` (`src/cli/account-acp-profiles.ts`) drives all three routes. It offers no
   rotation or failover action: `use` takes one name and always sends `selectionMode: "manual"`.
 
-Tests: `tests/adapters/codex-app-server-profiles.test.ts`,
-`tests/adapters/codex-app-server-usage.test.ts`,
-`tests/adapters/codex-app-server-adapter.test.ts`,
-`tests/adapters/codex-app-server-native-inputs.test.ts`,
-`tests/adapters/codex-app-server-dynamic-tools.test.ts`, and
-`tests/adapters/codex-app-server-wiring.test.ts`.
+Tests: tests/adapters/codex-app-server-profiles.test.ts,
+tests/adapters/codex-app-server-usage.test.ts,
+tests/adapters/codex-app-server-adapter.test.ts,
+tests/adapters/codex-app-server-native-inputs.test.ts,
+tests/adapters/codex-app-server-dynamic-tools.test.ts, and
+tests/adapters/codex-app-server-wiring.test.ts.

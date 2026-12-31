@@ -25,7 +25,7 @@ fields against disk (`RESERVE_CAPABILITY_KEYS` in `src/config/live-reconcile.ts`
 process wrote survives an unrelated live save even when the live config and its baseline both omit it. After the marker exists an absent value means off, so deleting the field cannot
 reinstate inheritance. Enabling the capability manufactures no permission: the credential-bound upstream
 Reserve check (`src/codex/reserve-availability.ts`) still decides each request.
-`tests/config/reserve-capability-migration.test.ts` covers the combinations, the writers and the route.
+tests/config/reserve-capability-migration.test.ts covers the combinations, the writers and the route.
 
 The request-side contract (credential-bound authorization, the refusal for an unopted `gpt-reserve`,
 helper restrictions) is in [OpenAI tiers](providers/openai-tiers.md); the catalog row is in

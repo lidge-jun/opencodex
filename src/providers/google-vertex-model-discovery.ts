@@ -53,7 +53,7 @@ function vertexDiscoveryOrigin(value: string): string | undefined {
 }
 
 /** Time budget for one Vertex discovery: ADC token resolution, then every follow-up page. */
-export const VERTEX_DISCOVERY_TIMEOUT_MS = 8_000;
+const VERTEX_DISCOVERY_TIMEOUT_MS = 8_000;
 /** Request ceiling for one listing, first page included (pageSize=300, so 1,500 rows). */
 export const VERTEX_DISCOVERY_MAX_PAGES = 5;
 const VERTEX_PAGE_TOKEN_MAX_LENGTH = 4_096;
@@ -73,7 +73,7 @@ const VERTEX_NO_FUNCTION_CALLING_MODELS = new Set([
 const VERTEX_IMAGE_OUTPUT_SKU = /-image(?:-|$)/i;
 
 /** Whether a discovered Vertex publisher model can run a client's function-calling loop. */
-export function vertexModelSupportsFunctionCalling(modelId: string): boolean {
+function vertexModelSupportsFunctionCalling(modelId: string): boolean {
   const lower = modelId.toLowerCase();
   return !VERTEX_NO_FUNCTION_CALLING_MODELS.has(lower) && !VERTEX_IMAGE_OUTPUT_SKU.test(lower);
 }
@@ -103,7 +103,7 @@ function isExplicitKeyReference(value: string | undefined): value is string {
  * `usableResolvedApiKey` (routed-config): a `gcp-sa:` marker passes through verbatim; anything else
  * is resolved (`keychain:` / `$ENV`) and a blank result counts as no key.
  */
-export type VertexDiscoveryCredential =
+type VertexDiscoveryCredential =
   | { kind: "api-key"; key: string | undefined; ambient?: true }
   | { kind: "adc"; marker?: string };
 
@@ -152,7 +152,7 @@ export function captureVertexDiscoveryCredentialIdentity(provider: OcxProviderCo
 }
 
 /** Whether a Vertex provider row authenticates discovery with an API key rather than GCP ADC. */
-export function usesVertexApiKeyForDiscovery(provider: OcxProviderConfig): boolean {
+function usesVertexApiKeyForDiscovery(provider: OcxProviderConfig): boolean {
   return selectVertexDiscoveryCredential(provider).kind === "api-key";
 }
 
@@ -329,7 +329,7 @@ export function buildVertexProviderModelsRequest(
   return buildVertexModelsDiscoveryRequest(effectiveProvider, apiKey, headers, resolveUrl);
 }
 
-export type VertexPublisherModelListing =
+type VertexPublisherModelListing =
   | { ok: true; value: unknown }
   | { ok: false; reason: "incomplete"; diagnostic: string };
 
@@ -440,7 +440,7 @@ function vertexReasoningLadders(providerName: string, provider: OcxProviderConfi
  * Extracts and normalizes generative Gemini/Gemma model items from a Vertex AI
  * `/v1beta1/publishers/google/models` response payload (`{ publisherModels: [...] }`).
  */
-export function extractGoogleVertexModelItems(
+function extractGoogleVertexModelItems(
   value: unknown,
   maxModels: number,
   ladders?: ReasoningLadders,

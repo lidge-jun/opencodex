@@ -23,7 +23,7 @@ export interface AgyAcpPolicySignals {
   local?: boolean;
 }
 
-export interface AgyAcpPolicyRefusal {
+interface AgyAcpPolicyRefusal {
   status: 403;
   errorType: "permission_error";
   code: typeof AGY_ACP_INTERACTIVE_ONLY | typeof AGY_ACP_LOCAL_ONLY;
@@ -95,7 +95,7 @@ export function isUnattendedAgyAcpHttpTurn(headers: Headers, body?: unknown): bo
 }
 
 /** Whether this provider row serves only local, interactive turns. The process override wins. */
-export function agyAcpRestricted(provider: Pick<OcxProviderConfig, "restrictToLocalInteractive"> | undefined): boolean {
+function agyAcpRestricted(provider: Pick<OcxProviderConfig, "restrictToLocalInteractive"> | undefined): boolean {
   return AGY_ACP_DELEGATION === undefined ? provider?.restrictToLocalInteractive === true : !AGY_ACP_DELEGATION;
 }
 

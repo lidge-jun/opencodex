@@ -4,21 +4,14 @@ import type { CodeBuddyProfile } from "./profiles";
 const MAX_CONFIG_BYTES = 512 * 1024;
 const MAX_MODELS = 128;
 
-export type CodeBuddyModelsResult =
+type CodeBuddyModelsResult =
   | { ok: true; models: string[] }
   | { ok: false; error: "http" | "timeout" | "invalid_output" | "empty" | "too_large"; status?: number };
 
-export interface CodeBuddyConfigFetchDeps {
+interface CodeBuddyConfigFetchDeps {
   /** Test seam for the outbound request; defaults to global fetch. */
   fetch?: typeof fetch;
   timeoutMs?: number;
-}
-
-type CodeBuddyModelsFetcher = (profile: CodeBuddyProfile, apiKey: string) => CodeBuddyModelsResult | Promise<CodeBuddyModelsResult>;
-let codeBuddyModelsFetcherForTests: CodeBuddyModelsFetcher | null = null;
-
-export function setFetchCodeBuddyModelsForTests(next: CodeBuddyModelsFetcher | null): void {
-  codeBuddyModelsFetcherForTests = next;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -66,7 +59,7 @@ function declaredLengthExceeds(response: Response, cap: number): boolean {
 }
 
 /** Parse the key-scoped roster out of the product configuration envelope. */
-export function parseCodeBuddyConfigRoster(body: unknown): CodeBuddyModelsResult {
+function parseCodeBuddyConfigRoster(body: unknown): CodeBuddyModelsResult {
   if (!isPlainObject(body)) return { ok: false, error: "invalid_output" };
   const data = body.data;
   if (!isPlainObject(data)) return { ok: false, error: "invalid_output" };
@@ -101,7 +94,6 @@ export async function fetchCodeBuddyModels(
   apiKey: string,
   deps: CodeBuddyConfigFetchDeps = {},
 ): Promise<CodeBuddyModelsResult> {
-  if (codeBuddyModelsFetcherForTests) return codeBuddyModelsFetcherForTests(profile, apiKey);
   const url = `${profile.canonicalBaseUrl}/v3/config`;
   const headers: Record<string, string> = {
     "Accept": "application/json",

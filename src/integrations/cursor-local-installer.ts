@@ -26,7 +26,7 @@ const CACHE_TTL_FAILED_MS = 5 * 60_000;
 /** Channel segments for the builds Cursor ships; Windows uses the per-user installer. */
 const PLATFORMS = ["win32-x64-user", "win32-arm64-user", "darwin-x64", "darwin-arm64", "linux-x64", "linux-arm64"] as const;
 
-export type CursorLocalPlatform = (typeof PLATFORMS)[number];
+type CursorLocalPlatform = (typeof PLATFORMS)[number];
 
 export interface CursorLocalInstallerHint {
   /** Whether the channel advertised an installer the dashboard can name. */

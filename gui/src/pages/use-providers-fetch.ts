@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
-import type { TFn } from "../i18n/shared";
+import type { TFn } from "../i18n/translation-context";
 import { readJsonIfOk, readJsonOrThrow } from "../fetch-json";
 import { writeSessionListCache } from "../session-list-cache";
-import type { OAuthStatus, ProvidersConfig } from "./providers-shared";
+import type { OAuthStatus, ProvidersConfig } from "./provider-auth";
 export type ProvidersConfigRefreshResult = "applied" | "failed" | "superseded";
 
 export function useProvidersFetch({

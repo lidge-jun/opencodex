@@ -1,4 +1,4 @@
-import type { TFn } from "../i18n/shared";
+import type { TFn } from "../i18n/translation-context";
 import { autoSpeedName } from "./logs-speed-label";
 
 export interface ModelTitleTierOutcome {

@@ -12,7 +12,7 @@ import { act, createRef, useImperativeHandle, useLayoutEffect, useRef, useState,
 import type { Root } from "react-dom/client";
 import { en } from "../src/i18n/en";
 import { LanguageProvider } from "../src/i18n/provider";
-import { useT, type TFn } from "../src/i18n/shared";
+import { useT, type TFn } from "../src/i18n/translation-context";
 import ProviderAuthPanel from "../src/components/provider-workspace/ProviderAuthPanel";
 import ProviderDetails from "../src/components/provider-workspace/ProviderDetails";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -22,8 +22,8 @@ import type { WorkspaceItem } from "../src/provider-workspace/catalog";
 import { useProviderAccountPools, type Config as PoolHookConfig } from "../src/hooks/useProviderAccountPools";
 import { useProvidersOAuth } from "../src/pages/use-providers-oauth";
 import { useProvidersFetch } from "../src/pages/use-providers-fetch";
-import { buildAddModalAccountRows } from "../src/pages/providers-page-utils";
-import type { OAuthAccount, OAuthStatus, ProvidersConfig } from "../src/pages/providers-shared";
+import { buildAddModalAccountRows } from "../src/pages/provider-account-rows";
+import type { OAuthAccount, OAuthStatus, ProvidersConfig } from "../src/pages/provider-auth";
 import { oauthTosCopyKeys, oauthTosRisk } from "../src/oauth-tos-risk";
 
 type Recorded = { method: string; path: string; provider: string | null; body: Record<string, unknown> | null };

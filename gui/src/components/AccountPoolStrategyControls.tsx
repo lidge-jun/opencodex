@@ -1,4 +1,4 @@
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import {
   ACCOUNT_POOL_STRATEGIES,
   type AccountPoolStrategy,

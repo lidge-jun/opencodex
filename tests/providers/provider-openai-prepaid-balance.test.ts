@@ -299,7 +299,7 @@ describe("management API and CLI", () => {
     expect(lines).toHaveLength(2);
     expect(lines[0]).toMatch(/\(provider\) .*unknown/);
     seed(target, [creditsReport(API, 12.34)]);
-    expect(await row()).toContain("$12.34 / $20.00");
+    expect(await row()).toContain("$12.34 left");
   });
 
   test("the unavailable CLI line says UNKNOWN and never prints an amount", () => {

@@ -41,12 +41,8 @@ export interface TelemetryStatusSnapshot extends TelemetryConsentStatus {
 }
 
 /** How long the dashboard's preview may reuse a completed day's aggregate (the panel polls). */
-export const TELEMETRY_PREVIEW_CACHE_MS = 10 * 60 * 1000;
+const TELEMETRY_PREVIEW_CACHE_MS = 10 * 60 * 1000;
 let previewAggregateCache: { configDir: string; day: string; at: number; aggregate: DailyTelemetryAggregate } | null = null;
-
-export function resetTelemetryPreviewCacheForTests(): void {
-  previewAggregateCache = null;
-}
 
 async function previewAggregate(day: string, configDir: string, now: number, cache: boolean): Promise<DailyTelemetryAggregate> {
   const hit = previewAggregateCache;

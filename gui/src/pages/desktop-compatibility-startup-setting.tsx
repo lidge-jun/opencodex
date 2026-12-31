@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { Switch } from "../ui";
 import { setClientResourceData, useClientResource } from "../client-resource";
 import { createBoundedFetch, type BoundedFetch } from "../bounded-fetch";
@@ -96,10 +96,10 @@ export default function DesktopCompatibilityStartupSetting({ apiBase, active, au
       <legend>{t("desktopCompat.routedUnlock")}</legend>
       <InlineBanner tone="warn">{t("desktopCompat.routedRisk")}</InlineBanner>
       <label className="row"><input type="checkbox" checked={acknowledged} onChange={event => setAcknowledged(event.target.checked)} />{t("desktopCompat.acknowledge")}</label>
-      <div className="row" style={{ gap: "var(--space-2)" }}>
+      <div className="row" style={{ gap: "var(--space-2)", width: "100%", justifyContent: "flex-end", flexWrap: "wrap" }}>
+        <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setConfirmRouted(false); setAcknowledged(false); }}>{t("common.cancel")}</button>
         <button type="button" className="btn btn-primary btn-sm" disabled={!acknowledged || busy || !authorized}
           onClick={() => void run(true, true, routedOn && runtimeRetry === true)}>{t("desktopCompat.confirm")}</button>
-        <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setConfirmRouted(false); setAcknowledged(false); }}>{t("common.cancel")}</button>
       </div>
     </fieldset>}
     {(error || readError) && <InlineBanner tone="err" role="alert">{t(notSent ? "runtimeCompat.blocked" : "desktopCompat.error")} <code>{error ?? readError}</code></InlineBanner>}

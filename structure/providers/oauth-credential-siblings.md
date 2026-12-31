@@ -3,7 +3,7 @@
 `src/oauth/credential-siblings.ts` names the registry rows that sign in through another provider's
 login instead of owning one. Today that is only `kimi-responses`, which signs in through `kimi`: the
 registry's `oauthId !== id` rows, restated as a plain constant so the dashboard can import it, and pinned
-to the registry by `tests/oauth/oauth-credential-siblings.test.ts`. Other OAuth presets keep their own logins.
+to the registry by tests/oauth/oauth-credential-siblings.test.ts. Other OAuth presets keep their own logins.
 
 The auth store keeps one slot per login, and a sibling row never gets a slot of its own:
 
@@ -52,5 +52,5 @@ login refresh the accounts of every row on it.
 Its Accounts panel lists the owner's accounts, and every control there acts on the shared account (owner
 decision on #8087): the panel says so, and removing an account or pausing one (which stops the owner's
 Chat row from using it too) asks for confirmation that names the owner's row
-(`gui/src/hooks/useProviderAccountPools.ts`, `gui/tests/provider-shared-account-controls.test.tsx`).
+(`gui/src/hooks/useProviderAccountPools.ts`, gui/tests/provider-shared-account-controls.test.tsx).
 `ocx provider add kimi-responses` (local or `--live`) adds the row and points at `ocx login kimi`.

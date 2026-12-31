@@ -32,7 +32,7 @@ breakpoint lands on the last tool, which is often the appended Advisor; Anthropi
 `cache_control` on a deferred tool with a 400. When caching applies (`cacheRetention` is not
 `none` and the messages carry no external breakpoint), that Advisor carries the adapter's
 breakpoint, 1h under first-party default retention
-(`tests/claude-integration/claude-translated-advisor-tool.test.ts`). Native passthrough
+(tests/claude-integration/claude-translated-advisor-tool.test.ts). Native passthrough
 keeps the caller's declarations, and `src/adapters/anthropic/cache-retention.ts` only adds the 1h
 TTL to its unpinned breakpoints.
 

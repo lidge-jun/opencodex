@@ -25,7 +25,7 @@ import {
   resolveCodexAccountForThread,
   resolveCodexAccountForThreadDetailed,
 } from "../../src/codex/routing";
-import { clearPoolRotationState } from "../../src/codex/pool-rotation";
+import { clearPoolRotationState } from "../../src/oauth/pool-kernel";
 import { saveCodexAccountCredential } from "../../src/codex/account-store";
 import { clearAccountQuota, updateAccountQuota } from "../../src/codex/auth-api";
 import { handleResponses } from "../../src/server/responses";

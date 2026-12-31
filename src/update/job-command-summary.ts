@@ -1,13 +1,4 @@
-/**
- * Path-free summaries of updater command output.
- *
- * npm names its failures as fields. This module keeps only values that cannot carry a
- * filesystem path or an account name, and job.ts re-exports the summary for existing callers.
- */
 import { isKnownNpmErrorCode, isKnownPosixSyscall } from "./job-text";
-
-/** npm prints `npm ERR! code EACCES`; anchor on that position rather than scanning free text. */
-const NPM_CODE_RECORD = /^\s*npm\s+ERR!\s+code\s+([A-Z][A-Z0-9_]{2,})\s*$/gm;
 
 /**
  * npm's failure output is STRUCTURED, not prose: `npm error <field> <value>`, one field per
@@ -132,4 +123,3 @@ export function summarizeCommandOutput(
 
   return parts.join(" · ");
 }
-

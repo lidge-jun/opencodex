@@ -117,7 +117,7 @@ test("Test probes one account and Test all probes the provider; results land und
   expect(host.querySelectorAll('[data-probe-status="ok"]').length).toBe(2);
 });
 
-test("active future-reset full windows read Quota exhausted while missing-reset full windows read Window at 100% and past resets read Healthy", async () => {
+test("active future-reset full windows read Quota exhausted while missing-reset full windows read 0% left and past resets read Healthy", async () => {
   const future = Date.now() + 3_600_000;
   const past = Date.now() - 60_000;
   await render([
@@ -129,16 +129,17 @@ test("active future-reset full windows read Quota exhausted while missing-reset 
   const rows = host.querySelectorAll("tbody.aqt-group");
   expect(rows[0]?.getAttribute("data-flag")).toBe("quotaExhausted");
   expect(rows[0]?.querySelector(".aqt-flag")?.textContent).toBe("Quota exhausted");
-  expect(rows[0]?.querySelector(".aqt-flag")?.getAttribute("title")).toMatch(/^Weekly 100%, resets /);
+  expect(rows[0]?.querySelector(".aqt-flag")?.getAttribute("title")).toMatch(/^Weekly 0% left, resets /);
   expect(rows[0]?.querySelector(".pwi-auth-dot")?.className).toContain("pwi-auth-dot--warn");
 
   expect(rows[1]?.getAttribute("data-flag")).toBe("quotaExhausted");
   expect(rows[1]?.querySelector(".aqt-flag")?.textContent).toBe("Quota exhausted");
-  expect(rows[1]?.querySelector(".aqt-flag")?.getAttribute("title")).toMatch(/^5-hour 100%, resets /);
+  expect(rows[1]?.querySelector(".aqt-flag")?.getAttribute("title")).toMatch(/^5-hour 0% left, resets /);
 
   expect(rows[2]?.getAttribute("data-flag")).toBe("quotaFull");
-  expect(rows[2]?.querySelector(".aqt-flag")?.textContent).toBe("Window at 100%");
-  expect(rows[2]?.querySelector(".aqt-flag")?.getAttribute("title")).toBe("Weekly 100%");
+  expect(rows[2]?.querySelector(".aqt-flag")?.textContent).toBe("0% left");
+  expect(rows[2]?.querySelector(".aqt-flag")?.getAttribute("data-quota-status")).toBe("exhausted");
+  expect(rows[2]?.querySelector(".aqt-flag")?.getAttribute("title")).toBe("Weekly 0% left");
 
   expect(rows[3]?.getAttribute("data-flag")).toBe("ok");
   expect(rows[3]?.querySelector(".aqt-flag")?.textContent).toBe("Healthy");

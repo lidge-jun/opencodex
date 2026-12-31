@@ -1,14 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { RemoteWorkspaceHub } from "../../src/remote-control/workspace-hub";
-import {
-  RemoteWorkspaceSessionService,
-  type RemoteWorkspaceRuntimeFactory,
-  type RemoteWorkspaceRuntimeHandle,
-  type RemoteWorkspaceSessionEvent,
-  type RemoteWorkspaceSessionState,
-  type RemoteWorkspaceSessionStateStore,
-  type RemoteWorkspaceTransport,
-} from "../../src/remote-control";
+import { RemoteWorkspaceSessionService, type RemoteWorkspaceRuntimeFactory, type RemoteWorkspaceRuntimeHandle, type RemoteWorkspaceSessionEvent, type RemoteWorkspaceSessionState, type RemoteWorkspaceSessionStateStore } from "../../src/remote-control/workspace-sessions";
+import type { RemoteWorkspaceTransport } from "../../src/remote-control/workspace-coordinator";
 
 const DEVICE_ID = "11111111-1111-4111-8111-111111111111";
 const ROOT_ID = "22222222-2222-4222-8222-222222222222";

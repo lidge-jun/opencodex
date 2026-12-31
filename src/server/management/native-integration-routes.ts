@@ -62,7 +62,7 @@ export type NativeIntegrationClientId = "claude" | "grok" | "codex" | "claude-de
 
 type NativeDecisionContext = ManagementContext & { decisionProgress?: { desiredEnabled?: boolean } };
 
-export type NativeRefusalReason =
+type NativeRefusalReason =
   | "not_installed"
   | "orphaned_marker"
   | "home_mismatch"
@@ -87,17 +87,17 @@ interface NativeSafetyStatus {
   recovery?: NativeRecovery;
 }
 
-export interface NativeStatus extends Omit<NativeSafetyStatus, "state"> {
+interface NativeStatus extends Omit<NativeSafetyStatus, "state"> {
   state: IntegrationSafetyState;
   unifiedState: UnifiedIntegrationState;
   safetyState: IntegrationSafetyState;
 }
 
-export interface NativeStatusListEnvelope {
+interface NativeStatusListEnvelope {
   clients: NativeStatus[];
 }
 
-export interface NativeToggleEnvelope {
+interface NativeToggleEnvelope {
   ok: true;
   clientId: NativeIntegrationClientId;
   changed: boolean;
@@ -112,7 +112,7 @@ export interface NativeToggleEnvelope {
   connections?: "/api/connections";
 }
 
-export interface NativeRefusalEnvelope {
+interface NativeRefusalEnvelope {
   error: string;
   code: "native_integration_refused" | "native_integration_failed";
   clientId: NativeIntegrationClientId;
@@ -129,7 +129,7 @@ interface NativeConfigDiagnostic {
   cause: "SQLITE_NOTADB" | "SQLITE_CORRUPT" | "SQLITE_CANTOPEN" | "SQLITE_IOERR" | "EACCES" | "EPERM" | "ENOENT" | "EIO" | "unknown";
 }
 
-export type NativePostCommitRefusalEnvelope = Omit<NativeRefusalEnvelope, "desiredEnabled"> & {
+type NativePostCommitRefusalEnvelope = Omit<NativeRefusalEnvelope, "desiredEnabled"> & {
   desiredEnabled: boolean;
 };
 
@@ -203,7 +203,7 @@ function desktopStatus(config: ManagementContext["config"]): NativeSafetyStatus 
 }
 
 /** Absent means ON: the six read sites all treat only an explicit `false` as off. */
-export function claudeCodeEnabled(config: ManagementContext["config"]): boolean {
+function claudeCodeEnabled(config: ManagementContext["config"]): boolean {
   return config.claudeCode?.enabled !== false;
 }
 
@@ -407,7 +407,7 @@ function isConfigLockError(error: unknown): boolean {
 let grokToggleFlight: Promise<Response> | null = null;
 
 async function defaultFetchAllModels(config: OcxConfig) {
-  const { fetchAllModels } = await import("./shared");
+  const { fetchAllModels } = await import("./model-discovery");
   return fetchAllModels(config);
 }
 

@@ -3,7 +3,7 @@ import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 
-export interface CodingAgentMcpTool {
+interface CodingAgentMcpTool {
   name: string;
   description: string;
   inputSchema: Record<string, unknown>;

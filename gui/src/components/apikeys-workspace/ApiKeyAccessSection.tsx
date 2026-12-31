@@ -1,8 +1,8 @@
 import { useId, useMemo, useState } from "react";
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 import { Switch } from "../../ui";
 import { policyDestinations, type ExternalModelRow } from "../../api-access-models";
-import type { ApiKeyEntry, ApiKeyPolicyPatch, ApiKeyPolicySaveFailure, ApiKeyPolicySaveResult } from "../../pages/api-keys-utils";
+import type { ApiKeyEntry, ApiKeyPolicyPatch, ApiKeyPolicySaveFailure, ApiKeyPolicySaveResult } from "../../pages/api-key-policy";
 import ApiKeyPolicySaveError from "./ApiKeyPolicySaveError";
 
 interface AccessDraft {

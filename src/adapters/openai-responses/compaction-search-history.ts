@@ -1,9 +1,9 @@
 import { isPlainObject } from "./internal";
 
 /** Longest copied string, in UTF-16 code units, before it is cut and marked with an ellipsis. */
-export const MAX_SEARCH_NOTE_FIELD_CHARS = 2048;
+const MAX_SEARCH_NOTE_FIELD_CHARS = 2048;
 /** Most `queries` or `sources` entries copied from one hosted call. */
-export const MAX_SEARCH_NOTE_LIST_ENTRIES = 20;
+const MAX_SEARCH_NOTE_LIST_ENTRIES = 20;
 /** Serialized bytes all projected notes of one request may use, the omission note included. */
 export const MAX_PROJECTED_SEARCH_NOTE_BYTES = 65_536;
 

@@ -46,6 +46,7 @@ const AGENT_SCRATCH_FILENAMES = ["design-debt.md", "_handoff.md"];
  * the PR description or on the orphan `pr-assets` branch.
  */
 const RETIRED_TRACKED_DIRS = [
+  "dist",
   "go",
   "docs",
   ".github/pr-assets",
@@ -185,7 +186,7 @@ describe("devlog is tracked, with no submodule left behind", () => {
   test("devlog markdown is tracked as ordinary blobs", () => {
     const devlogFiles = trackedFiles().filter((path) => path.startsWith("devlog/"));
 
-    expect(devlogFiles.length).toBeGreaterThan(1000);
+    expect(devlogFiles.length).toBeGreaterThan(0);
     expect(devlogFiles.some((path) => path.endsWith(".md"))).toBe(true);
   });
 

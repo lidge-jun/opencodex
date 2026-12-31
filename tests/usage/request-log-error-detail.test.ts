@@ -16,7 +16,7 @@ import {
   projectErrorDetail, RATE_LIMIT_RESET_MAX_MS,
 } from "../../src/usage/error-detail";
 import { museLimitReport } from "../../gui/src/muse-limit-observation";
-import { requestLogDto } from "../../src/server/management/shared";
+import { requestLogDto } from "../../src/server/management/request-log-dto";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { log } from "../helpers/request-log-entry";
 

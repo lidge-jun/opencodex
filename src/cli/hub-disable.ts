@@ -10,7 +10,7 @@ export const HUB_DISABLE_USAGE = "ocx hub disable [--revoke-clients --client-key
 const HUB_KEYS = ["hub", "unauthenticatedLoopbackListener", "runtimeRole", "hostname"] as const;
 const PUBLISHING_NOTE = "External publishing is unchanged. Check tailscale serve status and any other frontend for mappings to the old hub ports.";
 
-export interface HubDisableOptions { json: boolean; revokeClients: boolean; clientKeys: string[] }
+interface HubDisableOptions { json: boolean; revokeClients: boolean; clientKeys: string[] }
 export interface HubDisableDeps {
   mutateConfig?: typeof mutatePersistedConfig;
   restartHint?: () => string;

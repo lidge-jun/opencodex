@@ -94,10 +94,6 @@ export function createKiroToolNameRegistry(): KiroToolNameRegistry {
   };
 }
 
-export function fallbackToolUseId(): string {
-  return `toolu_${randomUUID().slice(0, 8)}`;
-}
-
 export function invocationId(): string {
   return randomUUID();
 }

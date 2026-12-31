@@ -23,7 +23,7 @@ export const DESKTOP_UPDATE_FEED_URL = "https://github.com/lidge-jun/opencodex/r
 export const DESKTOP_RELEASE_INDEX_URL = "https://github.com/lidge-jun/opencodex/releases.atom";
 
 /** Every request starts on this exact release source. */
-export const DESKTOP_RELEASE_ORIGIN = "https://github.com";
+const DESKTOP_RELEASE_ORIGIN = "https://github.com";
 export const DESKTOP_RELEASE_PATH_PREFIX = "/lidge-jun/opencodex/releases/";
 
 /** Redirect targets GitHub uses for release assets. Anything else is refused, never widened. */

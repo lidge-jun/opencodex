@@ -25,21 +25,17 @@ describe("openai-chat stream EOF fail-closed", () => {
   });
 
   test("empty EOF without content still errors", async () => {
-    const response = new Response("");
-    const events = await collect(createOpenAIChatAdapter(provider).parseStream(response));
-    expect(events.at(-1)?.type).toBe("error");
-    expect(events.some(e => e.type === "done")).toBe(false);
+    for (const body of ["", ": ping\n\n: prefill\r\n\r\n"]) {
+      const events = await collect(createOpenAIChatAdapter(provider).parseStream(new Response(body)));
+      expect(events.map(event => event.type)).toEqual(["error"]);
+    }
   });
 
   test("clean [DONE] yields done", async () => {
-    const response = new Response([
-      'data: {"choices":[{"delta":{"content":"hi"}}]}\n\n',
-      "data: [DONE]\n\n",
-    ].join(""));
-    const events = await collect(createOpenAIChatAdapter(provider).parseStream(response));
-    const last = events[events.length - 1];
-    expect(last.type).toBe("done");
-    expect(events.some(e => e.type === "error")).toBe(false);
+    const response = new Response(': ping\n\n: prefill\r\n\r\ndata: {"choices":[{"delta":{"content":"hi"}}]}\n\ndata: [DONE]\n\n');
+    expect(await Array.fromAsync(createOpenAIChatAdapter(provider).parseStream(response))).toEqual([
+      { type: "heartbeat" }, { type: "heartbeat" }, { type: "text_delta", text: "hi" }, { type: "done", usage: undefined },
+    ]);
   });
 
   test("[DONE] carries finish_reason length as max_tokens", async () => {
