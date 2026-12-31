@@ -1468,7 +1468,7 @@ sync can pick up the refreshed list. Providers without live discovery report tha
 
 Controls the `openai` Codex pool threshold or stores a threshold for a generic OAuth pool. `on` stores 80%, `off` stores 0%, and `threshold <n>` accepts integers from 0 to 100. API-key providers and invalid values are rejected.
 
-For generic OAuth, saving a threshold leaves proactive selection and recovery after a 429 unchanged.
+For generic OAuth, saving a threshold leaves the proactive selection setting and recovery after a 429 unchanged.
 Only `fill-first` uses the threshold. It requires `pool.kernel` (on by default), proactive selection
 and at least two unpaused accounts that need no reauthentication. The provider’s
 `oauthAccountFailover.enabled` overrides the global setting. If both are absent, proactive selection is off.
