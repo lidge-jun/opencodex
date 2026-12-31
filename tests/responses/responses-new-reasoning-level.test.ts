@@ -319,6 +319,7 @@ describe("google, cursor, step-cli and devin log what a new level actually sent 
       await ask(`a/${model}`);
       expect(sent.at(-1)!.body.generationConfig?.thinkingConfig).toEqual({ thinkingLevel: "high" });
       checkLog("high", "thinkingLevel", "high");
+      expect(getRequestLogEntries().at(-1)?.attempts?.[0]?.sendCount).toBe(1);
     }
     await ask("a/gemini-3.8-flash", "low");
     expect(sent.at(-1)!.body.generationConfig?.thinkingConfig).toEqual({ thinkingLevel: "low" });
@@ -472,7 +473,6 @@ describe("google, cursor, step-cli and devin log what a new level actually sent 
       expect(received).toEqual([]);
     } finally { await pool.closeAll(); }
   });
-
   test("devin logs the resolved model UID and effective effort across degraded, family-default, and bare-model paths", async () => {
     const previousJwt = process.env.OPENCODEX_DEVIN_SEND_USER_JWT;
     const apiKey = "devin-fixture-key", host = "https://server.codeium.com";
@@ -496,7 +496,7 @@ describe("google, cursor, step-cli and devin log what a new level actually sent 
     }) as typeof fetch;
     try {
       const minimal = "gemini-3-5-flash-minimal";
-      await start({ a: provider("a", { adapter: "devin", baseUrl: host, apiKey, ...levels(["gpt-5-6-sol", "swe-2", "glm-5-2", minimal, "nova"]) }) }, {}, false);
+      await start({ a: provider("a", { adapter: "devin", baseUrl: host, apiKey, ...levels(["gpt-5-6-sol", "swe-2", "glm-5-2", minimal, "nova", "zeta"]) }) }, {}, false);
       setCachedCatalogForTests(null);
       await ask("a/gpt-5-6-sol");
       expect(sentUids.at(-1)).toBe("gpt-5-6-sol-medium");
@@ -504,12 +504,15 @@ describe("google, cursor, step-cli and devin log what a new level actually sent 
       const modelRow = (modelUid: string): ModelCatalogEntry => ({ modelUid, label: modelUid, contextWindow: 200_000, disabled: false });
       const byUid = new Map([minimal, "glm-5-2"].map(id => [id, modelRow(id)]));
       byUid.set("nova-future", { ...modelRow("nova-future"), familyUid: "nova", familyAxes: { Effort: { name: "Future", order: 0 } }, isFamilyDefault: true });
+      byUid.set("zeta-z9", { ...modelRow("zeta-z9"), familyUid: "zeta", familyAxes: { "Reasoning Effort": { name: "Turbo_v2", order: 0 } }, isFamilyDefault: true });
       for (const [order, name] of ["Medium", "High"].entries()) {
         const uid = "swe-2-" + name.toLowerCase();
         byUid.set(uid, { ...modelRow(uid), familyUid: "swe-2", familyAxes: { Effort: { name, order } }, isFamilyDefault: name === "High" });
       }
       setCachedCatalogForTests({ byUid, fetchedAt: Date.now(), apiKey, host });
-      for (const [model, effort, uid] of [["swe-2", "high", "swe-2-high"], [minimal, "minimal", minimal]] as const) {
+      for (const [model, effort, uid] of [
+        ["swe-2", "high", "swe-2-high"], [minimal, "minimal", minimal], ["nova", NEW, "nova-future"], ["zeta", "turbo_v2", "zeta-z9"],
+      ] as const) {
         await ask(`a/${model}`);
         expect(sentUids.at(-1)).toBe(uid);
         checkLog(effort, "model", uid);
@@ -517,7 +520,6 @@ describe("google, cursor, step-cli and devin log what a new level actually sent 
       await ask("a/glm-5-2");
       expect(sentUids.at(-1)).toBe("glm-5-2");
       checkLog("default");
-      await ask("a/nova"); expect(sentUids.at(-1)).toBe("nova-future"); checkLog(NEW, "model", "nova-future");
       await ask("a/swe-2", "low");
       expect(getRequestLogEntries().at(-1)?.effectiveEffort).toBeUndefined();
     } finally {

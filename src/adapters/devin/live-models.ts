@@ -1,5 +1,5 @@
 /** Live Devin / Cognition model discovery via GetCascadeModelConfigs. */
-import { isNewReasoningLevel } from "../../reasoning-effort";
+import { isListableReasoningLevel, isNewReasoningLevel } from "../../reasoning-effort";
 import type { AdapterReasoningLog } from "../base";
 import { getCachedCatalog, type CacheEntry, type ModelCatalogEntry } from "./cloud-direct";
 
@@ -154,7 +154,7 @@ export function devinReasoningLog(requested: string | undefined, uid: string, ca
   if (!isNewReasoningLevel(requested)) return;
   const row = catalog?.byUid.get(uid);
   const swe = parseSweLaneId(uid);
-  const effort = (row && devinFamilyDiagnosticEffortOf(row))
+  const effort = (row && devinFamilyEffortOf(row, true))
     ?? (swe && (swe.lane ?? SWE_BARE_ROW_LANE[swe.family]))
     ?? devinReasoningRungsOf(uid, true)[0];
   return effort ? { effectiveEffort: effort, wireField: "model", wireValue: uid } : { effectiveEffort: "default" };
@@ -212,26 +212,14 @@ function isEffortAxis(axis: string): boolean {
 }
 
 /** The effort rung a family member sits on, read from its axis value name rather than its uid. */
-function devinFamilyEffortOf(entry: ModelCatalogEntry): string | undefined {
+function devinFamilyEffortOf(entry: ModelCatalogEntry, forDiagnostics = false): string | undefined {
   const axes = entry.familyAxes;
   if (!axes) return undefined;
   for (const axis of EFFORT_AXES) {
     const name = axes[axis]?.name?.toLowerCase();
     if (!name) continue;
     const rung = name === "no thinking" ? "none" : name;
-    if (FAMILY_EFFORT_LADDER.includes(rung)) return rung;
-  }
-  return undefined;
-}
-
-function devinFamilyDiagnosticEffortOf(entry: ModelCatalogEntry): string | undefined {
-  const axes = entry.familyAxes;
-  if (!axes) return undefined;
-  for (const axis of EFFORT_AXES) {
-    const name = axes[axis]?.name?.toLowerCase();
-    if (!name) continue;
-    const rung = name === "no thinking" ? "none" : name;
-    if (FAMILY_EFFORT_LADDER.includes(rung) || rung === "future") return rung;
+    if (forDiagnostics ? isListableReasoningLevel(rung) : FAMILY_EFFORT_LADDER.includes(rung)) return rung;
   }
   return undefined;
 }

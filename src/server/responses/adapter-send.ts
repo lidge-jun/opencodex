@@ -183,7 +183,6 @@ export async function dispatchInitialGenericAdapter(
   ctx: AdapterSendContext,
   args: {
     builtInitialRequest: AdapterRequest;
-    inputTokenEstimate: number | undefined;
     handoffReplay: AdapterDispatchTransportState["credentialReplayHandoff"];
     initialRecovery: AttemptRecoveryKind | undefined;
     autoPauseEnabled: boolean;
@@ -193,7 +192,7 @@ export async function dispatchInitialGenericAdapter(
   const { config, logCtx, options } = ctx.requestContext;
   const { parsed, route } = ctx.requestState;
   const { transportState, sendBudgetState, upstream } = ctx;
-  const { builtInitialRequest, inputTokenEstimate, handoffReplay, initialRecovery, autoPauseEnabled, imageRecovery } = args;
+  const { builtInitialRequest, handoffReplay, initialRecovery, autoPauseEnabled, imageRecovery } = args;
   const transientPolicy = transientRetryPolicyFor(route.provider);
   const resetPolicy = resetReplayPolicyFor(route.provider);
   let handoffPermit: ResponsesSendBudget["pendingHopPermit"];
@@ -239,7 +238,7 @@ export async function dispatchInitialGenericAdapter(
             applyUpstreamRecoveryInit({ method: builtInitialRequest.method, headers: builtInitialRequest.headers, body: builtInitialRequest.body }, recovery),
             upstream.signal, ctx.sendConnectMs(), parsed.stream,
             providerFetch(route.provider, options.codexWsRuntimeIdentity, {
-              dispatchOverride: transportState.oauthDispatch(builtInitialRequest, parsed, "adapter", Boolean(handoffReplay)),
+              dispatchOverride: transportState.oauthDispatch(builtInitialRequest, parsed, "adapter", true),
               providerName: route.providerName, modelId: route.modelId, onWireSend: ctx.observeDispatch(builtInitialRequest),
               onPhysicalDispatch: () => {
                 if (deferredInitial && !deferredInitial.beforeDispatch()) {
@@ -282,7 +281,6 @@ export async function dispatchRetryGenericAdapter(
   ctx: AdapterSendContext,
   args: {
     retryRequest: AdapterRequest;
-    retryEstimate: number | undefined;
     recovery: AttemptRecoveryKind;
     replay: CredentialReplay | undefined;
     onDispatch?: () => void;
@@ -295,7 +293,7 @@ export async function dispatchRetryGenericAdapter(
   const { logCtx, options } = ctx.requestContext;
   const { parsed, route } = ctx.requestState;
   const { transportState, sendBudgetState, upstream } = ctx;
-  const { retryRequest, retryEstimate, recovery, replay, onDispatch, preserveFailureResponse, queuedScopeRefusal } = args;
+  const { retryRequest, recovery, replay, onDispatch, preserveFailureResponse, queuedScopeRefusal } = args;
   const refetchTransientPolicy = transientRetryPolicyFor(route.provider);
   const refetchWithPolicy = (route.provider.adapter === "google" || refetchTransientPolicy) ? fetchWithTransientRetry : fetchWithResetRetry;
   const helperCountsSends = ctx.genericRefetchCountsSends();
@@ -333,7 +331,7 @@ export async function dispatchRetryGenericAdapter(
           applyUpstreamRecoveryInit({ method: retryRequest.method, headers: retryRequest.headers, body: retryRequest.body }, recoveryKind),
           upstream.signal, ctx.sendConnectMs(), parsed.stream,
           providerFetch(route.provider, options.codexWsRuntimeIdentity, {
-            dispatchOverride: transportState.oauthDispatch(retryRequest, parsed, "adapter", Boolean(replay)),
+            dispatchOverride: transportState.oauthDispatch(retryRequest, parsed, "adapter", true),
             onWireSend: ctx.observeDispatch(retryRequest),
             onPhysicalDispatch: () => {
               if (replay) upstream.signal.throwIfAborted();

@@ -53,7 +53,8 @@ Before a request is built, `src/server/new-reasoning-level.ts` checks it against
 - For new levels the request and attempt logs show Google’s compiled `thinkingLevel` or tiered model,
   Cursor’s effort parameter or tiered model, Devin’s resolved model tier, or Step CLI’s query budget.
   An omitted setting appears as `default` without a wire value. A continuation that only returns tool
-  results sends no new setting. A dispatched retry replaces the current attempt’s diagnostic, while
+  results sends no new setting. Devin can report an unfamiliar valid effort name without ranking it.
+  A queued request that never starts a send records no wire value. A dispatched retry replaces the current attempt’s diagnostic, while
   a credential replacement keeps the earlier attempt’s values intact.
 - Ollama and Kiro send a listed new level as written. An unlisted one that still reaches them is refused.
 Requests translated from Claude or Chat Completions to another protocol still drop unknown names.
