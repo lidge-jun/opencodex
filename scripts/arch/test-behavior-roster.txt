@@ -13636,14 +13636,17 @@
 2	`the summary request repeats the ordinary request's system and framed history (stream=${stream})`
 1	a route that does not preserve the prefix keeps the summary free of the continuation note
 # Anthropic compaction through Responses delivery
+1	Chat tool calls cannot become a compaction item when the provider ignores none
 2	`ordinary and summary requests keep identical tools/system/options (stream=${stream})`
 2	`summary client tool output is rejected before publication or execution (stream=${stream})`
 1	a summary keeps the ordinary turn's synthetic web_search declaration and replayed searches (#7307)
 1	additional instructions leave the Anthropic wire prefix and mandatory-tool guard unchanged
 1	an Anthropic provider resolved onto Chat still deletes the compaction tool catalog
 1	hosted search is prohibited upstream, the search sidecar never executes, and the summary keeps the ordinary catalog
+1	routed Chat keeps the ordinary tool catalog but forbids calls while summarizing
 1	with the default ChatGPT search helper the summary keeps the prefix, recorded searches and the probe lease (#7307)
 # Anthropic compaction through Responses delivery > images before the last final answer (#7307)
+1	Chat retains the ordinary image prefix until a size retry
 4	`a summary refused for its size is sent once more with notes (${kind}, ${JSON.stringify(extra)})`
 1	another refusal, or a history without replaceable images, is not sent again
 1	anthropicStableImageHistory: a text-only model never pays vision work for them
