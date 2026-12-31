@@ -2446,7 +2446,7 @@
 2	`production worker ${site} ownership veto preserves home refusal`
 5	`production writer routes the ${shape.name} configured catalog ${configuredLeaf}`
 1	`production-generated arbitrary bare combo alias ${arbitraryComboAlias} is routed residue`
-7	`profile accepts display tier ${tier} without assigning entitlements`
+10	`profile accepts display tier ${tier} without assigning entitlements`
 6	`profile refuses ${mode} without identity`
 6	`profile rejects malformed account shape ${JSON.stringify(payload).slice(0, 65)}`
 3	`project warnings read exactly one global ${kind} snapshot`
