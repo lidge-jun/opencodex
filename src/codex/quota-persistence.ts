@@ -1,6 +1,7 @@
 import { closeSync, constants as fsConstants, existsSync, fstatSync, openSync, readSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
-import { atomicWriteFile, getConfigDir } from "../config";
+import { getConfigDir } from "../config";
+import { createAtomicSnapshotWriter } from "../config/atomic-write";
 import { withConfigDirHardeningSettled } from "../config/paths";
 import { validResetAtToMs, type StoredAccountQuota } from "./quota-types";
 import type { CodexQuotaHistory } from "./quota-history";
@@ -17,6 +18,9 @@ const QUOTA_DISK_MAX_AGE_MS = 6 * 60 * 60_000;
 const QUOTA_PERSIST_DEBOUNCE_MS = 250;
 /** Match the reset ledger's maximum deferral under sustained quota observations. */
 const QUOTA_PERSIST_MAX_DEFERRAL_MS = 1_000;
+const quotaSnapshot = createAtomicSnapshotWriter(() => {
+  console.warn("[codex-quota] A private temporary snapshot may remain beside the quota cache. Verify ownership before removal.");
+});
 
 type QuotaDiskFile = {
   version: 1;
@@ -148,9 +152,10 @@ export function schedulePersistAccountQuotas(): void {
         ...(Object.keys(shortEvidence).length > 0 ? { poolShortWindowEvidence: shortEvidence } : {}),
         ...(Object.keys(topologyUnknownAt).length > 0 ? { poolTopologyUnknownAt: topologyUnknownAt } : {}),
         ...(mainPolicyQuota ? { mainPolicyQuota } : {}),
-        history: quotaHistory.serialize(),
       };
-      atomicWriteFile(join(dir, QUOTA_CACHE_FILENAME), `${JSON.stringify(body)}\n`);
+      // Keep the large, stable history first so changing quota lengths cannot shift it.
+      const json = `{"history":${quotaHistory.diskJSON()},${JSON.stringify(body).slice(1)}\n`;
+      quotaSnapshot.write(join(dir, QUOTA_CACHE_FILENAME), json);
     }).catch(() => {
       // Best-effort persistence only.
     });
@@ -166,6 +171,7 @@ export function clearQuotaPersistence(): void {
   persistStartedAt = null;
   persistGeneration += 1;
   try {
+    quotaSnapshot.reset();
     const path = join(getConfigDir(), QUOTA_CACHE_FILENAME);
     if (existsSync(path)) unlinkSync(path);
   } catch {

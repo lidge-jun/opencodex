@@ -3176,6 +3176,7 @@
 1	a custom Devin route searches the tenant its credential names
 1	a custom label edit since preview prevents apply from taking ownership
 1	a custom row inherits provider reasoning metadata from the provider-derived row it replaces (#962)
+1	a custom snapshot rename uses the private full writer and can refuse publication
 1	a custom unmarked anthropic2 parent is not Pool 2 and is never inherited
 1	a custom-home owner discovered through the registry vetoes shared writes end to end
 1	a custom-model deletion from a newer disk snapshot wins over a stale edit to that row
@@ -3316,6 +3317,7 @@
 1	a failed first report retains every start in the same batch and releases its lease
 1	a failed flush still deletes expired rows
 1	a failed frame-log harden appends nothing
+1	a failed full-write fallback keeps the prior revision and never replays hooks
 1	a failed harden never publishes the secret-bearing snapshot
 1	a failed joined read marks a young refusal as failed
 1	a failed load is retried on a later access
@@ -3387,6 +3389,7 @@
 1	a finished update marker is free when the path stat reports device 0
 1	a first add with an operation id looks the operation up, then probes, confirms and applies with it
 1	a first authoritative discovery bootstraps without hiding the existing catalog
+1	a first clone probe failure cleans only the descriptor's own temporary
 3	a first connection killed after %s: the first ocx disconnect finishes
 3	a first connection killed after %s: the user's own profile survives ocx restore
 1	a first connection that failed and took the config.toml it made away again blocks nothing, also when its journal is left
@@ -4066,6 +4069,7 @@
 1	a pool whose every account refuses on spent quota answers the usage limit and its reset (#6991 parity)
 1	a positive fractional inference never publishes zero capacity after rounding
 1	a positive generation cannot carry a null direction
+1	a possible sibling only vetoes cloning until a clean preflight
 1	a post-401 alternate at its cap returns the original formatted 401
 1	a post-body native header timeout must not hop locally
 1	a post-body reset must not dispatch the same turn locally
@@ -4671,6 +4675,7 @@
 1	a slot whose recorded identity matches adopts the rotated key
 1	a slow CLI does not hold the list, and its answer is there on the next read
 1	a small payload settles with no reader, which is the buffering and size contrast
+1	a snapshot retries short writes and discards a partially patched staging file
 1	a snapshot still waiting for ACL admission is dropped by cancellation
 1	a snapshot that was copied from another home is refused, and that is recorded
 1	a snapshot write waits for an in-flight config-root ACL flight, then lands
@@ -4775,6 +4780,7 @@
 1	a stripped dotenv key lets detection fall through to the proxy marker
 1	a subagent fallback that collapses a combo onto its metered target needs key consent
 1	a subscription label never crosses organizations of one account
+1	a substituted clone on open retry still aborts without a fallback
 1	a substituted empty recovery temp never receives original secret bytes
 1	a success is held until released, and settles once
 1	a successful exit after the abort does not turn into a result
@@ -4878,6 +4884,7 @@
 1	a traffic status read reads the sidecar once, so a sidecar that appears mid-read cannot name a Home-initiated row
 1	a trailing newline in a symlink target cannot substitute the checked path
 1	a trailing-slash baseUrl reaches the same Messages URL the send fence admits
+1	a transient clone failure backs off and retries from complete bytes
 1	a transient direct route that is cooling keeps a host-key fallback from failing the link, and it recovers alone
 1	a transient hold ending with a quota hold on the same account keeps the refusal retryable
 1	a transient macOS ACL inspection timeout retries once and still fails closed
@@ -4921,6 +4928,7 @@
 1	a value opencodex changed after startup is its own and survives
 1	a value taken from the file is not an edit when the file changes again
 1	a value that is not a later version is still ordinary invalid config
+1	a verification refusal cannot redirect the fallback through a changed link
 1	a verified executable digest change advances the same-version consent fence
 1	a verified npm commit keeps its predecessor until the following verified commit
 1	a verified same-user workspace rollover observes the current workspace, so the earlier workspace's pool entry stays usable
@@ -7398,6 +7406,7 @@
 1	failed policy persistence rolls back the live row and leaves registry version stable
 1	failed polling reports safe code and detail
 1	failed polls back off and immediately answering same-digest peers cannot tight-loop
+1	failed pre-unlink probes cannot occupy the fallback name
 1	failed privacy admission writes no key bytes
 1	failed profile and project reads keep an unknown plan null
 1	failed proxy never opens a direct destination connection
@@ -8096,6 +8105,8 @@
 1	large image chat-completions request remains within its bounded replay budget
 1	large managed configs do not hide an attested default-home owner
 1	large repeated histories use fewer disk bytes and restore every item
+1	large saves preserve the ordinary writer's symlink name budget
+1	large snapshots replace complete private files across edits, shrink, growth, and interrupted publication
 1	large steering frames of one turn add up until it ends, and a later one can be refused
 1	large updates obey the translator limit and clean up after overflow
 1	large worst-case batch flushes and restores newest rows
@@ -9043,6 +9054,7 @@
 2	one account's %p credit refusal does not cool the combo target while a sibling is eligible
 1	one catalog request never waits past a single cold-wait deadline
 1	one corrupt origin marker does not discard later valid purge provenance
+1	one free descriptor suffices for consecutive large saves
 1	one h2 session holds eight SSE streams while an ordinary GET completes
 1	one held response cannot release another fixture
 1	one inspection shares a 6 s budget: slow successful reads pass, an exhausted budget is unknown
@@ -9393,6 +9405,7 @@
 1	persistence failure retains intent and old row after verified observation
 1	persistent 401 is terminal and safe error headers retain numeric Retry-After
 1	persistent local off overrides fetched Home intent, inherit removes it
+1	persistent read denial falls back before staging any quota bytes
 1	persistent refusal preserves the published root trusted by an applied profile
 1	persistent refusal removes the published legacy root without minting a replacement
 1	persistent startup reuses the same signing identity in two fresh processes
@@ -11408,6 +11421,7 @@
 1	the last Google 429 replaces an invalid header with its typed wait
 1	the last account refusing on spent quota answers the usage limit at once
 1	the last prepaid fast downgrade slot is confirmed once
+1	the last rename guard rejects a changed clone even at equal size
 1	the latest channel still refuses a preview version
 1	the launcher view skips the dashboard alias previews (#8945)
 1	the lease records its holder's and delegate's identities; a live delegate keeps it after the holder is gone
@@ -11846,6 +11860,7 @@
 1	unavailable profile import remains identityless and cannot overwrite an unrelated slot
 1	unavailable selected B never returns a legacy-discovery fallback
 1	unavailable selected pool yields no search plan and a disarmed bridge, never a thrown main request
+1	unavailable verification uses a fresh private full write and bounds residue
 1	unavailable versus legacy null survives persistence and a fresh reader process
 1	unavailable/malformed observed metrics do not use raw token estimates
 1	unblocked main serves when every pool account is refused
@@ -12008,6 +12023,7 @@
 1	untrusted upgrade TLS fails with fixed logs and no synthetic request data
 1	untrusted upstream certificate yields an empty 502
 1	unverified Bun fallback retains the UNSUPERVISED warning without certifying a running proxy
+1	unverified clones signal residue independently of the save outcome
 1	unverified matching account metadata cannot stand in for the old bearer proof
 1	update --desktop reaches the headless updater with and without --json
 1	update compatibility always runs read-only on dev pull requests and retains exact-run receipts
@@ -17279,7 +17295,9 @@
 1	clearing all accounts cancels the old write and resets the deadline for a new home
 1	clearing one account keeps the pending deadline and excludes its row
 1	history records proven short absence but not an unmeasured short window
+1	large legacy history survives current-only updates, removal and a fresh hydration
 1	one account's owed topology read does not reach another account
+2	restart reads the last complete v1 quota snapshot on exit %s rename
 1	sustained updates persist the latest quota at each one-second deadline
 2	the topology read owed after an empty WHAM survives a restart and a later %s header
 # Codex quota window auto refresh
@@ -31802,9 +31820,11 @@
 1	disk hydration rejects overflow rather than losing a newer 65th account
 1	global retention evicts oldest samples and stays below the serialized byte bound
 1	keeps the newest observations by time and returns independent copies
+1	only the disk representation places a recently updated bucket last
 1	refresh retains history but replacement and roster removal retire it
 1	rejects invalid observations and never admits native-main identity
 1	short-window absence survives disk only as WHAM proof without a contradicting window
+1	the disk encoder follows every bucket mutation without exposing the stored samples
 1	valid unordered disk rows are sorted and arbitrary payload fields are discarded
 # bounded read cancellation lifecycle
 6	`${raw ? "bytes" : "text"}: ${mode} cancel preserves abort and observes a late read rejection`
