@@ -88,17 +88,16 @@ function opensGitFileHeader(lines: readonly string[], index: number, sawGitHeade
   return (next !== undefined && next.line.startsWith("@@")) || (sawGitHeader && !inHunk);
 }
 
-/** `--- old`, `+++ new` and a hunk in a row, with Git or plain file names. */
-function parseFileHeader(lines: readonly string[], index: number): { minus: string; plus: string; hunk: string } | undefined {
+function parseFileHeader(lines: readonly string[], index: number) {
   const minus = lines[index]!;
   const plus = minus.startsWith("--- ") ? nextContentLine(lines, index + 1) : undefined;
-  const hunk = plus?.line.startsWith("+++ ") ? nextContentLine(lines, plus.index + 1)?.line : undefined;
-  return plus && hunk?.startsWith("@@") ? { minus, plus: plus.line, hunk } : undefined;
+  if (!plus?.line.startsWith("+++ ")) return undefined;
+  return { minus, plus: plus.line, hunk: nextContentLine(lines, plus.index + 1)?.line };
 }
 
 function opensPairedFile(lines: readonly string[], index: number, left: HunkCounts, inDiffGit: boolean): boolean {
   const header = parseFileHeader(lines, index);
-  if (!header) return false;
+  if (!header?.hunk?.startsWith("@@")) return false;
   // Counts can be off by one, so the pair is a header if it does not fit or the next hunk does not go forward.
   if (left.old !== 1 || left.new !== 1) return true;
   // After a diff --git line, the next file normally has one too.
@@ -214,12 +213,23 @@ function unquoteGitPath(path: string): string {
   return normalizePatchPath(trimmed);
 }
 
-function parseDiffGitPaths(line: string): { a: string; b: string } | undefined {
+function parseDiffGitPaths(line: string, headers: ReadonlyMap<string, string>): { a: string; b: string } | undefined {
   const quoted = /^diff --git "a\/(.+)" "b\/(.+)"$/.exec(line);
   if (quoted) return { a: unquoteGitPath(quoted[1]), b: unquoteGitPath(quoted[2]) };
-  const plain = /^diff --git a\/(.+) b\/(.+)$/.exec(line);
-  if (plain) return { a: unquoteGitPath(plain[1]), b: unquoteGitPath(plain[2]) };
-  return undefined;
+  const prefix = "diff --git a/";
+  if (!line.startsWith(prefix)) return undefined;
+  const paths = line.slice(prefix.length);
+  let split = paths.indexOf(" b/");
+  if (split < 1) return undefined;
+  if (split !== paths.lastIndexOf(" b/")) {
+    // Git can leave spaces unquoted. Use the file headers to locate the separator inside ambiguous paths.
+    const from = parseGitSidePath(headers.get("---") ?? "", "a") ?? headers.get("rename from")?.slice("rename from ".length);
+    const to = parseGitSidePath(headers.get("+++") ?? "", "b") ?? headers.get("rename to")?.slice("rename to ".length);
+    split = from ? from.length : to ? paths.length - to.length - 3 : (paths.length - 3) / 2;
+    if (paths.slice(split, split + 3) !== " b/") return undefined;
+    if (!from && !to && paths.slice(0, split) !== paths.slice(split + 3)) return undefined;
+  }
+  return { a: unquoteGitPath(paths.slice(0, split)), b: unquoteGitPath(paths.slice(split + 3)) };
 }
 
 function parseGitSidePath(header: string, side: "a" | "b"): string | undefined {
@@ -353,7 +363,7 @@ function splitGitSections(lines: readonly string[], edits: readonly boolean[]): 
 
 function declaredGitPaths(headers: ReadonlyMap<string, string>): { a?: string; b?: string } | undefined {
   const git = headers.get("diff --git");
-  const diff = git ? parseDiffGitPaths(git) : undefined;
+  const diff = git ? parseDiffGitPaths(git, headers) : undefined;
   if (git && (!diff?.a || !diff.b)) return undefined;
   const from = headers.get("rename from"), to = headers.get("rename to");
   if (!from && !to) return diff ?? {};

@@ -708,21 +708,15 @@ describe("translateStructuredEditCall", () => {
   });
 
   test("unquotes a git path with spaces", () => {
-    expect(sanitizeCodexApplyPatch([
-      'diff --git "a/my file.txt" "b/my file.txt"',
-      '--- "a/my file.txt"',
-      '+++ "b/my file.txt"',
-      "@@ -1 +1 @@",
-      "-hello",
-      "+HELLO",
-    ].join("\n"))).toBe([
-      "*** Begin Patch",
-      "*** Update File: my file.txt",
-      "@@",
-      "-hello",
-      "+HELLO",
-      "*** End Patch",
-    ].join("\n"));
+    for (const name of ["my file.txt", "dir b/x", "sub b/dir b/end.txt"]) {
+      for (const quoted of [true, false]) {
+        const side = (prefix: string) => quoted ? `"${prefix}/${name}"` : `${prefix}/${name}`;
+        const patch = [`diff --git ${side("a")} ${side("b")}`, `--- ${side("a")}`, `+++ ${side("b")}`, "@@ -1 +1 @@", "-hello", "+HELLO"];
+        expect(sanitizeCodexApplyPatch(patch.join("\n"))).toBe(
+          ["*** Begin Patch", `*** Update File: ${name}`, "@@", "-hello", "+HELLO", "*** End Patch"].join("\n"),
+        );
+      }
+    }
   });
 
   test("strips a trailing CR from CRLF-encoded git patch lines", () => {
@@ -747,6 +741,8 @@ describe("translateStructuredEditCall", () => {
       diff + git + "\ndiff --git b.txt b.txt\n" + plain, diff + names + plain,
       git + "\n" + removed, diff + git + "\n" + removed, diff + modes + removed,
       diff + "--- /dev/null\n+++ a.txt\n" + add, diff + "new file mode 100644\n+++ a.txt\n+z",
+      diff + git + "\n--- g\n+++ g\n-x\n+y", git + "\n--- g\n+++ g\n-x\n+y",
+      diff + git + "\n--- b/g\n+++ b/g\n-x\n+y",
       diff + git + "\n--- b/g\n+++ b/g\n@@ -1 +1,2 @@\n keep\n+tail",
       diff + git + "\n--- a/g\n+++ a/g\n" + edit, diff + git + "\n--- b/g\n" + deletion,
       diff + "deleted file mode 100644\nindex e69de29..0000000\n" + other, diff + "new file mode 100644\n" + other,
