@@ -197,7 +197,7 @@ for (const [tier, plan, organizationType] of [
   ["default_claude_ultra", "ultra"], ["claude_ultra", "ultra"],
   ["Ultra", "ultra"], ["claude_max_20x", "max_20x"], ["default_claude_max_20x", "max_20x"],
   ["default_claude_future_tier", "default_claude_future_tier", "claude_pro"]]) {
-  test(`profile accepts display tier ${tier} for ${organizationType ?? "unspecified type"} without assigning entitlements`, async () => {
+  test(`profile accepts display tier ${tier} without assigning entitlements`, async () => {
     globalThis.fetch = (async () => Response.json({ account: { uuid: "synthetic-account" },
       organization: { rate_limit_tier: tier, organization_type: organizationType } })) as typeof fetch;
     expect((await resolveAnthropicAccountIdentity("synthetic-profile-bearer"))?.plan).toBe(plan);

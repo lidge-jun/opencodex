@@ -85,8 +85,13 @@
   margin: 0;
 }
 .aqt-detail .quota-stacked-used {
-  min-inline-size: 9ch;
   text-align: end;
+}
+.aqt-detail .quota-stacked-used::after {
+  content: attr(data-full-label);
+  display: block;
+  block-size: 0;
+  visibility: hidden;
 }
 /* Controls stay pinned to the right edge while the pool columns scroll under them. */
 .aqt-actions-cell {
