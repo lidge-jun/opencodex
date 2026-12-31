@@ -278,10 +278,12 @@ async function publishListing(
       (pageUrl, signal) => providerOutboundGet(name, prov, pageUrl, { headers, signal }, outboundDependencies(pageUrl)))
     : { ok: true as const, value: value };
   if (!listing.ok) {
-    const { models, fallback, shouldLog } = failedDiscoveryFallback({ reason: "invalid_response" });
+    const { models, fallback, shouldLog } = failedDiscoveryFallback(listing.httpStatus === undefined
+      ? { reason: "invalid_response" }
+      : { reason: "http", httpStatus: listing.httpStatus });
     if (shouldLog) {
       console.warn(
-        `[opencodex] Provider model discovery for "${name}" returned an incomplete paginated listing (${listing.diagnostic}) [status=${res.status}, contentType=${contentType}, urlClass=${urlClass}, fallback=${fallback}].`,
+        `[opencodex] Provider model discovery for "${name}" returned an incomplete paginated listing (${listing.diagnostic}) [status=${listing.httpStatus ?? res.status}, contentType=${contentType}, urlClass=${urlClass}, fallback=${fallback}].`,
       );
     }
     return degraded(models);
