@@ -55,10 +55,10 @@ Los sobres mal formados, vacíos, opacos o incompletos aún fallan en la validac
 
 El modo seleccionado define `multi_agent_version` en el catálogo para los modelos sin una entrada propia en `multiAgentModeByModel`.
 
-- **v1** marca `multi_agent_version = "v1"` en todos los modelos.
+- **v1** marca `multi_agent_version = "v1"`.
 - **base** restaura los pines de aguas arriba. Las entradas sin pines siguen la bandera de la característica nativa `multi_agent_v2`.
 - **v2-plaintext** asigna V2 en el catálogo y desactiva la anulación global; también activa el compilador experimental para solicitudes aptas.
-- **v2** marca `multi_agent_version = "v2"` en todos los modelos, excepto cuando **Mantener ChatGPT en v1** está habilitado: las filas nativas de ChatGPT permanecen en `"v1"` y las filas enrutadas o de combo permanecen en `"v2"`.
+- **v2** marca `multi_agent_version = "v2"`, excepto cuando **Mantener ChatGPT en v1** está habilitado: las filas nativas de ChatGPT permanecen en `"v1"` y las filas enrutadas o de combo permanecen en `"v2"`.
 
 opencodex aplica esto como el pase final tanto al catálogo en vivo `/v1/models` como al catálogo sincronizado al disco. Es por eso que un cambio de modo afecta a las nuevas sesiones de App, CLI y TUI creadas de manera consistente.
 

@@ -35,9 +35,9 @@ uniquement lorsque vous souhaitez spécifiquement son modèle de session le plus
 
 Le mode choisi détermine la valeur de `multi_agent_version` pour les modèles sans réglage individuel dans `multiAgentModeByModel`.
 
-- **v1** inscrit `multi_agent_version = "v1"` sur chaque modèle.
+- **v1** inscrit `multi_agent_version = "v1"`.
 - **base** restaure les paramètres en amont. Les entrées sans valeur explicite suivent l’indicateur de fonctionnalité natif `multi_agent_v2`.
-- **v2** inscrit `multi_agent_version = "v2"` sur chaque modèle, sauf lorsque **Garder ChatGPT sur v1** est activé : les lignes natives ChatGPT restent `"v1"` et les lignes routées ou combo restent `"v2"`.
+- **v2** inscrit `multi_agent_version = "v2"`, sauf lorsque **Garder ChatGPT sur v1** est activé : les lignes natives ChatGPT restent `"v1"` et les lignes routées ou combo restent `"v2"`.
 
 opencodex applique cela comme passe finale à la fois au catalogue `/v1/models` en direct et au catalogue synchronisé
 sur le disque. C'est pourquoi un changement de mode affecte de manière cohérente les sessions App, CLI et TUI nouvellement créées.

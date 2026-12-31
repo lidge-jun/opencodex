@@ -92,9 +92,9 @@ upstream work rather than a task waiting on a maintainer here.
 
 | Mode | Surface | When to choose it |
 | --- | --- | --- |
-| **v1** (default) | Every model advertises the classic namespaced spawn tools. A spawn can name another model directly. | Anyone who delegates across providers. This is the shipped default. |
+| **v1** (default) | The parent uses the classic namespaced spawn tools. A spawn can name another model directly. | Anyone who delegates across providers. This is the shipped default. |
 | **base** | Upstream model pins: Sol and Terra use v2, Luna uses v1, unpinned models follow Codex's own flag. | You want Codex's intended per-model surface and you only delegate within one provider. |
-| **v2** | Every model advertises the flat concurrent tools. | You want the newer concurrent session model and your parent and child are on the same side of the boundary. |
+| **v2** | The parent uses the flat concurrent tools. | You want the newer concurrent session model and your parent and child are on the same side of the boundary. |
 | **v2-plaintext** | V2 for new sessions, with the global override off and plaintext compilation for eligible requests. | You accept the retention of plaintext task messages and want the experimental path. |
 
 base is listed second rather than first because its pins put Sol and Terra — the two models most

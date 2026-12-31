@@ -395,7 +395,7 @@ export async function cmdV2(args: string[], deps: V2CliDeps = {}, findPort?: () 
       const { readCatalog, readCodexCatalogPath } = await import("../codex/catalog");
       const rows = readCatalog(readCodexCatalogPath())?.models;
       if (rows && unmatchedMultiAgentModelModes([parsed.model], rows.flatMap(row => typeof row.slug === "string" ? [row.slug] : [])).length > 0) {
-        successLines.push(`No catalog model matches '${parsed.model}'. The entry is stored and applies if that model appears; check the id with 'ocx models list'.`);
+        successLines.push(`No catalog model matches '${parsed.model}'. The entry is saved. With the proxy running, check the full ID in 'ocx models live', including the provider prefix for routed models.`);
       }
     }
     if (sync.ok && parsed.verb === "keep-native-v1" && unchangedKeep) {

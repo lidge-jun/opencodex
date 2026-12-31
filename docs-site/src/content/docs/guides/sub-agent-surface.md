@@ -28,8 +28,9 @@ affected parent to v1.
 
 ### Choose a mode for one model
 
-Use the exact catalog ID from `ocx models list`. This example selects v1 for new sessions
-with one routed parent and prints the saved settings.
+With the proxy running, copy the full ID from `ocx models live`. Include the provider prefix
+for a routed parent. For example, `ZQ/gpt-6.2-sol` and the native `gpt-6.2-sol` are different
+entries. These commands select v1 for the routed parent in new sessions and show the saved settings.
 
 ```bash
 ocx v2 model-mode ZQ/gpt-6.2-sol v1

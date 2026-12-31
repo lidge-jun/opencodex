@@ -94,9 +94,9 @@ renvoie donc aux travaux en amont, plutôt qu'à une tâche en attente ici.
 
 | Mode | Surface | Quand le choisir |
 | --- | --- | --- |
-| **v1** (par défaut) | Chaque modèle annonce les outils de création classiques avec espace de noms. Une création peut désigner directement un autre modèle. | Si vous déléguez entre fournisseurs. C'est le réglage livré par défaut. |
+| **v1** (par défaut) | L’agent parent utilise les outils de création classiques avec espace de noms. Une création peut désigner directement un autre modèle. | Si vous déléguez entre fournisseurs. C'est le réglage livré par défaut. |
 | **base** | Épinglages des modèles en amont : Sol et Terra utilisent v2, Luna utilise v1, les modèles non épinglés suivent le propre indicateur de Codex. | Si vous voulez la surface prévue par Codex pour chaque modèle et ne déléguez qu'au sein d'un fournisseur. |
-| **v2** | Chaque modèle annonce les outils concurrents sans espace de noms. | Si vous voulez le nouveau modèle de sessions concurrentes et que parent et enfant restent du même côté de la frontière. |
+| **v2** | L’agent parent utilise les outils concurrents sans espace de noms. | Si vous voulez le nouveau modèle de sessions concurrentes et que parent et enfant restent du même côté de la frontière. |
 
 base figure en deuxième position, car ses épinglages placent Sol et Terra —
 les deux modèles depuis lesquels on délègue le plus souvent — en v2. base
