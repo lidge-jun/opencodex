@@ -98,7 +98,9 @@ ocx link restart-codex --link-id <id> [--scope app-server|codex] --yes [--no-wai
 
 対話型端末（TTY）でない場合、`--expect-fingerprint` は必須です。対話型端末では省略できますが、提示されたフィンガープリントを明示的に承認する必要があります。
 
-Home で `ocx link check (--link-id <id> | --all)` を実行すると、Home から追加したフルインストールの Child のインストール済みバージョン、インストール種別、更新経路を読み取ります。リンクの SSH 経由で Child の `ocx update --plan` を実行し（呼び出しごとに 60 秒、同時に 3 台まで）、計画を計算するだけで何も変更しません。2.97.0 より古い Child は `owner-action`（`legacy-ocx`）となり、バージョンは macOS と Linux では読み取り専用の SSH 呼び出しをもう 1 回行って、Windows ではリンク経由で報告されたバージョンから取得します。Home から追加した macOS または Linux の `ocx-child` では、Home が SSH 経由で状態を読み取ります。このリンクのリレーがインストール済みのリリース版を実行していると確認できた場合のみ、バージョンを記録します。ソースからビルドした場合や確認できない場合は不明のままです。Windows の `ocx-child` と Child 側から開始したリンクでは SSH による確認を行いません。`ocx link status --json` は各行に `child` ブロック（バージョン、バージョン差、カタログの鮮度、アクティビティ、直近の操作）を追加します。詳細と終了コードは [Child install, catalog and activity](/guides/remote-link/#child-install-catalog-and-activity)（英語）を参照してください。
+Home で `ocx link check (--link-id <id> | --all)` を実行すると、Home から追加したフルインストールの Child のインストール済みバージョン、インストール種別、更新経路を読み取ります。リンクの SSH 経由で Child の `ocx update --plan` を実行し（計画の取得に 60 秒、同時に 3 台まで）、計画を計算するだけで何も変更しません。2.97.0 より古い Child は `owner-action`（`legacy-ocx`）となり、バージョンは macOS と Linux では読み取り専用の SSH 呼び出しをもう 1 回行って、Windows ではリンク経由で報告されたバージョンから取得します。Home から追加した macOS または Linux の `ocx-child` では、Home が SSH 経由で状態を読み取ります。このリンクのリレーがインストール済みのリリース版を実行していると確認できた場合のみ、バージョンを記録します。ソースからビルドした場合や確認できない場合は不明のままです。Windows の `ocx-child` と Child 側から開始したリンクでは SSH による確認を行いません。`ocx link status --json` は各行に `child` ブロック（バージョン、バージョン差、カタログの鮮度、アクティビティ、直近の操作）を追加します。詳細と終了コードは [Child install, catalog and activity](/guides/remote-link/#child-install-catalog-and-activity)（英語）を参照してください。
+
+SSH 経由の `ocx-child` の状態確認には 30 秒の制限があります。CLI がジョブの完了を待つ時間は別に計算されます。
 
 ### Home から Child を操作する
 

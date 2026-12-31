@@ -96,7 +96,9 @@ ocx link restart-codex --link-id <id> [--scope app-server|codex] --yes [--no-wai
 
 非互動式終端（非 TTY）必須提供 `--expect-fingerprint`。互動式終端中可省略此參數，但必須明確確認提供的指紋。
 
-在 Home 上，`ocx link check (--link-id <id> | --all)` 會讀取由 Home 新增的每台完整安裝版 Child 的已安裝版本、安裝類型和更新途徑：它透過連結的 SSH 連線在 Child 上執行 `ocx update --plan`（每次呼叫 60 秒，同時最多三台），該命令只計算更新計畫，不會做任何修改。早於 2.97.0 的 Child 會顯示為 `owner-action`（`legacy-ocx`），其版本在 macOS 和 Linux 上透過再一次唯讀 SSH 呼叫取得，在 Windows 上則取自 Child 透過連結回報的版本。對於由 Home 新增的 macOS 或 Linux 輕量版 `ocx-child`，Home 會透過 SSH 讀取狀態。只有在確認此連結的中繼程式正在執行已安裝的正式發行版本後，Home 才會記錄版本號。從原始碼建置或無法確認時，版本仍為未知。Home 不會透過 SSH 檢查 Windows 上的 `ocx-child` 或由 Child 發起的連結。`ocx link status --json` 會為每一列加上 `child` 區塊（版本、版本差異、目錄是否最新、活動狀態、最近一次操作）。詳情與結束代碼請見 [Child install, catalog and activity](/guides/remote-link/#child-install-catalog-and-activity)（英文）。
+在 Home 上，`ocx link check (--link-id <id> | --all)` 會讀取由 Home 新增的每台完整安裝版 Child 的已安裝版本、安裝類型和更新途徑：它透過連結的 SSH 連線在 Child 上執行 `ocx update --plan`（取得更新計畫限時 60 秒，同時最多三台），該命令只計算更新計畫，不會做任何修改。早於 2.97.0 的 Child 會顯示為 `owner-action`（`legacy-ocx`），其版本在 macOS 和 Linux 上透過再一次唯讀 SSH 呼叫取得，在 Windows 上則取自 Child 透過連結回報的版本。對於由 Home 新增的 macOS 或 Linux 輕量版 `ocx-child`，Home 會透過 SSH 讀取狀態。只有在確認此連結的中繼程式正在執行已安裝的正式發行版本後，Home 才會記錄版本號。從原始碼建置或無法確認時，版本仍為未知。Home 不會透過 SSH 檢查 Windows 上的 `ocx-child` 或由 Child 發起的連結。`ocx link status --json` 會為每一列加上 `child` 區塊（版本、版本差異、目錄是否最新、活動狀態、最近一次操作）。詳情與結束代碼請見 [Child install, catalog and activity](/guides/remote-link/#child-install-catalog-and-activity)（英文）。
+
+透過 SSH 查詢 `ocx-child` 狀態的時限為 30 秒。CLI 等待工作完成的時限另行計算。
 
 ### 從 Home 操作 Child
 

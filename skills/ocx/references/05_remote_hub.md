@@ -348,7 +348,7 @@ up to the three-hour job limit. On a Home-initiated link to a full install, the 
 needs one more read-only call for its version (item `owner-action`, reason `legacy-ocx`).
 A Windows Child that old reports the version it sent over the link instead.
 
-For a Home-initiated `ocx-child` on macOS or Linux, the Home reads status over SSH. It records a
+For a Home-initiated `ocx-child` on macOS or Linux, the Home reads status over SSH with a 30-second timeout. It records a
 version only if that link's running relay matches the installed release build. A source build or an
 inconclusive check leaves it unknown. Windows `ocx-child` and client-initiated links get no SSH check.
 The command polls the job every 2 s and prints the final `ocx.link.child-job/1` document

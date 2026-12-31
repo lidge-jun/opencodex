@@ -151,7 +151,9 @@ ocx link restart-codex --link-id <id> [--scope app-server|codex] --yes [--no-wai
 
 대시보드와 `ocx integrations native <client> on|off`의 native 토글은 Home의 스위치를 바꾸고 해당 클라이언트의 전환(Claude Desktop first-party 전환 포함)을 실행하여 Child 기본값을 유지하며, Home에 대한 route 의도는 기록하지 않습니다. 이전 버전이 저장한 이 네 클라이언트의 Home override는 무시하고 다음 route 변경 때 제거합니다. Child에서 CLI는 거부하고 해당 기기의 Home 명령을 출력합니다. 링크를 폐기하면 그 기기의 override도 정리합니다. Claude Desktop의 first-party 모드는 보존합니다. 켜기 의도는 쓰기 없이 `current`이며, 끄기 의도는 모드 전환을 마칠 때까지 conflict로 표시합니다.
 
-Home에서 `ocx link check (--link-id <id> | --all)`를 실행하면 Home이 추가한 전체 설치형 Child의 설치 버전, 설치 종류, 업데이트 경로를 읽습니다. 링크의 SSH로 Child의 `ocx update --plan`을 실행하며(호출당 60초, 동시에 세 대), 이 명령은 계획만 계산하고 아무것도 바꾸지 않습니다. 2.97.0보다 오래된 Child는 `owner-action`(`legacy-ocx`)으로 표시되고, 버전은 macOS와 Linux에서는 읽기 전용 SSH 호출을 한 번 더 해서, Windows에서는 링크로 보고된 버전에서 가져옵니다. Home이 추가한 macOS 또는 Linux의 `ocx-child`에서는 Home이 SSH로 상태를 읽습니다. 해당 링크의 릴레이가 설치된 정식 릴리스 빌드를 실행 중임이 확인될 때만 버전을 기록합니다. 소스에서 빌드했거나 확인할 수 없으면 버전은 알 수 없는 상태로 남습니다. Windows의 `ocx-child`와 Child가 시작한 링크는 SSH로 확인하지 않습니다. `ocx link status --json`은 각 행에 `child` 블록(버전, 버전 차이, 카탈로그 최신 여부, 활동, 마지막 작업)을 추가합니다. 자세한 내용과 종료 코드는 [Child install, catalog and activity](/guides/remote-link/#child-install-catalog-and-activity)(영문)를 참고하세요.
+Home에서 `ocx link check (--link-id <id> | --all)`를 실행하면 Home이 추가한 전체 설치형 Child의 설치 버전, 설치 종류, 업데이트 경로를 읽습니다. 링크의 SSH로 Child의 `ocx update --plan`을 실행하며(계획 요청에 60초, 동시에 세 대), 이 명령은 계획만 계산하고 아무것도 바꾸지 않습니다. 2.97.0보다 오래된 Child는 `owner-action`(`legacy-ocx`)으로 표시되고, 버전은 macOS와 Linux에서는 읽기 전용 SSH 호출을 한 번 더 해서, Windows에서는 링크로 보고된 버전에서 가져옵니다. Home이 추가한 macOS 또는 Linux의 `ocx-child`에서는 Home이 SSH로 상태를 읽습니다. 해당 링크의 릴레이가 설치된 정식 릴리스 빌드를 실행 중임이 확인될 때만 버전을 기록합니다. 소스에서 빌드했거나 확인할 수 없으면 버전은 알 수 없는 상태로 남습니다. Windows의 `ocx-child`와 Child가 시작한 링크는 SSH로 확인하지 않습니다. `ocx link status --json`은 각 행에 `child` 블록(버전, 버전 차이, 카탈로그 최신 여부, 활동, 마지막 작업)을 추가합니다. 자세한 내용과 종료 코드는 [Child install, catalog and activity](/guides/remote-link/#child-install-catalog-and-activity)(영문)를 참고하세요.
+
+SSH를 통한 `ocx-child` 상태 조회 제한 시간은 30초입니다. CLI의 작업 완료 대기 시간은 별도로 계산합니다.
 
 ### Home에서 Child 운영하기
 

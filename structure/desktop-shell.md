@@ -561,14 +561,14 @@ It accepts a versioned display-only snapshot and emits UI actions; it owns no ne
 runtime process or application loop. `NativeTrayTests` exercises its decoding and formatting.
 The library is built separately from the WidgetKit extension.
 
-A left click on the tray icon opens a small always-on-top window anchored to the icon, not the
+**Show Usage** in the tray menu opens a small always-on-top window anchored to the icon, not the
 dashboard. Reading the current numbers is the reason to look at a tray icon at all, and the
 dashboard is still one menu item away. On Windows/Linux the web popup reuses the dashboard
 session and management endpoints, with no additional IPC capability or admin token. The
 macOS native collector uses the shell's existing authenticated client, described below.
 
-Two platform facts shape it. A Linux tray host may deliver no usable click to the application,
-so the same surface is reachable from a menu item there. And before the startup sequence has
+A left click toggles the popup on Windows. Linux keeps the tray menu on left click, and
+AppKit can open the menu before macOS delivers the click. Before the startup sequence has
 resolved a runtime there is nothing to report, so a click with no proxy falls back to showing
 the main window rather than opening an empty popup.
 

@@ -33,7 +33,9 @@ the window must shut down the app and sidecar.
 To compare memory with the dashboard open and hidden, use a desktop with a working
 tray. Close the dashboard window to hide it while the proxy keeps running. Choose
 **Open Dashboard** from the tray menu to reopen the main window. When the proxy is
-connected, a tray icon that supports left clicks toggles the usage popup.
+connected, choose **Show Usage** from the tray menu on any platform. A left click
+toggles the popup on Windows. On Linux it opens the menu, and on macOS the menu
+can open before the app receives the click.
 
 For a macOS release build, prepare the sidecar and WidgetKit extension before invoking
 Tauri:
