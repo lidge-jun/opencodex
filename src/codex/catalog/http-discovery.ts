@@ -356,7 +356,7 @@ async function publishListing(
   const liveModelCount = live.length;
   // Cache without combo retention so each gather applies its own targets.
   // Azure metadata and output headroom require the original upstream rows.
-  const rawCache = !!azureMetadata || captured.policy.reserveReasoningOutputHeadroom;
+  const rawCache = discovery.profile !== undefined || !!azureMetadata || captured.policy.reserveReasoningOutputHeadroom;
   const forCache = rawCache ? upstream : withConfiguredRetention(live, { retainComboTargets: false });
   const returned = withConfiguredRetention(rawCache ? live : forCache, { warnDrops: true });
   const droppedConfiguredIds = configured

@@ -470,7 +470,7 @@ export interface OcxProviderConfig {
   /** Fetch the provider's live `/models` endpoint. */
   liveModels?: boolean;
   /** Per-provider live-discovery compatibility. */
-  modelDiscovery?: { skipInvalidRows?: boolean };
+  modelDiscovery?: { profile?: "codex-catalog"; skipInvalidRows?: boolean };
   /** Per-provider catalog allowlist. */
   selectedModels?: string[];
   /** Registration-owned state. Absent means legacy or OAuth-exempt, not uninitialized. */

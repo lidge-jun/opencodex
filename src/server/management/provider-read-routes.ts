@@ -161,7 +161,7 @@ if (url.pathname === "/api/providers" && req.method === "GET") {
       preserveResponsesReasoningContent: p.preserveResponsesReasoningContent,
       promoteAdditionalTools: p.promoteAdditionalTools,
       forwardAdvisorTool: p.forwardAdvisorTool,
-      liveModels: p.liveModels !== false,
+      liveModels: p.liveModels !== false, modelDiscovery: p.modelDiscovery,
       requestPacing: p.requestPacing,
       models: p.models ?? [],
       contextWindow: p.contextWindow, inferContextWindow: p.inferContextWindow,
