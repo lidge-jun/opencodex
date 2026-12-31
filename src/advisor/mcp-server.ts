@@ -14,7 +14,7 @@ import { z } from "zod";
 import type { RuntimeApiDeps } from "../cli/runtime-api";
 import { formatAdvisorAdvice, formatAdvisorUnavailable } from "./context";
 
-export const MCP_CONSULT_WAIT_MS = 45_000;
+const MCP_CONSULT_WAIT_MS = 45_000;
 const MIN_MCP_CONSULT_WAIT_MS = 5_000;
 // Stay safely below Bun's HTTP listener idleTimeout (255s).
 const MAX_MCP_CONSULT_WAIT_MS = 240_000;
@@ -43,13 +43,13 @@ export const CONSULT_ADVISOR_TOOL_ANNOTATIONS = {
   openWorldHint: true,
 } as const;
 
-export interface AdvisorMcpOptions extends RuntimeApiDeps {
+interface AdvisorMcpOptions extends RuntimeApiDeps {
   waitMs?: number;
   progressIntervalMs?: number;
   prepareRuntime?: () => Promise<void>;
 }
 
-export interface ConsultAdvisorToolInput {
+interface ConsultAdvisorToolInput {
   question?: string;
   context?: string;
   workerModel?: string;
@@ -59,7 +59,7 @@ export interface ConsultAdvisorToolInput {
   afterElapsedMs?: number;
 }
 
-export interface McpToolTextResult {
+interface McpToolTextResult {
   [key: string]: unknown;
   isError?: boolean;
   content: Array<{ type: "text"; text: string }>;
@@ -219,7 +219,7 @@ export async function serveAdvisorMcp(options: AdvisorMcpOptions = {}): Promise<
     { name: "opencodex-advisor", version: "1.0.0" },
     {
       instructions:
-        "Consult the user's configured OpenCodex expert advisor model. Provide a focused question and relevant context (problem summary, observed errors, code/approaches tried). If a consultation returns status='in_progress' with consultationId and nextCallArguments, immediately call consult_advisor again with nextCallArguments ({ consultationId, afterElapsedMs }) until completed so repeated poll calls stay distinct.",
+        "Use consult_advisor for a high-risk decision, after repeated failed repairs, or when the user asks for independent verification. Skip routine turns. Send a focused question with relevant context and the actual workerModel when known. Adaptive policy requires a taskId or sessionId for each new consultation. Choose a distinct taskId for each task and reuse it throughout that task. Calls using only sessionId share one allowance across tasks in that session. If the result is in_progress, poll with the returned nextCallArguments until it completes.",
     },
   );
 

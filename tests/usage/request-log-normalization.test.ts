@@ -3,7 +3,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { addRequestLog, clearRequestLogsForTests, getRequestLogEntries, requestLogEntryFromPersistedUsage } from "../../src/server/request-log";
-import { requestLogDto } from "../../src/server/management/shared";
+import { requestLogDto } from "../../src/server/management/request-log-dto";
 import {
   normalizeUsageEntryForTest,
   readRecentUsageEntries,
@@ -16,6 +16,74 @@ import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { log } from "../helpers/request-log-entry";
 
 describe("request log metadata", () => {
+  test("search classification rejects arbitrary values and is never inferred from the model", () => {
+    const previousHome = process.env.OPENCODEX_HOME;
+    const home = mkdtempSync(join(tmpdir(), "ocx-search-kind-"));
+    process.env.OPENCODEX_HOME = home;
+    clearRequestLogsForTests();
+    resetUsageReadCacheForTests();
+    try {
+      const legacy = log({ model: "web_search" });
+      const malformed = Object.freeze({ ...legacy, requestKind: "alpha_search\nprivate" }) as unknown as typeof legacy;
+      for (const row of [legacy, malformed]) {
+        addRequestLog(row);
+        expect(getRequestLogEntries().at(-1)).not.toHaveProperty("requestKind");
+        expect(normalizeUsageEntryForTest(row)).not.toHaveProperty("requestKind");
+        expect(requestLogEntryFromPersistedUsage(row)).not.toHaveProperty("requestKind");
+      }
+      const entries = readUsageEntries();
+      expect(entries).toHaveLength(2);
+      for (const row of entries) expect(row).not.toHaveProperty("requestKind");
+    } finally {
+      clearRequestLogsForTests();
+      resetUsageReadCacheForTests();
+      if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
+      else process.env.OPENCODEX_HOME = previousHome;
+      removeTreeWithRetry(home);
+    }
+  });
+
+  test.each(["stage1", "stage2"] as const)("classifier %s survives append, disk read, hydration and list/detail DTOs", stage => {
+    const previousHome = process.env.OPENCODEX_HOME;
+    const home = mkdtempSync(join(tmpdir(), "ocx-classifier-stage-log-"));
+    process.env.OPENCODEX_HOME = home;
+    clearRequestLogsForTests();
+    resetUsageReadCacheForTests();
+    try {
+      const entry = { ...log({ requestId: `classifier-${stage}` }), classifierStage: stage };
+      expect(normalizeUsageEntryForTest(entry)).toHaveProperty("classifierStage", stage);
+      addRequestLog(entry);
+      const live = getRequestLogEntries()[0]!;
+      resetUsageReadCacheForTests();
+      const persisted = readUsageEntries()[0]!;
+      expect(persisted).toHaveProperty("classifierStage", stage);
+      const hydrated = requestLogEntryFromPersistedUsage(persisted);
+      for (const row of [live, hydrated]) {
+        expect(row).toHaveProperty("classifierStage", stage);
+        expect(requestLogDto(row)).toHaveProperty("classifierStage", stage);
+        expect(requestLogDto(row, { includeDecodeRate: false })).toHaveProperty("classifierStage", stage);
+      }
+      addRequestLog({ ...log({ requestId: "unattributed" }), classifierStage: "invalid" } as unknown as Parameters<typeof addRequestLog>[0]);
+      expect(getRequestLogEntries().at(-1)).not.toHaveProperty("classifierStage");
+      expect(readUsageEntries().at(-1)).not.toHaveProperty("classifierStage");
+    } finally {
+      clearRequestLogsForTests();
+      resetUsageReadCacheForTests();
+      if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
+      else process.env.OPENCODEX_HOME = previousHome;
+      removeTreeWithRetry(home);
+    }
+  });
+
+  for (const classifierStage of [undefined, null, "", "all", "stage3", "STAGE1", " stage1", 1, true, ["stage1"], { stage: "stage1" }]) test(
+    `invalid or absent classifier stage ${JSON.stringify(classifierStage)} remains unattributed`, () => {
+      const entry = { ...log({}), ...(classifierStage === undefined ? {} : { classifierStage }) };
+      const raw = entry as Parameters<typeof normalizeUsageEntryForTest>[0];
+      expect(normalizeUsageEntryForTest(raw)).not.toHaveProperty("classifierStage");
+      expect(requestLogEntryFromPersistedUsage(raw)).not.toHaveProperty("classifierStage");
+    },
+  );
+
   test("the split normalizer retains validated optional telemetry without inventing old-row values", () => {
     const base = log({});
     const providerCost = { input: 0.01, output: 0.02, cacheRead: 0, cacheWrite: 0 };

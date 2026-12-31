@@ -150,7 +150,6 @@ export interface StartupHealthDiagnostics {
   routingAdoption?: RoutingAdoptionEvidence;
 }
 
-/** Collect current machine state without mutating config, services, or shims. */
 export function collectStartupHealth(
   config: Pick<OcxConfig, "codexAutoStart">,
   diagnostics: StartupHealthDiagnostics = {},

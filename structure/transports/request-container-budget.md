@@ -12,12 +12,13 @@ retry, a combo target or a translation has no owner in `bindRequestContainerOwne
 that is alone always fits.
 
 A refusal is a local 503 `server_busy` with `Retry-After: 5`, and every catch between a reader and the admitted turn has
-to let it through with `rethrowRequestContainerCapacity`. On a WebSocket a refused frame does not become the first turn.
+to let it through with `rethrowRequestContainerCapacity`. The admitted turn then takes the refused child thread out of
+`maxDistinctChildren` again, as it does for a full body queue. On a WebSocket a refused frame does not become the first turn.
 A frame that steers or continues a running native turn is charged before it reaches the control channel. Its charge is
 attached to the running turn when the channel accepts it, and a refusal leaves that turn running. These charges add up
 until the turn ends, so only the first large frame of a turn is sure to fit when no other request is running. A valid
-`response.inject` stays below the counted size. `tests/responses/ws-native-steering.test.ts` covers these frames.
-`tests/server/inbound-container-budget.test.ts` covers the routes, the release on every ending and the refusal.
+`response.inject` stays below the counted size. tests/responses/ws-native-steering.test.ts covers these frames.
+tests/server/inbound-container-budget.test.ts covers the routes, the release on every ending and the refusal.
 
 The size of one request is limited separately, by `MAX_JSON_BODY_CONTAINERS` in `src/lib/json-container-count.ts`.
 The byte allowance of raised body limits is a third gate, see [byte accounting](byte-accounting.md).

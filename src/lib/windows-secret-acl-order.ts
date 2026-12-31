@@ -3,7 +3,7 @@ import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path
 import type { SubprocessDeadlineScheduler } from "./bounded-subprocess";
 
 export interface RemovalIdentity { readonly lexical: string; readonly canonical: string | undefined }
-export interface IdentifiedWork { readonly identity: RemovalIdentity }
+interface IdentifiedWork { readonly identity: RemovalIdentity }
 
 function canonicalRemovalPath(path: string): string | undefined {
   const missing: string[] = [];

@@ -1,17 +1,18 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import { captureApiTarget, configureApiTargets, targetFetch } from "../src/api";
+import { captureApiTarget, configureApiTargets, resetApiAuthFetchForTests, targetFetch } from "../src/api";
 import { apiTargetIdentity, standaloneApiTargets, targetsFromMachineStatus } from "../src/api-targets";
 import CodexAccountPool from "../src/components/CodexAccountPool";
 import { CodexAccountResetModal } from "../src/components/codex-account-reset-modal";
-import { usableResetCredits, type CodexResetCredit } from "../src/components/codex-account-pool-utils";
+import { usableResetCredits, type CodexResetCredit } from "../src/components/codex-reset-credits";
 import { redeemResetCredit } from "../src/components/codex-account-pool-handlers";
 import type { CodexAccountEntry, CodexAccountPoolController } from "../src/hooks/useCodexAccountPool";
 import { LanguageProvider } from "../src/i18n/provider";
 import { en } from "../src/i18n/en";
-import type { TFn } from "../src/i18n/shared";
+import type { TFn } from "../src/i18n/translation-context";
 
 /**
  * OpenAI reset-credit picker: usable credits ordered by expiry, the earliest preselected,
@@ -24,12 +25,10 @@ const OTHER_RECEIPT = "uai1_" + "b".repeat(64);
 const DAY = 86_400_000;
 const inDays = (days: number) => new Date(Date.now() + days * DAY).toISOString();
 
-const globals = ["document", "window", "navigator", "localStorage", "HTMLElement", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness;
 let win: Window;
 let host: HTMLElement;
 let root: Root | null = null;
-let originalFetch: typeof globalThis.fetch;
 
 type Posted = { route: string; accountId?: string; accountReceipt?: string; creditId?: string; operationId?: string };
 let posts: Posted[];
@@ -98,57 +97,45 @@ beforeEach(() => {
   creditsFor = {};
   consume = async () => Response.json({ code: "reset", remaining: 2 });
   machineStatus = () => Response.json({});
-  previous = Object.fromEntries(globals.map((k) => [k, Reflect.get(globalThis, k)])) as typeof previous;
-  win = new Window({ url: "http://localhost/" });
-  Object.defineProperty(win.navigator, "language", { configurable: true, value: "en-US" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: win.document },
-    window: { configurable: true, value: win },
-    navigator: { configurable: true, value: win.navigator },
-    localStorage: { configurable: true, value: win.localStorage },
-    HTMLElement: { configurable: true, value: win.HTMLElement },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  originalFetch = globalThis.fetch;
-  Object.defineProperty(globalThis, "fetch", {
-    configurable: true,
-    value: async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), "http://localhost");
-      if (url.pathname === "/api/machine/status") return machineStatus();
-      const path = url.pathname.replace(/^\/api\/machine\/hub-relay/, "");
-      if (path.startsWith("/api/codex-auth/reset-credits")) {
-        creditTraffic.push({ url: url.href, expectedTarget: new Headers(init?.headers).get("x-opencodex-expected-target") });
-      }
-      if (path === "/api/codex-auth/reset-credits") {
-        const handler = creditsFor[url.searchParams.get("accountId") ?? ""];
-        return handler ? handler(init?.signal) : Response.json({ accountReceipt: ACCOUNT_RECEIPT, credits: [] });
-      }
-      if (init?.method === "POST" && path.startsWith("/api/codex-auth/reset-credits/")) {
-        const route = path.slice("/api/codex-auth/reset-credits/".length);
-        posts.push({ route, ...(JSON.parse(String(init.body)) as Omit<Posted, "route">) });
-        return consume();
-      }
-      if (url.pathname === "/api/codex-auth/active") return Response.json({ activeCodexAccountId: null, pinnedAccountId: null });
-      if (url.pathname.startsWith("/api/codex-auth/")) return Response.json({ accounts: [], activeCodexAccountId: null, autoSwitchThreshold: 80 });
-      if (url.pathname === "/api/settings") return Response.json({ codexQuotaAutoRefresh: {} });
-      return Response.json({});
-    },
-  });
+  dom = installDom({ navigatorLanguage: "en-US", windowGlobals: ["HTMLElement"], saveGlobals: ["fetch"], createHost: true });
+  win = dom.window;
+  host = dom.host;
+  dom.setFetch((async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(String(input), "http://localhost");
+        if (url.pathname === "/api/machine/status") return machineStatus();
+        const path = url.pathname.replace(/^\/api\/machine\/hub-relay/, "");
+        if (path.startsWith("/api/codex-auth/reset-credits")) {
+          creditTraffic.push({ url: url.href, expectedTarget: new Headers(init?.headers).get("x-opencodex-expected-target") });
+        }
+        if (path === "/api/codex-auth/reset-credits") {
+          const handler = creditsFor[url.searchParams.get("accountId") ?? ""];
+          return handler ? handler(init?.signal) : Response.json({ accountReceipt: ACCOUNT_RECEIPT, credits: [] });
+        }
+        if (init?.method === "POST" && path.startsWith("/api/codex-auth/reset-credits/")) {
+          const route = path.slice("/api/codex-auth/reset-credits/".length);
+          posts.push({ route, ...(JSON.parse(String(init.body)) as Omit<Posted, "route">) });
+          return consume();
+        }
+        if (url.pathname === "/api/codex-auth/active") return Response.json({ activeCodexAccountId: null, pinnedAccountId: null });
+        if (url.pathname.startsWith("/api/codex-auth/")) return Response.json({ accounts: [], activeCodexAccountId: null, autoSwitchThreshold: 80 });
+        if (url.pathname === "/api/settings") return Response.json({ codexQuotaAutoRefresh: {} });
+        return Response.json({});
+      }) as typeof fetch);
   configureApiTargets(standaloneApiTargets(""));
-  host = win.document.createElement("div") as unknown as HTMLElement;
-  win.document.body.appendChild(host as never);
 });
 
 afterEach(async () => {
-  if (root) {
-    const current = root;
-    await act(async () => { current.unmount(); });
+  try {
+    await dom.unmount(root);
     root = null;
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+  } finally {
+    try {
+      resetApiAuthFetchForTests();
+    } finally {
+      await dom.teardown();
+    }
   }
-  await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
-  for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, value: previous[key] });
-  Object.defineProperty(globalThis, "fetch", { configurable: true, value: originalFetch });
-  await win.happyDOM?.close?.();
 });
 
 const settle = (ms = 20) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });
@@ -472,8 +459,19 @@ test("nothing can be spent while credit details load, and a late answer for anot
   expect(posts).toEqual([expect.objectContaining({ route: "consume-confirmed", accountReceipt: ACCOUNT_RECEIPT, accountId: "pool-b", creditId: "cr-soon" })]);
 });
 
-/** Shared-modal checks. The current and the classic pool render this same component with the same props. */
-const enT = (async () => (await import("../src/i18n/shared")))();
+test("a sign-in that cannot spend sees why before confirming, and nothing is posted", async () => {
+  creditsFor["pool-a"] = async () => Response.json({ accountReceipt: ACCOUNT_RECEIPT, credits: MIXED, sessionCanSpend: false });
+  await mountPool([poolAccount("pool-a", "a@example.test")]);
+  await openPopup("a@example.test");
+  expect(host.querySelector("[data-reset-session-required]")?.textContent).toContain("ocx gui pair --origin");
+  expect(buttonByText("Review reset")?.disabled).toBe(true);
+  await click(buttonByText("Review reset"));
+  expect(buttonByText("Redeem 1 reset")).toBeNull();
+  expect(posts).toEqual([]);
+});
+
+/** Shared-modal checks for the modern account pool. */
+const enT = (async () => (await import("../src/i18n/translation-context")))();
 async function renderModal(props: Partial<Parameters<typeof CodexAccountResetModal>[0]>) {
   const { createRoot } = await import("react-dom/client");
   const account = poolAccount("pool-a", "a@example.test");
@@ -514,14 +512,12 @@ test("a chosen credit that disappears blocks the spend instead of falling back t
   expect(requests).toEqual([]);
 });
 
-test("current and classic account pools use the shared target-bound reset dialog", async () => {
-  for (const path of ["../src/components/CodexAccountPool.tsx", "../classic/src/components/CodexAccountPool.tsx"]) {
-    const src = await Bun.file(new URL(path, import.meta.url)).text();
-    expect(src).toContain("useRenderTargetCapture(apiBase, targetKey)");
-    expect(src).toContain("useCodexResetCreditPopup(apiBase, renderCapture, targetKey, load, showActionFeedback)");
-    expect(src).toContain("onOpenReset={openResetPopup}");
-    expect(src).toContain("{resetDialog}");
-  }
+test("the account pool uses the shared target-bound reset dialog", async () => {
+  const src = await Bun.file(new URL("../src/components/CodexAccountPool.tsx", import.meta.url)).text();
+  expect(src).toContain("useRenderTargetCapture(apiBase, targetKey)");
+  expect(src).toContain("useCodexResetCreditPopup(apiBase, renderCapture, targetKey, load, showActionFeedback)");
+  expect(src).toContain("onOpenReset={openResetPopup}");
+  expect(src).toContain("{resetDialog}");
 });
 
 function setTarget(origin: string, transport: "direct" | "relay", expectedTarget = true) {
@@ -1098,6 +1094,8 @@ test("redeemResetCredit classifies chosen-credit answers as settled, unknown or 
     [async () => Response.json({ error: "Invalid creditId format" }, { status: 400 }), "rejected", "codexAuth.resetError"],
     [async () => Response.json({ error: "Upstream error 400" }, { status: 400 }), "unknown", undefined],
     [async () => new Response("bad request", { status: 400 }), "unknown", undefined],
+    [async () => Response.json({ error: { code: "session_required" } }, { status: 403 }), "rejected", "resetSession.required"],
+    [async () => Response.json({ error: "Upstream error 403" }, { status: 403 }), "unknown", undefined],
   ];
   for (const [answer, attempt, toast] of cases) {
     consume = answer;

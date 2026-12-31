@@ -283,8 +283,6 @@ describe("StepCode reverse requests are always answered", () => {
   });
 
   test("a tool call with no turn is refused, never dropped", () => {
-    // Regression: every branch used to `return` when no turn was registered, so the runtime waited out
-    // its own window with no answer and no diagnostic.
     const session = new FakeSession();
     handleReverseRequest(session, requestFrame("t1", "sdk_tool.invoke", { serverName: "ocx", toolName: "shell" }));
     expect(session.refused.map(entry => entry.id)).toEqual(["t1"]);
@@ -548,8 +546,6 @@ describe("StepCode runTurn, two turns through one conversation", () => {
       { headers: new Headers() } as never,
       () => {},
     );
-    // Regression: a request with no identity used to resolve to the shared string "default", so every
-    // such client shared one StepCode process. It now gets a private conversation.
     expect(conversation.ref.handle).toBe("conv-1");
     expect(session.queries).toHaveLength(1);
   });
@@ -662,7 +658,6 @@ describe("StepCode concurrent turns on one conversation", () => {
 
     expect(firstEvents.some(event => event.type === "done")).toBe(true);
     expect(secondEvents.some(event => event.type === "done")).toBe(true);
-    // Neither turn ended in a failure event, which is what the pre-fix run produced twice.
     expect(firstEvents.some(event => event.type === "error")).toBe(false);
     expect(secondEvents.some(event => event.type === "error")).toBe(false);
     expect(session.queries).toHaveLength(2);

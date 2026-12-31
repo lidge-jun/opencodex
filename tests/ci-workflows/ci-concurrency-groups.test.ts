@@ -105,12 +105,12 @@ test("every trigger this workflow declares is one the cases above cover", () => 
 });
 
 test("cross-platform workflows have only PR and manual triggers and reject non-dev dispatches", () => {
-  for (const file of ["ci.yml", "service-lifecycle.yml", "catalog-async-contracts.yml"]) {
+  for (const file of ["ci.yml", "service-lifecycle.yml", "catalog-async-contracts.yml", "rust-crates.yml"]) {
     const parsed = Bun.YAML.parse(readFileSync(repoPath(".github", "workflows", file), "utf8")) as {
       on: Record<string, unknown>; jobs: Record<string, { if?: string; needs?: string | string[]; strategy?: {matrix?: {os?: string}}; steps?: Array<{name?: string; run?: string; env?: Record<string, string>}> }>;
     };
     expect(Object.keys(parsed.on).sort(), file).toEqual(["pull_request", "workflow_dispatch"]);
-    const guard = parsed.jobs[file === "ci.yml" ? "changes" : "validate-source"];
+    const guard = parsed.jobs[({ "service-lifecycle.yml": "validate-source", "catalog-async-contracts.yml": "contracts" } as Record<string, string>)[file] ?? "changes"];
     const step = guard?.steps?.find(s => s.name === "Validate dispatch source");
     expect(step?.env?.EVENT_NAME, file).toBe("${{ github.event_name }}");
     expect(step?.env?.REF, file).toBe("${{ github.ref }}");
@@ -123,7 +123,9 @@ test("cross-platform workflows have only PR and manual triggers and reject non-d
       expect(result.exitCode === 0, `${file} ${event} ${ref}`).toBe(ok);
     }
     if (file === "catalog-async-contracts.yml") {
-      expect(parsed.jobs.contracts?.needs).toBe("validate-source");
+      // The check is the first step of the only job, so a refused dispatch checks nothing out.
+      expect(Object.keys(parsed.jobs)).toEqual(["contracts"]);
+      expect(parsed.jobs.contracts?.steps?.[0]?.name).toBe("Validate dispatch source");
       const matrix = parsed.jobs.contracts?.strategy?.matrix?.os ?? "";
       expect(matrix).toContain("github.event_name == 'pull_request' && '[\"ubuntu-latest\"]'");
       expect(matrix).toContain("'[\"ubuntu-latest\",\"macos-latest\",\"windows-latest\"]'");

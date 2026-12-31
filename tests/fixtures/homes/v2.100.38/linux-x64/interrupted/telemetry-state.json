@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "sentDays": {},
+  "lastSentDay": null,
+  "lastSentAt": null,
+  "ineligibleThroughDay": "2026-12-27",
+  "retryAfterUntil": null,
+  "envOptOutActiveSince": null,
+  "envOptOutOwners": [
+    {
+      "pid": 3236343,
+      "since": "2026-12-27T15:39:15.059Z"
+    }
+  ],
+  "pendingDecision": null,
+  "everReported": false
+}

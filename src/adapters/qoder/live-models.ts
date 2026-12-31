@@ -13,14 +13,14 @@ export type QoderModelsResult =
   | { ok: true; models: string[] }
   | { ok: false; error: "auth" | "cli_not_found" | "timeout" | "process" | "invalid_output" | "empty" | "too_large"; detail?: string };
 
-export interface QoderExecResult { stdout: string; stderr: string }
-export type QoderExecFn = (
+interface QoderExecResult { stdout: string; stderr: string }
+type QoderExecFn = (
   command: string,
   args: readonly string[],
   options: { env: Record<string, string>; timeout: number; maxBuffer: number; windowsHide: boolean; windowsVerbatimArguments?: boolean },
 ) => Promise<QoderExecResult>;
 
-export interface QoderModelsDeps {
+interface QoderModelsDeps {
   which?: WhichFn;
   platform?: NodeJS.Platform;
   timeoutMs?: number;
@@ -51,17 +51,10 @@ export function parseQoderModelList(stdout: string): QoderModelsResult {
   return models.length > 0 ? { ok: true, models } : { ok: false, error: "empty" };
 }
 
-/**
- * Upper bound for one background `--list-models` run. The CLI starts a full agent runtime before it
- * lists the account's roster; 14.5 s was measured on a working install (#8115), so the former 8 s
- * bound discarded successful listings. Failures still end in the stale/static catalog and back off.
- */
+/** Upper bound for one background `--list-models` run. */
 export const QODER_MODEL_DISCOVERY_TIMEOUT_MS = 30_000;
 
-/**
- * Deadline of an interactive caller (the dashboard connection test). When it passes, the caller
- * reports the provider as still discovering; the run itself keeps its background bound.
- */
+/** Deadline of an interactive caller (the dashboard connection test). */
 export const QODER_INTERACTIVE_DEADLINE_MS = 8_000;
 
 /**
@@ -79,12 +72,7 @@ type QoderDiscoveryFlight = {
 };
 const qoderDiscoveryFlights = new Map<string, QoderDiscoveryFlight>();
 
-/**
- * `scope` is the caller's provider name and model-cache generation. The roster is entitlement
- * specific, so one flight serves exactly one PAT; binding it to the generation as well means a
- * cache invalidation (an account or config change) revokes it, and a later caller can neither join
- * a run started before the invalidation nor reuse its result.
- */
+/** `scope` is the caller's provider name and model-cache generation. */
 function qoderDiscoveryKey(profile: QoderProfile, apiKey: string, scope: string): string {
   return `${scope}\0${profile.providerId}\0${createHash("sha256").update(apiKey).digest("hex")}`;
 }
@@ -110,11 +98,7 @@ export function qoderDiscoveryJoinable(profile: QoderProfile, apiKey: string, sc
   return joinableFlight(qoderDiscoveryKey(profile, apiKey, scope), now) !== undefined;
 }
 
-/**
- * A successful run no gather has stored yet: one an interactive caller started and stopped waiting
- * for. The gather uses it ahead of a fresh cached roster, which stays in place (and keeps serving
- * as the stale fallback) until this result is accepted.
- */
+/** A successful run no gather has stored yet: one an interactive caller started and stopped waiting for. */
 export function uncommittedQoderDiscovery(profile: QoderProfile, apiKey: string, scope: string, now = Date.now()): QoderModelsResult | undefined {
   const flight = joinableFlight(qoderDiscoveryKey(profile, apiKey, scope), now);
   return flight?.succeededAt !== undefined && !flight.committed ? flight.result : undefined;
@@ -126,10 +110,7 @@ export function markQoderDiscoveryCommitted(profile: QoderProfile, apiKey: strin
   if (flight?.succeededAt !== undefined) flight.committed = true;
 }
 
-/**
- * One `--list-models` run per PAT, shared by the background catalog gather and interactive callers.
- * A failed run is forgotten when it settles; a successful one stays joinable for the reuse window.
- */
+/** One `--list-models` run per PAT, shared by the background catalog gather and interactive callers. */
 export function discoverQoderModels(profile: QoderProfile, apiKey: string, scope: string, now = Date.now()): Promise<QoderModelsResult> {
   const key = qoderDiscoveryKey(profile, apiKey, scope);
   const existing = joinableFlight(key, now);

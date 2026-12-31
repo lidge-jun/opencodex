@@ -1,7 +1,9 @@
 import { contextTierRecordConfigError, modelCapabilitiesConfigError } from "../config/provider-validation";
+import { githubCopilotHostConfigError, normalizeGithubCopilotHost } from "../oauth/github-copilot-host";
 import { isConcreteCodexDaybreakModelId } from "../providers/model-discovery-limits";
 import {
   CliUsageError,
+  RuntimeApiError,
   csv,
   printData,
   rejectArgs,
@@ -15,15 +17,21 @@ import {
   type RuntimeApiDeps,
 } from "./runtime-api";
 import { interactiveConfirm } from "./interactive-confirm";
+import { takeProviderEditFields } from "./provider-edit-fields";
+import { replaceProviderKey, wantsProviderKeyReplacement } from "./provider-key-replace";
 import { takeProviderEditSettings } from "./provider-settings";
 import { printProviderReceipt, runProviderAction } from "./provider-result";
+import { redactSecretArgs } from "./secret-args";
 import { providerQuotaLine } from "./account-extended";
+import { remainingPercentFromUsed } from "../providers/quota-unified/types";
+import { openAiPrepaidBalanceLine } from "./openai-prepaid-balance-line";
 import { pinSponsorRows } from "../providers/sponsor-order";
 import type { ProviderQuotaReportDto } from "./account-api";
 
 interface ProviderQuotasDto {
   generatedAt?: number;
   reports?: ProviderQuotaReportDto[];
+  openaiPrepaidBalance?: unknown;
 }
 
 interface QuotaResetEventDto {
@@ -48,7 +56,14 @@ const USAGE = `Usage:
       [--headers <json>] [--enabled <on|off>] [--live-models <on|off>]
       [--retain-models <id,id|->] [--model <id> --text-only]
       [--xai-chat <on|off>] [--upstream-http-version <http1.1|->] [--fast <on|off>] [--context-window <tokens|->]
-      [--allow-private-network <on|off>] [--model-context-tier <model=default|long_context>] [--json]
+      [--allow-private-network <on|off>] [--model-context-tier <model=default|long_context>]
+      [--github-copilot-host <hostname|->] [--project <id|->] [--location <region|->]
+      [--preserve-responses-reasoning <on|off|->] [--transient-retry <json|->] [--daybreak-model <id|->]
+      [--model-context-window <model=tokens|model=-|->] [--openrouter-routing <json|->]
+      [--model-openrouter-routing <model=json|model=-|->] [--auto-review-model <selector|->]
+      [--auto-review-override <model=selector|model=-|->] [--restrict-to-local-interactive <on|off|->]
+      [--quota-polling <on|off|->] [--account-pool-strategy <sticky-cache|round-robin|least-used|pinned|->] [--json]
+  ocx provider edit <name> --api-key-stdin [--json]
   ocx provider test <name> [--model <id> [--yes]] [--json]
   ocx provider quota [--refresh] [--json]
   ocx provider resets [--limit <n>] [--json]
@@ -63,11 +78,12 @@ function cleared(value: string | undefined): string | undefined {
 }
 
 async function edit(argv: string[], deps: RuntimeApiDeps): Promise<number> {
+  if (wantsProviderKeyReplacement(argv)) return replaceProviderKey(argv, deps);
   const args = [...argv];
   const name = args.shift()?.trim();
   if (!name) throw new CliUsageError("provider name is required", USAGE);
   const wantsJson = takeFlag(args, "--json");
-  const patch: Record<string, unknown> = takeProviderEditSettings(args);
+  const patch: Record<string, unknown> = { ...takeProviderEditSettings(args), ...takeProviderEditFields(name, args) };
   const adapter = takeOption(args, "--adapter");
   const baseUrl = takeOption(args, "--base-url");
   const defaultModel = cleared(takeOption(args, "--default-model"));
@@ -80,6 +96,7 @@ async function edit(argv: string[], deps: RuntimeApiDeps): Promise<number> {
   const liveModels = takeBooleanOption(args, "--live-models");
   const allowPrivateNetwork = takeBooleanOption(args, "--allow-private-network");
   const xaiChat = takeBooleanOption(args, "--xai-chat");
+  const githubCopilotHostRaw = takeOption(args, "--github-copilot-host");
   const contextTierValues: string[] = [];
   for (;;) {
     const value = takeOption(args, "--model-context-tier");
@@ -115,6 +132,16 @@ async function edit(argv: string[], deps: RuntimeApiDeps): Promise<number> {
     if (name !== "xai") throw new CliUsageError("--xai-chat is valid only for provider xai", USAGE);
     patch.xaiResponsesOptIn = !xaiChat;
   }
+  if (githubCopilotHostRaw !== undefined) {
+    if (name !== "github-copilot") throw new CliUsageError("--github-copilot-host is valid only for provider github-copilot", USAGE);
+    if (githubCopilotHostRaw === "-") {
+      patch.githubCopilotHost = null;
+    } else {
+      const hostError = githubCopilotHostConfigError(githubCopilotHostRaw);
+      if (hostError) throw new CliUsageError(hostError, USAGE);
+      patch.githubCopilotHost = normalizeGithubCopilotHost(githubCopilotHostRaw)!;
+    }
+  }
   if (adapter !== undefined) patch.adapter = adapter;
   if (baseUrl !== undefined) patch.baseUrl = baseUrl;
   if (defaultModel !== undefined) patch.defaultModel = defaultModel;
@@ -144,10 +171,17 @@ async function edit(argv: string[], deps: RuntimeApiDeps): Promise<number> {
   if (liveModels !== undefined) patch.liveModels = liveModels;
   if (allowPrivateNetwork !== undefined) patch.allowPrivateNetwork = allowPrivateNetwork;
   if (Object.keys(patch).length === 0) throw new CliUsageError("at least one edit option is required", USAGE);
-  const result = await runtimeRequest(`/api/providers?name=${encodeURIComponent(name)}`, {
-    method: "PATCH", redirect: "error",
-    body: JSON.stringify(patch),
-  }, deps);
+  let result: unknown;
+  try {
+    result = await runtimeRequest(`/api/providers?name=${encodeURIComponent(name)}`, {
+      method: "PATCH", redirect: "error",
+      body: JSON.stringify(patch),
+    }, deps);
+  } catch (error) {
+    if (!(error instanceof RuntimeApiError) || error.status !== 400) throw error;
+    // The server validates the merged provider before it saves, so a 400 changed nothing.
+    throw new CliUsageError("The target refused this edit and saved nothing. Check that each option applies to this provider and its current adapter, URL and references");
+  }
   return printProviderReceipt(result, wantsJson, "Provider edit");
 }
 
@@ -252,10 +286,10 @@ async function quota(argv: string[], deps: RuntimeApiDeps): Promise<void> {
   // collapsed the whole report to a count and made the command useless for its stated purpose
   // (#2565). Render one line per report with the same formatter `ocx account refresh` uses.
   const reports = Array.isArray(result?.reports) ? result.reports : [];
-  const lines = reports.length > 0
-    ? reports.map(report => providerQuotaLine(report.provider, report))
-    : ["no quota reports available"];
-  printData(result, wantsJson, lines);
+  const lines = reports.map(report => providerQuotaLine(report.provider, report));
+  const balance = openAiPrepaidBalanceLine(result?.openaiPrepaidBalance);
+  if (balance) lines.push(balance);
+  printData(result, wantsJson, lines.length > 0 ? lines : ["no quota reports available"]);
 }
 
 
@@ -269,8 +303,10 @@ function quotaResetLine(event: QuotaResetEventDto): string {
   const when = typeof event.detectedAt === "number"
     ? new Date(event.detectedAt).toISOString()
     : "unknown time";
-  const movement = typeof event.percentBefore === "number" && typeof event.percentAfter === "number"
-    ? `${event.percentBefore}% -> ${event.percentAfter}%`
+  const beforeLeft = remainingPercentFromUsed(event.percentBefore);
+  const afterLeft = remainingPercentFromUsed(event.percentAfter);
+  const movement = beforeLeft !== null && afterLeft !== null
+    ? `${beforeLeft}% -> ${afterLeft}% left`
     : "usage unknown";
   const next = typeof event.resetAt === "number"
     ? `, next ${new Date(event.resetAt).toISOString()}`
@@ -377,7 +413,7 @@ async function keychain(argv: string[], deps: RuntimeApiDeps): Promise<void> {
   const wantsJson = takeFlag(args, "--json");
   const action = (args.shift() ?? "status").toLowerCase();
   if (!name) throw new CliUsageError("provider name is required", USAGE);
-  if (!["status", "store", "restore"].includes(action)) throw new CliUsageError(`unknown keychain action ${action}`, USAGE);
+  if (!["status", "store", "restore"].includes(action)) throw new CliUsageError(`unknown keychain action ${redactSecretArgs([action])[0]}`, USAGE);
   rejectArgs(args, USAGE);
   if (action === "status") {
     const result = await runtimeRequest<Record<string, unknown>>(`/api/providers/keychain?name=${encodeURIComponent(name)}`, {}, deps);
@@ -411,5 +447,3 @@ export async function handleProviderRuntimeCommand(sub: string, argv: string[], 
   const exit = await runCliAction(async () => { outcome = await handler(argv, deps); });
   return exit || outcome || 0;
 }
-
-export const PROVIDER_RUNTIME_USAGE = USAGE;

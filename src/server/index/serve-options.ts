@@ -1,3 +1,7 @@
+import { runtimeHealth } from "../runtime-capabilities";
+import { expectedBuildRefusal } from "../expected-build";
+import { CAPABILITIES_PROOF_HEADER, capabilitiesProof } from "../../lib/runtime-capability-proof";
+import { preSend } from "../responses/pre-send";
 import { rethrowRequestContainerCapacity } from "../request-container-budget";
 import { messagesUnknownEndpointMessage } from "../../lib/messages-error-body";
 import type { Server, ServerWebSocket } from "bun";
@@ -63,7 +67,7 @@ import {
   codexModelEntitlementStateForAccount,
 } from "../../codex/model-entitlements";
 import { resolveAdmittedCodexModelEntitlements } from "../../codex/model-entitlement-admission";
-import { CatalogGatherBusyError } from "../../codex/catalog/provider-fetch";
+import { CatalogGatherBusyError } from "../../codex/catalog/routed-gather";
 import {
   registerCodexWebSocket,
   tryReserveCodexWebSocket,
@@ -123,6 +127,7 @@ import {
 import { managementSessionIssuance } from "../management-auth";
 import { resolveAdmissionModelScope, routeAllowedByScope } from "../admission-model-scope";
 import { captureAdmissionPolicy } from "../capture-admission-policy";
+import { captureChatListenerAdmissionPolicy } from "./chat-listener-admission-policy";
 import {
   disableResponsesRequestTimeout,
   handleResponses,
@@ -188,7 +193,7 @@ import {
   createLocalAttestationProof,
 } from "../../lib/local-management-attestation";
 import { SYSTEM_RESTART_CAPABILITY_VERSION } from "../../lib/system-restart-contract";
-import { LOCAL_MANAGEMENT_NONCE_HEADER } from "../../lib/local-management-capability";
+import { LOCAL_MANAGEMENT_NONCE_HEADER, LOCAL_MANAGEMENT_READ_PATHS } from "../../lib/local-management-capability";
 import { LOCAL_PROVIDER_RELOAD_CAPABILITY_VERSION } from "../../lib/local-provider-reload-contract";
 import { LOCAL_ASIDE_SYNC_CAPABILITY_VERSION } from "../../lib/local-aside-sync-contract";
 import {
@@ -219,6 +224,7 @@ import { dispatchOllamaRoute } from "./ollama-routes";
 import { isGeminiNativePath } from "../gemini-native-paths";
 import { geminiError } from "../gemini-inbound";
 import { dispatchGeminiRoute } from "./gemini-routes";
+import { dispatchKeyScopedRead } from "./key-scoped-reads";
 
 import { readyProtocolMetadata } from "../../remote/protocol";
 import { homeInstanceId, stampServedBy } from "../../remote/served-by";
@@ -230,16 +236,17 @@ import { withCallerSessionIdentity } from "../caller-session-identity";
 import { agentAssertionUnsupportedResponse, hasAgentAssertionAuthorization } from "../../lib/authorization-scheme";
 import { runTurnStateCallerScope } from "../turn-state-handles";
 import { classifyRequestPeer, currentRequestIsLocal, runWithRequestPeer } from "../../lib/request-peer-scope";
+import { runWithFeatureSnapshot } from "../../features/kill-switches";
 import { interceptedRequestPeerAddress } from "../../claude/intercept/listener";
 
 export {
-  claudeInterceptRouteAllowed,
   trustedLoopbackForIngress,
   type ServerIngress,
   type ServeOptionsContext,
 } from "./serve-contract";
 
 export function createServeOptions(ctx: ServeOptionsContext) {
+  const bootId = crypto.randomUUID();
   const {
     drainingResponse,
     ingressForServer,
@@ -396,6 +403,7 @@ export function createServeOptions(ctx: ServeOptionsContext) {
               // restart or stop what it can prove it owns, and an unverified 503 body is not proof.
               // installedVersion is what an in-place respawn will run from the replaced tree.
               ...(fencedHealth ? {
+                ...runtimeHealth, bootId,
                 restartCapability: SYSTEM_RESTART_CAPABILITY_VERSION,
                 installedVersion: packageTreeIntegrity.installedVersion?.(),
               } : {}),
@@ -625,6 +633,7 @@ export function createServeOptions(ctx: ServeOptionsContext) {
           uptime: process.uptime(),
           pid: process.pid,
           port: healthPort,
+          ...runtimeHealth, bootId,
           restartCapability: SYSTEM_RESTART_CAPABILITY_VERSION,
           providerReloadCapability: LOCAL_PROVIDER_RELOAD_CAPABILITY_VERSION,
           asideSyncCapability: LOCAL_ASIDE_SYNC_CAPABILITY_VERSION,
@@ -675,7 +684,6 @@ export function createServeOptions(ctx: ServeOptionsContext) {
         return new Response(resp.body, { status: 503, headers });
       }
 
-      // Checked synchronously: an await here would delay every later route's admission capture.
       if (isOllamaNativePath(url.pathname)) {
         const native = await dispatchOllamaRoute(req, url, { config, policy, requestServer, requestMetricsLogContext, drainingResponse, runAdmittedHttpTurn });
         if (native) return native;
@@ -696,6 +704,8 @@ export function createServeOptions(ctx: ServeOptionsContext) {
         };
         const apiAuthError = requireManagementAuth(req, managementAuth, config, localManagementAuth);
         if (apiAuthError) return withManagementCors(apiAuthError, req, config);
+        const otherBuild = expectedBuildRefusal(req);
+        if (otherBuild) return withManagementCors(otherBuild, req, config);
         // Which credential passed the gate, resolved from the same session table the
         // gate used. Consent-bearing routes need this: request headers are forgeable
         // by anything holding the admin token, the credential is not.
@@ -754,6 +764,16 @@ export function createServeOptions(ctx: ServeOptionsContext) {
         const readNonce = principal === "local-read-capability" ? req.headers.get(LOCAL_MANAGEMENT_NONCE_HEADER) : null;
         const readProof = readNonce
           ? createLocalAttestationProof(localAttestationSecret, readNonce, process.pid, localManagementAuth.port) : null;
+        if (readNonce && readProof && url.pathname === LOCAL_MANAGEMENT_READ_PATHS.systemCapabilities) {
+          const reply = mgmtResponse ?? formatErrorResponse(404, "not_found", messagesUnknownEndpointMessage(req));
+          const bytes = new Uint8Array(await reply.arrayBuffer());
+          const headers = new Headers(reply.headers);
+          headers.set(LOCAL_ATTESTATION_PROOF_HEADER, readProof);
+          headers.set(CAPABILITIES_PROOF_HEADER, capabilitiesProof(
+            localAttestationSecret, readNonce, process.pid, localManagementAuth.port, reply.status, bytes,
+          ));
+          return withManagementCors(new Response(bytes, { status: reply.status, headers }), req, config);
+        }
         if (mgmtResponse && readProof) {
           const headers = new Headers(mgmtResponse.headers);
           headers.set(LOCAL_ATTESTATION_PROOF_HEADER, readProof);
@@ -765,15 +785,9 @@ export function createServeOptions(ctx: ServeOptionsContext) {
       }
 
       if (url.pathname === "/v1/catalog" && (req.method === "GET" || req.method === "HEAD")) {
-        // #809: remote Codex clients need the model catalog, and the only prior source was
-        // GET /api/catalog behind management auth — so operators had to hand out an admin
-        // token to read a list of models. This route fixes that on the data plane instead of
-        // widening /api/*, which stays exactly as restricted as before.
-        //
-        // resolveApiAuth (not resolveResponsesApiAuth) for the same reason /v1/models uses
-        // it: nothing here forwards a caller credential upstream, so accepting the dedicated
-        // header, a recognized bearer, or x-api-key is safe — and rejecting x-api-key would
-        // 401 Anthropic-SDK clients holding a perfectly valid data credential.
+        // Remote Codex clients need the model catalog, and the only prior source was GET
+        // /api/catalog behind management auth — so operators had to hand out an admin token to read
+        // a list of models.
         const admission = resolveApiAuth(req, policy);
         if (!admission) return withCors(formatErrorResponse(401, "authentication_error", "opencodex API key required"), req, policy);
         if (!isAllowedRequestOrigin(req, policy)) {
@@ -846,15 +860,8 @@ export function createServeOptions(ctx: ServeOptionsContext) {
         );
       }
 
-      if (url.pathname === "/v1/usage" && req.method === "GET") {
-        const { handleHubUsage } = await import("../hub-usage");
-        return handleHubUsage(req, config, policy);
-      }
-      if (url.pathname === "/v1/upstream-account" && req.method === "GET") return (await import("../hub-upstream-account")).handleHubUpstreamAccount(req, config, policy);
-      if (url.pathname === "/v1/usage/windows" && req.method === "GET") {
-        const { handleHubUsageWindows } = await import("../hub-usage-windows");
-        return handleHubUsageWindows(req, config, policy);
-      }
+      const keyScopedRead = dispatchKeyScopedRead(req, url, config, policy);
+      if (keyScopedRead) return keyScopedRead;
 
       if (url.pathname === "/v1/hub-state" && (req.method === "GET" || req.method === "HEAD")) {
         // #4236: a connected client had no way to learn which providers this hub can actually
@@ -880,14 +887,8 @@ export function createServeOptions(ctx: ServeOptionsContext) {
         if (!isAllowedRequestOrigin(req, policy)) {
           return withCors(formatErrorResponse(403, "origin_rejected", "cross-origin data-plane request blocked"), req, policy);
         }
-        // Role gate AFTER admission, deliberately: answering an unauthenticated caller would
-        // turn this into a free "is that machine a hub?" probe. A standalone or client install
-        // gains no public surface — only a hub or an active `hub-link` listener serves it.
-        //
-        // Built, not formatErrorResponse'd, for the same reason /v1/catalog builds its 404: the
-        // code has to distinguish "this route exists and this host is not a hub" from "this
-        // build has no such route", which is the difference between admission proof and a
-        // vacuous pass in tests/server/api-key-attribution.test.ts.
+        // Role gate AFTER admission, deliberately: answering an unauthenticated caller would turn
+        // this into a free "is that machine a hub?" probe.
         if (config.runtimeRole !== "hub" && ingress !== "hub-link") {
           return withCors(
             new Response(JSON.stringify({
@@ -1110,6 +1111,7 @@ export function createServeOptions(ctx: ServeOptionsContext) {
         const requestId = nextRequestLogId(start);
         const logCtx: RequestLogContext = {
           model: "web_search",
+          requestKind: "alpha_search",
           provider: "unknown",
           ...requestMetricsLogContext, ...usageClientLogContext(req.headers),
           ...admissionFields(admission),
@@ -1255,7 +1257,6 @@ export function createServeOptions(ctx: ServeOptionsContext) {
         return ownsRequestLog ? withMessagesRequestLogId(response, requestId) : response;
       }
 
-      // OpenAI Chat Completions inbound (GitHub Copilot App / OpenAI-compatible clients).
       if (url.pathname === "/v1/chat/completions" && req.method === "POST") {
         disableResponsesRequestTimeout(req, requestServer);
         if (isDraining()) {
@@ -1284,7 +1285,7 @@ export function createServeOptions(ctx: ServeOptionsContext) {
         // Only expose an id when the handler or a logged refusal owns its history row.
         let ownsRequestLog = false;
         // Capture at authentication: runAdmittedHttpTurn can wait for body capacity first (#7859).
-        const advisorAdmissionPolicy = captureAdmissionPolicy(config, admission);
+        const advisorAdmissionPolicy = captureChatListenerAdmissionPolicy(req, config, admission);
         const response = await runAdmittedHttpTurn(sessionReq, policy, async turnAdmissionLease => {
           ownsRequestLog = true;
           return withCors(
@@ -1387,11 +1388,6 @@ export function createServeOptions(ctx: ServeOptionsContext) {
         }, { requestId, start, logCtx });
       }
 
-      // Voice / Realtime WebSocket relay. Sideband joins: Frameless /v1/live/{callId};
-      // Realtime v1 /v1/realtime?call_id= (or /v1/realtime/calls/{callId}). Standalone
-      // sessions (codex-rs thread/realtime/start, WebSocket transport — the desktop voice
-      // path): /v1/realtime?intent=quicksilver&model= and /v1/live?model=.
-      // Transparent bidirectional relay.
       const liveSidebandTarget = req.headers.get("upgrade")?.toLowerCase() === "websocket"
         ? parseLiveSidebandTarget(url.pathname, url.searchParams, url.search.replace(/^\?/, ""))
         : null;
@@ -1599,16 +1595,6 @@ export function createServeOptions(ctx: ServeOptionsContext) {
             : withManagementCors(new Response(null, { status: 401, headers: { "Cache-Control": "no-store" } }), req, config);
         }
         if (req.method === "POST") {
-          // This endpoint is reachable WITHOUT a credential — that is the point of a pairing
-          // exchange — so the body limit has to hold against a caller who controls the
-          // framing. A declared Content-Length is a claim, not a bound: omit the header and
-          // `Number(null ?? "0")` is 0, send `Transfer-Encoding: chunked` and there is no
-          // header at all. Both used to pass the pre-check and land in `req.text()`, which
-          // buffers whatever arrives. The post-check then measured a string the process had
-          // already been forced to hold.
-          //
-          // So the declared length is only a cheap early reject, and the real bound is
-          // applied while reading: stop at limit+1 bytes and never accumulate more.
           const declaredLength = Number(req.headers.get("content-length") ?? "0");
           if (!Number.isFinite(declaredLength) || declaredLength > GUI_PAIRING_EXCHANGE_BODY_LIMIT) {
             return withManagementCors(Response.json({ error: "pairing exchange body too large" }, { status: 413, headers: { "Cache-Control": "no-store" } }), req, config);
@@ -1671,10 +1657,13 @@ export function createServeOptions(ctx: ServeOptionsContext) {
     websocket: createWebsocketHandler(ctx, requestMetrics),
   } as const;
   const routeFetch = serveOptions.fetch;
-  // x-opencodex-served-by on GET /v1/models, whichever branch answered (src/remote/served-by.ts).
-  // Each request runs with its own caller slot, which admission fills for turn-state handle binding.
-  // Each request also carries its peer snapshot (listener + kernel-observed address), read by local-only providers.
   return { ...serveOptions, fetch: (req: Request, requestServer: Server<WsData>): Promise<Response> => runWithRequestPeer(
-    classifyRequestPeer(ingressForServer(requestServer), requestServer.requestIP?.(req)?.address ?? interceptedRequestPeerAddress(req), config.dashboardTrustedProxy, req.headers), () => runTurnStateCallerScope(async () =>
-      stampServedBy(req.method, codexCompatibleUrl(req.url).pathname, await routeFetch(req, requestServer)))) } as const;
+    classifyRequestPeer(ingressForServer(requestServer), requestServer.requestIP?.(req)?.address ?? interceptedRequestPeerAddress(req), config.dashboardTrustedProxy, req.headers), () => runWithFeatureSnapshot(() => runTurnStateCallerScope(async () => {
+      const path = codexCompatibleUrl(req.url).pathname;
+      const response = stampServedBy(req.method, path, await routeFetch(req, requestServer));
+      if (preSend && response && req.method === "POST" && (path === "/v1/responses" || path === "/v1/chat/completions" || path === "/v1/messages")) {
+        return preSend.client(response);
+      }
+      return response;
+    }))) } as const;
 }

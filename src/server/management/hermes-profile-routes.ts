@@ -1,22 +1,3 @@
-/**
- * Hermes profile selection for the client-integration routes (#7674).
- *
- * A Hermes profile is the same integration in a different home, so this module
- * adds no mutation of its own. It turns a `profile` selector into a request
- * scope (that profile's ownership store and the HERMES_HOME Hermes runs it with)
- * and hands the request back to the generic routes, which then read, plan, write,
- * journal and restore exactly as they do for the default profile.
- *
- * Accepted spellings, all with `profile=<name>`:
- * - `/api/client-integrations/hermes` (GET, PUT)
- * - `/api/client-integrations/{journal,preview,restore,restore/preview}` with `client=hermes`
- *
- * The `profile` selector is removed before the request continues (the Aside
- * handlers treat any `profile` as an Aside account id, and a Hermes name such as
- * `123` is also a valid one), and the generic routes skip every Aside delegation
- * for a scoped request, `profile=default` included. A Hermes-scoped request can
- * therefore never reach an Aside operation, and it sees only Hermes rows.
- */
 import {
   HERMES_DEFAULT_PROFILE,
   HermesProfileError,
@@ -35,7 +16,7 @@ import type { ExportModel } from "../../clients/config-export";
 import { jsonResponse } from "../auth-cors";
 import type { ManagementContext } from "./context";
 
-export interface HermesRequestScope {
+interface HermesRequestScope {
   profile: HermesProfile;
   store: IntegrationStateStore;
   env: NodeJS.ProcessEnv;
@@ -45,25 +26,22 @@ export interface HermesRequestScope {
   assertBoundary: () => void;
 }
 
-export interface HermesScopeBase {
+interface HermesScopeBase {
   store: IntegrationStateStore;
   env?: NodeJS.ProcessEnv;
   home?: string;
 }
 
-export const HERMES_PROFILES_PATH = "/api/client-integrations/hermes/profiles";
+const HERMES_PROFILES_PATH = "/api/client-integrations/hermes/profiles";
 const HERMES_CLIENT_PATH = "/api/client-integrations/hermes";
 const HISTORY_PATHS = [
   "/api/client-integrations/journal",
   "/api/client-integrations/preview",
+  "/api/client-integrations/recover",
   "/api/client-integrations/restore",
   "/api/client-integrations/restore/preview",
 ];
 
-/*
- * Keyed by the Request object, which every copy of the management context shares.
- * Entries die with the request.
- */
 const scopes = new WeakMap<Request, HermesRequestScope>();
 
 export function hermesRequestScope(req: Request): HermesRequestScope | undefined {
@@ -87,10 +65,6 @@ function refusal(ctx: ManagementContext, error: HermesProfileError): Response {
   return jsonResponse({ error: error.message, code: error.code, clientId: "hermes" }, error.status, ctx.req, ctx.config);
 }
 
-/**
- * The context to continue with, a refusal, or null when the request names no
- * Hermes profile. `profile=default` keeps the root store and the default paths.
- */
 export function scopeHermesProfileRequest(ctx: ManagementContext, base: HermesScopeBase): ManagementContext | Response | null {
   const { url, req } = ctx;
   if (!url.searchParams.has("profile")) return null;
@@ -139,7 +113,7 @@ export async function hermesProfileListResponse(
       catch (error) {
         if (!(error instanceof HermesProfileError)) throw error;
         return {
-          clientId: "hermes", configPath: profile.configPath, state: "unsafe", installed: true,
+          clientId: "hermes", configPath: profile.configPath, state: "unsafe", unifiedState: "unavailable", safetyState: "unsafe", installed: true,
           snapshotCount: -1, retentionDegraded: true, hermesProfile: profile.name, error: error.message,
         };
       }

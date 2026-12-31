@@ -5,15 +5,19 @@ import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { inspectUpdateMarker, pathStatMatchesDescriptor, tryAcquireUpdateSyncMutex } from "./sync-update-mutex.mjs";
 import { assertNotRealHomeUnderTest } from "./test-home-guard.mjs";
+import { retryWindowsTransientFs } from "./windows-fs-retry.mjs";
 import { selfHolderIdentity } from "../lib/process-holder.mjs";
 
-function atomicJson(path, value) {
+function atomicJson(path, value, io) {
   const temp = join(dirname(path), `.${basename(path)}.${process.pid}.${randomUUID()}.tmp`);
   let created = false;
   try {
     writeFileSync(temp, `${JSON.stringify(value)}\n`, { encoding: "utf8", flag: "wx", mode: 0o600 });
     created = true;
-    renameSync(temp, path);
+    retryWindowsTransientFs(() => {
+      if (io?.replaceFile) io.replaceFile(temp, path);
+      else renameSync(temp, path);
+    }, io);
     created = false;
   } finally {
     if (created) { try { unlinkSync(temp); } catch { /* preserve the original write error */ } }
@@ -173,7 +177,7 @@ export function decodeOrchestratedExpect(encoded) {
   return validateExpect(parsed);
 }
 
-export function createOrchestratedChildSession({ home, resultPath, resultCapability, expect, notAfter, now = Date.now, pid = process.pid, verifyIdentity, holder }) {
+export function createOrchestratedChildSession({ home, resultPath, resultCapability, expect, notAfter, now = Date.now, pid = process.pid, verifyIdentity, holder, io }) {
   if (expect !== undefined) validateExpect(expect);
   if ((expect !== undefined && expect.home !== home)
     || (notAfter !== undefined && (!Number.isSafeInteger(notAfter) || notAfter <= 0))
@@ -186,28 +190,31 @@ export function createOrchestratedChildSession({ home, resultPath, resultCapabil
   let resultFd = resultPath === undefined && resultCapability === undefined ? undefined : openResultDestination(resultPath, resultCapability);
   const result = value => { if (resultFd !== undefined) publishResult(resultFd, value); };
   const closeResult = () => { if (resultFd !== undefined) { const fd = resultFd; resultFd = undefined; closeSync(fd); } };
-  let state = "new", mutex, startedAt, untrackedPending = false, retainFence = false;
+  let state = "new", mutex, startedAt, untrackedPending = false, retainFence = false, undone = false;
   // The worker's own creation identity and scope, so a later reader tells this worker apart from a
   // process that is given its PID afterwards (src/lib/process-holder.mjs). A worker recorded under
   // another PID than this process's carries the scope only.
   const selfIdentity = selfHolderIdentity(holder);
   const ownIdentity = pid === process.pid ? selfIdentity : { ownerScope: selfIdentity.ownerScope };
-  const marker = (phase, preserveInstaller = false, terminationUnconfirmed = false, retainFence = false, dropWindowsWitness = false) => {
+  const marker = (phase, preserveInstaller = false, terminationUnconfirmed = false, retainFence = false, dropWitness = "none") => {
     let installer = {};
     if (preserveInstaller) {
-      const current = JSON.parse(readFileSync(markerPath, "utf8"));
+      const current = JSON.parse(retryWindowsTransientFs(() => readFileSync(markerPath, "utf8"), io));
       if (current.pid !== pid || current.startedAt !== startedAt) throw new Error("orchestrated marker changed");
       // A Windows supervisor pid (no POSIX group beside it) only witnesses an unconfirmed installer;
-      // once its exit is confirmed it is dropped so a later run in this session can record its own.
-      if (current.installerPid !== undefined && !(dropWindowsWitness && current.installerPgid === undefined)) {
+      // a POSIX group witness is dropped once runPosixInstallerSync confirms the group exited, so
+      // a finished update leaves no stale installer pid behind.
+      const dropWindows = dropWitness === "windows" && current.installerPgid === undefined;
+      const dropPosix = dropWitness === "posix" && current.installerPgid !== undefined;
+      if (current.installerPid !== undefined && !dropWindows && !dropPosix) {
         installer.installerPid = current.installerPid;
         if (current.installerStartTime !== undefined) installer.installerStartTime = current.installerStartTime;
       }
-      if (current.installerPgid !== undefined) installer.installerPgid = current.installerPgid;
+      if (current.installerPgid !== undefined && !dropPosix) installer.installerPgid = current.installerPgid;
     }
     atomicJson(markerPath, { pid, phase, startedAt, ...ownIdentity, ...installer,
       ...((phase === "mutating" || retainFence) ? { fenceUntil: startedAt + 900000 } : {}),
-      ...(terminationUnconfirmed ? { terminationUnconfirmed: true } : {}) });
+      ...(terminationUnconfirmed ? { terminationUnconfirmed: true } : {}) }, io);
   };
   return {
     start() {
@@ -243,8 +250,9 @@ export function createOrchestratedChildSession({ home, resultPath, resultCapabil
       result({ phase: "refused", error });
       mutex.release(); mutex = undefined; state = "refused"; closeResult();
     },
+    /** Asked again after a download that ran beside the proxy, right before the stop. Nothing is replaced in between. */
     async enterMutation() {
-      if (state !== "preflight") throw new Error("orchestrated session is not in preflight");
+      if (state !== "preflight" && (state !== "mutating" || untrackedPending || retainFence)) throw new Error("orchestrated session is not in preflight");
       state = "entering";
       marker("mutating");
       result({ phase: "mutating" });
@@ -257,26 +265,35 @@ export function createOrchestratedChildSession({ home, resultPath, resultCapabil
       if (!error && notAfter !== undefined && now() > notAfter) error = "deadline-passed";
       if (error) {
         marker("refused");
-        result({ phase: "refused", error });
+        result({ phase: "refused", error, ...(undone ? { rollbackPerformed: true } : {}) });
         mutex.release(); mutex = undefined; state = "refused"; closeResult();
         return { ok: false, error };
       }
       state = "mutating";
       return { ok: true };
     },
+    /** A swap was undone. A refusal of the next attempt has to say so too. */
+    noteRollback() { undone = true; },
     noteUntrackedInstaller() {
       if (state !== "mutating") throw new Error("orchestrated session is not mutating");
       marker("mutating", true, true); untrackedPending = true;
     },
     confirmInstallerExit() {
       if (state !== "mutating" || !untrackedPending) throw new Error("no untracked installer");
-      marker("mutating", true, false, false, true); untrackedPending = false;
+      marker("mutating", true, false, false, "windows"); untrackedPending = false;
+    },
+    confirmPosixInstallerExit() {
+      if (state !== "mutating") throw new Error("orchestrated session is not mutating");
+      if (retainFence || untrackedPending) return;
+      marker("mutating", true, false, false, "posix");
     },
     retainInstallerFence() {
       if (state !== "mutating") throw new Error("orchestrated session is not mutating");
       retainFence = true;
     },
     finish(outcome) {
+      // The second question was answered with no, and that is already recorded.
+      if (state === "refused") return;
       if (state !== "mutating") throw new Error("orchestrated session is not mutating");
       if (!outcome || (outcome.phase !== "installed" && outcome.phase !== "failed")) throw new Error("invalid final outcome");
       if (untrackedPending) outcome = { phase: "failed", error: "installer-termination-unconfirmed", terminationConfirmed: false };

@@ -85,6 +85,8 @@ ocx eject back
 
 若某個已記錄項目在設定目錄內的上層目錄是連結（符號連結或連接點），該項目會保留原樣並列為剩餘路徑，本次執行以部分解除安裝結束。將該連結換成實際目錄或將其移除後，再次執行 `ocx uninstall` 即可完成。
 
+如果對用戶端設定的變更被中斷且無法處理，例如用戶端目錄不存在，或變更由較新版本的 opencodex 寫入，解除安裝會保留設定目錄，並列出用戶端與原因。各種情況的安全處理方式請參閱[中斷的變更](/zh-tw/guides/integrations/#interrupted-changes)。
+
 ## 狀態與健康
 
 ### `ocx status [--json]`
@@ -292,6 +294,8 @@ ocx service uninstall
 
 Unix 自動修復只更新私有 wrapper，絕不重寫套件管理器啟動器，也不移轉舊的就地 shim。Windows 上，完成的外部更新覆寫 shim 後，下一個普通 `ocx` 指令會備份穩定的新啟動器並還原 shim。仍在變動的啟動器保持不動，稍後重試。`ocx status`、`ocx doctor`、`ocx codex-shim status`、`ocx system codex-cli-update check` 與其保留命名空間中的無效呼叫都不觸發這項修復。修復失敗只發出警告，不改變請求指令的結束狀態；手動修復：`ocx codex-shim install`。將 `codexShimAutoRestore` 設為 `false`，或為行程設定 `OPENCODEX_CODEX_SHIM_AUTO_RESTORE=0`，即可關閉自動修復。
 
+如果 Windows 批次檔在 `call codex.cmd` 之後停止執行，請在另一個命令提示字元視窗執行 `ocx codex-shim install`。這會替換有問題的修訂版 1 包裝指令碼，並保留已儲存的啟動器。自動修復會等到在該指令碼之外執行命令時才進行。
+
 | 子指令 | 動作 |
 | --- | --- |
 | `install` | 安裝 shim（若過時則修復）。 |
@@ -347,4 +351,4 @@ ocx update --tag preview
 
 ## Remote Hub 用戶端生命週期
 
-使用 `ocx connect <url> --pairing-code-stdin`、`ocx connect status`、`ocx sync` 與 `ocx connect rotate --pairing-code-stdin`。`ocx disconnect` 可離線還原本機狀態，但不會撤銷 hub 金鑰。仍連線時，`ocx connect revoke --admin-token-stdin` 會撤銷已保存的 `apiKeyId`；中斷後請使用 hub 的 **連線 → API 金鑰**。秘密值只能透過 stdin 傳遞，不能放入 argv。
+使用 `ocx connect <url> --pairing-code-stdin`、`ocx connect status`、`ocx sync` 與 `ocx connect rotate --pairing-code-stdin`。`ocx disconnect` 可離線還原本機狀態，但不會撤銷 hub 金鑰。仍連線時，`ocx connect revoke --admin-token-stdin` 會撤銷已保存的 `apiKeyId`；中斷後請使用 hub 的 **路由 → API 金鑰**。秘密值只能透過 stdin 傳遞，不能放入 argv。

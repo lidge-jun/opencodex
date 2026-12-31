@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as configModule from "../../src/config";
-import { getConfigPath, loadConfig, saveConfig } from "../../src/config";
+import { armClaudeCodeBaseline, getConfigPath, loadConfig, saveConfig, saveConfigPreservingClaudeCode } from "../../src/config";
 import * as destinationPolicy from "../../src/lib/destination-policy";
 import { PROVIDER_CONFIG_DTO_DERIVED_FIELDS, withoutProviderConfigDtoDerivedFields } from "../../src/lib/provider-editor-dto-fields";
 import { providerEditorConfigDTO, safeConfigDTO } from "../../src/server/auth-cors";
@@ -229,6 +229,47 @@ describe("atomic provider editor batch", () => {
     expect(catalogRefreshes).toBe(1);
   });
 
+  test("a block another build made unreadable survives the edit and the next unrelated save", async () => {
+    const seeded = seededConfig();
+    seeded.providers.beta!.requestPacing = { enabled: true, minIntervalMs: 5 };
+    saveConfig(seeded);
+    const liveConfig = loadConfig();
+    armClaudeCodeBaseline(liveConfig);
+    const outside = JSON.parse(readFileSync(getConfigPath(), "utf8")) as OcxConfig;
+    (outside.providers.beta!.requestPacing as Record<string, unknown>).futureField = 1;
+    writeFileSync(getConfigPath(), JSON.stringify(outside));
+    const baseline = providerEditorConfigDTO(loadConfig()) as unknown as EditorConfig;
+    const next = structuredClone(baseline);
+    next.providers.alpha!.defaultModel = "alpha-new";
+    expect((await putBatch(liveConfig, { baseline, next }))?.status).toBe(200);
+    liveConfig.connectTimeoutMs = 1234;
+    saveConfigPreservingClaudeCode(liveConfig);
+    const saved = JSON.parse(readFileSync(getConfigPath(), "utf8")) as OcxConfig;
+    expect(saved).toMatchObject({ connectTimeoutMs: 1234, providers: { alpha: { defaultModel: "alpha-new" } } });
+    expect(saved.providers.beta!.requestPacing).toEqual(outside.providers.beta!.requestPacing);
+  });
+
+  test("a list someone adds to the file after the edit is adopted, also when the file had none before", async () => {
+    saveConfig({ ...seededConfig(), disabledModels: ["alpha/a"] });
+    const liveConfig = loadConfig();
+    armClaudeCodeBaseline(liveConfig);
+    const file = (change: (config: OcxConfig) => void): void => {
+      const config = JSON.parse(readFileSync(getConfigPath(), "utf8")) as OcxConfig;
+      change(config);
+      writeFileSync(getConfigPath(), JSON.stringify(config));
+    };
+    file(config => { delete config.disabledModels; });
+    const baseline = providerEditorConfigDTO(loadConfig()) as unknown as EditorConfig;
+    const next = structuredClone(baseline);
+    next.providers.alpha!.defaultModel = "alpha-new";
+    expect((await putBatch(liveConfig, { baseline, next }))?.status).toBe(200);
+    file(config => { config.disabledModels = ["alpha/b"]; });
+    liveConfig.connectTimeoutMs = 1234;
+    saveConfigPreservingClaudeCode(liveConfig);
+    expect(loadConfig()).toMatchObject({ connectTimeoutMs: 1234, disabledModels: ["alpha/b"] });
+    expect(liveConfig.disabledModels).toEqual(["alpha/b"]);
+  });
+
   test("rejects one invalid row with zero persisted or live change", async () => {
     const liveConfig = seededConfig();
     saveConfig(liveConfig);
@@ -273,8 +314,6 @@ describe("atomic provider editor batch", () => {
   });
 
   test("the shared display-only field list covers every /api/config decoration and round-trips through PUT", async () => {
-    // A realistic roster: the canonical ChatGPT forward row and a subscription OAuth row are the
-    // two kinds whose decorations editor clients used to keep, which made every save a 400.
     const liveConfig: OcxConfig = {
       ...seededConfig(),
       providers: {
@@ -438,16 +477,6 @@ describe("atomic provider editor batch", () => {
     });
   });
 
-  /**
-   * The batch PUT rewrites the whole roster, which is why it already clears every key cooldown
-   * without naming a provider. The rotation cursor is the other half of that state and was
-   * being left behind, so round-robin resumed after the pre-edit position instead of at the
-   * head of the roster the operator had just saved.
-   *
-   * Red control: drop `forgetApiKeyRotationCursor()` from the PUT success path and the pick
-   * below returns `sk-alpha-three`, continuing after the stale cursor instead of taking the
-   * first eligible key.
-   */
   test("a batch PUT forgets the rotation cursor along with the cooldowns", async () => {
     const liveConfig = seededConfig();
     liveConfig.providers.alpha!.apiKeyPoolStrategy = "round-robin";

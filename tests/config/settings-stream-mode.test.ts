@@ -410,6 +410,81 @@ describe("settings codexRuntime snapshot", () => {
     }
   }, 30_000);
 
+  test("settings reuse a known version for five minutes without extending catalog authority", async () => {
+    const runtime = await import("../../src/codex/runtime");
+    const { runPassiveRead } = await import("../../src/lib/passive-read");
+    const launcher = slowFakeCodex("0.201.0");
+    const clock = spyOn(Date, "now");
+    try {
+      await withRuntimeEnv(launcher, async () => {
+        const start = Date.now();
+        clock.mockReturnValue(start);
+        runtime.setCodexRuntimeResolveCacheForTests({
+          runtime: { command: launcher, source: "environment", version: "0.200.0" }, failures: [],
+        });
+        for (const age of [30_000, 299_999]) {
+          clock.mockReturnValue(start + age);
+          const response = await getSettings(baseConfig());
+          const body = await response!.json() as { codexRuntime: { version: string | null } };
+          expect(body.codexRuntime.version).toBe("0.200.0");
+          // A refresh in flight would make the expired process memo observable again.
+          expect(runtime.peekCodexRuntimeProcessCache().kind).toBe("unavailable");
+        }
+        clock.mockReturnValue(start + 300_000);
+        await runPassiveRead(() => getSettings(baseConfig()));
+        expect(runtime.peekCodexRuntimeProcessCache().kind).toBe("unavailable");
+        await getSettings(baseConfig());
+        expect(runtime.peekCodexRuntimeProcessCache().kind).toBe("available");
+        expect((await runtime.resolveCodexRuntimeAsync()).runtime.version).toBe("0.201.0");
+      });
+    } finally {
+      clock.mockRestore();
+      runtime.resetCodexRuntimeResolveCacheForTests();
+    }
+  }, 30_000);
+
+  test("a changed selection bypasses the settings display interval", async () => {
+    const runtime = await import("../../src/codex/runtime");
+    const launcher = slowFakeCodex("0.201.0");
+    try {
+      await withRuntimeEnv(launcher, async () => {
+        runtime.setCodexRuntimeResolveCacheForTests({
+          runtime: { command: launcher, source: "environment", version: "0.200.0" }, failures: [],
+        });
+        writeFileSync(runtime.codexRuntimeStatePath(), JSON.stringify({
+          version: 1, command: launcher, source: "configured", updatedAt: new Date().toISOString(),
+        }));
+        const cold = await getSettings(baseConfig());
+        const body = await cold!.json() as { codexRuntime: { version: string | null } };
+        expect(body.codexRuntime.version).toBeNull();
+        expect((await runtime.resolveCodexRuntimeAsync()).runtime.version).toBe("0.201.0");
+      });
+    } finally {
+      runtime.resetCodexRuntimeResolveCacheForTests();
+    }
+  }, 30_000);
+
+  test("an unknown settings version retries at the normal resolver interval", async () => {
+    const runtime = await import("../../src/codex/runtime");
+    const launcher = slowFakeCodex("0.201.0");
+    const start = Date.now();
+    const clock = spyOn(Date, "now").mockReturnValue(start);
+    try {
+      await withRuntimeEnv(launcher, async () => {
+        runtime.setCodexRuntimeResolveCacheForTests({
+          runtime: { command: "codex", source: "fallback", version: null }, failures: [],
+        });
+        clock.mockReturnValue(start + 15_000);
+        await getSettings(baseConfig());
+        expect(runtime.peekCodexRuntimeProcessCache().kind).toBe("available");
+        expect((await runtime.resolveCodexRuntimeAsync()).runtime.version).toBe("0.201.0");
+      });
+    } finally {
+      clock.mockRestore();
+      runtime.resetCodexRuntimeResolveCacheForTests();
+    }
+  }, 30_000);
+
   test("an expired memo stays observable while its refresh runs, then gives way to the result", async () => {
     // Catalog gather and convergence read the memo through peek. With the refresh off the
     // event loop they can now read during it; an expired memo reported as unavailable there
@@ -1077,7 +1152,6 @@ describe("config.json schema resilience", () => {
     raw.streamMode = "legacy_tee"; // hand-edit typo
     writeFileSync(getConfigPath(), JSON.stringify(raw, null, 2));
     const reloaded = loadConfig();
-    // Degraded, not defaulted: providers must survive.
     expect(reloaded.streamMode).toBeUndefined();
     expect(reloaded.providers.openai).toBeDefined();
     expect(reloaded.providers.openai!.apiKey).toBe("sk-secret-value");
@@ -1161,8 +1235,9 @@ describe("manual compaction settings", () => {
     const config = baseConfig();
     config.compactionAdditionalInstructions = "old instructions";
     const deps = { saveConfigPreservingClaudeCode() { throw new ConfigWritePublishedError(new Error("bookkeeping")); } };
-    await expect(putSettings(config, { compactionAdditionalInstructions: "new instructions", fastRows: false }, deps))
-      .rejects.toBeInstanceOf(ConfigWritePublishedError);
+    const response = await putSettings(config, { compactionAdditionalInstructions: "new instructions", fastRows: false }, deps);
+    expect(response?.status).toBe(500);
+    expect(await response!.json()).toMatchObject({ published: true, bookkeepingError: { code: "config_bookkeeping_failed" } });
     expect(config.compactionAdditionalInstructions).toBe("new instructions");
     expect(config.fastRows).toBe(false);
     expect(projectConfigRebaseProvenance(config).configRebaseProvenance).toBeUndefined();

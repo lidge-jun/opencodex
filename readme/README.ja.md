@@ -110,7 +110,7 @@ ocx start                         # プロキシとダッシュボードが loca
 | Grok Build | ローカルリスナーで Grok 連携が有効かつ `~/.grok` が存在する場合、`ocx start` がモデルを登録します。Grok Build で `ocx-*` モデルを選択してください。リモート設定は [Grok Build ガイド](https://opencodex.me/ja/guides/grok-build/)を参照してください。プロバイダーを追加した後は、プロキシを再起動する（または Codex 自動起動が有効なら `ocx ensure` を実行する）と一覧を更新できます。 |
 | Google Antigravity（デスクトップ） | ダッシュボードの **ルート → Antigravity** を開くか（**ルート → クライアント** からも移動できます）、インストール済みのマシンで `ocx connect antigravity` を実行します。 |
 | agy (CLI) | **ルート → Antigravity** を開くか、インストール済みのマシンで `ocx connect agy` を実行します。`agy` を起動する前に、案内されたシェルプロファイルを再読み込みしてください。 |
-| 管理対象の統合があるツール | ダッシュボードの **ルート** ページか `ocx integration client enable --client <id>` を使います。 |
+| 管理対象の統合があるツール | ダッシュボードの **ルート** ページか `ocx client on <id>` を使います。 |
 | その他のツール | カスタムの OpenAI 互換ベース URL に `http://localhost:10100/v1` を、または Anthropic ベース URL に `http://localhost:10100` を設定します。 |
 
 各ツールの接続方法と対応プロトコルは[クライアント対応ページ](https://opencodex.me/ja/reference/client-support/)に記載しています。
@@ -150,18 +150,6 @@ ocx start                         # プロキシとダッシュボードが loca
 <!-- sponsors:standard — one row per sponsor, in order of signing -->
 <table>
 <tbody>
-<tr>
-<td width="180"><a href="https://www.orcarouter.ai/?utm_source=opencodex&utm_medium=readme"><img src="../assets/sponsors/orcarouter.png" alt="OrcaRouter" width="150"></a></td>
-<td>このプロジェクトを支援してくださる <a href="https://www.orcarouter.ai/?utm_source=opencodex&utm_medium=readme">OrcaRouter</a> に感謝します。OrcaRouter は本番の AI 向けに作られた OpenAI 互換の AI ゲートウェイです。すべてのプロンプトを採点して基準を満たすモデルへ送る適応型ルーティング、自動 failover、コードとして書けるルーティングルール、プロンプトキャッシュ付きのマークアップなしプロバイダー価格、そして 200 以上のモデルへのすべての呼び出しに付くガードレール・エージェントファイアウォール・リクエストログを備えています。Add provider ピッカーで <code>OrcaRouter</code> を選ぶか <code>ocx provider add orcarouter</code> を実行してください。適応型ルーターは <code>orcarouter/auto</code> です。</td>
-</tr>
-<tr>
-<td width="180"><a href="https://tokenlab.sh/r/OPENCODEX"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/sponsors/tokenlab-dark.png"><img src="../assets/sponsors/tokenlab-light.png" alt="TokenLab" width="150"></picture></a></td>
-<td>このプロジェクトを支援してくださる <a href="https://tokenlab.sh/r/OPENCODEX">TokenLab</a> に感謝します。TokenLab はコーディングエージェントに主要モデル向けの API キーを 1 つだけ提供し、OpenAI Responses と Chat Completions、Anthropic Messages、Gemini ネイティブ API の各形式に、ストリーミングとツール呼び出し込みで対応しています。MCP サーバーとエージェント Skills も用意されており、簡単に組み込めます。配信モードを選び、使った分だけ支払えます。Add provider ピッカーで <code>TokenLab</code> を選ぶか <code>ocx provider add tokenlab</code> を実行してください。<br><sub>TokenLab 为编程智能体提供统一的多模型 API，一枚 API Key 即可接入主流模型，支持 OpenAI Responses、Chat Completions、Anthropic Messages 和 Gemini 原生 API 格式，以及流式输出和工具调用。同时提供 MCP 服务器和 Agent Skills，方便接入现有工作流；交付模式可选，按量付费。</sub></td>
-</tr>
-<tr>
-<td width="180"><a href="https://runapi.host/register?aff=5RJC"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/sponsors/runapi-dark.svg"><img src="../assets/sponsors/runapi-light.svg" alt="RunAPI" width="150"></picture></a></td>
-<td>このプロジェクトを支援してくださる <a href="https://runapi.host/register?aff=5RJC">RunAPI</a> に感謝します。RunAPI は統合 AI API ゲートウェイで、1 つの API キーで OpenAI、Anthropic、Google、xAI、DeepSeek、Alibaba、Moonshot などの 200 以上のモデルのカタログを利用できます。モデルに応じて、OpenAI Chat Completions と Responses、Anthropic Messages、Gemini ネイティブ API の各形式に対応しています。スマートルーティングにより、自動フェイルオーバー付きで高速かつ安定したアクセスを実現します。料金は従量課金制で、価格は公式 API 料金のわずか 10% からです。Add provider ピッカーで <code>RunAPI</code> を選ぶか <code>ocx provider add runapi</code> を実行してください。</td>
-</tr>
 <tr>
 <td width="180"><a href="https://www.cometapi.com/quickstart/?utm_source=github&utm_medium=oss_sponsor&utm_campaign=opencodex&utm_content=sponsor_main"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/sponsors/cometapi-dark.png"><img src="../assets/sponsors/cometapi-light.png" alt="CometAPI" width="150"></picture></a></td>
 <td>このプロジェクトを支援してくださる <a href="https://www.cometapi.com/quickstart/?utm_source=github&utm_medium=oss_sponsor&utm_campaign=opencodex&utm_content=sponsor_main">CometAPI</a> に感謝します。CometAPI は OpenAI 互換のマルチモデル API ゲートウェイで、GPT、Grok、Gemini、DeepSeek を含む 480 以上の AI モデルを、1 つのエンドポイントと 1 つの API キーで利用できます。プロバイダーごとに API キーや請求設定を使い分けることなく、コーディングのワークフロー全体でモデルを切り替えられます。料金は明瞭な従量課金制です。Add provider ピッカーで <code>CometAPI</code> を選ぶか <code>ocx provider add cometapi</code> を実行してください。</td>
@@ -321,7 +309,7 @@ OpenCodex はプロセスが保持する状態を以下のカテゴリで追跡�
   退避されません。
 - **観測バッファ 4 個**（トランスレーターのアキュムレーター、画像・OAuth・Grok の tail）は処理中の
   バイト圧力を監視するだけで、退避はしません。
-- **state-store の登録 32 個**が期限切れの掃除（60 秒間隔）と config 世代の reconciliation を担い、
+- **state-store の登録 31 個**が期限切れの掃除（60 秒間隔）と config 世代の reconciliation を担い、
   古いプロバイダー／アカウントのキーを取り除きます。
 - **パスとフィンガープリントのメモ**（ワークスペースのメタデータ、hardened identity、インストール
   salt、mode-hint の capability）は挿入順の LRU 上限（8〜128 件）を使います。

@@ -22,17 +22,17 @@ import {
   type RuntimeApiDeps,
 } from "./runtime-api";
 
-export const TELEMETRY_PROFILE_USAGE = `Usage:
+const TELEMETRY_PROFILE_USAGE = `Usage:
   ocx telemetry profile [status] [--json]
   ocx telemetry profile connect --handle <handle> [--name <display name>] [--avatar <${PROFILE_AVATARS.join("|")}>] [--json]
   ocx telemetry profile disconnect [--json]`;
 
-export const PROFILE_CLI_DISCLOSURE_LINES = Object.freeze([
+const PROFILE_CLI_DISCLOSURE_LINES = Object.freeze([
   `  ${PROFILE_DISCLOSURE_HEADING}`,
   ...PROFILE_DISCLOSURE_POINTS.map(point => `  • ${point}`),
 ]);
 
-export interface TelemetryProfileCliTestDeps {
+interface TelemetryProfileCliTestDeps {
   interactiveConfirm?: typeof interactiveConfirm;
   isTty?: () => boolean;
 }
@@ -203,4 +203,3 @@ export async function handleTelemetryProfileCommand(argv: string[], wantsJson: b
     throw new CliUsageError(`unknown telemetry profile command ${sub}`, TELEMETRY_PROFILE_USAGE);
   });
 }
-

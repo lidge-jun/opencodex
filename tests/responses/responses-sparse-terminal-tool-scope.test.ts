@@ -278,8 +278,6 @@ describe("Grok sparse terminal reconstruction honours the request's tool selecti
   });
 
   test("a request that declares no catalog at all keeps its existing reconstruction", () => {
-    // A passthrough request may legitimately omit `tools` and still receive a call the client
-    // understands, so an absent catalog states no boundary for this repair to enforce.
     const { terminal } = relay({ model: "grok-4.6", input: [] }, ordered(CALL_ITEM, MESSAGE_ITEM));
 
     expect(payloadOf(terminal).type).toBe("response.completed");

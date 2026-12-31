@@ -1,6 +1,3 @@
-/**
- * Antigravity ACP adapter driven against a scripted fake ACP child (plan 080). No real agy runs.
- */
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdtempSync, readdirSync, writeFileSync, realpathSync, renameSync, statSync, symlinkSync, utimesSync } from "node:fs";
 import * as fsPromises from "node:fs/promises";
@@ -11,6 +8,7 @@ import { TRANSLATOR_MAX_CALL_ARGUMENT_BYTES } from "../../src/lib/translator-bud
 import {
   createAgyAcpAdapter, AGY_ACP_ARGS, clearKeptSessionsForTests, type AgyAcpDeps,
 } from "../../src/adapters/agy-acp/adapter";
+import { agyDisabledTools } from "../../src/adapters/agy-acp/acp";
 import { stageClientTools } from "../../src/adapters/agy-acp/client-tools";
 import { CODEBUDDY_TOOL_LIMITS } from "../../src/adapters/codebuddy/tool-bridge";
 import { clearAgyVersionCacheForTests } from "../../src/adapters/agy-acp/binary";
@@ -905,7 +903,7 @@ describe("agy acp turn", () => {
     }
     expect(methods(h)).toEqual(["initialize", "session/new", "session/prompt"]);
     expect(h.sent[0]!.params).toMatchObject({ protocolVersion: 1, clientCapabilities: {} });
-    expect(h.sent[1]!.params).toEqual({ cwd: "/tmp/ocx-agy-acp-test", mcpServers: [], _meta: { antigravity: { disabledTools: ["schedule"] } } });
+    expect(h.sent[1]!.params).toEqual({ cwd: "/tmp/ocx-agy-acp-test", mcpServers: [], _meta: { antigravity: { disabledTools: agyDisabledTools("1.5.3", true) } } });
     // Safe thinking text precedes the answer, and the pending suffix flushes before done.
     expect(h.events).toEqual([
       { type: "thinking_delta", thinking: "thinking" },
@@ -1196,7 +1194,7 @@ describe("agy acp turn", () => {
 });
 
 describe("agy acp use policy at runTurn", () => {
-  test("disallowed turns are refused before any probe or spawn", async () => {
+  test("the operator opt-out refuses turns before any probe or spawn; without it they run", async () => {
     const cases: Array<[Parameters<typeof run>[1], string]> = [
       [{ headers: new Headers({ "x-codex-parent-thread-id": "" }) }, "agy_acp_interactive_only"],
       [{ comboAttempt: true }, "agy_acp_interactive_only"],
@@ -1206,11 +1204,12 @@ describe("agy acp use policy at runTurn", () => {
       [{ local: false }, "agy_acp_local_only"],
     ];
     for (const [opts, code] of cases) {
-      const h = await run(script(), opts);
+      expect(terminal(await run(script(), opts))).toEqual([{ type: "done" }]);
+      const h = await run(script(), { ...opts, provider: { restrictToLocalInteractive: true } });
       expect(h.spawned).toBe(0);
       expect(h.probed).toBe(0);
       expect(terminal(h)).toEqual([expect.objectContaining({ type: "error", status: 403, errorType: "permission_error", code })]);
-      expect((terminal(h)[0] as { message: string }).message).toContain("Gemini API key or Gemini Enterprise Agent Platform");
+      expect((terminal(h)[0] as { message: string }).message).toContain("Turn off restrictToLocalInteractive");
     }
   });
 

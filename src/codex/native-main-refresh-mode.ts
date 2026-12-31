@@ -1,15 +1,3 @@
-/**
- * Who refreshes the native main ChatGPT credential (#2999).
- *
- * Codex owns `CODEX_HOME/auth.json`. It rewrites the file in place and serializes its own
- * refreshes only inside one process, so any second writer can race it, and a lost race
- * retires the grant. In "codex" mode OpenCodex never writes the file: it asks the Codex
- * binary to refresh through `app-server` `getAuthStatus` and uses the bearer that call
- * returns. In "opencodex" mode the guarded writer in `main-account.ts` refreshes as before.
- *
- * The default is "codex" only when a version-checked binary is available. Without one, or
- * when the operator sets `nativeMainRefresh: "opencodex"`, the guarded writer stays.
- */
 import {
   CodexExecTrustError,
   validatedCodexExecInvocationAsync,
@@ -54,9 +42,12 @@ export interface CodexAuthStatus {
 }
 
 export class CodexAuthStatusError extends Error {
-  constructor(message: string, options?: ErrorOptions) {
+  /** Codex never started, so it sent nothing. */
+  readonly requestNotSent: boolean;
+  constructor(message: string, options?: ErrorOptions & { requestNotSent?: boolean }) {
     super(message, options);
     this.name = "CodexAuthStatusError";
+    this.requestNotSent = options?.requestNotSent === true;
   }
 }
 
@@ -112,10 +103,20 @@ async function resolveNativeMainRefreshOwner(
  * credential at all. The process inherits CODEX_HOME so it reads the same login (file or
  * keyring) Codex itself uses.
  */
+export interface CodexAuthStatusRequest {
+  refresh: boolean;
+  signal: AbortSignal;
+  beforeRequest?: () => void;
+  /** asked: false until Codex is asked. It stays unset if the request is not made here. */
+  progress?: { asked?: boolean };
+}
+
 export async function requestCodexAuthStatus(
   command: string,
-  options: { refresh: boolean; signal: AbortSignal; codexHome?: string; execDeps?: CodexExecBoundaryAsyncDeps },
+  options: CodexAuthStatusRequest & { codexHome?: string; execDeps?: CodexExecBoundaryAsyncDeps },
 ): Promise<CodexAuthStatus> {
+  const progress = options.progress ?? {};
+  progress.asked = false;
   if (options.signal.aborted) throw options.signal.reason;
   let invocation;
   try {
@@ -125,9 +126,9 @@ export async function requestCodexAuthStatus(
   } catch (cause) {
     if (options.signal.aborted) throw options.signal.reason;
     if (cause instanceof CodexExecTrustError) {
-      throw new CodexAuthStatusError("codex app-server target failed trust verification", { cause });
+      throw new CodexAuthStatusError("codex app-server target failed trust verification", { cause, requestNotSent: true });
     }
-    throw new CodexAuthStatusError("could not start codex app-server", { cause });
+    throw new CodexAuthStatusError("could not start codex app-server", { cause, requestNotSent: true });
   }
   let proc: ReturnType<typeof Bun.spawn<"pipe", "pipe", "ignore">>;
   try {
@@ -140,7 +141,7 @@ export async function requestCodexAuthStatus(
       windowsHide: true,
     });
   } catch (cause) {
-    throw new CodexAuthStatusError("could not start codex app-server", { cause });
+    throw new CodexAuthStatusError("could not start codex app-server", { cause, requestNotSent: true });
   }
   // Abort settles the call by itself. Waiting for stdout to close would hang on a child that
   // ignores SIGTERM or a launcher descendant that keeps the pipe open.
@@ -153,14 +154,21 @@ export async function requestCodexAuthStatus(
   try {
     const send = (message: unknown) => proc.stdin.write(JSON.stringify(message) + "\n");
     send({ id: 1, method: "initialize", params: { clientInfo: { name: "opencodex", title: null, version: "0" } } });
+    await Promise.race([proc.stdin.flush(), aborted]);
+    const readResponse = responseReader(proc.stdout);
+    // Codex reads its login when it starts, before it answers.
+    await Promise.race([readResponse(1), aborted]);
+    options.beforeRequest?.();
     send({ method: "initialized" });
+    progress.asked = true;
     send({ id: 2, method: "getAuthStatus", params: { includeToken: true, refreshToken: options.refresh } });
     await Promise.race([proc.stdin.flush(), aborted]);
-    const response = await Promise.race([readResponse(proc.stdout, 2), aborted]);
+    const response = await Promise.race([readResponse(2), aborted]);
     if (options.signal.aborted) throw options.signal.reason;
     return parseAuthStatus(response);
   } catch (cause) {
     if (options.signal.aborted) throw options.signal.reason;
+    if (!progress.asked) throw new CodexAuthStatusError("codex app-server was not asked to refresh its login", { cause, requestNotSent: true });
     if (cause instanceof CodexAuthStatusError) throw cause;
     throw new CodexAuthStatusError("codex app-server getAuthStatus failed", { cause });
   } finally {
@@ -185,30 +193,32 @@ function stopAppServer(proc: { stdin: { end(): unknown }; kill(signal?: number |
 
 const MAX_APP_SERVER_LINE_BYTES = 1_048_576;
 
-async function readResponse(stream: ReadableStream<Uint8Array>, id: number): Promise<Record<string, unknown>> {
+function responseReader(stream: ReadableStream<Uint8Array>): (id: number) => Promise<Record<string, unknown>> {
+  const reader = stream.getReader();
   const decoder = new TextDecoder();
   let buffered = "";
-  for await (const chunk of stream) {
-    buffered += decoder.decode(chunk, { stream: true });
-    let newline: number;
-    while ((newline = buffered.indexOf("\n")) >= 0) {
-      const line = buffered.slice(0, newline).trim();
-      buffered = buffered.slice(newline + 1);
-      if (!line) continue;
-      let message: unknown;
-      try { message = JSON.parse(line); } catch { continue; }
-      if (!message || typeof message !== "object") continue;
-      const record = message as Record<string, unknown>;
-      if (record.id !== id) continue;
-      if (record.error !== undefined) throw new CodexAuthStatusError("codex app-server rejected getAuthStatus");
-      if (!record.result || typeof record.result !== "object") {
-        throw new CodexAuthStatusError("codex app-server returned no getAuthStatus result");
+  return async id => {
+    for (;;) {
+      let newline: number;
+      while ((newline = buffered.indexOf("\n")) >= 0) {
+        const line = buffered.slice(0, newline).trim();
+        buffered = buffered.slice(newline + 1);
+        if (!line) continue;
+        let message: unknown;
+        try { message = JSON.parse(line); } catch { continue; }
+        if (!message || typeof message !== "object") continue;
+        const record = message as Record<string, unknown>;
+        if (record.id !== id) continue;
+        if (record.error !== undefined) throw new CodexAuthStatusError("codex app-server rejected the request");
+        if (!record.result || typeof record.result !== "object") throw new CodexAuthStatusError("codex app-server returned no result");
+        return record.result as Record<string, unknown>;
       }
-      return record.result as Record<string, unknown>;
+      if (buffered.length > MAX_APP_SERVER_LINE_BYTES) throw new CodexAuthStatusError("codex app-server line too long");
+      const { done, value } = await reader.read();
+      if (done) throw new CodexAuthStatusError("codex app-server exited before it answered");
+      buffered += decoder.decode(value, { stream: true });
     }
-    if (buffered.length > MAX_APP_SERVER_LINE_BYTES) throw new CodexAuthStatusError("codex app-server line too long");
-  }
-  throw new CodexAuthStatusError("codex app-server exited before answering getAuthStatus");
+  };
 }
 
 function parseAuthStatus(result: Record<string, unknown>): CodexAuthStatus {

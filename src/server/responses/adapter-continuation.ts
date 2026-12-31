@@ -8,6 +8,7 @@ import { deferPhysicalSendReporter } from "./deferred-send-reporter";
 import { responsesSpendTarget } from "./request-spend-target";
 import { adapterResponseSpendObserver, bindAdapterResponseSpend } from "./request-spend";
 import { anthropicRefusalCredentialChanged, rotateAnthropicAccountOnResponseForInstance } from "../../oauth/anthropic-account-refusal";
+import { classifyAnthropic429, hasExplicitAnthropicWindowRejection } from "../../oauth/anthropic-rate-limit-policy";
 import { responsesTimeoutProvider, type ResponsesRequestContext } from "./core-options";
 import type { PreparedResponsesRequest } from "./request-prepare";
 import type { ResponsesTransport } from "./request-transport";
@@ -21,7 +22,9 @@ import {
 } from "../request-log";
 import { noteAttemptRecoveryWithheld } from "../request-log";
 import { withProviderRequestSlot } from "../../providers/request-pacing";
-import { providerFetch, fetchWithHeaderTimeout, safeHostLabel } from "./fetch-helpers";
+import { providerFetch } from "./provider-fetch";
+import { fetchWithHeaderTimeout } from "./header-timeout";
+import { safeHostLabel } from "./upstream-host";
 import { isLocalUpstream } from "../../lib/local-upstream";
 import {
   transientRetryPolicyFor,
@@ -43,10 +46,7 @@ import { HostedAdvisorSpendRefusal } from "./policy-request-scope";
 import { redactSecretString } from "../../lib/redact";
 import { resolveWireProtocolOverride } from "../adapter-resolve";
 import { bindRouteReasoningReplayScope } from "./core-replay";
-import {
-  anthropicRoutingFor,
-  formatAnthropicProviderForLog,
-} from "../../oauth/anthropic-routing";
+import { anthropicRoutingFor, formatAnthropicProviderForLog } from "../../oauth/anthropic-routing";
 import {
   hasEligibleGenericOAuthFailoverTarget,
   isGenericOAuthFailoverEnabled,
@@ -98,11 +98,12 @@ export function createAdapterContinuations(
     | "anthropicRouteDecision"
     | "anthropicPoolAccountId"
     | "anthropicPoolFailovers"
+    | "triedAnthropicAccountIds"
     | "anthropicSessionKey"
     | "commitResolvedOAuthSelection"
     | "genericFailoverAccountId"
     | "genericFailovers"
-    | "genericFailoverLimit" | "anthropicFailoverLimit"
+    | "genericFailoverLimit" | "anthropicFailoverLimit" | "anthropicProvenWindowFailoverLimit"
     | "applyFailoverSnapshot"
     | "replayOAuthCredentialSnapshot"
     | "commitAdapterAttemptSend" | "createCredentialReplayAttempt" | "isCurrentInferenceResponse" | "noteAttemptMissingCharge"
@@ -533,12 +534,18 @@ export function createAdapterContinuations(
         const adapterOwnsDispatch = transportState.activeAdapter.fetchResponse !== undefined;
         const hop = reserveCredentialHop("auth-recovery", `${route.providerName}|${route.modelId}|continuation-anthropic-429`,
           !adapterOwnsDispatch);
+        transportState.triedAnthropicAccountIds.add(transportState.anthropicPoolAccountId);
         let nextAccountId: string | null;
         try {
           nextAccountId = await rotateAnthropicAccountOnResponseForInstance(anthropicInstance, response, {
             config, accountId: transportState.anthropicPoolAccountId, sessionKey: anthropicSessionKey,
             model: route.modelId, requestKey: transportState, decision: transportState.anthropicRouteDecision, currentDecision: currentAnthropicRouteDecision, signal: upstream.signal,
-            canRetry: hop.allowed && transportState.anthropicPoolFailovers < transportState.anthropicFailoverLimit,
+            excludedAccountIds: transportState.triedAnthropicAccountIds,
+            canRetry: hop.allowed && transportState.anthropicPoolFailovers < (
+              response.status === 429 && hasExplicitAnthropicWindowRejection(response.headers)
+                ? transportState.anthropicProvenWindowFailoverLimit
+                : transportState.anthropicFailoverLimit
+            ),
             allowAccountRefusal, allow429Recovery: allowAccountRefusal,
           });
         } catch (error) { hop.permit?.release(); throw error; }
@@ -547,8 +554,15 @@ export function createAdapterContinuations(
           captureRefusalAttribution();
           const recovery = response.status === 401 ? "oauth-401"
             : response.status === 403 ? "oauth-account-403" : "anthropic-oauth-429";
+          const preserveSessionAffinity = response.status === 429
+            && classifyAnthropic429(response.headers) === "request-scoped-unknown";
           try {
-            const admitted = await commitResolvedOAuthSelection(await anthropicRoutingFor(anthropicInstance).getAnthropicPoolAccessSnapshot(nextAccountId));
+            const admitted = await commitResolvedOAuthSelection(
+              await anthropicRoutingFor(anthropicInstance).getAnthropicPoolAccessSnapshot(nextAccountId),
+              false,
+              undefined,
+              preserveSessionAffinity,
+            );
             if (!admitted) throw new Error("OAuth selection changed during recovery");
             const changed = anthropicRefusalCredentialChanged(response, admitted);
             if (changed) sealCredentialRefusal(logCtx, response.status, recovery);

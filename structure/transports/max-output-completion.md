@@ -23,7 +23,7 @@ is unchanged, including earlier messages, open Markdown and valid empty fenced b
 Usage, `end_turn` and provider continuation state survive both buffered and streamed delivery.
 Compaction retains its existing history and retention-commit rules, without placeholders.
 
-`tests/responses/graceful-max-output-tokens-exclusions.test.ts` covers both bridge shapes
-and terminal forms. `tests/responses/graceful-max-output-tokens.test.ts` exercises the
+tests/responses/graceful-max-output-tokens-exclusions.test.ts covers both bridge shapes
+and terminal forms. tests/responses/graceful-max-output-tokens.test.ts exercises the
 real server's adapter and runTurn delivery, both structured formats, Chat/Messages stop
 semantics, malformed/default config, native WS framing and no config reload after reservation.

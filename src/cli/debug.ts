@@ -1,3 +1,4 @@
+import { discoverRuntimeCapabilities } from "../server/runtime-discovery";
 import { findLiveProxy, probeHostname } from "../server/proxy-liveness";
 import { DEBUG_ENV, type DebugSettingsView } from "../lib/debug-settings";
 import { runningProxyUpdateHeaders } from "../oauth/login-cli";
@@ -18,6 +19,7 @@ async function requireLiveProxy() {
       : "This listener runs in the client role and has no management API. Run this command on its serving hub. No request was sent.");
     process.exit(1);
   }
+  await discoverRuntimeCapabilities(live);
   return live;
 }
 

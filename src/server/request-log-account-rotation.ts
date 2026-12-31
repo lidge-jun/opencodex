@@ -3,23 +3,7 @@ import { anthropicAccountTag } from "../providers/label";
 import { isCodexUsageAccountLogLabel, type PersistedUsageAttempt } from "../usage/log";
 import { sealedCredentialRefusals } from "./request-log-attempt-recovery";
 
-/**
- * Did the account behind a sent attempt change between two sends of the same request?
- *
- * Any ACCOUNT change ends the attempt, not just an API-key one. Codex pool and generic OAuth
- * labels are `p`/`o` + 6 hex, which the key-only pattern never matched, so a rotation folded the
- * second account's sends, usage and label into the first attempt row: the request then reported
- * one attempt on the wrong account, and per-account usage attribution was silently wrong.
- * `isCodexUsageAccountLogLabel` (src/usage/log.ts) already persists those labels onto the
- * attempt through the broad pattern; this is the same pattern, read back at the split.
- *
- * The other axis a rotation can move: Anthropic's pool carries no label at all --
- * `stampOAuthAccountLabel` skips that base provider -- and keeps its account inside the
- * account-qualified log provider string (`anthropic-p<hex6>`), so the label test can never see an
- * Anthropic rotation. Comparing providers is safe because a sent attempt's provider is frozen by
- * `sealRequestAttemptIdentity`: the only way the two diverge after a send is the account moving
- * underneath the row.
- */
+/** Did the account behind a sent attempt change between two sends of the same request? */
 export function attemptAccountChanged(
   previousLabel: string | undefined,
   nextLabel: string | undefined,

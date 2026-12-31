@@ -24,6 +24,31 @@ The standalone MCP server resolves a relative `OPENCODEX_HOME` against its launc
 
 `timeoutMs` is an inactivity timeout: response data resets it. A separate hard ceiling is `max(4 × timeoutMs, 600000 ms)`; the default is 600000 ms and the maximum configurable inactivity timeout is 1800000 ms.
 
+### Native Codex
+
+To register the tool, enable Advisor, choose an expert model, and grant current [context-sharing consent](#external-clients-and-full-context). On the computer running the proxy, open **Advisor → Client Connections (MCP & Anti-Forgetting Reminders)**, explicitly select **Codex**, and save.
+
+**Registered** confirms that the server entry exists. Check in Codex that the server is enabled and exposes `consult_advisor`, including for entries you set up yourself. When the tool is available, Codex can call it in a native Responses chat while keeping its worker model. Codex decides when to call the tool and enforces its own permissions. A blocked call never reaches the expert. Registration alone sends no model request and leaves native turns without proxy-side preflight.
+
+The managed Advisor helper starts in the active Codex home for every project, even when `config.toml` links to a file elsewhere. To refresh an older OpenCodex-managed entry, wait for current consultations to finish. Clear **Codex** and save to remove the managed entry. Select **Codex** again and save to recreate it. **Save** stays disabled until you change a setting.
+
+**Before downgrading OpenCodex**, wait for consultations to finish, clear **Codex** and save while still running a version that supports Codex registration. Resolve any MCP sync errors. Check `config.toml` in every Codex home you used, including previous `CODEX_HOME` locations, and confirm that the managed `opencodex-advisor` block is gone. Older versions without this support cannot verify or remove the TOML block.
+
+If you already downgraded, return to a supported version and repeat the cleanup. For manual recovery, remove only a complete, unchanged block you can verify OpenCodex created, including its opening and closing `# ocx-managed:advisor-codex-mcp:v1` markers. Leave operator entries, edited blocks and anything you cannot verify in place.
+
+To check the connection, ask Codex for an independent opinion on a specific decision. With the adaptive policy, each new consultation must include a stable `taskId` or `sessionId`. Without either, the API returns `advisor_budget_identity_required` before contacting the expert. Polls use `consultationId`. A completed consultation appears in Advisor activity.
+
+MCP uses `taskId` and `sessionId` for budgeting only. Neither ID loads a local transcript. Share only information the expert is allowed to receive.
+
+- In `question-only` mode, include essential background in a concise `question`. The expert receives only that field, subject to the question length limit. The `context` field is ignored.
+- In `context` and `full` modes, put the question in `question` and relevant background in `context`. Each mode limits message and transcript length. For example, the tool accepts up to 400,000 characters of context, but `context` mode omits the middle of a transcript longer than 48,000 characters.
+
+For an operator-managed setup, use `codex mcp add opencodex-advisor -- ocx advisor mcp` when both commands are on the client’s path. Inspect the entry with `codex mcp get opencodex-advisor`. An existing entry can be disabled or point to a different command. OpenCodex preserves operator-owned entries when you select or deselect the managed connection. If an entry conflicts, OpenCodex saves the Advisor settings, reports the MCP sync error separately, and leaves `config.toml` unchanged. To switch to OpenCodex management, remove the operator-owned entry with `codex mcp remove opencodex-advisor`, then retry MCP sync with **Codex** selected.
+
+If the proxy uses a custom home that Codex does not inherit, add `--env "OPENCODEX_HOME=<absolute-proxy-home>"` before `--` in the registration command. Replace the placeholder with the running proxy's OpenCodex directory so the MCP process can find it.
+
+If your config defines `mcp_servers` as an inline table, convert it to standard `[mcp_servers]` table syntax before adding a managed server. Keep the existing server entries when converting.
+
 ## Question-only mode
 
 To reduce repeated input, select **Send only the worker’s question** in the Advisor page, or run:
@@ -54,7 +79,7 @@ On the dashboard **Advisor** page (under the **Subagents** sidebar row), choose 
 | --- | --- | --- | --- |
 | `enabled?` | `boolean` | `false` | Master switch. Disabled means zero advisor behavior on the request path. Enabling does not record consent. |
 | `model?` | `string` | — | The expert model. Any model string the router accepts: a bare native model (`gpt-6-astra`), an explicit `provider/model` (`anthropic/claude-sonnet-4-6`, `xai/grok-...`), or an account-qualified native model. Cross-provider is fully supported: the worker and the advisor do not need to share a provider. |
-| `fallbackModel?` | `string` | — | Secondary expert model, in the same format as `model`. Used only when `model` names the routed worker model. See [Same-model workers](#same-model-workers). |
+| `fallbackModel?` | `string` | — | Secondary expert model, in the same format as `model`. Used only when `model` names the worker model. See [Same-model workers](#same-model-workers). |
 | `effort?` | `string` | `"max"` | Reasoning effort for the advisor call (`low` through `ultra`). |
 | `policy?` | `"manual" \| "preflight" \| "adaptive"` | `"manual"` | When the advisor is consulted. |
 | `contextMode?` | `"context" \| "full" \| "question-only"` | `"context"` | Context sharing. `question-only` requires an explicit worker question and pauses automatic consultations. |
@@ -71,7 +96,7 @@ consent is missing: it prints this disclosure and stops. `ocx advisor set` does 
 
 ## Same-model workers
 
-On the **Advisor** page, use **Fallback model** to choose a second expert for proxy-routed workers and save the settings. Clear this field to skip those self-consultations. The fallback works independently of MCP auto-connect. External MCP consultations use the primary Advisor model.
+On the **Advisor** page, use **Fallback model** to choose a second expert for proxy-routed workers and save the settings. Clear this field to skip those self-consultations. The fallback works independently of MCP auto-connect. Consultations through MCP and `ocx advisor consult` use it too when the worker's reported model is the primary Advisor model.
 
 An advisor that is the worker model gives no independent second opinion, so OpenCodex does not
 consult the worker model about its own work. When `model` names the routed worker, OpenCodex
@@ -88,9 +113,12 @@ ocx advisor set --fallback-model ""   # clear the fallback
 A reference names the worker when the router resolves it to the same provider and model, including
 aliases. Combo and policy selectors stay eligible even when their name equals the worker model id.
 Only when routing cannot resolve the selector does the check fall back to a case-insensitive match
-of the worker's model id or `provider/model`. The check applies to routed worker turns;
-`ocx advisor consult` and the `consult_advisor` MCP tool
-use `model` as configured.
+of the worker's model id or `provider/model`.
+
+`ocx advisor consult` and the `consult_advisor` MCP tool know the worker only from the model name it
+reports (`--worker-model` or `workerModel`) or from an attached transcript. OpenCodex compares the
+model id without the provider. If it is that of `model`, `fallbackModel` answers. Without a different
+fallback `model` still answers, and the result says that this is no independent opinion.
 
 Native Chat and API-key Messages worker turns use the translated pipeline when a usable fallback
 is configured, so the worker can consult it. A fallback failure pauses that effective model only;
@@ -287,6 +315,10 @@ requested the tool receives a short result telling it to continue independently.
 Changing Advisor settings allows a fresh attempt. Without a stable task identity the pause
 applies only to the current request. You can explicitly retry through the CLI or the
 `consult_advisor` MCP tool, subject to the usual consent and consultation limits.
+
+When an external consultation fails with a retry window, the API returns `backoffStartedAt` (Unix time in milliseconds) and `backoffMs` (duration in milliseconds). The MCP message tells you how long to avoid automatic retries. It shows the deadline in UTC, or the delay if the date is out of range. Polling the same ID preserves that window and spends no additional allowance. A new consultation counts as another attempt under the adaptive policy.
+
+You can poll the same proxy for 30 minutes after a consultation finishes. The proxy removes expired entries when it processes a later consultation or poll. Once the ID expires or the proxy restarts, a poll returns `404` without sending another question.
 
 Other failures, such as a timeout, still give the worker a brief unavailability notice.
 A cancelled consultation, a disabled Advisor, a missing model setting, or missing consent

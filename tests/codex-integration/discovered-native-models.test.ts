@@ -369,7 +369,6 @@ describe("discovery-only roster", () => {
   });
 
   test("a real-sized row carrying its instructions twice is admitted", () => {
-    // GPT-6.1 Sol's live row was 87,183 bytes: base_instructions plus the same text as a template.
     const instructions = "x".repeat(44_000);
     const large = row(FUTURE, { base_instructions: instructions, model_messages: { instructions_template: instructions } });
     expect(Buffer.byteLength(JSON.stringify(large))).toBeGreaterThan(64 * 1024);

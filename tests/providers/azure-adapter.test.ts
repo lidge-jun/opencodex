@@ -131,9 +131,6 @@ describe("Azure OpenAI adapter hardening", () => {
     };
 
     expect(body.input[0]?.tools).toEqual([
-      // parameters gains an object root on the way out (#745): the passthrough normalizer
-      // runs on additional_tools too, so a schema declared as {} ships as {type:"object"}.
-      // What this test is about is the namespace lowering in the name.
       { type: "function", name: "image_gen__imagegen", parameters: { type: "object" } },
     ]);
   });
@@ -237,7 +234,7 @@ describe("Azure Responses include compatibility", () => {
   });
 
   test("normalizes Azure resource URLs configured with the plain Responses adapter", async () => {
-    const { createResponsesPassthroughAdapter } = await import("../../src/adapters/openai-responses");
+    const { createResponsesPassthroughAdapter } = await import("../../src/adapters/openai-responses/passthrough");
     const adapter = withTestTranslatorBudget(createResponsesPassthroughAdapter({
       adapter: "openai-responses",
       baseUrl: "https://example.openai.azure.com/openai/v1",
@@ -252,7 +249,7 @@ describe("Azure Responses include compatibility", () => {
   });
 
   test("preserves includes on unrelated and lookalike destinations", async () => {
-    const { createResponsesPassthroughAdapter } = await import("../../src/adapters/openai-responses");
+    const { createResponsesPassthroughAdapter } = await import("../../src/adapters/openai-responses/passthrough");
     for (const baseUrl of [
       "https://api.openai.com/v1",
       "https://gateway.example.test/v1",

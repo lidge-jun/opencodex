@@ -1,0 +1,16 @@
+{
+  "phases": {
+    "Phase 1.2-W4": "Merge test files and delete dead code. Each file listed here is deleted, or wired in if it is still wanted."
+  },
+  "exceptions": [
+    { "path": "src/update/signed-supply.mjs", "issue": "Phase 1.2-W4", "owner": "lidge-jun", "expiresAt": "2027-01-25" },
+    { "path": "src/update/trust-root.json", "issue": "Phase 1.2-W4", "owner": "lidge-jun", "expiresAt": "2027-01-25" },
+    { "path": "src/update/update-bounded-json.mjs", "issue": "Phase 1.2-W4", "owner": "lidge-jun", "expiresAt": "2027-01-25" },
+    { "path": "src/update/update-candidate-id.mjs", "issue": "Phase 1.2-W4", "owner": "lidge-jun", "expiresAt": "2027-01-25" },
+    { "path": "src/update/update-checkpoint-codec.mjs", "issue": "Phase 1.2-W4", "owner": "lidge-jun", "expiresAt": "2027-01-25" },
+    { "path": "src/update/update-contracts.mjs", "issue": "Phase 1.2-W4", "owner": "lidge-jun", "expiresAt": "2027-01-25" },
+    { "path": "src/update/update-signature-threshold.mjs", "issue": "Phase 1.2-W4", "owner": "lidge-jun", "expiresAt": "2027-01-25" },
+    { "path": "src/update/update-signed-version.mjs", "issue": "Phase 1.2-W4", "owner": "lidge-jun", "expiresAt": "2027-01-25" },
+    { "path": "src/update/update-trust-anchor.mjs", "issue": "Phase 1.2-W4", "owner": "lidge-jun", "expiresAt": "2027-01-25" }
+  ]
+}

@@ -1,9 +1,3 @@
-/**
- * Opt-in Codex affinity diagnostics for account-switch compatibility failures.
- *
- * The provider debug stream may compare values only within the current process. It never emits
- * raw header values, credentials, account identifiers, or durable unsalted hashes.
- */
 import { createHmac, randomBytes } from "node:crypto";
 import { isDebugEnabled } from "../lib/debug-settings";
 import { debugProviderDiagnostic } from "../lib/debug";
@@ -40,19 +34,19 @@ const KNOWN_TURN_FIELDS = [
 
 type SizeBucket = "0" | "1-31" | "32-127" | "128-511" | "512-2047" | "2048-16384" | "oversized";
 
-export interface CodexAffinityValueTag {
+interface CodexAffinityValueTag {
   name: string;
   size: SizeBucket;
   tag?: string;
 }
 
-export interface CodexAffinityJsonSummary {
+interface CodexAffinityJsonSummary {
   shape: "absent" | "malformed" | "oversized" | "array" | "scalar" | "object";
   knownFields?: Array<CodexAffinityValueTag & { kind: "string" | "number" | "boolean" | "null" | "array" | "object" }>;
   unknownFieldCount?: number;
 }
 
-export interface CodexAffinityDiagnosticInput {
+interface CodexAffinityDiagnosticInput {
   inboundHeaders: Headers;
   outboundHeaders: HeadersInit;
   authKind: "main" | "pool" | "main-pool";
@@ -133,7 +127,6 @@ function jsonSummary(headers: Headers, name: "x-codex-turn-metadata" | "x-codex-
   };
 }
 
-/** Emit one observation-only, privacy-bounded provider-debug record. */
 export function captureCodexAffinityDiagnostic(input: CodexAffinityDiagnosticInput): void {
   if (!isDebugEnabled()) return;
   try {

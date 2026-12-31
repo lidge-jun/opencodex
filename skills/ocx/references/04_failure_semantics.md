@@ -10,7 +10,7 @@ exit contract. Its common mappings and the main exceptions are:
 | Code | Cause | Retry? |
 |---|---|---|
 | 0 | success | — |
-| 2 | locally rejected usage in management handlers; also unsupported `doctor --json` | fix arguments |
+| 2 | locally rejected usage in management handlers and every `ocx account` subcommand; also unsupported `doctor --json` | fix arguments |
 | 64 | usage validation in `capabilities`, `ready`, `resolve` | fix arguments; no discovery/request for invalid input |
 | 4 | HTTP 404 — the named account, provider, key, or route does not exist | no |
 | 5 | HTTP 409 — conflict; a lock is held or state moved under you | inspect first; stale baselines require review |

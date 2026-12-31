@@ -151,9 +151,6 @@ describe("OpenAI provider-option integration spine", () => {
     let principalSeamCalls = 0;
     let loopbackOrigin: string | null = null;
     let server: { url: URL; stop(closeActiveConnections?: boolean): Promise<void> } | null = null;
-    // Hoisted so the outer finally can release them on the failure path too. Both used to be
-    // reachable only from the success path, so a case that threw mid-spine left a live socket and
-    // an unreaped child behind in a process that still had hundreds of files to run.
     let openWebSocket: { close(): void } | null = null;
     let migrationChild: { kill(): void; exited: Promise<number> } | null = null;
 

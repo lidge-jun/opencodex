@@ -39,7 +39,7 @@ import {
   resolveCodexAccountForThreadDetailed,
   tryAcquireCodexQuotaProbeLease,
 } from "../../src/codex/routing";
-import { clearPoolRotationState } from "../../src/codex/pool-rotation";
+import { clearPoolRotationState } from "../../src/oauth/pool-kernel";
 import { captureConfigGeneration } from "../../src/lib/state-store-sweeper";
 import { readCodexAccountRecord, removeCodexAccountCredential, saveCodexAccountCredential } from "../../src/codex/account-store";
 import {
@@ -115,7 +115,7 @@ function saveTestCredential(id: string): void {
   saveCodexAccountCredential(id, {
     accessToken: `access-${id}`,
     refreshToken: `refresh-${id}`,
-    expiresAt: Date.now() + 5 * 60_000,
+    expiresAt: Date.now() + 60 * 60_000,
     chatgptAccountId: `acct-${id}`,
   });
 }
@@ -146,7 +146,6 @@ describe("codex priority failback boundaries", () => {
     }
   });
 
-  /** `a` is ordered above `b`; the persisted operator selection is the lower tier. */
   function orderedConfig(overrides: Partial<OcxConfig> = {}): OcxConfig {
     return makeConfig({
       activeCodexAccountId: "b",
@@ -165,7 +164,6 @@ describe("codex priority failback boundaries", () => {
     expect(resolveCodexAccountForThread("ongoing", config, now + 1)).toBe("b");
     setAccountQuotaFromParsed("a", { weeklyPercent: 4, shortPercent: 0, shortResetAt: now / 1000 + 36000 });
     expect(previewCodexAccountForRequest("ongoing", config, now + 2)).toBe("a");
-    // Preview does not change the task or the active account.
     expect(getEffectiveActiveCodexAccountId(config)).toBe("b");
     expect(resolveCodexAccountForThread("ongoing", config, now + 2)).toBe("a");
     expect(resolveCodexAccountForThread("ongoing", config, now + 3)).toBe("a");

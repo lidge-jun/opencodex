@@ -145,6 +145,10 @@ describe("client link HTTP relay", () => {
         method, headers: { accept: `text/plain, ${USAGE_APP_ACCEPT.replace("; ", "; charset=utf-8; ")}|future-app` },
       }), `/api/usage?${query}`, ingress, "Home");
     const own = "client=codex&device=key&apiKeyId=Key-A";
+    for (const method of ["GET", "HEAD"]) {
+      expect((await call("classifierStage=all", method)).status).toBe(403);
+      expect((await call(`${own}&classifierStage=stage1`, method)).status).toBe(403);
+    }
     expect((await call("client=codex&device=all")).status).toBe(403);
     expect((await call("client=codex&device=key&apiKeyId=Key-B")).status).toBe(403);
     expect((await call(own, "HEAD")).status).toBe(405);
@@ -562,7 +566,6 @@ describe("client link HTTP relay", () => {
       contentLength: String(body.length), transferEncoding: null, body,
     });
     expect((await fetch(new URL("/v1/unknown", machine.url))).status).toBe(404);
-    // #6957: the management relay exists on a link Child, but only for a Child dashboard session.
     expect((await fetch(new URL("/api/machine/hub-relay/api/config", machine.url))).status).toBe(401);
 
     // A chunked upload (a streamed body with no Content-Length) passes through as on a standalone.

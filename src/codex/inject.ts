@@ -1,9 +1,10 @@
-import { injectApprovedCodexProvider } from "./provider-routing";
-import { beginCodexWriteSection, cleanExternalProviderJournal, publishCodexArtifact, publishCodexConfigIfUnchanged } from "./inject/config-write-section";
+import { CodexRecoveryNeeded, injectApprovedCodexProvider } from "./provider-routing";
+import { automaticCodexWriteSkip, announceCodexConfig, beginCodexChange, codexChangeUnsettled, codexRecoverySkip, endCodexChange, keepCodexChange, stuckCodexEvidence, UNSETTLED_CODEX_CHANGE } from "./change-record";
+import { closeInterruptedCodexRestore, dropCodexRestore, interruptedCodexRestoreId } from "./restore-record";
+import { beginCodexWriteSection, cleanExternalProviderJournal, closeSettledCodexChange, holdsText, publishCodexArtifact, publishCodexConfigIfUnchanged, replaceIfUnchanged } from "./inject/config-write-section";
 import { closeSync, existsSync, openSync, readFileSync, statSync } from "node:fs";
 import { dirname } from "node:path";
 import {
-  atomicWriteFile,
   loadConfig,
   observeConfigGeneration,
   readConfigAdmissionSnapshot,
@@ -11,9 +12,9 @@ import {
 } from "../config";
 import { assertCodexHomeOwner, codexHomeOwnerBlocksCompensation, CodexHomeOwnerRefusal, type CodexHomeOwnerRefusalReason } from "./codex-home-owner";
 import { CodexWriteLockSkipped, withCodexWriteLock } from "./codex-write-lock";
-import { ConfigWriteDestinationChanged, ConfigWriteLockRefusal, configWriteLockFailureMessage, acquireConfigWriteLock, CONFIG_WRITE_LOCK_WAIT_MS, releaseConfigWriteLock, type LockHandle } from "./config-write-lock";
+import { ConfigWriteContentChanged, ConfigWriteDestinationChanged, ConfigWriteLockRefusal, configWriteLockFailureMessage, acquireConfigWriteLock, CONFIG_WRITE_LOCK_WAIT_MS, CONFIG_WRITE_LOCKED_MESSAGE, releaseConfigWriteLock, type LockHandle } from "./config-write-lock";
 import {
-  localClientSkipMessage,
+  clientWriteSkip, localClientSkipMessage,
   localClientSkipReason,
   shouldSyncCodexOnStart,
   type LocalClientSkipReason,
@@ -40,15 +41,16 @@ import {
   resolveEffectiveUserIdentity,
 } from "./user-identity";
 import {
-  JOURNAL_PATH, hasUnverifiedJournalBaseline,
-  markJournalInjectedState,
-  journaledInjectedRootValues,
+  JOURNAL_PATH, hasUnverifiedJournalBaseline, journalBaselineIsNative,
+  injectedJournalText, markJournalInjectedState,
   removeJournal,
+  restoreJournalState,
   writeJournal,
+  finishInterruptedCodexWork, takeOutRoutingWithoutRow,
 } from "./journal";
 import { HISTORY_RELABEL_STANDS_DOWN } from "./history-provider";
 import { formatApplyHistoryFailure } from "./inject/history-failure";
-import { passiveCodexVersion } from "./inject/paginated-openai-compat";
+import { HISTORY_VERSION_UNVERIFIED } from "./inject/paginated-openai-compat";
 import {
   deriveCodexHistoryOperation,
   resolveCodexHistoryJobTarget,
@@ -56,10 +58,8 @@ import {
   type CodexHistoryJobOutcome,
 } from "./history-job";
 import {
-  REALTIME_WS_BASE_URL_KEY,
   hasInjectedCodexRouting,
   hasInjectedOpenaiBaseUrl,
-  rootTomlString,
 } from "./injected-marker";
 import {
   CODEX_CONFIG_PATH,
@@ -81,10 +81,13 @@ import {
 import { prepareInjectedV1SurfaceReconcile } from "./inject/multi-agent-v2";
 import {
   deriveCodexInjectionPlan,
-  type CodexInjectionPlanContext,
+  injectedOwnershipOf,
+  prepareCodexInjectionPlan,
+  type CodexInjectionPlan,
   type CodexInjectionPlanOk,
   readCodexProfileSource,
 } from "./inject/plan";
+import { editableText, NotUtf8Error } from "../lib/editable-text";
 
 export { effectiveLoopbackListenerPort, isLoopbackHostname, shouldInjectApiAuthHeader } from "./loopback-target";
 
@@ -124,7 +127,8 @@ export interface InjectCodexOptions {
   /** Explicit remote routing target. Absence preserves byte-compatible standalone output. */
   routingTarget?: CodexRoutingTarget;
   journalOwner?: { kind: "process" } | { kind: "client"; apiKeyId: string };
-  /** Synchronous read-only client ownership guard, evaluated at the artifact commit boundary. */
+  /** A person asked to connect Codex. Without it an interrupted restore keeps every Codex file as it is. */
+  explicitConnect?: boolean;
   beforeClientWrite?: () => void;
 }
 
@@ -145,7 +149,7 @@ export interface CodexInjectResult {
   message: string;
   /** False when injection intentionally preserves configuration owned by another provider. */
   configApplied?: false;
-  /** True only after a successful configuration transaction changes config.toml bytes. */
+  /** True when config.toml was changed, also by finishing something interrupted before the injection itself was refused. */
   configChanged?: boolean;
   /**
    * Structured read-only history preflight refusal; never parsed from display text.
@@ -161,20 +165,26 @@ export interface CodexInjectResult {
   /** `hub-gated` is the hub-role gate (#4236), distinct from the user's own OFF switch. */
   skippedReason?: LocalClientSkipReason | "desired_enabled";
   nativeSubagentDefaultsWarning?: string;
+  /** Internal: see CodexCoordinatorLegacyAmbiguousError. */
+  routedWithoutRow?: boolean;
 }
 
 class CodexHistoryPreflightRefusal extends Error {}
 
-/**
- * A refusal raised inside the write boundary. The caller's catch has already
- * restored the captured preimages — a landed v1-surface reconcile included —
- * so the carried result is returned verbatim by the outer wrapper.
- */
 class CodexInjectRefusal extends Error {
   constructor(readonly result: CodexInjectResult) {
     super(result.message);
     this.name = "CodexInjectRefusal";
   }
+}
+
+function requirePlan(plan: CodexInjectionPlan): CodexInjectionPlanOk {
+  if (plan.kind === "ok") return plan;
+  const { historyPreflightFailureReason, message } = plan;
+  throw new CodexInjectRefusal({
+    success: false, message,
+    ...(historyPreflightFailureReason ? { historyPreflightFailureReason } : {}),
+  });
 }
 
 let historyArtifactStageForTests: ((stage: string) => void) | undefined;
@@ -196,26 +206,40 @@ export async function injectCodexConfig(
   config?: OcxConfig,
   options: InjectCodexOptions = {},
 ): Promise<CodexInjectResult> {
+  let finishing = 0;
+  const result = await injectOrRefuse(port, config, options, written => { finishing += written ? 1 : -1; });
+  return finishing > 0 ? { ...result, configChanged: true } : result;
+}
+
+/** "changed" hears of config.toml being written, and taken back, while something interrupted is finished first. */
+async function injectOrRefuse(port: number, config: OcxConfig | undefined, options: InjectCodexOptions, changed: (written: boolean) => void): Promise<CodexInjectResult> {
   // First, before the external-provider branch below removes the SHARED journal: a sibling owns
   // none of this home's routing, not even the courtesy cleanup.
-  if (siblingOfLivePort() !== null) {
-    return { success: true, status: "skipped", skippedReason: "sibling", message: siblingSkipMessage() };
-  }
-  try { assertCodexHomeOwner(getCodexHome()); return await injectCodexConfigImpl(port, config, options); }
-  catch (error) {
-    if (error instanceof ConfigWriteDestinationChanged) return { success: false, retryable: false, message: error.message };
-    if (error instanceof ConfigWriteLockRefusal) return { success: false, retryable: error.retryable, message: error.message };
+  const skip = clientWriteSkip();
+  if (skip) return skip;
+  try { assertCodexHomeOwner(getCodexHome());
+    const { routedWithoutRow, ...result } = await injectCodexConfigImpl(port, config, options, changed);
+    // Another command settled an interrupted first connection. Its routing goes out as at a start, and then a row can be made.
+    const outcome = routedWithoutRow && takeOutRoutingWithoutRow(() => { runClientWriteGuard(options.beforeClientWrite); const held = options.explicitConnect ? null : automaticCodexWriteSkip(); if (held) throw new CodexInjectRefusal(held); }, changed)
+      ? await injectCodexConfigImpl(port, config, options, changed) : result;
+    if (outcome.success && outcome.status !== "skipped" && !options.validateOnly) closeSettledCodexChange();
+    return outcome;
+  } catch (error) {
+    if (error instanceof ConfigWriteDestinationChanged || error instanceof NotUtf8Error) return { success: false, retryable: false, message: error.message };
+    if (error instanceof ConfigWriteLockRefusal || error instanceof ConfigWriteContentChanged) return { success: false, retryable: error.retryable, message: error.message };
     if (error instanceof CodexHomeOwnerRefusal) return { success: false, ownershipRefusal: error.reason, message: error.message };
     if (error instanceof CodexHistoryPreflightRefusal) return { success: false, historyPreflightFailureReason: error.message, message: `Codex config injection refused: ${error.message}. Existing configuration and history were preserved.` };
     if (error instanceof CodexInjectRefusal) return error.result;
+    if (error instanceof CodexRecoveryNeeded) return options.explicitConnect ? { success: false, retryable: true, message: error.message } : codexRecoverySkip(error.message);
     throw error;
   }
 }
 
 async function injectCodexConfigImpl(
   port: number,
-  config?: OcxConfig,
-  options: InjectCodexOptions = {},
+  config: OcxConfig | undefined,
+  options: InjectCodexOptions,
+  changed: (written: boolean) => void,
 ): Promise<CodexInjectResult> {
   // Point Codex at the unauthenticated loopback listener when it is enabled (#1102).
   //
@@ -234,6 +258,11 @@ async function injectCodexConfigImpl(
   } catch (error) {
     return { success: false, message: error instanceof Error ? error.message : "Invalid Codex routing target" };
   }
+  const interrupted = () => options.explicitConnect ? null : automaticCodexWriteSkip();
+  if (interrupted()) return interrupted()!;
+  const guard = options.beforeClientWrite;
+  const unfinished = (options.validateOnly ? null : await finishInterruptedCodexWork(guard && (() => runClientWriteGuard(guard)), !options.explicitConnect, changed)) ?? stuckCodexEvidence(), busy = unfinished === CONFIG_WRITE_LOCKED_MESSAGE;
+  if (unfinished !== null) return options.explicitConnect || busy ? { success: false, retryable: busy, message: unfinished } : codexRecoverySkip(unfinished);
   const missingConfig = !existsSync(CODEX_CONFIG_PATH)
     ? missingCodexConfigAdmission()
     : null;
@@ -242,18 +271,19 @@ async function injectCodexConfigImpl(
   // An absent config.toml in an existing home is planned as an empty file. The file itself
   // is created only inside the write boundary, after the pre-images are captured, so any
   // later refusal or failure rolls it back to absent (issue 5422).
-  const rawContent = missingConfig ? "" : readFileSync(CODEX_CONFIG_PATH, "utf-8");
+  const rawContent = missingConfig ? "" : editableText(readFileSync(CODEX_CONFIG_PATH), "Codex config.toml");
   const activeProvider = externalCodexModelProvider(rawContent);
   if (activeProvider) {
-    const approved = injectApprovedCodexProvider(activeProvider, routingTarget, options.beforeClientWrite ? () => runClientWriteGuard(options.beforeClientWrite) : undefined, options.validateOnly);
+    const settled = interruptedCodexRestoreId(), approved = injectApprovedCodexProvider(activeProvider, routingTarget, options.beforeClientWrite ? () => runClientWriteGuard(options.beforeClientWrite) : undefined, options.validateOnly);
     if (approved) {
+      if (!options.validateOnly) closeInterruptedCodexRestore(settled);
       return { success: true, configChanged: approved.configChanged, ...(options.validateOnly ? { configApplied: false as const } : {}), message: `Approved Codex provider ${tomlString(activeProvider)} routes through OpenCodex; provider identity and transport settings preserved.` };
     }
     // A launcher may have journaled before the provider manager took ownership. Never let shutdown
     // replay that stale snapshot over externally managed config.
     if (!options.validateOnly) {
-      cleanExternalProviderJournal(options.beforeClientWrite ? () => runClientWriteGuard(options.beforeClientWrite) : undefined);
-    }
+      const needed = cleanExternalProviderJournal(options.beforeClientWrite ? () => runClientWriteGuard(options.beforeClientWrite) : undefined);
+      if (needed) return options.explicitConnect ? { success: false, retryable: true, message: needed } : codexRecoverySkip(needed); }
     const nativeSubagentDefaultsWarning = configuredManagedSubagentDefaults(
       config,
     )
@@ -275,41 +305,24 @@ async function injectCodexConfigImpl(
   }
 
   /*
-   * The v1-surface reconcile mutates config.toml through the native
-   * `codex features` transition, so it runs INSIDE the coordinated write
-   * boundary below — under the same lock and preimage as the artifact commit.
-   * Run here, a later ambiguous-baseline, journal, or lock refusal left
-   * config.toml changed while the rest of the injection failed, and a
-   * competing writer could land between the transition and the commit.
-   * Its dependencies are resolved now because the commit callback is
-   * synchronous and cannot await them there.
-   */
-  const v1Reconcile = await prepareInjectedV1SurfaceReconcile(config, options);
-
-  /*
    * The plan against the admitted input. When the reconcile transitions the
    * file under the lock, the committed bytes are re-derived from the
    * post-transition input by reconcileAndDerivePlan. Admission compares the
    * original candidate for stale input; publication fingerprints the rederived
    * candidate so the transition describes the bytes actually committed.
    */
-  const planContext: CodexInjectionPlanContext = {
+  const prepared = await prepareCodexInjectionPlan(rawContent, {
     config,
     routingTarget,
     catalogPathOption: options.catalogPath,
     journalReadOnly: !!options.beforeClientWrite,
-    codexVersion: passiveCodexVersion(),
-  };
-  const admittedPlan = deriveCodexInjectionPlan(rawContent, planContext);
-  if (admittedPlan.kind === "refused") {
-    return {
-      success: false,
-      ...(admittedPlan.historyPreflightFailureReason
-        ? { historyPreflightFailureReason: admittedPlan.historyPreflightFailureReason }
-        : {}),
-      message: admittedPlan.message,
-    };
-  }
+  });
+  const admittedPlan = requirePlan(prepared.plan);
+
+  // The v1-surface reconcile mutates config.toml through the native `codex features` transition, so
+  // it runs INSIDE the coordinated write boundary below — under the same lock and preimage as the
+  // artifact commit.
+  const v1Reconcile = await prepareInjectedV1SurfaceReconcile(config, options, prepared.runtime?.command);
 
   /*
    * The admission witness hashes the planned bytes before the native toggle.
@@ -334,27 +347,8 @@ async function injectCodexConfigImpl(
     "unknown",
   );
 
-  /*
-   * THE COORDINATED SECTION.
-   *
-   * This is the write lock's first production caller. Everything above is
-   * classification and pure transformation; everything from here to the end of
-   * the callback replaces files, and two processes doing it at once is the
-   * interruption hazard this substrate exists to close.
-   *
-   * The witness hashes the bytes about to be written rather than the inputs that
-   * produced them, so two operations intending different output cannot share an
-   * id no matter which input differed.
-   */
-  /*
-   * Eligibility BEFORE acquisition, never "try and fall back".
-   *
-   * A home routed before this substrate existed cannot have its first
-   * coordinator row created — the guard that refuses is correct — and that
-   * describes every pre-substrate install. Attempting the lock there would enter
-   * a refusal path on the entire installed base, so the decision happens first
-   * and those homes keep the write sequence they have always used.
-   */
+  // THE COORDINATED SECTION.
+  // Eligibility BEFORE acquisition, never "try and fall back".
   const eligibility = codexWriteCoordinationEligibility({
     coordinatorPath: () =>
       resolveCodexCoordinatorDatabasePath(
@@ -371,15 +365,6 @@ async function injectCodexConfigImpl(
     };
   }
 
-  const journalBaselineIsNative = (nativeInput: string): boolean => {
-    // Value evidence survives an app rewrite that drops the ownership comments, including one that
-    // puts back an EARLIER injection's URL from the app's own copy of the file.
-    const ownsRoot = (key: Parameters<typeof journaledInjectedRootValues>[0]) => {
-      const value = rootTomlString(nativeInput, key);
-      return value !== null && journaledInjectedRootValues(key, { readOnly: true }).includes(value);
-    };
-    return !hasInjectedCodexRouting(nativeInput) && !ownsRoot("openai_base_url") && !ownsRoot(REALTIME_WS_BASE_URL_KEY);
-  };
   const readCurrentProfile = readCodexProfileSource;
   const unverifiedJournalMessage = "Codex configuration was not written: the journal has no verified baseline for the current config/profile. Current files and the journal were preserved. Run ocx doctor to compare each file with its journal baseline.";
   // When the reconcile will rewrite config.toml under the lock, the baseline it
@@ -403,26 +388,28 @@ async function injectCodexConfigImpl(
     };
   }
 
-  /*
-   * Re-observed inside the artifact transaction. A store that migrates to
-   * paginated history mid-write can retire the relabel unit while its
-   * already-admitted candidate leaves existing provider references resolvable.
-   */
+  const deferHistoryVersion = (): never => {
+    throw new CodexInjectRefusal({
+      success: false, retryable: true, historyPreflightFailureReason: HISTORY_VERSION_UNVERIFIED,
+      message: "Codex history or CLI evidence changed or expired. Retry to check conversation compatibility.",
+    });
+  };
+  const verifyHistoryVersion = (): void => {
+    if (prepared.runtime && !prepared.runtime.isCurrent()) deferHistoryVersion();
+  };
+
+  // Recheck migrations under the artifact transaction without probing a CLI under lock.
   const observeHistoryRefusalOrThrow = (plan: CodexInjectionPlanOk): string | null => {
     if (plan.historyRelabelRefusal) return plan.historyRelabelRefusal;
     const observed = plan.historyPreflight();
+    if (observed === HISTORY_VERSION_UNVERIFIED) deferHistoryVersion();
     if (observed && observed !== HISTORY_RELABEL_STANDS_DOWN) throw new CodexHistoryPreflightRefusal(observed);
     return observed;
   };
 
-  /*
-   * The half of the injection that only exists inside the write boundary: the
-   * v1-surface reconcile first, then the plan re-derived from whatever bytes
-   * the transition left so the committed file cannot re-enable the flag the
-   * reconcile just turned off. Every refusal here is thrown as
-   * CodexInjectRefusal so the caller's catch restores the preimage — the flag
-   * flip included — before the result is reported.
-   */
+  // The half of the injection that only exists inside the write boundary: the v1-surface reconcile
+  // first, then the plan re-derived from whatever bytes the transition left so the committed file
+  // cannot re-enable the flag the reconcile just turned off.
   const reconcileAndDerivePlan = (): { plan: CodexInjectionPlanOk; nativeInput: string } => {
     assertCodexHomeOwner(getCodexHome());
     /*
@@ -432,8 +419,7 @@ async function injectCodexConfigImpl(
      * over bytes a competing writer landed. Refuse retryably; the next pass
      * re-reads fresh bytes (the same witness check the coordinated path does).
      */
-    if ((existsSync(CODEX_CONFIG_PATH) ? readFileSync(CODEX_CONFIG_PATH, "utf-8") : null)
-      !== (missingConfig ? null : rawContent)) {
+    if (!holdsText(CODEX_CONFIG_PATH, missingConfig ? null : rawContent)) {
       throw new CodexInjectRefusal({
         success: false,
         retryable: true,
@@ -442,6 +428,7 @@ async function injectCodexConfigImpl(
     }
     // The profile carries unmanaged root keys from the bytes the plan read; a profile edit since then would be overwritten.
     if (readCurrentProfile() !== admittedPlan.profileSource) throw new CodexInjectRefusal({ success: false, retryable: true, message: "Codex config injection refused: opencodex.config.toml changed while the write lock was being acquired. Retry to inject on the latest bytes." });
+    verifyHistoryVersion();
     if (missingConfig) publishCodexArtifact(CODEX_CONFIG_PATH, heldConfigWriteLock, (_path, hooks) => { hooks.validateBeforeRename?.(CODEX_CONFIG_PATH); createEmptyCodexConfigInBoundary(); hooks.afterRename?.(CODEX_CONFIG_PATH); });
     let nativeInput = rawContent;
     let plan = admittedPlan;
@@ -452,17 +439,7 @@ async function injectCodexConfigImpl(
       }
       nativeInput = reconciled.content;
       if (reconciled.content !== rawContent) {
-        const rederived = deriveCodexInjectionPlan(reconciled.content, planContext);
-        if (rederived.kind === "refused") {
-          throw new CodexInjectRefusal({
-            success: false,
-            ...(rederived.historyPreflightFailureReason
-              ? { historyPreflightFailureReason: rederived.historyPreflightFailureReason }
-              : {}),
-            message: rederived.message,
-          });
-        }
-        plan = rederived;
+        plan = requirePlan(deriveCodexInjectionPlan(reconciled.content, prepared.context));
       }
       // Seam for the mutual-exclusion regression: the feature transition has
       // landed and the artifact commit has not — the window a competing writer
@@ -481,6 +458,7 @@ async function injectCodexConfigImpl(
     plan.historyRelabelRefusal = observeHistoryRefusalOrThrow(plan);
     historyArtifactStageForTests?.("after-preflight");
     assertCodexHomeOwner(getCodexHome());
+    beginCodexChange(heldConfigWriteLock!, nativeInput);
     publishCodexArtifact(JOURNAL_PATH, heldConfigWriteLock, (_path, hooks) => writeJournal({
       currentStateIsNative: journalBaselineIsNative(nativeInput),
       configContent: plan.baselineContent,
@@ -489,40 +467,16 @@ async function injectCodexConfigImpl(
     // A native snapshot may have been refreshed above. An older hashless routed snapshot
     // must not gain the new injection's hash and later overwrite preserved user edits.
     if (hasUnverifiedJournalBaseline(plan.baselineContent, readCurrentProfile())) throw new Error(unverifiedJournalMessage);
+    verifyHistoryVersion();
+    const ownership = injectedOwnershipOf(plan);
+    announceCodexConfig(heldConfigWriteLock!, plan.content, plan.profileContent, injectedJournalText(plan.content, plan.profileContent, ownership));
     publishCodexConfigIfUnchanged(heldConfigWriteLock!, "inject", nativeInput, plan.content);
     historyArtifactStageForTests?.("after-config");
     assertCodexHomeOwner(getCodexHome());
-    profilePublish.published = plan.profileContent;
-    publishCodexArtifact(CODEX_PROFILE_PATH, heldConfigWriteLock, (path, hooks) => atomicWriteFile(path, plan.profileContent, undefined, hooks));
-    publishCodexArtifact(JOURNAL_PATH, heldConfigWriteLock, (_path, hooks) => markJournalInjectedState(plan.content, plan.profileContent, {
-      // A root override is ours whenever we wrote one and no user-owned value won. That is
-      // loopback Design B, the client-compaction form, and a table form that retained the
-      // root line for paginated history. Journaling it matters because the marker comment
-      // is not durable: the Codex app can reserialize config.toml and drop comments, and
-      // restore then has only the journaled value to distinguish our line from a user's.
-      // Other table forms record null.
-      injectedOpenaiBaseUrl: (plan.providerTableMode && !plan.keepRootOverrideAlongsideTable) || plan.keptUserBaseUrl
-        ? null
-        : rootTomlString(plan.content, "openai_base_url"),
-      // The sideband override is ours only when we wrote it this pass (never in legacy mode,
-      // never when the user owns either key).
-      injectedRealtimeWsBaseUrl: plan.providerTableMode || plan.keptUserBaseUrl || plan.keptUserRealtimeWsBaseUrl
-        ? null
-        : rootTomlString(plan.content, REALTIME_WS_BASE_URL_KEY),
-      // The web-search pair follows the sidecar's master switch, and it is the one root value we
-      // REPLACE rather than only add: the operator's own mode has to leave the file while the
-      // switch is off. Both halves are recorded here — the value we wrote (the marker comment is
-      // not durable) and the line we removed (so re-enabling the sidecar can return it).
-      injectedRootWebSearch: plan.injectedRootWebSearch,
-      replacedRootWebSearch: plan.replacedRootWebSearch,
-      injectedSubagentDefaults: plan.injectedSubagentDefaults,
-      // This is the catalog artifact selected for this injection, even when config.toml
-      // already points at that path and therefore needs no textual rewrite.
-      injectedCatalogPath: plan.catalogPath,
-      injectedCatalogBinding: plan.injectedCatalogBinding,
-    }, hooks));
+    publishCodexArtifact(CODEX_PROFILE_PATH, heldConfigWriteLock, replaceIfUnchanged(plan.profileSource, plan.profileContent, { published: () => { profilePublish.published = plan.profileContent; } }));
+    publishCodexArtifact(JOURNAL_PATH, heldConfigWriteLock, (_path, hooks) => markJournalInjectedState(plan.content, plan.profileContent, ownership, hooks));
     historyArtifactStageForTests?.("after-artifacts");
-    // Detect migration throughout the artifact transaction, not just at entry.
+    verifyHistoryVersion();
     plan.historyRelabelRefusal = observeHistoryRefusalOrThrow(plan);
   };
 
@@ -535,22 +489,11 @@ async function injectCodexConfigImpl(
   let transitionReceipt: { nativeGeneration: number; currentTxId: string } | undefined;
   const profilePublish: CodexProfilePublish = {}; // rollback reverts only profile bytes this operation published
 
-  /*
-   * The file-level write lock every config.toml writer shares (see
-   * config-write-lock.ts). The injector takes it FIRST — before the SQLite N
-   * lock below — so the feature transition and the artifact commit can never
-   * be interleaved with a scalar edit, a remove/restore transform, or a
-   * prompt-layers commit. The reconcile consumes the same handle rather than
-   * re-acquiring the file it is already holding.
-   */
+  // The file-level write lock every config.toml writer shares. The injector takes it FIRST — before
+  // the SQLite N lock below — so the feature transition and the artifact commit can never be
+  // interleaved with a scalar edit, a remove/restore transform, or a prompt-layers commit.
   let heldConfigWriteLock: LockHandle | undefined;
 
-  /*
-   * The plan the committed write actually used: the admitted plan, or the
-   * re-derivation from the post-reconcile bytes when the feature transition
-   * rewrote config.toml under the lock. Every reader below the boundary takes
-   * this plan so the report describes the bytes that were committed.
-   */
   let effectivePlan: CodexInjectionPlanOk = admittedPlan;
 
   if (v1Reconcile && !await v1Reconcile.admit()) {
@@ -567,9 +510,11 @@ async function injectCodexConfigImpl(
       message: configWriteLockFailureMessage(configLock),
     };
   }
-  heldConfigWriteLock = configLock.handle;
+  heldConfigWriteLock = configLock.handle; let committed = false;
   try {
   beginCodexWriteSection(configLock.handle);
+  if (interrupted()) return interrupted()!; // died since the check above
+  if (codexChangeUnsettled()) return { success: false, retryable: true, message: UNSETTLED_CODEX_CHANGE };
   if (eligibility.kind === "legacy-uncoordinated") {
     const applyLegacy = (): CodexInjectResult | undefined => {
       const legacyGateSnapshot = loadConfig();
@@ -587,18 +532,13 @@ async function injectCodexConfigImpl(
       }
       runClientWriteGuard(options.beforeClientWrite);
       assertCodexHomeOwner(getCodexHome());
-      /*
-       * One preimage covers the reconcile and the artifact commit together: a
-       * refusal after the feature transition hands back the exact bytes the
-       * home started with, flag included.
-       */
       const preImages = captureCodexPreImages();
       try {
         const resolved = reconcileAndDerivePlan();
         applyNativeArtifacts(resolved.plan, resolved.nativeInput);
         effectivePlan = resolved.plan;
       } catch (error) {
-        if (error instanceof ConfigWriteDestinationChanged || codexHomeOwnerBlocksCompensation(getCodexHome(), error)) throw error;
+        if (error instanceof ConfigWriteDestinationChanged || codexHomeOwnerBlocksCompensation(getCodexHome(), error)) { keepCodexChange(heldConfigWriteLock); throw error; }
         const restored = restoreCodexPreImages(preImages, heldConfigWriteLock, profilePublish);
         if (!restored.complete) throw new CodexPartialWriteError(restored.unrestored);
         throw error;
@@ -645,20 +585,7 @@ async function injectCodexConfigImpl(
         // a disconnect's restored files.
         runClientWriteGuard(options.beforeClientWrite);
         assertCodexHomeOwner(getCodexHome());
-        /*
-         * Exact pre-images, captured under the lock and used for compensation.
-         *
-         * A rolled-back coordinator row is not a rolled-back filesystem: each
-         * `atomicWriteFile` is atomic alone, never across the three together, so a
-         * failure partway leaves earlier replacements in place. `restoreJournalState`
-         * cannot be the undo — it restores whichever journal occupies the path,
-         * which need not be the one this operation wrote.
-         *
-         * The capture precedes the v1-surface reconcile on purpose: one verified
-         * preimage covers the feature transition and the artifact commit, so a
-         * later refusal restores the flag the transition flipped along with the
-         * files the commit replaced.
-         */
+        // Exact pre-images, captured under the lock and used for compensation.
         const preImages = captureCodexPreImages();
         coordinatedPreImages = preImages;
         let resolved: { plan: CodexInjectionPlanOk; nativeInput: string };
@@ -693,7 +620,7 @@ async function injectCodexConfigImpl(
           }
           applyNativeArtifacts(resolved.plan, resolved.nativeInput);
         } catch (error) {
-          if (error instanceof ConfigWriteDestinationChanged || codexHomeOwnerBlocksCompensation(getCodexHome(), error)) throw error;
+          if (error instanceof ConfigWriteDestinationChanged || codexHomeOwnerBlocksCompensation(getCodexHome(), error)) { keepCodexChange(heldConfigWriteLock); throw error; }
           // Compensate, then ALWAYS throw. Returning a partial result would let the
           // lock commit a row describing an apply that did not finish.
           const restored = restoreCodexPreImages(preImages, heldConfigWriteLock, profilePublish);
@@ -730,7 +657,9 @@ async function injectCodexConfigImpl(
     );
     transitionReceipt = coordinated.value.receipt;
   }
+  dropCodexRestore(); committed = true;
   } finally {
+    endCodexChange(configLock.handle, committed);
     releaseConfigWriteLock(configLock.handle);
     heldConfigWriteLock = undefined;
   }
@@ -742,22 +671,7 @@ async function injectCodexConfigImpl(
   // feature transition is part of this transaction too. Refusals/rollbacks return
   // above and must never publish this receipt. No filesystem reread after unlock.
   const configChanged = Boolean(missingConfig) || effectivePlan.content !== rawContent;
-  // Legacy mode still forward-tags history so re-tagged threads stay listable. Design B needs
-  // the opposite: a one-time migration of previously re-tagged threads BACK to openai (restore
-  // machinery; cheap no-op when there is nothing to migrate). The client-compaction opt-in keeps
-  // the root override alongside its table precisely so it does NOT have to touch history: an
-  // existing `openai`-tagged thread still reaches this proxy through the built-in entry. So it
-  // skips this unit, and future-only means what it says — no provider metadata is rewritten and
-  // no `ocx1:` payload is touched.
-  // History runs in a Worker under H, not on this thread.
-  //
-  // The three surfaces it touches — the SQLite rows, the backup manifest, and the
-  // rollout files — do not share a transaction, so a busy timeout only ever
-  // serialized one of them and an opposite-direction process could overtake
-  // through the other two. The operation is derived from admitted intent here and
-  // handed down fixed; the Worker never takes a direction from its caller.
-  // A stood-down relabel unit spawns no Worker: the preflight it would run first has
-  // already refused, and the config half is committed either way.
+  // Legacy mode still forward-tags history so re-tagged threads stay listable.
   historyArtifactStageForTests?.("before-history-worker");
   const historyOutcome: CodexHistoryJobOutcome = effectivePlan.historyRelabelRefusal
     ? { kind: "skipped" }
@@ -779,15 +693,9 @@ async function injectCodexConfigImpl(
         ? { rows: 0, files: 0 }
         : { rows: 0, files: 0, failed: true };
 
-  /*
-   * Resolve the transition this job belongs to, on the coordinated path only.
-   *
-   * `updateCodexHistoryTransition` had no production caller since it was
-   * written, so every completed or skipped job left the row permanently
-   * `pending` — the transition was published and never resolved. This is the
-   * first time the durable row reflects what actually happened. The CAS on the
-   * receipt means an overtaken job's late write loses and is not overwritten.
-   */
+  // `updateCodexHistoryTransition` had no production caller since it was written, so every completed
+  // or skipped job left the row permanently `pending` — the transition was published and never
+  // resolved.
   if (transitionReceipt) {
     resolveCodexHistoryTransition(transitionReceipt, historyOutcome);
   }
@@ -940,15 +848,9 @@ export {
 
 type MissingCodexConfig = { ok: true } | { ok: false; message: string };
 
-/**
- * A fresh Codex install can have its home directory but no config.toml yet: Codex writes
- * that file lazily, and a user who never signed in to OpenAI (authless Desktop with a
- * third-party provider, issue 5422) may never get one. A missing optional file is not
- * evidence that Codex is absent, so injection plans against an empty config.toml and
- * creates it inside the write boundary. A missing home DIRECTORY is different: that is
- * either an uninitialized install or the wrong home, and guessing would write provider
- * state where Codex is not looking.
- */
+// A fresh Codex install can have its home directory but no config.toml yet: Codex writes that file
+// lazily, and a user who never signed in to OpenAI (authless Desktop with a third-party provider,
+// issue 5422) may never get one.
 function missingCodexConfigAdmission(): MissingCodexConfig {
   const home = dirname(CODEX_CONFIG_PATH);
   let homeIsDirectory = false;

@@ -110,7 +110,7 @@ ocx start                         # 代理 + 儀表板位於 localhost:10100
 | Grok Build | 在本機監聽且啟用 Grok 整合時，若 `~/.grok` 存在，`ocx start` 會註冊模型；在 Grok Build 中選擇 `ocx-*` 模型。遠端設定請參見 [Grok Build 指南](https://opencodex.me/zh-tw/guides/grok-build/)。新增供應商後，重新啟動代理（或在啟用 Codex 自動啟動時執行 `ocx ensure`）以更新清單。 |
 | Google Antigravity（桌面版） | 在控制台開啟 **路由 → Antigravity**（也可從 **路由 → 用戶端** 前往），或在安裝用戶端的電腦上執行 `ocx connect antigravity`。 |
 | agy (CLI) | 開啟 **路由 → Antigravity**，或在安裝用戶端的電腦上執行 `ocx connect agy`。執行 `agy` 前，請重新載入提示的 shell 設定檔。 |
-| 具備受管理整合的工具 | 使用儀表板的 **路由** 頁面，或執行 `ocx integration client enable --client <id>`。 |
+| 具備受管理整合的工具 | 使用儀表板的 **路由** 頁面，或執行 `ocx client on <id>`。 |
 | 其他工具 | 將自訂 OpenAI 相容基本 URL 設為 `http://localhost:10100/v1`，或將 Anthropic 基本 URL 設為 `http://localhost:10100`。 |
 
 [用戶端支援頁面](https://opencodex.me/zh-tw/reference/client-support/)列出各工具的連接方式與使用的協定。
@@ -150,18 +150,6 @@ WidgetKit 擴充套件，可顯示代理狀態、今日用量與供應商配額�
 <!-- sponsors:standard — one row per sponsor, in order of signing -->
 <table>
 <tbody>
-<tr>
-<td width="180"><a href="https://www.orcarouter.ai/?utm_source=opencodex&utm_medium=readme"><img src="../assets/sponsors/orcarouter.png" alt="OrcaRouter" width="150"></a></td>
-<td>感謝 <a href="https://www.orcarouter.ai/?utm_source=opencodex&utm_medium=readme">OrcaRouter</a> 贊助本專案！OrcaRouter 是面向正式環境的 OpenAI 相容 AI 閘道：自適應路由會為每則提示評分，送到達到你門檻的模型；自動 failover；路由規則即程式碼；供應商原價零加價並含 prompt 快取；每次呼叫都有 guardrail、agent 防火牆與請求日誌，涵蓋 200+ 模型。在「新增供應商」選擇器選 <code>OrcaRouter</code>，或執行 <code>ocx provider add orcarouter</code>；<code>orcarouter/auto</code> 就是自適應路由器。</td>
-</tr>
-<tr>
-<td width="180"><a href="https://tokenlab.sh/r/OPENCODEX"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/sponsors/tokenlab-dark.png"><img src="../assets/sponsors/tokenlab-light.png" alt="TokenLab" width="150"></picture></a></td>
-<td>感謝 <a href="https://tokenlab.sh/r/OPENCODEX">TokenLab</a> 贊助本專案！TokenLab 為程式設計智慧體提供統一的多模型 API，一把 API Key 即可接入主流模型，支援 OpenAI Responses、Chat Completions、Anthropic Messages 和 Gemini 原生 API 格式，以及串流輸出和工具呼叫。同時提供 MCP 伺服器和 Agent Skills，方便接入現有工作流程；交付模式可選，按量付費。在「新增供應商」選擇器選 <code>TokenLab</code>，或執行 <code>ocx provider add tokenlab</code>。</td>
-</tr>
-<tr>
-<td width="180"><a href="https://runapi.host/register?aff=5RJC"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/sponsors/runapi-dark.svg"><img src="../assets/sponsors/runapi-light.svg" alt="RunAPI" width="150"></picture></a></td>
-<td>感謝 <a href="https://runapi.host/register?aff=5RJC">RunAPI</a> 贊助本專案！RunAPI 是統一的 AI API 閘道，一組 API 金鑰即可使用涵蓋 OpenAI、Anthropic、Google、xAI、DeepSeek、阿里巴巴、Moonshot 等廠商 200 多個模型的目錄。依模型不同，支援 OpenAI Chat Completions 與 Responses、Anthropic Messages 以及 Gemini 原生 API 格式。智慧路由確保快速穩定的存取，並支援自動故障切換。按量計費，價格低至官方 API 價格的 10%。在「新增供應商」選擇器選 <code>RunAPI</code>，或執行 <code>ocx provider add runapi</code>。</td>
-</tr>
 <tr>
 <td width="180"><a href="https://www.cometapi.com/quickstart/?utm_source=github&utm_medium=oss_sponsor&utm_campaign=opencodex&utm_content=sponsor_main"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/sponsors/cometapi-dark.png"><img src="../assets/sponsors/cometapi-light.png" alt="CometAPI" width="150"></picture></a></td>
 <td>感謝 <a href="https://www.cometapi.com/quickstart/?utm_source=github&utm_medium=oss_sponsor&utm_campaign=opencodex&utm_content=sponsor_main">CometAPI</a> 贊助本專案！CometAPI 是相容 OpenAI 的多模型 API 閘道，開發者只需一個端點和一組 API 金鑰，即可使用包括 GPT、Grok、Gemini 和 DeepSeek 在內的 480 多個 AI 模型。在程式開發工作流程中切換模型時，無需分別管理各供應商的金鑰和計費設定，並採用透明的按量計費。在「新增供應商」選擇器選 <code>CometAPI</code>，或執行 <code>ocx provider add cometapi</code>。</td>
@@ -311,7 +299,7 @@ OpenCodex 在下列類別中追蹤行程保留狀態。每一類都有文件化�
   儲存為固定，不會被淘汰。
 - **4 個觀測緩衝區**（翻譯累加器、image/OAuth/Grok 尾端）會
   監控進行中的位元組壓力，但不淘汰。
-- **32 個狀態儲存註冊**負責到期清掃（間隔 60 秒）與
+- **31 個狀態儲存註冊**負責到期清掃（間隔 60 秒）與
   設定世代調和，以移除過期的供應商／帳號鍵。
 - **路徑與指紋 memo**（工作區中繼資料、強化身分、安裝
   salt、mode-hint 能力）使用插入順序 LRU 上限（8–128 筆）。

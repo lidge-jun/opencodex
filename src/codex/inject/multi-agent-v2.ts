@@ -21,7 +21,7 @@ import type { CodexCliSelectionAsyncParentWrite } from "../cli-update-selection-
  * would outrank those pins and change the native agent-enable and thread-limit semantics,
  * so the flag is disabled the same way.
  */
-export type InjectedV1SurfaceReconcile =
+type InjectedV1SurfaceReconcile =
   | { ok: true; content: string; changed: boolean }
   | { ok: false; message: string; retryable?: boolean };
 
@@ -34,21 +34,8 @@ export function setCodexMultiAgentV2ToggleForTests(
   toggleForTests = toggle;
 }
 
-/**
- * A reconcile whose dependencies are resolved ahead of the Codex write lock.
- *
- * The write-lock commit callback is synchronous, so the dynamic imports and the
- * toggle seam are settled in `prepareInjectedV1SurfaceReconcile` before
- * acquisition. `run()` is the synchronous half and must be called while the
- * coordinated write boundary is held: the transition mutates config.toml and a
- * caller that lets it escape the boundary leaves the file changed when a later
- * step refuses.
- */
-export interface PreparedV1SurfaceReconcile {
-  /**
-   * Whether the on-disk flag was enabled when the prepare ran. A pre-lock hint
-   * only — `run()` re-checks the flag on the bytes present under the lock.
-   */
+/** A reconcile whose dependencies are resolved ahead of the Codex write lock. */
+interface PreparedV1SurfaceReconcile {
   readonly enabledAtPrepare: boolean;
   /** Acquire before the config lock; an already-v1 home needs no selection lease. */
   admit(): Promise<boolean>;
@@ -60,17 +47,10 @@ export interface PreparedV1SurfaceReconcile {
   run(heldConfigWriteLock?: LockHandle): InjectedV1SurfaceReconcile;
 }
 
-/**
- * Resolve the reconcile for a v1 injection, or null when none can apply.
- *
- * Read-only preflight and non-v1 modes are pass-throughs, and externally owned
- * provider configs never reach this point — the caller returns before
- * preparing. Resolve the native toggle before the lock even when the flag is
- * currently off: another writer may enable it before the under-lock re-read.
- */
 export async function prepareInjectedV1SurfaceReconcile(
   config: Pick<OcxConfig, "multiAgentMode"> | undefined,
   options: { validateOnly?: boolean },
+  observedCommand?: string,
 ): Promise<PreparedV1SurfaceReconcile | null> {
   const mode = config?.multiAgentMode;
   if (options.validateOnly || (mode !== "v1" && mode !== "v2-plaintext")) {
@@ -81,7 +61,16 @@ export async function prepareInjectedV1SurfaceReconcile(
   let toggle = toggleForTests;
   if (!toggle) {
     const { runCodexFeaturesCommand } = await import("../../cli/v2");
-    toggle = (enabled, env, validate) => runCodexFeaturesCommand(enabled ? "enable" : "disable", "multi_agent_v2", env, validate);
+    const { validatedCodexExecInvocation } = await import("../exec-boundary");
+    toggle = (enabled, env, validate) => {
+      const action = enabled ? "enable" : "disable";
+      // Reuse the history check's selection without persisting it inside the transaction.
+      // Validate the actual invocation under the lock, including the normal trust checks.
+      const invocation = observedCommand
+        ? validatedCodexExecInvocation(observedCommand, ["features", action, "multi_agent_v2"], { env })
+        : undefined;
+      runCodexFeaturesCommand(action, "multi_agent_v2", env, validate, invocation);
+    };
   }
   const resolvedToggle = toggle;
   const { beginCodexCliSelectionParentWriteAsync, CodexCliSelectionMutationBusyError } = await import("../cli-update-selection-gate");

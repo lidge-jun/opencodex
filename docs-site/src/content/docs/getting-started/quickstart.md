@@ -21,7 +21,7 @@ ocx init
 
 `ocx init` walks you through:
 
-1. **Pick a provider** — choose one of the 125 selectable built-in presets or `custom` to type a base
+1. **Pick a provider** — choose one of the 130 selectable built-in presets or `custom` to type a base
    URL and adapter.
 2. **API key** — paste a key, or reference an environment variable like `${ANTHROPIC_API_KEY}`.
 3. **Default model** — for key, local, and custom providers, accept the preset or enter a model id.
@@ -125,7 +125,7 @@ providers and models.
 
 If you accepted the Codex prompt in step 1, Codex now talks to opencodex transparently. If you
 declined it, or setup exited because a config already existed, turn on the Codex switch on the
-dashboard's **Connect** page before running Codex. [Codex Integration](/guides/codex-integration/)
+dashboard's **Route** page before running Codex. [Codex Integration](/guides/codex-integration/)
 explains what it changes and how to restore.
 
 ```bash
@@ -175,7 +175,7 @@ After you add providers or models, run `ocx ensure` or restart the proxy so Grok
 ### Other tools
 
 Tools with a managed integration (OpenCode, Pi, Qoder, WorkBuddy, Kilo, Cline, T3 Code and more) are
-connected from the dashboard's **Connect** page or with:
+connected from the dashboard's **Route** page or with:
 
 ```bash
 ocx integration client enable --client <id>
@@ -188,7 +188,7 @@ OpenAI-compatible base URL `http://localhost:<port>/v1` or the Anthropic base UR
 
 ## Choose sub-agent models (optional)
 
-A fresh config includes `gpt-6.3-astra`, `gpt-6.2-sol`, and `gpt-6-luna` in Codex's sub-agent picker. Open `ocx gui` to replace or reorder up to five native or routed models. The dashboard can also set one preferred sub-agent model and reasoning effort. See [Sub-agent Surface](/guides/sub-agent-surface/) to choose v1/base/v2 and understand when guidance, native defaults, and fallback apply.
+A fresh config includes `gpt-6.3-astra`, `gpt-6.2-sol`, and `gpt-6-luna` in Codex's sub-agent picker. Open `ocx gui` to replace or reorder up to 16 native or routed models. The dashboard can also set one preferred sub-agent model and reasoning effort. See [Sub-agent Surface](/guides/sub-agent-surface/) to choose v1/base/v2 and understand when guidance, native defaults, and fallback apply.
 
 ## Logging in instead of pasting a key
 

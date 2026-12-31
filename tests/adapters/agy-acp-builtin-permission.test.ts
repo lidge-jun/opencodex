@@ -84,8 +84,6 @@ describe("Issue #9683: built-in tool conflict prevention and refused-permission 
       const result = await run(script((frame, api) => {
         if (frame.method === "session/prompt") {
           promptId = frame.id;
-          // Reproduce exact #9683 sequence: reasoning summary -> built-in read_file -> permission ask ->
-          // adapter cancels permission -> read_file failed -> search_web failed -> end_turn with 0 text.
           api.notify({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Reading POLICY.md first." } });
           api.notify({ sessionUpdate: "tool_call", toolCallId: "builtin-read-1", name: "read_file", status: "in_progress", rawInput: { Path: "/outside/POLICY.md" } });
           api.notify({ sessionUpdate: "tool_call_update", toolCallId: "builtin-read-1", name: "read_file", status: "pending" });

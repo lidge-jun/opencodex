@@ -1,20 +1,22 @@
 import type { WorkBuddyCreditBalance } from "../../../../src/providers/workbuddy-credit-balance";
-import { useI18n } from "../../i18n/shared";
+import { useI18n } from "../../i18n/translation-context";
+import { cachedNumberFormat, formatMediumDateTime } from "../../intl-formatters";
+import { workBuddyUnavailableShare } from "../../quota-summary";
 import QuotaBars from "../QuotaBars";
 
 export function WorkBuddyCredits({ credits, updatedAt }: { credits: WorkBuddyCreditBalance; updatedAt: number }) {
   const { t, locale } = useI18n();
-  const number = (value: number) => new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format(value);
+  const number = (value: number) => cachedNumberFormat(locale, { maximumFractionDigits: 2 }).format(value);
   const quantity = (value: number) => t("quota.workbuddy.amount", { amount: number(value) });
-  const percent = credits.total > 0 ? Math.min(100, credits.used / credits.total * 100) : 0;
+  const share = workBuddyUnavailableShare(credits);
   return <div data-workbuddy-credits>
     <div className="pws-capacity-recovery">
       <span>{t("quota.creditsBalance")}</span>
       <strong>{quantity(credits.remaining)}</strong>
     </div>
     {/* These bars are a local display projection, never a server quota/routing window. */}
-    <QuotaBars quota={{ updatedAt, customWindows: [{ label: t("quota.totalSubscriptionCredits"), percent }] }}
-      threshold={80} t={t} layout="stacked" />
+    {share && <QuotaBars quota={{ updatedAt, customWindows: [{ label: t("quota.totalSubscriptionCredits"), percent: share.percent }] }}
+      t={t} layout="stacked" />}
     <div className="pws-capacity-details">
       <div className="pws-capacity-recovery"><span>{t("quota.workbuddy.usage", {
         used: number(credits.used), total: number(credits.total),
@@ -28,7 +30,7 @@ export function WorkBuddyCredits({ credits, updatedAt }: { credits: WorkBuddyCre
       </div>}
       {credits.expiring && <p className="muted">{t("quota.workbuddy.expiring", {
         amount: number(credits.expiring.amount),
-        date: new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(credits.expiring.at),
+        date: formatMediumDateTime(credits.expiring.at, locale) ?? "",
       })}</p>}
     </div>
   </div>;

@@ -1,0 +1,17 @@
+{
+  "turns": [
+    {
+      "tuple": {
+        "type": "response.failed",
+        "responseStatus": "failed",
+        "errorCode": "server_is_overloaded",
+        "incompleteReason": null
+      },
+      "responseId": "resp_r06",
+      "log": {
+        "terminalSource": "synthetic",
+        "spendSends": 1
+      }
+    }
+  ]
+}

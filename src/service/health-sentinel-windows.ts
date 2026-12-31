@@ -29,7 +29,7 @@ export type ParentProcessHandle = {
   close(): void;
 };
 
-export type ParentHandleResult =
+type ParentHandleResult =
   | { ok: true; handle: ParentProcessHandle }
   | { ok: false; reason: string };
 
@@ -45,7 +45,6 @@ function kernel32() {
   }).symbols;
 }
 
-/** Open the parent and prove it is the process that created this one. */
 export function openParentProcessHandle(parentPid: number): ParentHandleResult {
   if (process.platform !== "win32") return { ok: false, reason: "not Windows" };
   let k32: ReturnType<typeof kernel32>;

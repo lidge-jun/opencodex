@@ -89,7 +89,6 @@ function assessInstalledPackage(install: DesktopPackageObservation) {
   return { observedVersion, build, identity: createHash("sha256").update(JSON.stringify(build)).digest("hex") };
 }
 
-/** Resolve only after the exact asynchronous child has closed, including abort/timeout. */
 function queryInstalledPackage(signal: AbortSignal): Promise<DesktopPackageObservation | null> {
   if (process.platform !== "win32" || isTestHomeGuardArmed() || signal.aborted) return Promise.resolve(null);
   return new Promise(resolve => {
@@ -143,10 +142,4 @@ export function createInstalledBuildProbe(query: (signal: AbortSignal) => Promis
     binding() { return { identity, revision, build: build && { ...build } }; },
     async close(): Promise<void> { closed = true; identity = null; build = null; revision++; controller?.abort(); await pending; },
   };
-}
-
-// Reports the official-package proof verdict, not equality with the assessed baseline.
-export async function isAssessedDesktopInstalled(): Promise<boolean> {
-  const probe = createInstalledBuildProbe();
-  try { return await probe.check(); } finally { await probe.close(); }
 }

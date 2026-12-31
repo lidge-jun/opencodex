@@ -10,6 +10,7 @@ import { resolveNativeWorkspace } from "../native-workspace";
 import { MAIN_CODEX_ACCOUNT_ID } from "../main-account";
 import { getMainQuotaCredentialGeneration, isMainQuotaWriterLive, matchesMainQuotaCredential, observeMainQuotaCredential } from "../main-account-cache";
 import type { OcxConfig } from "../../types";
+import type { ResetSessionCapability } from "../../server/management/reset-session";
 import { BOUNDED_BODY_MAX_BYTES, readBoundedResponseBody } from "../../lib/bounded-body";
 import { cancelBodyOnAbort, signalWithTimeout } from "../../lib/abort";
 import { hasLegacyMainCodexPoolAccount, isValidCodexAccountId } from "../account-id";
@@ -315,7 +316,11 @@ async function refreshAfterManualReset(
   }
 }
 
-export async function inspectResetCredits(config: OcxConfig, accountId: string, signal: AbortSignal, confirmAccount = false): Promise<Response> {
+/** `session` reports the caller's own session; the consume routes enforce it again. */
+export async function inspectResetCredits(
+  config: OcxConfig, accountId: string, signal: AbortSignal, confirmAccount = false,
+  session: ResetSessionCapability | { sessionCanSpend: false } = { sessionCanSpend: false },
+): Promise<Response> {
   const result = await withResetCreditAuth(getRuntimeConfig(config), accountId, async auth => {
     const linkedSignal = signalWithTimeout(8000, signal);
     let detachBodyAbort = () => {};
@@ -351,7 +356,7 @@ export async function inspectResetCredits(config: OcxConfig, accountId: string, 
         return jsonResponse({ error: "Invalid upstream reset-credit response" }, 502);
       }
       const accountReceipt = confirmAccount ? codexBearerAccountKey(configuredAdminToken(), auth.chatgptAccountId, auth.accessToken) : undefined;
-      return jsonResponse({ ...safeResetCreditsDto(parsed.value), ...(accountReceipt ? { accountReceipt } : {}) });
+      return jsonResponse({ ...safeResetCreditsDto(parsed.value), ...session, ...(accountReceipt ? { accountReceipt } : {}) });
     } finally {
       detachBodyAbort();
       linkedSignal.cleanup();
@@ -372,7 +377,6 @@ export async function consumeResetCredits(
   accountReceipt?: string,
 ): Promise<Response> {
   const operation = await withResetCreditAuth(getRuntimeConfig(config), accountId, async auth => {
-    // Check the exact bearer and workspace used below, before opening a ledger row or spending.
     if (accountReceipt !== undefined && accountReceipt !== codexBearerAccountKey(configuredAdminToken(), auth.chatgptAccountId, auth.accessToken)) {
       return jsonResponse({ error: "reset_credit_account_changed", code: "account_changed" }, 409);
     }
@@ -430,10 +434,6 @@ export async function consumeResetCredits(
       identity = { ...identity, operationId: opened.operationId };
       idempotencyKey = opened.operationId;
     } else {
-      // An unkeyed consume (older dashboards and scripts) carries no id to recover with. While a
-      // targeted redemption on this account is unsettled, a fresh id here could spend a second
-      // credit for what is really a retry, so it waits for that operation to settle. Two separate
-      // requests that race this check are two intended spends, as before.
       const pending = unresolvedTargetedResetCreditOperation(auth.chatgptAccountId);
       if (pending === "unresolved") {
         return jsonResponse({

@@ -69,13 +69,12 @@ async fn r01_realtime_first_delta_gate_rejects_buffering() {
     let (mut sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
         .await
         .unwrap();
-    tokio::spawn(async move {
+    common::spawn_fixture(async move {
         let _ = conn.await;
     });
 
-    let body = Bytes::from(
-        json!({ "model": "p1/m1", "stream": true, "input": "ping" }).to_string(),
-    );
+    let body =
+        Bytes::from(json!({ "model": "p1/m1", "stream": true, "input": "ping" }).to_string());
     let req = Request::builder()
         .method(Method::POST)
         .uri("/v1/responses")
@@ -141,10 +140,16 @@ async fn r02_byte_split_utf8_crlf_and_spaceless_data() {
     .await;
 
     let server = spawn_host(&home, make_host_config(p1, p1)).await;
-    let body = Bytes::from(
-        json!({ "model": "p1/m1", "stream": true, "input": "utf8" }).to_string(),
-    );
-    let (status, _, bytes) = send_http(server.port(), Method::POST, "/v1/responses", None, Some(body)).await;
+    let body =
+        Bytes::from(json!({ "model": "p1/m1", "stream": true, "input": "utf8" }).to_string());
+    let (status, _, bytes) = send_http(
+        server.port(),
+        Method::POST,
+        "/v1/responses",
+        None,
+        Some(body),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
     let text = String::from_utf8(bytes.to_vec()).expect("valid utf8 stream");
     assert!(text.contains("한글🚀테스트"));
@@ -209,7 +214,8 @@ async fn r03_multiturn_tool_loop_preserves_input_order_and_call_ids() {
     .await;
 
     let server = spawn_host(&home, make_host_config(p1, p1)).await;
-    let tools = json!([{ "type": "function", "name": "get_weather", "parameters": { "type": "object" } }]);
+    let tools =
+        json!([{ "type": "function", "name": "get_weather", "parameters": { "type": "object" } }]);
 
     let turn1 = json!({
         "model": "p1/m1",

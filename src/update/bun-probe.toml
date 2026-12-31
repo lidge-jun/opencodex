@@ -1,0 +1,1 @@
+# Intentionally empty. Bun 1.3 rejects an explicit empty preload array.

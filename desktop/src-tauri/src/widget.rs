@@ -29,6 +29,9 @@ mod macos {
         window_label: String,
         percent: Option<f64>,
         reset_at: Option<f64>,
+        /// `remaining` for every provider; absent in older host snapshots.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        quota_display: Option<String>,
     }
 
     #[derive(Debug, Serialize, serde::Deserialize, Clone, PartialEq)]
@@ -143,9 +146,10 @@ mod macos {
         };
         let mut rows = Vec::new();
         for report in reports {
+            let provider = crate::companion_usage::text(report, "provider");
             if crate::companion_usage::hidden(
                 settings.get("settings").unwrap_or(settings),
-                crate::companion_usage::text(report, "provider"),
+                provider,
             ) {
                 continue;
             }
@@ -172,6 +176,7 @@ mod macos {
                         window_label: window_label.to_owned(),
                         percent,
                         reset_at: reset,
+                        quota_display: Some("remaining".to_owned()),
                     });
                 }
             };
@@ -474,6 +479,7 @@ mod macos {
                     window_label: "week".into(),
                     percent: Some(10.0),
                     reset_at: Some(1.0),
+                    quota_display: None,
                 }],
                 chart: Some(Chart {
                     start: 1.0,
@@ -649,6 +655,22 @@ mod macos {
                 windows,
                 [("OpenAI", "week"), ("Kimi", "5h"), ("Kimi", "week")]
             );
+        }
+
+        #[test]
+        fn quota_rows_ask_for_the_remaining_display_for_every_provider() {
+            let reports = json!({ "reports": [
+                { "provider": "openai", "quota": { "weeklyPercent": 90 } },
+                { "provider": "kimi", "quota": { "weeklyPercent": 90 } }
+            ] });
+            let rows = quotas(&reports, &json!({ "settings": {} }));
+            assert_eq!(rows[0].quota_display.as_deref(), Some("remaining"));
+            assert_eq!(rows[0].percent, Some(90.0));
+            assert_eq!(rows[1].quota_display.as_deref(), Some("remaining"));
+            assert_eq!(rows[1].percent, Some(90.0));
+            let wire = serde_json::to_value(&rows).unwrap();
+            assert_eq!(wire[0]["quotaDisplay"], "remaining");
+            assert_eq!(wire[1]["quotaDisplay"], "remaining");
         }
 
         #[test]

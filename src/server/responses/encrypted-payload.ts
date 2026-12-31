@@ -1,3 +1,4 @@
+import { markLoweredAgentMessage } from "../../responses/item-provenance";
 import type { Server } from "bun";
 import { bridgeToResponsesSSE, buildResponseJSON, formatErrorResponse, type ResponsesTerminalStatus } from "../../bridge";
 import {
@@ -7,7 +8,8 @@ import {
 } from "../../config";
 import { parseRequest } from "../../responses/parser";
 import { buildCompactV1Output, COMPACT_PROMPT, decodeCompactionSummary, extractCompactUserMessages } from "../../responses/compaction";
-import { FORWARD_HEADERS, sanitizeReasoningInputContent } from "../../adapters/openai-responses";
+import { FORWARD_HEADERS } from "../../adapters/openai-responses/passthrough";
+import { sanitizeReasoningInputContent } from "../../adapters/openai-responses/reasoning";
 import { expandPreviousResponseInput, previousResponseProviderState, rememberResponseState } from "../../responses/state";
 import { routeModel } from "../../router";
 import {
@@ -164,6 +166,13 @@ function isStructurallyValidFernetToken(token: string): boolean {
   return ciphertextLength >= 16 && ciphertextLength % 16 === 0;
 }
 
+/** Exclude opaque values and mixed ciphertext from delegated task samples. */
+export function readableAgentTaskText(payload: string): string {
+  if (payload.includes(OMITTED_ENCRYPTED_CONTENT_TEXT) || looksLikeUnknownOpaqueSlot(payload.trim())) return "";
+  const scan = fernetTokenRuns(payload);
+  return scan.overflow || scan.runs.length ? "" : payload;
+}
+
 export function structurallyValidFernetTokens(payload: string): string[] {
   return fernetTokenRuns(payload).runs.map(run => run.token);
 }
@@ -214,10 +223,6 @@ function textWithoutFernetRuns(payload: string, runs: readonly FernetTokenRun[])
  */
 export const AGENT_MESSAGE_ROUTING_ENVELOPE = /(?:^|\n)Message Type\s*:\s*(?:NEW_TASK|MESSAGE|FOLLOWUP_TASK)[^\n]*\n\s*Task name\s*:[^\n]*\n\s*Sender\s*:[^\n]*\n\s*Payload\s*:\s*(?:\n|$)|(?:^|\n)Message Type\s*:\s*FINAL_ANSWER[^\n]*\n\s*(?:Task name\s*:[^\n]*\n\s*)?Sender\s*:[^\n]*\n\s*Payload\s*:\s*(?:\n|$)/gi;
 
-// CXC is the compatibility-hook control namespace. Strip only the tagged paragraph:
-// later untagged paragraphs may be genuine task text. Repeated CXC paragraphs are
-// removed independently, and a following routing envelope remains available to the
-// envelope stripper below.
 export const AGENT_MESSAGE_CONTROL_PREAMBLE = /(?:^|\n)\[CXC-[A-Z0-9-]+\][^\n]*(?:\n(?!\n|Message Type\s*:)[^\n]*)*(?=\n{2,}|\nMessage Type\s*:|$)/gi;
 
 export const MAX_AGENT_TASK_ENCRYPTED_PARTS = 32;
@@ -573,6 +578,7 @@ export function sanitizeEncryptedContentInPlace(
       && frame.message.type === "agent_message"
       && !hasEncryptedContentPart(frame.message.content)
     ) {
+      markLoweredAgentMessage(frame.message);
       frame.message.type = "message";
       frame.message.role = "user";
       delete frame.message.id;

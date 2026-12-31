@@ -36,11 +36,8 @@ import {
   parseInlineVideo,
 } from "../responses/video-input";
 
-// Google-family models (Gemini/Vertex/Antigravity) tend to emit long running commentary between
-// tool calls. This steers them to keep the BETWEEN-STEP text to one line and reason internally
-// while still driving tools to completion. The FINAL answer is explicitly exempt so task output is
-// not truncated. Appended to systemInstruction for the `google` adapter only, so non-Google
-// providers are unaffected.
+// Google-family models (Gemini/Vertex/Antigravity) tend to emit long running commentary between tool
+// calls.
 const GOOGLE_BREVITY_INSTRUCTION = [
   "Output style for this session:",
   "- While you are still working (between tool calls), keep any text you emit to a single short line; do not narrate at length.",
@@ -67,38 +64,14 @@ const ANTIGRAVITY_REJECTED_CLAUDE_REWRITES: ReadonlyArray<[RegExp, string]> = [
   ],
 ];
 
-/**
- * CCA generations that reject the Claude-Agent identity / stock Claude Code phrases.
- *
- * Membership is probe-established per generation, never assumed: 3.7, 3.8, and 4-neon answer
- * 429 RESOURCE_EXHAUSTED when these phrases survive into `systemInstruction`, and 200 with
- * them stripped/reworded — same account, seconds apart. A policy rejection wearing a quota error's
- * clothing sends users hunting a quota problem that does not exist, so a new generation is
- * added here only after the probe, and never dropped on the assumption that Google fixed it.
- */
+/** CCA generations that reject the Claude-Agent identity / stock Claude Code phrases. */
 const ANTIGRAVITY_CLAUDE_SDK_PARAGRAPH_REJECTORS = new Set([
   "gemini-3.7-flash",
   "gemini-3.8-flash",
   "gemini-4-neon",
 ]);
 
-/**
- * Whether CCA rejects the Claude-Agent identity paragraph for this request.
- *
- * Judged on the ROUTED WIRE id, not the selector, because three different selectors reach the
- * same rejecting generation:
- *
- * - the collapsed base (`gemini-3.8-flash`);
- * - a raw suffix id (`gemini-3.8-flash-high`), which the picker publishes whenever discovery
- *   returns a PARTIAL ladder;
- * - a RETIRED id (`gemini-3.6-flash`), which rule 0 redirects onto `gemini-3.7-flash-tiered`.
- *
- * That last one is why a selector-keyed test is not enough: retired ids deliberately keep their
- * own identity for usage accounting, so they never canonicalize into the generation they
- * actually call. A saved 3.6 selection was probed at 429 with the paragraph intact for exactly
- * this reason. Matching on the wire id also means a future generation is covered by naming its
- * wire spelling once, rather than every selector that can reach it.
- */
+/** Whether CCA rejects the Claude-Agent identity paragraph for this request. */
 export function rejectsClaudeSdkParagraph(modelId: string, wireModelId: string): boolean {
   const canonicalWire = canonicalAntigravityUsageModel(wireModelId.replace(/-tiered$/, ""));
   return ANTIGRAVITY_CLAUDE_SDK_PARAGRAPH_REJECTORS.has(canonicalWire)
@@ -116,35 +89,14 @@ function stripAntigravityRejectedClaudeSdkParagraph(systemText: string): string 
   return result;
 }
 
-/**
- * Strips Claude Code CLI's internal billing header (`x-anthropic-billing-header: ...`)
- * at the start of the system prompt, because Cloud Code Assist / Google Antigravity inspects
- * `systemInstruction` and rejects requests containing Anthropic billing metadata with
- * HTTP 429 RESOURCE_EXHAUSTED.
- *
- * Matching is restricted to the prompt start (`^` without the `/m` multiline flag) so that
- * user prompts discussing billing headers in intermediate lines are never modified, and
- * prompts without a billing header preserve their leading whitespace untouched.
- */
+// Strips Claude Code CLI's internal billing header (`x-anthropic-billing-header: ...`) at the start of
+// the system prompt, because Cloud Code Assist / Google Antigravity inspects `systemInstruction` and
+// rejects requests containing Anthropic billing metadata with HTTP 429 RESOURCE_EXHAUSTED.
 function stripAntigravityBillingHeader(systemText: string): string {
   return systemText.replace(/^x-anthropic-billing-header:[^\n]*\n*/, "");
 }
 
-/**
- * Documented output ceiling for a Google-surface model, or `undefined` when the id is not
- * recognized.
- *
- * Unknown ids return `undefined` deliberately. An earlier revision returned a 16,384 floor for
- * anything unmatched, which silently truncated aliases, gateway ids, and any model added after
- * this table was written — the operator asked for N tokens and got 16,384 with no signal. A cap
- * we cannot justify is worse than no cap: `structure/config.md` is explicit
- * that an explicit request value wins, so an unrecognized model passes through untouched and the
- * upstream remains the authority on its own limit.
- *
- * Matching is prefix/family based rather than substring based for the same reason: `includes("pro")`
- * matched any id containing "pro" (`my-prototype-model`), and `includes("oss")` matched any id
- * containing "oss" (`crossover-v2`).
- */
+/** Documented output ceiling for a Google-surface model, or `undefined` when the id is not recognized. */
 
 function toolResultImageParts(content: string | OcxContentPart[]): unknown[] {
   if (typeof content === "string") return [];
@@ -157,29 +109,9 @@ function toolResultImageParts(content: string | OcxContentPart[]): unknown[] {
   return parts;
 }
 
-/**
- * Antigravity translates these Gemini `contents` into Anthropic `messages` for Claude models, and
- * Anthropic rejects a text block whose `text` is empty or absent. An empty Gemini text part reaches
- * that upstream as `{"type":"text"}` — a proto3 empty string is omitted from the translated JSON —
- * and 400s with `messages.N.content.M.text.text: Field required` (issue #420). An empty `parts: []`
- * model turn fails the same way. Gemini itself accepts both shapes, which is why this only ever
- * surfaced on Claude-on-Antigravity; the guard lives here because this is where the parts are
- * built. Mirrors the Anthropic adapter's own empty-block guard (src/adapters/anthropic.ts).
- */
-/**
- * The caller's requested video mode as GenerateContent spells it.
- *
- * `media_processing` sits on the part beside `inline_data`/`file_data` and takes
- * `STATIC` (the default) or `AGENTIC`. `processing: "agentic"` — the spelling in
- * the original request and in Google's Interactions API — is a different API and
- * is ignored here, so forwarding it verbatim would have looked like a
- * pass-through while agentic mode never actually engaged.
- *
- * Upper-cased and forwarded rather than checked against our own copy of the enum:
- * that list is Google's to extend, and a stale allowlist here would silently
- * downgrade a caller using a newer mode. An unrecognized value fails upstream
- * naming the field, which is a better failure than us dropping it.
- */
+// Antigravity translates these Gemini `contents` into Anthropic `messages` for Claude models, and
+// Anthropic rejects a text block whose `text` is empty or absent.
+/** The caller's requested video mode as GenerateContent spells it. */
 function geminiMediaProcessing(processing: string | undefined): string | undefined {
   return processing ? processing.toUpperCase() : undefined;
 }
@@ -193,12 +125,7 @@ function geminiTextPart(text: unknown): { text: string } | undefined {
   return typeof text === "string" && text.length > 0 ? { text } : undefined;
 }
 
-/**
- * Text for `functionResponse.response.result`. `contentPartsToText` collapses an empty array — or one
- * holding only empty text — to its "[image]" marker, which would claim an image the turn does not
- * actually carry (`toolResultImageParts` adds none). Fall back to the placeholder unless the content
- * has something representable.
- */
+/** Text for `functionResponse.response.result`. */
 function geminiToolResultText(content: string | OcxContentPart[]): string {
   if (typeof content === "string") return content || GEMINI_EMPTY_TOOL_OUTPUT_PLACEHOLDER;
   const hasContent = content.some(p => p.type !== "text" || p.text.length > 0);
@@ -327,11 +254,7 @@ export function messagesToGeminiFormat(
               // The input media guard refuses this before the build; the throw keeps a direct
               // caller from sending a malformed or oversized clip.
               if (inlineRefusal) throw new Error(inlineRefusal);
-              // Two URI forms Gemini fetches itself: a YouTube watch URL and a Files API
-              // uri. Those ARE valid file_data references (#3271), and flattening them to
-              // a text marker was the whole reason agentic video could not be reached —
-              // the video never arrived as a video. Every other remote URL is refused:
-              // we have no mime type for it and no evidence Gemini can fetch it.
+              // Two URI forms Gemini fetches itself: a YouTube watch URL and a Files API uri.
               const fileUri = geminiFetchableVideoUri(p.videoUrl);
               if (fileUri) {
                 // Emitted only when the caller asked for a mode, so no existing
@@ -344,9 +267,8 @@ export function messagesToGeminiFormat(
               throw new Error(GEMINI_UNFETCHABLE_VIDEO_MESSAGE);
             }
             if (p.type === "document") {
-              // Gemini takes document bytes through the same inline_data part as images and
-              // video. The marker on the part is the fallback for wires without one, not this
-              // wire's best effort (#5212).
+              // Gemini takes document bytes through the same inline_data part as images and video. The
+              // marker on the part is the fallback for wires without one, not this wire's best effort.
               parts.push({ inline_data: { mime_type: p.mediaType, data: p.data } });
               continue;
             }
@@ -389,11 +311,9 @@ export function messagesToGeminiFormat(
           } else if (p.type === "toolCall") {
             afterToolCall = true;
             const tc = p as OcxToolCall;
-            // Preserve the thought signature on the function-call part so Antigravity/Gemini-3
-            // reasoning continuity survives history-driven (stateless) turns, not just same-process
-            // streaming covered by the replay cache. Only forward a REAL upstream signature — the
-            // Responses parser also stashes synthetic item ids (`fc_...`) on this field, and sending
-            // those as a thoughtSignature breaks continuity (the replay cache supplies the real one).
+            // Preserve the thought signature on the function-call part so Antigravity/Gemini-3 reasoning
+            // continuity survives history-driven (stateless) turns, not just same-process streaming
+            // covered by the replay cache.
             const callId = callIds.allocate(tc.id);
             const wireName = namespacedToolName(tc.namespace, tc.name);
             if (callId === undefined) {
@@ -409,12 +329,10 @@ export function messagesToGeminiFormat(
             functionCall.id = callId;
             toolCalls.push({ wireCallId: callId, wireName });
             const part: Record<string, unknown> = { functionCall };
-            // Prefer the metadata that travelled with this exact call; fall back to the legacy
-            // field for callers that have not been migrated. Never merge or synthesize.
-            // Final fallback (#1926): the durable store, read AT SERIALIZATION TIME. The
-            // Responses parser runs before the route/credential scope is bound, so its
-            // parse-time lookup can never hit; by the time this adapter serializes, the
-            // credential-scoped identity is bound and the durable lookup is meaningful.
+            // Prefer the metadata that travelled with this exact call; fall back to the legacy field for
+            // callers that have not been migrated. The Responses parser runs before the route/credential
+            // scope is bound, so its parse-time lookup can never hit; by the time this adapter
+            // serializes, the credential-scoped identity is bound and the durable lookup is meaningful.
             const signature = tc.providerMetadata?.google?.thoughtSignature
               ?? tc.thoughtSignature
               ?? lookupReplayThoughtSignature(tc.id, parsed._reasoningReplayScope);
@@ -488,24 +406,14 @@ export function messagesToGeminiFormat(
   }
 
   // A functionCall turn may not open the request: the upstream requires it to follow a user or
-  // function-response turn, and rejects with "function call turn comes immediately after a user
-  // turn or after a function response turn" (HTTP 400, #5008). Context compaction can truncate a
-  // long history so it opens on an assistant tool call. Prepend a user nudge, the same repair
-  // Kiro applies to assistant-head turns (src/adapters/kiro/payload.ts). A model head carrying
-  // only text is left alone: no upstream rule against it is demonstrated, and repairing it would
-  // inject a turn into valid requests.
+  // function-response turn, and rejects with "function call turn comes immediately after a user turn or
+  // after a function response turn" (HTTP 400, #5008).
   const firstTurn = contents[0] as { role?: string; parts?: Array<{ functionCall?: unknown }> } | undefined;
   if (firstTurn?.role === "model" && firstTurn.parts?.some(p => p.functionCall !== undefined)) {
     contents.unshift({ role: "user", parts: [{ text: "(continue)" }] });
   }
 
-  // Gemini API and Claude-on-Antigravity reject assistant-tail (model-tail in Gemini terms)
-  // histories. Gemini fails upstream with "Requests ending with a model turn are not supported"
-  // (HTTP 400), while Claude fails with "This model does not support assistant message prefill.
-  // The conversation must end with a user message." Context compaction, previous_response_id
-  // expansion, subagent orchestration, and interrupted-turn replay can all produce a
-  // model-tail history. Append a user "(continue)" nudge, mirroring the anthropic adapter's
-  // tail guard (src/adapters/anthropic.ts).
+  // Gemini API and Claude-on-Antigravity reject assistant-tail (model-tail in Gemini terms) histories.
   const lastTurn = contents.length > 0 ? (contents[contents.length - 1] as { role?: string }) : undefined;
   if (!lastTurn || lastTurn.role === "model") {
     contents.push({ role: "user", parts: [{ text: "(continue)" }] });
@@ -535,19 +443,7 @@ function advertisedGeminiTools(parsed: OcxParsedRequest): readonly OcxTool[] {
     : declared;
 }
 
-/**
- * Client tool_choice enforcement on the wire. The catalog nudge states the same contract in
- * prose, but without functionCallingConfig the model is free to ignore it. "auto" stays absent
- * so the common case is byte-identical. The allowedTools variant already filters the
- * declarations in toolsToGeminiFormat; only its "required" half needs a wire mode.
- *
- * A caller that declares strict tools is asking for its argument schemas to be enforced, and
- * Gemini expresses that as VALIDATED. The mode existed and was plumbed end to end, but was only
- * ever reachable by matching a model name, so a strict declaration arrived as an ordinary
- * unvalidated AUTO turn and the response looked the same either way (#5210). VALIDATED replaces
- * AUTO only: ANY and NONE are stronger constraints the caller asked for explicitly, and
- * overwriting either of them would lose the choice this function exists to enforce.
- */
+/** Client tool_choice enforcement on the wire. */
 export function toolChoiceToGeminiToolConfig(parsed: OcxParsedRequest): Record<string, unknown> | undefined {
   const choice = parsed.options.toolChoice;
   const validated = advertisedGeminiTools(parsed).some(t => t.strict === true)

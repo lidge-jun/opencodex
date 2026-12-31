@@ -7,7 +7,7 @@ export const CODEX_CLI_JOB_REASONS: ReadonlySet<string> = new Set(["invalid_plan
   "installer_state_unknown", "version_process_state_unknown", "child_cleanup_unverified", "version_readback_unverified", "verified_target",
   "original_install_unchanged", "installation_readback_unverified", "installer_or_readback_error",
   "preparation_failed", "job_result_unknown", "not_managed", "installed_version_unverified",
-  "install_content_unverified", "target_unresolved", "already_current", "target_not_newer", "permission_check_timeout", "target_unverified", "node_unsupported", "node_not_trusted"]);
+  "install_content_unverified", "target_unresolved", "already_current", "target_not_newer", "permission_check_timeout", "installation_readback_limit", "target_unverified", "node_unsupported", "node_not_trusted"]);
 export const CODEX_CLI_JOB_CLEANUP_ERRORS: ReadonlySet<string> = new Set(["lease_release_unverified", "lease_release_exception", "staging_cleanup_failed", "child_cleanup_failed"]);
 
 export class CodexCliJobStoreBusyError extends Error {
@@ -30,7 +30,7 @@ export function normalizeCodexCliJobResult(result: CodexCliApplyResult): CodexCl
   return safe ? result : { ...result, outcome: "ambiguous", reason: "job_result_unknown", leaseRetained: true,
     cleanupErrors: cleanup.filter(error => CODEX_CLI_JOB_CLEANUP_ERRORS.has(error)).slice(0, 8) };
 }
-export async function retryCodexCliJobStoreOperation<T>(operation: () => T,
+async function retryCodexCliJobStoreOperation<T>(operation: () => T,
   delay: (milliseconds: number) => Promise<void> = ms => new Promise(resolve => setTimeout(resolve, ms)),
   persistence = false): Promise<T> {
   for (let attempt = 0; ; attempt++) {

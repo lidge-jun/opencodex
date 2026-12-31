@@ -69,7 +69,7 @@ function savePoolCredential(id: string): void {
   saveCodexAccountCredential(id, {
     accessToken: `${id}-access-token`,
     refreshToken: `${id}-refresh-token`,
-    expiresAt: Date.now() + 300_000,
+    expiresAt: Date.now() + 60 * 60_000,
     chatgptAccountId: `${id}_chatgpt`,
   });
 }
@@ -229,8 +229,6 @@ describe("Responses account usage attribution", () => {
                 primary: { used_percent: 10, window_minutes: 10080 },
               } });
               payload({ type: "response.created", response: { id: "quota-response" } });
-              // #6969: a Pool exchange holds empty lifecycle frames; the first output event is what
-              // commits the response here, so the handler returns before the final quota frame.
               payload({ type: "response.output_item.added", response_id: "quota-response", output_index: 0,
                 item: { id: "quota-item", type: "message", role: "assistant", content: [] } });
               void finalQuotaAllowed.then(() => {

@@ -1,15 +1,9 @@
 import type { ReactNode } from "react";
-import type { Locale, TFn } from "../../i18n/shared";
+import type { Locale, TFn } from "../../i18n/translation-context";
 import { formatTokens } from "../../format-tokens";
 import { formatEstimatedUsdValue as formatUsdEstimate } from "../../intl-formatters";
 import { IconInfo } from "../../icons";
 import { formatOptionalPct, formatOptionalTokens, tokenTotalOrUnknown, coverageOrUnknown, hasThroughput, throughputTitle, type UsageDay, type UsageSummaryTotals } from "./usage-model";
-
-/*
- * The four figures people open Usage for, as one hairline-divided stat group with a sparkline
- * each (React Bits Pro dashboard-1), and the secondary counts on one quiet line below it.
- * Every sparkline is drawn from the same `days` the activity chart uses, so they always agree.
- */
 
 function Sparkline({ values }: { values: number[] }) {
   if (values.length < 2 || values.every(value => value <= 0)) return null;
@@ -29,7 +23,7 @@ function Sparkline({ values }: { values: number[] }) {
 }
 
 /** A hint people can reach by keyboard as well as by pointer: the button carries the sentence. */
-export function UsageHint({ text }: { text: string }) {
+function UsageHint({ text }: { text: string }) {
   return (
     <button type="button" aria-label={text} title={text}
       className="ui-v2 inline-grid size-5 shrink-0 cursor-help place-items-center rounded-full text-fg-subtle transition-colors hover:bg-surface-2 hover:text-fg-muted focus-visible:outline-2 focus-visible:outline-highlight [&_svg]:size-3.5">
@@ -49,12 +43,12 @@ function Stat({ label, term, hint, value, spark, foot, meter }: {
 }) {
   return (
     <div className="@container flex min-w-0 flex-col gap-2 px-4 py-3.5">
-      <div className="flex min-w-0 items-center gap-1.5">
-        <span className="truncate text-[13px] font-medium text-fg-muted">{label}</span>
-        {term && <span className="truncate font-mono text-[11px] text-fg-subtle">{term}</span>}
+      <div className="flex min-h-5 min-w-0 items-center gap-1.5">
+        <span className="shrink-0 text-[13px] font-medium text-fg-muted">{label}</span>
+        {term && <span title={term} className="truncate font-mono text-[11px] text-fg-subtle">{term}</span>}
         {hint && <UsageHint text={hint} />}
       </div>
-      <div className="mt-auto flex min-w-0 items-end justify-between gap-3">
+      <div className="flex min-w-0 items-end justify-between gap-3">
         <span className="stat-value truncate text-stat font-semibold tracking-[-0.025em] text-fg tabular-nums">{value}</span>
         {spark && <Sparkline values={spark} />}
       </div>
@@ -63,7 +57,7 @@ function Stat({ label, term, hint, value, spark, foot, meter }: {
           <span className="block h-full rounded-full bg-fg" style={{ width: `${Math.max(0, Math.min(1, meter)) * 100}%` }} />
         </span>
       )}
-      {foot && <span className="truncate text-xs text-fg-subtle tabular-nums">{foot}</span>}
+      {foot && <span className="text-xs text-fg-subtle tabular-nums">{foot}</span>}
     </div>
   );
 }
@@ -74,7 +68,9 @@ export function UsageSummaryCards({
   activeDays,
   locale,
   t,
+  classifierFiltered = false,
 }: {
+  classifierFiltered?: boolean;
   summary: UsageSummaryTotals;
   days: UsageDay[];
   activeDays: number;
@@ -87,9 +83,12 @@ export function UsageSummaryCards({
   const costSpark = days.some(day => day.estimatedCostUsd !== undefined) ? days.map(day => day.estimatedCostUsd ?? 0) : undefined;
   const cacheReads = summary.cacheReadInputTokens ?? summary.cachedInputTokens;
   const cacheWrites = summary.cacheCreationInputTokens ?? 0;
+  const cacheCoverage = classifierFiltered ? summary.nonReadInputRequests : summary.cacheObservedRequests;
   const facts: { label: string; value: string; title?: string }[] = [
+    { label: t("usage.nonReadInput"), value: summary.nonReadInputRequests && summary.nonReadInputTokens !== undefined ? `${formatTokens(summary.nonReadInputTokens, locale)} (${t("usage.metricCoverage", { measured: number.format(summary.nonReadInputRequests), total: number.format(summary.requests) })})` : t("usage.unavailable") },
+    { label: t("usage.averageDuration"), value: summary.durationSamples && summary.durationMs !== undefined ? [number.format(summary.durationMs / summary.durationSamples), "ms", `(${t("usage.metricCoverage", { measured: number.format(summary.durationSamples), total: number.format(summary.requests) })})`].join(" ") : t("usage.unavailable") },
     { label: t("usage.card.measured"), value: summary.measuredRequests === undefined ? t("usageV2.dayModelUnavailable") : number.format(summary.measuredRequests) },
-    { label: t("usage.card.cachedTokens"), value: formatTokens(cacheReads, locale), title: t("usage.card.cachedTokensHint") },
+    { label: t("usage.card.cachedTokens"), value: !classifierFiltered && cacheCoverage === undefined ? formatTokens(cacheReads, locale) : cacheCoverage !== undefined && (cacheCoverage > 0 || classifierFiltered) ? `${classifierFiltered && (cacheCoverage !== summary.requests || summary.cacheObservedRequests !== summary.requests) ? t("usage.unavailable") : formatTokens(cacheReads, locale)} (${t("usage.metricCoverage", { measured: number.format(cacheCoverage), total: number.format(summary.requests) })})` : t("usage.unavailable"), title: t("usage.card.cachedTokensHint") },
     ...(cacheWrites > 0 ? [{ label: t("usage.card.cacheWriteTokens"), value: formatTokens(cacheWrites, locale) }] : []),
     {
       label: t("usage.col.tokPerSec"),
@@ -113,7 +112,9 @@ export function UsageSummaryCards({
             label={t("usage.card.totalTokens")}
             value={formatOptionalTokens(tokenTotalOrUnknown(summary), locale, t("usageV2.dayModelUnavailable"))}
             spark={days.map(day => day.totalTokens)}
-            foot={t("usageV2.tokensSplit", { input: formatTokens(summary.inputTokens, locale), output: formatTokens(summary.outputTokens, locale) })}
+            foot={classifierFiltered && summary.breakdownRequests !== summary.requests
+              ? `${t("usage.unavailable")} (${summary.breakdownRequests === undefined ? t("usage.unavailable") : t("usage.metricCoverage", { measured: number.format(summary.breakdownRequests), total: number.format(summary.requests) })})`
+              : t("usageV2.tokensSplit", { input: formatTokens(summary.inputTokens, locale), output: formatTokens(summary.outputTokens, locale) })}
           />
           <Stat
             label={t("usageV2.costLabel")}

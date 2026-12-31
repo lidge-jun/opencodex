@@ -1,0 +1,42 @@
+{
+  "v": 1,
+  "id": "pool.circuit.admit_starts_probe_at_deadline",
+  "kernel": "circuit.admit",
+  "origin": {
+    "kind": "contract",
+    "refs": [
+      "src/lib/ocx-wasm-bridge.ts#admitCircuitRequest"
+    ],
+    "license": "MIT"
+  },
+  "now": "2026-12-27T00:00:00Z",
+  "random": [],
+  "input": {
+    "snapshot": {
+      "state": "open",
+      "generation": 2,
+      "consecutiveFailures": 5,
+      "openedAtMs": 1798329599000,
+      "openUntilMs": 1798329600000
+    }
+  },
+  "expect": {
+    "ok": true,
+    "data": {
+      "allowed": true,
+      "probe": true,
+      "reason": "half_open_probe",
+      "generation": 3,
+      "snapshot": {
+        "state": "half_open",
+        "consecutiveFailures": 5,
+        "halfOpenSuccesses": 0,
+        "halfOpenInFlight": 1,
+        "generation": 3,
+        "openedAtMs": 1798329599000,
+        "openUntilMs": 1798329600000,
+        "lastTransitionAtMs": 1798329600000
+      }
+    }
+  }
+}

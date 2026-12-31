@@ -2,12 +2,14 @@ import ClaudeInterceptStart from "../components/ClaudeInterceptStart";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useClaudeConnection } from "./use-claude-connection";
 import { Notice, Switch } from "../ui";
-import { useI18n, useT, LOCALES, type TKey } from "../i18n/shared";
+import { useI18n, useT, LOCALES, type TKey } from "../i18n/translation-context";
 import { readJsonOrThrow } from "../fetch-json";
 import { readSessionListCacheEntry, writeSessionListCacheEntry } from "../session-list-cache";
 import { useDataSurface } from "../data-surface";
 import { DataSurfaceSkeleton } from "../components/data-surface";
-import { backgroundHelperOptions } from "./claude-code-helper-options";
+import { RetryNotice } from "../components/shared/FeedbackBanner";
+import { backgroundHelperOptions } from "../components/shared/model-picker-options";
+import { SettingRow } from "../components/shared/SettingRow";
 import { reconcileAutoConnectState } from "./claude-autoconnect";
 import { buildManualEnv } from "./claude-manual-env";
 import {
@@ -71,23 +73,10 @@ function normalizeFirstPartyState(state: ClaudeCodeState): ClaudeCodeState {
   };
 }
 
-/*
- * Bumped by every successful write, per session-cache key and shared by every mount. A read
- * remembers the epoch it started in and is dropped if a write landed meanwhile: the 1P switch
- * reads through its own controller, so a GET it began before a Save (even from a page that
- * has since unmounted) could otherwise finish afterwards and put the old values back into the
- * draft, the baseline and the session cache.
- */
 const writeEpochs = new Map<string, number>();
 const writeEpoch = (key: string) => writeEpochs.get(key) ?? 0;
 const bumpWriteEpoch = (key: string) => { writeEpochs.set(key, writeEpoch(key) + 1); };
 
-/*
- * Confirmed writes, per session-cache key. A switch or a Save can be confirmed after the page
- * that started it unmounted, and the refresh after it can fail; publishing every confirmation
- * here lets whichever page is on screen take it. `source` lets the writing page skip its own
- * event, since it already applied the write with its own rules.
- */
 type LiveFields = Partial<Pick<ClaudeCodeState, "enabled" | "cliFirstParty">>;
 type Confirmation = { kind: "live"; fields: LiveFields } | { kind: "saved"; copy: { state: ClaudeCodeState; rows: MapRow[] } };
 const liveSource = Symbol("claude-code-live");
@@ -109,10 +98,6 @@ const firstPartyNoticeKeys: Record<Exclude<FirstPartyNotice, null>, TKey> = {
   shared: "claude.firstParty.shared",
 };
 
-/**
- * One titled block of the single-page layout. The page used to show one of these at a time
- * behind an inner section rail; inside Connect that made a second sidebar next to the app's.
- */
 function CcwSection({ title, count, children }: { title: string; count?: number; children: ReactNode }) {
   const headingId = useId();
   return (
@@ -140,12 +125,6 @@ export default function ClaudeCode({ apiBase, active = true }: { apiBase: string
       state: normalizeFirstPartyState(cachedEntry.data.state),
     };
   }, [cachedEntry]);
-  /*
-   * Draft and the server copy it is compared against live in ONE state object, so a read can
-   * never update one without the other. A read replaces a clean draft and only refreshes the
-   * server-owned fields of a dirty one (applyServerRead): the 1P toggle and the post-Save
-   * refresh both re-read, and neither may throw away an edit the user has not saved.
-   */
   const [edit, setEdit] = useState<ClaudeCodeEditState | null>(
     () => cached ? { draft: cached, baseline: cached, adoptNextRead: false } : null,
   );
@@ -153,16 +132,6 @@ export default function ClaudeCode({ apiBase, active = true }: { apiBase: string
   const [saveError, setSaveError] = useState("");
   const [status, setStatus] = useState("");
   const [ok, setOk] = useState(false);
-  /*
-   * The connection switch moved here from the sidebar's Claude nav row, which
-   * had made a navigation entry the owner of a mutation — and left it homeless
-   * once the three integration pages collapsed into one.
-   *
-   * It keeps the sidebar's IMMEDIATE semantics rather than becoming another
-   * draft: the Settings card below commits on Save, and quietly changing this
-   * control's meaning would be worse than moving it. The in-flight ref
-   * serializes rapid clicks so three taps cannot become three PUTs.
-   */
   const { pending: connectionPending, change: changeConnection } = useClaudeConnection(apiBase);
   const [firstPartyPending, setFirstPartyPending] = useState(false);
   const firstPartyInFlight = useRef(false);
@@ -212,11 +181,6 @@ export default function ClaudeCode({ apiBase, active = true }: { apiBase: string
     },
   );
   const loadState = codeResource.state;
-  /*
-   * Every mount folds each new server read into its own draft here, during render, instead of
-   * the fetcher doing it: the resource is shared, so a refresh another (possibly unmounted)
-   * page started must still reach the page on screen.
-   */
   const [seenRead, setSeenRead] = useState(loadState.data);
   if (loadState.data !== seenRead) {
     setSeenRead(loadState.data);
@@ -234,11 +198,6 @@ export default function ClaudeCode({ apiBase, active = true }: { apiBase: string
   const setRows = (nextRows: MapRow[]) => {
     setEdit(current => current && { ...current, draft: { ...current.draft, rows: nextRows }, adoptNextRead: false });
   };
-  /**
-   * Fields committed by their own control land in draft AND baseline, since they are not
-   * edits, and in the confirmed state and session copy right away, so a reread that fails
-   * afterwards cannot leave the page or a revisit showing the old value.
-   */
   const applyLive = (fields: LiveFields) => {
     const stored = readSessionListCacheEntry<CachedClaudeCode>(cacheKey)?.data;
     if (stored) writeSessionListCacheEntry(cacheKey, { ...stored, state: { ...stored.state, ...fields } });
@@ -272,10 +231,6 @@ export default function ClaudeCode({ apiBase, active = true }: { apiBase: string
     [state?.available, t],
   );
 
-  // Auto-compact window presets (devlog 020 + user request): dropdown like the model
-  // pickers. "" means "use the runtime default"; a saved off-ladder value is surfaced as
-  // its own option. The default itself is on the ladder so the empty choice and the
-  // explicit one are visibly the same number.
   const autoCompactOptions = useMemo(() => {
     const ladder = [
       100_000, 200_000, 250_000, 300_000, 350_000, 400_000, 500_000, 600_000, 750_000,
@@ -292,11 +247,6 @@ export default function ClaudeCode({ apiBase, active = true }: { apiBase: string
     ];
   }, [state?.autoCompactWindow, t, localeTag]);
 
-  /**
-   * Immediate connection toggle. Waits for the response instead of flipping
-   * optimistically: this writes the user's Claude settings file, so a switch
-   * that showed "on" after a failed PUT would be lying about their config.
-   */
   const toggleConnection = async () => {
     if (!state) return;
     setStatus("");
@@ -384,13 +334,6 @@ export default function ClaudeCode({ apiBase, active = true }: { apiBase: string
       });
       await readJsonOrThrow(r, t("claude.saveFailed"));
       bumpWriteEpoch(cacheKey);
-      /*
-       * Replace the session copy now, so a failed refresh cannot leave pre-Save values to reseed
-       * a revisit. The session copy is the one record every mount shares of what the server has
-       * confirmed (accepted reads and immediate switches write it), so the switch values come
-       * from it, not from this page: another mount may have confirmed newer ones while this PUT
-       * was out. Only the fields this Save submitted are laid on top.
-       */
       const stored = readSessionListCacheEntry<CachedClaudeCode>(cacheKey)?.data;
       const copy = savedCopy(stored?.state ?? submitted.state, submitted);
       writeSessionListCacheEntry(cacheKey, copy);
@@ -429,33 +372,32 @@ export default function ClaudeCode({ apiBase, active = true }: { apiBase: string
   if (loadState.kind === "failed-cold") {
     const reason = loadState.error instanceof Error ? loadState.error.message : t("claude.loadFail");
     return (
-      <div className="claudecode-workspace-shell">
-        <Notice tone="err">{reason}</Notice>
-        <button type="button" className="btn btn-ghost btn-sm" onClick={() => codeResource.refresh()}>{t("common.retry")}</button>
-      </div>
+      <RetryNotice
+        className="claudecode-workspace-shell"
+        message={reason}
+        onRetry={() => codeResource.refresh()}
+        inline={false}
+      />
     );
   }
   if (!state) return null;
 
-  /*
-   * The master switch is the last control on the page. It is the same claudeCode.enabled the
-   * Claude card on the Connect overview toggles (default on), so turning Claude on there
-   * already routes ocx claude through OpenCodex; this row is where you turn it all off. It
-   * commits immediately, so it sits outside every section the Save bar owns.
-   */
   const connectionRow = (
-    <div className="setting-row claudecode-connection-row">
-      <div className="setting-label">
-        <span className="title" id="claudecode-connection-label">{t("claude.enabledLabel")}</span>
-        <span className="desc">{t("claude.subtitle")}</span>
-      </div>
-      <Switch
-        on={state.enabled}
-        onClick={() => void toggleConnection()}
-        disabled={connectionPending}
-        label={t("claude.toggleAria")}
-      />
-    </div>
+    <SettingRow
+      variant="legacy"
+      wrapControl={false}
+      className="claudecode-connection-row"
+      label={<span id="claudecode-connection-label">{t("claude.enabledLabel")}</span>}
+      hint={t("claude.subtitle")}
+      control={
+        <Switch
+          on={state.enabled}
+          onClick={() => void toggleConnection()}
+          disabled={connectionPending}
+          label={t("claude.toggleAria")}
+        />
+      }
+    />
   );
 
   return (
@@ -463,18 +405,20 @@ export default function ClaudeCode({ apiBase, active = true }: { apiBase: string
       {status && <Notice tone={ok ? "ok" : "err"}>{status}</Notice>}
       {loadState.showError && <Notice tone="err">{t("claude.loadFail")}</Notice>}
       <div className="card claudecode-connection-card">
-        <div className="setting-row">
-          <div className="setting-label">
-            <span className="title" id="claudecode-first-party-label">{t("claude.firstParty.label")}</span>
-            <span className="desc">{t("claude.firstParty.desc")}</span>
-          </div>
-          <Switch
-            on={state.cliFirstParty}
-            onClick={() => void toggleFirstParty()}
-            disabled={firstPartyPending}
-            label={t("claude.firstParty.aria")}
-          />
-        </div>
+        <SettingRow
+          variant="legacy"
+          wrapControl={false}
+          label={<span id="claudecode-first-party-label">{t("claude.firstParty.label")}</span>}
+          hint={t("claude.firstParty.desc")}
+          control={
+            <Switch
+              on={state.cliFirstParty}
+              onClick={() => void toggleFirstParty()}
+              disabled={firstPartyPending}
+              label={t("claude.firstParty.aria")}
+            />
+          }
+        />
         <ClaudeHomesStatus apiBase={apiBase} />
       </div>
       {previewPrompt && <FirstPartyPreviewDialog preview={previewPrompt.preview} onAnswer={previewPrompt.answer} />}

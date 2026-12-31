@@ -1,20 +1,6 @@
 import type { MessagesFailureVerdictSink } from "../../claude/failure-verdict";
 import type { FailureVerdictSink } from "../../chat/failure-verdict";
-/**
- * Adapter delivery straight into a Chat or Messages client's wire (PF-09).
- *
- * The streaming adapter branch normally bridges the guarded event stream into Responses SSE and
- * lets the ingress convert that into the client's wire. With a `clientEncoder` option the same
- * events are encoded directly instead; everything the bridge did besides framing keeps happening:
- *
- * - the events are also collected, charged to the request's translator budget, and folded with
- *   `buildResponseJSON` at the terminal, so the replay caches, `rememberResponseState`,
- *   `notifyResponseComplete` and `commitReasoningReplayServingRoute` see a completed response
- *   exactly when the bridge's `onCompletedResponse` would have fired;
- * - the key-usage binding receives the adapter usage under the bridge's rules;
- * - the stream is tracked for turn lifetime and stops the upstream the same way;
- * - the request log receives the facts its Responses SSE tap used to read (client-wire.ts).
- */
+/** Adapter delivery straight into a Chat or Messages client's wire. */
 import type { AdapterEvent, OcxConfig, OcxProviderContinuationState, OcxReasoningReplayScopeRef, OcxUsage } from "../../types";
 import type { AdmissionLease } from "../../lib/admission";
 import {
@@ -78,7 +64,7 @@ export function clientEncoderForDelivery(
   return encoder;
 }
 
-export interface ClientEncodedDelivery {
+interface ClientEncodedDelivery {
   encoder: ClientEncoderOption;
   events: AsyncIterable<AdapterEvent>;
   logCtx: RequestLogContext;
@@ -113,11 +99,6 @@ export interface ClientEncodedDelivery {
   bindUsage: (usage: OcxUsage | undefined) => void;
 }
 
-/**
- * Record the attempt's observed path. The response reaches the client from the IR without the
- * internal Responses hop. The request side is the bridge's unless the ingress also decoded the
- * conversation straight into the IR (the Antigravity direct lane, `requestLane: "direct"`).
- */
 function markDirectEncoderPath(logCtx: RequestLogContext, encoder: ClientEncoderOption, adapter: string): void {
   const attempt = logCtx.activeAttempt;
   if (!attempt) return;
@@ -142,7 +123,6 @@ export async function deliverClientEncodedResponse(input: ClientEncodedDelivery)
   });
   log.record({ kind: "observe", payload: { type: "response.created", response: snapshot("in_progress") } });
 
-  // Collected copies: the adapter's own objects may already carry a lease from a buffered batch.
   const collected: AdapterEvent[] = [];
   let sealed = false;
   const releaseCollected = () => {

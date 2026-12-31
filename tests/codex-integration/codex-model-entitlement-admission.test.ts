@@ -75,6 +75,10 @@ describe("Codex model entitlement admission", () => {
       await expect(resolveCodexAuthContext(new Headers(), { ...config, codexAccounts: [] }, "pool", options))
         .rejects.toThrow(/Ultra Fast/);
 
+      // A new login: the refresh token above ended with an unknown outcome and is never sent again.
+      writeFileSync(join(home.codexHome, "auth.json"), JSON.stringify({ tokens: {
+        access_token: fakeChatGptJwt({ exp: 1 }), refresh_token: "refresh-main-2", account_id: "main-account",
+      } }));
       const cancellation = new Error("turn cancelled");
       await expect(resolveCodexAuthContext(new Headers(), config, "pool", {
         ...options,
@@ -403,7 +407,7 @@ describe("Ultra Fast Pool eligibility", () => {
     for (const id of ids) {
       saveCodexAccountCredential(id, {
         accessToken: `${id}-token`, refreshToken: `${id}-refresh`,
-        expiresAt: Date.now() + 300_000, chatgptAccountId: `${id}-account`,
+        expiresAt: Date.now() + 60 * 60_000, chatgptAccountId: `${id}-account`,
       });
     }
     return {

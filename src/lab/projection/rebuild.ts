@@ -23,7 +23,7 @@ import {
   resolveClaimStates,
 } from "./verdicts";
 
-export interface RebuildResult {
+interface RebuildResult {
   events: number;
   verdicts: number;
   corruptions: LedgerCorruption[];
@@ -480,15 +480,6 @@ export function readVerdictSnapshot(sqlitePath: string): unknown[] {
          FROM verdicts ORDER BY projection_key`,
       )
       .all();
-  } finally {
-    db.close();
-  }
-}
-
-export function readCorruptionRows(sqlitePath: string): unknown[] {
-  const db = new Database(sqlitePath, { readonly: true });
-  try {
-    return db.query(`SELECT kind, line_number, event_id, detail FROM corruption ORDER BY id`).all();
   } finally {
     db.close();
   }

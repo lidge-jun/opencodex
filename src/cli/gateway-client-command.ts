@@ -10,11 +10,13 @@ import {
   connectGatewayClient, disconnectGatewayClient, gatewayActionBody, gatewayClientsStatus, isGatewayClientId,
   productionGatewayClientContext, resolveGatewayTarget, type GatewayClientContext, type GatewayClientId, type GatewayClientStatus, type GatewayNote,
 } from "../integrations/gateway-clients";
-import { CliUsageError, RuntimeApiError, printData, rejectArgs, runCliAction, runtimeRequest, takeJsonFlag, takeOption, terminalSafeText, type RuntimeApiDeps } from "./runtime-api";
+import { gatewayActionRequest, gatewayClientsRequest } from "../integrations/client-contract";
+import { sendClientRequest } from "./integration-input";
+import { CliUsageError, RuntimeApiError, printData, rejectArgs, runCliAction, takeJsonFlag, takeOption, terminalSafeText, type RuntimeApiDeps } from "./runtime-api";
 
 type GatewayClientVerb = "connect" | "disconnect" | "status";
 
-export interface GatewayClientCommandDeps extends RuntimeApiDeps {
+interface GatewayClientCommandDeps extends RuntimeApiDeps {
   /** Local-fallback seams; production reads the real home and config. */
   context?: () => GatewayClientContext;
   loadConfig?: typeof loadConfig;
@@ -42,7 +44,7 @@ function actionLines(body: Body, offlinePort: number | null): string[] {
 }
 
 function statusLines(status: GatewayClientStatus, offline: boolean): string[] {
-  const out = [`${status.label}: ${status.state}`];
+  const out = [`${status.label}: ${status.unifiedState ?? status.state}`];
   for (const file of status.files) out.push(`  ${file.exists ? "found  " : "missing"} ${file.role}: ${file.path}`);
   for (const override of status.overrides) out.push(`  warning (${override.source}): ${override.detail}`);
   for (const note of status.notes) out.push(`  ${note.text}`);
@@ -100,14 +102,13 @@ export async function runGatewayClientCommand(verb: GatewayClientVerb, id: Gatew
     if (model !== undefined && model.trim() === "") throw new CliUsageError("--model requires a non-empty value", usage);
     try {
       if (verb === "status") {
-        const { clients } = await runtimeRequest<{ clients: GatewayClientStatus[] }>("/api/gateway-clients", {}, deps);
+        const { clients } = await sendClientRequest<{ clients: GatewayClientStatus[] }>(gatewayClientsRequest(), deps);
         const mine = clients.find(client => client.id === id);
         if (!mine) throw new RuntimeApiError(`The proxy did not report ${id}.`, 404, null);
         printData(mine, wantsJson, statusLines(mine, false));
         return;
       }
-      const init: RequestInit = { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(verb === "connect" && model ? { model } : {}) };
-      const body = await runtimeRequest<Body>(`/api/gateway-clients/${id}/${verb}`, init, deps);
+      const body = await sendClientRequest<Body>(gatewayActionRequest(id, verb, model), deps, { headers: { "content-type": "application/json" } });
       printData(body, wantsJson, actionLines(body, null));
     } catch (error) {
       const refusal = refusalBody(error);

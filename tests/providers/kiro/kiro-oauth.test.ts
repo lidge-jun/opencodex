@@ -6,6 +6,9 @@ import { join } from "node:path";
 import { OAUTH_PROVIDERS, runLogin } from "../../../src/oauth";
 import { inspectKiroCliSqlite, kiroCliInstallGuidance, loginKiro, readKiroCliSqlite, refreshKiroToken, resolveKiroApiRegion, resolveKiroProfileArn, resolveKiroRegion, settleKiroLoginTransaction } from "../../../src/oauth/kiro";
 import { KIRO_BUILDER_ID_SERVICE_PROFILE_ARN } from "../../../src/adapters/kiro-constants";
+import { getAccountCredential, getAccountSet, saveCredential } from "../../../src/oauth/store";
+import type { OAuthCredentials } from "../../../src/oauth/types";
+import { refreshAccessToken } from "../../helpers/refresh-stored-account";
 import { removeTreeWithRetry } from "../../helpers/remove-tree";
 
 // Windows CI cold runners take 5-7s for the real SQLite create/inspect cycles here
@@ -19,6 +22,7 @@ const origEnvTok = process.env.KIRO_ACCESS_TOKEN;
 const origArn = process.env.KIRO_PROFILE_ARN;
 const origRegion = process.env.KIRO_REGION;
 const origApiRegion = process.env.KIRO_API_REGION;
+const origOpencodexHome = process.env.OPENCODEX_HOME;
 const origCredsFile = process.env.KIRO_CREDS_FILE;
 const origCredentialsFile = process.env.KIRO_CREDENTIALS_FILE;
 const origCliDbFile = process.env.KIRO_CLI_DB_FILE;
@@ -37,6 +41,7 @@ function silenceWarn(): ReturnType<typeof spyOn> {
 beforeEach(() => {
   tmp = mkdtempSync(join(tmpdir(), "kiro-oauth-"));
   process.env.HOME = tmp;
+  process.env.OPENCODEX_HOME = join(tmp, "ocx");
   // The native-store resolver is per-platform (issue #710), and on win32 it prefers
   // LOCALAPPDATA/USERPROFILE over HOME — so HOME alone no longer isolates a Windows runner from its
   // real profile. Point both at the temp dir for the duration of each test.
@@ -54,6 +59,8 @@ beforeEach(() => {
 });
 afterEach(() => {
   for (const warning of warnSpies.splice(0)) warning.mockRestore();
+  if (origOpencodexHome === undefined) delete process.env.OPENCODEX_HOME;
+  else process.env.OPENCODEX_HOME = origOpencodexHome;
   if (origHome === undefined) delete process.env.HOME;
   else process.env.HOME = origHome;
   if (origLocalAppData === undefined) delete process.env.LOCALAPPDATA;
@@ -160,6 +167,14 @@ function seedCustomTokenDb(path: string, rows: Array<[string, Record<string, unk
   db.run("CREATE TABLE auth_kv (key TEXT PRIMARY KEY, value TEXT)");
   for (const [key, value] of rows) db.run("INSERT INTO auth_kv (key, value) VALUES (?, ?)", [key, JSON.stringify(value)]);
   db.close();
+}
+
+/** Refresh a stored row the way requests do: its own token first, then the token of the Kiro CLI. */
+async function refreshStoredRow(credential: OAuthCredentials): Promise<OAuthCredentials> {
+  const { accountId: id } = (await saveCredential("kiro", credential))!;
+  const stored = getAccountCredential("kiro", id)!;
+  await refreshAccessToken("kiro", id, OAUTH_PROVIDERS.kiro!, stored);
+  return getAccountCredential("kiro", id)!;
 }
 
 describe("kiro oauth — import-first", () => {
@@ -496,7 +511,6 @@ describe("kiro oauth — import-first", () => {
       throw new Error("unexpected");
     };
     const bad = await loginKiro({}, { cliRunner: badRunner });
-    // Malformed ARN: login still succeeds for ungated models, but no ARN is borrowed.
     expect(bad.accountId).toBeUndefined();
     expect(bad.kiro?.profileArn).toBeUndefined();
   });
@@ -552,16 +566,11 @@ describe("kiro oauth — import-first", () => {
       throw new Error("unexpected");
     };
     const cred = await loginKiro({}, { cliRunner: runner });
-    // Account A's token must never carry account B's ARN.
     expect(cred.accountId).toBeUndefined();
     expect(cred.kiro?.profileArn).toBeUndefined();
   });
 
   test("the discarded whoami identity takes the email with it, not just the ARN (#993)", async () => {
-    // Review finding: asserting only that the ARN is absent also passes against
-    // pre-fix code, which ignored whoami's ARN entirely. The email is the part
-    // that pre-fix code WOULD have kept, so it is the assertion that actually
-    // proves the mismatch path clears the whole identity.
     const arnB = "arn:aws:codewhisperer:us-east-1:123456789012:profile/OTHER-ACCOUNT";
     seedKiroCliDb({ access_token: "aoa-accountA", refresh_token: "rt-accountA" });
     const runner = async (args: string[]) => {
@@ -1099,7 +1108,7 @@ describe("kiro oauth — import-first", () => {
       return new Response(JSON.stringify({ accessToken: "aoa-recovered", expiresIn: 60 }), { status: 200 });
     }) as typeof fetch;
 
-    const fresh = await refreshKiroToken("rt-stored-old", undefined, {
+    const fresh = await refreshStoredRow({
       access: "aoa-stored-old",
       refresh: "rt-stored-old",
       expires: 0,
@@ -1146,7 +1155,7 @@ describe("kiro oauth — import-first", () => {
       return new Response(JSON.stringify({ error: "invalid_grant" }), { status: 400 });
     }) as typeof fetch;
 
-    await expect(refreshKiroToken("rt-stored-old", undefined, {
+    await expect(refreshStoredRow({
       access: "aoa-stored-old",
       refresh: "rt-stored-old",
       expires: 0,

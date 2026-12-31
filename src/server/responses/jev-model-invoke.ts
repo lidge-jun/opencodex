@@ -1,6 +1,8 @@
 import { markInternalRequestBody } from "../request-decompress";
 import { runOutsideTurnReplay } from "../../lib/turn-replay-gate";
-import { readBoundedResponseBytes } from "../../lib/bounded-body";
+import { readBoundedResponseBody, readBoundedResponseBytes } from "../../lib/bounded-body";
+import { isProxyError } from "../../lib/client-error-body";
+import { DisabledProviderError, disabledProviderRefusalInBody } from "../../features/provider-kill-switch";
 import { hasResponseMediaType } from "../../lib/http-response-semantics";
 import { JevModelInvokeError, type JevModelInvoke, type JevModelInvokeResult } from "../../combos/jev-model-backend";
 import { JEV_MAX_REQUEST_BYTES, JEV_MAX_RESPONSE_BYTES } from "../../combos/jev";
@@ -98,11 +100,6 @@ function decodeSse(bytes: Uint8Array, includeUsage: boolean): JevModelInvokeResu
   return terminalResult({ ...completed, status: completed.status ?? "completed" }, deltaText, includeUsage);
 }
 
-/**
- * The answer is one short JSON object, so the decision turn carries its own output ceiling. It
- * bounds billed output (including reasoning) and gives the spend reservation a nonzero ceiling;
- * a truncated answer is malformed and fails open like any other bad reply.
- */
 export { JEV_MODEL_MAX_OUTPUT_TOKENS } from "../../combos/jev-model-request";
 
 /**
@@ -125,12 +122,6 @@ export function jevDecisionReasoningEffort(config: OcxConfig, model: string): st
   return rankable.reduce((lowest, effort) => (codexEffortRank(effort) < codexEffortRank(lowest) ? effort : lowest));
 }
 
-/**
- * Build the invoker that runs one decision prompt as an internal Responses turn through the
- * normal router. The decision request is its own logical request: a fresh turn lease and send
- * budget, a detached log context whose spend tracker is settled here, and no caller credential
- * or conversation header. It therefore runs on credentials configured on provider rows only.
- */
 export function createJevModelInvoker(context: JevModelInvokerContext): JevModelInvoke {
   const encoder = new TextEncoder();
   const serialize = (request: { model: string; instructions: string; input: string }) =>
@@ -179,6 +170,11 @@ export function createJevModelInvoker(context: JevModelInvokerContext): JevModel
         internalDecisionCall: true,
       }));
       if (!response.ok) {
+        if (isProxyError(response)) {
+          const { text } = await readBoundedResponseBody(response, { signal });
+          const refusal = disabledProviderRefusalInBody(text);
+          if (refusal) throw new DisabledProviderError(refusal);
+        }
         try { void response.body?.cancel().catch(() => undefined); } catch { /* best effort */ }
         throw new JevModelInvokeError("http", `decision model returned ${response.status}`);
       }

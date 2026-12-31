@@ -1,5 +1,5 @@
 import {
-  compressedBodyDecodeLimit,
+  compressedBodyReservation,
   MAX_DECOMPRESSED_BODY_BYTES,
   resolveInboundBodyLimitBytes,
 } from "./request-decompress";
@@ -147,17 +147,8 @@ function encodedBody(req: Request): boolean {
   return encoding !== undefined && encoding !== "" && encoding !== "identity";
 }
 
-/**
- * Own one raised-limit or encoded HTTP request from before body reading through response
- * EOF/error or settled cancellation. An encoded body joins the shared budget at every limit
- * (#3023): it reserves what it may decode to (`compressedBodyDecodeLimit` of its declared wire
- * bytes, or the whole limit without a declaration) before a byte is read, and the reader shrinks
- * that to the measured size, so the decoded bodies held at once stay within the budget however
- * small their wire bytes are. An identity body at the default limit is not gated, as before. Call only at the admitted HTTP boundary,
- * after auth/origin checks, not from readers or internal combo/translation hops.
- * pathname is the same canonical pathname used by the server's dispatcher.
- * The optional budget/wait override isolates lifecycle tests from the process-wide owner.
- */
+// Own one raised-limit or encoded HTTP request from before body reading through response EOF/error
+// or settled cancellation.
 export async function withRaisedInboundBodyAdmission(
   req: Request,
   pathname: string,
@@ -181,7 +172,7 @@ export async function withRaisedInboundBodyAdmission(
     // protocol-specific 413 win over temporary capacity refusal, unchanged.
     return work();
   }
-  const reservation = raised || !Number.isFinite(declaredBytes) ? maxBytes : compressedBodyDecodeLimit(declaredBytes, maxBytes);
+  const reservation = raised || !Number.isFinite(declaredBytes) ? maxBytes : compressedBodyReservation(declaredBytes, maxBytes);
   let lease;
   try {
     lease = await (options?.budget ?? inboundBodyBudget).acquire(reservation, req.signal, options?.maxWaitMs);
@@ -212,7 +203,6 @@ export async function withRaisedInboundBodyAdmission(
   }
 }
 
-/** Record a temporary refusal as this proxy's own and answer it for the receiving listener. */
 function ownedCapacityRefusal(
   refused: Response, req: Request, policy: RequestPolicyView,
   refusalLog?: WorkflowRefusalLog, mapRefusal?: (response: Response) => Response,
@@ -228,10 +218,6 @@ function ownedCapacityRefusal(
   return withCors(mapRefusal ? mapRefusal(refused) : refused, req, policy);
 }
 
-/**
- * The answer when a request was read but does not fit beside the other large ones. Those can run for
- * minutes and a client repeats only a limited number of times, so it is asked to wait longer.
- */
 export function requestContainerCapacityResponse(
   error: Error, req: Request, policy: RequestPolicyView,
   refusalLog?: WorkflowRefusalLog, mapRefusal?: (response: Response) => Response,

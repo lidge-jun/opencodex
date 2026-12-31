@@ -7,12 +7,12 @@ const MAX_DISPATCHER_BYTES = 64 * 1024;
 const MAX_DISPATCHER_DEPTH = 4;
 
 /** Thrown by the default reader when a dispatcher is larger than the inspection bound. */
-export class DispatcherTooLargeError extends Error {}
+class DispatcherTooLargeError extends Error {}
 
 /** Returns a dispatcher's full text; throws when it cannot be read completely. */
 export type ReadDispatcherFn = (path: string) => string;
 
-export type BatchDispatcherVerdict =
+type BatchDispatcherVerdict =
   | { preservesEmptyArguments: true }
   | { preservesEmptyArguments: false; reason: "powershell_hop" | "unreadable" | "incomplete" | "indirect_launch" };
 
@@ -48,10 +48,8 @@ function unquote(token: string): string {
   return token.replace(/^"|"$/g, "");
 }
 
-/**
- * Resolve a referenced batch file to a literal path: relative to this dispatcher through `%~dp0`,
- * or already absolute. Anything still carrying a variable cannot be verified.
- */
+// Resolve a referenced batch file to a literal path: relative to this dispatcher through `%~dp0`, or
+// already absolute.
 function resolveReference(reference: string, dispatcher: string): string | undefined {
   const pathApi = dispatcher.includes("\\") ? win32 : posix;
   const expanded = /^%~dp0/i.test(reference)
@@ -81,19 +79,9 @@ function inspectLine(line: string, dispatcher: string): LineVerdict {
 }
 
 /**
- * Can this .cmd/.bat dispatcher deliver an empty-string argument to the CLI it launches?
- *
- * cmd.exe hands "" to the batch file intact, and a dispatcher that forwards %* straight to a
- * native image or to node (the npm cmd-shim layout) delivers it as an empty argv entry. A
- * dispatcher that forwards through "powershell -File ... %*" does not: the PowerShell hop drops
- * the empty values, so --setting-sources "" --max-turns 1 arrives as
- * --setting-sources --max-turns 1 (#7518).
- *
- * The bytes of the dispatcher about to be run are the evidence; nothing is guessed from install
- * paths. A positive verdict needs the whole chain inspected: every file read completely, and every
- * hop to another batch file resolved to a literal path and inspected in turn, up to
- * `MAX_DISPATCHER_DEPTH` files. An unreadable or oversized file, a hop through a variable, or a chain
- * deeper than the bound proves nothing and is refused.
+ * Can this .cmd/.bat dispatcher deliver an empty-string argument to the CLI it launches? A dispatcher
+ * that forwards through "powershell -File ... %*" does not: the PowerShell hop drops the empty
+ * values, so --setting-sources "" --max-turns 1 arrives as --setting-sources --max-turns 1.
  */
 export function inspectBatchDispatcher(path: string, read: ReadDispatcherFn = readWholeDispatcher): BatchDispatcherVerdict {
   const seen = new Set<string>();

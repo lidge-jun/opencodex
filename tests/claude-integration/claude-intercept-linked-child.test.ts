@@ -71,7 +71,7 @@ test("resolveChildInterceptRoute sends routed models over link and keeps native 
   })).toEqual({ kind: "link", rewrittenModel: "deepseek/deepseek-chat" });
 });
 
-test("startLinkedChildClaudeIntercept relays routed calls over Link and passes native Claude calls directly to upstream", async () => {
+test.each([10100, 65475])("linked Child keeps routed and native calls separate on public port %i", async publicPort => {
   const root = mkdtempSync(join(tmpdir(), "ocx-child-intercept-"));
   tempDirs.push(root);
   const previousClaude = process.env.CLAUDE_CONFIG_DIR;
@@ -97,17 +97,18 @@ test("startLinkedChildClaudeIntercept relays routed calls over Link and passes n
   });
 
   const config = linkedChildConfig({
+    port: publicPort,
     claudeCode: {
       enabled: true,
       cliFirstParty: true,
       desktopMode: "gateway",
-      intercept: { modelMap: { "claude-sonnet-4-6": "xai/grok-4.7" } },
+      intercept: { ...(publicPort === 65475 ? { port: 17421 } : {}), modelMap: { "claude-sonnet-4-6": "xai/grok-4.7" } },
     },
   });
 
   const handle = await startLinkedChildClaudeIntercept({
     config,
-    publicPort: 10100,
+    publicPort,
     configDir: root,
     platform: "linux",
     hostEnv: {},
@@ -138,6 +139,8 @@ test("startLinkedChildClaudeIntercept relays routed calls over Link and passes n
 
   try {
     expect(handle).not.toBeNull();
+    // A settings refresh can remove the next start's port without stopping the current pair.
+    if (publicPort === 65475) delete config.claudeCode!.intercept!.port;
     const token = readClaudeInterceptProxyToken(root);
     expect(token).not.toBeNull();
     const caPem = await Bun.file(handle!.caCertPath).text();
@@ -200,6 +203,7 @@ test("startLinkedChildClaudeIntercept relays routed calls over Link and passes n
     ]);
 
     // 4) applyDesktopFirstParty & inspectDesktopFirstParty work on linked Child config.
+    if (publicPort === 65475) config.claudeCode!.intercept!.port = handle!.proxyPort;
     const applied = applyDesktopFirstParty(config, { opencodexConfigDir: root, claudeConfigDir: join(root, "claude") });
     expect(applied.ok).toBe(true);
     const inspected = inspectDesktopFirstParty(config, { opencodexConfigDir: root, claudeConfigDir: join(root, "claude") });

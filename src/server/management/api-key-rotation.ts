@@ -1,9 +1,9 @@
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { OcxConfig } from "../../types";
 
-export const API_KEY_ROTATION_TTL_MS = 10 * 60_000;
+const API_KEY_ROTATION_TTL_MS = 10 * 60_000;
 
-export type ApiKeyRotationStart = {
+type ApiKeyRotationStart = {
   id: string;
   name: string;
   key: string;
@@ -17,6 +17,10 @@ function equalOpaqueId(left: string, right: string): boolean {
   const a = encoder.encode(left);
   const b = encoder.encode(right);
   return a.length === b.length && timingSafeEqual(a, b);
+}
+
+export function hasExpiredApiKeyRotation(config: OcxConfig, now = Date.now()): boolean {
+  return (config.apiKeys ?? []).some(entry => entry.pendingRotation && Date.parse(entry.pendingRotation.expiresAt) <= now);
 }
 
 export function removeExpiredApiKeyRotations(config: OcxConfig, now = Date.now()): boolean {

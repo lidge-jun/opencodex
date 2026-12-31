@@ -41,6 +41,23 @@ pub fn generate_csprng_hex_token() -> io::Result<String> {
     Ok(out)
 }
 
+/// A random version 4 UUID from the OS CSPRNG, written like `crypto.randomUUID()`.
+pub fn generate_uuid_v4() -> io::Result<String> {
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes)
+        .map_err(|err| io::Error::other(format!("OS CSPRNG failure: {err}")))?;
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    let mut out = String::with_capacity(36);
+    for (i, b) in bytes.iter().enumerate() {
+        if matches!(i, 4 | 6 | 8 | 10) {
+            out.push('-');
+        }
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    Ok(out)
+}
+
 /// CR#10: Ensure an admin token can be carried unchanged in HTTP headers
 /// (`Authorization: Bearer <token>` and `x-opencodex-api-key: <token>`).
 pub fn validate_header_token(trimmed: &str) -> io::Result<()> {
@@ -392,8 +409,18 @@ mod tests {
             resolve_loopback_bind_ip("[::1]").unwrap(),
             IpAddr::V6(Ipv6Addr::LOCALHOST)
         );
-        for bad in ["0.0.0.0", "::", "192.168.1.5", "10.0.0.1", "example.com", ""] {
-            assert!(resolve_loopback_bind_ip(bad).is_err(), "should reject {bad}");
+        for bad in [
+            "0.0.0.0",
+            "::",
+            "192.168.1.5",
+            "10.0.0.1",
+            "example.com",
+            "",
+        ] {
+            assert!(
+                resolve_loopback_bind_ip(bad).is_err(),
+                "should reject {bad}"
+            );
         }
     }
 
@@ -456,7 +483,9 @@ mod tests {
         assert!(!is_loopback_origin_header("null"));
 
         assert!(is_json_content_type(Some("application/json")));
-        assert!(is_json_content_type(Some("application/json; charset=utf-8")));
+        assert!(is_json_content_type(Some(
+            "application/json; charset=utf-8"
+        )));
         assert!(!is_json_content_type(Some("text/plain")));
         assert!(!is_json_content_type(None));
     }

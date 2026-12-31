@@ -24,7 +24,7 @@ export type StopServiceOutcome =
   | "state-unknown"
   | "error";
 
-export type StopProxyOutcome =
+type StopProxyOutcome =
   | "stopped"
   | "stopped-orphan"
   | "not-running"
@@ -34,7 +34,7 @@ export type StopProxyOutcome =
   | "respawned"
   | "unknown";
 
-export type StopSharedTeardownOutcome =
+type StopSharedTeardownOutcome =
   | "restored"
   | "performed-by-proxy"
   | "refused"
@@ -47,13 +47,43 @@ export type StopSharedTeardownOutcome =
  */
 export type StopServiceReason = "access-denied" | "evidence-unreadable" | "unbound-wrapper" | "unverified-budget";
 
-/** Additive stop-settlement evidence for updater recovery (#9273). */
-export type StopSettlementOwnership = "verified" | "unknown";
-export type StopSettlementManager = "settled" | "unsettled" | "unknown";
-export type StopSettlementTeardown = "certified" | "outstanding" | "unknown";
-export type StopSettlementEndpoint = "dead" | "live" | "foreign" | "unknown";
+/** Closed per-substep identifiers for shared client teardown failures (#9674). */
+type StopSharedTeardownStep =
+  | "link-file-routing"
+  | "codex-ownership"
+  | "codex-config"
+  | "codex-catalog"
+  | "codex-restore"
+  | "grok-config";
 
-export interface StopSettlement {
+/** Closed privacy-safe failure classification for a shared teardown substep (#9674). */
+export type StopSharedTeardownReason =
+  | "locked"
+  | "busy"
+  | "content-changed"
+  | "unverified-journal"
+  | "profile-restore-failed"
+  | "unsafe"
+  | "ownership-refused"
+  | "orphaned-marker"
+  | "link-receipt-remains"
+  | "io-error"
+  | "failed";
+
+/** Additive (#9674): structured per-substep diagnostic when shared teardown fails. */
+export interface StopSharedTeardownFailure {
+  step: StopSharedTeardownStep;
+  reason: StopSharedTeardownReason;
+  retryable?: boolean;
+}
+
+/** Additive stop-settlement evidence for updater recovery (#9273). */
+type StopSettlementOwnership = "verified" | "unknown";
+type StopSettlementManager = "settled" | "unsettled" | "unknown";
+type StopSettlementTeardown = "certified" | "outstanding" | "unknown";
+type StopSettlementEndpoint = "dead" | "live" | "foreign" | "unknown";
+
+interface StopSettlement {
   version: 1;
   ownership: StopSettlementOwnership;
   manager: StopSettlementManager;
@@ -62,7 +92,7 @@ export interface StopSettlement {
 }
 
 /** Windows checked-stop facts recorded where their evidence is known. */
-export interface StopSettlementEvidence {
+interface StopSettlementEvidence {
   ownership: StopSettlementOwnership;
   manager: StopSettlementManager;
   endpoint: StopSettlementEndpoint;
@@ -90,10 +120,12 @@ export interface StopRunRecord {
   settlementEvidence?: StopSettlementEvidence;
   /** Any teardown obligation is still in the home after the stop, quarantined receipts included. */
   teardownObligationsRemain?: boolean;
+  /** Additive (#9674): per-substep failure diagnostics when shared teardown failed. */
+  sharedTeardownFailures?: StopSharedTeardownFailure[];
 }
 
 /** The internal booleans that already pick the process exit code. */
-export interface StopRunSignals {
+interface StopRunSignals {
   failed: boolean;
   historyOnly: boolean;
   historyDeferred: boolean;
@@ -129,6 +161,12 @@ export interface StopSummaryJson {
    * receipts included, is still in the home. An update may continue only past a proven `false`.
    */
   teardownOutstanding?: boolean;
+  /**
+   * Additive (#9674), present only when `sharedTeardown === "failed"` and at least one substep
+   * failure was classified: closed per-substep diagnostics so callers see which teardown surface
+   * failed without scraping stderr.
+   */
+  sharedTeardownFailures?: StopSharedTeardownFailure[];
 }
 
 /** What handleStop returns: the pre-existing boolean plus the structured twin. */
@@ -164,7 +202,14 @@ function stopMessage(record: StopRunRecord, signals: StopRunSignals, outcome: St
   if (record.service === "state-unknown") return record.serviceStopMessage ?? "The service manager state could not be read.";
   if (record.service === "error") return "Stopping the installed service failed.";
   if (record.inheritedTeardownBlocks) return "An earlier stop left an outstanding shared teardown that could not be confirmed.";
-  if (record.sharedTeardown === "failed") return "The shared teardown failed; client configuration may still point at the stopped proxy.";
+  if (record.sharedTeardown === "failed") {
+    const failures = record.sharedTeardownFailures;
+    if (failures && failures.length > 0) {
+      const detail = failures.map(entry => `${entry.step}: ${entry.reason}`).join(", ");
+      return `The shared teardown failed (${detail}); client configuration may still point at the stopped proxy.`;
+    }
+    return "The shared teardown failed; client configuration may still point at the stopped proxy.";
+  }
   if (record.receiptClearFailed) return "The shared teardown finished, but its receipt could not be removed.";
   if (record.sharedTeardown === "refused") return "The shared teardown was refused before it changed anything; it is still owed.";
   if (signals.historyOnly) return "The proxy stopped; Codex history cleanup did not complete.";
@@ -219,6 +264,11 @@ function stopSettlement(record: StopRunRecord): StopSettlement | undefined {
 export function summarizeStopRun(record: StopRunRecord, signals: StopRunSignals): StopSummaryJson {
   const outcome = stopOutcome(record, signals);
   const settlement = stopSettlement(record);
+  const sharedTeardownFailures = record.sharedTeardown === "failed"
+    && record.sharedTeardownFailures
+    && record.sharedTeardownFailures.length > 0
+    ? record.sharedTeardownFailures
+    : undefined;
   return {
     schema: STOP_SUMMARY_SCHEMA,
     ok: signals.exitCode === 0,
@@ -233,6 +283,7 @@ export function summarizeStopRun(record: StopRunRecord, signals: StopRunSignals)
     ...(settlement ? { settlement } : {}),
     ...(outcome === "history-incomplete" && typeof record.teardownObligationsRemain === "boolean"
       ? { teardownOutstanding: record.teardownObligationsRemain } : {}),
+    ...(sharedTeardownFailures ? { sharedTeardownFailures } : {}),
   };
 }
 

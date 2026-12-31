@@ -3,7 +3,7 @@ title: Intégrations
 description: Connectez opencodex à OpenCode, Pi, OMP, Hermes, OpenClaw, Kimi Code, gjc, DeepSeek Harness, MiniMax Code, ZCode, Prime Agent, Aside, Raycast, omo, Cline CLI, Kilo, Command Code et Factory Droid depuis le tableau de bord — un commutateur par client, avec une sauvegarde avant chaque écriture.
 ---
 
-L'onglet **Connexion** écrit le bloc fournisseur d'opencodex dans le fichier de configuration du client,
+L'onglet **Routage** écrit le bloc fournisseur d'opencodex dans le fichier de configuration du client,
 puis peut le retirer. Dix-huit clients fonctionnent ainsi, chacun avec son propre commutateur :
 
 Sous Windows, une surcharge exigeant un chemin absolu doit inclure une lettre de lecteur (`C:\Users\me\client`) ou un partage UNC (`\\server\share\client`). Les formes `\Users\me\client` et `/client/config`, dépendantes du lecteur courant, sont refusées. Les sélecteurs documentés comme acceptant `~` le développent depuis le répertoire personnel effectif ; Gentle Shell ne développe pas `~`.
@@ -17,8 +17,8 @@ Sous Windows, une surcharge exigeant un chemin absolu doit inclure une lettre de
 | OpenClaw | `~/.openclaw/openclaw.json` | JSON5 | immédiatement, sur une passerelle en cours d'exécution | `OPENCODEX_OPENCLAW_API_KEY` |
 | Kimi Code | `~/.kimi-code/config.toml` | TOML | au redémarrage ou avec `/reload` | valeur fictive de bouclage |
 | gjc | `~/.gjc/agent/models.yml` | YAML | dans les nouvelles sessions ou à l'ouverture de `/model` |non-secret loopback placeholder |
-| DeepSeek Harness (DSH) | `$DSH_HOME/profiles/desktop/cordis.patch.yml` (`~/.dsh/profiles/desktop/cordis.patch.yml` par défaut) ; `$DSH_HOME/settings.yaml` tant que DSH Desktop n’a pas créé ce profil | YAML | rechargement à chaud | jeton porteur fictif et non secret pour le bouclage |
-| DeepSeek Harness TUI (DSH TUI) | `$DSH_HOME/profiles/dsh-tui/cordis.patch.yml` (`~/.dsh/profiles/dsh-tui/cordis.patch.yml` par défaut) ; `$DSH_HOME/settings.yaml` uniquement lorsqu’aucun profil DSH n’existe | YAML | rechargement à chaud | jeton porteur fictif et non secret pour le bouclage |
+| DeepSeek Harness Desktop (`dsh`) | `$DSH_HOME/profiles/desktop/cordis.patch.yml` (`~/.dsh/profiles/desktop/cordis.patch.yml` par défaut) | YAML | rechargement à chaud | jeton porteur fictif et non secret pour le bouclage |
+| DeepSeek Harness TUI (`dsh-tui`) | `$DSH_HOME/profiles/dsh-tui/cordis.patch.yml` (`~/.dsh/profiles/dsh-tui/cordis.patch.yml` par défaut) | YAML | rechargement à chaud | jeton porteur fictif et non secret pour le bouclage |
 | MiniMax Code | `~/.minimax/config.yaml` | YAML | dans les nouvelles sessions ou après l’ouverture du sélecteur de modèles | valeur fictive de bouclage |
 | Prime Agent | `~/.prime/agent/models.json` | JSON | dans les nouvelles sessions | valeur fictive de bouclage |
 | ZCode | `~/.zcode/v2/provider_config.json` (schemaVersion 1) ; repli historique : `~/.zcode/v2/config.json` | JSON | au redémarrage | valeur fictive de bouclage |
@@ -29,10 +29,21 @@ Sous Windows, une surcharge exigeant un chemin absolu doit inclure une lettre de
 | Kilo | premier fichier existant parmi `kilo.jsonc`, `kilo.json`, `opencode.jsonc`, `opencode.json` ou `config.json` sous `~/.config/kilo` (`XDG_CONFIG_HOME` déplace ce répertoire ; `kilo.jsonc` est créé si aucun n'existe) | JSONC | nouvelles sessions | `OPENCODEX_KILO_API_KEY` |
 | Command Code | `~/.commandcode/providers.json` (sous Windows avec le répertoire personnel par défaut : utiliser `HOME ?? USERPROFILE` uniquement si la valeur n’est ni vide ni composée uniquement d’espaces et désigne un chemin absolu Windows, sinon `homedir()` ; un répertoire personnel fourni séparément est conservé ; ajouter `.commandcode\providers.json`) | JSON | au prochain lancement de Command Code | aucun — boucle locale sans clé (`apiKey: false`) ; l’application de bureau exige sa propre connexion et opencodex n’écrit jamais `auth.json` |
 | Factory Droid | `~/.factory/settings.json` (`%USERPROFILE%\.factory\settings.json` sous Windows) | JSON | dès la détection du fichier | boucle locale sans clé |
+| [Gemini CLI](/guides/integrations/#gemini-cli) | `~/.gemini/.env` + `settings.json` (`GEMINI_CLI_HOME`) | dotenv + JSON | au prochain lancement | valeur fictive de boucle locale, ou la clé déjà présente |
 
 Les modèles GJC dotés d'une échelle d'effort de raisonnement prise en charge exportent `reasoning: true`, `thinking.levels` et `compat.supportsReasoningEffort`, afin que GJC propose le choix de l'effort. Les modèles Codex natifs reçoivent leur échelle standard même si le catalogue l'omet. Ces champs sont absents sans échelle connue ; `none` n'envoie pas d'effort et `ultra` devient `max` sur le réseau. Actualisez l'intégration pour mettre à jour ces options.
 
-La prise en charge gérée de DSH exige au minimum **DSH 0.1.0-rc.6**. Avec **DSH 0.1.7 et versions ultérieures**, DSH lit les routes dans le patch du profil Desktop, `$DSH_HOME/profiles/desktop/cordis.patch.yml` pour l’intégration `dsh`, et dans `$DSH_HOME/profiles/dsh-tui/cordis.patch.yml` pour l’intégration TUI `dsh-tui`, qu’il recharge à chaud. Lorsque le profil et son patch existent, OpenCodex y écrit uniquement `[id=llm-pi-ai].config.providers.opencodex`. Si `$DSH_HOME/profiles/desktop/package.json` ou `$DSH_HOME/profiles/dsh-tui/package.json` existe mais que son `cordis.patch.yml` manque, Appliquer refuse : créez `cordis.patch.yml` contenant `[]` (le patch vide que DSH écrit pour un nouveau profil), puis activez à nouveau l’intégration. Si un autre profil DSH existe mais que le profil TUI n’a pas encore été créé, lancez DSH TUI une fois pour qu’il crée son profil avant d’activer l’intégration. L’intégration TUI n’utilise `llm-pi-ai.providers.opencodex` dans `$DSH_HOME/settings.yaml` que lorsqu’aucun profil DSH n’existe (l’intégration Desktop conserve son repli jusqu’à la création du profil Desktop). Lorsque les deux intégrations utilisent `settings.yaml` comme repli, elles partagent un même bloc `opencodex` et une seule peut le posséder à la fois ; l’autre signale un conflit jusqu’à ce que cette intégration soit désactivée. Si OpenCodex possède un bloc dans `settings.yaml` et que le patch de profil correspondant apparaît ensuite, il conserve la cible héritée et Appliquer refuse avec `superseded_store` ; désactivez l’intégration pour retirer le bloc hérité, puis activez-la à nouveau pour écrire le patch de profil. **Appliquer** et **Actualiser** remplacent ce fragment, **Désactiver** ne supprime que ce fragment, et **Restaurer** rétablit un instantané enregistré. Ces opérations ne changent ni le modèle par défaut de l’utilisateur ni le fournisseur natif `deepseek-official`. L’intégration DSH gérée est actuellement limitée au bouclage et n’écrit jamais de véritable identifiant.
+**DeepSeek Harness (DSH)**
+
+Les intégrations nécessitent **DSH 0.1.0-rc.6** ou une version ultérieure. Choisissez `dsh` pour Desktop ou `dsh-tui` pour la TUI. Depuis la version 0.1.7, DSH recharge à chaud `[id=llm-pi-ai].config.providers.opencodex` depuis le fichier `cordis.patch.yml` de chaque profil. Vous pouvez activer et actualiser les deux profils séparément.
+
+Si le patch manque, Desktop recherche `profiles/desktop/package.json` sous `$DSH_HOME`. La TUI recherche ce fichier ainsi que `profiles/dsh-tui/package.json`. La présence d’un seul des fichiers recherchés bloque l’action **Appliquer**. Lancez une fois l’application concernée. Si le patch manque toujours, créez dans ce profil un fichier `cordis.patch.yml` contenant `[]`.
+
+En l’absence des manifestes recherchés, l’intégration peut utiliser `llm-pi-ai.providers.opencodex` dans `$DSH_HOME/settings.yaml`. Si les deux manifestes et le patch de la TUI manquent, le patch Desktop seul n’empêche pas ce repli. Une seule intégration à la fois peut gérer le bloc commun. Si l’autre intégration cible ce bloc, elle signale un conflit (`conflict`).
+
+Si le patch apparaît alors que l’intégration gère encore le bloc de `settings.yaml`, **Appliquer** renvoie `superseded_store`. Désactivez l’intégration propriétaire. N’activez le profil qu’après la suppression effective du bloc. En cas de `conflict` ou de `unsafe`, arrêtez-vous et vérifiez le fichier indiqué. Si DSH a déjà importé le bloc dans le profil, examinez l’entrée avant d’en prendre le contrôle.
+
+**Appliquer** et **Actualiser** remplacent uniquement le fournisseur géré. **Restaurer** rétablit un instantané enregistré. Ces opérations ne changent ni le modèle par défaut ni le fournisseur natif `deepseek-official`. Les deux intégrations sont limitées au bouclage et n’écrivent jamais de véritables identifiants.
 
 MiniMax Code recherche d’abord `MINIMAX_DATA_DIR`, puis `MAVIS_DATA_DIR`, avant de se rabattre sur
 `~/.minimax`. Son bloc géré ne possède que `custom_provider.opencodex`. Il ne modifie ni `defaultModel`, ni
@@ -44,7 +55,7 @@ qui appartient à la session MCode, est préservé.
 
 Raycast a deux prérequis. Les fournisseurs personnalisés (Custom Providers) sont une fonctionnalité
 **Raycast Pro** : avec un forfait gratuit, le fichier est tout de même écrit, mais
-`ocx integration client status --client raycast` et la page **Connexion** signalent un avertissement,
+`ocx integration client status --client raycast` et la page **Routage** signalent un avertissement,
 car Raycast ne le lira pas. Et Raycast ne crée son dossier `ai` que lorsque vous ouvrez une fois
 Raycast → Settings → AI → **Reveal Providers Config** ; opencodex utilise ce dossier comme signal
 d'installation et indique que le client n'est pas installé tant qu'il n'existe pas. Raycast lit
@@ -101,6 +112,19 @@ opencodex lit ces variables dans son propre environnement. Si votre passerelle u
 dossier personnel déplacé, lancez opencodex avec les mêmes variables ; sinon, il suivra correctement une
 autre installation.
 
+## Orca
+
+Sous Windows x64, si vous lancez OpenCodex depuis npm ou les sources, ouvrez **Orca** dans la page de routage ou utilisez sa carte à côté de Codex. Terminez vos tâches et quittez complètement Orca. Réglez le proxy et cliquez sur **Ouvrir Orca**. Le réglage s’applique à la prochaine ouverture par ce bouton. Les sessions en cours continuent.
+
+Au lancement d’Orca depuis ce bouton, OpenCodex utilise son propre moteur Bun pour créer un exécutable privé dans `<OPENCODEX_HOME>/orca-launcher/`. Prévoyez environ 350 Mo d’espace libre pour le remplacement. La version autonome compilée partage le routage de Codex.
+
+Sélectionnez l’ordinateur local dans le menu d’utilisation. Chaque ordinateur distant affiche sa propre consommation.
+
+- **Activé**, le proxy achemine les discussions Codex intégrées via OpenCodex. Le compte par défaut affiche l’utilisation globale de GPT pondérée par capacité sur cinq heures ou une semaine si les données sont récentes. À défaut, la valeur du compte est conservée. Il n’y a pas de réinitialisation commune. Le forfait, les crédits de réinitialisation et les restrictions restent propres au compte.
+- **Désactivé**, Orca se connecte directement à ChatGPT et affiche l’utilisation du compte par défaut, même si le routage de Codex est activé.
+
+Ce mode nécessite le tableau de bord local autonome, les installations standard par utilisateur d’Orca et de Codex via npm et le fournisseur ChatGPT par défaut. Une ouverture normale utilise le [dossier Codex](/fr/guides/codex-integration/) choisi par Orca. **Partagé avec Codex** indique que le lanceur est indisponible. Les fichiers Orca, les raccourcis et les réglages globaux restent intacts. Les hôtes distants, WSL et les fournisseurs personnalisés ne sont pas pris en charge. Les requêtes identifiées comme provenant d’Orca apparaissent dans l’utilisation et les journaux.
+
 ## Les cinq autres surfaces ne sont pas des commutateurs
 
 **Clés API** gère les propres identifiants d'opencodex et n'est donc pas un client. **Codex CLI** est relié
@@ -123,21 +147,40 @@ toujours récupérable :
 
 La désactivation ne supprime que les entrées enregistrées par opencodex comme lui appartenant. Si votre
 fichier a changé après l'écriture, le comportement dépend de l'intégrité de ces entrées et du format du
-fichier. Pour les configurations JSON strictes (OpenCode et Pi), une modification **à côté** du bloc géré —
+fichier. Pour les configurations JSON strictes (comme Pi), une modification **à côté** du bloc géré —
 par exemple l'ajout d'un serveur MCP ou de votre propre fournisseur — affiche **Mise à jour nécessaire** :
 l'actualisation fusionne les changements autour de vos entrées et les conserve, même si le formatage peut
 être normalisé. Font exception les valeurs que JSON ne peut pas réécrire exactement : un nombre non fini
 comme `1e999`, un nombre qu'une réécriture arrondirait (un très grand entier ou une valeur si petite qu'elle
 deviendrait zéro), `-0`, une même clé écrite deux fois dans un objet ou une imbrication de plus de 1000
 niveaux. Dans ces cas, le commutateur est verrouillé afin que rien ne soit modifié ou supprimé silencieusement.
-**OMP, DSH, Hermes et Kimi Code** ne sont pas affectés non plus par les modifications voisines, mais pour une autre raison : leurs outils
+**OpenCode, OpenClaw, OMP, DSH, Hermes, Kimi Code et Gemini CLI** ne sont pas affectés non plus par les modifications voisines, mais pour une autre raison : leurs outils
 d'écriture ne modifient, octet par octet, que leurs propres plages gérées ; le reste du fichier
-n'est jamais réécrit. Pour les autres formats susceptibles de contenir des commentaires (OpenClaw,
-gjc, MiniMax Code et Raycast — documents YAML et JSON5 réécrits en entier), ou lorsque les propres entrées
+n'est jamais réécrit. Pour les autres formats susceptibles de contenir des commentaires (gjc,
+MiniMax Code et Raycast — documents YAML réécrits en entier), ou lorsque les propres entrées
 d'opencodex ont été modifiées, le commutateur se verrouille et la désactivation est refusée plutôt que de
 deviner quelles modifications vous appartiennent.
 
+Gemini CLI fait exception. Même si vous modifiez l'un des trois réglages pendant la connexion, vous pouvez désactiver le commutateur : votre réglage est conservé et seules les autres entrées d'opencodex sont retirées. Lancez-le avec `gemini -m <provider>/<model>`. Dans un projet qui a son propre `.env`, ou dans un dossier auquel Gemini CLI ne fait pas confiance, cette connexion n'est pas utilisée. La configuration et les limites sont décrites dans la [section Gemini CLI en anglais](/guides/integrations/#gemini-cli).
+
 Exception pour Hermes : l'ajout de `session_affinity_header: session-id` seul dans un bloc déjà géré peut être adopté via **Apply** ; toute autre modification d'un champ géré reste un conflit. Jusqu'à cette application, l'actualisation automatique de la liste des modèles est également suspendue. Le réglage concerne tous les modèles du provider et nécessite une version de Hermes qui le prend en charge ; il ne garantit aucun taux de succès du cache. Voir le [guide de mise à niveau en anglais](/guides/integrations/#hermes-session-affinity).
+
+<a id="interrupted-changes"></a>
+
+## Modifications interrompues
+
+Si opencodex est arrêté de force ou si la machine perd l'alimentation pendant la modification de la configuration d'un client, une trace de cette modification reste dans le dossier `integrations` du répertoire de configuration d'opencodex. Le prochain `ocx start`, la prochaine modification de ce client ou `ocx uninstall` s'en sert pour terminer ou annuler la modification. Vos propres modifications faites entre-temps dans le fichier sont conservées.
+
+`ocx uninstall` s'arrête avant de supprimer le répertoire de configuration d'opencodex lorsqu'une telle modification ne peut pas être réglée, car cette trace peut être la seule preuve qu'un bloc du fichier du client vient d'opencodex. Le service et le proxy peuvent déjà être arrêtés et supprimés à ce stade. Le message indique le client, la raison et, si nécessaire, le fichier de trace.
+
+| Raison dans le message | Que faire |
+| --- | --- |
+| Le répertoire du client est absent (**is missing**) | Reconnectez le disque ou restaurez le répertoire, puis relancez `ocx uninstall`. Si le client a définitivement disparu, supprimez le fichier de trace indiqué dans le message et relancez la commande. Si le répertoire réapparaît ensuite, vous devrez en retirer vous-même le bloc opencodex. |
+| Une version plus récente l'a écrite (**a newer opencodex version wrote it**) | Installez cette version ou une version ultérieure et lancez `ocx uninstall` avec elle. Ne supprimez pas le fichier de trace : une version plus ancienne ne peut pas savoir ce que la modification a fait. |
+| La configuration actuelle ne désigne pas ce fichier (**is not a file this configuration names**) | Définissez de nouveau la variable utilisée pour la modification, par exemple `CLINE_DIR` ou `OPENCODE_CONFIG`, ou rendez le répertoire accessible en écriture. Relancez ensuite `ocx uninstall`. |
+| `integration_mutation_busy` | Un autre processus modifie le client. Attendez qu'il ait terminé, puis relancez `ocx uninstall`. |
+
+Un fichier de trace contient des copies de la configuration du client et peut contenir des identifiants : ne le partagez pas. Un fichier de trace endommagé est conservé à côté des autres avec `.corrupt` à la fin de son nom et ne bloque rien. Cline fait exception, car sa modification porte sur deux fichiers : une trace endommagée, ou une modification de l'un des fichiers après l'interruption, arrête la désinstallation. Fermez Cline et suivez le message.
 
 ## Prévisualiser et confirmer les modifications
 
@@ -163,8 +206,8 @@ remplace depuis la page de ce profil.
 ## À quoi s'attendre, en toute transparence
 
 **Le formatage n'est généralement pas préservé.** L'application analyse une configuration avant de la
-réécrire ; JSON et JSON5 peuvent donc être reformatés, et les commentaires JSON5 sont perdus.
-OMP, DSH, Hermes et Kimi Code font exception. Les outils d’écriture YAML d’OMP, de Hermes et de DSH ne modifient que le fragment géré. Pour OMP et Hermes, il s’agit de `providers.opencodex` ; pour DSH, de `[id=llm-pi-ai].config.providers.opencodex` dans le patch de profil de l’application (Desktop ou TUI), ou de `llm-pi-ai.providers.opencodex` dans `settings.yaml` lorsque l’intégration utilise le repli hérité. Ils préservent octet par octet les commentaires et le formatage des fournisseurs sans rapport. Si la plage source exacte ne peut pas être identifiée de manière
+réécrire ; JSON peut donc être reformaté.
+OpenCode, OpenClaw, OMP, DSH, Hermes, Kimi Code et Gemini CLI font exception. Pour OpenCode, OpenClaw et Gemini CLI, seules les entrées gérées par opencodex changent ; les commentaires et l'ordre des clés sont conservés. Les outils d’écriture YAML d’OMP, de Hermes et de DSH ne modifient que le fragment géré. Pour OMP et Hermes, il s’agit de `providers.opencodex` ; pour DSH, de `[id=llm-pi-ai].config.providers.opencodex` dans le patch du profil choisi ou de `llm-pi-ai.providers.opencodex` dans l’ancien fichier `settings.yaml`. Ils préservent octet par octet les commentaires et le formatage des fournisseurs sans rapport. Si la plage source exacte ne peut pas être identifiée de manière
 sûre, l'opération est refusée. L'outil d'écriture de Kimi Code ne remplace que ses propres tables `[providers.opencodex]` et `[models."opencodex/…"]` dans `config.toml`, conserve les commentaires et les tables `[[hooks]]`, et refuse si ces tables sont écrites autrement. Pour les autres clients, utilisez **Restaurer** lorsque vous avez besoin des
 octets précédents du fichier : l'instantané en est une copie exacte, sauf pour GitHub Copilot Desktop App : son Annuler ne restaure que les lignes gérées du fournisseur et des modèles. Pour pouvoir récupérer toute la base de données, faites une sauvegarde SQLite séparée.
 

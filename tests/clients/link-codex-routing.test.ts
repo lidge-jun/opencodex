@@ -1,8 +1,3 @@
-/**
- * Per-link Codex routing (structure/remote-link.md, "Per-link Codex routing"): the routing document and its digest,
- * the links.json override, the parity report field and the route admission tables. The digests are a published
- * contract shared with ocx-child, so the two golden values were computed outside the code with sha256sum.
- */
 import { describe, expect, test } from "bun:test";
 import {
   codexRoutingDigest, codexRoutingDigestPayload, codexRoutingDocument, parseCodexRoutingDocument, parseLinkOverrides, projectLinkCodexRouting,
@@ -89,7 +84,6 @@ describe("parity report routing digest", () => {
     expect(store.record({ ...base, appliedCodexRoutingDigest: AUTHLESS_DIGEST }, ids)).toBe(true);
     expect(Object.keys(store.get(base.linkId)).sort()).toEqual(["appliedCodexSettingsDigest", "lastApplyAt", "reportedAt", "runtimeStartedAt"]);
     expect(store.appliedRouting(base.linkId)).toBe(AUTHLESS_DIGEST);
-    // A newer report from a Child that no longer applies routing clears it.
     expect(store.record({ ...base, sequence: 4 }, ids)).toBe(true);
     expect(store.appliedRouting(base.linkId)).toBeNull();
     expect(store.appliedRouting("lnk_ffffffffffffffff")).toBeNull();

@@ -139,6 +139,10 @@ bir girdi yerinde bırakılır ve kalan yol olarak listelenir; çalıştırma k�
 O bağlantıyı gerçek dizinle değiştirin veya kaldırın, ardından tamamlamak için `ocx uninstall`
 komutunu yeniden çalıştırın.
 
+Bir istemcinin yapılandırmasındaki değişiklik yarıda kaldıysa ve sonuçlandırılamıyorsa (örneğin istemcinin dizini yoksa veya
+değişikliği daha yeni bir opencodex sürümü yaptıysa) kaldırma işlemi yapılandırma dizinini korur, istemciyi ve nedeni bildirir.
+Her durumu güvenle tamamlamak için [Yarıda kalan değişiklikler](/tr/guides/integrations/#interrupted-changes) bölümüne bakın.
+
 ## Durum ve sağlık
 
 ### `ocx status [--json]`
@@ -523,6 +527,8 @@ doctor` çalıştırın.
 
 Unix'te otomatik onarım yalnızca özel sarmalayıcıyı yeniler; paket yöneticisinin başlatıcılarını yeniden yazmaz veya eski yerinde shim'i taşımaz. Windows'ta tamamlanan harici güncelleme shim'i değiştirirse sonraki sıradan `ocx` komutu kararlı yeni başlatıcıyı yedekleyip shim'i geri yükler. Değişmekte olan başlatıcıya dokunulmaz ve daha sonra yeniden denenir. `ocx status`, `ocx doctor`, `ocx codex-shim status`, `ocx system codex-cli-update check` ve ayrılmış ad alanındaki hatalı çağrılar bu onarımı yapmaz. Onarım hataları istenen komutun çıkış kodunu değiştirmeden uyarı verir. Elle onarım: `ocx codex-shim install`. Devre dışı bırakmak için `codexShimAutoRestore` değerini `false` yapın veya süreç için `OPENCODEX_CODEX_SHIM_AUTO_RESTORE=0` ayarlayın.
 
+Windows toplu iş dosyası `call codex.cmd` sonrasında durursa ayrı bir komut isteminde `ocx codex-shim install` çalıştırın. Bu komut 1. revizyondaki sorunlu sarmalayıcıyı değiştirir ve kayıtlı başlatıcıyı korur. Otomatik onarım, sarmalayıcının dışında bir komut çalıştırılana kadar bekler.
+
 | Alt komut | Eylem |
 | --- | --- |
 | `install` | Dolguyu kurun (veya eskiyse onarın). |
@@ -598,4 +604,4 @@ bunları npm'de yayınladığında kullanılabilir hale gelir.
 
 ## Remote Hub istemci yaşam döngüsü
 
-`ocx connect <url> --pairing-code-stdin`, `ocx connect status`, `ocx sync` ve `ocx connect rotate --pairing-code-stdin` kullanın. `ocx disconnect` yerel durumu çevrimdışı geri yükler ancak hub anahtarını iptal etmez. Bağlıyken `ocx connect revoke --admin-token-stdin` kayıtlı `apiKeyId` değerini iptal eder; bağlantıdan sonra hub üzerindeki **Bağlantı → API Anahtarları** kullanılmalıdır. Sırlar yalnızca stdin üzerinden geçer, argv'ye yazılmaz.
+`ocx connect <url> --pairing-code-stdin`, `ocx connect status`, `ocx sync` ve `ocx connect rotate --pairing-code-stdin` kullanın. `ocx disconnect` yerel durumu çevrimdışı geri yükler ancak hub anahtarını iptal etmez. Bağlıyken `ocx connect revoke --admin-token-stdin` kayıtlı `apiKeyId` değerini iptal eder; bağlantıdan sonra hub üzerindeki **Rota → API Anahtarları** kullanılmalıdır. Sırlar yalnızca stdin üzerinden geçer, argv'ye yazılmaz.

@@ -1,21 +1,8 @@
-/**
- * The Models page "Overall" tab: every model from every provider in one searchable list, each
- * with an on/off switch.
- *
- * Laid out like the Subagents model picker (a Frame with a search box, a count and a scrolling
- * ruled list). It owns no data and no writes: Models.tsx hands it the catalog rows, the same
- * visibility answer the per-provider catalog shows, and the same ordered write queue, so the
- * two tabs can never disagree about a model and the catalog poll cannot repaint a row while its
- * write is in flight.
- *
- * Rows keep the catalog's order and do not move when switched, so a row never jumps out from
- * under the pointer; the On/Off filter is the explicit way to narrow by state.
- */
 import { useMemo, useState } from "react";
 import { IconSearch } from "../../icons";
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 import { Notice } from "../../ui";
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/class-names";
 import { modelLabel } from "../../model-display";
 import { providerDisplaySlug } from "../../provider-icons";
 import { CountPill, Frame, FrameBody } from "../../components/v2-subagents/frame";
@@ -24,7 +11,7 @@ import { DataSurfaceSkeleton } from "../../components/data-surface";
 import { IntegrationRefreshWarning } from "../../components/integration-refresh-warning";
 import { ModelVisibilitySwitch } from "../../model-visibility-switch";
 import type { ClientCatalogRefreshFailure } from "../../model-visibility";
-import type { ModelRow } from "../models-shared";
+import type { ModelRow } from "../model-options";
 
 type StateFilter = "all" | "on" | "off";
 const FILTERS: readonly StateFilter[] = ["all", "on", "off"];
@@ -112,7 +99,7 @@ export function ModelsOverallPanel({ rows, isOn, switchDisabled, onToggle, failu
               <li key={row.namespaced + (row.native ? "\0native" : "")} className="flex min-h-11 min-w-0 items-center gap-3 py-1.5 pr-3 pl-3.5">
                 <ProviderMark name={row.provider} />
                 <span className="flex min-w-0 flex-1 flex-col">
-                  <span className={cn("truncate font-mono text-[13px]", on ? "text-fg" : "text-fg-subtle line-through")}>
+                  <span title={row.native ? row.id : row.namespaced} className={cn("truncate font-mono text-[13px]", on ? "text-fg" : "text-fg-subtle line-through")}>
                     {row.native ? modelLabel(row.id) : row.namespaced}
                   </span>
                   {friendly && <span className="truncate text-[12px] text-fg-muted">{friendly}</span>}

@@ -53,12 +53,19 @@ describe("toggles", () => {
   });
 
   test("an absent key reads as unknown, never as false", () => {
-    // The upstream surface is months old and still moving: absence must not be
-    // reported as an explicit off.
     const snap = readPromptLayers(fixture("model = \"gpt-5\"\n"));
     const apps = snap.toggles.find(t => t.id === "apps")!;
     expect(apps.userFileValue).toBeNull();
     expect(apps.defaultedUserValue).toBe(true);
+  });
+
+  test("commented toggles in a CRLF file read like the LF file", () => {
+    const config = "include_apps_instructions = false # off\n\n[skills] # local\ninclude_instructions = false # off\n";
+    for (const content of [config, config.replaceAll("\n", "\r\n")]) {
+      const snap = readPromptLayers(fixture(content));
+      expect(snap.toggles.find(t => t.id === "apps")!.userFileValue).toBe(false);
+      expect(snap.toggles.find(t => t.id === "skills")!.userFileValue).toBe(false);
+    }
   });
 
   test("an explicit false is read from the root scope", () => {
@@ -114,7 +121,6 @@ describe("ownership", () => {
   });
 
   test("a marker two lines up does not confer ownership", () => {
-    // Adjacency is immediate, matching injected-marker.ts.
     const own = inspectOwnership(`${MARKER}\n\ndeveloper_instructions = "x"\n`);
     expect(own.state).toBe("external");
   });
@@ -224,7 +230,6 @@ describe("reads never write", () => {
 
 describe("model_instructions_file", () => {
   test("surfaces as a read-only warning when present", () => {
-    // 002 §3: this key REPLACES the base prompt. We report it, never write it.
     const snap = readPromptLayers(fixture('model_instructions_file = "~/.codex/x.md"\n'));
     expect(snap.modelInstructionsFile).toBe("~/.codex/x.md");
   });

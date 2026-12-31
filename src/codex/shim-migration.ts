@@ -6,7 +6,7 @@ import { isExecutableCodexCandidate } from "./shim-path-resolution";
 import { readBoundedRegularFile, stateFiles, type ShimState } from "./shim-state-file";
 import { SHIM_MARKER, shQuote } from "./shim-templates";
 
-export type UnixShimMigrationResult =
+type UnixShimMigrationResult =
   | { status: "native-restored"; launcherPath: string }
   | { status: "native-repair-required"; message: string }
   | { status: "refused"; message: string };

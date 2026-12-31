@@ -1,3 +1,5 @@
+import { throwNewerVersionRefusal } from "../../config/persisted-mutation";
+import { isConfigWriteRefusal } from "../../config/write-refusal";
 import type { OcxConfig } from "../../types";
 import { getConfigPath, initializePersistedConfigIfMissing, mutatePersistedConfig } from "../../config";
 import { mergeConfigDefaults, readConfigFileSnapshot, validateConfigCandidate } from "../../config/diagnostics";
@@ -82,9 +84,11 @@ export function persistCodexAccountSelection(config: OcxConfig, accountId: strin
       validateExpectedPin(persisted, expectedPinnedAccountId);
       return { changed: applySelection(persisted, accountId), value: persisted };
     });
+    throwNewerVersionRefusal(result);
     if (result.status === "unavailable") return unknown();
     committed = result.value;
   } catch (error) {
+    if (isConfigWriteRefusal(error)) throw error;
     if (error instanceof SelectionRejected) return jsonResponse({ error: error.message, ...(error.code ? { code: error.code } : {}) }, error.status);
     // Atomic publication may succeed before generation/bookkeeping fails. Confirm the exact
     // durable selection instead of rolling live state back behind an already published write.

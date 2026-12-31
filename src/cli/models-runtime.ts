@@ -46,6 +46,7 @@ const USAGE = `Usage:
   ocx models preset apply <provider> [--all] [--json]
   ocx models new-policy [on|off|admit] [--provider <name>] [--json]
   ocx models new-arrivals [--json]
+  ocx models acknowledge (<provider/model>... | --provider <name>) [--json]
   ocx models discover <provider> [--json]
 ${MODELS_CONTEXT_USAGE}
   ocx models shadow <status|set> [model|-] [--enabled <on|off>] [--follow-conversation <provider=model,...|off>] [--json]
@@ -137,9 +138,19 @@ async function priceRequest(write: boolean, argv: string[], deps: RuntimeApiDeps
     }
     // The API map owns manual overrides; bundled defaults remain derived rather
     // than being persisted as overrides that would mask later catalog updates.
+    const rawRefs = priceRecord(result.modelPriceReferences) ? result.modelPriceReferences : undefined;
+    const refEntry = rawRefs && Object.hasOwn(rawRefs, modelId) ? rawRefs[modelId] : undefined;
+    const userRefMap = refEntry && typeof refEntry === "object" && !Array.isArray(refEntry)
+      && typeof (refEntry as Record<string, unknown>).provider === "string"
+      && typeof (refEntry as Record<string, unknown>).modelId === "string"
+      ? new Map([[provider, new Map([[modelId, {
+        provider: ((refEntry as Record<string, unknown>).provider as string).trim(),
+        modelId: ((refEntry as Record<string, unknown>).modelId as string).trim(),
+      }]])]])
+      : undefined;
     const effectiveCost = cost
       ? { input: cost.input, output: cost.output, cacheRead: cost.cacheRead, cacheWrite: cost.cacheWrite }
-      : resolveMatchedPrice(provider, modelId, undefined, [])?.cost4 ?? null;
+      : resolveMatchedPrice(provider, modelId, undefined, [], undefined, userRefMap)?.cost4 ?? null;
     printData({ provider, modelId, cost, effectiveCost }, wantsJson, [
       effectiveCost === null ? `${selector}: automatic pricing (unknown)`
         : `${selector}: ${JSON.stringify(effectiveCost)} USD per 1M tokens${cost === null ? " (automatic estimate)" : ""}`,
@@ -682,6 +693,7 @@ export async function handleModelsRuntimeCommand(sub: string, argv: string[], de
     const { handleModelsOrderCommand, handleModelsDisplayNameCommand } = await import("./models-order");
     return sub === "order" ? handleModelsOrderCommand(argv, deps) : handleModelsDisplayNameCommand(argv, deps);
   }
+  if (sub === "acknowledge") return (await import("./models-acknowledge")).handleModelsAcknowledgeCommand(argv, deps);
   // The dispatch below and MODELS_RUNTIME_SUBCOMMANDS must name the same set;
   // tests/cli/cli-models-runtime-dispatch.test.ts fails if they drift (#3094).
   if (!isModelsRuntimeSubcommand(sub)) return null;
@@ -707,5 +719,3 @@ export async function handleModelsRuntimeCommand(sub: string, argv: string[], de
   const exit = await runCliAction(async () => { outcome = await action(); });
   return exit || outcome || 0;
 }
-
-export const MODELS_RUNTIME_USAGE = USAGE;

@@ -83,6 +83,45 @@ describe("combo capabilityPolicy: request filtering", () => {
     expect((await comboCapabilityGate(noAudio, union, audioBody, router(noAudio))).unservable).toBe("audio");
   });
 
+  const toolAudioBody = (base64Length: number) => ({
+    model: "combo/x",
+    input: [
+      { role: "user", content: [{ type: "input_text", text: "what was in the recording" }] },
+      { type: "function_call", call_id: "c1", name: "listen", arguments: "{}" },
+      {
+        type: "function_call_output", call_id: "c1",
+        output: [{ type: "input_audio", audio_url: `data:audio/wav;base64,${"A".repeat(base64Length)}` }],
+      },
+    ],
+  });
+
+  test("tool-output audio does not exclude a Messages member, user audio still does", async () => {
+    const messages: OcxProviderConfig = { adapter: "anthropic", baseUrl: "http://127.0.0.1:9" };
+    const cfg = config({ providers: { sub: messages, key: vision } });
+    const gate = await comboCapabilityGate(cfg, union, toolAudioBody(4), router(cfg));
+    expect(gate.unservable).toBe(false);
+    expect(gate.eligible(first)).toBe(true);
+
+    const direct = await comboCapabilityGate(cfg, union, audioBody, router(cfg));
+    expect(direct.eligible(first)).toBe(false);
+    expect(direct.unservable).toBe("audio");
+  });
+
+  test("a Messages member's context fit is judged on the audio marker, not the bytes", async () => {
+    const messages: OcxProviderConfig = { adapter: "anthropic", baseUrl: "http://127.0.0.1:9", contextWindow: 3_000 };
+    const cfg = config({ providers: { sub: messages, key: vision } });
+    const gate = await comboCapabilityGate(cfg, union, toolAudioBody(1_048_576), router(cfg));
+    expect(gate.unservable).toBe(false);
+    expect(gate.eligible(first)).toBe(true);
+  });
+
+  test("a member with an unknown adapter does not fail the whole combo", async () => {
+    const cfg = config({ providers: { sub: { ...textOnly, adapter: "unknown", contextWindow: 100_000 }, key: vision } });
+    const gate = await comboCapabilityGate(cfg, union, textBody, router(cfg));
+    expect(gate.unservable).toBe(false);
+    expect(gate.eligible(second)).toBe(true);
+  });
+
   test("every enabled member unable opens the gate and reports unservable", async () => {
     const cfg = config({ visionSidecar: { enabled: false }, providers: { sub: textOnly, key: { ...vision, disabled: true } } });
     const gate = await comboCapabilityGate(cfg, union, imageBody, router(cfg));
@@ -246,7 +285,6 @@ describe("combo capabilityPolicy: context window", () => {
     try {
       const gate = await comboCapabilityGate(unknownCfg, getCombo(unknownCfg, "u")!, longBody, router(unknownCfg));
       expect(gate.estimatedInputTokens).toBe(estimateComboInputTokens(longBody));
-      // 1 parse in comboCapabilityGate + 1 parse in the assertion helper above.
       expect(parseSpy).toHaveBeenCalledTimes(2);
     } finally {
       parseSpy.mockRestore();
@@ -264,11 +302,9 @@ describe("combo capabilityPolicy: context window", () => {
     });
     const parseSpy = spyOn(responsesParser, "parseRequest");
     try {
-      // Non-systemone (TypeSafe default, explicit jev, or decisionModel) returns undefined without parsing.
       expect(resolveJevEstimatedInputTokens(cfg, { capabilityPolicy: undefined }, {}, longBody)).toBeUndefined();
       expect(resolveJevEstimatedInputTokens(cfg, { capabilityPolicy: undefined, decisionProvider: "jev" }, {}, longBody)).toBeUndefined();
       expect(resolveJevEstimatedInputTokens(cfg, { capabilityPolicy: undefined, decisionProvider: "ollama-tev1", decisionModel: "small/s" }, {}, longBody)).toBeUndefined();
-      // Vercel /decisions returns undefined without parsing.
       expect(resolveJevEstimatedInputTokens(cfg, { capabilityPolicy: undefined, decisionProvider: "vercel-decider" }, {}, longBody)).toBeUndefined();
       expect(resolveJevEstimatedInputTokens(cfg, { capabilityPolicy: "union", decisionProvider: "vercel-decider" }, { estimatedInputTokens: 4_200 }, longBody)).toBeUndefined();
       // Union combo reuses capability.estimatedInputTokens directly (never re-parsing, even when undefined).
@@ -276,7 +312,6 @@ describe("combo capabilityPolicy: context window", () => {
       expect(resolveJevEstimatedInputTokens(cfg, { capabilityPolicy: "union", decisionProvider: "ollama-tev1" }, {}, longBody)).toBeUndefined();
       expect(parseSpy).toHaveBeenCalledTimes(0);
 
-      // Non-union combo targeting self-hosted System One estimates once from body.
       const estimated = resolveJevEstimatedInputTokens(cfg, { capabilityPolicy: undefined, decisionProvider: "ollama-tev1" }, {}, longBody);
       expect(estimated).toBeGreaterThan(1_000);
       expect(parseSpy).toHaveBeenCalledTimes(1);

@@ -1,21 +1,18 @@
 // DSH config export.
-import { isBareNativeRow, type ExportModel, type ExportContext, type ManagedContribution } from "./contracts";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
+import { isAbsoluteClientPath, ClientPathError } from "../client-path";
+import { isBareNativeRow, type ExportClientSpec, type OpencodeLaunchEnv, type ExportModel, type ExportContext, type ManagedContribution } from "./contracts";
 import type { OcxConfig } from "../../types";
 import { providerCodexAccountMode } from "../../providers/registry";
-import { normalizeExportModels, authoritativeContextWindow, exportModelLabel, knownOutputBudget, singleFragment } from "./model-metadata";
+import { exportModelList, inputModalitiesForClient, exportModelLabel, knownOutputBudget, singleFragment } from "./model-metadata";
 import { OPENCODE_PROVIDER_ID } from "./constants";
+import { providerExport } from "./provider-exports";
 
 
 /** DSH rc.6 accepts text/image; unknown values degrade to text, while audio-only cannot be represented. */
 function dshInputModalities(modalities: readonly string[] | undefined): string[] | null {
-  const declared = modalities ?? [];
-  if (declared.length === 0) return ["text"];
-  const kept: string[] = [];
-  for (const value of declared) {
-    if ((value === "text" || value === "image") && !kept.includes(value)) kept.push(value);
-  }
-  if (kept.length > 0) return kept;
-  return declared.every(value => value === "audio") ? null : ["text"];
+  return inputModalitiesForClient("pi", modalities) ?? (modalities?.every(value => value === "audio") ? null : ["text"]);
 }
 
 export type DshReasoningEffort = "low" | "medium" | "high" | "xhigh" | "max";
@@ -26,10 +23,7 @@ export interface DshModelEntry {
   name: string;
   input: string[];
   contextWindow?: number;
-  /**
-   * Output ceiling DSH should treat as the model's real `max_tokens`. DSH falls back to its
-   * own 32768 default when this is absent, so a limit it does not know stays undeclared.
-   */
+  /** Output ceiling DSH should treat as the model's real `max_tokens`. */
   maxTokens?: number;
   reasoningEfforts?: Partial<Record<DshReasoningEffort, DshWireReasoningEffort>>;
 }
@@ -95,24 +89,22 @@ function isKnownSafeDshCombo(model: ExportModel, config: OcxConfig): boolean {
 
 export function buildDshClientConfig(ctx: ExportContext): DshGeneratedConfig {
   const direct = providerCodexAccountMode("openai", ctx.config?.providers?.openai) === "direct";
-  const models: DshModelEntry[] = [];
-  for (const model of normalizeExportModels(ctx.models)) {
-    if (direct && (isBareNativeRow(model, ctx.config) || (model.native !== true && model.provider === "openai"))) continue;
-    if (direct && model.provider === "combo" && (!ctx.config || !isKnownSafeDshCombo(model, ctx.config))) continue;
+  const models = exportModelList<DshModelEntry>(ctx.models, (model, contextWindow) => {
+    if (direct && (isBareNativeRow(model, ctx.config) || (model.native !== true && model.provider === "openai"))) return undefined;
+    if (direct && model.provider === "combo" && (!ctx.config || !isKnownSafeDshCombo(model, ctx.config))) return undefined;
     const input = dshInputModalities(model.inputModalities);
-    if (input === null) continue;
-    const contextWindow = authoritativeContextWindow(model.contextWindow);
+    if (input === null) return undefined;
     const maxTokens = contextWindow === undefined ? undefined : knownOutputBudget(contextWindow, model);
     const reasoningEfforts = dshReasoningEfforts(model);
-    models.push({
+    return {
       id: model.namespaced,
       name: exportModelLabel(model),
       input,
       ...(contextWindow !== undefined ? { contextWindow } : {}),
       ...(maxTokens !== undefined ? { maxTokens } : {}),
       ...(reasoningEfforts ? { reasoningEfforts } : {}),
-    });
-  }
+    };
+  });
   return {
     "llm-pi-ai": {
       providers: {
@@ -128,31 +120,12 @@ export function buildDshClientConfig(ctx: ExportContext): DshGeneratedConfig {
   };
 }
 
-export function summarizeDsh(document: unknown): { modelCount: number; modelsWithoutLimits: number } {
-  const models = (document as DshGeneratedConfig | undefined)?.["llm-pi-ai"]?.providers?.[OPENCODE_PROVIDER_ID]?.models ?? [];
-  return { modelCount: models.length, modelsWithoutLimits: models.filter(model => model.contextWindow === undefined).length };
-}
-
-function buildDshSettingsContribution(clientId: "dsh" | "dsh-tui", ctx: ExportContext): ManagedContribution {
-  const doc = buildDshClientConfig(ctx);
-  return singleFragment(clientId, ["llm-pi-ai", "providers", OPENCODE_PROVIDER_ID], doc["llm-pi-ai"].providers[OPENCODE_PROVIDER_ID]);
-}
-
-export function buildDshContribution(ctx: ExportContext): ManagedContribution {
-  return buildDshSettingsContribution("dsh", ctx);
-}
-
-export function buildDshTuiContribution(ctx: ExportContext): ManagedContribution {
-  return buildDshSettingsContribution("dsh-tui", ctx);
-}
+export const { summarize: summarizeDsh, buildContribution: buildDshContribution } =
+  providerExport("dsh", buildDshClientConfig);
 
 /**
- * Where DSH 0.1.7+ reads provider routes: the `llm-pi-ai` row of a profile
- * patch, a top-level YAML list of loader rows. `$DSH_HOME/settings.yaml` is
- * imported into the first profile that boots and renamed, so a write there
- * reaches DSH once at most. The Desktop app runs the `desktop` profile and
- * owns it alone; the TUI plugin runs the `dsh-tui` profile. DSH hot reloads
- * both profile patches when they change.
+ * Where DSH 0.1.7+ reads provider routes: the `llm-pi-ai` row of a profile patch, a top-level YAML
+ * list of loader rows.
  */
 export const DSH_DESKTOP_PROFILE = "desktop";
 export const DSH_TUI_PROFILE = "dsh-tui";
@@ -164,15 +137,56 @@ export function dshProfilePatchEstablished(parsed: unknown): boolean {
     && parsed.every(row => typeof row === "object" && row !== null && !Array.isArray(row));
 }
 
-function buildDshProfilePatchContributionFor(clientId: "dsh" | "dsh-tui", ctx: ExportContext): ManagedContribution {
+type DshClientId = "dsh" | "dsh-tui";
+
+export function buildDshProfilePatchContribution(ctx: ExportContext, clientId: DshClientId = "dsh"): ManagedContribution {
   const doc = buildDshClientConfig(ctx);
   return singleFragment(clientId, DSH_PROFILE_PROVIDER_PATH, doc["llm-pi-ai"].providers[OPENCODE_PROVIDER_ID]);
 }
 
-export function buildDshProfilePatchContribution(ctx: ExportContext): ManagedContribution {
-  return buildDshProfilePatchContributionFor("dsh", ctx);
+/** DSH_HOME uses the raw nonblank value; trimming it would name a different path. */
+export function dshHomeDir(env: OpencodeLaunchEnv = process.env, home: string = homedir()): string {
+  const raw = env.DSH_HOME;
+  if (raw === undefined || raw.trim().length === 0) return join(home, ".dsh");
+  if (raw === "~") return home;
+  if (raw.startsWith("~/") || raw.startsWith("~\\")) return join(home, raw.slice(2));
+  if (!isAbsoluteClientPath(raw)) {
+    throw new ClientPathError(
+      `DSH_HOME must be an absolute path or start with ~; "${raw}" depends on the working directory, `
+      + "so opencodex and DSH would disagree about which settings file it names. Use a drive letter or UNC share on Windows.",
+    );
+  }
+  // DSH calls node:path.resolve after tilde expansion. Preserve the raw value
+  // for the decision above, then normalize the absolute spelling the same way
+  // so both processes bind ownership and locks to one path string.
+  return resolve(raw);
 }
 
-export function buildDshTuiProfilePatchContribution(ctx: ExportContext): ManagedContribution {
-  return buildDshProfilePatchContributionFor("dsh-tui", ctx);
+export function dshConfigPath(env: OpencodeLaunchEnv = process.env, home: string = homedir()): string {
+  return join(dshHomeDir(env, home), "settings.yaml");
+}
+
+export function dshProfilePatchPath(
+  env: OpencodeLaunchEnv = process.env,
+  home: string = homedir(),
+  profile: typeof DSH_DESKTOP_PROFILE | typeof DSH_TUI_PROFILE = DSH_DESKTOP_PROFILE,
+): string {
+  return join(dshHomeDir(env, home), "profiles", profile, "cordis.patch.yml");
+}
+
+export function dshExportSpec(id: DshClientId): ExportClientSpec {
+  return {
+    id,
+    filename: "settings.yaml",
+    destination: env => dshConfigPath(env),
+    apiKeyEnv: "",
+    exportHint: id === "dsh"
+      ? "DSH uses a non-secret loopback bearer placeholder in settings.yaml; loopback needs no key."
+      : "Use the DSH TUI integration for $DSH_HOME/profiles/dsh-tui/cordis.patch.yml. This settings.yaml export is for legacy hosts and one-time import. Loopback needs no key.",
+    build: buildDshClientConfig,
+    format: "yaml",
+    summarize: summarizeDsh,
+    buildContribution: id === "dsh" ? buildDshContribution : ctx => ({ ...buildDshContribution(ctx), clientId: id }),
+    loopbackOnly: true,
+  };
 }

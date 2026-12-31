@@ -1,25 +1,6 @@
-/**
- * Runtime registry for user-configured provider cost overlays
- * (`providers.<name>.modelCosts` in config.json — per-model prices in ocx's
- * flat `modelXxx` convention, mirroring opencode's per-model pricing).
- *
- * The usage cost estimator stays pure: it receives overlays as parameters and
- * defaults to this registry, which is refreshed at the config chokepoints
- * (loadConfig and every persist path). A refresh that actually changes the
- * rows replaces the active array with a NEW identity and bumps a version
- * counter, so the estimator's memo and the /api/usage summary cache skip stale
- * rows without cross-module invalidation. Refreshes with byte-identical rows
- * are no-ops: config is reloaded at many chokepoints and an unchanged reload
- * must not churn the version (see refreshUserCostOverlays). The configured
- * provider-name set is part of the change identity: adding or removing a
- * provider changes which names may collapse to a label base in the resolver,
- * so it bumps the version even when no overlay row changed. Exact selectable
- * Codex IDs and effective log labels also participate in that identity.
- *
- * Display-time estimation only — these rows never affect billing.
- */
 import type { OcxConfig, OcxProviderConfig, ProviderCostOverlay, PromptLengthPricing } from "../types";
 import type { ExpectedPriceOverlay } from "./expected-prices";
+import type { ProviderPriceReference } from "./provider-pricing";
 import { validCost4 } from "./user-cost-validation";
 import { isValidCreditPriceBound as isValidCreditPriceUsd } from "./credit-billing";
 export { COST4_RATE_KEYS, isValidCost4Rate, validCost4, isValidPromptLengthPricing } from "./user-cost-validation";
@@ -33,6 +14,7 @@ import { providerPricingVersion } from "./provider-pricing";
 const EMPTY: readonly ExpectedPriceOverlay[] = [];
 
 let active: readonly ExpectedPriceOverlay[] = EMPTY;
+let activePriceReferences: ReadonlyMap<string, ReadonlyMap<string, ProviderPriceReference>> = new Map();
 let activeSignature = "";
 let activeConfigured = new Set<string>();
 let activeAccountProviders = codexAccountProviders([]);
@@ -42,11 +24,7 @@ let version = 0;
 let creditPriceByProvider: ReadonlyMap<string, number> = new Map();
 let preservedDiskOnlyProviders: Record<string, OcxProviderConfig> | null = null;
 
-/**
- * Preservation owner metadata rides through the shallow config projections in
- * config.ts via an enumerable SYMBOL key. JSON.stringify ignores symbol keys,
- * so the tag is process-local only and can never reach config.json or a DTO.
- */
+/** Preservation owner metadata rides through the shallow config projections in config.ts via an enumerable SYMBOL key. */
 const PRESERVATION_OWNER_STATE = Symbol("opencodex.user-cost-overlay-preservation-owner");
 const PERSISTED_PROVIDER_DELETIONS = Symbol("opencodex.persisted-provider-deletions");
 
@@ -90,11 +68,9 @@ export function isValidPriceMultiplier(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value > 0 && value <= 1000;
 }
 
-/**
- * Providers whose requests are covered by a subscription, so a catalog price is only the
- * API-equivalent: effective auth `oauth` (config `authMode`, else the registry) or `forward`
- * (ChatGPT login), plus every exact Codex account identity.
- */
+// Providers whose requests are covered by a subscription, so a catalog price is only the API-equivalent:
+// effective auth `oauth` (config `authMode`, else the registry) or `forward` (ChatGPT login), plus every
+// exact Codex account identity.
 function subscriptionProviders(config: OcxConfig, accountProviders: ReadonlyMap<string, string>): Set<string> {
   const out = new Set<string>(accountProviders.keys());
   for (const [name, provider] of Object.entries(config.providers ?? {})) {
@@ -130,20 +106,15 @@ export function registerPreservedProviderOwner(config: OcxConfig): void {
   preservationOwnerStates.add(state);
 }
 
-/**
- * Refresh a registered owner's provider snapshot from a successful disk read.
- *
- * A provider still present on disk remains owned even if the live object
- * temporarily omits it: management DELETE has an async-import gap between
- * mutating the live config and committing the write, and a reconciler tick in
- * that gap must not erase the deletion authority. Conversely, providers that
- * disappeared from disk are no longer considered owned, and newly present
- * providers are adopted only when this live config actually has the row.
- */
-export function refreshPreservedProviderOwner(config: OcxConfig, disk: OcxConfig): void {
+/** Refresh a registered owner's provider snapshot from a successful disk read. */
+export function refreshPreservedProviderOwner(config: OcxConfig, disk: OcxConfig, options?: { adoptedSnapshot?: boolean }): void {
   const state = (config as PreservationTaggedConfig)[PRESERVATION_OWNER_STATE];
   if (!state || !preservationOwnerStates.has(state)) return;
   const diskNames = providerNames(disk);
+  if (options?.adoptedSnapshot) {
+    state.ownedProviders = new Set([...providerNames(config)].filter(name => diskNames.has(name)));
+    return;
+  }
   for (const name of [...state.ownedProviders]) {
     if (!diskNames.has(name)) state.ownedProviders.delete(name);
   }
@@ -165,11 +136,14 @@ export function unregisterPreservedProviderOwner(config: OcxConfig): void {
   }
 }
 
+/** Return the live configs participating in provider preservation. */
+export function preservedProviderOwnerConfigs(): OcxConfig[] {
+  return [...preservationOwnerStates].map(state => state.config);
+}
+
 /**
- * Remember provider rows that exist on disk but are intentionally absent from
- * the live routing config (added by an external editor after the proxy booted).
- * They are merged back at the config serialization boundary so an unrelated
- * in-process save cannot erase the external provider and its overlay.
+ * Remember provider rows that exist on disk but are intentionally absent from the live routing config
+ * (added by an external editor after the proxy booted).
  */
 export function setPreservedDiskOnlyProviders(
   providers: Record<string, OcxProviderConfig> | null,
@@ -177,12 +151,18 @@ export function setPreservedDiskOnlyProviders(
   preservedDiskOnlyProviders = providers;
 }
 
-/**
- * Commit an explicit provider deletion only after the persisted serialization
- * view has been accepted by the config write path. This clears the stale
- * preservation row and removes the provider from every active live projection,
- * so a second owner cannot resurrect it on a later unrelated save.
- */
+/** Rebuild disk-only preservation from an authoritative snapshot after live recovery. */
+export function refreshPreservedDiskOnlyProviders(config: OcxConfig, disk: OcxConfig): void {
+  const liveConfigs = [config, ...[...preservationOwnerStates]
+    .map(state => state.config)
+    .filter(owner => owner !== config)];
+  const preserved = Object.fromEntries(Object.entries(disk.providers ?? {})
+    .filter(([name]) => liveConfigs.some(live => !Object.hasOwn(live.providers ?? {}, name))));
+  preservedDiskOnlyProviders = Object.keys(preserved).length > 0 ? preserved : null;
+}
+
+// Commit an explicit provider deletion only after the persisted serialization view has been accepted by
+// the config write path.
 function commitPersistedProviderDeletions(config: OcxConfig): void {
   const tagged = config as PreservationTaggedConfig;
   const deletions = tagged[PERSISTED_PROVIDER_DELETIONS];
@@ -205,17 +185,10 @@ function commitPersistedProviderDeletions(config: OcxConfig): void {
 }
 
 /**
- * A serialization view of `config` that keeps externally added providers on
- * disk without adding them to live routing state. Live providers win when a
- * name exists in both maps.
- *
- * A registered owner also carries the provider names it previously owned. If
- * that owner now omits one of those providers, the omission is an intentional
- * in-process deletion rather than an old projection that never knew the row.
- * Suppress only those names from preservation for this write. The suppression
- * is committed globally only after refreshUserCostOverlays receives the
- * successfully persisted view, so a failed atomic write cannot destroy the
- * preservation safety net.
+ * A serialization view of `config` that keeps externally added providers on disk without adding them
+ * to live routing state. The suppression is committed globally only after refreshUserCostOverlays
+ * receives the successfully persisted view, so a failed atomic write cannot destroy the preservation
+ * safety net.
  */
 export function withPreservedDiskOnlyProviders(config: OcxConfig): OcxConfig {
   const tagged = config as PreservationTaggedConfig;
@@ -274,11 +247,7 @@ export function copyPromptLengthPricing(policy: PromptLengthPricing): PromptLeng
     rates: { input, output, cacheRead, cacheWrite } };
 }
 
-/**
- * Rebuild the active user-overlay rows from the current config. Malformed rows
- * are skipped (config validation reports them separately); a provider with no
- * overlay contributes nothing.
- */
+/** Rebuild the active user-overlay rows from the current config. */
 export function refreshUserCostOverlays(config: OcxConfig): void {
   // Only persisted serialization views carry PERSISTED_PROVIDER_DELETIONS.
   // Committing here means changed writes update owner state only after the
@@ -286,12 +255,26 @@ export function refreshUserCostOverlays(config: OcxConfig): void {
   commitPersistedProviderDeletions(config);
 
   const rows: ExpectedPriceOverlay[] = [];
+  const priceRefs = new Map<string, Map<string, ProviderPriceReference>>();
   const creditPrices = new Map<string, number>();
   const providers = config.providers;
   if (providers) {
     for (const [providerName, provider] of Object.entries(providers)) {
       const creditPrice = provider?.creditPriceUsd;
       if (isValidCreditPriceUsd(creditPrice)) creditPrices.set(providerName, creditPrice);
+      const refs = provider?.modelPriceReferences;
+      if (refs && typeof refs === "object" && !Array.isArray(refs)) {
+        const providerMap = new Map<string, ProviderPriceReference>();
+        for (const [modelId, rawRef] of Object.entries(refs)) {
+          if (!modelId.trim() || !rawRef || typeof rawRef !== "object" || Array.isArray(rawRef)) continue;
+          const refRecord = rawRef as unknown as Record<string, unknown>;
+          if (typeof refRecord.provider !== "string" || !refRecord.provider.trim()
+            || typeof refRecord.modelId !== "string" || !refRecord.modelId.trim()) continue;
+          if (Object.keys(refRecord).some(key => key !== "provider" && key !== "modelId")) continue;
+          providerMap.set(modelId, { provider: refRecord.provider.trim(), modelId: refRecord.modelId.trim() });
+        }
+        if (providerMap.size > 0) priceRefs.set(providerName, providerMap);
+      }
       const costs = provider?.modelCosts;
       if (!costs || typeof costs !== "object" || Array.isArray(costs)) continue;
       for (const [modelId, cost4] of Object.entries(costs)) {
@@ -310,10 +293,9 @@ export function refreshUserCostOverlays(config: OcxConfig): void {
             cacheWrite: cost4.cacheWrite,
           },
           ...(policy ? { promptLengthPricing: policy } : {}),
-          // Display provenance only: redact token-shaped provider/model ids so
-          // the source string can never echo a pasted key. Matching still uses
-          // the raw fields, and the change-detection signature below MUST keep
-          // them raw — distinct ids would otherwise collapse to "[REDACTED]"
+          // Display provenance only: redact token-shaped provider/model ids so the source string can
+          // never echo a pasted key. Matching still uses the raw fields, and the change-detection
+          // signature below MUST keep them raw — distinct ids would otherwise collapse to "[REDACTED]"
           // and skip the version bump.
           source: `config:providers.${redactSecretString(providerName)}.modelCosts[${redactSecretString(modelId)}]`,
           verifiedAt: "user-configured",
@@ -322,22 +304,11 @@ export function refreshUserCostOverlays(config: OcxConfig): void {
       }
     }
   }
-  // Config is re-loaded at many chokepoints (server start, migrations, persist
-  // paths). Bumping the version on every load — even when nothing changed —
-  // would invalidate the /api/usage summary cache on unrelated reloads and
-  // churn the cost memo. Only a real overlay change bumps the version, so the
-  // cache survives reloads of an unchanged config.
-  // The signature MUST compare the raw matching fields: two different
-  // secret-shaped ids would both redact to "[REDACTED]" and falsely look
-  // unchanged, skipping the version bump and serving stale estimates. The
-  // signature is process-local state and is never serialized to a response;
-  // only the display `source` above is redacted.
-  // The configured provider-name set is part of the identity too: adding or
-  // removing a provider (even one without an overlay) changes which names are
-  // allowed to collapse to a label base, so the resolver memo and the
-  // /api/usage summary cache must be invalidated on that change as well.
-  // Sort effective account identities so account order, aliases and plan
-  // metadata do not churn caches; add/remove/label changes still invalidate.
+  // Config is re-loaded at many chokepoints (server start, migrations, persist paths). The signature MUST
+  // compare the raw matching fields: two different secret-shaped ids would both redact to "[REDACTED]"
+  // and falsely look unchanged, skipping the version bump and serving stale estimates. The signature is
+  // process-local state and is never serialized to a response; only the display `source` above is
+  // redacted.
   const configuredNames = Object.keys(providers ?? {}).sort();
   const accountProviders = codexAccountProviders(config.codexAccounts);
   const accountEntries = [...accountProviders].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
@@ -351,10 +322,17 @@ export function refreshUserCostOverlays(config: OcxConfig): void {
   const multiplierEntries = [...multipliers].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
   const subscriptionNames = [...subscriptions].sort();
   const creditEntries = [...creditPrices].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
-  const signature = `${JSON.stringify(configuredNames)}\u0000${JSON.stringify(rows)}\u0000${JSON.stringify(accountEntries)}\u0000${JSON.stringify(multiplierEntries)}\u0000${JSON.stringify(subscriptionNames)}\u0000${JSON.stringify(creditEntries)}`;
+  const priceRefEntries = [...priceRefs]
+    .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+    .map(([providerName, models]) => [
+      providerName,
+      [...models].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0),
+    ] as const);
+  const signature = `${JSON.stringify(configuredNames)}\u0000${JSON.stringify(rows)}\u0000${JSON.stringify(priceRefEntries)}\u0000${JSON.stringify(accountEntries)}\u0000${JSON.stringify(multiplierEntries)}\u0000${JSON.stringify(subscriptionNames)}\u0000${JSON.stringify(creditEntries)}`;
   if (signature === activeSignature) return;
   activeSignature = signature;
   active = rows;
+  activePriceReferences = priceRefs;
   creditPriceByProvider = new Map(creditEntries);
   activeConfigured = new Set(configuredNames);
   activeAccountProviders = accountProviders;
@@ -373,13 +351,30 @@ export function activeUserCostOverlays(): readonly ExpectedPriceOverlay[] {
   return active;
 }
 
+/** Active user-configured per-model price references (`providers.<name>.modelPriceReferences`). */
+export function activeUserPriceReferences(): ReadonlyMap<string, ReadonlyMap<string, ProviderPriceReference>> {
+  return activePriceReferences;
+}
+
+export function findUserPriceReference(
+  provider: string,
+  modelId: string,
+  references: ReadonlyMap<string, ReadonlyMap<string, ProviderPriceReference>> = activePriceReferences,
+): ProviderPriceReference | undefined {
+  return references.get(provider)?.get(modelId);
+}
+
 /**
  * Monotonic version bumped on pricing-identity changes (overlay rows, provider set, multipliers,
- * subscription set, provider pricing registrations, and the online price catalog). The estimator
- * memo and usage caches use this sum of monotonic counters.
+ * subscription set, provider pricing registrations, and the online price catalog).
  */
 export function userCostOverlayVersion(): number {
   return version + priceCatalogVersion() + providerPricingVersion();
+}
+
+/** Everything the last refresh was built from, to compare across processes. */
+export function userCostOverlaySignature(): string {
+  return activeSignature;
 }
 
 /** Per-provider `priceMultiplier` from the last refresh, keyed by configured provider name. */

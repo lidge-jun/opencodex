@@ -1,10 +1,3 @@
-/**
- * An explicit provider HTTP(S) proxy stays authoritative over the process NO_PROXY.
- *
- * Bun's fetch connects directly to a destination the process NO_PROXY exempts, even when the
- * request names a proxy. These cases use a real transport (two loopback listeners) because a
- * mocked fetch only sees the option, not the route the request actually takes.
- */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import {
   configuredOutboundFetch,
@@ -14,7 +7,7 @@ import {
   type ProxyCapableRequestInit,
 } from "../../src/lib/proxy-env";
 import { providerEgressFetchInit, resolveProviderEgress } from "../../src/lib/provider-egress";
-import { providerFetch } from "../../src/server/responses/fetch-helpers";
+import { providerFetch } from "../../src/server/responses/provider-fetch";
 import { registerUpstreamRewriter } from "../../src/plugins/upstream-hooks";
 import { resetProviderTlsProfileForTests, setProviderTlsRuntimeForTest } from "../../src/lib/provider-tls-profile";
 import type { OcxProviderConfig } from "../../src/types";

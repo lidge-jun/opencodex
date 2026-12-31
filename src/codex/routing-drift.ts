@@ -23,7 +23,7 @@ import {
   rootTomlString,
 } from "./injected-marker";
 
-export type CodexRoutingDriftKey =
+type CodexRoutingDriftKey =
   | "openai_base_url"
   | typeof REALTIME_WS_BASE_URL_KEY
   | "model_providers.opencodex.base_url";
@@ -47,7 +47,7 @@ export interface JournaledCodexRouting {
   readonly realtimeWsBaseUrl: string | null;
 }
 
-export interface CodexRoutingDriftInput {
+interface CodexRoutingDriftInput {
   /** Ports this process serves: the bound port and the loopback listener port. */
   readonly ownPorts: Iterable<number>;
   /**
@@ -115,7 +115,6 @@ export function detectCodexRoutingDrift(content: string, input: CodexRoutingDrif
     if (url) candidates.push({ key: "model_providers.opencodex.base_url", url, marked: true, owned: () => true });
   }
   if (candidates.length === 0) return { kind: "not-owned" };
-  // An external provider owns routing even when an old opencodex line is still in the file.
   if (externalCodexModelProvider(normalized) !== null) return { kind: "not-owned" };
 
   const targets: CodexRoutingDriftTarget[] = [];

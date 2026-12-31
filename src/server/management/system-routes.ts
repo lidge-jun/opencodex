@@ -1,3 +1,5 @@
+import { engineDiagnostics } from "./engine-settings";
+import { runtimeCapabilities } from "../runtime-capabilities";
 import { requestContainerBudget } from "../request-container-budget";
 import { currentUpstreamHistorySlim } from "../responses/history-slim";
 import { codexWsIncrementalStats } from "../responses/codex-ws-incremental";
@@ -30,7 +32,7 @@ import { selectEagerPath } from "../../lib/bun-stream-caps";
 import { reportedBunRuntimeSource } from "../../lib/bun-runtime";
 import { getActiveTurnCount, isDraining } from "../lifecycle";
 import { getActiveMemoryWatchdog, observedMemoryCounter } from "../memory-watchdog";
-import { inspectResponseSpillStorage, responseStateMetrics, type ResponseSpillDirInspection } from "../../responses/state";
+import { inspectResponseSpillStorage, responseStateMetrics, responseStatePersistenceMode, type ResponseSpillDirInspection } from "../../responses/state";
 import { appOwnedBytesSnapshot } from "../../lib/app-owned-memory";
 import { readWindowsReplaceRetryCounters } from "../../lib/windows-atomic-replace";
 import {
@@ -45,6 +47,8 @@ import {
 import { jsonResponse } from "../auth-cors";
 import { getInspectionCounters } from "../relay";
 import { spendLedgerDiagnosticsSnapshot } from "../../lib/spend-reservation-ledger";
+import { homeLeaseSnapshot } from "../../runtime/home-lease";
+import { getOcxCoreBrainDiagnostics } from "../../lib/ocx-core-brain";
 import type {
   performCodexRestart,
   readCodexAppServerState,
@@ -69,10 +73,16 @@ function cachedResponseSpillReport(): ResponseSpillDirInspection {
 
 export async function handleSystemRoutes(ctx: ManagementContext): Promise<Response | null> {
   const { req, url, config, version } = ctx;
+  if (url.pathname === "/api/system/capabilities" && req.method === "GET") {
+    const response = jsonResponse({ ...runtimeCapabilities, ...engineDiagnostics(homeLeaseSnapshot()) });
+    response.headers.set("Cache-Control", "no-store");
+    return response;
+  }
   if (url.pathname === "/api/system/health" && req.method === "GET") {
     // Authenticated management counterpart to /healthz. Remote Hub deliberately keeps the
     // unauthenticated liveness route off its management ingress, while the connected dashboard
     // still needs bounded process identity and PID replacement evidence (#3158).
+    const homeLease = homeLeaseSnapshot();
     return jsonResponse({
       status: "ok",
       service: "opencodex",
@@ -80,6 +90,9 @@ export async function handleSystemRoutes(ctx: ManagementContext): Promise<Respon
       uptime: process.uptime(),
       pid: process.pid,
       spendLedger: spendLedgerDiagnosticsSnapshot(),
+      homeLease,
+      ...engineDiagnostics(homeLease),
+      coreBrain: getOcxCoreBrainDiagnostics(),
     });
   }
   if (url.pathname === "/api/system/memory" && req.method === "GET") {
@@ -116,11 +129,6 @@ export async function handleSystemRoutes(ctx: ManagementContext): Promise<Respon
       })()
       : null;
     const streamMode = config.streamMode ?? "auto";
-    /**
-     * No request-specific rewrite context exists on this route, so report the
-     * effective no-client-rewrite baseline. Individual rewrite requests still
-     * stay on tee even when this baseline says eager.
-     */
     const eagerRelay = selectEagerPath(process.platform, false, streamMode);
     return jsonResponse({
       pid: process.pid,
@@ -140,11 +148,8 @@ export async function handleSystemRoutes(ctx: ManagementContext): Promise<Respon
 	      observedMetric: observed.observedMetric,
 	      jscHeap,
       responseState: responseStateMetrics(),
-      // Dry-run spill-directory counters: owned vs orphan-candidate bytes, same
-      // predicate the startup reclaim uses. Sibling of responseState, not a field
-      // in it — that block's key count is pinned. Still scalar-only. Cached for
-      // RESPONSE_SPILL_REPORT_TTL_MS.
       responseSpill: cachedResponseSpillReport(),
+      responseStatePersistence: responseStatePersistenceMode(),
       appOwnedBytes: appOwnedBytesSnapshot(),
       inspectionCounters: getInspectionCounters(),
       streamMode,

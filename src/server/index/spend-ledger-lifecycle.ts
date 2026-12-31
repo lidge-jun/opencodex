@@ -1,8 +1,13 @@
+import { join } from "node:path";
+import { forgetRunningConfig } from "../../config/newer-version";
 import type { OcxSpendConfig } from "../../types/config";
 import {
   acquireSpendLedgerOwner,
+  spendLedgerRestartHandoffPending,
   type SpendLedgerOwnerLease,
 } from "../../lib/spend-ledger-owner";
+import { beginOwnedProcesses } from "../../runtime/owned-processes";
+import { acquireHomeLease } from "../../runtime/home-lease";
 import {
   configureSharedSpendLedger,
   spendPolicyFromConfig,
@@ -33,13 +38,50 @@ export interface SpendLedgerServerLifecycle {
   releaseAfterFailedStart(): Promise<void>;
 }
 
+let handedOver: { release(): void } | null = null;
+
+export function handOverServerOwnership(ownership: { release(): void }): void {
+  handedOver = ownership;
+  process.once("exit", releaseHandedOver);
+}
+
+function releaseHandedOver(): void {
+  const ownership = handedOver;
+  handedOver = null;
+  ownership?.release();
+}
+
+function acquireServerOwnership(configDir: string): SpendLedgerOwnerLease {
+  const home = acquireHomeLease({ configDir, role: "server", awaitServer: spendLedgerRestartHandoffPending() });
+  let owner: SpendLedgerOwnerLease;
+  let stopTracking: () => void;
+  try {
+    owner = acquireSpendLedgerOwner(configDir, { lockUnsupported: home.lockUnsupported });
+    try { stopTracking = beginOwnedProcesses(configDir, home); }
+    catch (error) { owner.release(); throw error; }
+    releaseHandedOver();
+  } catch (error) {
+    try { home.release(); } catch { /* the refusal is the error that matters; exit drops the lock */ }
+    throw error;
+  }
+  return {
+    release(): void {
+      stopTracking();
+      try { owner.release(); }
+      finally { home.release(); }
+    },
+  };
+}
+
 /** Acquire before config loading so every later startup failure has one rollback owner. */
 export function acquireSpendLedgerServerLifecycle(configDir: string): SpendLedgerServerLifecycle {
-  const owner: SpendLedgerOwnerLease = acquireSpendLedgerOwner(configDir);
+  const owner = acquireServerOwnership(configDir);
   // Advisory: a synced state directory makes the journal's hard-link guard refuse intermittently
   // (#6314), including Google Drive syncing the native Desktop or Documents folder. Said once
   // at startup instead of being discovered from a 502. The nlink guard itself is unchanged.
   warnIfSyncedStateDirectory(configDir);
+  // Startup reads the file itself. A stopped server keeps its config, because its teardown still reads it.
+  const restoreRunningConfig = forgetRunningConfig(join(configDir, "config.json"));
   // Each entry returns whatever the listener's own stop returned. Typed as void-or-promise
   // because the rollback below has to WAIT on it: declaring it `() => void` let the call site
   // compile while statically erasing the promise it needs to await.
@@ -67,6 +109,7 @@ export function acquireSpendLedgerServerLifecycle(configDir: string): SpendLedge
     },
     release,
     releaseAfterFailedStart(): Promise<void> {
+      restoreRunningConfig();
       // Every listener that came up is stopped, newest first, and the lease is held until those
       // stops have actually SETTLED. Bun's Server.stop(true) returns a promise that resolves
       // once connections are closed, so discarding it handed the state directory back while a

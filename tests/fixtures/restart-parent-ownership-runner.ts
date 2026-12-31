@@ -24,7 +24,9 @@ const phase = (name: string) => {
 };
 phase(parent ? "parent loaded" : probe ? "probe loaded" : "replacement loaded");
 // A failed test must never leave a detached fixture running indefinitely.
-setTimeout(() => process.exit(97), 20_000).unref();
+// Detached handoff can use the full readiness budget. A shorter backstop exits before
+// the parent finishes waiting, which is the code-97 failure this fixture used to hit.
+setTimeout(() => process.exit(97), 80_000).unref();
 
 async function capture(stream: ReadableStream<Uint8Array>, name: string): Promise<string> {
   let text = "";
@@ -108,7 +110,10 @@ if (parent) {
   phase("running scheduled restart");
   await scheduled();
 } else {
-  const parentPid = process.ppid;
+  // detached: true reparents this process (ppid becomes 1), so the restart marker is
+  // the parent. kill(ppid, 0) is EPERM against launchd and used to kill the handoff.
+  const parentPid = Number(process.env.OCX_RESTART_PARENT_PID);
+  if (!Number.isInteger(parentPid) || parentPid <= 0) throw new Error("restart parent pid missing");
   process.kill(parentPid, 0);
   const parentAliveBeforeRecovery = true;
   phase("observing retired parent");

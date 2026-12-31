@@ -24,21 +24,14 @@ import { deleteConfigTopLevelKey, loadConfig, mutatePersistedConfig } from "../c
 import type { OcxClientIntegrationsConfig, OcxConfig } from "../types";
 import { runStartupReadinessSync, type ReadinessGate, type SyncOutcomeLike } from "../server/readiness";
 import { siblingOfLivePort, siblingSkipMessage } from "./sibling-start";
+import { clientWriteRefusal } from "../features/kill-switches";
 
 /** Clients whose durable intent this module owns. */
 export type DurableIntentClientId = keyof OcxClientIntegrationsConfig;
 
-/** Injectable for tests; production passes the real sync. */
-/**
- * The startup sync result the caller needs to decide whether anything was
- * actually written (#1046). It used to be `unknown`, so "a write happened" was
- * not observable at the startup boundary and no post-write action could be
- * gated on it.
- */
 export interface CodexStartupSyncOutcome {
   catalogWritten: boolean;
   cacheSynced: boolean;
-  /** Readiness-observable fields carried by the raw startup sync. */
   ok?: boolean;
   warning?: string;
 }
@@ -71,36 +64,28 @@ export function codexIntegrationEnabled(config: Pick<OcxConfig, "clientIntegrati
   return integrationEnabled(config, "codex");
 }
 
-/** Whether a Codex sync is permitted for this admitted config snapshot. */
 type LocalClientSyncConfig = Pick<
   OcxConfig,
   "clientIntegrations" | "runtimeRole" | "unauthenticatedLoopbackListener"
 >;
 
 export function localClientSyncAllowed(config: LocalClientSyncConfig): boolean {
+  return clientWriteRefusal() === null && localClientSyncConfigured(config);
+}
+
+/** The same question without the client-writers kill switch. */
+function localClientSyncConfigured(config: LocalClientSyncConfig): boolean {
   // A sibling instance never writes the live owner's client routing (`sibling-start.ts`).
   if (siblingOfLivePort() !== null) return false;
   return config.runtimeRole !== "hub"
     || config.unauthenticatedLoopbackListener?.enabled === true;
 }
 
-/**
- * The one sentence every hub-gated skip says (#4236).
- *
- * The gate is a reasonable decision; reporting it as "Codex integration is OFF" was not. An
- * operator whose `clientIntegrations` says nothing — or says `true` — was told their own switch
- * was off, and `ocx restore back` went further and blamed a competing writer that did not
- * exist. Name the gate and name the key that opens it.
- */
 export const HUB_GATED_SKIP_MESSAGE =
   "This machine is a hub; it does not rewrite its own Codex/Grok/Claude configs unless "
   + "unauthenticatedLoopbackListener is enabled.";
 
-/**
- * Why a local-client write was skipped. The gate outranks the toggle: it is the surprising one.
- * `sibling` outranks both: this process is a second instance beside a live owner.
- */
-export type LocalClientSkipReason = "desired_disabled" | "hub-gated" | "sibling";
+export type LocalClientSkipReason = "desired_disabled" | "hub-gated" | "sibling" | "client-writers" | "recovery-pending";
 
 /**
  * "hub-gated" is claimed only when the toggle is ON and the gate is what stopped the write.
@@ -113,17 +98,19 @@ export function localClientSkipReason(
   client: DurableIntentClientId = "codex",
 ): LocalClientSkipReason {
   if (siblingOfLivePort() !== null) return "sibling";
+  if (integrationEnabled(config, client) && clientWriteRefusal() !== null) return "client-writers";
   return integrationEnabled(config, client) && !localClientSyncAllowed(config)
     ? "hub-gated"
     : "desired_disabled";
 }
 
-/**
- * Pick the skip message for a snapshot: today's toggle text, or the hub-gate sentence.
- *
- * `hubSuffix` states what the hub-gated path still did (a catalog refresh, say) so the
- * composed line stays as informative as the toggle one it replaces.
- */
+/** The two gates that outrank every setting, for a writer that has not read the config yet. */
+export function clientWriteSkip(): { success: true; status: "skipped"; skippedReason: LocalClientSkipReason; message: string } | null {
+  if (siblingOfLivePort() !== null) return { success: true, status: "skipped", skippedReason: "sibling", message: siblingSkipMessage() };
+  const refusal = clientWriteRefusal();
+  return refusal === null ? null : { success: true, status: "skipped", skippedReason: "client-writers", message: refusal };
+}
+
 export function localClientSkipMessage(
   config: LocalClientSyncConfig,
   integrationOffMessage: string,
@@ -132,6 +119,7 @@ export function localClientSkipMessage(
 ): string {
   const reason = localClientSkipReason(config, client);
   if (reason === "sibling") return siblingSkipMessage();
+  if (reason === "client-writers") return clientWriteRefusal() ?? integrationOffMessage;
   if (reason !== "hub-gated") return integrationOffMessage;
   return hubSuffix ? `${HUB_GATED_SKIP_MESSAGE} ${hubSuffix}` : HUB_GATED_SKIP_MESSAGE;
 }
@@ -146,6 +134,14 @@ export function shouldSyncCodexOnStart(config: LocalClientSyncConfig): boolean {
   // admission; an explicit client OFF continues to win. A sibling instance is closed by the
   // same gate: the live owner keeps the routing it maintains.
   return localClientSyncAllowed(config) && codexIntegrationEnabled(config);
+}
+
+/**
+ * Whether this proxy manages Codex by its settings alone. The native-main ownership fence reads this one:
+ * a kill switch stops writes and must not take a check away.
+ */
+export function codexSyncConfigured(config: LocalClientSyncConfig): boolean {
+  return localClientSyncConfigured(config) && codexIntegrationEnabled(config);
 }
 
 /**
@@ -195,10 +191,6 @@ export function setIntegrationEnabled(
   if (outcome.status !== "unavailable") {
     return { ok: true, status: outcome.status, enabled };
   }
-  // `conflict` is the only retryable one: it means a competing writer won the
-  // rebase, so the same call can succeed. A missing or malformed config will fail
-  // identically forever, and telling a caller to retry that is how a UI ends up
-  // spinning on a problem only the user can fix.
   const retryable = outcome.reason === "conflict";
   return {
     ok: false,
@@ -220,7 +212,6 @@ export function setGrokIntegrationEnabled(enabled: boolean): CodexDesiredStateRe
   return setIntegrationEnabled("grok", enabled);
 }
 
-/** Whether Claude Desktop's managed gateway profile is wanted. */
 export function claudeDesktopIntegrationEnabled(config: Pick<OcxConfig, "clientIntegrations">): boolean {
   return integrationEnabled(config, "claude-desktop");
 }
@@ -234,25 +225,7 @@ export function setClaudeDesktopIntegrationEnabled(enabled: boolean): CodexDesir
   return setIntegrationEnabled("claude-desktop", enabled);
 }
 
-/**
- * The startup gate, as a function rather than an `if` buried in `handleStart`.
- *
- * `ocx start` used to call `syncModelsToCodex(port).catch(() => {})`
- * unconditionally, which is exactly why turning Codex off lasted until the next
- * start: the restore worked, and then start put the routing straight back. It
- * lived inline in a 600-line startup function that opens sockets and installs
- * services, so nothing could test it — and an untestable gate is how the
- * unconditional version survived this long.
- *
- * The `.catch` is deliberate and stays: a provider fetch failing at startup must
- * not stop the proxy from coming up. Swallowing a failure to APPLY is tolerable.
- * Swallowing the user's decision was not.
- *
- * Returns whether the sync ran, so a caller — or a test — can tell "skipped
- * because the user turned it off" from "ran and quietly failed", plus what it
- * wrote when it did run (#1046 — the caller warns about stale app-servers only
- * after a real write).
- */
+/** The startup gate, as a function rather than an `if` buried in `handleStart`. */
 export async function syncCodexOnStartIfEnabled(
   port: number,
   config: LocalClientSyncConfig,
@@ -277,15 +250,12 @@ export async function syncCodexOnStartIfEnabled(
   const outcome = readinessGate
     ? await runStartupReadinessSync(readinessGate, async () => (await sync(port)) ?? null)
     : await sync(port).catch(() => undefined);
-  // #7423: "published" means this proxy now owns what Codex reads: the sync succeeded and
-  // wrote config and catalog (or the catalog, when an external provider owns config.toml).
-  // A skipped sync (sibling, hub gate, desired OFF) published nothing of its own.
-  const status = (outcome as { status?: unknown } | null | undefined)?.status;
+  const { status, skippedReason } = (outcome ?? {}) as { status?: unknown; skippedReason?: unknown };
   return {
     ran: true,
     catalogWritten: outcome?.catalogWritten === true,
     cacheSynced: outcome?.cacheSynced === true,
-    published: outcome?.ok === true && (status === "applied" || status === "catalog-only"),
+    published: outcome?.ok === true && (status === "applied" || (status === "catalog-only" && skippedReason !== "client-writers" && skippedReason !== "recovery-pending")),
   };
 }
 
@@ -294,18 +264,7 @@ async function defaultStartupSync(port: number): Promise<CodexStartupSyncOutcome
   return syncModelsToCodex(port);
 }
 
-/**
- * The Grok startup gate.
- *
- * Grok's toggle shipped and then `ocx start` called `syncGrokConfig`
- * unconditionally, so switching Grok off lasted exactly one restart — the fence
- * came out of `~/.grok/config.toml` and the next start wrote it straight back.
- * Same defect as Codex had, in a different file.
- *
- * The caller keeps its own try/catch, because a Grok failure must never block
- * startup and its diagnostic is worth printing. This only answers whether to
- * attempt the sync at all.
- */
+/** The Grok startup gate. */
 export function shouldSyncGrokOnStart(config: LocalClientSyncConfig): boolean {
   return localClientSyncAllowed(config) && grokIntegrationEnabled(config);
 }

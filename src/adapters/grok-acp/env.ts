@@ -1,0 +1,54 @@
+/** Scoped child-process environment for `Grok Build (ACP)` (`grok`). */
+import type { OcxProviderConfig } from "../../types";
+import { applyAcpNetworkEgress, buildScopedAcpEnv, type AcpCaProbe } from "../acp-core/env";
+import type { AcpTurnWorkspace } from "../acp-core/process";
+import { GROK_ACP_PROVIDER_ID } from "./metadata";
+
+const GROK_HOME_ENV = "GROK_HOME";
+const GROK_EGRESS_TARGET_URL = "https://cli-chat-proxy.grok.com";
+
+interface GrokEnvOptions {
+  hostEnv?: NodeJS.ProcessEnv;
+  /** Isolated named-profile `GROK_HOME` directory (pinned last when set). */
+  profileDir?: string;
+  extraEnv?: Record<string, string>;
+}
+
+/** Offline/probe scoped environment for `grok --version` and local metadata commands. */
+export function grokAcpProbeEnv(
+  workspace: Pick<AcpTurnWorkspace, "tmp">,
+  options: GrokEnvOptions = {},
+): Record<string, string> {
+  const hostEnv = options.hostEnv ?? process.env;
+  const pinnedEnv: Record<string, string> = {};
+  if (options.profileDir) {
+    pinnedEnv[GROK_HOME_ENV] = options.profileDir;
+  } else {
+    const inheritedGrokHome = hostEnv[GROK_HOME_ENV]?.trim();
+    if (inheritedGrokHome) pinnedEnv[GROK_HOME_ENV] = inheritedGrokHome;
+  }
+  return buildScopedAcpEnv({
+    workspace,
+    hostEnv,
+    deniedKeys: ["XAI_API_KEY", "CURSOR_API_KEY", "CURSOR_AUTH_TOKEN", "CURSOR_CONFIG_DIR"],
+    extraEnv: options.extraEnv,
+    pinnedEnv,
+  });
+}
+
+/** Networked scoped environment for `grok agent --no-leader stdio` turns and `grok usage --json`. */
+export function grokAcpNetworkEnv(
+  workspace: Pick<AcpTurnWorkspace, "tmp">,
+  provider?: Pick<OcxProviderConfig, "proxy" | "noProxy">,
+  options: GrokEnvOptions = {},
+  caProbe?: AcpCaProbe,
+): Record<string, string> {
+  const base = grokAcpProbeEnv(workspace, options);
+  return applyAcpNetworkEgress(base, {
+    providerName: GROK_ACP_PROVIDER_ID,
+    targetUrl: GROK_EGRESS_TARGET_URL,
+    provider,
+    hostEnv: options.hostEnv,
+    caProbe,
+  });
+}

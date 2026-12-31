@@ -8,18 +8,17 @@
  *
  * Design of record: devlog/_fin/260802_client_toggle_api/021 §3.
  */
-import { createClineIO } from "./cline-io";
-import { createGithubCopilotAppIO } from "./github-copilot-app-io";
+import { createClineIO, listClineMarkers } from "./cline-io";
+import { clientFileIO } from "./client-file-io";
 import { parseClineDocument } from "./cline-document";
 import { ClientPathError, EXPORT_CLIENTS, opencodeProxyBaseUrl, droidDefaultsFromOwnedRows, type ExportContext, type ExportModel, type ManagedContribution } from "../clients/config-export";
 import { qoderLegacyCatalogCollision } from "../clients/config-export/qoder";
 import { resolveModelNames, type ExportModelNames } from "../clients/config-export/model-names";
 import { namedExportContext } from "../clients/config-export/alias-selectors";
-import type { ConfigFormat } from "../clients/config-export";
 import { shouldInjectApiAuthHeader } from "../codex/loopback-target";
 import type { OcxConfig } from "../types";
 import { PARSE_FAILED, loadTarget, parseConfig, type IntegrationIO } from "./config-io";
-import { SNAPSHOT_RETENTION } from "./journal";
+import { SNAPSHOT_RETENTION, type OperationKind } from "./journal";
 import {
   AmbiguousSelectorError,
   InvalidSelectorError,
@@ -37,24 +36,27 @@ import {
   protectedContributionFingerprint,
   refreshablePathsOf,
   semanticProtectedContributionFingerprint,
+  unchangedPaths,
   validRefreshablePaths,
 } from "./ownership-policy";
 import {
   INTEGRATION_CLIENTS,
-  boundIntegrationConfigPath,
   assertDroidPathsUnambiguous,
   assertDroidRecordedSettingsUnambiguous,
   resolveIntegrationPaths,
-  sharedLegacyPeerBlockOwner,
   type ResolvedIntegrationPaths,
   unresolvedPathHintFor,
   type IntegrationClientId,
 } from "./registry";
+import { resolveOwnedTarget } from "./target-ownership";
 import { resolveIntegrationTarget, type IneffectiveWriteReason, type IntegrationTarget } from "./target";
+import type { TargetFormat } from "./serialize";
 import { inspectKiloCandidates } from "./kilo-candidates";
 import { createIntegrationStateStore, type IntegrationStateStore } from "./store";
+import { unifiedIntegrationState, type IntegrationSafetyState, type UnifiedIntegrationState } from "./unified-state";
 
-export type IntegrationState = "absent" | "current" | "stale" | "conflict" | "unsafe";
+/** Detailed classifier used by the writer and mutation planner. */
+export type IntegrationState = IntegrationSafetyState;
 export type StateReason =
   | "unparseable"
   | "not-regular-file"
@@ -67,14 +69,29 @@ export type StateReason =
   /** A path selector we cannot resolve, e.g. a relative OPENCLAW_CONFIG_PATH. */
   | "unresolvable-path";
 
+interface PendingIntegrationOperation {
+  kind: OperationKind;
+  opId: string;
+  /** An undo only: the operation it was undoing, when it recorded one. */
+  restores?: string;
+}
+
 export interface IntegrationStatus {
   clientId: IntegrationClientId;
+  /** The one six-state status contract exposed to integration callers. */
   state: IntegrationState;
+  unifiedState: UnifiedIntegrationState;
+  /** Internal safety evidence retained for mutation/refusal decisions. */
+  safetyState: IntegrationState;
   installed: boolean;
+  /** The coordinated operation that left a pending file, when it is readable. */
+  pendingOperation?: PendingIntegrationOperation;
   configPath: string;
   appliedAt?: string;
   lastOpId?: string;
   reason?: StateReason;
+  /** A conflict that disconnect can still resolve, because it takes out what is ours and leaves the user's changes. */
+  canDisconnect?: true;
   /** Other Kilo global candidates defining provider.opencodex. */
   conflictPaths?: string[];
   /** Kilo candidate that could not be inspected; may differ from the owned target. */
@@ -125,8 +142,9 @@ function assertNever(segment: never): never {
 export { readPath };
 
 /** Does the document carry any fragment we would write? */
-export function hasOurFragments(doc: unknown, contribution: ManagedContribution): boolean {
-  return contribution.fragments.some(fragment => readPath(doc, fragment.path) !== undefined);
+function hasOurFragments(doc: unknown, contribution: ManagedContribution, recorded?: OwnershipRecord["fragmentPaths"]): boolean {
+  return contribution.fragments.some(fragment => readPath(doc, fragment.path) !== undefined)
+    || recorded?.some(path => readPath(doc, path) !== undefined) === true;
 }
 
 /**
@@ -345,14 +363,13 @@ export function classifyIntegration(input: {
    * format is read here, and reading the wrong one would decide a sibling edit
    * the wrong way.
    */
-  format?: ConfigFormat;
+  format?: TargetFormat;
   /**
    * Whether the file being classified is patched in place, which makes a
    * sibling edit harmless. Like `format`, it belongs to the target; omitted, the
    * client's config-file declaration answers.
    */
   sourcePreserving?: boolean;
-  /** Another client that owns the same shared legacy block in this file. */
   sharedOwner?: IntegrationClientId | null;
 }): { state: IntegrationState; reason?: StateReason } {
   if (input.fileText !== null && !input.fileIsRegular) {
@@ -373,11 +390,7 @@ export function classifyIntegration(input: {
       ...input.contribution.fragments.map(fragment => fragment.path),
       ...(input.record?.fragmentPaths ?? []),
     ];
-    for (const path of paths) {
-      if (Array.isArray(path) && path.every(key => typeof key === "string")) {
-        readPath(input.parsed, path);
-      }
-    }
+    for (const path of paths) if (Array.isArray(path)) readPath(input.parsed, path);
   } catch (error) {
     if (error instanceof AmbiguousSelectorError) {
       return { state: "unsafe", reason: "ambiguous-selector" };
@@ -387,16 +400,14 @@ export function classifyIntegration(input: {
     }
     throw error;
   }
-  if (input.sharedOwner) return { state: "conflict", reason: "unowned-key" };
-  // Before `absent`: none of our paths is occupied, yet Qoder would reject the provider.
-  if (qoderLegacyCatalogConflict(input.parsed, input.record, input.contribution)) {
+  // An empty slot can still be reserved by a peer record or a conflicting Qoder catalog entry.
+  if (input.sharedOwner || qoderLegacyCatalogConflict(input.parsed, input.record, input.contribution)) {
     return { state: "conflict", reason: "unowned-key" };
   }
   // A catalog can shrink to zero while the record still owns earlier rows.
   // Presence for disable must include those recorded paths, independent of the
   // current export roster; the ownership fingerprint is checked below.
-  if (!hasOurFragments(input.parsed, input.contribution)
-    && !(input.record?.fragmentPaths.some(path => readPath(input.parsed, path) !== undefined))) {
+  if (!hasOurFragments(input.parsed, input.contribution, input.record?.fragmentPaths)) {
     return { state: "absent" };
   }
 
@@ -461,7 +472,7 @@ export function classifyIntegration(input: {
     return { state: "conflict", reason: "foreign-edit" };
   }
   if (!(input.sourcePreserving ?? (INTEGRATION_CLIENTS[clientId].sourcePreservingYaml !== undefined
-      || INTEGRATION_CLIENTS[clientId].sourcePreservingToml === true))
+      || INTEGRATION_CLIENTS[clientId].sourcePreserving === true))
     && fingerprint(input.fileText ?? "") !== input.record.fileFingerprint
     && !droidNormalizedFileMatchesRecord(input.parsed, input.record)) {
     /*
@@ -504,7 +515,7 @@ export function classifyIntegration(input: {
     : { state: "stale" };
 }
 
-export interface IntegrationStateInput {
+interface IntegrationStateInput {
   modelNames?: ExportModelNames;
   clientId: IntegrationClientId;
   models: readonly ExportModel[];
@@ -568,6 +579,10 @@ export function buildIntegrationContribution(
   const mode = resolveModelNames(input.clientId, input.modelNames,
     record?.configPath === effective.configPath ? record.modelNames : undefined);
   context.models = namedExportContext(input.clientId, { ...context, modelNames: mode }).models;
+  if (record?.configPath === effective.configPath) {
+    // A single setting the user changed is theirs, and what they chose can serve as well as ours.
+    context.ownedPaths = unchangedPaths(record, parsed);
+  }
   if (input.clientId === "droid" && input.droidReasoningDefaults === undefined && record?.configPath === effective.configPath) {
     const inherited = recordedDroidContributionMatches(parsed, record)
       ? droidDefaultsFromOwnedRows(context, parsed, record.fragmentPaths)
@@ -593,7 +608,7 @@ let retriedThisProcess = false;
  * an explicitly supplied one so tests stay order-independent. Never throws: a
  * retry failure is a logged no-op, not a failed read.
  */
-export function retryPendingPrunesOnce(store: IntegrationStateStore): void {
+function retryPendingPrunesOnce(store: IntegrationStateStore): void {
   if (store.root === createIntegrationStateStore().root) {
     if (retriedThisProcess) return;
     retriedThisProcess = true;
@@ -624,7 +639,34 @@ function retentionOf(
 }
 
 /** The ONE reader every surface uses. */
-export function readIntegrationState(input: IntegrationStateInput): IntegrationStatus {
+interface LegacyIntegrationStatus extends Omit<IntegrationStatus, "state" | "unifiedState" | "safetyState"> {
+  state: IntegrationState;
+}
+
+function pendingState(
+  store: IntegrationStateStore,
+  clientId: IntegrationClientId,
+): { pending: boolean; unreadable: boolean; pendingOperation?: PendingIntegrationOperation } {
+  try {
+    const changes = [
+      ...store.listPendingOperations().filter(row => row.clientId === clientId)
+        .map(({ content }) => content.kind === "operation" ? content.operation.entry : undefined),
+      ...(clientId === "cline" ? listClineMarkers(store).map(marker => marker.entry) : []),
+    ];
+    const entry = changes.find(change => change !== undefined);
+    return {
+      pending: changes.length > 0,
+      unreadable: false,
+      ...(entry ? { pendingOperation: {
+        kind: entry.kind, opId: entry.opId, ...(entry.restores === undefined ? {} : { restores: entry.restores }),
+      } } : {}),
+    };
+  } catch {
+    return { pending: false, unreadable: true };
+  }
+}
+
+function readLegacyIntegrationState(input: IntegrationStateInput): LegacyIntegrationStatus {
   const store = input.store ?? createIntegrationStateStore();
   retryPendingPrunesOnce(store);
   let io = input.io ?? store.io();
@@ -638,8 +680,8 @@ export function readIntegrationState(input: IntegrationStateInput): IntegrationS
    */
   let installed: boolean;
   let effective: IntegrationTarget;
+  let sharedOwner: IntegrationClientId | null;
   let record: OwnershipRecord | null = null;
-  let records: Partial<Record<IntegrationClientId, OwnershipRecord>> = {};
   try {
     // One resolution for both, so a client whose paths come from mutable state
     // cannot report one account's install beside another account's config path.
@@ -652,15 +694,7 @@ export function readIntegrationState(input: IntegrationStateInput): IntegrationS
      * whichever file the next mutation would act on; reading a different one
      * would let the badge and the switch disagree.
      */
-    records = store.readRecords();
-    record = records[input.clientId] ?? null;
-    const recordedPath = boundIntegrationConfigPath({
-      clientId: input.clientId, record, resolvedPath: paths.configPath,
-      statKind: io.statKind, env: input.env, home: input.home,
-    });
-    effective = resolveIntegrationTarget({
-      clientId: input.clientId, configPath: recordedPath, io, record, env: input.env, home: input.home, resolvedPaths: paths,
-    });
+    ({ record, effective, sharedOwner } = resolveOwnedTarget(input, io, store, paths));
   } catch (error) {
     if (!(error instanceof ClientPathError)) throw error;
     /*
@@ -690,10 +724,8 @@ export function readIntegrationState(input: IntegrationStateInput): IntegrationS
   }
 
   const configPath = effective.configPath;
-  if (input.clientId === "github-copilot-app") {
-    io = createGithubCopilotAppIO(io, configPath);
-    installed = io.statKind(configPath) === "file";
-  }
+  io = clientFileIO(input.clientId, io, configPath, input.env);
+  if (input.clientId === "github-copilot-app") installed = io.statKind(configPath) === "file";
   if (effective.pathError) return {
     clientId: input.clientId, state: "unsafe", installed, configPath,
     reason: "unresolvable-path",
@@ -746,14 +778,9 @@ export function readIntegrationState(input: IntegrationStateInput): IntegrationS
     return { clientId: input.clientId, state: "unsafe", installed, configPath,
       reason: "unresolvable-path", ...retention };
   }
-  const sharedOwner = parsed === PARSE_FAILED ? null : sharedLegacyPeerBlockOwner({
-    clientId: input.clientId,
-    configPath,
-    parsed,
-    records,
-  });
   const { state, reason } = classifyIntegration({
     fileText: loaded.before,
+    sharedOwner,
     fileIsRegular: true,
     parsed,
     record,
@@ -761,8 +788,7 @@ export function readIntegrationState(input: IntegrationStateInput): IntegrationS
     configPath,
     clientId: input.clientId,
     format: effective.format,
-    sourcePreserving: effective.sourcePreservingYaml !== null || effective.sourcePreservingToml,
-    sharedOwner,
+    sourcePreserving: effective.sourcePreservingYaml !== null || effective.sourcePreserving,
   });
   if (input.clientId === "droid" && record && (state === "current" || state === "stale")) {
     try { assertDroidRecordedSettingsUnambiguous(spec.detectDir(input.env, input.home), parsed, record); }
@@ -779,6 +805,8 @@ export function readIntegrationState(input: IntegrationStateInput): IntegrationS
     installed,
     configPath,
     ...(reason ? { reason } : {}),
+    // The settings the user did not change can still be taken out (ownership-policy.ts).
+    ...(state === "conflict" && record?.configPath === configPath && record.fragmentFingerprints ? { canDisconnect: true as const } : {}),
     /*
      * Only when the client reads a DIFFERENT file than the one this status is
      * about. A store we are writing needs no notice; the path already names it.
@@ -792,6 +820,21 @@ export function readIntegrationState(input: IntegrationStateInput): IntegrationS
       : {}),
     ...(record ? { appliedAt: record.appliedAt, lastOpId: record.opId } : {}),
     ...retention,
+  };
+}
+
+/** Read one client and project its detailed evidence into the shared status contract. */
+export function readIntegrationState(input: IntegrationStateInput): IntegrationStatus {
+  const legacy = readLegacyIntegrationState(input);
+  const store = input.store ?? createIntegrationStateStore();
+  const pending = pendingState(store, input.clientId);
+  return {
+    ...legacy,
+    ...(pending.pendingOperation ? { pendingOperation: pending.pendingOperation } : {}),
+    safetyState: legacy.state,
+    unifiedState: pending.unreadable
+      ? "unavailable"
+      : unifiedIntegrationState({ safetyState: legacy.state, installed: legacy.installed, pending: pending.pending }),
   };
 }
 

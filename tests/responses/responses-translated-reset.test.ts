@@ -14,7 +14,7 @@ import { createRequestExecutionBudget } from "../../src/lib/request-execution-bu
 import type { OcxConfig, OcxProviderConfig } from "../../src/types";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import { carryReplayRefusal, isNonReplayableResponse, isReplayRefusalResponse, markResponseNonReplayable, REPLAY_REFUSAL_MESSAGE, replayRefusalResponse, retainReplayRefusal } from "../../src/lib/upstream-retry";
-import { requestLogDto } from "../../src/server/management/shared";
+import { requestLogDto } from "../../src/server/management/request-log-dto";
 import { responseWithDeferredRequestLog } from "../../src/server/relay";
 import { sanitizeNonReplayableUpstreamError } from "../../src/server/responses/non-replayable-error";
 import { createTranslatorBudget, finalizeTranslatorBudgetResponse } from "../../src/lib/translator-budget";

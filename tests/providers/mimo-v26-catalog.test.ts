@@ -15,7 +15,6 @@ import type { OcxConfig, OcxProviderConfig } from "../../src/types";
 import { resolveMatchedPrice } from "../../src/usage/cost";
 import { modelCapabilityFields } from "../../src/server/models-capabilities";
 import { deriveEntry } from "../../src/codex/catalog/derive-entry";
-import { MIMO_THINKING_MODELS } from "../../src/providers/mimo-thinking";
 import { resolveReasoningCapabilities } from "../../src/providers/reasoning-capabilities";
 import { catalogHintsFromModelsApiItem, copyReasoningHintSource, withVisionSidecarInput } from "../../src/codex/catalog/model-hints";
 import { augmentRoutedModelsWithMetadata } from "../../src/codex/catalog/routed-gather";
@@ -277,7 +276,7 @@ describe("MiMo V2.6 thinking switch", () => {
   test.each(["xiaomi", "xiaomi-mimo", "my-mimo"])("public Chat under %s exposes capabilities without synthetic strengths", name => {
     const provider: OcxProviderConfig = { adapter: "openai-chat", baseUrl: "https://api.xiaomimimo.com/v1", authMode: "key" };
     enrichProviderFromRegistry(name, provider);
-    for (const id of MIMO_THINKING_MODELS) {
+    for (const id of ["mimo-v2.6-pro", "mimo-v2.6-flash", "mimo-v2.6-pro-ultraspeed"]) {
       const row = applyProviderConfigHints(name, provider, { provider: name, id });
       expect(row).toMatchObject({ supportsReasoning: true, supportsThinkingToggle: true, supportsReasoningEffort: false, defaultThinkingEnabled: true, reasoningEfforts: [] });
       expect(row.defaultReasoningEffort).toBeUndefined();
@@ -323,7 +322,6 @@ describe("MiMo V2.6 metadata", () => {
     for (const id of ["mimo-v2.6-pro", "mimo-v2.6-pro-ultraspeed", "mimo-v2.6-flash"]) {
       expect(getModelMetadata("xiaomi", id), id).toMatchObject({ contextWindow: 1_048_576, maxTokens: 131_072, input: ["text", "image"] });
     }
-    // V2.5 Pro stays text-only; the new mapping must not widen it.
     expect(getModelMetadata("xiaomi", "mimo-v2.5-pro")?.input).toEqual(["text"]);
   });
 
@@ -390,7 +388,6 @@ describe("Xiaomi presets move to V2.6", () => {
     const route = routeModel(config, "xiaomi-mimo/mimo-v2.6-flash");
     const row = applyProviderConfigHints("xiaomi-mimo", route.provider, { provider: "xiaomi-mimo", id: route.modelId });
     expect(row.maxOutputTokens).toBe(131_072);
-    // The catalog writes window and modalities from the same generated row (applyCatalogMetadata).
     expect(generatedModelMetadata("xiaomi-mimo", "mimo-v2.6-flash")).toMatchObject({ contextWindow: 1_048_576, input: ["text", "image"] });
   });
 });
@@ -416,7 +413,6 @@ describe("Command Code MiMo slugs decode without a discovery cache", () => {
         expect(routeModel(config, `${provider}/${id.replace("/", "-")}`).modelId, `${provider} ${id}`).toBe(id);
       }
     }
-    // Decode ids are not a roster: the OAuth preset still has no static model list.
     expect(entry("command-code").models).toBeUndefined();
   });
 });

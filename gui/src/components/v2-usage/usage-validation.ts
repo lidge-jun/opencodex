@@ -41,11 +41,11 @@ export function isUsageReport(value: unknown): value is UsageResponse {
     || (value.usageIncomplete !== undefined && typeof value.usageIncomplete !== "boolean")
     || (value.usageIncompleteReason !== undefined && (value.usageIncomplete !== true || value.usageIncompleteReason !== "oversized_rows"))) return false;
   const summary = value.summary;
-  if (!numeric(summary, ["requests"]) || !optional(summary, ["measuredRequests", "reportedRequests", "unreportedRequests", "unsupportedRequests", "estimatedRequests"], integer)
+  if (!numeric(summary, ["requests"]) || !optional(summary, ["measuredRequests", "breakdownRequests", "reportedRequests", "unreportedRequests", "unsupportedRequests", "estimatedRequests"], integer)
     || !["inputTokens", "outputTokens", "cachedInputTokens", "reasoningOutputTokens", "totalTokens"].every(name => finite(summary[name]))
     || !optional(summary, ["coverageRatio"], v => finite(v) && (v as number) <= 1)
-    || !optional(summary, ["cacheReadInputTokens", "cacheCreationInputTokens", "cacheObservedInputTokens", "throughputOutputTokens", "throughputDurationMs"], finite)
-    || !optional(summary, ["pricedRequests", "unpricedRequests", "unmeteredRequests", "throughputSamples", "attemptCount", "sends", "settledSends", "unresolvedSends", "spendRequests", "cacheObservedRequests", "cacheSynthesizedRequests", "cacheUnknownRequests"], integer)
+    || !optional(summary, ["cacheReadInputTokens", "cacheCreationInputTokens", "cacheObservedInputTokens", "throughputOutputTokens", "throughputDurationMs", "nonReadInputTokens", "durationMs"], finite)
+    || !optional(summary, ["pricedRequests", "unpricedRequests", "unmeteredRequests", "throughputSamples", "attemptCount", "sends", "settledSends", "unresolvedSends", "spendRequests", "cacheObservedRequests", "cacheSynthesizedRequests", "cacheUnknownRequests", "nonReadInputRequests", "durationSamples"], integer)
     || !optional(summary, ["estimatedCostUsd", "throughputTokensPerSec"], finite)
     || !optional(value, ["legacyUnclassifiedRequests"], integer)) return false;
   if (!value.days.every(day => record(day) && typeof day.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(day.date)

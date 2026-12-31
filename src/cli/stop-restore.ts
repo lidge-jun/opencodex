@@ -1,14 +1,16 @@
 import { lstatSync, statSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { restoreNativeCodexAsync } from "../codex/inject";
-import type { RetainedCodexProviderTable } from "../codex/inject/restore";
-import { stripGrokConfig } from "../grok/inject";
+import type { CodexNativeRestoreResult, RetainedCodexProviderTable } from "../codex/inject/restore";
+import { stripGrokConfig, type GrokInjectResult } from "../grok/inject";
 import { linkStopConnectionOwner, readClientConnectionState, type ClientConnectionState } from "../client/state";
 import { withClientLifecycleSync } from "../client/lifecycle-lock";
 import { StopRestoreOwnershipError, type RestoreBoundaryOwnership } from "../client/restore-ownership";
 export type { RestoreBoundaryOwnership } from "../client/restore-ownership";
 import { inspectStopRestoreOwnership, stopRestoreWriteGuard } from "./stop-restore-guard";
-export { clearRestoredStopReceipts, settleUnrestoredStopBoundary } from "./stop-restore-guard";
+export { clearRestoredStopReceipts, pruneRedundantStopReceipts, settleUnrestoredStopBoundary } from "./stop-restore-guard";
+import { ConfigMutationLockError } from "../config/mutation-lock";
+import { transientWindowsReplaceCode } from "../lib/windows-atomic-replace";
 import { isOcxStartCommandLine, readAlivePid, readPid, readProcessCommandLine, readRuntimePort, type ClientStopOwner, type RuntimePortState } from "../config/process-state";
 import { getConfigDir } from "../config/paths";
 import type { OutstandingTeardown } from "../config/pending-teardown";
@@ -26,8 +28,9 @@ import { findLiveProxy, isPackageTreeFencedHealthz, probeEndpointLiveness } from
 import { inspectGuardedManagerTarget, observeGuardedManagerStopped } from "../service/guarded-manager-target";
 import { assertServiceEnvironmentMatchesInstall } from "../service/guards";
 import { installedServiceListenPort } from "../service/health";
+import { windowsStopDeadlineAt } from "../service/windows-stop-deadline";
 import type { StartExitTeardown } from "./dispatch";
-import type { StopOutcome } from "./stop-report";
+import type { StopOutcome, StopSharedTeardownFailure, StopSharedTeardownReason } from "./stop-report";
 
 /** Honor accepted API deferral, otherwise re-read connection ownership on ordinary exit. */
 export function preserveConnectedClientRoutingOnExit(teardown: StartExitTeardown): StartExitTeardown {
@@ -411,12 +414,13 @@ export async function preflightConnectedClientStop(
       // Refuse known inherited restore blockers before any manager or kill step.
       const { inheritedTeardownDigest, readLinkInheritedTeardowns } = await import("../client/stop-native-handoff");
       const normalizeHost = (value: string | undefined) => (value ?? "127.0.0.1").trim().toLowerCase().replace(/^\[(.*)\]$/, "$1");
+      const probeForeignEndpointDead = abandonedTeardownProbeOncePerEndpoint();
       const verifiedForeign: Buffer[] = [];
       for (const read of inheritedTeardowns ?? readLinkInheritedTeardowns()) {
         if (read.state === "valid" && read.receipt.endpointSource === "exact") {
           const endpoint = read.receipt.endpoint;
           if (endpoint.port === target.port && normalizeHost(endpoint.hostname) === normalizeHost(target.hostname)) continue;
-          if (read.bytes && await probeEndpointLiveness(endpoint) === "dead") {
+          if (read.bytes && await probeForeignEndpointDead(endpoint)) {
             verifiedForeign.push(read.bytes);
             continue;
           }
@@ -458,7 +462,7 @@ export async function preflightConnectedClientStop(
         const { terminateAttestedClient } = await import("./stop-client-process");
         const guard = stopRestoreWriteGuard(connection.value);
         const verify = () => {
-          try { guard.run(() => {
+          try { guard.check(() => {
             checkRuntime();
             if (loadConfig().port !== identity.port) throw new Error("client_route_port_changed");
           }); }
@@ -529,6 +533,15 @@ export function notOwnedTeardownIsAcceptable(state: ClientConnectionState, stopp
   return stoppingSibling || state.kind !== "connected" || state.value.transport !== "link";
 }
 
+/** Half of the 3 s the checked Windows stop reserves for its last steps (windows-stop-budget.ts). */
+const BOUNDARY_LOCK_RETRY_BUDGET_MS = 1_500;
+const BOUNDARY_LOCK_RETRY_FIRST_DELAY_MS = 25;
+const BOUNDARY_LOCK_RETRY_MAX_DELAY_MS = 250;
+
+function isClientLifecycleBusy(error: unknown): boolean {
+  return typeof error === "object" && error !== null && (error as { code?: unknown }).code === "client_lifecycle_busy";
+}
+
 /**
  * Re-read connection ownership at the parent restore boundary (#7736). A hub connection
  * committed while the stop was in flight owns Codex routing, the catalog and Grok, so the
@@ -536,16 +549,32 @@ export function notOwnedTeardownIsAcceptable(state: ClientConnectionState, stopp
  * under the client lifecycle lock (L), so this early read takes L. Each subsequent write
  * repeats the check under C via stopRestoreWriteGuard; the early read grants no write authority.
  * A busy or failing lock proves nothing either way.
+ *
+ * L belongs to the OS user and is acquired without waiting, so any command that holds it for a
+ * moment would fail a stop whose proxy is already down. Only that contention is retried, here
+ * and not in the lock: other callers rely on its immediate answer. The stop holds neither N nor
+ * C at this point, and each attempt reads the state again. No retry starts once the budget is
+ * spent or, on Windows, once the stop's own deadline has passed.
  */
 export function restoreBoundaryOwnership(deps: {
   read?: typeof readClientConnectionState;
   withLifecycle?: typeof withClientLifecycleSync;
+  now?: () => number;
+  sleep?: (milliseconds: number) => void;
+  deadlineAt?: number;
 } = {}): RestoreBoundaryOwnership {
   const read = deps.read ?? readClientConnectionState;
-  try {
-    return (deps.withLifecycle ?? withClientLifecycleSync)(() => inspectStopRestoreOwnership(read));
-  } catch {
-    return "unproven";
+  const now = deps.now ?? (() => performance.now());
+  const stopDeadlineAt = deps.deadlineAt ?? (process.platform === "win32" ? windowsStopDeadlineAt() : Number.POSITIVE_INFINITY);
+  const giveUpAt = Math.min(now() + BOUNDARY_LOCK_RETRY_BUDGET_MS, stopDeadlineAt);
+  for (let delay = BOUNDARY_LOCK_RETRY_FIRST_DELAY_MS; ; delay = Math.min(delay * 2, BOUNDARY_LOCK_RETRY_MAX_DELAY_MS)) {
+    try {
+      return (deps.withLifecycle ?? withClientLifecycleSync)(() => inspectStopRestoreOwnership(read));
+    } catch (error) {
+      if (!isClientLifecycleBusy(error) || now() + delay >= giveUpAt) return "unproven";
+      (deps.sleep ?? Bun.sleepSync)(delay);
+      if (now() >= giveUpAt) return "unproven"; // The sleep can wake late.
+    }
   }
 }
 
@@ -555,6 +584,118 @@ async function hasLinkFileRouteEvidence(): Promise<boolean> {
   try { lstatSync(homeRouteIntentPath()); return true; }
   catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
   return readRouteIntentReceiptStrict()?.linkId !== undefined;
+}
+
+const SHARED_TEARDOWN_RETRY_DELAYS_MS = [150, 350] as const;
+
+export interface SharedTeardownRestoreResult {
+  historyOnly: boolean;
+  historyDeferred: boolean;
+  other: boolean;
+  boundary?: "hub-owned" | "unproven";
+  failures?: StopSharedTeardownFailure[];
+}
+
+export interface SharedTeardownRestoreDeps {
+  sleep?: (milliseconds: number) => Promise<void>;
+  retryDelaysMs?: readonly number[];
+  platform?: NodeJS.Platform;
+  readConnection?: typeof readClientConnectionState;
+  hasLinkEvidence?: () => Promise<boolean>;
+  restoreLink?: (connection: Extract<ClientConnectionState, { kind: "connected" }>["value"]) => Promise<boolean>;
+  createGuard?: () => Pick<ReturnType<typeof stopRestoreWriteGuard>, "boundary" | "run">;
+  restoreCodex?: typeof restoreNativeCodexAsync;
+  stripGrok?: typeof stripGrokConfig;
+}
+
+function isTransientTeardownError(error: unknown, platform: NodeJS.Platform): boolean {
+  if (error instanceof StopRestoreOwnershipError) return false;
+  if (error instanceof ConfigMutationLockError) return true;
+  if (typeof error === "object" && error !== null) {
+    const view = error as { retryable?: unknown; code?: unknown };
+    if (view.retryable === true) return true;
+    if (view.code === "CONFIG_MUTATION_LOCK_UNAVAILABLE" || view.code === "SQLITE_BUSY" || view.code === "SQLITE_LOCKED") return true;
+  }
+  return transientWindowsReplaceCode(platform, error) !== null;
+}
+
+function classifyThrownTeardownError(
+  error: unknown,
+  platform: NodeJS.Platform,
+): { reason: StopSharedTeardownReason; retryable: boolean } {
+  const retryable = isTransientTeardownError(error, platform);
+  if (error instanceof ConfigMutationLockError) return { reason: "busy", retryable: true };
+  if (error instanceof Error) {
+    if (error.name === "ConfigWriteContentChanged") return { reason: "content-changed", retryable: (error as { retryable?: unknown }).retryable !== false };
+    if (error.name === "ConfigWriteLockRefusal") return { reason: retryable ? "locked" : "unsafe", retryable };
+    if (error.name === "CodexHomeOwnerRefusal") return { reason: "ownership-refused", retryable: false };
+    if (error.message.includes("Link route receipts remain")) return { reason: "link-receipt-remains", retryable: false };
+    if (/database (?:is|table is) locked/i.test(error.message)) return { reason: "busy", retryable: true };
+  }
+  if (transientWindowsReplaceCode(platform, error) !== null) return { reason: "io-error", retryable: true };
+  const code = typeof error === "object" && error !== null && "code" in error ? String((error as { code?: unknown }).code) : "";
+  if (code === "CONFIG_MUTATION_LOCK_UNAVAILABLE" || code === "SQLITE_BUSY" || code === "SQLITE_LOCKED") {
+    return { reason: "busy", retryable: true };
+  }
+  if (code && /^(?:EACCES|EBUSY|EPERM|ENOENT|EISDIR|ENOTDIR|EIO|EMFILE|ENOSPC|EROFS)$/.test(code)) {
+    return { reason: "io-error", retryable };
+  }
+  return { reason: "failed", retryable };
+}
+
+function classifyCodexRestoreFailure(result: CodexNativeRestoreResult): StopSharedTeardownFailure {
+  if (result.ownershipRefusal) {
+    return { step: "codex-ownership", reason: "ownership-refused", retryable: false };
+  }
+  const { config, catalog } = result.artifacts;
+  if (config.state === "failed") {
+    const msg = config.message;
+    if (config.retryable === true) {
+      if (msg.includes("changed while OpenCodex was writing")) {
+        return { step: "codex-config", reason: "content-changed", retryable: true };
+      }
+      return { step: "codex-config", reason: "locked", retryable: true };
+    }
+    if (msg.includes("Another process is writing Codex configuration right now")) {
+      return { step: "codex-config", reason: "busy", retryable: true };
+    }
+    if (msg.includes("Codex journal recovery was not verified")) {
+      return { step: "codex-config", reason: "unverified-journal", retryable: false };
+    }
+    if (msg.includes("Codex profile could not be restored")) {
+      return { step: "codex-config", reason: "profile-restore-failed", retryable: false };
+    }
+    if (msg.includes("Unsafe Codex configuration lock") || msg.includes("symbolic link")) {
+      return { step: "codex-config", reason: "unsafe", retryable: false };
+    }
+    return { step: "codex-config", reason: "failed", retryable: false };
+  }
+  if (catalog.state === "failed") {
+    const msg = catalog.message;
+    if (msg.endsWith(": busy.")) return { step: "codex-catalog", reason: "busy", retryable: catalog.retryable !== false };
+    if (msg.endsWith(": foreign-owner.") || msg.endsWith(": owner-unknown.")) {
+      return { step: "codex-catalog", reason: "ownership-refused", retryable: false };
+    }
+    if (msg.endsWith(": unsafe-path.")) return { step: "codex-catalog", reason: "unsafe", retryable: false };
+    return { step: "codex-catalog", reason: "failed", retryable: false };
+  }
+  if (result.message.startsWith("Codex native restore refused:")) {
+    return { step: "codex-ownership", reason: "ownership-refused", retryable: false };
+  }
+  return { step: "codex-restore", reason: "failed", retryable: false };
+}
+
+function classifyGrokRestoreFailure(grok: GrokInjectResult): StopSharedTeardownFailure {
+  if (grok.skippedReason === "locked" || grok.retryable === true) {
+    return { step: "grok-config", reason: "locked", retryable: true };
+  }
+  if (grok.skippedReason === "orphaned-marker") {
+    return { step: "grok-config", reason: "orphaned-marker", retryable: false };
+  }
+  if (grok.skippedReason === "unsafe") {
+    return { step: "grok-config", reason: "unsafe", retryable: false };
+  }
+  return { step: "grok-config", reason: "failed", retryable: false };
 }
 
 /**
@@ -576,17 +717,28 @@ async function hasLinkFileRouteEvidence(): Promise<boolean> {
  */
 export async function restoreSharedClientStateAfterStop(
   reportRetainedCodexProviderTable: (retained: RetainedCodexProviderTable) => void,
-): Promise<{ historyOnly: boolean; historyDeferred: boolean; other: boolean; boundary?: "hub-owned" | "unproven" }> {
+  deps?: SharedTeardownRestoreDeps,
+): Promise<SharedTeardownRestoreResult> {
   let historyOnly = false;
   let historyDeferred = false;
   let other = false;
-  const guard = stopRestoreWriteGuard();
+  const failures: StopSharedTeardownFailure[] = [];
+  const retryDelays = deps?.retryDelaysMs ?? SHARED_TEARDOWN_RETRY_DELAYS_MS;
+  const sleep = deps?.sleep ?? (ms => Bun.sleep(ms));
+  const platform = deps?.platform ?? process.platform;
+  const readConnection = deps?.readConnection ?? readClientConnectionState;
+  const checkLinkEvidence = deps?.hasLinkEvidence ?? hasLinkFileRouteEvidence;
+  const guard = (deps?.createGuard ?? stopRestoreWriteGuard)();
   try {
-    const connection = readClientConnectionState();
+    const connection = readConnection();
     if (connection.kind === "connected" && connection.value.transport === "link") {
-      const { restoreLinkFileRouting } = await import("../client/stop-file-routing");
-      await restoreLinkFileRouting(connection.value);
-    } else if (await hasLinkFileRouteEvidence()) {
+      if (deps?.restoreLink) {
+        await deps.restoreLink(connection.value);
+      } else {
+        const { restoreLinkFileRouting } = await import("../client/stop-file-routing");
+        await restoreLinkFileRouting(connection.value);
+      }
+    } else if (await checkLinkEvidence()) {
       throw new Error("Link route receipts remain. Repair the saved Link ownership and rerun 'ocx stop' before reopening clients.");
     }
   } catch (error) {
@@ -594,59 +746,110 @@ export async function restoreSharedClientStateAfterStop(
       if (error.boundary === "unproven") return { historyOnly, historyDeferred, other, boundary: error.boundary };
       // A concurrent Hub connection can supersede native teardown. A surviving Link file
       // receipt still needs recovery and must not be silently settled with the native receipt.
-      if (!await hasLinkFileRouteEvidence().catch(() => true)) return { historyOnly, historyDeferred, other, boundary: error.boundary };
+      if (!await checkLinkEvidence().catch(() => true)) return { historyOnly, historyDeferred, other, boundary: error.boundary };
     }
+    const detail = classifyThrownTeardownError(error, platform);
+    failures.push({ step: "link-file-routing", ...detail });
     console.error(`⚠️  Link Child file routing restore failed: ${error instanceof Error ? error.message : "ownership could not be verified"}`);
-    return { historyOnly, historyDeferred, other: true };
+    return { historyOnly, historyDeferred, other: true, failures };
   }
-  try {
-    const result = await restoreNativeCodexAsync({ stopping: true, withWriteGuard: guard.run });
-    if (guard.boundary() !== "restore") throw new Error("stop_restore_ownership_changed");
-    if (result.success) {
-      console.log(`↩️  ${result.message}`);
-      if (result.retainedCodexProviderTable) {
-        reportRetainedCodexProviderTable(result.retainedCodexProviderTable);
+  let codexRetries = 0;
+  const waitForCodexRetry = async () => {
+    if (codexRetries >= retryDelays.length) return false;
+    await sleep(retryDelays[codexRetries++]!);
+    return true;
+  };
+  let catalogStarted = false;
+  for (;;) {
+    try {
+      const result = await (deps?.restoreCodex ?? restoreNativeCodexAsync)({
+        stopping: true, withWriteGuard: guard.run,
+        waitForCatalogRetry: () => {
+          catalogStarted = true;
+          return waitForCodexRetry();
+        },
+      });
+      if (guard.boundary() !== "restore") throw new Error("stop_restore_ownership_changed");
+      if (result.success) {
+        console.log(`↩️  ${result.message}`);
+        if (result.retainedCodexProviderTable) {
+          reportRetainedCodexProviderTable(result.retainedCodexProviderTable);
+        }
+        break;
       }
+      else {
+        // Codex history is the one restore whose failure leaves the runtime consistent: the
+        // manifest is retained and the routed metadata is untouched. Config and catalog are
+        // not — a client reads those, so their failure is a real teardown failure.
+        const artifacts = result.artifacts;
+        const configOrCatalogFailed = artifacts.config.state === "failed" || artifacts.catalog.state === "failed";
+        // A preflight refusal reports every artifact as `skipped` because none of them were
+        // attempted. Reading the states alone cannot tell that apart from an ownership
+        // refusal, so the structured reason carries it and the states are still required to
+        // agree — a refusal that somehow reports a failed artifact is not this case.
+        // A degraded restore has no refusal reason and reports config as partial, so it cannot
+        // enter this branch: its config obligation was discharged and the stop receipt must be
+        // released rather than preserved.
+        const preflightRefused = result.historyPreflightRefusal !== undefined
+          && artifacts.config.state === "skipped"
+          && artifacts.catalog.state === "skipped"
+          && artifacts.history.state === "skipped";
+        if (preflightRefused) {
+          historyDeferred = true;
+          console.error(`⚠️  ${result.message}`);
+          break;
+        }
+        else if (!configOrCatalogFailed && artifacts.history.state === "failed") {
+          historyOnly = true;
+          console.error(`⚠️  ${result.message}`);
+          break;
+        }
+        const classified = classifyCodexRestoreFailure(result);
+        // Catalog contention is handled in place, while the pre-restore path is still known.
+        if (classified.step === "codex-config" && classified.retryable && await waitForCodexRetry()) continue;
+        other = true;
+        failures.push(classified);
+        console.error(`⚠️  ${result.message}`);
+        break;
+      }
+    } catch (error) {
+      const boundary = guard.boundary();
+      if (boundary !== "restore") return { historyOnly: false, historyDeferred: false, other: false, boundary };
+      const detail = classifyThrownTeardownError(error, platform);
+      if (!catalogStarted && detail.retryable && await waitForCodexRetry()) continue;
+      other = true;
+      failures.push({ step: "codex-restore", ...detail });
+      console.error(`⚠️  Native Codex restore failed: ${error instanceof Error ? error.message : String(error)}`);
+      break;
     }
-    else {
-      // Codex history is the one restore whose failure leaves the runtime consistent: the
-      // manifest is retained and the routed metadata is untouched. Config and catalog are
-      // not — a client reads those, so their failure is a real teardown failure.
-      const artifacts = result.artifacts;
-      const configOrCatalogFailed = artifacts.config.state === "failed" || artifacts.catalog.state === "failed";
-      // A preflight refusal reports every artifact as `skipped` because none of them were
-      // attempted. Reading the states alone cannot tell that apart from an ownership
-      // refusal, so the structured reason carries it and the states are still required to
-      // agree — a refusal that somehow reports a failed artifact is not this case.
-      // A degraded restore has no refusal reason and reports config as partial, so it cannot
-      // enter this branch: its config obligation was discharged and the stop receipt must be
-      // released rather than preserved.
-      const preflightRefused = result.historyPreflightRefusal !== undefined
-        && artifacts.config.state === "skipped"
-        && artifacts.catalog.state === "skipped"
-        && artifacts.history.state === "skipped";
-      if (preflightRefused) historyDeferred = true;
-      else if (!configOrCatalogFailed && artifacts.history.state === "failed") historyOnly = true;
-      else other = true;
-      console.error(`⚠️  ${result.message}`);
-    }
-  } catch (error) {
-    const boundary = guard.boundary();
-    if (boundary !== "restore") return { historyOnly: false, historyDeferred: false, other: false, boundary };
-    other = true;
-    console.error(`⚠️  Native Codex restore failed: ${error instanceof Error ? error.message : String(error)}`);
   }
 
   // A refused or thrown Grok strip is actionable because it would point Grok at a dead proxy.
-  try {
-    const grok = guard.run(() => stripGrokConfig());
-    if (grok.changed) console.log(`↩️  ${grok.message}`);
-    else if (!grok.ok) { other = true; console.error(`⚠️  ${grok.message}`); }
-  } catch (error) {
-    const boundary = guard.boundary();
-    if (boundary !== "restore") return { historyOnly, historyDeferred, other, boundary };
-    other = true;
-    console.error(`⚠️  Grok config restore failed: ${error instanceof Error ? error.message : String(error)}`);
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      const grok = deps?.stripGrok
+        ? guard.run(() => deps.stripGrok!())
+        : guard.run(() => stripGrokConfig());
+      if (grok.changed) { console.log(`↩️  ${grok.message}`); break; }
+      else if (!grok.ok && classifyGrokRestoreFailure(grok).retryable && attempt < retryDelays.length) {
+        await sleep(retryDelays[attempt]!);
+        continue;
+      }
+      else if (!grok.ok) { other = true; failures.push(classifyGrokRestoreFailure(grok)); console.error(`⚠️  ${grok.message}`); break; }
+      break;
+    } catch (error) {
+      const boundary = guard.boundary();
+      if (boundary !== "restore") return { historyOnly, historyDeferred, other, boundary };
+      const detail = classifyThrownTeardownError(error, platform);
+      if (detail.retryable && attempt < retryDelays.length) {
+        await sleep(retryDelays[attempt]!);
+        continue;
+      }
+      other = true;
+      failures.push({ step: "grok-config", ...detail });
+      console.error(`⚠️  Grok config restore failed: ${error instanceof Error ? error.message : String(error)}`);
+      break;
+    }
   }
-  return { historyOnly, historyDeferred, other };
+  return { historyOnly, historyDeferred, other, ...(failures.length > 0 ? { failures } : {}) };
 }

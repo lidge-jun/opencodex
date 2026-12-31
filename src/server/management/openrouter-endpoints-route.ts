@@ -1,15 +1,3 @@
-/**
- * GET /api/providers/openrouter-endpoints?name=<provider>&model=<OpenRouter model id>
- *
- * Lists the inference providers OpenRouter can serve one model through, with what an operator
- * needs to choose a routing preference: the endpoint tag that `order` and `only` accept, the
- * quantization, the per-million prices for input, cache reads and output, the context window and
- * recent uptime. It feeds the dashboard's OpenRouter routing picker.
- *
- * Read-only and credential-free: OpenRouter publishes this list anonymously, so no key is sent.
- * The URL is built from a fixed origin and an allowlisted, per-segment-encoded model id, and the
- * request goes through the provider row's own outbound policy (destination checks, proxy settings).
- */
 import type { OcxProviderConfig } from "../../types";
 import { readBoundedResponseBody } from "../../lib/bounded-body";
 import { providerOutboundGet, ProviderOutboundPolicyError, providerRedirectError } from "../../lib/provider-outbound";
@@ -17,16 +5,14 @@ import { isCanonicalOpenRouterTarget, type OpenRouterEndpointSummary } from "../
 import { jsonResponse } from "../auth-cors";
 import type { ManagementContext } from "./context";
 
-export type { OpenRouterEndpointSummary };
-export const OPENROUTER_ENDPOINTS_TIMEOUT_MS = 10_000;
+const OPENROUTER_ENDPOINTS_TIMEOUT_MS = 10_000;
 /** A 60-endpoint model answers in about 40 KiB; this leaves room without trusting the upstream. */
-export const OPENROUTER_ENDPOINTS_MAX_BYTES = 1024 * 1024;
+const OPENROUTER_ENDPOINTS_MAX_BYTES = 1024 * 1024;
 const OPENROUTER_API = "https://openrouter.ai/api/v1";
-/** OpenRouter ids: `vendor/model`, optional `~` alias prefix and `:variant` suffix. */
 const MODEL_ID = /^[A-Za-z0-9._~:+@-]+(?:\/[A-Za-z0-9._~:+@-]+)*$/;
 const MAX_MODEL_ID_LENGTH = 256;
 
-export interface OpenRouterEndpointsDependencies {
+interface OpenRouterEndpointsDependencies {
   outboundGet?: typeof providerOutboundGet;
   timeoutMs?: number;
   /** The body reader's own idle deadline (its default otherwise); shortened by tests. */
@@ -49,7 +35,6 @@ export function openRouterEndpointsUrl(model: string): string {
   return `${OPENROUTER_API}/models/${model.split("/").map(encodeURIComponent).join("/")}/endpoints`;
 }
 
-/** OpenRouter prices are decimal strings in USD per token. */
 function perMillion(value: unknown): number | undefined {
   const parsed = typeof value === "string" ? Number(value) : typeof value === "number" ? value : Number.NaN;
   if (!Number.isFinite(parsed) || parsed < 0) return undefined;
@@ -65,7 +50,7 @@ function nonBlankString(value: unknown, maxLength = 128): string | undefined {
 }
 
 /** Project OpenRouter's endpoint list onto the fields the routing picker shows. */
-export function summarizeOpenRouterEndpoints(payload: unknown): OpenRouterEndpointSummary[] | null {
+function summarizeOpenRouterEndpoints(payload: unknown): OpenRouterEndpointSummary[] | null {
   if (!isRecord(payload) || !isRecord(payload.data) || !Array.isArray(payload.data.endpoints)) return null;
   const summaries: OpenRouterEndpointSummary[] = [];
   const seen = new Set<string>();

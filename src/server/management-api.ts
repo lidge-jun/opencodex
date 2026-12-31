@@ -1,291 +1,65 @@
-import { remoteWorkspaceEnabled } from "../remote-control/workspace-activation";
-import { randomUUID } from "node:crypto";
-import type { CatalogModel } from "../codex/catalog";
-import { catalogModelSlug, invalidateCodexModelsCache, nativeContextLimits, nativeModelRows, uniqueCatalogModelsForPublicList } from "../codex/catalog";
-import {
-  DEFAULT_SUBAGENT_MODELS,
-  codexAutoStartEnabled,
-  hasOwnProvider,
-  isValidProviderName,
-  multiAgentGuidanceEnabled,
-  providerBaseUrlConfigError,
-  providerHeadersConfigError,
-  saveConfigPreservingClaudeCode,
-} from "../config";
-import {
-  clearLoginState,
-  getLoginStatus,
-  isPublicOAuthProvider,
-  listOAuthProviders,
-  startLoginFlow,
-  submitManualLoginCode,
-  upsertOAuthProvider,
-} from "../oauth";
-import { OAuthMutationBusyError, removeCredential } from "../oauth/store";
-import { providerDestinationResolvedError } from "../lib/destination-policy";
-import { enrichProviderFromCatalog, listKeyLoginProviders } from "../oauth/key-providers";
-import { deriveProviderPresets } from "../providers/derive";
-import { providerCodexAccountMode } from "../providers/registry";
-import { routedSlug, slugEquals } from "../providers/slug-codec";
-import { clearProviderQuotaCache, fetchProviderQuotaReports } from "../providers/quota";
-import { isCanonicalOpenAiForwardProvider, OPENAI_CODEX_PROVIDER_ID } from "../providers/openai-tiers";
-import { clearThreadAccountMap } from "../codex/routing";
-import { primeCodexPoolQuotas } from "../codex/auth-api";
-import { DEFAULT_PROVIDER_CONTEXT_CAP, globalContextCapValue, providerContextCap, providerContextCaps, setAllProviderContextCaps, setGlobalContextCapValue, setProviderContextCap } from "../providers/context-cap";
-import { resolveCodexHomeDir } from "../codex/home";
-import { readUsageEntries } from "../usage/log";
-import { getUsageDebugLogEntries } from "../usage/debug";
-import { parseRange, parseUsageSurface, summarizeUsage } from "../usage/summary";
-import { stripCodexRuntimeProviderFields } from "../codex/auth-context";
-import { getProviderRegistryEntry } from "../providers/registry";
-import { getDebugLogEntries } from "../lib/debug-log-buffer";
-import { getInjectionDebugLogEntries } from "../lib/injection-debug-log";
-import {
-  clearDebugSettings,
-  clearDebugSetting,
-  getDebugSettings,
-  setDebugSettings,
-  type DebugFlag,
-} from "../lib/debug-settings";
-import type { OcxClaudeCodeConfig, OcxClaudeDesktopProfile, OcxConfig, OcxCustomModel, OcxProviderConfig } from "../types";
-import type { DesktopProfileModel } from "../claude/desktop-profile";
+import { assertConfigWriteAllowed, withConfigRefusalBoundary } from "./management/config-refusal-boundary";
+import { nativeContextLimits } from "../codex/catalog";
+import { OAuthMutationBusyError } from "../oauth/store";
+import type { OcxConfig } from "../types";
 import { drainAndShutdown } from "./lifecycle";
 import { acquireExplicitShutdownIntent, noteExplicitShutdownRequested } from "./management/system-restart";
-import { filterRequestLogs, getRequestLogEntries, type RequestLogEntry } from "./request-log";
-import { estimateComboCost, estimateRequestCost, normalizeCostTokens, tokensPerSecond } from "../usage/cost";
-import type { PersistedUsageAttempt } from "../usage/log";
-import { inheritTrustedHubManagementRequest, isAllowedManagementOrigin, jsonResponse, providerManagementConfigError, publicProviderBaseUrl, safeConfigDTO } from "./auth-cors";
-import { applySystemEnvToggle } from "./system-env";
+import { inheritTrustedHubManagementRequest, isAllowedManagementOrigin, jsonResponse } from "./auth-cors";
 
-import type { ManagementApiDeps } from "./management/context";
-import { handleConfigRoutes } from "./management/config-routes";
-import { handleNativeReasoningRetentionRoutes } from "./management/native-reasoning-retention-routes";
-import { handleLogsUsageRoutes } from "./management/logs-usage-routes";
-import { handleStorageLogGuardRoutes } from "./management/storage-log-guard-routes";
-import { handleRequestHistoryRoutes } from "./management/request-history-routes";
-import { handleRoutingAnalyticsRoutes } from "./management/routing-analytics-routes";
-import { handleMetricsRoutes } from "./management/metrics-routes";
-import { handleProviderRoutes } from "./management/provider-routes";
-import { handleModelRoutes } from "./management/model-routes";
-import { handleClaudeInterceptRoutes } from "./management/claude-intercept-routes";
-import { handleAgentSettingsRoutes } from "./management/agent-settings-routes";
-import { handleOauthAccountRoutes } from "./management/oauth-account-routes";
-import { handleComboRoutes } from "./management/combo-routes";
-import { handleDecisionRoutes } from "./management/decision-routes";
-import { handleSystemRoutes } from "./management/system-routes";
-import { handleSidebarRoutes } from "./management/sidebar-routes";
-import { handleUsageTimelineRoutes } from "./management/usage-timeline-routes";
-import { handleCompanionRoutes } from "./management/companion-routes";
-import { handleCodexPromptRoutes } from "./management/codex-prompt-routes";
-import { handleIntegrationRoutes } from "./management/integration-routes";
-import { handleNativeIntegrationRoutes } from "./management/native-integration-routes";
-import { handleClaudeDesktopPickerRoutes } from "./management/claude-desktop-picker-routes";
-import { handleDesktopCompatibilityRoutes } from "./management/desktop-compatibility-routes";
-import { handleDesktopCompatibilityRuntimeRoutes } from "./management/desktop-compatibility-runtime-routes";
-import { handleDesktopCompatibilitySettingsRoutes } from "./management/desktop-compatibility-settings-routes";
-import { handleCodexCliUpdateRoutes } from "./management/codex-cli-update-routes";
-import { handleCursorIntegrationRoutes } from "./management/cursor-integration-routes";
-import type { ManagementContext } from "./management/context";
+import type { ManagementApiDeps, ManagementContext, ManagementRequestIngress } from "./management/context";
 import type { ManagementPrincipal, ManagementSessionControl } from "./management-auth";
-import type { ManagementRequestIngress } from "./management/context";
 export type { ManagementApiDeps } from "./management/context";
-import { fetchAllModels } from "./management/shared";
-import { CatalogGatherBusyError } from "../codex/catalog/provider-fetch";
+import { fetchAllModels } from "./management/model-discovery";
+import { CatalogGatherBusyError } from "../codex/catalog/routed-gather";
 import type { CatalogDisposition, ConvergeCodex } from "../codex/convergence-types";
 import { normalizeCatalogDisposition } from "../codex/catalog-refresh-status";
 import { managementBodyTooLargeResponse } from "./management/body";
-import { handleSessionRoutes, SESSION_REMEMBER_PATH } from "./management/session-routes";
+import { SESSION_REMEMBER_PATH } from "./management/session-routes";
 import { siblingRefusesManagementRequest } from "./management/sibling-guard";
 import { siblingOfLivePort, siblingSkipMessage } from "../codex/sibling-start";
 import { packageVersion } from "../lib/package-version";
 import { isLocalAccountSwitchPath } from "../lib/local-account-switch-capability";
 import { readVerifiedAccountSwitchBody } from "./local-account-switch-auth";
+import { ConfigWritePublishedError } from "../config/persist-unlocked";
+import { notifyLiveConfigObservers } from "../lib/state-store-registrations";
+import { adoptPublishedWrite } from "../config/live-reconcile";
 
-// installed npm version instead of a stale hardcode.
 const MANAGEMENT_VERSION_FALLBACK = "0.0.0";
 export const VERSION = packageVersion(MANAGEMENT_VERSION_FALLBACK);
+
+const CONFIG_BOOKKEEPING_WARNING = "config_bookkeeping_failed" as const;
+
+function publishedConfigWriteResponse(req: Request, config: OcxConfig, error: ConfigWritePublishedError): Response {
+  adoptPublishedWrite(config, error);
+  notifyLiveConfigObservers(config);
+  return jsonResponse({
+    ok: false,
+    success: false,
+    published: true,
+    error: "Configuration was published, but post-publication bookkeeping failed",
+    warning: CONFIG_BOOKKEEPING_WARNING,
+    bookkeepingError: { code: CONFIG_BOOKKEEPING_WARNING },
+  }, 500, req, config);
+}
 
 const managementConvergenceBindings = new WeakMap<object, Readonly<{
   factory: (config: Readonly<OcxConfig>) => ConvergeCodex;
   converge: ConvergeCodex;
 }>>();
 
-/**
- * Namespace match for management route prefixes: exact hit or a child path, never a
- * prefix collision (`/api/labfoo` must not match `/api/lab`).
- */
-function pathInManagementNamespace(pathname: string, prefix: string, includeChildren = true): boolean {
-  return pathname === prefix || (includeChildren && pathname.startsWith(`${prefix}/`));
+export function handleManagementAPI(...args: Parameters<typeof routeManagementRequest>): Promise<Response | null> {
+  const [req, , config, , principal] = args;
+  return withConfigRefusalBoundary(req, config, principal, async () => {
+    try {
+      return await routeManagementRequest(...args);
+    } catch (error) {
+      if (error instanceof ConfigWritePublishedError) return publishedConfigWriteResponse(req, config, error);
+      throw error;
+    }
+  });
 }
 
-/**
- * Routing-profile and Compatibility Lab handlers statically import the Lab module graph,
- * so mounting them eagerly would pull ~70 `src/lab/` modules into every management
- * request -- including installs that never opted into Lab. Loading them per namespace
- * keeps `management-api.ts` on the same footing as the three protected core files.
- *
- * Cherry-picked from @Wibias's PR #1676, which solved this before the boundary work
- * reached it. See devlog/_fin/260814_lab_core_decoupling/.
- */
-async function handleRoutingProfileRoutesOnDemand(ctx: ManagementContext): Promise<Response | null> {
-  if (!pathInManagementNamespace(ctx.url.pathname, "/api/routing-profiles")) return null;
-  const { handleRoutingProfileRoutes } = await import("./management/routing-profile-routes");
-  return handleRoutingProfileRoutes(ctx);
-}
-
-async function handleLabRoutesOnDemand(ctx: ManagementContext): Promise<Response | null> {
-  if (!pathInManagementNamespace(ctx.url.pathname, "/api/lab")) return null;
-  // Automation is checked first so its narrower namespace keeps its own handler, matching
-  // the eager chain's ordering.
-  if (pathInManagementNamespace(ctx.url.pathname, "/api/lab/automation")) {
-    const { handleLabAutomationRoutes } = await import("./management/lab-automation-routes");
-    return handleLabAutomationRoutes(ctx);
-  }
-  const { handleLabRoutes } = await import("./management/lab-routes");
-  return handleLabRoutes(ctx);
-}
-
-/**
- * Lazy like the Lab and routing-profile handlers, and for the same recorded reason: this file is
- * mounted for every dashboard request, so a static import would put the quota-reset store and
- * its config resolution on all of them.
- */
-async function handleQuotaResetRoutesOnDemand(ctx: ManagementContext): Promise<Response | null> {
-  if (!pathInManagementNamespace(ctx.url.pathname, "/api/quota-resets", false)) return null;
-  const { handleQuotaResetRoutes } = await import("./management/quota-reset-routes");
-  return handleQuotaResetRoutes(ctx);
-}
-
-async function handleLowQuotaRoutesOnDemand(ctx: ManagementContext): Promise<Response | null> {
-  if (!pathInManagementNamespace(ctx.url.pathname, "/api/codex-auth/low-quota-events", false)) return null;
-  const { handleLowQuotaRoutes } = await import("./management/low-quota-routes");
-  return handleLowQuotaRoutes(ctx);
-}
-
-/** Lazy for the same reason: the quota-pool assembler pulls every quota cache reader. */
-async function handleQuotaPoolRoutesOnDemand(ctx: ManagementContext): Promise<Response | null> {
-  if (!pathInManagementNamespace(ctx.url.pathname, "/api/quota-pool", false)) return null;
-  const { handleQuotaPoolRoutes } = await import("./management/quota-pool-routes");
-  return handleQuotaPoolRoutes(ctx);
-}
-
-/** Lazy: the OCX-11 fallback state view and its write live off the dashboard's common path. */
-async function handleFallbackRoutesOnDemand(ctx: ManagementContext): Promise<Response | null> {
-  if (!pathInManagementNamespace(ctx.url.pathname, "/api/fallback", false)) return null;
-  const { handleFallbackRoutes } = await import("./management/fallback-routes");
-  return handleFallbackRoutes(ctx);
-}
-
-/** Lazy: per-account OAuth diagnostics read routing state the account list does not need. */
-async function handleAccountDiagnosticsRoutesOnDemand(ctx: ManagementContext): Promise<Response | null> {
-  if (!pathInManagementNamespace(ctx.url.pathname, "/api/oauth/accounts/diagnostics", false)) return null;
-  const { handleAccountDiagnosticsRoutes } = await import("./management/account-diagnostics-routes");
-  return handleAccountDiagnosticsRoutes(ctx);
-}
-
-async function handleRouteToRoutesOnDemand(ctx: ManagementContext): Promise<Response | null> {
-  if (!pathInManagementNamespace(ctx.url.pathname, "/api/route-to")) return null;
-  const { handleRouteToRoutes } = await import("./management/route-to-routes");
-  return handleRouteToRoutes(ctx);
-}
-
-/**
- * Lazy like the Lab and routing-profile handlers, and for the same recorded reason: this file is
- * mounted for every dashboard request, so a static import would put the workflow-budget ledger
- * on all of them.
- */
-async function handleWorkflowBudgetRoutesOnDemand(ctx: ManagementContext): Promise<Response | null> {
-  if (!pathInManagementNamespace(ctx.url.pathname, "/api/workflow-budget", true)) return null;
-  const { handleWorkflowBudgetRoutes } = await import("./management/workflow-budget-routes");
-  return handleWorkflowBudgetRoutes(ctx);
-}
-
-async function handleCodexAgentRoleRoutesOnDemand(ctx: ManagementContext): Promise<Response | null> {
-  if (!pathInManagementNamespace(ctx.url.pathname, "/api/codex-agent-roles")) return null;
-  const { handleCodexAgentRoleRoutes } = await import("./management/codex-agent-role-routes");
-  return handleCodexAgentRoleRoutes(ctx);
-}
-
-/**
- * Lazy like the Lab and routing-profile handlers: the protocol planner reaches the router and
- * the ingress eligibility rules, which no other dashboard request needs.
- */
-async function handleProtocolRoutesOnDemand(ctx: ManagementContext): Promise<Response | null> {
-  if (!pathInManagementNamespace(ctx.url.pathname, "/api/protocols")) return null;
-  const { handleProtocolRoutes } = await import("./management/protocol-routes");
-  return handleProtocolRoutes(ctx);
-}
-
-async function handleGrokCouponRoutesOnDemand(ctx: ManagementContext): Promise<Response | null> {
-  if (!pathInManagementNamespace(ctx.url.pathname, "/api/grok/reset-coupons", true)) return null;
-  const { handleGrokCouponRoutes } = await import("./management/grok-coupon-routes");
-  return handleGrokCouponRoutes(ctx);
-}
-
-async function handleAnthropicResetGrantRoutesOnDemand(ctx: ManagementContext): Promise<Response | null> {
-  if (!pathInManagementNamespace(ctx.url.pathname, "/api/anthropic/reset-grants", true)) return null;
-  const { handleAnthropicResetGrantRoutes } = await import("./management/anthropic-reset-grant-routes");
-  return handleAnthropicResetGrantRoutes(ctx);
-}
-
-async function handleRemoteWorkspaceRoutesOnDemand(ctx: ManagementContext): Promise<Response | null> {
-  if (!pathInManagementNamespace(ctx.url.pathname, "/api/remote-workspace")) return null;
-  if (!remoteWorkspaceEnabled(ctx.config)) {
-    return Response.json({ available: false, reason: "Remote Workspace requires Hub mode and OCX_REMOTE_WORKSPACE_ENABLED=1.", devices: [], runtimes: {}, sessions: [] }, {
-      status: ctx.req.method === "GET" ? 200 : 404, headers: { "cache-control": "no-store" },
-    });
-  }
-  if (ctx.req.method !== "GET" && (
-    ctx.principal !== "gui-session"
-    || ctx.sessionControl?.isPaired(ctx.req, ctx.config) !== true
-  )) {
-    return Response.json({ error: "A paired dashboard session is required for Remote Workspace changes." }, { status: 403 });
-  }
-  const { handleRemoteWorkspaceRoutes } = await import("./management/remote-workspace-routes");
-  return handleRemoteWorkspaceRoutes(ctx);
-}
-
-async function handleLinkRoutesOnDemand(ctx: ManagementContext): Promise<Response | null> {
-  if (!pathInManagementNamespace(ctx.url.pathname, "/api/link")) return null;
-  const { handleLinkRoutes } = await import("./management/link-routes");
-  return handleLinkRoutes(ctx);
-}
-
-async function handleTelemetryRoutesOnDemand(ctx: ManagementContext): Promise<Response | null> {
-  if (!pathInManagementNamespace(ctx.url.pathname, "/api/telemetry")) return null;
-  const { handleTelemetryRoutes } = await import("./management/telemetry-routes");
-  return handleTelemetryRoutes(ctx);
-}
-
-/** Lazy: Antigravity CLI named-account listing, selection, login launch and removal. */
-async function handleAgyAccountRoutesOnDemand(ctx: ManagementContext): Promise<Response | null> {
-  if (!pathInManagementNamespace(ctx.url.pathname, "/api/antigravity-acp/accounts", false)) return null;
-  const { handleAgyAccountRoutes } = await import("./management/agy-account-routes");
-  return handleAgyAccountRoutes(ctx);
-}
-
-/** Lazy: the Connections projections read Codex and Claude state no other request needs. */
-async function handleConnectionStatusRoutesOnDemand(ctx: ManagementContext): Promise<Response | null> {
-  if (!pathInManagementNamespace(ctx.url.pathname, "/api/connections", false)) return null;
-  const { handleConnectionStatusRoutes } = await import("./management/connection-status-routes");
-  return handleConnectionStatusRoutes(ctx);
-}
-
-/** Lazy: opt-in Session Inspector routes stay off unrelated management requests. */
-async function handleSessionInspectorRoutesOnDemand(ctx: ManagementContext): Promise<Response | null> {
-  if (!pathInManagementNamespace(ctx.url.pathname, "/api/session-inspector")) return null;
-  const { handleSessionInspectorRoutes } = await import("./management/session-inspector-routes");
-  return handleSessionInspectorRoutes(ctx);
-}
-
-/** Lazy: SSH reverse-tunnel management for host-less remote Claude 1P targets. */
-async function handleClaudeRemoteRoutesOnDemand(ctx: ManagementContext): Promise<Response | null> {
-  if (!pathInManagementNamespace(ctx.url.pathname, "/api/claude-remote")) return null;
-  const { handleClaudeRemoteRoutes } = await import("./management/claude-remote-routes");
-  return handleClaudeRemoteRoutes(ctx);
-}
-
-export async function handleManagementAPI(
+async function routeManagementRequest(
   req: Request,
   url: URL,
   config: OcxConfig,
@@ -350,9 +124,6 @@ export async function handleManagementAPI(
       }
       return catalogRefresh;
     } catch (error) {
-      // #1784: this used to manufacture `reason: "disk"` for every escaping error, so a
-      // programming fault and a full filesystem were indistinguishable and both reported
-      // non-retryable. Classify honestly and keep the cause allowlisted.
       const invalidRequest = error instanceof TypeError
         || error instanceof RangeError
         || error instanceof SyntaxError;
@@ -402,56 +173,11 @@ export async function handleManagementAPI(
   if (siblingRefusesManagementRequest(req.method, url.pathname)) {
     return jsonResponse({ error: siblingSkipMessage(), code: "sibling_instance" }, 409, req, config);
   }
+  assertConfigWriteAllowed(req.method, url.pathname, principal);
   let routed: Response | null | undefined;
   try {
-    routed = await handleClaudeInterceptRoutes(ctx)
-    ??     (await handleClaudeRemoteRoutesOnDemand(ctx))
-    ??     handleSessionRoutes(ctx)
-    ??     (await handleLinkRoutesOnDemand(ctx))
-    ??     (await handleRemoteWorkspaceRoutesOnDemand(ctx))
-    ??     (await handleConfigRoutes(ctx))
-    ??     (await handleNativeReasoningRetentionRoutes(ctx))
-    ??     (await handleStorageLogGuardRoutes(ctx))
-    ??     (await handleLogsUsageRoutes(ctx))
-    ??     (await handleSessionInspectorRoutesOnDemand(ctx))
-    ??     (await handleRequestHistoryRoutes(ctx))
-    ??     (await handleQuotaResetRoutesOnDemand(ctx))
-    ??     (await handleLowQuotaRoutesOnDemand(ctx))
-    ??     (await handleQuotaPoolRoutesOnDemand(ctx))
-    ??     (await handleFallbackRoutesOnDemand(ctx))
-    ??     (await handleAccountDiagnosticsRoutesOnDemand(ctx))
-    ??     (await handleRouteToRoutesOnDemand(ctx))
-    ??     (await handleWorkflowBudgetRoutesOnDemand(ctx))
-    ??     (await handleCodexAgentRoleRoutesOnDemand(ctx))
-    ??     (await handleProtocolRoutesOnDemand(ctx))
-    ??     (await handleGrokCouponRoutesOnDemand(ctx))
-    ??     (await handleAnthropicResetGrantRoutesOnDemand(ctx))
-    ??     handleMetricsRoutes(ctx)
-    ??     (await handleRoutingAnalyticsRoutes(ctx))
-    ??     (await handleRoutingProfileRoutesOnDemand(ctx))
-    ??     (await handleAgyAccountRoutesOnDemand(ctx))
-    ??     (await handleProviderRoutes(ctx))
-    ??     (await handleModelRoutes(ctx))
-    ??     (await handleIntegrationRoutes(ctx))
-    ??     (await handleNativeIntegrationRoutes(ctx))
-    ??     (await handleConnectionStatusRoutesOnDemand(ctx))
-    ??     (await handleCursorIntegrationRoutes(ctx))
-    ??     (await handleClaudeDesktopPickerRoutes(ctx))
-    ??     (await handleDesktopCompatibilityRoutes(ctx))
-    ??     (await handleDesktopCompatibilityRuntimeRoutes(ctx))
-    ??     (await handleDesktopCompatibilitySettingsRoutes(ctx))
-    ??     (await handleCodexCliUpdateRoutes(ctx))
-    ??     (await handleAgentSettingsRoutes(ctx))
-    ??     (await handleCodexPromptRoutes(ctx))
-    ??     (await handleOauthAccountRoutes(ctx))
-    ??     (await handleDecisionRoutes(ctx))
-    ??     (await handleComboRoutes(ctx))
-    ??     (await handleSystemRoutes(ctx))
-    ??     (await handleLabRoutesOnDemand(ctx))
-      ?? (await handleTelemetryRoutesOnDemand(ctx))
-      ?? (await handleUsageTimelineRoutes(ctx))
-      ?? (await handleCompanionRoutes(ctx))
-      ?? (await handleSidebarRoutes(ctx));
+    const { dispatchManagementRequest } = await import("./management/dispatch");
+    routed = await dispatchManagementRequest(ctx);
   } catch (error) {
     const tooLarge = managementBodyTooLargeResponse(error, req, config);
     if (tooLarge) return tooLarge;
@@ -559,9 +285,6 @@ export async function handleManagementAPI(
         }
         throw err;
       }
-      // The boolean helper collapses "failed" into the same false as "no service installed",
-      // so this route used to tear down shared config and exit while a manager that refused
-      // to stop was still there to respawn the proxy (#3008).
       if (serviceStop === "failed") {
         return jsonResponse({
           success: false,
@@ -575,12 +298,6 @@ export async function handleManagementAPI(
           message: "The Windows service or process state could not be verified, so the stop could not be confirmed. Shared client config was left alone.",
         }, 409, req, config);
       }
-      // The pre-check above already refused the respawnable case without a receipt, so
-      // reaching here with one means the parent owns the verification.
-      // Both managed configs come down together on an explicit teardown. The daemon's own
-      // syncCleanup skips this when OCX_SERVICE is set (so a crash/respawn keeps the fence),
-      // which is exactly why an intentional stop has to do it here — unless the caller is
-      // `ocx stop`, which does it itself once the proxy is proven down.
       const teardown = await performStopTeardown(url, { ownsReceipt: ownsThisReceipt });
       if (teardown.sharedTeardown === "refused") return jsonResponse(teardown, 409, req, config);
       noteExplicitShutdownRequested(); // Accepted stops and signals remain irreversible.
@@ -617,7 +334,7 @@ export async function handleManagementAPI(
     const { ConfigMutationLockError } = await import("../config");
     const { CodexCredentialRefreshLockTimeoutError } = await import("../codex/account-store");
     try {
-      return await handleCodexAuthAPI(req, url, config, convergeCodexCatalog, principal, ctx.guiSessionIssuance);
+      return await handleCodexAuthAPI(req, url, config, convergeCodexCatalog, principal, ctx.guiSessionIssuance, deps);
     } catch (error) {
       const tooLarge = managementBodyTooLargeResponse(error, req, config);
       if (tooLarge) return tooLarge;
@@ -639,4 +356,5 @@ export async function handleManagementAPI(
 }
 
 
-export { buildClaudeDesktopState, fetchAllModels } from "./management/shared";
+export { buildClaudeDesktopState } from "./management/claude-desktop-state";
+export { fetchAllModels } from "./management/model-discovery";

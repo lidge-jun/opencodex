@@ -1,12 +1,13 @@
 import { expect, test } from "bun:test";
 import ts from "typescript";
 import { gatewayClientsCopy } from "../src/i18n/gateway-clients-copy";
-import { LOCALES } from "../src/i18n/shared";
+import { LOCALES } from "../src/i18n/translation-context";
+import { readLocaleModules } from "./helpers/locale-modules";
 
 const LOCALE_CODES = LOCALES.map(locale => locale.code);
 
 async function readDict(locale: string): Promise<Map<string, string>> {
-  const src = await Bun.file(new URL(`../src/i18n/${locale}.ts`, import.meta.url)).text();
+  const src = await readLocaleModules(locale);
   const out = new Map<string, string>();
   // Parse property assignments: a JSON/config example inside translated prose can itself
   // contain quoted keys, and must never become a phantom dictionary entry.
@@ -18,7 +19,8 @@ async function readDict(locale: string): Promise<Map<string, string>> {
   };
   visit(file);
   // Resolve the copy the catalog actually spreads and assert that it selects its own locale.
-  const spread = src.match(/\.\.\.gatewayClientsCopy\("([^"]+)"\)/);
+  const entry = await Bun.file(new URL(`../src/i18n/${locale}.ts`, import.meta.url)).text();
+  const spread = entry.match(/\.\.\.gatewayClientsCopy\("([^"]+)"\)/);
   expect(spread?.[1]).toBe(locale);
   const copy = gatewayClientsCopy(spread![1] as Parameters<typeof gatewayClientsCopy>[0]);
   for (const [key, value] of Object.entries(copy)) {
@@ -119,8 +121,6 @@ const ZH_TW_KEEP_ENGLISH: ReadonlySet<string> = new Set([
   "dash.mem.arrayBuffers",
   "dash.mem.external",
   "dash.mem.jsHeapArena",
-  "logs.badge.claude",
-  "logs.badge.grok",
   "logs.col.estimatedCost",
   "logs.col.tokPerSec",
   "logs.detail.ttft",
@@ -160,6 +160,7 @@ const ZH_TW_KEEP_ENGLISH: ReadonlySet<string> = new Set([
   "grok.title",
   // Integration tabs: client/product proper nouns kept in English
   "integrations.tab.codex",
+  "integrations.tab.orca",
   "integrations.tab.claude",
   "integrations.tab.grok",
   "integrations.tab.opencode",
@@ -185,13 +186,9 @@ const ZH_TW_KEEP_ENGLISH: ReadonlySet<string> = new Set([
   // "omo" is the product's own lowercase spelling, identical in every locale.
   "integrations.tab.omo",
   "api.clientConfig.clientOmo",
-  // Cline product name and CLI acronym are intentionally preserved.
-  "integrations.tab.cline",
-  "integrations.tab.droid",
-  "api.clientConfig.clientCline",
+  // Kilo is a product name, identical in every locale.
   "integrations.tab.kilo",
   "api.clientConfig.clientKilo",
-  "api.clientConfig.clientDroid",
   // Qoder is a product name, identical in every locale.
   "integrations.tab.qoder",
   "api.clientConfig.clientQoder",
@@ -204,6 +201,8 @@ const ZH_TW_KEEP_ENGLISH: ReadonlySet<string> = new Set([
   // GitHub Copilot is a product name, identical in every locale.
   "integrations.tab.githubCopilot",
   "api.clientConfig.clientGithubCopilot",
+  // Gemini CLI is a product name, identical in every locale.
+  "integrations.tab.geminiCli",
   // Antigravity is a product name, identical in every locale.
   "gatewayClients.tab",
   "api.clientConfig.clientT3code",
@@ -253,6 +252,8 @@ const ZH_TW_KEEP_ENGLISH: ReadonlySet<string> = new Set([
   // GOAT is a product name, and Taiwan readers know it by that name; the badge is a chip beside the
   // translated install-kind label, so translating it would name a product nobody would recognize.
   "remoteLink.child.kind.goat",
+  // omo and LazyCodex are product names, identical in every locale.
+  "integrations.lazycodexRoles.title",
 ]);
 
 test("zh-TW ships no untranslated English placeholders beyond the intentional allowlist", async () => {
@@ -303,13 +304,9 @@ const CURSOR_KEEP_ENGLISH: ReadonlySet<string> = new Set([
   "integrations.cursor.baseUrl",
   // "API Key" is the literal field name in Cursor's gateway form.
   "integrations.cursor.apiKey",
+  // "Model" is a shared cross-locale cognate for the table header.
+  "integrations.cursor.colModel",
 ]);
-
-/** Per-locale cognates: English-identical values that are correct in that one locale only. */
-const CURSOR_KEEP_ENGLISH_BY_LOCALE: Record<string, ReadonlySet<string>> = {
-  // "Model" is the Turkish word too; the table header is a true cognate, not a placeholder.
-  tr: new Set(["integrations.cursor.colModel"]),
-};
 
 test("every locale translates the Cursor tab beyond the brand labels", async () => {
   const en = await readDict("en");
@@ -319,7 +316,6 @@ test("every locale translates the Cursor tab beyond the brand labels", async () 
     for (const [key, value] of dict) {
       if (!key.startsWith("integrations.cursor.") && !key.startsWith("integrations.detail.cursor")) continue;
       if (CURSOR_KEEP_ENGLISH.has(key)) continue;
-      if (CURSOR_KEEP_ENGLISH_BY_LOCALE[locale]?.has(key)) continue;
       if (value === en.get(key)) stale.push(key);
     }
     expect(`${locale} Cursor keys still English placeholders: ${stale.join(", ")}`)

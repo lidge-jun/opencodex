@@ -67,7 +67,6 @@ for (const enforced of [false, true]) for (const status of [503, 429]) {
         { status, headers: { "retry-after": "0" } });
     } });
     const upstreamOrigin = upstream.url.origin;
-    // Pin only this fixture's outbound transport; inherited proxies never receive its requests.
     const outbound = spyOn(proxyEnv, "configuredOutboundFetch").mockImplementation((input, init) => {
       const url = new URL(input instanceof Request ? input.url : String(input));
       if (url.origin !== upstreamOrigin) throw new Error("unexpected fixture outbound destination");
@@ -94,7 +93,6 @@ for (const enforced of [false, true]) for (const status of [503, 429]) {
         } as proxyEnv.ProxyCapableRequestInit);
         const body = await response.text();
         if (status === 503 && request < 2) {
-          // Native Messages normalizes upstream 503 to its 529 overloaded-error wire shape.
           expect(response.status, body).toBe(529);
           expect(workflowBudgetSnapshot("messages-count-root")?.sends).toBe(request + 1);
         } else {
@@ -168,8 +166,6 @@ test("native Messages keeps the Anthropic envelope when request and root send ce
     });
     expect(sends).toBe(4);
     expect(workflowBudgetSnapshot("messages-envelope-root")?.sends).toBe(4);
-    // The request's physical cap refuses before the root observer. No tracker refusal means
-    // this reaches SendBudgetExhaustedError, not the NativeMessagesSpendRefusal branch.
     expect((ctx.spendTracker as RequestSpendTracker).enforced).toBe(true);
     expect((ctx.spendTracker as RequestSpendTracker).refusals).toBe(0);
     expect(ctx.localTerminalReason).toBe("workflow_sends_exhausted");

@@ -27,8 +27,8 @@ const DESKTOP_PICKER_REASONS: readonly DesktopPickerReason[] = [
   "ca_unverified",
 ];
 
-export type DesktopPickerTrust = "trusted" | "untrusted" | "unsupported" | "unknown";
-export type DesktopPickerProfile = "absent" | "applied" | "not_selected" | "unsafe";
+type DesktopPickerTrust = "trusted" | "untrusted" | "unsupported" | "unknown";
+type DesktopPickerProfile = "absent" | "applied" | "not_selected" | "unsafe";
 
 export interface DesktopPickerStatus {
   desired: boolean;

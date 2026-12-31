@@ -85,7 +85,6 @@ describe("ZCode client config", () => {
     });
     // Undeclared modalities fall back to the text floor.
     expect(models["xai/grok-5"]!.modalities).toEqual({ input: ["text"], output: ["text"] });
-    // No authoritative window: no limit field at all, never a guessed one.
     expect(models["mystery/model"]).not.toHaveProperty("limit");
   });
 
@@ -277,7 +276,6 @@ describe("ocx zcode CLI alias", () => {
     return { deps: { baseUrl: "http://127.0.0.1:10100", fetchImpl }, requests };
   }
 
-  // A plain toggle is the Home's own decision, like the dashboard: it never writes the Children's default.
   test("enable is a Home-only decision for zcode", async () => {
     const { deps, requests } = fakeRuntime();
     const code = await handleZcodeCommand(["enable"], deps);

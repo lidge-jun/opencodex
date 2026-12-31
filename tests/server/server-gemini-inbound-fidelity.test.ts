@@ -156,7 +156,6 @@ describe("Gemini inbound fidelity", () => {
     await withServer(async base => {
       const one = await (await fetch(new URL("/v1beta/models/fx/m1", base), { headers: googKey })).json() as Record<string, any>;
       expect(one).toMatchObject({ name: "models/fx/m1", inputTokenLimit: 64000, supportedGenerationMethods: ["generateContent", "streamGenerateContent", "countTokens"] });
-      // A configured output limit wins over generated metadata, and is reported when metadata has none.
       expect(one.outputTokenLimit).toBe(1024);
     });
   });

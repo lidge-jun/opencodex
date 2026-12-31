@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { repoPath } from "../helpers/repo-root";
+import { copyUpdateRuntime } from "../helpers/update-runtime-tree";
 import { orchestratedUpdateStderrLine } from "../../src/update/orchestrated-stderr.mjs";
 
 // Other launcher diagnostics may share stderr; exactly one line carries the reason.
@@ -59,8 +60,7 @@ test.skipIf(process.platform === "win32")("the Node launcher's npm apply refusal
   const home = join(root, "home"), pkg = join(root, "lib/node_modules/@bitkyc08/opencodex"), path = join(root, "path");
   mkdirSync(home); mkdirSync(path); mkdirSync(pkg, { recursive: true });
   try {
-    cpSync(repoPath("src"), join(pkg, "src"), { recursive: true });
-    cpSync(repoPath("bin"), join(pkg, "bin"), { recursive: true });
+    copyUpdateRuntime(pkg);
     const manifest = JSON.parse(readFileSync(repoPath("package.json"), "utf8")); manifest.version = "2.0.0";
     writeFileSync(join(pkg, "package.json"), JSON.stringify(manifest));
     symlinkSync(repoPath("node_modules"), join(pkg, "node_modules"));

@@ -20,20 +20,28 @@ export declare function createOrchestratedResultChannel(): OrchestratedResultCha
 export declare function issueOrchestratedResultCapability(path: string): { capability: string; identity: import("node:fs").BigIntStats };
 export declare function createOrchestratedChildSession(options: {
   home: string;
-  resultPath: string;
-  resultCapability: string;
-  expect: OrchestratedExpect;
+  resultPath?: string;
+  resultCapability?: string;
+  expect?: OrchestratedExpect;
   notAfter?: number;
   now?: () => number;
   pid?: number;
   verifyIdentity: () => boolean | Promise<boolean>;
+  io?: {
+    platform?: NodeJS.Platform;
+    sleep?: (ms: number) => void;
+    retryDelaysMs?: readonly number[];
+    replaceFile?: (from: string, to: string) => void;
+  };
 }): {
   start(): { ok: true } | { ok: false; error: "sync-in-progress" | "update-in-flight"; staleMarker?: true };
   finishPreflight(): void;
   refuse(error: string): void;
   enterMutation(): Promise<{ ok: true } | { ok: false; error: "sync-in-progress" | "update-in-flight" | "deadline-passed" | "plan-changed" }>;
+  noteRollback(): void;
   noteUntrackedInstaller(): void;
   confirmInstallerExit(): void;
+  confirmPosixInstallerExit(): void;
   retainInstallerFence(): void;
   finish(outcome: ({ phase: "installed"; activeRoot: string } | { phase: "failed"; error?: string; rollbackPerformed?: boolean }) & { terminationConfirmed?: boolean }): void;
 };

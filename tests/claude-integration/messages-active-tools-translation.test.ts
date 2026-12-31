@@ -5,8 +5,6 @@ import { declaredAnthropicServerTools } from "../../src/claude/inbound-content-o
 import { createTranslatorBudget } from "../../src/lib/translator-budget";
 import { messagesConversationToIr } from "../../src/protocols/codecs/messages-ir";
 
-// #10090: the translated Messages route offers the tools that are active after the additions,
-// replacements and removals made in system messages, like the native route does.
 const tool = (name: string, description = name) => ({ name, description, input_schema: { type: "object", properties: {} } });
 const change = (type: string, value: Record<string, unknown>, clear_at?: string) => ({ role: "system", content: [{ type, tool: value }], ...(clear_at ? { clear_at } : {}) });
 const define = (definition: Record<string, unknown>, clear_at?: string) => change("tool_addition", { type: "tool_definition", definition }, clear_at);
@@ -73,7 +71,6 @@ describe("tool changes in system messages on the translated route", () => {
     expect(translated(body)).not.toHaveProperty("tools");
     expect(translated(body)).not.toHaveProperty("tool_choice");
     expect(anthropicSettingsTranslation(body).body).not.toHaveProperty("tool_choice");
-    // Without a tool change the request keeps the form it had.
     expect(translated(request([bash], [], { tool_choice: { type: "auto" } })).tool_choice).toBe("auto");
   });
 

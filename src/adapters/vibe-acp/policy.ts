@@ -1,33 +1,39 @@
-/**
- * Use policy for the Mistral Vibe ACP provider: local, interactive, user-directed turns only.
- *
- * The signals are the Codex labels the Antigravity ACP policy already reads (a subagent or spawned
- * thread, Codex's memory pipeline or automatic compaction, a combo member or a combo's decision
- * call, a route chosen by subagent fallback, a caller the listener classified as remote); this
- * module reuses that detection and answers with Vibe's own codes and wording. The pipeline adds one
- * signal of its own: a route a routing profile selected, which is automated routing too.
- */
+/** Use policy for the Mistral Vibe (ACP) provider — D7 Default-Open Delegation + Opt-Out. */
 import { AGY_ACP_LOCAL_ONLY, localInteractiveAcpRefusal, type AgyAcpPolicySignals } from "../agy-acp/policy";
+import { resolveVibeAcpDelegation } from "./settings";
 
-export const VIBE_ACP_INTERACTIVE_ONLY = "vibe_acp_interactive_only";
-export const VIBE_ACP_LOCAL_ONLY = "vibe_acp_local_only";
+const VIBE_ACP_INTERACTIVE_ONLY = "vibe_acp_interactive_only";
+const VIBE_ACP_LOCAL_ONLY = "vibe_acp_local_only";
 
-const INTERACTIVE_MESSAGE = "OpenCodex reserves the Mistral Vibe (ACP) provider for interactive, user-directed turns. It refuses subagent, memory, automatic compaction, and combo or fallback requests. Use the Mistral API provider for automated requests.";
-const LOCAL_MESSAGE = "The Mistral Vibe (ACP) provider requires a local connection to the proxy host. Hub links and connections classified as remote are refused.";
+const INTERACTIVE_MESSAGE = "OpenCodex is configured to restrict the Mistral Vibe (ACP) provider to interactive, user-directed turns. Disable restrictToLocalInteractive or unset OCX_VIBE_ACP_DELEGATION=0 to allow delegated turns, or use the Mistral API provider.";
+const LOCAL_MESSAGE = "OpenCodex is configured to restrict the Mistral Vibe (ACP) provider to local connections on the proxy host. Disable restrictToLocalInteractive or unset OCX_VIBE_ACP_DELEGATION=0 to allow remote/Hub turns.";
 
-export interface VibeAcpPolicyRefusal {
+interface VibeAcpPolicyRefusal {
   status: 403;
   errorType: "permission_error";
   code: typeof VIBE_ACP_INTERACTIVE_ONLY | typeof VIBE_ACP_LOCAL_ONLY;
   message: string;
 }
 
-export interface VibeAcpPolicySignals extends AgyAcpPolicySignals {
+interface VibeAcpPolicySignals extends AgyAcpPolicySignals {
   /** A routing profile selected this route, initially or as a fallback candidate. */
   policyRoute?: boolean;
+  /** Explicit test/caller override for `restrictToLocalInteractive` when env is unset. */
+  restrictToLocalInteractive?: boolean;
+  /** Explicit environment override for 3-state `OCX_VIBE_ACP_DELEGATION` resolution. */
+  env?: NodeJS.ProcessEnv;
+  /** Explicit config directory override for persisted Vibe settings lookup. */
+  configDir?: string;
 }
 
 export function vibeAcpPolicyRefusal(signals: VibeAcpPolicySignals): VibeAcpPolicyRefusal | undefined {
+  const delegation = resolveVibeAcpDelegation({
+    env: signals.env,
+    configDir: signals.configDir,
+    restrictToLocalInteractive: signals.restrictToLocalInteractive,
+  });
+  if (!delegation.restricted) return undefined;
+
   const refusal = localInteractiveAcpRefusal(signals);
   if (!refusal) {
     return signals.policyRoute

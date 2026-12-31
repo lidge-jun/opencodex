@@ -10,9 +10,12 @@ export interface QueueMcpOptions { codex: string; codexHome: string; allowReplyR
 export type QueueRpcResult = { status: "response"; result: Record<string, unknown> }
   | { status: "not_sent" | "unknown"; error: { code: string } };
 
+/** Deadline for one helper RPC, inside the 20 s budget that also covers its cleanup. */
+export const QUEUE_RPC_TIMEOUT_MS = 12_000;
+
 /** Execute only explicit stored-thread RPCs; bodies never enter argv or diagnostics. */
 export async function queueMcpRpc(options: QueueMcpOptions, method: "thread/list" | "thread/queue/add" | "thread/items/list" | "thread/items/read" | "thread/turns/list",
-  params: Record<string, unknown>, signal?: AbortSignal, onOutcomeBeforeCleanup?: () => void): Promise<QueueRpcResult> {
+  params: Record<string, unknown>, signal?: AbortSignal, onOutcomeBeforeCleanup?: () => void, rpcTimeoutMs = QUEUE_RPC_TIMEOUT_MS): Promise<QueueRpcResult> {
   const reads = ["thread/items/list", "thread/items/read", "thread/turns/list"];
   if (!["thread/list", "thread/queue/add", ...reads].includes(method) || (reads.includes(method) && !options.allowReplyRead)) {
     return { status: "not_sent", error: { code: "queue_mcp_method_not_allowed" } };
@@ -56,7 +59,7 @@ export async function queueMcpRpc(options: QueueMcpOptions, method: "thread/list
       const fail = (code: string): void => finish({ status: submitted ? "unknown" : "not_sent", error: { code } });
       const cancel = (): void => fail("queue_mcp_cancelled");
       const write = (frame: unknown): void => { child.stdin.write(JSON.stringify(frame) + "\n"); };
-      const deadline = setTimeout(() => fail("queue_mcp_timeout"), budget.remainingMs(12_000));
+      const deadline = setTimeout(() => fail("queue_mcp_timeout"), budget.remainingMs(rpcTimeoutMs));
       budget.signal.addEventListener("abort", cancel, { once: true });
       child.stdin.on("error", () => fail("queue_mcp_stdin_failed"));
       child.on("error", () => fail("queue_mcp_launch_failed"));

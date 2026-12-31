@@ -76,11 +76,7 @@ export function defaultAliasesEnabled(config: Pick<OcxConfig, "defaultModelAlias
 export type AliasViewConfig = Pick<OcxConfig, "defaultModelAliases"> & Partial<Pick<OcxConfig, "providers" | "combos">>;
 type AliasViewProvider = Pick<OcxProviderConfig, "defaultAliases" | "modelAliases" | "aliasTemplate" | "alias">;
 
-/**
- * Manual aliases, then built-in ones (when enabled), then the provider's opt-in template (#7705).
- * The template applies only when `providerName` is given, so a caller that does not pass it sees
- * exactly the view it always did.
- */
+/** Manual aliases, then built-in ones (when enabled), then the provider's opt-in template. */
 export function effectiveModelAliases(
   config: AliasViewConfig,
   provider: AliasViewProvider,
@@ -125,13 +121,7 @@ export interface TemplateAliasPlan {
   skipped: Array<{ id: string; candidate?: string; reason: AliasTemplateSkip | "collision" | "reserved" }>;
 }
 
-/**
- * Template candidates for ids that have no manual or built-in alias. Every name already claimed is
- * reserved first: this provider's native ids and aliases, every built-in alias name, every
- * provider name and provider alias, other providers' manual aliases, and combo ids and aliases.
- * Two candidates that collide are both skipped, so the result does not depend on roster order;
- * nothing is ever renamed to make it fit.
- */
+/** Template candidates for ids that have no manual or built-in alias. */
 export function templateAliasPlan(
   config: AliasViewConfig,
   provider: Pick<AliasViewProvider, "aliasTemplate" | "alias">,

@@ -1,10 +1,3 @@
-/**
- * JEV quota pacing on the wire.
- *
- * Drives the real Responses handler through a JEV combo to the canonical ChatGPT backend and
- * reads the outbound `/responses` body. The serving account is the native main account, whose
- * quota evidence arrives through the same publication slot production uses.
- */
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -14,7 +7,7 @@ import { bindStoredCodexPoolRoutingForTests } from "../helpers/codex-pool-routin
 import { capturePoolQuotaWriter, isPoolQuotaWriterLive, saveCodexAccountCredential, saveCodexAccountCredentialIfGeneration } from "../../src/codex/account-store";
 import { clearAccountQuota, setAccountQuotaFromParsed } from "../../src/codex/quota";
 import { clearCodexUpstreamHealth, clearThreadAccountMap } from "../../src/codex/routing";
-import { clearPoolRotationState } from "../../src/codex/pool-rotation";
+import { clearPoolRotationState } from "../../src/oauth/pool-kernel";
 import { clearPoolRecoveryState } from "../../src/routing/probe-lease";
 import { resetCodexAccountEgressConfigForTests } from "../../src/codex/account-egress-runtime";
 import { removeTreeAfterBackgroundWork } from "../helpers/remove-tree";
@@ -25,14 +18,14 @@ import { clearComboSelectionState, clearComboTargetCooldowns } from "../../src/c
 import { deactivateJevQuotaActivation, reconcileJevQuotaActivation } from "../../src/combos/jev-quota-activation";
 import { jevQuotaCandidates } from "../../src/combos/jev-quota-route";
 import { chooseJevPacedTier } from "../../src/combos/jev-quota-pacing";
-import { jevPacingModelKey, noteJevPacingSend, readJevPacingSeries, recordJevPacingWindows, resetJevPacingHistoryForTests, settleJevPacingHistoryPersistenceForTests } from "../../src/combos/jev-quota-pacing-history";
+import { jevPacingHistoryActive, jevPacingModelKey, noteJevPacingSend, readJevPacingSeries, recordJevPacingWindows, resetJevPacingHistoryForTests, settleJevPacingHistoryPersistenceForTests } from "../../src/combos/jev-quota-pacing-history";
 import { notifyCodexStoreLoaded, publishDecisionAccountQuota } from "../../src/lib/decision-quota-sink";
 import type { CodexAuthContext } from "../../src/codex/auth-context";
 import { CodexDaybreakSelectionError, DAYBREAK_BLUE_ALIAS } from "../../src/codex/daybreak-model-choice";
 import { CodexAutoSpeedDispatchError } from "../../src/server/responses/codex-auth-error";
 import { fastPolicyForModel } from "../../src/providers/service-tier";
 import { captureServiceTier } from "../../src/providers/fastwire";
-import { providerFetch } from "../../src/server/responses/fetch-helpers";
+import { providerFetch } from "../../src/server/responses/provider-fetch";
 import { providerRequestPacingStatus, resetProviderRequestPacingForTest, waitForProviderRequestSlot } from "../../src/providers/request-pacing";
 import { applyJevQuotaPacing, createPacedDispatchGuard, createPacingDispatchObserver, planJevQuotaPacing, recordJevPacingDispatch } from "../../src/server/responses/jev-quota-pacing-apply";
 import type { CodexAccountCredentialRecord, OcxParsedRequest } from "../../src/types";
@@ -104,7 +97,6 @@ describe("JEV quota pacing: the tier a Codex subscription request is sent at", (
     } as OcxConfig;
   }
 
-  /** Send one combo request and return the `service_tier` of the Codex request it produced. */
   async function sendTier(config: OcxConfig, callerTier?: string, model = "combo/jev-auto", inspect?: (log: RequestLogContext) => void): Promise<unknown> {
     const before = sent.length;
     const log: RequestLogContext = { model: "", provider: "" };
@@ -130,7 +122,6 @@ describe("JEV quota pacing: the tier a Codex subscription request is sent at", (
     return wires[0]!.service_tier;
   }
 
-  /** Establish the main account before its history starts, so no send is backdated across a newer one. */
   async function startMain(config: OcxConfig, model?: string) {
     const time = Date.now() - 11 * HOUR;
     const clock = spyOn(Date, "now").mockReturnValue(time);
@@ -142,7 +133,6 @@ describe("JEV quota pacing: the tier a Codex subscription request is sent at", (
     for (const ago of [10, 7, 5, 3, 1]) noteJevPacingSend(provider, id, 0, now - ago * HOUR, undefined, MODEL);
   }
 
-  /** Publish eight hours of weekly readings for the observed main account, as a quota producer would. */
   function publishWeekly(percentAt: (hoursAgo: number) => number): void {
     const row = peekMainDecisionRow();
     expect(row).toMatchObject({ usable: true });
@@ -186,7 +176,6 @@ describe("JEV quota pacing: the tier a Codex subscription request is sent at", (
 
   const BOTH: OcxComboSpeedTier[] = ["fast", "ultrafast"];
 
-  /** An established Pool account with a calm weekly window and no sends in its latest interval. */
   function storedPool() {
     const id = "work";
     const config = pacingConfig(BOTH, {
@@ -328,7 +317,6 @@ describe("JEV quota pacing: the tier a Codex subscription request is sent at", (
     } finally { parse.mockRestore(); }
     expect(await sendTier(config, "priority", MODEL)).toBe("priority");
     expect(finish()).toBe(change === "original" ? 1 : change === "rebuilt" ? 0 : undefined);
-    // A rebuilt send and the following Fast send name different models.
     expect(readJevPacingSeries("codex", id)?.weekly?.at(-1)?.modelKey).toBe(change === "original" ? jevPacingModelKey(MODEL) : undefined);
   });
 
@@ -398,7 +386,6 @@ describe("JEV quota pacing: the tier a Codex subscription request is sent at", (
     const other = saveCodexAccountCredential("other", { accessToken: "other-access", refreshToken: "other-grant",
       chatgptAccountId: "other-account", expiresAt: Date.now() + HOUR });
     const now = Date.now();
-    // The fallback has no current quota reading, so an Auto replay must drop Fast.
     for (const at of [now - 2 * HOUR, now - HOUR]) recordJevPacingWindows("codex", "other", other, weekly(at), at);
     const attempts: unknown[] = [];
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -433,7 +420,6 @@ describe("JEV quota pacing: the tier a Codex subscription request is sent at", (
     expect(response.status, await response.text()).toBe(413);
     expect(sent).toHaveLength(0);
     delete config.maxUpstreamBodyBytes;
-    // An unknown marker would erase the known Fast label just as a Standard send would lower it.
     expect(await sendTier(config, "priority", MODEL)).toBe("priority");
     expect(finish()).toBe(1);
   });
@@ -449,6 +435,65 @@ describe("JEV quota pacing: the tier a Codex subscription request is sent at", (
     expect(sent.map(body => body.service_tier)).toEqual(["priority", service_tier === "auto" ? undefined : "priority"]);
     expect(finish()).toBe(service_tier === "auto" ? 0 : 1);
     expect(readJevPacingSeries("codex", "work")?.weekly?.at(-1)?.modelKey).toBe(jevPacingModelKey(MODEL));
+  });
+
+  test("a paced compact send records its tier when pacing history activates during the wait", async () => {
+    const id = "work";
+    const config = pacingConfig(BOTH, {
+      autoSpeed: undefined, activeCodexAccountId: id, autoSwitchThreshold: 0,
+      codexAccounts: [{ id, email: "work@example.test", isMain: false }],
+    });
+    Object.assign(config.providers.openai!, { codexAccountMode: "pool", upstreamWebsocket: false });
+    config.combos = {
+      "jev-auto": {
+        strategy: "jev", jevEffortMode: "decide", jevQuotaPacing: true,
+        targets: [{ provider: "openai", model: MODEL, speedTiers: BOTH }],
+      },
+    };
+    const credential = { accessToken: "fixture-access", refreshToken: "fixture-refresh", chatgptAccountId: "fixture-account",
+      expiresAt: Date.now() + HOUR };
+    const generation = saveCodexAccountCredential(id, credential);
+    bindStoredCodexPoolRoutingForTests();
+    deactivateJevQuotaActivation();
+    resetJevPacingHistoryForTests();
+    const provider = config.providers.openai!;
+    provider.requestPacing = { enabled: true, maxConcurrentRequests: 1 };
+    const held = await waitForProviderRequestSlot("openai", provider, MODEL);
+    const pending = handleResponsesCompact(new Request("http://localhost/v1/responses/compact", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: MODEL, input: [], service_tier: "priority" }),
+    }), config, { model: "", provider: "" });
+    let clock = Date.now();
+    const clockSpy = spyOn(Date, "now").mockImplementation(() => clock);
+    try {
+      const until = clock + 3000;
+      while (!providerRequestPacingStatus("openai", provider).queued && clock < until) {
+        await new Promise<void>(resolve => setImmediate(resolve));
+      }
+      expect(providerRequestPacingStatus("openai", provider).queued).toBe(1);
+      expect(jevPacingHistoryActive()).toBe(false);
+      const activatedAt = clock;
+      reconcileJevQuotaActivation(config);
+      expect(jevPacingHistoryActive()).toBe(true);
+      noteJevPacingSend("codex", id, 0, activatedAt - 30 * 60_000, undefined, MODEL);
+      // Anchor after activation's restart fence so the next interval can carry the send tier.
+      clock = activatedAt + 16 * 60_000;
+      const resetAt = clock + 72 * HOUR;
+      const windowsAt = (observedAt: number) => [{ window: "weekly", percent: 10, observedAt, resetAt }];
+      recordJevPacingWindows("codex", id, generation, windowsAt(clock), clock);
+      held.release();
+      const response = await pending;
+      expect(response.status, await response.text()).toBe(200);
+      clock += 60_000;
+      recordJevPacingWindows("codex", id, generation, windowsAt(clock), clock);
+      expect(readJevPacingSeries("codex", id)?.weekly).toHaveLength(2);
+      expect(readJevPacingSeries("codex", id)?.weekly?.at(-1)?.tier).toBe(1);
+    } finally {
+      held.release();
+      await pending.catch(() => {});
+      clockSpy.mockRestore();
+      resetProviderRequestPacingForTest();
+    }
   });
 
   async function grantUltra(config: OcxConfig, id: string, generation: number, credential: ReturnType<typeof storedPool>["credential"]) {
@@ -660,7 +705,6 @@ describe("JEV quota pacing: the tier a Codex subscription request is sent at", (
     test(name, async () => {
       const config = pacingConfig(permission, fastMode === undefined ? {} : { fastMode });
       expect(await paced(config, history, callerTier)).toBe(expected as string);
-      // The same choice holds for the next request on the same account.
       expect(await sendTier(config, callerTier)).toBe(expected as string);
     });
   }
@@ -714,6 +758,56 @@ describe("JEV quota pacing: the tier a Codex subscription request is sent at", (
     })).toBeUndefined();
   });
 
+  test("ordinary Standard sends feed shared pacing history while JEV pacing is active without global Auto", async () => {
+    const config = pacingConfig(["fast"], { autoSpeed: undefined });
+    config.combos!["jev-auto"] = { strategy: "jev", jevEffortMode: "decide", jevQuotaPacing: true,
+      targets: [{ provider: "openai", model: MODEL, speedTiers: ["fast"] }] };
+    reconcileJevQuotaActivation(config);
+    observeMainQuotaIdentity("pacing-main");
+    observeMainQuotaCredential(token, "pacing-main");
+    const row = peekMainDecisionRow();
+    expect(row).toMatchObject({ usable: true });
+    expect(typeof row!.lineage).toBe("string");
+    const start = Date.now();
+    const resetAt = start + 72 * HOUR;
+    const windowsAt = (percent: number, observedAt: number) =>
+      [{ window: "weekly", percent, observedAt, resetAt }];
+    recordJevPacingWindows("codex-main", "__main__", row!.generation, windowsAt(10, start - 2 * HOUR), start - 2 * HOUR);
+    recordJevPacingWindows("codex-main", "__main__", row!.generation, windowsAt(11, start - HOUR), start - HOUR);
+    expect(await sendTier(config, undefined, MODEL)).toBeUndefined();
+    const afterSend = Date.now();
+    recordJevPacingWindows("codex-main", "__main__", row!.generation, windowsAt(12, afterSend), afterSend);
+    expect(readJevPacingSeries("codex-main", "__main__")?.weekly?.at(-1)?.tier).toBe(0);
+  });
+
+  test("a JEV Combo paces without global Auto speed and keeps a metered API fallback at Standard", async () => {
+    const config = pacingConfig(["fast"], { autoSpeed: undefined });
+    config.combos!["jev-auto"] = { strategy: "jev", jevEffortMode: "decide", jevQuotaPacing: true,
+      targets: [{ provider: "openai", model: MODEL, speedTiers: ["fast"] }] };
+    expect(await paced(config, calm, undefined)).toBe("priority");
+    expect(await sendTier(config, undefined, "combo/jev-auto", log => {
+      expect(log.attempts?.at(-1)?.tierOutcome?.jevQuotaPacing).toMatchObject({ plannedTier: "fast", sentTier: "fast", reason: "sustainable" });
+    })).toBe("priority");
+
+    const meteredHome = pacingConfig(["fast", "ultrafast"], { autoSpeed: undefined });
+    meteredHome.providers["openai-apikey"] = { adapter: "openai-responses", baseUrl: "https://api.openai.com/v1",
+      authMode: "key", apiKey: "fixture", models: [MODEL], liveModels: false };
+    meteredHome.providers.jev!.fetch = (async () => Response.json({
+      answers: { route: { choice: `openai-apikey/${MODEL}:medium` } },
+    })) as unknown as typeof fetch;
+    meteredHome.combos!["jev-auto"] = { strategy: "jev", jevEffortMode: "decide", jevQuotaPacing: true, allowMeteredTargets: true,
+      targets: [{ provider: "openai-apikey", model: MODEL, metered: true, speedTiers: ["fast", "ultrafast"] }] };
+    reconcileJevQuotaActivation(meteredHome);
+    const before = sent.length;
+    const response = await handleResponses(new Request("http://localhost/v1/responses", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: "combo/jev-auto", input: "ping", stream: false }),
+    }), meteredHome, { model: "", provider: "" }, { admission: { kind: "loopback", source: "loopback" } });
+    expect(response.status, await response.text()).toBe(200);
+    expect(sent.slice(before)).toHaveLength(1);
+    expect(sent.at(-1)!.service_tier).toBeUndefined();
+  });
+
   test("a request that moves to another account is paced again for that account", () => {
     const config = pacingConfig(["fast", "ultrafast"]);
     reconcileJevQuotaActivation(config);
@@ -732,13 +826,11 @@ describe("JEV quota pacing: the tier a Codex subscription request is sent at", (
     const parsed = { options: { serviceTier: "auto" }, _rawBody: { model: MODEL, service_tier: "auto" } } as unknown as OcxParsedRequest;
     planJevQuotaPacing(parsed, { route, config, policy: fastPolicyForModel(provider, MODEL, "openai", "responses", provider), permitted: ["fast", "ultrafast"], nativeUltraFast: true });
     const tier = () => [parsed.options.jevQuotaPacing!.applied, parsed.options.tierDecision, (parsed._rawBody as Wire).service_tier];
-    // Before any account is selected an Auto request is standard.
     expect(tier()).toEqual(["standard", { kind: "drop" }, undefined]);
     const pool = (accountId: string) => ({ kind: "pool", accountId }) as unknown as CodexAuthContext;
     applyJevQuotaPacing(parsed, route, pool("calm"), now, config);
     // A calm account without a verified credential grant is capped at Fast.
     expect(tier()).toEqual(["fast", { kind: "set", value: "priority" }, undefined]);
-    // The retry moved to an account that cannot sustain it, then to one with no history at all.
     applyJevQuotaPacing(parsed, route, pool("busy"), now, config);
     expect(tier()).toEqual(["standard", { kind: "drop" }, undefined]);
     applyJevQuotaPacing(parsed, route, pool("calm"), now, config);

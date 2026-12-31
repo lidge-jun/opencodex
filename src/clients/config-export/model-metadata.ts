@@ -8,11 +8,7 @@ import type { OcxConfig } from "../../types";
 import { shouldInjectApiAuthHeader } from "../../codex/inject";
 
 
-/**
- * Validate the supplied catalog window (which may be a labelled vendor estimate).
- * A missing, non-finite, or non-positive value omits every context-derived field;
- * this serializer does not independently infer a window.
- */
+/** Validate the supplied catalog window (which may be a labelled vendor estimate). */
 export function authoritativeContextWindow(contextWindow: number | undefined): number | undefined {
   if (typeof contextWindow === "number" && Number.isFinite(contextWindow) && contextWindow > 0) {
     const integer = Math.floor(contextWindow);
@@ -23,25 +19,10 @@ export function authoritativeContextWindow(contextWindow: number | undefined): n
 
 /** Known model output limit, with a schema-required fallback, clamped to context. */
 export function outputBudgetFor(context: number, model: OpencodeCatalogModel): number {
-  const provider = model.provider ?? "";
-  const metadata = getModelMetadata(resolveMetadataProvider(provider) ?? provider, model.id ?? model.namespaced);
-  const limit = authoritativeContextWindow(model.maxTokens)
-    ?? authoritativeContextWindow(metadata?.maxTokens)
-    ?? SCHEMA_REQUIRED_OUTPUT_BUDGET;
-  return Math.min(limit, context);
+  return knownOutputBudget(context, model) ?? Math.min(SCHEMA_REQUIRED_OUTPUT_BUDGET, context);
 }
 
-/**
-* Known model output limit without the schema stand-in, clamped to context.
-*
-* `outputBudgetFor` always returns a number because the clients that require the field
-* cannot express "unknown". A client that instead treats an absent `maxTokens` as a real
-* default must not be handed the 32000 stand-in: that would claim a limit no model declared
-* (#5828). Use this variant where "no claim" is representable.
-* @param context - the context window this model already exports.
-* @param model - the catalog row, which may carry an authoritative output limit.
-* @returns the known limit clamped to `context`, or undefined when nothing is known.
-*/
+/** Known model output limit without the schema stand-in, clamped to context. */
 export function knownOutputBudget(context: number, model: OpencodeCatalogModel): number | undefined {
   const provider = model.provider ?? "";
   const metadata = getModelMetadata(resolveMetadataProvider(provider) ?? provider, model.id ?? model.namespaced);
@@ -56,35 +37,13 @@ export function inputBudgetFor(context: number, model: OpencodeCatalogModel): nu
   return limit === undefined ? undefined : Math.min(limit, context);
 }
 
-/**
- * Modalities a given client's schema will actually accept.
- *
- * Our internal vocabulary is `text | image | audio` (ALLOWED_INPUT_MODALITIES in
- * src/server/management/model-routes.ts). Pi and Gajae accept only
- * `text | image`, and both reject the WHOLE config file over one out-of-enum
- * value — Gajae reports `/providers/opencodex/models/N/input/2: Invalid option`
- * and falls back to its built-in list, Pi returns an empty model config. So a
- * single `audio` model takes every routed model down with it. That is not
- * hypothetical: zenmux/meta-muse-spark-1.1 advertises audio and did exactly
- * this. It is also the same defect the Codex catalog had with `video`, where
- * the app showed zero apps (tests/codex-integration/catalog-input-modality-enum.test.ts).
- *
- * UNKNOWN and INCOMPATIBLE are different inputs, and the Codex fix could
- * conflate them safely only because its enum is wider. A model with nothing
- * declared is unknown, and `text` is the honest floor — every routed model takes
- * prompts. A model declaring `["audio"]` and nothing else is incompatible with a
- * text|image client, and rewriting it to `["text"]` would advertise a capability
- * it does not have. That input is reachable three ways: `ocx models add
- * --modalities audio`, `/api/custom-models`, and provider discovery.
- *
- * So unknown falls back to text and incompatible returns null, which drops the
- * row. Omitting a model costs the user a line in a picker; fabricating `text`
- * costs them a model that fails at call time with no explanation.
- *
- * Deliberately NOT applied in `ExportModel` construction: the management and CLI
- * boundaries carry catalog modalities verbatim on purpose, and stripping `audio`
- * globally would destroy valid metadata before the destination is known.
- */
+export function opencodeModelLimit(model: OpencodeCatalogModel, context: number | undefined) {
+  if (context === undefined) return undefined;
+  const input = inputBudgetFor(context, model);
+  return { context, output: outputBudgetFor(context, model), ...(input === undefined ? {} : { input }) };
+}
+
+/** Modalities a given client's schema will actually accept. */
 const CLIENT_INPUT_MODALITIES: Record<"pi" | "gajae", ReadonlySet<string>> = {
   pi: new Set(["text", "image"]),
   gajae: new Set(["text", "image"]),
@@ -105,41 +64,17 @@ export function inputModalitiesForClient(
   return kept.length > 0 ? kept : null;
 }
 
-/**
- * Effort ladder a ZCode surface can offer as picker values, or undefined when the row
- * has nothing selectable.
- *
- * Both ZCode exports — the legacy `v2/config.json` block's `reasoning.variants` and the
- * `v2/provider_config.json` store's `optionSpecs.reasoningLevel.values` — carry the same
- * Codex vocabulary: the client validates the chosen level against the emitted list and
- * forwards it verbatim, and `/v1/responses` reads that vocabulary natively. `none` is a
- * Codex omit-sentinel, not a picker option, so it never survives into the values.
- */
+/** Effort ladder a ZCode surface can offer as picker values, or undefined when the row has nothing selectable. */
 export function zcodeSelectableEfforts(efforts: readonly string[] | undefined): string[] | undefined {
   const selectable = sanitizeCodexReasoningEfforts(efforts)?.filter(effort => effort !== "none");
   return selectable && selectable.length > 0 ? selectable : undefined;
 }
 
-/**
- * Input modalities opencode's model schema accepts (opencode.ai/config.json, both
- * `modalities.input` and `modalities.output`). Wider than our internal `text | image | audio`
- * vocabulary, so unlike Pi and Gajae this filter can only drop a value no current ingress
- * produces: `/api/custom-models`, `ocx models add` and the catalog writer all normalize to
- * the internal three. It exists so a future ingress cannot do to opencode what `audio` did
- * to Gajae, whose loader rejected the whole config file over one out-of-enum value.
- */
+// Input modalities opencode's model schema accepts (opencode.ai/config.json, both `modalities.input` and
+// `modalities.output`).
 const OPENCODE_INPUT_MODALITIES: ReadonlySet<string> = new Set(["text", "audio", "image", "video", "pdf"]);
 
-/**
- * Legacy per-model modality fields for one catalog row, or `undefined` when the row
- * declares nothing.
- *
- * `undefined` rather than guessing `{ input: ["text"] }`: unknown capabilities leave the
- * client's fallback assumptions in place. V2 translates these lists into native capability
- * fields; legacy clients also receive the attachment flag. A declared list is carried across as-is, so
- * an audio-only row keeps `attachment: true` instead of being rewritten to text it cannot
- * read — the same call Pi's exporter makes, in the opposite direction.
- */
+/** Legacy per-model modality fields for one catalog row, or `undefined` when the row declares nothing. */
 export function opencodeModelCapabilities(
   modalities: readonly string[] | undefined,
 ): { attachment: boolean; modalities: { input: string[]; output: string[] } } | undefined {
@@ -153,11 +88,7 @@ export function opencodeModelCapabilities(
   return { attachment: input.some(value => value !== "text"), modalities: { input, output: ["text"] } };
 }
 
-/**
- * Label shared by every client: `"<displayName|id> (<native|provider|routed>)"`. The
- * provider suffix is what makes two same-named models from different upstreams
- * distinguishable in a client's model picker.
- */
+/** Label shared by every client: `"<displayName|id> (<native|provider|routed>)"`. */
 export function exportModelLabel(model: OpencodeCatalogModel): string {
   const providerLabel = model.native ? "native" : (model.provider ?? "routed");
   const id = model.id ?? model.namespaced;
@@ -169,13 +100,33 @@ export function exportModelLabel(model: OpencodeCatalogModel): string {
 
 /**
  * Shared precondition for every serializer: expand hub-approved Fast rows, drop duplicate
- * `namespaced` (first wins, native rows lead `/api/models`) and sort so calls with the same
- * models produce identical bytes. Stability matters because the GUI shows a diffable
- * preview and agents may checksum the payload.
+ * `namespaced` (first wins, native rows lead `/api/models`) and sort so calls with the same models
+ * produce identical bytes.
  */
 export function normalizeExportModels(models: readonly ExportModel[]): ExportModel[] {
   return expandFastExportModels(models)
     .sort((a, b) => (a.namespaced < b.namespaced ? -1 : a.namespaced > b.namespaced ? 1 : 0));
+}
+
+type ModelProjection<T> = (model: ExportModel, context: number | undefined) => T | undefined;
+
+function projectModels<T>(models: readonly ExportModel[], project: ModelProjection<T>, emit: (entry: T, id: string) => void) {
+  for (const model of normalizeExportModels(models)) {
+    const entry = project(model, authoritativeContextWindow(model.contextWindow));
+    if (entry !== undefined) emit(entry, model.namespaced);
+  }
+}
+
+export function exportModelRecord<T>(models: readonly ExportModel[], project: ModelProjection<T>): Record<string, T> {
+  const entries: Record<string, T> = {};
+  projectModels(models, project, (entry, id) => { entries[id] = entry; });
+  return entries;
+}
+
+export function exportModelList<T>(models: readonly ExportModel[], project: ModelProjection<T>): T[] {
+  const entries: T[] = [];
+  projectModels(models, project, entry => entries.push(entry));
+  return entries;
 }
 
 /** Extra headers a non-loopback bind needs, or nothing on loopback. */

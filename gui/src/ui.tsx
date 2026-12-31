@@ -1,33 +1,19 @@
 /* Shared UI primitives built on the design-system classes in styles.css. */
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { I18nContext } from "./i18n/translation-context";
+import { EN_CATALOG } from "./i18n/loader";
 import { createPortal } from "react-dom";
 import { IconCheck, IconAlert } from "./icons";
 import { IconChevron } from "./icons";
 import { computeSelectMenuStyle } from "./select-position";
-import { cn } from "./lib/utils";
+import { cn } from "./lib/class-names";
 
-/**
- * `label` is the accessible name. It is NOT rendered by default, which is correct
- * for a switch inside an already-labeled row and was also a defect: the two
- * provider-header switches passed a label and rendered a bare knob, so a sighted
- * user could not tell what they toggled (devlog/_fin/260830_models_provider_header/
- * 020_control_affordances.md).
- *
- * `showLabel` renders the label as visible text INSIDE the button, so the words
- * both name the control and toggle it. An earlier revision put that text in an
- * `aria-hidden` sibling span; the audit caught that clicking the visible label did
- * nothing, because the hit target stayed the 34x20 knob. Text inside the button is
- * the element's own content, so it supplies the accessible name on its own and
- * `aria-label` must be dropped — otherwise `aria-label` would override the visible
- * words and break Label-in-Name.
- *
- * `title` stays strictly opt-in. Defaulting it to `label` was rejected for the same
- * reason: HTML-AAM maps `title` to the accessible description when
- * `aria-describedby` is absent, so every untouched bare `Switch` would have been
- * announced twice with a description that repeats its own name.
- */
-export function Switch({ on, mixed, onClick, disabled, label, showLabel = false, title }: { on: boolean; mixed?: boolean; onClick: () => void; disabled?: boolean; label?: string; showLabel?: boolean; title?: string }) {
+// showLabel renders text inside the button and drops aria-label for Label-in-Name; title stays opt-in to avoid duplicate SR announcements.
+export function Switch({ on, mixed, onClick, disabled, busy, label, showLabel = false, title, describedBy }: { on: boolean; mixed?: boolean; onClick: () => void; disabled?: boolean; /** A save is running; the switch stays focusable and the caller ignores a second write. */ busy?: boolean; label?: string; showLabel?: boolean; title?: string; /** Id of visible text that explains the control. */ describedBy?: string }) {
   const labeled = showLabel && !!label;
+  const i18n = useContext(I18nContext);
+  const stateKey = on ? "startup.enabled" : "startup.disabled";
+  const accessibleLabel = label ?? (i18n && i18n.locale !== "en" ? i18n.t(stateKey) : EN_CATALOG[stateKey].toLowerCase());
   // ARIA switches are binary. Controls that can represent a mixed bulk selection
   // retain toggle-button semantics for all three states.
   const triState = mixed !== undefined;
@@ -38,7 +24,9 @@ export function Switch({ on, mixed, onClick, disabled, label, showLabel = false,
       role={triState ? undefined : "switch"}
       aria-checked={triState ? undefined : on}
       aria-pressed={triState ? (mixed ? "mixed" : on) : undefined}
-      aria-label={labeled ? undefined : (label ?? (on ? "enabled" : "disabled"))}
+      aria-label={labeled ? undefined : accessibleLabel}
+      aria-describedby={describedBy}
+      aria-busy={busy}
       title={title}>
       <span className="knob" />
       {labeled ? <span className="switch-labeled-text text-label muted">{label}</span> : null}
@@ -49,22 +37,18 @@ export function Switch({ on, mixed, onClick, disabled, label, showLabel = false,
 /** Shared presentation tone for success, degraded success, and failure notices. */
 export type NoticeTone = "ok" | "warn" | "err";
 
-export function Notice({ tone, children }: { tone: NoticeTone; children: ReactNode }) {
+export function Notice({ tone, role = "status", children }: { tone: NoticeTone; role?: "status" | "alert"; children: ReactNode }) {
   // `warn` is degraded-but-not-failed: the action happened, something adjacent
   // did not. It must not render as the clean success the user did not get.
   const toneClass = tone === "ok" ? "notice-ok" : tone === "warn" ? "notice-warn" : "notice-err";
   return (
-    <div className={`notice ${toneClass}`} role="status">
+    <div className={`notice ${toneClass}`} role={role}>
       {tone === "ok" ? <IconCheck /> : <IconAlert />}
       <span>{children}</span>
     </div>
   );
 }
 
-/**
- * Fixed-position status toast. Portaled so it never consumes page flow / shifts layout.
- * Parent owns auto-dismiss timing (success banners are typically transient).
- */
 export function ToastNotice({
   tone,
   children,
@@ -111,16 +95,6 @@ function optionText(option: SelectOption): string {
   return typeof option.label === "string" || typeof option.label === "number" ? String(option.label) : option.value;
 }
 
-/**
- * The app's dropdown: a select-only combobox (button + portaled listbox). It is the ONLY
- * dropdown in `src/` — native `<select>` is banned by `tests/form-controls-rule.test.ts`
- * because the browser paints it unstyled (grey, unreadable in dark mode).
- *
- * Sizing for form layouts: `fullWidth` fills the field like `.input`; `size="sm"` is the
- * compact control (`--ocx-control-h-sm`, 28px) for filter bars. `className` goes on the wrapper (layout hooks such as
- * flex sizing), `triggerClassName` on the button. `required`/`name` keep native form
- * validation and submission through a visually hidden proxy input.
- */
 export function Select({
   value, options, onChange, disabled, id, label, labelledBy, describedBy, invalid, title, style, align, placement,
   dropdownStyle, portal: portalProp, className, triggerClassName, fullWidth, size, name, required,
@@ -141,12 +115,6 @@ export function Select({
   align?: "left" | "right";
   placement?: "below" | "right";
   dropdownStyle?: CSSProperties;
-  /**
-   * When true, the menu is portaled to `<body>` and flips above the trigger if it would leave
-   * the viewport. Unset (the default) means true, except inside a `<dialog>`: a modal dialog
-   * sits in the top layer and makes everything outside it inert, so a body-level menu would be
-   * hidden behind it and unclickable. There the menu renders in place, under the trigger.
-   */
   portal?: boolean;
   className?: string;
   triggerClassName?: string;
@@ -334,11 +302,6 @@ export function Select({
 
   const activeDescendant = open && options[activeIndex] ? optionId(activeIndex) : undefined;
 
-  // A shared controller can flip `disabled` while the menu is already open (for
-  // example `priorityUpdatingId` starts an order write). The trigger alone being
-  // disabled must not leave the rendered option buttons able to call `onChange`
-  // and silently drop the second update, so the dropdown is not rendered (and the
-  // option buttons are disabled) whenever `disabled` is true.
   const dropdown = open && !disabled ? (
     <div
       ref={menuRef}
@@ -408,7 +371,8 @@ export function Select({
         aria-activedescendant={activeDescendant}
         aria-label={label}
       >
-        <span className={fullWidth ? "min-w-0 truncate" : undefined}>{current?.label ?? value}</span>
+        {/* An unset value with no matching option would leave a blank, unreadably small button. */}
+        <span className={fullWidth ? "min-w-0 truncate" : undefined}>{current?.label ?? (value || "—")}</span>
         <IconChevron style={{ flexShrink: 0, width: 12, height: 12, color: "var(--muted)", transform: open ? "rotate(90deg)" : "none", transition: "transform .12s" }} />
       </button>
       {(required || name !== undefined) && (
@@ -496,48 +460,4 @@ export function EmptyState({ icon, title, children, className, style }: { icon?:
   );
 }
 
-/* Hover/focus tooltip — styled replacement for the native `title` attribute. */
-export function Tooltip({ content, children, side = "top", maxWidth = 280, as: Trigger = "button" }: {
-  content: ReactNode;
-  children: ReactNode;
-  side?: "top" | "bottom" | "left" | "right";
-  maxWidth?: number;
-  as?: "button" | "span";
-}) {
-  const [open, setOpen] = useState(false);
-  const tipId = useId();
-  const timer = useRef<number | null>(null);
-
-  const show = () => {
-    if (timer.current !== null) window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => setOpen(true), 150);
-  };
-  const hide = () => {
-    if (timer.current !== null) { window.clearTimeout(timer.current); timer.current = null; }
-    setOpen(false);
-  };
-  useEffect(() => () => { if (timer.current !== null) window.clearTimeout(timer.current); }, []);
-
-  return (
-    <Trigger
-      {...(Trigger === "button" ? { type: "button" } : { tabIndex: 0 })}
-      className="ocx-tooltip"
-      onMouseEnter={show}
-      onMouseLeave={hide}
-      onFocus={show}
-      onBlur={hide}
-      onKeyDown={event => {
-        if (event.key === "Escape") hide();
-      }}
-      aria-describedby={open ? tipId : undefined}
-      style={{ display: "inline", border: 0, background: "transparent", padding: 0, margin: 0, color: "inherit", font: "inherit", cursor: "inherit" }}
-    >
-      {children}
-      {open && (
-        <span id={tipId} className={`ocx-tooltip-bubble ocx-tooltip-bubble--${side}`} role="tooltip" style={{ maxWidth }}>
-          {content}
-        </span>
-      )}
-    </Trigger>
-  );
-}
+export { Tooltip } from "./components/Tooltip";

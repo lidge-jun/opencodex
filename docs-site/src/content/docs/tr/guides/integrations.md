@@ -3,7 +3,7 @@ title: Entegrasyonlar
 description: Kontrol panelinden OpenCode, Pi, OMP, Hermes, OpenClaw, Kimi Code, gjc, DeepSeek Harness, MiniMax Code, ZCode, Prime Agent, Aside, Raycast, omo, Cline CLI, Kilo, Command Code ve Factory Droid'u opencodex'e bağlayın — istemci başına tek bir anahtar ve her yazmadan önce alınan bir yedek.
 ---
 
-**Bağlantı** sekmesi, opencodex'in sağlayıcı bloğunu istemcinin kendi
+**Rota** sekmesi, opencodex'in sağlayıcı bloğunu istemcinin kendi
 yapılandırma dosyasına yazar ve tekrar kaldırır. On sekiz istemci bu şekilde
 çalışır, her biri bir anahtarla:
 
@@ -18,8 +18,8 @@ Windows'ta mutlak yol gerektiren geçersiz kılmalar bir sürücü harfi (`C:\Us
 | OpenClaw | `~/.openclaw/openclaw.json` | JSON5 | hemen, çalışan bir ağ geçidinde | `OPENCODEX_OPENCLAW_API_KEY` |
 | Kimi Code | `~/.kimi-code/config.toml` | TOML | yeniden başlatmada veya `/reload` ile | geri döngü (loopback) yer tutucusu |
 | gjc | `~/.gjc/agent/models.yml` | YAML | yeni oturumlarda veya `/model` açtığınızda | non-secret loopback placeholder |
-| DeepSeek Harness (DSH) | `$DSH_HOME/profiles/desktop/cordis.patch.yml` (varsayılan `~/.dsh/profiles/desktop/cordis.patch.yml`); DSH Desktop bu profili oluşturana kadar `$DSH_HOME/settings.yaml` | YAML | çalışırken yeniden yükleme | gizli olmayan geri döngü bearer yer tutucusu |
-| DeepSeek Harness TUI (DSH TUI) | `$DSH_HOME/profiles/dsh-tui/cordis.patch.yml` (varsayılan `~/.dsh/profiles/dsh-tui/cordis.patch.yml`); yalnızca hiç DSH profili yoksa `$DSH_HOME/settings.yaml` | YAML | çalışırken yeniden yükleme | gizli olmayan geri döngü bearer yer tutucusu |
+| DeepSeek Harness Desktop (`dsh`) | `$DSH_HOME/profiles/desktop/cordis.patch.yml` (varsayılan `~/.dsh/profiles/desktop/cordis.patch.yml`) | YAML | çalışırken yeniden yükleme | gizli olmayan geri döngü bearer yer tutucusu |
+| DeepSeek Harness TUI (`dsh-tui`) | `$DSH_HOME/profiles/dsh-tui/cordis.patch.yml` (varsayılan `~/.dsh/profiles/dsh-tui/cordis.patch.yml`) | YAML | çalışırken yeniden yükleme | gizli olmayan geri döngü bearer yer tutucusu |
 | MiniMax Code | `~/.minimax/config.yaml` | YAML | yeni oturumlarda veya model seçici açıldıktan sonra | geri döngü (loopback) yer tutucusu |
 | Prime Agent | `~/.prime/agent/models.json` | JSON | yeni oturumlarda | geri döngü yer tutucusu |
 | ZCode | `~/.zcode/v2/provider_config.json` (schemaVersion 1); eski biçim için yedek yol: `~/.zcode/v2/config.json` | JSON | yeniden başlatmada | geri döngü yer tutucusu |
@@ -30,28 +30,21 @@ Windows'ta mutlak yol gerektiren geçersiz kılmalar bir sürücü harfi (`C:\Us
 | Kilo | `~/.config/kilo` altında ilk bulunan `kilo.jsonc`, `kilo.json`, `opencode.jsonc`, `opencode.json` veya `config.json` (`XDG_CONFIG_HOME` bu dizini taşır; hiçbiri yoksa `kilo.jsonc` oluşturulur) | JSONC | yeni oturumlarda | `OPENCODEX_KILO_API_KEY` |
 | Command Code | `~/.commandcode/providers.json` (Windows’ta varsayılan ana dizin kullanılırken: `HOME ?? USERPROFILE` değerini yalnızca boş veya sırf boşluklardan oluşmayan mutlak bir Windows yoluysa kullanır, aksi halde `homedir()` kullanılır; ayrıca verilen ana dizin korunur; sonuna `.commandcode\providers.json` eklenir) | JSON | Command Code'un sonraki başlatılmasında | yok — anahtarsız geri döngü (`apiKey: false`); masaüstü uygulaması kendi oturum açmasını gerektirir ve opencodex `auth.json` dosyasına hiçbir zaman yazmaz |
 | Factory Droid | `~/.factory/settings.json` (`%USERPROFILE%\.factory\settings.json` Windows'ta) | JSON | dosya değişince hemen | anahtarsız geri döngü |
+| [Gemini CLI](/guides/integrations/#gemini-cli) | `~/.gemini/.env` + `settings.json` (`GEMINI_CLI_HOME`) | dotenv + JSON | sonraki başlatmada | loopback yer tutucusu veya zaten var olan anahtar |
 
 Desteklenen akıl yürütme düzeylerine sahip GJC modelleri, GJC'nin düzey seçimi sunabilmesi için `reasoning: true`, `thinking.levels` ve `compat.supportsReasoningEffort` alanlarını dışa aktarır. Yerel Codex modelleri, katalogda belirtilmese bile standart düzeylerini alır. Bilinen düzeyi olmayan modellerde bu alanlar bulunmaz. `none` düzey göndermez ve `ultra` gönderimde `max` düzeyine dönüşür; bu yüzden seçeneklerde yer almazlar. Model seçeneklerini güncellemek için entegrasyonu yenileyin.
 
-Yönetilen DSH desteğinin en düşük uyumlu sürümü **DSH 0.1.0-rc.6**'dır. DSH 0.1.7 ve üzeri, sağlayıcı rotalarını
-`$DSH_HOME/profiles/desktop/cordis.patch.yml` (Desktop `dsh` entegrasyonu) ve
-`$DSH_HOME/profiles/dsh-tui/cordis.patch.yml` (TUI `dsh-tui` entegrasyonu) dosyalarındaki
-`[id=llm-pi-ai].config.providers.opencodex` satırından okur ve değişiklikleri çalışırken yeniden yükler.
-Profil ve yaması varsa OpenCodex yalnızca bu satırı yazar. `$DSH_HOME/profiles/desktop/package.json` veya
-`$DSH_HOME/profiles/dsh-tui/package.json` varsa ancak `cordis.patch.yml` yoksa Uygula işlemi reddedilir:
-`[]` içeren bir `cordis.patch.yml` oluşturun (DSH’nin yeni bir profil için yazdığı boş yama), ardından
-entegrasyonu yeniden etkinleştirin. Başka bir DSH profili varsa ancak TUI profili henüz oluşturulmadıysa,
-entegrasyonu etkinleştirmeden önce profilini oluşturması için DSH TUI’yi bir kez başlatın. TUI entegrasyonu
-`$DSH_HOME/settings.yaml` içindeki `llm-pi-ai.providers.opencodex` bölümünü yalnızca hiç DSH profili yoksa
-geri dönüş olarak kullanır (Desktop entegrasyonu Desktop profili oluşana kadar mevcut geri dönüşünü korur).
-İki entegrasyon da `settings.yaml` geri dönüşünü kullanıyorsa tek bir `opencodex` bloğunu paylaşır ve aynı anda
-yalnızca biri sahip olabilir; diğeri o entegrasyon devre dışı bırakılana kadar çakışma bildirir. OpenCodex
-`settings.yaml` içindeki bir bloğa sahipken ilgili profil yaması sonradan oluşursa eski hedefi korur ve Uygula
-`superseded_store` ile reddeder; eski bloğu kaldırmak için entegrasyonu devre dışı bırakın, ardından profil
-yamasına yazmak için yeniden etkinleştirin. Uygula ve Yenile seçilen yönetilen bölümü değiştirir, Devre Dışı
-Bırak yalnızca bu bölümü kaldırır, Geri Yükle ise kaydedilmiş bir anlık görüntüyü geri koyar. Bu işlemler
-kullanıcının varsayılan modelini veya yerel `deepseek-official` sağlayıcısını değiştirmez. Yönetilen DSH
-entegrasyonu şu anda yalnızca geri döngü içindir ve asla gerçek bir kimlik bilgisi yazmaz.
+**DeepSeek Harness (DSH)**
+
+Yönetilen entegrasyonlar için **DSH 0.1.0-rc.6** veya üzeri gerekir. Desktop için `dsh`, TUI için `dsh-tui` seçin. DSH 0.1.7 ve üzeri, her profilin `cordis.patch.yml` dosyasındaki `[id=llm-pi-ai].config.providers.opencodex` değişikliklerini çalışırken yeniden yükler. Profilleri ayrı ayrı etkinleştirebilir ve yenileyebilirsiniz.
+
+Yama yoksa Desktop, `$DSH_HOME` altında `profiles/desktop/package.json` dosyasını denetler. TUI hem bu dosyayı hem de `profiles/dsh-tui/package.json` dosyasını denetler. Denetlenen dosyalardan biri bile varsa Uygula işlemi reddedilir. İlgili uygulamayı bir kez başlatın. Yama hâlâ yoksa o profilde `[]` içeren bir `cordis.patch.yml` oluşturun.
+
+Denetlenen bildirim dosyalarının hiçbiri yoksa entegrasyon `$DSH_HOME/settings.yaml` içindeki `llm-pi-ai.providers.opencodex` bölümünü kullanabilir. Her iki bildirim dosyası ve TUI yaması eksikse tek başına Desktop yaması TUI’nin bu dosyayı kullanmasını engellemez. Paylaşılan bölümü aynı anda yalnızca bir entegrasyon yönetebilir. Diğer entegrasyon aynı bölümü hedeflerse `conflict` bildirir.
+
+Entegrasyon `settings.yaml` içindeki bölümü hâlâ yönetirken yama oluşturulursa Uygula işlemi `superseded_store` döndürür. Bölümün sahibi olan entegrasyonu devre dışı bırakın. Profili yalnızca bölüm başarıyla kaldırıldıktan sonra etkinleştirin. `conflict` veya `unsafe` alırsanız durun ve belirtilen dosyayı inceleyin. DSH bölümü profile zaten aktardıysa yönetimi devralmadan önce bu kaydı kontrol edin.
+
+Uygula ve Yenile yalnızca yönetilen sağlayıcıyı değiştirir. Geri Yükle kaydedilmiş bir anlık görüntüyü geri getirir. Bu işlemler varsayılan modeli veya yerleşik `deepseek-official` sağlayıcısını değiştirmez. İki entegrasyon da yalnızca geri döngü üzerinden çalışır ve gerçek kimlik bilgisi yazmaz.
 
 MiniMax Code önce `MINIMAX_DATA_DIR`, ardından `MAVIS_DATA_DIR` yolunu izler ve
 son olarak `~/.minimax` dizinine geri döner. Yönetilen blok yalnızca
@@ -64,7 +57,7 @@ yönettiği geçerli çaba seçimi korunur.
 
 Raycast'in iki ön koşulu vardır. Özel sağlayıcılar (Custom Providers) bir **Raycast Pro**
 özelliğidir: ücretsiz planda dosya yine yazılır, ancak Raycast onu okumayacağı için
-`ocx integration client status --client raycast` ve **Bağlantı** sayfası bir uyarı
+`ocx integration client status --client raycast` ve **Rota** sayfası bir uyarı
 bildirir. Ayrıca Raycast `ai` klasörünü yalnızca Raycast → Settings → AI →
 **Reveal Providers Config** seçeneğini bir kez açtığınızda oluşturur; opencodex bu
 klasörü kurulum sinyali olarak kullanır ve klasör var olana kadar istemciyi kurulu değil
@@ -128,6 +121,19 @@ opencodex bunları kendi ortamından okur. Ağ geçidiniz bir profil veya taşı
 bir ev dizini ile çalışıyorsa, opencodex'i aynı değişkenler ayarlanmış olarak
 başlatın; aksi takdirde doğru şekilde farklı bir kurulumu takip eder.
 
+## Orca
+
+Windows x64 üzerinde OpenCodex’i npm veya kaynak koddan çalıştırıyorsanız yönlendirme sayfasındaki **Orca** sekmesini veya Codex’in yanındaki **Orca** kartını açın. Çalışmanızı tamamlayıp Orca’yı tamamen kapatın. Vekil sunucu ayarını seçip **Orca’yı aç** düğmesine basın. Değişiklik, bu düğmeyle bir sonraki açılışta uygulanır. Açık oturumlar etkilenmez.
+
+Bu düğmeyle Orca’yı başlattığınızda OpenCodex kendi Bun sürümünü kullanarak `<OPENCODEX_HOME>/orca-launcher/` altında özel bir yardımcı program derler. Önceki sürümü değiştirmek için yaklaşık 350 MB boş alan ayırın. Bağımsız çalıştırılabilir OpenCodex sürümü Codex ayarlarını paylaşır.
+
+Kullanım menüsünde yerel bilgisayarı seçin. Uzak bilgisayar kendi kullanımını gösterir.
+
+- **Açık** konumunda Orca içindeki Codex sohbetleri OpenCodex üzerinden geçer. Varsayılan hesabın panelinde beş saatlik ve haftalık dönemler için kapasiteye göre ağırlıklandırılmış toplam GPT kullanımı gösterilir. Güncel toplam yoksa ilgili hesabın değeri korunur. Toplamın ortak sıfırlama saati yoktur. Plan, sıfırlama kredileri ve kısıtlar hesaba aittir.
+- **Kapalı** konumunda Codex yönlendirmesi açık olsa bile ChatGPT’ye doğrudan bağlanılır ve varsayılan hesabın kullanımı gösterilir.
+
+Yerel bağımsız panel, kullanıcıya özel standart Orca ve npm Codex kurulumları ve varsayılan ChatGPT sağlayıcısı gerekir. Normal açılışta Orca’nın seçtiği [Codex dizini](/tr/guides/codex-integration/) kullanılır. **Codex ile ortak** başlatıcının kullanılamadığını gösterir. Orca dosyaları, kısayollar ve genel ayarlar değişmez. Uzak makineler, WSL ve özel sağlayıcılar desteklenmez. Orca isteklerini kullanım ve günlükler sayfalarında görebilirsiniz.
+
 ## Diğer beş yüzey anahtar değildir
 
 **API Anahtarları (API Keys)** opencodex'in kendi kimlik bilgilerini yönetir ve
@@ -159,7 +165,7 @@ sahip olduğunuz durum her zaman kurtarılabilir:
 Devre dışı bırakma, yalnızca opencodex'in kendisine ait olarak kaydettiği
 girdileri kaldırır. Dosyanız biz yazdıktan sonra değiştiyse, ne olacağı kendi
 girdilerimizin hâlâ bozulmamış olup olmadığına ve dosyanın biçimine bağlıdır.
-Katı JSON yapılandırmalarında (OpenCode, Pi), bloğumuzun **yanında** yapılan bir
+Katı JSON yapılandırmalarında (örneğin Pi), bloğumuzun **yanında** yapılan bir
 düzenleme — bir MCP sunucusu eklemek, kendinize ait bir sağlayıcı tanımlamak —
 **Güncelleme gerekli (Update needed)** olarak görünür: yenileme, girdilerinizin
 etrafında birleştirir ve onları korur; yalnızca biçimlendirme
@@ -168,15 +174,41 @@ normalleştirilebilir. İstisna, JSON'un birebir yeniden yazamayacağı şeylerd
 büyük bir tam sayı ya da sıfıra çökecek kadar küçük bir sayı), `-0`, aynı
 nesnede iki kez yazılmış bir anahtar veya 1000 seviyeden derin iç içe geçme —
 bu durumda anahtar kilitlenir, böylece
-hiçbir şey sessizce değiştirilmez veya düşürülmez. **OMP**, **DSH**, **Hermes** ve **Kimi Code** de yanındaki
+hiçbir şey sessizce değiştirilmez veya düşürülmez. **OpenCode**, **OpenClaw**, **OMP**, **DSH**, **Hermes**, **Kimi Code** ve **Gemini CLI** de yanındaki
 düzenlemelerden etkilenmez, ama başka bir nedenle: writer'ları yalnızca kendi
 yönetilen aralıklarını bayt bayt yamalar, dosyanın geri kalanı hiçbir
-zaman yeniden yazılmaz. Yorum taşıyabilen diğer biçimlerde (OpenClaw,
-gjc, MiniMax Code, Raycast — bütün belge olarak yazılan YAML ve JSON5) veya
+zaman yeniden yazılmaz. Yorum taşıyabilen diğer biçimlerde (gjc,
+MiniMax Code, Raycast — bütün belge olarak yazılan YAML) veya
 kendi girdilerimiz düzenlenmişse, anahtar kilitlenir ve hangi düzenlemelerin
 size ait olduğunu tahmin etmek yerine devre dışı bırakmayı reddeder.
 
+Gemini CLI istisnadır. Bağlıyken üç ayardan birini değiştirseniz bile anahtarı kapatabilirsiniz: değiştirdiğiniz ayar kalır, yalnızca opencodex'in diğer girdileri kaldırılır. `gemini -m <provider>/<model>` ile başlatın. Kendi `.env` dosyası olan bir projede veya Gemini CLI'nin güvenmediği bir klasörde bu bağlantı kullanılmaz. Kurulum ve sınırlar için [İngilizce Gemini CLI bölümüne](/guides/integrations/#gemini-cli) bakın.
+
 Hermes istisnası: yönetilen bloğa yalnızca `session_affinity_header: session-id` eklenmişse **Apply** ile benimsenebilir; diğer yönetilen alan değişiklikleri çakışma olarak kalır. Uygulanana kadar arka plandaki model listesi güncellemeleri de bekletilir. Ayar provider içindeki tüm modeller için geçerlidir ve bu özelliği destekleyen bir Hermes sürümü gerektirir; önbellek isabet oranı garanti edilmez. [İngilizce yükseltme açıklamasına](/guides/integrations/#hermes-session-affinity) bakın.
+
+<a id="interrupted-changes"></a>
+
+## Yarıda kalan değişiklikler
+
+opencodex bir istemcinin yapılandırmasını değiştirirken zorla kapatılırsa veya makinenin gücü kesilirse, bu değişikliğin kaydı
+opencodex yapılandırma dizinindeki `integrations` klasöründe kalır. Sonraki `ocx start`, aynı istemcideki sonraki değişiklik
+veya `ocx uninstall` bu kayıtla değişikliği tamamlar ya da geri alır. Bu arada dosyada yaptığınız düzenlemeler korunur.
+
+Böyle bir değişiklik sonuçlandırılamazsa `ocx uninstall`, opencodex yapılandırma dizinini silmeden önce durur. Çünkü istemci
+dosyasındaki bir bloğun opencodex'e ait olduğunun tek kanıtı bu kayıt olabilir. Servis ve proxy bu noktada zaten durdurulmuş ve
+kaldırılmış olabilir. İleti istemciyi, nedeni ve gerektiğinde kayıt dosyasını belirtir.
+
+| İletideki neden | Yapılacak işlem |
+| --- | --- |
+| İstemcinin dizini yok (**is missing**) | Sürücüyü yeniden bağlayın veya dizini geri koyun, ardından `ocx uninstall` komutunu yeniden çalıştırın. İstemci kalıcı olarak kaldırıldıysa iletide belirtilen kaydı silip komutu yeniden çalıştırın. Dizin daha sonra geri gelirse opencodex bloğunu kendiniz kaldırmanız gerekir. |
+| Kaydı daha yeni bir sürüm yazmış (**a newer opencodex version wrote it**) | O sürümü veya daha yenisini kurup `ocx uninstall` komutunu onunla çalıştırın. Kaydı silmeyin: eski bir sürüm değişikliğin ne yaptığını bilemez. |
+| Geçerli yapılandırma bu dosyayı göstermiyor (**is not a file this configuration names**) | Değişiklik sırasında kullanılan değişkeni, örneğin `CLINE_DIR` veya `OPENCODE_CONFIG`, yeniden ayarlayın ya da dizini yazılabilir yapın. Ardından `ocx uninstall` komutunu yeniden çalıştırın. |
+| `integration_mutation_busy` | Başka bir işlem istemciyi değiştiriyor. Bitmesini bekleyip `ocx uninstall` komutunu yeniden çalıştırın. |
+
+Kayıt, istemci yapılandırmasının kopyalarını içerir ve kimlik bilgileri barındırabilir, bu yüzden paylaşmayın. Hasarlı bir kayıt,
+adının sonunda `.corrupt` ile diğerlerinin yanında kalır ve hiçbir işlemi engellemez. Cline istisnadır, çünkü değişikliği
+iki dosyayı kapsar: hasarlı bir kayıt veya kesintiden sonra dosyalardan birinde yapılan bir düzenleme kaldırma işlemini durdurur.
+Cline'ı kapatın ve iletiyi izleyin.
 
 ## Değişiklikleri önizleyin ve onaylayın
 
@@ -202,12 +234,10 @@ sayfasında değiştirilir.
 ## Dürüstçe ne beklenmeli?
 
 **Biçimlendirme genellikle korunmaz.** Uygulama işlemi bir yapılandırmayı
-ayrıştırır ve geri yazar, bu nedenle JSON ve JSON5 yeniden
-biçimlendirilebilir ve JSON5 içindeki yorumlar kaybolur. OMP, DSH, Hermes ve Kimi Code
-istisnadır: OMP ve Hermes YAML yazıcıları yalnızca `providers.opencodex` bölümünü yamalar.
-DSH yazıcısı, uygulama profil yaması (Desktop veya TUI) varsa ilgili `cordis.patch.yml` içindeki
-`[id=llm-pi-ai].config.providers.opencodex` satırını, eski geri dönüş kullanılıyorsa
-`$DSH_HOME/settings.yaml` içindeki `llm-pi-ai.providers.opencodex` bölümünü yamalar;
+ayrıştırır ve geri yazar, bu nedenle JSON yeniden
+biçimlendirilebilir. OpenCode, OpenClaw, OMP, DSH, Hermes, Kimi Code ve Gemini CLI
+istisnadır. OpenCode, OpenClaw ve Gemini CLI için yalnızca opencodex'in yönettiği girdiler değişir, yorumlar ve anahtar sırası korunur. OMP ve Hermes YAML yazıcıları yalnızca `providers.opencodex` bölümünü yamalar.
+DSH yazıcısı, seçilen profil yamasındaki `[id=llm-pi-ai].config.providers.opencodex` veya eski `settings.yaml` dosyasındaki `llm-pi-ai.providers.opencodex` bölümünü yamalar ve
 ilgisiz sağlayıcı yorumlarını ve biçimlendirmesini bayt bayt korur. Bu tam
 kaynak aralığı güvenli bir şekilde tanımlanamazsa işlem bunun yerine reddeder.
 Kimi Code yazıcısı `config.toml` içinde yalnızca kendi `[providers.opencodex]` ve `[models."opencodex/…"]` tablolarını değiştirir, yorumları ve `[[hooks]]` tablolarını korur; bu tablolar başka bir biçimde yazılmışsa reddeder.

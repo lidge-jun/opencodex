@@ -9,9 +9,11 @@ Estos comandos controlan la política del agente y el enrutamiento, inspeccionan
 
 ## Política del agente
 
-### `ocx agent <status|injection|effort|subagents|fallback|roles|sidecar|memory-models|compaction-routing> ...`
+### `ocx agent <status|injection|subagents|fallback|roles|sidecar|request-user-input|memory-models|compaction-routing> ...`
 
-Administre la lista de agentes múltiples sin cabeza, los límites de esfuerzo, la inyección rápida, la reserva y la configuración del sidecar. Utilice `status` para la política actual. Vea [Superficies de los subagentes](/es/guides/sub-agent-surface/) para ver cómo encajan entre sí los modos de superficie, la delegación, el esfuerzo y el comportamiento alternativo.
+Administre la lista de agentes múltiples sin cabeza, la inyección rápida, la reserva y la configuración del sidecar. Utilice `status` para la política actual. Vea [Superficies de los subagentes](/es/guides/sub-agent-surface/) para ver cómo encajan entre sí los modos de superficie, la delegación, el esfuerzo y el comportamiento alternativo.
+
+Utilice `ocx effort` para consultar o cambiar los límites de esfuerzo.
 
 ```bash
 ocx agent subagents set ark/model-a,openai/gpt-5.5
@@ -60,7 +62,7 @@ ocx agent sidecar vision --timeout-ms 30000 --json
 ocx agent sidecar status --json
 ```
 
-Ejecutar escribe solo para el cambio solicitado. La inyección `--sync-codex-defaults on|off` actualiza `syncCodexSubagentDefaults`; modelo/esfuerzo/pronta/orientación omitido permanece intacto, y `-` borra modelo/esfuerzo/pronta. El recibo ha normalizado realmente `model`, `effort`, `prompt`, `multiAgentGuidanceEnabled` y `syncCodexSubagentDefaults`, no un resultado de catálogo fabricado.
+Ejecutar escribe solo para el cambio solicitado. La inyección `--sync-codex-defaults on|off` actualiza `syncCodexSubagentDefaults`; modelo/esfuerzo/pronta/orientación omitido permanece intacto, y `-` borra modelo/esfuerzo/pronta. El recibo ha normalizado realmente `model`, `effort`, `prompt`, `multiAgentGuidanceEnabled`, `subagentAnyModel` y `syncCodexSubagentDefaults`, no un resultado de catálogo fabricado. `--any-model on|off` ajusta [Cualquier modelo](/es/guides/sub-agent-surface/#any-model), solo o junto a las demás opciones.
 
 Web `--reasoning` sigue siendo compatible. `--max-descriptions` y `--timeout-ms` son solo de visión; el tiempo de espera acepta enteros de 1 a 2147483647 milisegundos. `--stream-routed-output` es solo web. Las escrituras parciales conservan la configuración de hermanos. El recibo de la nueva opción expone únicamente el estado público seleccionado, `webSearch` o `vision`, y el informe de aplicación de `codexWebSearch`. `{applied:false, reason, retryable}` distingue el aplazamiento/rechazo de aplicación nativa de una configuración guardada; una nueva configuración faltante o no coincidente queda sin verificar y devuelve un código distinto de cero. Lee el estado para ver los ajustes completos observados, incluido el razonamiento web. No vuelvas a intentar ciegamente el rechazo de la propiedad.
 
@@ -89,7 +91,7 @@ Los archivos de compactación contienen `model`, `reasoningEffort` opcional, `tr
 
 Las lecturas devuelven únicamente `{memoryModels: blockOrNull}` o `{compactionRouting: blockOrNull}`. Las escrituras añaden `catalogRefreshPending`: si es `false`, el comando termina con código 0, sin garantizar que todos los clientes hayan aplicado el cambio; si es `true`, guarda el cambio y termina con código 1. Si falta la evidencia de ese estado o está mal formada, devuelve null, `verification:"unverified"` y código 1. Vuelve a leer el estado antes de intentar recuperarlo.
 
-### `ocx effort [status|set|clear]`
+### `ocx effort [status|<level>|set|clear|model <provider/model|model>]`
 
 Inspeccione o cambie los límites del esfuerzo de razonamiento del agente principal y del subagente a través del proxy en vivo o la configuración local cuando no haya proxy disponible. Los valores máximos son `low`, `medium`, `high`, `xhigh`, `max` y `ultra`; `-` borra la tapa seleccionada. `none` y `minimal` no son niveles de límite y se rechazan antes de probar el proxy o enviar una actualización, incluso cuando otra opción en el mismo comando es válida. Siguen siendo válidos para `--injection`, que establece el esfuerzo de inyección por separado en lugar de una tapa.
 
@@ -166,7 +168,7 @@ El JSON local es `{ok, target:"local", action, changed, state, sync}` y usa el e
 
 ## Ruteo combinado
 
-### `ocx combo <list|show|set|remove|stats> ...` · `ocx route combo ...`
+### `ocx combo <list|show|set|remove|test|discover|stats> ...` · `ocx route combo ...`
 
 Gestione la conmutación por error combinada y los modelos virtuales round-robin. `ocx route combo` es el alias jerárquico; combos y perfiles de enrutamiento son recursos distintos. Los objetivos combinados usan `provider/model[:weight],provider/model[:weight]`.
 
@@ -303,8 +305,8 @@ Inspeccione las solicitudes de proxy, el uso, el almacenamiento, la memoria y lo
 
 | Alias | Recursos equivalentes |
 | --- | --- |
-| `ocx logs [filters] [--follow] [--json\|--jsonl\|--events]` | `ocx observe logs` |
-| `ocx usage [--range <today\|1d\|7d\|30d\|all>] [--since <timestamp> --until <timestamp>] [--surface <all\|codex\|claude\|grok>] [--provider <name>] [--model <id>] [--api-key-id <id>] [--search <text>] [--top <1-1000>] [--json]` | `ocx observe usage` |
+| `ocx logs [filters] [--classifier-stage <all\|stage1\|stage2>] [--follow] [--json\|--jsonl\|--events]` | `ocx observe logs` |
+| `ocx usage [--range <today\|1d\|7d\|30d\|all>] [--since <timestamp> --until <timestamp>] [--surface <all\|codex\|claude\|grok>] [--provider <name>] [--model <id>] [--api-key-id <id>] [--classifier-stage <all\|stage1\|stage2>] [--search <text>] [--top <1-1000>] [--json]` | `ocx observe usage` |
 | `ocx usage compare [--range <today\|1d\|7d\|30d>] [--json]` | `ocx observe usage compare` |
 | `ocx storage [--json]` | `ocx observe storage` |
 | `ocx memory [--json]` | `ocx observe memory` |
@@ -316,7 +318,13 @@ ocx usage --since 2026-09-01T09:00:00Z --until 2026-09-01T10:59:59.999Z --json
 
 `--since` y `--until` deben suministrarse juntos. Aceptan milisegundos de época enteros o fechas ISO completas con una zona horaria explícita, incluyen ambos puntos finales y anulan `--range`. Los límites no válidos o invertidos fallan antes de la solicitud. La salida humana imprime el intervalo solicitado; `--json` incluye `customWindow`, `since` y `until`. Todavía se aplican los filtros de superficie/proveedor/modelo existentes. Estos comandos consultan el proxy en ejecución; no proporcionan informes sin conexión.
 
-`--range today` (alias `1d` ) informa el día local actual. `--provider` y `--model` reducen el informe a un objetivo ascendente, distinto del `--surface`, que selecciona el cliente llamante (Codex, Claude Code, Grok) en lugar del proveedor que atiende la solicitud.
+`--range today` (alias `1d` ) informa el día local actual. `--provider` y `--model` reducen el informe a un objetivo ascendente, distinto del `--surface`, que selecciona el cliente llamante (Codex, Claude Code, Grok) en lugar del proveedor que atiende la solicitud. `--classifier-stage all|stage1|stage2` limita el agregado a solicitudes de Claude con etapa marcada: `all` incluye solo las etapas marcadas stage1 y stage2; `stage1` y `stage2` seleccionan una. Si se omite, se incluye todo el tráfico, también las filas antiguas o no reconocidas sin marcador; el proxy no adivina la etapa. Ejemplo de agregado persistido de siete días, no de la página Logs ni de una instantánea en vivo:
+
+```bash
+ocx usage --range 7d --classifier-stage all
+```
+
+La entrada incluye cache reads. Non-read input solo se informa en filas con medición de caché observada; no se calcula restando los cache reads conocidos del total de todas las filas, y puede incluir cache writes. El informe muestra cobertura y la latencia media se calcula solo con solicitudes que tengan esa métrica. Son medidas de uso, no dinero gastado ni una factura. El filtro `--classifier-stage` de Usage solo está disponible contra el proxy local o directamente en el hub; un cliente conectado no puede aplicarlo al uso del hub.
 
 La vista predeterminada imprime la solicitud, el token y los totales de costos estimados, además de los desgloses por proveedor y por modelo. Los costos son equivalentes al precio de lista de API, no un recibo de facturación: los planes de suscripción y los créditos del proveedor se facturan por separado, y las solicitudes sin fila de precios coincidentes se cuentan como `unpriced` / `unmetered` en lugar de doblar como cero.
 
@@ -350,6 +358,8 @@ ocx logs get <request-id> --json
 
 `ocx observe logs history` y `ocx observe logs get` son las formas familiares equivalentes. Estos leen el índice de historial de solicitudes derivado, no el reciente anillo `ocx logs`. `--limit` es 1-100 (por defecto 50). `--from` y `--to` aceptan milisegundos de época o fechas ISO completas con una zona horaria y son inclusivos. `--json` devuelve `{entries,hasMore,nextCursor,index}`. `--jsonl` emite filas solamente; cuando existen más páginas, `nextCursor=…` se imprime en stderr para que un llamante pueda reanudar sin mezclar el token en el flujo de filas. Los partidos vacíos tienen éxito. `get` devuelve una fila canónica por ID de solicitud; `ocx logs explain` sigue siendo la vista de decisión de ruta para ese mismo ID.
 
+En `ocx logs`, `ocx logs history` y `ocx logs get`, la etiqueta `kind=alpha_search` identifica una búsqueda independiente (`POST /v1/alpha/search`), aunque use el mismo modelo que un turno de chat. En JSON y JSONL, el campo `requestKind` tiene el valor `alpha_search`. Los registros anteriores pueden carecer de este campo. Si el proveedor no informa del consumo, este se desconoce.
+
 El filtro acepta el identificador de la conversación, su hash almacenado o un enlace de chat de Codex. Una conversación principal puede incluir solicitudes de sus subagentes. Añade un filtro de modelo o de tiempo para acotar los resultados.
 
 <a id="filter-a-bounded-log-snapshot"></a>
@@ -362,7 +372,7 @@ ocx logs filter --surface claude --status errors --time-window 1h --scan-limit 2
 
 `ocx observe logs filter` es el alias equivalente. Lee una ventana reciente, filtra localmente y conserva las coincidencias más recientes en su orden original. `--scan-limit` limita las filas leídas (1-2000, por defecto 2000); `--limit` limita las filas devueltas (1-2000, por defecto 200). JSON informa `{schemaVersion:1,logs,cursor,filters,window:{scanLimit,loaded,matched,returned,limit}}`. Los recuentos describen únicamente la ventana examinada, no todo el historial. JSONL solo emite filas; una búsqueda sin coincidencias también termina correctamente. Los metadatos del cursor no son un token para reanudar la búsqueda.
 
-Los selectores incluyen `--surface all|codex|claude|grok`, `--status all|success|errors`, `--time-window all|15m|1h|24h`, `--model`, `--provider`, `--conversation` (alias `--conversationId`), `--intercepted-only`, `--min-tok-per-sec`, `--max-tok-per-sec` y `--protocol-mode all|native|translated|legacy-bridge|blocked|none`. La igualdad de modelo/proveedor se recorta y no distingue entre mayúsculas y minúsculas, incluidos los modelos resueltos/servidos y los intentos. Claude incluye Desktop; Codex significa superficie ausente. El éxito es HTTP 200-299, errores 400-599. Los límites inferiores de tiempo son inclusivos. La velocidad utiliza tok/s de valor-bueno observado, con valores mínimos y máximos inclusivos; los valores no disponibles fallan los filtros de velocidad activos. El protocolo ninguno incluye trazas ausentes o no válidas. La coincidencia de conversaciones utiliza los mismos ID de hash que los registros ordinarios. La interceptación selecciona marcadores de reescritura con valor de cadena.
+Los selectores incluyen `--surface all|codex|claude|grok`, `--status all|success|errors`, `--time-window all|15m|1h|24h`, `--model`, `--provider`, `--conversation`, `--intercepted-only`, `--min-tok-per-sec`, `--max-tok-per-sec` y `--protocol-mode all|native|translated|legacy-bridge|blocked|none`. La igualdad de modelo/proveedor se recorta y no distingue entre mayúsculas y minúsculas, incluidos los modelos resueltos/servidos y los intentos. Claude incluye Desktop; Codex significa superficie ausente. El éxito es HTTP 200-299, errores 400-599. Los límites inferiores de tiempo son inclusivos. La velocidad utiliza tok/s de valor-bueno observado, con valores mínimos y máximos inclusivos; los valores no disponibles fallan los filtros de velocidad activos. El protocolo ninguno incluye trazas ausentes o no válidas. La coincidencia de conversaciones utiliza los mismos ID de hash que los registros ordinarios. La interceptación selecciona marcadores de reescritura con valor de cadena.
 
 Las banderas desconocidas, repetidas o conflictivas, los límites inválidos y las opciones follow/events no admitidas en estos filtros se rechazan antes del descubrimiento: se escribe un error en stderr y se termina con código 2. Los fallos operativos, incluidos los del descubrimiento y las lecturas malformadas, demasiado grandes, rechazadas o fallidas por transporte, escriben un error en stderr y terminan con código 1. No se interpretan como un valor cero ni como resultados vacíos. Para reducir el tamaño de la respuesta, reduce el límite de exploración; reducir el límite de salida no cambia la consulta. Para streaming, usa los comandos de seguimiento independientes que se describen a continuación.
 
@@ -476,7 +486,36 @@ ocx access key rename key-example 'Research client' --json
 ocx access key list --json
 ```
 
-Use un ID único real o un nombre inequívoco. Renombrar solo envía `{id,name}` y conserva los ámbitos de proveedor/modelo; no rota ni elimina una clave. La respuesta contiene id/name/createdAt y, opcionalmente, allowedProviders/allowedModels, nunca texto sin formato ni un prefijo. La lista sigue enmascarada. Los nombres no contienen caracteres de control, se recortan, no están vacíos y ocupan como máximo 64 unidades de cadena de JavaScript. La secuencia de lectura y renombrado no es CAS; inspeccione la lista enmascarada tras un resultado desconocido antes de reintentar. El alias raíz `api-key rename` usa el mismo comando.
+Use un ID único real o un nombre inequívoco. Renombrar solo envía `{id,name}` y conserva los ámbitos de proveedor/modelo; no rota ni elimina una clave. Su salida contiene id/name/createdAt y, opcionalmente, allowedProviders/allowedModels, nunca texto sin formato ni un prefijo. El estado, la caducidad y los presupuestos de la clave se leen con `ocx access key get`. La lista sigue enmascarada. Los nombres no contienen caracteres de control, se recortan, no están vacíos y ocupan como máximo 64 unidades de cadena de JavaScript. La secuencia de lectura y renombrado no es CAS; inspeccione la lista enmascarada tras un resultado desconocido antes de reintentar. El alias raíz `api-key rename` usa el mismo comando.
+
+<a id="limit-what-a-shared-key-may-reach-and-spend"></a>
+
+### Limitar lo que una clave compartida puede alcanzar y gastar
+
+```bash
+ocx access key set friend --allow-model openai/gpt-5-mini --allow-model anthropic/claude-sonnet-4-5 --json
+ocx access key set friend --budget usd:20/month --budget tokens:2000000/week@claude-sonnet-4-5 --json
+ocx access key set friend --expires 2027-01-31T00:00:00Z --json
+ocx access key set friend --disable --json
+ocx access key get friend
+```
+
+Estos límites se aplican a quienes el proxy admite con la clave, lo que ocurre en un enlace no loopback y para las personas que llaman vinculadas. Un enlace loopback admite a la mayoría de quienes llaman localmente sin leer ninguna clave, así que para ellos no se comprueban el ámbito, los presupuestos, la caducidad ni la desactivación de la clave. La transcripción de audio (`POST /v1/audio/transcriptions`) siempre exige una clave válida, así que una clave desactivada o caducada se rechaza allí incluso en un enlace loopback.
+
+Las configuraciones de clientes locales que escribe el proxy, como el entorno de Claude Code, el perfil de Claude Desktop y el proveedor de OpenCode, presentan la primera clave de `apiKeys` sea cual sea su estado. En un enlace no loopback, desactivar esa clave o dejarla caducar también rechaza a esos clientes locales. Mantén primero en la lista una clave para tu propia máquina y pon los límites en las claves que compartes. Para recuperarte, vuelve a activar la primera clave o borra su caducidad (`--enable`, `--expires never`), o coloca una clave activa delante de ella en `config.json`; una configuración de cliente conserva la clave con la que se escribió hasta que se vuelve a escribir.
+
+Un presupuesto se escribe `<usd|tokens|requests>:<limit>/<day|week|month|total>`, seguido opcionalmente de `@<model>` (simple o `provider/model`) o de `@provider=<name>`. `--budget` reemplaza la lista completa de presupuestos; `--clear-budgets` la elimina. Los períodos son períodos del calendario UTC y las semanas empiezan el lunes. `usd` es el coste estimado del panel, `tokens` su total mostrado de entrada más salida, y `requests` cuenta las solicitudes que terminaron con un estado inferior a 400.
+
+`--expires` recibe un instante ISO 8601 con `Z` o un desfase, como `2027-01-31T00:00:00Z`. Una fecha sola como `2027-01-31` se rechaza con 400, y `never` borra la caducidad.
+
+En `ocx access key list --json` y `ocx access key get --json`, cada clave tiene un `status` (`active`, `disabled` o `expired`), `disabled: true` y `expiresAt` cuando están definidos, y `budgets` cuando tiene alguno. Cada presupuesto repite su `id`, `metric`, `limit`, `period`, `provider` y `model`, y añade `used` en su propia unidad, `unpricedRequests` (solicitudes con uso pero sin precio conocido, contadas como $0), `periodStart` y `resetsAt` (instantes ISO, `null` para un presupuesto `total`), `exhausted`, `unavailable` (`importing` mientras se cuenta el uso anterior, `storage` cuando no se puede leer el almacenamiento de presupuestos, `unrecovered` cuando falta en el registro de uso un uso perdido en un reinicio) y `ambiguous` (uso anterior registrado con un nombre que puede ser un espacio de nombres de cuenta de Codex o un proveedor con ese nombre, no contado en `used`). `ocx access key set --json` imprime la clave actualizada con los mismos campos de estado, ciclo de vida y presupuestos. `--accept-missing-usage` acepta que el uso `unrecovered` de la clave quede sin contar y vuelve a abrir sus presupuestos.
+
+Cuando un presupuesto se agota, las solicitudes a los destinos que cubre se rechazan hasta que se restablece: HTTP 403 con `type: model_not_allowed_for_key`, `code: key_budget_exceeded` y `resets_at` (en segundos de época, cuando el destino vuelve a abrirse: el último restablecimiento entre los presupuestos agotados que lo cubren, ausente si alguno de ellos es un presupuesto `total`). Un combo omite el destino cerrado y prueba el siguiente. Mientras el uso de un presupuesto es `unavailable`, los destinos que cubre se rechazan igual con `code: key_budget_usage_unavailable` y sin `resets_at`: el rechazo es temporal, así que hay que reintentar en lugar de subir el límite. Cuando todos los destinos de un combo están cerrados, el combo responde con el rechazo del destino que vuelve a abrirse primero entre los que cerró un presupuesto, con el `resets_at` de ese destino. Un destino cerrado por un presupuesto `total` decide solo cuando ningún otro destino vuelve a abrirse. Un combo sin ningún destino cerrado por un presupuesto recibe un rechazo de alcance simple, sin `code` ni `resets_at`. `/v1/models`, la lista de modelos de Gemini, su consulta de modelo y `:countTokens`, y `/api/tags` y `/api/show` de Ollama siguen listando el modelo, y solo se rechaza la generación. Una clave desactivada o caducada se rechaza como una clave desconocida (401). `--enable` y `--expires never` deshacen esas dos cosas.
+
+Un presupuesto sobre un modelo también cubre las solicitudes que no nombran ningún modelo, como una búsqueda sin `model` o la unión a una sesión live o Realtime, porque no se puede demostrar que usen otro modelo. Cuando se agota un presupuesto con modelo y sin proveedor, esas solicitudes se rechazan en todos los proveedores hasta que se restablece. Un presupuesto que además nombra un proveedor las cierra solo en ese proveedor.
+
+Quien tiene una clave puede leer su propia política con `GET /v1/key/info` (encabezado dedicado o bearer): nombre, estado, caducidad, proveedores y modelos permitidos, y cada presupuesto con su consumo y su fecha de restablecimiento. La respuesta nunca contiene el id ni el secreto de la clave. Los mismos ajustes se editan en el panel, en **Enrutamiento → Claves**, donde cada clave muestra también su consumo por modelo; consulta [Dashboard web](/es/guides/web-dashboard/#remote-hub-sessions-keys-and-usage).
+
 
 <a id="explicit-key-model-and-audio-checks"></a>
 
@@ -754,7 +793,7 @@ Cambiar un alias durante Aplicar o una actualización puede causar un conflicto 
 reintenta con el catálogo actual. Los alias eliminados o renombrados migran en la siguiente actualización
 correcta, que sigue rechazando ediciones ajenas. Consulta [la guía de integraciones](/es/guides/integrations/#opt-in-alias-model-names).
 
-### `ocx export --client <opencode|pi|omp|hermes|openclaw|kimi|gajae|dsh|dsh-tui|mcode|zcode|prime|aside|raycast|omo|cline|kilo|commandcode|droid>`
+### `ocx export --client <opencode|pi|omp|hermes|openclaw|kimi|gajae|dsh|dsh-tui|mcode|zcode|prime|aside|raycast|omo|cline|kilo|commandcode|droid|gemini-cli>`
 
 Imprima una configuración de cliente conectada al proxy en ejecución. El comando serializa el bloque del proveedor `opencodex` (URL base, lista de modelos y el marcador de posición de referencia de credenciales o loopback del cliente) en el formato nativo del cliente seleccionado.
 
@@ -765,7 +804,7 @@ Las exportaciones de OpenCode y Kilo preservan los límites efectivos del modelo
 
 | Bandera | Medidas adoptadas |
 | --- | --- |
-| `--client <opencode\|pi\|omp\|hermes\|openclaw\|kimi\|gajae\|dsh\|dsh-tui\|mcode\|zcode\|prime\|aside\|raycast\|omo\|cline\|kilo\|commandcode\|droid>` | Requerido. Selecciona el dialecto de configuración del cliente. |
+| `--client <opencode\|pi\|omp\|hermes\|openclaw\|kimi\|gajae\|dsh\|dsh-tui\|mcode\|zcode\|prime\|aside\|raycast\|omo\|cline\|kilo\|commandcode\|droid\|gemini-cli>` | Requerido. Selecciona el dialecto de configuración del cliente. |
 | `--json` | Imprima el documento generado como JSON en stdout para scripts. Esto es JSON incluso cuando el formato nativo del cliente seleccionado es YAML, TOML o JSON5. |
 | `--out <path>` | Escriba el formato de configuración nativo del cliente en `<path>`. Se niega a reemplazar un archivo existente. |
 | `--force` | Permite que `--out` reemplace un archivo existente. |
@@ -789,7 +828,7 @@ Sin `--json`, la configuración generada conduce, luego la ruta de destino canó
 | `kimi` | `~/.kimi-code/config.toml` | `kimi-config.toml` | Ninguno - Loopback placeholder |
 | `gajae` | `~/.gjc/agent/models.yml` | `gajae-models.yaml` | marcador de posición de bucle de retroceso no secreto |
 | `dsh` | `$DSH_HOME/settings.yaml` (por defecto `~/.dsh/settings.yaml` ) | `settings.yaml` | ninguno - marcador de posición de portador de bucle de retorno no secreto |
-| `dsh-tui` | `$DSH_HOME/settings.yaml` (por defecto `~/.dsh/settings.yaml`; asignación de respaldo heredada; use la integración administrada de DSH TUI para `profiles/dsh-tui/cordis.patch.yml`) | `settings.yaml` | ninguno - marcador de posición de portador de bucle de retorno no secreto |
+| `dsh-tui` | `$DSH_HOME/settings.yaml` (por defecto `~/.dsh/settings.yaml` ) | `settings.yaml` | ninguno - marcador de posición de portador de bucle de retorno no secreto |
 | `mcode` | `~/.minimax/config.yaml` (`MINIMAX_DATA_DIR`, luego el legado `MAVIS_DATA_DIR`, gana cuando se establece; se rechaza un valor relativo) | `mcode-config.yaml` | Ninguno - Loopback placeholder |
 | `zcode` | `~/.zcode/v2/config.json` (`dataBaseDir` en la página de inicio predeterminada `setting.json` reubica la raíz; `ZCODE_DATA_DIR` gana cuando se establece; se rechazan los valores relativos) | `config.json` | Ninguno - Loopback placeholder |
 | `prime` | `~/.prime/agent/models.json` (`PRIME_AGENT_CODING_AGENT_DIR` gana cuando se establece; se rechaza un valor relativo) | `prime-models.json` | Ninguno - Loopback placeholder |
@@ -799,8 +838,11 @@ Sin `--json`, la configuración generada conduce, luego la ruta de destino canó
 | `kilo` | primero existente `kilo.jsonc`, `kilo.json`, `opencode.jsonc`, `opencode.json`, o `config.json` bajo `~/.config/kilo` (`XDG_CONFIG_HOME` reubica ese directorio); utiliza `kilo.jsonc` cuando no existe ninguno | `kilo.jsonc` | `OPENCODEX_KILO_API_KEY` |
 | `commandcode` | `~/.commandcode/providers.json` (en Windows con el inicio predeterminado: usar `HOME ?? USERPROFILE` solo si no está en blanco y Windows-absoluto, de lo contrario `homedir()`; se conserva una vivienda suministrada por separado; adjuntar `.commandcode\providers.json`) | `providers.json` | solo loopback; `apiKey: false`; no hay variable de entorno |
 | `droid` | `~/.factory/settings.json` ( `%USERPROFILE%\.factory\settings.json` en Windows) | `factory-settings.json` | loopback solamente; no hay variable de entorno |
+| `gemini-cli` | dos líneas para `~/.gemini/.env` (`GEMINI_CLI_HOME` cambia la ubicación); también requiere `security.auth.selectedType: gemini-api-key` en `settings.json` | `gemini-cli.env` | ninguna — marcador de loopback |
 
-La exportación DSH administrada requiere DSH 0.1.0-rc.6 o más reciente y solo posee `llm-pi-ai.providers.opencodex`. DSH recarga ese proveedor; el modelo predeterminado del usuario y `deepseek-official` permanecen intactos. Esta exportación es solo loopback y no tiene credenciales reales. La importación de DSH 0.1.7 y más reciente `settings.yaml` una vez en el primer perfil que arranca y luego lo cambia el nombre, por lo que la integración del panel escribe el mismo proveedor en la fila `llm-pi-ai` del perfil de escritorio `$DSH_HOME/profiles/desktop/cordis.patch.yml` una vez que existe ese perfil, y en el parche `$DSH_HOME/profiles/dsh-tui/cordis.patch.yml` para la integración `dsh-tui`. El comando de exportación `dsh-tui` emite la asignación heredada `settings.yaml`; use la integración DSH TUI para configurar un perfil TUI establecido.
+La exportación de Gemini CLI no incluye lista de modelos e indica 0 modelos. Elige el modelo al iniciarlo con `gemini -m <provider>/<model>`. Si `~/.gemini/.env` ya tiene una `GEMINI_API_KEY`, consérvala y añade solo la otra línea. Si ese archivo no existe y `~/.env` contiene variables, copia al archivo nuevo las que Gemini CLI necesita, porque solo lee el primero que encuentra. Consulta la [sección de Gemini CLI en inglés](/guides/integrations/#gemini-cli).
+
+Tanto `ocx export --client dsh` como `ocx export --client dsh-tui` generan la configuración heredada de `settings.yaml` para `llm-pi-ai.providers.opencodex`. Requieren DSH 0.1.0-rc.6 o posterior, solo usan loopback y no incluyen credenciales reales. DSH 0.1.7+ importa `settings.yaml` una vez en el primer perfil que se inicia y luego cambia el nombre del archivo. Para un perfil existente, use la [integración administrada](/es/guides/integrations/) para actualizar `profiles/desktop/cordis.patch.yml` (`dsh`) o `profiles/dsh-tui/cordis.patch.yml` (`dsh-tui`) en `$DSH_HOME`. El modelo predeterminado y `deepseek-official` permanecen intactos.
 
 OpenCode interpola `{env:OPENCODEX_OPENCODE_API_KEY}`. Las exportaciones de Pi y OMP generadas no requieren una variable de entorno: cada una lleva el marcador de posición literal `opencodex-loopback`. Esto es soportante porque ambos clientes resuelven `apiKey` mientras construyen sus listas de modelos y ocultan a todo el proveedor cuando una configuración existente contiene una referencia env no establecida. El proxy nunca comprueba el marcador de posición generado en loopback. OMP admite encabezados a nivel de proveedor, pero esta integración inicial permanece deliberadamente solo en bucle; se aplaza el cableado remoto `x-opencodex-api-key`.
 
@@ -893,9 +935,11 @@ En Windows, un comando desnudo capturado como `CODEX_CLI_PATH=codex`, una ruta r
 ocx system codex-cli-update plan --channel latest --json
 ```
 
+En **Codex → Codex CLI** en Windows x64, busca actualizaciones. La aplicación de escritorio puede actualizar la instalación npm estándar del usuario si esta copia de OpenCodex creó los tres lanzadores de inicio automático y los originales de npm siguen intactos. Usa la ubicación predeterminada de Node.js. Cierra las sesiones activas de Codex antes de confirmar. Se conservan los lanzadores y se verifica la versión instalada. La CLI incluida en la aplicación Codex se actualiza por separado.
+
 Ejecuta el comando mediante el lanzador Node publicado con el `CODEX_CLI_PATH` deseado en el entorno
 del shell. El plan requiere una instalación npm-global certificada y una versión vinculada del
-manifiesto del paquete. Windows solo admite un `codex.cmd` npm estándar indicado mediante una ruta
+manifiesto del paquete. En Windows, este comando solo admite un `codex.cmd` npm estándar con ruta
 absoluta explícita, con las herramientas Node/npm vinculadas mediante handles mantenidos abiertos:
 se usa el par del prefijo cuando existe y, en caso contrario, el par del PATH capturado ligado a la
 arquitectura del lanzador. La selección solo por PATH, los envoltorios de arranque automático de
@@ -921,7 +965,11 @@ anteriores. Informan `node_not_trusted`, sin iniciar ese Node.js, cuando otra cu
 carpeta superior, o cuando un enlace lleva a ellos. Usa un Node.js en una carpeta que solo tú y los administradores
 podáis cambiar y vuelve a comprobar. En ambos casos el plan indica cuál es ese Node.js. `target_unresolved` significa que
 no se pudo leer la última versión: inténtalo de nuevo y comprueba la red y el proxy. Con `node_unsupported` y
-`target_unresolved`, el plan también muestra el comando npm para actualizar Codex por tu cuenta. Asegúrate de que no haya ninguna actualización en curso y cierra antes Codex. Ese comando actualiza el Codex del npm de tu terminal; si tienes varios, `npm prefix -g` muestra la carpeta que se actualiza. Mientras una actualización anterior siga abierta o no se pueda leer su registro, ningún plan muestra un comando. En ese caso, `ocx doctor` indica qué hacer. `target_unverified` significa que la entrada del registro no tiene una suma de
+`target_unresolved`, el plan también muestra el comando npm para actualizar Codex por tu cuenta. Asegúrate de que no haya ninguna actualización en curso y cierra antes Codex.
+Ese comando actualiza el Codex del npm de tu terminal. Si tienes varios, `npm prefix -g` muestra la carpeta que se actualiza.
+Solo para esa ejecución, el comando usa `https://registry.npmjs.org` como registro predeterminado y como registro del ámbito `@openai`.
+Si tu organización exige usar un registro interno, consulta con el administrador antes de ejecutar el comando.
+Mientras una actualización anterior siga abierta o no se pueda leer su registro, ningún plan muestra un comando. En ese caso, `ocx doctor` indica qué hacer. `target_unverified` significa que la entrada del registro no tiene una suma de
 comprobación válida o una dirección oficial. No instales esa versión a mano. Un rechazo termina con 0:
 inspecciona `applicable` y `refusal`. Los argumentos de instalación mostrados son orientativos.
 Este comando no instala nada, no cambia el estado de la aplicación ni envía señales a las sesiones.
@@ -945,7 +993,7 @@ conoce su estado, rechaza la actualización.
 
 Windows admite prefijos compartidos con ACL verificadas y sin rutas con puntos de reanálisis.
 La observación incluye paquetes y shims ajenos, con límites de 4096 entradas, 512 MiB en total
-y 384 MiB por archivo. Deben conservarse sus bytes e identidades. Los prefijos mayores o inseguros,
+y 384 MiB por archivo (416 MiB solo para el ejecutable de Codex para Windows x64). Deben conservarse sus bytes e identidades. Los prefijos mayores o inseguros,
 ARM64, la reparación de shims, las aplicaciones nativas y otros gestores de instalación siguen sin
 admitirse. Si no se conoce la duración de los hijos o la limpieza de handles queda incompleta,
 se conservan la preparación y el bloqueo de instalación. No borres el bloqueo mientras pueda seguir activo

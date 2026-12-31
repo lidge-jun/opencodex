@@ -2,6 +2,8 @@ import { isSubagentModelEntry, rawSubagentModelForce } from "./subagent-models";
 import { chmodSync, existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { compactionRecoveryConfigError } from "./schema/compaction-recovery";
+import { compactionProtectionConfigError } from "./schema/compaction-protection";
+import { codexModelVisibilityConfigError } from "./client-model-visibility";
 import { nativeReasoningRetentionConfigError } from "./schema/native-reasoning-retention";
 import { workflowBudgetConfigError } from "./schema/workflow-budget";
 import { routedCatalogDefaultsConfigError } from "./schema/routed-catalog-defaults";
@@ -15,6 +17,7 @@ import { subscriptionReserveConfigError } from "./schema/subscription-reserve";
 import { anthropicSidecarConfigError } from "./schema/anthropic-account-pool";
 import { agyAcpProviderFieldIssues, agyAcpUnattendedTargetIssues } from "./schema/agy-acp-references";
 import { vibeAcpProviderFieldIssues, vibeAcpUnattendedTargetIssues } from "./schema/vibe-acp-references";
+import { codexAppServerProviderFieldIssues, codexAppServerUnattendedTargetIssues } from "./schema/codex-app-server-references";
 import {
   modelPinnedEffortsConfigError,
   isCanonicalCodexLoginConfig,
@@ -62,6 +65,7 @@ import {
   codexAccountAutoSwitchThresholdsSchema,
   priceMultiplierConfigError,
   providerModelCostsConfigError,
+  providerModelPriceReferencesConfigError,
   credentialGroupsSchema,
   hubConfigSchema,
   quotaResetNotifySchema,
@@ -91,7 +95,6 @@ export function hardenExistingSecret(path: string): void {
     }
   }
 }
-/** Load only: discard invalid optional pins without rewriting the file or losing providers. */
 export function sanitizeModelPinsForLoad(parsed: unknown, warn: (message: string) => void = console.warn): void {
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
   const root = parsed as Record<string, unknown>;
@@ -148,7 +151,7 @@ export function sanitizeModelPinsForLoad(parsed: unknown, warn: (message: string
  * `streamMode` to "auto"; surface that once so a hand-edited typo (e.g.
  * "legacy_tee") is discoverable instead of silently changing stream shape.
  */
-export function warnDegradedStreamMode(rawParsed: unknown, validated: OcxConfig): void {
+function warnDegradedStreamMode(rawParsed: unknown, validated: OcxConfig): void {
   if (!rawParsed || typeof rawParsed !== "object") return;
   const raw = (rawParsed as Record<string, unknown>).streamMode;
   if (raw !== undefined && validated.streamMode === undefined) {
@@ -178,6 +181,8 @@ export function warnDegradedTopLevelOptIns(rawParsed: unknown, validated: OcxCon
   const retentionWarning = degradedReasoningRetentionWarning(rawParsed, validated);
   if (retentionWarning) console.warn(retentionWarning);
   if (compactionRecoveryConfigError(rawParsed)) console.warn("⚠️  invalid compactionRecovery disabled; the original compaction failure is preserved");
+  if (compactionProtectionConfigError(rawParsed)) console.warn("⚠️  invalid compactionProtection disabled; existing history and compaction behavior is preserved");
+  if (codexModelVisibilityConfigError(rawParsed)) console.warn("⚠️  invalid codexModelVisibility ignored; all globally visible routed models stay listed in Codex");
   if (desktopCompatibilityConfigError(rawParsed)) console.warn("Invalid desktopCompatibility startup preference ignored; no desktop compatibility service will start automatically.");
   if (blockedModelRedirectsError(rawParsed)) console.warn("⚠️  invalid blockedModelRedirects ignored; provider routing remains available");
   if (deniedModelsError(rawParsed)) console.warn("⚠️  invalid deniedModels ignored; routing is unrestricted by the denylist");
@@ -188,6 +193,9 @@ export function warnDegradedTopLevelOptIns(rawParsed: unknown, validated: OcxCon
   const chatgptDesktop = chatgptDesktopConfigIssue(rawParsed);
   if (chatgptDesktop) console.warn(`⚠️  config.json ${chatgptDesktop} — the whole chatgptDesktop block is ignored, so the ChatGPT desktop integration reads as off`);
   warnDegradedStreamMode(rawParsed, validated);
+  if (rawConfigRecord(rawParsed)?.responseStatePersistence !== undefined && validated.responseStatePersistence === undefined) {
+    console.warn('⚠️  config.json responseStatePersistence is invalid (expected "disk" or "memory-only") — falling back to "disk"');
+  }
   warnDegradedCompactionRouting(rawParsed, validated);
   if (rawConfigRecord(rawParsed)?.compactionAdditionalInstructions !== undefined && validated.compactionAdditionalInstructions === undefined) {
     console.warn("⚠️  invalid compactionAdditionalInstructions ignored; using only the built-in compaction prompt");
@@ -248,10 +256,10 @@ export function sanitizeAgyAcpForLoad(
       : segment).join(".");
     warn(path + ": " + issue.message + " " + repair);
   };
-  // Each provider's issues are recomputed after the previous provider's repairs, so indices stay valid.
   for (const [unattendedIssues, fieldIssues] of [
     [agyAcpUnattendedTargetIssues, agyAcpProviderFieldIssues],
     [vibeAcpUnattendedTargetIssues, vibeAcpProviderFieldIssues],
+    [codexAppServerUnattendedTargetIssues, codexAppServerProviderFieldIssues],
   ] as const) {
     // Fallback issues are indexed into their original arrays. Remove later entries first.
     for (const issue of unattendedIssues(root).reverse()) {
@@ -304,17 +312,9 @@ export function sanitizeAgyAcpForLoad(
   }
 }
 
-/**
- * Load-time degradation for helper `anthropicInstance` (loadConfig only). A malformed id, or one
- * that conflicts with its block's backend or model, drops just that key with a warning, so the
- * helper inherits the request's pool and every provider/key survives. Validated writes still
- * reject the value and file diagnostics still report it from the raw document.
- *
- * Each location is checked in isolation, global blocks first, so a Claude override is judged
- * against the already-degraded global block it inherits from. An override that owns no
- * `anthropicInstance` of its own is left untouched: the conflicting key lives in the global
- * block, which is valid on its own, and the inherited value is still a well-formed instance.
- */
+// Load-time degradation for helper `anthropicInstance` (loadConfig only). A malformed id, or one
+// that conflicts with its block's backend or model, drops just that key with a warning, so the
+// helper inherits the request's pool and every provider/key survives.
 export function sanitizeAnthropicSidecarInstanceForLoad(parsed: unknown, warn: (message: string) => void = console.warn): void {
   const asRecord = (value: unknown): Record<string, unknown> | undefined =>
     value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
@@ -491,7 +491,6 @@ export function sanitizeCapabilityDeclarationsForLoad(parsed: unknown, warn: (me
       warn(`config.json provider ${JSON.stringify(redactSecretString(name))} has malformed inputModalities; restricting input modalities to text`);
       provider.inputModalities = ["text"];
     }
-    // Probe provenance is a label, not a declaration: a malformed hand edit loses the label only.
     if (modelCapabilityProbesConfigError(provider.modelCapabilityProbes) !== null) {
       warn(`config.json provider ${JSON.stringify(redactSecretString(name))} has malformed modelCapabilityProbes; dropping probe provenance`);
       delete provider.modelCapabilityProbes;
@@ -520,15 +519,9 @@ export function sanitizeCapabilityDeclarationsForLoad(parsed: unknown, warn: (me
   }
 }
 
-/**
- * Load-time degradation for `providers.<name>.modelCosts`, mirroring
- * {@link sanitizeRetryOn429ForLoad}. A hand-edited malformed display-price row
- * must not fail the whole config parse — that would back up config.json and
- * fall back to defaults, dropping otherwise valid providers and the default
- * route for a typo in a non-runtime display field. Invalid rows are dropped
- * with a warning; strict rejection stays at the management/write boundary
- * (providerManagementConfigError).
- */
+// A hand-edited malformed display-price row must not fail the whole config parse — that would back
+// up config.json and fall back to defaults, dropping otherwise valid providers and the default route
+// for a typo in a non-runtime display field.
 export function sanitizeModelCostsForLoad(parsed: unknown, warn: (message: string) => void = console.warn): void {
   if (!parsed || typeof parsed !== "object") return;
   const root = parsed as Record<string, unknown>;
@@ -544,6 +537,29 @@ export function sanitizeModelCostsForLoad(parsed: unknown, warn: (message: strin
     if (priceMultiplierConfigError(p.priceMultiplier) !== null) {
       delete p.priceMultiplier;
       warn(`⚠️  config.json providers.${safeProviderName}.priceMultiplier is invalid — ignoring the multiplier`);
+    }
+    const refs = p.modelPriceReferences;
+    if (refs !== undefined) {
+      if (!refs || typeof refs !== "object" || Array.isArray(refs)) {
+        delete p.modelPriceReferences;
+        warn(`⚠️  config.json providers.${safeProviderName}.modelPriceReferences (${typeof refs}) is invalid — ignoring references`);
+      } else {
+        const refsRecord = refs as Record<string, unknown>;
+        const hadRefEntries = Object.keys(refsRecord).length > 0;
+        let keptRefs = 0;
+        for (const [modelId, entry] of Object.entries(refsRecord)) {
+          if (providerModelPriceReferencesConfigError({ [modelId]: entry }) === null) {
+            keptRefs++;
+            continue;
+          }
+          delete refsRecord[modelId];
+          warn(`⚠️  config.json providers.${safeProviderName}.modelPriceReferences.${JSON.stringify(redactSecretString(modelId))} is invalid — ignoring the row`);
+        }
+        if (hadRefEntries && keptRefs === 0) {
+          delete p.modelPriceReferences;
+          warn(`⚠️  config.json providers.${safeProviderName}.modelPriceReferences has no valid rows left — removing references`);
+        }
+      }
     }
     const costs = p.modelCosts;
     if (costs === undefined) continue;
@@ -716,7 +732,7 @@ export function warnDegradedCodexQuotaAutoRefresh(rawParsed: unknown, validated:
  * also why it needs a voice: nothing else about the config looks different afterwards,
  * and silently ungrouped credentials read as capacity the pool does not have.
  */
-export function degradedCredentialGroupsWarning(rawParsed: unknown): string | null {
+function degradedCredentialGroupsWarning(rawParsed: unknown): string | null {
   const pool = rawConfigRecord(rawConfigRecord(rawParsed)?.pool);
   if (!pool || pool.credentialGroups === undefined) return null;
   const parsed = credentialGroupsSchema.safeParse(pool.credentialGroups);
@@ -739,19 +755,7 @@ export function warnDegradedCredentialGroups(rawParsed: unknown): void {
  * mutation. Say so out loud. Compares the raw array against the validated one,
  * the same shape as the degrade warnings above.
  */
-/**
- * Give every salvaged key a stable, targetable id.
- *
- * Pure and deterministic on purpose. Two earlier spellings were wrong: minting a
- * UUID inside the schema transform handed out a different id on every parse, and
- * repairing-then-writing during `loadConfig` put a file write on the read path,
- * where it could clobber a concurrent legitimate save with a stale snapshot.
- *
- * So the replacement id is derived from the entry's position, which is already
- * how the file orders these rows: same file in, same ids out, no I/O and no
- * randomness. It is not derived from the secret — a public identifier should
- * never be a function of key material.
- */
+/** Give every salvaged key a stable, targetable id. */
 export function normalizeApiKeyIds(config: OcxConfig): OcxConfig {
   const keys = config.apiKeys;
   if (!keys?.length) return config;
@@ -1080,7 +1084,7 @@ export function malformedTelemetryWarning(rawParsed: unknown): string | null {
   return `telemetry${field ? `.${field}` : ""} ignored: invalid telemetry consent configuration`;
 }
 
-export function warnDegradedTelemetry(rawParsed: unknown): void {
+function warnDegradedTelemetry(rawParsed: unknown): void {
   const warning = malformedTelemetryWarning(rawParsed);
   if (warning) console.warn(`⚠️  config.json ${warning}. Other settings were preserved.`);
 }
@@ -1198,13 +1202,6 @@ export function warnDegradedNativeSubagentConfig(rawParsed: unknown, config: Ocx
   }
 }
 
-/**
- * Registry metadata can gain service-tier capability after a config was written. An explicit
- * `fastWire: null` remains authoritative on load and on whole-document writes; rejecting either
- * would discard or lock access to unrelated providers and API keys. Direct contradictions within
- * one provider row remain schema errors through the outer config refinement, where the dynamic
- * provider name can be redacted before it reaches diagnostics.
- */
 export function inheritedFastWireConflictProviderNames(
   config: Pick<OcxConfig, "providers">,
 ): string[] {

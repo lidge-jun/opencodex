@@ -13,13 +13,7 @@ export const XAI_GROK_CLI_BASE_URL = "https://cli-chat-proxy.grok.com/v1";
 /** Exact xAI Responses hosts: global and US public APIs, and the Grok CLI proxy. */
 const XAI_RESPONSES_HOSTS = new Set(["api.x.ai", "us.api.x.ai", "cli-chat-proxy.grok.com"]);
 
-/**
- * True when this provider's Responses traffic terminates at xAI itself.
- *
- * The global API and CLI proxy were probed 2026-08-22; the US regional API documents
- * the same request parameters. Matching is exact-host over
- * https, which keeps lookalikes (`api.x.ai.evil.test`) and nonstandard ports out.
- */
+/** True when this provider's Responses traffic terminates at xAI itself. */
 export function isXaiResponsesDestination(provider: Pick<OcxProviderConfig, "baseUrl">): boolean {
   try {
     const url = new URL(provider.baseUrl);
@@ -32,9 +26,8 @@ export function isXaiResponsesDestination(provider: Pick<OcxProviderConfig, "bas
 }
 
 /**
- * True only for xAI's Grok CLI OAuth proxy (`https://cli-chat-proxy.grok.com`), whose
- * Responses stream can repeat or send cumulative `output_text.delta` snapshots. Public
- * xAI API hosts (`api.x.ai`, `us.api.x.ai`) emit standard incremental deltas.
+ * True only for xAI's Grok CLI OAuth proxy (`https://cli-chat-proxy.grok.com`), whose Responses
+ * stream can repeat or send cumulative `output_text.delta` snapshots.
  */
 export function isXaiGrokCliResponsesDestination(provider: Pick<OcxProviderConfig, "baseUrl">): boolean {
   try {
@@ -124,14 +117,7 @@ export function deriveXaiConvId(promptCacheKey: string): string {
   return createHash("sha256").update(promptCacheKey).digest("hex").slice(0, 32);
 }
 
-/**
- * Resolve xAI's runtime transport without mutating persisted config. Conversation/session
- * affinity is stable for this resolved transport; request identity is pinned per resolved
- * transport (= per logical request until key rotation), so same-target replays and transient
- * retries carry the same id while a rotated key gets a fresh one.
- * Agent, deployment, model-override, turn, mode, and user identity headers are intentionally
- * omitted because opencodex has no truthful values for the official fields.
- */
+/** Resolve xAI's runtime transport without mutating persisted config. */
 export function resolveProviderTransport(
   providerName: string,
   provider: OcxProviderTransport,
@@ -141,7 +127,7 @@ export function resolveProviderTransport(
   if (providerName === "github-copilot") {
     return resolveGithubCopilotTransport(provider, apiBaseUrl);
   }
-  if (providerName !== "xai") return resolveMistralTransport(provider);
+  if (providerName !== "xai" && providerName !== "grok-legacy-oauth") return resolveMistralTransport(provider);
 
   const cacheKey = promptCacheKey?.trim();
   const providerHeaders = resolveProviderHeaders(provider.headers);
@@ -180,15 +166,12 @@ export function resolveProviderTransport(
     providerHeaders,
     XAI_GROK_COMPATIBILITY.headers.requestId,
   );
-  // Pin the request id per resolved transport (= per logical request until key rotation):
-  // same-target 429 replays must carry the SAME x-grok-req-id as the original dispatch, and
-  // transient retries reuse one id so the upstream can dedupe them. A rotated key resolves a
-  // fresh transport, which gets its own id.
+  // Pin the request id per resolved transport (= per logical request until key rotation): same-target 429
+  // replays must carry the SAME x-grok-req-id as the original dispatch, and transient retries reuse one
+  // id so the upstream can dedupe them.
   const requestId = configuredRequestId ?? randomUUID();
-  // Without a configured executor the default routes through `configuredOutboundFetch` rather
-  // than the bare global fetch, so a per-provider SOCKS5 route reaches the SOCKS transport.
-  // Bare Bun fetch ignores a socks5 value, which would have sent the request unproxied while
-  // the configuration named a proxy.
+  // Without a configured executor the default routes through `configuredOutboundFetch` rather than the
+  // bare global fetch, so a per-provider SOCKS5 route reaches the SOCKS transport.
   const baseFetch = provider.fetch
     ?? markEgressTransparentExecutor(((input, init) => configuredOutboundFetch(input, init)) as typeof globalThis.fetch);
   if (!provider.fetch) {

@@ -2,10 +2,12 @@ import { createHash, randomUUID } from "node:crypto";
 import { linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { atomicWriteFileNoFollow } from "../config/atomic-write";
+import { editableText } from "../lib/editable-text";
 import { hardenSecretDir, hardenSecretPath } from "../lib/windows-secret-acl";
 import { assertNotRealClaudeConfigUnderTest } from "../lib/test-home-guard";
 import { claudeConfigDir } from "./auth-detect";
 import { claudeTierDisplayName, type ClaudeTierModels } from "./context-windows";
+import { assertClientWritesAllowed } from "../features/kill-switches";
 
 const tiers = ["opus", "sonnet", "haiku", "fable"] as const;
 
@@ -15,7 +17,7 @@ function readSettings(path: string): { raw: string; exists: boolean; doc: Record
   try {
     const stat = lstatSync(path);
     if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 1024 * 1024) throw new Error("settings_unreadable");
-    raw = readFileSync(path, "utf8");
+    raw = editableText(readFileSync(path), path);
     exists = true;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw new Error("settings_unreadable");
@@ -36,7 +38,7 @@ function snapshotFingerprint(current: ReturnType<typeof readSettings>, models: C
 }
 
 /** Test seams for edits at publication boundaries; never configured through the API. */
-export interface ModelDefaultWriteHooks {
+interface ModelDefaultWriteHooks {
   beforeCapture?: () => void;
   beforePublish?: () => void;
 }
@@ -90,6 +92,7 @@ export function applyClaudeModelDefaults(
   const preview = previewClaudeModelDefaults(models, configDir);
   if (preview.fingerprint !== fingerprint) throw new Error("settings_changed");
   if (!preview.changes.length) return { changed: false, path: preview.path };
+  assertClientWritesAllowed();
   assertNotRealClaudeConfigUnderTest(configDir, preview.path);
   const current = readSettings(preview.path);
   const check = snapshotFingerprint(current, models);
@@ -129,6 +132,8 @@ export function applyClaudeModelDefaults(
       if (snapshotFingerprint(readSettings(backupPath), models) !== fingerprint) throw new Error("settings_changed");
     }
     hooks.beforePublish?.();
+    // Again, because the switch can change while the file is staged. The catch below puts the captured file back.
+    assertClientWritesAllowed();
     // A hard-link publish is exclusive on POSIX and Windows: never replace a
     // document created by another writer during the brief move-aside interval.
     try { linkSync(staged, preview.path); } catch (error) {

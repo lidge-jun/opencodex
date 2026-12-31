@@ -1,10 +1,4 @@
-/**
- * Price one persisted usage row.
- *
- * `summary.ts` still folds rows into day, model, and provider totals. This
- * file decides whether a single row or attempt has a known dollar cost, and
- * adds that cost onto a totals object.
- */
+/** Price one persisted usage row. */
 import type { PersistedUsageEntry } from "./log";
 import { usageModelPriceOptions } from "./model-identity";
 import { usageDisplayTotalTokens } from "./totals";
@@ -44,7 +38,11 @@ export function computeEntryCost(entry: PersistedUsageEntry): EntryCostInfo {
   const tier = serviceTierContext(entry);
   if (entry.attempts?.length) {
     const attemptEstimates = entry.attempts.map(attempt =>
-      estimateAttemptCost({ ...attempt, ...usageModelPriceOptions(entry, attempt) }, undefined, tier)
+      estimateAttemptCost({
+        ...attempt,
+        ...usageModelPriceOptions(entry, attempt),
+        allowUserPriceReferences: false,
+      }, undefined, tier)
     );
     let costTotal = 0;
     let isPriced = false;
@@ -61,6 +59,8 @@ export function computeEntryCost(entry: PersistedUsageEntry): EntryCostInfo {
   }
   const estimate = estimateRequestCost({
     ...usageModelPriceOptions(entry, entry),
+    allowUserPriceReferences: false,
+    ...(entry.priceReferenceSnapshot ? { priceReferenceSnapshot: entry.priceReferenceSnapshot } : {}),
     provider: entry.provider,
     model: entry.model,
     usage: entry.usage,
@@ -106,9 +106,7 @@ export function addEstimatedCost(
 
 /**
  * A usage-less attempt that provably cost nothing: it never reached upstream, or upstream refused it
- * with an HTTP error before any output (providers do not bill a pre-generation 429/401/5xx). One
- * whose stream began, aborted, or lost the connection before a confirmed status may have billed
- * tokens, so its cost stays unknown. A request made only of known zeros carries neither fact and counts unpriced.
+ * with an HTTP error before any output (providers do not bill a pre-generation 429/401/5xx).
  */
 export function spentNothing(attempt: NonNullable<PersistedUsageEntry["attempts"]>[number] | undefined): boolean {
   if (!attempt || attempt.usage) return false;

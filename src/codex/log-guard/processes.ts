@@ -1,13 +1,14 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 
+import { isBunExecutableBasename } from "../../lib/bun-executable-name";
 import {
   listWindowsSnapshots,
   tokenizeCommandLine,
   type ProcessSnapshot,
 } from "../app-server-processes";
 
-export interface CodexWriterProcess {
+interface CodexWriterProcess {
   pid: number;
   commandLine: string;
 }
@@ -16,7 +17,7 @@ export type CodexWriterProcessCheck =
   | { state: "ok"; processes: CodexWriterProcess[] }
   | { state: "unknown"; reason: "enumeration_failed" };
 
-export interface CodexWriterProcessIo {
+interface CodexWriterProcessIo {
   platform?: NodeJS.Platform;
   getuid?: () => number | undefined;
   listSnapshots?: () => ProcessSnapshot[];
@@ -44,7 +45,7 @@ function isCodeModeHostExecutable(token: string): boolean {
 function isInterpreterExecutable(token: string): boolean {
   const base = basename(token);
   return base === "node" || base === "node.exe"
-    || base === "bun" || base === "bun.exe"
+    || isBunExecutableBasename(base)
     || base === "deno" || base === "deno.exe";
 }
 
@@ -75,14 +76,8 @@ function interpreterHostWithFlattenedPath(commandLine: string, tokens: readonly 
   return flattenedPathPrefix(remainder, isCodeModeHostExecutable) !== null;
 }
 
-/**
- * Match official Codex writer executables at argv0 plus the repository's
- * established interpreter-entrypoint form for code-mode-host.
- *
- * OS process listings can flatten argv into a display string. When an unquoted
- * executable path contains spaces, recover only a leading path-shaped executable
- * prefix; arbitrary later argv tokens still never turn a process into Codex.
- */
+// Match official Codex writer executables at argv0 plus the repository's established
+// interpreter-entrypoint form for code-mode-host.
 export function isCodexWriterCommandLine(commandLine: string, executable?: string): boolean {
   if (executable && (isOfficialCodexExecutable(executable) || isCodeModeHostExecutable(executable))) return true;
   const tokens = tokenizeCommandLine(commandLine.trim());

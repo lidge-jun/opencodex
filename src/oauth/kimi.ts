@@ -1,4 +1,5 @@
 /** Kimi Code OAuth flow (device authorization grant). Ported from jawcode oauth/kimi.ts. */
+import { OAuthTokenEndpointError, reportRotatedToken, sendTokenRequest, type ReportRotatedToken } from "./credential-protocol/exchange";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import * as os from "node:os";
 import { join } from "node:path";
@@ -15,6 +16,8 @@ const DEFAULT_POLL_INTERVAL_MS = 5000;
 const DEFAULT_DEVICE_FLOW_TTL_MS = 15 * 60 * 1000;
 const OAUTH_EXPIRY_SKEW_MS = 5 * 60 * 1000;
 const KIMI_CLI_VERSION = "0.14.0";
+/** One token refresh, headers and body together. A stalled server must not hold the refresh lock. */
+const KIMI_REFRESH_TIMEOUT_MS = 30_000;
 
 interface DeviceAuthorizationResponse {
   user_code?: string;
@@ -211,10 +214,6 @@ async function pollForToken(deviceCode: string, intervalMs: number, expiresInMs:
 
 export async function loginKimi(ctrl: OAuthController): Promise<OAuthCredentials> {
   const device = await requestDeviceAuthorization();
-  // `deviceCode` carries the human-typed user code, matching the other device
-  // providers. It is also what tells the management login route this is a device
-  // flow, so a provider-supplied verification URI is no longer handed to a local
-  // browser spawn — the URL stays visible and copyable in every login surface.
   ctrl.onAuth?.({
     url: device.verificationUriComplete,
     instructions: `Enter code: ${device.userCode}`,
@@ -223,15 +222,26 @@ export async function loginKimi(ctrl: OAuthController): Promise<OAuthCredentials
   return pollForToken(device.deviceCode, device.intervalMs, device.expiresInMs, ctrl.signal);
 }
 
-export async function refreshKimiToken(refreshToken: string): Promise<OAuthCredentials> {
-  const response = await fetch(`${resolveOAuthHost()}/api/oauth/token`, {
+/**
+ * `signal` belongs to the shared refresh operation. Never pass a client request's signal here: the
+ * server may already have rotated the token when that client leaves, and aborting would lose it.
+ */
+export async function refreshKimiToken(
+  refreshToken: string,
+  options: { signal?: AbortSignal; timeoutMs?: number; onRotated?: ReportRotatedToken } = {},
+): Promise<OAuthCredentials> {
+  const timeout = AbortSignal.timeout(options.timeoutMs ?? KIMI_REFRESH_TIMEOUT_MS);
+  const response = await sendTokenRequest(`${resolveOAuthHost()}/api/oauth/token`, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded", ...getKimiCommonHeaders() },
     body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: refreshToken, client_id: CLIENT_ID }),
+    signal: options.signal ? AbortSignal.any([options.signal, timeout]) : timeout,
   });
   if (!response.ok) {
     const payload = (await response.json().catch(() => undefined)) as TokenResponse | undefined;
-    throw new Error(`Kimi token refresh failed: ${response.status}${payload?.error_description ? `: ${payload.error_description}` : ""}`);
+    throw new OAuthTokenEndpointError(response.status, payload?.error, `Kimi token refresh failed: ${response.status}${payload?.error_description ? `: ${payload.error_description}` : ""}`);
   }
-  return parseTokenPayload((await response.json()) as TokenResponse, refreshToken);
+  const answer = (await response.json()) as TokenResponse;
+  await reportRotatedToken(answer?.refresh_token, refreshToken, options.onRotated);
+  return parseTokenPayload(answer, refreshToken);
 }

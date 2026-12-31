@@ -63,8 +63,21 @@ describe("declared agent and routing workflows", () => {
     expect(JSON.parse(String(output.mock.calls[0][0])).caps).toEqual({ path: "/api/effort-caps" });
   });
 
+  test("retired agent effort actions cannot request or change caps", async () => {
+    const { requests, deps } = runtime();
+    const config = join(home, "config.json");
+    const original = readFileSync(config, "utf8");
+    for (const args of [["effort"], ["effort", "status"], ["effort", "set", "--main", "high"]]) {
+      expect(await handleAgentCommand([...args, "--json"], deps)).toBe(2);
+      expect(await handleAgentCommand(args, { findLiveProxy: async () => null })).toBe(2);
+    }
+    expect(readFileSync(config, "utf8")).toBe(original);
+    expect(requests).toEqual([]);
+    expect(output).not.toHaveBeenCalled();
+    expect(errors).toHaveBeenCalled();
+  });
+
   test.each([
-    { key: "agent effort set", args: ["effort", "set", "--main", "high", "--subagent", "-", "--json"], path: "/api/effort-caps", body: { effortCap: "high", subagentEffortCap: null } },
     { key: "agent subagents set", args: ["subagents", "set", "demo/a,demo/b", "--json"], path: "/api/subagent-models", body: { models: ["demo/a", "demo/b"] } },
     { key: "agent subagents clear", args: ["subagents", "clear", "--json"], path: "/api/subagent-models", body: { models: [] } },
     { key: "agent fallback set", args: ["fallback", "set", "demo/b", "--poll-ms", "5000", "--json"], path: "/api/subagent-model-fallback", body: { models: ["demo/b"], pollMs: 5000 } },
@@ -94,6 +107,14 @@ describe("declared agent and routing workflows", () => {
     expect(await handleAgentCommand(["sidecar", "vision", "--list", "--json"], deps)).toBe(0);
     expect(requests).toEqual([{ path: "/api/sidecar-settings", method: "GET", body: null }]);
     expect(JSON.parse(String(output.mock.calls[0][0]))).toEqual([{ value: "demo/vision", backend: "routed" }]);
+  });
+
+  test("effort set writes the main cap and clears the subagent cap in one request", async () => {
+    const { requests, deps } = runtime();
+    expect(await handleEffortCommand(["set", "--main", "high", "--subagent", "-", "--json"], deps)).toBe(0);
+    expect(requests.filter(r => r.method === "PUT")).toEqual([
+      { method: "PUT", path: "/api/effort-caps", body: { effortCap: "high", subagentEffortCap: null } },
+    ]);
   });
 
   test("effort set writes and reads back both live fields without changing local config", async () => {

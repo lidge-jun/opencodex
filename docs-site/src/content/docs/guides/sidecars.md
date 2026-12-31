@@ -128,6 +128,12 @@ scope per conversation that keyed callers can't read. When no recorded result is
 example after a restart, after expiry, or for a keyless caller outside loopback, the model sees the
 queries and sources with a note that the result text is unavailable.
 
+A search card can leave out parts of the original Claude turn. When you continue with adaptive
+thinking on the Claude API, opencodex lets Anthropic
+[drop thinking blocks that no longer match the conversation](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks)
+after a replayed search. Your visible messages stay intact. Claude may spend extra tokens
+reconstructing the missing reasoning.
+
 ```json
 {
   "webSearchSidecar": {

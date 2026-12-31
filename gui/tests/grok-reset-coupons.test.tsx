@@ -7,16 +7,17 @@
  * read.
  */
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, useLayoutEffect } from "react";
 import type { Root } from "react-dom/client";
+import { GrokResetCouponModal } from "../src/components/provider-workspace/GrokResetCoupons";
 import ProviderAuthPanel from "../src/components/provider-workspace/ProviderAuthPanel";
 import { LanguageProvider } from "../src/i18n/provider";
 import { useGrokResetCoupons, type GrokResetCouponController } from "../src/hooks/useGrokResetCoupons";
 import type { WorkspaceItem } from "../src/provider-workspace/catalog";
 
-const domGlobals = ["document", "window", "navigator", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previousDomGlobals: Record<(typeof domGlobals)[number], unknown>;
+let dom: DomHarness;
 let testWindow: Window;
 let mountedRoots: Root[];
 let testApiBase: string;
@@ -37,6 +38,8 @@ type CouponRow = { tokenId: string; validityStart: string; validityEnd: string }
 type Harness = {
   coupons: Map<string, CouponRow[]>;
   readStatus: Map<string, number>;
+  /** Undefined models an older proxy that does not report it. */
+  sessionCanSpend?: boolean;
   reads: string[];
   consumes: Array<{ accountId: string; tokenId: string; operationId: string }>;
   consumeReply: () => Promise<Response>;
@@ -77,7 +80,7 @@ function installFetch(): void {
       harness.inFlight -= 1;
       const status = harness.readStatus.get(accountId) ?? 200;
       if (status !== 200) return json({ error: { code: status === 401 ? "auth_failed" : "upstream_error" } }, status);
-      return json({ accountId, tokens: harness.coupons.get(accountId) ?? [], remaining: 0 });
+      return json({ accountId, tokens: harness.coupons.get(accountId) ?? [], remaining: 0, sessionCanSpend: harness.sessionCanSpend });
     }
     return json({});
   }) as typeof fetch;
@@ -159,17 +162,9 @@ const COUPON = (tokenId: string, endDays: number): CouponRow => ({
 });
 
 beforeEach(() => {
-  previousDomGlobals = Object.fromEntries(
-    domGlobals.map((key) => [key, Reflect.get(globalThis, key)]),
-  ) as typeof previousDomGlobals;
   testApiBase = `http://proxy-${++testSequence}`;
-  testWindow = new Window({ url: "http://localhost/" });
-  Object.defineProperty(testWindow.navigator, "language", { configurable: true, value: "en-US" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-  });
+  dom = installDom({ navigatorLanguage: "en-US", omit: ["localStorage"], saveGlobals: ["fetch"] });
+  testWindow = dom.window;
   harness = {
     coupons: new Map(),
     readStatus: new Map(),
@@ -182,20 +177,13 @@ beforeEach(() => {
     peakInFlight: 0,
   };
   installFetch();
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   mountedRoots = [];
 });
 
 afterEach(async () => {
   for (const release of harness.releaseRead) release();
-  for (const root of mountedRoots) {
-    await act(async () => { root.unmount(); });
-  }
+  await dom.teardown(mountedRoots);
   mountedRoots = [];
-  for (const key of domGlobals) {
-    Object.defineProperty(globalThis, key, { configurable: true, value: previousDomGlobals[key] });
-  }
-  await testWindow.happyDOM?.close?.();
 });
 
 test("each signed-in xAI row badges its own coupon count, and a reauth row is never read", async () => {
@@ -266,6 +254,54 @@ test("a 409 identity mismatch clears the held operation id", async () => {
   expect(harness.consumes.length).toBe(2);
   expect(harness.consumes[1].operationId).not.toBe(harness.consumes[0].operationId);
   expect(harness.consumes[1].operationId).toMatch(UUID_V4);
+});
+
+test("a sign-in that cannot spend sees why before confirming, and nothing is posted", async () => {
+  harness.coupons.set("acct-a", [COUPON("restok_a1", 10)]);
+  harness.sessionCanSpend = false;
+  const host = await mountPanel([ACCOUNT("acct-a")]);
+  await openDialog(host);
+  expect(host.querySelector("[data-reset-session-required]")?.textContent).toContain("ocx gui pair --origin");
+  expect(buttonWithText(host, "Use 1 coupon").disabled).toBe(true);
+  await act(async () => { buttonWithText(host, "Use 1 coupon").click(); await flush(); });
+  expect(dialogText(host)).not.toContain("Use coupon");
+  expect(harness.consumes).toEqual([]);
+});
+
+test("a session that loses the right to spend during confirmation cannot redeem", async () => {
+  const redeems: unknown[] = [];
+  const controller: GrokResetCouponController = {
+    entries: {}, uncertain: {}, refresh: async () => {},
+    redeem: async (_accountId, attempt) => { redeems.push(attempt); return { ok: true, code: "redeemed", replayed: false }; },
+  };
+  const host = testWindow.document.createElement("div") as unknown as HTMLElement;
+  testWindow.document.body.appendChild(host as never);
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(host);
+  mountedRoots.push(root);
+  const render = async (sessionCanSpend: boolean) => act(async () => {
+    root.render(<LanguageProvider><GrokResetCouponModal accountId="acct-a" accountLabel="acct-a" controller={controller} onClose={() => {}}
+      entry={{ status: "ready", coupons: [COUPON("restok_a1", 10)], sessionCanSpend }} /></LanguageProvider>);
+    await flush();
+  });
+  await render(true);
+  await act(async () => { buttonWithText(host, "Use 1 coupon").click(); await flush(); });
+  expect(buttonWithText(host, "Use coupon").disabled).toBe(false);
+  await render(false);
+  expect(buttonWithText(host, "Use coupon").disabled).toBe(true);
+  expect(host.querySelector("[data-reset-session-required]")).not.toBeNull();
+  await act(async () => { buttonWithText(host, "Use coupon").click(); await flush(); });
+  expect(redeems).toEqual([]);
+});
+
+test("a late session refusal says what to change and releases the operation", async () => {
+  harness.coupons.set("acct-a", [COUPON("restok_a1", 10)]);
+  harness.consumeReply = async () => json({ error: { code: "session_required" } }, 403);
+  const host = await mountPanel([ACCOUNT("acct-a")]);
+  await openDialog(host);
+  await tryRedeemFromDialog(host);
+  expect(dialogText(host)).toContain("ocx gui pair --origin");
+  expect(dialogText(host)).not.toContain("outcome is unknown");
 });
 
 test("ledger capacity gets its own retryable message", async () => {
@@ -481,7 +517,6 @@ test("no more than three coupon reads are in flight at once", async () => {
   expect(badges(host).map(badge => badge.dataset.grokCouponBadge)).toEqual(["1", "1", "1", "1", "1"]);
   expect(harness.peakInFlight).toBeLessThanOrEqual(3);
 });
-
 
 // Direct controllers exercise admission even when the UI hides the redeem button.
 async function mountController(apiBase = testApiBase, accountId = "acct-a") {

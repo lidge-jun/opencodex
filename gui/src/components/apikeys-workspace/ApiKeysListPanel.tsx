@@ -1,28 +1,29 @@
-/**
- * The key list, as a table (devlog 260802/020, revised after the maintainer asked
- * for a top strip instead of a side rail).
- *
- * This replaces the workspace rail. A rail and a content pane were two vertical
- * bands competing for the same width; a table is also the better surface for what
- * these rows are, which is comparative — requests and last-used sort, a rail does
- * not. Selecting a row opens the existing detail pane.
- *
- * Every row carries its own delete control, visible at rest. When the table
- * replaced the rail, delete survived only inside the detail pane, behind a name
- * that did not read as a link — operators hovered the row, found nothing, and
- * concluded a key could not be removed. A hover-only control would repeat that on
- * touch screens, so it stays on screen.
- */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { IconTrash } from "../../icons";
-import { useT } from "../../i18n/shared";
-import { formatCreatedDate, type ApiKeyEntry, type RevealKeyResult } from "../../pages/api-keys-utils";
+import { useT, type TKey } from "../../i18n/translation-context";
+import {
+  formatCreatedDate,
+  mostUsedBudget,
+  readBudgetStatuses,
+  type ApiKeyBudgetMetric,
+  type ApiKeyEntry,
+  type RevealKeyResult,
+} from "../../pages/api-key-policy";
+import ApiKeyStatusBadge from "./ApiKeyStatusBadge";
+import { formatBudgetAmount } from "./api-key-policy-format";
 import type { UsageReadMetadata } from "../../usage-summary-resource";
 import { UsageIncompleteNotice } from "../usage-incomplete-notice";
 import { Notice } from "../../ui";
 import { isStandaloneRuntime, standaloneApiTargets } from "../../api-targets";
 import { ConnectPairingForm } from "../../connect-pairing";
 import { useKeyDisclosure, type DisclosureResetReason } from "../../use-key-disclosure";
+
+/** A dollar amount names its own unit, so only token and request budgets add one to the list line. */
+const LIST_BUDGET_COPY: Record<ApiKeyBudgetMetric, TKey> = {
+  usd: "apiKeyPolicy.list.budget",
+  tokens: "apiKeyPolicy.list.budgetTokens",
+  requests: "apiKeyPolicy.list.budgetRequests",
+};
 
 export default function ApiKeysListPanel({
   keys,
@@ -94,10 +95,6 @@ export default function ApiKeysListPanel({
     return () => window.clearTimeout(timer);
   }, [confirmId]);
 
-  // A revealed value belongs to one version of a row. Rotation keeps the id and
-  // changes the key, so a value is shown only while it still extends the prefix
-  // the server currently lists; a key deleted while its reveal was in flight
-  // never gets its value back.
   const deletedIds = useRef(new Set<string>());
   const currentReveal = (k: ApiKeyEntry): string | undefined => {
     const value = revealed[k.id];
@@ -106,10 +103,7 @@ export default function ApiKeysListPanel({
 
   const rowLocked = busy || deletingId !== null;
 
-  // The same gate RemoteLink applies to its local-pairing offer: only the
-  // literal same-origin loopback transport the standalone grant mint accepts.
-  // An alias URL does not reveal the configured bind host, so never invent
-  // a recovery URL from it; keep the generic denial guidance.
+  // Match RemoteLink's local-pairing gate: allow only the same-origin loopback transport accepted by the standalone grant mint.
   const localPairingTarget = standaloneApiTargets(apiBase).shared;
   const canPairLocally = isStandaloneRuntime()
     && window.location.protocol === "http:"
@@ -252,19 +246,31 @@ export default function ApiKeysListPanel({
               {keys.map(k => {
                 const full = currentReveal(k);
                 const confirming = confirmId === k.id;
+                const budget = mostUsedBudget(readBudgetStatuses(k.budgets));
                 return (
                   <tr key={k.id} className={confirming ? "awi-keylist-row is-confirming" : "awi-keylist-row"}>
                     <td>
-                      {/* A real button, not a clickable row: a `<tr>` with onClick is
-                          unreachable by keyboard. */}
-                      <button
-                        type="button"
-                        className="awi-keylist-name"
-                        disabled={rowLocked}
-                        onClick={() => onSelect(k.id)}
-                      >
-                        {k.name}
-                      </button>
+                      <span className="akp-list-name">
+                        {/* A real button, not a clickable row: a `<tr>` with onClick is
+                            unreachable by keyboard. */}
+                        <button
+                          type="button"
+                          className="awi-keylist-name"
+                          disabled={rowLocked}
+                          onClick={() => onSelect(k.id)}
+                        >
+                          {k.name}
+                        </button>
+                        <ApiKeyStatusBadge status={k.status} quietWhenActive />
+                      </span>
+                      {budget && (
+                        <span className={`akp-list-budget${budget.exhausted ? " is-exhausted" : ""}`}>
+                          {budget.unavailable !== undefined ? t("apiKeyPolicy.list.budgetUnavailable") : t(LIST_BUDGET_COPY[budget.metric], {
+                            used: formatBudgetAmount(budget.metric, budget.used, localeTag),
+                            limit: formatBudgetAmount(budget.metric, budget.limit, localeTag),
+                          })}
+                        </span>
+                      )}
                     </td>
                     <td className="awi-keylist-keycell">
                       {onReveal ? (

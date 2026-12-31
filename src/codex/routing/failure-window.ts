@@ -4,6 +4,7 @@ import { beginCodexAccountGenerationLiveCheck, isCodexAccountGenerationLive } fr
 import { isMainQuotaDispatchLive } from "../main-account-cache";
 import type { CodexAuthContext } from "../auth-context";
 import type { CodexUpstreamOutcomeMeta } from "./cooldown-math";
+import { requestRejection } from "../refresh-grant-state";
 import {
   deleteAccountHealth,
   setAccountHealth,
@@ -11,11 +12,9 @@ import {
 } from "./health-store";
 
 /** Sliding window for transient upstream faults. Distinct from the 5-minute consecutive-streak gap. */
-export const CODEX_SLIDING_FAILURE_WINDOW_MS = 60_000;
-export const CODEX_SLIDING_FAILURE_MIN_SAMPLES = 20;
-export const CODEX_SLIDING_FAILURE_DEGRADE_RATIO = 0.25;
-export const CODEX_SLIDING_FAILURE_RECOVER_RATIO = 0.1;
-export const CODEX_SLIDING_FAILURE_RECOVER_SUSTAIN_MS = 30_000;
+const CODEX_SLIDING_FAILURE_WINDOW_MS = 60_000;
+const CODEX_SLIDING_FAILURE_MIN_SAMPLES = 20;
+const CODEX_SLIDING_FAILURE_RECOVER_SUSTAIN_MS = 30_000;
 const MAX_SAMPLES = 512;
 
 type Sample = { at: number; failed: boolean; credentialGeneration?: number };
@@ -27,8 +26,8 @@ const pinnedDegradeWarned = new Set<string>();
 /** Read only dispatch-time provenance retained by auth materialization, never recapture at arrival. */
 export function codexFailureWindowOutcomeMeta(
   context: CodexAuthContext,
-): Pick<CodexUpstreamOutcomeMeta, "failureWindowCredentialGeneration" | "mainFailureWindowDispatch"> {
-  if (context.kind === "pool") return { failureWindowCredentialGeneration: context.generation };
+): Pick<CodexUpstreamOutcomeMeta, "failureWindowCredentialGeneration" | "mainFailureWindowDispatch" | "rejection"> {
+  if (context.kind === "pool") return { failureWindowCredentialGeneration: context.generation, rejection: requestRejection(context) };
   return context.kind === "main-pool" ? { mainFailureWindowDispatch: context.mainQuotaDispatch ?? null } : {};
 }
 
@@ -43,7 +42,7 @@ export function noteCodexFailureWindowOutcome(
   appendSample(config, accountId, failed, now, generation);
 }
 
-export function codexFailureWindowEnabled(config: OcxConfig): boolean {
+function codexFailureWindowEnabled(config: OcxConfig): boolean {
   return config.codexFailureWindow !== false;
 }
 
@@ -93,6 +92,14 @@ function recompute(
     state.healthySince = undefined;
     return;
   }
+  // A quiet account cannot build a 20-sample recovery window while it is excluded
+  // from new placements. Once all failure evidence ages out, let normal admission
+  // decide again. Quota and consecutive-failure state have separate owners.
+  if (samples < CODEX_SLIDING_FAILURE_MIN_SAMPLES && failed === 0) {
+    state.degraded = false;
+    state.healthySince = undefined;
+    return;
+  }
   if (!recovering) {
     state.healthySince = undefined;
     return;
@@ -104,7 +111,6 @@ function recompute(
   }
 }
 
-/** Record one terminal success or transient fault. Quota and caller errors are not samples. */
 export function noteCodexFailureWindowSample(
   config: OcxConfig,
   accountId: string,

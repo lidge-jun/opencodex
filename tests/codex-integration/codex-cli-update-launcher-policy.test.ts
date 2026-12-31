@@ -49,13 +49,15 @@ describe("Codex CLI updater launcher policy", () => {
     // clauses. The boot probe is npm's transactional layout (stage/swap/backup) and pnpm
     // rolls back through its own global path, so the condition list grows; what must not
     // change is that this namespace is excluded from it.
-    const probeCall = source.indexOf("const probe = bootRestoreProbe(");
+    const probeCall = source.indexOf("&& !recoverBeforeLaunch()");
     expect(probeCall).toBeGreaterThan(0);
     const guard = source.slice(source.lastIndexOf("if (", probeCall), probeCall);
     expect(guard).toContain("!codexCliUpdateInspection");
-    expect(guard).toContain("isNodeModulesInstall()");
-    expect(source).toContain("const bunRuntime = resolveBun({ allowInstall: !passiveSync && !orchestratedUpdate && !passiveCapabilities && !codexCliUpdateInspection, allowMissing: orchestratedUpdate || passiveSync });");
-    // A missing bundle makes installJs nullable; allowInstall still gates its execution.
+    expect(guard).toContain("recoversUpdates");
+    expect(source).toContain('const recoversUpdates = installMethod === "npm" && isNodeModulesInstall() && !isBunGlobalInstall();');
+    expect(source.match(/recoverBeforeLaunch\((?:true)?\)/g)).toHaveLength(3);
+    expect(source).toContain('desktopPlan.kind === "handoff" && recoversUpdates && !passiveDiscovery && !recoverBeforeLaunch(true)');
+    expect(source).toContain("const bunRuntime = resolveBun({ allowInstall: !passiveSync && !orchestratedUpdate && !passiveDiscovery && !codexCliUpdateInspection, allowMissing: orchestratedUpdate || passiveSync });");
     expect(source).toContain(
       'if (allowInstall && installJs && existsSync(installJs)) {\n    const r = probeSpawnSync(process.execPath, [installJs], { stdio: "inherit" });',
     );

@@ -62,7 +62,7 @@ impl IdleStdoutMonitor {
         mut config_options: Value,
     ) -> Self {
         let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
-        let handle = tokio::spawn(async move {
+        let drain = async move {
             let mut decoder = NdjsonLineDecoder::with_initial_tail(leftover_tail, true);
             let mut poisoned = false;
 
@@ -155,7 +155,12 @@ impl IdleStdoutMonitor {
                 config_options,
                 poisoned: true,
             }
-        });
+        };
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "IdleStdoutMonitor owns the handle and stop channel"
+        )]
+        let handle = tokio::spawn(drain);
 
         Self {
             stop_tx: Some(stop_tx),
@@ -278,9 +283,7 @@ async fn apply_idle_frame(
 }
 
 /// Wait for an in-progress reclaim to settle and return its final outcome.
-pub async fn wait_reclaim(
-    rx: &mut watch::Receiver<Option<ReclaimOutcome>>,
-) -> ReclaimOutcome {
+pub async fn wait_reclaim(rx: &mut watch::Receiver<Option<ReclaimOutcome>>) -> ReclaimOutcome {
     if let Some(outcome) = *rx.borrow() {
         return outcome;
     }

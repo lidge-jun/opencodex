@@ -41,7 +41,7 @@ both — including `stallTimeoutSec: 0`, the operator's off switch, which disabl
 public upstreams too. A disabled budget resolves to `0`, and the watchdog kill is gated on budget
 `> 0`, so a `0` never mis-arms a kill on the first beat; keep-alives keep flowing regardless, so a
 silent-but-healthy local model (CPU-bound thinking or a long time-to-first-token) stays connected.
-Adapter-yielded `{ type: "heartbeat" }` events DO reset the watchdog.
+Adapter-yielded `{ type: "heartbeat" }` events reset the watchdog, including OpenAI Chat SSE comments. Comments alone still fail the terminal checks at EOF.
 During an opted-in standalone Devin stated-reset wait, `src/adapters/devin/cloud-direct/stated-reset-retry.ts`
 emits a safe adapter heartbeat immediately and schedules the next ones at intervals no greater than
 500 ms, below the shortest positive
@@ -129,7 +129,7 @@ stall. Buffered initial and locally marked continuation timeouts return HTTP 504
 recovery and continuation timeouts emit `upstream_stall_timeout` and retain 504 terminal classification.
 Provider-supplied codes cannot mint the local marker; caller cancellation retains 499. Normal completion does not abort a shared request.
 
-Regression coverage lives in `tests/lib/abort-idle-deadline.test.ts` and `tests/server/terminal-guard-server.test.ts`.
+Regression coverage lives in tests/lib/abort-idle-deadline.test.ts and tests/server/terminal-guard-server.test.ts.
 
 ### Pre-stream provider input overflow
 
@@ -276,7 +276,7 @@ classification with the selected Response through body wrappers; failed combo at
 authorize the winning response's calls. Hosted xAI search therefore creates no client-result wait.
 Each admitted ordinary turn starts a fresh returned-result deduplication scope after settling prior
 results, even if its upstream omits `response.created`. Native control keeps same-response echo
-suppression. `tests/responses/ws-capacity-tool-ownership.test.ts` covers these ownership boundaries.
+suppression. tests/responses/ws-capacity-tool-ownership.test.ts covers these ownership boundaries.
 
 The victim is marked closing before sending close code 1001 with reason
 `Idle Responses connection reclaimed`. Only its ordinary close callback releases the
@@ -301,7 +301,7 @@ sentinel, and live probes (2026-08-07) confirm the stream closes on the terminal
 terminal-output boundary (`src/server/relay.ts`) cuts the stream at that event and synthesizes
 `[DONE]` itself, so DeepSeek streams live again; the registry knob remains as a one-line
 rollback for upstreams that regress, kept suite-reachable by a synthetic-registry fixture in
-`tests/providers/deepseek-inbound-wire.test.ts`.
+tests/providers/deepseek-inbound-wire.test.ts.
 Synthesized output is capped at 10,000 items across HTTP and WebSocket reframing. HTTP frames are
 encoded incrementally, so bounded upstream JSON cannot expand into an unbounded event array or SSE string.
 
@@ -321,7 +321,7 @@ the bridge suppresses an intercepted `web_search` lifecycle, so a complete call 
 closes would otherwise leave the grace timer unarmed and the turn stalled. The same wrap applies
 to every continuation leg the bridge's `send` returns — each leg gets its own grace window on the
 shared abort controller — so a terminal-less continuation cannot stall the bridged turn either.
-`tests/web-search/web-search-passthrough-bridge.test.ts` drives both legs through `handleResponses`
+tests/web-search/web-search-passthrough-bridge.test.ts drives both legs through `handleResponses`
 with an injected scheduler and proves search execution, continuation dispatch, and final terminal.
 
 `ws-bridge.ts` preserves upstream `failed` and `incomplete` status values in the final WebSocket
@@ -479,7 +479,7 @@ bytes, 1,024 function identities / 256 KiB identity bytes, 128 response IDs and 
 32 MiB replay journal. An on-wire injection has an absolute 90-second acknowledgement
 deadline independent of incoming output; saved-tool-result waits use 30 minutes.
 Existing socket/SSE frame limits and the active-response stall deadline also apply.
-`tests/responses/ws-native-injection.test.ts` exercises the real handler, captured
+tests/responses/ws-native-injection.test.ts exercises the real handler, captured
 auth, dispatch, relay, replay and synthetic failure paths. It is not live backend
 or Codex App/CLI compatibility certification.
 
@@ -511,7 +511,7 @@ agent messages or provenance. Shared IDs must preserve content and relative orde
 a contradiction fails rather than silently choosing one transcript. Continuation
 bodies are copied before retention; accepted results alone enter replay history.
 The wire relay does not synthesize or modify server-owned events or approvals.
-`tests/responses/ws-native-result-continuations.test.ts` covers those contracts,
+tests/responses/ws-native-result-continuations.test.ts covers those contracts,
 including false approval decisions, typed identity, content order, unsupported
 injection batches, sparse terminals and explicit mode transitions. No test asserts
 that a live subscription backend accepts these optional execution modes.
@@ -548,7 +548,7 @@ terminal. Completed parents can be remembered; failed/incomplete parent output
 stays private until a validated successor commits the prefix. Merged output is
 charged against the unchanged 32 MiB serialized history budget. The existing
 body-persistence eligibility and accepted-only steering commit rules still apply.
-`tests/responses/ws-steering-stability.test.ts` binds these deadline and replay
+tests/responses/ws-steering-stability.test.ts binds these deadline and replay
 contracts to deterministic clocks and a synthetic real-handler continuation test.
 `src/server/responses/native-response-json.ts` owns content comparison and
 [bounded output identity](inventory.md#native-output-identity) without importing either control owner.
@@ -591,7 +591,7 @@ synthetic requests plus resulting continuations, each bounded to 120 seconds,
 5,000 events and 2 MiB received bytes. It can consume model usage and is not a
 Codex App/CLI UI certification. The fixture suite also exercises real loopback sockets.
 
-`tests/responses/ws-steering-completion.test.ts` and `ws-steering-smoke.test.ts`
+tests/responses/ws-steering-completion.test.ts and `ws-steering-smoke.test.ts`
 cover effective wire settings, immutable-route refusals, policy preservation,
 independent API credentials, unavailable-mode diagnostics and safe probe outcomes.
 

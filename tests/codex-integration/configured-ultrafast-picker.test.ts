@@ -29,7 +29,6 @@ function hinted(config = provider(), model: CatalogModel = { provider: "gateway"
   return applyProviderConfigHints("gateway", config, model);
 }
 
-/** Build ordinary routed rows through the same observed-state builder used by both writers. */
 function build(models: CatalogModel[] = [hinted()]): RawEntry[] {
   return buildCatalogEntriesFromObservedState({
     template: null, gptSlugs: [], goModels: models, wsEnabled: false,
@@ -38,7 +37,6 @@ function build(models: CatalogModel[] = [hinted()]): RawEntry[] {
   });
 }
 
-/** Merge detached observations with explicit captured declarations and the operator opt-in. */
 function merge(old: RawEntry[] = [], extra: Partial<ObservedCatalogMergeInput> = {}): RawEntry[] {
   return mergeCatalogEntriesFromObservedState({
     catalogModels: old, routedEntries: build(), baselineCatalogModels: [], baseline: new Map(), featured: [],
@@ -64,8 +62,6 @@ describe("configured Ultra Fast in the native Codex speed picker", () => {
       .toEqual({ kind: "set", value: "ultrafast" });
   });
 
-  // Codex CLI turns a tier name into a slash command and T3 Code matches the label "Ultrafast":
-  // "Ultra Fast" became `/ultra fast`, which Codex splits on the space and cannot run (#9100).
   test("a configured tier carries the native Ultrafast name", () => {
     const tier = merge()[0]!.service_tiers.find((t: { id: string }) => t.id === "ultrafast");
     expect(tier.name).toBe(NATIVE_ULTRAFAST_SERVICE_TIER.name);
@@ -123,7 +119,6 @@ describe("configured Ultra Fast in the native Codex speed picker", () => {
     const retained = merge(operator, { configuredUltraFastSlugs: new Set() })[0]!;
     expect(retained.service_tiers.at(-1).name).toBe("My tier");
     expect(merge(operator, { configuredUltraFastSlugs: new Set(), ultraFastTier: false })[0]!.additional_speed_tiers).toEqual(["fast"]);
-    // Current configuration takes precedence, but never imports the old expensive default.
     expect(merge([{ ...operator[0], default_service_tier: "ultrafast" }])[0]!.default_service_tier).toBeNull();
   });
 

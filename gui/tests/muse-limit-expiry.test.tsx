@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { clearClientResourceStoresForTests } from "../src/client-resource";
@@ -7,8 +8,7 @@ import QuotaSummaryBar from "../src/components/quota-summary-bar/QuotaSummaryBar
 import { LanguageProvider } from "../src/i18n/provider";
 import { PassiveKeyLimitCache } from "../../src/providers/quota/passive-key-limits";
 
-const globals = ["document", "window", "navigator", "fetch", "requestAnimationFrame", "cancelAnimationFrame", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previousGlobals: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness;
 let testWindow: Window;
 let root: Root | undefined;
 let now: number;
@@ -19,17 +19,10 @@ let restorePolling: () => void;
 
 beforeEach(() => {
   clearClientResourceStoresForTests();
-  previousGlobals = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)])) as typeof previousGlobals;
-  testWindow = new Window({ url: "http://localhost/" });
-  Object.defineProperty(testWindow.navigator, "language", { configurable: true, value: "en-US" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-    requestAnimationFrame: { configurable: true, value: () => 0 },
-    cancelAnimationFrame: { configurable: true, value: () => {} },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-  });
+  dom = installDom({ navigatorLanguage: "en-US", omit: ["localStorage"], saveGlobals: ["fetch", "requestAnimationFrame", "cancelAnimationFrame"] });
+  testWindow = dom.window;
+  dom.setGlobal("requestAnimationFrame", () => 0);
+  dom.setGlobal("cancelAnimationFrame", () => {});
   now = Date.parse("2026-10-28T00:00:00Z");
   nextTimer = 0;
   timers.clear();
@@ -44,21 +37,31 @@ beforeEach(() => {
   testWindow.clearTimeout = (id: number) => { timers.delete(id); };
   testWindow.setInterval = ((run: () => void, delay: number) => schedule(run, delay, delay)) as typeof testWindow.setInterval;
   testWindow.clearInterval = (id: number) => { timers.delete(id); };
-  // The resource store polls through global timers; the countdown uses window timers.
   const polling = spyOn(globalThis, "setInterval").mockImplementation(testWindow.setInterval as never);
   const clearPolling = spyOn(globalThis, "clearInterval").mockImplementation(testWindow.clearInterval as never);
   restorePolling = () => { polling.mockRestore(); clearPolling.mockRestore(); };
 });
 
 afterEach(async () => {
-  await act(async () => { root?.unmount(); });
-  root = undefined;
-  clearClientResourceStoresForTests();
-  restorePolling();
-  restoreClock();
-  timers.clear();
-  await testWindow.happyDOM.close();
-  for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, value: previousGlobals[key] });
+  try {
+    await dom.unmount(root);
+  } finally {
+    root = undefined;
+    try {
+      clearClientResourceStoresForTests();
+    } finally {
+      try {
+        restorePolling();
+      } finally {
+        try {
+          restoreClock();
+        } finally {
+          timers.clear();
+          await dom.teardown();
+        }
+      }
+    }
+  }
 });
 
 /** Advance scheduled callbacks in order, with React commits between timer turns. */
@@ -117,14 +120,16 @@ test("passive key and model readings remain separate from Mistral budgets and go
   ]);
   const chips = () => [...view.host.querySelectorAll('a[href="#providers?provider=mistral&tab=accounts"]')];
   expect(chips()).toHaveLength(3);
-  expect(chips()[0]?.textContent).toContain("API budget: 10%");
+  expect(chips()[0]?.textContent).toContain("API budget: 90% left");
   expect(chips()[1]?.textContent).toContain("model-a");
   expect(chips()[1]?.textContent).toContain("4 / 10");
   expect(chips()[2]?.textContent).toContain("model-b");
   expect(view.host.textContent).not.toContain("account-a");
   await act(async () => { chips()[1]!.dispatchEvent(new testWindow.PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" }) as unknown as Event); });
   expect(view.host.textContent).toContain("Observed 2m ago");
-  expect(view.host.textContent).toContain("Unknown / 200");
+  expect(view.host.textContent).toContain("Limit 200");
+  expect(chips()[1]?.querySelectorAll(".quota-summary-pct")[1]?.hasAttribute("title")).toBe(false);
+  expect(view.host.querySelector(".quota-summary-table--passive")?.textContent).toContain("Limit 200");
   expect(view.host.textContent).toContain("Resets");
   await advance(5_000);
   expect(view.polls()).toBe(1);
@@ -158,18 +163,47 @@ test("Groq daily request and minute token windows retain their distinct periods"
   expect(chip?.textContent).toContain("6 / 20");
 });
 
-test("the quota strip renders unknown families from passive cache with their observation time", async () => {
+test("an OpenAI API response with no rate-limit counts leaves no empty quota bar", async () => {
+  const cache = new PassiveKeyLimitCache({ retentionMs: 120_000 });
+  const identity = { home: "gui-home", owner: "gui-fixture", provider: "openai" as const, model: "model" };
+  cache.record(identity, new Headers(), now, 1, 200);
+  const windows = cache.get(identity, now);
+  expect(windows.map(window => window.dimension)).toEqual(["requests", "tokens"]);
+  const view = await mount("", 0, [], [{ provider: "openai-apikey", keyId: "opaque", model: "model", windows }], true);
+  expect(view.host.querySelector(".quota-summary-bar")).toBeNull();
+});
+
+test("unmeasured readings neither renumber other keys nor mask subsequent counts", async () => {
+  const resetOnly = { dimension: "requests", observedAt: now, stale: false, resetAt: now + 60_000 };
+  const row = { provider: "openai-apikey", keyId: "key-b", model: "example" };
+  const view = await mount("meta-muse:usage-frame", 42, [], [
+    { ...row, keyId: "key-a", windows: [resetOnly] },
+    { ...row, windows: [resetOnly] },
+    { ...row, windows: [resetOnly, { ...resetOnly, remaining: 0, limit: 5 }] },
+  ]);
+  expect(view.openai()?.textContent).toContain("80% left");
+  const chips = [...view.host.querySelectorAll('a[href="#providers?provider=openai-apikey&tab=accounts"]')];
+  expect(chips).toHaveLength(1);
+  expect(chips[0]?.textContent).toContain("Observed key 2 · example");
+  expect(chips[0]?.textContent).toContain("0 / 5");
+  expect(chips[0]?.querySelector(".quota-summary-pct")?.getAttribute("title")).toBe("Remaining / limit");
+});
+
+test("the quota strip preserves zero and observation time but omits unmeasured dimensions", async () => {
   const cache = new PassiveKeyLimitCache({ retentionMs: 120_000 });
   const identity = { home: "gui-home", owner: "gui-fixture", provider: "mistral" as const, model: "model" };
   cache.record(identity, new Headers({ "x-ratelimit-remaining-req-minute": "0" }), now - 60_000, 1, 200);
   const view = await mount("", 0, [], [{ provider: "mistral", keyId: "opaque", model: "model", windows: cache.get(identity, now) }], true);
   const chip = view.host.querySelector('a[href="#providers?provider=mistral&tab=accounts"]');
-  expect(chip?.textContent).toContain("0 / Unknown");
-  expect(chip?.textContent?.match(/Unknown \/ Unknown/g)).toHaveLength(2);
+  expect(chip?.textContent).toContain("0 left");
+  expect(chip?.textContent).not.toContain("Unknown");
+  expect(chip?.querySelector(".quota-summary-pct .sr-only")).toBeNull();
   expect(chip?.textContent).toContain("minute");
-  expect(chip?.textContent).toContain("month");
+  expect(chip?.textContent).not.toContain("month");
   await act(async () => { chip!.dispatchEvent(new testWindow.PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" }) as unknown as Event); });
   expect(view.host.textContent).toContain("Observed 1m ago");
+  expect(view.host.querySelectorAll(".quota-summary-table--passive tr")).toHaveLength(1);
+  expect(view.host.textContent).not.toContain("Unknown");
   expect(view.host.textContent).not.toContain("Resets");
 });
 
@@ -181,8 +215,9 @@ test("malformed passive readings do not render or invent counts", async () => {
       { dimension: "requests", observedAt: now, remaining: -1, limit: "10", stale: false },
     ] },
   ]);
-  expect(view.host.querySelectorAll('a[href="#providers?provider=mistral&tab=accounts"]')).toHaveLength(1);
-  expect(view.host.textContent).toContain("Unknown / Unknown");
+  expect(view.host.querySelectorAll('a[href="#providers?provider=mistral&tab=accounts"]')).toHaveLength(0);
+  expect(view.openai()?.textContent).toContain("80% left");
+  expect(view.host.textContent).not.toContain("Unknown / Unknown");
   expect(view.host.textContent).not.toContain("-1");
 });
 
@@ -196,9 +231,9 @@ test("Mistral header shows both named budgets and the critical Vibe severity", a
   }]);
   const chip = view.host.querySelector('a[href="#providers?provider=mistral&tab=accounts"]');
   expect(chip?.textContent).toContain("API budget");
-  expect(chip?.textContent).toContain("10%");
+  expect(chip?.textContent).toContain("90% left");
   expect(chip?.textContent).toContain("Vibe budget");
-  expect(chip?.textContent).toContain("95%");
+  expect(chip?.textContent).toContain("5% left");
   expect(chip?.closest("li")?.className).toContain("critical");
   expect(chip?.querySelector(".quota-summary-pct--normal")?.textContent).toContain("API budget");
   expect(chip?.querySelector(".quota-summary-pct--critical")?.textContent).toContain("Vibe budget");
@@ -212,35 +247,35 @@ test("Mistral header retains unknown budgets alongside measured budgets", async 
   }]);
   const chip = view.host.querySelector('a[href="#providers?provider=custom-mistral&tab=accounts"]');
   expect(chip?.textContent).toContain("API budget: -");
-  expect(chip?.textContent).toContain("Vibe budget: 20%");
+  expect(chip?.textContent).toContain("Vibe budget: 80% left");
 });
 
 test("the observed Muse row expires at reset without a successful poll and stays absent after a failed poll", async () => {
   const view = await mount("meta-muse:rate-limit-observation");
-  expect(view.muse()?.textContent).toContain("100%");
+  expect(view.muse()?.textContent).toContain("0% left");
   expect(view.muse()?.textContent).toContain("00:00:05");
   await advance(4_999);
   expect(view.muse()?.textContent).toContain("00:00:01");
   expect(view.polls()).toBe(1);
   await advance(1);
   expect(view.muse()).toBeNull();
-  expect(view.openai()?.textContent).toContain("20%");
+  expect(view.openai()?.textContent).toContain("80% left");
   expect(view.polls()).toBe(1);
   await advance(55_000);
   expect(view.polls()).toBe(2);
   expect(view.host.querySelector(".quota-summary-updated--stale")).not.toBeNull();
   expect(view.muse()).toBeNull();
-  expect(view.openai()?.textContent).toContain("20%");
+  expect(view.openai()?.textContent).toContain("80% left");
 });
 
 test("a native Muse report stays visible after its reset and a failed poll", async () => {
   const view = await mount("meta-muse:usage-frame", 42);
   await advance(5_000);
   expect(view.polls()).toBe(1);
-  expect(view.muse()?.textContent).toContain("42%");
+  expect(view.muse()?.textContent).toContain("58% left");
   expect(view.muse()?.textContent).toContain("00:00:00");
   await advance(55_000);
   expect(view.polls()).toBe(2);
   expect(view.host.querySelector(".quota-summary-updated--stale")).not.toBeNull();
-  expect(view.muse()?.textContent).toContain("42%");
+  expect(view.muse()?.textContent).toContain("58% left");
 });

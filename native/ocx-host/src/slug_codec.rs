@@ -69,9 +69,15 @@ mod tests {
     fn decodes_by_exact_lookup_only() {
         let known = ["org/model", "plain"];
         let k = known.iter().copied();
-        assert_eq!(decode_routed_model_id("org-model", k.clone()).unwrap(), "org/model");
+        assert_eq!(
+            decode_routed_model_id("org-model", k.clone()).unwrap(),
+            "org/model"
+        );
         // A raw full-slash selector keeps working.
-        assert_eq!(decode_routed_model_id("org/model", k.clone()).unwrap(), "org/model");
+        assert_eq!(
+            decode_routed_model_id("org/model", k.clone()).unwrap(),
+            "org/model"
+        );
         assert_eq!(decode_routed_model_id("plain", k.clone()).unwrap(), "plain");
         // Unknown ids pass through for an honest upstream error; no blind '-' -> '/'.
         assert_eq!(decode_routed_model_id("x-y", k).unwrap(), "x-y");
@@ -81,4 +87,3 @@ mod tests {
         assert!(decode_routed_model_id("a/b", ambiguous.iter().copied()).is_err());
     }
 }
-

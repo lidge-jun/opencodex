@@ -1,10 +1,11 @@
+import { heapStats } from 'bun:jsc';
 import { createTurnReplayState, runInTurnReplayScope } from '../../src/lib/turn-replay-gate';
 import { TurnReplaySealedError } from '../../src/server/responses/send-admission';
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { REPLAY_REFUSAL_MESSAGE, setReplayRefusalRetryable, UPSTREAM_RESET_REPLAY_REFUSED_CODE } from '../../src/lib/upstream-retry';
 import { codexWsUpstreamFetch } from '../../src/server/responses/ws-upstream';
 import { codexWsPool } from '../../src/server/responses/codex-ws-pool';
-import { providerFetch } from '../../src/server/responses/fetch-helpers';
+import { providerFetch } from '../../src/server/responses/provider-fetch';
 import { setCodexWsIncrementalUpload } from '../../src/server/responses/codex-ws-incremental';
 import { setCodexWsReuseAcrossTurns } from '../../src/config/codex-ws-reuse-setting';
 
@@ -14,6 +15,8 @@ const initial = [message('user', 'retained private history '.repeat(100))];
 const answer = message('assistant', 'answer');
 const follow = [...initial, answer, message('user', 'next')];
 const missing = { type: 'error', error: { type: 'invalid_request_error', code: 'previous_response_not_found', message: 'expired' } };
+const unsupported = { type: 'error', status: 400, error: { type: 'invalid_request_error',
+  code: 'unsupported_persisted_item_context', param: 'previous_response_id', message: 'unsupported fixture context' } };
 const original = globalThis.WebSocket;
 const proxyKeys = ['HTTPS_PROXY', 'https_proxy', 'ALL_PROXY', 'all_proxy', 'NO_PROXY', 'no_proxy'];
 let saved: Record<string, string | undefined>;
@@ -55,15 +58,42 @@ afterEach(() => {
   for (const key of proxyKeys) { if (saved[key] === undefined) delete process.env[key]; else process.env[key] = saved[key]; }
 });
 const fallback = (async () => { throw new Error('unexpected HTTP fallback'); }) as typeof fetch;
-function run(input = follow, caller = 'principal:alice', extra: Record<string, unknown> = {},
-  dispatch?: (body?: BodyInit | null) => void, signal?: AbortSignal, http = fallback, guard?: () => void, pace?: () => Promise<void>) {
-  return codexWsUpstreamFetch(url, { method: 'POST', signal,
+const init = (input: unknown[], extra: Record<string, unknown> = {}) => ({ method: 'POST',
     headers: { authorization: 'Bearer fixture', 'chatgpt-account-id': 'fixture', 'thread-id': 'thread' },
     body: JSON.stringify({ model: 'fixture-model', stream: true, store: false,
-      client_metadata: { thread_id: 'thread', turn_id: 'turn' }, input, ...extra }) },
+      client_metadata: { thread_id: 'thread', turn_id: 'turn' }, input, ...extra }) });
+function run(input = follow, caller = 'principal:alice', extra: Record<string, unknown> = {},
+  dispatch?: (body?: BodyInit | null) => void, signal?: AbortSignal, http = fallback, guard?: () => void, pace?: () => Promise<void>) {
+  return codexWsUpstreamFetch(url, { ...init(input, extra), signal },
   http, '1.4.4', undefined, guard, undefined, pace, dispatch, undefined, undefined, undefined, caller);
 }
 async function seed(input = initial) { expect(await (await run(input)).text()).toContain('response.completed'); }
+
+test('a committed image delta releases its full recovery payload before completion', async () => {
+  const size = 10 * 1024 ** 2;
+  const next = message('user', 'follow');
+  const fetcher = providerFetch({ adapter: 'openai-responses', baseUrl: 'https://chatgpt.com/backend-api/codex' },
+    '1.5.0', { codexWsCaller: 'principal:alice' });
+  const request = (...tail: unknown[]) => fetcher(url, init([
+    { role: 'user', content: [{ type: 'input_image', image_url: 'data:image/png;base64,' + 'A'.repeat(size) }] }, ...tail,
+  ]));
+  expect(await (await request()).text()).toContain('response.completed');
+  const socket = Socket.all[0]!;
+  socket.frames.length = socket.texts.length = 0;
+  const live = async () => { await Bun.sleep(0); Bun.gc(true); return heapStats().extraMemorySize; };
+  await live();
+  const before = await live();
+  respond = s => s.emit({ type: 'response.created', response: { id: 'delta' } });
+  const response = await request(answer, next);
+  expect(socket.frames[0].input).toEqual([next]);
+  await live();
+  expect(await live() - before).toBeLessThan(size / 2);
+  socket.emit({ type: 'response.completed', response: { id: 'delta', status: 'completed', output: [answer] } });
+  expect(await response.text()).toContain('response.completed');
+  respond = s => s.complete();
+  expect(await (await request(answer, next, answer, message('user', 'again'))).text()).toContain('response.completed');
+  expect(socket.frames[1].previous_response_id).toBe('delta');
+});
 
 test('a proxy delta cache miss resends the exact full create once and seeds its completed history', async () => {
   await seed(); let dispatches = 0; let guards = 0;
@@ -85,7 +115,6 @@ test('the physical-send callback reports the delta and then the full recovery fr
   expect(await (await run(follow, 'principal:alice', {}, body => reported.push(body))).text()).toContain('response.completed');
   const texts = Socket.all[0]!.texts;
   expect(texts).toHaveLength(3);
-  // The replay guard judges exactly what physically left: the delta first, then the full create.
   expect(reported).toEqual([texts[1], texts[2]]);
   expect(JSON.parse(reported[0] as string).previous_response_id).toBe('response-0-1');
   expect(JSON.parse(reported[1] as string)).toEqual({ ...Socket.all[0]!.frames[0], input: follow });
@@ -93,10 +122,6 @@ test('the physical-send callback reports the delta and then the full recovery fr
 
 test('providerFetch books a delta once and hands the recovery frame to its own observer (`#8453`)', async () => {
   const provider = { adapter: 'openai-responses', baseUrl: 'https://chatgpt.com/backend-api/codex' };
-  const init = (input: unknown[]) => ({ method: 'POST',
-    headers: { authorization: 'Bearer fixture', 'chatgpt-account-id': 'fixture', 'thread-id': 'thread' },
-    body: JSON.stringify({ model: 'fixture-model', stream: true, store: false,
-      client_metadata: { thread_id: 'thread', turn_id: 'turn' }, input }) });
   const initialBodies: (BodyInit | null | undefined)[] = [];
   const recoveryBodies: (BodyInit | null | undefined)[] = [];
   const wireSends: unknown[] = [];
@@ -117,15 +142,16 @@ test('providerFetch books a delta once and hands the recovery frame to its own o
   expect(JSON.parse(recoveryBodies[0] as string).previous_response_id).toBeUndefined();
 });
 
-test('a caller-supplied previous_response_id is surfaced without replay', async () => {
+test.each([missing, unsupported])('a caller-supplied previous_response_id is surfaced without replay (%j)', async error => {
+  respond = socket => socket.emit(error);
   const text = await (await run([message('user', 'explicit')], 'principal:alice', { previous_response_id: 'caller-owned' })).text();
-  expect(text).toContain('previous_response_not_found');
+  expect(text).toContain(error.error.code);
   expect(Socket.all.flatMap(socket => socket.frames)).toHaveLength(1);
 });
 
-test('recovery never loops when the full create is also refused', async () => {
-  await seed(); respond = socket => socket.emit(missing);
-  expect(await (await run()).text()).toContain('previous_response_not_found');
+test.each([missing, unsupported])('recovery never loops when the full create is also refused (%j)', async error => {
+  await seed(); respond = socket => socket.emit(error);
+  expect(await (await run()).text()).toContain(error.error.code);
   expect(Socket.all[0]!.frames).toHaveLength(3);
 });
 
@@ -151,6 +177,63 @@ test('a wrapped 400 cache miss recovers without projecting the intermediate refu
   expect(response.status).toBe(200);
   expect(await response.text()).toContain('response.completed');
   expect(Socket.all[0]!.frames).toHaveLength(3);
+});
+
+test('an unsupported persisted continuation resends the retained create and seeds the next delta', async () => {
+  await seed();
+  respond = (socket, frame) => frame.previous_response_id ? socket.emit(unsupported) : socket.complete();
+  let dispatches = 0;
+  let pacingChecks = 0;
+  const res = await run(follow, 'principal:alice', {}, () => dispatches++, undefined, fallback,
+    undefined, async () => { pacingChecks++; });
+  expect(res.status).toBe(200);
+  expect(await res.text()).toContain('response.completed');
+  expect(Socket.all).toHaveLength(1);
+  const frames = Socket.all[0]!.frames;
+  expect(frames).toHaveLength(3);
+  expect(frames[1].previous_response_id).toBe('response-0-1');
+  expect(frames[1].input).toEqual([follow[2]]);
+  expect(frames[2]).toEqual({ ...frames[0], input: follow });
+  expect({ dispatches, pacingChecks }).toEqual({ dispatches: 2, pacingChecks: 1 });
+  respond = socket => socket.complete();
+  await (await run([...follow, answer, message('user', 'third')])).text();
+  expect(frames[3].previous_response_id).toBe('response-0-3');
+});
+
+test.each([
+  { status: 500 },
+  { status: 400, status_code: 400 },
+  { error: { ...unsupported.error, param: 'input' } },
+  { error: { ...unsupported.error, type: 'server_error' } },
+  { code: 'server_is_overloaded' },
+  { output: [{ type: 'message', role: 'assistant' }] },
+])('a different error envelope cannot authorize persisted-context recovery (%j)', async change => {
+  await seed();
+  respond = socket => socket.emit({ ...unsupported, ...change });
+  await (await run()).text();
+  expect(Socket.all[0]!.frames).toHaveLength(2);
+});
+
+test('a denied recovery permit preserves the upstream persisted-context refusal', async () => {
+  await seed();
+  respond = socket => socket.emit(unsupported);
+  let checks = 0;
+  const fetcher = providerFetch({ adapter: 'openai-responses', baseUrl: 'https://chatgpt.com/backend-api/codex' } as never,
+    '1.4.4', { codexWsCaller: 'principal:alice', captureCodexWsRecovery: () => async () => { checks++; return false; } });
+  const response = await fetcher(url, init(follow));
+  expect(response.status).toBe(400);
+  expect((await response.json()).error).toMatchObject(unsupported.error);
+  expect(checks).toBe(1);
+  expect(Socket.all.flatMap(socket => socket.frames)).toHaveLength(2);
+});
+
+test('an unsupported persisted continuation with an explicit veto never resends', async () => {
+  await seed();
+  respond = socket => socket.emit({ ...unsupported, headers: { 'x-should-retry': 'false' } });
+  const response = await run();
+  expect(response.headers.get('x-should-retry')).toBe('false');
+  expect((await response.json()).error.code).toBe('upstream_response_refused');
+  expect(Socket.all[0]!.frames).toHaveLength(2);
 });
 
 test('client cancellation after a delta send cannot authorize recovery', async () => {
@@ -182,9 +265,9 @@ test('another admitted caller cannot inherit a recovered prefix', async () => {
   expect(Socket.all[1]!.frames[0].input).toEqual([...follow, answer, message('user', 'bob')]);
 });
 
-test('a miss after response output commitment cannot resend the create', async () => {
-  await seed(); respond = socket => { socket.emit({ type: 'response.created', response: { id: 'started' } }); socket.emit(missing); };
-  expect(await (await run()).text()).toContain('previous_response_not_found');
+test.each([missing, unsupported])('a refusal after response output commitment cannot resend the create (%j)', async error => {
+  await seed(); respond = socket => { socket.emit({ type: 'response.created', response: { id: 'started' } }); socket.emit(error); };
+  expect(await (await run()).text()).toContain(error.error.code);
   expect(Socket.all[0]!.frames).toHaveLength(2);
 });
 

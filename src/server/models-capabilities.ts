@@ -1,31 +1,11 @@
 import { grokDefaultReasoningEffort } from "../grok/effort";
 import type { CursorEffortTable } from "../integrations/cursor-effort-table";
 
-/**
- * Extended capability advertisement for the OpenAI-shape `GET /v1/models` list.
- *
- * Cursor's local-agent runtime (the "Private Inference" build, `localMode=true`) enables its
- * reasoning-effort control only when at least one row in `data[]` carries `api_types` naming an
- * API family it can speak, optionally with a `capabilities` object. Plain OpenAI clients, Grok
- * Build, and the Codex catalog branch ignore both keys. Every OpenCodex route serves Chat
- * Completions, Responses and Anthropic Messages, streams, and accepts tool calls, so those are
- * constants; context length and vision come from catalog data when known and are omitted
- * otherwise, matching Cursor's optional-field schema.
- *
- * Top-level capacity metrics (`context_window`, `context_length`, `max_output_tokens`) are
- * mirrored directly on each model row for external client discovery (e.g. pi-ai, DSH,
- * LibreChat) that inspects flat properties rather than Cursor's nested `capabilities.*` shape.
- * A row that gains a nested capacity value must gain the top-level mirror in the same change.
- */
+/** Extended capability advertisement for the OpenAI-shape `GET /v1/models` list. */
 
-// Grok Build discovers models through this endpoint, and its model picker only
-// enables /effort for entries that advertise the reasoning ladder in the Grok model
-// catalog shape (supports_reasoning_effort + reasoning_efforts[]). The Codex catalog
-// branch already carries the same ladders, so mirror them here — native rows
-// from the upstream snapshot, routed rows from the configured provider tiers. The
-// default uses the same canonical fallback as the Codex catalog resolver
-// (configured default, then medium, then high, then the first tier). Extra fields
-// are ignored by plain OpenAI clients.
+// Grok Build discovers models through this endpoint, and its model picker only enables /effort for
+// entries that advertise the reasoning ladder in the Grok model catalog shape
+// (supports_reasoning_effort + reasoning_efforts[]).
 const grokEffortOption = (value: string, isDefault: boolean) => ({
   value,
   label: `${value[0].toUpperCase()}${value.slice(1)} Effort`,
@@ -46,20 +26,8 @@ export function grokEffortFields(efforts: string[], configuredDefault?: string) 
  * when NO OpenAI-family type (`chat_completions`/`responses`/`openai_chat`/`openai_responses`)
  * is present. Keep at least one OpenAI-family entry; a unit test guards this.
  */
-export const OPENCODEX_MODEL_API_TYPES: readonly string[] = Object.freeze(["chat_completions", "responses", "anthropic_messages"]);
+const OPENCODEX_MODEL_API_TYPES: readonly string[] = Object.freeze(["chat_completions", "responses", "anthropic_messages"]);
 
-export const OPENAI_FAMILY_API_TYPES: ReadonlySet<string> = new Set(["chat_completions", "responses", "openai_chat", "openai_responses"]);
-
-/**
- * The reasoning-effort ladder Cursor's local-agent runtime attaches to a model, keyed by the
- * model id after its last `/`. Cursor decides this from its own table rather than from the
- * gateway's `reasoning_effort` list, so the dashboard can only PREDICT it; the values here
- * form the fallback mirror of the 3.18.25 table; the live table is read by
- * `src/integrations/cursor-effort-table.ts`. These values carry no Cursor behavior of their own.
- * Null means Cursor shows no Reasoning control for the id. Distinct from
- * `src/adapters/cursor/effort-map.ts`, which maps opencodex efforts onto Cursor's *backend*
- * tiers for the outbound provider; this is what Cursor's *local* picker renders.
- */
 const CURSOR_EFFORT_FAMILIES: ReadonlyArray<{ test: RegExp; ladder: readonly string[] }> = [
   { test: /^gpt-5[.-]6-(?:luna|sol|terra)$/u, ladder: ["low", "medium", "high", "xhigh"] },
   { test: /^gpt-5(?:\.\d+)?$/u, ladder: ["low", "medium", "high", "xhigh"] },
@@ -82,7 +50,7 @@ export function cursorEffortFamily(modelId: string): string[] | null {
   return null;
 }
 
-export interface CursorEffortPrediction {
+interface CursorEffortPrediction {
   ladder: string[] | null;
   source: "bundle" | "static";
   /** Bundle family id when one matched (e.g. "anthropic-opus-5"); null otherwise. */
@@ -90,7 +58,7 @@ export interface CursorEffortPrediction {
   outputCap?: number;
 }
 
-export function normalizeCursorPickerId(modelId: string): string {
+function normalizeCursorPickerId(modelId: string): string {
   let id = modelId.trim().toLowerCase();
   const slash = id.lastIndexOf("/");
   if (slash !== -1) id = id.slice(slash + 1);
@@ -133,25 +101,19 @@ export function predictCursorEffort(
   return { ladder: gated, source: "static", family: null };
 }
 
-export interface ModelCapabilityInput {
+interface ModelCapabilityInput {
   supportsReasoning?: boolean;
   supportsThinkingToggle?: boolean;
   supportsReasoningEffort?: boolean;
   defaultThinkingEnabled?: boolean;
   reasoningEfforts?: readonly string[];
   contextWindow?: number;
-  /**
-   * Larger opt-in window (Cursor "Max Mode"). When it exceeds contextWindow, the row advertises
-   * the long window as context_length and the default window as the long-context threshold,
-   * which makes Cursor's local runtime show a Context selector (default vs long, long marked
-   * as costing more).
-   */
   longContextWindow?: number;
   maxOutputTokens?: number;
   inputModalities?: readonly string[];
 }
 
-export interface ModelCapabilityFields {
+interface ModelCapabilityFields {
   api_types: readonly string[];
   capabilities: {
     context_length?: number;
@@ -181,11 +143,6 @@ export interface ModelCapabilityFields {
    * Mirrored top-level max output token limit for external/legacy client discovery.
    */
   max_output_tokens?: number;
-  /**
-   * Cursor reads the long-context threshold from `pricing.overrides[].min_prompt_tokens`. That
-   * key sits outside its validated capability schema, so it is the one place a threshold can
-   * be carried without failing row validation (`cost.long_context` is rejected by that schema).
-   */
   pricing?: { overrides: Array<{ min_prompt_tokens: number }> };
 }
 

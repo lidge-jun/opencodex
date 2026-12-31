@@ -184,9 +184,6 @@ test("a throwing mutation releases the lock and leaves writers available", () =>
 });
 
 test("an in-flight cross-process read does not turn a won mutation into a failed commit", async () => {
-  // A first acquisition writes the generation table, so COMMIT needs EXCLUSIVE. A reader that
-  // holds SHARED at that instant (a losing writer's BEGIN IMMEDIATE probes the file the same
-  // way) used to make COMMIT fail at once with SQLITE_BUSY, after the mutation had already run.
   const databasePath = join(testRoot, "config-mutation.sqlite");
   const readyPath = join(testRoot, "reader-holds-shared");
   const readerSource = `
@@ -515,21 +512,26 @@ test("management API maps config mutation lock contention to retryable 503", asy
       throw new Error(`${(error as Error).message}\nchild stderr: ${stderr}`);
     }
     const { handleManagementAPI } = await import("../../src/server/management-api");
-    const url = new URL("http://localhost/api/codex-auth/auto-switch");
-    const response = await handleManagementAPI(
-      new ManagementRequest(url, {
-        method: "PUT",
-        headers: managementHeaders({ "content-type": "application/json" }),
-        body: JSON.stringify({ threshold: 50 }),
-      }),
-      url,
-      config(),
-    );
-    expect(response?.status).toBe(503);
-    expect(await response!.json()).toMatchObject({
-      error: "Configuration is busy; retry shortly",
-      code: "CONFIG_MUTATION_LOCK_UNAVAILABLE",
-    });
+    for (const [path, body] of [
+      ["/api/codex-auth/auto-switch", { threshold: 50 }],
+      ["/api/pool/settings", { provider: "openai", upstreamFailoverThreshold: 5 }],
+    ] as const) {
+      const url = new URL(path, "http://localhost");
+      const response = await handleManagementAPI(
+        new ManagementRequest(url, {
+          method: "PUT",
+          headers: managementHeaders({ "content-type": "application/json" }),
+          body: JSON.stringify(body),
+        }),
+        url,
+        config(),
+      );
+      expect(response?.status).toBe(503);
+      expect(await response!.json()).toMatchObject({
+        error: "Configuration is busy; retry shortly",
+        code: "CONFIG_MUTATION_LOCK_UNAVAILABLE",
+      });
+    }
   } finally {
     writeFileSync(releasePath, "release");
     // The readiness-failure path already killed the child; expecting exit 0 here

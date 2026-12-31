@@ -120,7 +120,6 @@ describe("Cursor transport hardening (compression, abort cleanup, H2 pool GOAWAY
         } else {
           if (terminal === "user abort") controller.abort();
           else session.emit("error", new Error("fixture connection failed"));
-          // The decoder is still held. These local/fatal events must settle the run immediately.
           expect(String(await run)).toMatch(terminal === "user abort" ? /abort/i : /fixture connection failed/);
           expect(events).toHaveLength(0);
         }
@@ -466,7 +465,6 @@ describe("Cursor transport hardening (compression, abort cleanup, H2 pool GOAWAY
     const server = http2.createServer();
     server.on("stream", (stream) => {
       stream.on("error", () => {});
-      // Send a graceful GOAWAY (NO_ERROR = 0, lastStreamID = this stream's id), then complete this stream.
       stream.session.goaway(http2.constants.NGHTTP2_NO_ERROR, stream.id ?? 1);
       setTimeout(() => {
         if (!stream.closed && !stream.destroyed) {

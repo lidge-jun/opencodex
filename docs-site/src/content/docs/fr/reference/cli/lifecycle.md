@@ -99,6 +99,8 @@ Lorsque `ocx uninstall` s’exécute en tant que root ou depuis une invite Windo
 
 Une entrée enregistrée dont un répertoire parent dans le répertoire de configuration est un lien (lien symbolique ou jonction) est laissée en place et listée parmi les chemins restants, et l’exécution se termine par une désinstallation partielle. Remplacez ce lien par le répertoire réel ou supprimez-le, puis relancez `ocx uninstall` pour terminer.
 
+Si une modification de la configuration d’un client a été interrompue et ne peut pas être réglée, par exemple parce que le répertoire du client est absent ou qu’une version plus récente d’opencodex l’a faite, la désinstallation conserve le répertoire de configuration et indique le client et la raison. Consultez [Modifications interrompues](/fr/guides/integrations/#interrupted-changes) pour terminer chaque cas sans risque.
+
 ## État et santé
 
 ### `ocx status [--json]`
@@ -375,6 +377,8 @@ L’installation du lanceur ne prouve pas à elle seule que les requêtes Codex 
 
 Sur Unix, la réparation automatique ne rafraîchit que le wrapper privé ; elle ne réécrit jamais les lanceurs du gestionnaire de paquets et ne migre pas les anciens shims installés sur place. Sur Windows, après une mise à jour externe achevée qui remplace le shim, la prochaine commande `ocx` ordinaire sauvegarde le nouveau lanceur stable et rétablit le shim. Un lanceur encore en cours de modification reste intact et sera réexaminé plus tard. `ocx status`, `ocx doctor`, `ocx codex-shim status`, `ocx system codex-cli-update check` et les invocations mal formées de son espace de noms réservé ne déclenchent pas cette réparation. Un échec produit un avertissement sans faire échouer la commande demandée. Repli manuel : `ocx codex-shim install`. Définissez `codexShimAutoRestore` sur `false`, ou `OPENCODEX_CODEX_SHIM_AUTO_RESTORE=0` pour désactiver ce comportement au niveau du processus.
 
+Si un fichier de commandes Windows s’arrête après `call codex.cmd`, exécutez `ocx codex-shim install` dans une autre invite de commandes. Le programme remplace le wrapper concerné de la révision 1 et conserve le lanceur enregistré. La réparation automatique attend qu’une commande soit exécutée en dehors de ce wrapper.
+
 | Sous-commande | Action |
 | --- | --- |
 | `install` | Installe le shim, ou le répare s’il est obsolète. |
@@ -431,4 +435,4 @@ Les nouvelles versions deviennent disponibles lorsque le [workflow de publicatio
 
 ## Cycle de vie du client Remote Hub
 
-Utilisez `ocx connect <url> --pairing-code-stdin`, `ocx connect status`, `ocx sync` et `ocx connect rotate --pairing-code-stdin`. `ocx disconnect` restaure l'état local hors ligne sans révoquer la clé du hub. Tant que le client est connecté, `ocx connect revoke --admin-token-stdin` révoque l'`apiKeyId` enregistré; après déconnexion, utilisez **Connexion → Clés API** sur le hub. Les secrets passent uniquement par stdin, jamais par argv.
+Utilisez `ocx connect <url> --pairing-code-stdin`, `ocx connect status`, `ocx sync` et `ocx connect rotate --pairing-code-stdin`. `ocx disconnect` restaure l'état local hors ligne sans révoquer la clé du hub. Tant que le client est connecté, `ocx connect revoke --admin-token-stdin` révoque l'`apiKeyId` enregistré; après déconnexion, utilisez **Routage → Clés API** sur le hub. Les secrets passent uniquement par stdin, jamais par argv.

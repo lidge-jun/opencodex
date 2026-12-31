@@ -1,13 +1,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { useT } from "../../i18n/shared";
-import { cn } from "@/lib/utils";
+import { useT } from "../../i18n/translation-context";
+import { cn } from "@/lib/class-names";
 
-/*
- * The "?" beside the Models page title. The page lead is one plain line; the full
- * description (and, on the catalog, how a saved change reaches Codex) opens here as a
- * non-modal disclosure: Escape or a click elsewhere closes it and focus returns to the
- * trigger, so nothing in it is ever more than one click away.
- */
 export function ModelsAbout({ text, children }: { text: string; children?: ReactNode }) {
   const t = useT();
   const [open, setOpen] = useState(false);

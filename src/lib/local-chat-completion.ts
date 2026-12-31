@@ -7,10 +7,15 @@
  *
  * Destination: the unauthenticated loopback listener when one is enabled, otherwise the bind
  * address (#4236), resolved by localInferenceDestination rather than composing 127.0.0.1 by hand.
- * Admission: selfFetchAdmissionToken (env token, hardened service token file, first apiKeys entry;
- * only a recognized one when the destination requires no admission), sent as x-opencodex-api-key
- * and never Authorization, because an admission secret in a forwardable header is a forwarding
- * hazard. Never the admin token.
+ * Admission: selfFetchAdmissionToken (env token, hardened service token file, first active apiKeys
+ * entry; only a recognized one when the destination requires no admission), sent as
+ * x-opencodex-api-key and never Authorization, because an admission secret in a forwardable header
+ * is a forwarding hazard. Never the admin token. When the caller supplies an `admissionPolicy`,
+ * that credential only admits the call: the policy is registered for the request and sent with the
+ * internal capability, so the caller's scope, budgets and paid-combo consent bind the call and its
+ * usage is attributed to the caller. Without one, the listener applies the presented credential's
+ * own policy: on a keyed bind that key's scope and budgets bind the call and its usage is charged
+ * to that key.
  */
 import type { OcxConfig } from "../types";
 import { localInferenceDestination, selfFetchAdmissionToken } from "./local-destinations";
@@ -31,7 +36,6 @@ export interface LocalChatCompletionRequest {
   readonly body: Record<string, unknown>;
   /** Names the caller in error text and logs, e.g. "routed describe". */
   readonly label: string;
-  /** Log prefix and sidecar breadcrumb, e.g. "vision". */
   readonly logTag: string;
   readonly timeoutMs: number;
   readonly maxResponseBytes: number;
@@ -113,7 +117,8 @@ async function postLocalChatCompletionInHelperScope(request: LocalChatCompletion
         }
       }
       if (!res.ok) {
-        return { text: "", error: `${label} HTTP ${res.status}: ${redactSecretString(raw.slice(0, 200))}` };
+        // Redact before truncating: a token cut at the limit can be too short to be recognized.
+        return { text: "", error: `${label} HTTP ${res.status}: ${redactSecretString(raw).slice(0, 200)}` };
       }
       let payload: unknown;
       try { payload = JSON.parse(raw); } catch {

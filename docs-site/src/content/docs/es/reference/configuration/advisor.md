@@ -9,6 +9,8 @@ Es distinto de los [subagentes](/es/reference/configuration/agents/), que el mod
 
 <a id="question-only-mode"></a>
 
+<a id="external-clients-and-full-context"></a>
+
 ## Clientes externos y contexto completo
 
 `autoMountMcp` está desactivado por defecto. Actívalo con `ocx advisor set --auto-mount-mcp on` para seguir rutas compatibles, o elige clientes con `--mcp-clients <ids>`. `auto` borra la lista explícita y `none` no selecciona clientes. Los clientes externos pueden usar `consult_advisor` mediante `ocx advisor mcp`, o `ocx advisor consult --question "..."` y consultar el resultado con `ocx advisor consult --consultation-id <id>`. Se exige consentimiento vigente.
@@ -18,6 +20,31 @@ El servidor MCP independiente resuelve un `OPENCODEX_HOME` relativo a partir de 
 `context` comparte contexto limitado. `question-only` envía solo la pregunta y pausa las consultas automáticas. Para adjuntar una transcripción local que coincida, el operador debe usar el modo `full` e indicar `--task-id` en la CLI, o bien `sessionId`, `taskId` o una ruta permitida en `transcriptPath` en la API de administración. En MCP, los ID solo sirven para aplicar el límite de consultas adaptativas. En MCP, incluye el material pertinente en `question` en el modo `question-only` y en `context` en los modos `context` y `full`. El texto de la transcripción y los resultados de las herramientas pueden enviarse al proveedor del asesor si se encuentra la transcripción.
 
 `timeoutMs` mide inactividad y los datos recibidos reinician el temporizador. El límite total es `max(4 × timeoutMs, 600000 ms)`; el valor predeterminado es 600000 ms y el máximo configurable es 1800000 ms.
+
+### Codex nativo
+
+Para registrar la herramienta, habilita el asesor, elige un modelo experto y concede el [consentimiento vigente para compartir contexto](#external-clients-and-full-context). En el equipo donde se ejecuta el proxy, abre **Asesor → Conexiones de clientes (MCP y recordatorios anti-olvido)**, selecciona **Codex** expresamente y guarda los cambios.
+
+**Registrado** confirma que existe la entrada del servidor. Comprueba en Codex que el servidor esté habilitado y ofrezca `consult_advisor`, también si configuraste la entrada por tu cuenta. Cuando la herramienta esté disponible, Codex podrá usarla en un chat nativo de Responses y conservar su modelo de trabajo. Codex decide cuándo usar la herramienta y aplica sus propios permisos. Si bloquea una llamada, la consulta no llega al experto. El registro por sí solo no envía solicitudes al modelo ni activa la consulta previa del proxy en los turnos nativos.
+
+El proceso auxiliar gestionado por OpenCodex se inicia en el directorio activo de Codex para todos los proyectos, incluso cuando `config.toml` es un enlace a un archivo en otro lugar. Para actualizar una entrada anterior gestionada por OpenCodex, espera a que terminen las consultas en curso. Desmarca **Codex** y guarda los cambios para quitar la entrada gestionada. Vuelve a marcar **Codex** y guarda los cambios para crearla de nuevo. El botón de guardar solo se activa cuando cambias algún ajuste.
+
+**Antes de volver a una versión anterior de OpenCodex**, espera a que terminen las consultas, desmarca **Codex** y guarda los cambios mientras aún usas una versión compatible con el registro de Codex. Resuelve los errores de sincronización MCP. Revisa `config.toml` en todos los directorios de Codex que hayas usado, incluidas las ubicaciones anteriores de `CODEX_HOME`, y confirma que ya no esté el bloque gestionado de `opencodex-advisor`. Las versiones anteriores sin esta función no pueden verificar ni eliminar el bloque TOML.
+
+Si ya volviste a una versión anterior, instala de nuevo una versión compatible y repite la limpieza. Para la recuperación manual, elimina únicamente un bloque completo y sin cambios que puedas confirmar que creó OpenCodex, incluidos los marcadores de apertura y cierre `# ocx-managed:advisor-codex-mcp:v1`. Conserva las entradas del operador, los bloques modificados y todo lo que no puedas verificar.
+
+Para comprobar la conexión, pide a Codex una segunda opinión sobre una decisión concreta. Con la política adaptativa, cada nueva consulta debe incluir un `taskId` o `sessionId` estable. Si faltan ambos, la API devuelve `advisor_budget_identity_required` antes de contactar con el experto. Para consultar el estado, se usa `consultationId`. Las consultas completadas aparecen en la actividad del asesor.
+
+MCP usa `taskId` y `sessionId` solo para contabilizar las consultas. Ninguno de los dos identificadores carga una transcripción local. Comparte solo la información que el experto esté autorizado a recibir.
+
+- En el modo `question-only`, escribe una pregunta breve con los antecedentes esenciales en `question`. El experto solo recibe ese campo, sujeto al límite de longitud de la pregunta. El campo `context` se ignora.
+- En los modos `context` y `full`, escribe la pregunta en `question` y los antecedentes pertinentes en `context`. Cada modo limita la longitud de los mensajes y de la transcripción. Por ejemplo, la herramienta admite hasta 400 000 caracteres de contexto, pero el modo `context` omite la parte central de las transcripciones de más de 48 000 caracteres.
+
+Si prefieres gestionar la entrada, usa `codex mcp add opencodex-advisor -- ocx advisor mcp` cuando ambos comandos estén en la ruta del cliente. Para inspeccionarla, usa `codex mcp get opencodex-advisor`. Una entrada existente puede estar deshabilitada o apuntar a otro comando. OpenCodex conserva las entradas del operador tanto al seleccionar como al desmarcar la conexión gestionada. Si hay un conflicto, OpenCodex guarda los ajustes del asesor, informa por separado del error de sincronización MCP y deja intacto `config.toml`. Para pasar a la gestión de OpenCodex, elimina la entrada del operador con `codex mcp remove opencodex-advisor` y vuelve a intentar la sincronización MCP con **Codex** seleccionado.
+
+Si el proxy usa un directorio propio que Codex no hereda, añade `--env "OPENCODEX_HOME=<absolute-proxy-home>"` antes de `--` en el comando de registro. Sustituye el marcador por la ruta absoluta del directorio de OpenCodex que usa el proxy en ejecución para que el proceso MCP pueda encontrarlo.
+
+Si la configuración define `mcp_servers` como tabla en línea, conviértela a la sintaxis estándar de tabla `[mcp_servers]` antes de añadir un servidor gestionado. Conserva las entradas de los servidores existentes al convertirla.
 
 ## Modo de solo pregunta
 
@@ -51,7 +78,7 @@ En **Advisor**, bajo **Subagentes** en la barra lateral del dashboard, elige el 
 | --- | --- | --- | --- |
 | `enabled?` | `boolean` | `false` | Interruptor principal. Deshabilitado no añade comportamiento del asesor a las solicitudes. Habilitarlo no registra consentimiento. |
 | `model?` | `string` | — | Modelo experto. Admite un modelo nativo sin prefijo (`gpt-6-astra`), un `provider/model` explícito (`anthropic/claude-sonnet-4-6`, `xai/grok-...`) o un modelo nativo de una cuenta concreta. El asesor y el modelo principal pueden usar proveedores distintos. |
-| `fallbackModel?` | `string` | — | Modelo experto secundario, con el mismo formato que `model`. Solo se usa cuando `model` es el mismo modelo que el principal enrutado. Consulta [Mismo modelo que el principal](#same-model-workers). |
+| `fallbackModel?` | `string` | — | Modelo experto secundario, con el mismo formato que `model`. Solo se usa cuando `model` es el mismo modelo que el principal. Consulta [Mismo modelo que el principal](#same-model-workers). |
 | `effort?` | `string` | `"max"` | Esfuerzo de razonamiento de la consulta (`low` a `ultra`). |
 | `policy?` | `"manual" \| "preflight" \| "adaptive"` | `"manual"` | Cuándo se consulta al asesor. |
 | `contextMode?` | `"context" \| "full" \| "question-only"` | `"context"` | Intercambio de contexto. `question-only` exige una pregunta explícita del agente y suspende consultas automáticas. |
@@ -68,8 +95,9 @@ Puedes administrarlo en **Advisor** —la casilla para compartir contexto empiez
 En la página **Advisor**, elige otro modelo concreto en **Modelo alternativo** para los
 agentes que pasan por el proxy y usan el modelo principal de Advisor. Guarda los cambios.
 Si dejas este campo vacío, se omite esa consulta.
-La conexión automática de MCP es independiente. Las consultas externas de MCP usan el
-modelo principal de Advisor.
+La conexión automática de MCP es independiente. Las consultas por MCP y con
+`ocx advisor consult` también usan el modelo alternativo cuando el modelo que declara el agente
+es el modelo principal de Advisor.
 
 Un asesor que es el mismo modelo que el principal no aporta una segunda opinión independiente, así que OpenCodex no consulta al modelo principal sobre su propio trabajo. Cuando `model` es el modelo principal enrutado, OpenCodex consulta `fallbackModel` en su lugar. Si no hay `fallbackModel`, o también es el modelo principal, el asesor se omite en esa solicitud: el modelo principal no recibe la herramienta `advisor`, ni consultas automáticas, ni el aviso del asesor. En la ruta traducida, el proxy también registra una sola línea `[advisor] skipped same-model`.
 
@@ -78,7 +106,9 @@ ocx advisor set --model anthropic/claude-opus-5-5 --fallback-model gpt-6-astra
 ocx advisor set --fallback-model ""   # clear the fallback
 ```
 
-Una referencia corresponde al modelo principal cuando el enrutador la resuelve al mismo proveedor y modelo, incluidos los alias. Los selectores de combo y de política siguen siendo elegibles aunque su nombre coincida con el identificador del modelo principal. Solo cuando el enrutador no puede resolver el selector se compara, sin distinguir mayúsculas, el identificador del modelo principal o su forma `provider/model`. La comprobación se aplica a los turnos enrutados del modelo principal; `ocx advisor consult` y la herramienta MCP `consult_advisor` usan `model` tal como está configurado.
+Una referencia corresponde al modelo principal cuando el enrutador la resuelve al mismo proveedor y modelo, incluidos los alias. Los selectores de combo y de política siguen siendo elegibles aunque su nombre coincida con el identificador del modelo principal. Solo cuando el enrutador no puede resolver el selector se compara, sin distinguir mayúsculas, el identificador del modelo principal o su forma `provider/model`.
+
+`ocx advisor consult` y la herramienta MCP `consult_advisor` solo conocen al agente por el nombre de modelo que declara (`--worker-model` o `workerModel`) o por una transcripción adjunta. OpenCodex compara el identificador del modelo sin el proveedor. Si coincide con el de `model`, responde `fallbackModel`. Sin un modelo alternativo distinto responde `model`, y el resultado indica que no es una opinión independiente.
 
 Los turnos de Chat nativo y de Messages con clave de API usan la ruta traducida cuando hay un modelo alternativo utilizable, para que el modelo principal pueda consultarlo. Un fallo del alternativo pausa solo ese modelo efectivo; no impide que otro modelo principal consulte al asesor primario.
 
@@ -179,6 +209,10 @@ El esfuerzo convertido describe lo que serializó el adaptador; no garantiza el 
 ## Comportamiento ante fallos
 
 Ante un límite de uso o un rechazo de acceso o de modelo, OpenCodex suspende las consultas automáticas y la herramienta Advisor para la misma tarea y configuración durante al menos una hora. Si `Retry-After` indica más tiempo, espera ese plazo. El trabajador continúa sin avisos automáticos repetidos. Una llamada de herramienta ya solicitada recibe un resultado breve. Sin identidad estable la pausa dura solo la solicitud. Cambiar la configuración permite volver a consultar; las consultas explícitas por CLI o MCP siguen disponibles. Otros fallos, como un tiempo de espera agotado, conservan el aviso de indisponibilidad. Una consulta cancelada, deshabilitada, sin modelo o sin consentimiento vigente no añade avisos automáticos. Sin consentimiento, una llamada manual devuelve el requisito de consentimiento sin enviar contexto. El modelo principal se mantiene.
+
+Si falla una consulta externa y hay una ventana de reintento, la API devuelve `backoffStartedAt` (hora Unix en milisegundos) y `backoffMs` (duración en milisegundos). El mensaje de MCP indica hasta qué hora UTC deben evitarse los reintentos automáticos o, si la fecha queda fuera de rango, cuánto esperar. Consultar el resultado con el mismo ID mantiene la ventana y no consume otro intento. Con la política adaptativa, una consulta nueva cuenta como otro intento.
+
+Puedes consultar el resultado en el mismo proxy durante los 30 minutos posteriores a la finalización de la consulta. El proxy elimina las entradas caducadas al procesar otra consulta o una solicitud de resultados. Cuando caduca el ID o se reinicia el proxy, la solicitud de resultados devuelve `404` sin enviar otra pregunta.
 
 <a id="limitations"></a>
 

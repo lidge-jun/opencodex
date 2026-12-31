@@ -7,8 +7,11 @@
  * `claude` CLI with stdio inherited. User-exported env wins except when a stale
  * loopback opencodex base URL points at a different proxy port.
  */
+import { isClaudeShimMaintenance } from "../lib/forwarded-argv.mjs";
+import { negotiateBeforeLaunch } from "../server/runtime-discovery";
 import { resolveSubagentForceModel } from "../claude/subagent-model";
 import { spawn } from "node:child_process";
+import { isatty } from "node:tty";
 import { withClaudeContextSettings } from "./claude-context-settings";
 import { loadConfig } from "../config";
 import { injectClaudeAgentDefs } from "../claude/agents-inject";
@@ -16,6 +19,7 @@ import { CLAUDE_ALIAS_PREFIX_CURRENT, CLAUDE_ALIAS_PREFIX_CURRENT_V2, CLAUDE_ALI
 import { claudeTierDisplayName, claudeToolSearchEnv, effectiveModelEnv, isClaudeTierLabelSlot, probeClaudeCodeVersionForTierFill, resolveAutoContext } from "../claude/context-windows";
 import { claudeConfigDir, fetchGatewayModels, writeGatewayModelCache } from "../claude/gateway-cache";
 import { commandInvocation } from "../lib/win-exec";
+import { forwardLauncherSignals } from "../lib/launcher-signal-forwarding.mjs";
 import { isProxyAdmissionSecret } from "../server/auth-cors";
 import { findLiveProxy } from "../server/proxy-liveness";
 import type { OcxConfig } from "../types";
@@ -34,6 +38,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { aliasForNative, aliasForRoute, legacyAliasForNative, legacyAliasForRoute } from "../claude/alias";
 import { desktop3pAlias, isRealDesktop3pModelId, legacyDesktop3pAlias, resolveDesktop3pAlias } from "../claude/desktop-3p";
+import { CATALOG_ADJUSTMENT_RECORD_FIELD } from "../client/catalog-adjustment";
 import { desktopProfileWireAlias, legacyDesktopProfileWireAlias } from "../claude/desktop-profile";
 import { inspectDesktopFirstParty } from "../claude/desktop-first-party";
 import { isClaudeInterceptProxyUrl, type ClaudeInterceptSettingsState } from "../claude/intercept/settings";
@@ -54,7 +59,7 @@ export interface ClaudeLaunchEnv {
   [key: string]: string | undefined;
 }
 
-export interface ClaudeRoutingTarget {
+interface ClaudeRoutingTarget {
   baseUrl: string;
   admissionToken: string;
 }
@@ -63,7 +68,7 @@ export interface ClaudeRoutingTarget {
  * Injectable IO for tests. `env` is deliberately NOT injectable: it is bound to the
  * launch base so detection and the spawned process can never disagree (audit R3-3).
  */
-export type ClaudeEnvDeps = {
+type ClaudeEnvDeps = {
   claudeCodeVersion?: string | null;
   forceAvailable?: readonly string[];
   forceAvailableSelectors?: readonly string[];
@@ -474,7 +479,7 @@ export function buildClaudeEnv(
  * public bind — and keeps sending the local admin token. `enabled: false` is how `ocx claude`
  * decides to launch natively, so a wrong destination here silently downgrades every launch.
  */
-export interface ClaudeCodeLiveState {
+interface ClaudeCodeLiveState {
   forceAvailable?: string[];
   contextWindows: Record<string, number>;
   enabled?: boolean;
@@ -511,18 +516,11 @@ export async function fetchClaudeContextWindows(config: OcxConfig, port: number,
 
 export function readConnectedClaudeContextWindows(path = DEFAULT_CATALOG_PATH): Record<string, number> {
   try {
-    const parsed = JSON.parse(readFileSync(path, "utf8")) as { models?: unknown };
-    if (!Array.isArray(parsed.models)) return {};
+    const parsed = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || !Array.isArray(parsed.models)) return {};
     const out: Record<string, number> = {};
     const put = (key: string, value: number) => { if (out[key] === undefined) out[key] = value; };
-    for (const row of parsed.models) {
-      if (!row || typeof row !== "object" || Array.isArray(row)) continue;
-      const entry = row as Record<string, unknown>;
-      const slug = typeof entry.slug === "string" ? entry.slug : "";
-      const contextWindow = typeof entry.context_window === "number" && entry.context_window > 0
-        ? entry.context_window
-        : undefined;
-      if (!slug || contextWindow === undefined) continue;
+    const register = (slug: string, contextWindow: number) => {
       put(slug, contextWindow);
       const slash = slug.indexOf("/");
       if (slash > 0 && slash < slug.length - 1) {
@@ -541,6 +539,27 @@ export function readConnectedClaudeContextWindows(path = DEFAULT_CATALOG_PATH): 
         if (legacyNative) put(legacyNative, contextWindow);
         put(desktop3pAlias("native", slug), contextWindow);
       }
+    };
+    for (const row of parsed.models) {
+      if (!row || typeof row !== "object" || Array.isArray(row)) continue;
+      const entry = row as Record<string, unknown>;
+      const slug = typeof entry.slug === "string" ? entry.slug : "";
+      const contextWindow = typeof entry.context_window === "number" && Number.isFinite(entry.context_window) && entry.context_window > 0
+        ? entry.context_window
+        : undefined;
+      if (!slug || contextWindow === undefined) continue;
+      register(slug, contextWindow);
+    }
+    // Keep context sizes for models omitted from an adjusted Codex catalog (#10035).
+    const adjusted = parsed[CATALOG_ADJUSTMENT_RECORD_FIELD];
+    if (adjusted && typeof adjusted === "object" && !Array.isArray(adjusted)) {
+      const omitted = (adjusted as Record<string, unknown>).omittedContextWindows;
+      if (omitted && typeof omitted === "object" && !Array.isArray(omitted)) {
+        for (const [slug, value] of Object.entries(omitted as Record<string, unknown>)) {
+          if (!slug || typeof value !== "number" || !Number.isFinite(value) || value <= 0) continue;
+          register(slug, value);
+        }
+      }
     }
     return out;
   } catch {
@@ -548,7 +567,7 @@ export function readConnectedClaudeContextWindows(path = DEFAULT_CATALOG_PATH): 
   }
 }
 
-export type ClaudeProxyEnsureDeps = {
+type ClaudeProxyEnsureDeps = {
   findLiveProxy?: typeof findLiveProxy;
 };
 
@@ -560,7 +579,7 @@ export async function ensureProxyForClaude(deps: ClaudeProxyEnsureDeps = {}): Pr
   // OCX_PROBE_TIMEOUT_MS raises it).
   // Without this, `ocx claude` can spawn a second proxy while the first is serving.
   const live = await (deps.findLiveProxy ?? findLiveProxy)({ attempts: 3 });
-  if (live) return live.port;
+  if (live) return (await negotiateBeforeLaunch(live)).port;
   const cfgPort = loadConfig().port;
   const pinPort = typeof cfgPort === "number" && cfgPort > 0 ? cfgPort : 10100;
   const child = spawn(process.execPath, selfLaunchArgv(["start", "--port", String(pinPort)]), {
@@ -574,19 +593,19 @@ export async function ensureProxyForClaude(deps: ClaudeProxyEnsureDeps = {}): Pr
   const deadline = Date.now() + 8_000;
   while (Date.now() < deadline) {
     const started = await findLiveProxy();
-    if (started) return started.port;
+    if (started) return (await negotiateBeforeLaunch(started)).port;
     await new Promise(resolve => setTimeout(resolve, 250));
   }
   return null;
 }
 
-export const CLAUDE_NATIVE_ROUTING_OFF =
+const CLAUDE_NATIVE_ROUTING_OFF =
   "ℹ️ Claude Code routing is disabled in OpenCodex. Launching Claude Code natively. Enable Claude routing to use the proxy again.";
 
-export const CLAUDE_NATIVE_LIVE_DISABLED =
+const CLAUDE_NATIVE_LIVE_DISABLED =
   "ℹ️ The running OpenCodex proxy has Claude Code routing disabled. Launching Claude Code natively. Restart the service after enabling routing.";
 
-export type ClaudeLaunchPlan =
+type ClaudeLaunchPlan =
   | { kind: "routed" }
   | { kind: "native"; notice: string };
 
@@ -599,7 +618,7 @@ export function claudeLaunchPlan(
   return { kind: "routed" };
 }
 
-export type ClaudeLaunchPreflight =
+type ClaudeLaunchPreflight =
   | { kind: "continue" }
   | { kind: "native"; notice: string }
   | { kind: "error"; message: string };
@@ -840,7 +859,7 @@ export function rootSkipPermissionsNotice(env: ClaudeLaunchEnv): string {
  * An empty hub roster is honoured as empty, not treated as "no answer": an operator who cleared
  * the hub's featured list meant it.
  */
-export async function resolveHubRosterForClaude(
+async function resolveHubRosterForClaude(
   connection: { serverUrl: string; apiKeyId: string; connectedAt: string },
   token: string,
   deps: { resolve?: typeof resolveHubState; warn?: (message: string) => void } = {},
@@ -867,7 +886,16 @@ export async function resolveHubRosterForClaude(
   }
 }
 
-export async function cmdClaude(args: string[]): Promise<number> {
+export async function cmdClaude(args: string[], fromShim: boolean | "prepare" = false): Promise<number> {
+  const { claudeShimOnPath, findNativePosixClaude } = await import("../claude/native-executable");
+  const executable = fromShim || claudeShimOnPath() ? findNativePosixClaude() : "claude";
+  if (!executable) { console.error(CLAUDE_INSTALL_HINT); return 1; }
+  if (fromShim && isClaudeShimMaintenance(args)) {
+    const env = { ...process.env };
+    deleteProjectDotenvEnv(env, {});
+    deleteUntrustedAnthropicSlots(env, {});
+    return spawnClaude(executable, args, env, fromShim);
+  }
   const config = loadConfig();
   const clientState = readClientConnectionState();
   const tokenState = clientState.kind === "connected" ? readServiceApiTokenState() : undefined;
@@ -876,7 +904,7 @@ export async function cmdClaude(args: string[]): Promise<number> {
     console.error(preflight.message);
     return 1;
   }
-  if (preflight.kind === "native") return launchNativeClaude(config, args, preflight.notice);
+  if (preflight.kind === "native") return launchNativeClaude(executable, config, args, preflight.notice, fromShim);
   let route: number | ClaudeRoutingTarget;
   let contextWindows: Record<string, number>;
   let forceAvailable: readonly string[] | undefined;
@@ -895,7 +923,7 @@ export async function cmdClaude(args: string[]): Promise<number> {
     }
     const liveState = await fetchClaudeCodeState(config, port);
     const plan = claudeLaunchPlan(true, liveState.enabled);
-    if (plan.kind === "native") return launchNativeClaude(config, args, plan.notice);
+    if (plan.kind === "native") return launchNativeClaude(executable, config, args, plan.notice, fromShim);
     route = port;
     contextWindows = liveState.contextWindows;
     forceAvailable = liveState.forceAvailable ?? [];
@@ -947,10 +975,10 @@ export async function cmdClaude(args: string[]): Promise<number> {
   const launch = withClaudeContextSettings(args, env, config, contextWindows, process.env, {
     selectors: gateway?.models.map(model => model.id) ?? [],
   });
-  return spawnClaude(launch.args, launch.env);
+  return spawnClaude(executable, launch.args, launch.env, fromShim);
 }
 
-async function launchNativeClaude(config: OcxConfig, args: string[], notice: string): Promise<number> {
+async function launchNativeClaude(executable: string, config: OcxConfig, args: string[], notice: string, fromShim: boolean | "prepare"): Promise<number> {
   console.error(notice);
   const providerNames = Object.keys(config.providers);
   const override = nativeModelOverride(
@@ -967,14 +995,34 @@ async function launchNativeClaude(config: OcxConfig, args: string[], notice: str
     warn: line => console.error(line),
   });
   if (allowRootSkipPermissions) console.error(rootSkipPermissionsNotice(env));
-  return spawnClaude([...(override.flag ?? []), ...args], env);
+  return spawnClaude(executable, [...(override.flag ?? []), ...args], env, fromShim);
 }
 
-function spawnClaude(args: string[], env: ClaudeLaunchEnv): Promise<number> {
+function spawnClaude(executable: string, args: string[], env: ClaudeLaunchEnv, fromShim: boolean | "prepare"): Promise<number> {
+  if (fromShim === "prepare") {
+    return import("./claude-shim-exec").then(({ prepareClaudeShimExec }) => prepareClaudeShimExec(executable, args, env));
+  }
   return new Promise<number>(resolve => {
-    const inv = commandInvocation("claude", args);
-    const child = spawn(inv.file, inv.args, { stdio: "inherit", env: env as NodeJS.ProcessEnv, ...inv.options });
-    child.on("error", (err: NodeJS.ErrnoException) => {
+    const inv = commandInvocation(executable, args);
+    // A terminal already delivers interrupts to the foreground group. Background
+    // shim consumers may signal only the launcher PID.
+    const forwarding = fromShim && !isatty(0) && !isatty(1) ? forwardLauncherSignals() : undefined;
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn(inv.file, inv.args, { stdio: "inherit", env: env as NodeJS.ProcessEnv, ...inv.options });
+    } catch (error) {
+      forwarding?.clear();
+      throw error;
+    }
+    forwarding?.attach(child);
+    const terminate = () => { child.kill("SIGTERM"); };
+    if (!forwarding && process.platform !== "win32") process.on("SIGTERM", terminate);
+    const clear = () => {
+      forwarding?.clear();
+      process.off("SIGTERM", terminate);
+    };
+    child.once("error", (err: NodeJS.ErrnoException) => {
+      clear();
       if (err.code === "ENOENT") {
         console.error(CLAUDE_INSTALL_HINT);
       } else {
@@ -982,7 +1030,8 @@ function spawnClaude(args: string[], env: ClaudeLaunchEnv): Promise<number> {
       }
       resolve(1);
     });
-    child.on("exit", (code, signal) => {
+    child.once("exit", (code, signal) => {
+      clear();
       const hint = claudeNotFoundHint(code, signal);
       if (hint) console.error(hint);
       resolve(signal ? 1 : code ?? 0);

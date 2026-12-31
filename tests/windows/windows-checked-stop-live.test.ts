@@ -6,6 +6,7 @@
  */
 import { describe, expect, spyOn, test } from "bun:test";
 import { SPAWN_BUDGET_MS } from "../helpers/test-budget";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -24,10 +25,12 @@ import {
   windowsCheckedStopLiveDeps,
 } from "../../src/service/windows-checked-stop-live";
 import { windowsProcessNative, type WindowsProcessNativeApi } from "../../src/service/windows-process-native";
-import { windowsLauncherVbsPath } from "../../src/service/state";
+import { windowsLauncherPaths, windowsLauncherVbsPath } from "../../src/service/state";
+import { stopWindowsServiceChecked } from "../../src/service/windows-checked-stop";
 import { windowsTaskInstanceStopScript } from "../../src/service/windows-task-instance-stop";
-import { buildWindowsTaskXml, windowsTaskRegistrationHealthy } from "../../src/service/windows-taskxml";
+import { buildWindowsTaskXml, classifyWindowsTaskXmlOwnership, windowsTaskRegistrationHealthy } from "../../src/service/windows-taskxml";
 import { resolveTrustedWindowsPowerShellExe } from "../../src/lib/windows-elevation";
+import { routeServiceStop } from "../../src/server/stop-service-route";
 import { winswExePath } from "../../src/lib/winsw";
 import { PATHS, entry, launcher, loop, proxy, supervisedTree } from "../helpers/windows-checked-stop-fixtures";
 
@@ -373,29 +376,53 @@ describe("capped command answers", () => {
 const portablePowerShell = Bun.which("pwsh");
 
 describe("the bounded Scheduler registration query", () => {
+  const sid = "S-1-5-21-100-200-300-1001";
+  const ownXml = () => buildWindowsTaskXml(undefined, windowsLauncherVbsPath(), undefined, sid)
+    .replace('<Principal id="Author">', `<Principal id="Author"><UserId>${sid}</UserId>`);
+  const foreignLauncher = "C:\\Users\\other-home\\.opencodex\\opencodex-service-launcher.vbs";
+  const foreignXml = () => buildWindowsTaskXml("C:\\Users\\other-home\\.opencodex\\opencodex-service.cmd", foreignLauncher, undefined, sid)
+    .replace('<Principal id="Author">', `<Principal id="Author"><UserId>${sid}</UserId>`);
+  const b64 = (xml: string) => Buffer.from(xml, "utf8").toString("base64");
+
   test("a direct hit avoids PowerShell; only a completed, exact fallback answer is accepted", async () => {
     const directHit = result(0, '"\\opencodex-proxy","N/A","Disabled"');
     const missing = result(1, "", "지정된 파일을 찾을 수 없습니다.");
-    for (const [direct, fallback, expected] of [
-      [directHit, null, "present"],
-      [{ ...result(2), windowsExitCode: 0x80070002 }, null, "absent"],
-      [{ ...result(-2147024894), windowsExitCode: 0x80070002 }, null, "absent"],
-      [{ ...result(1), windowsExitCode: 0x80070002 }, null, "unknown"],
-      [{ ...result(2), windowsExitCode: 0x80041302 }, null, "unknown"],
-      [{ ...result(5), windowsExitCode: 0x80070005 }, null, "unknown"],
-      [{ ...result(null), windowsExitCode: 0x80070002 }, null, "unknown"],
-      [result(2), result(0, "unknown"), "unknown"],
-      [result(1, "", "", true), null, "unknown"],
-      [missing, result(0, "absent\r\n"), "absent"],
-      [missing, result(0, "present"), "present"],
-      [missing, result(0, "unknown"), "unknown"],
-      [missing, result(0, "noise\nabsent"), "unknown"],
-      [missing, result(1, "absent"), "unknown"],
-      [missing, result(null, "absent", "", true), "unknown"],
+    const own = ownXml();
+    const foreign = foreignXml();
+    for (const [direct, xmlReply, fallback, expected] of [
+      [directHit, result(0, own), null, "present"],
+      [directHit, result(0, foreign), null, "absent"],
+      [directHit, result(5, "", "Access is denied."), null, "unknown"],
+      [directHit, result(0, "<Task/>"), null, "unknown"],
+      [directHit, result(null, "", "", true), null, "unknown"],
+      [{ ...result(2), windowsExitCode: 0x80070002 }, null, null, "absent"],
+      [{ ...result(-2147024894), windowsExitCode: 0x80070002 }, null, null, "absent"],
+      [{ ...result(1), windowsExitCode: 0x80070002 }, null, null, "unknown"],
+      [{ ...result(2), windowsExitCode: 0x80041302 }, null, null, "unknown"],
+      [{ ...result(5), windowsExitCode: 0x80070005 }, null, null, "unknown"],
+      [{ ...result(null), windowsExitCode: 0x80070002 }, null, null, "unknown"],
+      [result(2), null, result(0, "unknown"), "unknown"],
+      [result(1, "", "", true), null, null, "unknown"],
+      [missing, null, result(0, "absent\r\n"), "absent"],
+      [missing, null, result(0, `present ${b64(own)}`), "present"],
+      [missing, null, result(0, `present ${b64(foreign)}`), "absent"],
+      [missing, null, result(0, "present"), "unknown"],
+      [missing, null, result(0, "present !!!bad-base64!!!"), "unknown"],
+      [missing, null, result(0, `present ${b64("<Task/>")}`), "unknown"],
+      [missing, null, result(0, "unknown"), "unknown"],
+      [missing, null, result(0, "noise\nabsent"), "unknown"],
+      [missing, null, result(1, "absent"), "unknown"],
+      [missing, null, result(null, "absent", "", true), "unknown"],
     ] as const) {
       const calls: string[] = [];
       const deps = windowsCheckedStopLiveDeps({ run: async (program, args, timeout) => {
-        calls.push(program);
+        calls.push(program === "schtasks" && args.includes("/xml") ? "schtasks:xml" : program);
+        if (program === "schtasks" && args.includes("/xml")) {
+          expect(args).toEqual(["/query", "/tn", "\\opencodex-proxy", "/xml"]);
+          expect(timeout).toBeGreaterThan(0);
+          expect(timeout).toBeLessThanOrEqual(2_000);
+          return xmlReply!;
+        }
         if (program === "schtasks") {
           expect(args).toEqual(["/query", "/tn", "\\opencodex-proxy", "/fo", "CSV", "/nh", "/hresult"]);
           return direct;
@@ -405,7 +432,12 @@ describe("the bounded Scheduler registration query", () => {
         return fallback!;
       } });
       expect((await deps.probeScheduler(2_000)).status).toBe(expected);
-      expect(calls).toEqual(fallback ? ["schtasks", "powershell"] : ["schtasks"]);
+      const expectedCalls = [
+        "schtasks",
+        ...(xmlReply ? ["schtasks:xml"] : []),
+        ...(fallback ? ["powershell"] : []),
+      ];
+      expect(calls).toEqual(expectedCalls);
     }
   });
 
@@ -446,6 +478,7 @@ describe("the bounded Scheduler registration query", () => {
     expect(script).toContain(activation);
     const fixture = String.raw`
 class SchedulerFixture {
+  [string] $Xml = '<Task/>'
   [void] Connect() { if ($global:scenario -eq 'connect') { throw [IO.FileNotFoundException]::new() } }
   [object] GetFolder([string] $path) {
     if ($path -cne '\' -or $global:scenario -eq 'folder') { throw [IO.FileNotFoundException]::new() }
@@ -456,17 +489,420 @@ class SchedulerFixture {
     if ($global:scenario -eq 'missing') { throw [Runtime.InteropServices.COMException]::new('missing', -2147024894) }
     if ($global:scenario -eq 'denied') { throw [UnauthorizedAccessException]::new() }
     if ($global:scenario -eq 'empty') { return $null }
+    if ($global:scenario -eq 'blank-xml') { return [pscustomobject]@{ Xml = '   ' } }
     return $this
   }
 }`;
-    const command = fixture + "\nforeach ($global:scenario in 'found','missing','denied','connect','folder','empty') { & {\n"
+    const command = fixture + "\nforeach ($global:scenario in 'found','missing','denied','connect','folder','empty','blank-xml') { & {\n"
       + script.replace(activation, "[SchedulerFixture]::new()") + "\n} }";
     const powershell = process.platform === "win32" ? resolveTrustedWindowsPowerShellExe() : portablePowerShell!;
     const child = Bun.spawn([powershell, "-NoProfile", "-NonInteractive", "-EncodedCommand",
       Buffer.from(command, "utf16le").toString("base64")], { stdout: "pipe", stderr: "pipe", windowsHide: true, timeout: SPAWN_BUDGET_MS });
     const [out, err, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
-    expect({ code, err, lines: out.trim().split(/\r?\n/) }).toEqual({ code: 0, err: "", lines: ["present", "absent", "unknown", "unknown", "unknown", "unknown"] });
+    expect({ code, err, lines: out.trim().split(/\r?\n/) }).toEqual({
+      code: 0, err: "",
+      lines: [`present ${b64("<Task/>")}`, "absent", "unknown", "unknown", "unknown", "unknown", "unknown"],
+    });
   }, SPAWN_BUDGET_MS + 1_000);
+});
+
+describe("Scheduler registration ownership before Part A stops it", () => {
+  const sid = "S-1-5-21-100-200-300-1001";
+  const otherSid = "S-1-5-21-100-200-300-1002";
+  const homeA = "C:\\Users\\Alice\\.opencodex";
+  const homeB = "C:\\Users\\Alice\\.opencodex-b";
+  const homeBLaunchers = [
+    `${homeB}\\opencodex-service-launcher.vbs`,
+    `${homeB}\\opencodex-service-launcher.js`,
+  ] as const;
+  const wscript = "C:\\Windows\\System32\\wscript.exe";
+  const taskXml = (launcherPath: string, opts: {
+    userId?: string;
+    disabled?: boolean;
+    legacy?: boolean;
+    headless?: boolean;
+    command?: string;
+  } = {}) => {
+    let xml = buildWindowsTaskXml(
+      `${homeA}\\opencodex-service.cmd`,
+      launcherPath,
+      undefined,
+      opts.userId ?? sid,
+      opts.headless ? { kind: "headless", bootDelay: "PT30S" } : undefined,
+    );
+    if (!opts.headless) {
+      xml = xml.replace('<Principal id="Author">', `<Principal id="Author"><UserId>${opts.userId ?? sid}</UserId>`);
+    }
+    if (opts.disabled) {
+      xml = xml.replace("<Enabled>true</Enabled>\n    <Hidden>", "<Enabled>false</Enabled>\n    <Hidden>");
+    }
+    if (opts.legacy) {
+      xml = xml
+        .replace(/<SessionStateChangeTrigger>[\s\S]*?<\/SessionStateChangeTrigger>/g, "")
+        .replace(/(<LogonTrigger>[\s\S]*?)<UserId>[^<]+<\/UserId>/, "$1");
+    }
+    xml = xml.replace(/<Command>[^<]+<\/Command>/, `<Command>${opts.command ?? wscript}</Command>`);
+    return xml;
+  };
+
+  test("classifies own valid shapes as ours and positively verified foreign shapes as foreign", () => {
+    // Own shapes (interactive .vbs/.js, disabled, legacy, headless, another user's SID pointing at our home, slash/prefix variants)
+    for (const xml of [
+      taskXml(homeBLaunchers[0]),
+      taskXml(homeBLaunchers[1]),
+      taskXml(homeBLaunchers[0], { disabled: true }),
+      taskXml(homeBLaunchers[0], { legacy: true }),
+      taskXml(homeBLaunchers[0], { headless: true }),
+      taskXml(homeBLaunchers[0], { headless: true, disabled: true }),
+      taskXml(homeBLaunchers[0], { userId: otherSid }),
+      taskXml(homeBLaunchers[0], { userId: "DESKTOP-7ITA50E\\Administrator" }),
+      taskXml(`\\\\?\\${homeBLaunchers[0]}`),
+      taskXml(homeBLaunchers[0].replaceAll("\\", "/")),
+    ]) {
+      expect(classifyWindowsTaskXmlOwnership(xml, homeBLaunchers, wscript)).toBe("ours");
+    }
+
+    // Foreign valid shapes (interactive .vbs/.js, disabled, legacy, headless, another Windows user, Administrator account, sibling %TEMP% with RUNNER~1)
+    for (const xml of [
+      taskXml(`${homeA}\\opencodex-service-launcher.vbs`),
+      taskXml(`${homeA}\\opencodex-service-launcher.js`),
+      taskXml(`${homeA}\\opencodex-service-launcher.vbs`, { disabled: true }),
+      taskXml(`${homeA}\\opencodex-service-launcher.vbs`, { legacy: true }),
+      taskXml(`${homeA}\\opencodex-service-launcher.vbs`, { headless: true }),
+      taskXml("C:\\Users\\Bob\\.opencodex\\opencodex-service-launcher.vbs", { userId: otherSid }),
+      taskXml("C:\\Users\\Administrator\\.opencodex\\opencodex-service-launcher.vbs", { userId: "DESKTOP-7ITA50E\\Administrator" }),
+    ]) {
+      expect(classifyWindowsTaskXmlOwnership(xml, homeBLaunchers, wscript)).toBe("foreign");
+    }
+
+    // Sibling homes under %TEMP% with Windows 8.3 short-name prefix remain distinguishable.
+    const tempHomeB = [
+      "C:\\Users\\runneradmin\\AppData\\Local\\Temp\\home-b\\opencodex-service-launcher.vbs",
+      "C:\\Users\\runneradmin\\AppData\\Local\\Temp\\home-b\\opencodex-service-launcher.js",
+    ];
+    expect(classifyWindowsTaskXmlOwnership(
+      taskXml("C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\home-a\\opencodex-service-launcher.vbs"),
+      tempHomeB, wscript,
+    )).toBe("foreign");
+  });
+
+  test("fails closed as unknown on tampered, corrupt, non-OpenCodex, traversal, UNC, and 8.3 alias XML", () => {
+    const validForeign = taskXml(`${homeA}\\opencodex-service-launcher.vbs`);
+    const badSamples: ReadonlyArray<[string, string]> = [
+      ["empty", ""],
+      ["whitespace", "   "],
+      ["minimal tag", "<Task/>"],
+      ["truncated", validForeign.replace("</Task>", "")],
+      ["non-wscript command", taskXml(`${homeA}\\opencodex-service-launcher.vbs`, { command: "C:\\Windows\\System32\\cmd.exe" })],
+      ["missing /nologo", validForeign.replace("/b /nologo ", "/b ")],
+      ["trailing argument injection", validForeign.replace("</Arguments>", " &amp; calc.exe</Arguments>")],
+      ["non-canonical basename", validForeign.replace("opencodex-service-launcher.vbs", "evil.vbs")],
+      ["trailing backslash", validForeign.replace("opencodex-service-launcher.vbs", "opencodex-service-launcher.vbs\\")],
+      ["second Exec action", validForeign.replace("</Actions>", "<Exec><Command>C:\\Windows\\System32\\cmd.exe</Command></Exec></Actions>")],
+      ["extra WorkingDirectory", validForeign.replace("</Exec>", "<WorkingDirectory>C:\\Temp</WorkingDirectory></Exec>")],
+      ["Data shadowing block", validForeign.replace("</Task>", "<Data><Actions/></Data></Task>")],
+      ["prefixed Arguments", validForeign.replace("<Arguments>", "<t:Arguments>").replace("</Arguments>", "</t:Arguments>")],
+      ["prefixed Settings", validForeign.replace("<Settings>", "<t:Settings>").replace("</Settings>", "</t:Settings>")],
+      ["Parallel instances", validForeign.replace("IgnoreNew", "Parallel")],
+      ["non-zero execution limit", validForeign.replace("PT0S", "PT72H")],
+      ["SYSTEM principal", validForeign.replace(`<Principal id="Author"><UserId>${sid}</UserId>`, '<Principal id="Author"><UserId>S-1-5-18</UserId>')],
+      ["SYSTEM logon trigger", validForeign.replace(`<UserId>${sid}</UserId>`, "<UserId>S-1-5-18</UserId>")],
+      ["Virtual Service Account SID", validForeign.replaceAll(sid, "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464")],
+      ["Virtual Service Account name", validForeign.replaceAll(sid, "NT SERVICE\\TrustedInstaller")],
+      ["Built-in group SID", validForeign.replaceAll(sid, "S-1-5-32-544")],
+      ["Built-in Administrators group", validForeign.replaceAll(sid, "BUILTIN\\Administrators")],
+      ["Bare Administrators group", validForeign.replaceAll(sid, "Administrators")],
+      ["Everyone SID", validForeign.replaceAll(sid, "S-1-1-0")],
+      ["German localized SYSTEM", validForeign.replaceAll(sid, "NT-AUTORITÄT\\SYSTEM")],
+      ["French localized SYSTEM", validForeign.replaceAll(sid, "AUTORITE NT\\Système")],
+      ["elevated headless S4U", taskXml(`${homeA}\\opencodex-service-launcher.vbs`, { headless: true }).replace("LeastPrivilege", "HighestAvailable")],
+      ["GroupId principal", validForeign.replace(`<Principal id="Author"><UserId>${sid}</UserId>`, '<Principal id="Author"><GroupId>S-1-5-32-544</GroupId>')],
+      ["interactive RequiredPrivileges", validForeign.replace("</Principal>", "<RequiredPrivileges><Privilege>SeDebugPrivilege</Privilege></RequiredPrivileges></Principal>")],
+      ["interactive ProcessTokenSidType", validForeign.replace("</Principal>", "<ProcessTokenSidType>Unrestricted</ProcessTokenSidType></Principal>")],
+      ["self-closing session trigger", validForeign.replace("</Triggers>", "<SessionStateChangeTrigger /></Triggers>")],
+      ["unscoped logon with recovery triggers", validForeign.replace(/(<LogonTrigger>[\s\S]*?)<UserId>[^<]+<\/UserId>/, "$1")],
+      ["disabled session trigger", validForeign.replace(/(<SessionStateChangeTrigger>\s*)<Enabled>true<\/Enabled>/, "$1<Enabled>false</Enabled>")],
+      ["bogus session StateChange", validForeign.replace("<StateChange>RemoteConnect</StateChange>", "<StateChange>Bogus</StateChange>")],
+      ["missing ConsoleConnect recovery trigger", validForeign.replace(/<SessionStateChangeTrigger>(?:(?!<\/SessionStateChangeTrigger>)[\s\S])*?ConsoleConnect[\s\S]*?<\/SessionStateChangeTrigger>/, "")],
+      ["mismatched recovery trigger UserId", validForeign.replace(/(<SessionStateChangeTrigger>[\s\S]*?<UserId>)[^<]+/, `$1${otherSid}`)],
+      ["disabled LogonTrigger", validForeign.replace("<LogonTrigger>\n      <Enabled>true</Enabled>", "<LogonTrigger>\n      <Enabled>false</Enabled>")],
+      ["numeric hex XML entity", validForeign.replace("Alice", "&#x41;lice")],
+      ["numeric traversal XML entity", validForeign.replace(homeA, `${homeA}\\&#x2e;&#x2e;\\${homeB.split("\\").pop()}`)],
+      ["uppercase malformed XML entity", validForeign.replace("Alice", "R&AMP;D")],
+      ["unknown XML entity", validForeign.replace("Alice", "&custom;lice")],
+      ["relative launcher", taskXml("opencodex-service-launcher.vbs")],
+      ["drive-relative launcher", taskXml("C:other\\opencodex-service-launcher.vbs")],
+      ["dot segment", taskXml(`${homeA}\\.\\opencodex-service-launcher.vbs`)],
+      ["dotdot traversal", taskXml(`${homeA}\\..\\${homeB.split("\\").pop()}\\opencodex-service-launcher.vbs`)],
+      ["Win32 trailing dot segment", taskXml(`${homeB}.\\opencodex-service-launcher.vbs`)],
+      ["Win32 trailing space segment", taskXml("C:\\Users\\Alice \\.opencodex-b\\opencodex-service-launcher.vbs")],
+      ["NTFS ADS colon segment", taskXml(`${homeA}\\opencodex-service-launcher.vbs:stream`)],
+      ["UNC path", taskXml("\\\\server\\share\\.opencodex\\opencodex-service-launcher.vbs")],
+      ["extended UNC path", taskXml("\\\\?\\UNC\\server\\share\\.opencodex\\opencodex-service-launcher.vbs")],
+      ["nested inside own configDir", taskXml(`${homeB}\\sub\\opencodex-service-launcher.vbs`)],
+      ["lossless COM ? substitution", taskXml("C:\\Users\\???\\.opencodex\\opencodex-service-launcher.vbs")],
+      ["lossless COM U+FFFD substitution", taskXml("C:\\Users\\\uFFFD\\.opencodex\\opencodex-service-launcher.vbs")],
+    ];
+    for (const [label, sample] of badSamples) {
+      expect(classifyWindowsTaskXmlOwnership(sample, homeBLaunchers, wscript, { allowLossyPaths: false }), label).toBe("unknown");
+    }
+
+    // Equal-depth 8.3 short-name alias of THIS home must fail closed as unknown (never foreign).
+    const adminLaunchers = [
+      "C:\\Users\\Administrator\\.opencodex\\opencodex-service-launcher.vbs",
+      "C:\\Users\\Administrator\\.opencodex\\opencodex-service-launcher.js",
+    ];
+    expect(classifyWindowsTaskXmlOwnership(
+      taskXml("C:\\Users\\ADMINI~1\\.opencodex\\opencodex-service-launcher.vbs"),
+      adminLaunchers, wscript,
+    )).toBe("unknown");
+  });
+
+  test("console non-ASCII mojibake and best-fit ASCII mapping force bounded COM UTF-8 verification instead of false foreign", () => {
+    // P0: OEM CP437/CP850 `é` decoded under windows-1252 (`Jos‚`), WideCharToMultiByte best-fit
+    // (`Jānis` -> `Janis`), and CP949-as-1252 (`김병준` -> `±èº´ÁØ`) never emit `?`/U+FFFD.
+    // Under allowLossyPaths=true all three MUST return "lossy-other", never "foreign".
+    const cases: ReadonlyArray<[string, string, string]> = [
+      ["OEM/1252 José -> Jos‚", "C:\\Users\\José\\.opencodex", "C:\\Users\\Jos\u201A\\.opencodex\\opencodex-service-launcher.vbs"],
+      ["best-fit ASCII Jānis -> Janis", "C:\\Users\\Jānis\\.opencodex", "C:\\Users\\Janis\\.opencodex\\opencodex-service-launcher.vbs"],
+      ["CP949-as-1252 김병준 -> ±èº´ÁØ", "C:\\Users\\김병준\\.opencodex", "C:\\Users\\±èº´ÁØ\\.opencodex\\opencodex-service-launcher.vbs"],
+      ["non-ASCII foreign when own home is ASCII", "C:\\Users\\Alice\\.opencodex-b", "C:\\Users\\José\\.opencodex\\opencodex-service-launcher.vbs"],
+    ];
+    for (const [label, ownHome, consoleReportedLauncher] of cases) {
+      const ownLaunchers = [
+        `${ownHome}\\opencodex-service-launcher.vbs`,
+        `${ownHome}\\opencodex-service-launcher.js`,
+      ];
+      const consoleXml = taskXml(consoleReportedLauncher);
+      expect(classifyWindowsTaskXmlOwnership(consoleXml, ownLaunchers, wscript, { allowLossyPaths: true }), label).toBe("lossy-other");
+    }
+
+    // Once COM returns lossless UTF-8 XML, exact Unicode ownership decides cleanly.
+    const joseLaunchers = ["C:\\Users\\José\\.opencodex\\opencodex-service-launcher.vbs", "C:\\Users\\José\\.opencodex\\opencodex-service-launcher.js"];
+    expect(classifyWindowsTaskXmlOwnership(taskXml(joseLaunchers[0]!), joseLaunchers, wscript, { allowLossyPaths: false })).toBe("ours");
+    expect(classifyWindowsTaskXmlOwnership(taskXml("C:\\Users\\Jānis\\.opencodex\\opencodex-service-launcher.vbs"), joseLaunchers, wscript, { allowLossyPaths: false })).toBe("foreign");
+  });
+
+  test("Windows 10/11 exported XML variants and realpath/symlink aliases classify safely", () => {
+    // Exported Windows 10/11 variants: UTF-16 BOM, CRLF, <RegistrationInfo><URI>, <DisplayName>,
+    // HighestAvailable on interactive task, omitted <Enabled>/<RunLevel>, <Arguments> before <Command>,
+    // attributes on Exec/Triggers, and empty <WorkingDirectory /> / <WorkingDirectory></WorkingDirectory>.
+    const win11Variant = (launcherPath: string, workDir: string) => `\uFEFF<?xml version="1.0" encoding="UTF-16"?>\r
+<Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">\r
+  <RegistrationInfo>\r
+    <URI>\\opencodex-proxy</URI>\r
+    <Description>OpenCodex proxy service wrapper</Description>\r
+  </RegistrationInfo>\r
+  <Triggers>\r
+    <LogonTrigger id="t0"><UserId>${sid}</UserId></LogonTrigger>\r
+    <SessionStateChangeTrigger id="t1"><UserId>${sid}</UserId><StateChange>RemoteConnect</StateChange></SessionStateChangeTrigger>\r
+    <SessionStateChangeTrigger id="t2"><UserId>${sid}</UserId><StateChange>SessionUnlock</StateChange></SessionStateChangeTrigger>\r
+    <SessionStateChangeTrigger id="t3"><UserId>${sid}</UserId><StateChange>ConsoleConnect</StateChange></SessionStateChangeTrigger>\r
+  </Triggers>\r
+  <Principals>\r
+    <Principal id="Author">\r
+      <UserId>DESKTOP-7ITA50E\\Alice</UserId>\r
+      <LogonType>InteractiveToken</LogonType>\r
+      <RunLevel>HighestAvailable</RunLevel>\r
+      <DisplayName>Alice</DisplayName>\r
+    </Principal>\r
+  </Principals>\r
+  <Settings>\r
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>\r
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>\r
+  </Settings>\r
+  <Actions Context="Author">\r
+    <Exec id="e0">\r
+      <Arguments>/b /nologo "${launcherPath}"</Arguments>\r
+      <Command>${wscript}</Command>${workDir}\r
+    </Exec>\r
+  </Actions>\r
+</Task>\r\n`;
+
+    for (const workDir of ["", "<WorkingDirectory />", "<WorkingDirectory></WorkingDirectory>"]) {
+      expect(classifyWindowsTaskXmlOwnership(win11Variant(homeBLaunchers[0], workDir), homeBLaunchers, wscript)).toBe("ours");
+      expect(classifyWindowsTaskXmlOwnership(win11Variant(`${homeA}\\opencodex-service-launcher.vbs`, workDir), homeBLaunchers, wscript)).toBe("foreign");
+    }
+
+    // Reverse symlink / junction aliasing: task XML names a symlink pointing to THIS real home.
+    const root = mkdtempSync(join(tmpdir(), "ocx-taskxml-link-"));
+    try {
+      const realHome = join(root, "real-home");
+      const realSub = join(realHome, "sub");
+      const otherHome = join(root, "other-home");
+      const dirLink = join(root, "link-to-home");
+      const subLink = join(root, "link-to-sub");
+      mkdirSync(realSub, { recursive: true });
+      mkdirSync(otherHome, { recursive: true });
+      const realVbs = join(realHome, "opencodex-service-launcher.vbs");
+      writeFileSync(realVbs, "' launcher\n");
+      symlinkSync(realHome, dirLink, "dir");
+      symlinkSync(realSub, subLink, "dir");
+      const ownRealLaunchers = [realVbs, join(realHome, "opencodex-service-launcher.js")];
+      expect(classifyWindowsTaskXmlOwnership(taskXml(join(dirLink, "opencodex-service-launcher.vbs")), ownRealLaunchers, wscript)).toBe("ours");
+      // Even when the launcher file was removed, resolving the symlinked parent directory catches it as ours.
+      expect(classifyWindowsTaskXmlOwnership(taskXml(join(dirLink, "opencodex-service-launcher.js")), ownRealLaunchers, wscript)).toBe("ours");
+      // A symlink targeting a subdirectory inside our home fails closed as unknown, never foreign.
+      expect(classifyWindowsTaskXmlOwnership(taskXml(join(subLink, "opencodex-service-launcher.vbs")), ownRealLaunchers, wscript)).toBe("unknown");
+      // A distinct real directory remains foreign.
+      expect(classifyWindowsTaskXmlOwnership(taskXml(join(otherHome, "opencodex-service-launcher.vbs")), ownRealLaunchers, wscript)).toBe("foreign");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("routeServiceStop agrees with Part A absent receipt when a foreign home owns the Task Scheduler task", async () => {
+    const foreignXml = buildWindowsTaskXml(undefined, "C:\\Users\\home-a\\.opencodex\\opencodex-service-launcher.vbs", undefined, sid)
+      .replace('<Principal id="Author">', `<Principal id="Author"><UserId>${sid}</UserId>`);
+    const live = windowsCheckedStopLiveDeps({
+      run: async (program, args) => {
+        if (program === "schtasks" && args.includes("/xml")) return result(0, foreignXml);
+        if (program === "schtasks") return result(0, '"\\opencodex-proxy","N/A","Running"');
+        throw new Error(`unexpected helper ${program} ${args.join(" ")}`);
+      },
+      snapshot: async () => [],
+    });
+    const partA = await stopWindowsServiceChecked({
+      ...live,
+      probeWinsw: () => "nonexistent",
+      scheduleServicePid: () => null,
+      endTask: () => { throw new Error("must not call endTask"); },
+      terminate: () => { throw new Error("must not terminate"); },
+    });
+    expect(partA.outcome).toBe("absent");
+    const routeStops: unknown[] = [];
+    const outcome = await routeServiceStop(
+      new URL("http://127.0.0.1:10100/api/stop?deferSharedTeardown=1&teardownNonce=" + "a".repeat(32)),
+      true,
+      {
+        platform: "win32",
+        assertEnvironment: () => {},
+        readRecord: () => ({ partA: "absent", manager: { scheduler: false, winsw: false }, wrappers: [] }),
+        registration: async () => ({ scheduler: (await live.probeScheduler(2_000)).status, winsw: "nonexistent" }),
+        stop: async request => { routeStops.push(request); return "stopped"; },
+      },
+    );
+    expect(outcome).toBe("absent");
+    expect(routeStops).toEqual([]);
+  });
+
+  test("#3064 lossy console XML keeps own home present without PowerShell and uses bounded COM fallback for foreign non-ASCII paths", async () => {
+    const previousHome = process.env.OPENCODEX_HOME;
+    const base = previousHome ?? tmpdir();
+    try {
+      process.env.OPENCODEX_HOME = join(base, "김병준");
+      const [ownVbs] = windowsLauncherPaths();
+      const ownLossyXml = buildWindowsTaskXml(undefined, ownVbs.replaceAll("김병준", "???"), undefined, sid)
+        .replace('<Principal id="Author">', `<Principal id="Author"><UserId>${sid}</UserId>`);
+      const ownCalls: string[] = [];
+      const ownDeps = windowsCheckedStopLiveDeps({ run: async (program, args) => {
+        ownCalls.push(program + ":" + (args.includes("/xml") ? "xml" : args[0]));
+        if (program === "schtasks" && args.includes("/xml")) return result(0, ownLossyXml);
+        if (program === "schtasks") return result(0, '"\\opencodex-proxy","N/A","Running"');
+        throw new Error("own lossy match must not invoke PowerShell");
+      } });
+      expect((await ownDeps.probeScheduler(2_000)).status).toBe("present");
+      expect(ownCalls).toEqual(["schtasks:/query", "schtasks:xml"]);
+
+      // Foreign non-ASCII home mangled by schtasks /xml falls back to bounded COM XML for lossless verification.
+      const foreignReal = "C:\\Users\\홍길동\\.opencodex\\opencodex-service-launcher.vbs";
+      const foreignLossyXml = buildWindowsTaskXml(undefined, foreignReal.replaceAll("홍길동", "???"), undefined, sid)
+        .replace('<Principal id="Author">', `<Principal id="Author"><UserId>${sid}</UserId>`);
+      const foreignLosslessXml = buildWindowsTaskXml(undefined, foreignReal, undefined, sid)
+        .replace('<Principal id="Author">', `<Principal id="Author"><UserId>${sid}</UserId>`);
+      const foreignCalls: string[] = [];
+      const foreignDeps = windowsCheckedStopLiveDeps({ run: async (program, args) => {
+        foreignCalls.push(program + ":" + (args.includes("/xml") ? "xml" : args[0]));
+        if (program === "schtasks" && args.includes("/xml")) return result(0, foreignLossyXml);
+        if (program === "schtasks") return result(0, '"\\opencodex-proxy","N/A","Running"');
+        return result(0, "present " + Buffer.from(foreignLosslessXml, "utf8").toString("base64"));
+      } });
+      expect((await foreignDeps.probeScheduler(2_000)).status).toBe("absent");
+      expect(foreignCalls).toEqual(["schtasks:/query", "schtasks:xml", "powershell:-NoProfile"]);
+
+      // If COM fallback fails or times out, lossy non-matching XML fails closed as unknown.
+      const timedOutDeps = windowsCheckedStopLiveDeps({ run: async (program, args) => {
+        if (program === "schtasks" && args.includes("/xml")) return result(0, foreignLossyXml);
+        if (program === "schtasks") return result(0, '"\\opencodex-proxy","N/A","Running"');
+        return result(null, "", "", true);
+      } });
+      expect((await timedOutDeps.probeScheduler(2_000)).status).toBe("unknown");
+    } finally {
+      if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
+      else process.env.OPENCODEX_HOME = previousHome;
+    }
+  });
+
+  test("probeScheduler shares the single 2 s budget and outer cap/signal across CSV, XML, and COM reads", async () => {
+    let now = 1_000;
+    const clock = spyOn(performance, "now").mockImplementation(() => now);
+    try {
+      const timeouts: number[] = [];
+      const foreignXml = buildWindowsTaskXml(undefined, "C:\\Users\\other\\.opencodex\\opencodex-service-launcher.vbs", undefined, sid)
+        .replace('<Principal id="Author">', `<Principal id="Author"><UserId>${sid}</UserId>`);
+      const shared = windowsCheckedStopLiveDeps({
+        remainingMs: () => Math.max(0, 1_500 - now),
+        run: async (_program, args, timeout) => {
+          timeouts.push(timeout);
+          if (args.includes("/xml")) return result(0, foreignXml);
+          now += 200;
+          return result(0, '"\\opencodex-proxy","N/A","Running"');
+        },
+      });
+      expect((await shared.probeScheduler(2_000)).status).toBe("absent");
+      expect(timeouts).toEqual([500, 300]);
+
+      // Exhausted budget after CSV skips the XML query and fails closed as unknown.
+      let xmlCalls = 0;
+      const exhausted = windowsCheckedStopLiveDeps({
+        run: async (_program, args) => {
+          if (args.includes("/xml")) { xmlCalls++; return result(0, foreignXml); }
+          now += 2_000;
+          return result(0, '"\\opencodex-proxy","N/A","Running"');
+        },
+      });
+      expect((await exhausted.probeScheduler(2_000)).status).toBe("unknown");
+      expect(xmlCalls).toBe(0);
+
+      // An already-aborted outer signal spawns nothing and returns unknown.
+      const abort = new AbortController();
+      abort.abort();
+      let spawned = 0;
+      const aborted = windowsCheckedStopLiveDeps({
+        signal: abort.signal,
+        run: async () => { spawned++; return result(0); },
+      });
+      expect((await aborted.probeScheduler(2_000)).status).toBe("unknown");
+      expect(spawned).toBe(0);
+    } finally { clock.mockRestore(); }
+  });
+
+  test("Part A maps a foreign home's valid Task Scheduler task to absent without ever calling endTask()", async () => {
+    const foreignXml = buildWindowsTaskXml(undefined, "C:\\Users\\home-a\\.opencodex\\opencodex-service-launcher.vbs", undefined, sid)
+      .replace('<Principal id="Author">', `<Principal id="Author"><UserId>${sid}</UserId>`);
+    let endTaskCalls = 0;
+    let terminateCalls = 0;
+    const live = windowsCheckedStopLiveDeps({
+      run: async (program, args) => {
+        if (program === "schtasks" && args.includes("/xml")) return result(0, foreignXml);
+        if (program === "schtasks") return result(0, '"\\opencodex-proxy","N/A","Running"');
+        throw new Error(`unexpected helper ${program} ${args.join(" ")}`);
+      },
+      snapshot: async () => [],
+    });
+    const stop = await stopWindowsServiceChecked({
+      ...live,
+      probeWinsw: () => "nonexistent",
+      scheduleServicePid: () => null,
+      endTask: () => { endTaskCalls++; return "ended"; },
+      terminate: () => { terminateCalls++; return { status: "terminated", exited: true }; },
+    });
+    expect(stop.outcome).toBe("absent");
+    expect(stop.registration).toEqual({ scheduler: "absent", winsw: "nonexistent" });
+    expect(stop.changed).toBe(false);
+    expect(endTaskCalls).toBe(0);
+    expect(terminateCalls).toBe(0);
+  });
 });
 
 test.skipIf(process.platform !== "win32" && !portablePowerShell)("the PowerShell helper stops captured instances only after every proof succeeds", async () => {

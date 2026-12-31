@@ -62,9 +62,6 @@ describe("a dead worker is not a slow one", () => {
 
 describe("the result validator", () => {
   test("a recognized type with no payload is not a success", async () => {
-    // {requestId, type:"done"} with nothing else used to read as converged with
-    // undefined rows. The module-level validator is the contract, exercised
-    // through the job's own classification seam rather than a fabricated cast.
     const { isPlausibleWorkerResultForTests } = await import("../../src/codex/history-job");
     expect(isPlausibleWorkerResultForTests(
       { requestId: "r", type: "done" }, "r", "j",
@@ -72,7 +69,6 @@ describe("the result validator", () => {
     expect(isPlausibleWorkerResultForTests(
       { requestId: "r", jobId: "j", type: "done", outcome: "converged", rows: 3, files: 1 }, "r", "j",
     )).toBe(true);
-    // A reply for a different job is not this job's answer.
     expect(isPlausibleWorkerResultForTests(
       { requestId: "r", jobId: "OTHER", type: "done", outcome: "converged", rows: 3, files: 1 }, "r", "j",
     )).toBe(false);

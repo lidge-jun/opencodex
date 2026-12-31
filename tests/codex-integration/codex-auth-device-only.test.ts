@@ -16,12 +16,12 @@ import type { AccountStdin } from "../../src/cli/account-api";
 import { validateConfigCandidate } from "../../src/config/diagnostics";
 import { loadConfig } from "../../src/config";
 import type { OcxConfig } from "../../src/types";
+import { DICTS } from "../../gui/src/i18n/catalogs";
 import {
   addCodexAccountUiReducer,
   initialAddCodexAccountUiState,
 } from "../../gui/src/components/add-codex-account-reducer";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
-import { repoPath } from "../helpers/repo-root";
 
 const VALID_PROVIDERS = { openai: { adapter: "openai-responses", baseUrl: "https://api.openai.com/v1" } };
 let testDir = "";
@@ -101,7 +101,6 @@ describe("codexAuthMethod device-only enforcement", () => {
     expect(result.flow).toBe("device");
     expect(result.data.deviceCode).toBe("ABCD-EFGH");
     expect(result.data.authMethod).toBe("device-only");
-    // Even with openBrowser:true the hub opens nothing: the page belongs on another device.
     expect(result.opened).toBe(0);
   });
 
@@ -191,11 +190,10 @@ describe("Codex account modal state", () => {
     expect(state.deviceOnly).toBe(false);
   });
 
-  test("every shipped dashboard locale explains the imposed device login", async () => {
-    const locales = ["en", "de", "fr", "ja", "ko", "pt", "ru", "tr", "vi", "zh", "zh-TW"];
+  test("every shipped dashboard locale explains the imposed device login", () => {
+    const locales = ["en", "de", "fr", "ja", "ko", "pt", "ru", "tr", "vi", "zh", "zh-TW"] as const;
     for (const locale of locales) {
-      const source = await Bun.file(repoPath("gui", "src", "i18n", `${locale}.ts`)).text();
-      expect(source).toContain('"codexAuth.deviceOnlyEnforced"');
+      expect(DICTS[locale]["codexAuth.deviceOnlyEnforced"], locale).toBeTruthy();
     }
   });
 });
@@ -274,10 +272,10 @@ describe("ocx account login against a device-only proxy", () => {
     test(`a JSON wait (${args.join(" ")}) is refused at once and the started flow is cancelled`, async () => {
       const code = await cmdAccount(["login", "openai", ...args], deps());
       expect(code).toBe(2);
-      expect(errors.join("\n")).toContain("with --json, add --no-wait");
+      expect(JSON.parse(logs.join("\n"))).toMatchObject({ ok: false, code: "invalid_arguments", error: expect.stringContaining("with --json, add --no-wait") });
       expect(paths()).toEqual(["/api/codex-auth/login", "/api/codex-auth/login/cancel"]);
       expect(requests[1]!.body).toEqual({ flowId: "flow-device" });
-      expect(logs).toEqual([]);
+      expect(errors).toEqual([]);
     });
   }
 
@@ -303,7 +301,7 @@ describe("ocx account login against a device-only proxy", () => {
     deviceFlowId = "flow-device\x1b";
     const code = await cmdAccount(["login", "openai", "--json"], deps());
     expect(code).toBe(2);
-    const message = errors.join("\n");
+    const message = String(JSON.parse(logs.join("\n")).error);
     expect(message).toContain("Could not cancel the started login flow. Flow: flow-device\\x1b");
     expect(message).not.toContain("\x1b");
     expect(message).not.toContain("ABCD-EFGH");

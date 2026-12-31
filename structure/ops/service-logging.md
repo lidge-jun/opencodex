@@ -7,6 +7,15 @@ other CLI commands retain their existing format, even with an inherited marker.
 Existing redaction stays in the producers; this adds no request-body capture or
 diagnostic fields. Windows service-wrapper messages retain their wrapper format.
 
+## Pool selection diagnostics
+
+For an empty initial selection, `pool_selection_empty` records the distinct first exclusion
+reasons at `before_dispatch`. Slot IDs stay private to the resolver. A usage limit can precede
+credential checks. Before reporting quota as the sole cause, the resolver verifies native
+Main under its existing ownership rules and checks the held stored accounts against a single
+read-only snapshot. A missing credential or a current reauthentication requirement prevents
+a quota-only diagnosis. Replacing a credential retires only generation-specific evidence.
+
 ## Combo diagnostics
 
 `src/combos/resolve.ts` and `src/server/responses/core-combo.ts` name combos by their
@@ -19,7 +28,7 @@ validated provider and closed effort/capability fields, with no model field. The
 effort clamp in `src/combos/request-capability.ts` logs a debug line on bridge and native Chat children with the same validated provider
 label and the requested and sent rungs only; the unservable-image and no-window-fits warnings in `core-combo.ts` name no
 combo, target or model. Operational
-selection and cooldown keys remain internal. `tests/responses/chat-error-body-normalization.test.ts`
+selection and cooldown keys remain internal. tests/responses/chat-error-body-normalization.test.ts
 covers failure, wait, last-resort, reprobe and effort diagnostic output.
 
 The same child log decides whether a 429 cools the combo target or only the serving account.
@@ -29,7 +38,7 @@ The same child log decides whether a 429 cools the combo target or only the serv
 holds that account's own cooldown. For the main account this applies only in effective pool mode
 (`providerCodexAccountMode`, which defaults to pool), where selection skips a cooled main. Direct
 mode serves the caller-owned main without a local cooldown check, so a direct-mode 429 still cools
-the target. `tests/server/server-combo-main-account-cooldown.test.ts` covers both modes end to
+the target. tests/server/server-combo-main-account-cooldown.test.ts covers both modes end to
 end, including main's recovery without a stale target cooldown (#8880).
 
 The combo's request outcome and its child's [sealed upstream refusal](../usage-client-attribution.md#credential-recovery-attempts)
@@ -41,8 +50,14 @@ diagnostics to the combo's logical row. The request context retains its resolved
 compaction policy checks. Both fields stay internal and the route trace keeps the initial pick.
 A synthetic exhaustion response can retain child diagnostics. For example, the quota-cooldown
 snapshot exit can adopt the last failed child's diagnostics before returning a synthetic 503 with
-quota cooldown advice. Only HTTP 402 and 429 qualify as retained quota responses, and the replay
-refusal marker excludes those refusals from quota retention. An HTTP 504 from a
+quota cooldown advice. Only HTTP 402 and 429 qualify as retained quota responses. A replay
+refusal or an unsent automatic Pool placement hold cannot claim that slot. On exhaustion,
+a skipped Pool candidate keeps its zero-send attempt row without replacing the last sent
+target's response or diagnostics. If no target sent and the backup lacks a configured key,
+the Pool quota response retains its own diagnostics. Local input-size refusals still reach
+the client as context errors. When policy or budget ends the ladder after a Pool skip,
+an earlier provider 413 receives the same context conversion as at normal exhaustion.
+An HTTP 504 from a
 [local web-search deadline](../data-planes/error-detail.md) is ineligible by status and carries
 no upstream condition in the combo warning. The [combo fallback policy](../fallback-policy.md)
 defines when a committed hosted-search stream counts as a target success.
@@ -77,7 +92,7 @@ may exceed the threshold between checks. Copy-truncate can lose concurrent
 writes, and the retained tail can begin partway through a line. There is no
 per-write filesystem check and no timer when service logging is inactive.
 
-`tests/service/service-log.test.ts` covers service-only timestamps, multiline
+tests/service/service-log.test.ts covers service-only timestamps, multiline
 formatting, startup and periodic checks, bounded generations, failure handling,
 continued writes through an append descriptor opened before rotation, unsafe
 leaves, controlled identity replacements, exclusive archive creation, parent
@@ -89,4 +104,4 @@ Upstream failure warnings from `src/server/request-log-terminal-status.ts` inclu
 
 ## Refused service starts
 
-A start refused because proxy ownership cannot be verified (the text `startupOwnershipRefusal` in `src/cli/start-owner-fence.ts` and the client fence in `src/cli/client-start-fence.ts` begin with, recognised by `isPacedStartRefusal`), or because client state is invalid, mismatched or awaiting a person (`client startup refused: …`, an interrupted disconnect or an unsafe rotation), prints its reason on one line and exits 1. Every service manager restarts a failed start within seconds (systemd `Restart=on-failure` with `RestartSec=5`, launchd `KeepAlive` on a failed exit, the Windows task wrapper on any child exit), so as a service (`OCX_SERVICE`) the refused process first waits (`src/service/start-refusal-backoff.ts`): 5 s, doubling for each consecutive refusal, at most 15 minutes, with the count in `service-start-refusals.json` beside the log. A refusal an hour after the previous one starts the series again; a count that cannot be written waits the longest step. Each attempt still re-checks ownership, so the service starts by itself once the condition clears. The pacing lives in the process, so service definitions installed by older versions get it without a repair. `tests/service/service-start-refusal-backoff.test.ts` covers the schedule, the record and the dispatch.
+A start refused because proxy ownership cannot be verified (the text `startupOwnershipRefusal` in `src/cli/start-owner-fence.ts` and the client fence in `src/cli/client-start-fence.ts` begin with, recognised by `isPacedStartRefusal`), or because client state is invalid, mismatched or awaiting a person (`client startup refused: …`, an interrupted disconnect or an unsafe rotation), prints its reason on one line and exits 1. Every service manager restarts a failed start within seconds (systemd `Restart=on-failure` with `RestartSec=5`, launchd `KeepAlive` on a failed exit, the Windows task wrapper on any child exit), so as a service (`OCX_SERVICE`) the refused process first waits (`src/service/start-refusal-backoff.ts`): 5 s, doubling for each consecutive refusal, at most 15 minutes, with the count in `service-start-refusals.json` beside the log. A refusal an hour after the previous one starts the series again; a count that cannot be written waits the longest step. Each attempt still re-checks ownership, so the service starts by itself once the condition clears. The pacing lives in the process, so service definitions installed by older versions get it without a repair. tests/service/service-start-refusal-backoff.test.ts covers the schedule, the record and the dispatch.

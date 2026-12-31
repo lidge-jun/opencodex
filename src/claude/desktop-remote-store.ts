@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { readConfigDiagnostics, withConfigMutationLockSync } from "../config";
 import { assertClientLifecycleHeld, type ClientLifecycleHeld } from "../client/lifecycle-lock";
 import { readServiceApiTokenState, serviceApiTokenBackupPath, serviceApiTokenFingerprint } from "../lib/service-secrets";
+import { clientWriteRefusal } from "../features/kill-switches";
 import { assertDesktop3pModelsValid } from "./desktop-3p-guard";
 import { profilePath } from "./desktop-3p-library";
 import type { Desktop3pConfigMode, Desktop3pModelEntry } from "./desktop-3p";
@@ -50,17 +51,12 @@ function recordedGenerations(io: StoreIO, owner: DesktopRemoteOwner): string[] {
     ...(bundle.state?.pending ? [bundle.state.pending.tokenFingerprint] : [])];
 }
 
-/**
- * Why an inspection answered conflict or unsafe, and the file or folder it was looking at, so a
- * refusal can name both. The step that failed decides the reason; nothing here changes the verdict.
- */
 export type DesktopStoreInspectReason =
   | "root_without_state" | "store_unreadable" | "store_other_connection" | "library_unreadable"
   | "profile_missing" | "profile_edited" | "profile_ambiguous" | "token_unreadable" | "connection_changed" | "unknown";
 
 export function inspectRemoteDesktopStore(owner: DesktopRemoteOwner): {
   kind: "absent" | "active" | "pending" | "restored" | "legacy_current_connection" | "conflict" | "unsafe";
-  /** Set with conflict and unsafe. */
   reason?: DesktopStoreInspectReason;
   path?: string;
 } {
@@ -123,7 +119,6 @@ export function applyRemoteDesktopStore(held: ClientLifecycleHeld, options: {
   baseUrl: string; apiKey: string; mode: Desktop3pConfigMode; models: Desktop3pModelEntry[];
   /** Link-only local materialization: exact Child listener and a non-secret placeholder. */
   localListener?: boolean;
-  /** One operation's consent to replace edited fields of this already-owned profile. */
   overwriteConflict?: boolean;
 }): DesktopStoreResult {
   return mutation(held, io => {
@@ -140,6 +135,8 @@ export function applyRemoteDesktopStore(held: ClientLifecycleHeld, options: {
     if (config.clientIntegrations?.["claude-desktop"] === false) throw new DesktopStoreError("desired_disabled");
     if (!options.models.length || !["static", "hybrid", "discovery"].includes(options.mode)) throw new DesktopStoreError("unsafe");
     assertDesktop3pModelsValid(options.models);
+    // Every caller that applies a profile comes through here. Restore and key replacement do not ask.
+    if (clientWriteRefusal() !== null) throw new DesktopStoreError("client_writers_disabled");
     const bundle = establish(io, options.owner, [token.fingerprint, ...serviceGenerations()], false)!;
     const value = {
       inferenceProvider: "gateway", inferenceCredentialKind: "static", inferenceGatewayBaseUrl: local ? options.baseUrl : options.owner.serverUrl,
@@ -350,7 +347,6 @@ export function finishRemoteDesktopCleanup(held: ClientLifecycleHeld, owner: Des
       throw new DesktopStoreError("conflict");
     }
     cleanBackup(io, bundle, [r.tokenFingerprint, bundle.state.tokenFingerprint]);
-    // Mark cleanup before unlink so a crash between the two remains recoverable.
     if (bundle.state.phase !== "cleaned") saveState(io, bundle, { ...bundle.state, phase: "cleaned" });
     if (bundle.baselineFile) io.remove(bundle.paths.baseline, bundle.baselineFile);
     return success(io, bundle, "restored", { restartRequired: false });

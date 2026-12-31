@@ -100,14 +100,12 @@ test("anthropic-version header flips /v1/models to the discovery contract", asyn
     for (const entry of json.data) {
       expect(entry.id.includes("claude") || entry.id.includes("anthropic")).toBe(true);
       expect(typeof entry.display_name).toBe("string");
-      // Full ModelInfo contract (devlog 130 B4b): capabilities ride discovery.
       expect(entry.type).toBe("model");
       expect(entry.created_at).toBe("2026-01-01T00:00:00Z");
       expect(entry.capabilities).toBeDefined();
       expect(entry.max_tokens).toBeNull();
     }
     expect(json.data.find(m => m.id === mockAlias)?.display_name).toBe("test-model (mock)");
-    // Contract shape only: no OpenAI list fields on the top level.
     expect((json as Record<string, unknown>).object).toBeUndefined();
   } finally {
     await server.stop(true);
@@ -189,21 +187,17 @@ test("per-surface id style: ?ids= wins, claude-code UA gets readable, unknown UA
   const server = await startDiscoveryServer();
   try {
     const readable = "ocx-claude-mock--test-model";
-    // 1) explicit ?ids=cli -> readable
     let json = await fetch(new URL("/v1/models?flavor=anthropic&ids=cli", server.url)).then(r => r.json()) as { data: { id: string }[] };
     expect(json.data.some(m => m.id === readable)).toBe(true);
-    // 2) claude-code discovery UA -> readable
     json = await fetch(new URL("/v1/models?flavor=anthropic", server.url), {
       headers: { "user-agent": "claude-code/2.1.207 (external, cli)" },
     }).then(r => r.json()) as { data: { id: string }[] };
     expect(json.data.some(m => m.id === readable)).toBe(true);
-    // 3) unknown UA -> hashed desktop family (safe default)
     json = await fetch(new URL("/v1/models?flavor=anthropic", server.url), {
       headers: { "user-agent": "Claude/1.0 (Macintosh)" },
     }).then(r => r.json()) as { data: { id: string }[] };
     expect(json.data.some(m => m.id === readable)).toBe(false);
     expect(json.data.some(m => /^claude-opus-4-8-[a-z][0-9a-z]{2}$/.test(m.id))).toBe(true);
-    // 4) query beats UA: ?ids=desktop + claude-code UA -> hashed
     json = await fetch(new URL("/v1/models?flavor=anthropic&ids=desktop", server.url), {
       headers: { "user-agent": "claude-code/2.1.207 (external, cli)" },
     }).then(r => r.json()) as { data: { id: string }[] };
@@ -359,7 +353,7 @@ test("exact account disables affect only the matching OpenAI and Codex discovery
   const server = await startDiscoveryServer();
   try {
     const plain = await fetch(new URL("/v1/models", server.url)).then(response => response.json()) as {
-      data: Array<{ id: string; reasoning_efforts?: unknown[] }>;
+      data: Array<{ id: string; reasoning_efforts?: unknown[]; native_id?: string; policy_id?: string }>;
     };
     const plainIds = plain.data.map(model => model.id);
     expect(plainIds).toContain("gpt-5.5");
@@ -368,6 +362,12 @@ test("exact account disables affect only the matching OpenAI and Codex discovery
     expect(plainIds.some(id => id.startsWith("removed/"))).toBe(false);
     expect(plain.data.find(model => model.id === "desktop/gpt-5.5")?.reasoning_efforts)
       .toEqual(plain.data.find(model => model.id === "gpt-5.5")?.reasoning_efforts);
+    // A selector is no provider: the account row names the native OpenAI model key policies match,
+    // and leaves native_id, which route projections read, to the selector's own route.
+    const accountRow = plain.data.find(model => model.id === "desktop/gpt-5.5");
+    expect(accountRow?.policy_id).toBe("openai/gpt-5.5");
+    expect(accountRow?.native_id).toBeUndefined();
+    expect(plain.data.find(model => model.id === "gpt-5.5")?.policy_id).toBeUndefined();
 
     const catalog = await fetch(new URL("/v1/models?client_version=1.0.0", server.url))
       .then(response => response.json()) as {
@@ -419,8 +419,6 @@ test("Codex discovery restores account rows for supported natives hidden on disk
   expect(listCatalogNativeSlugs()).toContain("gpt-5.5");
   expect(listCatalogNativeSlugs()).not.toContain("gpt-99-internal");
   expect(listCatalogNativeSlugs()).not.toContain("provider/gpt-5.5");
-  // Retired slugs may still sit in a custom catalog or the upstream pin; membership
-  // does not follow either of those.
   expect(listCatalogNativeSlugs()).not.toContain("gpt-5.4");
   expect(listCatalogNativeSlugs()).not.toContain("gpt-5.4-mini");
   expect(visibleNativeSlugs(config)).toContain("gpt-5.5");
@@ -460,8 +458,6 @@ test("Codex discovery restores account rows for supported natives hidden on disk
       .toEqual(plain.data.find(model => model.id === "gpt-5.5")?.reasoning_efforts);
     expect(plain.data.some(model => model.id === "gpt-5.4")).toBe(false);
     expect(plain.data.some(model => model.id === "team/gpt-5.4")).toBe(false);
-    // Activating account selectors makes both bare and qualified discovery mirror the complete
-    // enabled supported set, even when a partial custom catalog omitted this native.
     expect(plain.data.find(model => model.id === "gpt-5.6-luna")?.reasoning_efforts)
       .toBeArray();
     expect(plain.data.find(model => model.id === "team/gpt-5.6-luna")?.reasoning_efforts)
@@ -649,10 +645,6 @@ test("disabled canonical OpenAI preserves bare bootstrap rows without advertisin
 });
 
 test("the request's client_version reaches entitlement discovery (#2886)", async () => {
-  // Codex sends client_version on this route and the value used to be discarded, so upstream
-  // was always asked as 0.0.0 — which it answers with a short roster, and the fail-closed gate
-  // reads that as a confirmed denial. This asserts the forwarding itself: the version observed
-  // on the OUTBOUND /codex/models request must be the one the client sent.
   const config = configWithStaticModels();
   config.providers.openai = {
     adapter: "openai-responses",
@@ -687,7 +679,6 @@ test("the request's client_version reaches entitlement discovery (#2886)", async
     await fetch(new URL("/v1/models?client_version=0.151.7", server.url))
       .then(response => response.json());
     expect(askedVersions.length).toBeGreaterThan(0);
-    // Forwarded verbatim, and in particular never the placeholder that caused #2886.
     expect(askedVersions).toEqual(askedVersions.map(() => "0.151.7"));
     expect(askedVersions).not.toContain("0.0.0");
   } finally {
@@ -753,7 +744,6 @@ test("with no inbound or runtime version, /v1/models still exposes the gated row
     for (const version of askedVersions) {
       expect(Number(version.split(".")[1] ?? "0")).toBeGreaterThanOrEqual(144);
     }
-    // And the rows the account actually owns reach the surface.
     expect(catalog.data.some(model => model.id === "gpt-5.6-sol")).toBe(true);
   } finally {
     globalThis.fetch = originalFetch;

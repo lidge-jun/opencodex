@@ -25,7 +25,7 @@ pub fn run(_request: &HelperRequest) -> Result<CommandOutcome, String> {
     Err("native helper is supported only on macOS and Windows".to_owned())
 }
 
-pub fn run_probe_child() -> i32 {
+pub fn run_probe_child() -> u8 {
     let mut args = std::env::args().skip(2);
     let Some(workspace) = args.next() else {
         return 20;

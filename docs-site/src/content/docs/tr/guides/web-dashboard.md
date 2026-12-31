@@ -48,31 +48,34 @@ kararıdır.
 
 **Bu cihazı hatırla** varsayılan olarak kapalıdır. Doğrudan HTTPS panelinde (veya yerel loopback üzerinden) yönetici belirteci, sunucunun verdiği HttpOnly, SameSite=Strict cihaz çerezi ve bu sitenin localStorage alanında saklanan ayrı bir cihaz kanıtıyla değiştirilir. HTTPS çerezi Secure ve ana makineyle sınırlıdır. Çerez de kanıt da yönetici belirteci değildir; hiçbiri tek başına çalışmaz. Aynı ana makine adının portları çerezleri paylaşır; origin kapsamındaki kanıt, hatırlanan cihazı bu panelin origin’ine bağlar. Yine de ayrı bir ana makine adı tercih edin. Yönetici belirteci localStorage veya sessionStorage içine yazılmaz. Tarayıcı depolaması kullanılamıyorsa veya kanıt kaydedilemiyorsa Hatırla işlemi kullanılamadığını bildirir. TLS'i sonlandıran bir ters proxy arkasındaki bağımsız bir panelde OpenCodex düz bir HTTP isteği görür ve bu adres için Hatırla'yı reddeder; oturum açma penceresi bunu açıklar ve seçeneği kapatır, Hatırla olmadan oturum açmak çalışmaya devam eder. Güvenilen bir Hub yönetim dinleyicisi istisnadır ve cihazları hatırlamaya devam edebilir. İstisna: bağımsız modda `dashboardTrustedProxy` ayarı, hatırlamayı bu tek proxy üzerinden de mümkün kılar (tam HTTPS origin, proxy IP adresleri ve güvenilen başlıklar belirtilir; ayrıntılar için kılavuzun İngilizce sürümündeki "Remember behind a reverse proxy" bölümüne bakın).
 
-Özel dashboard-sessions.json çerezin, kanıtın, yönetici kimlik bilgisinin ve tarayıcı kimliğinin özetlerini, sunucu origin’ini ve sabit 30 günlük süreyi saklar. Safari ana ekran uygulaması yeniden açılınca geçerli cihaz kaydı kısa bir oturumu yeniler. Hatırlanan oturumlar onay gerektiren işlemleri yetkilendiremez: GitHub yıldızı, sıfırlama kredisi tüketimi, istem katmanı düzenlemeleri, Meta Muse girişi, masaüstü uyumluluk değişiklikleri veya kota doğrulaması. Bunlar için yeni bir yerel veya eşleştirilmiş oturum kullanın. Relay, başka origin ve uzak düz HTTP Hatırla seçeneğini desteklemez. Süre dolması, tarayıcı kimliği değişmesi veya belirtecin değiştirilip sunucunun yeniden başlatılması yeniden giriş gerektirir.
+Özel dashboard-sessions.json çerezin, kanıtın, yönetici kimlik bilgisinin ve tarayıcı kimliğinin özetlerini, sunucu origin’ini ve sabit 30 günlük süreyi saklar. Safari ana ekran uygulaması yeniden açılınca geçerli cihaz kaydı kısa bir oturumu yeniler. Hatırlanan oturumlar onay gerektiren işlemleri yetkilendiremez: GitHub yıldızı, sıfırlama kredisi tüketimi, istem katmanı düzenlemeleri, Meta Muse girişi, masaüstü uyumluluk değişiklikleri veya kota doğrulaması. Bunlar için yeni bir yerel veya eşleştirilmiş oturum kullanın. Geçerli oturum buna izin vermiyorsa sıfırlama iletişim kutuları kullanımı devre dışı bırakır ve nedenini belirtir. Tüm arayüzleri (`0.0.0.0` veya `::`) dinleyen bağımsız proxy bu oturumu kendiliğinden başlatmaz. Panoyu `http://127.0.0.1:<port>` adresinde açın (başka bir bilgisayardaysa `ssh -L <port>:127.0.0.1:<port> <server>` üzerinden), o bilgisayardaki bir terminalde `ocx gui pair --origin http://127.0.0.1:<port>` komutunu çalıştırın ve kodu sıfırlama iletişim kutusuna girin. Oturum beş dakika sürer. Loopback dışından gelen bağlantılar reddedilir; yayımlanmış kapsayıcı portu (ana makine ağını kullanın) ve ters proxy üzerinden gelenler de buna dahildir. Loopback olmayan tek bir adrese bağlı proxy bu oturumların hiçbirini veremez; HTTPS eşleştirmesi veya Tailscale girişiyle [hub rolünü](/tr/guides/remote-hub/) kullanın. Paylaşılan bir makinede yalnızca bunun için loopback bağlamasına geçmeyin: loopback bağlaması proxy API anahtarlarını denetlemez, bu yüzden her yerel kullanıcı proxy’yi kullanabilir. Relay, başka origin ve uzak düz HTTP Hatırla seçeneğini desteklemez. Süre dolması, tarayıcı kimliği değişmesi veya belirtecin değiştirilip sunucunun yeniden başlatılması yeniden giriş gerektirir.
 
 Kenar çubuğu veya mobil işlemlerde başarılı **Bu cihazı unut** ya da başarılı çıkış, kaydı ve türetilen tüm oturumları hemen iptal eder ve tarayıcı kanıtını siler. Başarısız çıkışta yeniden deneme için kanıt korunur. Sunucu değişikliği yayımlamadan önce kayıt içeriğini diske eşitler; çökme sonrası dizin girdisinin kalıcılığı mümkün olduğunca sağlanır. Eski belirteç anahtarları okunmadan veya taşınmadan silinir. Yalnızca güvenilir cihazda kullanın; Safari AutoFill özelliğini geri getirmez.
 
 ## Kota özeti çubuğu
 
-Başlangıç güvenliği sayfası dışındaki her sayfanın üst kısmındaki tek satırlık özet, her
-sağlayıcının geçerli kota kullanımını gösterir; örneğin
-`OpenAI 31% | Claude 54% | xAI 12% | Google 8%`. Sağlayıcı çalışma alanıyla aynı kota
+Başlangıç güvenliği sayfası dışındaki her sayfanın üst kısmında sağlayıcıların kalan kotaları
+`OpenAI %31 kaldı` ve `Claude %54 kaldı` gibi tek satırda gösterilir. Özet, sağlayıcı çalışma alanıyla aynı kota
 raporlarını okur (`GET /api/provider-quotas`, sekme görünürken 60 saniyede bir) ve hiçbir
 zaman yukarı akışta yenilemeye zorlamaz.
 
 - Her etiket, bildirilen pencereler arasında tercih edileni gösterir: önce haftalık, sonra
   aylık, sonra 5 saatlik, sonra sağlayıcı adlı bir pencere veya ön ödemeli krediler.
-- Ön ödemeli kredilerin en az %90'ı kullanılmışsa ve tercih edilen normal pencere kritik
-  değilse etikette krediler gösterilir. Normal pencere de kritikse önceliğini korur.
-- Etiket %70 kullanımda amber rengine, %90 kullanımda kırmızıya döner.
-- Bildirilen tüm pencereleri sıfırlama saati ve okuma zamanıyla görmek için etiketin
+- Ön ödemeli kredilerin %10'u veya daha azı kaldığında etikette kredi bakiyesi gösterilir.
+  Öncelikli normal dönem de kritik düzeydeyse o dönem önceliğini korur.
+- Kalan kota %30'a düştüğünde etiket kehribar rengine, %10'a düştüğünde kırmızıya döner.
+- Bildirilen tüm pencereleri okuma zamanı ve varsa sıfırlama saatiyle görmek için etiketin
   üzerine gelin veya klavyeyle odaklayın. Dokunmatik ekranda ilk dokunuş bu ayrıntıları gösterir.
 - Etikete tıklamak (dokunmatik ekranda ikinci dokunuş) Sağlayıcılar'da o sağlayıcının Hesaplar
   sekmesini açar; hesaplar veya API anahtarları orada yönetilir.
 - Çubuk her zaman tek satırdır. Etiketler sığmadığında yatay kaydırın veya iki uçtaki « ve »
   düğmelerini kullanın.
-- Kota penceresi bildirmeyen sağlayıcılar gösterilmez. Hiçbir sağlayıcı bildirmiyorsa
-  çubuk gizlenir.
+- Proxy, API anahtarıyla yapılan OpenAI, xAI, Groq, Anthropic veya Mistral isteklerinin
+  desteklenen yanıtlarındaki verileri anahtara ve modele göre gruplar. Her pencere için
+  **kalan / limit** gösterilir. Yalnızca bir değer biliniyorsa sıfır olsa bile etiketiyle
+  gösterilir. İki değerin de bilinmediği pencereler atlanır.
+- Kota raporu bulunmayan ve API anahtarı için kalan miktarı da limiti de bilinmeyen
+  sağlayıcılar gösterilmez. Gösterilecek sağlayıcı yoksa çubuk gizlenir.
 - Sağ kenar, kontrol panelinin raporları en son ne zaman okuduğunu gösterir. Son okuma
   başarısız olduğunda ve önceki değer hâlâ gösterildiğinde amber renge döner.
 
@@ -91,7 +94,7 @@ zaman yukarı akışta yenilemeye zorlamaz.
 | **Sağlayıcılar** | Sağlayıcıları ekleyin, düzenleyin, varsayılanı ayarlayın (yalnızca etkin sağlayıcılar), etkinleştirin/devre dışı bırakın ve kaldırın; desteklendiğinde OAuth hesap havuzlarını ve API anahtarı havuzlarını yönetin. Geçerli varsayılanı kaldırmak, bir tane varsa kalan ilk etkin sağlayıcıya geçer; aksi takdirde silme reddedilir ve geçerli varsayılan tutulur. Sağlayıcı Ayarları, eksik, yavaş veya aşırı büyük `/models` kataloglarına sahip uç noktalar için canlı model keşfini devre dışı bırakabilir. Claude (Anthropic) OAuth havuzları için oturum açmış her hesap kendi 5 saatlik ve haftalık hız sınırı çubuklarını gösterir (kullanım kimlik bilgisi başınadır); başarısız bir araştırma bilinen son çubukları tutar ve bir sonraki başarılı yenilemeye kadar bunları kullanılamaz olarak işaretler. |
 | **Sağlayıcı ekle** | Hesap girişi, API anahtarı hizmetleri, yerel sunucular veya özel bir uç nokta için kayıt defteri destekli önayarları arayın. |
 | **Codex Auth** | ChatGPT/Codex havuz hesapları ekleyin, sonraki oturum hesabını seçin, 5 saatlik / haftalık / 30 günlük kotaları yenileyin, kota otomatik geçişini etkinleştirin veya devre dışı bırakın, %1–100 eşiğini ayarlayın ve geçici arıza yük devretmesini yapılandırın. |
-| **Alt Ajanlar** | `spawn_agent` geçersiz kılma listesinde en fazla beş yalın yerel veya ad alanlı yönlendirilen modeli öne çıkarın. |
+| **Alt Ajanlar** | `spawn_agent` geçersiz kılma listesinde en fazla 16 yalın yerel veya ad alanlı yönlendirilen modeli öne çıkarın. |
 | **Modeller** | Yerel GPT ve yönlendirilen modelleri açıp kapatın, sağlayıcı izin listelerini ve bağlam sınırlarını ayarlayın, v1/base/v2'yi seçin ve v2 iş parçacığı sınırını yapılandırın. Sayfa hub'a kaydedilen kataloğu, bu istemcinin getirdiği kataloğu ve çalışan bir istemcideki etkinleştirmeyi ayrı durumlar olarak gösterir. Getirme zamanı en son hub kaydının alındığını kanıtlamaz; çalışma zamanı etkinleştirmesi doğrulanmamış olarak gösterilir. Yapılandırılmış sağlayıcılar, keşif kapalı olduğunda veya hiçbir satır döndürmediğinde sıfır modelli gruplar olarak görünür kalır. |
 | **Günlükler** | Belirteçler, talep edilen çaba ve (varsa) etkili giden çaba, çözümlenen model, sağlayıcı, durum, istek kimliği, süre ve hata ayrıntılarıyla son istekleri otomatik yenileyin. Ayrıntı görünümü, adaptör bir tane yaydığında tam akıl yürütme hat alanını içerir. Yüklenen Günlükler halkası için toplam belirteçleri ve tahmini liste fiyatı maliyetini görmek üzere donuk görüşme/oturum kimliğine göre (istemci bir tane gönderdiğinde) filtreleyin. |
 | **Kullanım / Hata Ayıklama** | Belirteç kullanımı kapsamını ve eğilimlerini inceleyin veya isteğe bağlı sağlayıcı aktarımı ve kullanım çıkarma tanılamalarını etkinleştirin. |
@@ -104,7 +107,7 @@ Kullanım, panel, sağlayıcı çalışma alanı, sağlayıcı kataloğu ve API 
 
 Usage, geçerli erişim kapsamı içinde **Tüm uygulamalar**, **Tüm cihazlar** ve **30 gün** seçili olarak açılır. Sayfa açıkken uygulama, cihaz veya zaman aralığını daraltabilirsiniz; yeniden açıldığında varsayılanlar geri gelir.
 
-Tüm uygulamalar seçiliyken Models ve Providers bölümlerinden sonra **Uygulamalar** dökümü görünür. Seçilen cihazlar ve dönem için uygulama başına toplam jetonlardaki payı, jeton sayısını, tahmini API liste fiyatı maliyetini, istek sayısını ve kullanımı ölçülen istek sayısını gösterir. Codex CLI, masaüstü ve IDE kullanımı Codex altında birleştirilir. İstemci bilgisi olmayan eski kayıtlar **Sınıflandırılmamış** olarak gösterilir; **Bilinmeyen** ve **Diğer** kategorilerinden ayrıdır. Tek bir uygulama seçildiğinde döküm gizlenir. Dökümü sağlamayan proxy için kullanılamadığı belirtilir; boş döküm, raporda uygulama kullanımı olmadığı anlamına gelir.
+Tüm uygulamalar seçiliyken Models ve Providers bölümlerinden sonra **Uygulamalar** dökümü görünür. Seçilen cihazlar ve dönem için uygulama başına toplam jetonlardaki payı, jeton sayısını, tahmini API liste fiyatı maliyetini, istek sayısını ve kullanımı ölçülen istek sayısını gösterir. Codex CLI, masaüstü ve IDE kullanımı Codex altında birleştirilir. `orca_desktop` olarak tanımlanan istekler uygulama filtresinde, **Uygulamalar** tablosunda ve günlüklerde ayrı bir **Orca** başlığı altında gösterilir. Daha önce **Bilinmeyen** olarak kaydedilen isteklerin sınıflandırması değişmez. İstemci bilgisi olmayan eski kayıtlar **Sınıflandırılmamış** olarak gösterilir; **Bilinmeyen** ve **Diğer** kategorilerinden ayrıdır. Tek bir uygulama seçildiğinde döküm gizlenir. Dökümü sağlamayan proxy için kullanılamadığı belirtilir; boş döküm, raporda uygulama kullanımı olmadığı anlamına gelir.
 
 ### İstek günlüklerini filtreleme
 
@@ -208,7 +211,7 @@ için [Alt Ajan Arayüzü](/tr/guides/sub-agent-surface/) sayfasına bakın.
 
 ## Remote Hub oturumları, anahtarları ve kullanımı
 
-Pano yönetim düzlemi doğrudan client→hub model trafiğinden ayrıdır. **Bağlantı → API Anahtarları** bekleyen döndürmeyi gösterir, yeni sırrı bir kez görüntüler ve açık onay veya iptal ister. Tarayıcı logout yalnızca mevcut oturumu geçersiz kılar. Bağlı kullanım hub üzerinde `apiKeyId` ile filtrelenir; bağlantı kesilince yerel kayıt kullanılır ve yansıtma yapılmaz.
+Pano yönetim düzlemi doğrudan client→hub model trafiğinden ayrıdır. **Rota → API Anahtarları** bekleyen döndürmeyi gösterir, yeni sırrı bir kez görüntüler ve açık onay veya iptal ister. Tarayıcı logout yalnızca mevcut oturumu geçersiz kılar. Bağlı kullanım hub üzerinde `apiKeyId` ile filtrelenir; bağlantı kesilince yerel kayıt kullanılır ve yansıtma yapılmaz.
 
 ### Kaydedilmiş bir API anahtarını görüntüleme
 
@@ -219,7 +222,7 @@ izin verilen bu işlemi çağıramaz. Mevcut Remote Hub eşleştirme akışını
 
 Yerel eşleştirme formu yalnızca HTTP üzerinden doğrudan `127.0.0.1` veya `[::1]` IP adresinde açılmış,
 aynı origin'e sahip bağımsız panoda sunulur. Origin, sunucunun yapılandırılmış geri döngü IP bağlama
-adresine uymalıdır. `localhost` veya bir takma adres kullanıyorsanız sunucunun bağlama adresini kontrol edin:
+adresine uymalı veya sunucu tüm arayüzleri dinliyorsa sunucunun portunu kullanmalıdır. `localhost` veya bir takma adres kullanıyorsanız sunucunun bağlama adresini kontrol edin:
 `127.0.0.1` için `http://127.0.0.1:<port>`, `::1` için `http://[::1]:<port>` adresinde yeniden açıp
 eşleştirin. hostname değeri `localhost` olan sunucuda uygun bir yerel eşleştirme origin'i yoktur.
 Pano, takma adresli URL'den gerçek bağlama adresini belirleyemediği için başka bir URL önermeden genel ret açıklamasını gösterir.
@@ -241,7 +244,12 @@ yine de hedef katalog girdisine karşı bir spawn çabasını doğrular.
 
 ## Codex Auth ve hesap havuzları
 
-**Codex Auth** sayfası yerel ChatGPT/Codex rotasını yönetir:
+**Codex Auth** sayfası yerel ChatGPT/Codex rotasını yönetir.
+
+Her hesabın 5 saatlik ve haftalık çubukları kalan kotayı gösterir. Sıfırlamadan sonra
+çubuk tamamen doludur ve `%100 kaldı` yazar. Kullanım arttıkça çubuk kısalır ve
+`%0 kaldı` yazdığında tamamen boşalır. Sıfırlama zamanı ayrıca gösterilir. Sağlayıcının
+**Genel Bakış** ve **Kullanım** sekmeleri ile kota özeti çubuğu da kalan yüzdeyi gösterir.
 
 Pool modu ana ve eklenen Codex hesapları arasında seçim yapar; Direct yalnızca
 arayan/ana girişi kullanır. Devam eden istekler yakalanan kimlik bilgilerini
@@ -310,12 +318,20 @@ ve diğer sağlayıcılardan ayrıdır.
   için `ocx sync` çalıştırın. Hesabın veya ayarın kendisi kaydedilmiş olarak
   kalır.
 
-Sağlayıcılar genel bakışı, etkin hesabın ham kotası ve bir sonraki kapasite
-kurtarmasının yanı sıra Havuz modu kullanımını salt görüntüleme amaçlı ağırlıklı
-bir kapasite tahmini olarak ayrı ayrı özetler. Görünür alanlar, eksik kapsam
+Pool modunda sağlayıcılar genel bakışı, havuzda kalan kapasitenin ağırlıklı tahminini,
+etkin hesabın kalan kotasını ve bir sonraki kapasite yenilenmesini gösterir.
+Tahmin yalnızca bilgi amaçlıdır. Görünür alanlar, eksik kapsam
 anlamı ve yönlendirme sınırı için [Sağlayıcılar genel bakış havuz
 kapasitesi](/tr/guides/providers/#sağlayıcılar-genel-bakış-havuz-kapasitesi)
 bölümüne bakın.
+
+## Hesaplar ve limitler · Çoklu kimlik doğrulama
+
+- Hesabın **Daha fazla işlem göster** menüsünden **Kalan dahil kotayı kullan** seçeneğini açarak geçiş eşiğinden sonra da hesabı kullanabilirsiniz. Ücretli kredi ayarları değişmez. Codex Desktop’ın yerleşik oturum açma yuvasında ana kota kilidi de atlanır. Hesap değiştirseniz bile ayar geçerlidir.
+- **Gelişmiş ayarlar** altında **Oturum açılan hesabın kotasını koru** yeni oturumlarda diğer hesaplara öncelik verir. Yedek istekler ve belirli bir hesaba yönlendirilen istekler yine bu kotayı kullanabilir. Mevcut oturum bağları korunur.
+- Sonraki istek için bağları ve eşleşen sabitlemeyi kaldırmak üzere **Mevcut bağlantıları kaldır** işlemini ayrıca onaylayın. Önizleme değişebilir. Gönderim anındaki masaüstü hesabı, bağlı hesaplar ve sabitleme esas alınır. Ayarı kapatmak bunları geri getirmez.
+- Duraklatılan Codex havuzu hesapları ve desteklenen Anthropic OAuth hesapları için **Sağlıklıysa devam et** kullanılabilir. Güncel kullanım doğrulanamazsa hesabın neden duraklatılmış kaldığı gösterilir. Elle **Devam Ettir** seçeneği de vardır.
+- Kayıtlı hesabın **Daha fazla işlem göster** menüsünde **Kota geçmişi** veya havuzun altında **Havuz pencereleri** seçeneğini açın. Önbellekteki veriler açılışta yüklenir ve kota harcanmaz. Beş saatlik pencereleri karşılaştırmak etkinleştirme planlamaz.
 
 ## Yıldız vermek ajanın değil sizin kararınızdır
 
@@ -367,11 +383,11 @@ noktalar şunları içerir:
 | `GET /api/key-providers` · `GET /api/oauth/providers` | API anahtarı ve OAuth sağlayıcı kataloglarını okuyun. |
 | `POST /api/oauth/login` · `GET /api/oauth/status` | Bir sağlayıcı OAuth akışını başlatın ve tamamlanmasını yoklayın. |
 | `GET /api/codex-auth/accounts?refresh=1` | Ana ve havuz hesaplarını listeleyin, kota yenilemeye zorlayın ve ana hesap `hasCredential` / terminal `needsReauth` durumunu bildirin. |
-| `PUT /api/codex-auth/active` · `PUT /api/codex-auth/auto-switch` · `PUT /api/codex-auth/failover` | Bir sonraki istek için hesabı seçin ve havuz yönlendirmesini yapılandırın. |
+| `PUT /api/codex-auth/active` · `PUT /api/codex-auth/auto-switch` · `PUT /api/pool/settings` | Bir sonraki istek için hesabı seçin ve havuz yönlendirmesini yapılandırın. |
 | `GET /api/codex-auth/active` · `PUT /api/codex-auth/accounts/priority` | Geçerli hesabı okuyun (`pinned` ve hangi hesabın `pinnedAccountId` olduğu dahil) ve bir hesabın seçim sırasını ayarlayın. |
 | `POST /api/codex-auth/login` · `GET /api/codex-auth/login-status` | Tarayıcı girişi aracılığıyla bir havuz hesabı ekleyin. |
 | `GET /api/logs?tail=50&limit=20&offset=0&provider=...&status=5xx` | İsteğe bağlı kuyruk, sağlayıcı ve tam/sınıf durum filtreleriyle son istek meta verilerini okuyun. `limit`/`offset` ile sayfalama en yeni satırdan geriye doğru ilerler (`offset=0` en son sayfayı döndürür). Yanıt şekli: `{ timeZone, generatedAt, total, logs }` burada `total`, sayfalamadan önceki filtrelenmiş satır sayısıdır. |
-| `GET` / `PUT /api/subagent-models` | Öne çıkan beş `spawn_agent` geçersiz kılma modelini okuyun veya ayarlayın. |
+| `GET` / `PUT /api/subagent-models` | Öne çıkan 16 `spawn_agent` geçersiz kılma modelini okuyun veya ayarlayın. |
 | `POST /api/stop` | Proxy'yi/servisi durdurun, yerel Codex'i geri yükleyin ve çıkın. Windows Görev Zamanlayıcı arka ucunda `respawnable_service`, bu durum okunamadığında `service_state_unknown` ile reddedilir; her iki durumda da hiçbir şey değiştirilmez. |
 
 :::tip

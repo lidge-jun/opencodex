@@ -67,15 +67,7 @@ function backfillItemId(item: Record<string, unknown>, slot: ItemIdSlot): Record
   return { ...item, id: prefix + "ocx_" + (slot.kind === "index" ? String(slot.index) : "fallback_" + slot.ordinal) };
 }
 
-/**
- * Which namespace a synthesized id comes from.
- *
- * Keeping the fallback counter in the SAME numeric namespace as real output indexes only
- * pushed the collision out of reach rather than removing it: a response whose real index
- * happened to be 1_000_001 would produce the same id as the first malformed-index fallback,
- * and a duplicate id is exactly what this backfill exists to prevent. The namespaces are now
- * lexically disjoint, so no index value can ever collide with a fallback.
- */
+/** Which namespace a synthesized id comes from. */
 type ItemIdSlot = { kind: "index"; index: number } | { kind: "fallback"; ordinal: number };
 
 /**
@@ -91,33 +83,13 @@ function nextSyntheticItemSlot(): ItemIdSlot {
   return { kind: "fallback", ordinal: syntheticItemOrdinal };
 }
 
-/**
- * Backfill `status` on a message output item if missing.
- *
- * The Responses API spec defines `status` as a required field on
- * `OutputMessage`. Some upstream relays omit it, which causes strict
- * deserializers (e.g. grok-build's serde types) to fail with
- * `missing field 'status'`. Only message items carry this field in the
- * Responses schema; reasoning, function_call, and other item types do not.
- *
- * The value is inferred from the event context: `output_item.added` and
- * `response.created` / `response.in_progress` mean the message is still
- * being generated (`in_progress`); `output_item.done` and
- * `response.completed` / `response.incomplete` mean the message is
- * finalized (`completed` / `incomplete` respectively).
- *
- * Returns the same object reference if no change is needed.
- */
+/** Backfill `status` on a message output item if missing. */
 function backfillItemStatus(item: Record<string, unknown>, inferredStatus: string): Record<string, unknown> {
   if (item.type !== "message") return item;
   if ("status" in item) return item;
   return { ...item, status: inferredStatus };
 }
 
-/**
- * Backfill annotations: [] on an output_text content part if missing.
- * Returns the same object reference if no change is needed.
- */
 function backfillOutputTextPart(part: Record<string, unknown>): Record<string, unknown> {
   if (part.type !== "output_text") return part;
   // Only add annotations when the key is entirely absent — preserve any
@@ -127,10 +99,6 @@ function backfillOutputTextPart(part: Record<string, unknown>): Record<string, u
   return { ...part, annotations: [] };
 }
 
-/**
- * Walk a content array and backfill output_text parts.
- * Returns the same array reference if nothing changed.
- */
 function backfillContentArray(content: unknown): unknown {
   if (!Array.isArray(content)) return content;
   let changed = false;
@@ -143,11 +111,6 @@ function backfillContentArray(content: unknown): unknown {
   return changed ? repaired : content;
 }
 
-/**
- * Walk an output item and backfill output_text parts in its content.
- * Also backfills a missing required id and status on the item itself.
- * Returns the same object reference if nothing changed.
- */
 function backfillOutputItem(item: unknown, slot: ItemIdSlot, inferredStatus: string): unknown {
   if (!isPlainObject(item)) return item;
   // The compact wire family is the `/v1/responses/compact` format, not a Responses output item.
@@ -164,24 +127,7 @@ function backfillOutputItem(item: unknown, slot: ItemIdSlot, inferredStatus: str
   return { ...withStatus, ...(repaired === content ? {} : { content: repaired }) };
 }
 
-/**
- * Walk a response object's output[] and backfill output_text parts.
- *
- * `inferredItemStatus` is the status to backfill on message items that lack
- * one — derived from the event type so `output_item.added` / `response.created`
- * gets `in_progress` while `output_item.done` / `response.completed` gets
- * `completed`.
- *
- * Deliberately does NOT backfill `created_at`. #2639 proposed it for the same
- * strict-decoder reason as `status`, but the proxy also relays some upstream
- * responses verbatim, and `tests/server/server-combo-failover-e2e.test.ts` asserts a
- * combo backup response is returned byte-exact. Injecting a field the upstream
- * never sent breaks that contract. Both cannot hold for the same body, so the
- * `created_at` half needs its own decision about which contract yields; it is
- * not a detail to slip in beside `status`.
- *
- * Returns the same object reference if nothing changed.
- */
+/** Walk a response object's output[] and backfill output_text parts. */
 function backfillResponseOutput(response: unknown, inferredItemStatus: string): unknown {
   if (!isPlainObject(response)) return response;
   const output = response.output;
@@ -196,16 +142,6 @@ function backfillResponseOutput(response: unknown, inferredItemStatus: string): 
   return changed ? { ...response, output: repaired } : response;
 }
 
-/**
- * Infer the status to backfill on a message item from the event type.
- *
- * `output_item.added` means the item is still being generated (`in_progress`);
- * `output_item.done` means it is finalized (`completed`). Response-level events
- * infer from the response's own status field — which is authoritative when present.
- * If the response status is also absent, the event type itself determines the phase:
- * `response.created` / `response.in_progress` → `in_progress`,
- * `response.completed` → `completed`, `response.incomplete` → `incomplete`.
- */
 function inferredStatusForEventType(eventType: string): string {
   if (eventType === "response.output_item.added") return "in_progress";
   if (eventType === "response.output_item.done") return "completed";
@@ -218,16 +154,8 @@ function inferredStatusForEventType(eventType: string): string {
   return "completed";
 }
 
-/**
- * Map a response-level lifecycle status to a valid OutputMessage status.
- *
- * `OutputMessage.status` accepts only `in_progress`, `completed`, or
- * `incomplete`. Response-level statuses like `failed` or `cancelled` have no
- * direct message-level equivalent, but `incomplete` is the correct semantic
- * mapping: the message did not finish generating. Writing `completed` would
- * assert something the upstream never claimed — a client branching on
- * `status === "completed"` would treat a truncated message as whole.
- */
+// Writing `completed` would assert something the upstream never claimed — a client branching on
+// `status === "completed"` would treat a truncated message as whole.
 function messageStatusFromResponseStatus(status: string): string | null {
   if (status === "in_progress" || status === "completed" || status === "incomplete") return status;
   // A queued response has not begun generating, so its message items are
@@ -238,10 +166,6 @@ function messageStatusFromResponseStatus(status: string): string | null {
   return null;
 }
 
-/**
- * Statelessly rewrite one SSE event: backfill annotations
- * on any output_text content part found in the event payload.
- */
 function rewriteEvent(event: Record<string, unknown>): Record<string, unknown> {
   const type = typeof event.type === "string" ? event.type : "";
   const inferredItemStatus = inferredStatusForEventType(type);
@@ -295,12 +219,6 @@ function rewriteEvent(event: Record<string, unknown>): Record<string, unknown> {
   return changed ? next : event;
 }
 
-/**
- * Create a stateless SSE block rewrite that backfills annotations and
- * message status on output_text content parts and message items.
- * Unconditional: both are required canonical Responses fields, so adding
- * them when absent is safe for all clients.
- */
 export function createResponsesFieldBackfillBlockRewrite(): SseBlockRewrite {
   const rewrite: SseBlockRewrite = (block: string): readonly string[] => {
     const payload = sseDataPayload(block);
@@ -319,11 +237,6 @@ export function createResponsesFieldBackfillBlockRewrite(): SseBlockRewrite {
   return rewrite;
 }
 
-/**
- * Backfill annotations on a non-streaming Responses JSON
- * object. Mirrors the SSE block rewrite for the bounded-JSON passthrough
- * path. Returns the original string if no change is needed.
- */
 export function backfillResponsesFieldsJson(payload: string): string {
   let response: unknown;
   try {

@@ -82,7 +82,7 @@ import { rememberBridgeSearchReplay } from "../responses/bridge-search-replay-ca
 import { withAnthropicHelperRefusal } from "../sidecar/auth";
 
 /** Canonical Ollama Cloud origin. The only origin the "ollama" backend derives on its own. */
-export const OLLAMA_CLOUD_ORIGIN = "https://ollama.com";
+const OLLAMA_CLOUD_ORIGIN = "https://ollama.com";
 const OLLAMA_WEB_SEARCH_PATH = "/api/web_search";
 
 /**
@@ -228,7 +228,7 @@ export function resolveOllamaWebSearchEndpoint(
 }
 
 /** Credentials that may run a non-Ollama passthrough-bridge search. The key never rides the plan. */
-export interface PassthroughWebSearchBridgeAuth {
+interface PassthroughWebSearchBridgeAuth {
   openAiSidecar?: ResolvedOpenAiForwardSidecar;
   anthropic?: { providerName: string; provider: OcxProviderConfig; config: OcxConfig };
   xai?: { providerName: string; provider: OcxProviderConfig };
@@ -352,7 +352,7 @@ export function planPassthroughWebSearchBridge(
 }
 
 /** One intercepted search call, carried from the upstream stream into the next request body. */
-export interface InterceptedSearchCall {
+interface InterceptedSearchCall {
   callId: string;
   argumentsText: string;
   /** Upstream item id of the call this bridge answered; replayed on the continuation item. */
@@ -364,12 +364,12 @@ export interface InterceptedSearchCall {
   retainedSlot?: number;
 }
 
-export type PassthroughWebSearchBridgeExecutor = (
+type PassthroughWebSearchBridgeExecutor = (
   queries: string[],
   signal?: AbortSignal,
 ) => Promise<SidecarOutcome>;
 
-export interface PassthroughWebSearchBridgeStreamOptions {
+interface PassthroughWebSearchBridgeStreamOptions {
   plan: PassthroughWebSearchBridgePlan;
   /** The already-open first upstream leg, obtained through the normal core send path. */
   firstLeg: ReadableStream<Uint8Array>;
@@ -815,19 +815,8 @@ export function appendBridgeSearchTurn(
   return JSON.stringify({ ...parsed, input, stream: true });
 }
 
-/**
- * Bind the shipped executor for a plan. Each query in one call is a separate upstream search;
- * their digests are merged so the model receives a single tool result for the call it made.
- */
-export function createOllamaBridgeExecutor(
-  plan: PassthroughWebSearchBridgePlan,
-  apiKey: string,
-): PassthroughWebSearchBridgeExecutor {
-  return createPassthroughWebSearchBridgeExecutor(plan, { providerApiKey: apiKey });
-}
-
 /** Per-search credentials and sidecar settings. Secrets stay off the plan object. */
-export interface PassthroughWebSearchBridgeExecutorContext {
+interface PassthroughWebSearchBridgeExecutorContext {
   dispatchSidecarSend?: AuxiliaryModelSend;
   providerApiKey?: string;
   auth?: PassthroughWebSearchBridgeAuth;

@@ -6,7 +6,7 @@ import { dialDesktopUpstream, type DesktopTunnelOptions } from "../../lib/deskto
 
 const ORIGIN = "https://chatgpt.com";
 const STRIP = new Set(["connection", "keep-alive", "transfer-encoding", "content-encoding", "content-length", "alt-svc", "proxy-authenticate"]);
-export interface DesktopRelayOptions {
+interface DesktopRelayOptions {
   leaf: PemKeyPair;
   fetchImpl: typeof fetch;
   /** Test-only TLS peer; the production destination is fixed, never taken from a request. */

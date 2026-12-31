@@ -56,21 +56,21 @@ describe("payload verification", () => {
   test("the macOS archive is accepted only under its signed file name and gzip magic", () => {
     const mac = macosTarget("arm64");
     const candidate = (signature: string) => ({ version: "2.100.3", url: desktopAssetUrl("2.100.3", mac.assetName("2.100.3")), signature });
-    expect(code(() => verifyDesktopPayload(TGZ, candidate(signer.signBytes(TGZ, "timestamp:1\tfile:OpenCodex.app.tar.gz")), mac, signer.pubkey))).toBe("accepted");
+    expect(code(() => verifyDesktopPayload(TGZ, candidate(signer.signBytes(TGZ, "timestamp:1\tfile:OpenCodex.app.tar.gz\tversion:2.100.3")), mac, signer.pubkey))).toBe("accepted");
     expect(code(() => verifyDesktopPayload(TGZ, candidate(signer.signBytes(TGZ, "timestamp:1\tfile:OpenCodex_2.100.3_x64_en-US.msi")), mac, signer.pubkey))).toBe("signed_target");
     expect(code(() => verifyDesktopPayload(TGZ, candidate(signer.signBytes(TGZ, "timestamp:1\tfile:OpenCodex.app.tar.gz\tversion:2.100.2")), mac, signer.pubkey))).toBe("signed_version");
     const plain = Buffer.from("not gzip");
-    expect(code(() => verifyDesktopPayload(plain, candidate(signer.signBytes(plain, "timestamp:1\tfile:OpenCodex.app.tar.gz")), mac, signer.pubkey))).toBe("payload_type");
+    expect(code(() => verifyDesktopPayload(plain, candidate(signer.signBytes(plain, "timestamp:1\tfile:OpenCodex.app.tar.gz\tversion:2.100.3")), mac, signer.pubkey))).toBe("payload_type");
   });
 
   test("the deb is accepted only under its versioned signed name and ar magic", () => {
     const deb = debTarget();
     const candidate = (signature: string, version = "2.100.3") => ({ version, url: desktopAssetUrl(version, deb.assetName(version)), signature });
-    expect(code(() => verifyDesktopPayload(DEB, candidate(signer.signBytes(DEB, "timestamp:1\tfile:OpenCodex_2.100.3_amd64.deb")), deb, signer.pubkey))).toBe("accepted");
+    expect(code(() => verifyDesktopPayload(DEB, candidate(signer.signBytes(DEB, "timestamp:1\tfile:OpenCodex_2.100.3_amd64.deb\tversion:2.100.3")), deb, signer.pubkey))).toBe("accepted");
     expect(code(() => verifyDesktopPayload(DEB, candidate(signer.signBytes(DEB, "timestamp:1\tfile:OpenCodex_2.100.2_amd64.deb")), deb, signer.pubkey))).toBe("signed_target");
     expect(code(() => verifyDesktopPayload(DEB, candidate(signer.signBytes(DEB, "timestamp:1\tfile:OpenCodex_2.100.3_amd64.AppImage")), deb, signer.pubkey))).toBe("signed_target");
-    expect(code(() => verifyDesktopPayload(DEB, candidate(signer.signBytes(DEB, "timestamp:1\tfile:OpenCodex_2.101.0-preview.1_amd64.deb"), "2.101.0-preview.1"), deb, signer.pubkey))).toBe("accepted");
-    expect(code(() => verifyDesktopPayload(TGZ, candidate(signer.signBytes(TGZ, "timestamp:1\tfile:OpenCodex_2.100.3_amd64.deb")), deb, signer.pubkey))).toBe("payload_type");
+    expect(code(() => verifyDesktopPayload(DEB, candidate(signer.signBytes(DEB, "timestamp:1\tfile:OpenCodex_2.101.0-preview.1_amd64.deb\tversion:2.101.0-preview.1"), "2.101.0-preview.1"), deb, signer.pubkey))).toBe("accepted");
+    expect(code(() => verifyDesktopPayload(TGZ, candidate(signer.signBytes(TGZ, "timestamp:1\tfile:OpenCodex_2.100.3_amd64.deb\tversion:2.100.3")), deb, signer.pubkey))).toBe("payload_type");
   });
 });
 

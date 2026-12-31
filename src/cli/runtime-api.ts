@@ -9,16 +9,15 @@
  * - 다른 대안 대신 이 방식을 선택한 이유: GUI/CLI의 검증 규칙이 갈라지지 않고 fallback port도 안전하게 찾는다.
  * - 장점, 단점 및 영향: 동작 일관성이 높아지는 대신 live 관리 명령은 실행 중인 proxy가 필요하다.
  */
+import { discoverRuntimeCapabilities } from "../server/runtime-discovery";
 import { findLiveProxy, probeHostname, type LivenessIo, type LiveProxy } from "../server/proxy-liveness";
 import { runningProxyUpdateHeaders } from "../oauth/login-cli";
 import { terminalSafeText } from "../lib/terminal-safe-text";
 import { redactSecretArgs } from "./secret-args";
 import type { LinkHomeDeps } from "../client/link-home";
-export { redactSecretArgs };
-
 export type CliStdin = NodeJS.ReadableStream & { isTTY?: boolean; readableEnded?: boolean };
 
-export const MAX_LINK_CREDENTIAL_BYTES = 4 * 1024;
+const MAX_LINK_CREDENTIAL_BYTES = 4 * 1024;
 
 import type { AntigravityRiskSeams } from "../oauth/antigravity-risk";
 
@@ -100,6 +99,10 @@ export async function runtimeBaseUrl(
     if (link) throw new RuntimeApiError(linkChildRefusal(link), 503, null, "link_child_management_unavailable");
     throw new RuntimeApiError(clientRoleManagementRefusal(live.port), 503, null, "client_role_management_unavailable");
   }
+  await discoverRuntimeCapabilities(live, {
+    signal: discovery?.signal,
+    timeoutMs: discovery?.deadlineAt === undefined ? undefined : Math.min(4000, discovery.deadlineAt - Date.now()),
+  });
   return `http://${probeHostname(live.hostname)}:${live.port}`;
 }
 
@@ -199,7 +202,7 @@ export async function runtimeRequest<T = unknown>(
   if (options.readTimeoutMs !== undefined && (init.method ?? "GET").toUpperCase() !== "GET") throw new Error("A read deadline requires GET");
   let baseUrl: string;
   try {
-    baseUrl = await runtimeBaseUrl(deps);
+    baseUrl = await runtimeBaseUrl(deps, init.signal ? { signal: init.signal } : undefined);
   } catch (error) {
     if (!(error instanceof RuntimeApiError) || error.code !== "link_child_management_unavailable") throw error;
     // #6957: on a Remote Link Child an allowlisted read is answered by the Home over the link;
@@ -317,7 +320,7 @@ export function csv(value: string | undefined): string[] | undefined {
   return [...new Set(value.split(",").map(item => item.trim()).filter(Boolean))];
 }
 
-export interface RejectArgsOptions {
+interface RejectArgsOptions {
   /**
    * Report bare leftovers as `<redacted>`. Set by commands where a stray
    * positional is plausibly the credential itself — `ocx account code <p>`
@@ -512,6 +515,8 @@ export function desktopSwitchApplyReason(reason: unknown): string {
   if (reason === "integration_disabled") return "Codex integration is disabled";
   if (reason === "external_provider") return "an external model provider owns config.toml";
   if (reason === "ownership_undetermined") return "config.toml ownership could not be determined";
+  if (reason === "history_version_unverified") return "the selected Codex CLI version could not be verified";
+  if (reason === "native_config_pending") return "the native configuration does not yet match the saved settings";
   if (reason === "write_lock_busy") return "the Codex config write lock is busy";
   if (reason === "injection_refused") return "Codex config injection was refused";
   return "the rewrite could not be completed";
@@ -556,21 +561,25 @@ export function summaryLines(value: unknown, prefix = "", depth = 0): string[] {
   return lines;
 }
 
+/** An error can quote a server or a file, so its text is escaped like every other line. Its own line breaks stay. */
+const printableMessage = (error: unknown): string =>
+  (error instanceof Error ? error.message : String(error)).split("\n").map(terminalSafeText).join("\n");
+
 export async function runCliAction(action: () => Promise<void>): Promise<number> {
   try {
     await action();
     return 0;
   } catch (error) {
     if (error instanceof CliUsageError) {
-      console.error(`Error: ${error.message}`);
+      console.error(`Error: ${printableMessage(error)}`);
       if (error.usage) console.error(error.usage);
       return 2;
     }
     if (error instanceof RuntimeApiError) {
-      console.error(`Error: ${error.message}`);
+      console.error(`Error: ${printableMessage(error)}`);
       return error.status === 404 ? 4 : error.status === 409 ? 5 : 1;
     }
-    console.error(`Error: ${error instanceof Error ? error.message : String(error)}`);
+    console.error(`Error: ${printableMessage(error)}`);
     return 1;
   }
 }

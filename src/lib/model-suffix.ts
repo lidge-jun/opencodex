@@ -1,4 +1,3 @@
-/** Strip one trailing bracket group, leaving the original id intact when no group matches. */
 export function modelIdWithoutBracketSuffix(modelId: string, suffixEnd = modelId.length): string {
   if (suffixEnd === 0 || modelId[suffixEnd - 1] !== "]") return modelId;
 

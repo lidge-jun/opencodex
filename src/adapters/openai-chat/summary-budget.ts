@@ -19,7 +19,7 @@ function textContent(value: unknown): string | undefined {
 }
 
 const PROTECTED_SUMMARY_CAP = 8192;
-/** A real checkpoint carries the conversation it summarizes; a short probe is not one (#5465). */
+/** A real checkpoint carries the conversation it summarizes; a short probe is not one. */
 const MIN_CHECKPOINT_TRANSCRIPT_CHARS = 2000;
 
 /** The mitigation is scoped to Z.AI's own endpoints; another gateway serving the same model id is not. */
@@ -47,13 +47,7 @@ function hasConversationEnvelope(transcript: string): boolean {
   return closing.test(transcript);
 }
 
-/**
- * Aside's emergency checkpoint is a standalone summary, not an ordinary short answer (#5465).
- * Runs at the physical Chat destination, after all combo effort overrides, so `effort` is the
- * effective effort. Only the exhausting tiers (`high`/`max`) on Z.AI's GLM-5.3-Flash, for the
- * two-message checkpoint shape with a real `<conversation>` transcript, qualify. Each tiny cap
- * field is raised on its own, so a caller's larger cap is never shrunk.
- */
+/** Aside's emergency checkpoint is a standalone summary, not an ordinary short answer. */
 export function protectGlmSummaryBudget(
   body: Record<string, unknown>,
   baseUrl: string | undefined,

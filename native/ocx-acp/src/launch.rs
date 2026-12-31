@@ -3,12 +3,15 @@
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+// This launch surface retains a compatibility seam from goat2 for later upstream cutover work.
+use crate::program_path;
 
 const TEXT_BUSY_PAUSES: [Duration; 2] = [Duration::ZERO, Duration::from_millis(5)];
 
@@ -43,78 +46,14 @@ pub fn spawn_locked<T>(spawn: impl FnOnce() -> T) -> T {
     spawn()
 }
 
-/// Pre-resolve `program` to an absolute path on Unix so std stays on `posix_spawn`
-/// even when child `PATH` differs or `cwd` is set.
+/// The program to start, as an absolute path on Unix, so that std stays on `posix_spawn` even when the
+/// child's `PATH` differs or `cwd` is set.
 pub fn resolve_program(
     program: &Path,
     child_path: Option<&OsStr>,
     cwd: Option<&Path>,
 ) -> io::Result<PathBuf> {
-    let text = program.as_os_str();
-    if !cfg!(unix) || program.is_absolute() || text.is_empty() {
-        return Ok(program.to_path_buf());
-    }
-    let child_cwd = || -> io::Result<PathBuf> {
-        match cwd {
-            Some(dir) if dir.is_absolute() => Ok(dir.to_path_buf()),
-            Some(dir) => Ok(std::env::current_dir()?.join(dir)),
-            None => std::env::current_dir(),
-        }
-    };
-    if text.to_string_lossy().contains('/') {
-        return Ok(child_cwd()?.join(program));
-    }
-    let default_path = OsString::from("/usr/bin:/bin");
-    let search = child_path.unwrap_or(default_path.as_os_str());
-    let mut denied = false;
-    for entry in std::env::split_paths(search) {
-        let dir = if entry.as_os_str().is_empty() {
-            child_cwd()?
-        } else if entry.is_relative() {
-            child_cwd()?.join(entry)
-        } else {
-            entry
-        };
-        let candidate = dir.join(program);
-        match check_executable(&candidate) {
-            Candidate::Runs => return Ok(candidate),
-            Candidate::Denied => denied = true,
-            Candidate::Missing => {}
-        }
-    }
-    Err(if denied {
-        io::Error::new(io::ErrorKind::PermissionDenied, "program is not executable")
-    } else {
-        io::Error::new(io::ErrorKind::NotFound, "program not found on PATH")
-    })
-}
-
-enum Candidate {
-    Runs,
-    Denied,
-    Missing,
-}
-
-fn check_executable(path: &Path) -> Candidate {
-    let meta = match std::fs::metadata(path) {
-        Ok(m) => m,
-        Err(err) if err.kind() == io::ErrorKind::PermissionDenied => return Candidate::Denied,
-        Err(_) => return Candidate::Missing,
-    };
-    if !meta.is_file() {
-        return Candidate::Denied;
-    }
-    #[cfg(unix)]
-    {
-        match rustix::fs::access(path, rustix::fs::Access::EXEC_OK) {
-            Ok(()) => Candidate::Runs,
-            Err(_) => Candidate::Denied,
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        Candidate::Runs
-    }
+    program_path::resolve_program(program, child_path, cwd)
 }
 
 pub(crate) fn spawn_retrying_text_busy<T>(
@@ -251,6 +190,34 @@ impl TurnWorkspace {
         }
         #[cfg(not(windows))]
         self.remove()
+    }
+}
+
+/// Removes a probe workspace when it goes out of scope, also when the probe's future is
+/// dropped. Declare it before the child, so that the child is killed first.
+pub(crate) struct WorkspaceGuard(Option<TurnWorkspace>);
+
+impl WorkspaceGuard {
+    pub(crate) fn new(workspace: TurnWorkspace) -> Self {
+        Self(Some(workspace))
+    }
+
+    /// Leave the workspace on disk because a process may still use it.
+    pub(crate) fn keep(self) {
+        let _ = self.release();
+    }
+
+    /// Hand the workspace back for a different cleanup.
+    pub(crate) fn release(mut self) -> Option<TurnWorkspace> {
+        self.0.take()
+    }
+}
+
+impl Drop for WorkspaceGuard {
+    fn drop(&mut self) {
+        if let Some(workspace) = &self.0 {
+            let _ = workspace.remove();
+        }
     }
 }
 

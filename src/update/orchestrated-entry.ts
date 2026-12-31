@@ -13,10 +13,10 @@ import { diagnoseService } from "../service/diagnostics";
 import { detectInstallOwnership, defaultUpdateTag, latestVersion, resolveCurrentPnpmGlobalOwner } from "./index";
 import { parseOrchestratedUpdateArgs, type OrchestratedUpdateArgs } from "./orchestrated-arguments.mjs";
 import { buildOrchestratedPlan, type PlanInputs } from "./orchestrated-plan";
-import { inspectLiveOrchestratedIdentity } from "./orchestrated-live-identity";
+import { inspectLiveOrchestratedIdentity, orchestratedProbeOptions } from "./orchestrated-live-identity";
 import type { ServingIdentity } from "./orchestrated-identity";
 import { planUpdateRuntimeHandling } from "./runtime-ownership.mjs";
-import { isUpdateInFlight } from "./sync-update-mutex";
+import { isUpdateInFlight } from "./sync-update-mutex.mjs";
 import { createOrchestratedResultChannel, encodeOrchestratedExpect, type OrchestratedExpect } from "./orchestrated-session.mjs";
 import { waitForOrchestratedChild } from "./orchestrated-child.mjs";
 import { classifyOrchestratedOutcome, type Outcome } from "./orchestrated-outcome.mjs";
@@ -35,9 +35,11 @@ export interface OrchestratedPlanDeps {
   install(): { installer: DetectedInstaller; cliRoot: string; desktopPath: boolean };
   currentVersion(): string;
   identity(): Promise<ServingIdentity>;
-  ownership(identity: ServingIdentity): { runtimeOwner: PlanInputs["runtimeOwner"]; permits: boolean };
+  ownership(identity: ServingIdentity, deadlineAt?: number): { runtimeOwner: PlanInputs["runtimeOwner"]; permits: boolean };
   target(selector: string, installer: PlanInputs["installer"]): string | null;
   inFlight(): boolean;
+  /** Whether going down to target would leave linked Children behind; asked only for an explicit downgrade. */
+  children(current: string, target: string): Promise<{ blocked: boolean; notice: string | null }>;
 }
 
 export function classifyPlanRuntimeOwner(identity: ServingIdentity, owner: ServiceOwnershipResolution,
@@ -72,9 +74,9 @@ const defaultDeps: OrchestratedPlanDeps = {
     if (config.source === "fallback") return { kind: "unknown" };
     return inspectLiveOrchestratedIdentity(getConfigDir(), { port: config.config.port ?? 10100, hostname: config.config.hostname });
   },
-  ownership(identity) {
+  ownership(identity, deadlineAt) {
     const owner = resolveServiceOwnership();
-    const supervision = identity.kind === "live" ? inspectDesktopSupervision({ targetPid: identity.runtime.pid }) : { kind: "none" as const };
+    const supervision = identity.kind === "live" ? inspectDesktopSupervision({ targetPid: identity.runtime.pid, deadlineAt }) : { kind: "none" as const };
     let serviceInstalled: boolean | null = false;
     if (identity.kind === "live" && owner.kind === "owned" && owner.ownership.owner === "cli") {
       const service = diagnoseService();
@@ -105,18 +107,24 @@ const defaultDeps: OrchestratedPlanDeps = {
     finally { rmSync(cache, { recursive: true, force: true }); }
   },
   inFlight: () => isUpdateInFlight(getConfigDir()),
+  children: async (current, target) => {
+    const { readHomeDowngradeGuard } = await import("../link/child-replant");
+    return readHomeDowngradeGuard(current, target);
+  },
 };
 
 /** Passive identity and plan-bound fields for a Node update child. */
 export async function inspectNodeOrchestratedIdentity(cliRoot: string, targetVersion?: string, installer?: "npm" | "pnpm") {
+  // Leave 1 s of the Node launcher's 8 s for overhead. Windows supervision shares the rest with attestation.
+  const deadlineAt = Date.now() + 7_000;
   const root = realpathSync.native(cliRoot);
   const identity = await defaultDeps.identity();
   if (!targetVersion || !installer) return { ...identity, cliRoot: root };
-  const ownership = defaultDeps.ownership(identity);
+  const ownership = defaultDeps.ownership(identity, deadlineAt);
   const live = identity.kind === "live" ? identity : null;
   const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { version?: unknown };
   if (typeof manifest.version !== "string") throw new Error("invalid package version");
-  return { ...identity, cliRoot: root, permits: ownership.permits, planToken: createUpdatePlanToken({
+  return { ...identity, cliRoot: root, permits: ownership.permits, runtimeOwner: ownership.runtimeOwner, planToken: createUpdatePlanToken({
     currentVersion: manifest.version, targetVersion, installer, cliRoot: root,
     servingRoot: live?.servingRoot ?? null, runtimeOwner: ownership.runtimeOwner, runtime: live?.runtime ?? null,
   }) };
@@ -156,8 +164,16 @@ export async function observeOrchestratedPlan(request: Request, deps: Orchestrat
     const resolved = deps.target(selector, installer);
     targetVersion = request.version && resolved !== request.version ? null : resolved;
   } catch { targetVersion = null; }
-  const plan = buildOrchestratedPlan({ currentVersion, targetVersion, installer, runtimeOwner, cliRoot: install.cliRoot,
-    identity, ownershipPermits: permits, updateInFlight, allowDowngrade: request.allowDowngrade === true });
+  const inputs = { currentVersion, targetVersion, installer, runtimeOwner, cliRoot: install.cliRoot, identity, ownershipPermits: permits, updateInFlight };
+  let plan = buildOrchestratedPlan({ ...inputs, allowDowngrade: request.allowDowngrade === true });
+  if (request.allowDowngrade === true && plan.canApply && targetVersion) {
+    try {
+      const children = await deps.children(currentVersion, targetVersion);
+      if (children.notice) console.error(children.notice);
+      // The plan document keeps its closed reasons, which older Homes parse; stderr names the Children.
+      if (children.blocked) plan = buildOrchestratedPlan({ ...inputs, allowDowngrade: false });
+    } catch { unavailable = true; }
+  }
   return unavailable ? { ...plan, canApply: false, reason: "plan-unavailable" as const } : plan;
 }
 
@@ -212,12 +228,13 @@ export async function applyOrchestratedBun(plan: Plan, request: Request, deps: B
       try {
       const after = await deps.identity();
       if (after.kind === "live" && sameInstallPath(after.servingRoot, activeRoot)) {
-        const health = await proxyIdentityAt(after.runtime.port, { hostname: after.runtime.hostname, expectedPid: after.runtime.pid });
+        const health = await proxyIdentityAt(after.runtime.port,
+          { hostname: after.runtime.hostname, expectedPid: after.runtime.pid }, orchestratedProbeOptions());
         runtimeHealthy = health?.version === (outcome?.phase === "installed" ? plan.targetVersion : plan.currentVersion);
         restarted = after.runtime.pid !== live?.runtime.pid;
       }
       } catch {
-        return { exitCode: 12 as const, result: { ...uncertain().result, applied: targetVerified, error: "runtime-unverified" } };
+        return { exitCode: 12 as const, result: { ...uncertain().result, applied: targetVerified, error: outcome?.phase === "failed" && outcome.stateRestoreFailed === true ? "state-restore-failed" : "runtime-unverified" } };
       }
     }
     return classifyOrchestratedOutcome({ ...base, childExited: true, childExitCode: waited.code, outcome,

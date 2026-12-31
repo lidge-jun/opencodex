@@ -1,15 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import {
-  barWidth,
   buildQuotaRows,
   formatResetFuture,
   isCustomQuotaWindowIncomplete,
-  isQuotaExhausted,
-  isQuotaWarn,
   maxQuotaUtilisation,
-  quotaBarTone,
-} from "../../gui/src/components/QuotaBars";
-import { quotaAutoRefreshAvailability, type AccountQuota } from "../../gui/src/codex-quota-utils";
+} from "../../gui/src/quota/bar-model";
+import { classifyQuotaTier, isQuotaPercentExhausted, remainingPercentFromUsed } from "../../gui/src/quota/unified-model";
+import { quotaAutoRefreshAvailability, type AccountQuota } from "../../gui/src/codex-quota-scoring";
+import { formatRemainingTime } from "../../gui/src/intl-formatters";
 import type { TFn } from "../../gui/src/i18n";
 
 /** Key-echoing translator: rows carry their key so ordering is assertable. */
@@ -24,6 +22,14 @@ function quota(overrides: Partial<AccountQuota>): AccountQuota {
 const rowsWithoutIds = (rows: ReturnType<typeof buildQuotaRows>) => rows.map(({ id: _id, ...row }) => row);
 
 describe("buildQuotaRows (WP070)", () => {
+  test("a display-only 5h session leads the rows, tagged, until a measured reading exists", () => {
+    const displayWindows = [{ label: "5h", percent: 21 }];
+    expect(buildQuotaRows(quota({ weeklyPercent: 74, displayWindows }), null, t)
+      .map(r => [r.limitLabel, r.percent, r.notInEffect === true]))
+      .toEqual([["quota.fiveHourLimit", 21, true], ["quota.weeklyLimit", 74, false]]);
+    expect(buildQuotaRows(quota({ fiveHourPercent: 20, displayWindows }), null, t).map(r => r.percent)).toEqual([20]);
+  });
+
   test("five-hour-only and weekly-only render single rows", () => {
     expect(buildQuotaRows(quota({ fiveHourPercent: 12 }), null, t).map(r => r.limitLabel))
       .toEqual(["quota.fiveHourLimit"]);
@@ -242,34 +248,30 @@ describe("isCustomQuotaWindowIncomplete", () => {
 });
 
 describe("barWidth", () => {
-  test("zero stays invisible; tiny usage clamps to the 4% visibility floor", () => {
-    expect(barWidth(0)).toBe(0);
-    expect(barWidth(-5)).toBe(0);
-    expect(barWidth(1)).toBe(4);
-    expect(barWidth(3.4)).toBe(4);
-    expect(barWidth(50)).toBe(50);
-    expect(barWidth(120)).toBe(100);
+  test("remaining fill starts full and has no minimum width", () => {
+    expect([0, -5, 1, 3.4, 50, 98, 99.49, 99.5, 120].map(remainingPercentFromUsed))
+      .toEqual([100, 100, 99, 97, 50, 2, 1, 0, 0]);
   });
 });
 
 describe("warn and exhaustion tones", () => {
   test("99.5 is the exhaustion boundary", () => {
-    expect(isQuotaExhausted(99.4)).toBe(false);
-    expect(isQuotaExhausted(99.5)).toBe(true);
-    expect(isQuotaExhausted(100)).toBe(true);
+    expect(isQuotaPercentExhausted(99.4)).toBe(false);
+    expect(isQuotaPercentExhausted(99.5)).toBe(true);
+    expect(isQuotaPercentExhausted(100)).toBe(true);
   });
 
-  test("threshold 0 disables warn entirely", () => {
-    expect(isQuotaWarn(100, 0)).toBe(false);
-    expect(isQuotaWarn(80, 80)).toBe(true);
-    expect(isQuotaWarn(79.9, 80)).toBe(false);
+  test("warnings start at 30 percent left regardless of account settings", () => {
+    expect(classifyQuotaTier(69.99)).toBe("normal");
+    expect(classifyQuotaTier(70)).toBe("warn");
+    expect(classifyQuotaTier(89.99)).toBe("warn");
   });
 
-  test("bar tone: warn or exhausted flips to bar-warn; threshold 0 still flips at exhaustion", () => {
-    expect(quotaBarTone(50, 80)).toBe("bar-green");
-    expect(quotaBarTone(85, 80)).toBe("bar-warn");
-    expect(quotaBarTone(99.5, 0)).toBe("bar-warn");
-    expect(quotaBarTone(99.4, 0)).toBe("bar-green");
+  test("critical and exhausted tiers follow raw consumption", () => {
+    expect(classifyQuotaTier(90)).toBe("critical");
+    expect(classifyQuotaTier(99.49)).toBe("critical");
+    expect(classifyQuotaTier(99.5)).toBe("exhausted");
+    expect(classifyQuotaTier(undefined)).toBe("unknown");
   });
 });
 
@@ -278,8 +280,19 @@ describe("formatResetFuture", () => {
   const NOW = new Date(2026, 6, 17, 12, 0, 0).getTime();
 
   test("branches: minutes, hours, today, tomorrow, date, date+year, past, invalid", () => {
-    expect(formatResetFuture(NOW + 30 * 60_000, t, "en", NOW)).toBe("quota.resetsRelativeMinutes:30");
-    expect(formatResetFuture(NOW + 3 * 3_600_000, t, "en", NOW)).toBe("quota.resetsRelativeHours:3");
+    // QuotaBars resolves locale "en" via bcp47("en") -> "en-GB", whose short plural unit labels
+    // vary slightly across ICU/CLDR versions (e.g. "30 min" vs "30 mins"). Verify both exact
+    // delegation to formatRemainingTime("en-GB") and precise unrounded unit values.
+    const thirtyMin = formatRemainingTime(NOW + 30 * 60_000, "en-GB", NOW);
+    const threeHr = formatRemainingTime(NOW + 3 * 3_600_000, "en-GB", NOW);
+    const twoHrThirtyOneMin = formatRemainingTime(NOW + 2 * 3_600_000 + 31 * 60_000, "en-GB", NOW);
+    expect(thirtyMin).toMatch(/^30 mins?$/);
+    expect(threeHr).toMatch(/^3 hrs?$/);
+    expect(twoHrThirtyOneMin).toMatch(/^2 hrs? 31 mins?$/);
+    expect(formatResetFuture(NOW + 30 * 60_000, t, "en", NOW)).toBe(`quota.resetsIn:${thirtyMin}`);
+    expect(formatResetFuture(NOW + 3 * 3_600_000, t, "en", NOW)).toBe(`quota.resetsIn:${threeHr}`);
+    // Precise, not rounded up to the next hour.
+    expect(formatResetFuture(NOW + 2 * 3_600_000 + 31 * 60_000, t, "en", NOW)).toBe(`quota.resetsIn:${twoHrThirtyOneMin}`);
     // Same calendar day but past the 12h relative window → today copy.
     const lateToday = new Date(2026, 6, 17, 23, 59).getTime();
     expect(formatResetFuture(lateToday, t, "en", NOW)).toContain("quota.resetsToday");
@@ -300,6 +313,7 @@ describe("formatResetFuture", () => {
 
   test("seconds-epoch inputs are normalized to milliseconds", () => {
     const secs = Math.floor((NOW + 30 * 60_000) / 1000);
-    expect(formatResetFuture(secs, t, "en", NOW)).toBe("quota.resetsRelativeMinutes:30");
+    const thirtyMin = formatRemainingTime(NOW + 30 * 60_000, "en-GB", NOW);
+    expect(formatResetFuture(secs, t, "en", NOW)).toBe(`quota.resetsIn:${thirtyMin}`);
   });
 });

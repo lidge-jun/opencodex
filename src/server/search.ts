@@ -1,20 +1,12 @@
+import { noteArrivedRejection } from "../codex/refresh-grant-state";
+import { ProviderCapabilityError } from "../providers/registry";
+import { providerCapabilityRefusal } from "./provider-capability-refusal";
 import { CodexInstallationIdUnavailableError } from "../codex/installation-id";
 import { CodexAccountRouteUnavailableError, codexAccountFetch } from "../codex/account-egress-runtime";
 import { isolateCodexPoolClientMetadata, mergeCodexSelectedHeaders } from "../codex/forward-transport-headers";
 import { codexUsageLimitNamed } from "../codex/quota-rejection";
 import { resolveProviderHeaders } from "../providers/provider-header-resolve";
-/**
- * /v1/alpha/search relay.
- *
- * codex-rs's built-in search client executes CLIENT-SIDE: it POSTs `alpha/search` against the
- * configured base_url with the same ChatGPT bearer auth used for model requests. Under Design B
- * injection base_url is this proxy, so the request otherwise dies on the /v1/* JSON-404 guard.
- * The endpoint is private to the ChatGPT Codex backend, so the honest answer while a forward
- * provider is configured is to copy bytes. When none is, a configured web-search sidecar
- * (anthropic / xai / gemini / exa) can still answer — see src/web-search/alpha-search.ts.
- * That fallback never runs while a forward candidate exists, and never borrows a different
- * paid backend than the one the operator named.
- */
+/** /v1/alpha/search relay. */
 import { formatErrorResponse } from "../bridge";
 import { openAiSidecarCreditRefusal } from "../providers/openai-sidecar-credit";
 import {
@@ -44,7 +36,7 @@ import { ExplicitProxyExemptedError } from "../lib/proxy-env";
 import { sidecarEnter } from "../lib/sidecar-tracker";
 import type { OcxConfig } from "../types";
 import {
-  listOpenAiForwardSidecarCandidates,
+  selectOpenAiForwardSidecar,
   resolveFirstUsableOpenAiSidecar,
   type ExactOpenAiSidecarAccount,
 } from "../providers/openai-sidecar";
@@ -56,7 +48,7 @@ import type { RequestLogContext } from "./request-log";
 import { codexLogAccountId, decodeRequestErrorResponse } from "./responses";
 import type { AdmissionLease } from "../lib/admission";
 import { codexAccountSelectionForTurn } from "./lifecycle";
-import { codexModelAvailabilityErrorResponse } from "./responses/codex-auth-error";
+import { codexModelAvailabilityErrorResponse, codexSidecarPoolErrorResponse } from "./responses/codex-auth-error";
 
 /**
  * Default TOTAL deadline for one search relay. alpha/search is non-streaming JSON — response
@@ -91,6 +83,8 @@ export async function handleSearch(
         const denial = admissionScopeDenial(config, admission, model, route);
         if (denial) return denial;
         logCtx.provider = route.providerName;
+        logCtx.requestedModel = model;
+        logCtx.model = route.modelId;
         logCtx.routeDecision = route.routeDecision;
         return handleDevinAlphaSearch(
           body,
@@ -99,7 +93,8 @@ export async function handleSearch(
           req.signal,
         );
       }
-    } catch {
+    } catch (error) {
+      if (error instanceof ProviderCapabilityError) return providerCapabilityRefusal(error);
       // Preview is advisory: existing relay/fallback still owns unsupported or unroutable models.
     }
   }
@@ -133,6 +128,7 @@ export async function handleSearch(
       if (denial) return denial;
       exactAccount = { accountId: route.codexAccountId, modelId: route.modelId };
       logCtx.provider = `${route.providerName}-${accountNamespace}`;
+      logCtx.routedProvider = route.providerName;
       logCtx.routeDecision = route.routeDecision;
       // The ChatGPT search endpoint only understands the native model slug. The
       // account namespace is proxy routing syntax and must not cross the wire.
@@ -150,16 +146,14 @@ export async function handleSearch(
     return formatErrorResponse(400, "invalid_request_error",
       "Luna Reserve compatibility is only available as a conversation model, not the standalone search relay. Choose another search model.");
   }
-  const candidates = listOpenAiForwardSidecarCandidates(config);
+  const { forwardCandidates: candidates, unsupported } = selectOpenAiForwardSidecar(config);
+  if (unsupported) return providerCapabilityRefusal(unsupported);
   if (candidates.length === 0) {
     return handleAlphaSearchSidecarFallback(body, config, req.signal, logCtx, admission);
   }
 
   let openAiDenial: Response | undefined;
   if (!accountNamespace) {
-    // The canonical OpenAI candidate and requested model are known before Pool selection.
-    // A backend-only routed session may run selection to prove a hard-lock refusal.
-    // A selected account ends verification before credential acquisition or dispatch.
     const searchModel = typeof model === "string" && model.trim() ? model : undefined;
     const denial = admissionScopeDenial(config, admission, searchModel, {
       providerName: candidates[0]!.providerName, modelId: searchModel,
@@ -193,6 +187,7 @@ export async function handleSearch(
     logCtx.provider = accountNamespace
       ? `${upstream.providerName}-${accountNamespace}`
       : formatCodexProviderForLog(upstream.providerName, codexLogAccountId(upstream.authContext), config);
+    logCtx.routedProvider = accountNamespace ? upstream.providerName : undefined;
   } catch (err) {
     if (req.signal.aborted) return formatErrorResponse(499, "client_closed_request", "search request canceled by client");
     if (err instanceof CodexInstallationIdUnavailableError) return formatErrorResponse(503, "server_busy", err.message);
@@ -217,7 +212,7 @@ export async function handleSearch(
       return formatErrorResponse(401, "authentication_error", "Selected Codex account needs reauthentication");
     }
     if (err instanceof CodexModelAvailabilityError) return codexModelAvailabilityErrorResponse(err);
-    if (err instanceof CodexPoolAuthenticationError) return formatErrorResponse(401, "authentication_error", err.message);
+    if (err instanceof CodexPoolAuthenticationError) return codexSidecarPoolErrorResponse(err);
     throw err;
   }
 
@@ -247,6 +242,7 @@ export async function handleSearch(
       // `session_id`, and `x-codex-turn-metadata` to the redirect target.
       redirect: "manual",
     });
+    noteArrivedRejection(upstream.authContext, upstreamResponse.status);
     const observed = await readBoundedResponseBytes(upstreamResponse, {
       maxBytes: SEARCH_RESPONSE_MAX_BYTES,
       signal: linkedSignal.signal,

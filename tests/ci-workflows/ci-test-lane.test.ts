@@ -85,17 +85,16 @@ describe.skipIf(process.platform === "win32")("pull-request test lane", () => {
     for (const path of [
       ".github/workflows/ci.yml", ".github/actions/setup-project-bun/action.yml", ".github/scripts/x.mjs",
       "scripts/ci/run-changed-tests.sh", "scripts/test.ts", "scripts/test-durations.ts",
-      "tests/preload.ts", "tests/fixtures/example.json", "tests/fixtures/nested/file-size-baseline.json", "bunfig.toml", "tsconfig.json",
+      "tests/preload.ts", "tests/fixtures/example.json", "tests/fixtures/nested/file-size-baseline.json", ".oxlintrc.json", "bunfig.toml", "tsconfig.json",
       "package.json", "bun.lock", "gui/package.json", "gui/bun.lock",
     ]) {
       expect(`${path}:${select({ path }).fast}`).toBe(`${path}:false`);
     }
   });
 
-  test("the generated maps of a new test file keep the fast lane, alone and beside its source", () => {
-    const maps = ["tests/fixtures/test-layout-expected.json", "tests/fixtures/test-layout-expected-providers.json",
-      "tests/fixtures/file-size-baseline.json"];
-    for (const path of maps) {
+  test("the size baseline keeps the fast lane, alone and beside a source file", () => {
+    const baselines = ["tests/fixtures/file-size-baseline.json"];
+    for (const path of baselines) {
       expect(`${path}:${select({ path }).fast}`).toBe(`${path}:true`);
       expect(`${path}:${select({ path, also: "src/router.ts" }).fast}`).toBe(`${path}:true`);
       // They excuse only themselves. Another fixture or a harness file still selects the full lane.
@@ -132,6 +131,7 @@ describe.skipIf(process.platform === "win32")("pull-request test lane", () => {
       EVENT_NAME: "${{ github.event_name }}",
       CI_SCOPE: "${{ steps.scope.outputs.ci }}",
       FULL_LABEL: "${{ steps.labels.outputs.full }}",
+      TRAIN_LABEL: "${{ steps.labels.outputs.train }}",
     });
     const run = ci.jobs["test-changed"]?.steps?.map(step => step.run ?? "").join("\n") ?? "";
     expect(run).toContain("bash scripts/ci/run-changed-tests.sh");

@@ -30,7 +30,6 @@ interface UnrefHandle { unref?(): unknown }
 
 /** The subset of a spawned child the reader relies on. */
 export interface KeychainChild extends UnrefHandle {
-  /** Set once the process exists; undefined when the spawn itself failed. */
   pid?: number | undefined;
   stdout: (UnrefHandle & { on(event: "data", listener: (chunk: Buffer | string) => void): unknown }) | null;
   once(event: "close", listener: (code: number | null, signal: string | null) => void): unknown;
@@ -42,7 +41,6 @@ export interface ClaudeKeychainReaderDeps {
   /** `captureStdout` is false for the metadata probe: its stdout and stderr are discarded. */
   spawn(command: string, args: readonly string[], captureStdout: boolean): KeychainChild;
   now(): number;
-  /** Runs `fn` after `ms`; returns a cancel function. */
   schedule(ms: number, fn: () => void): () => void;
   timeoutMs?: number;
   probeTimeoutMs?: number;
@@ -76,7 +74,6 @@ export function createClaudeKeychainReader(deps: ClaudeKeychainReaderDeps): Clau
 
   const backingOff = (): boolean => deps.now() < backoffUntil;
 
-  /** One lookup under the slot; null when it was not admitted, failed to start, or timed out. */
   function lookup(args: readonly string[], captureStdout: boolean, deadlineMs: number): Promise<LookupOutcome> {
     if (runningChild || backingOff()) return Promise.resolve(null);
     let child: KeychainChild;

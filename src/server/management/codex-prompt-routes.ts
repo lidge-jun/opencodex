@@ -52,12 +52,8 @@ import {
   type WriteResult,
 } from "../../codex/prompt-layers";
 
-/**
- * Third-party extension layers cannot be enumerated (devlog 001 class E), and no
- * WP1 export can say so — it is a statement about what opencodex can know, not
- * about the user's file. Stating it explicitly beats implying the inventory is
- * exhaustive. If class E ever becomes enumerable, this constant is what changes.
- */
+// Third-party extension layers cannot be enumerated (devlog 001 class E), and no WP1 export can say
+// so — it is a statement about what opencodex can know, not about the user's file.
 const EXTENSION_LAYERS_ENUMERABLE = false;
 
 /** Route policy, not a Codex limit: Codex validates nothing beyond readable-and-non-empty. */
@@ -91,9 +87,9 @@ const WRITE_ERROR_STATUS: Record<WriteError, number> = {
   unsafe: 422,
   import_body_changed: 409,
   unsupported_form: 409,
+  client_writers_disabled: 409,
 };
 
-/** Read-only view for the route test that asserts every mapping is a client error. */
 export const WRITE_ERROR_STATUS_FOR_TESTS: Readonly<Record<WriteError, number>> = WRITE_ERROR_STATUS;
 
 function fail(ctx: ManagementContext, code: string, status: number, message?: string, extra?: Record<string, unknown>): Response {
@@ -120,14 +116,9 @@ function serialize(snapshot: PromptLayerSnapshot, configBytes: string | null): R
     configExists: snapshot.configExists,
     readable: snapshot.readable,
     developerInstructionsOwned: snapshot.developerInstructionsOwned,
-    /**
-     * `developerInstructionsOwned: false` conflates two very different states: the
-     * key is ABSENT (an ordinary first run - the first write creates it) and the key
-     * is EXTERNAL (someone else wrote it, and we must not overwrite it). A GUI that
-     * cannot tell them apart hides its own create affordance from every new user,
-     * which is exactly what happened. The state is named here rather than guessed
-     * there.
-     */
+    // `developerInstructionsOwned: false` conflates two very different states: the key is ABSENT (an
+    // ordinary first run - the first write creates it) and the key is EXTERNAL (someone else wrote
+    // it, and we must not overwrite it).
     developerInstructionsState: inspectOwnership(configBytes).state,
     drift: snapshot.drift,
     revision: snapshot.revision,
@@ -143,11 +134,6 @@ function serialize(snapshot: PromptLayerSnapshot, configBytes: string | null): R
     custom: snapshot.custom,
     modelInstructionsFile: snapshot.modelInstructionsFile,
     baseVariants: snapshot.baseVariants,
-    /**
-     * Three-valued on purpose. `external` is not folded into `default`: the key being
-     * set to somebody else's file means the base prompt IS replaced, and reporting that
-     * as "Codex's own prompt" would be a lie the GUI then repeats to the user.
-     */
     baseSelection: snapshot.baseSelection,
     maxBaseVariants: MAX_BASE_VARIANTS,
   };
@@ -174,11 +160,6 @@ function settle(ctx: ManagementContext, result: WriteResult): Response {
 
 type ValidationError = { code: string; message: string; extra?: Record<string, unknown> };
 
-/**
- * Request validation, entirely before any file access. WP1 validates characters
- * and normalizes; shape and size policy is the route's, and the GUI's identical
- * client-side rules are courtesy — this is the boundary.
- */
 function validateLayers(raw: unknown): { layers: CustomLayer[] } | { error: ValidationError } {
   if (!Array.isArray(raw)) return { error: { code: "invalid_body", message: "layers must be an array" } };
   if (raw.length > MAX_LAYERS) {
@@ -237,18 +218,9 @@ function revisionOf(body: Record<string, unknown>): string | null {
   return typeof body.revision === "string" && body.revision.length > 0 ? body.revision : null;
 }
 
-/**
- * Adopt-shaped size policy, applied wherever a config value is imported as a
- * layer. The `owned-malformed` repair branch imports through the same WP1 call
- * as `/adopt`, so it must pass the same caps: a route that enforces a limit on
- * one path and not the other does not have a limit.
- *
- * Runs AFTER the read-only preview and BEFORE any write. The value being
- * measured lives in config.toml, so it cannot be checked before a read; both
- * limits are UTF-8 byte length, and the composed cap measures what
- * `composeProjection` will actually produce — the imported layer plus every
- * already-enabled custom layer.
- */
+// Adopt-shaped size policy, applied wherever a config value is imported as a layer. The
+// `owned-malformed` repair branch imports through the same WP1 call as `/adopt`, so it must pass the
+// same caps: a route that enforces a limit on one path and not the other does not have a limit.
 function adoptCapFailure(ctx: ManagementContext, decoded: string): Response | null {
   if (utf8Bytes(decoded) > MAX_BODY_BYTES) {
     return fail(ctx, "body_too_large", 400, `the existing value exceeds ${MAX_BODY_BYTES} bytes`);
@@ -321,13 +293,7 @@ export async function handleCodexPromptRoutes(ctx: ManagementContext): Promise<R
   }
 
   if (url.pathname === "/api/codex-prompt/text" && req.method === "GET") {
-    // The dialog used to claim Codex does not expose layer text. It does:
-    // `codex debug prompt-input` renders the model-visible input list, and this
-    // reads it. Bounded and fail-soft - an unavailable probe degrades to "we could
-    // not read it", never to an error page.
-    // No caller-supplied directory: the probe reads CODEX_HOME and nothing else.
-    // A `cwd` parameter would have let any authenticated request read an arbitrary
-    // folder's AGENTS.md through this endpoint.
+    // The dialog used to claim Codex does not expose layer text.
     const { probePromptText } = await import("../../codex/prompt-text-probe");
     // A write can complete while an older probe is still running. Admission uses
     // a prompt-state fingerprint rather than the transaction revision: editing
@@ -351,11 +317,9 @@ export async function handleCodexPromptRoutes(ctx: ManagementContext): Promise<R
     const revision = revisionOf(body);
     if (!revision) return fail(ctx, "stale_revision", 409, "revision required");
 
-    // Derived from the inventory, not a hand-maintained deny-list: classes base,
-    // feature-gated, runtime-conditional and extension-unknown are all covered by
-    // one rule, and a new upstream layer is protected the day WP1 lists it. The
-    // check must precede setToggle, which collapses every non-toggle id into
-    // unknown_layer.
+    // Derived from the inventory, not a hand-maintained deny-list: classes base, feature-gated,
+    // runtime-conditional and extension-unknown are all covered by one rule, and a new upstream
+    // layer is protected the day WP1 lists it.
     const descriptor = LAYER_INVENTORY.find(d => d.id === id);
     if (!descriptor) return fail(ctx, "unknown_layer", 400, `no layer ${id}`);
     if (descriptor.class !== "config-toggle") {
@@ -401,16 +365,7 @@ export async function handleCodexPromptRoutes(ctx: ManagementContext): Promise<R
   }
 
   if (url.pathname === "/api/codex-prompt/base/import" && req.method === "POST") {
-    // The adopt flow for `model_instructions_file`: preview first, write only on
-    // confirmation. The verb exists because /base/select refuses the `external`
-    // state by design — that refusal is about SILENT retargeting, and an
-    // explicit, previewed import is precisely the opt-in it protects.
-    //
-    // The preview carries the SERIALIZED variant file — `# {title}\n{body}` —
-    // not just the body: the heading is part of what Codex will read, so the
-    // thing confirmed must be the whole stored text, title included. Both byte
-    // counts are reported and separately named: `bodyBytes` is the budget the
-    // 64 KiB cap applies to, `serializedBytes` is the complete file.
+    // The adopt flow for `model_instructions_file`: preview first, write only on confirmation.
     const body = await readBody(ctx);
     if (!body) return fail(ctx, "invalid_body", 400, "expected a JSON object");
     const readState = readPromptLayers(paths(ctx));
@@ -628,12 +583,6 @@ export async function handleCodexPromptRoutes(ctx: ManagementContext): Promise<R
       }
       if (!revision) return fail(ctx, "stale_revision", 409, "revision required");
       // Pre-check the revision against the snapshot we just read.
-      // `salvageProjection` writes its durable backup BEFORE entering the
-      // transaction that validates the revision (prompt-layers.ts:942-955), so a
-      // stale tab would otherwise leave an orphan .salvage-*.txt behind on a
-      // request that changes nothing. This closes the ordinary path; the narrow
-      // race between this check and WP1's own is documented in devlog 021 §8.1
-      // and is deliberately NOT fixed by reaching into WP1's write path.
       if (revision !== snapshot.revision) {
         return fail(ctx, "stale_revision", 409, "the configuration moved since it was read");
       }
@@ -674,10 +623,6 @@ export async function handleCodexPromptRoutes(ctx: ManagementContext): Promise<R
         }, 200, req, ctx.config);
       }
       if (!revision) return fail(ctx, "stale_revision", 409, "revision required");
-      // Same import, same caps. This branch reaches adoptDeveloperInstructions
-      // exactly as /adopt does, so skipping the size policy here would mean the
-      // policy is bypassable by choosing the other endpoint. Proven by driving
-      // the "BOTH import paths" test red with this call deleted.
       const capFailure = adoptCapFailure(ctx, preview.decodedBody ?? "");
       if (capFailure) return capFailure;
       return settle(ctx, adoptDeveloperInstructions(revision, paths(ctx)));
@@ -685,9 +630,6 @@ export async function handleCodexPromptRoutes(ctx: ManagementContext): Promise<R
 
     if (drift === "journal-present") {
       // Recovery as its own locked operation — never a disguised layers write.
-      // The GUI used to replay recovery through a byte-identical custom PUT,
-      // which projected custom=[] over a config still carrying instructions
-      // whenever the store file was missing.
       if (!confirm) {
         return jsonResponse({
           ok: true,

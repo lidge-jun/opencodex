@@ -1,15 +1,9 @@
 import { useEffect, useState } from "react";
 import { useReducedMotion } from "motion/react";
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/class-names";
 
-export interface SectionIndexItem { id: string; label: string }
+interface SectionIndexItem { id: string; label: string }
 
-/*
- * In-page index for a long settings page (React Bits Pro settings-form-1 navigation): a
- * sticky column of section names on wide screens, a scrolling strip on narrow ones. It only
- * scrolls; the URL hash stays the page route, so Back still leaves the page. The section in
- * view is marked with aria-current and the inverse-neutral selected fill.
- */
 export function SectionIndex({ items, label, className }: { items: readonly SectionIndexItem[]; label: string; className?: string }) {
   const reduce = useReducedMotion();
   const [active, setActive] = useState(items[0]?.id ?? "");

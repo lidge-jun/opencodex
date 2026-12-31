@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { clearPoolRotationState } from "../../src/codex/pool-rotation";
+import { clearPoolRotationState } from "../../src/oauth/pool-kernel";
 import {
   clearCodexUpstreamHealth,
   clearThreadAccountMap,
@@ -32,7 +32,7 @@ function makeConfig(overrides: Partial<OcxConfig> = {}): OcxConfig {
     saveCodexAccountCredential(id, {
       accessToken: `access-${id}`,
       refreshToken: `refresh-${id}`,
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: `acct-${id}`,
     });
   }

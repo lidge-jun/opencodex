@@ -1,15 +1,3 @@
-/**
- * The hub's own projection for `GET|HEAD /v1/hub-state` (#4236).
- *
- * Pure: it takes the config and an already-computed login summary and returns the DTO. The
- * route owns admission, the role gate and the size ceiling; this module owns what a client is
- * allowed to learn. Keeping the projection here — and building each row field by field rather
- * than spreading a provider or a login summary — is what makes "no keys, no emails, no account
- * ids" checkable by reading one function. A spread would silently start exporting whatever the
- * next field added to those records happens to be.
- *
- * Contract and caps live in `src/remote/hub-state.ts` so the client validates the same shape.
- */
 import {
   HUB_STATE_SCHEMA_VERSION,
   MAX_HUB_STATE_OAUTH_PROVIDERS,
@@ -23,20 +11,15 @@ import {
 import { DEFAULT_SUBAGENT_MODELS } from "../config/subagent-models";
 import type { OcxConfig } from "../types";
 
-export type HubStateConfigView = Pick<OcxConfig, "providers" | "subagentModels" | "claudeCode" | "hub">;
+type HubStateConfigView = Pick<OcxConfig, "providers" | "subagentModels" | "claudeCode" | "hub">;
 
 /** A login summary row as `oauthLoginSummary()` returns it; extra fields are never read. */
-export interface HubStateLoginRow {
+interface HubStateLoginRow {
   provider: string;
   loggedIn: boolean;
 }
 
-/**
- * The hub's effective featured roster: the same "unset means the defaults, an explicit `[]`
- * means none" rule `buildClaudeAgentDefs` applies, so a client that delegates from this list
- * sees exactly what the hub itself would offer.
- */
-export function hubSubagentRoster(config: Pick<OcxConfig, "subagentModels">): string[] {
+function hubSubagentRoster(config: Pick<OcxConfig, "subagentModels">): string[] {
   return uncappedSubagentRoster(config).slice(0, MAX_HUB_STATE_SUBAGENT_MODELS);
 }
 

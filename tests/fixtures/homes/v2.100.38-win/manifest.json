@@ -1,0 +1,336 @@
+{
+  "schema": "ocx.fixture-home/1",
+  "package": {
+    "name": "@bitkyc08/opencodex",
+    "version": "2.100.38",
+    "integrity": "sha512-UB7QyFDAMDfkdPV15ChVrl4ZfoAmfFJysJ6vGZn05s9b2MXkyk7CeCX2yS2RDmBa4CIDx7tr3+pSkf5GclnImg=="
+  },
+  "platform": "win32",
+  "capture": {
+    "capturedAt": "2026-12-27T15:43:24.799Z",
+    "script": "scripts/capture-fixture-home-win.ts",
+    "osRelease": "10.0.26200",
+    "arch": "x64",
+    "node": "v22.14.0",
+    "bun": "1.5.0",
+    "dependencies": [
+      "@bufbuild/protobuf@2.17.0",
+      "@hono/node-server@2.2.0",
+      "@modelcontextprotocol/sdk@1.32.3",
+      "@napi-rs/keyring-win32-x64-msvc@1.3.0",
+      "@napi-rs/keyring@1.3.0",
+      "@oven/bun-windows-x64@1.5.0",
+      "accepts@2.0.0",
+      "ajv-formats@3.0.1",
+      "ajv@8.21.0",
+      "body-parser@2.4.0",
+      "bun@1.5.0",
+      "bytes@3.1.2",
+      "call-bind-apply-helpers@1.0.2",
+      "call-bound@1.0.4",
+      "content-disposition@2.0.1",
+      "content-type@1.0.5",
+      "content-type@2.1.0",
+      "cookie-signature@1.2.2",
+      "cookie@0.7.2",
+      "cors@2.8.6",
+      "cross-spawn@7.1.2",
+      "debug@4.4.3",
+      "depd@2.0.0",
+      "dunder-proto@1.0.1",
+      "ee-first@1.1.1",
+      "encodeurl@2.0.3",
+      "es-define-property@1.0.1",
+      "es-errors@1.3.0",
+      "es-object-atoms@1.1.2",
+      "escape-html@1.0.3",
+      "etag@1.8.1",
+      "eventsource-parser@3.1.2",
+      "eventsource@3.0.7",
+      "express-rate-limit@8.7.6",
+      "express@5.3.0",
+      "fast-deep-equal@3.1.5",
+      "fast-uri@3.1.9",
+      "finalhandler@2.1.1",
+      "forwarded@0.2.0",
+      "fresh@2.0.0",
+      "function-bind@1.1.2",
+      "get-intrinsic@1.3.0",
+      "get-proto@1.0.1",
+      "gopd@1.2.0",
+      "has-symbols@1.1.0",
+      "hasown@2.0.4",
+      "hono@4.13.28",
+      "http-errors@2.0.1",
+      "iconv-lite@0.7.3",
+      "inherits@2.0.4",
+      "ip-address@10.7.8",
+      "ipaddr.js@1.9.1",
+      "is-promise@4.0.0",
+      "isexe@2.0.0",
+      "jose@6.3.1",
+      "json-schema-traverse@1.0.0",
+      "json-schema-typed@8.0.2",
+      "math-intrinsics@1.1.0",
+      "media-typer@1.1.1",
+      "merge-descriptors@2.0.0",
+      "mime-db@1.54.0",
+      "mime-types@3.0.2",
+      "ms@2.1.3",
+      "negotiator@1.1.0",
+      "object-assign@4.1.1",
+      "object-inspect@1.14.0",
+      "on-finished@2.4.2",
+      "once@1.4.0",
+      "parseurl@1.3.3",
+      "path-key@3.1.1",
+      "path-to-regexp@8.4.2",
+      "pkce-challenge@5.0.2",
+      "proxy-addr@2.0.8",
+      "qs@6.17.2",
+      "range-parser@1.3.0",
+      "raw-body@3.0.2",
+      "require-from-string@2.0.2",
+      "router@2.3.0",
+      "safer-buffer@2.1.2",
+      "send@1.2.1",
+      "serve-static@2.2.1",
+      "setprototypeof@1.2.0",
+      "shebang-command@2.0.0",
+      "shebang-regex@3.0.0",
+      "side-channel-list@1.0.1",
+      "side-channel-map@1.0.1",
+      "side-channel-weakmap@1.0.2",
+      "side-channel@1.1.1",
+      "statuses@2.0.2",
+      "toidentifier@1.0.1",
+      "type-is@2.1.0",
+      "unpipe@1.0.0",
+      "vary@1.1.2",
+      "which@2.0.2",
+      "wrappy@1.0.2",
+      "wreq-js@2.3.1",
+      "zod-to-json-schema@3.25.2",
+      "zod@4.6.6"
+    ],
+    "steps": [
+      "npm install --ignore-scripts --before 2026-12-27T06:00:00.000Z @bitkyc08/opencodex@2.100.38",
+      "written before the first command: config.json with one provider, one API key and integrations off; both .salt files",
+      "ocx provider add fixture-chat --adapter openai-chat --base-url http://127.0.0.1:<port>/v1 --api-key ocx_test_fixture_provider_key --default-model fixture-model --allow-private-network --set-default",
+      "ocx provider add deepseek --api-key ocx_test_fixture_deepseek_key",
+      "ocx start --port <port>, three requests, process tree ended",
+      "published store writers: OAuth logins, Codex accounts, scheduler files, service state",
+      "published affinity store: one thread pin and one state issuer, then a clean close",
+      "published ledger owner: lock taken, then the process ended by force"
+    ],
+    "edits": [
+      "config.json saved with CRLF line endings, as Notepad writes it",
+      "the captured profile folder replaced with C:\\Users\\example",
+      "the folder of node.exe replaced with C:\\Program Files\\nodejs",
+      "the file in ocx-homes/ renamed to the digest of the replaced path, as the package names it",
+      "the generated admin token, attestation secret, quota identity secret, host digest and account SID replaced with fixture values",
+      "the generated key in codex-affinity.sqlite replaced with a fixture value of the same length, before the package wrote the pins"
+    ],
+    "omitted": [
+      "claude-intercept/ holds a generated certificate authority with its private key"
+    ]
+  },
+  "files": [
+    {
+      "path": "admin-api-token",
+      "bytes": 54,
+      "sha256": "a5af046338ed2bbb8064d665583b17b8243b22b96875ef1acc9fcda124572715",
+      "lineEndings": "lf",
+      "encoding": "utf-8"
+    },
+    {
+      "path": "auth.json",
+      "bytes": 2413,
+      "sha256": "b09463e202e8fa06264162041e1de7a7a8854b9b0d88b4005140508a359d31d2",
+      "lineEndings": "lf",
+      "encoding": "utf-8"
+    },
+    {
+      "path": "codex-accounts.json",
+      "bytes": 1039,
+      "sha256": "0a6501726c5c68e5ede2382f305097fa2cae02bdc634893e733441fb855c4a88",
+      "lineEndings": "lf",
+      "encoding": "utf-8"
+    },
+    {
+      "path": "codex-affinity.sqlite",
+      "bytes": 28672,
+      "sha256": "4f8ff317666c46fb7f8c8212adda1b0bdbe634df96a631c9c97a8b529371982a",
+      "lineEndings": "binary",
+      "encoding": "binary"
+    },
+    {
+      "path": "codex-runtime.json",
+      "bytes": 277,
+      "sha256": "fa8db31aaa62ee93d06ad5a824abcad311d80eed3d10b0a616a353042ca19490",
+      "lineEndings": "lf",
+      "encoding": "utf-8"
+    },
+    {
+      "path": "config-mutation.sqlite",
+      "bytes": 8192,
+      "sha256": "7beb8a13fd44042cd96f5bc376082cbc9368a6d9a82da27ba7509f716cf58f43",
+      "lineEndings": "binary",
+      "encoding": "binary"
+    },
+    {
+      "path": "config.json",
+      "bytes": 4687,
+      "sha256": "4f97b9d9835a6cdf784712f05da8e8b7b853e2d8ca730fa24cf344562ebb5fac",
+      "lineEndings": "crlf",
+      "encoding": "utf-8"
+    },
+    {
+      "path": "config.json.pre-openai-tiers-v2.bak",
+      "bytes": 3293,
+      "sha256": "6aaf85d7e08381cfc7d4367aa38489a41f43c15a133b522cacd0f59d37d18a9e",
+      "lineEndings": "lf",
+      "encoding": "utf-8"
+    },
+    {
+      "path": "local-credential-publication.sqlite",
+      "bytes": 8192,
+      "sha256": "9ed23244525b7592f538ff418c760cc80e98af78c8d841aedc53fae026b3d7cb",
+      "lineEndings": "binary",
+      "encoding": "binary"
+    },
+    {
+      "path": "local-credentials.json",
+      "bytes": 141,
+      "sha256": "d214b9a406a07a3a839a5d20e792dbf3e3f1e7812b53838c2ff67e2d8e16288b",
+      "lineEndings": "lf",
+      "encoding": "utf-8"
+    },
+    {
+      "path": "ocx-homes/7a62d59b6965af962d5c775d.json",
+      "bytes": 48,
+      "sha256": "b22cc941f41dfd67949509be2992c1fb05dc8cf1945d3b01a62082b0947475ef",
+      "lineEndings": "lf",
+      "encoding": "utf-8"
+    },
+    {
+      "path": "ocx.pid",
+      "bytes": 5,
+      "sha256": "44cb63e40db0f394bcb945405bf8c858052840a332dd4e4336dd95cde1d43f9e",
+      "lineEndings": "none",
+      "encoding": "utf-8"
+    },
+    {
+      "path": "opencodex-service-launcher.vbs",
+      "bytes": 498,
+      "sha256": "c0ad6c9217933bed7eb1e6456bce810e29061144ccb39f19b58d488cd49ae399",
+      "lineEndings": "crlf",
+      "encoding": "utf-16le"
+    },
+    {
+      "path": "opencodex-service-task.xml",
+      "bytes": 4210,
+      "sha256": "3445fc69ce6861bc621ec7940bffb9fedb5129746363d8ce1f9cf79d56e16b8e",
+      "lineEndings": "lf",
+      "encoding": "utf-16le"
+    },
+    {
+      "path": "opencodex-service.cmd",
+      "bytes": 3518,
+      "sha256": "6aa5dfdcce99f00aa09c30e3d7565152fdc4599ef23f59bc9de29d6546eaccc0",
+      "lineEndings": "crlf",
+      "encoding": "utf-8"
+    },
+    {
+      "path": "quota-pool-identity.json",
+      "bytes": 139,
+      "sha256": "fe774a1b2aba05032d306b347fb829024d469571f072849762bb429b944565df",
+      "lineEndings": "lf",
+      "encoding": "utf-8"
+    },
+    {
+      "path": "responses-state.json",
+      "bytes": 780,
+      "sha256": "3faed8a800f993db3ba4144c3c8d1d6b0ea839d2f04a02fe41614ffe6a166d5d",
+      "lineEndings": "none",
+      "encoding": "utf-8"
+    },
+    {
+      "path": "runtime-port.json",
+      "bytes": 507,
+      "sha256": "baedecdf1385852e8696a1d1ce97fd49ad958a58814c40ef7ef497f1560a7b0f",
+      "lineEndings": "lf",
+      "encoding": "utf-8"
+    },
+    {
+      "path": "service-state.json",
+      "bytes": 588,
+      "sha256": "b5d94fe89ea390c836aa0ce30a12887ffefc2290322ea3ce52653860bd873d1a",
+      "lineEndings": "lf",
+      "encoding": "utf-8"
+    },
+    {
+      "path": "serving-runtimes-seen.json",
+      "bytes": 423,
+      "sha256": "e9e5ae5a9b148b8918de323ab275bddd4c37c4520452597364e8cfe7202526b7",
+      "lineEndings": "lf",
+      "encoding": "utf-8"
+    },
+    {
+      "path": "serving-runtimes.json",
+      "bytes": 423,
+      "sha256": "e9e5ae5a9b148b8918de323ab275bddd4c37c4520452597364e8cfe7202526b7",
+      "lineEndings": "lf",
+      "encoding": "utf-8"
+    },
+    {
+      "path": "spend-ledger-owner.sqlite",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "lineEndings": "none",
+      "encoding": "utf-8"
+    },
+    {
+      "path": "spend-ledger-owner.sqlite-journal",
+      "bytes": 512,
+      "sha256": "e86d44fb60ac38a05eac1ee21f899a4344174c89cb1d3c4da95d2c25cb70b2c4",
+      "lineEndings": "binary",
+      "encoding": "binary"
+    },
+    {
+      "path": "spend-ledger.jsonl",
+      "bytes": 332,
+      "sha256": "68426b624376c95a30507179d5cf0e3843ef1c30a692e02201bc08934dd3b215",
+      "lineEndings": "lf",
+      "encoding": "utf-8"
+    },
+    {
+      "path": "spend-ledger.salt",
+      "bytes": 65,
+      "sha256": "1321080e2aad92557b5ed8879bf14ab6e809090f31b9e1ba889c79917178fd72",
+      "lineEndings": "lf",
+      "encoding": "utf-8"
+    },
+    {
+      "path": "telemetry-state.json",
+      "bytes": 335,
+      "sha256": "14bae838a7c93e54473b2c95b4224970bc8ba8c20c40ed02baf901a87d941c71",
+      "lineEndings": "lf",
+      "encoding": "utf-8"
+    },
+    {
+      "path": "thought-signature-replay.salt",
+      "bytes": 32,
+      "sha256": "ee2c0505b45255bcc91d6e619d63eac587e7cbd72679aa4cd89af4809ea39ed1",
+      "lineEndings": "none",
+      "encoding": "utf-8"
+    },
+    {
+      "path": "usage.jsonl",
+      "bytes": 6106,
+      "sha256": "cd0c5dd12c1e465ec1d64745f3f764d2140266f551f0de5e5166c31b351408c8",
+      "lineEndings": "lf",
+      "encoding": "utf-8"
+    }
+  ]
+}

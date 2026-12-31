@@ -1,12 +1,6 @@
 import { providerIconPaint, providerIconSrc } from "../../provider-icons";
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/class-names";
 
-/*
- * A small provider logo tile for the Models rail and provider cards. Same three paints as
- * the Providers page (vendor colours, a themed mask for single-ink marks, a fixed plate for
- * marks that vanish on one theme), read from the shared provider-icons module so the two
- * pages cannot disagree. A provider with no asset gets its initial on a quiet tile.
- */
 export function ProviderMark({ name, className }: { name: string; className?: string }) {
   const src = providerIconSrc(name);
   const paint = providerIconPaint(src);

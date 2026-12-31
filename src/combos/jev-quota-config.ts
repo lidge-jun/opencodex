@@ -9,14 +9,15 @@ export interface ResolvedJevQuotaTiers {
   limited: number;
   nearlyExhausted: number;
 }
-export const JEV_QUOTA_TIERS = ["unknown", "healthy", "moderate", "limited", "nearly_exhausted"] as const;
+const JEV_QUOTA_TIERS = ["unknown", "healthy", "moderate", "limited", "nearly_exhausted"] as const;
 export type JevQuotaTier = typeof JEV_QUOTA_TIERS[number];
 export const JEV_QUOTA_DEFAULT_TIERS: ResolvedJevQuotaTiers = { limited: 70, nearlyExhausted: 90 };
+export const JEV_QUOTA_TIER_KEYS = ["moderate", "limited", "nearlyExhausted"] as const satisfies readonly (keyof JevQuotaTiers)[];
 /** Validate quota tier overrides and merge them with the defaults; return undefined for unknown keys, non-finite or out-of-range values, or thresholds that are not strictly ascending. */
 export function normalizeJevQuotaTiers(value: unknown): ResolvedJevQuotaTiers | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
   const raw = value as Record<string, unknown>;
-  if (Object.keys(raw).some(key => !["moderate", "limited", "nearlyExhausted"].includes(key))) return undefined;
+  if (Object.keys(raw).some(key => !(JEV_QUOTA_TIER_KEYS as readonly string[]).includes(key))) return undefined;
   if (Object.keys(raw).some(key => raw[key] === undefined)) return undefined;
   const result = { ...JEV_QUOTA_DEFAULT_TIERS, ...raw };
   const values = [result.moderate, result.limited, result.nearlyExhausted].filter(value => value !== undefined);

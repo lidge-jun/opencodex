@@ -60,11 +60,11 @@ where
         .expect("bind raw upstream");
     let port = listener.local_addr().unwrap().port();
     let handler = Arc::new(handler);
-    tokio::spawn(async move {
+    spawn_fixture(async move {
         while let Ok((mut stream, _)) = listener.accept().await {
             let _ = stream.set_nodelay(true);
             let h = Arc::clone(&handler);
-            tokio::spawn(async move {
+            spawn_fixture(async move {
                 if let Some(req) = read_http_request(&mut stream).await {
                     h(stream, req).await;
                 }
@@ -215,7 +215,7 @@ pub async fn send_http(
     let (mut sender, conn) = hyper::client::conn::http1::handshake(io)
         .await
         .expect("handshake");
-    tokio::spawn(async move {
+    spawn_fixture(async move {
         let _ = conn.await;
     });
     let mut builder = Request::builder()
@@ -252,4 +252,24 @@ pub async fn get_admin_json(port: u16, path: &str) -> serde_json::Value {
     .await;
     assert_eq!(status, StatusCode::OK, "GET {path} failed: {body:?}");
     serde_json::from_slice(&body).expect("valid json")
+}
+
+/// The per-test Tokio runtime tears down outstanding loopback and cancellation fixtures.
+#[expect(clippy::disallowed_methods, reason = "Test runtime owns fixture tasks")]
+pub fn spawn_fixture<F>(future: F) -> tokio::task::JoinHandle<F::Output>
+where
+    F: std::future::Future + Send + 'static,
+    F::Output: Send + 'static,
+{
+    tokio::spawn(future)
+}
+
+pub mod process {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Launch integration test subprocesses"
+    )]
+    pub fn command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+        std::process::Command::new(program)
+    }
 }

@@ -1,7 +1,7 @@
-import { useI18n } from "../../i18n/shared";
+import { useI18n } from "../../i18n/translation-context";
 import { formatTokens } from "../../format-tokens";
 import { IconSearch, IconTrash, IconX } from "../../icons";
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/class-names";
 import { panel, panelBody, quietIconButton } from "../v2-logs/classes";
 import { sessionRows } from "./tree-layout";
 import { relativeAgeParts, type SessionSummary } from "./api";
@@ -89,7 +89,7 @@ export function SessionList({
             className={cn(
               "ui-v2 inline-flex h-[var(--ocx-control-h-sm)] cursor-pointer items-center gap-1.5 rounded-[8px] px-2.5 text-[12.5px] font-medium transition-colors",
               activeOnly
-                ? "bg-accent text-accent-fg shadow-sm"
+                ? "bg-accent text-on-accent shadow-sm"
                 : "bg-raised text-fg-muted ring-1 ring-inset ring-line hover:text-fg",
             )}
           >
@@ -140,7 +140,7 @@ export function SessionList({
                           className={cn(
                             "size-2 shrink-0 rounded-full",
                             session.inFlightCount > 0
-                              ? "animate-pulse bg-success"
+                              ? "bg-success ring-2 ring-success/25"
                               : session.active
                                 ? "bg-success"
                                 : "bg-fg-subtle/40",

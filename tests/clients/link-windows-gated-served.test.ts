@@ -8,11 +8,6 @@ import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { SPAWN_BUDGET_MS } from "../helpers/test-budget";
 import { windowsServedHome } from "../helpers/windows-served-home";
 
-/**
- * #8359 step 3: Windows link sync and update planning run the install that last started serving the Child, like
- * discovery and runtime inspection already do. Each fixture's Desktop copy is this bun.exe, which reports Bun's
- * version and so fails every gate: a script that picks it instead of the served pair exits 121.
- */
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) removeTreeWithRetry(root); });
 const LINK = "lnk_0123456789abcdef";

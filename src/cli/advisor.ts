@@ -1,4 +1,4 @@
-import { ADVISOR_CONTEXT_SHARING_CONSENT_VERSION, ADVISOR_CONTEXT_SHARING_DISCLOSURE } from "../advisor/disclosure";
+import { ADVISOR_CONTEXT_SHARING_CONSENT_VERSION, ADVISOR_CONTEXT_SHARING_DISCLOSURE, ADVISOR_SAME_MODEL_NOTE } from "../advisor/disclosure";
 import { ADVISOR_MCP_CLIENT_IDS, isAdvisorMcpClientId } from "../advisor/settings";
 import {
   CliUsageError,
@@ -86,7 +86,9 @@ function summarizeMcpTrustLines(payload: unknown): string[] {
     const configPath = String(item.configPath ?? "");
     const trustStatus = String(item.trustStatus ?? "unknown");
     const trustNote = typeof item.trustNoteEn === "string" ? item.trustNoteEn : "";
-    lines.push(`- ${label} (${trustStatus}): ${configPath}${trustNote && trustStatus !== "trusted" && trustStatus !== "auto_enabled" ? ` — ${trustNote}` : ""}`);
+    const registration = item.registrationOwner === "operator" ? "operator-registered, "
+      : item.registrationOwner === "opencodex" ? "OpenCodex-managed, " : "";
+    lines.push(`- ${label} (${registration}${trustStatus}): ${configPath}${trustNote && trustStatus !== "trusted" && trustStatus !== "auto_enabled" ? ` — ${trustNote}` : ""}`);
   }
   return lines;
 }
@@ -279,7 +281,7 @@ async function consult(argv: string[], deps: RuntimeApiDeps): Promise<void> {
   const lines = result.status === "in_progress"
     ? [`Consultation in progress (${String(result.consultationId)}). Re-run with --consultation-id ${String(result.consultationId)}.`]
     : typeof result.advice === "string" && result.advice.length > 0
-      ? [`[advisor (${String(result.advisorModel ?? "advisor")})]`, "", result.advice]
+      ? [`[advisor (${String(result.advisorModel ?? "advisor")})]`, ...(result.sameModelAsWorker === true ? [ADVISOR_SAME_MODEL_NOTE] : []), "", result.advice]
       : [typeof result.content === "string" ? result.content : "Consultation finished."];
   printData(result, wantsJson, lines);
 }
@@ -310,5 +312,3 @@ export async function handleAdvisorCommand(argv: string[], deps: RuntimeApiDeps 
     else throw new CliUsageError(`unknown advisor command ${sub}`, USAGE);
   });
 }
-
-export const ADVISOR_USAGE = USAGE;

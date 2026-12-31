@@ -72,6 +72,15 @@ test("an admin token can still inspect available coupons", async () => {
   expect(redeem).not.toHaveBeenCalled();
 });
 
+test.each([
+  ["admin-token", null, false], ["gui-session", "remembered-admin", false], ["gui-session", "loopback", true], ["gui-session", "pairing", true],
+] as const)("the coupon read tells principal %s with issuance %s whether it can spend: %s", async (principal, guiSessionIssuance, sessionCanSpend) => {
+  confirmedRedemption();
+  const url = new URL("http://localhost/api/grok/reset-coupons?accountId=fixture-account");
+  const response = (await handleGrokCouponRoutes({ ...request(), req: new Request(url), url, principal, guiSessionIssuance }))!;
+  expect(await response.json()).toMatchObject({ remaining: 1, sessionCanSpend });
+});
+
 function busySettlement() {
   return new ConfigMutationLockError("Config mutation already in progress", { cause: { code: "SQLITE_BUSY" } });
 }
@@ -128,12 +137,13 @@ test("a CLI consume confirmation cannot substitute for a dashboard session", asy
   const stderr = spyOn(console, "error").mockImplementation(() => {});
   const stdout = spyOn(console, "log").mockImplementation(() => {});
   spies.push(stderr, stdout);
-  expect(await handleAccountAuthCommand("grok-reset-coupons", ["--consume", "--yes", "--operation-id", OP], deps)).toBe(1);
-  expect(stderr).toHaveBeenCalledWith(expect.stringContaining("Providers > xAI Grok > Accounts in the OCX dashboard"));
+  expect(await handleAccountAuthCommand("grok-reset-coupons", ["--consume", "--yes", "--operation-id", OP], deps)).toBe(2);
+  expect(responses).toEqual([]);
+  expect(stderr).toHaveBeenCalledWith(expect.stringContaining("Redeem coupons in the OCX dashboard"));
   expect(stdout).not.toHaveBeenCalled();
   expect(await handleAccountAuthCommand("grok-reset-coupons", ["fixture-account", "--json"], deps)).toBe(0);
   expect(JSON.parse(stdout.mock.calls[0]![0])).toMatchObject({ remaining: 1, tokens: [TOKEN] });
-  expect(responses).toEqual([403, 200]);
+  expect(responses).toEqual([200]);
   expect(redeem).not.toHaveBeenCalled();
 });
 
@@ -703,7 +713,6 @@ test("a missing or still-open operation has no terminal replay", () => {
   expect(readFileSync(ledger.grokCouponJournalPath(), "utf8")).toBe(before);
 });
 
-// ---- #6897: post-open uncertainty contract -------------------------------------------------
 
 /** Hold the shared config mutation transaction from a second SQLite connection (real contention). */
 function holdMutationLock(): () => void {

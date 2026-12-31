@@ -1,18 +1,3 @@
-/**
- * Dry run of the Claude Code CLI first-party switch (catch-up 010, G-002).
- *
- * `PUT /api/claude-code { cliFirstParty }` rewrites the env block of the default Claude home's
- * settings.json. This module answers which keys that switch would add, update or remove, with the
- * same inputs the switch uses: the persisted-config transition (`claudeFirstPartyTransition`),
- * the live config the route reconciles with, and the same settings inspection. It reports key
- * names and change kinds only, never a value, and it never writes, mints a proxy token or
- * creates the local CA: the token is read if it exists, and a missing one only means the apply
- * would write a new HTTPS_PROXY value.
- *
- * Read-only predictions stop where the switch does runtime work: starting the intercept,
- * creating secrets and dropping the NO_PROXY receipt can still refuse at apply time.
- * `applyChecks` names those steps so a caller does not present the preview as a guarantee.
- */
 import { join } from "node:path";
 import { getConfigDir } from "../config/paths";
 import type { OcxConfig } from "../types";
@@ -26,7 +11,7 @@ import { claudeInterceptEnabled } from "./intercept/runtime";
 import { claudeInterceptProxyUrl, claudeSettingsFileState, isClaudeInterceptProxyUrl, MAX_STATUS_SETTINGS_BYTES, readClaudeSettingsEnv } from "./intercept/settings";
 import { mergeClaudeInterceptNoProxy, noProxyMergeable, readNoProxyReceipt } from "./intercept/settings-no-proxy";
 
-export type SettingsChangeKind = "add" | "update" | "remove";
+type SettingsChangeKind = "add" | "update" | "remove";
 export interface FirstPartySettingsChange {
   file: "settings.json";
   /** Dotted key inside settings.json, e.g. `env.HTTPS_PROXY`. */
@@ -35,11 +20,11 @@ export interface FirstPartySettingsChange {
 }
 
 /** Apply steps a read cannot predict; the switch can still refuse at one of them. */
-export const FIRST_PARTY_APPLY_CHECKS = ["intercept_start", "secrets", "receipt"] as const;
+const FIRST_PARTY_APPLY_CHECKS = ["intercept_start", "secrets", "receipt"] as const;
 
-export type FirstPartyPreviewRefusal = "intercept_disabled" | "foreign_env" | "unreadable";
+type FirstPartyPreviewRefusal = "intercept_disabled" | "foreign_env" | "unreadable";
 
-export type FirstPartyPreview =
+type FirstPartyPreview =
   | {
       ok: true;
       enabled: boolean;
@@ -49,8 +34,7 @@ export type FirstPartyPreview =
     }
   | { ok: false; enabled: boolean; reason: FirstPartyPreviewRefusal; path: string };
 
-export interface FirstPartyPreviewInput {
-  /** The server's live config: the switch reconciles with it. */
+interface FirstPartyPreviewInput {
   live: OcxConfig;
   /** The persisted config the switch's locked mutation transitions. */
   persisted: OcxConfig;
@@ -87,7 +71,6 @@ export function previewClaudeFirstPartySettings(input: FirstPartyPreviewInput): 
     if (inspected.kind === "unreadable") return refuse("unreadable");
   }
 
-  // The route adopts the transitioned block into its live config and reconciles with that.
   const { nextBlock } = claudeFirstPartyTransition(persisted, enabled, options);
   const reconciled: OcxConfig = { ...live, claudeCode: nextBlock };
   const desired = firstPartyDesired(reconciled, observeClaudeDesktopMode(reconciled, options));
@@ -131,7 +114,7 @@ export function previewClaudeFirstPartySettings(input: FirstPartyPreviewInput): 
   // so any existing value is replaced. The token is read, never created.
   const token = readClaudeInterceptProxyToken(options.opencodexConfigDir ?? getConfigDir());
   const expected: Record<(typeof MANAGED_KEYS)[number], string | null> = {
-    HTTPS_PROXY: token === null ? null : claudeInterceptProxyUrl(inspection.proxyPort, token),
+    HTTPS_PROXY: token === null || inspection.proxyPort === null ? null : claudeInterceptProxyUrl(inspection.proxyPort, token),
     NODE_EXTRA_CA_CERTS: inspection.caCertPath,
   };
   const changes: FirstPartySettingsChange[] = [];

@@ -17,10 +17,11 @@ export const LINK_PEER_FEATURES_HEADER = "x-opencodex-link-peer-features";
 
 const RELEASE_VERSION = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]{1,128})?$/;
 const FEATURE_ID = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,79}$/;
+export const isLinkFeatureId = (id: string): boolean => FEATURE_ID.test(id);
 const MAX_FEATURES = 64;
 const MAX_LINKS = 256;
 
-export interface LinkPeerReport {
+interface LinkPeerReport {
   /** True when the challenge carried either report header, valid or not; false for a pre-report Child. */
   reported: boolean;
   version: string | null;
@@ -39,7 +40,7 @@ export function linkPeerReportHeaders(version: string, features: readonly string
 export function parseFeatureList(value: string | null): string[] | null {
   if (value === null || value === "") return null;
   const ids = value.split(",");
-  if (ids.length > MAX_FEATURES || new Set(ids).size !== ids.length || ids.some(id => !FEATURE_ID.test(id))) return null;
+  if (ids.length > MAX_FEATURES || new Set(ids).size !== ids.length || ids.some(id => !isLinkFeatureId(id))) return null;
   return ids;
 }
 
@@ -54,14 +55,14 @@ export function parseLinkPeerReport(headers: Headers): LinkPeerReport {
   };
 }
 
-export interface LinkPeerObservation extends LinkPeerReport {
+interface LinkPeerObservation extends LinkPeerReport {
   /** The relay-auth version of the verified challenge. */
   relayAuth: string;
   observedAt: string;
 }
 
 /** A challenge for a known link and key that named a relay-auth version this Home does not speak. */
-export interface LinkPeerRefusal {
+interface LinkPeerRefusal {
   relayAuth: string;
   refusedAt: string;
 }

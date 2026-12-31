@@ -27,6 +27,26 @@ Si le fichier ne peut pas être analysé, opencodex le sauvegarde en tant que
 `config.json.invalid-<timestamp>`, affiche un avertissement dans la console et démarre avec les valeurs par défaut. Si le fichier est absent,
 la valeur par défaut d'une nouvelle installation est également utilisée : un fournisseur `openai` en mode transfert.
 
+Un fichier écrit par une version plus récente d'opencodex est traité autrement. Les réglages inconnus de
+cette version sont nommés dans un avertissement de la console et conservés dans le fichier lorsque vous
+modifiez autre chose. Cet enregistrement peut arrondir un nombre entier inconnu supérieur à
+9007199254740991. Certains blocs qui contiennent un réglage inconnu, comme `metricsExport`, sont lus comme
+non définis jusqu'à la mise à jour, et leur modification est refusée. Il en va
+de même pour `protocols`, qui reprend ses valeurs par défaut. Les autres blocs restent utilisés, et
+leur modification conserve le réglage inconnu, à deux exceptions près. Les enregistrements gérés par le
+serveur sont remplacés en entier lorsqu'ils changent, y compris leurs réglages inconnus. Il s'agit de l'état
+de pause d'un compte, de ses blocages de quota et de la sélection initiale de modèles d'un fournisseur. Dans
+une liste d'objets comme `apiKeys`, les modifications sont refusées tant qu'une entrée contenant un réglage
+inconnu n'a pas d'`id` unique. Les listes de noms et les entrées dotées d'un id unique ne sont pas
+concernées. Un compte Codex dont `egress` en contient un
+n'envoie rien tant que vous n'avez pas mis à jour ou retiré ce champ. Le choix de télémétrie est une
+exception : si cette version ne peut pas le lire, l'enregistrement suivant le supprime. Pour remplacer un
+bloc de premier niveau lu comme non défini, supprimez-le d'abord avec
+`ocx config unset <name>`. Un bloc imbriqué, comme `providers.<name>.requestPacing`, doit être retiré
+manuellement de `config.json`. Si le fichier entier utilise un format plus récent (`openaiProviderTierVersion`
+supérieur à 2), opencodex refuse de démarrer, affiche la raison et le chemin, et laisse le fichier inchangé.
+Mettez opencodex à jour pour l'utiliser.
+
 Les commandes locales `ocx config set`, `unset`, `import`, la commande hors ligne `ocx effort`,
 les opérations add/remove sur les modèles personnalisés et add/remove/set-default sur les fournisseurs
 refusent un fichier `config.json` existant invalide ou illisible sans en modifier les octets.

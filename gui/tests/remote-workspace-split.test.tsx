@@ -1,19 +1,19 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import type { Root } from "react-dom/client";
 import { pane, parseLayout, splitPane } from "../src/components/remote-workspace/split-layout";
 import type { RemoteSession } from "../src/components/remote-workspace/types";
 
-let win: Window, root: Root | null = null, previous: Record<string, unknown>;
-const globals = ["window", "document", "navigator", "localStorage", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
+let win: Window, root: Root | null = null;
+let dom: DomHarness;
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)]));
-  win = new Window({ url: "http://localhost/#remote-workspace" });
-  for (const [key, value] of Object.entries({ window: win, document: win.document, navigator: win.navigator, localStorage: win.localStorage, IS_REACT_ACT_ENVIRONMENT: true })) Object.defineProperty(globalThis, key, { configurable: true, value });
+  dom = installDom({ url: "http://localhost/#remote-workspace", saveGlobals: ["fetch"] });
+  win = dom.window;
 });
 afterEach(async () => {
-  if (root) { const { act } = await import("react"); await act(async () => root?.unmount()); root = null; }
-  for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, value: previous[key] });
+  await dom.teardown(root);
+  root = null;
 });
 const session = (id: string): RemoteSession => ({ id, profile: "codex", accessMode: "read-only", deviceId: "device", deviceName: "Computer", rootId: "root", rootLabel: `Project ${id}`, capabilities: ["workspace.read"], tools: ["read_file"], threadId: id, resumable: true, status: "ready", createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", events: [] });
 const response = (value: unknown) => Response.json(value);
@@ -114,7 +114,6 @@ test("a cold page mount preserves saved panes until its first network snapshot a
   await act(async () => { finish(response({ available: true, sessions: [session("a"), session("b")], devices: [], runtimes: {} })); });
   expect(host.querySelectorAll(".remote-chat-pane").length).toBe(2);
 });
-
 
 test("both divider axes honor keyboard bounds and restore sizes without draft storage", async () => {
   const { host, row, button, click, type, act } = await mount();

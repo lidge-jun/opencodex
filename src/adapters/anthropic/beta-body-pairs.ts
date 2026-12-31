@@ -18,9 +18,7 @@ interface BetaBodyPair {
   forWire?: (value: unknown, toolNames?: ReadonlyMap<string, string>) => unknown;
 }
 
-/** Both schemas are supported on the first-party Messages endpoint (key and OAuth).
- * Cloud vendor endpoints and third-party compatible hosts have separate beta contracts.
- * https://platform.claude.com/docs/en/build-with-claude/preserved-thinking */
+/** Both schemas are supported on the first-party Messages endpoint (key and OAuth). */
 export const ANTHROPIC_BETA_BODY_PAIRS: readonly BetaBodyPair[] = [
   {
     beta: CONTEXT_MANAGEMENT_BETA, path: ["context_management"], nativeClientOnly: true,
@@ -36,7 +34,7 @@ export const ANTHROPIC_BETA_BODY_PAIRS: readonly BetaBodyPair[] = [
 ];
 
 /** OAuth edit exclusions name the same prefixed client tools as declarations. Copy-on-write. */
-export function contextManagementForWire(value: unknown, oauthToolNames?: ReadonlyMap<string, string>): unknown {
+function contextManagementForWire(value: unknown, oauthToolNames?: ReadonlyMap<string, string>): unknown {
   if (!oauthToolNames?.size || !isRec(value) || !Array.isArray(value.edits)) return value;
   const callerToWire = new Map([...oauthToolNames].map(([wire, caller]) => [caller, wire]));
   let changed = false;
@@ -77,8 +75,7 @@ function withValue(body: Rec, path: readonly string[], value: unknown): Rec {
   return out;
 }
 
-/** Each of these betas admits `output_config` on a message; without one, api.anthropic.com
- * refuses the request. */
+/** Each of these betas admits `output_config` on a message; without one, api.anthropic.com refuses the request. */
 const MESSAGE_OUTPUT_CONFIG_BETAS = ["per-turn-control-2026-07-01", "mid-conversation-output-config-2026-07-01"];
 
 /** Omit every message's `output_config`, and a system message that carried nothing else. Copy-on-write. */
@@ -94,10 +91,7 @@ function withoutMessageOutputConfig(body: Rec): Rec {
   return { ...body, messages };
 }
 
-/** Apply after all header merges: no beta-gated field can outlive its effective beta.
- * A beta without its optional field is valid (e.g. thinking transformation diagnostics).
- * Operator headers remain trusted, but cannot turn a compatible host into first-party support.
- */
+/** Apply after all header merges: no beta-gated field can outlive its effective beta. */
 export function pairAnthropicBetaBody(
   wireBody: Rec,
   source: Readonly<Rec>,

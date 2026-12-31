@@ -192,6 +192,8 @@ export interface CapturedTurn {
   blocks: PromptBlock[];
   /** Model output blocks (thinking, assistant text, tool calls) returned for this turn. */
   responseBlocks?: PromptBlock[];
+  /** The model output was not retained because it exceeded the inspector's memory budget. */
+  responseCaptureOmitted?: boolean;
   totalEstimatedTokens: number;
   divergence: PrefixDivergence;
   cacheCutoff: CacheCutoffEstimate;
@@ -281,6 +283,10 @@ export interface SessionInspectorSettingsState {
   storageBytes: number;
   /** Includes unloaded and empty files. Older proxies only report storageBytes. */
   hasStoredSnapshots?: boolean;
+  /** A saved session may have no live counterpart. The two encodings share one slot. */
+  savedSessionCount?: number;
+  savedSessionLimitExceeded?: boolean;
+  storageMeasurementIncomplete?: boolean;
 }
 
 export const DEFAULT_SESSION_INSPECTOR_SETTINGS: SessionInspectorSettings = {

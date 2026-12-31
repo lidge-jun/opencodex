@@ -1,17 +1,8 @@
-import type { ComboTarget } from "./combo-workspace-data";
+import type { ComboItem, ComboTarget } from "./combo-workspace-data";
 import type { ModelOption } from "./components/combo-workspace-types";
 
 type ComboImageMemberKind = "vision" | "sidecar" | "blocked" | "missing";
 
-/**
- * One combo member's image story. Classification must survive a reload, so it
- * reads `visionSidecarConsumer` — the runtime predicate's verdict served on the
- * /api/models row — before falling back to the DECLARED modalities
- * (`inputModalitiesDeclared`). A model covered only by legacy `noVisionModels`
- * has no declaration and its advertised modalities are widened to image, so the
- * flag is what keeps it a sidecar member after reload. Rows with no known
- * modalities, or modalities without text, cannot be covered and block the combo.
- */
 function imageMemberKind(target: ComboTarget, models: ModelOption[]): ComboImageMemberKind {
   const provider = target.provider.trim();
   const modelId = target.model.trim();
@@ -25,26 +16,23 @@ function imageMemberKind(target: ComboTarget, models: ModelOption[]): ComboImage
   return declared.includes("text") ? "sidecar" : "blocked";
 }
 
-/** Whether images can be enabled: every target is known and either images natively or can be declared text-only. */
-export function comboImagesSupported(targets: ComboTarget[], models: ModelOption[]): boolean {
-  if (targets.length === 0) return false;
-  return targets.every((target) => {
+/** A union needs just one image-capable member. An intersection needs every member. */
+export function comboImagesSupported(
+  targets: ComboTarget[], models: ModelOption[], policy?: ComboItem["capabilityPolicy"],
+): boolean {
+  const supportsImages = (target: ComboTarget) => {
     const kind = imageMemberKind(target, models);
     return kind === "vision" || kind === "sidecar";
-  });
+  };
+  return policy === "union" ? targets.some(supportsImages) : targets.length > 0 && targets.every(supportsImages);
 }
 
-/**
- * Exact targets that need a text-only declaration so the Vision Sidecar covers
- * them when the combo accepts images. Deduplicated in submission order. Empty
- * while any member blocks images: the switch is forced off then, so a save must
- * not declare the remaining members text-only behind the operator's back.
- */
 export function comboVisionSidecarTargets(
   targets: ComboTarget[],
   models: ModelOption[],
+  policy?: ComboItem["capabilityPolicy"],
 ): Array<{ provider: string; model: string }> {
-  if (!comboImagesSupported(targets, models)) return [];
+  if (!comboImagesSupported(targets, models, policy)) return [];
   const seen = new Set<string>();
   const out: Array<{ provider: string; model: string }> = [];
   for (const target of targets) {
@@ -59,11 +47,6 @@ export function comboVisionSidecarTargets(
   return out;
 }
 
-/**
- * Exact targets that cannot be covered by the Vision Sidecar: their row is
- * known but its modalities are unknown or have no text input. Named in the
- * hint so the operator knows which member blocks the image switch.
- */
 export function comboImageBlockedTargets(
   targets: ComboTarget[],
   models: ModelOption[],

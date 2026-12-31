@@ -10,14 +10,13 @@ import {
   migrateClaudeInterceptSettings,
   removeClaudeInterceptSettings,
 } from "../../src/claude/intercept/settings";
-import { claudeInterceptEnabled, claudeInterceptProxyPort } from "../../src/claude/intercept/runtime";
+import { claudeInterceptEnabled, claudeInterceptProxyPort, claudePickerProxyPort } from "../../src/claude/intercept/runtime";
 import { configSchema } from "../../src/config/schema/config-schema";
 import { applyClaudeModelDefaults, ModelDefaultsRecoveryError, previewClaudeModelDefaults } from "../../src/claude/model-default-settings";
 
 const CA = "/home/u/.opencodex/claude-intercept/ca.pem";
 const env = buildClaudeInterceptEnv(8846, CA, "test-token");
 const LOOPBACK = "127.0.0.1,localhost,::1,0.0.0.0";
-/** What apply writes into a block that had no NO_PROXY of its own. */
 const written = { ...env, NO_PROXY: LOOPBACK };
 
 function dir(): string {
@@ -47,6 +46,25 @@ test("model default preview is read-only and apply changes only explicitly selec
   expect(readFileSync(result.backupPath!, "utf8")).toBe(raw);
   expect(readSettings(configDir)).toEqual({ ...original, env: { ...original.env, ANTHROPIC_DEFAULT_OPUS_MODEL: "combo/opus", ANTHROPIC_DEFAULT_SONNET_MODEL: "combo/sonnet" } });
   expect(applyClaudeModelDefaults(models, previewClaudeModelDefaults(models, configDir).fingerprint, configDir, backups).changed).toBe(false);
+});
+
+test("settings that are not UTF-8 are left alone by every writer", () => {
+  const configDir = dir();
+  const file = join(configDir, "settings.json");
+  const stale = buildClaudeInterceptEnv(9000, CA, "old-token");
+  const [before, after] = JSON.stringify({ statusLine: "HERE", env: stale }).split("HERE");
+  // "한글" in the Korean code page. It decodes to U+FFFD, and the JSON around it still parses.
+  const bytes = Buffer.concat([Buffer.from(before!), Buffer.from([0xc7, 0xd1, 0xb1, 0xdb]), Buffer.from(after!)]);
+  writeFileSync(file, bytes);
+
+  expect(inspectClaudeInterceptSettings(env, configDir)).toEqual({ kind: "unreadable", path: file });
+  for (const write of [
+    () => applyClaudeInterceptSettings(env, configDir),
+    () => migrateClaudeInterceptSettings(env, configDir),
+    () => removeClaudeInterceptSettings(CA, configDir),
+  ]) expect(write()).toEqual({ ok: false, reason: "unreadable", path: file });
+  expect(() => previewClaudeModelDefaults({ opus: "combo/opus" }, configDir)).toThrow("settings_unreadable");
+  expect(readFileSync(file).equals(bytes)).toBe(true);
 });
 
 test("model default apply refuses stale settings or a changed saved tier", () => {
@@ -232,6 +250,24 @@ test("intercept is on by default for a hub, off for clients and when Claude Code
   expect(claudeInterceptProxyPort({}, 8746)).toBe(8846);
   expect(claudeInterceptProxyPort({ claudeCode: { intercept: { port: 9100 } } }, 8746)).toBe(9100);
   expect(claudeInterceptProxyPort({ claudeCode: { intercept: { port: 0 } } }, 8746)).toBe(8846);
+});
+
+test("an unavailable default intercept port also disables its picker until explicitly configured", () => {
+  for (const [port, intercept, picker] of [
+    [65434, 65534, 65535],
+    [65435, 65535, 65534],
+    [65436, null, null],
+    [65475, null, null],
+    [65535, null, null],
+  ] as const) {
+    expect(claudeInterceptProxyPort({}, port)).toBe(intercept);
+    expect(claudePickerProxyPort({}, port)).toBe(picker);
+  }
+  expect(claudeInterceptProxyPort({ claudeCode: { intercept: { port: 65536 } } }, 65475)).toBeNull();
+  const explicit = { claudeCode: { intercept: { port: 65535 } } };
+  expect(claudeInterceptEnabled({ ...explicit, port: 65475 })).toBe(true);
+  expect(claudeInterceptProxyPort(explicit, 65475)).toBe(65535);
+  expect(claudePickerProxyPort(explicit, 65475)).toBe(65534);
 });
 
 test("claudeCode.intercept is validated by the config schema", () => {

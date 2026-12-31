@@ -1,18 +1,7 @@
 import { readManagementJsonBody, rethrowManagementBodyTooLarge } from "./body";
 import { hasHumanDashboardSession } from "./consent-session";
-/**
- * Management API for Anthropic OAuth usage-limit reset grants.
- *
- *   GET  /api/anthropic/reset-grants?accountId=...        read one account's grants
- *   POST /api/anthropic/reset-grants/consume              spend one grant
- *
- * Spending uses the user's own subscription benefit, so the POST requires the
- * dashboard session principal (AGENTS.md, "User-consent actions"); the admin token
- * alone is refused. Responses carry fixed codes and fixed messages only: no
- * upstream body, exception text, token, organization id, or email. Nothing here
- * logs. Lazy-loaded by `handleAnthropicResetGrantRoutesOnDemand` in
- * management-api.ts so the core request path never imports it.
- */
+import { resetSessionCapability } from "./reset-session";
+/** Management API for Anthropic OAuth usage-limit reset grants. */
 import { jsonResponse } from "../auth-cors";
 import type { ManagementContext } from "./context";
 import { getValidAccessSnapshotForAccount } from "../../oauth";
@@ -180,7 +169,8 @@ async function handleRead(ctx: ManagementContext, deps: AnthropicResetGrantRoute
   } catch {
     journalAvailable = false;
   }
-  return jsonResponse({ provider: deps.provider, accountId, ...status, pendingOperation, journalAvailable }, 200, ctx.req, ctx.config);
+  return jsonResponse({ provider: deps.provider, accountId, ...status, pendingOperation, journalAvailable,
+    ...resetSessionCapability(ctx) }, 200, ctx.req, ctx.config);
 }
 
 async function handleConsume(ctx: ManagementContext, injected?: AnthropicResetGrantRouteDeps): Promise<Response> {
@@ -293,8 +283,6 @@ async function handleConsume(ctx: ManagementContext, injected?: AnthropicResetGr
     // Fail closed: the caller must not read this as a durable result.
     return scopedFail(500, "journal_write_failed", { operationId, grantId, accountId });
   }
-  // Report what the journal holds. An overlapping same-id attempt may have
-  // settled first; its answer is the canonical one.
   const replayed = settled.code !== answer.code || settled.resetsLeft !== answer.resetsLeft;
   await admitJournaledReset(settled.code, { claimedAt: settled.claimedAt, cleared: settled.cleared });
   return jsonResponse(

@@ -89,8 +89,8 @@ legacy `plaintextV2AgentMessages` field still covers every model. `isPlaintextV2
 remains the install-wide answer that scopes replay and raises the startup warning. Effort caps stay off
 under mode `v1` only while no entry selects v2. A Remote Link Child takes the pins from its Home's
 catalog; like the hybrid, it does not receive the entries in the Home settings document.
-`tests/codex-integration/multi-agent-mode-by-model.test.ts`, `tests/cli/cli-v2-model-mode.test.ts` and
-the per-model case in `tests/server/plaintext-v2-agent-messages-server.test.ts` cover these rules.
+tests/codex-integration/multi-agent-mode-by-model.test.ts, tests/cli/cli-v2-model-mode.test.ts and
+the per-model case in tests/server/plaintext-v2-agent-messages-server.test.ts cover these rules.
 
 ### Concurrent child limit
 
@@ -115,4 +115,6 @@ limit resolves them. Unsupported or unsafe writes refuse before mutation. With t
 flag disabled, a limit edit updates the canonical child count and removes a stale feature-level
 v2 limit without enabling that flag. These rules establish configuration consistency; they do
 not attest the effective capacity of a running native or routed session.
+Reads of `[agents]` and `[features.multi_agent_v2]` accept LF and CRLF files, including table
+headers with trailing comments.
 CLI and dashboard global-v2 conflict warnings name both supported agents keys.

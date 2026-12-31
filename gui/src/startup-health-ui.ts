@@ -1,7 +1,7 @@
-import type { TKey } from "./i18n/shared";
-import type { StartupHealthData } from "./pages/startup-shared";
+import type { TKey } from "./i18n/translation-context";
+import type { StartupHealthData } from "./pages/startup-status";
 
-export interface StartupRiskDetail {
+interface StartupRiskDetail {
   desktop?: Pick<NonNullable<StartupHealthData["desktop"]>, "owned" | "supervisor">;
   diagnosticStale?: boolean;
   routingKind: "native" | "opencodex-local" | "custom-local" | "custom-remote" | "unknown";
@@ -53,7 +53,7 @@ export function startupChecklistDone(data: {
 
 export type StartupChecklistBody = Parameters<typeof startupChecklistDone>[0] & { platform?: string };
 
-export interface StartupChecklistStep {
+interface StartupChecklistStep {
   /** The reading names an OpenCodex Desktop app that runs this proxy. */
   desktop: boolean;
   /** undefined while unknown: neither done nor to do. */
@@ -64,16 +64,6 @@ export interface StartupChecklistStep {
   subPath?: "desktop";
 }
 
-/**
- * The Getting started "keep it running" step, shared by Home and the Set up hub.
- *
- * Under Desktop the restart protection is the app's Start at Login, so a service or shim never
- * completes the step. Only fresh evidence decides it: viable supervision is done; a login item
- * verified off is to do; so is a supervisor confirmed missing on macOS, whatever the Codex
- * routing. Unreadable evidence carries `supervisionUnknown`, and Windows and Linux never verify
- * an absent login item, so those readings stay unknown rather than "to do" (do not simplify the
- * macOS arm to `!viable`). A browser reading keeps `startupChecklistDone`.
- */
 export function startupChecklistStep(data: StartupChecklistBody | null | undefined): StartupChecklistStep {
   if (!data || !desktopManagesStartup(data)) {
     return { desktop: false, done: data ? startupChecklistDone(data) : undefined, titleKey: "shellV2.stepAutostart", hintKey: "shellV2.stepAutostartHint" };
@@ -87,11 +77,6 @@ export function startupChecklistStep(data: StartupChecklistBody | null | undefin
   return { desktop: true, done, titleKey: "shellV2.stepAutostartDesktop", hintKey: "shellV2.stepAutostartDesktopHint", subPath: "desktop" };
 }
 
-/**
- * Badge for the Desktop app row. A running app whose Start at Login could not be verified is not
- * "installed but unhealthy": the proxy is fine and only restart protection is missing (#6963).
- * `failed` already folds in a stale diagnostic, so old facts never earn the narrower label.
- */
 export function desktopBadgeKey(
   desktop: Pick<NonNullable<StartupHealthData["desktop"]>, "owned" | "supervisor" | "running" | "loginEnabled" | "loginState" | "viable">,
   failed: boolean,
@@ -116,7 +101,7 @@ export function startupRiskDetailKey(health: StartupRiskDetail): TKey {
   return "startup.riskDetail";
 }
 
-export interface SettingsPollEpoch {
+interface SettingsPollEpoch {
   request: number;
   mutation: number;
 }
@@ -159,18 +144,6 @@ export function beginPollEpochs(refs: {
 
 export type StartupHealthStatus = "native" | "protected" | "at-risk" | "unverified" | "error";
 
-/**
- * Probe result for the dashboard chip: the status plus whether the server answered from
- * its stale-while-revalidate fallback.
- *
- * The status alone is not enough. `/api/startup-health` answers immediately from a 30s
- * cache and kicks the real probe off in the background, so the first response after a
- * cold start (or after the TTL expires) is a conservative placeholder. A consumer that
- * only reads the status has no way to know it should look again soon, and on the
- * dashboard that meant the chip sat on the placeholder until the next 30s poll — which
- * is why clicking "refresh quota" (any action that re-mounted the chip) appeared to be
- * what fixed it.
- */
 export interface StartupHealthProbe {
   status: StartupHealthStatus;
   /** True while the server is still resolving the real answer in the background. */
@@ -197,15 +170,6 @@ export function mergeStartupProbe(probe: StartupHealthProbe, previousDesktop: bo
 /** How soon to re-ask after a stale answer; matches the Startup page's follow-up delay. */
 export const STARTUP_HEALTH_STALE_RETRY_MS = 2_000;
 
-/**
- * Map a startup-health API payload to the dashboard chip status.
- *
- * `diagnosticStale` means the server is still refreshing (SWR fallback / expired TTL).
- * That is NOT a hard read failure — collapsing it to "error" shows the misleading
- * "Could not read startup protection" chip whenever the 30s cache misses.
- * Preserve the backend verdict for unrelated routing; known Desktop uncertainty
- * is shown as unverified. Reserve "error" for hard failures without prior context.
- */
 export function mapStartupHealthProbe(data: {
   status?: unknown;
   diagnosticStale?: unknown;
@@ -226,12 +190,6 @@ export function probeNeedsFastRetry(probe: StartupHealthProbe | undefined | null
   return probe.stale && probe.status !== "error";
 }
 
-/**
- * Settings may only seed startup health while it is still unknown or a hard error.
- * After `/api/startup-health` has produced a real status, it stays authoritative.
- * A stale Desktop seed is unverified; other stale seeds leave the previous value alone
- * so a synthetic not-installed placeholder cannot flash an alarm for a healthy service.
- */
 export function seedStartupHealthFromSettings(
   previous: StartupHealthStatus | null,
   seeded: { status: "native" | "protected" | "at-risk"; diagnosticStale: boolean; routingKind?: unknown; desktop?: DesktopPresentation } | null | undefined,

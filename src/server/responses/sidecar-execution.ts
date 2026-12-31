@@ -1,7 +1,11 @@
+import { ProviderCapabilityError } from "../../providers/registry";
+import { providerCapabilityRefusal } from "../provider-capability-refusal";
+import { carryProxyError, isProxyError } from "../../lib/client-error-body";
 import { expandInferenceSearchSendBudget } from "../inference/context";
 import { clientFacingModelText } from "../../lib/error-destination";
 import { createAnthropicThinkingRecovery } from "./anthropic-thinking-recovery";
 import { anthropicRefusalCredentialChanged, rotateAnthropicAccountOnResponseForInstance } from "../../oauth/anthropic-account-refusal";
+import { classifyAnthropic429, hasExplicitAnthropicWindowRejection } from "../../oauth/anthropic-rate-limit-policy";
 import type { ResponsesRequestContext } from "./core-options";
 import type { PreparedResponsesRequest } from "./request-prepare";
 import type { ResponsesTransport } from "./request-transport";
@@ -58,7 +62,7 @@ import {
 import { resolveWireProtocolOverride } from "../adapter-resolve";
 import { bindRouteReasoningReplayScope, adapterNeedsForcedContinuation, adapterNeedsToolCallContinuation } from "./core-replay";
 import { namespacedToolName, toolChoiceCandidates, toolChoiceToolPredicate } from "../../types";
-import { providerFetch } from "./fetch-helpers";
+import { providerFetch } from "./provider-fetch";
 import { createAnthropicImageRecovery } from "./image-context-recovery";
 import type { AttemptRecoveryKind } from "../../usage/log";
 import { sealCredentialRefusal } from "../credential-recovery-attempt";
@@ -83,7 +87,6 @@ function webSearchTurnTools(requested: readonly RoutedTool[], advisorTool?: Rout
   ];
 }
 
-/** One responsibility of the Responses request pipeline; state owners are explicit. */
 export async function executeResponsesSidecars(
   requestContext: Pick<ResponsesRequestContext, "req" | "config" | "options" | "logCtx">,
   requestState: Pick<
@@ -108,7 +111,7 @@ export async function executeResponsesSidecars(
     | "adapter"
     | "genericFailoverAccountId"
     | "genericFailovers"
-    | "genericFailoverLimit" | "anthropicFailoverLimit"
+    | "genericFailoverLimit" | "anthropicFailoverLimit" | "anthropicProvenWindowFailoverLimit"
     | "replayOAuthCredentialSnapshot"
     | "applyFailoverSnapshot"
     | "anthropicInstance"
@@ -116,6 +119,7 @@ export async function executeResponsesSidecars(
     | "anthropicRouteDecision"
     | "anthropicPoolAccountId"
     | "anthropicPoolFailovers"
+    | "triedAnthropicAccountIds"
     | "anthropicSessionKey"
     | "commitResolvedOAuthSelection"
     | "resolveSelectionAdapter"
@@ -170,32 +174,13 @@ export async function executeResponsesSidecars(
     cancelResponseCompletion,
   } = responseEffects;
 
-  // Resolving the OpenAI search credential may hold the account's sole
-  // cooldown-recovery probe lease. A streamed sidecar result keeps it until the
-  // stream settles — completion or client cancel — so a later in-stream search
-  // outcome can still clear the cooldown; a response with no live body is
-  // terminal, so the lease is handed back before returning it. A recorded
-  // search outcome already settled the lease, making each release a
-  // generation-bound no-op.
   const releaseSearchProbeLease = (): void => {
     openAiSidecar?.releaseProbeLease?.();
   };
 
-
   // Tool results are PAIRED by call_id. parseRequest writes it into OcxToolResultMessage.toolCallId
   // (parser.ts:738/752) without validating it, because inputItemSchema's permissive catch-all
-  // (schema.ts:106) accepts a tool item whose strict schema failed only for a missing call_id. A
-  // translating adapter then consumes `toolCallId: string` holding undefined: kiro-wire.ts:32
-  // TypeErrors, ollama-native.ts:334 throws, and anthropic.ts:775 sends
-  // "[tool_result without adjacent tool_use: undefined]" upstream (issue #3259).
-  //
-  // This CANNOT move into the schema. parseRequest (:2812) runs before the passthrough branch
-  // (:3719), so a parse-time rejection would also kill forward/key passthrough and routed
-  // compaction — paths that never read context.messages, build from _rawBody, and already
-  // degrade an unpaired output to "[tool output for unknown call]" on their own.
-  //
-  // Keyed on the adapter, not on position: routedCompaction skips the passthrough branch above
-  // yet still builds from _rawBody (see the :3703 comment).
+  // (schema.ts:106) accepts a tool item whose strict schema failed only for a missing call_id.
   if (!("passthrough" in transportState.adapter && transportState.adapter.passthrough)) {
     const unpaired = parsed.context.messages.find(
       message => message.role === "toolResult"
@@ -243,7 +228,6 @@ export async function executeResponsesSidecars(
   }
   const normalizeWithheldAdvisorChoice = (request = parsed) => {
     const choice = request.options.toolChoice;
-    // Wait for the final catalog: a client function or the later proxy Advisor may own this name.
     if (!hostedAdvisorSpendScope.optionalWithheld || typeof choice !== "object" || choice === null || !("name" in choice)
       || choice.name !== ADVISOR_TOOL_NAME || toolChoiceCandidates(request.context.tools, choice.name).length !== 0) return;
     request.options = { ...request.options, toolChoice: "auto" };
@@ -261,6 +245,35 @@ export async function executeResponsesSidecars(
     normalizeWithheldAdvisorChoice();
     if (request !== parsed) normalizeWithheldAdvisorChoice(request);
   };
+
+  // Both HTTP and runTurn search take priority. Resolve that choice before
+  // touching a media provider or committing an Advisor preflight claim.
+  const wsPlan = !routedCompaction
+    ? planWebSearch(config, parsed, false, route.provider, route.modelId, openAiSidecar, {
+      admission: options.admission, codexAuthPolicy: options.codexAuthPolicy, providerName: route.providerName,
+      routedTransport: transportState.adapter.runTurn ? "runTurn" : "http",
+    })
+    : undefined;
+  const canRunWebSearch = !!wsPlan && !transportState.adapter.runTurn;
+  let imgPlan: Awaited<ReturnType<typeof planImageBridge>>;
+  let vidPlan: Awaited<ReturnType<typeof planVideoBridge>>;
+  if (wsPlan) {
+    if (parsed.stream && config.images?.videoBridgeEnabled) console.warn("[videos] video bridge skipped: web search is active for this turn");
+    if (parsed._imageGeneration && config.images?.bridgeEnabled) console.warn("[images] image bridge skipped: web search is active for this turn");
+  } else if (!routedCompaction) {
+    try {
+      imgPlan = await planImageBridge(config, parsed, route.provider);
+      if (parsed.stream) vidPlan = await planVideoBridge(config, parsed, route.provider);
+    } catch (error) {
+      releaseSearchProbeLease();
+      if (error instanceof ProviderCapabilityError) return providerCapabilityRefusal(error);
+      throw error;
+    }
+    if (imgPlan && !parsed.stream) {
+      releaseSearchProbeLease();
+      return formatErrorResponse(400, "invalid_request_error", "image bridge requires stream=true");
+    }
+  }
 
   // Advisor sidecar plan (optional subsystem; null when disabled, unconfigured, or when this
   // request IS an advisor loopback consultation — the recursion fence). The plan carries
@@ -299,26 +312,6 @@ export async function executeResponsesSidecars(
     }
   };
 
-  // Image / web-search sidecars: plan once, then dispatch with runTurn-aware priority.
-  // Routed-compaction turns must NOT hit the image bridge: compaction disables tool execution but
-  // leaves _imageGeneration, so planImageBridge would activate and return a normal Responses
-  // completion instead of the synthetic compaction item Codex expects (#424).
-  //
-  // Web-search's loop only supports buildRequest/fetch/parseStream — NOT adapter.runTurn. Sending
-  // Cursor/runTurn requests into runWithWebSearch produces empty HTTP failures. So:
-  //   - non-runTurn: web-search wins over image when both eligible (documented priority)
-  //   - runTurn: a search plan takes priority over media bridges and is executed
-  //     by executeResponsesRunTurn; the fetch loop below remains fetch-only.
-  // LOCAL PATCH (runturn-websearch): runTurn adapters run their own web-search
-  // loop inside executeResponsesRunTurn (src/web-search/run-turn-loop.ts); the
-  // fetch-path loop below stays non-runTurn-only.
-  const wsPlan = !routedCompaction
-    ? planWebSearch(config, parsed, false, route.provider, route.modelId, openAiSidecar, {
-      admission: options.admission, codexAuthPolicy: options.codexAuthPolicy, providerName: route.providerName,
-      routedTransport: transportState.adapter.runTurn ? "runTurn" : "http",
-    })
-    : undefined;
-  const canRunWebSearch = !!wsPlan && !transportState.adapter.runTurn;
   // A required synthetic call still needs one paired result when no other permitted tool
   // can satisfy the choice. Include the search sidecar's declaration in that decision.
   const advisorAllowed = advisorPlan && !hasExternalAdvisorMcp && advisorToolAllowed(parsed, advisorPlan.tool);
@@ -347,10 +340,8 @@ export async function executeResponsesSidecars(
     restoreSidecarSearchResults(parsed);
   }
   if (routedCompaction) releaseSearchProbeLease();
-  const imgPlan = !routedCompaction ? await planImageBridge(config, parsed, route.provider) : undefined;
   // Replayed search pairs call the synthetic web_search tool only the sidecar declares (#7269).
   if (!wsPlan && !summaryWsPlan) stripReplayedSearchPairs(parsed);
-  const vidPlan = !routedCompaction ? await planVideoBridge(config, parsed, route.provider) : undefined;
   // Hosted loops rebuild per iteration from spread copies; they share one per-message effort turn (#6895).
   if (wsPlan || imgPlan || vidPlan) shareAnthropicPerMessageEffortTurn(parsed);
   let sidecarOutputStarted = false;
@@ -358,8 +349,6 @@ export async function executeResponsesSidecars(
     || (logCtx.activeAttempt?.deliverySummary?.semanticBytes ?? 0) > 0
     || (logCtx.activeAttempt?.deliverySummary?.sideEffectEvents ?? 0) > 0;
   const noteSidecarOutput = () => { sidecarOutputStarted = true; options.onFirstOutput?.(); };
-  // A single request may rotate once for a verification refusal. Keep this separate from the
-  // broader OAuth failover count: a sidecar turn can also spend that count on rate-limit recovery.
   let antigravityValidationRotationAttempted = false;
   // A replacement credential whose Copilot Auto negotiation leaves the key's scope ends the turn.
   // The loops only see "no rotation" and fail with the original, replayable 429, so the refusal
@@ -426,10 +415,6 @@ export async function executeResponsesSidecars(
     if (monthlyCooldownMs !== undefined) persistKiroAccountState();
     if (route.providerName === "kiro" && refusal === "suspended" && transportState.genericFailoverAccountId)
       quarantineKiroSuspendedAccount(transportState.genericFailoverAccountId, sent?.generation);
-    // Which credential axis actually moved. The main routed path already reports these three
-    // separately (`adapter-dispatch`: key-429 / anthropic-oauth-429 / oauth-account-429); the
-    // sidecar loops used to flatten all three to `key-429`, so an account rotation read as a key
-    // rotation in the attempt row and in the Logs UI.
     let recoveryKind: AttemptRecoveryKind = "key-429";
     if (antigravityVerification) {
       const sent = transportState.replayOAuthCredentialSnapshot;
@@ -546,27 +531,42 @@ export async function executeResponsesSidecars(
         "auth-recovery",
         `${route.providerName}|${route.modelId}|sidecar-anthropic-429`,
       );
+      transportState.triedAnthropicAccountIds.add(transportState.anthropicPoolAccountId);
+      const refusalResponse = originalResponse
+        ?? new Response(null, { status: 429, headers: responseHeaders ?? (retryAfter ? { "retry-after": retryAfter } : undefined) });
       let nextAccountId: string | null;
       try {
         nextAccountId = await rotateAnthropicAccountOnResponseForInstance(anthropicInstance,
-          originalResponse ?? new Response(null, { status: 429, headers: responseHeaders ?? (retryAfter ? { "retry-after": retryAfter } : undefined) }), {
+          refusalResponse, {
             config, accountId: transportState.anthropicPoolAccountId, sessionKey: anthropicSessionKey,
             model: route.modelId, requestKey: transportState, decision: transportState.anthropicRouteDecision, currentDecision: currentAnthropicRouteDecision, signal: options.abortSignal,
+            excludedAccountIds: transportState.triedAnthropicAccountIds,
             allow429Recovery: !sidecarHasCommittedOutput(), allowAccountRefusal: !sidecarHasCommittedOutput(),
-            canRetry: hop.allowed && transportState.anthropicPoolFailovers < transportState.anthropicFailoverLimit,
+            canRetry: hop.allowed && transportState.anthropicPoolFailovers < (
+              refusalResponse.status === 429 && hasExplicitAnthropicWindowRejection(refusalResponse.headers)
+                ? transportState.anthropicProvenWindowFailoverLimit
+                : transportState.anthropicFailoverLimit
+            ),
           });
       } catch (error) { hop.permit?.release(); throw error; }
       if (!nextAccountId) {
         hop.permit?.release();
         return null;
       }
+      const preserveSessionAffinity = refusalResponse.status === 429
+        && classifyAnthropic429(refusalResponse.headers) === "request-scoped-unknown";
       try {
         // Deliberately NOT applyFailoverSnapshot: that helper exists to pair per-account routing
         // metadata (Copilot origin, Antigravity project, Kiro context) with its bearer. Anthropic
         // carries none, and getAnthropicPoolAccessToken is what enforces its fail-closed
         // local-cli credential rule. Both existing Anthropic rotation sites apply the token the
         // same way.
-        const admitted = await commitResolvedOAuthSelection(await anthropicRoutingFor(anthropicInstance).getAnthropicPoolAccessSnapshot(nextAccountId));
+        const admitted = await commitResolvedOAuthSelection(
+          await anthropicRoutingFor(anthropicInstance).getAnthropicPoolAccessSnapshot(nextAccountId),
+          false,
+          undefined,
+          preserveSessionAffinity,
+        );
         if (!admitted) throw new Error("OAuth selection changed during recovery");
         recoveryKind = originalResponse && !anthropicRefusalCredentialChanged(originalResponse, admitted) ? "rate-limit-429"
           : originalResponse?.status === 401 ? "oauth-401"
@@ -706,26 +706,10 @@ export async function executeResponsesSidecars(
   const configureModelSendAllowance = !options.comboAttempt && !options.comboInitialSend && !routedCompaction
     ? (baseSends: number) => expandInferenceSearchSendBudget(options.sendBudget, baseSends)
     : undefined;
-  if ((imgPlan || vidPlan) && wsPlan) {
-    // Web search takes priority when both are active — the media bridge cannot run
-    // alongside runWithWebSearch. Surface a runtime signal so the user knows their
-    // configured video/image bridge was skipped for this turn, rather than silently
-    // dropping a paid capability.
-    if (vidPlan) console.warn("[videos] video bridge skipped: web search is active for this turn");
-    if (imgPlan) console.warn("[images] image bridge skipped: web search is active for this turn");
-  }
-  if ((imgPlan || vidPlan) && !wsPlan) {
-    // The image bridge detects a hosted image_generation tool and requires streaming.
-    // The video bridge activates from config and injects a tool — it also needs streaming
-    // (the loop returns SSE). For video-only (no imgPlan) on a non-streaming request, skip
-    // the bridge entirely so enabling the feature doesn't break ordinary non-streaming traffic.
-    if (!parsed.stream) {
-      if (imgPlan) {
-        releaseSearchProbeLease();
-        return formatErrorResponse(400, "invalid_request_error", "image bridge requires stream=true");
-      }
-      // Video-only: skip bridge for non-streaming requests
-    } else {
+  // The hosted loops deliver the turn themselves, past the terminal guard of the direct path.
+  const guardsTerminal = !options.comboAttempt && !routedCompaction;
+  const browserCompletionGuard = guardsTerminal && inboundWire === "responses";
+  if (imgPlan || vidPlan) {
     // Replace any pre-existing image_gen/video_gen aliases instead of appending duplicate wire names.
     const priorTools = parsed.context.tools ?? [];
     const bridgeTools = [...priorTools.filter(t => {
@@ -764,6 +748,7 @@ export async function executeResponsesSidecars(
     );
     const imgLoopResponse = await runWithImageBridge({
       configureModelSendAllowance,
+      browserCompletionGuard,
       parsed, adapter: transportState.adapter,
       chatRawReasoningVisible: options.chatRawReasoningVisible,
       ...(transportState.adapter.name === "anthropic" ? { thinkingRecovery } : {}),
@@ -851,13 +836,13 @@ export async function executeResponsesSidecars(
         status: imgResponse.status,
         headers: imgResponse.headers,
       });
-      // The wrapper is a new object; a verified plan refusal keeps its provenance across it.
+      // The wrapper is a new object; local refusal and verified plan refusal keep provenance across it.
+      carryProxyError(imgResponse, tracked);
       if (isVerifiedModelNotInPlanResponse(imgResponse)) markVerifiedModelNotInPlanResponse(tracked);
       return tracked;
     }
     releaseSearchProbeLease();
     return imgResponse;
-    } // end else (streaming bridge)
   }
 
   // Web-search sidecar: Codex enabled web_search but this is a routed (non-OpenAI) model that can't
@@ -881,8 +866,6 @@ export async function executeResponsesSidecars(
       });
     }
     normalizeWithheldAdvisorChoice();
-    // Resolve the mutable route at send time: a 429 rotation replaces route.provider, so retaining
-    // one pre-rotation providerFetch would keep the old credential and transport pin.
     const routedProviderFetch = ((input: Parameters<typeof globalThis.fetch>[0], init?: RequestInit) =>
       providerFetch(route.provider, options.codexWsRuntimeIdentity, {
         providerName: route.providerName,
@@ -890,10 +873,10 @@ export async function executeResponsesSidecars(
         ...sidecarBudget.fetchOptions(transportState.adapter),
       })(input, init)) as typeof globalThis.fetch;
     const loopResponse = await runWithWebSearch({
-      terminalContinuationGuard: route.provider.terminalContinuationGuard === true
-        && !options.comboAttempt && !routedCompaction,
+      terminalContinuationGuard: guardsTerminal && route.provider.terminalContinuationGuard === true,
+      browserCompletionGuard,
       configureModelSendAllowance,
-      emptyCompletionRetry: emptyCompletionRetryEnabled(config) && !options.comboAttempt && !routedCompaction,
+      emptyCompletionRetry: guardsTerminal && emptyCompletionRetryEnabled(config),
       dispatchSidecarSend: sendBudgetState.dispatchSidecarSend,
       parsed, adapter: transportState.adapter,
       ...(webSearchAdvisor ? { advisor: createAdvisorSidecarStep(webSearchAdvisor as Parameters<typeof createAdvisorSidecarStep>[0], hideCoolingAdvisor) } : {}),
@@ -902,8 +885,7 @@ export async function executeResponsesSidecars(
       ...(imageRecovery ? { imageRecovery } : {}),
       clientToolCatalogRestriction: route.provider.authMode === "forward" ? undefined : requestState.clientToolCatalogRestriction,
       onIterationEnd: releaseSidecarHop,
-      fetchForRequest: (...args) =>
-        Object.assign(sidecarRequestFetch(...args), { reportsPhysicalDispatch: true as const }),
+      fetchForRequest: (...args) => Object.assign(sidecarRequestFetch(...args), { reportsPhysicalDispatch: true as const }),
       incomingMeta: {
         headers: requestState.selectedForwardHeaders,
         providerName: route.providerName,
@@ -935,9 +917,7 @@ export async function executeResponsesSidecars(
       abortSignal: options.abortSignal,
       onFirstOutput: noteSidecarOutput,
       onAttemptSend: noteSidecarAttempt,
-      onUsage: usage => {
-        transportState.bindKeyUsageFromBridge(usage, true);
-      },
+      onUsage: usage => transportState.bindKeyUsageFromBridge(usage, true),
       recordSidecarOutcome: wsPlan.forwardSidecar?.recordOutcome,
       beforeSidecarDispatch: wsPlan.forwardSidecar?.beforeDispatch,
       connectTimeoutMs: providerConnectTimeoutMs(config, route.provider) ?? 200_000,
@@ -973,7 +953,7 @@ export async function executeResponsesSidecars(
     // A routed Anthropic model whose last pool account refused on spent quota fails the loop's
     // first iteration with a generic 429 before any search runs. Answer the usage limit instead,
     // as the main path does (#6991), so Codex stops rather than retrying the whole turn.
-    const poolUsageLimit = loopResponse.status === 429 && anthropicInstance && route.provider.authMode === "oauth"
+    const poolUsageLimit = loopResponse.status === 429 && !isProxyError(loopResponse) && anthropicInstance && route.provider.authMode === "oauth"
       && !options.comboAttempt
       ? anthropicRoutingFor(anthropicInstance).anthropicPoolUsageLimitAfterRefusal(Date.now(), transportState.anthropicRouteDecision, route.modelId)
       : null;
@@ -994,6 +974,8 @@ export async function executeResponsesSidecars(
         status: wsResponse.status,
         headers: wsResponse.headers,
       });
+      // Local refusals (usage limit, pause, sign-in, cooldown) keep their identity and Messages limit headers.
+      carryProxyError(wsResponse, tracked);
       if (bufferedResponses) {
         const signal = options.abortSignal
           ? AbortSignal.any([options.abortSignal, requestContext.req.signal]) : requestContext.req.signal;
@@ -1047,12 +1029,6 @@ export async function executeResponsesSidecars(
     withholdShadowedAdvisorTool();
     // The advisor tool joined AFTER prepare computed the bridge maps; recompute so the tool is
     // declared (undeclared-tool guard, tool_choice mapping, schema repair) on this turn.
-    //
-    // Rebuild WITHOUT the budget: prepare already charged every tool in the catalog, and
-    // buildToolBridgeMaps charges each name it registers, so re-passing the budget would bill the
-    // whole catalog a second time and can trip `translation_buffer_limit` for a large MCP catalog.
-    // Charge only the one entry that is genuinely new — the synthetic advisor tool is a bare
-    // function tool, so it retains its wire name and its bare name (collaboration.ts:187, :233).
     requestState.toolBridgeMaps = buildToolBridgeMaps(parsed);
     translatorBudget.chargeRetained(new TextEncoder().encode(ADVISOR_TOOL_NAME).byteLength * 2, {
       kind: "retained_collectors",

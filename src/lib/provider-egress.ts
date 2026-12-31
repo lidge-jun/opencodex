@@ -1,30 +1,3 @@
-/**
- * Per-provider egress: which transport a request for THIS provider actually leaves by.
- *
- * The global `proxy`/`noProxy` pair is process-wide (mirrored into HTTP_PROXY/HTTPS_PROXY/
- * ALL_PROXY/NO_PROXY by `applyProxyEnv`), so it cannot express the split #2894 describes:
- * one upstream must exit through a regional proxy, another must stay direct on the local
- * network. This module is the single authority that answers that question for one request,
- * and every transport owner that can carry the answer consumes it rather than re-deriving it.
- *
- * It deliberately mirrors the shape #5087 established for the global decision in
- * `effectiveProxyFor`: the question is never "is a proxy configured" but "does a proxy apply
- * to THIS request". A provider route is resolved against the request URL, so a per-provider
- * bypass list is part of the decision rather than a second check somewhere downstream.
- *
- * The three states are exactly the ones the issue asks for, with one deliberate divergence:
- *
- * - field absent          -> `inherit`: the global decision stands, byte-identical to today;
- * - `null` or `"direct"` -> `direct`: this provider never uses the global proxy;
- * - an http(s) URL        -> `proxy`: this provider uses its own HTTP(S) proxy;
- * - a socks5(h) URL       -> `proxy`: this provider uses its own SOCKS5 proxy.
- *
- * The divergence is the empty string. #2894 sketches `""` as a third spelling of DIRECT.
- * Treating it that way would make a dashboard field the operator merely cleared silently
- * change a provider from "inherit the global proxy" to "never use the global proxy" — the
- * quiet reinterpretation this batch exists to remove. An empty or whitespace-only value is
- * therefore a configuration error naming both real alternatives.
- */
 import type { OcxProviderConfig } from "../types";
 import type { PoolAccountEgress } from "../types/pool-account";
 import { explicitProxyExemptedError, isSocks5ProxyUrl, noProxyMatches, processNoProxyExempts } from "./proxy-env";
@@ -32,7 +5,6 @@ import { explicitProxyExemptedError, isSocks5ProxyUrl, noProxyMatches, processNo
 export class InvalidProviderEgressError extends Error {
   override readonly name = "InvalidProviderEgressError";
   constructor(
-    /** The provider field that carries the offending value. */
     readonly field: "proxy" | "noProxy",
     /** The failure on its own, so configuration surfaces can phrase it their own way. */
     readonly reason: string,
@@ -70,16 +42,7 @@ function egressFailure(providerName: string, field: "proxy" | "noProxy", reason:
   throw new InvalidProviderEgressError(field, reason, `${scope}.${field} is invalid: ${reason}`);
 }
 
-/**
- * A proxy URL reduced to scheme, host and port for operator-facing output.
- *
- * A proxy URL routinely carries `user:password@`, and this value reaches startup banners,
- * diagnostics and the dashboard DTO. `URL.origin` drops userinfo, query and path, so what is
- * left identifies the route without reproducing the credential. Nothing derived from the
- * credential is emitted either — not a hash, not a prefix — because a short digest over a
- * known host is a guessable stand-in for the secret and a durable correlation key for the
- * account behind it.
- */
+/** A proxy URL reduced to scheme, host and port for operator-facing output. */
 export function sanitizeProxyUrlForLog(proxyUrl: string): string {
   try {
     const parsed = new URL(proxyUrl);
@@ -153,21 +116,15 @@ function parseProviderProxyRoute(providerName: string, raw: string, scope?: stri
   return { kind: "proxy", proxyUrl: parsed.toString(), transport: "http" };
 }
 
-/**
- * The route this provider's request leaves by, or `inherit` when the global decision stands.
- *
- * Throws `InvalidProviderEgressError` rather than degrading to `inherit`: a malformed egress
- * field is the one case where guessing is worst. Falling back to the global proxy would send a
- * credential through a route the operator did not choose, and falling back to direct would
- * leave a restricted network with no exit. Both read as success at the call site.
- *
- * A per-provider `noProxy` match outranks the provider's own proxy for the same reason it
- * outranks the global one: it names destinations this provider must reach without a proxy.
- * It is evaluated against the resolved route, so it also carves holes in an inherited global
- * proxy — which is how a provider exempts one host without owning a proxy of its own.
- */
+// Throws `InvalidProviderEgressError` rather than degrading to `inherit`: a malformed egress field
+// is the one case where guessing is worst.
 export function resolveProviderEgress(context: ProviderEgressContext): ProviderEgress {
   const { providerName, provider, account } = context;
+  if (account?.egress?.unreadable) {
+    // No account id here: this message reaches the client and the log.
+    const reason = "config.json has a field in the egress of the selected Codex account that this OpenCodex does not know, so its route cannot be established. Update OpenCodex";
+    throw new InvalidProviderEgressError("proxy", reason, reason);
+  }
   // An account that names its own proxy replaces the provider's; one that does not inherits it.
   const accountProxy = account?.egress?.proxy;
   const scope = accountProxy !== undefined ? account!.scope : undefined;
@@ -182,7 +139,6 @@ export function resolveProviderEgress(context: ProviderEgressContext): ProviderE
   } else {
     route = parseProviderProxyRoute(providerName, raw, scope);
   }
-  // The account's bypass list comes first and the provider's still applies.
   const noProxy = [
     normalizeNoProxy(providerName, account?.egress?.noProxy, account?.scope),
     normalizeNoProxy(providerName, provider.noProxy),
@@ -204,39 +160,17 @@ export function providerEgressIsExplicit(egress: ProviderEgress): boolean {
   return egress.kind !== "inherit";
 }
 
-/**
- * The request-scoped fetch options that express `egress` to Bun's fetch.
- *
- * `proxy: false` is Bun's documented per-request direct connection: it ignores HTTP_PROXY,
- * HTTPS_PROXY and ALL_PROXY, and it ignores NO_PROXY as well, which is what makes it a
- * decision rather than a hint. `undefined`, `null` and `""` all mean "no option given" to
- * Bun and fall through to the environment, so none of them can express direct egress — the
- * reason this returns the literal `false` and never an empty string.
- *
- * A SOCKS5 route is returned as the same `proxy` string; `configuredOutboundFetch` recognises
- * the scheme and hands the request to the SOCKS transport, because Bun's own fetch ignores a
- * socks5 value.
- */
+// `proxy: false` is Bun's documented per-request direct connection: it ignores HTTP_PROXY,
+// HTTPS_PROXY and ALL_PROXY, and it ignores NO_PROXY as well, which is what makes it a decision
+// rather than a hint.
 export function providerEgressFetchInit(egress: ProviderEgress): { proxy?: string | false } {
   if (egress.kind === "inherit") return {};
   if (egress.kind === "direct") return { proxy: false };
   return { proxy: egress.proxyUrl };
 }
 
-/**
- * Marker for an executor that forwards its `RequestInit` to a transport which honours the
- * request-scoped proxy option.
- *
- * A provider route is refused on an executor that owns its own transport, because applying it
- * is impossible and ignoring it is worse. But not every `provider.fetch` owns a transport:
- * some are internal wrappers that add a header and delegate, and `src/providers/xai-transport.ts`
- * installs exactly such a wrapper on every xAI route. Refusing those would make the per-provider
- * proxy unusable on one of the two providers the original issue names.
- *
- * The marker is opt-in and applied by the wrapper's author, so an executor that arrives from
- * configuration or from a caller is opaque by default and still refused. `Symbol.for` keeps the
- * mark readable across duplicated module instances.
- */
+// A provider route is refused on an executor that owns its own transport, because applying it is
+// impossible and ignoring it is worse.
 const EGRESS_TRANSPARENT_EXECUTOR = Symbol.for("opencodex.provider-egress.transparent-executor");
 
 export function markEgressTransparentExecutor<Fetch extends typeof globalThis.fetch>(executor: Fetch): Fetch {
@@ -276,21 +210,9 @@ export function egressTargetUrl(input: string | URL | Request): string | null {
 export interface ProviderEgressBinding {
   providerName: string;
   provider: Pick<OcxProviderConfig, "proxy" | "noProxy">;
-  /** Read at each physical send, so a request moved to another pool account follows that account. */
   account?: () => PoolAccountRoute | undefined;
 }
 
-/**
- * The request options expressing `binding`'s route for the destination actually being sent to.
- *
- * Resolved at the physical send rather than when the executor was built, for the reason #4992
- * already established for the connection policy: a queued request can be rebuilt against a
- * different upstream host before it leaves, and a route decided against the original
- * destination would then be applied to a different one. With a host-scoped `noProxy` that
- * inverts the decision, and the credential leaves by a route the operator did not choose.
- *
- * Refuses rather than degrades when the selected executor owns its own transport.
- */
 export function providerEgressSendInit(
   binding: ProviderEgressBinding,
   physicalFetch: unknown,
@@ -301,10 +223,6 @@ export function providerEgressSendInit(
   const url = egressTargetUrl(input);
   if (url === null) return {};
   const egress = resolveProviderEgress({ providerName: binding.providerName, provider: binding.provider, url, account: binding.account?.() });
-  // An HTTP(S) proxy route toward a destination the process NO_PROXY exempts would leave without the
-  // proxy. Decided against the destination actually sent, before the dispatch receipt and before
-  // any byte leaves; `providerFetch` also asks early, before `beforeDispatch`, when nothing can still
-  // change the destination. `configuredOutboundFetch` keeps the check as a backstop for other callers.
   if (options.exemption !== false && egress.kind === "proxy" && egress.transport === "http") {
     const target = parseTargetUrl(binding.providerName, url);
     if ((target.protocol === "http:" || target.protocol === "https:") && processNoProxyExempts(target)) {
@@ -326,28 +244,31 @@ export function providerEgressSendInit(
   return providerEgressFetchInit(egress);
 }
 
-/**
- * A destination used only to exercise the resolver at configuration time.
- *
- * Validation has no request URL, but `noProxy` is only meaningful against one. Resolving a
- * reserved name checks the shape of both fields without asserting anything about which route a
- * real request would take.
- */
 const EGRESS_VALIDATION_URL = "https://validation.invalid/";
 
-/**
- * The configuration error for a provider's egress fields, or null when they are usable.
- *
- * Delegates to `resolveProviderEgress` so configuration and request time cannot drift apart:
- * a value accepted by `ocx config set` or the dashboard is one the transport will accept, and
- * one rejected here is rejected there for the identical reason. Restating the rules would give
- * this repository two definitions of a valid proxy value and no check that they agree.
- */
+/** The configuration error for a provider's egress fields, or null when they are usable. */
 /** The configuration error for a pool account's egress object, or null when it is usable. */
+export const POOL_ACCOUNT_EGRESS_KEYS = ["proxy", "noProxy"] as const;
+
+export function withUnreadableEgressRestored<T extends object>(document: T, file?: object): T {
+  const rows = (root: object | undefined): any[] => {
+    const { codexAccounts } = (root ?? {}) as { codexAccounts?: unknown };
+    return Array.isArray(codexAccounts) ? codexAccounts : [];
+  };
+  const own = new Set(rows(file).map(row => row?.egress));
+  const loaded = (row: any): boolean => !!row?.egress?.unreadable && !own.has(row.egress);
+  if (!rows(document).some(loaded)) return document;
+  return { ...document, codexAccounts: rows(document).map(row => loaded(row) ? { ...row, egress: row.egress.unreadable } : row) };
+}
+
+
 export function poolAccountEgressConfigError(scope: string, egress: unknown): string | null {
   if (egress === undefined) return null;
   if (!egress || typeof egress !== "object" || Array.isArray(egress)) return `${scope} must be an object with optional proxy and noProxy`;
   const { proxy, noProxy, ...rest } = egress as PoolAccountEgress & Record<string, unknown>;
+  // Only what a load produces: a block that really holds a field outside the two known ones.
+  if (rest.unreadable && typeof rest.unreadable === "object" && Object.keys(egress).length === 1
+    && Object.keys(rest.unreadable).some(key => !(POOL_ACCOUNT_EGRESS_KEYS as readonly string[]).includes(key))) return null;
   if (Object.keys(rest).length > 0) return `${scope} accepts only proxy and noProxy`;
   try {
     resolveProviderEgress({ providerName: "<validation>", provider: {}, url: EGRESS_VALIDATION_URL,

@@ -4,12 +4,14 @@
  * The `ci` path filter omits `.github/actions/**` and `native/**`, so a pull request that changed
  * only the composite Bun setup action, or only the Rust remote-workspace helper, ran nothing that
  * used what it changed while the aggregate check reported success over skips. Each now has a
- * narrow filter and a small job, in the shape `structure-gate` set: pull-request scope, no full
- * suite, and an arm in the aggregate gate.
+ * narrow filter and a small job: pull-request scope, no full suite, and an arm in the aggregate gate.
  */
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { planAffectedTests } from "../../scripts/ci/affected-tests";
+import { selectCrates } from "../../scripts/ci/rust-crates";
+import { CI_AGGREGATE_STEP, ciAggregateScript } from "../helpers/ci-aggregate";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { repoPath } from "../helpers/repo-root";
 
@@ -91,7 +93,7 @@ describe("an edit to the setup action alone", () => {
 // Keep runtime and test-runner role selection distinct even when package.json pins both to 1.5.0.
 // Check the active setup at each test command, so a later role switch cannot evade the guard.
 const runsBunTests = (step: Step): boolean =>
-  /\bbun\s+test\b|\bbun\s+run\s+test(?::changed)?(?:\s|$)|\bbun\s+(?:run\s+)?scripts\/test\.ts\b|scripts\/ci\/run-(?:bun|changed|named)-tests?(?:-batches)?\.sh/.test(
+  /\bbun\s+test\b|\bbun\s+run\s+test(?::changed)?(?:\s|$)|\bbun\s+(?:run\s+)?scripts\/test\.ts\b|scripts\/ci\/run-(?:bun|changed|named)-tests?(?:-batches)?\.sh|scripts\/ci\/netns-parity-e2e\.ts|native\/ocx-e2e\/vectors\/js-semantics\/generate\.ts\s+--check/.test(
     (step.run ?? "").split("\n").filter(line => !line.trimStart().startsWith("#")).join("\n"),
   );
 const workflowJobs = new Map(readdirSync(repoPath(".github", "workflows"))
@@ -104,7 +106,8 @@ const workflowJobs = new Map(readdirSync(repoPath(".github", "workflows"))
 describe("CI Bun roles", () => {
   test("recognizes direct tests, both suite wrappers, and keeps Swift tests on runtime", () => {
     for (const run of ["bun test --isolate tests", "bun run test", "bun run test:changed",
-      "bun scripts/test.ts", "bun run scripts/test.ts", "bash scripts/ci/run-bun-test-batches.sh 1/4", "bash scripts/ci/run-named-tests.sh"]) {
+      "bun scripts/test.ts", "bun run scripts/test.ts", "bash scripts/ci/run-bun-test-batches.sh 1/4", "bash scripts/ci/run-named-tests.sh",
+      "bun scripts/ci/netns-parity-e2e.ts"]) {
       expect(runsBunTests({ run })).toBeTrue();
     }
     expect(runsBunTests({ run: "bun run test:macos" })).toBeFalse();
@@ -115,9 +118,9 @@ describe("CI Bun roles", () => {
     const testing = [...workflowJobs].flatMap(([file, fileJobs]) => Object.entries(fileJobs)
       .filter(([, job]) => job.steps?.some(runsBunTests)).map(([name]) => `${file}/${name}`));
     expect(testing).toEqual(expect.arrayContaining([
-      "ci.yml/api-usage", "ci.yml/gates", "ci.yml/macos-control", "ci.yml/platform-macos",
-      "ci.yml/platform-windows", "ci.yml/storage-policy", "ci.yml/test",
-      "dev-version-bump.yml/open-bump-pr", "windows-files.yml/windows-files",
+      "ci.yml/gates", "ci.yml/macos-control", "ci.yml/platform-macos",
+      "ci.yml/platform-windows", "ci.yml/test", "ci.yml/test-changed", "ci.yml/netns-parity",
+      "dev-version-bump.yml/open-bump-pr", "rust-crates.yml/netns-parity", "windows-files.yml/windows-files",
     ]));
   });
 
@@ -131,7 +134,9 @@ describe("CI Bun roles", () => {
         for (const step of steps) {
           if (step.uses === "./.github/actions/setup-project-bun") {
             activeSetup = step;
-            expect(`${name}:${step.with?.role ?? "runtime"}`).toBe(`${name}:${testing ? "test-runner" : "runtime"}`);
+            const role = step.with?.role ?? "runtime";
+            const staticRuntimeSetup = file === "ci.yml" && name === "static" && step.with?.role === undefined;
+            expect(`${name}:${role}`).toBe(`${name}:${staticRuntimeSetup ? "runtime" : testing ? "test-runner" : "runtime"}`);
           } else if (step.uses?.startsWith("oven-sh/setup-bun@")) {
             activeSetup = undefined;
           }
@@ -240,9 +245,10 @@ describe("an edit to the remote-workspace helper alone", () => {
   });
 });
 
-describe("an edit to ocx-child or its conformance fixture alone", () => {
+describe("an edit to ocx-child, a crate it links or its conformance fixture alone", () => {
   test("selects the remote-helper job, whose Linux-only step formats, lints and tests the crate", () => {
-    for (const path of ["native/ocx-child/src/cli.rs", "tests/fixtures/link/ocx-child-conformance.json"]) {
+    for (const path of ["native/ocx-child/src/cli.rs", "native/ocx-acp/src/pool.rs", "native/ocx-protocol/src/lib.rs",
+      "tests/fixtures/link/ocx-child-conformance.json"]) {
       expect(`${path}:${filtersMatching(path).includes("remote_helper")}`).toBe(`${path}:true`);
     }
     // The crate alone starts no full suite (the fixture, under tests/, already selects it, as on dev).
@@ -253,6 +259,44 @@ describe("an edit to ocx-child or its conformance fixture alone", () => {
     expect(step?.run).toContain("cargo clippy --locked --manifest-path native/ocx-child/Cargo.toml --all-targets -- -D warnings");
     expect(step?.run).toContain("cargo test --locked --manifest-path native/ocx-child/Cargo.toml");
     expect(Object.entries(jobs).filter(([, job]) => scriptOf(job).includes("native/ocx-child/Cargo.toml")).map(([name]) => name)).toEqual(["remote-helper"]);
+  });
+});
+
+describe("an edit to a shared answer vector alone", () => {
+  const VECTOR = "native/ocx-e2e/vectors/pool/pool.select.sticky_keeps_current.json";
+
+  test("starts the Bun suite, whose affected-test selection finds the vector test", () => {
+    expect(filtersMatching(VECTOR)).toEqual(["ci"]);
+    const reader = "tests/lib/ocx-core-shared-vectors.test.ts";
+    const plan = planAffectedTests({ paths: new Set([VECTOR, reader]), read: path => readFileSync(repoPath(...path.split("/")), "utf8") }, [VECTOR], new Map());
+    expect(plan.selected.map(candidate => [candidate.path, candidate.reason])).toEqual([[reader, "names"]]);
+  });
+
+  test("starts the Rust suite that reads the same files", () => {
+    const crate = { dir: "native/ocx-core-wasm", unit: "native/ocx-core-wasm", dependencies: [] };
+    expect(selectCrates([crate], [VECTOR])).toEqual([crate.dir]);
+    expect(selectCrates([crate], ["native/ocx-e2e/verifier/types.ts"])).toEqual([]);
+    expect(readFileSync(repoPath("native", "ocx-core-wasm", "tests", "shared_vectors.rs"), "utf8")).toContain('join("../ocx-e2e/vectors")');
+  });
+});
+
+describe("the real-Bun JavaScript semantics corpus", () => {
+  const VECTOR = "native/ocx-e2e/vectors/js-semantics/corpus.json";
+  const READER = "tests/lib/ocx-js-semantics.test.ts";
+
+  test("selects the Bun CI scope and the reader by its literal vector path", () => {
+    expect(filtersMatching(VECTOR)).toEqual(["ci"]);
+    const plan = planAffectedTests({ paths: new Set([VECTOR, READER]), read: path => readFileSync(repoPath(...path.split("/")), "utf8") }, [VECTOR], new Map());
+    expect(plan.selected.map(candidate => [candidate.path, candidate.reason])).toEqual([[READER, "names"]]);
+  });
+
+  test("runs the corpus check with the test-runner Bun role", () => {
+    const staticJob = jobs.static;
+    const setup = (staticJob?.steps ?? []).find(step => step.uses === "./.github/actions/setup-project-bun" && step.with?.role === "test-runner");
+    const check = (staticJob?.steps ?? []).find(step => step.run === "bun native/ocx-e2e/vectors/js-semantics/generate.ts --check");
+    expect(setup).toBeDefined();
+    expect(check).toBeDefined();
+    expect((staticJob?.steps ?? []).indexOf(setup!)).toBeLessThan((staticJob?.steps ?? []).indexOf(check!));
   });
 });
 
@@ -281,7 +325,7 @@ describe("the narrow checks stay narrow", () => {
 });
 
 function gateExpectation(job: string, env: Record<string, string>): string {
-  const gate = (jobs.ci?.steps ?? []).map(step => step.run ?? "").join("\n");
+  const gate = ciAggregateScript();
   const start = gate.indexOf("scoped=requested");
   const end = gate.indexOf("bad=\"\"");
   if (start < 0 || end < 0) throw new Error("cannot locate the aggregate expectation block in ci.yml");
@@ -300,7 +344,7 @@ describe.skipIf(process.platform === "win32")("the aggregate gate", () => {
       expect(gateExpectation(job, { [variable]: "false" })).toStartWith("not-requested\n");
       expect(gateExpectation(job, {})).toContain(` ${job}`);
     }
-    const step = (jobs.ci?.steps ?? []).find(candidate => (candidate.run ?? "").includes("scoped=requested"));
+    const step = (jobs.ci?.steps ?? []).find(candidate => candidate.name === CI_AGGREGATE_STEP);
     expect(step?.env?.CHANGES_SETUP_ACTION).toBe("${{ needs.changes.outputs.setup_action }}");
     expect(step?.env?.CHANGES_REMOTE_HELPER).toBe("${{ needs.changes.outputs.remote_helper }}");
   });

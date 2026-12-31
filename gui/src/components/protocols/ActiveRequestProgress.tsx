@@ -6,7 +6,7 @@ import {
 } from "../../../../src/usage/client-delivery-live";
 import type { ClientDeliveryFacts } from "../../../../src/usage/client-delivery";
 import { IconX } from "../../icons";
-import { useI18n, type TFn } from "../../i18n/shared";
+import { useI18n, type TFn } from "../../i18n/translation-context";
 import {
   clientDeliveryLiveRequestUrl,
   clientDeliveryModeLabelKey,
@@ -16,7 +16,7 @@ import {
 } from "../../client-delivery-live-format";
 import { ClientDeliveryPanel } from "./ClientDeliveryPanel";
 
-export const LIVE_REQUEST_POLL_MS = 1000;
+const LIVE_REQUEST_POLL_MS = 1000;
 export const LIVE_REQUEST_TIMEOUT_MS = 5000;
 
 function factsOf(snapshot: ClientDeliveryLiveSnapshot): ClientDeliveryFacts | undefined {
@@ -35,7 +35,7 @@ export function ActiveRequestsPanel({
   if (snapshots.length === 0) return null;
   return (
     <section
-      className="mx-4 mb-3 flex min-w-0 flex-col gap-2 rounded-control bg-surface-2 p-3 ring-1 ring-inset ring-line"
+      className="ui-v2 mx-4 mb-3 flex min-w-0 flex-col gap-2 rounded-control bg-surface-2 p-3 ring-1 ring-inset ring-line"
       aria-labelledby="logs-active-requests-title"
     >
       <h4 id="logs-active-requests-title" className="m-0 text-[13px] font-semibold text-fg">
@@ -48,7 +48,7 @@ export function ActiveRequestsPanel({
             <button
               key={snapshot.requestId}
               type="button"
-              className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-[8px] px-2 py-1.5 text-left text-[12.5px] transition-colors hover:bg-accent-soft focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-highlight"
+              className="flex min-w-0 cursor-pointer flex-wrap items-center gap-x-2 gap-y-1 rounded-[8px] px-2 py-1.5 text-left text-[12.5px] transition-colors hover:bg-accent-soft focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-highlight"
               onClick={() => onOpen(snapshot)}
               aria-label={`${t("clientDelivery.activeOpen")}: ${snapshot.requestId}`}
             >
@@ -142,10 +142,6 @@ interface LiveRequestPollHandlers {
   onUnavailable: () => void;
 }
 
-/**
- * Poll one live request until its final row appears. The returned cleanup owns every
- * allocation (in-flight fetch, its timeout and the next poll timer).
- */
 function startLiveRequestPolling(apiBase: string, requestId: string, handlers: LiveRequestPollHandlers): () => void {
   let cancelled = false;
   let stopped = false;
@@ -197,11 +193,6 @@ function startLiveRequestPolling(apiBase: string, requestId: string, handlers: L
   };
 }
 
-
-/**
- * Live request detail (#9692): polls the existing authenticated `/api/logs` read surface for this
- * request id while it is active, then shows the final row's retained counters after completion.
- */
 export function ActiveRequestDetailDialog({
   apiBase, snapshot, t, onClose,
 }: {

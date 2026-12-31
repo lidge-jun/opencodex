@@ -5,6 +5,7 @@ import { CodexInstallationIdUnavailableError } from "../../codex/installation-id
 import { formatErrorResponse } from "../../bridge";
 import { formatClientRetryAfter } from "../../lib/client-retry-after";
 import { markLocalRefusalNonReplayable } from "../../lib/upstream-retry";
+import { markPolicyCandidateRefusal } from "./policy-request-scope";
 import {
   CodexAccountCooldownError, CodexMainAccountHardLockError, CodexMainAccountCreditsOffError, CodexPoolAccountCreditsOffError, CodexReserveUnavailableError, CodexRecoveryWithheldError,
   codexMainProfileDrainingResponse,
@@ -27,6 +28,8 @@ import { markCodexAccountCooldownResponse } from "../../codex/account-cooldown-r
 
 export interface CodexAuthContextErrorResponseOptions {
   accountSelector?: string;
+  /** An unsent, portable candidate inside an admitted failover chain. */
+  poolCandidate?: boolean;
   now: number;
 }
 
@@ -59,21 +62,7 @@ export function nativeMainRefreshFailureResponse(error: unknown): Response {
     || error instanceof MainAuthJsonChangedDuringRefreshError
     || (error instanceof NativeProfileError && error.retryable)) {
     // A bare "retry this request" reads as a transient server fault, which is how #4212's reporter
-    // concluded the proxy had broken while one account was the thing that needed them. The refusal
-    // stays a retryable 503 because the refresh genuinely may succeed, but it now names what is
-    // failing and what to do when retrying stops helping.
-    //
-    // It says "sign in to the main Codex account again" and deliberately does NOT say
-    // "reauthentication", for the same reason the pool counterpart does not — see
-    // `poolCredentialRefreshIncompleteResponse` in ./core.ts. `classifyError` runs
-    // `isAuthenticationMessage` before it reaches the `status === 503` arm, and that check is
-    // status-blind on the bare substring "authentication", which "reauthentication" contains.
-    // A body carrying that word is reclassified to `authentication_error` / `invalid_api_key`
-    // even though the HTTP status stays 503, and Codex keys its retry-after backoff on
-    // `server_is_overloaded` — so the word alone turns a transient refresh into what reads as a
-    // bad API key and the client stops retrying. The pool path documented this trap and this one
-    // walked into it anyway, which is why the test below now asserts the classification and not
-    // just the sentence.
+    // concluded the proxy had broken while one account was the thing that needed them.
     const response = markProxyError(formatErrorResponse(
       503,
       "server_busy",
@@ -98,6 +87,45 @@ function recoveryWithheldResponse(message: string, retryAfter: string): Response
     status: 503,
     headers: { "Content-Type": "application/json", "Retry-After": retryAfter },
   });
+}
+
+function poolPlacementResponse(error: CodexPoolAuthenticationError, candidate = false): Response {
+  const { placement } = error;
+  let response: Response;
+  if (placement === "quota") {
+    response = markProxyError(formatErrorResponse(
+      429, "rate_limit_error", "Automatic Codex Pool selection is limited by quota or cooldown",
+    ), "cooldown");
+  } else if (placement === "policy") {
+    response = markProxyError(formatErrorResponse(
+      403, "permission_denied", "Automatic Codex Pool selection is disabled by account policy",
+    ), "scope");
+  } else if (placement === "health") {
+    response = markProxyError(recoveryWithheldResponse(
+      "Codex Pool has no available account while temporary health holds are active", "30",
+    ), "recovery");
+  } else {
+    response = credentialRefusal(error);
+  }
+  // Let the chain apply its own hop and spend guards. A local hold does
+  // not prove upstream exhaustion for quota-only failover.
+  if (candidate) return markPolicyCandidateRefusal(response, "pool-placement");
+  markLocalRefusalNonReplayable(response);
+  return response;
+}
+
+function credentialRefusal(error: CodexPoolAuthenticationError | CodexDirectAuthenticationError): Response {
+  return markProxyError(formatErrorResponse(401, "authentication_error",
+    error instanceof CodexPoolAuthenticationError && error.quarantinedMain
+      ? CODEX_MAIN_SIGN_IN_REQUIRED_MESSAGE : error.message));
+}
+
+/** Sidecars keep their original admission refusal for paused or unavailable stored
+ * auth. Only a transient hold should advertise recovery to these callers. */
+export function codexSidecarPoolErrorResponse(error: CodexPoolAuthenticationError): Response {
+  return error.placement === "health"
+    ? poolPlacementResponse(error)
+    : formatErrorResponse(401, "authentication_error", error.message);
 }
 
 /** Shared HTTP contract for Codex auth-context failures on Responses surfaces. */
@@ -153,10 +181,11 @@ export function mapCodexAuthContextErrorToResponse(
   if (error instanceof CodexModelAvailabilityError) {
     return codexModelAvailabilityErrorResponse(error);
   }
+  if (error instanceof CodexPoolAuthenticationError && error.placement) {
+    return poolPlacementResponse(error, options.poolCandidate);
+  }
   if (error instanceof CodexPoolAuthenticationError || error instanceof CodexDirectAuthenticationError) {
-    return markProxyError(formatErrorResponse(401, "authentication_error",
-      error instanceof CodexPoolAuthenticationError && error.quarantinedMain
-        ? CODEX_MAIN_SIGN_IN_REQUIRED_MESSAGE : error.message));
+    return credentialRefusal(error);
   }
   if (error instanceof CodexMainSubstitutionUnavailableError) {
     return markProxyError(formatErrorResponse(

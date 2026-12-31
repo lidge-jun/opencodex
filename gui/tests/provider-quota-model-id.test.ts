@@ -1,8 +1,10 @@
+import { buildQuotaTable, uncoveredWindows } from "../src/provider-workspace/account-quota-table";
+import { peakWindowUsedPercent, unifiedProviderFromReport } from "../src/quota/unified-model";
 import { buildQuotaSummary } from "../src/quota-summary";
-import { quotaWindows } from "../src/pages/tray-data";
+import { parseAccounts, quotaWindows } from "../src/pages/tray-data";
 import { expect, test } from "bun:test";
 import { accountQuotaFromReport } from "../src/provider-workspace/report";
-import { buildQuotaRows, maxQuotaUtilisation } from "../src/components/QuotaBars";
+import { buildQuotaRows, maxQuotaUtilisation } from "../src/quota/bar-model";
 
 test("provider quota projection preserves bounded exact Antigravity model IDs", () => {
   expect(accountQuotaFromReport({
@@ -16,7 +18,7 @@ test("provider quota projection preserves bounded exact Antigravity model IDs", 
     },
   })?.customWindows).toEqual([
     { label: "gemini-3.8-flash-high", modelId: "gemini-3.8-flash-high", percent: 24 },
-    { label: "legacy", percent: 12 },
+    { label: "legacy", scope: "model", percent: 12 },
   ]);
 });
 
@@ -113,4 +115,84 @@ test("account bars list display-only Fable after routed rows, marked not in effe
   ]);
   const routed = buildQuotaRows({ updatedAt: 1, customWindows: [{ label: "Fable", percent: 60, weeklyAllowancePercent: 50 }] }, null, t);
   expect(routed.map(row => [row.label, row.percent, row.notInEffect === true, row.weeklyAllowancePercent])).toEqual([["Fable", 60, false, 50]]);
+});
+
+test("legacy projection, urgency and summary retain scope without promoting a model limit", () => {
+  for (const marker of [{ scope: "model" as const }, { modelId: "" }]) {
+    const diagnostic = { label: "Opus", percent: 100, ...marker };
+    const quota = { updatedAt: 123, customWindows: [diagnostic, { label: "Shared", percent: 20 }] };
+    const projected = unifiedProviderFromReport("claude-cli", "Claude", { quota });
+    expect(projected.windows[0]).toMatchObject({ ...marker, usedPercent: 100 });
+    expect(peakWindowUsedPercent(projected.windows)).toBe(20);
+    const parsed = accountQuotaFromReport({ quota })!;
+    expect(maxQuotaUtilisation(parsed)).toBe(20);
+    expect(quotaWindows(parsed)[0]).toMatchObject(marker);
+    for (const source of ["claude-cli:usage", "mistral:budget"]) {
+      const [row] = buildQuotaSummary({ example: { source, quota } }, id => id);
+      expect(row?.headline.percent).toBe(20);
+      expect(row?.tier).toBe("normal");
+      expect(row?.windows[0]).toMatchObject({ ...marker, percent: 100, tier: "exhausted" });
+      if (source === "mistral:budget") expect(row?.chipWindows?.map(w => w.percent)).toEqual([20]);
+    }
+    const only = { ...quota, customWindows: [diagnostic] };
+    expect(maxQuotaUtilisation(only)).toBe(-1);
+    expect(buildQuotaSummary({ example: { quota: only } }, id => id)).toEqual([]);
+    const full = { ...quota, fiveHourPercent: 99.5 };
+    expect(buildQuotaSummary({ example: { quota: full } }, id => id)[0]?.tier).toBe("exhausted");
+  }
+});
+
+test("model labels cannot claim a pool column, exhaust an account or suppress shared credits", () => {
+  const now = Date.now();
+  const account = { id: "one", label: "One", paused: false, active: true };
+  for (const marker of [{ scope: "model" as const }, { modelId: "exact" }]) {
+    const model = { label: "Cla", percent: 100, resetAt: now + 60_000, ...marker };
+    const quota = { updatedAt: now, customWindows: [model, { label: "Cla", percent: 20 }] };
+    const [row] = buildQuotaTable([{ ...account, quota }], now).rows;
+    expect(row?.flag).toBe("ok");
+    expect(row?.cells.claudeGpt?.fiveHour?.used).toBe(20);
+    expect(uncoveredWindows(quota.customWindows)).toEqual([model]);
+    const full = { ...quota, weeklyPercent: 100, weeklyResetAt: now + 60_000 };
+    expect(buildQuotaTable([{ ...account, quota: full }], now).rows[0]?.flag).toBe("quotaExhausted");
+    const credit = { updatedAt: now, customWindows: [{ ...marker, label: "Total subscription credits", percent: 5 }],
+      creditsUsd: { used: 100, limit: 100, remaining: 0, percent: 100 } };
+    expect(maxQuotaUtilisation(credit)).toBe(100);
+    expect(buildQuotaRows(credit, null, key => key).map(row => row.percent)).toEqual([5, 100]);
+  }
+});
+
+test("dropping an oversized model ID keeps the reading scoped through legacy projection", () => {
+  const report = { quota: { weeklyPercent: 20, customWindows: [{ label: "Long", modelId: "x".repeat(129), percent: 100 }] } };
+  const projected = unifiedProviderFromReport("generic", "Generic", report);
+  expect(projected.windows[1]?.modelId).toBeUndefined();
+  expect(projected.windows[1]?.scope).toBe("model");
+  expect(peakWindowUsedPercent(projected.windows)).toBe(20);
+  expect(maxQuotaUtilisation(accountQuotaFromReport(report))).toBe(20);
+  expect(buildQuotaSummary({ generic: report }, id => id)[0]?.tier).toBe("normal");
+});
+
+test("only a matching scope and model supersede an inactive limit with the same label", () => {
+  const shared = { label: "Opus", percent: 20 };
+  const family = { label: "Opus", scope: "model" as const, percent: 100 };
+  const exact = { label: "Opus", modelId: "opus-a", percent: 80 };
+  const report = { quota: { customWindows: [shared, { ...exact, modelId: "opus-b" }], displayWindows: [shared, family, exact] } };
+  expect(accountQuotaFromReport(report)?.displayWindows).toEqual([family, exact]);
+  const projected = unifiedProviderFromReport("claude-cli", "Claude", report);
+  expect(projected.windows.filter(w => w.notInEffect).map(w => w.usedPercent)).toEqual([100, 80]);
+  expect(peakWindowUsedPercent(projected.windows)).toBe(20);
+});
+
+test("account and tray exhaustion match the displayed 99.5% boundary for shared limits only", () => {
+  const now = Date.now();
+  const resetAt = now + 60_000;
+  const account = { id: "one", active: true, paused: false, label: "One" };
+  for (const [percent, full] of [[99.49, false], [99.5, true], [100, true]] as const) {
+    const scoped = { label: "Cla", scope: "model" as const, percent: 100, resetAt };
+    const standard = { weeklyPercent: percent, weeklyResetAt: resetAt, customWindows: [scoped] };
+    const family = { customWindows: [scoped, { label: "Cla", percent, resetAt }] };
+    for (const quota of [standard, family]) {
+      expect(buildQuotaTable([{ ...account, quota }], now).rows[0]?.flag).toBe(full ? "quotaExhausted" : "ok");
+    }
+    expect(parseAccounts({ accounts: [{ ...account, quota: standard }] })[0]?.exhausted).toBe(full);
+  }
 });

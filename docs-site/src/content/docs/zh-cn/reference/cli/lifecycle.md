@@ -88,6 +88,8 @@ ocx eject back
 
 如果某个已记录条目在配置目录内的上级目录是链接（符号链接或联接点），该条目会保留原样并列为剩余路径，本次运行以部分卸载结束。将该链接替换为真实目录或将其删除后，再次运行 `ocx uninstall` 即可完成。
 
+如果对客户端配置的变更被中断且无法处理，例如客户端目录不存在，或变更由更新版本的 opencodex 写入，卸载会保留配置目录，并给出客户端和原因。各种情况的安全处理方法见[中断的变更](/zh-cn/guides/integrations/#interrupted-changes)。
+
 ## 状态与健康
 
 ### `ocx status [--json]`
@@ -289,6 +291,8 @@ ocx service uninstall
 
 Unix 自动修复只刷新私有 wrapper，绝不重写包管理器启动器，也不迁移旧的就地 shim。Windows 上，完成的外部更新覆盖 shim 后，下一个普通 `ocx` 命令会备份稳定的新启动器并恢复 shim。仍在变化的启动器保持不动，稍后重试。`ocx status`、`ocx doctor`、`ocx codex-shim status`、`ocx system codex-cli-update check` 及其保留命名空间中的无效调用都不触发这项修复。修复失败只发出警告，不改变请求命令的退出状态；手动修复：`ocx codex-shim install`。将 `codexShimAutoRestore` 设为 `false`，或为进程设置 `OPENCODEX_CODEX_SHIM_AUTO_RESTORE=0`，即可关闭自动修复。
 
+如果 Windows 批处理文件在 `call codex.cmd` 后停止执行，请在另一个命令提示符中运行 `ocx codex-shim install`。该命令会替换有问题的修订版 1 包装脚本，并保留已保存的启动器。自动修复会等到在该脚本之外运行命令时再执行。
+
 | 子命令 | 操作 |
 | --- | --- |
 | `install` | 安装 shim（或在过期时修复）。 |
@@ -361,6 +365,10 @@ ocx update --tag preview
 
 ## Remote Hub 客户端生命周期
 
-使用 `ocx connect <url> --pairing-code-stdin`、`ocx connect status`、`ocx sync` 和 `ocx connect rotate --pairing-code-stdin`。`ocx disconnect` 可离线恢复本地状态，但不会吊销 hub 密钥。仍连接时，`ocx connect revoke --admin-token-stdin` 会吊销已保存的 `apiKeyId`；断开后请使用 hub 的 **连接 → API 密钥**。密钥只能通过 stdin 传递，不能放入 argv。
+使用 `ocx connect <url> --pairing-code-stdin`、`ocx connect status`、`ocx sync` 和 `ocx connect rotate --pairing-code-stdin`。`ocx disconnect` 可离线恢复本地状态，但不会吊销 hub 密钥。仍连接时，`ocx connect revoke --admin-token-stdin` 会吊销已保存的 `apiKeyId`；断开后请使用 hub 的 **路由 → API 密钥**。密钥只能通过 stdin 传递，不能放入 argv。
 
 Linux 的 `ocx service install` 检查 linger 是否已开启；关闭时才提示开启，无法诊断时明确说明不确定性。macOS 上有效且启用的 Desktop 登录注册，即使尚未在当前会话加载，也可用于下次登录的保护判定。`ocx service status` 和 `ocx status` 区分这些状态；错误 plist、禁用或不确定的检查仍不算保护证据。
+
+## Claude Code 命令包装器（Linux 和 macOS）
+
+如果之前已安装包装器，请先运行 `ocx claude-shim uninstall`，再运行 `ocx claude-shim install`。新版包装器会将进程 ID 和终端直接交给 Claude。详见[包装器使用说明（英文）](/reference/cli/lifecycle/#claude-code-command-shim-linux-and-macos)。

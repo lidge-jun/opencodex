@@ -3,6 +3,7 @@ import { classifyUpstreamCondition, upstreamConditionMessage, type UpstreamCondi
 import { REPLAY_REFUSAL_MESSAGE } from "./upstream-retry";
 import { isDeveloperRoleRejection } from "./developer-role-rejection";
 import { AGY_FORCED_TOOL_CHOICE_MESSAGE } from "../adapters/agy-acp/messages";
+import { DISABLED_PROVIDER_MESSAGES } from "../features/provider-kill-switch";
 import { COMMAND_CODE_DECISION_MODEL_MESSAGE } from "../providers/command-code-decision-models";
 
 const openaiTypes = ["invalid_request_error", "authentication_error", "permission_error", "not_found_error", "rate_limit_error", "server_error", "upstream_error", "insufficient_quota", "client_cancelled", "cyber_policy", "model_not_allowed_for_key", "api_error", "overloaded_error"] as const;
@@ -14,7 +15,7 @@ const openaiCodes = [
   "usage_limit_reached", "slow_down", "misalignment_policy_violation", "invalid_prompt", "bio_policy", "model_not_in_plan",
   "upstream_reset_replay_refused", "upstream_response_refused", "upstream_no_response", "upstream_closed_before_response", "claude_subscription_cooldown",
   "model_not_found", "model_not_allowed_for_key", "undeclared_tool_call", "required_tool_contract_unsatisfied",
-  "structured_output_not_conforming", "structured_output_schema_invalid",
+  "structured_output_not_conforming", "structured_output_schema_invalid", "compaction_loop_detected", "empty_reasoning_loop_detected",
   "translation_buffer_limit", "invalid_refusal", "unsupported_feature", "agent_assertion_unsupported", "upstream_error",
   "upstream_sse_truncated", "upstream_sse_error", "upstream_sse_unterminated", "upstream_sse_invalid", "upstream_stream_incomplete", "upstream_stream_error", "upstream_stall_timeout",
   "upstream_incomplete", "server_busy", "outbound_body_too_large", "codex_no_account", "memory_model_target_unavailable", "intercept_target_unavailable",
@@ -32,7 +33,9 @@ export const ANTHROPIC_ERROR_TYPES = literalMap(["invalid_request_error", "authe
 export const ANTHROPIC_ERROR_CODES = literalMap([...ANTHROPIC_ERROR_TYPES.values(), ...openaiCodes, "desktop_model_mapping_unavailable", "thread_unsupported_request"] as const);
 export const CLAUDE_CONTEXT_OVERFLOW_MESSAGE = "prompt is too long: The request exceeds the model's context window.";
 export const CLIENT_ERROR_CONTRACTS = {
+  compaction_loop_detected: "Automatic compaction stopped after repeated rapid attempts for this task. The original session is unchanged. Review the history budget, then send a new instruction in this conversation or run one manual /compact; retrying this automatic request unchanged will not succeed.",
   context_overflow: "The request exceeds the model's context window.",
+  empty_reasoning_loop_detected: "OpenCodex stopped this turn because the provider kept sending hidden reasoning without any text or tool call. Send a new message to continue. If it happens again, switch to another model with /model.",
   cyber_policy: CYBER_POLICY_FALLBACK_MESSAGE,
   invalid_prompt: "The provider refused this request.",
   misalignment_policy_violation: "The provider refused this request under its policy.",
@@ -69,21 +72,15 @@ export function carryProxyIncompleteContext<T extends object>(source: object, ta
   proxyIncompletes.set(target, reasons);
   return target;
 }
-/**
- * A translated `done` whose adapter stop reason was Anthropic's `pause_turn`.
- *
- * The bridge still reports that turn to the client as `incomplete/max_output_tokens`, the reason the
- * wire has always carried there, so the wire cannot distinguish a paused long-running turn the client
- * is expected to continue from an exhausted output budget. This request-scoped fact carries the
- * difference without adding or changing a client-visible field: combo stream preflight reads it so a
- * paused turn is neither replayed on another target nor read as a zero-output token limit.
- */
+/** A translated `done` whose adapter stop reason was Anthropic's `pause_turn`. */
 const pausedTurns = new WeakSet<object>();
 export function rememberPausedTurn(context: object): void { pausedTurns.add(context); }
 export function isPausedTurn(context: object | undefined): boolean {
   return context !== undefined && pausedTurns.has(context);
 }
 const CODE_MESSAGES: ReadonlyMap<string, string> = new Map([
+  ["compaction_loop_detected", CLIENT_ERROR_CONTRACTS.compaction_loop_detected],
+  ["empty_reasoning_loop_detected", CLIENT_ERROR_CONTRACTS.empty_reasoning_loop_detected],
   ["context_length_exceeded", CLIENT_ERROR_CONTRACTS.context_overflow],
   ["upstream_incomplete", CLIENT_ERROR_CONTRACTS.stream_incomplete],
   ["upstream_stream_incomplete", CLIENT_ERROR_CONTRACTS.stream_incomplete],
@@ -110,7 +107,7 @@ export const LOCAL_CHAT_ERROR_MESSAGES: ReadonlyMap<string, string> = new Map([
   ["workflow_pool_history_unresolved", "Provider pool spending history must be resolved before sending."],
   ["workflow_spend_undurable", "The proxy cannot record the token reservation. Restore spend-ledger storage before retrying."],
 ]);
-export interface OwnedChatErrorOptions {
+interface OwnedChatErrorOptions {
   status: number; type?: string; code?: string | null; evidence: UpstreamConditionEvidence;
   contract?: ClientErrorContract; providerId?: string; localReason?: string;
 }
@@ -126,10 +123,6 @@ export function ownedChatErrorPayload(options: OwnedChatErrorOptions) {
     ?? upstreamConditionMessage(classifyUpstreamCondition(evidence) ?? "upstream_failed", options.providerId);
   return { error: { message, type, param: null, code } };
 }
-/**
- * Provider refusals the user acts on by changing the request (model or plan). The key is the exact
- * token; the value is the proxy's own message, which carries the proxy's copy of that token.
- */
 const ACTIONABLE_REFUSALS: ReadonlyMap<string, string> = new Map([
   ["MODEL_NOT_IN_PLAN", CLIENT_ERROR_CONTRACTS.model_not_in_plan],
 ]);
@@ -191,14 +184,23 @@ export function markProxyQuotaExhaustion(response: Response): Response {
   proxyQuotaExhaustions.add(response);
   return markProxyError(response);
 }
+/** Limit headers a local refusal owes a Messages client; the Responses wire has `resets_at` in its body instead. */
+const messagesLimitHeaders = new WeakMap<Response, Readonly<Record<string, string>>>();
+export function messagesLimitHeadersOf(response: Response): Readonly<Record<string, string>> { return messagesLimitHeaders.get(response) ?? {}; }
+export function attachMessagesLimitHeaders(response: Response, headers: Readonly<Record<string, string>>): Response {
+  messagesLimitHeaders.set(response, headers); return response;
+}
 export function carryProxyError<T extends object>(source: object, target: T): T {
-  if (source instanceof Response && target instanceof Response
-    && source.status === target.status && isProxyQuotaExhaustion(source)) markProxyQuotaExhaustion(target);
+  if (source instanceof Response && target instanceof Response && source.status === target.status) {
+    if (isProxyQuotaExhaustion(source)) markProxyQuotaExhaustion(target);
+    const limit = messagesLimitHeaders.get(source);
+    if (limit !== undefined) messagesLimitHeaders.set(target, limit);
+  }
   const code = source instanceof Response && target instanceof Response && source.status !== target.status ? undefined : proxyErrorCode(source);
   return isProxyError(source) ? carryProxyErrorPresentation(source, markProxyError(target, undefined, code)) : target;
 }
 /** The tool guard records only messages it constructs for this response's request context. */
-export interface ProxyErrorMessageFields { type?: string; code?: string | null; presentation?: ProxyErrorPresentation }
+interface ProxyErrorMessageFields { type?: string; code?: string | null; presentation?: ProxyErrorPresentation }
 const proxyMessages = new WeakMap<object, Map<string, Set<string>>>();
 const proxyMessagePresentations = new WeakMap<object, Map<string, Map<string, ProxyErrorPresentation>>>();
 const errorFields = (fields: ProxyErrorMessageFields) => JSON.stringify([fields.type ?? null, fields.code ?? null]);
@@ -251,7 +253,8 @@ const PROXY_FIXED_MESSAGES: ReadonlyMap<string, string> = literalMap([
   "upstream stream ended before a terminal frame (truncated response)",
   COMMAND_CODE_DECISION_MODEL_MESSAGE,
   AGY_FORCED_TOOL_CHOICE_MESSAGE,
-] as const);
+  ...DISABLED_PROVIDER_MESSAGES,
+]);
 export function fixedProxyErrorMessage(message: unknown): string | undefined {
   return typeof message === "string" ? PROXY_FIXED_MESSAGES.get(message) : undefined;
 }

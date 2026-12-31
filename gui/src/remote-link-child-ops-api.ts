@@ -1,21 +1,19 @@
 import { isRecord, requestLinkJson } from "./remote-link-api";
 
-export type ChildInstallKind = "npm" | "pnpm" | "bun" | "source" | "mise" | "desktop-app" | "goat" | "standalone" | "ocx-child" | "unknown";
-export const CHILD_INSTALL_KINDS: readonly ChildInstallKind[] = ["npm", "pnpm", "bun", "source", "mise", "desktop-app", "goat", "standalone", "ocx-child", "unknown"];
-export type ChildUpdateRoute = "orchestrated" | "desktop-request" | "owner-action" | "replant" | "none";
+type ChildInstallKind = "npm" | "pnpm" | "bun" | "source" | "mise" | "desktop-app" | "goat" | "standalone" | "ocx-child" | "unknown";
+const CHILD_INSTALL_KINDS: readonly ChildInstallKind[] = ["npm", "pnpm", "bun", "source", "mise", "desktop-app", "goat", "standalone", "ocx-child", "unknown"];
+type ChildUpdateRoute = "orchestrated" | "desktop-request" | "owner-action" | "replant" | "none";
 /** Wire mirror of src/link/child-observations.ts `ChildOp` (000 "Canonical names"); gui/ cannot import src/. */
-export const CHILD_OPS = ["observe", "sync", "restart-codex", "update"] as const;
+const CHILD_OPS = ["observe", "sync", "restart-codex", "update"] as const;
 export type ChildOp = typeof CHILD_OPS[number];
-/** src/link/child-ops-types.ts `CHILD_ITEM_STATES` (11). */
-export const CHILD_ITEM_STATES = ["queued", "running", "succeeded", "up-to-date", "busy", "offline", "refused",
-  "owner-action", "unsupported", "failed", "uncertain"] as const;
-export type ChildItemState = typeof CHILD_ITEM_STATES[number];
-/** 030 ships exactly these four (child-ops-types.ts:24). 080 may widen it; an unknown value renders as <code>. */
-export const CHILD_RESTART_OUTCOMES = ["requested", "unsupported", "not-run", "skipped"] as const;
-export type ChildRestartOutcome = typeof CHILD_RESTART_OUTCOMES[number];
-
-export interface ChildCodexView { appServers: "fresh" | "stale" | "not_running" | "unknown"; staleCount: number;
+interface ChildCodexView { appServers: "fresh" | "stale" | "not_running" | "unknown"; staleCount: number;
   catalogMatchesHome: boolean | null; catalogSyncedAt: number | null; reportedAt: number }
+/** Wire mirror of src/link/child-quota-advert.ts `ChildAcpQuotaStatus`; receivedAt and ageMs come from the Home's clock. */
+export const CHILD_QUOTA_STATUSES = ["ok", "needs_login", "not_eligible", "unavailable", "error"] as const;
+export interface ChildQuotaBucketView { id: string; window: "five_hour" | "weekly" | "other"; remainingFraction: number; resetAtMs: number | null }
+interface ChildQuotaGroupView { name: string; informational: boolean; buckets: ChildQuotaBucketView[] }
+export interface ChildQuotaView { provider: string; status: typeof CHILD_QUOTA_STATUSES[number]; detail: string | null;
+  groups: ChildQuotaGroupView[]; receivedAt: number; ageMs: number; fresh: boolean }
 export interface ChildOpsRowView {
   homeVersion: string; runningVersion: string | null; installedVersion: string | null; installKind: ChildInstallKind | null;
   versionSkew: "same" | "behind" | "ahead" | "unknown";
@@ -27,10 +25,13 @@ export interface ChildOpsRowView {
   activeJob: { jobId: string; op: ChildOp; state: "queued" | "running" } | null;
   lastOperation: { op: ChildOp; jobId: string; state: string; reason: string | null;
     fromVersion: string | null; toVersion: string | null; finishedAt: string | null } | null;
+  /** The Child's own Antigravity quota as it last advertised it; null until it does. */
+  acpQuota: ChildQuotaView | null;
 }
-export interface ChildJobItemView { linkId: string; alias: string; state: string; reason: string | null; hint: string | null;
+interface ChildJobItemView { linkId: string; alias: string; state: string; reason: string | null; hint: string | null;
   fromVersion: string | null; toVersion: string | null;
   sync: { state: string; reason: string | null } | null;
+  desktop: { outcome: string; artifactSha256: string | null; runtimeVersion: string | null } | null;
   restart: { requested: string; outcome: string } | null }
 export interface ChildJobView { jobId: string; op: ChildOp; trigger: "manual" | "auto"; restart: "none" | "app-server" | "codex";
   state: "queued" | "running" | "done"; items: ChildJobItemView[] }
@@ -43,6 +44,31 @@ const text = (v: unknown): string | null => typeof v === "string" && v.length > 
 const num = (v: unknown): number | null => typeof v === "number" && Number.isFinite(v) ? v : null;
 const bool = (v: unknown): boolean | null => typeof v === "boolean" ? v : null;
 const member = <T extends string>(all: readonly T[], v: unknown): T | null => (all as readonly unknown[]).includes(v) ? v as T : null;
+
+/** The Home admits 160 characters, which can take 320 UTF-16 units: more than `text` lets through. */
+const quotaDetail = (v: unknown): string | null => typeof v === "string" && v.length > 0 && [...v].length <= 256 ? v : null;
+
+/** Null for an absent block or one this build cannot read whole, so a row never shows part of a quota as all of it. */
+function parseChildQuota(value: unknown): ChildQuotaView | null {
+  if (!isRecord(value) || !Array.isArray(value.groups)) return null;
+  const provider = text(value.provider);
+  const status = member(CHILD_QUOTA_STATUSES, value.status);
+  const receivedAt = num(value.receivedAt), ageMs = num(value.ageMs), fresh = bool(value.fresh);
+  if (!provider || !status || receivedAt === null || ageMs === null || fresh === null) return null;
+  const groups: ChildQuotaGroupView[] = [];
+  for (const group of value.groups) {
+    if (!isRecord(group) || typeof group.name !== "string" || !Array.isArray(group.buckets)) return null;
+    const buckets: ChildQuotaBucketView[] = [];
+    for (const bucket of group.buckets) {
+      if (!isRecord(bucket)) return null;
+      const id = text(bucket.id), remainingFraction = num(bucket.remainingFraction);
+      if (!id || remainingFraction === null || remainingFraction < 0 || remainingFraction > 1) return null;
+      buckets.push({ id, window: member(["five_hour", "weekly", "other"] as const, bucket.window) ?? "other", remainingFraction, resetAtMs: num(bucket.resetAtMs) });
+    }
+    groups.push({ name: group.name, informational: group.informational === true, buckets });
+  }
+  return { provider, status, detail: quotaDetail(value.detail), groups, receivedAt, ageMs, fresh };
+}
 
 /** Tolerant: absent, or any key this build cannot type, yields null so the row renders exactly as today. */
 export function parseChildOps(value: unknown): ChildOpsRowView | null {
@@ -76,6 +102,7 @@ export function parseChildOps(value: unknown): ChildOpsRowView | null {
       ? { jobId: text(job.jobId)!, op: member(CHILD_OPS, job.op)!, state: job.state === "queued" ? "queued" : "running" } : null,
     lastOperation: last && op && text(last.jobId) ? { op, jobId: text(last.jobId)!, state: text(last.state) ?? "failed",
       reason: text(last.reason), fromVersion: text(last.fromVersion), toVersion: text(last.toVersion), finishedAt: text(last.finishedAt) } : null,
+    acpQuota: parseChildQuota(value.acpQuota),
   };
 }
 
@@ -91,14 +118,15 @@ export function parseChildJob(value: unknown): ChildJobView {
     state: member(["queued", "running", "done"] as const, value.state) ?? "running",
     items: value.items.filter(isRecord).map(raw => {
       const sync = isRecord(raw.sync) ? { state: text(raw.sync.state) ?? "failed", reason: text(raw.sync.reason) } : null;
+      const desktop = isRecord(raw.desktop) ? { outcome: text(raw.desktop.outcome) ?? "unknown", artifactSha256: text(raw.desktop.artifactSha256), runtimeVersion: text(raw.desktop.runtimeVersion) } : null;
       const restart = isRecord(raw.restart) ? { requested: text(raw.restart.requested) ?? "app-server", outcome: text(raw.restart.outcome) ?? "" } : null;
       return { linkId: text(raw.linkId) ?? "", alias: text(raw.alias) ?? "", state: text(raw.state) ?? "failed",
-        reason: text(raw.reason), hint: text(raw.hint), fromVersion: text(raw.fromVersion), toVersion: text(raw.toVersion), sync, restart };
+        reason: text(raw.reason), hint: text(raw.hint), fromVersion: text(raw.fromVersion), toVersion: text(raw.toVersion), sync, desktop, restart };
     }),
   };
 }
 
-export function parseChildPolicyRead(value: unknown): ChildPolicyReadView {
+function parseChildPolicyRead(value: unknown): ChildPolicyReadView {
   const policy = isRecord(value) && isRecord(value.policy) ? value.policy : null;
   const idle = policy ? num(policy.idleAfterMs) : null;
   if (!policy || idle === null) throw new Error("invalid policy");
@@ -116,7 +144,7 @@ export function parseChildPolicyRead(value: unknown): ChildPolicyReadView {
 const json = { "content-type": "application/json" };
 /** A submit that never settles would keep the row (or the bulk bar) busy until a reload; the job, if the Home took it,
  *  still shows up through the status rows' `activeJob`. */
-export const CHILD_OPERATION_POST_TIMEOUT_MS = 30_000;
+const CHILD_OPERATION_POST_TIMEOUT_MS = 30_000;
 export async function postChildOperation(apiBase: string, body: ChildOperationBody,
   timeoutMs: number = CHILD_OPERATION_POST_TIMEOUT_MS): Promise<ChildJobView> {
   const request = new AbortController();
@@ -160,9 +188,6 @@ export const CHILD_JOB_POLL_MS = 2_000;
 /** The operations route refuses a body naming more links than this (`CHILD_OPS_MAX_LINK_IDS` in src/link/child-ops-types.ts;
  *  gui/tests/remote-link-child-ops.test.tsx pins the copy). */
 export const CHILD_OPERATION_MAX_LINK_IDS = 64;
-/** Splits a bulk target list into the fewest groups of at most `size` ids, with sizes differing by at most one; a
- *  Home's link count is unbounded. Even groups never leave a one-id tail for a list longer than one, which the route
- *  would treat as a single-link request (a held link answers 409 for the whole request instead of a `busy` item). */
 export function chunkLinkIds(ids: readonly string[], size = CHILD_OPERATION_MAX_LINK_IDS): string[][] {
   const groups = Math.ceil(ids.length / size);
   const base = groups > 0 ? Math.floor(ids.length / groups) : 0;

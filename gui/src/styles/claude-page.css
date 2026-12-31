@@ -1,15 +1,5 @@
-/* Imported by its component, so it sits in the `legacy` cascade layer itself:
-   unlayered CSS would outrank design/bridge.css and every Tailwind utility. */
 @layer legacy {
-/* ============================================================================
-   Claude page — Code content under one subtitle; reuses card/setting-row
-   vocabulary from styles.css. Uses only design tokens; adds no gradients of its
-   own (pending values reuse the shared .data-surface-skeleton__block).
-   ============================================================================ */
 
-/* The Code workspace asks .main-inner for 1200px, and it stays mounted (hidden) after a
-   visit. Inside the Claude page it keeps the default .main-inner column from
-   styles.css (980px) — the same column Codex Set uses — so the page never changes width. */
 .main-inner:has(.claude-page .claudecode-workspace-shell) {
   max-width: 980px;
 }
@@ -22,18 +12,14 @@
   max-width: var(--prose-measure);
 }
 
-/* ── Claude Code ── */
 .claudecode-connection-card {
   margin-bottom: var(--space-4);
 }
 
-/* A Select wrapper is as wide as its min-width; its trigger is not. Right-align the trigger
-   so selects, switches and inputs end on one edge. */
 .claudecode-workspace-shell .setting-controls > .custom-select {
   text-align: right;
 }
 
-/* ── Desktop tab: one sticky status row carries applied state, save state and actions ── */
 .claude-page .claude-status-bar {
   position: sticky;
   top: 12px;
@@ -41,6 +27,12 @@
   flex-wrap: wrap;
   padding: 6px 8px 6px 14px;
   box-shadow: var(--shadow-sm);
+}
+@media (max-width: 760px) {
+  .claude-page .claude-status-bar { top: 61px; }
+}
+@media (max-width: 640px) {
+  .claude-page .claude-status-dot + span { flex: 1 1 calc(100% - 18px); }
 }
 
 .claude-page .claude-status-bar > .claude-status-health {
@@ -54,7 +46,6 @@
   margin-left: auto;
 }
 
-/* ── Desktop tab: Models card, compact list, Advanced tier lanes (design D1) ── */
 .claude-desktop-roles {
   overflow: hidden;
   margin-bottom: var(--space-4);
@@ -87,8 +78,6 @@
 .claude-desktop-roles .setting-controls > .custom-select {
   text-align: right;
 }
-/* Role selects: the label keeps a readable share of the row and a long route truncates inside
-   the trigger, so the chevron and an unavailable status never leave the card (390-768px audit). */
 .claude-desktop-roles .setting-label {
   flex: 1 1 12rem;
 }
@@ -193,6 +182,20 @@
   color: var(--muted);
   font-size: 11px;
 }
+/* A phone row cannot hold the name, provider and badges side by side: the name keeps the
+   first line and the rest moves under it, past the checkbox. */
+@media (max-width: 640px) {
+  .claude-desktop-list-row {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+  .claude-desktop-list-names {
+    flex: 1 1 calc(100% - 36px);
+  }
+  .claude-desktop-list-row > .claude-visibility-provider {
+    margin-left: 23px;
+  }
+}
 .claude-row-quick {
   color: var(--accent);
 }
@@ -261,7 +264,6 @@
 .claude-desktop-advanced > .ocx-group-stack {
   padding: 0 10px 10px;
 }
-/* Claude Desktop model visibility (#7702). */
 .claude-visibility {
   display: flex;
   flex-direction: column;

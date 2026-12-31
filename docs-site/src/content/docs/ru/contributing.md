@@ -47,7 +47,7 @@ bun run prepare:package           # обновление лаунчеров/ре
 полагаться только на CI или пропускать локальные тесты. Перед слиянием все обязательные проверки
 CI должны успешно завершиться для точного текущего коммита HEAD pull request.
 
-Bun-тесты лежат в доменных каталогах, повторяющих `src/` (`tests/<domain>/`); карта — `scripts/test-layout/layout.json`. В `tests/helpers/` лежат общие fixtures,
+Bun-тесты лежат в доменных каталогах, повторяющих `src/` (`tests/<domain>/`); список каталогов — в `tests/test-layout.test.ts`. В `tests/helpers/` лежат общие fixtures,
 а в `tests/e2e-style/` — более широкие сценарии нативного паритета. Добавляйте сфокусированный
 регрессионный тест рядом с существующими тестами изменяемой подсистемы.
 
@@ -84,21 +84,39 @@ Pull request'ы с ребейзом приветствуются: ребейз �
 
 ## Добавление провайдера в каталог
 
-Все селекторы провайдеров и seed-данные выводятся из канонического реестра
-(`src/providers/registry/entries-extended.ts`):
+Добавьте пресет в конец массива `providers` в `data/providers/registry.v1.json`. При совпадении адресов приоритет имеет первая подходящая запись. Для каждого поля найдите соответствующую возможность в `data/providers/capability-map.json` и добавьте её в `requires`. Укажите первоисточники в `evidence`. Выполните `bun test tests/providers/provider-registry-data.test.ts` и проверьте изменения порядка и содержимого перед обновлением ожидаемых хешей.
 
-```ts
+```json
 {
-  id: "my-provider",
-  label: "My Provider",
-  baseUrl: "https://api.example.com/v1",
-  adapter: "openai-chat",
-  authKind: "key",
-  dashboardUrl: "https://example.com/keys",
-  models: ["model-a", "model-b"],
-  defaultModel: "model-a",
-  noVisionModels: ["model-a"],   // text-only models → vision sidecar describes images
-},
+  "id": "my-provider",
+  "label": "My Provider",
+  "baseUrl": "https://api.example.com/v1",
+  "adapter": "openai-chat",
+  "authKind": "key",
+  "dashboardUrl": "https://example.com/keys",
+  "models": [
+    "model-a",
+    "model-b"
+  ],
+  "defaultModel": "model-a",
+  "noVisionModels": [
+    "model-a"
+  ],
+  "requires": [
+    "provider.id",
+    "provider.label",
+    "provider.baseUrl",
+    "provider.adapter",
+    "provider.authKind",
+    "provider.dashboardUrl",
+    "provider.models",
+    "provider.defaultModel",
+    "provider.noVisionModels"
+  ],
+  "evidence": [
+    "https://example.com/docs/chat"
+  ]
+}
 ```
 
 `src/providers/derive.ts` передаёт эту запись в `ocx init`, `ocx provider`, пресеты дашборда, вход

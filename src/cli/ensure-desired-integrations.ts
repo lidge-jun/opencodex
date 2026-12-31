@@ -34,6 +34,7 @@ import {
 } from "../codex/desired-state";
 import type { OcxConfig } from "../types";
 import { siblingOfLivePort, siblingSkipMessage } from "../codex/sibling-start";
+import { clientWriteRefusal } from "../features/kill-switches";
 
 export function grokSyncFailureMessage(err: unknown): string {
   const detail = err instanceof Error ? err.message : String(err);
@@ -109,6 +110,11 @@ export async function ensureGrokFenceMatchesDesired(
     log(`   ${siblingSkipMessage()} ~/.grok/config.toml was left exactly as it is.`);
     return;
   }
+  const refusal = clientWriteRefusal();
+  if (refusal !== null && grokIntegrationEnabled(config)) {
+    log(`   ${refusal} ~/.grok/config.toml was left exactly as it is.`);
+    return;
+  }
   // A hub-gated skip is NOT "the user turned Grok off" (#4236). Stripping the managed block
   // there deleted a fence the operator still wants — and `ocx ensure` reported it as the
   // Grok toggle doing its job. Only an explicit OFF authorizes the strip; the gate just
@@ -141,6 +147,19 @@ export async function ensureGrokFenceMatchesDesired(
   } catch (err) {
     error(`⚠️  ${grokSyncFailureMessage(err)}`);
   }
+}
+
+async function refreshStaleDesktopFirstParty(deps: EnsureDesiredIntegrationsDeps, config: OcxConfig, readCurrent: () => OcxConfig): Promise<void> {
+  const { log, error } = io(deps);
+  const inspect = deps.inspectDesktopFirstParty ?? inspectDesktopFirstParty;
+  if (!inspect(config).stale) return;
+  const applied = await withFirstPartySecretsSettled(getConfigDir(), () => {
+    const current = readCurrent();
+    // A disconnect during the wait stays one.
+    return claudeDesktopIntegrationEnabled(current) && inspect(current).stale ? (deps.applyDesktopFirstParty ?? applyDesktopFirstParty)(current) : null;
+  });
+  if (applied?.ok && applied.changed) log(`   + Claude Desktop first-party env refreshed (${applied.path})`);
+  else if (applied && !applied.ok) error(`⚠️  Claude Desktop first-party env refresh skipped: ${applied.reason}.`);
 }
 
 /**
@@ -180,11 +199,7 @@ export async function ensureClaudeDesktopMatchesDesired(
       error("⚠️  Claude Desktop mode is first-party but a gateway profile is still applied; run `ocx claude desktop apply --first-party` (or `--gateway`) to reconcile.");
       return;
     }
-    const seen = (deps.inspectDesktopFirstParty ?? inspectDesktopFirstParty)(config);
-    if (!seen.stale) return;
-    const applied = await withFirstPartySecretsSettled(getConfigDir(), () => (deps.applyDesktopFirstParty ?? applyDesktopFirstParty)(readCurrent()));
-    if (applied.ok && applied.changed) log(`   + Claude Desktop first-party env refreshed (${applied.path})`);
-    else if (!applied.ok) error(`⚠️  Claude Desktop first-party env refresh skipped: ${applied.reason}.`);
+    await refreshStaleDesktopFirstParty(deps, config, readCurrent);
     return;
   }
   try {
@@ -228,7 +243,7 @@ export async function ensureClaudeDesktopMatchesDesired(
   }
 }
 
-export type EnsureDesiredIntegrationsBranch =
+type EnsureDesiredIntegrationsBranch =
   | { kind: "live"; hostname?: string; probeHostname?: string }
   | { kind: "spawned" };
 

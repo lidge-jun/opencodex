@@ -30,11 +30,9 @@ kurallı olmayan `openai` satırlarına bu kurtarma yolu sunulmaz.
 
 ### Sağlayıcılar genel bakış havuz kapasitesi
 
-Pool modundaki Codex girişi için Sağlayıcılar genel bakışı, sağlayıcı toplamı
-olarak rastgele bir hesabı sunmak yerine havuzun kullanılan kapasitesinin
-yapılandırılmış ağırlıklı bir tahminini gösterir. Aynı satır ayrıca geçerli
-etkin hesabın ham kota yüzdesini de gösterir; böylece havuz tahminini yeni bir
-isteğin kullanacağı hesaptan ayırt edebilirsiniz.
+Codex girişinde Pool modunu kullanıyorsanız Sağlayıcılar genel bakışı, yapılandırılan
+hesap ağırlıklarına göre havuzda kalan kapasiteyi yüzde olarak tahmin eder. Aynı satırda
+bir sonraki isteği işleyecek hesabın kalan kotası da görünür.
 
 Sıfırlama bilgisi mevcut olduğunda genel bakış, bir sonraki sıfırlama zamanını
 ve bu sıfırlamanın kurtarması beklenen kapasiteyi `+%N havuz kapasitesi` olarak
@@ -145,6 +143,19 @@ ocx logout <saglayici>
 | `devin` | `devin` | `https://server.codeium.com` | Deneysel, resmi olmayan Cognition/Devin köprüsü. Giriş önce kurulu Devin CLI'nin zaten tuttuğu kimlik bilgisini içe aktarır (`devin auth login`, `devin-session-token`'ı kendi `credentials.toml` dosyasına yazar); yoksa tarayıcıda Auth0 oturumunu açar ve yapıştırılan belirteci `RegisterUser` ile uzun ömürlü bir API anahtarına dönüştürür. `ocx login devin-cli` kullanımdan kaldırılmış bir takma ad olarak çalışmaya devam eder. Modeller hesaba göre `GetCascadeModelConfigs` ile keşfedilir; akış yalnızca Connect-RPC üzerindeki `runTurn` yolunu kullanır. Panel ön ayarında varsayılan olarak yer almaz. |
 | `dsh-account` | `dsh-account` | `https://api.deepseek.com/anthropic` | Kurulu ve oturum açılmış DeepSeek Harness (DSH) Desktop hesabını yeniden kullanan deneysel, içe aktarma öncelikli hesap sağlayıcısı. Açık içe aktarma sırasında `~/.dsh/.credentials.yaml` dosyasından kesinlikle salt okunur kimlik bilgilerini okur. DeepSeek API anahtarı faturalandırmasından bağımsızdır. |
 | `github-copilot` | `openai-chat` | `https://api.githubcopilot.com` | Deneysel. GitHub cihaz akışı + `copilot_internal` değişimi (VS Code OAuth istemcisi). Aktif bir Copilot aboneliği gerektirir; resmi bir üçüncü taraf API değildir. |
+
+
+### Veri yerleşimi GitHub Enterprise Cloud üzerinde GitHub Copilot
+
+Varsayılan `github.com` oturum açma akışı değişmez. `octocorp.ghe.com` gibi veri yerleşimli bir kiracı için oturum açmadan önce `github-copilot` sağlayıcısında şemasız ana makine adını ayarlayın:
+
+```sh
+ocx provider add github-copilot --github-copilot-host octocorp.ghe.com
+ocx provider edit github-copilot --github-copilot-host octocorp.ghe.com
+ocx login github-copilot
+```
+
+Kabul edilen değerler `github.com`, boş veya tek etiketli `<tenant>.ghe.com` biçimidir; GitHub Enterprise Server ve rastgele ana makineler reddedilir. Oturum açma ve belirteç yenileme `https://<tenant>.ghe.com`, hesap ve belirteç değişimi `https://api.<tenant>.ghe.com`, model keşfi ve çıkarım ise yalnızca kiracının `copilot-api.<tenant>.ghe.com` (veya `copilot-proxy.<tenant>.ghe.com`) adresini kullanır. Kiracı dışındaki uç nokta genel Copilot ana makinesine düşmek yerine reddedilir ve saklanan her kimlik bilgisi kendi ana makinesini korur. `--github-copilot-host -` ayarı temizler.
 
 Google Antigravity hesap ve sağlayıcı kota sorguları, model listesine geri dönüş dahil sabit Google uç noktalarını kullanır. Bu hedefler için şeffaf Fake-IP DNS desteklenirken TLS doğrulaması, yönlendirme reddi ve özel adres kontrolleri korunur. Özel base URL yalnızca model isteklerini değiştirir; `NO_PROXY` doğrudan bağlantı politikasını korur.
 
@@ -342,7 +353,7 @@ olmayan bir makineden oturum açmak bundan etkilenmez.
 
 ## 3. API anahtarı kataloğu
 
-opencodex 126 yerleşik önayar ile birlikte gelir: 102 anahtar tabanlı, 18
+opencodex 132 yerleşik önayar ile birlikte gelir: 107 anahtar tabanlı, 19
 OAuth, beş yerel ve bir varsayılan ChatGPT iletme önayarı. Kontrol panelinin
 **Sağlayıcı ekle** seçicisi bir anahtar sağlayıcısının kontrol panelini açar,
 anahtarı doğrular ve saklar; doğrulama sağlayıcıya özgüdür. Dikkate değer
@@ -616,8 +627,8 @@ yöneticisinde](https://novita.ai/settings/key-management) bir anahtar oluşturu
 sağlayıcısı, kontrol panelinde ve `ocx account refresh <saglayici>` komutundan
 bir A6API kredi sayacı alır. Sağlayıcı adı rastgeledir; algılama kurallı HTTPS
 uç noktasını kullanır. Sayaç, hesabın kesin kredi sınırını kullanarak A6API
-belirteç birimlerini USD'ye dönüştürür ve tüketilen yüzdeyi artı kalan krediyi
-görüntüler. Belirteç sona ermesi bir kota sıfırlaması olarak gösterilmez çünkü
+belirteç birimlerini USD'ye dönüştürür. Kontrol panelinde kalan kredi tutarı
+ve yüzdesi gösterilir. Belirteç sona ermesi bir kota sıfırlaması olarak gösterilmez çünkü
 sona erme kredinin yenilendiği anlamına gelmez.
 
 ```json
@@ -786,11 +797,11 @@ referansı](/tr/reference/configuration/) bölümüne bakın.
 
 ## Sağlayıcılar genel bakışında hız sınırları
 
-Sağlayıcılar genel bakışının **Hız sınırları (Rate limits)** bölümü, mevcut
-olduğunda her sağlayıcının kendi kullanım/faturalandırma uç noktasından
-yenilenen canlı kullanım çubuklarını gösterir. Çubuklar bir pencerenin (5
-saatlik, haftalık, aylık veya sağlayıcıya özgü) ne kadarının tüketildiğini
-gösterir.
+Sağlayıcılar genel bakışındaki **Oran limitleri** bölümünde her 5 saatlik, haftalık,
+aylık veya sağlayıcıya özgü dönem için kalan kota gösterilir. Çubuk `%100 kaldı`
+yazarken tam doludur. Kullanım arttıkça çubuk kısalır. Kota tükendiğinde
+çubuk boşalır ve `%0 kaldı` yazar. Veriler, varsa sağlayıcının kullanım veya faturalandırma
+uç noktasından güncellenir.
 
 Canlı araştırmaya sahip sağlayıcılar: OpenAI/Codex, Anthropic, xAI, Cursor,
 Kimi, Google Antigravity, OpenRouter, DeepSeek, ClinePass, Z.AI, MiniMax,

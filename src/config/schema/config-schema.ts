@@ -9,6 +9,7 @@ import { isToolLoadingModelSelectors } from "../../claude/inbound-tool-loading";
 import { accountPauseStateSchema } from "./account-auto-pause";
 import { anthropicAccountPoolSchema } from "./anthropic-account-pool";
 import { compactionRecoverySchema } from "./compaction-recovery";
+import { compactionProtectionSchema } from "./compaction-protection";
 import { nativeReasoningRetentionSchema } from "./native-reasoning-retention";
 import { workflowBudgetSchema } from "./workflow-budget";
 import { routedCatalogDefaultsSchema } from "./routed-catalog-defaults";
@@ -56,6 +57,7 @@ import {
   modelPreferHostedToolsConfigError,
   priceMultiplierConfigError,
   providerModelCostsConfigError,
+  providerModelPriceReferencesConfigError,
   providerRelativeSendPathConfigError,
   isValidCreditPriceUsd,
 } from "./leaf-validators";
@@ -92,6 +94,7 @@ import { COMBO_NAMESPACE, comboConfigIssues, lexicalDecisionModelBase } from "..
 import { routingProfileIssues } from "../../routing/profile";
 import { agyAcpConfigIssues } from "./agy-acp-references";
 import { vibeAcpConfigIssues } from "./vibe-acp-references";
+import { codexAppServerConfigIssues } from "./codex-app-server-references";
 import { POLICY_NAMESPACE } from "../../routing/profile-namespace";
 import { providerDestinationConfigError } from "../../lib/destination-policy";
 import { providerTlsProfileConfigError } from "../../lib/provider-tls-profile";
@@ -104,6 +107,7 @@ import { modelAutoCompactTokenLimitsConfigError } from "../../providers/auto-com
 import { hasFastWireCapabilityConflict } from "../../providers/fastwire";
 import { parseDesktopProfile } from "../../claude/desktop-profile";
 import { parseDesktopModelVisibility } from "../../claude/desktop-model-visibility";
+import { clientModelVisibilitySchema, parseClientModelVisibility } from "../client-model-visibility";
 import { isInterceptBindingId, isInterceptBindingRoute } from "../../claude/intercept/model-bindings";
 import { DEFAULT_APP_OWNED_MEMORY_BUDGET_BYTES, MAX_APP_OWNED_MEMORY_BUDGET_MB, MIN_APP_OWNED_MEMORY_BUDGET_MB } from "../../lib/app-owned-memory";
 
@@ -149,6 +153,8 @@ function salvageQuotaActivationHolds(value: unknown) {
 }
 
 export const configSchema = z.object({
+  // Do not normalize or inject the running engine into the saved preference.
+  engine: z.string().optional().catch(undefined),
   // Malformed hand edits disable only this opt-in. Candidate writes reject them.
   subscriptionReserve: subscriptionReserveSchema.optional().catch(undefined),
   chatgptDesktop: chatgptDesktopSchema.optional().catch(undefined),
@@ -246,6 +252,10 @@ export const configSchema = z.object({
   // retries 5xx but never 429; enabling this accepts a possible duplicate inference.
   replayRefusalRetryable: z.boolean().optional().catch(undefined),
   upstreamHistorySlim: z.enum(["off", "codex"]).optional().catch(undefined),
+  // Opt-in process-wide memory-only mode for the Responses continuation cache (#10241).
+  // A malformed hand edit degrades to default ("disk") rather than rejecting providers;
+  // live writes and imports are rejected strictly in diagnostics.ts.
+  responseStatePersistence: z.enum(["disk", "memory-only"]).optional().catch(undefined),
   // Opt-in inbound body ceiling (#3573). An invalid hand edit degrades to the 256 MiB default
   // rather than failing the parse, matching the outbound guard above: a malformed number must
   // not change what the proxy admits. The hard ceiling is NOT enforced here — because of that
@@ -257,7 +267,7 @@ export const configSchema = z.object({
     .catch(undefined),
   // Match the per-body load/degrade contract: malformed hand edits retain providers.
   // The shared resolver clamps runtime admission to 512 MiB..2 GiB even when the
-  // caller bypasses this schema; omission and zero retain the 512 MiB default.
+  // caller bypasses this schema; omission and zero select the 1 GiB default.
   // Home-side per-body zstd advertisement on Remote Links (#3023); anything but a boolean reads as unset, which is on.
   linkRequestCompression: z.boolean().optional().catch(undefined),
   maxConcurrentInboundBodyBytes: z.number().int()
@@ -297,6 +307,7 @@ export const configSchema = z.object({
   compactionRecovery: compactionRecoverySchema.optional().catch(undefined),
   // Only a literal true enables the same-route overflow shrink; a bad hand edit leaves it off.
   compactionOverflowShrink: z.boolean().optional().catch(undefined),
+  compactionProtection: compactionProtectionSchema.optional().catch(undefined),
   // A bad hand edit disables only this block; writes validate the catch-free leaf first.
   reasoningRetention: reasoningRetentionSchema.optional().catch(undefined),
   nativeReasoningRetention: nativeReasoningRetentionSchema.optional().catch(undefined),
@@ -381,6 +392,7 @@ export const configSchema = z.object({
   providerContextCapValues: z.record(z.string(), z.number().int().positive()).optional(),
   contextCapValue: z.number().int().positive().optional(),
   multiAgentGuidanceEnabled: z.boolean().optional(),
+  subagentAnyModel: z.boolean().optional().catch(undefined),
   // Invalid optional recovery config must not discard unrelated provider/account state.
   plaintextV2AgentMessages: z.boolean().optional().catch(undefined),
   agentTaskRecovery: agentTaskRecoverySchema.optional().catch(undefined),
@@ -393,10 +405,8 @@ export const configSchema = z.object({
   // is the safe degrade for traffic and the dangerous one for the operator, so the write path
   // rejects it and loadConfig warns -- the same pair codexPool uses below.
   spend: spendSchema.optional().catch(undefined),
-  // These selections pre-date schema validation and used to pass through as
-  // unknown fields. Invalid hand edits must disable only the optional
-  // delegation/native-default feature, not reject the whole config and hide
-  // otherwise valid providers, accounts, or the configured listen port.
+  // Invalid hand edits must disable only the optional delegation/native-default feature, not reject
+  // the whole config and hide otherwise valid providers, accounts, or the configured listen port.
   injectionModel: z.string().optional().catch(undefined),
   injectionEffort: z.string().optional().catch(undefined),
   syncCodexSubagentDefaults: z.boolean().optional().catch(undefined),
@@ -406,7 +416,7 @@ export const configSchema = z.object({
     z.string(),
     z.array(z.string().trim().min(1)).min(1),
   ).optional().catch(undefined),
-  // Advisory input to role auto-assign only; a malformed block falls back to price ranking.
+  // Advisory input to model recommendation only; a malformed block falls back to the other tier signals.
   codexRoleTiers: z.object({
     fast: z.array(z.string().trim().min(1)).optional(),
     standard: z.array(z.string().trim().min(1)).optional(),
@@ -474,6 +484,9 @@ export const configSchema = z.object({
   // A malformed hand edit must degrade to false without discarding providers, accounts,
   // or the exact selector map. Live writes remain strict.
   codexAccountPickerEnabled: z.boolean().optional().catch(false),
+  // Per-client routed model visibility for Codex (#9848). Malformed disk values degrade to
+  // unset so providers survive; candidate writes reject them via codexModelVisibilityConfigError.
+  codexModelVisibility: clientModelVisibilitySchema.optional().catch(undefined),
   resetCreditAutoRedeem: z.object({
     enabled: z.boolean().optional(),
     leadTimeMinutes: z.number().int().min(1).max(60).optional(),
@@ -508,16 +521,7 @@ export const configSchema = z.object({
   // non-string must not trip the backup-and-defaults repair path. Unset then
   // takes the canonical sideband path (src/server/live.ts normalizeSidebandRoot).
   experimentalRealtimeWsBaseUrl: z.string().optional().catch(undefined),
-  // Salvage element by element, and never fail the parse. Two spellings were
-  // measured on this zod version and both lose data:
-  //   `z.array(entry).catch(undefined)` -> one bad entry discards EVERY key
-  //   `z.array(z.unknown())`            -> a non-array value still raises
-  //                                        invalid_type, reaching the
-  //                                        backup-and-defaults repair path
-  // Starting from `unknown` is what makes both survivable. A key the user still
-  // has deployed must not be collateral damage for one bad neighbour, and on a
-  // remote bind an emptied array is worse than cosmetic: assertServerAuthConfig
-  // refuses to start without a data credential.
+  // Salvage element by element, and never fail the parse.
   apiKeys: z.unknown().optional().transform(value => {
     if (value === undefined) return undefined;
     if (!Array.isArray(value)) return undefined;
@@ -535,7 +539,7 @@ export const configSchema = z.object({
   if (claudeCode !== undefined && (!claudeCode || typeof claudeCode !== "object" || Array.isArray(claudeCode))) {
     ctx.addIssue({ code: "custom", path: ["claudeCode"], message: "claudeCode must be an object" });
   } else if (claudeCode) {
-    const claude = claudeCode as { desktopProfile?: unknown; desktopModelVisibility?: unknown; desktopMode?: unknown; intercept?: unknown; remoteHosts?: unknown; appendOnlyToolLoadingModels?: unknown; chatToolDispatchModels?: unknown };
+    const claude = claudeCode as { desktopProfile?: unknown; desktopModelVisibility?: unknown; cliModelVisibility?: unknown; desktopMode?: unknown; intercept?: unknown; remoteHosts?: unknown; appendOnlyToolLoadingModels?: unknown; chatToolDispatchModels?: unknown };
     if (claude.appendOnlyToolLoadingModels !== undefined && !isToolLoadingModelSelectors(claude.appendOnlyToolLoadingModels)) {
       ctx.addIssue({ code: "custom", path: ["claudeCode", "appendOnlyToolLoadingModels"], message: "appendOnlyToolLoadingModels must be up to 128 provider/model selectors (max 512 characters each), optionally ending in a single wildcard" });
     }
@@ -630,12 +634,24 @@ export const configSchema = z.object({
         });
       }
     }
+    if (claude.cliModelVisibility !== undefined) {
+      try {
+        parseClientModelVisibility(claude.cliModelVisibility, "cliModelVisibility");
+      } catch (error) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["claudeCode", "cliModelVisibility"],
+          message: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
   }
 
   // A pool account's own route follows the provider egress rules (src/lib/provider-egress.ts).
   if (Array.isArray(config.codexAccounts)) config.codexAccounts.forEach((account: unknown, index: number) => {
-    const { id, egress } = (account ?? {}) as { id?: unknown; egress?: unknown };
-    const error = poolAccountEgressConfigError(`codexAccounts.${typeof id === "string" ? id : index}.egress`, egress);
+    const { egress } = (account ?? {}) as { egress?: unknown };
+    // The position, because this message is printed and the id identifies the account.
+    const error = poolAccountEgressConfigError(`codexAccounts.${index}.egress`, egress);
     if (error) ctx.addIssue({ code: "custom", path: ["codexAccounts", index, "egress"], message: error });
   });
   const accountNamespaces = config.codexAccountNamespaces;
@@ -780,6 +796,16 @@ export const configSchema = z.object({
         // before schemaDiagnosticsError serializes the path (ocx config validate/import).
         path: ["providers", redactSecretString(name), "modelCosts"],
         message: modelCostsError,
+      });
+    }
+    const modelPriceReferencesError = providerModelPriceReferencesConfigError(
+      (provider as { modelPriceReferences?: unknown }).modelPriceReferences,
+    );
+    if (modelPriceReferencesError) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["providers", redactSecretString(name), "modelPriceReferences"],
+        message: modelPriceReferencesError,
       });
     }
     const priceMultiplierError = priceMultiplierConfigError((provider as { priceMultiplier?: unknown }).priceMultiplier);
@@ -1085,7 +1111,7 @@ export const configSchema = z.object({
     }
   }
   const acpConfig = config as Parameters<typeof agyAcpConfigIssues>[0];
-  for (const issue of [...agyAcpConfigIssues(acpConfig), ...vibeAcpConfigIssues(acpConfig)]) {
+  for (const issue of [...agyAcpConfigIssues(acpConfig), ...vibeAcpConfigIssues(acpConfig), ...codexAppServerConfigIssues(acpConfig)]) {
     // Preserve non-provider identifiers for load-time salvage; diagnostics mask them at serialization.
     const path = issue.path[0] === "providers"
       ? issue.path.map(segment => typeof segment === "string" ? redactSecretString(segment) : segment)

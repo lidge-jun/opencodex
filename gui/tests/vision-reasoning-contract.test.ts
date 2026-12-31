@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { visionReasoningLabel } from "../src/i18n/vision-reasoning-labels";
+import { DICTS, LOCALES } from "../src/i18n/translation-context";
 import {
   VISION_REASONING_LEVELS,
   clampVisionReasoningToLadder,
@@ -7,7 +7,7 @@ import {
   visionReasoningOptionsFor,
   visionReasoningPatch,
   type ModelInfo,
-} from "../src/pages/dashboard-shared";
+} from "../src/pages/dashboard-settings";
 
 test("vision reasoning uses advertised model ladders and clamps unsupported persisted values", () => {
   const models: ModelInfo[] = [
@@ -43,10 +43,9 @@ test("missing or unusable vision capability metadata stays permissive", () => {
 });
 
 test("vision reasoning labels are localized for every supported locale and effort", () => {
-  const locales = ["en", "de", "fr", "ko", "zh", "ru", "ja"] as const;
-  for (const locale of locales) {
+  for (const { code: locale } of LOCALES) {
     for (const level of VISION_REASONING_LEVELS) {
-      const label = visionReasoningLabel(locale, level);
+      const label = DICTS[locale][`models.reasoningEffort.${level}`];
       expect(label.length).toBeGreaterThan(0);
       expect(label).not.toBe(level);
     }

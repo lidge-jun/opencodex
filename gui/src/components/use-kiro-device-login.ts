@@ -4,12 +4,12 @@ import {
   finalizeKiroDeviceFlow, observeKiroDeviceFinal, readKiroDeviceStatus,
   type KiroFinalOutcome, type KiroStatusRead,
 } from "../kiro-device-login-finalizer";
-import { parseKiroDeviceView, type KiroDeviceMethod, type KiroDeviceView, type KiroIamOptions } from "../kiro-device-login-helpers";
+import { parseKiroDeviceView, type KiroDeviceMethod, type KiroDeviceView, type KiroIamOptions } from "../kiro-device-authorization";
 import { targetFetch, type ApiTargetCapture } from "../api";
 import { useRenderTargetCapture } from "../use-render-target-capture";
 
 type Phase = "idle" | "starting" | "pending" | "select-profile" | "selecting" | "done" | "expired" | "failed" | "cancelled" | "ended";
-export type KiroLoginState = { phase: Phase; view?: KiroDeviceView; error?: "start" | "network" | "invalid" | "profile" };
+type KiroLoginState = { phase: Phase; view?: KiroDeviceView; error?: "start" | "network" | "invalid" | "profile" };
 type Session = { closed: boolean; closedController: AbortController; capture: ApiTargetCapture; view?: KiroDeviceView;
   inFlight?: KiroStatusRead; waitController?: AbortController; terminal?: KiroFinalOutcome; selecting?: boolean };
 const wait = (ms: number, signal: AbortSignal) => new Promise<void>(resolve => {

@@ -337,7 +337,6 @@ describe("explicit Anthropic helper instance preferences", () => {
       expect(loaded.webSearchSidecar).toEqual({ backend: "anthropic", model: "claude-sonnet-5" });
       expect(loaded.visionSidecar).toEqual(validVision);
       expect(loaded.claudeCode?.visionSidecar).toEqual({ backend: "openai", model: "gpt-5.6-luna" });
-      // Degraded in place: no backup-and-defaults repair ran.
       expect(readdirSync(home).some(name => name.includes(".invalid-"))).toBe(false);
       const diagnostics = readConfigDiagnostics();
       expect(diagnostics.source).toBe("file");

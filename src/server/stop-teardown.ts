@@ -6,14 +6,7 @@ import type { ManagementPrincipal } from "./management-auth";
 import type { RestoreConfigOptions } from "../codex/inject/restore";
 import { stopRestoreWriteGuard } from "../cli/stop-restore-guard";
 
-/**
- * Shared-teardown decision and execution for `POST /api/stop` (#3008).
- *
- * Lives outside the route handler because the handler schedules `process.exit` 200ms
- * after it answers, which makes it uncallable from a test. The part worth testing is
- * exactly this: whether the deferral is honoured, whether the restores actually run, and
- * whether the response says what happened.
- */
+/** Shared-teardown decision and execution for `POST /api/stop`. */
 
 export type GrokStripResult = { ok: boolean; changed: boolean; message: string };
 
@@ -22,7 +15,6 @@ export type GrokStripResult = { ok: boolean; changed: boolean; message: string }
 let sharedTeardownDeferredOnExit = false;
 export function isSharedTeardownDeferredOnExit(): boolean { return sharedTeardownDeferredOnExit; }
 
-/** Read-only promise covering API teardown and the CLI runtime's signal/manager exit cleanup. */
 export function stopCapabilities() {
   return { schema: "ocx-stop-capabilities/1", connectedClientOwnership: true, pid: process.pid };
 }
@@ -49,7 +41,6 @@ function stopOwnershipRefusal(): StopTeardownBody {
   return { success: false, message: "Stop refused: client connection ownership may be changing; remaining restoration and obligations are preserved. Retry once connect or disconnect finishes.", sharedTeardown: "refused" };
 }
 
-/** Read under C before manager mutation; every later write still revalidates independently. */
 export function preflightStopTeardownOwnership(): StopTeardownBody | null {
   const guard = stopRestoreWriteGuard();
   try { guard.run(() => {}); }
@@ -80,17 +71,7 @@ export function deferralHonored(url: URL, ownsReceipt: (nonce: string | null) =>
 
 export type StopRefusalBody = { success: false; code: string; message: string };
 
-/**
- * The dashboard's Stop, refused while the desktop app supervises this process.
- *
- * The app starts its runtime again after any exit it did not ask for
- * (`desktop/src-tauri/src/supervisor.rs`), and a dashboard Stop is not the app asking: the proxy
- * would restore native Codex and exit, and the app would start it again seconds later and reload
- * the dashboard. Like the service-manager refusals it is refused before anything changes, and it
- * names what does stop the proxy: the app's tray Stop proxy, or Quit. Only a dashboard session is
- * refused. `ocx stop`, which the tray's Stop, Quit and an update's drain all run, authenticates
- * with the admin token and is unaffected. Read only on this route, never on the request path.
- */
+/** The dashboard's Stop, refused while the desktop app supervises this process. */
 export function desktopSupervisedStopRefusal(
   principal: ManagementPrincipal | null | undefined,
   supervised: () => boolean = isDesktopSupervised,
@@ -103,7 +84,6 @@ export function desktopSupervisedStopRefusal(
   };
 }
 
-/** Run (or skip) the shared teardown and describe the outcome truthfully. */
 export async function performStopTeardown(url: URL, io: StopTeardownIo = {}): Promise<StopTeardownBody> {
   // Before the deferral check: a sibling owns no shared teardown to perform OR to hand over.
   // Restoring here would replay the live owner's journal and strip its Grok fence.
@@ -112,7 +92,7 @@ export async function performStopTeardown(url: URL, io: StopTeardownIo = {}): Pr
   }
   // A connection owns its integrations across stop/start, even for a successful API stop.
   // This is persisted authority, not a caller's request to skip an obligation it owns.
-  const connection = (await import("../client/state")).readClientConnectionState();
+  const connection = (await import("../client/state")).readClientConnectionState({ forTeardown: true });
   // A Link Child's route is an unauthenticated loopback listener. Once this process exits,
   // preserving that route would let another local process claim the released port.
   if (connection.kind === "connected" && connection.value.transport !== "link") {
@@ -167,16 +147,8 @@ export async function performStopTeardown(url: URL, io: StopTeardownIo = {}): Pr
       ? { success: true, message: "Proxy stopping; a hub connection owns Codex routing, catalog and Grok config, so restoration stopped.", sharedTeardown: "not-owned" }
       : stopOwnershipRefusal();
   }
-  // Success means BOTH halves came down. Deciding it from the native restore alone and
-  // appending the Grok text let a caller read `success: true` while the fence still
-  // pointed at a proxy that was exiting — the teardown reported done with half of it
-  // undone (#3008).
   const grokNote = grok.ok ? "" : ` Grok config cleanup failed: ${grok.message}`;
   if (restore.success && grok.ok) {
-    // A degraded restore is a success — routing is out and the client is no longer aimed at
-    // a port that is about to disappear — but it left a provider table behind on purpose.
-    // Reporting a bare "restored" would put the caller in exactly the position #4812
-    // describes: a config they did not expect and no idea why it is there.
     const retained = restore.retainedCodexProviderTable
       ? ` ${(await import("../codex/inject/restore")).describeRetainedCodexProviderTable(restore.retainedCodexProviderTable)}`
       : "";

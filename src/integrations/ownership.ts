@@ -90,6 +90,11 @@ export interface OwnershipRecord {
   /** The exact paths we own. Removal touches these and nothing else. */
   fragmentPaths: readonly (readonly string[])[];
   /**
+   * One hash for each of the paths above, for a client whose fragments are single settings. A setting the user changed
+   * is theirs from then on, and disconnect still removes the others (ownership-policy.ts).
+   */
+  fragmentFingerprints?: readonly string[];
+  /**
    * Containers this apply had to CREATE, `\0`-joined.
    *
    * Kimi's `models` map exists only because our aliases need somewhere to
@@ -132,6 +137,8 @@ export function isOwnershipRecord(value: unknown): value is OwnershipRecord {
       "sourceMissingTrailingNewlineFingerprint",
     ].every(key => record[key] === undefined || hash(record[key]))
     && (record.refreshablePaths === undefined || paths(record.refreshablePaths))
+    && (record.fragmentFingerprints === undefined || (Array.isArray(record.fragmentFingerprints)
+      && record.fragmentFingerprints.length === (record.fragmentPaths as unknown[]).length && record.fragmentFingerprints.every(hash)))
     && (record.createdContainers === undefined || (Array.isArray(record.createdContainers)
       && record.createdContainers.every(path => typeof path === "string")));
 }
@@ -190,7 +197,8 @@ export function writeRecord(record: OwnershipRecord, dir: string = integrationsD
   const all = readRecords(dir);
   all[record.clientId] = record;
   ensureDir(recordsPath(dir));
-  atomicWriteFile(recordsPath(dir), `${JSON.stringify(all, null, 2)}\n`);
+  // Flushed, so the history row that follows never outlives the ownership it describes.
+  atomicWriteFile(recordsPath(dir), `${JSON.stringify(all, null, 2)}\n`, undefined, { syncBeforeRename: true });
 }
 
 export function deleteRecord(clientId: IntegrationClientId, dir: string = integrationsDir()): void {
@@ -198,7 +206,7 @@ export function deleteRecord(clientId: IntegrationClientId, dir: string = integr
   if (!(clientId in all)) return;
   delete all[clientId];
   ensureDir(recordsPath(dir));
-  atomicWriteFile(recordsPath(dir), `${JSON.stringify(all, null, 2)}\n`);
+  atomicWriteFile(recordsPath(dir), `${JSON.stringify(all, null, 2)}\n`, undefined, { syncBeforeRename: true });
 }
 
 export function fragmentPathsOf(contribution: ManagedContribution): readonly (readonly string[])[] {

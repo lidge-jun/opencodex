@@ -2,11 +2,16 @@ import { usageSessionSnapshot } from "../api";
 import { homeSessionCurrent } from "../home-session-cache";
 import { useMemo, useRef, useState } from "react";
 import { useKeyedClientResource } from "../client-resource";
-import { useT, getActiveLocale } from "../i18n/shared";
+import { useT, getActiveLocale } from "../i18n/translation-context";
 import type { Page } from "../app-routing";
 import { IconRefresh } from "../icons";
 import { Button } from "@/components/ui-v2/button";
-import { cn } from "@/lib/utils";
+import { inlineAction } from "@/components/shared/classes";
+import { ChecklistProgressBar, ChecklistStepRow, type ChecklistStepItem } from "@/components/shared/ChecklistStepRow";
+import { InlineEmptyState } from "@/components/shared/FeedbackBanner";
+import { ProviderBadge } from "@/components/shared/ProviderBadge";
+import { StatusPill } from "@/components/shared/StatusPill";
+import { cn } from "@/lib/class-names";
 import { recentFailures, type HomeLogRow } from "./home-failures";
 import { startupChecklistStep } from "../startup-health-ui";
 import { useStartupChecklist } from "../hooks/useStartupChecklist";
@@ -31,13 +36,6 @@ import {
   type HomeFailureRowSummary,
   type HomeUsageSummary,
 } from "../home-session-cache";
-
-/*
- * Design system v2 landing page. It answers the two questions people open the dashboard
- * with — "is everything working?" and "what do I do next?" — and nothing else: settings
- * live in their own tier. Every figure comes from an endpoint another page already reads; the one
- * exception is the opt-in public profile card, which reads /api/telemetry/profile.
- */
 
 interface HomeProps {
   apiBase: string;
@@ -153,23 +151,24 @@ export default function Home({ apiBase, navigate, onReloadCodex, reloadingCodex 
   // The Set up hub is the Checklist tab under Route; name it the way the sidebar does.
   const restorePlace = `${t("nav.connect")} → ${t("shellV2.pageChecklist")}`;
 
-  const steps = [
-    { key: "provider", done: providersDone, title: t("shellV2.stepProvider"), hint: t("shellV2.stepProviderHint"), showHint: false, go: () => navigate("providers") },
-    { key: "request", done: requestedDone, title: t("shellV2.stepFirstRequest"), hint: t("shellV2.stepFirstRequestHint"), showHint: false, go: () => navigate("integrations") },
+  const steps: ChecklistStepItem[] = [
+    { key: "provider", done: providersDone, title: t("shellV2.stepProvider"), hint: t("shellV2.stepProviderHint"), showHint: false, onOpen: () => navigate("providers") },
+    { key: "request", done: requestedDone, title: t("shellV2.stepFirstRequest"), hint: t("shellV2.stepFirstRequestHint"), showHint: false, onOpen: () => navigate("integrations") },
     ...(desktopShell ? [] : [{
       key: "autostart",
       done: autostart.done,
       title: t(autostart.titleKey), hint: t(autostart.hintKey),
       // An unverified Desktop login still says where to check it.
       showHint: Boolean(startup.data) && autostart.desktop && autostart.done === undefined,
-      go: () => autostart.subPath ? navigate("startup", autostart.subPath) : navigate("startup"),
+      onOpen: () => autostart.subPath ? navigate("startup", autostart.subPath) : navigate("startup"),
     }]),
   ];
   const checklistPending = isResourceColdPending(config)
     || isResourceColdPending(usage)
     || (!desktopShell && isResourceColdPending(startup));
   const doneCount = steps.filter(step => step.done === true).length;
-  const hasTodoStep = steps.some(step => step.done === false);
+  const currentStepIndex = steps.findIndex(step => step.done === false);
+  const hasTodoStep = currentStepIndex !== -1;
   const allDone = !checklistPending && doneCount === steps.length;
   const checklistSettling = checklistPending && !hasTodoStep;
 
@@ -216,14 +215,14 @@ export default function Home({ apiBase, navigate, onReloadCodex, reloadingCodex 
         <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-card bg-surface px-5 py-3 text-[13px] text-fg-muted">
           <span>{t("gettingStarted.hiddenNote", { place: restorePlace })}</span>
           <button type="button" ref={focusWhenMounted("undo")} onClick={undoHide}
-            className="cursor-pointer font-medium text-highlight hover:underline">{t("gettingStarted.undo")}</button>
+            className={cn(inlineAction, "text-highlight hover:underline")}>{t("gettingStarted.undo")}</button>
         </div>
       )}
 
-      <div className={cn("grid gap-4", !gettingStarted.hidden && "lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]")}>
+      <div className={cn("grid grid-cols-[minmax(0,1fr)] gap-4", !gettingStarted.hidden && "lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]")}>
         {!gettingStarted.hidden && <section className="flex flex-col gap-4 rounded-card bg-surface p-5">
           <div className="flex items-baseline justify-between gap-3">
-            <h2 className="m-0 text-[15px] font-semibold">{t("shellV2.checklistTitle")}</h2>
+            <h2 id="home-checklist-title" className="m-0 text-[15px] font-semibold">{t("shellV2.checklistTitle")}</h2>
             <div className="flex items-baseline gap-3">
               {checklistPending ? (
                 <span aria-hidden className="inline-block h-3.5 w-16 rounded-full bg-surface-2" />
@@ -232,43 +231,33 @@ export default function Home({ apiBase, navigate, onReloadCodex, reloadingCodex 
               )}
               <button type="button" ref={focusWhenMounted("hide")} onClick={hideChecklist}
                 aria-label={t("gettingStarted.hideLabel")} title={t("gettingStarted.hideHint", { place: restorePlace })}
-                className="cursor-pointer text-[13px] font-medium text-fg-muted hover:text-fg hover:underline">{t("gettingStarted.hide")}</button>
+                className={cn(inlineAction, "text-fg-muted hover:text-fg hover:underline")}>{t("gettingStarted.hide")}</button>
             </div>
           </div>
-          <div className="h-1.5 overflow-hidden rounded-full bg-surface-2" aria-hidden>
-            {!checklistPending && (
-              <div className="h-full origin-left rounded-full bg-accent transition-transform duration-[600ms] ease-soft"
-                style={{ transform: `scaleX(${doneCount / steps.length})` }} />
-            )}
-          </div>
+          <ChecklistProgressBar
+            labelledBy="home-checklist-title"
+            doneCount={doneCount}
+            total={steps.length}
+            pending={checklistPending}
+          />
           {allDone ? (
-            <p className="m-0 text-[14px] text-fg-muted">{t("shellV2.checklistAllDone")}</p>
+            <InlineEmptyState>{t("shellV2.checklistAllDone")}</InlineEmptyState>
           ) : checklistSettling ? (
             <div aria-hidden className="h-5 w-52 rounded-control bg-surface-2" />
           ) : (
             <ol className="m-0 flex list-none flex-col gap-1 p-0">
-              {steps.map((step, index) => {
-                const current = step.done === false && steps.findIndex(s => s.done === false) === index;
-                return (
-                  <li key={step.key} data-step={step.key}>
-                    <button type="button" onClick={step.go}
-                      className={cn(
-                        "group flex w-full cursor-pointer items-center gap-3 rounded-control p-2.5 text-left transition-colors hover:bg-raised",
-                        current && "bg-raised shadow-sm ring-1 ring-line",
-                      )}>
-                      <span className={cn(
-                        "grid size-6 shrink-0 place-items-center rounded-full text-xs font-semibold",
-                        step.done ? "bg-success text-on-accent" : current ? "bg-accent text-on-accent" : "bg-surface-2 text-fg-muted",
-                      )} aria-hidden>{step.done ? "✓" : index + 1}</span>
-                      <span className="flex min-w-0 flex-1 flex-col">
-                        <span className={cn("text-[14px] font-medium", step.done && "text-fg-subtle line-through")}>{step.title}</span>
-                        {(step.done === false || step.showHint) && <span className="text-[13px] text-fg-muted">{step.hint}</span>}
-                      </span>
-                      {step.done === false && <span className="text-[13px] font-medium text-highlight opacity-0 transition-opacity group-hover:opacity-100">{t("shellV2.stepOpen")} →</span>}
-                    </button>
-                  </li>
-                );
-              })}
+              {steps.map((step, index) => (
+                <ChecklistStepRow
+                  key={step.key}
+                  step={step}
+                  index={index}
+                  current={index === currentStepIndex}
+                  variant="compact"
+                  openLabel={t("shellV2.stepOpen")}
+                  doneLabel={t("shellV2.badgeDone")}
+                  todoLabel={t("shellV2.badgeTodo")}
+                />
+              ))}
             </ol>
           )}
         </section>}
@@ -277,23 +266,28 @@ export default function Home({ apiBase, navigate, onReloadCodex, reloadingCodex 
           <div className="flex items-baseline justify-between gap-3">
             <h2 className="m-0 text-[15px] font-semibold">{t("shellV2.recentErrors")}</h2>
             <button type="button" onClick={() => navigate("logs")}
-              className="cursor-pointer text-[13px] font-medium text-highlight hover:underline">{t("shellV2.viewAll")}</button>
+              className={cn(inlineAction, "text-highlight hover:underline")}>{t("shellV2.viewAll")}</button>
           </div>
           {failuresPending ? (
-            <p className="m-0 text-[14px] text-fg-muted">{t("common.loading")}</p>
+            <InlineEmptyState>{t("common.loading")}</InlineEmptyState>
           ) : !failuresKnown ? (
-            <p className="m-0 text-[14px] text-fg-muted">{t("shellV2.homeErrorsUnavailable")}</p>
+            <InlineEmptyState>{t("shellV2.homeErrorsUnavailable")}</InlineEmptyState>
           ) : failures.length === 0 ? (
-            <p className="m-0 text-[14px] text-fg-muted">{t("shellV2.noErrors")}</p>
+            <InlineEmptyState>{t("shellV2.noErrors")}</InlineEmptyState>
           ) : (
             <ul className="m-0 flex list-none flex-col gap-1 p-0">
               {failures.slice(0, 4).map(row => (
-                <li key={`${row.timestamp}:${row.model}`} className="flex items-baseline gap-2.5 rounded-control px-1 py-1.5 text-[13px]">
+                <li key={`${row.timestamp}:${row.model}`} className="flex items-center gap-2.5 rounded-control px-1 py-1.5 text-[13px]">
                   <span className="font-mono text-xs text-fg-subtle tabular-nums">
                     {new Date(row.timestamp).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" })}
                   </span>
-                  <span className="rounded-full bg-warning-soft px-1.5 text-[11px] font-semibold text-warning tabular-nums">{row.status}</span>
-                  <span className="min-w-0 flex-1 truncate">{row.provider} · {row.model}</span>
+                  <StatusPill tone="warn" className="px-1.5 tabular-nums">{row.status}</StatusPill>
+                  <span className="flex min-w-0 flex-1 items-center gap-1.5 truncate">
+                    {row.provider && (
+                      <ProviderBadge provider={row.provider} label={row.provider} size={14} className="max-w-[45%] shrink-0 font-medium text-fg" />
+                    )}
+                    <span className="min-w-0 truncate text-fg-muted">{row.provider ? ` · ${row.model ?? ""}` : (row.model ?? "")}</span>
+                  </span>
                 </li>
               ))}
             </ul>
@@ -301,7 +295,7 @@ export default function Home({ apiBase, navigate, onReloadCodex, reloadingCodex 
           <div className="mt-auto flex items-center justify-between gap-3 border-t border-line pt-3 text-[13px] text-fg-muted">
             <span>{t("shellV2.tileProviders")} <b className="font-semibold text-fg tabular-nums">{config.data ? number.format(config.data.providerCount) : "—"}</b></span>
             <button type="button" onClick={() => navigate("dashboard", "update")}
-              className="cursor-pointer font-medium text-highlight hover:underline">{t("shellV2.checkUpdate")}</button>
+              className={cn(inlineAction, "text-highlight hover:underline")}>{t("shellV2.checkUpdate")}</button>
           </div>
         </section>
       </div>

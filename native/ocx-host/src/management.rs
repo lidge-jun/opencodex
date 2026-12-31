@@ -3,7 +3,8 @@ use http_body_util::combinators::BoxBody;
 use http_body_util::{BodyExt, Full};
 use hyper::header::{AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE, HOST, HeaderValue, RETRY_AFTER};
 use hyper::{HeaderMap, Response, StatusCode, Uri};
-use serde_json::{Value, json};
+use serde::Serialize;
+use serde_json::json;
 
 use crate::attestation;
 use crate::state::{HostState, unix_now_ms};
@@ -17,7 +18,7 @@ pub fn full_bytes_body(bytes: Bytes) -> RespBody {
     Full::new(bytes).map_err(|never| match never {}).boxed()
 }
 
-pub fn json_response(status: StatusCode, value: &Value) -> Response<RespBody> {
+pub fn json_response(status: StatusCode, value: &impl Serialize) -> Response<RespBody> {
     let body = serde_json::to_vec(value).unwrap_or_else(|_| b"{}".to_vec());
     Response::builder()
         .status(status)
@@ -27,7 +28,11 @@ pub fn json_response(status: StatusCode, value: &Value) -> Response<RespBody> {
         .expect("valid json response")
 }
 
-pub fn error_json_response(status: StatusCode, err_type: &str, message: &str) -> Response<RespBody> {
+pub fn error_json_response(
+    status: StatusCode,
+    err_type: &str,
+    message: &str,
+) -> Response<RespBody> {
     json_response(
         status,
         &json!({

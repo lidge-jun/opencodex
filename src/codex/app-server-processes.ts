@@ -9,6 +9,7 @@
  */
 import { execFile, execFileSync, type ExecFileException } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { isBunExecutableBasename } from "../lib/bun-executable-name";
 import { quotePowerShell } from "../lib/powershell-quote.mjs";
 import { isProcessAlive, waitForExit } from "../lib/process-control";
 import {
@@ -209,7 +210,7 @@ function isCodeModeHostToken(token: string): boolean {
 function isInterpreterToken(token: string): boolean {
   const base = tokenBasename(token);
   return base === "node" || base === "node.exe"
-    || base === "bun" || base === "bun.exe"
+    || isBunExecutableBasename(base)
     || base === "deno" || base === "deno.exe";
 }
 
@@ -1606,17 +1607,16 @@ export function afterCatalogWriteHandleAppServers(
  * Failure is swallowed: startup synchronization is best-effort and must not stop
  * the proxy from coming up.
  *
- * The memoized state is dropped first. {@link collectCodexAppServerCatalogState}
- * caches for 5s when every io field is defaulted, so a `fresh` reading taken
- * before the write would otherwise be replayed after it and this would stay
- * silent about the very staleness it exists to report.
+ * Drop cached readings first so a pre-write `fresh` result cannot mask a stale
+ * app-server. The proxy is already listening, so use the request collector to
+ * keep serving /healthz during Windows PowerShell discovery.
  */
-export function warnIfStaleCodexAppServersAfterStartupWrite(
+export async function warnIfStaleCodexAppServersAfterStartupWriteAsync(
   options: { log?: Pick<Console, "error">; io?: CodexAppServerProcessIo } = {},
-): { warned: boolean } {
+): Promise<{ warned: boolean }> {
   try {
     resetCodexAppServerCatalogStateCache();
-    const status = collectCodexAppServerCatalogState(options.io ?? {});
+    const status = await collectCodexAppServerCatalogStateForRequest(options.io ?? {});
     if (status.state !== "stale") return { warned: false };
     options.log?.error(formatStaleCodexAppServerWarning(status.processes));
     return { warned: true };

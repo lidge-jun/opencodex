@@ -1,24 +1,3 @@
-/**
- * Claude Desktop first-party mode.
- *
- * Desktop has two ways to reach opencodex:
- *
- *   - `gateway` (default): the third-party deployment profile (src/claude/desktop-3p.ts). The
- *     whole app is switched to a gateway build; picker entries are opencodex aliases.
- *   - `first-party`: the app keeps its ordinary claude.ai login, Chat tab, connectors and remote
- *     control. Only the Claude Code process it spawns for the Code tab (and that process's
- *     subagents) is redirected, through the `HTTPS_PROXY`/`NODE_EXTRA_CA_CERTS` env in
- *     `~/.claude/settings.json` (src/claude/intercept/settings.ts) and the server's intercept pair
- *     (src/claude/intercept/runtime.ts). It sends Claude subscription traffic through a local
- *     interception proxy, so every first-party surface carries the account-risk notice in
- *     src/claude/desktop-risk.ts.
- *
- * The two are mutually exclusive on disk: applying one removes the other. The mode is persisted
- * in `claudeCode.desktopMode`. Installs that predate the field keep what they run: a selected
- * gateway row or a gateway apply marker keeps `gateway`, and first-party env that opencodex wrote
- * into Claude Code's settings keeps `first-party` (observeClaudeDesktopMode), so moving the default
- * to gateway never flips a working Desktop under the operator.
- */
 import { getConfigDir, withConfigDirHardeningSettled } from "../config/paths";
 import { WindowsSecretAclSettleTimeoutError } from "../lib/windows-secret-acl";
 import { join } from "node:path";
@@ -26,7 +5,7 @@ import type { OcxConfig } from "../types";
 import { claudeConfigDir } from "./auth-detect";
 import { inspectDesktop3pConfigLibrary } from "./desktop-3p";
 import { claudeInterceptCaCertPath, ensureLocalInterceptCa } from "./intercept/local-ca";
-import { claudeInterceptEnabled, claudeInterceptProxyPort } from "./intercept/port-policy";
+import { claudeInterceptConfigured, claudeInterceptEnabled, claudeInterceptProxyPort } from "./intercept/port-policy";
 import { ensureClaudeInterceptProxyToken, readClaudeInterceptProxyToken } from "./intercept/proxy-auth";
 import {
   applyClaudeInterceptSettings,
@@ -38,6 +17,8 @@ import {
   type ClaudeInterceptSettingsState,
   type ClaudeInterceptSettingsWrite,
 } from "./intercept/settings";
+import { claudeSettingsFree } from "./intercept/settings-change";
+import { clientWriteRefusal } from "../features/kill-switches";
 
 export const CLAUDE_DESKTOP_MODES = ["first-party", "gateway"] as const;
 export type ClaudeDesktopMode = typeof CLAUDE_DESKTOP_MODES[number];
@@ -59,13 +40,6 @@ export interface ClaudeDesktopModeObservation {
   firstPartySettingsUnreadable?: boolean;
 }
 
-/**
- * Effective Desktop mode. An explicit `claudeCode.desktopMode` wins. Without one, what is on disk
- * decides for installs that predate the field: a selected owned gateway row or a persisted gateway
- * apply marker keeps `gateway`, owned first-party settings keep `first-party`. Everything else is
- * the gateway default. Pure: callers that decide an apply or a write pass
- * `observeClaudeDesktopMode(config)`.
- */
 export function resolveClaudeDesktopMode(
   config: DesktopModeConfig,
   observed: ClaudeDesktopModeObservation = {},
@@ -121,31 +95,24 @@ export interface DesktopFirstPartyTarget {
   env: ClaudeInterceptEnv;
 }
 
-function firstPartyTarget(
-  config: Pick<OcxConfig, "claudeCode" | "port">,
-  opencodexConfigDir: string,
-  authToken: string,
-): DesktopFirstPartyTarget {
-  const proxyPort = claudeInterceptProxyPort(config, config.port ?? 10100);
-  const caCertPath = claudeInterceptCaCertPath(opencodexConfigDir);
-  return { proxyPort, caCertPath, env: buildClaudeInterceptEnv(proxyPort, caCertPath, authToken) };
-}
-
 /** The settings env a first-party apply on this machine writes (CA and token are created on demand). */
 export function desktopFirstPartyTarget(
   config: Pick<OcxConfig, "claudeCode" | "port">,
   opencodexConfigDir = getConfigDir(),
 ): DesktopFirstPartyTarget {
-  return firstPartyTarget(config, opencodexConfigDir, ensureClaudeInterceptProxyToken(opencodexConfigDir));
+  const proxyPort = claudeInterceptProxyPort(config, config.port ?? 10100);
+  if (proxyPort === null) throw new RangeError("Set claudeCode.intercept.port to a valid TCP port.");
+  const caCertPath = claudeInterceptCaCertPath(opencodexConfigDir);
+  const authToken = ensureClaudeInterceptProxyToken(opencodexConfigDir);
+  return { proxyPort, caCertPath, env: buildClaudeInterceptEnv(proxyPort, caCertPath, authToken) };
 }
 
 export interface DesktopFirstPartyInspection {
-  /** False when the server will not run the intercept pair (client role, intercept disabled). */
+  /** False when the server cannot run the pair, including an unavailable default port. */
   interceptEnabled: boolean;
-  proxyPort: number;
+  proxyPort: number | null;
   caCertPath: string;
   settings: ClaudeInterceptSettingsState;
-  /** settings.json carries exactly the env the current config would write. */
   applied: boolean;
   /** Ours, but for an older port/config directory. Re-apply refreshes it. */
   stale: boolean;
@@ -154,7 +121,6 @@ export interface DesktopFirstPartyInspection {
 export interface DesktopFirstPartyOptions {
   opencodexConfigDir?: string;
   claudeConfigDir?: string;
-  /** Read-only projections cap settings bytes and validate the opened descriptor. */
   settingsReadLimit?: number;
 }
 
@@ -174,18 +140,23 @@ export function captureDesktopFirstPartyRollback(
 export function inspectDesktopFirstParty(
   config: Pick<OcxConfig, "claudeCode" | "port" | "runtimeRole" | "client">,
   options: DesktopFirstPartyOptions = {},
+  boundProxyPort: number | null = null,
 ): DesktopFirstPartyInspection {
   const opencodexConfigDir = options.opencodexConfigDir ?? getConfigDir();
-  // Inspection is read-only: a missing token means no apply or runtime start produced one,
-  // so an owned env can never match the empty credential — it classifies stale, and a real
-  // apply is what refreshes it.
-  const target = firstPartyTarget(config, opencodexConfigDir, readClaudeInterceptProxyToken(opencodexConfigDir) ?? "");
-  const settings = inspectClaudeInterceptSettings(target.env, options.claudeConfigDir,
+  // Only status readers can supply a live listener. Never infer a target from settings.json.
+  const proxyPort = claudeInterceptProxyPort(config, config.port ?? 10100) ?? boundProxyPort;
+  const caCertPath = claudeInterceptCaCertPath(opencodexConfigDir);
+  const token = proxyPort === null ? null : readClaudeInterceptProxyToken(opencodexConfigDir);
+  // Without a target, still recognize an owned env as stale so it can be removed.
+  const expected = proxyPort === null || token === null
+    ? { HTTPS_PROXY: null, NODE_EXTRA_CA_CERTS: caCertPath }
+    : buildClaudeInterceptEnv(proxyPort, caCertPath, token);
+  const settings = inspectClaudeInterceptSettings(expected, options.claudeConfigDir,
     { maxBytes: options.settingsReadLimit });
   return {
-    interceptEnabled: claudeInterceptEnabled(config),
-    proxyPort: target.proxyPort,
-    caCertPath: target.caCertPath,
+    interceptEnabled: claudeInterceptConfigured(config) && proxyPort !== null,
+    proxyPort,
+    caCertPath,
     settings,
     applied: settings.kind === "applied",
     stale: settings.kind === "stale",
@@ -236,11 +207,12 @@ function secretFailureCause(error: unknown): InterceptSecretDiagnostic["cause"] 
 }
 export type DesktopFirstPartyApplyResult =
   | { ok: true; changed: boolean; path: string; env: ClaudeInterceptEnv; proxyPort: number }
-  | { ok: false; reason: "intercept_disabled" | "ca_unavailable" | "unreadable" | "foreign_env"; path: string; diagnostic?: InterceptSecretDiagnostic };
+  | { ok: false; reason: "intercept_disabled" | "ca_unavailable" | "busy" | "unreadable" | "foreign_env" | "client_writers_disabled"; path: string; diagnostic?: InterceptSecretDiagnostic };
 
-/** Async apply/reconcile boundaries translate admission timeout into the existing refusal. */
+/** Async apply/reconcile boundaries wait for another writer of Claude's settings, and translate admission timeout into the existing refusal. */
 export async function withFirstPartySecretsSettled<T>(configDir: string, prepare: () => T):
   Promise<T | Extract<DesktopFirstPartyApplyResult, { ok: false }>> {
+  await claudeSettingsFree(claudeConfigDir());
   try { return await withConfigDirHardeningSettled(configDir, prepare); }
   catch (error) {
     if (!(error instanceof WindowsSecretAclSettleTimeoutError)) throw error;
@@ -255,6 +227,7 @@ export async function withFirstPartySecretsSettled<T>(configDir: string, prepare
  * "rollback did not complete" response instead of escaping into a generic error path.
  */
 export async function rollbackDesktopFirstPartySettled(configDir: string, rollback: () => boolean): Promise<boolean> {
+  await claudeSettingsFree(claudeConfigDir());
   try { return await withConfigDirHardeningSettled(configDir, rollback); }
   catch (error) {
     if (!(error instanceof WindowsSecretAclSettleTimeoutError)) throw error;
@@ -262,14 +235,11 @@ export async function rollbackDesktopFirstPartySettled(configDir: string, rollba
   }
 }
 
-/**
- * Write the first-party env into Claude Code's settings. Creates the local CA first so the
- * path we point `NODE_EXTRA_CA_CERTS` at exists before Claude Code ever reads it.
- */
 export function applyDesktopFirstParty(
   config: Pick<OcxConfig, "claudeCode" | "port" | "runtimeRole" | "client">,
   options: DesktopFirstPartyOptions = {},
 ): DesktopFirstPartyApplyResult {
+  if (clientWriteRefusal() !== null) return { ok: false, reason: "client_writers_disabled", path: "" };
   const opencodexConfigDir = options.opencodexConfigDir ?? getConfigDir();
   if (!claudeInterceptEnabled(config)) return { ok: false, reason: "intercept_disabled", path: "" };
   let target: DesktopFirstPartyTarget;
@@ -283,6 +253,8 @@ export function applyDesktopFirstParty(
     console.warn(`[claude-intercept] secret preparation failed: stage=${diagnostic.stage} cause=${diagnostic.cause}`);
     return { ok: false, reason: "ca_unavailable", path: claudeInterceptCaCertPath(opencodexConfigDir), diagnostic };
   }
+  // Again, because creating the certificate can take a while.
+  if (clientWriteRefusal() !== null) return { ok: false, reason: "client_writers_disabled", path: "" };
   const written = applyClaudeInterceptSettings(target.env, options.claudeConfigDir);
   if (!written.ok) return { ok: false, reason: written.reason, path: written.path };
   return { ok: true, changed: written.changed, path: written.path, env: target.env, proxyPort: target.proxyPort };
@@ -313,6 +285,7 @@ export async function removeDesktopFirstPartySettled(
   remove: typeof removeDesktopFirstParty = removeDesktopFirstParty,
 ): Promise<ReturnType<typeof removeDesktopFirstParty>> {
   const dir = options.claudeConfigDir ?? claudeConfigDir();
+  await claudeSettingsFree(dir);
   try { return await withConfigDirHardeningSettled(dir, () => remove(readConfig(), options)); }
   catch { return { ok: false, reason: "unreadable", path: join(dir, "settings.json") }; }
 }

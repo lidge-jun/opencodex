@@ -325,12 +325,13 @@ impl HostConfig {
             }
             // P1-H7 & CR#23 (CWE-319): Fail closed on unsupported baseUrl schemes and
             // refuse cleartext HTTP with bearer credentials to non-loopback hosts.
-            let parsed_url = crate::upstream_http::build_responses_url(&p.base_url).map_err(|err| {
-                io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    format!("unsupported in ocx-host M1: provider '{id}' baseUrl: {err}"),
-                )
-            })?;
+            let parsed_url =
+                crate::upstream_http::build_responses_url(&p.base_url).map_err(|err| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        format!("unsupported in ocx-host M1: provider '{id}' baseUrl: {err}"),
+                    )
+                })?;
             let has_key = p.api_key.as_deref().is_some_and(|k| !k.trim().is_empty());
             if has_key && crate::security::resolve_loopback_bind_ip(&parsed_url.host).is_err() {
                 return Err(io::Error::new(
@@ -520,6 +521,26 @@ impl HostConfig {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Read the operator's token override at startup"
+)]
+pub fn admin_token_from_env() -> Option<String> {
+    env::var("OPENCODEX_ADMIN_AUTH_TOKEN").ok()
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Read the configured relay timeout"
+)]
+pub(crate) fn sse_idle_timeout_from_env() -> Option<String> {
+    env::var("OCX_SSE_IDLE_TIMEOUT_MS").ok()
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Resolve the host's configured home directory"
+)]
 pub fn resolve_opencodex_home() -> PathBuf {
     let env_ocx = env::var("OPENCODEX_HOME").ok();
     let env_home = env::var("HOME").ok();

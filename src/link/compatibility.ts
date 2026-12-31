@@ -12,7 +12,7 @@ import { LINK_RELAY_AUTH_VERSION } from "./relay-auth";
 import { LINK_PEER_REPORT_VERSION, type LinkPeerEntry } from "./peer-report";
 import { LINK_REQUEST_ZSTD_FEATURE } from "./request-compression";
 
-export interface LinkProtocolRelease {
+interface LinkProtocolRelease {
   /** The peer feature id, as `GET /readyz` lists it. */
   readonly id: string;
   /** First release that speaks it on both sides of a link. */
@@ -37,14 +37,19 @@ export const LINK_PROTOCOL_RELEASES: readonly LinkProtocolRelease[] = [
  * a Home that predates one counts every feature it does not serve as used and would tell the owner
  * to upgrade it, and a Home never counts one against itself.
  */
-export const LINK_OPTIONAL_CHILD_FEATURES: ReadonlySet<string> = new Set([LINK_REQUEST_ZSTD_FEATURE]);
+const LINK_OPTIONAL_CHILD_FEATURES: ReadonlySet<string> = new Set([LINK_REQUEST_ZSTD_FEATURE]);
+
+const LEGACY_CHILD_FEATURES = new Set([
+  "quota-pool/1", "fallback-policy/1", "link-management-relay", "served-by-header", "relay-auth/2", LINK_PEER_REPORT_FEATURE,
+]);
 
 /** The feature ids a Child reports on the relay challenge. */
 export function linkChildReportFeatures(features: readonly string[]): string[] {
-  return features.filter(id => !LINK_OPTIONAL_CHILD_FEATURES.has(id));
+  // Keep the v2 report stable even if a future build adds optional IDs to its registry.
+  return features.filter(id => LEGACY_CHILD_FEATURES.has(id) && !LINK_OPTIONAL_CHILD_FEATURES.has(id));
 }
 
-export type LinkCompatibilityVerdict = "compatible" | "degraded" | "incompatible" | "unknown";
+type LinkCompatibilityVerdict = "compatible" | "degraded" | "incompatible" | "unknown";
 
 export interface LinkLocalPeer {
   version: string;

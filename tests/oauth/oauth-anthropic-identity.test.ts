@@ -1,8 +1,11 @@
+import { listCredentialRecords } from "../../src/oauth/credential-protocol/wal";
+import { refreshRecordState, refreshTokenRetired, writeOlderRefreshIntent } from "../helpers/credential-records";
+import { refreshAccessToken } from "../helpers/refresh-stored-account";
 import * as localTokens from "../../src/oauth/local-token-detect";
 import * as storeModule from "../../src/oauth/store";
 import { createHash } from "node:crypto";
-import { getLoginStatus, OAUTH_PROVIDERS, refreshAnthropicAccountWithLock } from "../../src/oauth";
-import { AnthropicTokenError, loginAnthropic, refreshAnthropicToken } from "../../src/oauth/anthropic";
+import { getLoginStatus, OAUTH_PROVIDERS, } from "../../src/oauth";
+import { loginAnthropic, refreshAnthropicToken } from "../../src/oauth/anthropic";
 import { anthropicOrganization, resolveAnthropicAccountIdentity } from "../../src/oauth/anthropic-identity";
 import { captureOAuthAccountSelection, loadAuthStore, mutateStore, oauthMutationTailSnapshot, removeAccount, saveAccountCredential, setAccountPaused, setActiveAccount } from "../../src/oauth/store";
 import type { OAuthCredentials } from "../../src/oauth/types";
@@ -11,7 +14,7 @@ import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getValidAccessToken, OAuthTokenRefreshStaleError } from "../../src/oauth";
-import { credentialGeneration, getAccountCredential, getAccountSet, readOAuthRefreshIntent, saveCredential, writeOAuthRefreshIntent } from "../../src/oauth/store";
+import { credentialGeneration, getAccountCredential, getAccountSet, readOAuthRefreshIntent, saveCredential } from "../../src/oauth/store";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { OAuthReauthIdentityMismatchError, runLogin } from "../../src/oauth";
 import { mergeAnthropicIdentity } from "../../src/oauth/anthropic-identity";
@@ -52,7 +55,7 @@ test("unknown fully rotated Claude pair preserves row and pending intent without
   await saveCredential("anthropic", { access: "synthetic-old", refresh: "synthetic-consumed", expires: 1, source: "local-cli" });
   const id = getAccountSet("anthropic")!.activeAccountId;
   const stored = getAccountCredential("anthropic", id)!;
-  const intent = writeOAuthRefreshIntent("anthropic", id, credentialGeneration(stored));
+  const intent = writeOlderRefreshIntent("anthropic", id, credentialGeneration(stored));
   disk();
   let posts = 0;
   globalThis.fetch = (async (_url, init) => {
@@ -143,13 +146,13 @@ test("private binding roundtrips, stays out of summaries and stale binding is dr
 for (const bound of [true, false]) {
   test(`full rotation adopts same account with ${bound ? "stored" : "fresh old-bearer"} proof`, async () => {
     const { id, credential } = await seed(bound);
-    const intent = writeOAuthRefreshIntent("anthropic", id, credentialGeneration(credential));
+    const intent = writeOlderRefreshIntent("anthropic", id, credentialGeneration(credential));
     const selection = captureOAuthAccountSelection("anthropic");
     disk();
     const observed: string[] = [];
-    const result = await refreshAnthropicAccountWithLock("anthropic", id, noRefresh, credential, {
+    const result = await refreshAccessToken("anthropic", id, noRefresh, credential, {
       resolveIdentity: async access => { observed.push(access); return proof(access); },
-      afterPrePersistRead: () => { expect(readOAuthRefreshIntent("anthropic", id)).toEqual(intent); },
+      beforeAdoptionPersist: () => { expect(readOAuthRefreshIntent("anthropic", id)).toEqual(intent); },
     });
     expect(result).toBe("synthetic-other");
     expect(observed.sort()).toEqual(bound ? ["synthetic-other"] : ["synthetic-old", "synthetic-other"]);
@@ -159,20 +162,21 @@ for (const bound of [true, false]) {
   });
 }
 
-test("different UUID with same organization, email and path cannot replace or clear intent", async () => {
+test("different UUID with same organization, email and path cannot replace the login or revive its token", async () => {
   const { id, credential } = await seed();
-  const intent = writeOAuthRefreshIntent("anthropic", id, credentialGeneration(credential));
+  writeOlderRefreshIntent("anthropic", id, credentialGeneration(credential));
   disk(); profiles("synthetic-account-b");
   await expect(getValidAccessToken("anthropic")).rejects.toThrow();
   expect(getAccountCredential("anthropic", id)).toEqual(credential);
-  expect(readOAuthRefreshIntent("anthropic", id)).toEqual(intent);
-  expect(getAccountSet("anthropic")!.accounts[0]!.needsReauth).toBeUndefined();
+  // The older release did not learn the outcome, so the token is on the list and a login is requested.
+  expect(refreshTokenRetired("anthropic", credential.refresh)).toBe(true);
+  expect(getAccountSet("anthropic")!.accounts[0]!.needsReauth).toBe(true);
 });
 
 test("verified different CLI account may refresh its own stored grant without pending intent", async () => {
   const { id, credential } = await seed(); disk(); profiles("synthetic-account-b");
   const calls: string[] = [];
-  expect(await refreshAnthropicAccountWithLock("anthropic", id, { ...noRefresh, refresh: async rt => {
+  expect(await refreshAccessToken("anthropic", id, { ...noRefresh, refresh: async rt => {
     calls.push(rt); return { access: "synthetic-fresh", refresh: "synthetic-fresh-rt", expires: Date.now() + 3600_000 };
   } }, credential)).toBe("synthetic-fresh");
   expect(calls).toEqual(["synthetic-consumed"]);
@@ -183,7 +187,7 @@ for (const shared of ["access", "refresh"] as const) {
   test(`shared ${shared} preserves metadata without minting stale bearer proof`, async () => {
     const { id, credential } = await seed();
     disk(shared === "access" ? credential.access : "synthetic-other", shared === "refresh" ? credential.refresh : "synthetic-other-rt");
-    expect(await refreshAnthropicAccountWithLock("anthropic", id, noRefresh, credential)).toBe(shared === "access" ? credential.access : "synthetic-other");
+    expect(await refreshAccessToken("anthropic", id, noRefresh, credential)).toBe(shared === "access" ? credential.access : "synthetic-other");
     expect(getAccountCredential("anthropic", id)!.anthropicIdentity).toEqual(shared === "access" ? proof(credential.access) : undefined);
   });
 }
@@ -191,9 +195,9 @@ for (const shared of ["access", "refresh"] as const) {
 for (const change of ["replacement", "login", "identity", "disk", "removal", "pause", "selection"] as const) {
   test(`identity await cannot commit after ${change}`, async () => {
     const { id, credential } = await seed(); disk();
-    const intent = writeOAuthRefreshIntent("anthropic", id, credentialGeneration(credential));
+    const intent = writeOlderRefreshIntent("anthropic", id, credentialGeneration(credential));
     const started = deferred(), release = deferred();
-    const operation = refreshAnthropicAccountWithLock("anthropic", id, noRefresh, credential, {
+    const operation = refreshAccessToken("anthropic", id, noRefresh, credential, {
       resolveIdentity: async access => { started.resolve(); await release.promise; return proof(access); },
     });
     await started.promise;
@@ -215,9 +219,9 @@ for (const change of ["replacement", "login", "identity", "disk", "removal", "pa
 
 test("persistence failure retains intent and old row after verified observation", async () => {
   const { id, credential } = await seed(); disk(); profiles();
-  const intent = writeOAuthRefreshIntent("anthropic", id, credentialGeneration(credential));
-  await expect(refreshAnthropicAccountWithLock("anthropic", id, noRefresh, credential, {
-    afterPrePersistRead: () => { throw new Error("synthetic persistence failure"); },
+  const intent = writeOlderRefreshIntent("anthropic", id, credentialGeneration(credential));
+  await expect(refreshAccessToken("anthropic", id, noRefresh, credential, {
+    beforeAdoptionPersist: () => { throw new Error("synthetic persistence failure"); },
   })).rejects.toThrow("synthetic persistence failure");
   expect(getAccountCredential("anthropic", id)).toEqual(credential);
   expect(readOAuthRefreshIntent("anthropic", id)).toEqual(intent);
@@ -231,12 +235,15 @@ test("authenticated token response binds the returned bearer", async () => {
 
 test("conflicting authenticated refresh proof fails with durable replay guard", async () => {
   const { id, credential } = await seed();
-  await expect(refreshAnthropicAccountWithLock("anthropic", id, { ...noRefresh, refresh: async () => ({
-    access: "synthetic-other", refresh: "synthetic-other-rt", expires: Date.now() + 3600_000,
-    anthropicIdentity: proof("synthetic-other", "synthetic-account-b"),
-  }) }, credential)).rejects.toThrow("identity changed");
+  await expect(refreshAccessToken("anthropic", id, { ...noRefresh, refresh: async (_token, _signal, _credential, _account, onRotated) => {
+    await onRotated!("synthetic-other-rt");
+    return { access: "synthetic-other", refresh: "synthetic-other-rt", expires: Date.now() + 3600_000,
+      anthropicIdentity: proof("synthetic-other", "synthetic-account-b") };
+  } }, credential)).rejects.toThrow("ocx login anthropic");
   expect(getAccountCredential("anthropic", id)).toEqual(credential);
-  expect(readOAuthRefreshIntent("anthropic", id)).toBeDefined();
+  expect(getAccountSet("anthropic")!.accounts.find(account => account.id === id)!.needsReauth).toBe(true);
+  expect(refreshRecordState("anthropic", credential.refresh)).toBe("unknown");
+  expect(listCredentialRecords()).toMatchObject([{ record: { next: { refresh: "synthetic-other-rt" } } }]);
 });
 
 test("explicit import preserves unrelated identityless slot and enriches only a continuous slot", async () => {
@@ -270,13 +277,13 @@ test("explicit import enriches legacy shared-token slot without changing its id 
 for (const mutation of ["login", "identity", "pause", "disk"] as const) {
   test(`serialized adoption guard catches queued ${mutation} after the profile recheck`, async () => {
     const { id, credential } = await seed(); disk();
-    const intent = writeOAuthRefreshIntent("anthropic", id, credentialGeneration(credential));
+    const intent = writeOlderRefreshIntent("anthropic", id, credentialGeneration(credential));
     const observed = deferred(), finishProfile = deferred(), writerEntered = deferred(), finishWriter = deferred(), mergeEntered = deferred();
     const originalMerge = storeModule.mergeAccountCredential;
     const mergeSpy = spyOn(storeModule, "mergeAccountCredential").mockImplementation((...args) => {
       mergeEntered.resolve(); return originalMerge(...args);
     });
-    const operation = refreshAnthropicAccountWithLock("anthropic", id, noRefresh, credential, {
+    const operation = refreshAccessToken("anthropic", id, noRefresh, credential, {
       resolveIdentity: async access => { observed.resolve(); await finishProfile.promise; return proof(access); },
     });
     await observed.promise;
@@ -306,7 +313,7 @@ for (const mutation of ["login", "identity", "pause", "disk"] as const) {
 for (const reread of ["unavailable", "rotated"] as const) {
   test(`adoption fails closed when the CLI re-read just before persistence is ${reread}`, async () => {
     const { id, credential } = await seed(); disk();
-    const intent = writeOAuthRefreshIntent("anthropic", id, credentialGeneration(credential));
+    const intent = writeOlderRefreshIntent("anthropic", id, credentialGeneration(credential));
     const originalDetect = localTokens.detectClaudeCodeTokenAsync;
     let reads = 0;
     const detect = spyOn(localTokens, "detectClaudeCodeTokenAsync").mockImplementation(async () => {
@@ -318,7 +325,7 @@ for (const reread of ["unavailable", "rotated"] as const) {
     });
     const before = getAccountSet("anthropic");
     try {
-      await expect(refreshAnthropicAccountWithLock("anthropic", id, noRefresh, credential, {
+      await expect(refreshAccessToken("anthropic", id, noRefresh, credential, {
         resolveIdentity: async access => proof(access),
       })).rejects.toBeInstanceOf(OAuthTokenRefreshStaleError);
       expect(reads).toBe(2);
@@ -340,7 +347,7 @@ test("unavailable profile import remains identityless and cannot overwrite an un
 test("both bearer observations start together and mismatched bearer hashes are never trusted", async () => {
   const { id, credential } = await seed(false); disk();
   const both = deferred(); const calls: string[] = [];
-  await expect(refreshAnthropicAccountWithLock("anthropic", id, noRefresh, credential, {
+  await expect(refreshAccessToken("anthropic", id, noRefresh, credential, {
     resolveIdentity: async access => {
       calls.push(access); if (calls.length === 2) both.resolve();
       await both.promise;
@@ -385,7 +392,7 @@ test("unverified matching account metadata cannot stand in for the old bearer pr
   await saveAccountCredential("anthropic", id, { ...credential, accountId: "synthetic-account-a", email: "shared@example.test" });
   disk();
   const stored = getAccountCredential("anthropic", id)!;
-  await expect(refreshAnthropicAccountWithLock("anthropic", id, noRefresh, stored, {
+  await expect(refreshAccessToken("anthropic", id, noRefresh, stored, {
     resolveIdentity: async access => access === stored.access ? undefined : proof(access),
   })).rejects.toThrow();
   expect(getAccountCredential("anthropic", id)).toEqual(stored);
@@ -396,7 +403,7 @@ test("unverified matching account metadata cannot stand in for the old bearer pr
 for (const mutation of ["relogin", "metadata", "health", "removal"] as const) {
   test(`initial account snapshot cannot adopt across concurrent ${mutation}`, async () => {
     const { id, credential } = await seed(); disk();
-    const intent = writeOAuthRefreshIntent("anthropic", id, credentialGeneration(credential));
+    const intent = writeOlderRefreshIntent("anthropic", id, credentialGeneration(credential));
     const originalGet = storeModule.getAccountSet;
     let injected = false;
     let expected: ReturnType<typeof originalGet>;
@@ -421,7 +428,7 @@ for (const mutation of ["relogin", "metadata", "health", "removal"] as const) {
       return snapshot;
     });
     try {
-      await expect(refreshAnthropicAccountWithLock("anthropic", id, noRefresh, credential, {
+      await expect(refreshAccessToken("anthropic", id, noRefresh, credential, {
         resolveIdentity: async access => proof(access),
       })).rejects.toBeInstanceOf(OAuthTokenRefreshStaleError);
       expect(injected).toBe(true);
@@ -432,110 +439,42 @@ for (const mutation of ["relogin", "metadata", "health", "removal"] as const) {
 }
 
 
-for (const cleanup of ["definitive-rejection", "pre-dispatch"] as const) {
-  for (const persistent of [false, true]) {
-    test(`different CLI account resumes ${cleanup} cleanup with ${persistent ? "persistent" : "temporary"} I/O failure`, async () => {
-      const { id, credential } = await seed();
-      const observed = async (access: string) => proof(access,
-        access === credential.access ? "synthetic-account-a" : "synthetic-account-b");
-      if (cleanup === "definitive-rejection") disk();
-      const rejected = cleanup === "definitive-rejection"
-        ? new AnthropicTokenError("synthetic rejection", 503, undefined) : new Error("synthetic pre-dispatch abort");
-      const controller = new AbortController();
-      if (cleanup === "pre-dispatch") controller.abort(rejected);
-      const realClear = storeModule.clearOAuthRefreshIntentIfMatch;
-      let clears = 0;
-      const clear = spyOn(storeModule, "clearOAuthRefreshIntentIfMatch").mockImplementation((...args) => {
-        clears++;
-        if (persistent || clears === 1) throw new Error("synthetic intent unlink failure");
-        return realClear(...args);
-      });
-      const warn = spyOn(console, "warn").mockImplementation(() => {});
-      const refreshTokens: string[] = [];
-      try {
-        await expect(refreshAnthropicAccountWithLock("anthropic", id, {
-          ...OAUTH_PROVIDERS.anthropic!, refresh: async token => { refreshTokens.push(token); throw rejected; },
-        }, credential, { signal: controller.signal, resolveIdentity: observed })).rejects.toBe(rejected);
-        const pending = readOAuthRefreshIntent("anthropic", id)!;
-        expect(pending.cleanupPending).toBe(cleanup);
-        expect(clears).toBe(1);
-        disk();
-        const retry = refreshAnthropicAccountWithLock("anthropic", id, {
-          ...OAUTH_PROVIDERS.anthropic!, refresh: async token => {
-            expect(clears).toBe(2);
-            expect(readOAuthRefreshIntent("anthropic", id)?.cleanupPending).toBeUndefined();
-            expect(readOAuthRefreshIntent("anthropic", id)?.attemptId).not.toBe(pending.attemptId);
-            refreshTokens.push(token);
-            return { access: "synthetic-a-refreshed", refresh: "synthetic-a-refresh", expires: Date.now() + 3600_000 };
-          },
-        }, credential, { resolveIdentity: observed });
-        if (persistent) {
-          await expect(retry).rejects.toMatchObject({ operation: "resume-cleanup", code: "OAUTH_REFRESH_INTENT_IO" });
-          expect(clears).toBe(2);
-          expect(getAccountCredential("anthropic", id)).toEqual(credential);
-          expect(readOAuthRefreshIntent("anthropic", id)).toEqual(pending);
-          expect(refreshTokens).toEqual(cleanup === "definitive-rejection" ? [credential.refresh] : []);
-        } else {
-          await expect(retry).resolves.toBe("synthetic-a-refreshed");
-          expect(refreshTokens).toEqual(cleanup === "definitive-rejection"
-            ? [credential.refresh, credential.refresh] : [credential.refresh]);
-          expect(readOAuthRefreshIntent("anthropic", id)).toBeUndefined();
-          expect(getAccountCredential("anthropic", id)?.access).toBe("synthetic-a-refreshed");
-        }
-        expect(getAccountSet("anthropic")!.accounts[0]!.needsReauth).toBeUndefined();
-      } finally { clear.mockRestore(); warn.mockRestore(); }
-    });
-  }
-}
+test("a damaged intent file blocks the stored token and not the one that replaces it", async () => {
+  const { id, credential } = await seed();
+  const path = storeModule.getAuthRefreshIntentPath("anthropic", id);
+  writeFileSync(path, "synthetic malformed intent");
+  disk();
+  const differs = async (access: string) => proof(access, access === credential.access ? "synthetic-account-a" : "synthetic-account-b");
+  await expect(refreshAccessToken("anthropic", id, noRefresh, credential, { resolveIdentity: differs })).rejects.toThrow();
+  expect(refreshTokenRetired("anthropic", credential.refresh)).toBe(true);
+  expect(getAccountCredential("anthropic", id)).toEqual(credential);
 
-test("different CLI account never clears or replays an uncertain refresh intent", async () => {
-  const { id, credential } = await seed(); disk();
-  writeFileSync(storeModule.getAuthRefreshIntentPath("anthropic", id), "synthetic malformed intent");
-  const pending = readOAuthRefreshIntent("anthropic", id);
-  expect(pending?.uncertain).toBe(true);
-  const clear = spyOn(storeModule, "clearOAuthRefreshIntentIfMatch");
-  try {
-    await expect(refreshAnthropicAccountWithLock("anthropic", id, noRefresh, credential, {
-      resolveIdentity: async access => proof(access, access === credential.access ? "synthetic-account-a" : "synthetic-account-b"),
-    })).rejects.toThrow();
-    expect(clear).not.toHaveBeenCalled();
-    expect(getAccountCredential("anthropic", id)).toEqual(credential);
-    expect(readOAuthRefreshIntent("anthropic", id)).toEqual(pending);
-  } finally { clear.mockRestore(); }
+  writeFileSync(path, "synthetic malformed intent");
+  await expect(refreshAccessToken("anthropic", id, noRefresh, credential, { resolveIdentity: async access => proof(access) }))
+    .resolves.toBe("synthetic-other");
+  expect(readOAuthRefreshIntent("anthropic", id)).toBeUndefined();
+  const adopted = getAccountCredential("anthropic", id)!;
+  disk("synthetic-account-b-access", "synthetic-account-b-refresh");
+  const sent: string[] = [];
+  await expect(refreshAccessToken("anthropic", id, { ...noRefresh, refresh: async token => {
+    sent.push(token);
+    return { access: "synthetic-a-fresh", refresh: "synthetic-a-fresh-refresh", expires: Date.now() + 3600_000 };
+  } }, adopted, { resolveIdentity: async access => proof(access, "synthetic-account-b") })).resolves.toBe("synthetic-a-fresh");
+  expect(sent).toEqual([adopted.refresh]);
+  expect(getAccountSet("anthropic")!.accounts[0]!.needsReauth).toBeUndefined();
 });
 
-
-test("different CLI account can clear an obsolete intent after durable same-account adoption", async () => {
+test.each(["an intent for the new token", "a refresh by an older version"])("an adoption leaves %s alone", async kept => {
   const { id, credential } = await seed(); disk();
-  const pending = writeOAuthRefreshIntent("anthropic", id, credentialGeneration(credential));
-  const realClear = storeModule.clearOAuthRefreshIntentIfMatch;
-  let clears = 0;
-  const clear = spyOn(storeModule, "clearOAuthRefreshIntentIfMatch").mockImplementation((...args) => {
-    if (++clears === 1) throw new Error("synthetic post-adoption unlink failure");
-    return realClear(...args);
-  });
-  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  const generation = kept.startsWith("an intent") ? "f".repeat(64) : credentialGeneration(credential);
+  const intent = writeOlderRefreshIntent("anthropic", id, generation);
+  if (!kept.startsWith("an intent")) writeFileSync(storeModule.getAuthRefreshIntentLockPath("anthropic", id), JSON.stringify({ version: 1, ownerId: "older", pid: process.pid, createdAt: Date.now() }) + "\n");
+  const warnings = spyOn(console, "warn").mockImplementation(() => {});
   try {
-    await expect(refreshAnthropicAccountWithLock("anthropic", id, noRefresh, credential, {
-      resolveIdentity: async access => proof(access),
-    })).resolves.toBe("synthetic-other");
-    const adopted = getAccountCredential("anthropic", id)!;
-    expect(readOAuthRefreshIntent("anthropic", id)).toEqual(pending);
-    expect(credentialGeneration(adopted)).not.toBe(pending.generation);
-    disk("synthetic-account-b-access", "synthetic-account-b-refresh");
-    const sent: string[] = [];
-    await expect(refreshAnthropicAccountWithLock("anthropic", id, {
-      ...OAUTH_PROVIDERS.anthropic!, refresh: async token => {
-        sent.push(token);
-        return { access: "synthetic-a-fresh", refresh: "synthetic-a-fresh-refresh", expires: Date.now() + 3600_000 };
-      },
-    }, adopted, { resolveIdentity: async access => proof(access, "synthetic-account-b") })).resolves.toBe("synthetic-a-fresh");
-    expect(sent).toEqual([adopted.refresh]);
-    expect(readOAuthRefreshIntent("anthropic", id)).toBeUndefined();
-    expect(getAccountSet("anthropic")!.accounts[0]!.needsReauth).toBeUndefined();
-  } finally { clear.mockRestore(); warn.mockRestore(); }
+    await expect(refreshAccessToken("anthropic", id, noRefresh, credential, { resolveIdentity: async access => proof(access) })).resolves.toBe("synthetic-other");
+  } finally { warnings.mockRestore(); }
+  expect(readOAuthRefreshIntent("anthropic", id)).toEqual(intent);
 });
-
 
 test("adoption reads the CLI generation only at observation and inside persistence", async () => {
   const { id, credential } = await seed(); disk();
@@ -547,9 +486,9 @@ test("adoption reads the CLI generation only at observation and inside persisten
     return originalDetect();
   });
   try {
-    await expect(refreshAnthropicAccountWithLock("anthropic", id, noRefresh, credential, {
+    await expect(refreshAccessToken("anthropic", id, noRefresh, credential, {
       resolveIdentity: async access => proof(access),
-      afterPrePersistRead: () => { insidePersistence = true; },
+      beforeAdoptionPersist: () => { insidePersistence = true; },
     })).resolves.toBe("synthetic-other");
     expect(reads).toEqual([false, true]);
   } finally { detect.mockRestore(); }
@@ -619,7 +558,6 @@ test("a row saved without an organization is observed by its own bearer before a
   await saveCredential("anthropic", orgCredential("synthetic-org-b", ORG_B));
   expect(asked).toEqual(["synthetic-legacy"]);
   expect(anthropicRows()).toHaveLength(2);
-  // Observation decides the slot only; the legacy row itself is not rewritten.
   expect(getAccountCredential("anthropic", legacy.id)).toEqual(legacy.credential);
   await saveCredential("anthropic", orgCredential("synthetic-org-a", ORG_A));
   expect(anthropicRows()).toHaveLength(2);
@@ -803,7 +741,7 @@ test("own-grant refresh without account proof keeps the organization as the new 
   globalThis.fetch = (async (_url, init) => init?.method === "POST"
     ? Response.json({ access_token: "synthetic-fresh", refresh_token: "synthetic-fresh-refresh", expires_in: 3600 })
     : new Response(null, { status: 503 })) as typeof fetch;
-  await expect(refreshAnthropicAccountWithLock("anthropic", id, OAUTH_PROVIDERS.anthropic!, previous))
+  await expect(refreshAccessToken("anthropic", id, OAUTH_PROVIDERS.anthropic!, previous))
     .resolves.toBe("synthetic-fresh");
   const rotated = getAccountCredential("anthropic", id)!;
   expect(rotated).toMatchObject({ refresh: "synthetic-fresh-refresh", accountId: previous.accountId });
@@ -1042,14 +980,14 @@ test("automatic full rotation of an unknown organization in a multi-slot account
   orgProfiles({ "synthetic-legacy": ORG_A });
   await saveCredential("anthropic", orgCredential("synthetic-org-b", ORG_B));
   const before = anthropicRows();
-  const intent = writeOAuthRefreshIntent("anthropic", legacy.id, credentialGeneration(legacy.credential));
+  const intent = writeOlderRefreshIntent("anthropic", legacy.id, credentialGeneration(legacy.credential));
   disk();
-  await expect(refreshAnthropicAccountWithLock("anthropic", legacy.id, noRefresh, legacy.credential, {
+  await expect(refreshAccessToken("anthropic", legacy.id, noRefresh, legacy.credential, {
     resolveIdentity: async access => ({ ...proof(access), ...(access === "synthetic-other" ? { organizationUuid: ORG_B } : {}) }),
   })).rejects.toThrow();
   expect(anthropicRows()).toEqual(before);
   expect(readOAuthRefreshIntent("anthropic", legacy.id)).toEqual(intent);
-  await expect(refreshAnthropicAccountWithLock("anthropic", legacy.id, noRefresh, legacy.credential, {
+  await expect(refreshAccessToken("anthropic", legacy.id, noRefresh, legacy.credential, {
     resolveIdentity: async access => ({ ...proof(access), organizationUuid: ORG_A }),
   })).resolves.toBe("synthetic-other");
   expect(anthropicRows().find(row => row.id !== legacy.id)).toEqual(before.find(row => row.id !== legacy.id));
@@ -1064,7 +1002,7 @@ test("automatic adoption rechecks a sibling's organization inside the writer", a
   const started = deferred();
   const proceed = deferred();
   disk();
-  const adoption = refreshAnthropicAccountWithLock("anthropic", target.id, noRefresh, target.credential, {
+  const adoption = refreshAccessToken("anthropic", target.id, noRefresh, target.credential, {
     resolveIdentity: async access => {
       started.resolve();
       await proceed.promise;
@@ -1102,10 +1040,10 @@ test("automatic full rotation respects organization ownership across both Anthro
   await saveCredential("anthropic2", orgCredential("synthetic-pool-2", ORG_B));
   const target = anthropicRows()[0]!;
   const sibling = getAccountSet("anthropic2")!;
-  const intent = writeOAuthRefreshIntent("anthropic", target.id, credentialGeneration(target.credential));
+  const intent = writeOlderRefreshIntent("anthropic", target.id, credentialGeneration(target.credential));
   disk();
   const adopt = (oldOrganization: string | undefined, newOrganization: string) =>
-    refreshAnthropicAccountWithLock("anthropic", target.id, noRefresh, target.credential, {
+    refreshAccessToken("anthropic", target.id, noRefresh, target.credential, {
       resolveIdentity: async access => ({ ...proof(access), organizationUuid: access === target.credential.access
         ? oldOrganization : newOrganization }),
     });
@@ -1125,9 +1063,9 @@ test("automatic full rotation refuses a same-account row of unknown organization
   await saveCredential("anthropic2", orgCredential("synthetic-pool-2"));
   const target = anthropicRows()[0]!;
   const sibling = getAccountSet("anthropic2")!;
-  const intent = writeOAuthRefreshIntent("anthropic", target.id, credentialGeneration(target.credential));
+  const intent = writeOlderRefreshIntent("anthropic", target.id, credentialGeneration(target.credential));
   disk();
-  await expect(refreshAnthropicAccountWithLock("anthropic", target.id, noRefresh, target.credential, {
+  await expect(refreshAccessToken("anthropic", target.id, noRefresh, target.credential, {
     resolveIdentity: async access => ({ ...proof(access), organizationUuid: ORG_A }),
   })).rejects.toBeInstanceOf(OAuthTokenRefreshStaleError);
   expect(anthropicRows()).toEqual([target]);
@@ -1420,7 +1358,6 @@ test("UUID recovery refuses ambiguous slots and preserves other accounts and org
   const incoming = orgCredential("synthetic-incoming", ORG_A);
   const row = (id: string, credential: OAuthCredentials) => ({ id, credential, addedAt: 0 });
   const emailOnly = row("email-only", emailOnlyCredential("synthetic-email-only", ORG_A));
-  // Never a row of another known account or organization, and never a guess between candidates.
   expect(findAnthropicLoginSlot([row("other-account", orgCredential("synthetic-other", ORG_A, "synthetic-account-b"))], incoming)).toBeUndefined();
   expect(findAnthropicLoginSlot([row("other-organization", emailOnlyCredential("synthetic-org-b", ORG_B))], incoming)).toBeUndefined();
   expect(() => findAnthropicLoginSlot([emailOnly, row("twin", emailOnlyCredential("synthetic-twin", ORG_A))], incoming))
@@ -1455,7 +1392,7 @@ test("partial refresh scope governs later login even when the profile repeats a 
   await saveCredential("anthropic", previous);
   const id = getAccountSet("anthropic")!.activeAccountId;
   profileOnlyTokenResponse(undefined, undefined, ORG_A);
-  await expect(refreshAnthropicAccountWithLock("anthropic", id, OAUTH_PROVIDERS.anthropic!, previous))
+  await expect(refreshAccessToken("anthropic", id, OAUTH_PROVIDERS.anthropic!, previous))
     .resolves.toBe("synthetic-fresh");
   const rotated = getAccountCredential("anthropic", id)!;
   expect(rotated).toMatchObject({ refresh: "synthetic-fresh-refresh", accountId: previous.accountId });
@@ -1480,7 +1417,7 @@ test("partial refresh scope survives a same-bearer account write and protects an
   await saveCredential("anthropic", previous);
   const id = getAccountSet("anthropic")!.activeAccountId;
   profileOnlyTokenResponse(undefined, undefined, ORG_A);
-  await refreshAnthropicAccountWithLock("anthropic", id, OAUTH_PROVIDERS.anthropic!, previous);
+  await refreshAccessToken("anthropic", id, OAUTH_PROVIDERS.anthropic!, previous);
   const rotated = getAccountCredential("anthropic", id)!;
   expect(rotated.accountId).toBeUndefined();
   expect(anthropicOrganization(rotated)).toBe(ORG_A);
@@ -1551,11 +1488,11 @@ test("an organization name is kept through an unread profile but never crosses o
   await saveCredential("anthropic", { ...previous, expires: 1 });
   const id = getAccountSet("anthropic")!.activeAccountId;
   orgNameFetch(ORG_A);
-  await refreshAnthropicAccountWithLock("anthropic", id, OAUTH_PROVIDERS.anthropic!, getAccountCredential("anthropic", id)!);
+  await refreshAccessToken("anthropic", id, OAUTH_PROVIDERS.anthropic!, getAccountCredential("anthropic", id)!);
   expect(getLoginStatus("anthropic").accounts![0]!.organizationName).toBe("Synthetic Org A");
   orgNameFetch(ORG_A, { uuid: ORG_A, name: "Synthetic Org A Renamed" });
   await mutateStore(store => { store.anthropic!.accounts[0]!.credential.expires = 1; });
-  await refreshAnthropicAccountWithLock("anthropic", id, OAUTH_PROVIDERS.anthropic!, getAccountCredential("anthropic", id)!);
+  await refreshAccessToken("anthropic", id, OAUTH_PROVIDERS.anthropic!, getAccountCredential("anthropic", id)!);
   expect(getLoginStatus("anthropic").accounts![0]!.organizationName).toBe("Synthetic Org A Renamed");
 });
 

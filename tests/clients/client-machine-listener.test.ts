@@ -3,6 +3,8 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Server } from "bun";
+import { STATE_MANIFEST_SCHEMA } from "../../src/state/manifest";
+import { runtimeHealth } from "../../src/server/runtime-capabilities";
 import { startMachineListener } from "../../src/client/machine-listener";
 import { writeHubCredential } from "../../src/client/hub-session";
 import { handleMachineApi } from "../../src/client/machine-api";
@@ -84,6 +86,29 @@ async function guiHeaders(server: Server<unknown>, mutation = false): Promise<He
 }
 
 describe("client machine listener", () => {
+  test("health identifies the engine and keeps a boot ID only for the lifetime of one listener", async () => {
+    const start = () => {
+      const server = startMachineListener(0, { state: connection(), managementAuthState: authState() });
+      servers.push(server);
+      return server;
+    };
+    const health = async (server: Server<unknown>) => {
+      const response = await fetch(new URL("/healthz", server.url));
+      expect(response.status).toBe(200);
+      const body = await response.json();
+      expect(body).toMatchObject({
+        service: "opencodex", role: "client", engine: "ts", stateSchema: STATE_MANIFEST_SCHEMA,
+        buildSha: runtimeHealth.buildSha, pid: process.pid, port: server.port,
+      });
+      expect(body.bootId).toMatch(/^[0-9a-f-]{36}$/);
+      return body.bootId;
+    };
+    const first = start();
+    const bootId = await health(first);
+    expect(await health(first)).toBe(bootId);
+    expect(await health(start())).not.toBe(bootId);
+  });
+
   test("refuses dashboard workspace reads and prompts before any Hub call", async () => {
     let upstreamCalls = 0;
     const server = startMachineListener(0, {
@@ -239,15 +264,6 @@ describe("client machine listener", () => {
 });
 
 describe("the served document states the client role", () => {
-  // The GUI decides whether a machine plane exists from this tag alone
-  // (gui/src/api-targets.ts `isConnectedRuntime` / `discoverApiTargets`). A missing tag is
-  // not cosmetic: discovery returns standalone targets immediately and never queries
-  // /api/machine/status, so a connected client renders as a plain install — no hub usage
-  // scope, no "this machine" panel, no connected-client list.
-  //
-  // Asserted against `serveGuiFile` directly rather than over HTTP, because the listener
-  // falls through to a JSON payload when `gui/dist` is absent, and a checkout without a
-  // GUI build would make an HTTP-level assertion pass vacuously.
   test("the client dashboard document carries the role tag", () => {
     const dist = mkdtempSync(join(tmpdir(), "ocx-gui-dist-"));
     try {
@@ -504,10 +520,8 @@ describe("client machine listener in link mode", () => {
     const body = await machine.json() as {
       machineBase: string; sharedBase: string; sharedServerOrigin: string; managementTransport: string; relayTargetCheck?: string; link?: unknown;
     };
-    // #6957: the dashboard's shared plane is this listener's relay base, read-only, to the Home.
     expect(body.sharedBase).toBe(`${body.machineBase}/api/machine/hub-relay`);
     expect(body.managementTransport).toBe("relay");
-    // Link mode is read-only; it does not advertise a mutation target check.
     expect(body).not.toHaveProperty("relayTargetCheck");
     expect(body.link).toEqual({ linkId: `lnk_${"b".repeat(16)}`, home: "home-mac", readOnly: true });
     expect(body.sharedServerOrigin).toBe(body.machineBase);
@@ -616,7 +630,6 @@ describe("client machine listener in link mode", () => {
     });
     expect((await fetch(url, { method: "POST", headers: await guiHeaders(server, true), body: "{}" })).status).toBe(404);
     expect(readFileSync(file, "utf8")).toBe(content);
-    // Served locally: the Child's own evidence, never relayed to the Home.
     expect(upstream).toHaveLength(0);
   });
 

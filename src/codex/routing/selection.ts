@@ -8,8 +8,7 @@ import { isCodexAccountPaused } from "../account-pause";
 import { codexAccountPriorityFailbackEnabled, CODEX_PRIORITY_FAILBACK_REFRESH_MS, pinnedCodexAccountId } from "../account-priority";
 import { codexSelectionPriorityLookup } from "../account-preservation";
 import { isSelectableCodexPoolAccount } from "../account-id";
-import { isAccountNeedsReauth } from "../account-runtime-state";
-import { isCodexAccountUsable, type CodexAccountUsabilityOptions } from "../account-usability";
+import { codexAccountUnusableReason, isCodexAccountUsable, type CodexAccountUsabilityOptions, type CodexPoolCandidateExclusion } from "../account-usability";
 import { isCodexPoolRefreshCooling } from "../pool-refresh-backoff";
 import {
   normalizeAccountPoolStickyLimit,
@@ -18,12 +17,15 @@ import {
   peekRoundRobinAccount,
   pickRoundRobinAccount,
   selectPriorityTier,
-} from "../pool-rotation";
+} from "../../oauth/pool-kernel";
 import { CODEX_UNKNOWN_USAGE_SCORE, getAccountQuota, resetAtToMs } from "../quota";
-import { codexPlanKey } from "../plan";
+import { CODEX_EXHAUSTED_USAGE_PERCENT, TERMINAL_SHORT_WINDOW_FRESHNESS_MS, isTerminalShortWindow, type StoredAccountQuota } from "../quota-types";
+import { codexPlanKey, isThirtyDayOnlyCodexPlan } from "../plan";
 import { MAIN_CODEX_ACCOUNT_ID, getMainAccountPlan } from "../main-account";
+import { getMainQuotaCredentialGeneration, peekMainDecisionRow } from "../main-account-cache";
+import { readCodexAccountRecord } from "../account-store";
 import type { OcxConfig } from "../../types";
-import { CODEX_FAILURE_WINDOW_MS, computeCodexUsageScore } from "./cooldown-math";
+import { classifyCodexUpstreamOutcome, CODEX_FAILURE_WINDOW_MS, computeCodexUsageScore } from "./cooldown-math";
 import { failureWindowSteersNewThreads } from "./failure-window";
 import {
   codexPoolKeyForScope,
@@ -62,23 +64,9 @@ function excludedCodexPoolPlanKeys(config: OcxConfig): ReadonlySet<string> | und
   return keys.length > 0 ? new Set(keys) : undefined;
 }
 
-/**
- * Whether the operator's plan policy removes this account from automatic selection.
- *
- * Modelled on pause rather than usability: an excluded account keeps its credential, quota history,
- * and affinity, stays visible on the account surface, and is still reachable by explicit account
- * selection. Only automatic rotation skips it, which is the distinction #4211 asked for.
- *
- * It is checked in the same two places pause is checked, and that is not redundancy. The eligible
- * list is consulted only when routing picks a NEW account; an already-active or already-affined
- * account is served straight from {@link isCodexAccountSelectable}. A lapsed subscription leaves
- * behind exactly that account, so a policy that filtered only the eligible list would miss the case
- * it exists for.
- *
- * `__main__` is exempt. {@link getPoolAccountPlanForSelection} withholds the main plan during a
- * selection-only drain so routing never reads the fenced native credential for it, so a rule that
- * covered main would disagree with itself between drain and ordinary routing.
- */
+// Modelled on pause rather than usability: an excluded account keeps its credential, quota history,
+// and affinity, stays visible on the account surface, and is still reachable by explicit account
+// selection.
 export function isCodexAccountPlanExcluded(
   config: OcxConfig,
   accountId: string,
@@ -133,14 +121,105 @@ export function isCodexAccountHeldAtUsageLimit(
   );
 }
 
-/** A missing, unusable or throttled member is not evidence that the whole pool spent its allowance. */
-export function codexPoolHasConfirmedUsageLimit(config: OcxConfig, now: number, refusedId?: string): boolean {
-  const ids = [
+function codexPoolApplicableAccountIds(config: OcxConfig): string[] {
+  return [
     MAIN_CODEX_ACCOUNT_ID,
     ...(config.codexAccounts ?? []).filter(isSelectableCodexPoolAccount).map(account => account.id),
   ].filter(id => !isCodexAccountPaused(config, id) && !isCodexAccountPlanExcluded(config, id)
     && isCodexAccountUsable(config, id));
+}
+
+/** A missing, unusable or throttled member is not evidence that the whole pool spent its allowance. */
+export function codexPoolHasConfirmedUsageLimit(config: OcxConfig, now: number, refusedId?: string): boolean {
+  const ids = codexPoolApplicableAccountIds(config);
   return ids.length > 0 && ids.every(id => id === refusedId || isCodexAccountHeldAtUsageLimit(config, id, now));
+}
+
+interface CodexPoolAccountIdentity {
+  id: string;
+  generation: number;
+}
+
+/** The usable pool members and the credential generation each currently carries. */
+export function codexPoolApplicableAccountIdentities(config: OcxConfig): CodexPoolAccountIdentity[] {
+  return codexPoolApplicableAccountIds(config).map(id => ({
+    id,
+    generation: id === MAIN_CODEX_ACCOUNT_ID
+      ? (peekMainDecisionRow()?.generation ?? getMainQuotaCredentialGeneration())
+      : (readCodexAccountRecord(id)?.generation ?? -1),
+  }));
+}
+
+export function codexAccountIdentity(
+  config: OcxConfig,
+  accountId: string,
+): CodexPoolAccountIdentity | undefined {
+  if (isCodexAccountPaused(config, accountId)) return undefined;
+  if (codexAccountUnusableReason(config, accountId, { explicitAccountSelector: true }) !== undefined) return undefined;
+  return {
+    id: accountId,
+    generation: accountId === MAIN_CODEX_ACCOUNT_ID
+      ? (peekMainDecisionRow()?.generation ?? getMainQuotaCredentialGeneration())
+      : (readCodexAccountRecord(accountId)?.generation ?? -1),
+  };
+}
+
+function freshFullCodexWindowDeadline(quota: StoredAccountQuota, plan: unknown, now: number, maxAgeMs: number): number | undefined {
+  const fresh = (window: "shortPercent" | "weeklyPercent" | "monthlyPercent"): boolean => {
+    const at = codexQuotaUsageObservedAt(quota, window);
+    return typeof at === "number" && at >= 0 && at <= now && now - at <= maxAgeMs;
+  };
+  const deadlines: number[] = [];
+  if (isTerminalShortWindow(quota, now) && fresh("shortPercent")) {
+    deadlines.push(typeof quota.shortResetAt === "number" && quota.shortResetAt > 0
+      ? resetAtToMs(quota.shortResetAt)
+      : (quota.shortObservedAt ?? now) + TERMINAL_SHORT_WINDOW_FRESHNESS_MS);
+  }
+  const long: Array<["weeklyPercent" | "monthlyPercent", number | undefined]> = isThirtyDayOnlyCodexPlan(plan)
+    ? [["monthlyPercent", quota.monthlyResetAt]]
+    : [["weeklyPercent", quota.weeklyResetAt], ["monthlyPercent", quota.monthlyResetAt]];
+  for (const [window, resetAt] of long) {
+    const percent = quota[window];
+    if (typeof percent !== "number" || percent < CODEX_EXHAUSTED_USAGE_PERCENT) continue;
+    if (typeof resetAt !== "number" || !Number.isFinite(resetAt) || resetAt <= 0) continue;
+    const resetMs = resetAtToMs(resetAt);
+    if (resetMs > now && fresh(window)) deadlines.push(resetMs);
+  }
+  return deadlines.length > 0 ? Math.max(...deadlines) : undefined;
+}
+
+export function codexAccountHasFreshConfirmedUsageLimit(
+  config: OcxConfig, accountId: string, now: number, maxAgeMs: number,
+): boolean {
+  if (!isCodexAccountHeldAtUsageLimit(config, accountId, now)) return false;
+  const quota = getAccountQuota(accountId);
+  return !!quota && freshFullCodexWindowDeadline(quota, getPoolAccountPlan(config, accountId), now, maxAgeMs) !== undefined;
+}
+
+/** Fresh observed usage that no longer confirms exhaustion (for example after a reset). */
+export function codexAccountHasFreshAvailableUsage(
+  config: OcxConfig, accountId: string, now: number, maxAgeMs: number, notBefore?: number,
+): boolean {
+  if (codexAccountHasFreshConfirmedUsageLimit(config, accountId, now, maxAgeMs)) return false;
+  const quota = getAccountQuota(accountId);
+  if (!quota) return false;
+  const plan = getPoolAccountPlan(config, accountId);
+  const windows: Array<"weeklyPercent" | "monthlyPercent" | "shortPercent"> = isThirtyDayOnlyCodexPlan(plan)
+    ? ["monthlyPercent"] : ["weeklyPercent", "monthlyPercent"];
+  if (typeof quota.shortPercent === "number" && Number.isFinite(quota.shortPercent)) windows.push("shortPercent");
+  return windows.some(window => {
+    const percent = quota[window];
+    if (typeof percent !== "number" || !Number.isFinite(percent)) return false;
+    const at = codexQuotaUsageObservedAt(quota, window);
+    return typeof at === "number" && at >= 0 && at <= now && now - at <= maxAgeMs
+      && (notBefore === undefined || at >= notBefore);
+  });
+}
+
+/** Every usable pool account has fresh, current exhaustion evidence; stale or hydrated readings never count. */
+export function codexPoolHasFreshConfirmedUsageLimit(config: OcxConfig, now: number, maxAgeMs: number): boolean {
+  const ids = codexPoolApplicableAccountIds(config);
+  return ids.length > 0 && ids.every(id => codexAccountHasFreshConfirmedUsageLimit(config, id, now, maxAgeMs));
 }
 
 /** The automatic-rotation policies that also bind the legacy keep-the-active-account fallback. */
@@ -161,26 +240,11 @@ export function isCodexAccountSelectable(
   quotaScope?: CodexQuotaScope,
   selectionOptions?: CodexAccountUsabilityOptions,
 ): boolean {
-  return !isCodexAccountPaused(config, accountId)
-    && !isCodexAccountPlanExcluded(config, accountId)
-    && !isCodexAccountHeldAtUsageLimit(config, accountId, now, selectionOptions)
-    && getCodexQuotaHealthSnapshot(accountId, quotaScope, now) === null
-    && !isCodexQuotaAvoided(accountId, quotaScope, now)
-    && !isCodexAccountSoftAvoided(accountId, now)
-    && !isCodexPoolRefreshCooling(accountId, now)
-    && isCodexAccountUsable(config, accountId, selectionOptions);
+  return codexAccountBlockReason(config, accountId, now, quotaScope, selectionOptions) === undefined;
 }
 
-/**
- * Which guard in {@link isCodexAccountSelectable} refused this account, if any.
- *
- * Deliberately the same predicates in the same order as that function, because the point is to
- * REPORT the guard that actually fired rather than to re-derive a plausible-looking cause. An
- * earlier version of the release reason checked only a subset and let a paused, plan-excluded,
- * cooled-down or quota-avoided release fall through to a quota fallback, which named something
- * routing never used -- a diagnostic that is confidently wrong in exactly the cases an operator
- * would consult it for (#4598).
- */
+// First refusal for an existing active or affined account. Cold placement additionally considers the
+// sliding failure window; it must not retire an existing binding by itself.
 export function codexAccountBlockReason(
   config: OcxConfig,
   accountId: string,
@@ -188,41 +252,64 @@ export function codexAccountBlockReason(
   quotaScope?: CodexQuotaScope,
   selectionOptions?: CodexAccountUsabilityOptions,
 ): CodexAffinityReason | undefined {
+  const reason = codexPoolAccountExclusion(config, accountId, now, quotaScope, selectionOptions);
+  switch (reason) {
+    case undefined: case "paused": case "plan_excluded": case "cooldown": case "quota_avoided": return reason;
+    case "usage_limit": return "credits_off";
+    case "soft_avoid": case "refresh_cooldown": return "transient";
+    default: return "unusable";
+  }
+}
+
+/** Cold placement and retention report the guard they actually used. Retaining an
+ * existing binding skips cold-only steering and keeps its historical release order. */
+export function codexPoolAccountExclusion(
+  config: OcxConfig,
+  accountId: string,
+  now: number,
+  quotaScope?: CodexQuotaScope,
+  selectionOptions?: CodexAccountUsabilityOptions,
+  placement?: {
+    excludedPlans?: ReadonlySet<string>;
+    pinned?: string;
+    accept?: (id: string) => boolean;
+    excludeFailedCandidates: boolean;
+  },
+): CodexPoolCandidateExclusion | undefined {
   if (isCodexAccountPaused(config, accountId)) return "paused";
-  if (isCodexAccountPlanExcluded(config, accountId)) return "plan_excluded";
-  if (isCodexAccountHeldAtUsageLimit(config, accountId, now, selectionOptions)) return "credits_off";
+  if (isCodexAccountPlanExcluded(config, accountId, placement?.excludedPlans)) return "plan_excluded";
+  if (isCodexAccountHeldAtUsageLimit(config, accountId, now, selectionOptions)) return "usage_limit";
+  if (placement) {
+    const unusable = codexAccountUnusableReason(config, accountId, selectionOptions);
+    if (unusable) return unusable;
+    if (placement.accept && !placement.accept(accountId)) return "candidate_scope";
+    // A confirmed model refusal survives recovery. Do not recommend waiting for
+    // a health window on an account that cannot serve this request.
+    if (accountId !== placement.pinned && selectionOptions?.observedDeniedModelAccountIds?.has(accountId)) {
+      return "observed_model_refusal";
+    }
+  }
   if (getCodexQuotaHealthSnapshot(accountId, quotaScope, now) !== null) return "cooldown";
   if (isCodexQuotaAvoided(accountId, quotaScope, now)) return "quota_avoided";
-  if (isCodexAccountSoftAvoided(accountId, now)) return "transient";
-  if (isCodexPoolRefreshCooling(accountId, now)) return "transient";
-  if (!isCodexAccountUsable(config, accountId, selectionOptions)) return "unusable";
+  if (isCodexAccountSoftAvoided(accountId, now)) return "soft_avoid";
+  if (isCodexPoolRefreshCooling(accountId, now)) return "refresh_cooldown";
+  if (!placement) return codexAccountUnusableReason(config, accountId, selectionOptions);
+  if (placement.excludeFailedCandidates && shouldFailover(config, accountId, now)) {
+    // The streak can outlast soft avoidance. Only transient outcomes justify
+    // waiting. The outcome recorder stores zero for timeout and connect errors.
+    const health = getAccountHealth(accountId);
+    const status = health?.lastFailureStatus;
+    if (health?.lastFailureAt && health.lastFailureAt <= now && status !== undefined
+      && (status === 0 || classifyCodexUpstreamOutcome(status) === "transient")
+      && !hasUnrecoveredCodexQuotaRefusal(accountId, quotaScope)) return "transient_streak";
+    return "failure_streak";
+  }
+  if (failureWindowSteersNewThreads(config, accountId, now)) return "failure_window";
   return undefined;
 }
 
-/**
- * Drop accounts a confirmed roster says cannot serve this model, unless that leaves nothing.
- *
- * The restore-on-empty is the whole safety argument, not a defensive afterthought. Roster
- * evidence can be wrong in the direction that matters: a shard that has not caught up reports a
- * denial for a model the account genuinely owns, and #3022 is what happens when absence is
- * allowed to remove a model outright. Because this can only ever return a non-empty subset of a
- * list the caller already computed, no pool that would have found a working account can be left
- * without one — the worst case is the selection that ships today.
- *
- * It is an ordering rule rather than an eligibility one for the same reason. Nothing below
- * reports `model_not_entitled`, nothing refuses before dispatch, and the existing bounded
- * alternate-account retry on an exact unsupported-model 400 stays exactly where it is as the
- * safety net. This only stops the pool from CHOOSING an account that has already told us it
- * cannot serve the model (#4768).
- *
- * An operator's manual pin is never dropped. Roster evidence orders the pool's own discretion;
- * it does not overrule an explicit human choice, and removing the pinned account here would do
- * more than demote it -- `selectPriorityTier` reads the pin to lower the tier ceiling, so a pin
- * filtered out beforehand stops acting as a ceiling at all and silently re-enables tiers the
- * operator had excluded. An operator who pins an account upstream will refuse still gets the
- * alternate-account retry; what they do not get is the pool quietly deciding they were wrong.
- */
-export function withoutModelDeniedAccounts(
+/** Drop accounts a confirmed roster says cannot serve this model, unless that leaves nothing. */
+function withoutModelDeniedAccounts(
   ids: readonly string[],
   denied: ReadonlySet<string> | undefined,
   pinned?: string,
@@ -257,42 +344,20 @@ export function getEligiblePoolAccounts(
   // Exact-refusal routing must exclude failed alternatives before strategy and priority selection.
   const excludeFailedCandidates = skipFailoverReadyCandidates
     || (selectionOptions?.observedDeniedModelAccountIds?.size ?? 0) > 0;
-  const ids = (config.codexAccounts ?? [])
-    .filter(account => isSelectableCodexPoolAccount(account)
-      && account.id !== excludeId
-      && !isCodexAccountPaused(config, account.id)
-      && !isCodexAccountPlanExcluded(config, account.id, excludedPlans)
-      && !isCodexAccountHeldAtUsageLimit(config, account.id, now, selectionOptions)
-      && !isAccountNeedsReauth(account.id)
-      && (!excludeFailedCandidates || !shouldFailover(config, account.id, now)))
-    .filter(account => getCodexQuotaHealthSnapshot(account.id, quotaScope, now) === null)
-    .filter(account => !isCodexAccountSoftAvoided(account.id, now))
-    .filter(account => !failureWindowSteersNewThreads(config, account.id, now))
-    .filter(account => !isCodexQuotaAvoided(account.id, quotaScope, now))
-    .filter(account => !isCodexPoolRefreshCooling(account.id, now))
-    .filter(account => isCodexAccountUsable(config, account.id, selectionOptions))
-    .map(account => account.id);
-  // The main Codex account is not stored in config.codexAccounts; include it as a
-  // first-class rotation candidate when its read-only token is usable (Option A).
-  if (
-    excludeId !== MAIN_CODEX_ACCOUNT_ID
-    && !isCodexAccountPaused(config, MAIN_CODEX_ACCOUNT_ID)
-    && getCodexQuotaHealthSnapshot(MAIN_CODEX_ACCOUNT_ID, quotaScope, now) === null
-    && !isCodexAccountSoftAvoided(MAIN_CODEX_ACCOUNT_ID, now)
-    && !failureWindowSteersNewThreads(config, MAIN_CODEX_ACCOUNT_ID, now)
-    // The main login is not in `config.codexAccounts`, so it never passes through the
-    // filters above and this is the only place an avoidance window can exclude it. Without
-    // this the window a refusal announced applies to the pool but not to the account that
-    // earned it: the cooldown caps at fifteen minutes, the window runs up to six hours, and
-    // in between the main account returns as a first-class candidate.
-    && !isCodexQuotaAvoided(MAIN_CODEX_ACCOUNT_ID, quotaScope, now)
-    && !isCodexPoolRefreshCooling(MAIN_CODEX_ACCOUNT_ID, now)
-    && !isCodexAccountHeldAtUsageLimit(config, MAIN_CODEX_ACCOUNT_ID, now, selectionOptions)
-    && (!excludeFailedCandidates || !shouldFailover(config, MAIN_CODEX_ACCOUNT_ID, now))
-    && isCodexAccountUsable(config, MAIN_CODEX_ACCOUNT_ID, selectionOptions)
-  ) {
-    ids.unshift(MAIN_CODEX_ACCOUNT_ID);
-  }
+  const pinned = pinnedCodexAccountId(config);
+  const placement = { excludedPlans, pinned, accept: candidateOptions?.accept, excludeFailedCandidates };
+  const ids = [MAIN_CODEX_ACCOUNT_ID, ...(config.codexAccounts ?? [])
+    .filter(isSelectableCodexPoolAccount).map(account => account.id)];
+  const unrefused = ids.filter(id => {
+    // The fallback also skips a blocked active account before any send. Only the
+    // request's visited set can establish that a credential was attempted.
+    if (id === excludeId) return false;
+    const reason = codexPoolAccountExclusion(config, id, now, quotaScope, selectionOptions, placement);
+    // Cold placement checks usage before credentials, but credentials before cooldown.
+    if (reason === "usage_limit") selectionOptions?.quotaEvidenceAccountIds?.add(id);
+    if (reason) selectionOptions?.onCandidateExcluded?.(reason);
+    return !reason;
+  });
   // Single choke point for selection order: every strategy, failover, and preview
   // reaches the pool through here, so tiering applies once rather than per picker.
   // Eligibility above is unchanged — this only narrows an already-eligible list.
@@ -300,16 +365,7 @@ export function getEligiblePoolAccounts(
   // Model entitlement is applied BEFORE the priority tier, because a tier is a quota-ordering
   // question and an account that cannot serve the model at all should not be the reason a tier
   // is selected. An exact refusal can empty the set before this ordering runs.
-  const pinned = pinnedCodexAccountId(config);
   const ranks = selectionOptions?.daybreakAccountRanks;
-  const accepted = candidateOptions?.accept ? ids.filter(candidateOptions.accept) : ids;
-  // Exact refusals exclude automatic candidates even when the set becomes empty.
-  // Roster absence remains an ordering hint that cannot empty the set.
-  const unrefused = accepted.filter(id => {
-    if (id === pinned || !selectionOptions?.observedDeniedModelAccountIds?.has(id)) return true;
-    selectionOptions.onCandidateExcluded?.("observed_model_refusal");
-    return false;
-  });
   const rostered = withoutModelDeniedAccounts(unrefused, selectionOptions?.deniedModelAccountIds, pinned);
   let candidates = ranks && rostered.length > 1 ? newestDaybreakAccounts(rostered, ranks, pinned) : rostered;
   const includedOnly = candidateOptions?.includedOnly === true;
@@ -369,16 +425,6 @@ function stickyLimitForConfig(config: OcxConfig): number {
   return normalizeAccountPoolStickyLimit(config.accountPoolStickyLimit);
 }
 
-/**
- * Whether an account still has quota to give under the auto-switch threshold.
- *
- * Fill-first and the priority tier filter share this predicate, and share both of
- * its escape hatches. A disabled threshold means only health, pause, and reauth
- * may drain an account; unknown usage is a guess, so it must neither force
- * fill-first off the active account nor drain a tier that was simply never
- * primed. A genuinely exhausted account 429s into cooldown and leaves
- * eligibility on its own.
- */
 export function hasCodexQuotaHeadroom(
   config: OcxConfig,
   accountId: string,
@@ -410,25 +456,8 @@ function hasPreserveLongQuotaHeadroom(
   return usage === undefined || usage < threshold;
 }
 
-/**
- * Where round-robin may place a NEW conversation: the eligible accounts that still have headroom
- * under their own threshold, or the whole eligible list when none does.
- *
- * Rotation by count alone put a fresh conversation on an account already at 95%. The conversation
- * binds there, and when the account runs out it has to move to another account with a cold prompt
- * cache. Preferring headroom at placement avoids that hop without touching anything already bound:
- * live bindings never reach this function, and failover ({@link pickAlternateCodexAccount}) keeps
- * plain ring order because leaving a failing account is not a placement.
- *
- * The score is {@link hasCodexQuotaHeadroom}, the one fill-first and the priority tier already use,
- * so a threshold of 0 or unknown usage counts as headroom. It is a preference, never eligibility:
- * when every account is at or over its threshold the ring sees the full list, exactly as before.
- *
- * An operator's unspent manual selection for this scope stays in the list whatever its usage.
- * Manual selection seeds the ring so the next placement lands on the chosen account, and a
- * preference must not overrule a person's explicit choice: dropping it here would clear that seed.
- * Once a dispatch on it succeeds the selection is spent and the account is treated like any other.
- */
+// Where round-robin may place a NEW conversation: the eligible accounts that still have headroom
+// under their own threshold, or the whole eligible list when none does.
 function roundRobinPlacementCandidates(
   config: OcxConfig,
   eligible: readonly string[],
@@ -442,35 +471,14 @@ function roundRobinPlacementCandidates(
   return withHeadroom.length > 0 ? withHeadroom : eligible;
 }
 
-/**
- * Is a live binding held for its prompt cache?
- *
- * Unset means yes. Cache affinity shipped as an opt-in flag (#4292) and then #4546 measured
- * what the default costs: a pool whose accounts all sit in the 80-99% band hands a bound
- * conversation from account to account, and because provider prompt caches are account-isolated
- * every hop re-sends the entire prefix. An install that has never heard of this flag is exactly
- * the install that gets hurt by it, so the protection cannot be something you have to find.
- *
- * `false` restores capacity-first routing byte-for-byte. It is a real choice -- a pinned thread
- * on a busy account pays latency -- and it stays available; it is just no longer the default.
- */
+/** Is a live binding held for its prompt cache? */
 export function isCacheAffinityEnabled(config: OcxConfig): boolean {
   return config.pool?.cacheAffinity !== false;
 }
 
-/**
- * Whether quota may retire shared state while cache affinity is active.
- *
- * A threshold crossing is a hint that an account is getting busy, not evidence it cannot
- * serve — the same bar {@link mayRebindAffinityForQuota} applies to a live binding. Shared
- * state held across a model detour gets that exhaustion boundary for the same reason: the
- * detour is request-scoped, so retiring the binding over a hint pays a cold prefix for
- * nothing. New/unbound selection still reads {@link hasCodexQuotaHeadroom}; only
- * preservation of an existing shared selection or thread binding qualifies here. Like the
- * live-binding rule, the configured threshold plays no role once retention applies: a
- * genuinely exhausted (>=100%) account releases even with threshold switching disabled,
- * while the fallback above keeps a disabled threshold's "never drained on quota alone".
- */
+// Like the live-binding rule, the configured threshold plays no role once retention applies: a
+// genuinely exhausted (>=100%) account releases even with threshold switching disabled, while the
+// fallback above keeps a disabled threshold's "never drained on quota alone".
 export function hasCodexSharedStateQuotaHeadroom(
   config: OcxConfig,
   accountId: string,
@@ -597,21 +605,8 @@ function pickNextFillFirstCodexAccount(
   return fallback ?? ordered[0] ?? null;
 }
 
-/**
- * Unbound new-session pick for round-robin / fill-first. Returns null to fall through
- * to the legacy quota path (or when the strategy is quota).
- *
- * When `commit` is true (resolve path), advances RR state. `commitSharedActive`
- * and `commitAffinity` independently control the two cross-request side effects:
- * model-scoped entitlement selection can bind a new task without replacing an
- * existing task binding or global active choice. Preview remains a dry-run peek.
- *
- * Automatic strategy picks never sync-write config; only manual selection persists active.
- *
- * Known limitation (follow-up): when a subagent preview peeks an RR account and the request
- * then falls back to a non-Codex provider, the ring is not reserved/committed. Prefer seeding
- * the peeked account if that path becomes load-bearing.
- */
+// Unbound new-session pick for round-robin / fill-first. Returns null to fall through to the legacy
+// quota path (or when the strategy is quota).
 export function pickUnboundStrategyAccount(
   config: OcxConfig,
   threadId: string | null,
@@ -814,11 +809,6 @@ export function pickLowestUsageCodexAccount(
   );
 }
 
-/**
- * Strategy-aware alternate after a cooled/excluded account (same-request 429 retry
- * and active promotion). Quota keeps lowest-usage; fill-first advances stable order;
- * round-robin takes the next ring pick (caller should have noted the failure).
- */
 export function pickAlternateCodexAccount(
   config: OcxConfig,
   excludeId: string,
@@ -849,18 +839,9 @@ export function pickAlternateCodexAccount(
   return pickLowestUsageCodexAccount(config, excludeId, now, quotaScope, selectionOptions);
 }
 
-/**
- * The account {@link pickAlternateCodexAccount} WOULD return, without returning it.
- *
- * Only the round-robin branch has a side effect -- `pickRoundRobinAccount` commits the pick and
- * advances the ring -- so every other strategy delegates rather than growing a second copy of
- * the selection rule that could drift from it.
- *
- * This exists because preview and resolve have to agree on the FIRST transient detour, not just
- * on later ones. Preview feeds subagent model-availability scoring, so a preview that reported
- * the bound account while resolve was about to serve from a cool sibling could retire a model
- * over usage the request would never have touched.
- */
+// Only the round-robin branch has a side effect -- `pickRoundRobinAccount` commits the pick and
+// advances the ring -- so every other strategy delegates rather than growing a second copy of the
+// selection rule that could drift from it.
 export function peekAlternateCodexAccount(
   config: OcxConfig,
   excludeId: string,
@@ -881,28 +862,7 @@ export function isUnknownUsage(usage: number): boolean {
   return usage >= CODEX_UNKNOWN_USAGE_SCORE;
 }
 
-/**
- * Correct a shared cursor that names an account this model's own roster denies (#4768).
- *
- * {@link getEligiblePoolAccounts} is not the only door into selection. An account that is already
- * ACTIVE is served straight from {@link isCodexAccountSelectable} and never passes through the
- * eligible list, so ordering that list alone left the exact case the issue reports: once the Free
- * account becomes the cursor, every Sol/Astra request keeps going to it and keeps taking the
- * upstream unsupported-model 400. {@link pickPriorityPreemption} does not cover it either -- it
- * refuses to move toward a tier that does not strictly outrank the active one, which is the usual
- * shape here.
- *
- * Three properties keep this inside "order the already-eligible set" rather than widening it.
- * It admits nothing: the replacement comes from {@link getEligiblePoolAccounts}, so every
- * eligibility guard has already passed on it. It cannot fail: with no entitled alternative the
- * active account is returned unchanged, so this can never turn a served request into `none`.
- * And it changes nothing without evidence: absent `deniedModelAccountIds`, or an active account
- * nobody denied, it is the identity function.
- *
- * The caller must NOT persist the result. This is one request's correction for one model, in the
- * same spirit as a model detour; the operator's cursor is theirs. A pinned active account is
- * exempt outright, for the reason {@link withoutModelDeniedAccounts} gives.
- */
+/** Correct a shared cursor that names an account this model's own roster denies. */
 export function preferModelEntitledAccount(
   config: OcxConfig,
   active: string,
@@ -946,14 +906,7 @@ export function modelRefusalAffinityReplacement(
   return replacement === accountId ? null : replacement;
 }
 
-/**
- * Move an unbound request back up when a higher tier regains headroom — the
- * weekly-reset case. Returns null when nothing should change.
- *
- * Downward moves are deliberately left to {@link applyQuotaAutoSwitch}: this only
- * fires when the tier filter has already excluded `active`, and only toward a
- * tier that strictly outranks it. Bound threads reach it only through explicit priority failback.
- */
+/** Move an unbound request back up when a higher tier regains headroom — the weekly-reset case. */
 export function pickPriorityPreemption(
   config: OcxConfig,
   active: string,

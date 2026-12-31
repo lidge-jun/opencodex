@@ -151,7 +151,6 @@ test("A: unidentified loopback WS same scope and thread replays the continuation
   expect(first.status).toBe(200);
   expect(second.status).toBe(200);
   expect(sent).toHaveLength(2);
-  // The continuation reached the upstream with the retained plaintext task expanded.
   expect(sent[1]).toContain("SYNTHETIC_PRIVATE_TASK");
   expect(sent[1]).toContain("collaboration-optimize");
   // The minted owner key never leaves the process — not upstream, not to the client.
@@ -193,7 +192,6 @@ test("B: every authority boundary keeps the explicit 400", async () => {
   const afterClose = await send(cfg, { own: "own-a", previous: "resp-conn-1" }, "websocket", scope);
   expect(afterClose.status).toBe(400);
 
-  // No refusal ever dispatched upstream: one send total, no duplicate billing.
   expect(sent).toHaveLength(1);
   expect(sent[0]).toContain("synthetic public request");
 });
@@ -335,7 +333,6 @@ test("D: a routed provider turn replays on the same connection scope", async () 
   expect(first.status).toBe(200);
   expect(second.status).toBe(200);
   expect(sent).toHaveLength(2);
-  // Both dispatches went to the routed upstream, and the second carried the replay.
   expect(urls[0]).toContain("swe-fixture.invalid");
   expect(urls[1]).toContain("swe-fixture.invalid");
   expect(sent[1]).toContain("SYNTHETIC_PRIVATE_TASK");

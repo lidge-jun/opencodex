@@ -14,16 +14,7 @@ import { markAuthoritativePreOutputRefusal } from "../../lib/upstream-retry";
 // If the 101 never arrives (network black hole), give SSE a chance well before
 // the caller's connect timeout (default 200s) would fire.
 export const UPGRADE_DEADLINE_MS = 10_000;
-// Liveness while the exchange waits for its first response event. The proxy cannot know
-// how long the origin legitimately needs before `response.created` (a multi-image replay
-// spends that time in prefill; #4083 measured 30 s), and it is not the party that owns
-// the slowness policy — the client holds its own deadline and the operator holds
-// `connectTimeoutMs`. What the proxy can decide is whether the peer is still there, and
-// WebSocket has a native answer: ping. While waiting, the exchange pings every
-// CODEX_WS_LIVENESS_PING_INTERVAL_MS on sockets that expose `ping()`; any inbound frame
-// or pong resets the silence clock, and only CODEX_WS_RESPONSE_PRELUDE_TIMEOUT_MS of
-// nothing at all settles the exchange as an origin-silence 504. A peer that never pongs
-// keeps exactly the previous 90 s bound; a peer that does can never trip it while alive.
+// Liveness while the exchange waits for its first response event.
 export const CODEX_WS_LIVENESS_PING_INTERVAL_MS = 15_000;
 export const CODEX_WS_RESPONSE_PRELUDE_TIMEOUT_MS = 90_000;
 // The pinger keeps running after the commit: a tunnel restart or Wi-Fi rejoin can drop the path
@@ -84,35 +75,16 @@ export function markCodexWsResponse(response: Response, observed: boolean): void
   if (observed) quotaObservedResponses.set(response, true);
 }
 
-/**
- * The proxy's own version, stamped onto every stage record so a field report
- * can be tied to the exact build that produced it (#4191). Computed locally
- * with the same package.json IIFE management-api.ts / gui-static.ts use —
- * importing management-api from the transport layer would invert the
- * layering and pull the management surface into every WS exchange.
- */
 const OCX_VERSION = packageVersion("0.0.0");
 
-/**
- * The durable form of the stage counters, carried out of the exchange on the
- * resolved Response so the logging layer can persist it without the exchange
- * ever seeing a RequestLogContext (#4191).
- *
- * Everything here is a size, a count, a duration, a boolean, or a semver
- * string: no request body, no header, no account identifier, no conversation
- * text, and no close-reason text can reach a record built by the exchange.
- * `requestBytes` is null on a committed success because the happy path never
- * pays the UTF-8 walk of a megabyte replay frame; it is measured on failure,
- * where its size is the evidence.
- */
+// The durable form of the stage counters, carried out of the exchange on the resolved Response so
+// the logging layer can persist it without the exchange ever seeing a RequestLogContext.
 export type CodexWsStageRecord = Omit<CodexWsFailureStage, "requestBytes"> & {
   /** UTF-8 size of the create frame; null on the committed-success record. */
   requestBytes: number | null;
   /** Numeric upstream close code when the socket closed; null otherwise. */
   closeCode: number | null;
-  /** True when the exchange ran on a pooled, previously used session. */
   reused: boolean;
-  /** OpenCodex version that produced this record. */
   ocxVersion: string;
   /** Bun runtime version the exchange gated on. */
   bunVersion: string;
@@ -141,15 +113,6 @@ export function isCodexWsTerminalEvent(value: unknown): value is CodexWsTerminal
   return typeof value === "string" && (CODEX_WS_TERMINAL_EVENTS as readonly string[]).includes(value);
 }
 
-/**
- * The HTTP status a Codex WebSocket `error` frame states on its wrapper, or undefined.
- *
- * The backend wraps a failure as `{type:"error", status|status_code, error}` and the native client
- * turns that status into an HTTP error of the same status
- * (codex-rs/codex-api/src/endpoint/responses_websocket.rs map_wrapped_websocket_error_event). Only
- * that contract is read: a top-level integer in 100..599 under exactly one of the two aliases, the
- * same rule the pre-commit rejection projection applies.
- */
 export function codexWsWrapperStatus(payload: Record<string, unknown>): number | undefined {
   if (payload.type !== "error") return undefined;
   const hasStatus = Object.hasOwn(payload, "status");
@@ -177,7 +140,7 @@ function hasNoOutputFields(record: Record<string, unknown>): boolean {
 }
 
 /** Check the wire event and its optional response snapshot before withholding either from the client. */
-function codexWsFrameHasNoOutput(payload: Record<string, unknown>): boolean {
+export function codexWsFrameHasNoOutput(payload: Record<string, unknown>): boolean {
   if (!hasNoOutputFields(payload) || Object.hasOwn(payload, "text")) return false;
   const { response } = payload;
   if (response === undefined) return true;
@@ -205,11 +168,6 @@ export interface CodexWsPreOutputRefusalHold {
   until: number;
 }
 
-/**
- * The hold for a send starting now. The caller's header deadline (`connectTimeoutMs`) starts no
- * earlier than this, so ending every hold by half of it means a held turn always commits well before
- * that deadline could abort it, however late the first lifecycle frame arrives.
- */
 export function codexWsPreOutputRefusalHold(
   connectMs: number,
   now = Date.now(),
@@ -244,14 +202,6 @@ export function codexWsFrameHasValidStreamId(payload: Record<string, unknown>): 
   return lane === undefined || codexWsValidRefusalLaneId(lane);
 }
 
-/**
- * A lifecycle frame that commits nothing the client could see or act on (#6969): created,
- * in-progress or queued, carrying a response object whose output is absent or empty, or the
- * heartbeat that only keeps the connection alive. Output at either level commits the frame.
- *
- * A heartbeat qualifies only while it carries no output, no field this contract does not know, and
- * at most its numeric sequence marker.
- */
 export function isEmptyCodexWsLifecycleEvent(payload: Record<string, unknown>): boolean {
   if (!codexWsFrameHasValidStreamId(payload) || responsesFrameIsReplayUnsafe(payload) || !codexWsFrameHasNoOutput(payload)) return false;
   if (payload.type === "response.heartbeat") {
@@ -295,17 +245,7 @@ function quotaRefusalIdentity(value: string): boolean {
   return QUOTA_REFUSAL_IDENTITIES.has(name) || name.startsWith("rate_limit") || name.includes("quota");
 }
 
-/**
- * The status of an authoritative upstream refusal that ended a turn before any output (#6969),
- * or undefined.
- *
- * Only structured evidence counts. Both the frame and its snapshot must be output-free. A bare
- * `error` requires a single wrapper status (see {@link codexWsWrapperStatus}) or, with no wrapper
- * alias at all, the recognized overload class. A `response.failed` requires the recognized
- * overload class. The status must be a transient
- * gateway status. Message wording never authorizes anything here; it can only veto, so a 5xx whose
- * error names quota or a rate limit keeps the routing it has today.
- */
+/** The status of an authoritative upstream refusal that ended a turn before any output, or undefined. */
 export function codexWsPreOutputRefusalStatus(payload: Record<string, unknown>): number | undefined {
   if (!codexWsFrameHasValidStreamId(payload) || responsesFrameIsReplayUnsafe(payload) || !codexWsFrameHasNoOutput(payload)) return undefined;
   let error: unknown;
@@ -348,11 +288,6 @@ export function codexWsPreOutputRefusalStatus(payload: Record<string, unknown>):
   return status;
 }
 
-/**
- * The response ids a frame names, for the exchange's replay-eligibility latch (#6969): the nested
- * `response.id` and the top-level `response_id`. Null when a present id is not a string, which the
- * latch treats as a conflict.
- */
 export function codexWsFrameResponseIds(payload: Record<string, unknown>): string[] | null {
   const ids: string[] = [];
   const nested = plainRecord(payload.response) ? payload.response.id : undefined;
@@ -385,7 +320,6 @@ export function isCodexWsPreOutputRefusal(response: Response): boolean {
   return preOutputRefusals.has(response);
 }
 
-/** Record that this projection's account outcome was written, so no later owner writes it again. */
 export function noteCodexWsPreOutputRefusalOutcome(response: Response): void {
   const record = preOutputRefusals.get(response);
   if (record) record.outcomeRecorded = true;
@@ -395,10 +329,6 @@ export function codexWsPreOutputRefusalOutcomeRecorded(response: Response): bool
   return preOutputRefusals.get(response)?.outcomeRecorded === true;
 }
 
-/**
- * The response the client should receive in place of a projection no recovery replaced: the
- * original event stream, byte for byte. Single use; any other response is returned unchanged.
- */
 export function restoreCodexWsPreOutputRefusal(response: Response): Response {
   const record = preOutputRefusals.get(response);
   const restore = record?.restore;
@@ -427,25 +357,7 @@ export function codexWsOcxVersion(): string {
   return OCX_VERSION;
 }
 
-/**
- * The honest settlement for an exchange that sent its create frame and never saw a
- * response event.
- *
- * Before this existed the relay committed a 200 SSE Response and errored its body, on the
- * reasoning that a 5xx could make the pre-stream retry wrapper resend the frame. That
- * reasoning was right about the resend and wrong about the status: it turned "no response"
- * into "a response that failed", removed the code a user agent uses for its own retry
- * policy, and neutered the client's first-byte timeout with chunked headers. The client
- * on the direct path receives a gateway status in this situation and retries under its own
- * policy; this response restores that equivalence. The resend is forbidden by the
- * non-replayable marker instead (see upstream-retry.ts), and the structured code lets the
- * combo failover reach the same verdict after it re-parses the body.
- *
- * 504 is the origin's silence (nothing at all, or nothing but liveness, for the tolerated
- * window); 502 is a transport that closed or misbehaved after the send. Both carry the
- * content-free stage detail in the message and the metadata snapshot in the headers, the
- * same way a refused create does, so quota captured during the prelude is not lost.
- */
+/** The honest settlement for an exchange that sent its create frame and never saw a response event. */
 export function codexWsPreResponseFailure(status: 502 | 504, message: string, prelude: Headers): Response {
   const headers = new Headers(prelude);
   headers.set("content-type", "application/json");
@@ -458,19 +370,7 @@ export function codexWsPreResponseFailure(status: 502 | 504, message: string, pr
 
 const CLOSED_BEFORE_TERMINAL = "codex websocket closed before a Responses terminal event";
 
-/**
- * Content-free stage record for an exchange that ended without a Responses
- * terminal event (#4191).
- *
- * The field report that drove this could not be told apart from a network
- * outage, because every such failure reached the user as one of two bare
- * sentences. Both are true of a socket that was never answered, a socket that
- * carried only quota control frames, and a socket that died mid-response —
- * three different upstream stories with three different owners. These counters
- * are the smallest set that separates them, and every one of them is a size, a
- * count, or a duration: no request body, no header, no account identifier, and
- * no conversation text can reach a message built from this record.
- */
+/** Content-free stage record for an exchange that ended without a Responses terminal event. */
 export type CodexWsFailureStage = {
   /** UTF-8 size of the `response.create` frame this exchange dialled with. */
   requestBytes: number;
@@ -500,14 +400,9 @@ export type CodexWsFailureStage = {
   pongs: number;
 };
 
-/**
- * Which upstream story the counters tell. Ordered by how much the upstream had
- * committed to, because that is what decides who owns the failure — and, for a
- * future maintainer reading #4191, it is deliberately NOT a fallback-eligibility
- * signal. `no-upstream-frame` does not mean the frame was not accepted; the
- * no-replay-after-send contract in `codex-ws-exchange.ts` stands regardless of
- * what this classifier says.
- */
+// Which upstream story the counters tell. Ordered by how much the upstream had committed to, because
+// that is what decides who owns the failure — and, for a future maintainer reading #4191, it is
+// deliberately NOT a fallback-eligibility signal.
 export type CodexWsFailureCause =
   | "before-send"
   | "no-upstream-frame"
@@ -521,20 +416,7 @@ export function classifyCodexWsFailure(stage: CodexWsFailureStage): CodexWsFailu
   return "no-response-event";
 }
 
-/**
- * The same four outcomes said in the shared stage-and-cause vocabulary (#4191).
- *
- * A projection, not a second classifier: {@link classifyCodexWsFailure} stays the one place that
- * reads the counters, and this only restates its answer in the words the durable log, the metrics
- * projection and the HTTP path already use. Without it the WebSocket transport is the one surface
- * whose failures cannot be compared with anything else, which is the reported symptom -- every
- * such failure reached the user as one of two bare sentences.
- *
- * It does not relax the transport's own rule. The stage below reports where the exchange got to,
- * and `resendPermission` agrees that everything past `before-send` is refused. When a socket dies
- * under the send, this stage is what the resend gate is asked with (#4191), so the operator's
- * `retryOnReset` grant is the only way past that refusal, as it is for an HTTP reset.
- */
+/** The same four outcomes said in the shared stage-and-cause vocabulary. */
 export const CODEX_WS_FAILURE_PROJECTION = {
   /** The create frame never left, so the origin provably never saw this turn. */
   "before-send": { stage: "pre-header", cause: "transport-unsent" },
@@ -555,14 +437,8 @@ export function projectCodexWsFailure(
 const socketDeathStages = new WeakMap<Response, RequestFailureStage>();
 registerProviderResponseProvenance(socketDeathStages);
 
-/**
- * Record that a pre-response settle came from the socket closing or failing under the send (#4191),
- * rather than from silence, a refused frame or a local limit.
- *
- * A fact about how the exchange ended, not a grant. The settle is the same non-replayable 502
- * either way; whether the turn may go out once more is the resend gate's question, and only the
- * operator's `retryOnReset` grant can answer it yes.
- */
+// Record that a pre-response settle came from the socket closing or failing under the send, rather
+// than from silence, a refused frame or a local limit.
 export function markCodexWsSocketDeath(response: Response, stage: CodexWsFailureStage): void {
   socketDeathStages.set(response, projectCodexWsFailure(stage).stage);
 }
@@ -576,13 +452,6 @@ export function codexWsSocketDeathStage(response: Response): RequestFailureStage
   return socketDeathStages.get(response);
 }
 
-/**
- * Render the stage as a suffix appended to an existing failure message.
- *
- * It is a suffix, not an interpolation, on purpose: the close-code tail these
- * messages already carry is matched as a contiguous substring by the callers
- * and tests that read it, so nothing may be inserted ahead of it.
- */
 export function codexWsFailureDetail(stage: CodexWsFailureStage): string {
   const duration = (value: number | null): string => (value === null ? "n/a" : `${value}ms`);
   return ` [cause=${classifyCodexWsFailure(stage)} request=${stage.requestBytes}B`
@@ -646,22 +515,8 @@ export function normalizeResponsesWsRelayEvent(
   return { type, text: JSON.stringify(normalizedRecord), payload: normalizedRecord };
 }
 
-/**
- * The close code is the only thing that separates "the backend refused this
- * payload" from "the network dropped", and both used to reach the caller as the
- * same bare 502. Naming the oversized case here puts that distinction in the
- * message the client receives.
- *
- * It does NOT reach the request log as a typed code. The eager relay turns any
- * stream error into a generic `upstream_reset` synthetic terminal
- * (`relay.ts`, `relay-eager.ts`) without feeding that frame back through the
- * inspector, so `/api/logs` keeps neither this message nor a specific code —
- * only `streamAborted`. Machine-readable typing would mean changing the error
- * taxonomy, which is deliberately out of scope for this transport fix.
- *
- * When a stage is supplied its detail is appended last, after the close-code
- * tail, so the code and reason stay one contiguous substring.
- */
+// The close code is the only thing that separates "the backend refused this payload" from "the
+// network dropped", and both used to reach the caller as the same bare 502.
 export function closedBeforeTerminalMessage(event: unknown, stage?: CodexWsFailureStage): string {
   const detail = event as { code?: unknown; reason?: unknown } | null | undefined;
   const code = typeof detail?.code === "number" ? detail.code : null;
@@ -694,10 +549,6 @@ export function codexWsCreateFrameExceedsLimit(
   return Buffer.byteLength(frameText, "utf8") >= limitBytes;
 }
 
-/**
- * The advertised maximum is inclusive (openai/codex ed7ca22bb6). Use the conservative
- * exclusive threshold only when this connection supplied no usable maximum. Zero is valid.
- */
 export function codexWsFrameExceedsMessageLimit(frameText: string, advertisedBytes: number | undefined): boolean {
   return codexWsCreateFrameExceedsLimit(frameText, advertisedBytes === undefined ? undefined : advertisedBytes + 1);
 }

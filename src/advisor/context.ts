@@ -11,6 +11,7 @@ import { CODE_MODE_EXEC_TOOL_NAME, createToolChoiceResolver, namespacedToolName,
 import type { AdvisorTrigger } from "./activity";
 import type { AdvisorRepairEvidence } from "./evidence";
 import type { AdvisorContextMode } from "./settings";
+import { cutHead, cutTail } from "./text-cut";
 import { clipAdvisorQuestion } from "../server/responses/advisor-question";
 import { removeAdvisorWorkerSystemNotice } from "../server/responses/advisor-slot";
 import { messagesCarryThinkingReplay } from "../responses/reasoning-envelope";
@@ -55,7 +56,8 @@ export interface AdvisorContextInput {
 function clip(value: string, max: number): string {
   const text = value.trim();
   if (text.length <= max) return text;
-  return `${text.slice(0, max)}… [truncated ${text.length - max} chars]`;
+  const head = cutHead(text, max);
+  return `${head}… [truncated ${text.length - head.length} chars]`;
 }
 
 function textFromContent(content: string | readonly { type: string; text?: string }[] | undefined): string {
@@ -100,8 +102,8 @@ export function advisorTranscript(parsed: OcxParsedRequest, contextMode: Advisor
   let transcript = lines.join("\n\n");
   if (transcript.length > maxTranscriptChars) {
     // Keep the head (task) and the tail (most recent activity); drop the middle.
-    const head = transcript.slice(0, maxTranscriptChars / 2);
-    const tail = transcript.slice(transcript.length - maxTranscriptChars / 2);
+    const head = cutHead(transcript, maxTranscriptChars / 2);
+    const tail = cutTail(transcript, maxTranscriptChars / 2);
     transcript = `${head}\n\n[… middle of the conversation omitted …]\n\n${tail}`;
   }
   return transcript;
@@ -184,7 +186,7 @@ export const ADVISOR_QUESTION_ONLY_INSTRUCTION =
  */
 export const ADVISOR_WORKER_NOTICE_MARKER = "## Advisor";
 export const ADVISOR_RUNTIME_NOTICE_START = "<!-- ocx-advisor-worker-notice:v1 -->";
-export const ADVISOR_RUNTIME_NOTICE_END = "<!-- /ocx-advisor-worker-notice:v1 -->";
+const ADVISOR_RUNTIME_NOTICE_END = "<!-- /ocx-advisor-worker-notice:v1 -->";
 
 const ADVISOR_NOTICE_FOOTER =
   "Skip it for simple lookups, single-file mechanical edits, and turns whose answer you already\n"
@@ -228,8 +230,6 @@ export function buildAdvisorWorkerNotice(toolName = "advisor", urgentRepair = fa
     ADVISOR_RUNTIME_NOTICE_END,
   ].join("\n");
 }
-
-export const ADVISOR_WORKER_NOTICE = buildAdvisorWorkerNotice("advisor");
 
 const EXTERNAL_ADVISOR_TOOL_SUFFIXES = ["__consult_advisor", ":consult_advisor", "/consult_advisor", ".consult_advisor"];
 
@@ -709,21 +709,14 @@ export const ADVISOR_TRANSPORT_INSTRUCTION = [
  * `advice` is a JSON string. Markers, role labels, and extra objects inside it stay data.
  * `status` is written by the runtime, never copied from the Advisor's text.
  */
-export function formatAdvisorAdvice(input: {
+export function formatAdvisorAdvice({ advisorModel: model, reason, advice, channel = "manual", note }: {
   advisorModel: string;
   reason: string;
   advice: string;
   channel?: "manual" | "preflight";
+  note?: string;
 }): string {
-  return JSON.stringify({
-    advisor_result: {
-      status: "advice",
-      model: input.advisorModel,
-      reason: input.reason,
-      channel: input.channel === "preflight" ? "preflight" : "manual",
-      advice: input.advice,
-    },
-  });
+  return JSON.stringify({ advisor_result: { status: "advice", model, reason, channel, note, advice } });
 }
 
 /** Preserve fixed policy and quoted advisory data as distinct authority channels. */

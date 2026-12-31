@@ -8,7 +8,7 @@ import { PersistedCooldownMap } from "../../src/combos/cooldown-store";
 import { clearComboTargetCooldowns, coolComboTarget, isComboTargetInCooldown } from "../../src/combos/failover";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
-type Row = { cooldownUntil: number; revision: number; status?: number };
+type Row = { cooldownUntil: number; revision: number; status?: number; quotaExhausted?: true; exhaustionOnly?: true };
 
 let home: string;
 let previous: string | undefined;
@@ -51,6 +51,33 @@ test("a combo cooldown is written with an absolute expiry and reloaded by a fres
   expect(isComboTargetInCooldown("combo-a", target)).toBe(true);
   clearComboTargetCooldowns();
   await wait(500);
+});
+
+test("an exhaustion-only marker survives a legacy writer that drops unknown row fields", () => {
+  const now = Date.now();
+  const key = "combo-a\0provider-a/model-x";
+  const a = peer();
+  a.set(key, { cooldownUntil: now + 60_000, revision: nextRevision(), status: 429, quotaExhausted: true, exhaustionOnly: true });
+  expect(a.flush()).toBe(true);
+  const onDisk = JSON.parse(readFileSync(file(), "utf8")) as Record<string, Record<string, unknown>>;
+  expect(onDisk[key]?.exhaustionOnly).toBe(true);
+  expect(Object.entries(onDisk).some(([k, row]) => k !== key && row.cooldownUntil === now + 60_000)).toBe(true);
+
+  // A merge-base proxy rewrites known row fields only, dropping exhaustionOnly from the main row.
+  const legacy = Object.fromEntries(Object.entries(onDisk).map(([k, row]) => [k, {
+    cooldownUntil: row.cooldownUntil,
+    ...(typeof row.status === "number" ? { status: row.status } : {}),
+    ...(row.quotaExhausted === true ? { quotaExhausted: true } : {}),
+  }]));
+  writeFileSync(file(), JSON.stringify(legacy));
+
+  const restarted = peer();
+  expect(restarted.get(key)?.exhaustionOnly).toBe(true);
+  expect(restarted.get(key)?.cooldownUntil).toBe(now + 60_000);
+
+  restarted.clearPersisted([key]);
+  expect(restarted.flush()).toBe(true);
+  expect(stored()).toEqual({});
 });
 
 test("expired rows and a corrupt file are ignored", () => {

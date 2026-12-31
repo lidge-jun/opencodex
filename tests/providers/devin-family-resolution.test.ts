@@ -1,13 +1,3 @@
-/**
- * Devin model resolution over the catalog's family metadata
- * (ClientModelConfig #23 ModelInfo, #30 ModelFamilyMetadata, #31 default flag).
- *
- * Row shapes mirror a live GetCascadeModelConfigs response captured 2026-09-27:
- * bare `swe-1-7` is the Max row while `swe-1-7-medium` is the family default,
- * SWE-2 has no bare row, GLM-5.2's bare row is its default, Fast Mode is a
- * `-fast` suffix on Claude and `-priority` on GPT, and three families share a
- * string prefix with a different family.
- */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { resolveWireModelUidForTests } from "../../src/adapters/devin";
 import { fetchDevinUsableModels, selectDevinFamilyMember } from "../../src/adapters/devin/live-models";
@@ -246,9 +236,7 @@ describe("family-based wire model resolution", () => {
     const rows = LIVE_ROWS.map((r) => (r.uid === "swe-2-max" ? { ...r, disabled: true } : r));
     // The preflight then names the refused row instead of serving High.
     expect(await resolve(catalogOf(rows), "swe-2-max", "max")).toBe("swe-2-max");
-    // A different variant still passes over the disabled row.
     expect(await resolve(catalogOf(rows), "swe-2-max", "high")).toBe("swe-2-high");
-    // Naming the family is not naming the row: selection skips it.
     expect(await resolve(catalogOf(rows), "swe-2", "max")).toBe("swe-2-high");
   });
 

@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
 import { loadLocaleCatalog } from "../src/i18n/loader";
-import { useI18n } from "../src/i18n/shared";
+import { useI18n } from "../src/i18n/translation-context";
 import { resolveAppHashChange } from "../src/app-routing";
 import { MarkdownBlockBody } from "../src/components/session-inspector/MarkdownBlockBody";
 import { sessionRows } from "../src/components/session-inspector/tree-layout";
@@ -20,38 +21,27 @@ import type { CapturedTurn, SessionSummary } from "../src/components/session-ins
 import Sessions from "../src/pages/Sessions";
 import { SessionSettingsPanel } from "../src/components/session-inspector/SessionSettingsPanel";
 
-const globals = ["document", "window", "navigator", "localStorage", "HTMLElement", "Node", "Element", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previousGlobals: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness;
 let testWindow: Window;
 let root: Root | null = null;
 const originalFetch = globalThis.fetch;
 
 beforeEach(() => {
-  previousGlobals = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)])) as typeof previousGlobals;
-  testWindow = new Window({ url: "http://localhost/" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-    HTMLElement: { configurable: true, value: testWindow.HTMLElement },
-    Node: { configurable: true, value: testWindow.Node },
-    Element: { configurable: true, value: testWindow.Element },
-  });
-  testWindow.localStorage.setItem("ocx-lang", "en");
+  dom = installDom({ lang: "en", windowGlobals: ["HTMLElement", "Node", "Element"] });
+  testWindow = dom.window;
   resetSessionViewMemoryForTests();
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 });
 
 afterEach(async () => {
-  if (root) {
-    await act(async () => { root!.unmount(); });
-    root = null;
-  }
-  globalThis.fetch = originalFetch;
-  testWindow.close();
-  for (const key of globals) {
-    Object.defineProperty(globalThis, key, { configurable: true, value: previousGlobals[key] });
+  try {
+    await dom.unmount(root);
+  } finally {
+    try {
+      root = null;
+      globalThis.fetch = originalFetch;
+    } finally {
+      await dom.teardown();
+    }
   }
 });
 
@@ -94,8 +84,17 @@ describe("Sessions page", () => {
       expect(button?.disabled).toBe(false);
       button!.click();
     });
+    const confirmDialog = (label: string) => act(async () => {
+      const dialog = testWindow.document.querySelector("dialog");
+      expect(dialog).not.toBeNull();
+      const accept = [...dialog!.querySelectorAll("button")].find(b => b.textContent?.trim() === label);
+      expect(accept).toBeDefined();
+      accept!.click();
+      await Promise.resolve();
+    });
     await click("Settings");
     await click("Clear all");
+    await confirmDialog("Clear all");
     // A failed directory read can also hide the remaining file from the next storage count.
     settings.storageBytes = 0;
     settings.hasStoredSnapshots = false;
@@ -116,6 +115,7 @@ describe("Sessions page", () => {
       expect(host.textContent).toContain("x64");
     }
     await click(ko["sessions.clearAll"]);
+    await confirmDialog(ko["sessions.clearAll"]);
     expect(clears).toBe(2);
     expect(host.textContent).not.toContain(localized);
   });

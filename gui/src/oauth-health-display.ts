@@ -1,15 +1,9 @@
-/**
- * Dashboard helpers for OAuth account health badges and localized copy.
- * Structured `health` comes from the management API; labels/summaries are
- * rendered via `t(...)` so non-English locales do not show English API text.
- */
-
 import type { TFn, TKey } from "./i18n";
 import { displayAccountId } from "./lib/privacy";
 
-export type OAuthHealthStatus = "healthy" | "cooldown" | "reauth_required" | "warning";
+type OAuthHealthStatus = "healthy" | "cooldown" | "reauth_required" | "warning";
 
-export type OAuthHealthReason =
+type OAuthHealthReason =
   | "rate_limit"
   | "quota"
   | "unauthorized"
@@ -21,13 +15,13 @@ export type OAuthHealthReason =
   | "validation_pending"
   | "stale_credentials";
 
-export type OAuthHealthView = {
+type OAuthHealthView = {
   status: OAuthHealthStatus;
   reason?: OAuthHealthReason | string;
   until?: string;
 };
 
-export type OAuthHealthBadgeTone = "ok" | "warn" | "muted";
+type OAuthHealthBadgeTone = "ok" | "warn" | "muted";
 
 export function oauthHealthBadgeTone(status: OAuthHealthStatus | undefined): OAuthHealthBadgeTone {
   if (status === "healthy") return "ok";
@@ -48,10 +42,6 @@ export function oauthHealthShowsReauth(status: OAuthHealthStatus | undefined): b
   return status === "reauth_required";
 }
 
-/**
- * Aggregate/row reauth gate: legacy `needsReauth` OR canonical health projection.
- * Health-only `reauth_required` must still demote Providers overview attention state.
- */
 export function accountNeedsReauth(
   account: { needsReauth?: boolean; health?: { status?: OAuthHealthStatus } | null } | null | undefined,
 ): boolean {
@@ -68,7 +58,7 @@ export function oauthHealthShowsDoctor(status: OAuthHealthStatus | undefined): b
   return status === "warning" || status === "reauth_required";
 }
 
-export function oauthHealthLabelKey(health: OAuthHealthView | undefined): TKey | null {
+function oauthHealthLabelKey(health: OAuthHealthView | undefined): TKey | null {
   if (!health || health.status === "healthy") return null;
   if (health.status === "cooldown") {
     return health.reason === "rate_limit"
@@ -133,13 +123,6 @@ export function formatOAuthHealthSummary(
   return t("pws.healthSummary.staleCredentials", { provider, account });
 }
 
-/**
- * Safe clipboard write: never throws, and reports honestly whether the text
- * landed. The legacy `execCommand` path is not decoration — `navigator.clipboard`
- * is undefined outside a secure context, which is exactly what a LAN-bound GUI
- * (`hostname: 0.0.0.0` over plain HTTP) serves. Without the fallback, copying
- * would be permanently unavailable on that deployment.
- */
 export async function copyTextToClipboard(text: string): Promise<boolean> {
   const write = navigator.clipboard?.writeText?.bind(navigator.clipboard);
   if (write) {

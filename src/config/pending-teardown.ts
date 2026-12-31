@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, renameSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { assertNotRealHomeUnderTest } from "../lib/test-home-guard";
+import { retryWindowsFileOperation } from "../lib/windows-atomic-replace";
 import { atomicWriteFile } from "./atomic-write";
 import { getConfigDir } from "./paths";
 import type { ClientStopOwner } from "./process-state";
@@ -39,34 +40,10 @@ export type PendingTeardownReceipt = {
   nonce: string;
   /** ISO timestamp, for diagnostics only; recovery is decided by liveness, not by age. */
   createdAt: string;
-  /**
-   * Endpoint the owner was stopping.
-   *
-   * Recovery has to prove THAT proxy is down, and after a crash the runtime-port record
-   * is usually gone. Falling back to the configured port asks the wrong question for a
-   * proxy started with an explicit `--port`: the configured port refuses while the live
-   * one keeps serving, and its client config gets torn out from under it.
-   */
   endpoint: { hostname: string; port: number };
-  /**
-   * How the endpoint was obtained.
-   *
-   * `exact` came from the runtime record or a successful liveness probe — the address the
-   * stop actually contacted. `guessed` is the configured listen address, recorded because
-   * an obligation with a weak address beats no obligation at all, but it is NOT evidence:
-   * a proxy on an explicit `--port` can be respawned there while the configured port
-   * refuses, and treating that refusal as proof would restore under a live proxy. A
-   * guessed receipt therefore fails closed into manual recovery.
-   */
+  /** How the endpoint was obtained. */
   endpointSource: "exact" | "guessed";
-  /**
-   * Set when the stop handed its teardown to a replacement proxy instead of performing it
-   * (#7423). An update that is about to restart the proxy keeps Codex routing and the
-   * routed catalog in place across the gap, so a Codex process that loads them while the
-   * package is replaced still sees the routed rows. The obligation is the same one: the
-   * replacement discharges it after its first successful publication, and if no
-   * replacement ever comes up, the next `ocx stop` finishes it like any abandoned receipt.
-   */
+  /** Set when the stop handed its teardown to a replacement proxy instead of performing it. */
   handover?: "update-restart";
   /**
    * Windows checked stop (#7771): what the owner's Part A did before it sent the stop.
@@ -84,14 +61,7 @@ export type PendingTeardownPartA = {
   wrappers: { pid: number; startTime: number }[];
 };
 
-/**
- * What is on disk, kept distinct from what it means.
- *
- * Collapsing a malformed file into "no receipt" loses the one fact recovery needs: an
- * obligation may still be outstanding, and its owner can no longer be identified. That
- * state must not silently authorize a deferral, and it must not wedge every later stop
- * either — see {@link quarantinePendingTeardown}.
- */
+/** What is on disk, kept distinct from what it means. */
 export type PendingTeardownRead =
   | { state: "missing" }
   | { state: "valid"; receipt: PendingTeardownReceipt }
@@ -174,11 +144,6 @@ export function claimPendingTeardown(
   return receipt;
 }
 
-/**
- * Add the Part A record to a receipt this process claimed before Part A ran (the guarded
- * stop and an update handover claim first). Only the owner's own valid receipt is
- * rewritten; anything else is left alone and reported as false.
- */
 export function recordPendingTeardownPartA(nonce: string, partA: PendingTeardownPartA, ownerPid: number = process.pid): boolean {
   const read = readPendingTeardown(nonce);
   if (read.state !== "valid" || read.receipt.ownerPid !== ownerPid) return false;
@@ -206,11 +171,22 @@ export function pendingTeardownPartA(nonce: string | null): PendingTeardownPartA
   return ok ? read.receipt.partA! : null;
 }
 
-export function readPendingTeardown(nonce: string): PendingTeardownRead {
+export interface PendingTeardownReadIo {
+  platform?: NodeJS.Platform;
+  sleep?: (milliseconds: number) => void;
+  readFile?: (path: string) => string;
+}
+
+export function readPendingTeardown(nonce: string, io?: PendingTeardownReadIo): PendingTeardownRead {
   if (!NONCE_RE.test(nonce)) return { state: "missing" };
+  const path = pendingTeardownPathFor(nonce);
+  const readFile = io?.readFile ?? ((filePath: string) => readFileSync(filePath, "utf-8"));
   let raw: string;
   try {
-    raw = readFileSync(pendingTeardownPathFor(nonce), "utf-8");
+    raw = retryWindowsFileOperation(
+      { run: () => readFile(path) },
+      { platform: io?.platform ?? process.platform, sleep: io?.sleep ?? Bun.sleepSync },
+    );
   } catch (error) {
     // Only "there is no file" is absence. A permission error, or a directory sitting where
     // the receipt belongs, means something IS there and cannot be read; calling that
@@ -232,14 +208,9 @@ export function readPendingTeardown(nonce: string): PendingTeardownRead {
 /** An obligation that exists on disk — the "missing" case cannot occur in a listing. */
 export type OutstandingTeardown = Exclude<PendingTeardownRead, { state: "missing" }> | TeardownScanFailure;
 
-/**
- * Every obligation currently on disk, attributable or not.
- *
- * A scan that FAILS is not an empty scan. Swallowing a permission or I/O error into `[]`
- * would let `handleStop` restore client config with an unread obligation sitting right
- * there, so anything but a missing home surfaces as one unreadable obligation the caller
- * must treat like any other: blocking, and needing a human.
- */
+// Swallowing a permission or I/O error into `[]` would let `handleStop` restore client config with
+// an unread obligation sitting right there, so anything but a missing home surfaces as one
+// unreadable obligation the caller must treat like any other: blocking, and needing a human.
 export function listPendingTeardowns(): OutstandingTeardown[] {
   let names: string[];
   try {
@@ -253,8 +224,6 @@ export function listPendingTeardowns(): OutstandingTeardown[] {
   }
   const out: OutstandingTeardown[] = [];
   for (const name of names) {
-    // One naming rule, shared with the package launcher: the two lanes drifting apart is
-    // exactly how the Node updater stopped seeing receipts at all.
     if (!isPendingTeardownFileName(name)) continue;
     const nonce = pendingTeardownNonceFromFileName(name)!;
     const read = readPendingTeardown(nonce);
@@ -322,6 +291,12 @@ export function listQuarantinedTeardowns(): string[] {
   }
 }
 
+export interface PendingTeardownClearIo {
+  platform?: NodeJS.Platform;
+  sleep?: (milliseconds: number) => void;
+  unlink?: (path: string) => void;
+}
+
 /**
  * Remove exactly one obligation.
  *
@@ -330,30 +305,83 @@ export function listQuarantinedTeardowns(): string[] {
  * Returns whether the obligation is gone — a failed unlink is reported rather than
  * swallowed, since a receipt that survives its discharge re-triggers recovery forever.
  */
-export function clearPendingTeardown(nonce: string): boolean {
+export function clearPendingTeardown(nonce: string, io?: PendingTeardownClearIo): boolean {
+  const path = pendingTeardownPathFor(nonce);
+  const unlink = io?.unlink ?? unlinkSync;
   try {
-    unlinkSync(pendingTeardownPathFor(nonce));
+    retryWindowsFileOperation(
+      { run: () => unlink(path) },
+      { platform: io?.platform ?? process.platform, sleep: io?.sleep ?? Bun.sleepSync },
+    );
     return true;
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === "ENOENT";
   }
 }
 
+function isPlainExactPendingTeardown(receipt: PendingTeardownReceipt): boolean {
+  return receipt.endpointSource === "exact"
+    && receipt.handover === undefined
+    && receipt.ownerStartTime === undefined
+    && receipt.inheritedTeardownDigest === undefined;
+}
+
+export interface RedundantPendingTeardownSelection {
+  keeperByEndpoint: Map<string, string>;
+  redundant: { nonce: string; keeperNonce: string }[];
+}
+
 /**
- * Move an unattributable obligation aside.
- *
- * An invalid receipt names no endpoint, so nothing can prove its proxy is down, so it can
- * never be discharged the normal way. Left in place it is not merely useless: both
- * updater gates treat an outstanding receipt as a reason to run the stop, and that stop
- * would fail on the same receipt every time — an update that can never proceed.
- *
- * Renaming stops the recovery loop from re-reading garbage on every stop, but it
- * deliberately does NOT stop the obligation from counting: `pendingTeardownOutstanding`
- * still sees it, so both updaters keep refusing to install over a teardown that never
- * ran. Only a human removing the file ends the enforcement.
- *
- * Returns the path it was moved to, or null when it could not be moved.
+ * Select older abandoned exact receipts superseded by one surviving exact receipt for the
+ * same proven-dead endpoint (#9674). Never selects invalid, unscannable, guessed, handover,
+ * Link-fenced (`ownerStartTime`), Link-digest (`inheritedTeardownDigest`), or unrecovered
+ * receipts, and never lets a non-plain/guessed keeper supersede an exact receipt.
  */
+export function selectRedundantPendingTeardowns(
+  reads: readonly OutstandingTeardown[],
+  recoveredNonces: readonly string[],
+  keeper?: PendingTeardownReceipt | null,
+): RedundantPendingTeardownSelection {
+  const recovered = new Set(recoveredNonces);
+  const eligibleByEndpoint = new Map<string, PendingTeardownReceipt[]>();
+  for (const read of reads) {
+    if (read.state !== "valid" || !recovered.has(read.receipt.nonce)) continue;
+    if (!isPlainExactPendingTeardown(read.receipt)) continue;
+    const key = JSON.stringify([read.receipt.endpoint.hostname, read.receipt.endpoint.port]);
+    const group = eligibleByEndpoint.get(key);
+    if (group) group.push(read.receipt);
+    else eligibleByEndpoint.set(key, [read.receipt]);
+  }
+  const keeperByEndpoint = new Map<string, string>();
+  const redundant: { nonce: string; keeperNonce: string }[] = [];
+  const keeperKey = keeper && isPlainExactPendingTeardown(keeper)
+    ? JSON.stringify([keeper.endpoint.hostname, keeper.endpoint.port])
+    : null;
+  for (const [key, group] of eligibleByEndpoint) {
+    if (keeper && keeperKey === key) {
+      keeperByEndpoint.set(key, keeper.nonce);
+      for (const entry of group) {
+        if (entry.nonce !== keeper.nonce) redundant.push({ nonce: entry.nonce, keeperNonce: keeper.nonce });
+      }
+      continue;
+    }
+    if (group.length < 2) {
+      keeperByEndpoint.set(key, group[0]!.nonce);
+      continue;
+    }
+    const sorted = [...group].sort((a, b) =>
+      b.createdAt.localeCompare(a.createdAt) || b.nonce.localeCompare(a.nonce),
+    );
+    const survivor = sorted[0]!;
+    keeperByEndpoint.set(key, survivor.nonce);
+    for (const entry of sorted.slice(1)) {
+      redundant.push({ nonce: entry.nonce, keeperNonce: survivor.nonce });
+    }
+  }
+  return { keeperByEndpoint, redundant };
+}
+
+/** Move an unattributable obligation aside. */
 export function quarantinePendingTeardown(nonce: string): string | null {
   const from = pendingTeardownPathFor(nonce);
   if (!existsSync(from)) return null;

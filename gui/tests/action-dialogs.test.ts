@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { confirmAction, requestTextValue } from "../src/action-dialogs";
 
 /**
@@ -18,8 +19,7 @@ import { confirmAction, requestTextValue } from "../src/action-dialogs";
  * that happens to expose the constructor — which most of this package's DOM tests do not.
  * Leaving the global out is what keeps that from coming back.
  */
-const globals = ["document", "window", "navigator", "localStorage", "confirm", "alert", "prompt"] as const;
-let previous: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness;
 let win: Window;
 let touched: string[];
 
@@ -32,21 +32,14 @@ function forbidPlatformDialogs(): void {
 }
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)])) as typeof previous;
   touched = [];
-  win = new Window({ url: "http://localhost/" });
-  Object.defineProperty(win.navigator, "language", { configurable: true, value: "en-US" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: win.document },
-    window: { configurable: true, value: win },
-    navigator: { configurable: true, value: win.navigator },
-    localStorage: { configurable: true, value: win.localStorage },
-  });
+  dom = installDom({ navigatorLanguage: "en-US", reactActEnvironment: false, saveGlobals: ["confirm", "alert", "prompt"] });
+  win = dom.window;
   forbidPlatformDialogs();
 });
 
 afterEach(() => {
-  for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, value: previous[key] });
+  dom.restore();
   expect(touched).toEqual([]);
 });
 

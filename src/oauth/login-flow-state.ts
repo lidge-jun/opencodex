@@ -1,24 +1,12 @@
 import { AnthropicTokenError } from "./anthropic";
 import { parseCallbackInput } from "./callback-server";
 import { XaiRedirectRefusedError, XaiTokenRequestError } from "./xai";
+import { GrokLegacyOAuthError, GrokLegacyOAuthRedirectError } from "../providers/grok-legacy-oauth";
 import { DshProfileUnavailableError } from "./dsh";
 import { retainedUtf8Bytes } from "../lib/admission";
 import type { GenerationContext } from "../lib/state-store-sweeper";
 
-/**
- * In-flight login flow state and the manual paste slot that feeds it.
- *
- * Split out of `index.ts` when that file crossed the repository file-size ratchet at 2009
- * lines. The cut follows a seam rather than a line count: everything here is bookkeeping for
- * a login that has started and not yet settled, and none of it reads or writes a stored
- * credential. `index.ts` re-exports the two public names, so existing importers are unaffected.
- *
- * Every map here is keyed by FLOW ID, not by provider. A code-display flow binds no socket, so
- * a hosted login host can have several in flight for one provider at once; each must have its
- * own paste slot and its own abort scope, or one user's paste settles another's login. The
- * provider-only public APIs (`getLoginStatus`, `submitManualLoginCode`, `cancelLoginFlow`)
- * resolve through `latestLoginFlowKey`, which is the one place that rule is written down.
- */
+/** In-flight login flow state and the manual paste slot that feeds it. */
 /** Human-facing continuation only: never retain credentials or provider response objects. */
 export interface OAuthLoginHint {
   url: string;
@@ -52,11 +40,6 @@ export interface LoginFlowState {
   hint?: OAuthLoginHint;
   /** Absent means the default localhost-callback flow; "code" is the code-display flow. */
   mode?: "callback" | "code";
-  /**
-   * Which provider this flow logs into, since the key no longer says. Absent on a row written
-   * straight into this map by a caller that predates flow-id keying, where the key IS the
-   * provider name — `loginFlowProvider` resolves both.
-   */
   provider?: string;
   flowId?: string;
   /** Epoch ms after which a paste is refused as `no_pending_login`. */
@@ -74,7 +57,6 @@ export const loginState = new Map<string, LoginFlowState>();
 export const loginAbort = new Map<string, { controller: AbortController; provider?: string }>();
 export const kiroLoginSettling = new Set<string>();
 
-/** The provider a flow belongs to, or undefined when no such flow is recorded. */
 export function loginFlowProvider(flowKey: string): string | undefined {
   const state = loginState.get(flowKey);
   return state === undefined ? undefined : state.provider ?? flowKey;
@@ -92,11 +74,6 @@ export function loginFlowKeys(provider: string): string[] {
   return keys;
 }
 
-/**
- * The flow that a provider-only API acts on: the NEWEST flow still in progress, or — when none
- * is — the newest flow overall, so a login that just settled still reports its outcome. With a
- * single flow (every callback login, and every GUI/CLI login) this is that flow, unchanged.
- */
 export function latestLoginFlowKey(provider: string): string | undefined {
   const keys = loginFlowKeys(provider);
   return keys.findLast(key => loginState.get(key)?.done === false) ?? keys.at(-1);
@@ -186,18 +163,9 @@ export class CodeLoginUnsupportedError extends Error {
   }
 }
 
-/**
- * Map a login failure onto the code a code-mode caller receives. The error itself is never
- * forwarded: a provider body can quote the submitted code back, and this response is the one
- * surface a hosted caller renders to a user.
- *
- * Anthropic code exchanges and xAI device grants carry typed provider failures; other
- * providers retain the generic branches.
- *
- * This is the single source of truth for the machine-readable reason: the code-mode paste
- * response, `GET /api/oauth/status` and the headless CLI all read it, so a new terminal cause is
- * added here once rather than special-cased at each surface.
- */
+// Map a login failure onto the code a code-mode caller receives. The error itself is never
+// forwarded: a provider body can quote the submitted code back, and this response is the one surface
+// a hosted caller renders to a user.
 export function classifyLoginCodeError(error: unknown): LoginCodeError {
   const message = error instanceof Error ? error.message : "";
   if (message.startsWith("OAuth callback cancelled")) return "no_pending_login";
@@ -205,9 +173,14 @@ export function classifyLoginCodeError(error: unknown): LoginCodeError {
   // the request was never delivered anywhere it was allowed to go, and replaying it would be
   // refused identically. Checked before the status-less branches, which would otherwise read it
   // as a retriable network failure or as an invalid code.
-  if (error instanceof XaiRedirectRefusedError) return "oauth_authentication_failed";
+  if (error instanceof XaiRedirectRefusedError || error instanceof GrokLegacyOAuthRedirectError) return "oauth_authentication_failed";
   // The platform answered without a profile; the grant itself was not rejected (#9372).
   if (error instanceof DshProfileUnavailableError) return "provider_unreachable";
+  if (error instanceof GrokLegacyOAuthError) {
+    if (error.reason === "provider_unreachable") return "provider_unreachable";
+    if (error.reason === "expired_token") return "invalid_or_expired_code";
+    return "oauth_authentication_failed";
+  }
   if (error instanceof XaiTokenRequestError) {
     if (error.status === 429 || (error.status !== undefined && error.status >= 500)) return "provider_unreachable";
     if (error.oauthError === "expired_token" || error.oauthError === "invalid_grant") return "invalid_or_expired_code";
@@ -273,7 +246,6 @@ export function isCodeLoginFlow(provider: string, flowId?: string): boolean {
   return flowKey !== undefined && loginFlowProvider(flowKey) === provider && loginState.get(flowKey)?.mode === "code";
 }
 
-/** The account a settled, successful flow persisted; undefined for any other flow or provider. */
 export function loginFlowAccountId(provider: string, flowId: string): string | undefined {
   const state = loginState.get(flowId);
   if (!state?.done || state.error || loginFlowProvider(flowId) !== provider) return undefined;
@@ -355,7 +327,6 @@ export function cancelLoginFlow(provider: string, flowId?: string, options?: { d
 export interface ManualCodeSlot {
   pendingInput?: string;
   resolve?: (value: string) => void;
-  /** Registered by the callback flow so submits can validate state synchronously. */
   expectedState?: string;
   /** Code-display flows are single-use: set once a paste is handed to the exchange. */
   delivered?: boolean;
@@ -396,7 +367,6 @@ export function ensureManualCodeSlot(flowKey: string): ManualCodeSlot {
   return slot;
 }
 
-/** Wait for a GUI/CLI paste of the OAuth redirect URL or code (or return a stashed early submit). */
 export function waitForManualLoginCode(flowKey: string, signal: AbortSignal, expectedState?: string): Promise<string> {
   if (signal.aborted) {
     return Promise.reject(new Error(`OAuth callback cancelled: ${signal.reason}`));
@@ -437,14 +407,8 @@ export function submitManualLoginCode(provider: string, input: string): { ok: tr
   return result.ok ? { ok: true } : { ok: false, error: result.error };
 }
 
-/**
- * Same validation as `submitManualLoginCode`, with the machine-readable reason attached, and
- * the id of the flow the paste was applied to so the caller can await THAT flow rather than
- * whichever one is newest by the time it looks.
- *
- * `expectedFlowId` pins the submission to one flow: a paste from a superseded attempt, or one
- * aimed at another concurrent login, is refused rather than fed to whatever is running now.
- */
+// `expectedFlowId` pins the submission to one flow: a paste from a superseded attempt, or one aimed
+// at another concurrent login, is refused rather than fed to whatever is running now.
 export function submitLoginCode(
   provider: string,
   input: string,

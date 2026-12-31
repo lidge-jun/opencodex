@@ -11,7 +11,8 @@ import {
   type SuggestionProvider,
 } from "../../combo-suggestions";
 import { isValidComboId, type ComboDraftError, type ComboItem } from "../../combo-workspace-data";
-import { useT, type TKey } from "../../i18n/shared";
+import { remainingPercentFromUsed } from "../../quota/unified-model";
+import { useT, type TKey } from "../../i18n/translation-context";
 import { makeCollapseStore } from "../../pages/collapse-store";
 import { formatProviderDisplayName } from "../../provider-icons";
 function moveChannel<T>(list: readonly T[], from: number, to: number): T[] {
@@ -20,7 +21,7 @@ function moveChannel<T>(list: readonly T[], from: number, to: number): T[] {
   if (moved !== undefined) next.splice(to, 0, moved);
   return next;
 }
-import { ProviderIcon } from "../provider-workspace/ProviderRail";
+import { ProviderBadge, ProviderMark } from "../shared/ProviderBadge";
 import { SuggestionExcludeProviders } from "./SuggestionExcludeProviders";
 
 type SaveResult = { ok: boolean; error?: string };
@@ -40,7 +41,7 @@ export interface ComboSuggestionsProps {
   models: readonly SuggestionModel[];
   hiddenModels: ReadonlySet<string>;
   providers: readonly SuggestionProvider[];
-  remainingPercent: (provider: string, model: string) => number | undefined;
+  memberQuota: (provider: string, model: string) => { rank: number; used: number } | undefined;
   validate: (item: ComboItem, isCreate: boolean) => ComboDraftError | null;
   errorText: (code: ComboDraftError, item: ComboItem) => string;
   onCreate: (item: ComboItem) => Promise<SaveResult>;
@@ -59,7 +60,10 @@ export function ComboSuggestions(props: ComboSuggestionsProps) {
   const [showAll, setShowAll] = useState(false);
   const [draftKey, setDraftKey] = useState<string | null>(null);
   const excluded = props.excludedProviders ?? [];
-  const suggestions = buildComboSuggestions({ ...props, dismissed, excludedProviders: new Set(excluded) });
+  const suggestions = buildComboSuggestions({
+    ...props, dismissed, excludedProviders: new Set(excluded),
+    remainingPercent: (provider, model) => props.memberQuota(provider, model)?.rank,
+  });
   if (suggestions.length === 0 && !props.onExcludedChange) return null;
 
   const dismiss = (key: string) => {
@@ -94,6 +98,7 @@ export function ComboSuggestions(props: ComboSuggestionsProps) {
           <SuggestionCard
             key={suggestion.key}
             suggestion={suggestion}
+            memberQuota={props.memberQuota}
             drafting={draftKey === suggestion.key}
             combos={props.combos}
             locked={suggestion.kind === "extend" && suggestion.comboId === props.lockedComboId}
@@ -134,6 +139,7 @@ function MemberChips({ members }: { members: readonly SuggestedMember[] }) {
 function SuggestionCard({
   suggestion,
   drafting,
+  memberQuota,
   combos,
   locked,
   tierOf,
@@ -146,6 +152,7 @@ function SuggestionCard({
 }: {
   suggestion: ComboSuggestion;
   drafting: boolean;
+  memberQuota: ComboSuggestionsProps["memberQuota"];
   combos: readonly ComboItem[];
   locked: boolean;
   tierOf: (provider: string, model: string) => ChannelTier;
@@ -181,7 +188,7 @@ function SuggestionCard({
       <div className="rb-row-main">
         <span className="rb-icons" aria-hidden="true">
           {providers.slice(0, 4).map((provider) => (
-            <ProviderIcon key={provider} name={provider} cls="provider-icon provider-icon-sm rb-icon" />
+            <ProviderMark key={provider} provider={provider} size={24} tiled className="rb-icon" />
           ))}
         </span>
         <span className="rb-row-body">
@@ -197,13 +204,13 @@ function SuggestionCard({
         </span>
         <span className="rb-suggest-actions">
           {suggestion.kind === "create" ? (
-            <button type="button" className="btn btn-primary btn-sm" aria-expanded={drafting} disabled={busy} onClick={() => onDraft(!drafting)}>
+            <button type="button" className="btn btn-sm" aria-expanded={drafting} disabled={busy} onClick={() => onDraft(!drafting)}>
               {t("comboSuggest.generate")}
             </button>
           ) : (
             <button
               type="button"
-              className="btn btn-primary btn-sm"
+              className="btn btn-sm"
               disabled={busy || target?.allowMeteredTargets !== true || locked}
               title={locked ? t("cws.unsavedTitle") : undefined}
               onClick={() => target && void save(extendedCombo(target, suggestion.members, tierOf), false)}
@@ -224,6 +231,7 @@ function SuggestionCard({
           // Sorted, so quota reordering the same members keeps the operator's edits.
           key={suggestion.members.map((member) => `${member.provider}/${member.model}`).sort().join("|")}
           suggestion={suggestion}
+          memberQuota={memberQuota}
           busy={busy}
           onSave={(item) => void save(item, true)}
           onCancel={() => { setMessage(null); onDraft(false); }}
@@ -235,11 +243,13 @@ function SuggestionCard({
 
 function SuggestionDraft({
   suggestion,
+  memberQuota,
   busy,
   onSave,
   onCancel,
 }: {
   suggestion: ComboSuggestion & { kind: "create" };
+  memberQuota: ComboSuggestionsProps["memberQuota"];
   busy: boolean;
   onSave: (item: ComboItem) => void;
   onCancel: () => void;
@@ -258,15 +268,15 @@ function SuggestionDraft({
       <p className="rb-suggest-hint">{t("comboSuggest.draft.orderHint")}</p>
       <ol className="rb-suggest-members">
         {members.map((member, index) => {
+          const left = remainingPercentFromUsed(memberQuota(member.provider, member.model)?.used);
           const name = `${formatProviderDisplayName(member.provider, t)} ${member.model}`;
           return (
           <li key={`${member.provider}/${member.model}`}>
-            <ProviderIcon name={member.provider} cls="provider-icon provider-icon-sm" />
-            <span className="rb-suggest-member-name">{formatProviderDisplayName(member.provider, t)}</span>
+            <ProviderBadge provider={member.provider} size={16} nameClassName="rb-suggest-member-name" />
             <code>{member.model}</code>
             <span className={`rb-suggest-tier rb-suggest-tier--${member.tier}`}>{t(TIER_LABEL[member.tier])}</span>
-            {member.remainingPercent !== undefined && (
-              <span className="rb-suggest-note">{t("comboSuggest.draft.left", { percent: Math.round(member.remainingPercent) })}</span>
+            {left !== null && (
+              <span className="rb-suggest-note">{t("quota.remainingPercent", { pct: left })}</span>
             )}
             <span className="rb-suggest-move">
               <button type="button" className="btn btn-ghost btn-sm rb-suggest-icon-btn" disabled={index === 0} aria-label={t("comboSuggest.edit.moveUp", { name })}

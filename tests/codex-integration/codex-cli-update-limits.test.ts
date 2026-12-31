@@ -90,7 +90,6 @@ describe("records of finished updates", () => {
     const now = Date.now(); for (let index = 1; index < KEPT + 2; index++) at(index, now + index * 1000);
     expect(await removeFinishedCodexCliUpdateRecords(home)).toEqual({ removed: 1, failed: 0 });
     expect(names(home)).toEqual(Array.from({ length: KEPT + 1 }, (_, index) => token(index + 1) + ".json"));
-    // An open one from before this start stays, and no longer counts as an update that runs.
     put(home, 0, { phase: "armed", parentPid: process.pid }); put(home, 1, { phase: "terminal", parentPid: process.pid });
     expect(await removeFinishedCodexCliUpdateRecords(home)).toEqual({ removed: 1, failed: 0 });
     expect(names(home)[0]).toBe(token(0) + ".json");
@@ -306,7 +305,6 @@ describe("the list of update jobs", () => {
     const after = jobs(home);
     expect(after.slice(0, -1)).toEqual(before.slice(32));
     expect(after.at(-1)!.id).toBe(admitted.job.jobId);
-    // The same format, so an older OpenCodex reads it.
     expect(Object.keys(after.at(-1)!)).toEqual(Object.keys(before[0]!));
     expect(await readCodexCliUpdateJob(before[0]!.id as string, home)).toBeNull();
     expect(await request(home, "request-40")).toMatchObject({ kind: "duplicate", job: { jobId: before[40]!.id } });
@@ -353,7 +351,16 @@ describe("the list of update jobs", () => {
 
   test.skipIf(process.platform === "win32" && process.arch !== "x64")("the same request twice at the same moment installs once", async () => {
     for (let round = 0; round < (process.platform === "win32" ? 1 : 10); round++) {
-      const home = await newHome(); await full(home);
+      const root = await newHome();
+      let home = root;
+      if (process.platform === "win32") {
+        // The store checks the config parent before opening the config directory.
+        // Give it the hardened fixture root instead of the host's temp directory.
+        home = join(root, "config");
+        mkdirSync(home);
+        await hardenSecretDirAsync(home, { required: true });
+      }
+      await full(home);
       let installs = 0;
       const answers = await Promise.allSettled([0, 1].map(async () => {
         const admitted = await request(home, "request-new");

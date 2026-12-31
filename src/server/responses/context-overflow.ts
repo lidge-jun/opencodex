@@ -2,9 +2,11 @@ import { bridgeToResponsesSSE, buildResponseJSON, formatErrorResponse } from "..
 import { OLLAMA_LATE_ATTRIBUTION_LIMIT_MESSAGE } from "../../adapters/ollama-native";
 import { isThroughputLimitText } from "../../claude/outbound";
 import { isDefiniteContextOverflow } from "../../combos/failover";
+import { readBoundedResponseBody } from "../../lib/bounded-body";
 import { classifyError, MODEL_NOT_IN_PLAN_STREAM_CODE } from "../../lib/errors";
 import type { TranslatorBudget } from "../../lib/translator-budget";
-import type { AdapterEvent, OcxUsage } from "../../types";
+import { omitEarlierCompactionImages } from "../../responses/compaction-images";
+import type { AdapterEvent, OcxParsedRequest, OcxUsage } from "../../types";
 import { normalizeUpstreamErrorText } from "./core-errors";
 
 /**
@@ -36,21 +38,35 @@ export function jsonContextOverflowResponse(message = PROVIDER_INPUT_TOO_LARGE_M
   }, { status: 413, headers: { "Cache-Control": "no-store" } });
 }
 
-/**
- * The provider's own wording when a direct adapter route answers HTTP 400/422 with a definite
- * context overflow, or `undefined` for any other failure.
- *
- * Anthropic refuses an oversized history with HTTP 400 (`prompt is too long: N tokens > M maximum`).
- * Combo routes already read that verdict, but a direct route formatted it as a plain
- * `invalid_request_error`, so Codex showed a fatal error without marking its context full and the
- * next turn resent the same history. The verdict is the one combo failover trusts, so overflow
- * wording quoted inside a parameter validation error and rate-window wording ("too many tokens per
- * minute") stay ordinary failures.
- */
+// The provider's own wording when a direct adapter route answers HTTP 400/422 with a definite
+// context overflow, or `undefined` for any other failure.
 export function providerContextOverflowMessage(status: number, errorText: string): string | undefined {
   if ((status !== 400 && status !== 422) || !errorText) return undefined;
   if (isThroughputLimitText(errorText) || !isDefiniteContextOverflow(status, errorText)) return undefined;
   return normalizeUpstreamErrorText(errorText, "").message || PROVIDER_INPUT_TOO_LARGE_MESSAGE;
+}
+
+async function isInputSizeRefusal(response: Response, signal: AbortSignal): Promise<boolean> {
+  if (response.status === 413) return true;
+  if (response.status !== 400 && response.status !== 422) return false;
+  try {
+    const body = await readBoundedResponseBody(response.clone(), { signal });
+    return body.displaySafe && !body.truncated && providerContextOverflowMessage(response.status, body.text) !== undefined;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A summary that kept earlier images for the prompt cache is larger than the one with notes. When the provider
+ * refuses its size, replace them once, whatever the recovery settings; a second refusal then takes the same path
+ * as a summary that never carried them. True when the summary has to be sent again.
+ */
+export async function omitRefusedCompactionImages(parsed: OcxParsedRequest, response: Response, signal: AbortSignal): Promise<boolean> {
+  if (!parsed._compactionImagesKept || !await isInputSizeRefusal(response, signal)) return false;
+  parsed._compactionImagesKept = false;
+  parsed.context.messages = omitEarlierCompactionImages(parsed.context.messages);
+  return true;
 }
 
 /**
@@ -103,16 +119,9 @@ async function* contextOverflowEvents(message: string): AsyncGenerator<AdapterEv
   yield contextOverflowEvent(message);
 }
 
-/**
- * Whether a web-search or image-bridge failure is the provider refusing an oversized input.
- *
- * An HTTP 413 is classified by status alone, exactly as the main path does. A 400/422 needs a
- * definite overflow phrase in the provider message (the rule combo failover already trusts), so a
- * plain bad request stays what it was, and rate-window wording ("too many tokens per minute")
- * never reads as an overflow: compacting does not fix a throughput limit. An adapter that already
- * classified its own failure as `context_length_exceeded` keeps that verdict whatever status it
- * rode on. The local translator limit is excluded: compacting cannot shrink a buffer this proxy owns.
- */
+// A 400/422 needs a definite overflow phrase in the provider message (the rule combo failover
+// already trusts), so a plain bad request stays what it was, and rate-window wording ("too many
+// tokens per minute") never reads as an overflow: compacting does not fix a throughput limit.
 export function isSidecarContextOverflow(
   status: number | undefined,
   message: string,
@@ -140,12 +149,10 @@ export function sidecarContextOverflowEvent(
     : { ...contextOverflowEvent(message), status };
 }
 
-/** One sidecar loop failure, with what the loop knew when it raised it. */
 export interface SidecarLoopFailure {
   status: number;
   message: string;
   event?: Extract<AdapterEvent, { type: "error" }>;
-  /** The provider's own `error.code`, read from a bounded display-safe body. */
   upstreamCode?: string;
   /** The failed response was marked non-replayable: the provider may already have run the turn. */
   nonReplayable?: boolean;
@@ -199,7 +206,6 @@ export function sidecarLoopTerminalEvent(
   };
 }
 
-/** Read a provider's `error.code` from an already bounded, display-safe error body. */
 export function upstreamErrorCode(text: string): string | undefined {
   try {
     const code = (JSON.parse(text) as { error?: { code?: unknown } } | null)?.error?.code;
@@ -217,17 +223,7 @@ export function markSidecarContextOverflow(response: Response, failure: SidecarL
   return response;
 }
 
-/**
- * Map a sidecar loop's pre-stream HTTP failure onto the main path's overflow contract (#7316).
- *
- * Both loops answer a failed first iteration with their own small JSON error, so the overflow
- * would otherwise reach Codex as a bare non-2xx that it resends unchanged through its retry
- * budget. The loop classified the failure while it still had the provider's status, wording,
- * code and replay verdict, and tagged the response; anything untagged is returned untouched.
- * Combo attempts do not come through here: the combo layer reads the raw failure for its hop
- * decision and maps a final 413 itself. A failure answered with `x-should-retry: false` keeps
- * its status and header, so that contract never turns into an invitation to resend.
- */
+/** Map a sidecar loop's pre-stream HTTP failure onto the main path's overflow contract. */
 export function sidecarContextOverflowResponse(
   response: Response,
   options: { stream: boolean; modelId: string; translatorBudget: TranslatorBudget },
@@ -240,15 +236,6 @@ export function sidecarContextOverflowResponse(
     : jsonContextOverflowResponse();
 }
 
-/**
- * Convert a pre-stream provider 413 into the terminal Responses event Codex understands.
- *
- * Codex treats an HTTP 413 as an unexpected, retryable transport failure and resends the
- * same oversized body through its reconnect budget. A `response.failed` event carrying
- * `context_length_exceeded` is instead terminal and marks the client context as full, so
- * its next-turn compaction policy can run. The message is proxy-owned on purpose: upstream
- * 413 bodies can echo request data and are not needed to classify an unambiguous status.
- */
 export function streamingContextOverflowResponse(
   modelId: string,
   translatorBudget: TranslatorBudget,
@@ -273,10 +260,6 @@ export function streamingContextOverflowResponse(
   });
 }
 
-/**
- * Return an incomplete JSON response with the target's usage and reason when combo candidates
- * exhaust on zero-output token limits.
- */
 export function jsonIncompleteResponse(
   modelId: string,
   usage?: OcxUsage,
@@ -292,10 +275,6 @@ export function jsonIncompleteResponse(
   return Response.json(json, { status: 200, headers: { "Cache-Control": "no-store" } });
 }
 
-/**
- * Return an incomplete SSE stream with the target's usage and reason when combo candidates
- * exhaust on zero-output token limits.
- */
 export function streamingIncompleteResponse(
   modelId: string,
   usage?: OcxUsage,

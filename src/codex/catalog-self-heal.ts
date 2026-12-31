@@ -10,6 +10,7 @@ import { inspectCodexHomeOwner } from "./codex-home-owner";
 import { shouldSyncCodexOnStart } from "./desired-state";
 import { JOURNAL_PATH, journalOwner } from "./journal";
 import { CODEX_CONFIG_PATH, CODEX_HOME, DEFAULT_CATALOG_PATH, resolveCodexCatalogPath } from "./paths";
+import { automaticCodexWriteSkip } from "./change-record";
 import { siblingOfLivePort } from "./sibling-start";
 
 export type { CatalogObservation } from "./catalog/heal-observation";
@@ -19,7 +20,7 @@ export const CATALOG_HEAL_WINDOW_MS = 60 * 60_000;
 export const CATALOG_HEAL_MAX_ATTEMPTS = 6;
 export const CATALOG_HEAL_MAX_HEALS = 3;
 
-export type CatalogSelfHealGate = "sibling" | "exiting" | "idle" | "runtime-record" | "config-unavailable" | "codex-off" | "not-owner" | "client";
+export type CatalogSelfHealGate = "sibling" | "exiting" | "idle" | "runtime-record" | "config-unavailable" | "codex-off" | "not-owner" | "client" | "recovery-pending";
 export interface CatalogSelfHealGates {
   siblingOfLivePort(): number | null;
   exiting(): boolean;
@@ -86,6 +87,7 @@ export function evaluateCatalogSelfHealGates(gates: CatalogSelfHealGates):
   if (!shouldSyncCodexOnStart(config)) return { open: false, gate: "codex-off" };
   if (gates.clientConnected() || gates.clientJournalOwner()) return { open: false, gate: "client" };
   if (!gates.ownsCodexHome()) return { open: false, gate: "not-owner" };
+  if (automaticCodexWriteSkip()) return { open: false, gate: "recovery-pending" };
   return { open: true, config };
 }
 
@@ -254,7 +256,6 @@ export function startCodexCatalogSelfHeal(options: { port?: number; deps?: Catal
   const unsubscribe = (deps.subscribe ?? subscribeCatalogPublication)(event => {
     if (stopped) return;
     const release = event.kind === "native-released" || event.intent === "restore";
-    // Bind publication evidence before comparisons can observe a retargeted alias.
     const stillPublished = !release && event.path !== null ? (deps.retainPath ?? retainCatalogHealPath)(event.path) : null;
     // Native restoration can remove the journal before notification. Fence the known
     // target (and target-less releases) without resolving possibly unavailable evidence.
@@ -278,7 +279,6 @@ export function startCodexCatalogSelfHeal(options: { port?: number; deps?: Catal
     }
     // A committed owner publication supplies a read-only baseline even while heal writes are gated.
     if (event.path === null || path === null || selected !== "same" || stillPublished === null) return;
-    // Read independently of obsolete evidence, but retire it only after current selection proof.
     const seen = read(event.path, true);
     const current = catalogPath();
     if (seen?.namespaces == null || current === null

@@ -1,19 +1,4 @@
-/**
- * Moves old rows of the usage ledger into compressed parts, and back.
- *
- * One rule holds at every step: a plain file is deleted only after the compressed files that replace it
- * were flushed, published under their final names, read back and compared with it byte for byte.
- * Every step can be cut off by a crash. The next run looks at the files that are there and continues,
- * so nothing has to be remembered between runs.
- *
- * The caller holds the home's spend-ledger lease, which only one OpenCodex process can have. Programs
- * that append without it (`ocx batch`, an older process that is shutting down) are expected: a row that
- * lands in a file after it was renamed is noticed and kept.
- *
- * What remains: a program that opened a file under its old name, was stopped in the middle of its append
- * and writes after that file is deleted loses that one row. When compressing, it has to be stopped for
- * longer than the grace period, when restoring for longer than RESTORE_SETTLE_MS.
- */
+/** Moves old rows of the usage ledger into compressed parts, and back. */
 import { createHash } from "node:crypto";
 import { closeSync, fstatSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmdirSync, statfsSync, statSync, unlinkSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -195,13 +180,14 @@ async function comparePart(path: string, expected: PlannedPart & { ledgerId: str
   }
 }
 
+type RestoredFile = { dev: bigint; ino: bigint; birthtimeNs?: bigint };
+
 class Run {
   readonly dir: string;
   readonly pause: (bytes: number) => Promise<void>;
   readonly step: (step: CompactionStep) => void;
   readonly now: () => number;
-  /** The file that is known to hold every restored row. */
-  restoredFile: { dev: bigint; ino: bigint } | undefined;
+  private firstRestoredFile?: RestoredFile;
   constructor(readonly options: CompactionOptions) {
     this.dir = usageSegmentsDir(options.ledgerPath);
     this.pause = options.pause ?? (async () => {});
@@ -214,10 +200,8 @@ class Run {
     return maxBytes === undefined ? partBytes : Math.max(1, Math.min(partBytes, Math.floor(maxBytes / PARTS_PER_LIMIT)));
   }
 
-  /**
-   * Clear what an interrupted run left: unfinished files, a restore that never happened, dropped parts.
-   * False when an outgoing file has to stay for now; usage.jsonl must not be renamed until it is gone.
-   */
+  // Clear what an interrupted run left: unfinished files, a restore that never happened, dropped parts.
+  // False when an outgoing file has to stay for now; usage.jsonl must not be renamed until it is gone.
   async sweep(): Promise<boolean> {
     if (!exists(this.dir)) return true;
     const mark = readRestoreMark(this.options.ledgerPath);
@@ -256,19 +240,22 @@ class Run {
     return deleteOutgoingFile(path, { ledgerPath: this.options.ledgerPath, now: this.now, cutOffMs: this.options.cutOffMs ?? CUT_OFF_ROW_PATIENT_MS, step: this.step });
   }
 
-  /**
-   * Deletes the pieces after their rows are back in usage.jsonl. `plain` says how much of each plain file
-   * was copied. The manifest goes last, because it is what says so, and the oldest piece before it, because
-   * readers recognize a restored file by it if the manifest is lost. False when a file has to wait.
-   */
-  async deletePieces(plain: Record<string, number>): Promise<boolean> {
+  /** Deletes the pieces after their rows are back in usage.jsonl. */
+  async deletePieces(plain: Record<string, number>, written?: RestoredFile): Promise<boolean> {
     // A run that ended right after the switch may not have made it durable, and this deletes the originals.
     flushDirectoryToDisk(dirname(this.options.ledgerPath));
     await Bun.sleep(this.options.settleMs ?? RESTORE_SETTLE_MS);
-    this.restoredFile ??= await this.compareRestoredFile();
+    // A resumed restore closes the file after comparing it. Its number can be reused during the wait.
+    const verified = written ?? await this.compareRestoredFile();
+    // A replacement can match the checksum but lack rows copied after the manifest was written.
+    const first = this.firstRestoredFile ??= verified;
+    const matches = (file?: RestoredFile) => file?.dev === first.dev
+      && file.ino === first.ino
+      && (first.birthtimeNs === undefined || file.birthtimeNs === undefined || file.birthtimeNs === first.birthtimeNs);
     // Last, because another program can replace the file at any time. Nothing below waits.
     const used = statSync(this.options.ledgerPath, { bigint: true, throwIfNoEntry: false });
-    if (used?.dev !== this.restoredFile.dev || used.ino !== this.restoredFile.ino) throw this.notTheRestoredFile();
+    if (!matches(verified) || !matches(used)) throw this.notTheRestoredFile();
+    if (first.birthtimeNs === undefined && used) this.firstRestoredFile = used;
     let clear = true;
     for (const name of readdirSync(this.dir).sort().reverse()) {
       let path = join(this.dir, name);
@@ -298,11 +285,11 @@ class Run {
   }
 
   private notTheRestoredFile(): LedgerCompactionError {
-    return new LedgerCompactionError(`usage.jsonl is not the restored file any more, another program changed it. The rows from before are kept in ${this.dir}. To keep the changed file instead, stop OpenCodex and move that folder to another place`);
+    return new LedgerCompactionError(`usage.jsonl is not the restored file any more. Stop OpenCodex and keep both usage.jsonl and the remaining files in ${this.dir} until you have checked the history.`);
   }
 
   /** What the deletion of the originals rests on. Another program may have changed the file since a run was cut off. */
-  private async compareRestoredFile(): Promise<{ dev: bigint; ino: bigint }> {
+  private async compareRestoredFile(): Promise<RestoredFile> {
     const { ledgerPath } = this.options;
     const mark = readRestoreMark(ledgerPath);
     if (mark.state !== "committed") throw this.notTheRestoredFile();
@@ -592,10 +579,7 @@ function publishAsNew(temporary: string, ledgerPath: string): void {
 
 const WRITTEN_MEANWHILE = "another program wrote to the usage history; run the command again";
 
-/**
- * Put every row back into one plain usage.jsonl and remove the parts. Also the way out when a renamed
- * file grew past its gap, which makes ordinary reads fail.
- */
+/** Put every row back into one plain usage.jsonl and remove the parts. */
 export async function restoreUsageLedger(options: Pick<CompactionOptions, "ledgerPath" | "pause" | "settleMs" | "now" | "onStep">): Promise<RestoreOutcome> {
   const { ledgerPath } = options;
   const run = new Run({ ...options, rotate: false, cutOffMs: CUT_OFF_ROW_MS });
@@ -651,10 +635,7 @@ export async function restoreUsageLedger(options: Pick<CompactionOptions, "ledge
   const endLine = (): void => {
     if (lastByte !== 0x0a) write(Buffer.from("\n"));
   };
-  /**
-   * The only way into the restored file. Whatever is there may end in a cut-off row, so every range starts on
-   * a line of its own. One that goes on in a file therefore begins at `continuedRowStart`.
-   */
+  /** The only way into the restored file. */
   const copy = async (read: LedgerRead, from: number, end: number): Promise<void> => {
     if (from < end) endLine();
     for (let position = from; position < end;) {
@@ -706,7 +687,14 @@ export async function restoreUsageLedger(options: Pick<CompactionOptions, "ledge
       await run.pause(count);
     }
     const sha256 = hash.copy().digest("hex");
-    const written = fstatSync(output, { bigint: true });
+    const writtenStat = fstatSync(output, { bigint: true });
+    // Windows NTFS file-system tunneling can replace restore.tmp's creation time with the old
+    // usage.jsonl's CreationTime when MoveFileExW moves it into place. NTFS file IDs include a
+    // reuse sequence number, so compare (dev, ino) across the move and adopt the post-move
+    // birthtimeNs on the first deletePieces check.
+    const written: RestoredFile = process.platform === "win32"
+      ? { dev: writtenStat.dev, ino: writtenStat.ino }
+      : writtenStat;
     if (check.digest("hex") !== sha256) throw new LedgerCompactionError("the restored file could not be read back");
     run.step("restore-written");
     writeManifest(run.dir, layout.original, { start: layout.base, currentStart: layout.currentStart, restored: { ...restoredHead(output, bytes), sha256, plain: Object.fromEntries(plainSizes) } });
@@ -768,8 +756,7 @@ export async function restoreUsageLedger(options: Pick<CompactionOptions, "ledge
     flushDirectoryToDisk(dirname(ledgerPath));
     run.step("restore-committed");
     // It was read back above, so it needs no second look, only that it is still in use.
-    run.restoredFile = written;
-    await finish(() => run.deletePieces(readRestoredPlain(ledgerPath)));
+    await finish(() => run.deletePieces(readRestoredPlain(ledgerPath), written));
     // Rows that arrived during the switch came on top.
     return { kind: "restored", bytes: statSync(ledgerPath, { throwIfNoEntry: false })?.size ?? bytes };
   } finally {

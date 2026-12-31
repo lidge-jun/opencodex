@@ -1,9 +1,7 @@
 type Schema = Record<string, unknown>;
 
 // Google documents this function-schema subset: type, nullable, required, format, description,
-// properties, items, enum, anyOf, $ref, and $defs. We inline local refs and normalize anyOf, so
-// only the eight scalar/container keywords below are ever emitted. Building from an allowlist
-// prevents new MCP/JSON-Schema annotations from turning into provider-wide 400 responses.
+// properties, items, enum, anyOf, $ref, and $defs.
 const ALLOWED_TYPES = new Set(["string", "integer", "number", "boolean", "array", "object"]);
 const MAX_SCHEMA_DEPTH = 24; // Google's documented nesting limit is 32; leave headroom for CCA.
 const MAX_DEREF_DEPTH = 16;
@@ -55,14 +53,14 @@ const MERGED_SCHEMA_KEYS = [
 
 type SanitizeResult = Schema | typeof BUDGET_EXHAUSTED;
 
-export type GoogleToolSchemaEndpointClass = "ai-studio" | "vertex" | "cloud-code-assist";
+type GoogleToolSchemaEndpointClass = "ai-studio" | "vertex" | "cloud-code-assist";
 export type GoogleToolSchemaPolicy = "compatible" | "reject-lossy";
 
 export interface GoogleToolSchemaProfile {
   endpointClass: GoogleToolSchemaEndpointClass;
 }
 
-export type GoogleToolSchemaLossCategory =
+type GoogleToolSchemaLossCategory =
   | "enum-value-filtered"
   | "enum-constraint-dropped"
   | "const-value-filtered"
@@ -96,12 +94,14 @@ export interface GoogleToolSchemaLossReport {
   categories: Partial<Record<GoogleToolSchemaLossCategory, number>>;
 }
 
-export interface GoogleToolSchemaSanitizeResult {
+interface GoogleToolSchemaSanitizeResult {
   parameters: Record<string, unknown>;
   lossReport: GoogleToolSchemaLossReport;
 }
 
 interface SanitizeState {
+  /** The declared parameters, for pointers outside $defs and definitions. */
+  root: unknown;
   activeRefs: Set<string>;
   remainingNodes: number;
   budgetReported: boolean;
@@ -205,12 +205,25 @@ function isRecord(value: unknown): value is Schema {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
-function resolveRef(ref: string, defs: Map<string, unknown>): unknown {
-  // Only local pointers into the schema's own $defs/definitions are safe to inline.
+/** Follow a local pointer such as "#/properties/from/items". */
+function resolveLocalPointer(ref: string, root: unknown): unknown {
+  if (!ref.startsWith("#/")) return undefined;
+  let node = root;
+  for (const part of decodeURIComponent(ref.slice(2)).split("/")) {
+    const segment = part.replace(/~1/g, "/").replace(/~0/g, "~");
+    if (Array.isArray(node)) node = /^(?:0|[1-9]\d*)$/.test(segment) ? node[Number(segment)] : undefined;
+    else if (isRecord(node) && Object.hasOwn(node, segment)) node = node[segment];
+    else return undefined;
+  }
+  return node;
+}
+
+function resolveRef(ref: string, defs: Map<string, unknown>, root: unknown): unknown {
+  // Only local pointers into the schema itself are safe to inline.
   const match = /^#\/(?:\$defs|definitions)\/(.+)$/.exec(ref);
-  if (!match) return undefined;
   try {
-    return defs.get(decodeURIComponent(match[1].replace(/~1/g, "/").replace(/~0/g, "~")));
+    return (match && defs.get(decodeURIComponent(match[1].replace(/~1/g, "/").replace(/~0/g, "~"))))
+      ?? resolveLocalPointer(ref, root);
   } catch {
     return undefined;
   }
@@ -231,10 +244,7 @@ interface BoundedEqualityState {
   remainingNodes: number;
 }
 
-/**
- * Exact JSON-value comparison with the sanitizer's own depth/node ceilings.
- * `unknown` means the cap prevented a proof; report-only mode does not count it as proven loss.
- */
+/** Exact JSON-value comparison with the sanitizer's own depth/node ceilings. */
 type BoundedEquality = "equal" | "different" | "unknown";
 
 function boundedJsonEqual(
@@ -604,17 +614,8 @@ function sanitizeProperties(
   return properties;
 }
 
-/**
- * Gemini rejects an array declaration that carries no `items` (#5689), so no return from
- * `sanitizeSchema` may leave an array incomplete. A string item keeps the declaration valid: it
- * narrows an unconstrained item rather than widening a constraint, so the loss report, which counts
- * widened or dropped constraints, does not record it. The synthesized node is part of the emitted
- * tree and charges the node budget like any other, because a wide enough fan-out of `items`-less
- * arrays otherwise pushed the output past MAX_SCHEMA_NODES. When the budget cannot pay for that
- * item, the array is omitted (`BUDGET_EXHAUSTED`) for its caller to drop instead of being emitted
- * bare, which Gemini would reject for the whole request. A parent whose own `items` came back
- * exhausted reaches this same rule, so an incomplete array is never nested in a retained one.
- */
+// Gemini rejects an array declaration that carries no `items`, so no return from `sanitizeSchema` may
+// leave an array incomplete.
 function completeArrayItems(out: Schema, state: SanitizeState): SanitizeResult {
   if (out.type !== "array" || Object.hasOwn(out, "items")) return out;
   if (state.remainingNodes <= 0) {
@@ -655,7 +656,7 @@ function sanitizeSchema(
   } else if (typeof node.$ref === "string" && refDepth >= MAX_DEREF_DEPTH) {
     addGoogleToolSchemaLoss(state.report, "dereference-limit-widened");
   } else if (typeof node.$ref === "string") {
-    const target = resolveRef(node.$ref, defs);
+    const target = resolveRef(node.$ref, defs, state.root);
     if (isRecord(target)) {
       if (state.activeRefs.has(node.$ref)) {
         addGoogleToolSchemaLoss(state.report, "recursive-ref-widened");
@@ -791,6 +792,7 @@ export function sanitizeGeminiToolParametersWithReport(
     const defs = new Map<string, unknown>();
     collectDefs(parameters, defs);
     const state: SanitizeState = {
+      root: parameters,
       activeRefs: new Set(),
       remainingNodes: MAX_SCHEMA_NODES,
       budgetReported: false,

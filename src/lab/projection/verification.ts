@@ -4,7 +4,7 @@ import type { SuiteManifestV1 } from "../conformance/suite-manifest";
 import type { VerificationRole } from "../conformance/types";
 import { isSha256Hex } from "../digest";
 
-export interface VerificationEvaluation {
+interface VerificationEvaluation {
   applicableRequiredScenarioIds: string[];
   passingRequiredScenarioIds: string[];
   missingRequiredScenarioIds: string[];
@@ -12,7 +12,7 @@ export interface VerificationEvaluation {
   notes: string[];
 }
 
-export type LoadScenarioManifest = (digest: string) => Record<string, unknown> | null;
+type LoadScenarioManifest = (digest: string) => Record<string, unknown> | null;
 
 export interface ScenarioRequirements {
   inboundProtocols?: string[];
@@ -25,7 +25,7 @@ export interface ScenarioRequirements {
   freshness?: { maxAgeMs: number | null };
 }
 
-export type LoadScenarioRequirements = (digest: string) => ScenarioRequirements | null;
+type LoadScenarioRequirements = (digest: string) => ScenarioRequirements | null;
 
 /** Live-reserved scenarios are inapplicable in fixture-mode protocol conformance. */
 export function isScenarioApplicable(
@@ -57,7 +57,7 @@ function scenarioApplicableToRequirements(
 }
 
 /** Applicability for live_route_compatibility using exact RouteSubjectV1 plus validated claim state. */
-export function routeSubjectApplicableToRequirements(
+function routeSubjectApplicableToRequirements(
   requirements: ScenarioRequirements,
   subject: RouteSubjectV1,
   supportedClaims: readonly string[],
@@ -76,7 +76,7 @@ export function routeSubjectApplicableToRequirements(
 }
 
 /** Task-layer applicability against harness/platform/precondition state. */
-export function taskSubjectApplicableToRequirements(
+function taskSubjectApplicableToRequirements(
   requirements: ScenarioRequirements,
   capability: {
     harnessFeatures: readonly string[];

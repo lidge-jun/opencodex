@@ -1,3 +1,4 @@
+import { isConfigWriteRefusalCode } from "../config/write-refusal";
 import { clientLinkStatusIdentity } from "../client/link-status";
 import { clientLinkTunnelStatus } from "../client/link-tunnel";
 import { loadConfig } from "../config";
@@ -21,7 +22,7 @@ import { LINK_RECOVER_USAGE, runLinkRecover } from "./link-recover";
 import { LINK_EPHEMERAL_USAGE, runEphemeralIssue, runLinkRenew, validateLinkLease } from "./link-ephemeral";
 import { LINK_OVERRIDE_USAGE, runLinkOverride } from "./link-override";
 import { CODEX_ROUTING_DIGEST_PATTERN } from "../link/codex-routing";
-import { validateChildOps, validateLinkWs, type LinkChildOpsView, type LinkWsView } from "./link-status-child";
+import { childQuotaLines, validateChildOps, validateLinkWs, type LinkChildOpsView, type LinkWsView } from "./link-status-child";
 import { assertSshAlias } from "../link/ssh-argv";
 import { boundHint } from "../link/ssh-runner";
 import { linkStorePath } from "../link/paths";
@@ -88,7 +89,7 @@ export type LinkStatusPayload = Omit<LinkStatusDto, "links"> & {
   links: Array<Omit<LinkStatusDto["links"][number], "child" | "ws"> & { child?: LinkChildOpsView; ws?: LinkWsView }>;
 };
 
-export interface LinkIssuePayload {
+interface LinkIssuePayload {
   linkId: string;
   apiKeyId: string;
   key: string;
@@ -109,6 +110,8 @@ export interface LinkCliDeps extends RuntimeApiDeps, LocalControlDeps, LinkCaptu
   agentDriven?: () => boolean;
   /** Test seam: the config directory whose link diagnostics `ocx link diagnostics` reads. */
   linkConfigDir?: string;
+  /** Test seam: whether a person reads `ocx link status` in a terminal. */
+  stdoutIsTerminal?: () => boolean;
 }
 
 const LINK_ID = /^lnk_[0-9a-f]{16}$/;
@@ -318,6 +321,8 @@ async function linkRequest<T>(path: string, init: RequestInit, deps: LinkCliDeps
 const OPERATION_OUTCOMES = new Set(["committed", "failed_clean", "residual", "unknown"]);
 
 function errorCodeBody(body: unknown): { error: { code: string; hint?: string; cause?: string }; residual?: true; operationId?: string; outcome?: string; residualKind?: string; residualInstall?: "ephemeral" | "full"; linkId?: string; remotePlatform?: "posix" | "windows"; operationState?: "open" | "unknown"; bound?: "unsettled" | "recent" } | null {
+  // A refused config write answers in the management API's own shape, with the code beside the text.
+  if (isRecord(body) && isConfigWriteRefusalCode(body.code)) return { error: { code: body.code.toLowerCase() } };
   if (!isRecord(body) || !isRecord(body.error)) return null;
   const code = body.error.code;
   if (typeof code !== "string" || !/^[a-z_]{1,64}$/.test(code)) return null;
@@ -375,7 +380,7 @@ async function runIssue(args: string[], deps: LinkCliDeps): Promise<void> {
 }
 
 async function runStatus(args: string[], deps: LinkCliDeps): Promise<void> {
-  takeJsonFlag(args);
+  const wantsJson = takeJsonFlag(args);
   rejectArgs(args, LINK_USAGE);
   let baseUrl: string;
   try {
@@ -392,6 +397,11 @@ async function runStatus(args: string[], deps: LinkCliDeps): Promise<void> {
   const result = validateStatus(await viaLocalControlSocket(baseUrl, deps,
     statusDeps => linkRequest<unknown>("/api/link/status?compatibility=1&diagnostics=1&children=1&transport=1&traffic=1&routes=1&relayHealth=1&lease=1&routing=1", {}, statusDeps)));
   console.log(JSON.stringify(result));
+  // Stdout is the JSON document in every case, so a script never sees these lines.
+  if (!wantsJson && (deps.stdoutIsTerminal ?? (() => process.stdout.isTTY === true))()) {
+    // Written directly: Bun paints console.error red on a terminal, and these lines are no error.
+    for (const line of childQuotaLines(result.links)) process.stderr.write(line + "\n");
+  }
 }
 
 async function runRevoke(args: string[], deps: LinkCliDeps): Promise<void> {

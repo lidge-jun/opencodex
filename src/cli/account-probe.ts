@@ -1,4 +1,6 @@
+import { remainingPercentFromUsed } from "../providers/quota-unified/types";
 import { apiError, apiJson, proxyUnreachable, resolveBaseUrl, type AccountDeps } from "./account-api";
+import { accountUsage, reportAccountSelectorError } from "./account-usage";
 
 const PROBE_USAGE = "Usage: ocx account probe google-antigravity [<account-id|alias>] [--json]";
 
@@ -14,20 +16,25 @@ interface ProbeRow {
   quota?: { customWindows?: Array<{ label: string; percent: number }> } | null;
 }
 
-function resolveTarget(accounts: unknown, requested: string): { id: string } | { error: string } {
+function resolveTarget(accounts: unknown, requested: string): { id: string } | { error: string; kind: "not_found" | "ambiguous" } {
   const rows = (Array.isArray(accounts) ? accounts : []).filter((row): row is { id: string; alias?: unknown } =>
     typeof row === "object" && row !== null && typeof (row as { id?: unknown }).id === "string");
   if (rows.some(row => row.id === requested)) return { id: requested };
   const matches = rows.filter(row => typeof row.alias === "string" && row.alias.toLowerCase() === requested.toLowerCase());
   if (matches.length === 1) return { id: matches[0]!.id };
-  if (matches.length > 1) return { error: `alias "${requested}" names ${matches.length} accounts; use the account id` };
-  return { error: `Account not found: no OAuth account has the id or alias "${requested}"` };
+  if (matches.length > 1) return { error: `alias "${requested}" names ${matches.length} accounts; use the account id`, kind: "ambiguous" };
+  return { error: `Account not found: no OAuth account has the id or alias "${requested}"`, kind: "not_found" };
 }
 
 function rowLine(row: ProbeRow): string {
   const flags = [row.active ? "active" : "", row.paused ? "paused" : ""].filter(Boolean).map(flag => `[${flag}]`).join("");
   const evidence = [row.httpStatus !== null ? `HTTP ${row.httpStatus}` : "", row.reason ?? "", row.message ?? ""].filter(Boolean).join(" · ");
-  const windows = (row.quota?.customWindows ?? []).map(window => `${window.label} ${Math.round(100 - window.percent)}% left`).join(", ");
+  const windows = (row.quota?.customWindows ?? [])
+    .flatMap(window => {
+      const left = remainingPercentFromUsed(window.percent);
+      return left === null ? [] : [`${window.label} ${left}% left`];
+    })
+    .join(", ");
   return [`${row.accountId} ${row.maskedLabel ?? ""}${flags ? ` ${flags}` : ""}`.trim(), row.status, evidence, windows].filter(Boolean).join("  |  ");
 }
 
@@ -38,8 +45,7 @@ export async function cmdAccountProbe(args: string[], deps: AccountDeps): Promis
   const provider = positional[0]?.trim().toLowerCase() ?? "";
   const requested = positional[1];
   if (provider !== "google-antigravity" || positional.length > 2 || requested?.startsWith("-")) {
-    console.error(PROBE_USAGE);
-    return 1;
+    return accountUsage("probe", args, PROBE_USAGE)();
   }
   const baseUrl = await resolveBaseUrl(deps);
   if (!baseUrl) return proxyUnreachable();
@@ -49,10 +55,7 @@ export async function cmdAccountProbe(args: string[], deps: AccountDeps): Promis
     if (list.status === 0) return proxyUnreachable(list.transportError);
     if (list.status !== 200) return apiError(list.json, `failed to list ${provider} OAuth accounts`, list.status);
     const target = resolveTarget(list.json?.accounts, requested);
-    if ("error" in target) {
-      console.error(`Error: ${target.error}`);
-      return 1;
-    }
+    if ("error" in target) return reportAccountSelectorError(target.kind, target.error, wantsJson);
     accountId = target.id;
   }
   const response = await apiJson(deps, baseUrl, "POST", "/api/oauth/accounts/probe", { provider, ...(accountId ? { accountId } : {}) });

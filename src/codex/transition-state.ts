@@ -1,14 +1,3 @@
-/**
- * CODEX_HOME-keyed transition state and coordinator transaction ownership.
- *
- * The original JSON read/compare/replace was called a CAS while native and
- * history writers held different locks. It was not one: an old Worker could
- * replace N+1 with stale N. This module owns the SQLite row, the conditional
- * UPDATE, and the opaque one-shot capability backed by an already-open
- * `BEGIN IMMEDIATE` transaction.
- *
- * Design record: devlog/_fin/260804_codex_write_substrate/005_contract.md §1.
- */
 import { randomUUID } from "node:crypto";
 import {
   chmodSync,
@@ -22,6 +11,8 @@ import {
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { fileIdentityKey } from "../lib/file-identity";
+import { assertStoreFormatSupported, StateStoreForwardFormatError } from "../state/format-guard";
+import { closeWithoutCheckpoint, readSqliteUserVersion, reserveReaderDescriptors } from "../state/sqlite-version-probe";
 
 import { Database } from "bun:sqlite";
 
@@ -178,15 +169,16 @@ interface BrandedCodexCoordinatorTransaction extends CodexCoordinatorTransaction
   readonly [codexCoordinatorTransactionBrand]: true;
 }
 
-export class CodexCoordinatorTransactionError extends Error {
+class CodexCoordinatorTransactionError extends Error {
   constructor(message: string, options?: ErrorOptions) {
     super(message, options);
     this.name = "CodexCoordinatorTransactionError";
   }
 }
 
-class CodexCoordinatorLegacyAmbiguousError extends CodexCoordinatorTransactionError {
-  constructor(message: string) {
+export class CodexCoordinatorLegacyAmbiguousError extends CodexCoordinatorTransactionError {
+  /** `routedWithoutRow`: the database exists, has no row, and Codex is routed. An interrupted first connection leaves that. */
+  constructor(message: string, readonly routedWithoutRow = false) {
     super(message);
     this.name = "CodexCoordinatorLegacyAmbiguousError";
   }
@@ -274,9 +266,9 @@ function rowToState(row: TransitionRow | null): CodexTransitionState {
   };
 }
 
-export type CodexCoordinatorAdoptionCheckpoint = "temp-created" | "temp-committed" | "published";
+type CodexCoordinatorAdoptionCheckpoint = "temp-created" | "temp-committed" | "published";
 
-export interface CodexCoordinatorAdoptionOptions {
+interface CodexCoordinatorAdoptionOptions {
   readonly direction: "apply" | "remove";
   readonly onCheckpoint?: (checkpoint: CodexCoordinatorAdoptionCheckpoint) => void;
 }
@@ -378,12 +370,28 @@ function assertInitialStateCanBeCreated(): void {
   if (classifyNativeRoutedResidue().kind !== "clean") {
     throw new CodexCoordinatorLegacyAmbiguousError(
       "A missing coordinator row cannot be initialized while native Codex routing residue exists.",
+      true,
     );
   }
 }
 
-function initialize(database: Database, databaseWasAbsent: boolean): void {
+/**
+ * Refuse a coordinator a newer build wrote before opening it for writing. Without this the open,
+ * its mode repair and the history update all reach a schema this build cannot interpret.
+ */
+function assertCoordinatorFileSupported(path: string): void {
+  assertStoreFormatSupported("codex-coordinator", readSqliteUserVersion(path));
+}
+
+/** The same check inside the open transaction, for a database replaced since the first one. */
+function assertOpenedVersionSupported(database: Database): number | undefined {
   const version = database.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version;
+  assertStoreFormatSupported("codex-coordinator", version);
+  return version;
+}
+
+function initialize(database: Database, databaseWasAbsent: boolean): void {
+  const version = assertOpenedVersionSupported(database);
   if (version !== 0 && version !== CODEX_COORDINATOR_SCHEMA_VERSION) {
     throw new CodexCoordinatorTransactionError("The coordinator database schema version is unsupported.");
   }
@@ -498,6 +506,8 @@ export function openCodexCoordinatorTransaction(
       publishAdoptionDatabase(finalDatabasePath, adoption);
       databaseWasAbsent = false;
     }
+    reserveReaderDescriptors();
+    if (!databaseWasAbsent) assertCoordinatorFileSupported(finalDatabasePath);
     database = new Database(finalDatabasePath, { create: true });
     if (databaseWasAbsent) {
       try { chmodSync(finalDatabasePath, 0o600); } catch { /* Windows applies ACLs in WP11. */ }
@@ -537,7 +547,8 @@ export function openCodexCoordinatorTransaction(
     if (transactionOpen) {
       try { database?.exec("ROLLBACK"); } catch { /* close releases the transaction */ }
     }
-    try { database?.close(); } catch { /* acquisition already failed */ }
+    if (database && cause instanceof StateStoreForwardFormatError) closeWithoutCheckpoint(database, finalDatabasePath);
+    else try { database?.close(); } catch { /* acquisition already failed */ }
     throw cause;
   }
 
@@ -600,8 +611,12 @@ export function openCodexCoordinatorTransaction(
         try { db.exec("ROLLBACK"); } catch { /* close still releases the lock */ }
         transactionOpen = false;
       }
-      db.close();
       closed = true;
+      // A newer build may have upgraded the database since the commit. If it was in WAL mode already,
+      // an ordinary close would checkpoint that build's WAL. A version that cannot be read may be newer too.
+      try { assertOpenedVersionSupported(db); }
+      catch { return closeWithoutCheckpoint(db, finalDatabasePath); }
+      db.close();
     },
   };
 }
@@ -649,7 +664,10 @@ function readCommittedState(): TransitionStateRead {
   try {
     database = new Database(path, { readonly: true });
     database.exec("PRAGMA busy_timeout = 0");
-    return { kind: "ready", state: readCodexCoordinatorState(database) };
+    const opened = database;
+    // One transaction, so that the version belongs to the state it is read with.
+    const state = opened.transaction(() => { assertOpenedVersionSupported(opened); return readCodexCoordinatorState(opened); })();
+    return { kind: "ready", state };
   } catch (error) {
     return mapUnavailable(error);
   } finally {
@@ -683,9 +701,12 @@ export const updateCodexHistoryTransition: UpdateCodexHistoryTransition = (expec
     // reaching its conditional UPDATE and returned `unavailable/database`, so no
     // terminal history state could ever be recorded — and the four tests here
     // still passed, because none of them called this function.
-    database = new Database(currentCoordinatorDatabasePath(), { readwrite: true, create: false });
+    const path = currentCoordinatorDatabasePath();
+    assertCoordinatorFileSupported(path);
+    database = new Database(path, { readwrite: true, create: false });
     database.exec("PRAGMA busy_timeout = 0; BEGIN IMMEDIATE");
     transactionOpen = true;
+    assertOpenedVersionSupported(database);
     const current = readCodexCoordinatorState(database);
     if (current.nativeGeneration > 0 && current.historySchedule === null) {
       throw new CodexCoordinatorTransactionError("A positive transition cannot lose its direction.");
@@ -712,6 +733,10 @@ export const updateCodexHistoryTransition: UpdateCodexHistoryTransition = (expec
   } catch (error) {
     if (transactionOpen) {
       try { database?.exec("ROLLBACK"); } catch { /* close releases N */ }
+    }
+    if (database && error instanceof StateStoreForwardFormatError) {
+      closeWithoutCheckpoint(database, database.filename);
+      database = undefined;
     }
     const unavailable = mapUnavailable(error);
     return { kind: "unavailable", reason: unavailable.reason };

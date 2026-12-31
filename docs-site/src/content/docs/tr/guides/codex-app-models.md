@@ -253,8 +253,8 @@ seçenek yerine getirilemediği yerlerde asla tanıtılmaz ve özel ağ geçitle
 ## Alt ajan seçimi
 
 Codex, seçicide görünen katalog girdilerini artan `priority` değerine göre
-sıralar ve ilk beşini `spawn_agent` model geçersiz kılmaları olarak bildirir.
-Kontrol paneli Alt Ajanlar sayfası en fazla beş yalın yerel kimliği veya
+sıralar ve ilk 16'sını `spawn_agent` model geçersiz kılmaları olarak bildirir.
+Kontrol paneli Alt Ajanlar sayfası en fazla 16 yalın yerel kimliği veya
 yönlendirilen `provider/model` kimliğini seçip kaydedebilir. Manuel olarak
 yapılandırılan `subagentModels` ayrıca hesap nitelikli
 `<selector>/<native-openai-model>` kimliklerini de kabul eder. Kontrol paneli, geçerli katalogda bulunmayan modeller dahil, kaydedilmiş bu tam kimlikleri listeyi kaydederken korur. opencodex seçilen sırada düşük katalog

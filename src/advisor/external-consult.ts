@@ -11,6 +11,7 @@ import { lstatSync, readdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve, sep } from "node:path";
 import type { OcxConfig, OcxMessage, OcxParsedRequest } from "../types";
+import { resolveAdvisorModelForReportedWorker } from "../server/advisor-destination";
 import { advisorPlanRootConfig } from "../server/responses/advisor-plan-slot";
 import { sanitizeLogMetadataString } from "../lib/redact";
 import { isBunTestFileProcess } from "../lib/test-home-guard";
@@ -18,6 +19,7 @@ import { advisorActivityStore } from "./activity";
 import { createAdvisorTaskBudget, type AdvisorTaskBudget } from "./budget";
 import { consultAdvisor, type AdvisorConsultationResult } from "./consult";
 import { formatAdvisorAdvice, formatAdvisorUnavailable, stripHarnessSystemReminders } from "./context";
+import { ADVISOR_SAME_MODEL_NOTE } from "./disclosure";
 import { resolveAdvisorSettings, type AdvisorContextMode, type AdvisorSettings } from "./settings";
 import { MAX_TRANSCRIPT_FILE_BYTES, readBoundedTranscriptFile } from "./transcript-read";
 
@@ -37,25 +39,12 @@ const DEFAULT_MIN_WAIT_MS = 10_000;
 const MAX_STORE_ENTRIES = 32;
 const COMPLETED_TTL_MS = 30 * 60_000;
 
-export interface ExternalAdvisorConsultRequest {
-  consultationId?: string;
-  question?: string;
-  context?: string;
-  workerModel?: string;
-  /** Stable accounting label only; never used to locate a transcript. */
-  budgetId?: string;
-  taskId?: string;
-  sessionId?: string;
-  transcriptPath?: string;
-  waitMs?: number;
-}
-
-export interface ExternalAdvisorConsultResponse {
+interface ExternalAdvisorConsultResponse {
   status: number;
   body: Record<string, unknown>;
 }
 
-export interface ExternalConsultDeps {
+interface ExternalConsultDeps {
   consultFn?: typeof consultAdvisor;
   budget?: AdvisorTaskBudget;
   now?: () => number;
@@ -509,6 +498,8 @@ function buildExternalParsedRequest(
 function settleConsultationBody(
   consultationId: string,
   result: AdvisorConsultationResult,
+  finishedAt: number,
+  sameModel: boolean,
 ): { status: number; body: Record<string, unknown> } {
   if (result.ok) {
     return {
@@ -524,7 +515,9 @@ function settleConsultationBody(
           reason: "manual",
           advice: result.advice,
           channel: "manual",
+          note: sameModel ? ADVISOR_SAME_MODEL_NOTE : undefined,
         }),
+        ...(sameModel ? { sameModelAsWorker: true } : {}),
         durationMs: result.durationMs,
         effectiveEffort: result.effectiveEffort ?? null,
         ...(result.usage ? { usage: result.usage } : {}),
@@ -532,6 +525,21 @@ function settleConsultationBody(
     };
   }
   const reason = result.error ?? "advisor consultation failed";
+  // Anchor the hint once. Polling a retained failure must not restart its window.
+  const { backoffMs } = result;
+  const timing = typeof backoffMs === "number" && Number.isSafeInteger(backoffMs) && backoffMs > 0
+    ? { backoffMs, backoffStartedAt: finishedAt }
+    : undefined;
+  const detail = [reason];
+  if (timing) {
+    const until = new Date(finishedAt + timing.backoffMs);
+    detail.push(Number.isFinite(until.getTime())
+      ? `Avoid automatic retries before ${until.toISOString()}.`
+      : `Avoid automatic retries for ${Math.ceil(timing.backoffMs / 1000)} seconds from the failure.`);
+    if (reason === "advisor HTTP 401") {
+      detail.push("Check the Advisor provider account and local proxy authentication before retrying.");
+    }
+  }
   return {
     status: 502,
     body: {
@@ -541,25 +549,25 @@ function settleConsultationBody(
       advisorModel: result.advisorModel,
       durationMs: result.durationMs,
       error: { code: "advisor_failed", message: reason },
-      content: formatAdvisorUnavailable("manual", reason, result.backoffMs !== undefined),
+      ...timing,
+      content: formatAdvisorUnavailable("manual", detail.join("\n"), result.backoffMs !== undefined),
     },
   };
 }
 
 async function waitForEntry(entry: ConsultationEntry, waitMs: number, nowMs: () => number): Promise<ExternalAdvisorConsultResponse> {
   if (entry.settled) return entry.settled;
-  if (waitMs <= 0) {
-    return {
-      status: 202,
-      body: {
-        ok: true,
-        status: "in_progress",
-        consultationId: entry.id,
-        advisorModel: entry.advisorModel,
-        elapsedMs: Math.max(0, nowMs() - entry.startedAt),
-      },
-    };
-  }
+  const inProgress = () => ({
+    status: 202,
+    body: {
+      ok: true,
+      status: "in_progress",
+      consultationId: entry.id,
+      advisorModel: entry.advisorModel,
+      elapsedMs: Math.max(0, nowMs() - entry.startedAt),
+    },
+  });
+  if (waitMs <= 0) return inProgress();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timedOut = Symbol("wait-timeout");
   const timeoutPromise = new Promise<typeof timedOut>(resolve => {
@@ -567,19 +575,7 @@ async function waitForEntry(entry: ConsultationEntry, waitMs: number, nowMs: () 
   });
   try {
     const winner = await Promise.race([entry.promise, timeoutPromise]);
-    if (winner === timedOut) {
-      return {
-        status: 202,
-        body: {
-          ok: true,
-          status: "in_progress",
-          consultationId: entry.id,
-          advisorModel: entry.advisorModel,
-          elapsedMs: Math.max(0, nowMs() - entry.startedAt),
-        },
-      };
-    }
-    return winner;
+    return winner === timedOut ? inProgress() : winner;
   } finally {
     if (timer !== undefined) clearTimeout(timer);
   }
@@ -675,11 +671,10 @@ export async function runExternalAdvisorConsult(
     );
   }
 
-  const explicitWorkerModel = typeof rawBody.workerModel === "string" ? rawBody.workerModel.trim() : "";
-  const rawWorkerModel = loadedSession.detectedWorkerModel
-    ?? (explicitWorkerModel || "external-client");
-  const workerModel = sanitizeLogMetadataString(rawWorkerModel, MAX_WORKER_MODEL_CHARS) ?? "external-client";
-  const safeAdvisorModel = sanitizeLogMetadataString(settings.model, 200) ?? "unknown";
+  const reportedWorkerModel = loadedSession.detectedWorkerModel ?? (typeof rawBody.workerModel === "string" ? rawBody.workerModel.trim() : "");
+  const workerModel = sanitizeLogMetadataString(reportedWorkerModel || "external-client", MAX_WORKER_MODEL_CHARS) ?? "external-client";
+  const { model: advisorModel, sameModel } = resolveAdvisorModelForReportedWorker(reportedWorkerModel, config, settings);
+  const safeAdvisorModel = sanitizeLogMetadataString(advisorModel, 200) ?? "unknown";
 
   const transcriptDigest = new Bun.CryptoHasher("sha256")
     .update(JSON.stringify(loadedSession.messages.map(m => ({
@@ -693,7 +688,8 @@ export async function runExternalAdvisorConsult(
 
   const fingerprint = new Bun.CryptoHasher("sha256")
     .update(JSON.stringify([
-      settings.model,
+      advisorModel,
+      sameModel,
       settings.effort,
       settings.contextMode,
       workerModel,
@@ -798,7 +794,7 @@ export async function runExternalAdvisorConsult(
     id: consultationId,
     fingerprint,
     startedAt,
-    advisorModel: settings.model,
+    advisorModel,
     promise: Promise.resolve({ status: 500, body: {} }),
   };
 
@@ -808,7 +804,7 @@ export async function runExternalAdvisorConsult(
         {
           parsed,
           workerIdentity: `${workerModel} (external MCP/API client)`,
-          advisorModel: settings.model,
+          advisorModel,
           reason: "manual",
           contextMode: settings.contextMode,
           question,
@@ -834,23 +830,25 @@ export async function runExternalAdvisorConsult(
         const safeErr = sanitizeLogMetadataString(result.error, 120) ?? "unknown";
         console.warn(`[advisor] consultation trigger=external worker=${workerModel} advisor=${safeAdvisorModel} status=failed durationMs=${result.durationMs} error=${safeErr}`);
       }
-      const settled = settleConsultationBody(consultationId, result);
+      const finishedAt = now();
+      const settled = settleConsultationBody(consultationId, result, finishedAt, sameModel);
       entry.settled = settled;
-      entry.finishedAt = now();
+      entry.finishedAt = finishedAt;
       return settled;
     } catch {
-      const durationMs = Math.max(0, now() - startedAt);
+      const finishedAt = now();
+      const durationMs = Math.max(0, finishedAt - startedAt);
       activities.finish(activityId, { status: "failed", durationMs });
       console.warn(`[advisor] consultation trigger=external worker=${workerModel} advisor=${safeAdvisorModel} status=failed durationMs=${durationMs} error=exception`);
       const settled = settleConsultationBody(consultationId, {
         ok: false,
         advice: "",
-        advisorModel: settings.model,
+        advisorModel,
         error: "advisor consultation exception",
         durationMs,
-      });
+      }, finishedAt, sameModel);
       entry.settled = settled;
-      entry.finishedAt = now();
+      entry.finishedAt = finishedAt;
       return settled;
     }
   })();

@@ -46,32 +46,36 @@ gestionnaire de mots de passe.
 
 **Mémoriser cet appareil** est désactivé par défaut. Sur un tableau de bord HTTPS direct (ou en boucle locale), le serveur échange le jeton administrateur contre un cookie d’appareil HttpOnly, SameSite=Strict et une preuve distincte stockée dans le localStorage de ce site. Le cookie est Secure en HTTPS et limité à l’hôte. Ni le cookie ni la preuve ne sont le jeton administrateur, et aucun ne fonctionne seul. Les cookies sont partagés entre les ports d’un même nom d’hôte ; la preuve, limitée à l’origine, lie l’appareil mémorisé à l’origine de ce tableau de bord. Préférez tout de même un nom d’hôte dédié. Le jeton administrateur n’est jamais écrit dans localStorage ou sessionStorage. Si le stockage du navigateur est indisponible ou ne peut enregistrer la preuve, la mémorisation est signalée comme indisponible. Pour un tableau de bord autonome derrière un proxy inverse qui termine TLS, OpenCodex voit une requête HTTP simple et refuse donc la mémorisation pour cette adresse ; la fenêtre de connexion l’explique et désactive l’option, et la connexion sans mémorisation fonctionne toujours. Un écouteur de gestion Hub de confiance fait exception et peut toujours mémoriser les appareils. Exception : en mode autonome, le réglage `dashboardTrustedProxy` autorise la mémorisation à travers ce seul proxy (origine HTTPS exacte, adresses IP du proxy et en-têtes de confiance ; voir « Remember behind a reverse proxy » dans la version anglaise du guide).
 
-Le fichier privé dashboard-sessions.json conserve les empreintes du cookie, de la preuve, du jeton administrateur et de l’identité du navigateur, l’origine du serveur et une expiration fixe de 30 jours. La relance de l’application Safari reprend une session courte tant que cet appareil reste autorisé. Les sessions mémorisées ne peuvent pas approuver les actions de consentement : étoile GitHub, consommation de crédits de réinitialisation, modification des couches de prompt, connexion Meta Muse, changements de compatibilité du bureau ou validation des quotas. Utilisez une nouvelle session locale ou appairée pour ces actions. Les tableaux de bord relayés, inter-origines ou HTTP distant ne prennent pas en charge la mémorisation. L’expiration, un changement d’identité du navigateur ou la rotation du jeton suivie d’un redémarrage imposent une nouvelle connexion.
+Le fichier privé dashboard-sessions.json conserve les empreintes du cookie, de la preuve, du jeton administrateur et de l’identité du navigateur, l’origine du serveur et une expiration fixe de 30 jours. La relance de l’application Safari reprend une session courte tant que cet appareil reste autorisé. Les sessions mémorisées ne peuvent pas approuver les actions de consentement : étoile GitHub, consommation de crédits de réinitialisation, modification des couches de prompt, connexion Meta Muse, changements de compatibilité du bureau ou validation des quotas. Utilisez une nouvelle session locale ou appairée pour ces actions. Les boîtes de dialogue de réinitialisation désactivent l’utilisation et l’indiquent lorsque la connexion actuelle ne la permet pas. Un proxy autonome qui écoute sur toutes les interfaces (`0.0.0.0` ou `::`) n’ouvre pas cette session de lui-même. Ouvrez le tableau de bord à l’adresse `http://127.0.0.1:<port>`, via `ssh -L <port>:127.0.0.1:<port> <server>` s’il se trouve sur un autre ordinateur, exécutez `ocx gui pair --origin http://127.0.0.1:<port>` dans un terminal de cet ordinateur, puis saisissez le code dans la boîte de dialogue de réinitialisation. La session dure cinq minutes. OpenCodex refuse les connexions qui n’arrivent pas depuis l’adresse de bouclage, y compris celles d’un port de conteneur publié (utilisez le réseau de l’hôte) et d’un proxy inverse. Un proxy lié à une seule adresse autre que de bouclage ne peut émettre aucune des deux sessions : utilisez le [rôle hub](/fr/guides/remote-hub/) avec l’appairage HTTPS ou la connexion Tailscale. Sur une machine partagée, ne passez pas à une adresse de bouclage uniquement pour cela : les clés API du proxy n’y sont pas vérifiées, et tout utilisateur local pourrait utiliser le proxy. Les tableaux de bord relayés, inter-origines ou HTTP distant ne prennent pas en charge la mémorisation. L’expiration, un changement d’identité du navigateur ou la rotation du jeton suivie d’un redémarrage imposent une nouvelle connexion.
 
 Une action **Oublier cet appareil** réussie, dans la barre latérale ou les actions mobiles, ainsi que la déconnexion réussie, révoque immédiatement l’enregistrement et toutes ses sessions et supprime la preuve du navigateur. Un échec de déconnexion conserve la preuve pour réessayer. Le serveur synchronise le contenu avant de publier le changement ; la persistance de l’entrée de répertoire après un plantage est assurée au mieux. Les anciennes clés de jeton mémorisé sont supprimées sans lecture ni migration. Réservez cette option aux appareils de confiance ; elle ne rétablit pas l’AutoFill de Safari.
 
 ## Barre de résumé des quotas
 
-Une ligne de résumé en haut de chaque page, sauf la page Sécurité au démarrage, indique
-l'utilisation actuelle des quotas de chaque fournisseur, par exemple
-`OpenAI 31% | Claude 54% | xAI 12% | Google 8%`. Elle lit les mêmes rapports de quotas que l'espace
+En haut de chaque page, sauf la page Sécurité au démarrage, une ligne indique le quota restant de
+chaque fournisseur, par exemple `OpenAI 31 % restants` et `Claude 54 % restants`.
+Elle lit les mêmes rapports de quotas que l'espace
 fournisseur (`GET /api/provider-quotas`, toutes les 60 secondes tant que l'onglet est visible) et ne
 force jamais d'actualisation en amont.
 
 - Chaque étiquette affiche la fenêtre signalée prioritaire : d'abord hebdomadaire, puis mensuelle,
   puis 5 heures, puis une fenêtre nommée par le fournisseur ou des crédits prépayés.
-- Les crédits prépayés utilisés à 90 % ou plus deviennent prioritaires si la fenêtre habituelle
-  préférée n'est pas critique. Si elle est aussi critique, elle reste affichée en priorité.
-- Une étiquette passe en ambre à 70 % d'utilisation et en rouge à 90 %.
+- Lorsqu'il reste 10 % ou moins des crédits prépayés, l'étiquette affiche leur solde, sauf si
+  la période habituelle est aussi au niveau critique. Dans ce cas, cette période reste prioritaire.
+- L'étiquette passe à l'ambre lorsqu'il reste 30 % du quota et au rouge lorsqu'il en reste 10 %.
 - Survolez une étiquette ou donnez-lui le focus au clavier pour voir toutes les fenêtres signalées
-  avec leur heure de réinitialisation et l'heure de la lecture. Sur un écran tactile, le premier
+  avec l'heure de lecture et, si elle est indiquée, l'heure de réinitialisation. Sur un écran tactile, le premier
   appui affiche ces détails.
 - Cliquez sur une étiquette (ou appuyez une seconde fois) pour ouvrir l'onglet Comptes de ce
   fournisseur dans Fournisseurs, où ses comptes ou clés API sont gérés.
 - La barre reste toujours sur une seule ligne. Quand les étiquettes ne tiennent pas, faites-la
   défiler horizontalement ou utilisez les boutons « et » à chaque extrémité.
-- Les fournisseurs qui ne signalent aucune fenêtre de quota sont omis. La barre est masquée quand
-  aucun fournisseur n'en signale.
+- Pour les réponses compatibles d’OpenAI, xAI, Groq, Anthropic ou Mistral reçues via le proxy
+  avec une clé API, la barre regroupe les données par clé et par modèle. Elle affiche
+  **quota restant / limite** ou la seule valeur connue avec son libellé, même si elle vaut zéro.
+  Les fenêtres sans aucune de ces deux valeurs sont omises.
+- Les fournisseurs sans rapport de quota ni valeur mesurée pour une clé API sont omis.
+  La barre est masquée si aucun fournisseur ne dispose de ces données.
 - Le bord droit indique quand le tableau de bord a lu les rapports pour la dernière fois. Il passe en
   ambre lorsque la dernière lecture a échoué et que la lecture précédente est encore affichée.
 
@@ -90,7 +94,7 @@ force jamais d'actualisation en amont.
 | **Fournisseurs** | Ajoutez, modifiez, activez, désactivez ou supprimez des fournisseurs, définissez le fournisseur par défaut parmi ceux activés et gérez, lorsqu'ils sont pris en charge, les groupes de comptes OAuth et de clés API. Si le fournisseur par défaut actuel est supprimé, le premier fournisseur activé restant prend sa place ; s'il n'en reste aucun, la suppression est refusée et le fournisseur par défaut actuel est conservé. Les réglages d'un fournisseur peuvent désactiver la découverte dynamique pour les points de terminaison dont le catalogue `/models` est absent, lent ou trop volumineux. Pour les groupes OAuth Claude (Anthropic), chaque compte connecté affiche ses propres barres de limites sur 5 heures et une semaine — l'utilisation est propre à chaque identifiant. En cas d'échec d'une sonde, les dernières barres connues sont conservées et marquées indisponibles jusqu'à la prochaine actualisation réussie. |
 | **Ajouter un fournisseur** | Recherchez dans les préréglages du registre une connexion par compte, un service à clé API, un serveur local ou un point de terminaison personnalisé. |
 | **Authentification Codex** | Ajoutez des comptes ChatGPT/Codex au groupe, sélectionnez le compte de la prochaine session, actualisez les quotas sur 5 h, une semaine et 30 jours, activez ou désactivez le changement automatique selon les quotas, réglez son seuil de 1 à 100 % et configurez le basculement en cas de défaillance transitoire. |
-| **Sous-agents** | Mettez en avant jusqu'à cinq modèles natifs non qualifiés ou modèles routés avec espace de noms dans la liste des remplacements de `spawn_agent`. |
+| **Sous-agents** | Mettez en avant jusqu'à 16 modèles natifs non qualifiés ou modèles routés avec espace de noms dans la liste des remplacements de `spawn_agent`. |
 | **Modèles** | Activez ou désactivez les modèles GPT natifs et routés, définissez les listes d'autorisation et les plafonds de contexte des fournisseurs, choisissez v1/base/v2 et configurez la limite de fils v2. La page distingue le catalogue enregistré sur le hub, celui récupéré par ce client et son activation dans un client en cours d'exécution. L'horodatage de récupération ne prouve pas qu'il contient le dernier enregistrement du hub, et l'activation à l'exécution reste non vérifiée. Les fournisseurs configurés restent visibles sous forme de groupes sans modèle lorsque la découverte est désactivée ou ne renvoie aucune ligne. |
 | **Journaux** | Actualisez automatiquement les requêtes récentes et consultez les jetons, l'effort demandé et, lorsqu'il est disponible, l'effort sortant effectif, le modèle résolu, le fournisseur, l'état, l'identifiant de requête, la durée et les détails de l'erreur. La vue détaillée inclut le champ exact de raisonnement transmis lorsque l'adaptateur en émet un. Filtrez par identifiant opaque de conversation ou de session — si le client en fournit un — afin d'obtenir le total des jetons et le coût estimé au tarif catalogue pour l'anneau de journaux actuellement chargé. |
 | **Utilisation / Débogage** | Examinez la couverture et les tendances d'utilisation des jetons, ou activez à la demande les diagnostics de transport et d'extraction de l'utilisation propres aux fournisseurs. |
@@ -103,7 +107,7 @@ Les vues Utilisation, Tableau de bord, Fournisseurs, Catalogue des fournisseurs 
 
 La page Utilisation s’ouvre avec **Toutes les applications**, **Tous les appareils** et **30 jours** dans le périmètre d’accès actuel. Vous pouvez restreindre l’application, l’appareil ou la période pendant que la page reste ouverte ; la rouvrir rétablit ces valeurs par défaut.
 
-Avec toutes les applications sélectionnées, la section **Applications** apparaît après Modèles et Fournisseurs. Pour les appareils et la période choisis, elle indique la part du total des jetons, le nombre de jetons, le coût estimé au tarif catalogue de l’API, le nombre de requêtes et celui des requêtes dont l’utilisation a été mesurée, par application. Codex CLI, bureau et IDE sont regroupés sous Codex. Les anciens enregistrements sans attribution client sont **Non classés**, distincts de **Inconnu** et **Autre**. Sélectionner une seule application masque cette répartition. Un proxy qui ne fournit pas cette répartition l’affiche comme indisponible ; une répartition vide indique l’absence d’utilisation par application dans le rapport.
+Avec toutes les applications sélectionnées, la section **Applications** apparaît après Modèles et Fournisseurs. Pour les appareils et la période choisis, elle indique la part du total des jetons, le nombre de jetons, le coût estimé au tarif catalogue de l’API, le nombre de requêtes et celui des requêtes dont l’utilisation a été mesurée, par application. Codex CLI, bureau et IDE sont regroupés sous Codex. Les requêtes identifiées par `orca_desktop` apparaissent séparément sous le nom **Orca** dans le filtre des applications, le tableau **Applications** et les journaux. Les anciennes entrées de la catégorie **Inconnu** conservent leur classement. Les anciens enregistrements sans attribution client sont **Non classés**, distincts de **Inconnu** et **Autre**. Sélectionner une seule application masque cette répartition. Un proxy qui ne fournit pas cette répartition l’affiche comme indisponible ; une répartition vide indique l’absence d’utilisation par application dans le rapport.
 
 ### Filtrer les requêtes
 
@@ -204,7 +208,7 @@ OpenCodex demandent à Codex de transmettre les remplacements à `spawn_agent` ;
 
 ## Sessions, clés et usage Remote Hub
 
-Le plan de gestion du tableau de bord est séparé du trafic modèle direct client→hub. **Connexion → Clés API** affiche les rotations en attente, montre le secret de remplacement une seule fois et exige une validation ou une annulation explicite. La déconnexion du navigateur n'invalide que la session courante. L'usage connecté vient du hub filtré par `apiKeyId`; l'usage déconnecté est local, sans réplication.
+Le plan de gestion du tableau de bord est séparé du trafic modèle direct client→hub. **Routage → Clés API** affiche les rotations en attente, montre le secret de remplacement une seule fois et exige une validation ou une annulation explicite. La déconnexion du navigateur n'invalide que la session courante. L'usage connecté vient du hub filtré par `apiKeyId`; l'usage déconnecté est local, sans réplication.
 
 ### Afficher une clé API enregistrée
 
@@ -216,7 +220,7 @@ Utilisez le processus d'appairage Remote Hub existant ou une connexion Tailscale
 
 Le formulaire d'appairage local est proposé uniquement sur un tableau de bord autonome de même origine,
 ouvert en HTTP à l'adresse IP littérale `127.0.0.1` ou `[::1]`. L'origine doit correspondre à l'adresse
-IP de bouclage configurée pour l'écoute du serveur. Depuis `localhost` ou un alias, vérifiez cette adresse :
+IP de bouclage configurée pour l'écoute du serveur, ou utiliser son port s'il écoute sur toutes les interfaces. Depuis `localhost` ou un alias, vérifiez cette adresse :
 rouvrez `http://127.0.0.1:<port>` pour une écoute sur `127.0.0.1`, ou `http://[::1]:<port>` pour
 une écoute sur `::1`, puis effectuez l'appairage. Un serveur dont le hostname est `localhost` n'a
 aucune origine admissible pour l'appairage local. Le tableau de bord ne peut pas déduire l'adresse
@@ -241,6 +245,12 @@ rapport à l'entrée cible du catalogue.
 
 La page **Authentification Codex** gère la route ChatGPT/Codex native.
 
+Les barres de chaque compte indiquent le quota restant sur 5 heures et sur la semaine.
+Après réinitialisation, la barre est pleine et indique `100 % restants`. Elle se raccourcit
+à mesure que le quota diminue et se vide à `0 % restants`. L'heure de réinitialisation est
+indiquée séparément. Les onglets **Vue d’ensemble** et **Utilisation** du fournisseur et la
+barre de résumé des quotas affichent aussi le pourcentage restant.
+
 Le mode Pool sélectionne parmi le compte Codex principal et les comptes ajoutés ; Direct utilise uniquement
 la connexion du compte appelant/principal. Les requêtes en cours conservent les identifiants qu'elles ont
 capturés. Une réauthentification 401/403 ou un temps de recharge 429 peut effacer l'affinité et faire passer
@@ -258,11 +268,19 @@ la route à un autre compte Pool admissible. Ce mécanisme est distinct d'`opena
 - **Cibler un compte Codex précis depuis le sélecteur de modèles** est une option explicite. Lorsqu'elle est activée, les lignes GPT ordinaires prises en charge sont remplacées par une entrée par sélecteur public de compte. En choisir une verrouille cette conversation sur le compte associé : elle ne change pas de compte, ne se rabat pas et ne modifie pas le compte Pool actif. La connexion intégrée de Codex App possède son propre sélecteur ; les tables générées utilisent normalement `main`, avec un suffixe sans collision comme `main-2` si nécessaire. Les comptes ajoutés reçoivent des libellés stables qui préservent la confidentialité, et les libellés personnalisés existants sont conservés. Les conversations existantes et les sélections de modèles enregistrées continuent d'être routées. Désactiver le réglage masque les entrées générées sans supprimer les comptes, les sélecteurs ni les routes exactes. Les identifiants GPT non qualifiés continuent d'employer le comportement Pool ou Direct configuré.
 - Les changements d'ajout, de suppression et de réglage des sélecteurs de compte sont enregistrés avant l'actualisation du catalogue de modèles. Si cette actualisation limitée dans le temps n'aboutit pas, le tableau de bord affiche un avis orange indiquant la réussite et la procédure de récupération ; exécutez `ocx sync` pour réessayer. Le changement de compte ou de réglage reste enregistré.
 
-La vue d'ensemble des **Fournisseurs** résume séparément l'utilisation du mode Pool sous forme d'une estimation
-pondérée de la capacité destinée uniquement à l'affichage, avec le quota brut du compte effectif et la
-prochaine récupération de capacité. Consultez
+En mode Pool, la vue d'ensemble des **Fournisseurs** affiche une estimation pondérée de la capacité
+restante du pool, le quota restant du compte actif et la prochaine récupération de capacité.
+Cette estimation est purement indicative. Consultez
 [Capacité du pool dans la vue d'ensemble des fournisseurs](/fr/guides/providers/#aperçu-de-la-capacité-du-pool-des-fournisseurs)
 pour les champs affichés, la signification d'une couverture incomplète et la limite de cette information au routage.
+
+## Comptes et limites · Multi-authentification
+
+- Dans **Afficher plus d’actions**, activez **Utiliser le quota inclus restant** pour continuer à utiliser le compte au-delà du seuil de bascule. Les crédits payants gardent leurs réglages. Sur l’emplacement de connexion intégré de Codex Desktop, ce choix contourne aussi le verrou de quota principal, même après un changement de compte.
+- Dans **Paramètres avancés**, **Préserver le quota du compte connecté** privilégie les autres comptes pour les nouvelles sessions. Les requêtes de secours ou ciblant un compte précis peuvent encore consommer ce quota. Les sessions existantes gardent leurs associations.
+- Confirmez séparément **Libérer les liaisons existantes** pour libérer les associations et tout épinglage correspondant avant la prochaine requête. L’aperçu peut changer. Le serveur utilise le compte de bureau, les comptes liés et l’épinglage en vigueur à l’envoi. Désactiver le réglage ne les restaure pas.
+- Les comptes Codex en pause du pool et les comptes Anthropic OAuth compatibles proposent **Reprendre si le compte est opérationnel**. En cas d’échec de la vérification d’utilisation, le tableau de bord explique pourquoi le compte reste en pause. Vous pouvez toujours choisir **Reprendre** manuellement.
+- Ouvrez **Historique des quotas** dans **Afficher plus d’actions** pour un compte enregistré ou **Fenêtres du pool** sous le pool. Les relevés en cache sont chargés à l’ouverture sans consommer de quota. La comparaison des fenêtres de cinq heures ne planifie aucune activation.
 
 ## Mettre le dépôt en vedette relève de votre choix, pas de celui d'un agent
 
@@ -300,11 +318,11 @@ L'interface graphique est un client léger de l'API JSON de gestion du proxy. Pa
 | `GET /api/key-providers` · `GET /api/oauth/providers` | Lire les catalogues de fournisseurs à clé API et OAuth. |
 | `POST /api/oauth/login` · `GET /api/oauth/status` | Démarrer le flux OAuth d'un fournisseur et interroger son état jusqu'à son achèvement. |
 | `GET /api/codex-auth/accounts?refresh=1` | Répertorier le compte principal et les comptes du pool, forcer l'actualisation des quotas et signaler les états `hasCredential` du compte principal et `needsReauth` définitif. |
-| `PUT /api/codex-auth/active` · `PUT /api/codex-auth/auto-switch` · `PUT /api/codex-auth/failover` | Sélectionner le compte de la prochaine requête et configurer le routage du pool. |
+| `PUT /api/codex-auth/active` · `PUT /api/codex-auth/auto-switch` · `PUT /api/pool/settings` | Sélectionner le compte de la prochaine requête et configurer le routage du pool. |
 | `GET /api/codex-auth/active` · `PUT /api/codex-auth/accounts/priority` | Lire le compte effectif — notamment `pinned` et le compte désigné par `pinnedAccountId` — et définir l'ordre de sélection d'un compte. |
 | `POST /api/codex-auth/login` · `GET /api/codex-auth/login-status` | Ajouter un compte au groupe au moyen d’une connexion dans le navigateur. |
 | `GET /api/logs?tail=50&limit=20&offset=0&provider=...&status=5xx` | Lire les métadonnées des requêtes récentes avec des filtres facultatifs de fin de journal, de fournisseur et d'état exact ou par classe. Avec `limit`/`offset`, la pagination remonte depuis la ligne la plus récente (`offset=0` renvoie la dernière page). Forme de la réponse : `{ timeZone, generatedAt, total, logs }`, où `total` est le nombre de lignes filtrées avant pagination. |
-| `GET` / `PUT /api/subagent-models` | Lire ou définir les cinq modèles de remplacement `spawn_agent` mis en avant. |
+| `GET` / `PUT /api/subagent-models` | Lire ou définir les 16 modèles de remplacement `spawn_agent` mis en avant. |
 | `POST /api/stop` | Arrêter le proxy et le service, restaurer Codex natif et quitter. Refusé avec `respawnable_service` sur le backend Planificateur de tâches Windows, et avec `service_state_unknown` lorsque cet état ne peut pas être lu ; rien n'est modifié dans les deux cas. |
 
 :::tip

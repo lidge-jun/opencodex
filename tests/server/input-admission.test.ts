@@ -33,7 +33,6 @@ function userText(text: string): OcxMessage {
   return { role: "user", content: text, timestamp: 0 };
 }
 
-/** Create a replay whose thinking alone exceeds the test model's context window. */
 function replayedThinking(): OcxParsedRequest {
   return {
     ...request([
@@ -125,7 +124,6 @@ describe("resolveInputCeiling", () => {
     };
     expect(modelRecordValue(provider.modelContextWindows, "gpt-oss:120b")).toBe(131_072);
     expect(resolveInputCeiling(provider, "custom", "gpt-oss:120b")).toBe(131_072);
-    // An id with no tag and no entry still falls back to the provider-wide window.
     expect(resolveInputCeiling(provider, "custom", "other")).toBe(8_000);
   });
 
@@ -152,8 +150,6 @@ describe("resolveInputCeiling", () => {
 
 describe("estimateInputTokens", () => {
   test("counts assistant thinking blocks and tool-call arguments", () => {
-    // A walk that only counted {type:"text"} would report ~0 here, which is exactly the
-    // shape of an agent conversation that triggers this gate.
     const parsed = request([{
       role: "assistant",
       timestamp: 0,
@@ -176,7 +172,6 @@ describe("estimateInputTokens", () => {
   });
 
   test("charges a data: image by decoded size, not URL length", () => {
-    // base64 inflates by 4/3, so charging the string would overcount by a third.
     const base64 = "A".repeat(75_000);
     const parsed = request([{
       role: "user",
@@ -196,6 +191,28 @@ describe("estimateInputTokens", () => {
     }]);
     const decoded = Math.floor((75_000 * 3) / 4);
     expect(estimateInputTokens(parsed, "test-model")).toBe(Math.ceil(decoded / 256));
+  });
+
+  test("charges a tool result's audio as its text marker when the wire describes it", () => {
+    const base64 = "A".repeat(75_000);
+    const parsed = request([{
+      role: "toolResult",
+      toolCallId: "c1",
+      toolName: "listen",
+      isError: false,
+      timestamp: 0,
+      content: [{ type: "audio", data: base64, format: "wav", text: "[audio: wav]" }],
+    }]);
+    const decoded = Math.floor((75_000 * 3) / 4);
+    expect(estimateInputTokens(parsed, "test-model")).toBe(Math.ceil(decoded / 256));
+    expect(estimateInputTokens(parsed, "test-model", undefined, { describeToolOutputAudio: true })).toBeLessThan(50);
+    // The exemption is for tool results only: a user's own clip still costs its bytes.
+    const direct = request([{
+      role: "user",
+      timestamp: 0,
+      content: [{ type: "audio", data: base64, format: "wav", text: "[audio: wav]" }],
+    }]);
+    expect(estimateInputTokens(direct, "test-model", undefined, { describeToolOutputAudio: true })).toBe(Math.ceil(decoded / 256));
   });
 
   test("charges a remote image a flat cost, not its URL length", () => {
@@ -234,13 +251,39 @@ describe("checkInputAdmission", () => {
     expect(check()).toBeUndefined();
   });
 
+  test("a combo Messages target is judged on the audio marker at dispatch", () => {
+    const parsed = request([{
+      role: "toolResult", toolCallId: "c1", toolName: "listen", isError: false, timestamp: 0,
+      content: [{ type: "audio", data: "A".repeat(1_048_576), format: "wav", text: "[audio: wav]" }],
+    }]);
+    parsed.modelId = "claude-x";
+    const provider: OcxProviderConfig = { adapter: "anthropic", baseUrl: "https://example.test", contextWindow: 3_000 };
+    const route = { providerName: "anthropic", provider };
+    const config = { port: 10100, defaultProvider: "anthropic", providers: { anthropic: provider } };
+    const label = clientFacingModelLabel("claude-x");
+    expect(preparedInputRefusal(parsed, route, config, { comboAttempt: true }, label, true, createTranslatorBudget(), {} as never)).toBeUndefined();
+  });
+
+  test("a combo Messages target with only an input limit is judged on the audio marker too", () => {
+    const parsed = request([{
+      role: "toolResult", toolCallId: "c1", toolName: "listen", isError: false, timestamp: 0,
+      content: [{ type: "audio", data: "A".repeat(1_048_576), format: "wav", text: "[audio: wav]" }],
+    }]);
+    const provider: OcxProviderConfig = {
+      adapter: "anthropic", baseUrl: "https://example.test", modelMaxInputTokens: { "custom-x": 1_000 },
+    };
+    const combo = checkComboTargetInputAdmission(parsed, provider, "custom", "custom-x", undefined, { describeToolOutputAudio: true });
+    expect(combo.ceiling).toBe(1_000);
+    expect(combo.admitted).toBe(true);
+    expect(checkInputAdmission(parsed, provider, "custom", "custom-x").admitted).toBe(false);
+  });
+
   const provider: OcxProviderConfig = {
     adapter: "openai-chat",
     baseUrl: "https://example.test/v1",
     modelContextWindows: { "m": 10_000 },
   };
 
-  /** Compare direct admission with the actual serialized reasoning payload. */
   test("ignores reasoning that openai-chat drops but counts preserved and native reasoning", () => {
     const parsed = replayedThinking();
     const dropped = checkInputAdmission(parsed, provider, "custom", "m");
@@ -327,7 +370,6 @@ describe("combo target input admission", () => {
     modelMaxOutputTokens: { m: 32_000 },
   };
 
-  /** Verify each combo target counts only reasoning retained by its wire compiler. */
   test("uses the target's reasoning replay policy before reserving output space", () => {
     const parsed = { ...replayedThinking(), options: { maxOutputTokens: 1_000 } };
     const target = { ...capped, modelContextWindows: { m: 10_000 }, modelMaxOutputTokens: { m: 1_000 } };
@@ -372,16 +414,12 @@ describe("combo target input admission", () => {
   });
 
   test("reserves no more than the target can actually emit", () => {
-    // The caller asked for 64k, but this model tops out at 32k, so reserving the caller's
-    // number would skip a target that fits.
     const result = checkComboTargetInputAdmission(withMaxOutput(80_000), capped, "custom", "m");
     expect(result.admitted).toBe(true);
     expect(result.requiredOutputHeadroom).toBe(32_000);
   });
 
   test("the estimate margin refuses input that only fits on the raw figure", () => {
-    // 110k estimates to 121k with the combo margin; +8k declared output overruns the 128k
-    // window even though the raw sum (118k) would have fit.
     const result = checkComboTargetInputAdmission(withMaxOutput(110_000, 8_000), capped, "custom", "m");
     expect(result.admitted).toBe(false);
     expect(result.requiredOutputHeadroom).toBe(8_000);
@@ -396,13 +434,10 @@ describe("combo target input admission", () => {
   });
 
   test("an input-only cap is not charged the output reserve twice", () => {
-    // modelMaxInputTokens tightens the admissible INPUT; the output reserve belongs against
-    // the window. Charging both against the tightened number would refuse a turn that fits.
     const inputCapped: OcxProviderConfig = { ...capped, modelMaxInputTokens: { m: 90_000 } };
     const fits = checkComboTargetInputAdmission(withMaxOutput(80_000), inputCapped, "custom", "m");
     expect(fits.admitted).toBe(true);
     expect(fits.ceiling).toBe(90_000);
-    // The input cap itself still refuses on its own terms.
     expect(checkComboTargetInputAdmission(withMaxOutput(95_000), inputCapped, "custom", "m").admitted).toBe(false);
   });
 
@@ -414,8 +449,6 @@ describe("combo target input admission", () => {
   });
 
   test("an undeclared output allowance still reserves default headroom", () => {
-    // 10% of the 128k window = 12.8k, capped by the target's 32k output ceiling to 12.8k.
-    // 110k clears the ceiling on the raw figure but not once the reserve is added; 100k can.
     const refused = checkComboTargetInputAdmission(withoutMaxOutput(110_000), capped, "custom", "m");
     expect(refused.admitted).toBe(false);
     expect(refused.requiredOutputHeadroom).toBe(12_800);
@@ -434,9 +467,7 @@ describe("combo target input admission", () => {
     // the routing provider id, because that one is the string "openai". `gpt-5-codex-mini` exists
     // only in the native catalog, so resolving it proves the right key is being read.
     expect(resolveInputCeiling(CANONICAL_NATIVE, "openai", "gpt-5-codex-mini")).toBe(272_000);
-    // A slug the override table does know keeps its own pinned window.
     expect(resolveInputCeiling(CANONICAL_NATIVE, "openai", "gpt-5.6-sol")).toBe(272_000);
-    // An operator cap may only narrow the generated value, never widen it.
     expect(resolveInputCeiling(CANONICAL_NATIVE, "openai", "gpt-5.3-codex-spark", 64_000)).toBe(64_000);
     // A provider merely named openai still inherits nothing.
     const impostor: OcxProviderConfig = { adapter: "openai-chat", baseUrl: "https://impostor.test/v1", authMode: "key" };
@@ -495,10 +526,7 @@ describe("devin adapter window fallback", () => {
   });
 
   test("resolves the adapter window when provider config declares none", () => {
-    // swe-2-flash serves ~256KiB even though the live catalog advertises 850k;
-    // observed turns terminate at totalTokens 262,140.
     expect(resolveInputCeiling(devin, "devin", "swe-2-flash")).toBe(262_000);
-    // Effort-suffixed catalog UIDs collapse to the base row.
     expect(resolveInputCeiling(devin, "devin", "swe-2-flash-medium")).toBe(262_000);
     expect(resolveInputCeiling(devin, "devin", "swe-2")).toBe(850_000);
   });

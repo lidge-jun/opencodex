@@ -6,6 +6,10 @@
  */
 import { join } from "node:path";
 import { commandInvocation } from "../src/lib/win-exec";
+import { gitRepositoryEnvNames } from "./git-repository-env";
+import { Git } from "./family/git";
+import { newestStable, requireFreshPatches } from "./family/release-gate";
+import { checkStableOnGitHub } from "./release-promotion-check";
 
 export { compareVersions as compareReleaseVersions } from "./version-line";
 
@@ -13,12 +17,13 @@ const usage = "Usage: bun scripts/release.ts latest|preview [full-source-sha] [-
 const fullSha = /^[0-9a-f]{40}$/;
 const releaseRepository = "lidge-jun/opencodex";
 
-async function command(args: string[], label: string, env?: Record<string, string | undefined>): Promise<string> {
+async function command(args: string[], label: string, env?: Record<string, string | undefined>, cwd?: string): Promise<string> {
   const [binary, ...rest] = args;
   const invocation = commandInvocation(binary ?? "", rest);
   const child = Bun.spawn([invocation.file, ...invocation.args], {
     stdout: "pipe", stderr: "pipe",
     ...(env ? { env: { ...process.env, ...env } } : {}),
+    ...(cwd ? { cwd } : {}),
     ...(invocation.options.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
   });
   const [exitCode, stdout] = await Promise.all([
@@ -53,6 +58,7 @@ interface ReleaseRun {
 }
 
 const githubRepo = `github.com/${releaseRepository}`;
+const releaseRemote = `https://github.com/${releaseRepository}.git`;
 const runUrlPrefix = `https://github.com/${releaseRepository}/actions/runs/`;
 
 function runIdFromDispatch(output: string): number {
@@ -114,6 +120,36 @@ async function watchLatest(): Promise<void> {
   await watchRun(run.databaseId);
 }
 
+/**
+ * The gate release.yml repeats (scripts/family/release-gate.ts), so that a refusal needs no workflow run.
+ * The tags come from the GitHub API, because a url.<base>.insteadOf setting can send git to an outdated mirror.
+ * The source has to be fetched, and its SHA says whether it is the right one. No ref or tag here changes.
+ */
+async function refuseStalePatches(sourceSha: string): Promise<void> {
+  const root = join(import.meta.dir, "..");
+  const thisCheckout = Object.fromEntries(gitRepositoryEnvNames(process.env).map(name => [name, undefined]));
+  await command(["git", "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", releaseRemote, sourceSha],
+    "Release source fetch", { ...thisCheckout, GIT_TERMINAL_PROMPT: "0" }, root);
+  const listed = await command(["gh", "api", `repos/${releaseRepository}/git/matching-refs/tags/v?per_page=100`, "--hostname", "github.com",
+    "--paginate", "--jq", ".[].ref"], "Release tag lookup");
+  const tags = listed.split("\n").filter(Boolean).map(line => {
+    const tag = /^refs\/tags\/(v\S*)$/.exec(line.trim())?.[1];
+    if (!tag) throw new Error("Release tag lookup returned an invalid ref");
+    return tag;
+  });
+  console.log(`Imported crates: ${requireFreshPatches(Git.checkout(root), sourceSha, newestStable(tags))}.`);
+}
+
+/**
+ * The promotion check that release.yml repeats, so that a refusal needs no workflow run. It reads the hold file and
+ * the preview evidence from GitHub. The workflow derives the release version, so only it can see a hold on that version.
+ */
+async function refuseUntestedStable(sourceSha: string): Promise<void> {
+  const report = await checkStableOnGitHub(Git.checkout(join(import.meta.dir, "..")), sourceSha);
+  if (!report.ok) throw new Error(`the stable release is refused:\n${report.problems.map(problem => `  ${problem.message}`).join("\n")}`);
+  console.log(`Release promotion check: tested as ${report.preview!.tag}.`);
+}
+
 async function main(args: string[]): Promise<void> {
   const [channel, ...options] = args;
   if (channel === "watch" && options.length === 0) { await watchLatest(); return; }
@@ -144,6 +180,8 @@ async function main(args: string[]): Promise<void> {
     throw new Error("Evidence resolver returned an invalid source or CI run identity");
   }
   console.log(`Selected source ${evidence.sourceSha} from CI run ${evidence.ciRunId}; ${publish ? "publication requested" : "dry run"}.`);
+  await refuseStalePatches(evidence.sourceSha);
+  if (channel === "latest") await refuseUntestedStable(evidence.sourceSha);
   const workflowIdText = await command(["gh", "api", `repos/${releaseRepository}/actions/workflows/release.yml`, "--hostname", "github.com", "--jq", ".id"], "Release workflow identity lookup");
   const workflowId = Number(workflowIdText);
   if (!/^[1-9][0-9]*$/.test(workflowIdText) || !Number.isSafeInteger(workflowId)) throw new Error("Invalid release workflow identity");

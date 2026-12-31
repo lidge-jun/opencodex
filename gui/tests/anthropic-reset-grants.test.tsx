@@ -1,10 +1,11 @@
 /** @jsxImportSource react */
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, useLayoutEffect, useState } from "react";
 import type { Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
-import { useT } from "../src/i18n/shared";
+import { useT } from "../src/i18n/translation-context";
 import { spendableGrant, useAnthropicResetGrants, type AnthropicResetGrantSnapshot } from "../src/hooks/useAnthropicResetGrants";
 import { AnthropicGrantBadge, AnthropicResetGrantModal } from "../src/components/provider-workspace/AnthropicResetGrants";
 
@@ -12,7 +13,7 @@ import { AnthropicGrantBadge, AnthropicResetGrantModal } from "../src/components
 // must keep the operation id and retry only that id, never mint a new one.
 
 const originalFetch = globalThis.fetch;
-let restoreGlobals: (() => void) | undefined;
+let dom: DomHarness;
 let testWindow: Window;
 
 const SNAPSHOT = {
@@ -57,7 +58,7 @@ test("switching pools rejects stale equal-ID reset reads and sends the selected 
     return null;
   }
   const host = testWindow.document.createElement("div");
-  const root = createRoot(host as unknown as HTMLElement);
+  const root = dom.trackRoot(createRoot(host as unknown as HTMLElement));
   try {
     await act(async () => { root.render(<PoolHarness provider="anthropic2" />); });
     expect(reads[0]?.provider).toBe("anthropic2");
@@ -86,28 +87,16 @@ test("switching pools rejects stale equal-ID reset reads and sends the selected 
 });
 
 beforeEach(() => {
-  testWindow = new Window({ url: "http://localhost/" });
-  const keys = ["document", "window", "localStorage", "IS_REACT_ACT_ENVIRONMENT"] as const;
-  const previous = Object.fromEntries(keys.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-  });
-  restoreGlobals = () => {
-    for (const key of keys) {
-      const descriptor = previous[key];
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-      else delete (globalThis as Record<string, unknown>)[key];
-    }
-  };
+  dom = installDom({ omit: ["navigator"] });
+  testWindow = dom.window;
 });
 
-afterEach(() => {
-  globalThis.fetch = originalFetch;
-  restoreGlobals?.();
-  testWindow.close();
+afterEach(async () => {
+  try {
+    await dom.teardown();
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
 async function tick(): Promise<void> {
@@ -141,7 +130,7 @@ async function mount(): Promise<{ container: HTMLElement; root: Root }> {
   const { createRoot } = await import("react-dom/client");
   let root!: Root;
   await act(async () => {
-    root = createRoot(container);
+    root = dom.trackRoot(createRoot(container));
     root.render(<LanguageProvider><Harness /></LanguageProvider>);
   });
   await tick();
@@ -177,6 +166,8 @@ test("the badge counts unspent resets and the dialog retries an unknown outcome 
 
   await click(container, "[data-anthropic-grant-badge]");
   expect(container.textContent).toContain("Launch reset");
+  expect(container.textContent).toContain("5-hour limit · 97% left");
+  expect(container.textContent).toContain("Weekly limit · 86% left");
   expect(container.textContent).toContain("1 of 1 left");
 
   await click(container, "[data-anthropic-grant-use]");
@@ -499,7 +490,6 @@ test("an unavailable journal disables every grant and says why", async () => {
   await act(async () => { root.unmount(); });
 });
 
-
 test("a grant with an unparseable end date and no reported windows confirms without inventing either", async () => {
   const posts: Array<Record<string, unknown>> = [];
   globalThis.fetch = pickerFetch(posts, {
@@ -518,7 +508,6 @@ test("a grant with an unparseable end date and no reported windows confirms with
   await act(async () => { root.unmount(); });
 });
 
-
 test("opening the dialog re-reads the account, so an attempt started elsewhere locks the picker", async () => {
   const posts: Array<Record<string, unknown>> = [];
   let startedElsewhere = false;
@@ -536,7 +525,6 @@ test("opening the dialog re-reads the account, so an attempt started elsewhere l
   expect(posts).toEqual([{ accountId: "acct-1", grantId: "soon", operationId: PICKER_ID }]);
   await act(async () => { root.unmount(); });
 });
-
 
 test("with nothing selectable the radio group still has exactly one tab stop", async () => {
   globalThis.fetch = pickerFetch([], { read: () => ({ ...PICKER, journalAvailable: false }) });
@@ -584,3 +572,28 @@ test("a picked grant stays picked across a re-read while it is still usable", as
   await act(async () => { root.unmount(); });
 });
 
+test("a sign-in that cannot spend sees why before confirming, and nothing is posted", async () => {
+  const posts: Array<Record<string, unknown>> = [];
+  globalThis.fetch = pickerFetch(posts, { read: () => ({ ...PICKER, sessionCanSpend: false }) });
+  const { container, root } = await mount();
+  await click(container, "[data-anthropic-grant-badge]");
+  expect(container.querySelector("[data-reset-session-required]")?.textContent).toContain("ocx gui pair --origin");
+  const use = container.querySelector("[data-anthropic-grant-use]") as HTMLButtonElement;
+  expect(use.disabled).toBe(true);
+  await click(container, "[data-anthropic-grant-use]");
+  expect(container.querySelector("[data-anthropic-grant-confirm]")).toBeNull();
+  expect(posts).toEqual([]);
+  await act(async () => { root.unmount(); });
+});
+
+test("a held attempt cannot be retried from a sign-in that cannot spend", async () => {
+  const posts: Array<Record<string, unknown>> = [];
+  const pendingOperation = { operationId: "5c1f7a55-9b1e-4d8e-a0c4-2f5b3c9d7e61", grantId: PICKER.grants[0]!.id, retryableUntil: Date.now() + 60_000 };
+  globalThis.fetch = pickerFetch(posts, { read: () => ({ ...PICKER, pendingOperation, sessionCanSpend: false }) });
+  const { container, root } = await mount();
+  await click(container, "[data-anthropic-grant-badge]");
+  expect((container.querySelector("[data-anthropic-grant-retry]") as HTMLButtonElement).disabled).toBe(true);
+  expect(container.querySelector("[data-reset-session-required]")).not.toBeNull();
+  expect(posts).toEqual([]);
+  await act(async () => { root.unmount(); });
+});

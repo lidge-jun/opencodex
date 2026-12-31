@@ -30,16 +30,6 @@ export type ThreadAffinityEntry = {
   transientDetourAccountId?: string;
 };
 
-/**
- * The half-open trial this request was granted against its own held account (#4701).
- *
- * The lease alone is not enough to settle safely. Its generation is an account-local PROBE
- * epoch, while {@link ThreadAffinityEntry.generation} is the selected CREDENTIAL generation,
- * and the two move independently: a credential replaced while the probe is in flight leaves
- * the probe epoch untouched, so a settle that checked only the lease would write an answer
- * about a credential that no longer exists. Capturing the affinity generation here is what
- * lets the settle refuse that case.
- */
 export interface TransientProbeGrant {
   readonly lease: TransientProbeLease;
   /** Credential generation the binding held when the probe was granted. */
@@ -51,10 +41,6 @@ export type CodexThreadResolution =
     status: "selected";
     accountId: string;
     affinity?: CodexAffinityDecision;
-    /**
-     * Present only when this request is the single admitted probe of a held account. The
-     * holder owes the lease a settle or a release; nothing else may act on it.
-     */
     transientProbe?: TransientProbeGrant;
   }
   | { status: "none"; affinity?: CodexAffinityDecision }
@@ -93,14 +79,8 @@ export type CodexAffinityMove =
   /** No binding was established for this selection. */
   | "unbound";
 
-/**
- * Why. A move is the expensive event -- it discards the prompt-cache prefix warmed on the old
- * account -- so the operator should not have to infer it from account labels across log lines,
- * which is how #4546 had to be diagnosed.
- */
 export type CodexAffinityReason =
   | "healthy"
-  /** The request had no usable conversation key. */
   | "no_conversation"
   /** A caller-owned credential did not opt into affinity. */
   | "request_owned"
@@ -118,7 +98,6 @@ export type CodexAffinityReason =
   | "generation"
   | "expired"
   | "model_lane"
-  /** First placement followed the parent's CURRENT serving account (#4546, wp8). */
   | "lineage_parent"
   /** First placement followed a compatible sibling's current serving account. */
   | "lineage_sibling";
@@ -165,21 +144,7 @@ const MAX_AFFINITY_COMPONENT_BYTES = 512;
 // Well under the 5h/weekly quota windows, but enough to stop per-request flapping.
 export const CODEX_THREAD_AFFINITY_REEVAL_INTERVAL_MS = 60_000;
 
-/**
- * How long a live binding outlives a TRANSIENT failure streak on its own account (#4546).
- *
- * Being unable to send right now is not the same as losing ownership of the conversation.
- * A 5xx streak is frequently provider-wide rather than account-specific, and deleting the
- * binding for it discards a prompt-cache prefix that the next turn then pays for again --
- * the same cost the quota threshold used to impose, arriving through a different door.
- * So the request detours to another account while the binding is held here.
- *
- * Bounded, because an unbounded hold is its own defect: an account that never recovers
- * would keep a thread detouring indefinitely while the conversation's real warm prefix
- * accumulates somewhere else. Ten minutes is longer than the whole soft-avoid escalation
- * ladder up to its final step, so an ordinary outage resolves inside the hold and a
- * genuine one converts to a real rebind instead of a permanent detour.
- */
+/** How long a live binding outlives a TRANSIENT failure streak on its own account. */
 export const CODEX_TRANSIENT_AFFINITY_HOLD_MS = 10 * 60_000;
 
 /**
@@ -488,23 +453,8 @@ export function debugCodexAffinityGenerations(accountId: string): number[] {
   return generations;
 }
 
-/**
- * Advance this account's affinity entries from the generation a rejected credential
- * was bound under to the generation its own refresh produced.
- *
- * A 401 refresh-and-replay keeps the request on the same account, but the CAS write
- * moves the credential from G to G+1, and {@link isThreadAffinityGenerationLive}
- * demands exact equality — so without this the entry the replay just preserved is
- * dead on the next request. Not quarantining an account is not the same as keeping
- * its affinity.
- *
- * Lineage is proven by the CALLER, which must pass only a generation its own refresh
- * produced. Re-deriving it here from `replacedAt` cannot work: the caller reads that
- * field after the refresh and this function would re-read the same record, so the
- * comparison is tautological and an external replacement passes it. An external
- * replacement must retire the affinity, because that credential may belong to a
- * different upstream identity.
- */
+// Advance this account's affinity entries from the generation a rejected credential was bound under
+// to the generation its own refresh produced.
 export function handOffThreadAffinityGeneration(
   accountId: string,
   fromGeneration: number,
@@ -614,7 +564,6 @@ export function bindModelDetourAffinity(
   if (scope) bindThreadAffinityForScope(threadId, accountId, now, scope);
 }
 
-/** Read-only view of one thread's scope-keyed affinity entries. */
 export function getThreadAffinityScopes(
   threadId: string,
 ): ReadonlyMap<ThreadAffinityScope, ThreadAffinityEntry> | undefined {
@@ -622,19 +571,7 @@ export function getThreadAffinityScopes(
   return threadAccountMap.get(threadId);
 }
 
-/**
- * Move one scope's binding from the pre-#4546 RAW parent key onto the key this thread uses now.
- *
- * Legacy raw-parent keys are process-local and are not persisted. The case this exists for is the
- * narrow one: a code swap under a live conversation, where the map still holds entries made by
- * the old rule. Rebinding those cold is precisely the defect the lineage work exists to prevent,
- * so the conversation keeps its account and the legacy entry is retired in the same step.
- *
- * One way, once. The legacy entry is deleted even when it was dead on arrival, because nothing
- * can reach it again under the new rule and an orphan only spends an LRU slot a live
- * conversation needs. Only the account moves: a transient hold describes a failure happening
- * right now, and the ordinary path re-derives it on this very request.
- */
+/** Move one scope's binding from the pre-#4546 RAW parent key onto the key this thread uses now. */
 function adoptLegacyAffinityForScope(
   threadId: string,
   legacyKey: string,

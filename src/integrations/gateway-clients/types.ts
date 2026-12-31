@@ -1,5 +1,7 @@
 /** Connectors that point a Google client at OpenCodex's gateway (Antigravity app, agy CLI). */
-export type GatewayClientId = "antigravity" | "agy";
+import type { GatewayClientId, GatewaySafetyState } from "../client-contract";
+
+export type { GatewayClientId } from "../client-contract";
 
 export interface GatewayClientContext {
   home: string;
@@ -28,6 +30,7 @@ export const GATEWAY_NOTE_TEXT = {
   "no-google-sign-in": "In gateway mode the app does not use the Google sign-in.",
   "agy-follows-app": "agy follows this file unless it is connected on its own.",
   "settings-not-json": "The Antigravity settings file must contain strict JSON. Remove comments, trailing commas or syntax errors, then connect again.",
+  "settings-not-utf8": "The Antigravity settings file is not UTF-8 text, and changing it would damage the characters in it. Save it as UTF-8, then try again.",
   "settings-not-object": "The Antigravity settings file must contain a JSON object.",
   "no-restore-record": "No restore record exists (connected outside OpenCodex), so disconnect cannot restore your previous settings.",
   "new-terminal": "Open a new terminal to pick up the agy function.",
@@ -49,7 +52,11 @@ export interface GatewayOverride {
 export interface GatewayClientStatus {
   id: GatewayClientId;
   label: string;
-  state: "connected" | "disconnected" | "drifted";
+  state: GatewaySafetyState;
+  unifiedState: import("../unified-state").UnifiedIntegrationState;
+  safetyState: GatewaySafetyState;
+  pending?: boolean;
+  unavailableEvidence?: boolean;
   files: { path: string; role: string; exists: boolean }[];
   overrides: GatewayOverride[];
   notes: GatewayNote[];
@@ -57,7 +64,11 @@ export interface GatewayClientStatus {
   defaultModel?: string;
 }
 
-export type GatewayRefusalCode = "unsupported-file" | "agy-profile-restore-required" | "io-error";
+export interface GatewayClientSafetyStatus extends Omit<GatewayClientStatus, "state" | "safetyState" | "unifiedState"> {
+  state: GatewaySafetyState;
+}
+
+type GatewayRefusalCode = "unsupported-file" | "agy-profile-restore-required" | "io-error";
 
 export interface GatewayClientResult {
   ok: boolean;
@@ -74,7 +85,7 @@ export interface GatewayClientResult {
 export interface GatewayClientConnector {
   id: GatewayClientId;
   label: string;
-  status(ctx: GatewayClientContext, target?: GatewayTarget): GatewayClientStatus;
+  status(ctx: GatewayClientContext, target?: GatewayTarget): GatewayClientSafetyStatus;
   connect(ctx: GatewayClientContext, target: GatewayTarget): GatewayClientResult;
   disconnect(ctx: GatewayClientContext): GatewayClientResult;
 }

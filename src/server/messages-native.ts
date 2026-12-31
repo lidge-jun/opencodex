@@ -32,6 +32,7 @@ import { GENERIC_OAUTH_MAX_ACCOUNTS_PER_REQUEST } from "../oauth/generic-account
  */
 import { resolveAnthropicModelRouteForInstance } from "../oauth/anthropic-model-routes";
 import { anthropicRefusalCredentialChanged, bindAnthropicRefusalCredentialForSend, rotateAnthropicAccountOnResponseForInstance } from "../oauth/anthropic-account-refusal";
+import { anthropicProvenWindowFailoverLimit, classifyAnthropic429, hasExplicitAnthropicWindowRejection } from "../oauth/anthropic-rate-limit-policy";
 import { captureAnthropicPhysicalSendOwnership, anthropicPhysicalSendOwnershipIsCurrent,
   type AnthropicPhysicalSendOwnership } from "../oauth/anthropic-send-ownership";
 import { anthropicModelQuotaFor } from "../oauth/anthropic-model-quota";
@@ -113,14 +114,10 @@ import type { AnthropicClientIdentity } from "../adapters/anthropic/client-ident
 import { logDroppedAnthropicBetas } from "../adapters/anthropic/beta-allowlist";
 import type { OcxConfig, OcxProviderConfig, OcxUsage } from "../types";
 import { resolveWireProtocolOverride } from "./adapter-resolve";
-import {
-  anthropicUsageToOcx,
-  estimateClaudeRequestTokens,
-  normalizeNativeCacheControlScope,
-  resolvePassthroughBodyGuard,
-  sanitizePassthroughToolCallIds,
-  tapAnthropicSseForLog,
-} from "./messages-shared";
+import { anthropicUsageToOcx } from "./messages-sse-inspection";
+import { estimateClaudeRequestTokens } from "./messages-token-estimate";
+import { normalizeNativeCacheControlScope, sanitizePassthroughToolCallIds } from "./messages-request-normalization";
+import { resolvePassthroughBodyGuard, tapAnthropicSseForLog } from "./messages-sse-relay";
 import { beginInferenceAttempt, type InferenceAttempt } from "./inference/attempt";
 import type { ComboProtocolSource } from "./responses/core-combo-native";
 import { nativeAutoSendObserver, prepareNativeAutoSpeed } from "./native-auto-speed";
@@ -150,7 +147,10 @@ import {
 } from "./request-log";
 import { recordKeyAttemptFailure } from "./request-log-key-failure";
 import { recordObservedServedModel } from "../usage/log";
-import { fetchWithHeaderTimeout, physicalSendObserverInit, providerFetch, safeHostLabel, sendWithConnectionPolicy } from "./responses/fetch-helpers";
+import { fetchWithHeaderTimeout } from "./responses/header-timeout";
+import { physicalSendObserverInit, sendWithConnectionPolicy } from "./responses/http-send";
+import { providerFetch } from "./responses/provider-fetch";
+import { safeHostLabel } from "./responses/upstream-host";
 import { adoptAttemptWire } from "./responses/attempt-wire-marks";
 import { isLocalUpstream } from "../lib/local-upstream";
 import { resolveConnectTimeoutMs, resolveJsonBodyReadTimeoutMs } from "../stall-timeout";
@@ -163,6 +163,7 @@ import { sseFieldValue } from "../lib/sse-decoder";
 import { admissionModelDeniedResponse, projectAdmissionModelDeniedLog, type AdmissionModelScope } from "./admission-model-scope";
 import { nativeMessagesToolScopeDenial } from "./messages-native-scope";
 import { retainUpstreamMessagesRequestId } from "./messages-response-headers";
+import { anthropicUsageLimitHeaders } from "./anthropic-rate-limit-headers";
 import { runInTurnReplayIngress } from "../lib/turn-replay-gate";
 
 export {
@@ -214,15 +215,10 @@ export interface HandleNativeMessagesOptions {
   body: Rec;
   /** The selector the client sent, echoed on the request log. */
   requestedModel: string;
-  /** The model the answer reports, when it differs from `requestedModel` (a combo the route directive chose). */
   echoModel?: string;
   translatorBudget: TranslatorBudget;
   /** The facts the ingress judged eligibility with; re-applied if key selection changes. */
   selector?: NativeMessagesSelector;
-  /**
-   * The caller's `anthropic-beta` header, handed over by the ingress. The builder keeps only
-   * allowlisted values. Client identity is a separate bounded opaque handle.
-   */
   callerAnthropicBeta?: string | null;
   clientIdentity?: AnthropicClientIdentity;
   sessionKey?: string | null;
@@ -345,11 +341,6 @@ function messageStartWithModel(
   return { text, canonicalError: false };
 }
 
-/**
- * Echo the client's selector in `message_start.message.model`, as the translated lane does
- * (`responsesSseToAnthropicSse` is given the requested model). Works on bytes: frames before and
- * including `message_start` are split on the blank line, and everything after is relayed as is.
- */
 export function echoRequestedModel(
   body: ReadableStream<Uint8Array>,
   model: string,
@@ -495,8 +486,6 @@ function messageAsSse(message: Rec): string {
 /** Reject a body the Messages API cannot carry before anything is sent. */
 async function prepareNativeBody(body: Rec, signal: AbortSignal): Promise<void> {
   if (Array.isArray(body.messages)) {
-    // The adapter normally owns these; this lane bypasses it, so it runs the same steps as the
-    // caller-forward passthrough: tier-normalize and guard images, then repair tool-call ids.
     await normalizeAnthropicImages(body.messages, { abortSignal: signal });
     enforceAnthropicImageLimits(body.messages);
     sanitizePassthroughToolCallIds(body.messages);
@@ -510,8 +499,6 @@ async function prepareNativeBody(body: Rec, signal: AbortSignal): Promise<void> 
  * Deliberately not `async`: an extra await turn changes when the relayed stream is first pulled.
  */
 export function handleNativeMessages(options: HandleNativeMessagesOptions): Promise<Response> {
-  // One replay seal for every send of this logical request (src/lib/turn-replay-gate.ts).
-  // run() is synchronous, so the first pull of the relayed stream is unchanged.
   return runInTurnReplayIngress(() => handleNativeMessagesInTurn(options));
 }
 
@@ -613,6 +600,10 @@ async function runNativeMessagesAttempt(options: NativeMessagesExecution, attemp
       const response = markProxyError(fail(429, message, "rate_limit_error"), date === undefined ? undefined : "usage");
       const advice = error.retryAfterSeconds !== null ? formatClientRetryAfter(error.retryAfterSeconds) : undefined;
       if (advice !== undefined) response.headers.set("retry-after", advice);
+      // A combo child's refusal is not the client's answer: another target may still serve the turn.
+      if (options.comboDispatchPermit === undefined) {
+        for (const [name, value] of Object.entries(anthropicUsageLimitHeaders(error.usageLimit))) response.headers.set(name, value);
+      }
       return error.usageLimit !== null && logCtx.comboQuotaOnlyFallback ? markProxyQuotaExhaustion(response) : response;
     }
     if (error instanceof OAuthAccountPausedError) return markProxyError(fail(403, publicOAuthAuthenticationErrorMessage(error), "permission_error"), publicOAuthErrorPresentation(error));
@@ -659,7 +650,6 @@ async function runNativeMessagesAttempt(options: NativeMessagesExecution, attemp
     streamTurnRegistered = false;
     unregisterTurn(upstream);
   };
-  // Set only at the final send boundary; queued refresh can replace the destination.
   let localUpstream = false;
   // An OAuth route is served by the account the existing OAuth selection commits now, at
   // dispatch; the token lives on this lane's provider copy only, never on the shared route.
@@ -707,11 +697,13 @@ async function runNativeMessagesAttempt(options: NativeMessagesExecution, attemp
   const spendTracker = options.sendBudget ? undefined : attachRequestSpendTracker(req, logCtx);
   const physicalBudget = options.sendBudget ?? createInferenceSendBudget(req, logCtx);
   // Freeze funding before any refusal cools an account; selection still checks live eligibility.
-  const fundedAccounts = oauthBinding ? Math.min(new Set([
+  const anthropicRosterSize = oauthBinding ? new Set([
     oauthBinding.snapshot.accountId,
     ...anthropicRoutingFor(oauthBinding.instance).getEligibleAnthropicAccounts(Date.now(), route.modelId),
-  ]).size, GENERIC_OAUTH_MAX_ACCOUNTS_PER_REQUEST) : 0;
+  ]).size : 0;
+  const fundedAccounts = Math.min(anthropicRosterSize, GENERIC_OAUTH_MAX_ACCOUNTS_PER_REQUEST);
   const oauthFailoverLimit = Math.max(ANTHROPIC_POOL_MAX_FAILOVERS_PER_REQUEST, fundedAccounts - 1);
+  const oauthProvenWindowFailoverLimit = anthropicProvenWindowFailoverLimit(anthropicRosterSize, oauthFailoverLimit);
   if (oauthBinding) expandInferenceOAuthSendBudget(physicalBudget, fundedAccounts);
   // Observe-only spend is already booked by the tracker; count billing sends without booking again.
   const priorSends = Math.max(0, physicalBudget.used - (options.comboDispatchPermit ? 1 : 0));
@@ -785,7 +777,6 @@ async function runNativeMessagesAttempt(options: NativeMessagesExecution, attemp
     return preparationFailure(error);
   }
 
-  // One inbound request owns one transient send allowance, captured before any key rotation.
   const requestTransientPolicy = transientRetryPolicyFor(activeProvider);
   let transientSendsUsed = 0;
   const sharedSendCap = requestTransientPolicy?.attempts ?? TRANSIENT_RETRY_MAX_ATTEMPTS;
@@ -820,7 +811,6 @@ async function runNativeMessagesAttempt(options: NativeMessagesExecution, attemp
     pendingDistributedFailure = undefined;
     record?.();
   };
-  /** Send the native Messages request under the transient retry policy, re-validating the selected OAuth account or API key at the dispatch boundary. */
   const send = async (recovery?: "rate-limit-429" | "oauth-401" | "oauth-account-403" | "key-429" | "key-401"): Promise<Response> => {
     const remaining = remainingTransientSends();
     if (oauthBinding && !oauthPhysicalSendAvailable()) throw new SendBudgetExhaustedError();
@@ -1001,7 +991,6 @@ async function runNativeMessagesAttempt(options: NativeMessagesExecution, attemp
           : {}),
       },
     );
-    // Reset-only sends and statuses outside the transient ladder can also reach rotation.
     await hasUpstreamReplayRefusal(response, upstream.signal, { requireCompleteBody: true });
     return response;
   };
@@ -1137,14 +1126,23 @@ async function runNativeMessagesAttempt(options: NativeMessagesExecution, attemp
           return resolved.decision;
         },
         signal: upstream.signal, requestKey: oauthRetryKey,
-        canRetry: transientSendAvailable() && oauthFailovers < oauthFailoverLimit && oauthPhysicalSendAvailable(),
+        canRetry: transientSendAvailable()
+          && oauthFailovers < (
+            response.status === 429 && hasExplicitAnthropicWindowRejection(response.headers)
+              ? oauthProvenWindowFailoverLimit
+              : oauthFailoverLimit
+          )
+          && oauthPhysicalSendAvailable(),
       });
       if (!nextAccountId) break;
       const recovery = response.status === 401 ? "oauth-401" : response.status === 403 ? "oauth-account-403" : "rate-limit-429";
+      const preserveSessionAffinity = response.status === 429
+        && classifyAnthropic429(response.headers) === "request-scoped-unknown";
       discard(response);
       oauthBinding = await resolveNativeOAuthBindingForInstance(nativeInstance!, config, { routeTarget,
         sessionKey: options.sessionKey, model: route.modelId, candidateAccountId: nextAccountId,
         expectedRecoverySelection, expectedRecoveryRouteDecision: sendingBinding.routeDecision,
+        preserveSessionAffinity,
       });
       const changed = anthropicRefusalCredentialChanged(response, oauthBinding.snapshot);
       if (changed) sealCredentialRefusal(logCtx, response.status, recovery);
@@ -1264,10 +1262,6 @@ async function runNativeMessagesAttempt(options: NativeMessagesExecution, attemp
           if (toolRefusal || meta.closeReason !== "terminal") upstream.abort();
         }
       }, bodyGuard, frames, nativeInstance ? clientFilter : undefined);
-      // A configured Messages provider words an oversized-input refusal its own way; Claude Code
-      // compacts only on Anthropic's wording (devlog/_plan/261009_claude_1m_default/010). The
-      // rewrite buffers whole frames, so it sits after the tap. The raw observer feeds the tap's
-      // stall deadline before any frame buffering. Real Anthropic pools keep one client relay.
       const clientStream = nativeInstance ? relayed : relaySseWithPayloadRewrite(relayed, claudeOverflowSsePayload, translatorBudget, messagesSseFrameHooks(frames), clientFilter);
       let delivered = retainUpstreamMessagesRequestId(new Response(clientStream, {
         status: 200,
@@ -1530,11 +1524,6 @@ function nativeMessagesErrorResponse(response: Response, bodyText: string, finis
   return carryReplayRefusalToClient(response, out);
 }
 
-/**
- * The body `count_tokens` should count for this selector: what the native lane would send when
- * the route is eligible, else `undefined` so the caller keeps its existing estimate. Reads config
- * and the router's deterministic branches only; sends nothing.
- */
 export function nativeMessagesCountBody(
   config: OcxConfig,
   cc: OcxConfig["claudeCode"],

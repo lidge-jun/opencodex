@@ -1,4 +1,8 @@
 /** Account-scoped Kiro management model evidence; never required for a request. */
+import { join } from "node:path";
+import { getConfigDir } from "../config/config-dir";
+import { atomicWriteFileNoFollow } from "../config/atomic-write";
+import { readBoundedRegularFileSync } from "../lib/bounded-file-read";
 import type { ProviderAccount } from "../oauth/types";
 import { getAccountSet } from "../oauth/store";
 import type { OcxProviderConfig } from "../types";
@@ -11,11 +15,12 @@ import { asRecord, QUOTA_JSON_READ_FAILURE, readQuotaJson, REQUEST_TIMEOUT_MS } 
 
 const TARGET = "KiroControlPlaneBearerService.ListAvailableModels";
 export const KIRO_MODEL_CATALOG_TTL_MS = 60 * 60_000;
+export const KIRO_LIVE_REFRESH_MS = 30 * 60_000;
 const LAST_GOOD_MS = 24 * 60 * 60_000;
 const FAILURE_RETRY_MS = 60_000;
 
 export interface KiroAccountModel { modelId: string; contextWindow?: number }
-interface Row { identity: string; models: KiroAccountModel[]; observedAt: number; nextRefreshAt: number }
+interface Row { identity: string; models: KiroAccountModel[]; observedAt: number; nextRefreshAt: number; failed?: boolean }
 interface Flight { identity: string; promise: Promise<void> }
 const rows = new Map<string, Row>();
 const flights = new Map<string, Flight>();
@@ -52,7 +57,7 @@ export function readKiroAccountModels(account: ProviderAccount): KiroAccountMode
 
 function parseModels(value: unknown): KiroAccountModel[] | undefined {
   const payload = asRecord(value);
-  if (!payload || !Array.isArray(payload.models) || payload.models.length === 0
+  if (!payload || payload.nextToken || !Array.isArray(payload.models) || payload.models.length === 0
     || payload.models.length > MODEL_DISCOVERY_MAX_MODELS) return undefined;
   const seen = new Set<string>();
   const models: KiroAccountModel[] = [];
@@ -69,19 +74,63 @@ function parseModels(value: unknown): KiroAccountModel[] | undefined {
   return models.length ? models : undefined;
 }
 
+// Only persist the validated public model fields, never a raw reply, profile or credential.
+function evidencePath(identity: string): string {
+  return join(getConfigDir(), `kiro-models-${identity}.json`);
+}
+
+function restoreEvidence(account: ProviderAccount): void {
+  if (validRow(account)) return;
+  const identity = kiroEvidenceIdentity(account);
+  try {
+    const data = asRecord(JSON.parse(readBoundedRegularFileSync(evidencePath(identity), 512 * 1024).toString("utf8")));
+    const at = data?.observedAt;
+    if (typeof at !== "number" || !Number.isSafeInteger(at) || at > Date.now() || Date.now() - at >= LAST_GOOD_MS) return;
+    const models = parseModels(data);
+    if (models && currentIdentity(account.id) === identity) {
+      // A disk hit is a fallback only. Always probe on the first live gather after restart.
+      rows.set(account.id, { identity, models, observedAt: at, nextRefreshAt: 0 });
+    }
+  } catch { /* No usable snapshot. */ }
+}
+
+/** Opt-in live discovery shares the serving path's per-account flights and identity fences. */
+export async function refreshKiroRoster(provider: OcxProviderConfig, force = false,
+  dependencies: ProviderOutboundDependencies = {}): Promise<number> {
+  if (provider.disabled || provider.liveModels !== true || provider.adapter !== "kiro"
+    || provider.authMode !== "oauth" || !kiroModelDiscoveryEnabled()) return 0;
+  const pending = (getAccountSet("kiro")?.accounts ?? []).filter(a => !a.paused && !a.needsReauth);
+  const fresh = new Set<string>();
+  // Bound simultaneous token and management requests even for large account pools.
+  async function worker(): Promise<void> {
+    for (let account = pending.shift(); account; account = pending.shift()) {
+      restoreEvidence(account);
+      refreshKiroAccountModelsDetached(account, provider, dependencies, force);
+      await flights.get(account.id)?.promise;
+      const row = validRow(account);
+      if (row && !row.failed && row.nextRefreshAt > Date.now()) {
+        for (const model of row.models) fresh.add(model.modelId);
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(4, pending.length) }, worker));
+  return fresh.size;
+}
+
 /** Start an identity-fenced refresh without adding its latency to the serving request. */
 export function refreshKiroAccountModelsDetached(
   account: ProviderAccount,
   providerConfig: OcxProviderConfig,
   dependencies: ProviderOutboundDependencies = {},
+  force = false,
 ): void {
   if (!kiroModelDiscoveryEnabled() || account.needsReauth === true || account.paused === true) return;
   const identity = kiroEvidenceIdentity(account);
   if (currentIdentity(account.id) !== identity) return;
   const old = validRow(account);
-  if (old && Date.now() < old.nextRefreshAt) return;
+  if (!force && old && Date.now() < old.nextRefreshAt) return;
   const failed = failedUntil.get(account.id);
-  if (!old && failed?.identity === identity && Date.now() < failed.at) return;
+  if (!force && !old && failed?.identity === identity && Date.now() < failed.at) return;
   if (flights.get(account.id)?.identity === identity) return;
 
   const flight = (async (): Promise<void> => {
@@ -114,9 +163,16 @@ export function refreshKiroAccountModelsDetached(
     const now = Date.now();
     if (fresh) {
       rows.set(account.id, { identity, models: fresh, observedAt: now,
-        nextRefreshAt: now + KIRO_MODEL_CATALOG_TTL_MS });
+        nextRefreshAt: now + (providerConfig.liveModels ? KIRO_LIVE_REFRESH_MS : KIRO_MODEL_CATALOG_TTL_MS) });
+      if (providerConfig.liveModels === true) {
+        try {
+          atomicWriteFileNoFollow(evidencePath(identity), JSON.stringify({ observedAt: now,
+            models: fresh.map(({ modelId, contextWindow }) => ({ modelId, tokenLimits: { maxInputTokens: contextWindow } })),
+          }));
+        } catch { /* Read-only homes still have the in-memory cache. */ }
+      }
       failedUntil.delete(account.id);
-    } else if (old) rows.set(account.id, { ...old, nextRefreshAt: now + FAILURE_RETRY_MS });
+    } else if (old) rows.set(account.id, { ...old, failed: true, nextRefreshAt: now + FAILURE_RETRY_MS });
     // Without a last good row the failure still has to back off, or every serving request
     // after a restart would start another discovery while the endpoint is failing.
     else failedUntil.set(account.id, { identity, at: now + FAILURE_RETRY_MS });

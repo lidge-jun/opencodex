@@ -36,7 +36,7 @@ Para añadir una cuenta con cuota agotada y finalizar su validación diferida, v
 
 ### Capacidad del grupo
 
-Para el inicio de sesión Codex en el modo Pool, la descripción general de proveedores muestra una estimación del peso configurado de la capacidad utilizada del grupo en lugar de presentar una cuenta arbitraria como el total del proveedor. La misma fila también muestra el porcentaje de cuota en bruto de la cuenta efectiva actual, para que pueda distinguir la estimación del grupo de la cuenta que usaría una nueva solicitud.
+Con el inicio de sesión de Codex en modo Pool, la vista general de proveedores estima el porcentaje de capacidad que queda en el grupo según los pesos configurados. La misma fila muestra la cuota restante de la cuenta que atendería la siguiente solicitud.
 
 Cuando la información de restablecimiento está disponible, la visión general muestra el siguiente tiempo de restablecimiento y la capacidad que se espera que se recupere como `+N% pool capacity`. **Cobertura incompleta** significa que una o más cuentas del grupo no podrían contribuir de manera segura a la estimación, por ejemplo, porque su plan o cuota es desconocido, su lectura es obsoleta o la cuenta está pausada o necesita reautenticación.
 
@@ -268,7 +268,21 @@ ocx logout <provider>
 | `orcarouter-oauth` | `openai-chat` | `https://api.orcarouter.ai/v1` | El consentimiento del navegador y el intercambio de claves usan `https://www.orcarouter.ai` con S256 PKCE. La clave `sk-orca-…` API de propiedad del usuario devuelta se almacena en el almacén de credenciales existente y se reutiliza hasta que se revoca. |
 | `devin` | `devin` | `https://server.codeium.com` | Puente experimental no oficial de Cognition/Devin. El inicio de sesión importa primero la credencial que ya tiene el CLI de Devin instalado (`devin auth login` escribe un `devin-session-token` en su propio `credentials.toml`); cuando no hay ninguna, abre el inicio de sesión de Auth0 en el navegador e intercambia el token pegado mediante `RegisterUser` de Cognition por una clave API de larga duración. `ocx login devin-cli` sigue existiendo como alias obsoleto. Los modelos se descubren por cuenta con `GetCascadeModelConfigs`. La cuota de la cuenta proviene de `GetUserStatus` con un plazo único de ocho segundos para la solicitud y el cuerpo: ventanas diarias y semanales con fecha, más el fondo mensual de créditos Prompt y Flex para un plan facturado por crédito o una estrategia desconocida con ambas fechas de reinicio ausentes cuando hay un campo de saldo. Los créditos usados negativos omiten la ventana mensual; unos créditos disponibles válidos de cero la marcan como agotada. Una sonda que agota el tiempo conserva la última cuota buena. No aparece en el preajuste del panel por defecto. Los informes de chat y uso están verificados con una cuenta real en tres modelos. |
 | `dsh-account` | `dsh-account` | `https://api.deepseek.com/anthropic` | Proveedor experimental de cuentas de importación primero que reutiliza una cuenta de escritorio DeepSeek Harness (DSH) instalada y registrada. Lee las credenciales estrictamente de solo lectura desde `~/.dsh/.credentials.yaml` después de la importación explícita. Independiente de la facturación de claves DeepSeek API. |
-| `github-copilot` | `openai-chat` | `https://api.githubcopilot.com` | Experimental. GitHub flujo de dispositivos + intercambio `copilot_internal` (cliente VS Code OAuth). Requiere una suscripción activa de Copiloto; no un tercero oficial API. |
+| `github-copilot` | `openai-chat` | `https://api.githubcopilot.com` | Experimental. GitHub flujo de dispositivos + intercambio `copilot_internal` (cliente VS Code OAuth). Requiere una suscripción activa de Copiloto; no un tercero oficial API. Admite inquilinos de GitHub Enterprise Cloud con residencia de datos mediante `githubCopilotHost`. |
+
+
+### GitHub Copilot en GitHub Enterprise Cloud con residencia de datos
+
+El inicio de sesión predeterminado de `github.com` no cambia. Para un inquilino de GitHub Enterprise Cloud con residencia de datos como `octocorp.ghe.com`, configura su nombre de host sin esquema en el proveedor `github-copilot` antes de iniciar sesión:
+
+```sh
+ocx provider add github-copilot --github-copilot-host octocorp.ghe.com
+# Or, against a running proxy with an existing row:
+ocx provider edit github-copilot --github-copilot-host octocorp.ghe.com
+ocx login github-copilot
+```
+
+Los valores aceptados son `github.com`, omitido o un solo `<tenant>.ghe.com`; GitHub Enterprise Server y hosts arbitrarios se rechazan. El inicio de sesión y la actualización de tokens usan `https://<tenant>.ghe.com`, la cuenta y el intercambio de tokens usan `https://api.<tenant>.ghe.com`, y el descubrimiento y la inferencia usan solo `copilot-api.<tenant>.ghe.com` (o `copilot-proxy.<tenant>.ghe.com`). Un punto final fuera del inquilino se rechaza en lugar de volver al host público de Copilot, y cada credencial guardada conserva su host. `--github-copilot-host -` borra el ajuste.
 
 Google Antigravity agrupa las variantes completas `low` / `medium` / `high` de un modelo en una entrada con un selector de esfuerzo. Esto incluye Claude Opus y Sonnet 5.5 y futuras versiones descubiertas durante la actualización automática. Los conjuntos parciales permanecen separados. Las opciones existentes activadas/deshabilitadas se incluyen en la entrada agrupada; los modelos genuinamente nuevos aún siguen su política de Nuevo modelo. Los ID de sufijo guardados continúan solicitando su nivel original. El enrutamiento de esfuerzo agrupado sobrevive a un reinicio proxy cuando el descubrimiento del modelo no está disponible temporalmente. Una sesión Codex en ejecución puede necesitar volver a cargar su lista de modelos después de actualizar el catálogo. Grupos de uso conocidos como Claude Sonnet y Opus 5.5 bajo su modelo base, incluyendo registros históricos de nivel. Sus costos mostrados se derivan de Anthropic estimaciones de referencia, no Antigravity cargos de suscripción.
 
@@ -511,14 +525,13 @@ están en la página [Catálogo de proveedores con clave API](/es/guides/api-key
 
 ### RunAPI
 
-[RunAPI](https://runapi.host/register?aff=5RJC) es un patrocinador Standard; el enlace conserva su
-parámetro de referencia. Selecciona **RunAPI** en **Añadir proveedor** o ejecuta
-`ocx provider add runapi` e introduce una clave API de RunAPI. El preajuste usa la URL base
-`https://runapi.host/v1` con Chat Completions de OpenAI, y el descubrimiento en vivo de `/v1/models`
-muestra los modelos que tu clave puede usar; el preajuste no fija ninguna lista de modelos ni un modelo
-predeterminado. RunAPI es una pasarela unificada a más de 200 modelos de OpenAI, Anthropic, Google, xAI,
-DeepSeek, Alibaba, Moonshot y otros, con pago por uso. Admite OpenAI Chat Completions, OpenAI Responses
-y Anthropic Messages, según el modelo. Un proveedor guardado con la URL base anterior
+[RunAPI](https://runapi.host) es una pasarela unificada a más de 200 modelos de OpenAI, Anthropic,
+Google, xAI, DeepSeek, Alibaba, Moonshot y otros, con pago por uso. Selecciona **RunAPI** en
+**Añadir proveedor** o ejecuta `ocx provider add runapi` e introduce una clave API de RunAPI. El
+preajuste usa la URL base `https://runapi.host/v1` con Chat Completions de OpenAI, y el
+descubrimiento en vivo de `/v1/models` muestra los modelos que tu clave puede usar; el preajuste no
+fija ninguna lista de modelos ni un modelo predeterminado. Admite OpenAI Chat Completions, OpenAI
+Responses y Anthropic Messages, según el modelo. Un proveedor guardado con la URL base anterior
 `https://runapi.co/v1` conserva ese punto final; cambia su URL base a `https://runapi.host/v1` para
 seguir el preajuste.
 
@@ -564,9 +577,7 @@ Configura `"allowPrivateNetwork": true` en ese proveedor solo si el servidor es 
 
 Si un proveedor habla Chat Completions, el adaptador `openai-chat` lo maneja: elija **Personalizado** en el tablero de instrumentos o `custom` en `ocx init` e ingrese la URL base. Ver el [Referencia de configuración](/es/reference/configuration/) para cada campo de proveedor (`headers`, `noReasoningModels`, `noVisionModels`, `models`,...).
 
-JembatanAI figura en la categoría `signup-credit` del directorio por su
-[prueba gratuita, disponible una vez por cuenta de Telegram](https://jembatanai.com/en/pricing.html).
-Para configurarlo manualmente, consulta la URL base y el identificador del modelo en la
+Para configurar JembatanAI manualmente, consulta la URL base y el identificador del modelo en la
 [guía de JembatanAI](https://jembatanai.com/en/docs.html) y usa una clave que
 [permita el uso de pasarelas](https://jembatanai.com/en/terms.html).
 
@@ -599,9 +610,11 @@ Los campos de proveedor están disponibles a través de la configuración, `PATC
 
 ## Límites de solicitudes en la descripción general de los proveedores
 
-La sección **Límites de solicitudes** de la descripción general de proveedores muestra las barras de utilización en vivo actualizadas desde el punto final de uso/facturación de cada proveedor cuando existe uno. Las barras muestran la cantidad de una ventana (5 horas, semanal, mensual o específica del proveedor) que ya se consume.
+La sección **Límites de solicitudes** de la vista general de proveedores muestra la cuota restante en cada periodo de cinco horas, semanal, mensual o específico del proveedor. La barra está llena cuando indica `100% restante` y se acorta con el uso hasta quedar vacía en `0% restante`. Los datos se actualizan desde el endpoint de uso o facturación del proveedor cuando está disponible.
 
 Proveedores con una consulta activa: OpenAI/Codex, Anthropic, xAI, Cursor, Kimi, Google Antigravity, OpenCode Go, OpenRouter, DeepSeek, ClinePass, Z.AI, MiniMax, Moonshot, Venice, Synthetic, DeepInfra, Neuralwatt, Command Code y proveedores personalizados basados en a6api, Abliteration o bf16.ai.
+
+**Ventanas de uso de Synthetic.** Cualquier alias de proveedor que utilice el endpoint canónico `https://api.synthetic.new/v2` o `https://api.synthetic.new/openai/v1` consulta `GET https://api.synthetic.new/v2/quotas` con su clave activa como token Bearer y sin seguir redirecciones. OpenCodex lee tanto porcentajes (ventanas de 5 horas y semanales) como contadores de solicitudes (una ventana Subscription, el límite semanal del plan y el límite de búsqueda por hora, cada uno solo si sus datos son utilizables). Las ventanas de inferencia contribuyen a la selección de modelo y de clave (con una sola clave de API, una lectura reciente que muestre agotada la ventana Subscription o la semanal hace que el combo use su siguiente destino); un límite de búsqueda por hora agotado solo es informativo y no afecta a la selección. El límite semanal se recupera en pasos pequeños, así que no tiene hora de reinicio.
 
 **Saldos de Venice.** Cualquier alias de proveedor que utilice el endpoint canónico `https://api.venice.ai/api/v1` puede mostrar ventanas separadas de saldo DIEM y USD. La ventana DIEM también muestra el uso del periodo cuando está disponible. La sonda consulta primero `/billing/balance` y recurre a `/api_keys/rate_limits` si la facturación falla o no devuelve un saldo utilizable.
 
@@ -613,19 +626,19 @@ Si la respuesta no contiene ninguna ventana de cuota utilizable, la consulta de 
 indicando que la lectura no está disponible, incluso si al actualizar la cuota del proveedor se
 recibe la misma respuesta.
 
-**Cuota de Kimi Coding Plan.** Los proveedores con inicio de sesión de cuenta o clave API que usan el endpoint canónico `https://api.kimi.com/coding/v1` consultan `/usages`. Los planes que informan `usages.limit_month_total` (o `monthTotal`) muestran una barra de uso mensual; si el total no está disponible, se utiliza `limit_month_code` (o `monthCode`). La fracción `used_ratio` / `usedRatio` debe estar en `[0, 1]` antes de convertirse en porcentaje consumido; los valores inválidos se ignoran. Un contenedor `usages` vacío o inutilizable no oculta datos mensuales válidos de otro sobre compatible. Se conserva cualquier hora de restablecimiento informada. Las ventanas existentes de cinco horas, semanales y de créditos totales de suscripción siguen siendo independientes; una ventana mensual ausente no se muestra como 0%.
+**Cuota de Kimi Coding Plan.** Los proveedores con inicio de sesión de cuenta o clave API que usan el endpoint canónico `https://api.kimi.com/coding/v1` consultan `/usages`. Los planes que informan `usages.limit_month_total` (o `monthTotal`) muestran una barra con la cuota mensual restante. Si el total no está disponible, se utiliza `limit_month_code` (o `monthCode`). La fracción `used_ratio` / `usedRatio` debe estar en `[0, 1]` antes de convertirse en porcentaje consumido; los valores inválidos se ignoran. Un contenedor `usages` vacío o inutilizable no oculta datos mensuales válidos de otro sobre compatible. Se conserva cualquier hora de restablecimiento informada. Las ventanas existentes de cinco horas, semanales y de créditos totales de suscripción siguen siendo independientes; una ventana mensual ausente no se muestra como 0%.
 
-**Créditos de Abliteration.** Un proveedor de cualquier nombre cuyo `baseUrl` sea `https://api.abliteration.ai` o `https://api.abliteration.ai/v1` consulta `GET https://api.abliteration.ai/v1/credits` con la clave activa como token bearer, sin seguir redirecciones. El saldo restante en USD es `total_credits` menos `total_usage`; la barra muestra el gasto consumido. Una cuenta sin créditos no muestra barra. Una clave rechazada elimina la fila; `503 credit_balance_unavailable`, 408 y 429 conservan la última lectura.
+**Créditos de Abliteration.** Un proveedor de cualquier nombre cuyo `baseUrl` sea `https://api.abliteration.ai` o `https://api.abliteration.ai/v1` consulta `GET https://api.abliteration.ai/v1/credits` con la clave activa como token bearer, sin seguir redirecciones. El saldo restante en USD es `total_credits` menos `total_usage`. La barra muestra el porcentaje de créditos restante. Una cuenta sin créditos no muestra barra. Una clave rechazada elimina la fila; `503 credit_balance_unavailable`, 408 y 429 conservan la última lectura.
 
 **Saldo y concurrencia de bf16.ai.** Un proveedor de cualquier nombre cuyo `baseUrl` sea `https://api.bf16.ai` o `https://api.bf16.ai/v1` consulta `GET https://api.bf16.ai/v1/me` con la clave activa como token bearer, sin seguir redirecciones. `balance.available_usd` muestra el saldo disponible en USD y `concurrency.in_use` / `concurrency.limit` indica las solicitudes en curso y el límite, si están disponibles. Ambos valores son informativos. No cambian la selección del proveedor o de la clave ni los límites de concurrencia configurados. Los errores 4xx eliminan la fila, excepto 408 y 429. Estos dos errores, los errores 5xx y las respuestas sin un saldo válido conservan la última lectura.
 
-**Cuota de OpenCode Go.** El preajuste canónico `opencode-go` lee `GET https://opencode.ai/zen/go/v1/usage` con la clave configurada como token de portador y no sigue redirecciones. Los valores `percent` móvil, semanal y mensual de la respuesta ya representan utilización consumida: el móvil se asigna a la barra de 5 horas, mientras que el semanal y el mensual conservan sus barras correspondientes. OpenCodex no reconstruye los límites de dólares de los registros de uso local, y a un proveedor que usa un `baseUrl` no canónico nunca se le envía la clave para esta sonda. Los modelos de chat que Go publica sin asignación mensual siguen siendo elegibles una vez agotadas esas ventanas compartidas: `beam-contributor`, `iceman-contributor-free`, `muse-ember-1.1-free` y `subq-savant-1.4-free`. Un modelo de pago de Go sigue deteniéndose, y el mismo nombre de modelo en otro proveedor no hereda la exención.
+**Cuota de OpenCode Go.** El preajuste canónico `opencode-go` lee `GET https://opencode.ai/zen/go/v1/usage` con la clave configurada como token de portador y no sigue redirecciones. Los valores `percent` de la respuesta indican el consumo de los periodos móvil, semanal y mensual. Las barras muestran la cuota restante de cada periodo. La de cinco horas corresponde al periodo móvil. OpenCodex no reconstruye los límites de dólares de los registros de uso local, y a un proveedor que usa un `baseUrl` no canónico nunca se le envía la clave para esta sonda. Los modelos de chat que Go publica sin asignación mensual siguen siendo elegibles una vez agotadas esas ventanas compartidas: `beam-contributor`, `iceman-contributor-free`, `muse-ember-1.1-free` y `subq-savant-1.4-free`. Un modelo de pago de Go sigue deteniéndose, y el mismo nombre de modelo en otro proveedor no hereda la exención.
 
 **Cuota del plan de codificación Z.AI GLM.** Los preajustes `zai`, `glm`, `glm-cn` y `zhipu-bigmodel-coding` leen `GET /api/monitor/usage/quota/limit` y no siguen redireccionamientos. La sonda corre contra la región que el proveedor señala en: `api.z.ai` (desnudo o `/api/coding/paas/v4`) o `open.bigmodel.cn` (desnudo, `/api/coding/paas/v4` o el punto final OpenAI Responses `/api/v1`).
 
 La autenticación difiere según la región: `api.z.ai` toma la clave como token Bearer, mientras
-`open.bigmodel.cn` espera la clave directamente en `Authorization`, sin prefijo de esquema, y rechaza un encabezado Bearer. Las filas `limits` de la respuesta rellenan las barras de utilización:
-las filas `TOKENS_LIMIT` / `CREDIT_LIMIT` con `unit` 3 / `number` 5 rellenan la barra de 5 horas y
+`open.bigmodel.cn` espera la clave directamente en `Authorization`, sin prefijo de esquema, y rechaza un encabezado Bearer. El panel usa las filas `limits` de la respuesta para mostrar la cuota restante.
+Las filas `TOKENS_LIMIT` / `CREDIT_LIMIT` con `unit` 3 / `number` 5 rellenan la barra de 5 horas y
 las de `unit` 6 / `number` 1 la barra semanal.
 
 Las filas `TIME_LIMIT` **no** son cuota de modelo y se ignoran. Son la asignación mensual compartida de llamadas MCP para Web Search, Web Reader y Zread, así que tratarlas como una ventana de modelo haría que un presupuesto de búsqueda web ya gastado se leyera como capacidad de modelo agotada en la clasificación de cuentas consciente de cuotas. Por eso, un plan que solo informa filas `TIME_LIMIT` no muestra barras de cuota en lugar de una inventada, y las ventanas que el plan no informa permanecen ausentes en vez de mostrarse como 0%.

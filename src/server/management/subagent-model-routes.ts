@@ -1,35 +1,32 @@
 import type { ManagementContext } from "./context";
 import { catalogModelSlug, filterCatalogVisibleModels, nativeModelRows, listCatalogNativeSlugs } from "../../codex/catalog";
 import { resolveModelPickerPreset } from "../../codex/catalog/picker-order-policy";
-import { subagentSelectableModels } from "../../codex/subagent-selectable-models";
+import { subagentSelectableModels, unavailableSubagentModels } from "../../codex/subagent-selectable-models";
+import { MAX_SUBAGENT_MODELS } from "../../config/subagent-models";
 import { saveConfigPreservingClaudeCode, deleteConfigTopLevelKey, mutatePersistedConfig, adoptPersistedClaudeCode, initializePersistedConfigIfMissing, observeInitialConfigState } from "../../config";
 import { captureConfigTopLevelRollback, parsedConfigRebaseDeletionKeys, projectConfigRebaseProvenance, deleteConfigObjectChildKey } from "../../config/rebase-provenance";
+import { throwNewerVersionRefusal } from "../../config/persisted-mutation";
 import { InitialConfigPublicationError } from "../../config/initialize";
 import { ConfigWritePublishedError } from "../../config/persist-unlocked";
 import { commitClaudeCodeBlock } from "../../claude/claude-code-block";
 import { resolveSubagentForceModel, SAFE_AGENT_MODEL_ID } from "../../claude/subagent-model";
 import { inspectSubagentForceStatus } from "../../claude/subagent-force-status";
 import { jsonResponse } from "../auth-cors";
-import { isPlainRecord, fetchInitializedModels as fetchAllModels } from "./shared";
+import { isPlainRecord } from "./request-input";
+import { fetchInitializedModels as fetchAllModels } from "./model-discovery";
 import { readManagementJsonBody, rethrowManagementBodyTooLarge } from "./body";
 
 export async function handleSubagentModelRoutes(ctx: ManagementContext, autoApplyDesktopBestEffort: () => Promise<void>): Promise<Response | null> {
   const { req, url, config, deps, convergeCodexCatalog, syncClaudeAgentDefsBestEffort } = ctx;
   // Featured roster and saved picker order are separate settings. Native Codex advertises
-  // the first five eligible visible rows by display priority; OCX guidance uses natural ranks.
+  // the first MAX_SUBAGENT_MODELS eligible visible rows by display priority; OCX guidance uses natural ranks.
   if (url.pathname === "/api/subagent-models" && req.method === "GET") {
     const models = await (deps.fetchAllModels ?? fetchAllModels)(config);
     // Native gpt (passthrough) are also valid subagent picks — they're picker-visible models in the
     // catalog, just buried by priority. List them first so the user can feature them over routed.
     const chosen = config.subagentModels ?? [];
-    // A saved roster slot must stay representable even after its model is disabled
-    // elsewhere (Models page, provider allowlist, a provider row going away). The
-    // dashboard treats `available` as the set of rows it can render, so a chosen id
-    // missing from it disappears from the roster UI and the next Save — which PUTs
-    // exactly what the UI holds — silently truncates the persisted list. Losing a
-    // deliberate 5-model roster to an unrelated visibility toggle is data loss, not a
-    // filter. Same reasoning as `fetchGrokCandidateModels`, which deliberately lists a
-    // model the user already excluded so its switch remains reachable.
+    // A saved roster slot must stay representable even after its model is disabled elsewhere (Models
+    // page, provider allowlist, a provider row going away).
     const available = subagentSelectableModels(config, models, listCatalogNativeSlugs());
     // #857: let CLI/GUI show when a running Codex app-server keeps an older
     // in-memory catalog than the one on disk. Bounded request-path read: the synchronous
@@ -39,12 +36,14 @@ export async function handleSubagentModelRoutes(ctx: ManagementContext, autoAppl
       DASHBOARD_CATALOG_STATE_DEADLINE_MS,
     } = await import("../../codex/app-server-processes");
     const catalogState = await collectCodexAppServerCatalogStateWithin(DASHBOARD_CATALOG_STATE_DEADLINE_MS);
-    const forceAvailable = subagentSelectableModels({ ...config, subagentModels: [] }, filterCatalogVisibleModels(models, config), listCatalogNativeSlugs());
-    const pickerAvailable = [...new Set(filterCatalogVisibleModels(models, config).map(catalogModelSlug).filter(slug => slug.includes("/")))];
+    const visible = filterCatalogVisibleModels(models, config);
+    const forceAvailable = subagentSelectableModels({ ...config, subagentModels: [] }, visible, listCatalogNativeSlugs());
+    const pickerAvailable = [...new Set(visible.map(catalogModelSlug).filter(slug => slug.includes("/")))];
     const pickerOrder = resolveModelPickerPreset(config.modelPickerOrderMode, config.modelPickerOrder, pickerAvailable)
       ?? config.modelPickerOrder ?? [];
     return jsonResponse({
       chosen, available, catalogState,
+      unavailable: unavailableSubagentModels(config, visible, listCatalogNativeSlugs()),
       force: config.claudeCode?.subagentModelForce ?? null,
       forceAvailable,
       forceStatus: config.claudeCode?.subagentModelForce === undefined ? null : await inspectSubagentForceStatus(
@@ -73,7 +72,7 @@ export async function handleSubagentModelRoutes(ctx: ManagementContext, autoAppl
         return jsonResponse({ error: "models must be an array of strings" }, 400);
       }
       // Keep the original valid roster contract: no discovery validation, trimming or deduping.
-      chosen = body.models.slice(0, 5);
+      chosen = body.models.slice(0, MAX_SUBAGENT_MODELS);
     }
     const mode = body.pickerOrderMode;
     if (mode !== undefined && (!updatesPicker || (mode !== null
@@ -184,6 +183,7 @@ export async function handleSubagentModelRoutes(ctx: ManagementContext, autoAppl
           }
           return { changed: true, value: structuredClone(persisted.claudeCode) };
         });
+        throwNewerVersionRefusal(outcome);
         if (outcome.status === "unavailable") {
           rollback();
           return jsonResponse({ error: "force settings could not be persisted" }, 409);

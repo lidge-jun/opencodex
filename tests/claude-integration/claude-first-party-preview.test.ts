@@ -58,7 +58,6 @@ function diff(before: Record<string, unknown>, after: Record<string, unknown>): 
 
 const sorted = (changes: FirstPartySettingsChange[]) => [...changes].sort((a, b) => a.key.localeCompare(b.key));
 
-/** Every file under root with its bytes, to prove a preview wrote, minted and deleted nothing. */
 function snapshot(dir = root): Record<string, string> {
   const out: Record<string, string> = {};
   if (!existsSync(dir)) return out;
@@ -70,7 +69,6 @@ function snapshot(dir = root): Record<string, string> {
   return out;
 }
 
-/** The switch's path: shared transition on the persisted config, reconcile with the adopted block. */
 function realSwitch(live: OcxConfig, persisted: OcxConfig, requested: boolean) {
   const { nextBlock } = claudeFirstPartyTransition(persisted, requested, options());
   const reconciled = { ...live, claudeCode: nextBlock } as OcxConfig;
@@ -143,6 +141,15 @@ describe("enabling CLI first-party", () => {
       .toMatchObject({ ok: false, reason: "intercept_disabled" });
   });
 
+  test("an unavailable default intercept port blocks enable previews but permits removal", () => {
+    const high = cfg({ port: 65535 });
+    for (const [live, persisted] of [[high, cfg()], [cfg(), high]] as const) {
+      expect(previewClaudeFirstPartySettings({ live, persisted, enabled: true, options: options() }))
+        .toMatchObject({ ok: false, reason: "intercept_disabled" });
+    }
+    expect(previewClaudeFirstPartySettings({ live: high, persisted: high, enabled: false, options: options() }).ok).toBe(true);
+  });
+
   test("the preview never creates the proxy token or the local CA", () => {
     previewClaudeFirstPartySettings({ live: cfg(), persisted: cfg(), enabled: true, options: options() });
     expect(existsSync(claudeInterceptProxyTokenPath(root))).toBe(false);
@@ -177,7 +184,6 @@ describe("turning CLI first-party off", () => {
   test("an env Desktop still wants is retained, pinned or inferred", () => {
     expect(realSwitch(cfg({ desktop: true }), cfg({ desktop: true }), true).ok).toBe(true);
     expect(expectPreviewMatchesSwitch(cfg({ desktop: true, cli: true }), false)).toEqual([]);
-    // Unpinned: the transition pins the mode it observes after the flag clears.
     const unpinned = cfg({ desktop: true, cli: true, desktopMode: null });
     expect(expectPreviewMatchesSwitch(unpinned, false)).toEqual([]);
   });
@@ -186,7 +192,6 @@ describe("turning CLI first-party off", () => {
     expect(realSwitch(cfg({ desktop: true }), cfg({ desktop: true }), true).ok).toBe(true);
     const live = cfg({ desktop: true, cli: true, desktopMode: null });
     const persisted = cfg({ desktop: true, cli: true, desktopMode: "gateway" });
-    // Live alone would infer Desktop first-party and retain the env; the persisted pin releases it.
     expect(previewClaudeFirstPartySettings({ live, persisted: live, enabled: false, options: options() })).toMatchObject({ ok: true, changes: [] });
     const changes = expectPreviewMatchesSwitch(live, false, persisted);
     expect(changes.some(c => c.key === "env.NODE_EXTRA_CA_CERTS" && c.change === "remove")).toBe(true);

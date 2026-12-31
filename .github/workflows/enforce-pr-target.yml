@@ -1,48 +1,40 @@
 name: Enforce PR target branch
 
-# Called by pr-gates.yml (#7654) for every pull_request_target event it
-# subscribes to (opened, reopened, edited, labeled, unlabeled, ready_for_review,
-# synchronize) and for every `status` event. CodeRabbit publishes a legacy commit
-# status named `CodeRabbit` on the reviewed head SHA; `status` and
-# pull_request_target workflows are loaded only from the default branch, and this
-# local reusable workflow loads from that same commit, so a PR cannot suppress or
-# rewrite this signal path. The status is only a wake-up signal; resolve-pr below
-# filters it and the gate re-reads live reviews before any write. The `github`
-# context here is the caller's event.
+# The PR gate, called by pr-gates.yml (#7654) for its pull_request_target and `status` events. A pull
+# request event runs ONE job with three steps: the type label, the deterministic hygiene checks, and the
+# target, description and readiness gate. They were three jobs that each waited for a runner.
+#
+# Trust boundary. Both events load the caller from the default branch, and this file from the same commit,
+# so a pull request cannot change the gate. The job checks out its scripts from a fixed trusted ref, never
+# runs pull request code, and reads titles, patches and comments through the API as data.
+#
+# CodeRabbit publishes a commit status on the reviewed head. That event names no pull request, so the
+# read-only resolve-pr job finds it first. The status is only a wake-up signal: the gate reads the live
+# reviews again before it writes.
 on:
   workflow_call:
 
-# pull-requests:write covers title/comment/label updates.
-# contents:write is required for convertPullRequestToDraft /
-# markPullRequestReadyForReview GraphQL mutations with GITHUB_TOKEN
-# (otherwise: "Resource not accessible by integration"). This workflow
-# never checks out PR head code.
+# The exact union of what the three steps need. pull-requests: write covers title, comment and label updates.
+# issues: write covers creating a missing label. contents: write is required for the GraphQL mutations
+# convertPullRequestToDraft and markPullRequestReadyForReview, which otherwise fail with "Resource not
+# accessible by integration" (#626).
 permissions:
   contents: write
+  issues: write
   pull-requests: write
 
 jobs:
   resolve-pr:
-    # This read-only job resolves every trusted wake-up event to a PR number
-    # before the write-capable job starts. The PR number is the stable identity
-    # used by both gate writers even when a contributor pushes a new head SHA.
+    # Maps a trusted CodeRabbit status to its pull request before the write-capable job starts, because the
+    # number is part of that job's concurrency group. Pull request events carry the number and skip this job.
     if: >-
-      (github.event_name == 'status' &&
-       github.event.context == 'CodeRabbit' &&
-       github.event.state == 'success' &&
-       github.event.sender.login == 'coderabbitai[bot]' &&
-       github.event.sender.id == 136622811) ||
-      (github.event_name == 'pull_request_target' &&
-       ((github.event.action != 'labeled' && github.event.action != 'unlabeled') ||
-        github.event.label.name == 'gui-screenshot-waived' ||
-        github.event.label.name == 'intake: hygiene-blocked' ||
-        github.event.label.name == 'maintainer-sponsored' ||
-        github.event.label.name == 'test-exception-approved' ||
-        github.event.label.name == 'suppression-approved' ||
-        github.event.label.name == 'generated-change-approved' ||
-        github.event.label.name == 'dependency-change-approved' ||
-        github.event.label.name == 'attribution-approved'))
+      github.event_name == 'status' &&
+      github.event.context == 'CodeRabbit' &&
+      github.event.state == 'success' &&
+      github.event.sender.login == 'coderabbitai[bot]' &&
+      github.event.sender.id == 136622811
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       contents: read
       pull-requests: read
@@ -166,21 +158,34 @@ jobs:
 
   enforce-target:
     needs: resolve-pr
-    if: needs.resolve-pr.outputs.pull-number != ''
+    # !cancelled() lets the job run after the skipped resolve-pr.
+    if: >-
+      !cancelled() &&
+      (github.event_name == 'pull_request_target' && github.event.action != 'closed' ||
+       needs.resolve-pr.outputs.pull-number != '')
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     # Job-scoped permissions replace, rather than extend, the workflow default.
     permissions:
       contents: write
+      issues: write
       pull-requests: write
     concurrency:
       # Serialize every writer by PR identity, not head SHA. An older-head run
       # therefore cannot race a newer-head run that rewrites the same comment.
-      group: pr-gate-comment-${{ needs.resolve-pr.outputs.pull-number }}
+      # GitHub keeps one waiting run per group and drops the one it replaces, so
+      # every pull request event runs all three steps, whatever its action or
+      # label is. A CodeRabbit status runs only the last step: hygiene would edit
+      # the comment and wake CodeRabbit again (#1630). If it replaces a waiting
+      # run, the last step still computes the hygiene failures itself, and the
+      # label and the hygiene section follow with the next pull request event.
+      group: pr-gate-comment-${{ github.event.pull_request.number || needs.resolve-pr.outputs.pull-number }}
       cancel-in-progress: false
 
     steps:
       - name: Checkout trusted PR-quality scripts
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        id: trusted
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:
           # Source trusted scripts from an integration branch, never from the
           # PR's own base commit. A stacked child PR's base is another open
@@ -196,11 +201,32 @@ jobs:
           sparse-checkout: |
             .github/scripts
             MAINTAINERS.md
+            scripts/ci
+
+      # Each step reports its own failure and none hides the next one, as when they were separate jobs.
+      - name: Apply type label from PR title
+        if: github.event_name == 'pull_request_target'
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+        with:
+          script: |
+            const path = require("node:path");
+            const { syncTypeLabel } = require(path.join(process.cwd(), ".github", "scripts", "pr-labeler.cjs"));
+            await syncTypeLabel({ github, core, context });
+
+      - name: Enforce deterministic PR hygiene
+        if: ${{ !cancelled() && steps.trusted.outcome == 'success' && github.event_name == 'pull_request_target' }}
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+        with:
+          script: |
+            const path = require("node:path");
+            const { runHygieneGate } = require(path.join(process.cwd(), ".github", "scripts", "pr-hygiene-gate.cjs"));
+            await runHygieneGate({ github, core, context });
 
       - name: Enforce PR target and description
+        if: ${{ !cancelled() && steps.trusted.outcome == 'success' }}
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         env:
-          RESOLVED_PULL_NUMBER: ${{ needs.resolve-pr.outputs.pull-number }}
+          RESOLVED_PULL_NUMBER: ${{ github.event.pull_request.number || needs.resolve-pr.outputs.pull-number }}
         with:
           script: |
             const path = require("path");
@@ -303,10 +329,9 @@ jobs:
               ? Number.parseInt(resolvedPullNumber, 10)
               : Number.NaN;
 
-            // `resolve-pr` is the single authority that maps a trusted event to
-            // exactly one live PR. The write-capable job consumes only that
-            // resolved identity so its concurrency key and mutation target
-            // cannot diverge.
+            // The number comes from the pull request event itself or, for a status,
+            // from `resolve-pr`. The concurrency group uses the same expression, so
+            // the group and the mutation target cannot diverge.
             if (!Number.isSafeInteger(pull_number) || pull_number < 1) {
               core.info("No pull request could be resolved for this gate event; skipping.");
               return;
@@ -853,6 +878,7 @@ jobs:
               ...failures,
               ...collectDeterministicHygieneFailures({
                 files: changedFiles,
+                filesTruncated,
                 labels: labelNames,
                 authorHasPushPermission:
                   !permissionLookupFailed &&
@@ -864,6 +890,62 @@ jobs:
                 referencedAuthors: carryReferencedAuthors,
               }),
             ];
+
+            // ci.yml does not run when only the target branch changes, so a green
+            // ci result can still be the merge with the previous base. A run
+            // created before that change does not count. A missing run does not
+            // fail the gate: the next commit's run has not been created yet.
+            try {
+              const timeline = await github.paginate(github.rest.issues.listEvents, {
+                owner, repo, issue_number: pull_number, per_page: 100,
+              });
+              const retargetedAt = timeline
+                .filter(event => event.event === "base_ref_changed" || event.event === "automatic_base_change_succeeded")
+                .map(event => Date.parse(event.created_at ?? ""))
+                .filter(time => Number.isFinite(time));
+              if (retargetedAt.length > 0) {
+                const listed = await github.rest.actions.listWorkflowRuns({
+                  owner, repo, workflow_id: "ci.yml", event: "pull_request",
+                  head_sha: pr.head.sha, per_page: 100,
+                });
+                const numberOf = run => / pr=(\d+)$/.exec(run.display_title ?? "")?.[1];
+                const branchRuns = (listed.data?.workflow_runs ?? []).filter(
+                  run => run.head_branch === pr.head.ref
+                );
+                const numberedRuns = branchRuns.filter(
+                  run => numberOf(run) === String(pull_number)
+                );
+                const headRepoId = pr.head?.repo?.id;
+                const unnumberedCandidates = headRepoId == null
+                  ? []
+                  : branchRuns.filter(
+                      run =>
+                        numberOf(run) === undefined &&
+                        run.head_repository?.id === headRepoId
+                    );
+                let unnumberedRuns = [];
+                if (unnumberedCandidates.length > 0 && pr.head?.label) {
+                  const openHeadPulls = await github.paginate(github.rest.pulls.list, {
+                    owner, repo, state: "open", head: pr.head.label, per_page: 100,
+                  });
+                  if (
+                    openHeadPulls.length === 1 &&
+                    openHeadPulls[0]?.number === pull_number
+                  ) {
+                    unnumberedRuns = unnumberedCandidates;
+                  }
+                }
+                const runs = [...numberedRuns, ...unnumberedRuns];
+                const newest = runs.sort((left, right) => Number(right.id) - Number(left.id))[0];
+                const created = Date.parse(newest?.created_at ?? "");
+                if (newest && retargetedAt.some(time => !(time < created))) {
+                  failures.push({ code: "stale_ci_base" });
+                }
+              }
+            } catch (error) {
+              core.warning("Could not compare the CI run with the target branch: " + error.message);
+              failures.push({ code: "ci_freshness_unverified" });
+            }
 
             // A maintainer issue comment saying the change does not touch
             // the GUI waives the screenshot gate. The flag is what tells the
@@ -977,7 +1059,7 @@ jobs:
             // (see `completionIsStale`). When it is stale the gate resets the
             // boxes and the notification state, re-drafts, and tells the
             // author to re-test and re-tick against the latest code.
-            // `status` events carry no `pull_request.head.sha`, so the
+            // `status` events carry no pull request head SHA, so the
             // fallback to the live head would let a completed checklist with
             // no recorded completion head pass as if it attested the current
             // head. A status-triggered run must not promote readiness: pass
@@ -1244,6 +1326,16 @@ jobs:
                   `Retarget this PR to ${inlineCode(DEFAULT_BASE)} — all contributions go to ${inlineCode(DEFAULT_BASE)}.`
                 );
               }
+              if (failures.some(failure => failure.code === "stale_ci_base")) {
+                actions.push(
+                  `Push a commit so CI runs against ${inlineCode(pr.base.ref)}.`
+                );
+              }
+              if (failures.some(failure => failure.code === "ci_freshness_unverified")) {
+                actions.push(
+                  "Re-run this check once GitHub responds so CI freshness against the target branch can be verified."
+                );
+              }
               if (failures.some(failure => failure.code === "bad_description")) {
                 actions.push(
                   "Add a real **Summary** and **Test plan** to the PR description."
@@ -1371,6 +1463,12 @@ jobs:
                   .map(failure => {
                     if (failure.code === "wrong_base") {
                       return `wrong target branch (${pr.base.ref}); retarget to ${inlineCode(DEFAULT_BASE)}.`;
+                    }
+                    if (failure.code === "stale_ci_base") {
+                      return "CI still describes the previous target branch; push a commit.";
+                    }
+                    if (failure.code === "ci_freshness_unverified") {
+                      return "could not verify whether CI postdates the target branch; re-run this check.";
                     }
                     if (failure.code === "bad_description") {
                       return `PR description needs work (${failure.reason}).`;

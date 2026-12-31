@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, useLayoutEffect, useRef } from "react";
 import type { Root } from "react-dom/client";
-import { configureApiTargets } from "../src/api";
+import { configureApiTargets, resetApiAuthFetchForTests } from "../src/api";
 import { standaloneApiTargets } from "../src/api-targets";
 import { useProviderAccountPools } from "../src/hooks/useProviderAccountPools";
 import * as dialogs from "../src/action-dialogs";
@@ -20,8 +20,7 @@ import { LanguageProvider } from "../src/i18n/provider";
  * configure B without a re-render, invoke, and require zero requests.
  */
 
-const globals = ["document", "window", "navigator", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Record<(typeof globals)[number], PropertyDescriptor | undefined>;
+let dom: DomHarness;
 let root: Root | null = null;
 let pools: ReturnType<typeof useProviderAccountPools>;
 let calls: string[];
@@ -61,30 +60,26 @@ async function render(base: string, target: string): Promise<void> {
 }
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)])) as typeof previous;
-  const win = new Window({ url: "http://localhost" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: win.document },
-    window: { configurable: true, value: win },
-    navigator: { configurable: true, value: win.navigator },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-    fetch: { configurable: true, value: async (input: RequestInfo | URL, init?: RequestInit) => {
-      calls.push(`${init?.method ?? "GET"} ${String(input)}`);
-      return Response.json({});
-    } },
-  });
+  dom = installDom({ url: "http://localhost", omit: ["localStorage"], saveGlobals: ["fetch"] });
+  dom.setFetch((async (input: RequestInfo | URL, init?: RequestInit) => {
+        calls.push(`${init?.method ?? "GET"} ${String(input)}`);
+        return Response.json({});
+      }) as typeof fetch);
   calls = [];
   spyOn(dialogs, "confirmAction").mockResolvedValue(true);
   spyOn(dialogs, "requestTextValue").mockResolvedValue("alias");
 });
 
 afterEach(async () => {
-  await act(async () => { root?.unmount(); });
-  root = null;
-  for (const key of globals) {
-    const descriptor = previous[key];
-    if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-    else delete (globalThis as Record<string, unknown>)[key];
+  try {
+    await dom.unmount(root);
+  } finally {
+    try {
+      root = null;
+      resetApiAuthFetchForTests();
+    } finally {
+      await dom.teardown();
+    }
   }
 });
 

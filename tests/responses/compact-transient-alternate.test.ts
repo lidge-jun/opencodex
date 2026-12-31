@@ -5,7 +5,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { clearAccountNeedsReauth } from "../../src/codex/auth-api";
-import { clearPoolRotationState } from "../../src/codex/pool-rotation";
+import { clearPoolRotationState } from "../../src/oauth/pool-kernel";
 import { clearAccountQuota, setAccountQuotaFromParsed } from "../../src/codex/quota";
 import { clearCodexUpstreamHealth, clearThreadAccountMap, getCodexUpstreamHealth } from "../../src/codex/routing";
 import { clearUpstreamHostHealth } from "../../src/codex/upstream-host-health";
@@ -24,13 +24,8 @@ import type { RequestLogContext } from "../../src/server/request-log";
 import type { OcxConfig } from "../../src/types";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
+import { setTransientRetryBaseDelayMsForTests } from "../../src/lib/upstream-retry";
 
-/**
- * #6969 for native compact: a transient 5xx that survives the same-account ladder moves to one
- * alternate Pool account, as the regular Responses path does. Compact used to move only on 429/402.
- * The move is admitted under the alternate's identity, leaves the first answer intact when it is
- * refused, and records the first account once, as a transient failure.
- */
 
 const WORK = "work";
 const OTHER = "other";
@@ -57,6 +52,7 @@ function clearPoolState(): void {
 }
 
 beforeEach(() => {
+  setTransientRetryBaseDelayMsForTests(10); // retry counts and order are the subject, not the backoff length
   savedProxyEnv = Object.fromEntries(PROXY_ENV_KEYS.map(key => [key, process.env[key]]));
   for (const key of PROXY_ENV_KEYS) delete process.env[key];
   previousHomes = HOME_KEYS.map(key => process.env[key]);
@@ -81,6 +77,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setTransientRetryBaseDelayMsForTests(null);
   releaseSpendHome?.();
   releaseSpendHome = undefined;
   globalThis.fetch = RealFetch;

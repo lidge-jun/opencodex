@@ -19,7 +19,7 @@ use serde::Deserialize;
 use std::path::PathBuf;
 use tauri::AppHandle;
 use tauri_plugin_shell::ShellExt;
-use tokio::time::{timeout_at, Instant};
+use tokio::time::Instant;
 
 /// The wire version this shell understands. A document announcing anything else is unknown.
 pub const SCHEMA: &str = "ocx-resolve/1";
@@ -370,12 +370,7 @@ pub async fn run(app: &AppHandle, deadline: Instant) -> Resolution {
             return Resolution::Unknown(format!("the bundled CLI could not be started ({error})"))
         }
     };
-    match timeout_at(
-        deadline,
-        crate::process_spawn::with_spawn_async(command.output()),
-    )
-    .await
-    {
+    match crate::process_spawn::with_spawn_by(deadline, command.output()).await {
         Ok(Ok(output)) => read(output.status.code(), &output.stdout, &output.stderr),
         Ok(Err(error)) => {
             Resolution::Unknown(format!("the bundled CLI could not be run ({error})"))

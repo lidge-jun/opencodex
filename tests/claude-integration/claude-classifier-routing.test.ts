@@ -15,6 +15,7 @@ import { flushNativeMainStartupReleases } from "../../src/codex/native-profile-s
 import * as proxyEnv from "../../src/lib/proxy-env";
 import { flushWindowsSecretAclReapsBeforeRemoval } from "../../src/lib/windows-secret-acl";
 import { startServer } from "../../src/server";
+import { clearRequestLogsForTests, getRequestLogEntries } from "../../src/server/request-log";
 import type { OcxClaudeCodeConfig, OcxConfig } from "../../src/types";
 import { installIsolatedCodexHome, type IsolatedCodexHome } from "../helpers/isolated-codex-home";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
@@ -80,12 +81,10 @@ test("detectClaudeClassifierStage distinguishes Stage 1 vs Stage 2 and rejects f
     messages: [{ role: "user", content: FIRST_PARTY_SECURITY_MONITOR_PROMPT }],
   })).toBeNull();
 
-  // False-positive guard 2: tool-bearing request is never a classifier request.
   expect(detectClaudeClassifierStage(stage1Body({
     tools: [{ name: "Bash", input_schema: { type: "object" } }],
   }))).toBeNull();
 
-  // False-positive guard 3: ordinary system prompt with </block> stop sequence.
   expect(detectClaudeClassifierStage({
     model: "claude-sonnet-4-6",
     max_tokens: 64,
@@ -138,7 +137,6 @@ test("resolveClaudeClassifierRoute resolves Stage-1 override, native passthrough
     effort: undefined,
   });
 
-  // Backward compatibility: fallback list alone still routes both stages.
   expect(resolveClaudeClassifierRoute(stage2Body(), {
     classifierFallbacks: ["gemini/gemini-2.5-pro"],
   })).toEqual({
@@ -344,7 +342,6 @@ test("Stage-1 classifierStage1: native passes through to Anthropic even when mod
   proxy = startServer(0);
 
   const callerAntKey = ["sk", "ant", "api03", "caller-fixture"].join("-");
-  // Stage 1 with caller's native sk-ant key -> passes straight through to Anthropic.
   const res1 = await originalFetch(new URL("/v1/messages", proxy.url), {
     method: "POST",
     proxy: false,
@@ -353,7 +350,6 @@ test("Stage-1 classifierStage1: native passes through to Anthropic even when mod
   });
   expect(res1.status).toBe(200);
 
-  // Stage 2 still routes to stage2prov/deep-verdict.
   const res2 = await originalFetch(new URL("/v1/messages", proxy.url), {
     method: "POST",
     proxy: false,
@@ -369,8 +365,57 @@ test("Stage-1 classifierStage1: native passes through to Anthropic even when mod
   expect(captured[1]!.url).toBe("https://stage2.example/v1/chat/completions");
 }, SERVER_BUDGET_MS);
 
+for (const native of [false, true]) test(`classifier stages are logged without overrides on the ${native ? "native" : "translated"} lane`, async () => {
+  saveConfig({
+    port: 0, hostname: "127.0.0.1", codexAutoStart: false,
+    clientIntegrations: { codex: false }, defaultProvider: "fixture",
+    providers: { fixture: { adapter: "openai-chat", authMode: "key", apiKey: "sk-fixture",
+      baseUrl: "https://classifier.example/v1", liveModels: false, models: ["shared-model"] } },
+    claudeCode: { enabled: true, nativePassthrough: native,
+      ...(native ? {} : { modelMap: { "claude-sonnet-4-6": "fixture/shared-model" } }) },
+  } as OcxConfig);
+  proxy = startServer(0);
+  clearRequestLogsForTests();
+  const key = native ? ["sk", "ant", "api03", "caller-fixture"].join("-") : "ocx-proxy-marker";
+  const bodies = [stage1Body(), stage2Body({ model: "claude-sonnet-4-6" }),
+    stage1Body({ system: "You are a helpful coding assistant.", classifierStage: "stage1" })];
+  for (const body of bodies) {
+    const response = await originalFetch(new URL("/v1/messages", proxy.url), {
+      method: "POST", proxy: false,
+      headers: { "content-type": "application/json", "x-api-key": key }, body: JSON.stringify(body),
+    });
+    expect(response.status).toBe(200);
+    await response.text();
+  }
+  const rows = getRequestLogEntries();
+  expect(rows).toHaveLength(3);
+  expect(rows[0]).toHaveProperty("classifierStage", "stage1");
+  expect(rows[1]).toHaveProperty("classifierStage", "stage2");
+  expect(rows[2]).not.toHaveProperty("classifierStage");
+}, SERVER_BUDGET_MS);
+
+test("classifier attribution survives a translated refusal after detection without inventing measured usage", async () => {
+  saveConfig({
+    port: 0, hostname: "127.0.0.1", codexAutoStart: false,
+    clientIntegrations: { codex: false }, providers: {}, claudeCode: { enabled: true },
+  } as OcxConfig);
+  proxy = startServer(0);
+  clearRequestLogsForTests();
+  const response = await originalFetch(new URL("/v1/messages", proxy.url), {
+    method: "POST", proxy: false,
+    headers: { "content-type": "application/json", "x-api-key": "ocx-proxy-marker" },
+    body: JSON.stringify(stage2Body({ thread: { type: "continue", previous_message_id: "synthetic-message" } })),
+  });
+  expect(response.status).toBe(400);
+  await response.text();
+  const rows = getRequestLogEntries();
+  expect(rows).toHaveLength(1);
+  expect(rows[0]).toHaveProperty("classifierStage", "stage2");
+  expect(rows[0]?.usageStatus).toBe("unreported");
+  expect(rows[0]).not.toHaveProperty("usage");
+}, SERVER_BUDGET_MS);
+
 test("config normalization, diagnostics, management API, and CLI round-trip 2-stage classifier settings", async () => {
-  // Write-boundary validation rejects malformed fields.
   const badEffort = validateConfigCandidate({
     port: 10100,
     providers: {},
@@ -387,7 +432,6 @@ test("config normalization, diagnostics, management API, and CLI round-trip 2-st
   expect(badStage1.ok).toBe(false);
   expect(badStage1.ok ? "" : badStage1.error).toContain("claudeCode.classifierStage1");
 
-  // Load-time degradation normalizes "NATIVE" and strips invalid effort with a warning.
   saveConfig({
     port: 0,
     hostname: "127.0.0.1",

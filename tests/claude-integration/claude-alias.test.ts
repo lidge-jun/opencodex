@@ -72,9 +72,7 @@ describe("claude discovery aliases", () => {
   test("literal '~' mints v2 (~t); v1 bare '~' and literal ~s/~t still resolve", () => {
     expect(aliasForRoute("demo", "old~model")).toBe(`${CLAUDE_ALIAS_PREFIX_CURRENT_V2}demo--old~tmodel`);
     expect(resolveAlias(`${CLAUDE_ALIAS_PREFIX_CURRENT_V2}demo--old~tmodel`)).toBe("demo/old~model");
-    // Pre-escape v1 aliases kept literal tildes in the model portion.
     expect(resolveAlias(`${CLAUDE_ALIAS_PREFIX_V1}demo--old~model`)).toBe("demo/old~model");
-    // v1 literal ~s / ~t are preserved (the versioned-prefix compatibility fix).
     expect(resolveAlias(`${CLAUDE_ALIAS_PREFIX_V1}demo--old~smodel`)).toBe("demo/old~smodel");
     expect(resolveAlias(`${CLAUDE_ALIAS_PREFIX_V1}demo--old~tmodel`)).toBe("demo/old~tmodel");
   });
@@ -87,7 +85,6 @@ describe("claude discovery aliases", () => {
     expect(aliasForRoute("demo", "a~/b")).toBe(`${CLAUDE_ALIAS_PREFIX_CURRENT_V2}demo--a~t~sb`);
     expect(resolveAlias(`${CLAUDE_ALIAS_PREFIX_CURRENT_V2}demo--a~t~sb`)).toBe("demo/a~/b");
 
-    // Same wire bytes under v1 stay literal — no silent remap to slash/tilde.
     expect(resolveAlias(`${CLAUDE_ALIAS_PREFIX_V1}demo--a~sb`)).toBe("demo/a~sb");
     expect(resolveAlias(`${CLAUDE_ALIAS_PREFIX_V1}demo--a~tb`)).toBe("demo/a~tb");
   });
@@ -126,8 +123,6 @@ describe("claudeCodeAlias — readable-or-hash shared helper (devlog 050 / audit
     expect(claudeCodeNativeAlias("gpt-5.6-sol")).toBe("ocx-claude-native--gpt-5.6-sol");
     expect(resolveInboundModel(claudeCodeAlias("gemini", "gemini-3-pro"), undefined)).toBe("gemini/gemini-3-pro");
     expect(resolveInboundModel(claudeCodeNativeAlias("gpt-5.6-sol"), undefined)).toBe("gpt-5.6-sol");
-    // Readable id with the [1m] context marker (picker variant row) decodes too —
-    // strip happens before alias resolution, case-insensitively (audit 051 #4).
     expect(resolveInboundModel("claude-ocx-native--gpt-5.6-sol[1m]", undefined)).toBe("gpt-5.6-sol");
     expect(resolveInboundModel("claude-ocx-gemini--gemini-3-pro[1M]", undefined)).toBe("gemini/gemini-3-pro");
     expect(resolveInboundModel("ocx-claude-native--gpt-5.6-sol[1m]", undefined)).toBe("gpt-5.6-sol");
@@ -152,8 +147,6 @@ describe("claudeCodeAlias — readable-or-hash shared helper (devlog 050 / audit
   });
 
   test("unrepresentable shapes fall back to the desktop-3p hash — model never disappears", () => {
-    // provider literally "native", provider with separators, native slug with "--".
-    // Model ids with "~" are now representable via v2 + ~t encoding.
     for (const id of [
       claudeCodeAlias("native", "gpt-5.6-sol"),
       claudeCodeAlias("weird--provider", "m1"),

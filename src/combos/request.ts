@@ -41,6 +41,27 @@ export function comboRequestHasAudioInput(body: unknown): boolean {
   return comboRequestHasMediaInput(body, "input_audio");
 }
 
+/**
+ * Audio outside a tool output.
+ *
+ * A Messages wire has no audio block, but it replays a tool result's clip as a short text
+ * marker (anthropic-wire, #10067). The same wire refuses audio the user attached directly,
+ * so the combo gate must tell the two apart by where the part sits, the same positional rule
+ * the input media guard applies: only `function_call_output` / `custom_tool_call_output`
+ * output is describable, every other container keeps its bytes.
+ */
+export function comboRequestHasDirectAudioInput(body: unknown): boolean {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return false;
+  const { input } = body as { input?: unknown };
+  if (!Array.isArray(input)) return false;
+  return input.some(node => {
+    if (!node || typeof node !== "object" || Array.isArray(node)) return responsesInputNodeHasMedia(node, "input_audio");
+    const record = node as Record<string, unknown>;
+    const toolOutput = record.type === "function_call_output" || record.type === "custom_tool_call_output";
+    return responsesInputNodeHasMedia(toolOutput ? record.content : node, "input_audio");
+  });
+}
+
 function comboRequestHasMediaInput(body: unknown, type: "input_image" | "input_audio"): boolean {
   if (!body || typeof body !== "object" || Array.isArray(body)) return false;
   const { input } = body as { input?: unknown };

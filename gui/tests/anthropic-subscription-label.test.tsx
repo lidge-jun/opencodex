@@ -1,8 +1,8 @@
 import CatalogAccountRow from "../src/components/provider-catalog/CatalogAccountRow";
-import { buildAccountLoginStatus, buildAddModalAccountRows } from "../src/pages/providers-page-utils";
-import type { ProvidersConfig } from "../src/pages/providers-shared";
+import { buildAccountLoginStatus, buildAddModalAccountRows } from "../src/pages/provider-account-rows";
+import type { ProvidersConfig } from "../src/pages/provider-auth";
 import { en } from "../src/i18n/en";
-import type { TFn } from "../src/i18n/shared";
+import type { TFn } from "../src/i18n/translation-context";
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Window } from "happy-dom";
@@ -25,14 +25,13 @@ for (const provider of ["anthropic", "anthropic2"]) {
       expect(markup).toContain(`>${label}</span>`);
       expect(markup).not.toContain("private@example.test");
       expect(markup).not.toContain("synthetic-private-account");
-      // The quota table reports consumed share, like every other quota surface: 37% used weekly, 18% used 5-hour.
-      expect(markup).toContain("37% used");
+      expect(markup).toContain("63% left");
       if (plan === "pro" || plan === "max_5x") {
         expect(markup).toContain(`class="aqt-bar-label">${en["acctTable.fiveHour"]}</span>`);
-        expect(markup).toContain("18% used");
+        expect(markup).toContain("82% left");
       } else {
         expect(markup).not.toContain(`class="aqt-bar-label">${en["acctTable.fiveHour"]}</span>`);
-        expect(markup).not.toContain("18% used");
+        expect(markup).not.toContain("82% left");
       }
     });
   }

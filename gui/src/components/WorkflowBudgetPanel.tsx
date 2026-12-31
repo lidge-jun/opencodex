@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { createBoundedFetch } from "../bounded-fetch";
 import { clampNumberDraft } from "../clamp-draft";
-import { requireJson } from "../pages/dashboard-shared";
+import { requireJson } from "../pages/dashboard-settings";
 import { Button } from "./ui-v2/button";
-import { Frame, FrameBody, FrameFoot, HelpTip } from "./v2-subagents/frame";
-import { useHelpDisclosure } from "./v2-subagents/use-help-disclosure";
+import { HelpTip } from "./shared/HelpDisclosure";
+import { useHelpDisclosure } from "./shared/use-help-disclosure";
+import { SettingRow } from "./shared/SettingRow";
+import { Frame, FrameBody, FrameFoot } from "./v2-subagents/frame";
 import { StepperInput } from "./v2-subagents/StepperInput";
 
 const KEYS = ["maxConcurrentChildren", "maxPhysicalSends", "maxDistinctChildren"] as const;
@@ -152,38 +154,38 @@ function WorkflowBudgetControls({ apiBase, id }: { apiBase: string; id?: string 
         const range = saved?.bounds[key] ?? { min: 0, max: 0 };
         const invalid = saved !== undefined && parsed?.[key] === undefined;
         const hintId = "workflow-budget-" + key + "-hint";
-        return <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3" key={key}>
-          <div className="flex min-w-[min(100%,12rem)] flex-1 flex-col gap-0.5">
-            <span className="flex items-center gap-1.5 text-[14px] leading-5 font-medium text-fg">
-              {label}
-              <HelpTip label={label}>{t(hintKey)}</HelpTip>
-            </span>
-            <span className="text-[12px] leading-4 text-fg-subtle tabular-nums" id={hintId}>
-              {saved && t("workflowBudget.range", { default: saved.defaults[key], min: range.min, max: range.max })}
-            </span>
-            {invalid && <span className="text-[12px] leading-4 text-danger" role="alert">{t("workflowBudget.invalid", { min: range.min, max: range.max })}</span>}
-          </div>
-          <StepperInput
-            min={range.min} max={range.max} step={1} inputMode="numeric"
-            value={drafts[key]} readOnly={disabled} aria-disabled={disabled}
-            aria-label={label} aria-describedby={hintId} aria-invalid={invalid}
-            onChange={event => edit(key, event.target.value)}
-            onKeyDown={event => {
-              if (event.key === "Enter" && !event.nativeEvent.isComposing && !disabled && changed && valid) {
-                event.preventDefault(); void save();
-              }
-            }}
-            stepDisabled={disabled}
-            incrementLabel={t("workflowBudget.increase", { label })}
-            decrementLabel={t("workflowBudget.decrease", { label })}
-            onIncrement={() => edit(key, clampNumberDraft(drafts[key], 1, range.min, range.max))}
-            onDecrement={() => edit(key, clampNumberDraft(drafts[key], -1, range.min, range.max))}
-          />
-        </div>;
+        return <SettingRow
+          key={key}
+          className="py-3"
+          label={label}
+          help={<HelpTip label={label}>{t(hintKey)}</HelpTip>}
+          hint={saved ? <span className="text-[12px] leading-4 text-fg-subtle tabular-nums">{t("workflowBudget.range", { default: saved.defaults[key], min: range.min, max: range.max })}</span> : undefined}
+          hintId={hintId}
+          control={
+            <StepperInput
+              min={range.min} max={range.max} step={1} inputMode="numeric"
+              value={drafts[key]} readOnly={disabled} aria-disabled={disabled}
+              aria-label={label} aria-describedby={saved ? hintId : undefined} aria-invalid={invalid}
+              onChange={event => edit(key, event.target.value)}
+              onKeyDown={event => {
+                if (event.key === "Enter" && !event.nativeEvent.isComposing && !disabled && changed && valid) {
+                  event.preventDefault(); void save();
+                }
+              }}
+              stepDisabled={disabled}
+              incrementLabel={t("workflowBudget.increase", { label })}
+              decrementLabel={t("workflowBudget.decrease", { label })}
+              onIncrement={() => edit(key, clampNumberDraft(drafts[key], 1, range.min, range.max))}
+              onDecrement={() => edit(key, clampNumberDraft(drafts[key], -1, range.min, range.max))}
+            />
+          }
+        >
+          {invalid && <span className="text-[12px] leading-4 text-danger" role="alert">{t("workflowBudget.invalid", { min: range.min, max: range.max })}</span>}
+        </SettingRow>;
       })}
     </FrameBody>
-    <FrameFoot className="sticky bottom-0 z-[1] rounded-b-[12px] bg-surface">
-      <span className="mr-auto min-w-0" aria-live="polite">
+    <FrameFoot className="rounded-b-[12px] bg-surface">
+      <span className="mr-auto min-w-0 max-sm:basis-full" aria-live="polite">
         {feedback === "failed" ? <span className="text-danger" role="alert">{t("workflowBudget.saveFailed")}</span>
           : feedback === "saved" ? <span className="text-success" role="status">{t("workflowBudget.saved")}</span>
           : <span className={changed ? "text-fg" : undefined}>{t(changed ? "subagentsV2.unsaved" : "subagentsV2.noChanges")}</span>}

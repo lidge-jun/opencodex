@@ -48,13 +48,15 @@ desvían y aplica sus condiciones habituales de enrutamiento y facturación.
 
 El passthrough nativo de suscripciones Anthropic conserva las observaciones reconocidas y válidas de `anthropic-ratelimit-*`, con valores normalizados, en las respuestas en streaming, JSON y de error del proveedor. Omite los nombres desconocidos y los valores inválidos, y no inventa observaciones ausentes. Las pruebas verifican el contrato de encabezados que consumen los statusLine de Claude Code, incluidas las fracciones de uso y las horas de restablecimiento. La selección de cuenta y los reintentos no cambian.
 
-Las lecturas de uso admiten Ultra (antes Max 20x). Pro, Max 5x y Team conservan su indicador semanal medido, independientemente de qué límite se aplique en ese momento. Cuando Anthropic marca el límite de sesión como inactivo, no se muestra el indicador de cinco horas y esa sesión no influye en el enrutamiento ni en el agotamiento; la lectura heredada de cinco horas no puede restaurarlo, aunque la recuperación del enfriamiento sigue usando el porcentaje real de la sesión cuando esa lectura heredada existe. Un límite de cinco horas null en Ultra no crea ese indicador, salvo que Anthropic marque como activo un límite finito de sesión. Los contadores actuales de `limits` prevalecen sobre los duplicados heredados; el límite semanal compartido influye en el enrutamiento aunque esté inactivo, mientras que los límites semanales de una familia de modelos solo afectan a esa familia cuando están activos.
+Cuando todas las cuentas de Claude utilizables han agotado su cuota y se conocen las horas de restablecimiento y qué límite se restablece primero, la respuesta 429 también indica el límite y el restablecimiento más próximo. Claude Code muestra entonces un límite de uso en lugar de un límite temporal del servidor, y su opción **Continue automatically at usage limit** funciona a través del proxy. Si se desconoce alguna hora de restablecimiento o ese límite, la respuesta omite ambos datos.
+
+Las lecturas de uso admiten Ultra (antes Max 20x). Pro, Max 5x y Team conservan su indicador semanal medido, independientemente de qué límite se aplique en ese momento. Cuando Anthropic marca el límite de sesión como inactivo, el indicador de cinco horas se marca como **No está en vigor ahora** y esa sesión no influye en el enrutamiento ni en el agotamiento; la lectura heredada de cinco horas no puede restaurarlo, aunque la recuperación del enfriamiento sigue usando el porcentaje real de la sesión cuando esa lectura heredada existe. Un límite de cinco horas null en Ultra no crea ese indicador, salvo que Anthropic marque como activo un límite finito de sesión. Los contadores actuales de `limits` prevalecen sobre los duplicados heredados; el límite semanal compartido influye en el enrutamiento aunque esté inactivo, mientras que los límites semanales de una familia de modelos solo afectan a esa familia cuando están activos.
 
 El dashboard muestra Pro, Max 5x o Ultra junto a las cuotas de las cuentas Claude, según los metadatos de suscripción del perfil autenticado. Tanto `ultra` como `claude_max_20x` se muestran como Ultra; se conservan los alias de nivel `ultra` y `max_20x`. Los niveles validados desconocidos conservan su nombre original sin hacer fallar la lectura de uso. Las filas de cuentas Claude usan etiquetas ordinales y omiten los identificadores de cuenta y los correos electrónicos.
 
 Puede iniciar sesión en varias cuentas Claude a través del panel Proveedores (`ocx login anthropic` / add-account). De forma predeterminada, cada solicitud utiliza solo la cuenta **activo**.
 
-El **grupo experimental de cuentas Claude**, de activación explícita (`anthropicAccountPool.enabled`), añade afinidad de sesión y selección de cuentas según el uso. No controla la recuperación ante un 429: si hay dos o más cuentas utilizables, una solicitud limitada puede pasar a otra aunque el grupo esté desactivado. Para excluir una cuenta de esa recuperación, ponla en pausa. En las sesiones **nuevas**, `anthropicAccountPool.strategy` selecciona entre las cuentas aptas: `quota` (predeterminado) conserva la cuenta activa hasta que el uso de la ventana elegida por `quotaWindow` (`five-hour` por defecto, o `weekly` / `max-utilization`) alcanza `autoSwitchThreshold` (80 por defecto). Entonces cambia a la cuenta de menor uso, con preferencia por las que sigan por debajo de su propio umbral; `round-robin` reparte las sesiones uniformemente (`stickyLimit`, por defecto `1`); `fill-first` mantiene la cuenta activa hasta que entre en enfriamiento, necesite reautenticarse o alcance el umbral, y después pasa a la siguiente. El grupo está **desactivado de forma predeterminada** y sigue siendo experimental.
+El **grupo experimental de cuentas Claude**, de activación explícita (`anthropicAccountPool.enabled`), añade afinidad de sesión y selección de cuentas según el uso. No controla la recuperación ante un 429: si hay dos o más cuentas utilizables, una solicitud limitada puede pasar a otra aunque el grupo esté desactivado. Para excluir una cuenta de esa recuperación, ponla en pausa. En las sesiones **nuevas**, `anthropicAccountPool.strategy` selecciona entre las cuentas aptas: `quota` (predeterminado) conserva la cuenta activa hasta que el uso de la ventana elegida por `quotaWindow` (`five-hour` por defecto, o `weekly` / `max-utilization`) alcanza `autoSwitchThreshold` (80 por defecto). Entonces cambia a la cuenta de menor uso, con preferencia por las que sigan por debajo de su propio umbral; `round-robin` reparte uniformemente las sesiones nuevas sin vínculo entre los candidatos que sigan por debajo de su `autoSwitchThreshold` efectivo en `quotaWindow` (el uso desconocido y un `0` efectivo cuentan como margen; el filtrado prefiere candidatos que superen tanto el filtro de ventana de 5 horas en `weekly` como el de agotamiento de modelo, vuelve a los disponibles por ventana si el filtro de modelo no deja ninguno y solo amplía a todas las cuentas aptas si el filtro de ventana tampoco deja ninguno, aplicando luego la preferencia por margen de umbral sobre ese conjunto; `stickyLimit`, por defecto `1`); `fill-first` mantiene la cuenta activa hasta que entre en enfriamiento, necesite reautenticarse o alcance el umbral, y después pasa a la siguiente. El grupo está **desactivado de forma predeterminada** y sigue siendo experimental.
 
 Cada fila de cuenta tiene además un **orden de selección** (primero, antes, normal, después, último). Con el pool activado, las sesiones nuevas y la recuperación desde el pool ordinario usan el orden más temprano que aún tenga una cuenta por debajo de su umbral, y la estrategia anterior elige dentro de él. Las sesiones ya vinculadas a una cuenta no se mueven, una elección manual de cuenta se respeta en su siguiente envío, una ruta de modelo que declara su propia lista de cuentas conserva el orden de esa lista y un pool desactivado ignora el orden. El mismo ajuste está disponible como `ocx account priority anthropic <account-id|alias> <first|earlier|normal|later|last|reset>`.
 
@@ -71,8 +73,8 @@ Contrato operativo cuando está habilitado:
 - Antes de la salida, un **401** authentication_error estructurado exacto sin código de error y el mensaje "OAuth token de acceso ha sido revocado." marca la cuenta de envío OAuth como que requiere un nuevo inicio de sesión y borra sus afinidades de sesión. Antes de la salida, una cuenta elegible en el mismo grupo puede asumir el control dentro de los límites de envío existentes. Sin reemplazo elegible, se devuelve el 401 original; la cuenta rechazada permanece excluida hasta el inicio de sesión. Otros errores 401 mantienen su comportamiento existente.
 - Las fallas de credenciales de actualización de token conservan la política `needsReauth` existente. La renovación de la suscripción no requiere una reautenticación, pero la cuenta espera a que expire su tiempo de reutilización.
 - Si cada cuenta elegible se está enfriando, el proxy devuelve **429** (no 401) con `Retry-After` cuando se conoce.
-- Recuperación, incluyendo 429 conmutación por error, utiliza `quotaWindow` para clasificar los reemplazos elegibles sin cambiar los límites de tiempo de reutilización o conmutación por error existentes; `round-robin` ignora `quotaWindow`.
-- `autoSwitchThreshold: 0` solo desactiva la conmutación basada en el uso **Proactivo**. La selección de nueva sesión y la recuperación de 429 aún consultan `quotaWindow`, por lo que la ventana es inerte solo por debajo de `round-robin`. `fill-first` evalúa su umbral de drenaje en la ventana seleccionada.
+- Recuperación, incluyendo 429 conmutación por error, utiliza `quotaWindow` para clasificar los reemplazos elegibles sin cambiar los límites de tiempo de reutilización o conmutación por error existentes; `round-robin` conserva el orden de anillo normal en los reemplazos de recuperación, pero en sesiones nuevas sin vínculo evalúa el `autoSwitchThreshold` efectivo de cada cuenta en `quotaWindow` (prefiere candidatos que superen tanto el filtro de ventana de 5 horas en `weekly` como el de agotamiento de modelo, vuelve a los disponibles por ventana si el filtro de modelo no deja ninguno y solo amplía a todas las cuentas aptas si el filtro de ventana tampoco deja ninguno; luego omite en ese conjunto las cuentas en o sobre su umbral efectivo mientras alguna tenga margen —el uso desconocido y un `0` efectivo cuentan como margen— y conserva ese conjunto si ninguna lo tiene).
+- `autoSwitchThreshold: 0` desactiva la conmutación proactiva basada en el uso y el filtrado por umbral de `round-robin` para las cuentas cuyo umbral efectivo es `0`. Una anulación positiva por cuenta sigue aplicándose. Bajo `quota`, la selección de reemplazos y la recuperación tras 429 siguen consultando `quotaWindow`; en la ventana `weekly`, un `0` efectivo también omite la exclusión por agotamiento de 5 horas, mientras que el filtrado por agotamiento de modelo sigue aplicándose. `fill-first` evalúa su umbral de drenaje en la ventana seleccionada.
 
 Véase [Configuración](/es/reference/configuration/providers/#anthropicaccountpool-experimental).
 
@@ -146,7 +148,7 @@ Si el valor predeterminado del selector `/model` guardado es un modelo solo de p
 
 Claude Code necesita un token en `ANTHROPIC_AUTH_TOKEN` para hablar con una puerta de enlace, pero al establecer esa variable también deshabilita su inicio de sesión claude.ai y sus conectores. ¿Cuál de los dos desea depende de algo opencodex puede mirar hacia arriba, por lo que por defecto lo hace.
 
-Deje **Modo de autenticación** en **Auto** (el valor predeterminado) en **Conectar → Claude** y opencodex decide en cada lanzamiento:
+Deje **Modo de autenticación** en **Auto** (el valor predeterminado) en **Enrutamiento → Claude** y opencodex decide en cada lanzamiento:
 
 | Lo que encuentra | Lo que hace |
 | --- | --- |
@@ -170,7 +172,7 @@ En macOS, la conexión automática (`claudeCode.systemEnv`) sigue la misma resol
 
 ## Modos de escritorio de Claude: gateway (predeterminado) y first party
 
-Claude Desktop puede usar OpenCodex en uno de dos modos mutuamente excluyentes. Elija en **Conectar → Claude Desktop → Modo de conexión** en el tablero o con `ocx claude desktop apply
+Claude Desktop puede usar OpenCodex en uno de dos modos mutuamente excluyentes. Elija en **Enrutamiento → Claude Desktop → Modo de conexión** en el tablero o con `ocx claude desktop apply
 --first-party|--gateway`.
 
 > Los perfiles de biblioteca de escritorio y `_meta.json` deben ser archivos regulares de como máximo 4 MiB. OpenCodex también rechaza el perfil generado o la salida de metadatos por encima de ese límite antes de reemplazar los archivos. Realice una copia de seguridad y reduzca manualmente la configuración de gran tamaño; un rechazo de tamaño no trunca los datos existentes. Las tiendas propiedad de la conexión mantienen sus límites más estrictos existentes.
@@ -189,7 +191,7 @@ Gateway apply rechaza los archivos de configuración ilegibles o no regulares, i
 
 #### Elegir los modelos que muestra Claude Desktop
 
-**Conectar → Claude Desktop → Lista de modelos de Desktop** tiene una casilla por modelo. Busca por nombre o filtra por proveedor y usa **Seleccionar todas las coincidencias** o **Borrar todas las coincidencias** para cambiarlas todas, incluidas las filas de **Mostrar más**. Pulsa **Guardar y aplicar** para escribir la lista en Desktop. Solo cambia la lista de Claude Desktop: los ajustes de modelos del proveedor, Claude Code, Codex y los demás clientes conservan todos los modelos.
+**Enrutamiento → Claude Desktop → Lista de modelos de Desktop** tiene una casilla por modelo. Busca por nombre o filtra por proveedor y usa **Seleccionar todas las coincidencias** o **Borrar todas las coincidencias** para cambiarlas todas, incluidas las filas de **Mostrar más**. Pulsa **Guardar y aplicar** para escribir la lista en Desktop. Solo cambia la lista de Claude Desktop: los ajustes de modelos del proveedor, Claude Code, Codex y los demás clientes conservan todos los modelos.
 
 **Modelos descubiertos recientemente** determina qué ocurre cuando un proveedor añade un modelo. **Mostrar automáticamente** lo añade a Desktop; **Mantener oculto hasta seleccionarlo** lo excluye hasta que marques su casilla. La selección se guarda en `claudeCode.desktopModelVisibility` y se conserva al actualizar o volver a aplicar el catálogo. Las familias por nivel de **Avanzado** siguen siendo opcionales y no determinan qué modelos se muestran. Un modelo oculto conserva su identificador de Desktop, por lo que una conversación que ya lo usa sigue funcionando.
 
@@ -216,6 +218,13 @@ El escritorio en sí no está reconfigurado: permanece conectado a claude.ai, y 
   }
 }
 ```
+
+El ejemplo usa el puerto público `10100` y el puerto CONNECT predeterminado `10200`.
+OpenCodex suma 100 al puerto público. Si usas un puerto público entre `65436` y
+`65535`, configura `claudeCode.intercept.port` con un puerto TCP disponible en
+este equipo para usar el modo first-party. De lo contrario, la interceptación y el
+selector permanecen desactivados y `ocx doctor` omite la comprobación de conexión.
+El proxy principal sigue funcionando.
 
 `NO_PROXY` mantiene el tráfico de bucle, como un servidor local HTTP MCP en `127.0.0.1`, `localhost`, un nombre `*.localhost`, `::1` o `0.0.0.0`, fuera del proxy, que solo tuneliza HTTPS a hosts remotos. Un servidor en otra dirección `127.x` necesita que esa dirección se agregue a `NO_PROXY` usted mismo. Si ya ha establecido `NO_PROXY`, OpenCodex agrega solo las entradas de bucle invertido que faltan y registra su cambio en `opencodex-no-proxy.json` junto a `settings.json`. Desactivar first-party devuelve su valor original cuando OpenCodex podría registrarlo y no lo ha cambiado desde entonces; de lo contrario, se mantiene el valor actual, incluidas las entradas agregadas.
 
@@ -250,7 +259,7 @@ El modo Selector permite hasta 64 KiB de encabezados en las solicitudes entrante
 
 El modo Selector utiliza HTTP/2 con Claude Desktop, por lo que las transmisiones de chat de larga duración ya no utilizan las conexiones de Desktop a claude.ai. Las versiones anteriores podían dejar el chat atascado en "Sesión de carga cronometrada" mientras el modo selector estaba activado. Si el chat deja de cargarse con el modo selector activado, apáguelo con `ocx claude desktop picker off` e informe del problema.
 
-Mientras el modo selector está activado, Claude Desktop llega a la red a través de OpenCodex. Si OpenCodex se detiene, el Escritorio estará sin conexión hasta que lo reinicie completamente o desactive el modo de selección. Compruebe el estado con `ocx claude desktop picker status`; use `ocx claude desktop picker trust` para repetir el paso de confianza, o apáguelo con `ocx claude desktop picker off`. El tablero tiene el mismo interruptor de selección bajo **Conectar → Claude Desktop**. Después de seleccionar el perfil de selector, cierre completamente y vuelva a abrir Claude Desktop.
+Mientras el modo selector está activado, Claude Desktop llega a la red a través de OpenCodex. Si OpenCodex se detiene, el Escritorio estará sin conexión hasta que lo reinicie completamente o desactive el modo de selección. Compruebe el estado con `ocx claude desktop picker status`; use `ocx claude desktop picker trust` para repetir el paso de confianza, o apáguelo con `ocx claude desktop picker off`. El tablero tiene el mismo interruptor de selección bajo **Enrutamiento → Claude Desktop**. Después de seleccionar el perfil de selector, cierre completamente y vuelva a abrir Claude Desktop.
 
 El modo Selector es parte del modo de primera parte, por lo que el [Riesgo de cuenta de primera parte](#first-party-opt-in) también se aplica a él. El catálogo de escritorio y CLI reescribe los límites de fila y metadatos de uso compartido: si la adición de modelos enrutados supera un límite, OpenCodex devuelve el catálogo original de Anthropic sin cambios en lugar de publicar una lista parcial.
 
@@ -268,7 +277,7 @@ ocx claude desktop bind claude-opus-4-6 native/gpt-6.1-sol
 ocx claude desktop unbind claude-opus-4-6
 ```
 
-o utilice **Conectar → Claude Desktop → Fichas de código del modelo** en el panel de control. La selección de **Sonnet 4.6** en la pestaña Código es servida por `xai/grok-4.7`. El selector guarda la etiqueta Anthropic, y el modelo todavía se presenta como ese modelo Claude por el indicador del sistema Claude Code, así que prefiere filas que no use de otra manera (las entradas **Más modelos** son buenas candidatas). Los enlaces surten efecto en la siguiente solicitud; El escritorio no necesita un reinicio.
+o utilice **Enrutamiento → Claude Desktop → Fichas de código del modelo** en el panel de control. La selección de **Sonnet 4.6** en la pestaña Código es servida por `xai/grok-4.7`. El selector guarda la etiqueta Anthropic, y el modelo todavía se presenta como ese modelo Claude por el indicador del sistema Claude Code, así que prefiere filas que no use de otra manera (las entradas **Más modelos** son buenas candidatas). Los enlaces surten efecto en la siguiente solicitud; El escritorio no necesita un reinicio.
 
 - Las rutas usan el vocabulario de ruta de escritorio: `provider/model`, o `native/<slug>` para el grupo nativo OpenAI. Una ruta debe ser una de las listas del panel de control como disponible.
 - Un id de selector con fecha (`claude-haiku-4-5-20251001`) coincide con una vinculación sin fecha (`claude-haiku-4-5`), y `[1m]` y las selecciones de modo rápido siguen la misma vinculación.
@@ -294,9 +303,9 @@ Encienda el interruptor CLI en Conecte → Claude, o ejecute `ocx claude config 
 
 Al activar el interruptor en el panel, OpenCodex primero muestra las claves que añadiría o cambiaría en el `settings.json` del home predeterminado (por ejemplo `env.HTTPS_PROXY`, `env.NODE_EXTRA_CA_CERTS`, `env.NO_PROXY`) y espera tu confirmación. Nunca muestra valores y la vista previa no escribe nada; si cancelas o la vista previa falla, el interruptor queda apagado y no se envía ningún cambio. El interruptor aún puede rechazar el cambio después, al iniciar la intercepción o preparar su certificado y su token. Los scripts pueden leer la misma vista previa con `GET /api/claude-code/first-party/preview?enabled=true`.
 
-El interruptor solo escribe en el home predeterminado de Claude (`CLAUDE_CONFIG_DIR`, o si no `~/.claude`). Si usas otros homes de Claude, añádelos en `claudeCode.extraConfigDirs` (por ejemplo `ocx config set claudeCode.extraConfigDirs '["~/.claude-work"]' --json`) y la página de Claude Code y **Connect → Client connections** mostrarán adónde se dirige cada uno. OpenCodex solo lee esos homes y nunca busca otros en el disco.
+El interruptor solo escribe en el home predeterminado de Claude (`CLAUDE_CONFIG_DIR`, o si no `~/.claude`). Si usas otros homes de Claude, añádelos en `claudeCode.extraConfigDirs` (por ejemplo `ocx config set claudeCode.extraConfigDirs '["~/.claude-work"]' --json`) y la página de Claude Code y **Enrutamiento → Conexiones de clientes** mostrarán adónde se dirige cada uno. OpenCodex solo lee esos homes y nunca busca otros en el disco.
 
-**Client connections** en la vista general de Connect muestra, para Codex, Claude Code (por home) y Claude Desktop, adónde debería ir el cliente, adónde apuntan ahora sus archivos, quién los controla, por qué difieren y qué claves cambiaría volver atrás.
+**Conexiones de clientes** en la vista general de Enrutamiento muestra, para Codex, Claude Code (por home) y Claude Desktop, adónde debería ir el cliente, adónde apuntan ahora sus archivos, quién los controla, por qué difieren y qué claves cambiaría volver atrás.
 
 #### Selector de modelos en el CLI
 
@@ -310,7 +319,7 @@ Con el interruptor de primera parte CLI encendido y el enrutamiento Claude habil
 
 ## Claude Perfil de escritorio (modo puerta de enlace)
 
-El perfil de abajo está escrito solo en modo gateway. Claude Desktop utiliza un perfil separado del Claude Code. Abra **Conectar → Claude Desktop** en el tablero de instrumentos. La tarjeta **Modelos** tiene las dos opciones que la mayoría de la gente necesita: **Modelo predeterminado** aparece primero en Claude Desktop y se envía como el nivel Opus, y **Modelo de tarea rápida** responde a las solicitudes de nivel Haiku de Desktop. Elegir un modelo allí lo traslada a esa familia y lo convierte en el valor predeterminado de la familia. Para colocar cada ruta usted mismo, abra **Avanzado: asignación de niveles Claude**, donde cada ruta disponible se encuentra en una de las cuatro familias: Opus, Fable, Sonnet o Haiku. Todas las rutas comienzan en Opus con un nuevo perfil. La primera ruta Opus se convierte en el valor predeterminado general inicial, y cada familia no vacía siempre tiene un valor predeterminado de familia.
+El perfil de abajo está escrito solo en modo gateway. Claude Desktop utiliza un perfil separado del Claude Code. Abra **Enrutamiento → Claude Desktop** en el tablero de instrumentos. La tarjeta **Modelos** tiene las dos opciones que la mayoría de la gente necesita: **Modelo predeterminado** aparece primero en Claude Desktop y se envía como el nivel Opus, y **Modelo de tarea rápida** responde a las solicitudes de nivel Haiku de Desktop. Elegir un modelo allí lo traslada a esa familia y lo convierte en el valor predeterminado de la familia. Para colocar cada ruta usted mismo, abra **Avanzado: asignación de niveles Claude**, donde cada ruta disponible se encuentra en una de las cuatro familias: Opus, Fable, Sonnet o Haiku. Todas las rutas comienzan en Opus con un nuevo perfil. La primera ruta Opus se convierte en el valor predeterminado general inicial, y cada familia no vacía siempre tiene un valor predeterminado de familia.
 
 Arrastre una fila a otra familia si lo desea. El arrastre es opcional: cada fila también tiene un control de movimiento visible que funciona con un mouse, un toque o un teclado. Utilice **Hacer predeterminado** para elegir el valor predeterminado de una familia y, a continuación, seleccione **Guardar y aplicar al escritorio**. Se permiten familias vacías. Si un valor predeterminado guardado no está disponible temporalmente, se utiliza la primera ruta disponible de esa familia hasta que vuelva.
 
@@ -690,6 +699,15 @@ Es una medida de compatibilidad, no una afirmación de que cada backend personal
 
 **Taxonomía de error:** 400 `invalid_request_error`, 401 `authentication_error`, 402 `billing_error`, 403 `permission_error`, 404 `not_found_error`, 409 `conflict_error`, 413 `request_too_large`, 429 `rate_limit_error`, 504 `timeout_error`, 529 `overloaded_error`, otros 5xx `api_error`. El encabezado `Retry-After` se envía como segundos enteros (una fecha HTTP se convierte en los segundos restantes, trasladando un segundo intercalar de fin de mes `23:59:60` al día UTC siguiente), con un máximo de ocho días.
 
+### Turnos que solo producen razonamiento oculto
+
+Algunos modelos de Responses devuelven el razonamiento oculto como un bloque `thinking` vacío y firmado. OpenCodex entrega
+estos bloques y los reenvía en la siguiente solicitud para que el modelo conserve su razonamiento. Si un proveedor
+transmite más de 256 seguidos, incluidos los bloques `redacted_thinking`, sin texto visible ni llamadas a herramientas, OpenCodex detiene el turno con el
+código de error `empty_reasoning_loop_detected`. De lo contrario, Claude Code no mostraría ningún avance mientras su
+historial seguiría creciendo. El error se marca como no reintentable. Envía un mensaje nuevo para continuar o elige
+otro modelo con `/model` si vuelve a ocurrir.
+
 <a id="prompt-caching-and-token-usage"></a>
 
 ## Uso rápido de caché y token
@@ -714,7 +732,7 @@ Cada entrada registra: `at`, `endpoint`, `model`, `resolvedModel`, `stream`, `ma
 
 ## GUI (página Claude)
 
-Abra **Conectar → Claude** para la configuración de una página Claude Code. La página muestra estos controles y secciones en orden:
+Abra **Enrutamiento → Claude** para la configuración de una página Claude Code. La página muestra estos controles y secciones en orden:
 
 1. Interruptor **Claude Code CLI primera parte**
 2. **Empezar** con `ocx claude` y el bloque de entorno manual
@@ -722,11 +740,11 @@ Abra **Conectar → Claude** para la configuración de una página Claude Code. 
 4. **Modelo de ayudante de fondo** selector
 5. **Interceptación modelo** editor
 6. **Modelos disponibles**, la vista previa en vivo de Claude Code `/model` alias de selector
-7. Interruptor **Claude conexión**, también disponible en la tarjeta Claude en la vista general de Connect
+7. Interruptor **Claude conexión**, también disponible en la tarjeta Claude en la vista general de Enrutamiento
 
 La barra de guardado pegajosa muestra **Sin cambios** cuando la configuración guardada coincide con la página, o **Cambios no guardados** después de editarlos. **Revertir** descarta ediciones no guardadas; **Guardar** confirma la configuración editable. Los interruptores **Claude conexión** y **Claude Code CLI primera parte** se aplican inmediatamente. **Guardar** nunca cambia ninguno de los interruptores.
 
-**Claude Desktop** es una pestaña separada bajo **Conectar**. Su selector **Modo de conexión** ofrece gateway (predeterminado) o first-party, con el puerto proxy en ejecución en modo first-party. Solo **Guardar y aplicar** cambia los modos; **Guardar** solo almacena los carriles de perfil de pasarela para una pasarela posterior aplicada y deja el modo actual como está.
+**Claude Desktop** es una pestaña separada bajo **Enrutamiento**. Su selector **Modo de conexión** ofrece gateway (predeterminado) o first-party, con el puerto proxy en ejecución en modo first-party. Solo **Guardar y aplicar** cambia los modos; **Guardar** solo almacena los carriles de perfil de pasarela para una pasarela posterior aplicada y deja el modo actual como está.
 
 `GET /api/claude-code` devuelve los valores predeterminados efectivos, la configuración, el registro de ventanas de contexto, el env efectivo, los identificadores de ruta disponibles, los alias y el puerto. `PUT /api/claude-code` es parcial y conserva los campos omitidos; `null` restablece los valores de contexto/lista de bloques/ventana compacta.
 
@@ -754,7 +772,7 @@ eliminarlos mientras hay clientes en ejecución puede romper la coordinación en
 
 **"Los conectores claude.ai están deshabilitados"** - Un `ANTHROPIC_API_KEY` o `ANTHROPIC_AUTH_TOKEN` se establece en su cáscara. `ocx claude` deliberadamente NO establece `ANTHROPIC_API_KEY`; si lo tiene exportado, elimina esa variable del entorno. `ocx claude` inyecta `ANTHROPIC_BASE_URL`, descubrimiento, auto-contexto y ranuras de modelo configuradas, pero nunca `ANTHROPIC_API_KEY`.
 
-**Modelos que no aparecen en /modelo selector** - Verificar que `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1` está configurado (automático con `ocx claude`). Ejecute `ocx claude` para actualizar la caché del modelo de puerta de enlace en `~/.claude/cache/gateway-models.json`. Compruebe `claudeCode.enabled` no es `false`.
+**Modelos que no aparecen en /modelo selector** - Verifique que `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1` esté configurado (automático con `ocx claude`). Si desea usar la puerta de enlace, primero active Messages en la página API (`apiSurfaces.messages.enabled`) y compruebe que el enrutamiento de Claude esté activado (`claudeCode.enabled` no es `false`). Para la lista de modelos, la configuración explícita de Messages tiene prioridad. Si no está definida, se aplica el valor heredado: la lista está habilitada salvo que `claudeCode.enabled` sea `false`. `claudeCode.enabled` controla el enrutamiento de forma independiente. Después, ejecute `ocx claude` para actualizar la caché en `~/.claude/cache/gateway-models.json`.
 
 **Entorno estanco después del cambio de puerto** - Si el puerto proxy ha cambiado, los shells antiguos pueden tener un `ANTHROPIC_BASE_URL` obsoleto. Abra una nueva terminal o vuelva a ejecutar `ocx claude`.
 

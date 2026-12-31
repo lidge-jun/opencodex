@@ -89,6 +89,8 @@ ocx eject back
 
 設定ディレクトリ内で親ディレクトリがリンク (シンボリックリンクまたはジャンクション) になっている記録済みの項目はそのまま残され、残ったパスとして表示され、実行は部分的なアンインストールとして終了します。そのリンクを実際のディレクトリに置き換えるか削除してから、`ocx uninstall` をもう一度実行すると完了します。
 
+クライアント設定の変更が中断され、処理できない場合 (クライアントのディレクトリがない場合や、新しいバージョンの opencodex が変更した場合など)、アンインストールは設定ディレクトリを残し、クライアントと理由を表示します。安全に完了する方法は[中断された変更](/ja/guides/integrations/#interrupted-changes)を参照してください。
+
 ## ステータスと健康状態
 
 ### `ocx status [--json]`
@@ -302,6 +304,8 @@ brew/fnm の PATH 設定後に、インストール時に表示された有効�
 
 Unix の自動修復は専用 wrapper の更新だけを行い、パッケージマネージャーのランチャーを書き換えたり古いその場の shim を移行したりしません。Windows では、完了した外部更新で shim が上書きされると、次の通常の `ocx` コマンドが安定した新しいランチャーを保存して shim を復元します。変更中のランチャーはそのままにして後で再試行します。`ocx status`、`ocx doctor`、`ocx codex-shim status`、`ocx system codex-cli-update check` とその予約名前空間の不正な呼び出しは、この自動修復を実行しません。失敗しても要求されたコマンドは失敗せず、警告を表示します。手動の対処は `ocx codex-shim install` です。`codexShimAutoRestore` を `false` にするか、プロセス単位で `OPENCODEX_CODEX_SHIM_AUTO_RESTORE=0` を設定すると無効になります。
 
+Windows のバッチファイルが `call codex.cmd` の後で停止する場合は、別のコマンドプロンプトで `ocx codex-shim install` を実行してください。問題のあるリビジョン 1 のラッパーを置き換え、保存済みのランチャーは保持します。自動修復は、そのラッパーの外でコマンドが実行されるまで待ちます。
+
 |サブコマンド |アクション |
 | --- | --- |
 | `install` |シムを取り付けます（または古い場合は修理します）。 |
@@ -374,4 +378,8 @@ ocx update --tag preview
 
 ## Remote Hub クライアントのライフサイクル
 
-`ocx connect <url> --pairing-code-stdin`、`ocx connect status`、`ocx sync`、`ocx connect rotate --pairing-code-stdin` を使います。`ocx disconnect` はオフラインでローカル状態を復元しますが hub のキーは失効させません。接続中は `ocx connect revoke --admin-token-stdin` が保存済み `apiKeyId` を失効させ、切断後は hub の **接続 → API キー** を使います。秘密値は stdin だけで渡し、argv には入れません。
+`ocx connect <url> --pairing-code-stdin`、`ocx connect status`、`ocx sync`、`ocx connect rotate --pairing-code-stdin` を使います。`ocx disconnect` はオフラインでローカル状態を復元しますが hub のキーは失効させません。接続中は `ocx connect revoke --admin-token-stdin` が保存済み `apiKeyId` を失効させ、切断後は hub の **ルート → API キー** を使います。秘密値は stdin だけで渡し、argv には入れません。
+
+## Claude Code コマンドシム（Linux と macOS）
+
+以前にシムをインストールした場合は、プロセス ID と端末を Claude に直接引き継ぐ新しい方式を使うために、`ocx claude-shim uninstall` を実行してから `ocx claude-shim install` を実行してください。[シムの詳細（英語）](/reference/cli/lifecycle/#claude-code-command-shim-linux-and-macos)を参照してください。

@@ -49,7 +49,20 @@ corregidos:
   hay turnos activos y la reserva libre del heap de JavaScriptCore (`heapCapacity - heapSize`
   de `bun:jsc`) es de al menos 32 MiB, el supervisor también ejecuta un `Bun.gc(true)`
   conservador en reposo como máximo una vez cada 60 segundos para evitar que la reserva
-  liberada quede retenida entre ráfagas; nunca se ejecuta durante un turno activo.
+  liberada quede retenida entre ráfagas. Con turnos activos, una muestra de 4 GiB
+  o más puede activar la recolección antes de que termine ningún turno. Ambas reglas
+  de muestreo esperan al menos 60 segundos desde el inicio de la última recolección,
+  aunque se limite la frecuencia de las advertencias.
+- **Recuperación mientras otros turnos siguen activos**: con sesiones superpuestas puede
+  no haber nunca un momento sin turnos activos. Por eso el supervisor también suma los
+  cuerpos de solicitud descodificados de los turnos terminados, incluido el historial
+  restaurado para `previous_response_id`. Cuando alcanzan 32 MiB,
+  algo posible con un solo turno con muchas capturas de pantalla, ejecuta un `Bun.gc(true)`
+  aunque otros turnos sigan activos
+  ([#10279](https://github.com/lidge-jun/opencodex/issues/10279)). Una recolección completa
+  detiene el proxy un instante. La siguiente espera al menos un segundo y al menos 20 veces
+  lo que tardó la anterior, con un máximo de 60 segundos. Las sesiones con solicitudes
+  pequeñas de texto rara vez la activan.
 - **`ocx doctor`**: la sección «Memoria / entorno de ejecución» muestra la versión de
   Bun del proceso del *servicio*, RSS, los contadores external/ArrayBuffers, el contexto
   del heap de JavaScript y la decisión del modo de transmisión. En entornos antiguos
@@ -58,7 +71,7 @@ corregidos:
   atribuir una fuga a la aplicación.
 - **`GET /api/system/memory`**: ofrece los mismos datos mediante la API de gestión
   autenticada para paneles o scripts, incluido `watchdog.gcRuns` (el recuento acumulado
-  de recolecciones de basura en reposo de la instancia actual del supervisor). Junto a los contadores RSS/heap/external, devuelve
+  de recolecciones de basura que ejecutó la instancia actual del supervisor, en reposo o no). Junto a los contadores RSS/heap/external, devuelve
   un bloque escalar `responseState` para el almacén de continuaciones
   `previous_response_id` que el proxy mantiene en memoria. Incluye el número de
   entradas, el total y el máximo de bytes serializados y la antigüedad de la entrada

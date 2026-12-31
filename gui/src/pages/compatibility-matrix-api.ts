@@ -20,7 +20,7 @@ import {
   type SubjectListItemDto,
   type VerdictDto,
   type VerdictQueryFilters,
-} from "./compatibility-matrix-shared";
+} from "./compatibility-matrix-evidence";
 
 const PAGE_LIMIT = 50;
 const MAX_PAGES = 200;
@@ -82,7 +82,7 @@ export async function fetchLabStatus(apiBase: string, signal: AbortSignal): Prom
   return status;
 }
 
-export async function fetchVerdictPage(
+async function fetchVerdictPage(
   apiBase: string,
   filters: VerdictQueryFilters,
   cursor: string | undefined,
@@ -101,7 +101,7 @@ export async function fetchVerdictPage(
   return parseStrictVerdictPage(raw);
 }
 
-export async function fetchSubjectPage(
+async function fetchSubjectPage(
   apiBase: string,
   cursor: string | undefined,
   signal: AbortSignal,
@@ -153,7 +153,7 @@ export async function fetchSubjectDetail(
   return subject;
 }
 
-export async function fetchObservationsPage(
+async function fetchObservationsPage(
   apiBase: string,
   filters: { subjectId: string; layer?: string; suiteId?: string },
   cursor: string | undefined,
@@ -182,14 +182,14 @@ async function fetchAllObservations(
   });
 }
 
-export async function fetchEventById(apiBase: string, eventId: string, signal: AbortSignal): Promise<LabEventDto> {
+async function fetchEventById(apiBase: string, eventId: string, signal: AbortSignal): Promise<LabEventDto> {
   const raw = await fetchLabJson<unknown>(apiBase, `/api/lab/events/${encodeURIComponent(eventId)}`, signal);
   const event = parseLabEvent(raw);
   if (!event) throw invalidResponse();
   return event;
 }
 
-export async function fetchArtifactByDigest(
+async function fetchArtifactByDigest(
   apiBase: string,
   digest: string,
   signal: AbortSignal,
@@ -200,7 +200,7 @@ export async function fetchArtifactByDigest(
   return artifact;
 }
 
-export type PassiveProductionSummaryDto = {
+type PassiveProductionSummaryDto = {
   verificationStatus: "not_verification";
   summary: {
     subjectId: string;
@@ -228,7 +228,7 @@ function parsePassiveProductionSummary(raw: unknown): PassiveProductionSummaryDt
   return { verificationStatus: "not_verification", summary: summary as PassiveProductionSummaryDto["summary"] };
 }
 
-export async function fetchPassiveProductionSummary(
+async function fetchPassiveProductionSummary(
   apiBase: string,
   subjectId: string,
   signal: AbortSignal,
@@ -241,7 +241,7 @@ export async function fetchPassiveProductionSummary(
   return parsePassiveProductionSummary(raw);
 }
 
-export type CommunityEvidenceSummaryRowDto = {
+type CommunityEvidenceSummaryRowDto = {
   trustClass: "community_untrusted_v1";
   status: "cryptographically_valid";
   bundleId: string;
@@ -305,7 +305,7 @@ export function parseCommunityEvidenceContext(raw: unknown): CommunityEvidenceCo
   return { evidence, trustClass: "community_untrusted_v1", locallyVerified: false };
 }
 
-export async function fetchCommunityEvidenceContext(
+async function fetchCommunityEvidenceContext(
   apiBase: string,
   signal: AbortSignal,
 ): Promise<CommunityEvidenceContextDto> {

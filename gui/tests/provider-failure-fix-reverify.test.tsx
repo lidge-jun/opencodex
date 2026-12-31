@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, type ReactNode } from "react";
 import type { Root } from "react-dom/client";
 import type { CompletionTestResult } from "../src/components/provider-workspace/ProviderCompletionTest";
@@ -9,17 +10,7 @@ import { LanguageProvider } from "../src/i18n/provider";
 import type { WorkspaceItem } from "../src/provider-workspace/catalog";
 import { acceptActionDialog, dismissActionDialog } from "./helpers/action-dialog";
 
-const globals = [
-  "document",
-  "window",
-  "navigator",
-  "localStorage",
-  "sessionStorage",
-  "HTMLElement",
-  "IS_REACT_ACT_ENVIRONMENT",
-] as const;
-
-let previous: Record<string, unknown>;
+let dom: DomHarness;
 let win: Window;
 let root: Root | undefined;
 let host: HTMLElement;
@@ -68,40 +59,30 @@ function failedResult(
 }
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)]));
-  win = new Window({ url: "http://localhost/#providers" });
-  Object.defineProperty(win.navigator, "language", { configurable: true, value: "en-US" });
-  for (const [key, value] of Object.entries({
-    window: win,
-    document: win.document,
-    navigator: win.navigator,
-    localStorage: win.localStorage,
-    sessionStorage: win.sessionStorage,
-    HTMLElement: win.HTMLElement,
-    IS_REACT_ACT_ENVIRONMENT: true,
-  })) {
-    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
-  }
-  host = document.createElement("div");
-  document.body.append(host);
+  dom = installDom({ url: "http://localhost/#providers", navigatorLanguage: "en-US", windowGlobals: ["sessionStorage", "HTMLElement"], saveGlobals: ["fetch"], createHost: true });
+  win = dom.window;
+  host = dom.host;
   respondCompletion = async () => Response.json(completionOk);
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = String(input);
-    if (url.includes("/api/providers/test-completion")) return respondCompletion(init);
-    if (url.includes("/api/provider-presets")) return Response.json({ providers: [] });
-    if (url.includes("/api/provider-request-pacing")) return Response.json({ enabled: false, queued: 0, nextSlotInMs: 0 });
-    if (url.includes("/api/protocols")) return Response.json({ protocols: [] });
-    return Response.json({});
-  }) as typeof fetch;
+  dom.setFetch((async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/api/providers/test-completion")) return respondCompletion(init);
+      if (url.includes("/api/provider-presets")) return Response.json({ providers: [] });
+      if (url.includes("/api/provider-request-pacing")) return Response.json({ enabled: false, queued: 0, nextSlotInMs: 0 });
+      if (url.includes("/api/protocols")) return Response.json({ protocols: [] });
+      return Response.json({});
+    }) as typeof fetch);
 });
 
 afterEach(async () => {
-  await act(async () => { root?.unmount(); });
-  root = undefined;
-  globalThis.fetch = originalFetch;
-  win.close();
-  for (const key of globals) {
-    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value: previous[key] });
+  try {
+    await dom.unmount(root);
+  } finally {
+    try {
+      root = undefined;
+      globalThis.fetch = originalFetch;
+    } finally {
+      await dom.teardown();
+    }
   }
 });
 

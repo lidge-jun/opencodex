@@ -1,5 +1,8 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import * as gated from "../../src/link/child-gated-ocx";
 import { observeChild, type ObserveDeps } from "../../src/link/child-observe";
 import { emptyChildObservations, patchChildObservation, withoutCarriedFields, type ChildObservation } from "../../src/link/child-observations";
@@ -11,6 +14,8 @@ import type { LinkPeerEntry } from "../../src/link/peer-report";
 import type { ParsedRemoteRuntimeInspection } from "../../src/link/remote-plant";
 import { SshRunnerError, type SshRunResult } from "../../src/link/ssh-runner";
 import { LinkSshArgumentError } from "../../src/link/ssh-argv";
+import { guardHomeDowngrade } from "../../src/link/child-replant";
+import { POSIX_CHILD_STATUS_SCRIPT } from "../../src/link/child-running-version";
 import type { LinkRecord, LinkStore } from "../../src/link/store";
 
 const NOW = new Date("2026-11-11T00:00:00.000Z");
@@ -46,7 +51,7 @@ function deps(answer: SshResult | (() => SshResult | Promise<SshResult>), overri
 }
 
 describe("observeChild", () => {
-  test("client-initiated and ephemeral never call SSH", async () => {
+  test("client-initiated never calls SSH; an ocx-child is only asked for its status", async () => {
     const client = deps(ran(plan()));
     const initiated = await observeChild(record({ direction: "client-initiated", hostKeyFingerprint: null }), client.value);
     expect(initiated).toEqual({ state: "unsupported", reason: "child-initiated", probe: null, observation: {
@@ -56,7 +61,58 @@ describe("observeChild", () => {
     const ephemeral = await observeChild(record({ childKind: "ephemeral" }), client.value);
     expect(ephemeral).toMatchObject({ state: "succeeded", reason: null, probe: null, observation: { source: "peer", installedVersion: null,
       installKind: "ocx-child", runtimeOwner: null, updateRoute: "replant", updateReason: "ocx-child", targetVersion: null, updateInFlight: null } });
-    expect(client.calls).toEqual([]);
+    expect(client.calls).toHaveLength(1);
+    expect(client.calls[0]!.at(-1)).toContain("ocx-child-status");
+    expect((await observeChild(record({ childKind: "ephemeral", remotePlatform: "windows" }), client.value)).observation).toMatchObject({ installedVersion: null });
+    expect(client.calls).toHaveLength(1);
+  });
+
+  test("the version of an ocx-child is what the relay of this link says it runs", async () => {
+    const child = record({ childKind: "ephemeral" });
+    // The fields of ocx-child status --json (cmd_status in native/ocx-child/src/cli.rs), the same in v2.100.38.
+    const one = (proxy: Record<string, unknown> = {}, rest: Record<string, unknown> = {}) => JSON.stringify({ schemaVersion: 1, ephemeralChild: true,
+      proxy: { running: true, pid: 7, buildVersion: "2.100.38", binarySha256: "a".repeat(64), exeReplaced: false, ...proxy },
+      build: { buildVersion: "2.100.38", binarySha256: "a".repeat(64) }, connection: { state: "connected", link: { linkId: child.id, tunnelPort: 1 } }, runtimeStartedAt: 5, ...rest }, null, 2) + "\n";
+    const twice = (first: string, second = first): SshResult => ({ code: 0, stdout: first + "ocx-child-status:again\n" + second, stderr: "" });
+    const version = async (answer: SshResult) => (await observeChild(child, deps(answer).value)).observation!.installedVersion;
+    expect(await version(twice(one()))).toBe("2.100.38");
+    for (const [why, answer] of [
+      ["the plant was swapped under the relay", twice(one({ exeReplaced: true }))],
+      ["the relay runs a separate copy and the plant is another build", twice(one({}, { build: { buildVersion: "2.100.40", binarySha256: "b".repeat(64) } }))],
+      ["no digest to compare", twice(one({ binarySha256: null }, { build: { binarySha256: null } }))],
+      ["state.json names no relay, so another home's may answer on the port", twice(one({}, { runtimeStartedAt: null }))],
+      ["another link", twice(one({}, { connection: { link: { linkId: "lnk_fedcba9876543210" } } }))],
+      ["a rollback started another relay meanwhile", twice(one(), one({ pid: 8 }))],
+      ["another build came in meanwhile", twice(one(), one({ binarySha256: "b".repeat(64) }, { build: { binarySha256: "b".repeat(64) } }))],
+      ["not running", twice(one({ running: false }))], ["an unknown replacement", twice(one({ exeReplaced: null }))],
+      ["no version", twice(one({ buildVersion: null }))], ["a source build", twice(one({ buildVersion: "0.1.0+source" }))],
+      ["one answer", { code: 0, stdout: one(), stderr: "" }], ["an unsettled replant", { ...twice(one()), code: 1 }],
+      ["no status", { code: 0, stdout: "null", stderr: "" }], ["text", twice("ocx-child: connected\n")]] as const) expect([why, await version(answer)]).toEqual([why, null]);
+    // An unmarked record that turns out to be an ocx-child is asked as well.
+    const answers = [{ code: 121, stdout: "", stderr: "ocx-fanout:child-ocx-ephemeral\n" }, twice(one())];
+    expect((await observeChild(record(), deps(() => answers.shift()!).value)).observation).toMatchObject({ installKind: "ocx-child", installedVersion: "2.100.38" });
+    // A Child that does not answer proves nothing, so the version on record is replaced by unknown.
+    expect(await observeChild(child, deps(() => { throw new SshRunnerError("timeout", "x"); }).value)).toMatchObject({ state: "offline", reason: "ssh-error", observation: { installedVersion: null, installKind: "ocx-child" } });
+    expect(await observeChild(record({ childKind: "ephemeral", remotePlatform: undefined }), deps(twice(one()), { platformOf: async () => { throw new Error("x"); } }).value))
+      .toMatchObject({ state: "offline", reason: "platform-unknown", observation: { installedVersion: null } });
+  });
+
+  test.skipIf(process.platform === "win32")("the status script asks the planted ocx-child twice, and not while a replant is unsettled", () => {
+    const home = mkdtempSync(join(tmpdir(), "ocx-child-status-"));
+    try {
+      const bin = join(home, ".cache", "opencodex", "bin"), local = join(home, ".local", "bin"), record = join(bin, ".ocx-child.replant-transaction");
+      for (const dir of [bin, local]) mkdirSync(dir, { recursive: true });
+      const run = () => { const res = Bun.spawnSync(["/bin/sh", "-c", POSIX_CHILD_STATUS_SCRIPT, "ocx-child-status"], { env: { HOME: home, PATH: "/usr/bin:/bin" } }); return [res.exitCode, res.stdout.toString()]; };
+      expect(run()[0]).not.toBe(0);
+      const child = (name: string, then = "") => "#!/bin/sh\necho \"" + name + " $*\"\n" + then;
+      writeFileSync(join(local, "ocx-child"), child("local"), { mode: 0o700 });
+      expect(run()).toEqual([0, "local status --json\nocx-child-status:again\nlocal status --json\n"]);
+      writeFileSync(join(bin, "ocx-child"), child("plant"), { mode: 0o700 });
+      expect(run()).toEqual([0, "plant status --json\nocx-child-status:again\nplant status --json\n"]);
+      // A replant that records its swap while the first answer is given.
+      writeFileSync(join(bin, "ocx-child"), child("plant", ": > '" + record + "'\n"), { mode: 0o700 });
+      expect(run()).toEqual([1, "plant status --json\n"]);
+    } finally { rmSync(home, { recursive: true, force: true }); }
   });
 
   test("plan up-to-date, orchestrated, desktop (no peer-feature route, #9395) and launcher-bypassed rows", async () => {
@@ -163,6 +219,17 @@ describe("observeChild", () => {
   test("malformed child-now line → failed child-output-invalid", async () => {
     const outcome = await observeChild(record(), deps(ran(plan(), "ocx-fanout:selected:2.97.0\nocx-fanout:child-now:soon\n")).value);
     expect(outcome).toEqual({ state: "failed", reason: "child-output-invalid", observation: null, probe: null });
+  });
+
+  test("an old peer report keeps its age, so it lets no Home go back", async () => {
+    const told = "2025-11-11T00:00:00.000Z", report = (): LinkPeerEntry => ({ observed: { ...peer("2.95.0").observed!, observedAt: told }, refused: null });
+    const windows = await observeChild(record({ remotePlatform: "windows" }), deps({ code: 121, stdout: "", stderr: "ocx-fanout:child-ocx-lacks-orchestrated-update\n" }, { peer: report }).value);
+    expect(windows.observation).toMatchObject({ source: "peer", installedVersion: "2.95.0", observedAt: told });
+    expect(guardHomeDowngrade("2.100.0", "2.99.0", [record()], () => windows.observation, NOW.getTime()).unchecked).toHaveLength(1);
+    for (const observedAt of ["2027-01-01T00:00:00.000Z", "soon"]) {
+      const untrusted = await observeChild(record({ direction: "client-initiated" }), deps(ran(plan()), { peer: () => ({ observed: { ...peer("2.95.0").observed!, observedAt }, refused: null }) }).value);
+      expect(untrusted.observation).toMatchObject({ installedVersion: null, observedAt: NOW.toISOString() });
+    }
   });
 
   test("invalid peer version stores installedVersion null", async () => {

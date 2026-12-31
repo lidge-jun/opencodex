@@ -22,10 +22,10 @@ factory at lookup time. The view's `advisor` reads through to the live config, s
 revocation after the copy still blocks outbound transfer up to dispatch: the runtime rechecks
 consent immediately before the loopback call, and a revocation after that call has been dispatched
 neither cancels it nor retracts context already sent
-(`tests/advisor/advisor-messages-replay-config.test.ts`).
+(tests/advisor/advisor-messages-replay-config.test.ts).
 Advisor settings admit the complete synchronous candidate/read/patch/save/activation phase through the [config admission contract](config.md). Production uses the current disk candidate when present, preserving unrelated disk edits during admission. Successful saves adopt the committed Advisor subtree and its field-scoped live baseline together, including known absence after reset, without advancing unrelated pending live edits. Fallback or error-bearing diagnostics are refused before mutation. Deadline refusal leaves live and durable settings untouched and retains the existing `write_failed` response. Successful receipts are serialized in that callback before another settings mutation can run.
 Management loads `advisor-routes.ts` only for the Advisor namespace. The guard is attached through
-`_advisorGuard`. `tests/advisor/advisor-core-boundary.test.ts` enforces the transitive load-time
+`_advisorGuard`. tests/advisor/advisor-core-boundary.test.ts enforces the transitive load-time
 boundary from router, lifecycle, Responses core and management API, including direct dynamic imports.
 
 `src/server/responses/advisor-retention.ts` bounds guard-owned retention independently of provider
@@ -42,7 +42,7 @@ new usage while raw terminal data and prior usage remain charged. An optional re
 budget receives separate local charges, never shared
 event/call leases or disposal. All exits, including iterator close, release only the guard's own
 charges. Refusals use content-free 502 `upstream_error` / `translation_buffer_limit` events.
-`tests/advisor/advisor-retention.test.ts` covers aggregate/count admission, representations,
+tests/advisor/advisor-retention.test.ts covers aggregate/count admission, representations,
 multi-call pairing, overlap and lifecycle release.
 
 ## Execution paths
@@ -55,8 +55,8 @@ multi-call pairing, overlap and lifecycle release.
   is removed when consultations are exhausted. A repeated call gets one final paired limit result;
   a further call ends with typed 502 `advisor_continuation_limit`, without another worker send.
   Counters are shared with empty-completion retries. Usage includes the terminal rejected leg.
-  `tests/advisor/advisor-continuation-limit.test.ts` covers a worker that never stops calling;
-  `tests/advisor/advisor-responses-wiring.test.ts` exercises real streaming and buffered delivery.
+  tests/advisor/advisor-continuation-limit.test.ts covers a worker that never stops calling;
+  tests/advisor/advisor-responses-wiring.test.ts exercises real streaming and buffered delivery.
   Client catalog checks wrap the Advisor guard, so synthetic calls are consumed internally before
   final worker output is checked against current client declarations, including direct encoders.
   Synthetic injection requires the request's effective `tool_choice` to permit Advisor. For an
@@ -83,7 +83,7 @@ multi-call pairing, overlap and lifecycle release.
   An admitted named choice drives Anthropic wire encoding and grants no root
   function permission. Explicit hosted selections skip proxy preflight. Other automatic
   consultations follow operator policy. The translated Messages wire and guard are covered by
-  `tests/claude-integration/claude-translated-hosted-advisor-choice.test.ts`.
+  tests/claude-integration/claude-translated-hosted-advisor-choice.test.ts.
   A buffered refusal preserves the already-parsed rejected worker leg's terminal usage, merged
   with earlier intercepted legs once. Streaming refusal closes its iterator immediately.
   The empty-completion retry preserves `undeclared_tool_call` and merges available usage.
@@ -109,7 +109,7 @@ multi-call pairing, overlap and lifecycle release.
   consultation waits emit heartbeats and share the loop's cancellation signal. `advisor-responses-wiring.test.ts`
   covers search-enabled, mixed-call, real-client-call and repeated-consultation paths. The limit
   reports accumulated worker usage once, without attaching it again to the terminal error;
-  `tests/advisor/advisor-web-search.test.ts` covers the accounting and independent allowances.
+  tests/advisor/advisor-web-search.test.ts covers the accounting and independent allowances.
 - Turns claimed by the image/video sidecar loops keep the advisor tool un-injected; preflight still applies.
 
 ## Claude Code's typed Advisor server tool
@@ -126,7 +126,7 @@ keeps the web-search sidecar's `web_search` ahead of a typed search. With
 this sidecar off and no applicable token spend ceiling, the declaration reaches first-party
 Anthropic, or a gateway with `forwardAdvisorTool: true`, and its blocks round-trip to the client. Destination, replay and scope
 rules are in [providers and adapters](providers-and-adapters.md);
-`tests/claude-integration/claude-translated-advisor-tool.test.ts` covers both sides of the precedence
+tests/claude-integration/claude-translated-advisor-tool.test.ts covers both sides of the precedence
 through the Responses core.
 
 Translated turns evaluate the current send's selected identity and effective wire. An applicable
@@ -175,7 +175,7 @@ the hosted Advisor. The proxy Advisor retains its separately budgeted consultati
 [Responses spend](transports/responses-spend.md). The same integration test covers all three scopes,
 streaming and buffered responses, replay, opted-in gateways, accounting and admitted identity,
 and policy changes after capture.
-`tests/responses/responses-first-send-spend-policy.test.ts` also covers target-dependent authority
+tests/responses/responses-first-send-spend-policy.test.ts also covers target-dependent authority
 across key rotation, including a rebuilt provider whose default differs from its pinned wire,
 the web-search retry copy, post-rotation named-choice delivery and explicit hosted refusal.
 
@@ -209,8 +209,8 @@ re-exported by `src/advisor/settings.ts`) compares trimmed, case-insensitive mod
 When `advisor.model` names the worker, a distinct `advisor.fallbackModel` replaces it. Without one,
 the runtime omits the plan, tool, preflight and notice, logging one `[advisor] skipped same-model worker=<id>` line.
 Each consultation resolves live settings; a new same-model conflict yields `blocked: "settings"`
-without dispatch. Consultation, dedup, activity, cooldown and logs use the effective model. External
-MCP/CLI (`src/advisor/external-consult.ts`) is exempt because its worker string is client-reported, not routed.
+without dispatch. Consultation, dedup, activity, cooldown and logs use the effective model. External MCP/CLI (`src/advisor/external-consult.ts`) knows only the worker name the client reports or a transcript holds. `resolveAdvisorModelForReportedWorker` compares its model id with that of `advisor.model`, without the provider, which the proxy cannot know. The name counts as itself and as what it stands for here: an alias, a name generated for Claude clients or an entry of `claudeCode.modelMap`. The report can only choose between the two models the user has configured, so it needs no proof.
+On a match a distinct `advisor.fallbackModel` answers. Without one the primary still answers, because somebody asked for this consultation, and the result has `sameModelAsWorker` and a note that it is no independent opinion. A combo or policy, an unknown name and a missing one count as a different model.
 
 The loopback call re-enters the normal data plane, so model resolution, provider auth, effort
 mapping, and usage accounting are the routing authority's job. Any model string the router
@@ -230,35 +230,36 @@ The bounded scope envelope remains validated separately. Neither handle nor capa
 Advisor and shared local Chat self-fetches use direct transport, including when the destination
 is the hub's non-loopback bind address. Outbound provider requests still follow provider egress policy.
 
-Routed vision carries the same frozen policy through its plan and a scoped registry entry. The
-shared local Chat helper registers every self-fetch and attaches a frozen policy when supplied.
-Its separate sidecar capability authenticates origin and any inherited policy without suppressing
-Advisor on the helper.
-Chat intersects that registration with the host snapshot captured at authentication; missing or
+Routed vision carries the same frozen policy through its plan and a scoped registry entry. The shared
+local Chat helper registers every self-fetch and attaches a frozen policy when supplied. Its separate
+sidecar capability authenticates origin and any inherited policy without suppressing Advisor on the
+helper. Chat intersects that registration with the host snapshot captured at authentication; missing or
 expired registrations presented with a valid capability are refused. Completion, failure and abort
-release the entry. Ordinary client headers cannot grant inherited policy authority.
-A loopback listener (a loopback bind or the secondary loopback listener) admits the self-fetch before
-reading any token, so that snapshot carries no key limits. After the capability and registration
-are validated, Chat therefore also resolves the `x-opencodex-api-key` the self-fetch presents and
-intersects that key's scope, paid-combo consent and fallback device identity; a presented credential
-the data plane does not recognize is refused. Other loopback callers keep plain loopback admission.
-`tests/advisor/advisor-caller-policy-host-key.test.ts` drives both loopback ingress shapes.
-Senders pick that credential with `selfFetchAdmissionToken` (`src/lib/local-destinations.ts`): the
-unchanged ladder where the destination requires admission, otherwise only the first ladder credential
-this data plane recognizes, so a hub client key a loopback bind left out of its admission credentials
-is not sent. When a loopback listener admitted the hop, `selfFetchHostPolicy` takes paid-combo
-consent from the validated key instead of the loopback default a public bind always refuses; the
-combo's own opt-in and the caller's consent still bind, and the hop keeps loopback transport identity.
-`tests/advisor/advisor-caller-policy-self-fetch.test.ts` covers both on the real listener.
+release the entry. Ordinary client headers cannot grant inherited policy authority. A loopback listener
+(a loopback bind or the secondary loopback listener) admits the self-fetch before reading any token, so
+that snapshot carries no key limits. With the capability and registration validated, Chat also resolves
+the presented `x-opencodex-api-key` and intersects that key's scope, paid-combo consent and fallback
+device identity, refusing an unrecognized credential. Other loopback callers keep plain loopback
+admission. The proxy chose that key, so its budgets stay out (`budgets: false`, routed vision's check
+too). A non-loopback bind admits the key and leaves them out of a hop with a caller policy too, while a
+hop without one keeps them and is [charged to that key](api-key-policies.md#internal-hops).
+tests/advisor/advisor-caller-policy-host-key.test.ts drives both loopback ingress shapes.
+Senders pick that credential with `selfFetchAdmissionToken` (`src/lib/local-destinations.ts`): the full ladder where the
+destination requires admission, otherwise only the first ladder credential this data plane recognizes, so a hub client key
+a loopback bind left out of its admission credentials is not sent. Disabled and expired keys are skipped. When a
+loopback listener admitted the hop, `selfFetchHostPolicy` takes paid-combo consent from the validated key instead of
+the loopback default a public bind always refuses; the combo's own opt-in and the caller's consent still bind, and
+the hop keeps loopback transport identity. tests/advisor/advisor-caller-policy-self-fetch.test.ts covers both on the real listener.
 
-The host keeps its admission identity and adds the captured caller constraints. Shared scope,
+The host keeps its admission identity and adds the captured caller constraints. Usage rows follow the policy's
+`usageAttribution` (originating admission kind and key id, kept through nested hops), charging the caller's key. Shared scope,
 metered-consent and fallback guards require the intersection of caller and host policy for every
 resolved destination, combo pick (including router-collapsed picks), proactive/reactive fallback
 and child invocation. Nested JEV decision turns retain that same admission. Scope intersection
 checks each original scope, preserving bare and provider-qualified model semantics. Later edits
 or removal of the caller's key or fallback settings cannot broaden the frozen decision inputs.
-`tests/advisor/advisor-caller-policy.test.ts` exercises these constraints through real handlers.
-`tests/advisor/advisor-caller-policy-routing.test.ts` covers laptop provider-fallback refusals,
+tests/advisor/advisor-caller-policy.test.ts exercises these constraints through real handlers.
+tests/advisor/advisor-caller-policy-routing.test.ts covers laptop provider-fallback refusals,
 native combo dispatch, early capture, external forgeries and worker-unavailable delivery.
 `advisor-caller-policy-ingress.test.ts` and `advisor-caller-policy-http.test.ts` widen live config during body reads and capacity waits.
 `advisor-caller-policy-vision.test.ts`, `advisor-caller-policy-replay.test.ts` and
@@ -283,7 +284,7 @@ Automatic preflight and adaptive repair consultation are disabled in this mode b
 no worker-written question. Existing consent, request limits and adaptive task budgets still apply.
 The management API, CLI `--context-mode` and dashboard checkbox configure the same field.
 The CLI capability registry publishes the flag and automation exception in the generated `skills/ocx/` operating reference.
-`tests/advisor/advisor-consult.test.ts` checks real loopback request equality across history sizes.
+tests/advisor/advisor-consult.test.ts checks real loopback request equality across history sizes.
 
 **Context-sharing consent is required before any of that transfer.** `advisor.enabled` does not
 grant it. The operator records `advisor.contextSharingConsent: "v1"` from the dashboard checkbox,
@@ -319,7 +320,7 @@ Manual advice stays a paired tool result for a call the worker made.
 structural breakout and forged sibling fields; it does not guarantee a model will ignore hostile
 plain-language advice. User-role transport lowers the payload's authority. A dedicated
 consultation-result protocol could provide a stronger distinction from ordinary user input.
-`tests/advisor/advisor-authority-transport.test.ts` checks hostile advice through both adapters.
+tests/advisor/advisor-authority-transport.test.ts checks hostile advice through both adapters.
 
 Provenance does not trust Advisor strings. Manual "already advised" is a `toolResult` whose
 `toolName` is `advisor` and whose content parses as `advisor_result.status === "advice"`.
@@ -400,10 +401,10 @@ Without a stable task identity the window applies only to the current request pl
 skips automatic attempts before claiming or reserving an allowance and omits worker reminders.
 Normal and web-search turns withhold the optional synthetic tool. Even when the window was already
 active at the start of the request, a stale synthetic call, including an unowned `default.advisor`
-echo, must not discard the worker's text or caller-owned tools. When a legitimate search continues
-an Anthropic turn, the original assistant blocks are replayed intact; a stale synthetic call gets a
-paired unavailable result without contacting the Advisor. Explicit external CLI and MCP consultations
-remain available under their existing consent and budget checks.
+echo, must not discard the worker's text or caller-owned tools. An Anthropic search continuation replays
+the original assistant blocks intact and pairs stale calls with unavailable results without contacting the Advisor.
+Explicit CLI and MCP retries retain consent and budget checks. External failures with backoff set
+`backoffStartedAt` (Unix ms) and `backoffMs` once. MCP shows the fixed UTC deadline or a duration if out of range.
 
 Adaptive spending state is separate: `src/advisor/budget.ts` reserves attempts in private
 `advisor-budget.sqlite` under the resolved config home, with a SQLite immediate transaction.
@@ -568,9 +569,9 @@ The dashboard keeps a failed MCP reconciliation retry available across edits and
 Choosing automatic client sync enables auto-mount and clears manual selection together; client checkboxes use their client names as accessible labels.
 Integration pages show completed-installation guidance only for a mounted Advisor client.
 `contextMode: "full"` expands bounded per-message/transcript caps (128k/512k chars) and strips
-`<system-reminder>` wrappers before clipping.
+`<system-reminder>` wrappers before clipping. `src/advisor/text-cut.ts` cuts transcript text and advice without splitting a surrogate pair.
 
-`src/advisor/client-mcp.ts` manages per-client `opencodex-advisor` MCP registration (`selfLaunchArgv`
+`src/advisor/client-mcp.ts` coordinates client settings and paths (`src/advisor/client-mcp-specs.ts`), status (`src/advisor/client-mcp-status.ts`), ownership records (`src/advisor/client-mcp-ownership.ts`), hooks and skills (`src/advisor/client-mcp-artifacts.ts`) and pending cleanup (`src/advisor/client-mcp-cleanup.ts`). It manages per-client `opencodex-advisor` MCP registration (`selfLaunchArgv`
 for both source-entrypoint and standalone executable installs plus explicit `OPENCODEX_HOME` and `BUN_BE_BUN=1`
 propagation), hooks (OpenCodex appends one standalone `UserPromptSubmit` group running the POSIX single-quoted script path, and records it with the hook script and skill file in `<configDir>/advisor-hook-registrations.json`; when the same command is already registered by the user, or ambiguously, the file is left as it is and nothing is recorded; the hook script's own path assignments are single-quoted too), and skills across compatible clients (`workbuddy`, `workbuddy-ai`, `qoder`, `qoder-cn`,
 `commandcode`, `cline` with 900s timeout and explicit user confirmation, `opencode` with 900_000ms
@@ -593,5 +594,7 @@ client route toggles in `src/server/management/integration-routes.ts` (`reconcil
 wrapped so optional MCP failures degrade via `advisorMcp` without interrupting committed Routing
 mutations or Home route-intent recording). `gui/src/pages/Advisor.tsx`,
 `gui/src/pages/advisor/AdvisorClientMcpPanel.tsx`, and `gui/src/pages/integrations/FileIntegrationPage.tsx`
-surface draft-derived auto selection, `runnable`-gated mount notices, partial MCP sync errors with
-retry, mounted config paths, and client-specific trust steps.
+show draft-based auto selection, `runnable`-gated mount notices, retryable partial MCP sync errors, mounted config paths and client-specific trust steps.
+For adaptive consultations the MCP server asks the worker to reuse one distinct `taskId` per task. If the worker supplies only `sessionId`, consultations share the session allowance across tasks. Polls use the returned consultation ID.
+Native Codex is an explicitly selected MCP client. `src/advisor/codex-mcp-config.ts` uses the shared Codex home resolver and honors explicit overrides. The helper launches from the canonical Codex home across projects. Publication preserves a file symlink and leaves the file under operator ownership. Reconciliation upgrades a verified block that predates `cwd`.
+For Codex, `advisor-mcp-entries.json` records the canonical file path and managed TOML block digest after a confirmed rename, even if verification and status reads fail. OpenCodex reports the write and the verification error. Deselection queues the recorded location and checks the unprotected current home for a verified block missing from the ledger. A queued digest for the same path takes precedence. Cleanup verifies the path, owner and digest under the config lock and retries failures. Operator entries and root inline tables are preserved. The client controls tool approval. Native Responses retains its existing transport.

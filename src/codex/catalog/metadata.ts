@@ -79,23 +79,13 @@ import { MAIN_CODEX_ACCOUNT_ID } from "../main-account";
 export { CODEX_NATIVE_ALIAS_CATALOG_KIND } from "./kinds";
 export {
   NATIVE_DAYBREAK_BLUE_MODEL,
-  NATIVE_GPT6_ASTRA_MINOR_MODEL,
   NATIVE_GPT6_ASTRA_MODEL,
-  NATIVE_GPT6_LUNA_MODEL,
-  NATIVE_GPT6_SOL_MODEL,
-  NATIVE_GPT61_SOL_MODEL,
-  NATIVE_GPT61_TERRA_MODEL,
-  NATIVE_GPT62_SOL_MODEL,
-  NATIVE_GPT62_ASTRA_MODEL,
-  NATIVE_GPT63_ASTRA_MODEL,
   NATIVE_OPENAI_CAPABILITY_ALIAS_MODELS,
   NATIVE_OPENAI_MODELS,
-  SELF_DESCRIBED_NATIVE_OPENAI_MODELS,
   SUPPORTED_NATIVE_OPENAI_SLUGS,
   RETIRED_NATIVE_OPENAI_MODELS,
   hasNativeOpenAiCapabilityMetadata,
   isNativeOpenAiCapabilityAliasModel,
-  nativeOpenAiAliasPresentation,
   nativeOpenAiCapabilitySourceSlug,
 } from "./native-models";
 
@@ -128,10 +118,6 @@ export function configuredNativeAliasSlugs(
   return aliases;
 }
 
-/**
- * Bare native rows omitted by native-alias compatibility or explicit native-omission opt-in.
- * Codex Desktop's remote allowlist can ignore `visibility: "hide"`.
- */
 export function desktopAllowlistSuppressedNativeSlugs(
   config: Pick<OcxConfig, "combos" | "disabledModels" | "omitDisabledNativeModels">,
 ): Set<string> {
@@ -154,38 +140,9 @@ export function isUnsupportedOpenAiNativeSlug(slug: string): boolean {
   return /^(?:gpt|codex)-/.test(slug);
 }
 
-/**
- * Advertised context for the Codex-login native GPT-5.6 family.
- *
- * This is an OPERATING CAP, not the hard ceiling — the same shape upstream uses. The live
- * catalog reports `context_window: 272000` against a `max_context_window: 872000` for these
- * slugs: the advertised window is always well inside what the model can take.
- *
- * The hard ceiling here was measured on 2026-08-17 against a real Codex-login account:
- * `POST /backend-api/codex/responses` admitted 921,508 input tokens and refused 922,013 with
- * `error.code: context_length_exceeded` on sol, terra and luna alike.
- *
- * Codex spends `context_window * effective_context_window_percent`, which defaults to 95%
- * (codex-rs `openai_models.rs` / `turn_context.rs`). So this value yields a 875,900-token
- * budget and leaves ~46k of headroom under the measured ceiling. An earlier release shipped
- * 1,050,000 here, which spent 997,500 — past what the upstream accepts.
- *
- * Do NOT back-solve this from the ceiling (970,000 would land the budget at 921,500, inside
- * the 1,840-token gap between the last success and the first refusal). The 95% is a safety
- * margin to keep, not a discount to cancel out.
- *
- * Evidence: devlog/_plan/260817_native_gpt56_1m_context/001_measurement_evidence.md
- * and 014_final_922k_with_margin.md.
- */
+/** Advertised context for the Codex-login native GPT-5.6 family. */
 export const NATIVE_GPT56_CONTEXT_WINDOW = 272_000;
 
-/**
- * ChatGPT Codex-login native ceiling for the GPT-5.6 family.
- *
- * Matches ChatGPT's live `/backend-api/codex/models` `max_context_window: 872000` (the same
- * 872,000 ceiling every GPT-6.x native ships). API-key rows separately retain their 1,050,000 /
- * 922,000 public API contract in the provider registry.
- */
 export const NATIVE_GPT56_MAX_INPUT_TOKENS = 872_000;
 
 /** User-facing 1M opt-in: the largest window the native 5.6 family may advertise. */
@@ -249,11 +206,6 @@ function pinnedNativeCapabilityEntry(slug: string): RawEntry | undefined {
     : PINNED_UPSTREAM_MODELS.get(nativeOpenAiCapabilitySourceSlug(slug));
 }
 
-/**
- * Pinned capability metadata is safe to use as a fallback for every supported native model.
- * Keep it separate from UPSTREAM_NATIVE_ENTRIES: that narrower map also authorizes replacing
- * persisted native rows during sync, which is currently intentional only for the GPT-5.6 family.
- */
 const PINNED_NATIVE_CAPABILITY_ENTRIES: Map<string, RawEntry> = new Map(
   [...NATIVE_OPENAI_MODELS, ...NATIVE_OPENAI_CAPABILITY_ALIAS_MODELS].flatMap(slug => {
     const entry = pinnedNativeCapabilityEntry(slug);
@@ -268,20 +220,7 @@ export function pinnedNativeCapabilityFlag(
   return typeof value === "boolean" ? value : undefined;
 }
 
-/**
- * The user-owned levers that set a native window, carried together.
- *
- * For the GPT-5.6 family these may raise the Codex 272k default up to the measured
- * 922k ceiling. Other native slugs still only ever lower.
- *
- * This travels as an ARGUMENT rather than module state on purpose. `grok/sync.ts` runs in
- * the `ocx ensure` parent process, outside the server, so an injected global would never
- * reach it — that failure is recorded in
- * devlog/_plan/260817_native_gpt56_1m_context/006_root_cause_replan.md. Every call site
- * already holds a config or a cap, so passing one more field costs nothing.
- *
- * A bare number is still accepted for the many call sites that only know the cap.
- */
+/** The user-owned levers that set a native window, carried together. */
 export interface NativeContextLimits {
   /** `providerContextCaps.openai` */
   readonly cap?: number;
@@ -312,7 +251,6 @@ export function nativeOpenAiConfiguredContextLimit(slug: string, input?: NativeC
   return overlay === undefined ? cap : cap === undefined ? overlay : Math.min(overlay, cap);
 }
 
-/** Read both levers out of a config once, for call sites that hold one. */
 export function nativeContextLimits(
   config: Pick<OcxConfig, "providers" | "providerContextCaps">,
 ): NativeContextLimits {
@@ -338,17 +276,6 @@ export function nativeContextLimits(
 }
 
 /** Apply the user levers to an authoritative value. */
-/**
- * The ceiling a native slug may be RAISED to by a user lever, or undefined when it has no
- * separate long window.
- *
- * This is what makes the dashboard's 1M opt-in work: without an opt-in ceiling a lever can only
- * ever narrow the advertised window, so the toggle would appear to do nothing. The GPT-5.6 family
- * shares one measured ceiling; a self-described native carries its own in
- * `NATIVE_OPENAI_CONTEXT_OVERRIDES.maxContextWindow` (`gpt-6-astra` ships 872,000 against a
- * 272,000 default), and reading it per-slug is what keeps the toggle honest for a model whose
- * ceiling is not the family's.
- */
 function longWindowOptInCeiling(slug: string): number | undefined {
   if (NATIVE_GPT56_FAMILY.has(slug)) return NATIVE_GPT56_MAX_INPUT_TOKENS;
   const override = NATIVE_OPENAI_CONTEXT_OVERRIDES[slug];
@@ -498,7 +425,6 @@ export function visibleNativeSlugs(config: Pick<OcxConfig, "disabledModels" | "c
   return nativeOpenAiSlugs().filter(slug => !disabled.has(slug) && !shadowed.has(slug));
 }
 
-/** Whether an enabled canonical OpenAI provider can serve exact account-qualified routes. */
 export function shouldIncludeAccountBoundNativeOpenAi(
   config: Pick<OcxConfig, "providers">,
 ): boolean {
@@ -511,25 +437,11 @@ export function shouldIncludeAccountBoundNativeOpenAi(
   return isCanonicalOpenAiForwardProvider(canonical);
 }
 
-/**
- * Whether the canonical OpenAI provider can route a bare native selector at all.
- *
- * This is the router's own admission for a bare `gpt-*` model (`routeModelInternal`): the
- * provider is present and not disabled, whatever its auth mode. It is deliberately weaker than
- * `shouldIncludeAccountBoundNativeOpenAi`, whose exact-account routes additionally require
- * canonical forward auth, and it deliberately omits `shouldIncludeNativeOpenAi`'s
- * no-enabled-provider bootstrap exception, which keeps the Codex catalog listable rather than
- * claiming that any native row can be served.
- *
- * Everything that promises a client a selectable model has to use this: a disabled provider is
- * what makes `NoEnabledOpenAiProviderError` the answer for every bare native id.
- */
 export function isNativeOpenAiProviderEnabled(config: Pick<OcxConfig, "providers">): boolean {
   const provider = config.providers[OPENAI_CODEX_PROVIDER_ID];
   return provider !== undefined && provider.disabled !== true;
 }
 
-/** Whether native ChatGPT/Codex rows belong in this provider configuration. */
 export function shouldIncludeNativeOpenAi(config: Pick<OcxConfig, "providers">): boolean {
   const hasEnabledProvider = Object.values(config.providers)
     .some(provider => provider.disabled !== true);
@@ -726,21 +638,8 @@ export function nativeOpenAiCapabilityDisplayName(slug: string): string | undefi
   return typeof pinned?.display_name === "string" ? pinned.display_name : undefined;
 }
 
-/**
- * Slugs whose persisted row may be replaced by the pinned snapshot even when it carries a real
- * display name — because THIS codebase wrote that name from a guess.
- *
- * `shouldUpgradeToUpstreamEntry`'s normal rule ("upgrade only fallback-quality rows, where
- * `display_name === slug`") assumes any row with a real label came from upstream and is therefore
- * authoritative. That assumption broke for `gpt-6-astra`: opencodex shipped a speculative row with
- * a hand-written "GPT-6 Astra" label and a provisional description while the slug was still a leak.
- * Those rows are already on disk in every install that ran that release, and they look genuine, so
- * without this list they would survive every future sync and permanently shadow the real shipped
- * metadata — the wrong label, the wrong 922k ceiling, the wrong priority.
- *
- * Membership is a statement about opencodex's own history, not about upstream. Add a slug only
- * when a released version of this project wrote a fabricated row for it.
- */
+// Slugs whose persisted row may be replaced by the pinned snapshot even when it carries a real
+// display name — because THIS codebase wrote that name from a guess.
 const SELF_AUTHORED_NATIVE_ROWS: ReadonlySet<string> = new Set([NATIVE_GPT6_ASTRA_MODEL]);
 
 export function shouldUpgradeToUpstreamEntry(entry: RawEntry): boolean {
@@ -861,10 +760,6 @@ export function observedReserveCatalogSource(
   return source;
 }
 
-/**
- * Return exact, previously observed account-native rows that are not in the static release set.
- * The result is used only to carry a hidden observation across startup cache invalidation.
- */
 export function observedAccountBoundNativeEntries(
   observedEntries: readonly RawEntry[],
 ): RawEntry[] {
@@ -977,7 +872,5 @@ function catalogNativeSlugs(allowBundledRefresh = true): string[] {
 }
 
 export function listCatalogNativeSlugs(): string[] {
-  // Ensure documented additions (e.g. gpt-6-astra) appear even when the bundled catalog
-  // predates the slug — mirrors nativeOpenAiSlugs() which already merges them for /v1/models.
   return unique([...catalogNativeSlugs(), ...DOCUMENTED_NATIVE_OPENAI_ADDITIONS, ...configuredNativeOpenAiModels(), ...discoveredNativeOpenAiModels()]);
 }

@@ -9,15 +9,14 @@ import {
   jevDecisionProviderIssue,
 } from "../combo-workspace-data";
 import { IconChevron, IconPlus, IconSearch, IconShuffle } from "../icons";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { AddComboModal } from "./combo-workspace-add-modal";
 import { DetailPanel } from "./combo-workspace-detail-panel";
 import { RemoveComboDialog, UnsavedLeaveDialog } from "./combo-workspace-dialogs";
 import { OverviewPanel } from "./combo-workspace-overview-panel";
 import type { ComboWorkspaceProps } from "./combo-workspace-types";
-import { quotaComboDraft } from "./combo-workspace-utils";
+import { quotaComboDraft } from "./combo-draft";
 
-export type { ModelOption, ProviderOption, ComboWorkspaceProps } from "./combo-workspace-types";
 
 export default function ComboWorkspace({
   apiBase,
@@ -40,6 +39,8 @@ export default function ComboWorkspace({
   onCloseAdd,
   onCreated,
   renderSuggestions,
+  mutationBlocked = false,
+  outcomeUnknown = false,
 }: ComboWorkspaceProps) {
   const t = useT();
   const providerMap = useMemo(
@@ -55,7 +56,7 @@ export default function ComboWorkspace({
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [pendingSelect, setPendingSelect] = useState<string | null | undefined>(undefined);
-  const [removeId, setRemoveId] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<{ id: string; revision?: string } | null>(null);
   const [localBaseline, setLocalBaseline] = useState<{ source: ComboItem; item: ComboItem } | null>(null);
   const firstComboDraft = useMemo(() => emptyDraft(), []);
   const jevAutoExists = useMemo(
@@ -163,7 +164,7 @@ export default function ComboWorkspace({
             <div className="combos-workspace-rail-title">{t("nav.combos")}</div>
             <div className="combos-workspace-rail-count">{combos.length}</div>
           </div>
-          <button type="button" className={`btn ${creatingFirstCombo ? "btn-ghost" : "btn-primary"} btn-sm`} onClick={handleAdd} aria-label={t("cws.add")}>
+          <button type="button" className={`btn ${!baseline ? "btn-ghost" : "btn-primary"} btn-sm`} onClick={handleAdd} disabled={mutationBlocked} aria-label={t("cws.add")}>
             <IconPlus width={14} height={14} /> {t("cws.add")}
           </button>
         </div>
@@ -172,7 +173,7 @@ export default function ComboWorkspace({
             type="button"
             className="btn btn-ghost btn-sm"
             onClick={() => onAdd("jev-auto")}
-            disabled={jevAutoExists}
+            disabled={mutationBlocked || jevAutoExists}
             title={jevAutoExists ? t("cws.jev.exists") : t("cws.jev.setupHint")}
           >
             <IconShuffle width={14} height={14} /> {t("cws.jev.create")}
@@ -183,6 +184,7 @@ export default function ComboWorkspace({
           <div className="flex flex-wrap gap-1 px-2 pb-2">
             {(["openai-first", "claude-first"] as const).map(preset => (
               <button key={preset} type="button" className="btn btn-ghost btn-sm"
+                disabled={mutationBlocked && !combos.some(combo => combo.id === preset || combo.alias === preset)}
                 onClick={() => {
                   const saved = combos.find(combo => combo.id === preset || combo.alias === preset);
                   if (saved) trySelect(saved.id);
@@ -237,7 +239,7 @@ export default function ComboWorkspace({
                         <span className="combos-workspace-rail-icon" aria-hidden="true">
                           <IconShuffle width={16} height={16} />
                         </span>
-                        <span className="combos-workspace-rail-name">{item.model}</span>
+                        <span className="combos-workspace-rail-name" title={item.model}>{item.model}</span>
                         <span className="combos-workspace-rail-meta">
                           {item.targets.length === 1
                             ? t("cws.targetCountOne")
@@ -283,8 +285,11 @@ export default function ComboWorkspace({
               }
               onRefresh();
             }}
-            onRequestRemove={() => setRemoveId(baseline.id)}
+            onRequestRemove={() => setRemoving({
+              id: baseline.id, revision: (combos.find((c) => c.id === baseline.id) ?? baseline).revision,
+            })}
             onSave={onSave}
+            mutationBlocked={mutationBlocked}
             onDirtyChange={(dirty) => { setDetailDirty(dirty); if (dirty) setLastSelected(selected); }}
             storedRemoved={!combos.some((c) => c.id === baseline.id)}
           />
@@ -310,6 +315,7 @@ export default function ComboWorkspace({
               onCreated(item.id);
             }}
             onSave={onSave}
+            mutationBlocked={mutationBlocked}
             onDirtyChange={setDetailDirty}
           />
         ) : (
@@ -321,6 +327,7 @@ export default function ComboWorkspace({
             providers={providers}
             onSelect={(id) => trySelect(id)}
             onAdd={onAdd}
+            addDisabled={mutationBlocked}
           />
         )}
       </div>
@@ -340,7 +347,11 @@ export default function ComboWorkspace({
           capabilityModels={capabilityModels}
           initialDraft={addDraft}
           onClose={onCloseAdd}
+          mutationBlocked={mutationBlocked}
+          blockedMessage={t(outcomeUnknown ? "cws.saveOutcomeUnknownBanner" : "cws.loadFailed")}
+          onVerify={onRefresh}
           onSubmit={async (item) => {
+            if (mutationBlocked) return { ok: false, error: t("cws.saveOutcomeUnknown") };
             const res = await onSave(item, true, undefined, null);
             if (res.ok) {
               onCloseAdd();
@@ -353,16 +364,17 @@ export default function ComboWorkspace({
         />
       )}
 
-      {removeId && (
+      {removing && (
         <RemoveComboDialog
-          model={combos.find((c) => c.id === removeId)?.model ?? comboModelId(removeId)}
-          onCancel={() => setRemoveId(null)}
+          model={combos.find((c) => c.id === removing.id)?.model ?? comboModelId(removing.id)}
+          onCancel={() => setRemoving(null)}
+          disabled={mutationBlocked}
           onConfirm={() => {
             void (async () => {
-              const res = await onRemove(removeId);
-              setRemoveId(null);
+              const res = await onRemove(removing.id, removing.revision);
+              setRemoving(null);
               if (res.ok) {
-                if (activeId === removeId) {
+                if (activeId === removing.id) {
                   setSelectedId(null);
                   setLocalBaseline(null);
                 }

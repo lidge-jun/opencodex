@@ -1,10 +1,3 @@
-/**
- * Claude Sonnet 5.5 request contract (platform.claude.com Sonnet 5.5 migration guide, 2026-09-29).
- *
- * Sonnet 5 accepts `thinking: {type: "disabled"}`; Sonnet 5.5 returns 400 for it and for
- * `enabled`, forced tool choice and non-default sampling parameters. Its lowest setting is
- * `between_tools`, accepted at low..high effort.
- */
 import { describe, expect, test } from "bun:test";
 import { createAnthropicAdapter } from "../../../src/adapters/anthropic";
 import { sidecarThinkingOff } from "../../../src/adapters/anthropic-model-contract";
@@ -73,7 +66,6 @@ describe("Claude Sonnet 5.5 wire contract", () => {
   });
 });
 
-// Live api.anthropic.com, 2026-09-29, one field per request (devlog 260929_dev_next_hardening_carry).
 describe("Claude family sampling and forced-choice contract", () => {
   test.each([
     // [model, temperature kept, top_p kept] when both are requested

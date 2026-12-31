@@ -10,7 +10,6 @@ import { finalizeAccountLease } from "./core-lifetime";
 
 export class InvalidRetainedCompactionSummary extends Error {}
 
-/** One routed v2 attempt owns its local retention until its response ends or is cancelled. */
 export function prepareCompactionRetention(
   parsed: OcxParsedRequest,
   config: OcxConfig,

@@ -34,7 +34,7 @@ test("B pool keeps shared kind and sends B writes", async () => {
   const calls: Record<string, unknown>[] = [];
   const deps = { baseUrl: "http://127.0.0.1:10100", fetchImpl: (async (_input, init) => {
     if (!init?.body) return Response.json(dto);
-    const body = JSON.parse(String(init.body)); calls.push(body); return Response.json({ ...dto, ...body });
+    const body = JSON.parse(String(init.body)); calls.push(body); Object.assign(dto, body); return Response.json(dto);
   }) as typeof fetch };
   expect(await handleAccountPolicyCommand("pool", ["anthropic2", "--threshold", "22", "--quota-window", "weekly", "--json"], deps)).toBe(0);
   expect(calls).toEqual([{ provider: "anthropic2", autoSwitchThreshold: 22, quotaWindow: "weekly" }]);

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { costResult, requestLogDto } from "../../src/server/management/shared";
+import { costResult } from "../../src/server/management/request-log-metrics";
+import { requestLogDto } from "../../src/server/management/request-log-dto";
 import type { RequestLogEntry } from "../../src/server/request-log";
 import type { AttemptTierOutcome } from "../../src/types";
 import { estimateAttemptCost, estimateComboCost, estimateRequestCost, serviceTierContext } from "../../src/usage/cost";
@@ -149,7 +150,6 @@ describe("Ultrafast pricing", () => {
     const request = estimateRequestCost({ provider: "openai", model: "gpt-6.2-sol", usageStatus: "reported", usage,
       serviceTier: serviceTierContext({ tierOutcome: mapped, timestamp: NOV_2026 }) })!;
     expect(request.cost.total).toBeCloseTo(0.09, 10);
-    // Ordinary Priority keeps its 2x premium.
     expect(attemptTotal({ ...mapped, wireValue: "priority" })?.cost.total).toBeCloseTo(0.06, 10);
   });
 });

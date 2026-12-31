@@ -1,5 +1,3 @@
-/* Imported by its component, so it sits in the `legacy` cascade layer itself:
-   unlayered CSS would outrank design/bridge.css and every Tailwind utility. */
 @layer legacy {
 .quota-summary-bar {
   position: sticky;
@@ -15,10 +13,6 @@
   font-size: var(--text-label);
 }
 
-/*
-  The strip is one row at every width: chips never wrap to a second line and never break
-  inside. What does not fit scrolls sideways (scrollbar hidden) and the « / » buttons page it.
-*/
 .quota-summary-scroller {
   position: relative;
   display: flex;
@@ -49,7 +43,6 @@
   display: none;
 }
 
-/* Overlays signal clipped chips without masking the fixed popovers in the list. */
 .quota-summary-scroller--overflow::before,
 .quota-summary-scroller--overflow::after {
   content: "";
@@ -177,18 +170,13 @@
   background: var(--red);
 }
 
-/*
-  Fixed, not absolute: the chip list is a horizontal scroll box, which would clip an absolutely
-  positioned child. The component writes the chip-relative coordinates, in unitless pixels, into
-  these variables.
-*/
+/* Fixed (not absolute) so the horizontal scroll container does not clip the popover. */
 .quota-summary-popover {
   position: fixed;
   top: calc(var(--qs-pop-top, 0) * 1px);
   left: calc(var(--qs-pop-left, 0) * 1px);
   z-index: var(--z-popover);
   min-width: 260px;
-  /* A fixed box resolves % against the viewport without its scrollbar; 100vw would include it. */
   max-width: calc(100% - 16px);
   padding: 10px 12px;
   border: 1px solid var(--border);
@@ -197,7 +185,6 @@
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
 }
 
-/* Keep the pointer inside the item while crossing the visual gap to its fixed popover. */
 .quota-summary-popover::before {
   content: "";
   position: absolute;
@@ -258,12 +245,6 @@
   white-space: normal;
 }
 
-/*
-  Window labels are provider-named and arrive verbatim, so they can be longer than
-  the popover is wide. `nowrap` on the label cell pushed the percent and reset cells
-  out of a narrow mobile popover; let the label wrap and keep the numbers intact, so
-  the row stays readable instead of losing its figures off the right edge.
-*/
 .quota-summary-table th[scope="row"] {
   white-space: normal;
   overflow-wrap: anywhere;
@@ -309,10 +290,6 @@
   color: var(--amber);
 }
 
-/*
-  The combos workspace is a fixed 100dvh shell. With the bar above it, let the shell take
-  the remaining height instead of pushing the page 1 bar-height past the viewport.
-*/
 .main:has(> .quota-summary-bar):has(> .main-inner--combos .combos-workspace-shell) {
   display: flex;
   flex-direction: column;
@@ -325,7 +302,6 @@
   height: auto;
 }
 
-/* The mobile top bar is already sticky at top: 0; scroll the summary with the page there. */
 @media (max-width: 760px) {
   .quota-summary-table--passive tr,
   .quota-summary-table--passive th,
@@ -345,14 +321,6 @@
     min-width: 0;
   }
 
-  /*
-    The mobile app grid already reserves an `auto` row for `.mobile-topbar` above a
-    `1fr` main row (see the narrow-screen block in styles.css). A `100dvh` main row
-    therefore measures a full viewport *below* the bar: the document becomes bar
-    height + viewport, the page scrolls by exactly the bar, and the combos shell is
-    clipped at the fold. Fill the row the grid reserved, mirroring how
-    `.main-inner--combos` itself drops to `height: 100%` on mobile.
-  */
   .main:has(> .quota-summary-bar):has(> .main-inner--combos .combos-workspace-shell) {
     height: 100%;
     min-height: 0;

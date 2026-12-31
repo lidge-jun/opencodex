@@ -13,7 +13,7 @@
  * statically importing `models-runtime` — that import is deliberately dynamic
  * to keep the management-API client off the `ocx models add` path.
  */
-export const MODELS_RUNTIME_SUBCOMMANDS = [
+const MODELS_RUNTIME_SUBCOMMANDS = [
   "live",
   "price",
   "set-price",
@@ -26,6 +26,7 @@ export const MODELS_RUNTIME_SUBCOMMANDS = [
   "preset",
   "new-policy",
   "new-arrivals",
+  "acknowledge",
   "discover",
   "context",
   "shadow",
@@ -34,7 +35,7 @@ export const MODELS_RUNTIME_SUBCOMMANDS = [
   "display-name",
 ] as const;
 
-export type ModelsRuntimeSubcommand = (typeof MODELS_RUNTIME_SUBCOMMANDS)[number];
+type ModelsRuntimeSubcommand = (typeof MODELS_RUNTIME_SUBCOMMANDS)[number];
 
 export function isModelsRuntimeSubcommand(value: string | undefined): value is ModelsRuntimeSubcommand {
   return MODELS_RUNTIME_SUBCOMMANDS.includes(value as ModelsRuntimeSubcommand);

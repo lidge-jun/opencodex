@@ -53,18 +53,12 @@ function vertexDiscoveryOrigin(value: string): string | undefined {
 }
 
 /** Time budget for one Vertex discovery: ADC token resolution, then every follow-up page. */
-export const VERTEX_DISCOVERY_TIMEOUT_MS = 8_000;
+const VERTEX_DISCOVERY_TIMEOUT_MS = 8_000;
 /** Request ceiling for one listing, first page included (pageSize=300, so 1,500 rows). */
 export const VERTEX_DISCOVERY_MAX_PAGES = 5;
 const VERTEX_PAGE_TOKEN_MAX_LENGTH = 4_096;
 
-/**
- * Vertex SKUs whose model card lists function calling as "Not supported". An agent client sends
- * function declarations on every turn, so publishing one of these rows offers a model that cannot
- * finish a tool loop. Checked 2026-11-13 against the Gemini Enterprise Agent Platform model cards:
- * gemini-3.1-flash-lite-image, gemini-3.1-flash-image, gemini-3-pro-image(-preview) and
- * gemini-2.5-flash-image (docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/*).
- */
+/** Vertex SKUs whose model card lists function calling as "Not supported". */
 const VERTEX_NO_FUNCTION_CALLING_MODELS = new Set([
   "gemini-3.1-flash-lite-image",
   "gemini-3.1-flash-image",
@@ -75,22 +69,16 @@ const VERTEX_NO_FUNCTION_CALLING_MODELS = new Set([
   "gemini-2.0-flash-preview-image-generation",
 ]);
 
-/**
- * Image-output Gemini SKUs (`-image` / `-image-generation` segments). Every such card checked
- * above lists function calling as unsupported, so an unlisted one stays out until its card says
- * otherwise; publishing it would be a guess about tool support rather than evidence.
- */
+/** Image-output Gemini SKUs (`-image` / `-image-generation` segments). */
 const VERTEX_IMAGE_OUTPUT_SKU = /-image(?:-|$)/i;
 
 /** Whether a discovered Vertex publisher model can run a client's function-calling loop. */
-export function vertexModelSupportsFunctionCalling(modelId: string): boolean {
+function vertexModelSupportsFunctionCalling(modelId: string): boolean {
   const lower = modelId.toLowerCase();
   return !VERTEX_NO_FUNCTION_CALLING_MODELS.has(lower) && !VERTEX_IMAGE_OUTPUT_SKU.test(lower);
 }
 
-/**
- * Whether every configured API key (or the actively selected pool key) is paused on a Vertex row.
- */
+/** Whether every configured API key (or the actively selected pool key) is paused on a Vertex row. */
 function isVertexApiKeyPoolPaused(provider: OcxProviderConfig | undefined): boolean {
   if (!provider || provider.authMode === "oauth" || provider.authMode === "forward" || provider.authMode === "local") {
     return false;
@@ -110,22 +98,12 @@ function isExplicitKeyReference(value: string | undefined): value is string {
 }
 
 /**
- * The credential a Vertex discovery request uses, chosen in the same order and on the same bytes
- * as inference, so discovery can never publish another account's roster under this provider:
- *
- * 1. `usableResolvedApiKey` (routed-config): a `gcp-sa:` marker passes through verbatim; anything
- *    else is resolved (`keychain:` / `$ENV`) and a blank result counts as no key. No trimming.
- * 2. `snapshotVertexEnvironment` (routed-config): an explicit `keychain:` / `$ENV` reference that
- *    resolved to nothing usable fails closed (`key` undefined), never reaching
- *    `GOOGLE_CLOUD_API_KEY` or host ADC. A value that is a `gcp-sa:` marker, configured directly
- *    or reached through a reference, selects ADC for that stored service account.
- * 3. `resolveVertexApiKey` (Google adapter): `N/A` and `<...>` placeholders are not keys; then
- *    `GOOGLE_CLOUD_API_KEY`, then host ADC.
- *
- * `tests/adapters/google/vertex-model-discovery.test.ts` checks this against the credential the
- * inference adapter actually sends for the same rows.
+ * The credential a Vertex discovery request uses, chosen in the same order and on the same bytes as
+ * inference, so discovery can never publish another account's roster under this provider.
+ * `usableResolvedApiKey` (routed-config): a `gcp-sa:` marker passes through verbatim; anything else
+ * is resolved (`keychain:` / `$ENV`) and a blank result counts as no key.
  */
-export type VertexDiscoveryCredential =
+type VertexDiscoveryCredential =
   | { kind: "api-key"; key: string | undefined; ambient?: true }
   | { kind: "adc"; marker?: string };
 
@@ -174,16 +152,11 @@ export function captureVertexDiscoveryCredentialIdentity(provider: OcxProviderCo
 }
 
 /** Whether a Vertex provider row authenticates discovery with an API key rather than GCP ADC. */
-export function usesVertexApiKeyForDiscovery(provider: OcxProviderConfig): boolean {
+function usesVertexApiKeyForDiscovery(provider: OcxProviderConfig): boolean {
   return selectVertexDiscoveryCredential(provider).kind === "api-key";
 }
 
-/**
- * Synchronous Vertex discovery credential snapshot for passive (`observed`) catalog gathers.
- *
- * ADC token exchange is async, so passive gathers without an API key return `undefined` and
- * either reuse a fresh model cache or degrade cleanly without sending an unauthenticated GET.
- */
+/** Synchronous Vertex discovery credential snapshot for passive (`observed`) catalog gathers. */
 export function resolveObservedVertexDiscoveryToken(provider: OcxProviderConfig): string | undefined {
   return resolveObservedVertexDiscoveryAuth(provider)?.token;
 }
@@ -211,11 +184,9 @@ function sameVertexSelection(left: VertexDiscoveryCredential, right: VertexDisco
   return right.kind === "adc" && left.marker === right.marker;
 }
 
-/**
- * An API-key auth. A key read from `GOOGLE_CLOUD_API_KEY` is bound to the ambient-key authority
- * observed when it was read (`captureVertexAmbientKey`, the record inference binds), so an A→B→A
- * change of the variable invalidates it even though the bytes match again.
- */
+// An API-key auth. A key read from `GOOGLE_CLOUD_API_KEY` is bound to the ambient-key authority observed
+// when it was read (`captureVertexAmbientKey`, the record inference binds), so an A→B→A change of the
+// variable invalidates it even though the bytes match again.
 function apiKeyDiscoveryAuth(selection: { key: string | undefined; ambient?: true }, origin: string): VertexDiscoveryAuth | undefined {
   if (!selection.key) return undefined;
   const auth: VertexDiscoveryAuth = { token: selection.key, kind: "api-key" };
@@ -224,14 +195,8 @@ function apiKeyDiscoveryAuth(selection: { key: string | undefined; ambient?: tru
 }
 
 /**
- * Resolve the Vertex model-discovery credential (API key or GCP ADC access token) with its kind.
- *
- * `signal` bounds the ADC exchange by the discovery time budget; without it a stalled token
- * endpoint would hold discovery through every token retry. Paused key pools, unreadable explicit
- * references and malformed `gcp-sa:` markers return `undefined` and never reach ambient credentials.
- * The selection is taken again after the exchange: if it changed meanwhile (an ambient key appeared,
- * a reference now resolves elsewhere) the token is discarded rather than sent under the new selection.
- * An ADC token is bound to the source and generation that minted it through the same
+ * Resolve the Vertex model-discovery credential (API key or GCP ADC access token) with its kind. An
+ * ADC token is bound to the source and generation that minted it through the same
  * `bindVertexRequestAuthority` record inference uses, so a replaced host ADC file or a credential
  * replaced behind the same `gcp-sa:` marker invalidates it before the next send.
  */
@@ -276,11 +241,9 @@ export async function resolveVertexDiscoveryToken(
 
 /**
  * Send-time check, run before every discovery request (`beforeSend`): the actual URL stays on the
- * approved Google origin, and the row still selects the
- * credential this token came from, an ADC token's source and generation are still current (the
- * check inference runs before dispatch), and the outgoing headers carry it in that scheme's header
- * and not the other one. Any change cancels the send, first page and follow-up pages alike, so a
- * token never reaches a scheme or an authority it was not issued for.
+ * approved Google origin, and the row still selects the credential this token came from, an ADC
+ * token's source and generation are still current (the check inference runs before dispatch), and the
+ * outgoing headers carry it in that scheme's header and not the other one.
  */
 export function vertexDiscoveryAuthIsCurrent(
   provider: OcxProviderConfig,
@@ -307,12 +270,7 @@ export function vertexDiscoveryAuthIsCurrent(
     : header("authorization") === bearer && header("x-goog-api-key") !== auth.token;
 }
 
-/**
- * Build the Vertex AI Publisher Models discovery request (`GET /v1beta1/publishers/google/models`).
- *
- * URL construction is strictly independent of `apiKey` so `captureModelsRequest` sentinel checks
- * remain invariant across `undefined` and `REQUEST_CREDENTIAL_SENTINEL`.
- */
+/** Build the Vertex AI Publisher Models discovery request (`GET /v1beta1/publishers/google/models`). */
 export function buildVertexModelsDiscoveryRequest(
   effectiveProvider: OcxProviderConfig,
   apiKey: string | undefined,
@@ -371,7 +329,7 @@ export function buildVertexProviderModelsRequest(
   return buildVertexModelsDiscoveryRequest(effectiveProvider, apiKey, headers, resolveUrl);
 }
 
-export type VertexPublisherModelListing =
+type VertexPublisherModelListing =
   | { ok: true; value: unknown }
   | { ok: false; reason: "incomplete"; diagnostic: string };
 
@@ -400,20 +358,7 @@ function nextVertexPageToken(page: Record<string, unknown>): string | undefined 
   return typeof token === "string" && token.length <= VERTEX_PAGE_TOKEN_MAX_LENGTH ? token : null;
 }
 
-/**
- * Follow `nextPageToken` across Vertex `publisherModels` pages and merge them into one envelope.
- *
- * One listing is bounded three ways: at most `VERTEX_DISCOVERY_MAX_PAGES` requests, at most the
- * discovery row limit across every page, and at most the discovery byte limit across every page
- * (`firstPageBytes` is the byte count the caller read for page one). Every page runs under the
- * caller's `signal`, the same deadline that bounded ADC and the first request. When a bound, a
- * page request, the deadline, a repeated token, or a follow-up page that is not a Vertex page
- * stops the walk before the last page, the listing is reported incomplete: publishing the pages
- * already read as the authoritative roster would drop every model on the pages that were not.
- *
- * A first page without a `publisherModels` array is returned unchanged for the caller's generic
- * envelope handling (an OpenAI-compatible gateway in front of Vertex).
- */
+/** Follow `nextPageToken` across Vertex `publisherModels` pages and merge them into one envelope. */
 export async function collectVertexPublisherModelPages(
   firstUrl: string,
   firstValue: unknown,
@@ -483,13 +428,7 @@ export async function collectVertexPublisherModelPages(
 
 type ReasoningLadders = Readonly<Record<string, readonly string[]>> | undefined;
 
-/**
- * The reasoning ladders the Google adapter will serialize for this row. `routedProviderConfig`
- * fills `modelReasoningEfforts` from the provider's own registry entry when the row matches it,
- * and from the destination entry (`google-vertex` for aiplatform hosts) otherwise; the adapter
- * then writes `thinkingConfig` only for a laddered model. Reading the same entry keeps discovery
- * from advertising a rung the request would silently drop (an unladdered `gemini-3-pro`).
- */
+/** The reasoning ladders the Google adapter will serialize for this row. */
 function vertexReasoningLadders(providerName: string, provider: OcxProviderConfig): ReasoningLadders {
   const entry = providerMatchesRegistryTransport(providerName, provider)
     ? getProviderRegistryEntry(providerName)
@@ -500,12 +439,8 @@ function vertexReasoningLadders(providerName: string, provider: OcxProviderConfi
 /**
  * Extracts and normalizes generative Gemini/Gemma model items from a Vertex AI
  * `/v1beta1/publishers/google/models` response payload (`{ publisherModels: [...] }`).
- *
- * Strips the `publishers/google/models/` prefix, filters out non-`generateContent` SKUs
- * (embeddings, TTS, transcription, Live API, Imagen/Veo) and SKUs without function calling, and
- * enriches rows with vendored token/modality metadata and the registry's reasoning ladder.
  */
-export function extractGoogleVertexModelItems(
+function extractGoogleVertexModelItems(
   value: unknown,
   maxModels: number,
   ladders?: ReasoningLadders,

@@ -174,11 +174,6 @@ function snapshotMetadataIsSafe(snapshot: Record<string, unknown>): boolean {
   return true;
 }
 
-// The Codex WebSocket metadata channel (`codex-ws-metadata.ts`) writes these into the same SSE
-// body, typically ahead of `response.created`. They are rebuilt field by field from quota and
-// header metadata, so they are neither output nor a terminal. Committing on them made a native
-// target that declined before any output (#8107) final for the whole combo. Every other unknown
-// type still commits.
 const CODEX_METADATA_CONTROL_EVENTS = new Set([
   "codex.rate_limits",
   "codex.response.metadata",
@@ -275,11 +270,6 @@ function classifyIncompleteReplayReason(
   return reasons.includes("max_output_tokens") ? "output-limit" : "retryable";
 }
 
-/**
- * A terminal whose entire output is reasoning/commentary prelude delivered nothing the
- * caller can act on: the model announced work and stopped. Verified against the terminal
- * snapshot itself so a final answer or tool call seen only there still commits.
- */
 function isDegenerateStreamTerminal(payload: unknown, context?: object): boolean {
   const event = recordValue(payload);
   if (!event || (event.type !== "response.completed" && event.type !== "response.incomplete")) return false;
@@ -423,8 +413,6 @@ function bareErrorIsRetryable(payload: unknown): boolean {
     return false;
   }
   const event = payload as Record<string, unknown>;
-  // The record selection, the opaque verdict and the code conflict rule are shared with the HTTP
-  // consumer; only the carrier (one parsed frame here, one body there) differs.
   const record = envelopeErrorRecord(event);
   const error = record ?? event;
   const rootCode = envelopeRecordCode(event);
@@ -438,7 +426,6 @@ function bareErrorIsRetryable(payload: unknown): boolean {
   };
   const malformedResponseFormat = status === 400 ? isMalformedResponseFormatRecord(rawRecord, message) : undefined;
   const openRouterOpaque400 = status === 400 ? isOpenRouterOpaque400EnvelopeRoot(event) : undefined;
-  // The parsed event is the whole terminal record, so its moderation verdict is not cut short.
   const providerModerationRefusal = status === 400 || status === 422
     ? isProviderModerationRefusal(status, JSON.stringify(event), undefined, true) : undefined;
   // The same whole-event reading for the provider-413 hop (#9017): terminal evidence in a sibling
@@ -453,10 +440,6 @@ function bareErrorIsRetryable(payload: unknown): boolean {
   }) === "hop";
 }
 
-/**
- * Only text and reasoning items, which the required-tool guard holds back until it decides. Both the
- * snapshot's and the event's own `output` are read; an absent or empty one contributes nothing.
- */
 function heldOnlyOutput(...outputs: unknown[]): boolean {
   const items = outputs.flatMap(output => Array.isArray(output) ? output : []);
   if (outputs.some(output => output !== undefined && !Array.isArray(output))) return false;
@@ -494,9 +477,6 @@ function retryableZeroOutputTerminal(payload: unknown, context?: object): boolea
   if (event.type === "response.failed" || event.status === "failed") {
     const error = terminalErrorRecords(event)[0];
     const code = error?.code;
-    // The required-tool guard synthesizes this terminal over output it held back from the client,
-    // so held text and reasoning are not evidence of anything sent; it keeps the retryability it
-    // carries. Any other output item (a tool call, an action) still commits it.
     if (code === REQUIRED_TOOL_CONTRACT_CODE) {
       if (response?.error != null && event.error != null) return false;
       if (event.last_error != null || response?.last_error != null) return false;
@@ -519,12 +499,6 @@ function retryableZeroOutputTerminal(payload: unknown, context?: object): boolea
   return classifyIncompleteReplayReason(event, response) !== "veto";
 }
 
-/**
- * Decide when replaying the request on another combo target would risk duplicating
- * client-visible output or a tool-side effect. Unknown event types commit the child
- * conservatively; only the small Responses lifecycle preamble and Codex metadata control frames
- * remain replayable.
- */
 export function comboStreamPayloadCommitsOutput(payload: unknown): boolean {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) return true;
   if (responsesFrameIsReplayUnsafe(payload as Record<string, unknown>)) return true;
@@ -565,24 +539,7 @@ export function comboStreamPayloadCommitsOutput(payload: unknown): boolean {
     && !TERMINAL_EVENTS.has(type);
 }
 
-/**
- * How far this SSE body got, in the vocabulary of src/lib/request-failure-model.ts.
- *
- * The preflight cannot separate `semantic-output` from `side-effect`: it classifies any event
- * that is not a lifecycle control frame as committing, without reading item types. Both stages
- * refuse a resend, so the distinction would change no decision -- it is named here so a later
- * reader does not mistake the collapse for an omission.
- *
- * A terminal that settled carrying no output is `protocol-prelude`, not `terminal`. That is
- * the failure model's own rule: `terminal` means the answer was delivered, and an empty
- * completion delivered none.
- *
- * Only the two nothing-observed stages actually reach a read error today: the loop below hands
- * the body back as `accepted` the moment output commits or a terminal arrives, so a stream
- * that committed anything never reports a stage at all. The committed branches stay because
- * this has to be total for any other caller, and because a later change to that loop must not
- * be able to promote a committed stream into a replaceable one by omission.
- */
+/** How far this SSE body got, in the vocabulary of src/lib/request-failure-model.ts. */
 function observedResponsesStage(state: {
   readonly outputCommitted: boolean;
   readonly terminalStatus: ResponsesTerminalStatus | undefined;
@@ -693,14 +650,6 @@ function failedTerminalResponse(
       ...(usage && typeof usage === "object" && !Array.isArray(usage) ? { usage } : {}),
     },
   }), {
-    // A structured moderation verdict on any carrier (`error` or `response.failed`) is the
-    // request-level 400 the HTTP and native readers judge it as. The verdict already vetoes any
-    // stated status other than 400/422, so this only replaces a status the log tap inferred (the
-    // synthetic 502 for an unrecognized code).
-    // An event that states 413 itself (a status field or a numeric code) keeps it when the whole
-    // frame reads as a provider intake refusal: the log tap may have inferred 400 from an
-    // invalid_request_error type or 429 from rate_limit_exceeded, and either would turn the
-    // provider-413 hop (#9017) into a stop or a target cooldown on the outer decision.
     status: (explicitErrorEventStatus(terminalPayload) === 413 || bareErrorStatus(terminalPayload) === 413)
       && isProviderIntakeRefusalBody(JSON.stringify(terminalPayload))
       ? 413
@@ -960,36 +909,10 @@ export type ProtocolSafeResetRecovery = (
   error: unknown,
   stage: RequestFailureStage,
   signal: AbortSignal,
-  /** Whether the selection can still publish this candidate; it narrows once a head is committed. */
   accepts: (candidate: Response) => boolean,
 ) => Promise<Response | null>;
 
-/**
- * The headers a committed head promises about the body that follows it.
- *
- * A replacement never sends its own head: the client already has the original one, so only what
- * the client reads to interpret the swapped body can matter here. Comparing the whole header set
- * refused every real recovery, because origins vary `date`, `x-request-id`, `cf-ray`,
- * `server-timing`, the quota headers and `content-length` per attempt; those describe the
- * attempt that answered, not the response identity, and the client already holds the original's
- * values. Hop-by-hop headers are listed for the same reason: the connection is the proxy's.
- *
- * What is left is the identity a mismatched body would corrupt:
- * - `openai-model` is the model the origin actually served. A body produced by a different
- *   served model behind a head that advertised the first one mislabels the turn for the client's
- *   follow-ups and for usage attribution.
- * - `x-codex-turn-state` is this proxy's own handle, bound at issuance to the caller, provider
- *   and outbound account and redeemed back to the upstream turn token only at the physical send
- *   of a matching request (`src/server/turn-state-handles.ts`). Publishing a replacement body
- *   under the original handle would redeem the client's next turn against a different turn state
- *   than the one that produced the body, which is exactly the conversation corruption the handle
- *   exists to prevent.
- *
- * Everything else is ignored on purpose: `date`, `x-request-id`, `request-id`, `cf-ray`,
- * `server-timing`, `x-ratelimit-*`, `openai-processing-ms`, `content-length`,
- * `transfer-encoding`, `connection` and `keep-alive`, plus any provider header the client
- * never interprets.
- */
+/** The headers a committed head promises about the body that follows it. */
 const DEFERRED_IDENTITY_HEADERS: readonly string[] = ["openai-model", "x-codex-turn-state"];
 
 const headerMediaType = (headers: Headers): string =>
@@ -1043,14 +966,8 @@ const positiveMs = (value: number | undefined): number | undefined =>
 // A fresh chunk per enqueue: a consumer may transfer the buffer it receives.
 const resetPreflightKeepalive = (): Uint8Array => new TextEncoder().encode(": keepalive\n\n");
 
-/**
- * One protocol preflight and at most one replacement for a native SSE body, behind a head that is
- * either still open (`early`) or already committed. While the head is open, any replacement the
- * caller's recovery accepts can be published with its own status and headers. Once a head is
- * committed, acceptance depends on how the stream ended: a read error keeps the permissive
- * replacement behaviour the reset lane has always had, while a clean pre-output EOF must agree on
- * the deferred identity subset. The original keeps its bytes and error when nothing is accepted.
- */
+// One protocol preflight and at most one replacement for a native SSE body, behind a head that is
+// either still open (`early`) or already committed.
 function createResetSelection(
   response: Response,
   logCtx: RequestLogContext,
@@ -1080,20 +997,7 @@ function createResetSelection(
   const heartbeatMs = positiveMs(options?.heartbeatIntervalMs) ?? RESET_PREFLIGHT_HEARTBEAT_MS;
   const keepalive = options?.keepalive ?? "periodic";
   const signal = options?.signal;
-  /**
-   * Acceptance narrows with the failure, not with the selection alone.
-   *
-   * A read error is the reset the recovery lane has always served: the transport died, the
-   * upstream attempt is over, and whatever a fresh attempt produced stands in for it. Nothing
-   * about the replacement's metadata can be inferred from the original's, because a real origin
-   * varies `date`, request ids and quota headers on every attempt, so requiring equality made
-   * the recovery unreachable.
-   *
-   * A clean pre-output EOF is different: the origin closed a healthy stream after its lifecycle
-   * events, so the bytes that follow are a different attempt's answer to the same turn. Behind a
-   * committed head it still has to agree on the identity subset that describes what the client
-   * will read.
-   */
+  /** Acceptance narrows with the failure, not with the selection alone. */
   const acceptsFor = (kind: "read-error" | "pre-output-eof"): ((candidate: Response) => boolean) =>
     kind === "pre-output-eof"
       ? (candidate: Response) => !headCommitted || sameDeferredResponseIdentity(response, candidate)
@@ -1121,7 +1025,6 @@ function createResetSelection(
       const accepts = acceptsFor(preflight.kind);
       const replacement = await recover(preflight.error, preflight.stage, preflightAbort.signal, accepts);
       if (replacement) {
-        // Checked again here: the head may have been committed while the replacement was in flight.
         if (!closed && !replacement.ok) {
           // Recovery only admits an HTTP failure when it carries a terminal refusal.
           cancelBody(chosen.response.body, "using terminal replacement refusal");
@@ -1282,7 +1185,6 @@ function createResetSelection(
     signal?.addEventListener("abort", onAbort, { once: true });
     const deadlineMs = Math.min(heartbeatMs, positiveMs(options?.maxSelectionMs) ?? Infinity);
     deadline = setTimeout(() => {
-      // The client has waited one heartbeat interval for a head; its first read gets a keepalive.
       if (keepalive === "periodic") heartbeatDue = true;
       commitEarly?.(held, "original");
     }, deadlineMs);
@@ -1304,14 +1206,7 @@ function createResetSelection(
   return { held, selected };
 }
 
-/**
- * Defer protocol inspection behind a head the caller has already committed.
- *
- * The inspection starts at the first pull. A replacement behind the committed head is published
- * for a read error (the reset lane's long-standing behaviour) and, for a clean pre-output EOF,
- * only when it agrees on the deferred identity subset (status, status text, media type,
- * `openai-model`, `x-codex-turn-state`).
- */
+/** Defer protocol inspection behind a head the caller has already committed. */
 export function deferProtocolSafeResetRecovery(
   response: Response,
   logCtx: RequestLogContext,
@@ -1322,16 +1217,6 @@ export function deferProtocolSafeResetRecovery(
   return createResetSelection(response, logCtx, recover, options, false).held;
 }
 
-/**
- * Choose the native response before its head is committed, within one heartbeat interval or the
- * shorter `inspectionWindowMs` while the original itself is still being inspected.
- *
- * Inspection starts immediately. If selection finishes first, the caller receives the selected
- * response, a replacement included, with its own status and headers. If the deadline wins, the
- * caller receives the original head and the same preflight continues behind it, where a read
- * error's replacement is accepted and a clean EOF's must agree on the identity subset.
- * `onCommit` names which attempt owns the published head.
- */
 export function selectProtocolSafeResetResponse(
   response: Response,
   logCtx: RequestLogContext,

@@ -1,49 +1,12 @@
-/**
- * config-write-lock.ts — one advisory lock for every opencodex-originated
- * `config.toml` write.
- *
- * Why a second lock next to the existing two: the injector's SQLite lock N
- * serializes injection against injection, and the prompt-layers lock serializes
- * prompt edits against prompt edits. Neither covers the writers BETWEEN them —
- * the feature scalars in `features.ts`, the `ocx restore`/`removeCodexConfig`
- * transforms, and the journal replay each did their own unlocked read → edit →
- * `atomicWriteFile`. Each write is individually atomic, but a foreign rewrite
- * landing between any writer's read and its rename was silently discarded:
- * a features edit could drop an injection's freshly-written routing keys, a
- * remove could drop a prompt projection committed a millisecond earlier.
- *
- * This lock closes that class at its source rather than per call site: every
- * opencodex writer reads `config.toml` and renames over it while holding
- * `<config>.ocx-write.lock`, so no cooperating writer can be computed against
- * stale bytes and none can land mid-section.
- *
- * What it deliberately does NOT cover:
- * - Codex itself knows nothing about the file; upstream's own rewrites cannot
- *   be serialized from here. That residual is why the injector's witness and
- *   the drift healer still exist.
- * - Lock ordering: prompt-layers commit() takes the prompt store lock first,
- *   then this one; the injector takes this one first, then N, then C — and the
- *   coordinated restore path follows that same file-first order
- *   (`restoreNativeCodexAsyncImpl` acquires this lock before its `withCodexWriteLock`
- *   journal replay), so no cross-lock inversion remains. Synchronous
- *   acquisition fails fast; asynchronous acquisition has a bounded wait.
- * - The injector's held section contains awaits (`withCodexWriteLock` is
- *   async), so the lock must NOT be implicitly reentrant — a same-process
- *   writer that slipped inside on a process-global check would interleave
- *   mid-section. Reentrancy is explicit instead: a caller that already holds
- *   the file passes its handle (`heldConfigWriteLock`) to the writer it
- *   calls.
- * - Acquisition is a single attempt for synchronous writers: the section under
- *   this lock is a handful of file operations, so a busy result means the
- *   caller reports "locked" and the operator retries — the same contract the
- *   prompt store lock already exposes. Async callers (the injector) use the
- *   bounded wait in `acquireConfigWriteLock`.
- */
 import { atomicWriteFileStreamed, type AtomicWriteHooks } from "../config/atomic-write";
 import { lstatSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { basename, dirname, join, resolve } from "node:path";
-import { release, stillHeld, tryAcquire, type AcquireResult, type LockHandle } from "./prompt-lock";
+import { releaseWriterLockSync, tryHoldWriterLockSync, writerLockHeld } from "../integrations/writer-lock";
+import {
+  defaultDeps as olderLockDefaults, release as releaseOlderLock, stillHeld as olderLockHeld, tryAcquire as acquireOlderLock,
+  type AcquireResult, type LockHandle,
+} from "./prompt-lock";
 
 interface Destination { canonical: string; inode: string | null }
 const destinations = new WeakMap<LockHandle, Destination>();
@@ -80,7 +43,32 @@ function destination(path: string): Destination {
 }
 /** Symlink aliases share the lock beside their canonical write destination. */
 export function configWriteLockPath(configPath: string): string {
-  return `${destination(configPath).canonical}.ocx-write.lock`;
+  return `${destination(configPath).canonical}.lock`;
+}
+/** Legacy `<config>.ocx-write.lock` for OpenCodex <= 2.100 (acquired after `<config>.lock`). Remove with `olderLocks` in 2.102.0. */
+function olderLockPath(canonical: string): string { return `${canonical}.ocx-write.lock`; }
+const olderLocks = new WeakMap<LockHandle, LockHandle>();
+
+function holdLocks(canonical: string): AcquireResult {
+  const attempt = tryHoldWriterLockSync(canonical, "codex-config");
+  if (attempt.kind === "busy") return { ok: false, error: "locked" };
+  if (attempt.kind === "unsafe") return { ok: false, error: "unsafe", detail: `${canonical}.lock` };
+  const handle: LockHandle = attempt.lock;
+  let older: AcquireResult | undefined;
+  try { older = acquireOlderLock(olderLockPath(canonical), { ...olderLockDefaults, staleAfterMs: 0 }); }
+  finally { if (!older?.ok) releaseWriterLockSync(handle); }
+  if (!older.ok) return older;
+  olderLocks.set(handle, older.handle);
+  return { ok: true, handle };
+}
+function stillHeld(handle: LockHandle): boolean {
+  const older = olderLocks.get(handle);
+  return writerLockHeld(handle) && (older === undefined || olderLockHeld(older));
+}
+function release(handle: LockHandle): void {
+  const older = olderLocks.get(handle);
+  if (older) releaseOlderLock(older);
+  releaseWriterLockSync(handle);
 }
 export const CONFIG_WRITE_LOCKED_MESSAGE =
   "another opencodex process is writing Codex configuration — retry shortly";
@@ -95,7 +83,7 @@ function acquire(configPath: string): ConfigWriteAcquireResult {
     if (error instanceof ConfigWriteParentMissing) return { ok: false, error: "missing-parent", detail: error.path };
     throw error;
   }
-  const acquired = tryAcquire(`${target.canonical}.ocx-write.lock`);
+  const acquired = holdLocks(target.canonical);
   if (!acquired.ok) return acquired;
   try {
     // A preceding writer may atomically replace the file before releasing the lock.
@@ -133,7 +121,7 @@ export type { LockHandle };
 export function assertConfigWriteDestination(configPath: string, held: LockHandle): string {
   const current = destination(configPath);
   const expected = destinations.get(held);
-  if (!stillHeld(held) || held.path !== `${current.canonical}.ocx-write.lock`
+  if (!stillHeld(held) || held.path !== `${current.canonical}.lock`
     || (expected && (current.canonical !== expected.canonical || current.inode !== expected.inode))) {
     throw new Error("Codex configuration destination changed; files and recovery evidence were preserved.");
   }
@@ -167,15 +155,13 @@ export function publishConfigWrite<T>(configPath: string, held: LockHandle, run:
 }
 /** config.toml no longer holds the bytes a writer decided from; nothing was written. */
 export class ConfigWriteContentChanged extends Error {
-  readonly retryable = true;
-  constructor() {
-    super("Codex config.toml changed while OpenCodex was writing it; nothing was overwritten. Retry the command.");
+  override readonly name = "ConfigWriteContentChanged";
+  constructor(message = "Codex config.toml changed while OpenCodex was writing it; nothing was overwritten. Retry the command.", readonly retryable = true) {
+    super(message);
   }
 }
-/**
- * The digest of the config.toml bytes this lock section last published, `null` for a removal,
- * `undefined` when it published none. Compensation reverts only a file still holding them.
- */
+/** Marks a failure result when the same command can succeed later. */
+export const retryHint = (error: unknown): { retryable?: true } => (error as { retryable?: unknown } | null | undefined)?.retryable === true ? { retryable: true } : {};
 const publishedConfigDigests = new WeakMap<LockHandle, string | null>();
 const payloadDigestPending = new WeakSet<LockHandle>();
 export function publishedConfigDigest(held: LockHandle): string | null | undefined {
@@ -185,6 +171,13 @@ export function publishedConfigDigest(held: LockHandle): string | null | undefin
 export function recordPublishedConfigDigest(held: LockHandle, digest: string | null): void {
   publishedConfigDigests.set(held, digest);
   payloadDigestPending.add(held);
+}
+const publishedProfiles = new WeakMap<LockHandle, string | null>();
+export function publishedCodexProfile(held: LockHandle): string | null | undefined {
+  return publishedProfiles.get(held);
+}
+export function recordPublishedCodexProfile(held: LockHandle, bytes: string | null): void {
+  publishedProfiles.set(held, bytes);
 }
 export function configDigest(bytes: string | null): string | null {
   return bytes === null ? null : createHash("sha256").update(bytes).digest("hex");
@@ -255,7 +248,7 @@ export function withConfigWriteRecovery<T>(
     try { assertConfigWriteDestination(configPath, held); } catch { changed = true; }
     try {
       const validateRecovery = (targetPath = canonical) => {
-        if (targetPath !== canonical || !stillHeld(held) || held.path !== `${canonical}.ocx-write.lock`
+        if (targetPath !== canonical || !stillHeld(held) || held.path !== `${canonical}.lock`
           || canonicalFileIdentity(canonical) !== recovery.identity) {
           throw new Error("canonical configuration target changed before recovery");
         }
@@ -384,7 +377,8 @@ export function publishConfigWriteTarget<T>(
   });
 }
 
-export function removeConfigWriteEntry(configPath: string, held: LockHandle, path: string): void {
+/** "confirm" is asked directly before the entry goes. Its "no" leaves the entry, and the answer here is false. */
+export function removeConfigWriteEntry(configPath: string, held: LockHandle, path: string, confirm: () => boolean): boolean {
   assertConfigWriteDestination(configPath, held);
   watchConfigWriteTargets(held, [path]);
   const watched = targets.get(held)!;
@@ -394,7 +388,7 @@ export function removeConfigWriteEntry(configPath: string, held: LockHandle, pat
     || current.canonical !== join(realpathSync.native(dirname(resolve(path))), basename(resolve(path)))) {
     throw new Error("Codex artifact destination changed; files and recovery evidence were preserved.");
   }
-  if (expected.inode === null) return;
+  if (expected.inode === null) return true;
 
   const entry = join(realpathSync.native(dirname(resolve(path))), basename(resolve(path)));
   const identity = (file: { dev: bigint; ino: bigint }) => `${file.dev}:${file.ino}`;
@@ -407,6 +401,7 @@ export function removeConfigWriteEntry(configPath: string, held: LockHandle, pat
   if (now.isSymbolicLink() || !now.isFile() || identity(now) !== expected.inode) {
     throw new Error("Codex artifact destination changed; files and recovery evidence were preserved.");
   }
+  if (!confirm()) return false;
   unlinkSync(entry);
   assertConfigWriteDestination(configPath, held);
   const after = destination(path);
@@ -414,6 +409,7 @@ export function removeConfigWriteEntry(configPath: string, held: LockHandle, pat
     throw new Error("Codex artifact destination changed; recovery evidence was preserved.");
   }
   watched.set(path, after);
+  return true;
 }
 
 export function configWriteLockFailureMessage(failure: Exclude<ConfigWriteAcquireResult, { ok: true }>): string {

@@ -1,7 +1,7 @@
 /**
- * In-process Windows process primitives for the checked service stop (#7771).
+ * In-process Windows process primitives for the checked service stop (#7771) and process holders.
  *
- * Process evidence the stop paths ask of the kernel and the SCM:
+ * Process evidence from the kernel and the SCM:
  *
  * - when was this process created (GetProcessTimes), so a PID that was reused between
  *   bind and terminate is told apart from the process that was bound;
@@ -17,8 +17,8 @@
  * Loading follows src/config/windows-process-command-line.ts: bun:ffi is required lazily
  * (every importer loads this module on every platform), the DLLs load from the
  * GetSystemDirectoryW path so the search order cannot substitute them, a failed load is
- * cached as null, and every handle is closed in a finally. Windows ARM64 and every other
- * platform get null here. A test that simulates a platform never reaches the real kernel.
+ * cached as null, and every handle is closed in a finally. ARM64 supports the process
+ * holder subset only. A test that simulates a platform never reaches the real kernel.
  */
 import { join } from "node:path";
 
@@ -46,15 +46,10 @@ const FILETIME_DOTNET_EPOCH = 504_911_232_000_000_000n;
 const FILETIME_UNIX_EPOCH = 116_444_736_000_000_000n;
 const TERMINATE_EXIT_CODE = 1;
 
-/** Result of one checked terminate. Only "terminated" means this call ended the process. */
 export type WindowsTerminateStatus = "terminated" | "gone" | "reused" | "denied" | "unavailable" | "owner-unverified";
 
 export interface WindowsTerminateResult {
   status: WindowsTerminateStatus;
-  /**
-   * True when the primitive itself observed the process exit after terminating it.
-   * The native primitive leaves exit confirmation to the bind-time watch.
-   */
   exited?: boolean;
 }
 
@@ -111,7 +106,6 @@ export function readSameUserWindowsStart(pid: number, io: {
   finally { io.close(handle); }
 }
 
-/** Decode SERVICE_STATUS_PROCESS: the PID only while the service reports RUNNING. */
 export function decodeServiceStatusProcess(buffer: Uint8Array): number | null {
   if (buffer.byteLength < SERVICE_STATUS_PROCESS_BYTES) return null;
   const view = new DataView(buffer.buffer, buffer.byteOffset, buffer.byteLength);
@@ -120,7 +114,25 @@ export function decodeServiceStatusProcess(buffer: Uint8Array): number | null {
   return pid > 0 ? pid : null;
 }
 
-let nativeApi: WindowsProcessNativeApi | null | undefined;
+interface WindowsOwnedProcessNativeApi {
+  creationTime(pid: number): number | null;
+  sameUserIdentity(pid: number): { ticks: bigint } | null;
+  /** Recovery requires the recorded .NET ticks, never a millisecond comparison. */
+  terminate(pid: number, boundStartTime: bigint): WindowsTerminateResult;
+}
+
+interface NativeApis {
+  owned: WindowsOwnedProcessNativeApi;
+  service?: WindowsProcessNativeApi;
+}
+
+let nativeApi: NativeApis | null | undefined;
+
+/** Isolate the native bindings when testing DLL loading on a simulated architecture. */
+export function resetWindowsProcessCacheForTests(): void {
+  nativeApi = undefined;
+}
+
 let nativeApiForTests: WindowsProcessNativeApi | null | undefined;
 let platformForTests: NodeJS.Platform | null = null;
 
@@ -149,43 +161,28 @@ export function windowsProcessPlatformSimulated(): boolean {
 
 type Handle = number | bigint;
 
-function loadNativeApi(): WindowsProcessNativeApi | null {
+function loadNativeApi(): NativeApis | null {
   if (nativeApi !== undefined) return nativeApi;
   nativeApi = null;
-  if (process.platform !== "win32" || process.arch !== "x64") return null;
-  let ffi: typeof import("bun:ffi");
-  let readWindowsCurrentSid: typeof import("../codex/windows-current-sid").readWindowsCurrentSid;
-  let kernel32;
-  let advapi32;
-  try {
-    ffi = require("bun:ffi") as typeof import("bun:ffi");
-    ({ readWindowsCurrentSid } = require("../codex/windows-current-sid") as typeof import("../codex/windows-current-sid"));
-    const systemDirectory = resolveTrustedWindowsSystemDirectory();
-    kernel32 = ffi.dlopen(join(systemDirectory, "kernel32.dll"), {
-      OpenProcess: { args: ["u32", "i32", "u32"], returns: "u64" },
-      CloseHandle: { args: ["u64"], returns: "i32" },
-      GetExitCodeProcess: { args: ["u64", "ptr"], returns: "i32" },
-      GetProcessTimes: { args: ["u64", "ptr", "ptr", "ptr", "ptr"], returns: "i32" },
-      TerminateProcess: { args: ["u64", "u32"], returns: "i32" },
-      WaitForSingleObject: { args: ["u64", "u32"], returns: "u32" },
-      GetLastError: { args: [], returns: "u32" },
-      GetCurrentProcess: { args: [], returns: "u64" },
-      LocalFree: { args: ["ptr"], returns: "ptr" },
-    }).symbols;
-    advapi32 = ffi.dlopen(join(systemDirectory, "advapi32.dll"), {
-      OpenSCManagerW: { args: ["ptr", "ptr", "u32"], returns: "u64" },
-      OpenServiceW: { args: ["u64", "ptr", "u32"], returns: "u64" },
-      QueryServiceStatusEx: { args: ["u64", "i32", "ptr", "u32", "ptr"], returns: "i32" },
-      CloseServiceHandle: { args: ["u64"], returns: "i32" },
-      OpenProcessToken: { args: ["u64", "u32", "ptr"], returns: "i32" },
-      GetTokenInformation: { args: ["u64", "u32", "ptr", "u32", "ptr"], returns: "i32" },
-      ConvertSidToStringSidW: { args: ["ptr", "ptr"], returns: "i32" },
-    }).symbols;
-  } catch {
-    return null;
-  }
-  const k = kernel32;
-  const a = advapi32;
+  if (process.platform !== "win32" || (process.arch !== "x64" && process.arch !== "arm64")) return null;
+  const ffi = require("bun:ffi") as typeof import("bun:ffi");
+  const { readWindowsCurrentSid } = require("../codex/windows-current-sid") as typeof import("../codex/windows-current-sid");
+  const systemDirectory = resolveTrustedWindowsSystemDirectory();
+  const k = ffi.dlopen(join(systemDirectory, "kernel32.dll"), {
+    OpenProcess: { args: ["u32", "i32", "u32"], returns: "u64" },
+    CloseHandle: { args: ["u64"], returns: "i32" },
+    GetProcessTimes: { args: ["u64", "ptr", "ptr", "ptr", "ptr"], returns: "i32" },
+    TerminateProcess: { args: ["u64", "u32"], returns: "i32" },
+    GetLastError: { args: [], returns: "u32" },
+    WaitForSingleObject: { args: ["u64", "u32"], returns: "u32" },
+    GetCurrentProcess: { args: [], returns: "u64" },
+    LocalFree: { args: ["ptr"], returns: "ptr" },
+  }).symbols;
+  const a = ffi.dlopen(join(systemDirectory, "advapi32.dll"), {
+    OpenProcessToken: { args: ["u64", "u32", "ptr"], returns: "i32" },
+    GetTokenInformation: { args: ["u64", "u32", "ptr", "u32", "ptr"], returns: "i32" },
+    ConvertSidToStringSidW: { args: ["ptr", "ptr"], returns: "i32" },
+  }).symbols;
   const { ptr, read } = ffi;
 
   const handleUserSid = (handle: Handle): string => readWindowsCurrentSid({
@@ -215,8 +212,6 @@ function loadNativeApi(): WindowsProcessNativeApi | null {
     if (wait === WAIT_TIMEOUT) return false;
     return null;
   };
-  // GetLastError is read immediately after the failed call. If the runtime ever clobbers
-  // it, the answer degrades to "unavailable", which the checked stop reports as unknown.
   const openFailure = (): "gone" | "denied" | "unavailable" => {
     const error = Number(k.GetLastError()) >>> 0;
     if (error === ERROR_INVALID_PARAMETER) return "gone";
@@ -224,19 +219,7 @@ function loadNativeApi(): WindowsProcessNativeApi | null {
     return "unavailable";
   };
 
-  nativeApi = {
-    captureChildExitCode(pid) {
-      const handle = k.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, 0, pid);
-      if (!handle) return null;
-      return () => {
-        try {
-          const code = new Uint32Array(1);
-          return handleExited(handle) === true && k.GetExitCodeProcess(handle, ptr(code)) ? code[0]! : null;
-        } finally {
-          k.CloseHandle(handle);
-        }
-      };
-    },
+  const shared: Pick<WindowsProcessNativeApi, "creationTime" | "sameUserIdentity" | "terminate"> = {
     creationTime(pid) {
       const handle = k.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
       if (!handle) return null;
@@ -291,6 +274,47 @@ function loadNativeApi(): WindowsProcessNativeApi | null {
         k.CloseHandle(handle);
       }
     },
+  };
+  const owned: WindowsOwnedProcessNativeApi = {
+    creationTime: shared.creationTime,
+    sameUserIdentity: pid => shared.sameUserIdentity(pid),
+    terminate(pid, ticks) {
+      if (typeof ticks !== "bigint" || !Number.isInteger(pid) || pid <= 0 || pid > 0x7fffffff) {
+        return { status: "unavailable" };
+      }
+      return shared.terminate(pid, ticks);
+    },
+  };
+  // Bun 1.4+ supports Windows ARM64 FFI. Keep service control, argv and
+  // checked wrapper stop behind their existing x64 gate.
+  if (process.arch === "arm64") {
+    nativeApi = { owned };
+    return nativeApi;
+  }
+
+  const control = ffi.dlopen(join(systemDirectory, "kernel32.dll"), {
+    GetExitCodeProcess: { args: ["u64", "ptr"], returns: "i32" },
+  }).symbols;
+  const scm = ffi.dlopen(join(systemDirectory, "advapi32.dll"), {
+    OpenSCManagerW: { args: ["ptr", "ptr", "u32"], returns: "u64" },
+    OpenServiceW: { args: ["u64", "ptr", "u32"], returns: "u64" },
+    QueryServiceStatusEx: { args: ["u64", "i32", "ptr", "u32", "ptr"], returns: "i32" },
+    CloseServiceHandle: { args: ["u64"], returns: "i32" },
+  }).symbols;
+  const service: WindowsProcessNativeApi = {
+    ...shared,
+    captureChildExitCode(pid) {
+      const handle = k.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, 0, pid);
+      if (!handle) return null;
+      return () => {
+        try {
+          const code = new Uint32Array(1);
+          return handleExited(handle) === true && control.GetExitCodeProcess(handle, ptr(code)) ? code[0]! : null;
+        } finally {
+          k.CloseHandle(handle);
+        }
+      };
+    },
     openWatch(pid, boundStartTime) {
       const handle = k.OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
       if (!handle) return { status: openFailure() };
@@ -315,28 +339,40 @@ function loadNativeApi(): WindowsProcessNativeApi | null {
       }
     },
     scheduleServicePid() {
-      const manager = a.OpenSCManagerW(null, null, SC_MANAGER_CONNECT);
+      const manager = scm.OpenSCManagerW(null, null, SC_MANAGER_CONNECT);
       if (!manager) return null;
       try {
         const name = Buffer.from("Schedule\0", "utf16le");
-        const service = a.OpenServiceW(manager, ptr(name), SERVICE_QUERY_STATUS);
+        const service = scm.OpenServiceW(manager, ptr(name), SERVICE_QUERY_STATUS);
         if (!service) return null;
         try {
           const buffer = new Uint8Array(SERVICE_STATUS_PROCESS_BYTES);
           const needed = new Uint32Array(1);
-          const ok = a.QueryServiceStatusEx(
+          const ok = scm.QueryServiceStatusEx(
             service, SC_STATUS_PROCESS_INFO, ptr(buffer), SERVICE_STATUS_PROCESS_BYTES, ptr(needed),
           );
           return ok ? decodeServiceStatusProcess(buffer) : null;
         } finally {
-          a.CloseServiceHandle(service);
+          scm.CloseServiceHandle(service);
         }
       } finally {
-        a.CloseServiceHandle(manager);
+        scm.CloseServiceHandle(manager);
       }
     },
   };
+  nativeApi = { owned, service };
   return nativeApi;
+}
+
+/** Same-user creation evidence and checked recovery of a recorded managed child. */
+export function windowsOwnedProcessNative(): WindowsOwnedProcessNativeApi | null {
+  if (nativeApiForTests !== undefined) return nativeApiForTests;
+  if (platformForTests !== null) return null;
+  try {
+    return loadNativeApi()?.owned ?? null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -347,7 +383,7 @@ export function windowsProcessNative(): WindowsProcessNativeApi | null {
   if (nativeApiForTests !== undefined) return nativeApiForTests;
   if (platformForTests !== null) return null;
   try {
-    return loadNativeApi();
+    return process.arch === "x64" ? loadNativeApi()?.service ?? null : null;
   } catch {
     return null;
   }

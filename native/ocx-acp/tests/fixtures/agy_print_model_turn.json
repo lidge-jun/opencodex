@@ -1,0 +1,14 @@
+{
+  "conversation_id": "00000000-0000-4000-8000-000000000001",
+  "status": "SUCCESS",
+  "response": "I cannot show usage. Please sign in to your account page.",
+  "duration_seconds": 3,
+  "num_turns": 1,
+  "usage": {
+    "input_tokens": 12,
+    "output_tokens": 9,
+    "thinking_tokens": 0,
+    "cache_read_tokens": 0,
+    "total_tokens": 21
+  }
+}

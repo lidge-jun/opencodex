@@ -1,9 +1,11 @@
+import { isProviderCapabilityRefusal } from "../provider-capability-refusal";
 import { isProjectedNativeTerminalResponse } from "./non-replayable-error";
 import type { RequestLogContext } from "../request-log";
 import { attributeFinalRequest } from "../request-log-failure-attribution";
 import { carryLocalFailureState, recordUpstreamProviderErrorDetail, recordUpstreamValidationDetail, type FailureDetail } from "../request-log-failure-detail";
 import { carryPolicyCandidateRefusal } from "./policy-request-scope";
 import { comboFailureEvidence, carryProxyError, carryProxyErrorContext, carryProxyErrorPresentation, isProxyError, isProxyQuotaExhaustion, proxyErrorPresentation } from "../../lib/client-error-body";
+import { FEATURE_DISABLED_CODE } from "../../features/provider-kill-switch";
 import { carryWorkflowRefusal } from "../workflow-refusal";
 import {
   codexAccountModelRefusal,
@@ -145,15 +147,6 @@ export function cooledPoolAccountLabel(config: OcxConfig, providerName: string, 
     ? label : undefined;
 }
 
-/**
- * The generic OAuth pool's counterpart of `cooledPoolAccountLabel`. Its 429 names one account
- * through `accountLogLabel`, but the per-request account budget can end the pool's own rotation
- * before the last refused account is recorded. Hand that account to the pool's rotator, which
- * cools it under the pool's own Retry-After policy, and spare the target only when the pool still
- * has an eligible sibling. The rotator only peeks round-robin here: nothing is sent to that sibling.
- * A lone account or an all-cooled pool returns null and cools the target.
- * The refusal's quota verdict is recorded first, for a quota-only Combo's sibling check.
- */
 export function cooledGenericOAuthAccountLabel(
   config: OcxConfig, providerName: string, modelId: string, label: string | undefined, retryAfter: string | undefined,
   quotaExhausted: boolean,
@@ -179,7 +172,6 @@ const genericQuotaVerdicts = new Map<string, number>();
 const genericVerdictKey = (providerName: string, accountId: string, modelId: string | null | undefined): string =>
   [oauthCredentialSlot(providerName), accountId, classifyModelFamilyForQuota(providerName, modelId) ?? ""].join("\0");
 
-/** Record what a generic OAuth 429 proved before the pool cools that account. */
 export function recordGenericAccountRefusal(
   providerName: string, accountId: string, modelId: string | null | undefined,
   retryAfter: string | null | undefined, quotaExhausted: boolean, now = Date.now(),
@@ -213,10 +205,6 @@ export function exhaustedAnthropicPoolLimit(
   return anthropicRoutingFor(instance).anthropicPoolUsageLimitAfterRefusal(Date.now(), decision, route.modelId);
 }
 
-/**
- * True while an account other than the refused one is unavailable with no spent-quota verdict, such as
- * one cooling after a rate limit. It may serve again soon, so a quota-only Combo stays on the pool.
- */
 function genericSiblingMayRecover(providerName: string, refusedId: string, now: number, modelId: string): boolean {
   const ready = new Set(eligibleFailoverAccounts(providerName, now, classifyModelFamilyForQuota(providerName, modelId)));
   return (getAccountSet(providerName)?.accounts ?? []).some(account => account.id !== refusedId
@@ -226,12 +214,6 @@ function genericSiblingMayRecover(providerName: string, refusedId: string, now: 
     && (genericQuotaVerdicts.get(genericVerdictKey(providerName, account.id, modelId)) ?? 0) <= now);
 }
 
-/**
- * A credit-balance refusal (402, or 400 with the same body) names one Anthropic OAuth account --
- * the evidence the pool already accepts on a 403 -- but the pool rotates only on 401/403/429, so it
- * reaches the combo with that account still selectable. Cool it under the pool's entitlement backoff and spare the target
- * only while a sibling is eligible; a lone account or an exhausted pool still cools the target.
- */
 export function creditRefusedAnthropicAccountLabel(
   config: OcxConfig, providerName: string, modelId: string, label: string | undefined,
   message: string, code: string | null | undefined, response: Response,
@@ -249,18 +231,7 @@ export function creditRefusedAnthropicAccountLabel(
     ? label : undefined;
 }
 
-/**
- * True only for the Anthropic OAuth pool's OWN "all accounts cooled" 429. Its Retry-After is the
- * earliest per-account cooldown restated (`getAnthropicPoolRetryAfterSeconds`), which the pool
- * keeps enforcing locally, so it must not also park the combo target: an account added, resumed or
- * cleared a minute later would otherwise sit ignored until the target expired, up to the 24h
- * server-delay ceiling.
- *
- * Provenance, not just current state: the target must be the OAuth pool, no account may have been
- * identified for the failure, and the pool must be holding the wait right now. An upstream 429 on
- * a pool account always cools and names that account, and an API-key provider never qualifies, so
- * a genuine upstream Retry-After still parks the target in full.
- */
+/** True only for the Anthropic OAuth pool's OWN "all accounts cooled" 429. */
 export function isAnthropicPoolLocalRefusal(
   config: OcxConfig,
   providerName: string,
@@ -277,10 +248,6 @@ export function isAnthropicPoolLocalRefusal(
     && anthropicRoutingFor(instance).getAnthropicPoolRetryAfterSeconds(now) !== null;
 }
 
-/**
- * The pick's quota binding names its provider's credential together with the redirects and aliases
- * that resolve its model, so it still describes a route that stayed with that provider.
- */
 export function dispatchedComboQuotaBinding(pick: ComboPick, route: RouteResult): string | undefined {
   return pick.target.provider === route.providerName || pick.target.provider === route.codexAccountNamespace
     ? comboPickQuotaBinding(pick) : undefined;
@@ -300,20 +267,11 @@ export function rememberPinnedComboExhaustion(pick: ComboPick, route: RouteResul
   });
 }
 
-/**
- * The message budget classification may read. A parsed JSON body with no recognized message
- * carries none, even when unrelated fields in the serialized diagnostic match the wording.
- * Plain-text bodies keep their complete text as the canonical message.
- */
 function budgetEvidenceMessage(failure: ConsumedComboFailure): string {
   if (failure.upstreamCompleteMessage === null) return "";
   return failure.upstreamCompleteMessage ?? failure.upstreamMessage ?? failure.classificationText;
 }
 
-/**
- * A root or type identity naming billing or account exhaustion keeps the spent verdict. The
- * normalizer may promote the budget metadata reason to the code, so code alone would hide it.
- */
 function budgetIdentityConflicts(failure: ConsumedComboFailure): boolean {
   return isStructuredExhaustionIdentity(failure.upstreamRootCode)
     || isStructuredExhaustionIdentity(failure.upstreamType)
@@ -397,11 +355,6 @@ export function comboAccountExhaustionCanAdvance(
   return true;
 }
 
-/**
- * Peek a 429's bounded body prefix for the reset it dates and whether it proves a spent quota. A
- * pool records that verdict with the cooldown, so a quota-only Combo can tell a spent key or
- * account from one that is only rate-limited. The returned response replays the same body.
- */
 export async function readQuotaRefusal(response: Response, signal?: AbortSignal): Promise<{
   response: Response; at: number | undefined; quotaExhausted: boolean; text: string;
 }> {
@@ -416,7 +369,6 @@ export async function readQuotaRefusal(response: Response, signal?: AbortSignal)
   if (refusal.completeMessage === undefined && refusal.message === undefined) {
     try {
       JSON.parse(peeked.text);
-      // Parsed JSON without a recognized message has no budget prose to judge.
       budgetMessage = "";
       spentMessage = "";
     } catch {
@@ -455,6 +407,10 @@ function isProxyFormattedFailure(text: string): boolean {
     return false;
   }
 }
+/** The target was turned off by its kill switch. The marker is checked because an upstream could send the same code. */
+export const isDisabledProviderFailure = (failure: Pick<ConsumedComboFailure, "response" | "upstreamCode">): boolean =>
+  failure.upstreamCode === FEATURE_DISABLED_CODE && isProxyError(failure.response);
+
 export async function consumeComboFailure(
   response: Response,
   signal?: AbortSignal,
@@ -466,7 +422,7 @@ export async function consumeComboFailure(
 ): Promise<ConsumedComboFailure> {
   // Read before the body: the marker lives on this Response object, and the failure below is
   // rebuilt as a new one that would otherwise lose it.
-  const projectedTerminal = isProjectedNativeTerminalResponse(response);
+  const projectedTerminal = isProjectedNativeTerminalResponse(response) || isProviderCapabilityRefusal(response);
   // A sealed turn (src/lib/turn-replay-gate.ts) may not hop, whatever this response looks like:
   // the seal was recorded when the upstream answered, before any local step reshaped the error.
   // isAutomaticReplayBlocked asks that gate; the client presentation below is unchanged.
@@ -505,6 +461,7 @@ export async function consumeComboFailure(
   const serverError = response.status >= 500 && response.status < 600;
   // A local key-scope refusal is already the client's answer: rebuilding it as an upstream_error
   // would hide the stable model_not_allowed_for_key type clients branch on.
+  // A provider turned off by its kill switch is also answered here, not upstream.
   let scopeRefusalBody: string | undefined;
   let verifiedPlanRefusal = false;
   try {
@@ -587,10 +544,6 @@ export async function consumeComboFailure(
         upstreamMessage = normalized.message;
         upstreamCompleteMessage = normalized.completeMessage ?? null;
         upstreamType = normalized.type;
-        // Judged on the parsed envelope, not the 500-char classification cut: the vendor
-        // wording or metadata reason may sit past that cut in a padded body.
-        // A root hard stop keeps the envelope terminal, and the type carries the same budget
-        // identity the confirmed-exhaustion fallback accepts, so both decisions read one verdict.
         const rootStatesVerdict = upstreamRootCode !== undefined && rootCodeStatesVerdict(upstreamRootCode);
         const identityConflict = isStructuredExhaustionIdentity(upstreamRootCode)
           || isStructuredExhaustionIdentity(normalized.type);
@@ -598,7 +551,8 @@ export async function consumeComboFailure(
           response.status, normalized.completeMessage ?? normalized.message ?? "", normalized.code ?? normalized.type,
         )) || undefined;
       }
-      if (response.status === 403 && proxyErrorPresentation(response) === "scope" && upstreamType === MODEL_NOT_ALLOWED_FOR_KEY) {
+      if (response.status === 403 && ((proxyErrorPresentation(response) === "scope" && upstreamType === MODEL_NOT_ALLOWED_FOR_KEY)
+        || (isProxyError(response) && upstreamCode === FEATURE_DISABLED_CODE))) {
         scopeRefusalBody = body.text;
       }
     }

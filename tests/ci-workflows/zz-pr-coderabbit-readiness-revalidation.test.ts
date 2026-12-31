@@ -126,15 +126,16 @@ describe("workflow comment-spam hardening", () => {
       "github.event.state == 'success'",
       "github.event.sender.login == 'coderabbitai[bot]'",
       "github.event.sender.id == 136622811",
-      "github.event.action != 'labeled'",
-      "github.event.action != 'unlabeled'",
-      "github.event.label.name == 'gui-screenshot-waived'",
     ]) {
       expect(resolverIf).toContain(guard);
     }
+    // Every guard has to hold, and nothing but a status starts the resolver.
+    expect(resolverIf).not.toContain("||");
 
     const job = gate.jobs?.["enforce-target"];
-    expect(job?.if).toBe("needs.resolve-pr.outputs.pull-number != ''");
+    expect((job?.if ?? "").replace(/\s+/g, " ").trim()).toBe(
+      "!cancelled() && (github.event_name == 'pull_request_target' && github.event.action != 'closed' || needs.resolve-pr.outputs.pull-number != '')",
+    );
 
     const checkoutStep = job?.steps?.find(
       step => step.name === "Checkout trusted PR-quality scripts",
@@ -152,7 +153,7 @@ describe("workflow comment-spam hardening", () => {
     );
     const script = gateStep?.with?.script ?? "";
     expect(gateStep?.env?.RESOLVED_PULL_NUMBER).toBe(
-      "${{ needs.resolve-pr.outputs.pull-number }}",
+      "${{ github.event.pull_request.number || needs.resolve-pr.outputs.pull-number }}",
     );
     expect(script).toContain("process.env.RESOLVED_PULL_NUMBER");
     expect(script).not.toContain("listPullRequestsAssociatedWithCommit");

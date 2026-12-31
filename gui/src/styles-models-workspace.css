@@ -1,40 +1,11 @@
-/* ============================================================================
-   models-workspace layout shell + shared Models controls
-   Namespace: models-workspace- (workspace shell/rail/main)
-   Shared controls: models-control-*, models-shadow-*, models-v2-* (workspace + classic)
-   Uses only design tokens from styles.css. No gradients.
-   ============================================================================ */
-
-/*
-  The catalog wants a wider column than the 980px default.
-
-  Scoped to the VISIBLE catalog panel by its id: `#models-panel-catalog:not([hidden])` is
-  true only while catalog is the active tab (an inactive panel carries `hidden`), so this
-  never leaks onto another tab even though panels stay mounted after their first visit.
-
-  It deliberately does NOT also require `.models-workspace-shell`: the shell is absent
-  while the catalog is loading (skeleton) or after a cold failure (error notice), so gating
-  on it dropped the width back to 980px in those states and snapped it to 1200px only once
-  data arrived — the catalog tab's size was not fixed. The panel-id test alone holds the
-  width steady across load, empty, and error, matching the routing rule below.
-*/
 .main-inner:has(#models-panel-catalog:not([hidden])) {
   max-width: 1200px;
 }
 
-/*
-  Routing shares the catalog/compatibility 1200px column so hopping between the Models
-  tabs never resizes the page. Scoped to the VISIBLE routing panel for the same reason
-  the catalog rule is: panels stay mounted after their first visit, so an unscoped `:has`
-  would leak this width onto whatever tab is open. Without this rule routing fell back to
-  the 980px `.main-inner` default — a visible width jump on every hop to it, and one that
-  only appeared once the compatibility tab's own `:has(.lab-page)` had leaked 1200px in.
-*/
 .main-inner:has(#models-panel-routing:not([hidden])) {
   max-width: 1200px;
 }
 
-/* Overall lists the catalog's rows, so it keeps the catalog's column. */
 .main-inner:has(#models-panel-overall:not([hidden])) {
   max-width: 1200px;
 }
@@ -46,12 +17,6 @@
   container-name: models-workspace;
 }
 
-/*
-  Tab panels. Inactive panels carry `hidden`, which the UA stylesheet renders as
-  display:none, so they take no space and leave the focus order — no rule needed for
-  that. `--fill` marks the panel that owns a full-height workspace; the height chain
-  that feeds it lives with the combos rules in styles.css.
-*/
 .models-tab-panel { min-width: 0; }
 
 .models-workspace-root {
@@ -64,13 +29,6 @@
   min-height: 480px;
 }
 
-/* ── Rail ─────────────────────────────────────────────── */
-
-/*
-  Pinned under the sticky quota bar while the document scrolls the model list.
-  QuotaSummaryBar publishes its measured height as the unitless --ocx-sticky-top-h;
-  without the bar the rail pins to the viewport top. The list fills the rest of the viewport.
-*/
 .models-workspace-rail {
   display: flex;
   flex-direction: column;
@@ -158,8 +116,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* ── Main pane ────────────────────────────────────────── */
-
 .models-workspace-main {
   display: flex;
   flex-direction: column;
@@ -167,13 +123,6 @@
   min-width: 0;
 }
 
-/*
-  The settings panel is one stack of uniform rows: each row is a label on the
-  left and its control cluster on the right, so every switch and picker lines up
-  on the same right edge no matter how long a model name or hint is. Rows span
-  the full panel width rather than pairing into columns, which kept the two
-  model pickers at ragged widths and left the sub-agent chips floating.
-*/
 .models-control-top-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -182,7 +131,6 @@
   min-width: 0;
 }
 
-/* One labelled control: label group left, action group right, both vertically centered. */
 .models-control-row {
   grid-column: 1 / -1;
   display: flex;
@@ -241,7 +189,6 @@
   white-space: nowrap;
 }
 
-/* ── Shadow-call source toggles (Dashboard + Models) ───── */
 .shadow-source-toggles {
   display: flex;
   flex-direction: column;
@@ -281,8 +228,8 @@
 .models-shadow-sources { grid-column: 1 / -1; margin: 0 0 var(--space-3); }
 .shadow-follow { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
 .shadow-follow-list { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); min-width: 0; }
-.shadow-follow-row { display: inline-flex; align-items: center; gap: var(--space-1); min-width: 0; }
-.shadow-follow-provider { font-size: 11.5px; white-space: nowrap; }
+.shadow-follow-row { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); min-width: 0; }
+.shadow-follow-provider { min-width: 0; font-size: 11.5px; overflow-wrap: anywhere; }
 .dash-shadow-sources { margin-top: var(--space-2); }
 
 @media (max-width: 560px) {
@@ -297,8 +244,6 @@
   align-items: center;
 }
 
-/* The v2 qualifier stays under the Sub-agent controls; the other settings rows
-   still span the panel so their labels and controls retain the shared edges. */
 .models-v2-keep-native-row {
   grid-column: 2;
   justify-self: end;
@@ -322,8 +267,6 @@
   text-overflow: ellipsis;
 }
 
-/* Sits in the same 24px gutter as the Sub-agent help button directly above it,
-   so both rows end on one right edge. */
 .models-v2-keep-native-info {
   display: inline-flex;
   align-items: center;
@@ -334,8 +277,6 @@
   color: var(--muted);
   cursor: help;
 }
-
-/* ── Provider group header (Classic + Workspace) ─────── */
 
 .models-provider-head {
   flex-wrap: wrap;
@@ -355,14 +296,6 @@
   min-width: 0;
 }
 
-/* Every child, not an enumerated list. Four earlier designs bounded this row by naming
-   the children that could overflow it (name, then alias chip, then the count and
-   badge), and each revision found another one; a child added later would have
-   reintroduced the defect silently. Quantifying over the children instead: min-width:0
-   removes the automatic min-content floor that stops a flex child shrinking, and the
-   ellipsis makes that shrink legible instead of clipped. Covers every ELEMENT child; a
-   bare interpolated string would become an anonymous flex item no selector can reach,
-   so keep this button's children element-wrapped. */
 .models-provider-toggle > * {
   min-width: 0;
   overflow: hidden;
@@ -370,12 +303,6 @@
   white-space: nowrap;
 }
 
-/* The one exemption, and not a return to enumerating children: every other child is
-   TEXT, whose overflow the ellipsis makes legible. The chevron is an icon at a fixed
-   14px with nothing to truncate, so shrinking it destroys the collapse affordance
-   instead of abbreviating it. Selected by element TYPE, so a future icon child inherits
-   it without being named. Measured: without this, the adversarial stress row rendered
-   the chevron at 2.5px while the containment check still reported success. */
 .models-provider-toggle > svg {
   flex: none;
 }
@@ -390,22 +317,6 @@
   max-width: 100%;
 }
 
-/* ── Cap cluster (040) ──
-   The provider-wide context window is one setting wearing three sibling controls.
-   This groups them visually: the gap is tighter than the row own var(--space-2),
-   which is what makes the trio read as one control instead of three.
-
-   Grouping only, never a functional merge. The per-model overrides button opens a
-   different SCOPE than the switch and select, which are the provider-wide default,
-   so all three keep their own tab stop.
-
-   flex-wrap is load-bearing, not tidiness. As one flex item of a wrapping actions
-   row the cluster can be squeezed, and its children do not shrink: the labeled
-   switch is flex: 0 0 auto, .btn is white-space: nowrap, the Select is inline-block.
-   A nowrap cluster would overflow, and .models-provider-card is overflow: hidden, so
-   the clip would be swallowed silently while a page-level scrollWidth === clientWidth
-   assertion still passed. Wrapping prevents that; a min-width floor would be the
-   child-floor design 011 killed. */
 .models-cap-cluster {
   display: flex;
   align-items: center;
@@ -413,22 +324,6 @@
   gap: var(--space-1);
 }
 
-/* ── Alias-edit emphasis (050) ──
-   The user asked for a hover affordance. Two independent audits rejected the first
-   reading of that — hover that GATES, controls hidden until the pointer arrives —
-   because it deletes the pencil, the alias-defaults switch and custom-add from the
-   default visual inventory and worsens the exact opacity 020 exists to fix. What is
-   left is emphasis on the ONE genuinely secondary control: a provider alias is set
-   once and then left alone.
-
-   Every state below is written at the SAME 0,3,0 specificity as the resting rule.
-   The audit caught the earlier draft writing the overrides at 0,2,0, which meant a
-   (hover: none) device kept the dim forever and :focus-visible was a no-op — the two
-   failures those rules exist to prevent.
-
-   Rest is 0.75, not the drafted 0.65: .btn:disabled is opacity 0.55, so a deeper dim
-   reads as maybe-disabled. Contrast is not the constraint — 0.65 already cleared
-   1.4.11's 3:1 in both themes — legibility of INTENT is. */
 .models-provider-actions .btn-ghost.models-alias-edit {
   opacity: 0.75;
   transition: opacity var(--motion-fast);
@@ -438,23 +333,16 @@
 .models-provider-actions .btn-ghost.models-alias-edit:focus-visible {
   opacity: 1;
 }
-/* A pointer that cannot hover never triggers the emphasis rule, so the resting dim
-   would be permanent. Full contrast is the resting state there. */
 @media (hover: none) {
   .models-provider-actions .btn-ghost.models-alias-edit {
     opacity: 1;
   }
 }
-/* Reduced motion removes the ANIMATION, never the emphasis: the contrast change is
-   information, the fade is decoration. */
 @media (prefers-reduced-motion: reduce) {
   .models-provider-actions .btn-ghost.models-alias-edit {
     transition: none;
   }
 }
-
-/* ── Spacing rhythm (tight within clusters, loose between sections) ──
-   Keep spacing in CSS classes — inline px floods Impeccable’s page scan. */
 
 .models-provider-list {
   display: flex;
@@ -500,8 +388,6 @@
   margin-top: var(--space-2);
 }
 
-/* Match Usage/Dashboard segmented chips + .btn-sm — the old space-1-5 padding made
-   v1/base/v2 taller than the Shadow Call switch/select and shoved the control row. */
 .models-segmented {
   display: inline-flex;
   border: 1px solid var(--border);
@@ -553,7 +439,6 @@
   margin-bottom: var(--space-3);
 }
 
-/* Invisible stand-in for the empty Combos card while /api/combos loads. */
 .models-combos-card--pending {
   min-height: var(--space-12);
 }
@@ -601,11 +486,6 @@
   cursor: pointer;
 }
 
-/* Uniform checkbox rendering in the custom-model dialog: native checkbox size is
-   browser-dependent (Chrome ~13px, Safari ~16px) and can even differ between rows in
-   some renderers, so pin an explicit size for every checkbox in the modal. 13px is the
-   size Chrome renders natively here; pinning it keeps the effort-step checkboxes exactly
-   as large as the other dialog checkboxes. */
 .modal-card .models-modality-option input[type="checkbox"] {
   width: 13px;
   height: 13px;
@@ -613,7 +493,6 @@
   flex: none;
 }
 
-/* Beat .row { gap: 10px } (defined later in styles.css). */
 .row.models-model-row,
 .row.models-cap-row,
 .row.models-custom-summary,
@@ -626,11 +505,9 @@
   gap: var(--space-2);
 }
 
-/* ── Responsive ───────────────────────────────────────── */
-
 @media (max-width: 1160px) {
   .models-control-top-row {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .models-v2-keep-native-row {
@@ -651,11 +528,6 @@
   }
 }
 
-/*
-  Stack rail above the main pane when the workspace shell is squeezed —
-  typically by the persistent desktop sidebar at ~900–1024px viewports —
-  not only at the mobile drawer breakpoint.
-*/
 @container models-workspace (max-width: 720px) {
   .models-workspace-root {
     grid-template-columns: 1fr;
@@ -681,7 +553,6 @@
   }
 }
 
-/* Mobile: sidebar is a drawer; still prefer rail-on-top for touch. */
 @media (max-width: 768px) {
   .models-workspace-root {
     grid-template-columns: 1fr;
@@ -715,10 +586,6 @@
 .picker-order-actions { display: inline-flex; flex-shrink: 0; gap: 2px; }
 .picker-order-row .cwi-target-grip:disabled { cursor: default; opacity: 0.5; }
 
-/*
-  Catalog delivery process, folded to one line under the Models subtitle.
-  Summary marker follows .startup-recovery-details; focus uses the global :focus-visible rule.
-*/
 .models-delivery { margin: -14px 0 18px; max-width: var(--prose-measure); font-size: var(--text-control); color: var(--muted); }
 .models-delivery > summary { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 4px 0; cursor: pointer; list-style: none; }
 .models-delivery > summary::-webkit-details-marker { display: none; }
@@ -734,11 +601,6 @@
 .models-delivery-hint { margin: 10px 0 0 13px; padding: 8px 12px; border-left: 2px solid var(--border); line-height: var(--leading-body); }
 :lang(ko) .models-delivery { word-break: keep-all; overflow-wrap: anywhere; }
 
-/*
-  Model settings panel: every global catalog control, folded into one card above the
-  rail/list workspace. The summary line states each folded value so folding never hides
-  behaviour; the chevron rotation is the only motion.
-*/
 .models-settings {
   margin: 0 0 var(--space-4);
   border: 1px solid var(--border);
@@ -808,7 +670,6 @@
 }
 .models-settings-body > .models-control-top-row { margin-bottom: var(--space-3); }
 .models-settings-body .models-cap-row { margin-bottom: var(--space-3); }
-/* The two cap rows put their controls on the same right edge as the rows above. */
 .models-settings-body .models-cap-row > .muted:first-child { margin-right: auto; }
 .models-settings-body > .models-aliases-card { margin: var(--space-2) 0 0; }
 
@@ -820,6 +681,5 @@
   border-radius: var(--radius-pill);
 }
 
-/* List toolbar: collapse/expand, the order hint, and the custom-model count on one row. */
 .models-collapse-controls { align-items: center; flex-wrap: wrap; }
 .models-collapse-controls > .models-custom-summary { margin: 0 0 0 auto; }

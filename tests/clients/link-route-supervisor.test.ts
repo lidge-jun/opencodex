@@ -835,8 +835,6 @@ test("a replacement pidfile that reuses the original pid with another start time
 });
 
 test("a Child whose config output is over 64 KiB still proves readiness and connects (#8356)", async () => {
-  // Enrollment accepts up to the runner maximum (#8380); a multi-route link must too, or every candidate
-  // on every route fails its config step and is stopped at the readiness deadline.
   const big = JSON.stringify({ port: CHILD_PORT, runtimeRole: "client", providers: { padding: "x".repeat(200 * 1024) } });
   const h = await started({ configStdout: big });
   await h.grant();
@@ -970,7 +968,6 @@ test("a one-route link's orphan flag left by a failed spawn is watched when the 
   current = { ...current, links: [record(["alpha-lan", "pen-alpha"])] };
   await h.supervisor.reload();
   await h.tick();
-  // Still possibly alive: nothing starts and nothing is signalled.
   expect(h.runs.filter(run => run.kind === "probe")).toHaveLength(0);
   expect(h.kills).toEqual([]);
   alive = false;
@@ -1458,7 +1455,6 @@ test("a reload that gives routes while a stopped, unrecorded one-route tunnel is
   await reload;
   await h.tick();
   await h.tick();
-  // Only now does the first round start, at the first route.
   expect(h.runs.find(run => run.kind === "probe")?.destination).toBe("alpha-lan");
 });
 

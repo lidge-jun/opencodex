@@ -71,7 +71,10 @@ Before publication, the writer checks its parent/ancestor replacement permission
 new file's ownership, type and permissions using the shared POSIX filesystem policy.
 An unsafe path refuses publication. The strict helper mode refuses a missing or empty root,
 failed canonicalization or a target outside the recorded root's canonical `Contents/`.
-It always verifies that root and binary, even if the bundle is renamed or its identifier changes.
+Every accepted invocation verifies both the root and binary, even after a rename or identifier change.
+After filesystem checks, both drivers strictly precheck a CLI wrapper of at most 4 KiB at
+`Contents/Resources/codex-cli/bin/codex`. Failure rejects early. Success still requires full bundle
+and executable verification, including both OpenAI team checks, on this invocation.
 Same-user processes, the installed CLI/runtime and the launcher code remain trusted; these
 checks do not attest extended ACLs or make verification and exec an atomic operation.
 Restore uses the same trust policy for the bundle and its main app executable before
@@ -127,10 +130,10 @@ root shim auto-repair, its stdout is a single path, and newline-bearing input or
 canonical output is refused. Ordinary non-bundle CLI paths retain their existing policy;
 third-party app paths retain their policy outside the stricter CLI handoff. Conventional automatic discovery remains
 limited to the two ChatGPT installation roots. Regression coverage is in
-`tests/codex-integration/exec-known-app-bundles.test.ts`,
-`tests/codex-integration/exec-launcher-boundary.test.ts`,
-`tests/codex-integration/exec-cli-renamed-app-bundle.test.ts`,
-`tests/codex-integration/exec-cli-bundle-containment.test.ts`,
-`tests/codex-integration/exec-renamed-app-bundle.test.ts` and
-`tests/clients/desktop-app-server-exec-boundary.test.ts`. Portable injected-verifier and
+tests/codex-integration/exec-known-app-bundles.test.ts,
+tests/codex-integration/exec-launcher-boundary.test.ts,
+tests/codex-integration/exec-cli-renamed-app-bundle.test.ts,
+tests/codex-integration/exec-cli-bundle-containment.test.ts,
+tests/codex-integration/exec-renamed-app-bundle.test.ts and
+tests/clients/desktop-app-server-exec-boundary.test.ts. Portable injected-verifier and
 shell tests do not establish native macOS signature or real Desktop respawn acceptance.

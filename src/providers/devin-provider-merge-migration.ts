@@ -1,30 +1,12 @@
 /**
- * Merge the retired `devin-cli` provider id into `devin` at startup
- * (devlog/_fin/260913_devin_provider_merge).
- *
- * The two registry entries were the same adapter, api-server, and credential
- * shape — only the login path differed — so `devin-cli` was removed from the
- * registry and survives as a deprecated alias. What remains is the saved
- * state written under the old id: a `providers["devin-cli"]` config row,
- * cross-config references, and the auth.json credential slot. All three move
- * here because an alias can resolve lookups but cannot un-dangle a reference
- * that validation requires to be a configured provider.
- *
- * Posture is Alibaba/OpenAI-tier fail-closed, not model-rename: this writes
- * auth.json, so both files get an immutable copy-verify-link snapshot before
- * any write, and a backup failure throws out of `startServer` rather than
- * rewriting credentials with no rollback point. A rekey that fails AFTER the
- * backup degrades to a warning instead — the old slot is still valid via the
- * alias and the next boot retries.
- *
- * Collision posture matches the config half: a `devin` row or slot that
- * already exists means two potentially different accounts, and choosing a
- * survivor is a user decision, so the migration refuses and warns.
+ * Merge the retired `devin-cli` provider id and auth slot into `devin` at startup. Fail-closed:
+ * creates an immutable copy-verify-link backup before writing `auth.json` and refuses collisions.
  */
 import { copyFileSync, existsSync, linkSync, readFileSync, rmSync } from "node:fs";
 import { getConfigPath, saveConfig } from "../config";
 import { codexAccountNamespaceProviderCollisionError } from "../codex/account-namespace-match";
 import { DEVIN_DEFAULT_API_SERVER } from "../oauth/devin/api-base";
+import { carryApiKeyBudgetUsage, recordApiKeyBudgetMigrationIntent } from "../server/api-key-budgets/runtime";
 import {
   getAuthStorePath,
   peekAuthStore,
@@ -38,23 +20,11 @@ import type { OcxConfig } from "../types";
 const FROM_ID = "devin-cli";
 const TO_ID = "devin";
 
-/**
- * One snapshot suffix covers both files: the migration is not repeatable per
- * file, and two suffixes would only say which file happened to snapshot first.
- */
+// One snapshot suffix covers both files: the migration is not repeatable per file, and two suffixes would
+// only say which file happened to snapshot first.
 const BACKUP_SUFFIX = ".pre-devin-provider-merge-v1.bak";
 
-/**
- * Immutable pre-migration snapshot, published by copy-verify-link.
- *
- * Same construction as alibaba-region-backup.ts, kept as a local copy because
- * that module's IO seam and error type are Alibaba-specific. The reasoning
- * carries over unchanged: a bare exclusive create can publish a truncated
- * file after a mid-copy crash, and an existing snapshot is reused rather than
- * compared — the earliest snapshot is the best rollback point, and demanding
- * equality would brick an install whose config legitimately changed after an
- * aborted run.
- */
+/** Immutable pre-migration snapshot, published by copy-verify-link. */
 function snapshotOnce(path: string): "absent" | "created" | "reused" {
   if (!existsSync(path)) return "absent";
   const backup = `${path}${BACKUP_SUFFIX}`;
@@ -77,32 +47,21 @@ function snapshotOnce(path: string): "absent" | "created" | "reused" {
   }
 }
 
-export function backupConfigBeforeDevinProviderMerge(configPath = getConfigPath()): "absent" | "created" | "reused" {
+function backupConfigBeforeDevinProviderMerge(configPath = getConfigPath()): "absent" | "created" | "reused" {
   return snapshotOnce(configPath);
 }
 
-export function backupAuthBeforeDevinProviderMerge(authPath = getAuthStorePath()): "absent" | "created" | "reused" {
+function backupAuthBeforeDevinProviderMerge(authPath = getAuthStorePath()): "absent" | "created" | "reused" {
   return snapshotOnce(authPath);
 }
 
-export interface DevinProviderMergeProjection {
+interface DevinProviderMergeProjection {
   config: OcxConfig;
   changed: boolean;
   warnings: string[];
 }
 
-/**
- * Move `providers["devin-cli"]` to `providers["devin"]` and re-point every
- * cross-config reference. Pure projection: the input is not mutated and the
- * caller decides whether to persist the result.
- *
- * The moved row is normalized to the canonical entry's contract in the same
- * pass — `authMode: "oauth"` and `adapter: "devin"` are the only values the
- * `devin` registry entry admits, and a `cli.devin.ai` baseUrl was the retired
- * ACP transport's identity placeholder, never a destination. This absorbs
- * what `projectDevinCliAuthMode` used to do for the registry-id row; that
- * projection keeps only the custom-named-row adapter repair.
- */
+/** Move `providers["devin-cli"]` to `providers["devin"]` and re-point every cross-config reference. */
 export function projectDevinProviderMerge(config: OcxConfig): DevinProviderMergeProjection {
   const source = config.providers?.[FROM_ID];
   if (!source) return { config, changed: false, warnings: [] };
@@ -166,7 +125,7 @@ export function projectDevinProviderMerge(config: OcxConfig): DevinProviderMerge
   };
 }
 
-export interface DevinProviderMergeStartupDeps {
+interface DevinProviderMergeStartupDeps {
   project: typeof projectDevinProviderMerge;
   /** config.json snapshot; runs only when the projection changed something. */
   backupConfig: () => void;
@@ -188,19 +147,9 @@ const DEFAULT_DEPS: DevinProviderMergeStartupDeps = {
 };
 
 /**
- * Run the merge at startup, before `reconcileOAuthProviders` in the
- * `startServer` chain.
- *
- * The config half is synchronous and fail-closed like the Alibaba migration:
- * the snapshot is taken strictly before the save, and a backup failure throws
- * rather than writing without a rollback point.
- *
- * Both destination slots are inspected before either account-bound file is
- * changed. The auth write itself is deliberately detached. `startServer` is
- * synchronous — an `await` in the boot window would suspend the composition root — and
- * `mutateStore` is async-only, so the rekey is fired after its snapshot and
- * its outcome is logged when it lands. A late concurrent conflict refuses by
- * design, and a failed rekey simply retries on the next boot.
+ * Run the merge at startup, before `reconcileOAuthProviders` in the `startServer` chain. The config
+ * half is synchronous and fail-closed like the Alibaba migration: the snapshot is taken strictly
+ * before the save, and a backup failure throws rather than writing without a rollback point.
  */
 export function runDevinProviderMergeStartupMigration(
   config: OcxConfig,
@@ -234,7 +183,9 @@ export function runDevinProviderMergeStartupMigration(
     // Snapshot both account-bound files before changing either one.
     if (hasSourceAuth) deps.backupAuth();
     deps.backupConfig();
+    recordApiKeyBudgetMigrationIntent(config, projection.config);
     deps.save(projection.config);
+    carryApiKeyBudgetUsage(config, projection.config);
     result = projection.config;
   }
 

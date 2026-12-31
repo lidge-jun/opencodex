@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { invalidateCodexModelsCache } from "../../src/codex/catalog";
-import { invalidateCodexModelsCacheWithPermit, invalidateCodexModelsCacheWithPermitOutcome } from "../../src/codex/catalog/sync";
+import { invalidateCodexModelsCacheWithPermit, invalidateCodexModelsCacheWithPermitOutcome } from "../../src/codex/catalog/retained-sync";
 import { withCatalogWriteSerialization } from "../../src/codex/catalog-write-serialization";
 import {
   collectCodexAppServerCatalogStateForRequest,
@@ -117,8 +117,6 @@ describe("invalidateCodexModelsCache write gate (#476 / #518)", () => {
     }, null, 2) + "\n");
     writeFileSync(join(codexHome, "models_cache.json"), JSON.stringify({
       models: [{
-        // gpt-daybreak-blue-latest is a KNOWN global native now (devlog 260816_.../011),
-        // so it can no longer stand in for an unknown observed id.
         slug: "gpt-future-unlisted",
         visibility: "list",
         supported_in_api: true,
@@ -173,8 +171,6 @@ describe("invalidateCodexModelsCache write gate (#476 / #518)", () => {
       clientIntegrations: { codex: false },
     }, null, 2) + "\n");
 
-    // Explicit sync/sync-cache refresh the cache for side profiles even when the
-    // Codex integration toggle is OFF; only config/history stay native.
     expect(invalidateCodexModelsCache({ allowWhenDesiredDisabled: true })).toBe(true);
     expect(existsSync(join(codexHome, "models_cache.json"))).toBe(true);
   });
@@ -187,7 +183,6 @@ describe("invalidateCodexModelsCache write gate (#476 / #518)", () => {
     expect(invalidateCodexModelsCache()).toBe(false);
     expect(existsSync(join(codexHome, "models_cache.json"))).toBe(false);
 
-    // Mirrors ocx sync-cache: only call the handler when invalidate wrote.
     if (invalidateCodexModelsCache()) {
       afterCatalogWriteHandleAppServers({
         restart: true,
@@ -237,8 +232,6 @@ describe("invalidateCodexModelsCache write gate (#476 / #518)", () => {
   });
 
   test("ocx sync --restart-codex neither warns nor restarts when catalog exists but is unreadable", async () => {
-    // Non-default catalog path that exists on disk but cannot be read or rewritten as JSON.
-    // (A directory at the catalog path: existsSync true, load/write both fail.)
     writeFileSync(join(codexHome, "config.toml"), 'model_catalog_json = "broken.json"\n', "utf8");
     mkdirSync(join(codexHome, "broken.json"));
 
@@ -256,7 +249,6 @@ describe("invalidateCodexModelsCache write gate (#476 / #518)", () => {
     const logs: string[] = [];
     let listed = 0;
 
-    // Mirrors `ocx sync --restart-codex`: only handle app-servers after a real write.
     if (syncResult.catalogWritten || syncResult.cacheSynced) {
       afterCatalogWriteHandleAppServers({
         restart: true,
@@ -282,8 +274,6 @@ describe("invalidateCodexModelsCache write gate (#476 / #518)", () => {
     writeFileSync(join(codexHome, "config.toml"), 'model_catalog_json = "broken.json"\n', "utf8");
     writeFileSync(join(codexHome, "broken.json"), "{ not-json", "utf8");
 
-    // Real sync may rematerialize bundled content over a writable malformed file; the
-    // regression target is the CLI gate using catalogWritten, not bundled recovery.
     const syncResult = await syncModelsToCodex(10100, emptyConfig, null, {
       refreshCodexModelCatalog: async () => ({
         added: 0,

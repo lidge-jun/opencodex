@@ -50,7 +50,7 @@ couverture, mais ne détecte pas toutes les dépendances indirectes. Se reposer 
 ou omettre les tests locaux ne constitue pas une exemption générale. Avant la fusion, tous les
 contrôles CI obligatoires doivent réussir sur le commit exact de la tête actuelle de la PR.
 
-Les tests Bun vivent dans des répertoires par domaine calqués sur `src/` (`tests/<domain>/`), la carte étant `scripts/test-layout/layout.json`. `tests/helpers/` contient les fixtures
+Les tests Bun vivent dans des répertoires par domaine calqués sur `src/` (`tests/<domain>/`), dont `tests/test-layout.test.ts` contient la liste. `tests/helpers/` contient les fixtures
 partagées et `tests/e2e-style/` des scénarios plus larges de parité native. Placez une régression ciblée près
 des tests existants du sous-système modifié.
 
@@ -123,20 +123,39 @@ du dépôt et des chemins sensibles du point de vue de la sécurité est déclar
 
 ## Ajout d'un fournisseur au catalogue
 
-Tous les sélecteurs de fournisseurs et les graines proviennent du registre canonique (`src/providers/registry/entries-extended.ts`) :
+Ajoutez le préréglage à la fin du tableau `providers` dans `data/providers/registry.v1.json`. Si plusieurs entrées partagent une destination, la première correspondance prévaut. Pour chaque champ, indiquez dans `requires` la capacité définie dans `data/providers/capability-map.json`. Consignez les sources primaires dans `evidence`. Exécutez `bun test tests/providers/provider-registry-data.test.ts` et vérifiez les changements d’ordre et de contenu avant de mettre à jour les empreintes attendues.
 
-```ts
+```json
 {
-  id: "my-provider",
-  label: "My Provider",
-  baseUrl: "https://api.example.com/v1",
-  adapter: "openai-chat",
-  authKind: "key",
-  dashboardUrl: "https://example.com/keys",
-  models: ["model-a", "model-b"],
-  defaultModel: "model-a",
-  noVisionModels: ["model-a"],   // text-only models → vision sidecar describes images
-},
+  "id": "my-provider",
+  "label": "My Provider",
+  "baseUrl": "https://api.example.com/v1",
+  "adapter": "openai-chat",
+  "authKind": "key",
+  "dashboardUrl": "https://example.com/keys",
+  "models": [
+    "model-a",
+    "model-b"
+  ],
+  "defaultModel": "model-a",
+  "noVisionModels": [
+    "model-a"
+  ],
+  "requires": [
+    "provider.id",
+    "provider.label",
+    "provider.baseUrl",
+    "provider.adapter",
+    "provider.authKind",
+    "provider.dashboardUrl",
+    "provider.models",
+    "provider.defaultModel",
+    "provider.noVisionModels"
+  ],
+  "evidence": [
+    "https://example.com/docs/chat"
+  ]
+}
 ```
 
 `src/providers/derive.ts` alimente cette entrée dans `ocx init`, `ocx provider`, les préréglages du tableau de bord,
@@ -161,19 +180,16 @@ de code fonctionnel. Toute pull request qui ajoute ou promeut un fournisseur doi
   interprètent un préréglage intégré comme une route entretenue, pas comme un revendeur non vérifié.
 - **Un responsable de maintenance nommé.** Indiquez qui mettra à jour le préréglage si l’URL de base,
   l’authentification ou le contrat du catalogue change, et comment une rupture sera signalée.
-- **Une date de vérification justifiable.** Enregistrez la source primaire et sa date de vérification, comme le
-  fait `lastVerified` dans `src/providers/free-directory.ts`. Une date sur une ligne non vérifiée affirme une
-  provenance que personne n’a établie.
+- **Une date de vérification justifiable.** Enregistrez la source primaire et sa date de vérification. Une
+  date sans vérification de source primaire affirme une provenance que personne n’a établie.
 
 Les contributeurs ajoutant leur propre service sont les bienvenus, et plusieurs préréglages actuels sont arrivés de cette façon.
 Déclarez votre affiliation dans la description de la pull request afin que les évaluateurs puissent la prendre
 en compte. Une affiliation n’est pas un motif de rejet et ne réduit pas non plus le niveau de preuve exigé.
 
-Lorsque les preuves sont incomplètes, l’emplacement honnête est une entrée de référence dans
-`src/providers/free-directory.ts`, et non le registre canonique. Les entrées du répertoire portent un niveau
-`verification` explicite (`official`, `primary`, `unverified`) et restent inertes : les utilisateurs peuvent
-toujours accéder au service par le flux personnalisé compatible avec OpenAI, sans qu’opencodex annonce un
-préréglage qu’il ne peut garantir. Promouvez l’entrée dans le registre lorsque toutes les preuves ci-dessus existent.
+Lorsque les preuves sont incomplètes, gardez le fournisseur hors du registre canonique jusqu’à ce que toutes
+les preuves ci-dessus existent : les utilisateurs peuvent toujours accéder au service par le flux personnalisé
+compatible avec OpenAI, sans qu’opencodex annonce un préréglage qu’il ne peut garantir.
 
 ## Ajout d'un adaptateur
 

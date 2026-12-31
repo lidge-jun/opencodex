@@ -39,9 +39,10 @@ function quoteWindowsArg(value) {
   return '"' + value.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\*)$/, "$1$1") + '"';
 }
 
-export async function runNpmInstall(invocation, { env = process.env, timeoutMs = WINDOWS_NPM_INSTALL_TIMEOUT_MS, authorizeMutation = () => false, markerPath } = {}) {
+export async function runNpmInstall(invocation, { env = process.env, cwd, timeoutMs = WINDOWS_NPM_INSTALL_TIMEOUT_MS, authorizeMutation = () => false, markerPath } = {}) {
   invocation = materializeMutationData(invocation);
   env = materializeMutationData(env);
+  cwd = materializeMutationData(cwd);
   if (!invocation) return { status: 1, processTreeExited: true, error: { code: "ENOENT", message: "npm invocation unavailable" } };
   const seams = windowsSupervisorSeamsForTests;
   if ((seams?.platform ?? process.platform) === "win32") {
@@ -122,7 +123,7 @@ export async function runNpmInstall(invocation, { env = process.env, timeoutMs =
       }
       const args = invocation.options?.windowsVerbatimArguments ? invocation.args.join(" ") : invocation.args.map(quoteWindowsArg).join(" ");
       child.stdin.end(JSON.stringify({ file: invocation.file, commandLine: quoteWindowsArg(invocation.file) + " " + args,
-        cwd: process.cwd(), timeoutMs, joinMs: JOIN_MS }));
+        cwd: cwd ?? process.cwd(), timeoutMs, joinMs: JOIN_MS }));
     });
   }
 

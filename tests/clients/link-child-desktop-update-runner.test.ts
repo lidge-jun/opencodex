@@ -7,7 +7,6 @@ import type { LinkPeerEntry } from "../../src/link/peer-report";
 import { SshRunnerError, type SshRunResult } from "../../src/link/ssh-runner";
 import type { LinkRecord } from "../../src/link/store";
 
-// #9395: a macOS Desktop Child updated from its Home through the Child's own pinned ocx update --desktop.
 const LINK = "lnk_0123456789abcdef";
 const TOKEN = "AbCdEfGhIjKlMnOpQrStUvWxYz012345_-";
 const HOME = "2.100.0";

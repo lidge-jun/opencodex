@@ -1,9 +1,3 @@
-/**
- * The web-search sidecar is a rotation site of its own, and it reaches Anthropic through the
- * shared 429 hook rather than the main response loop. A pool that is switched off must still
- * recover there: `anthropicAccountPool.enabled: false` declines PROACTIVE routing, not the
- * reactive retry that runs only after upstream has already refused the request.
- */
 import { afterAll, afterEach, beforeAll, beforeEach, expect, mock, spyOn, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -209,7 +203,9 @@ test.each([[2, false], [6, false], [8, false], [6, true]] as const)("Anthropic s
               status: 429,
               headers: {
                 "retry-after": "30",
-                "anthropic-ratelimit-unified-5h-status": "rejected",
+                ...(count === 8
+                  ? { "anthropic-ratelimit-unified-status": "rejected" }
+                  : { "anthropic-ratelimit-unified-5h-status": "rejected" }),
                 "anthropic-ratelimit-unified-5h-utilization": "1",
                 "anthropic-ratelimit-unified-7d-utilization": "0.61",
               },

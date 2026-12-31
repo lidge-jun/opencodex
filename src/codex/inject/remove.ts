@@ -6,6 +6,7 @@ import type { LockHandle } from "../config-write-lock";
 import {
   REALTIME_WS_BASE_URL_KEY,
   hasInjectedOpenaiBaseUrl,
+  preserveAdvisorTableEol,
   rootTomlString,
   stripJournaledOpenaiBaseUrl,
 } from "../injected-marker";
@@ -19,6 +20,7 @@ import {
 } from "../journal";
 import { CODEX_CONFIG_PATH, CODEX_PROFILE_PATH } from "../paths";
 import { getCodexHome } from "../paths";
+import { readBoundedCodexConfig } from "./bounded-config-reader";
 import { codexHomeIsAbsent } from "../codex-home-owner";
 import { transformManagedSubagentDefaults, type WrittenSubagentDefaults } from "../subagent-defaults";
 import {
@@ -34,22 +36,12 @@ import {
 import { appendOcxProviderTableBlock, extractOcxProviderTableBlock, hasOcxProviderTable, removeOcxSection } from "./provider-table";
 export { appendOcxProviderTableBlock, extractOcxProviderTableBlock, hasOcxProviderTable, removeOcxSection } from "./provider-table";
 
-/** Read the provider table straight off disk, before anything has transformed it. */
 export function readOcxProviderTableBlock(): string | null {
   if (!existsSync(CODEX_CONFIG_PATH)) return null;
   return extractOcxProviderTableBlock(applyEol(readFileSync(CODEX_CONFIG_PATH, "utf-8"), "\n"));
 }
 
-/**
- * Re-attach a captured provider table after an exact journal restore.
- *
- * This is the one place retention needs a second write, because the journal replays whole
- * pre-injection bytes rather than transforming the current file. The intermediate state is
- * the safe one: the journal's config is the user's own, so it carries no
- * `model_provider = "opencodex"` for a missing table to strand. A crash between the two
- * writes leaves a fully native config, which is the direction this whole change is trying
- * to reach anyway.
- */
+/** Re-attach a captured provider table after an exact journal restore. */
 export function retainOcxProviderTableOnDisk(block: string, heldConfigWriteLock?: LockHandle): string[] | null {
   // The read, the append, and the rename are one section under the shared
   // write lock; an unlocked read+rename here could discard a concurrent
@@ -61,7 +53,9 @@ export function retainOcxProviderTableOnDisk(block: string, heldConfigWriteLock?
     const eol = dominantEol(rawContent);
     const content = applyEol(rawContent, "\n");
     const next = appendOcxProviderTableBlock(content, block);
-    if (next !== content) publishCodexConfigIfUnchanged(held, "retain", rawContent, applyEol(next, eol));
+    if (next !== content) {
+      publishCodexConfigIfUnchanged(held, "retain", rawContent, preserveAdvisorTableEol(applyEol(next, eol), rawContent));
+    }
     return block.replace(/\n+$/, "").split("\n");
   });
   if (!locked.ok) throw new ConfigWriteLockRefusal(locked);
@@ -99,9 +93,6 @@ function stripOpencodexConfigResult(
   let out = content;
   const hadRootOcxProvider =
     hasRootOcxProvider(out);
-  // #1798: marker adjacency is FORMATTING evidence, and a Codex app rewrite keeps values
-  // while dropping comments. Fall back to VALUE evidence -- the exact URL we recorded
-  // writing, any injection under this journal -- so an app-rewritten config is still recognized as ours.
   const rootBaseUrl = rootTomlString(out, "openai_base_url");
   const hadInjectedBaseUrl = hasInjectedOpenaiBaseUrl(out) || (rootBaseUrl !== null && journaledBaseUrls.includes(rootBaseUrl));
   out = stripInjectedOpenaiBaseUrl(out); // before removeOcxSection — it keys on the marker line too
@@ -155,22 +146,7 @@ function hasOpencodexRouting(content: string): boolean {
   );
 }
 
-/**
- * What the caller already decided about conversation history before calling.
- *
- * - `refuse-on-any` — nothing was decided, so re-derive and refuse on any refusal reason.
- *   This is the default, and it is what a direct caller gets.
- * - `stand-down-retain` — a stand-down was accepted and `[model_providers.opencodex]` must
- *   survive, because the rows this home tagged `opencodex` stay tagged and resolve only
- *   through that table. Those conversations still open; their requests fail against a
- *   stopped proxy, which is an ordinary connection error.
- * - `stand-down-remove` — a stand-down was accepted and the user explicitly asked for the
- *   table to go too, accepting that those conversations stop opening.
- *
- * One option rather than two booleans: retention and the refusal are the same decision seen
- * from two sides, and splitting them is how the explicit-removal path ended up refused by a
- * preflight its caller had already answered.
- */
+/** What the caller already decided about conversation history before calling. */
 export type RemoveCodexConfigHistoryDisposition =
   | "refuse-on-any"
   | "stand-down-retain"
@@ -179,7 +155,6 @@ export type RemoveCodexConfigHistoryDisposition =
 export interface RemoveCodexConfigOptions {
   preserveProfile?: boolean;
   historyDisposition?: RemoveCodexConfigHistoryDisposition;
-  /** Run under a config write lock this process already holds (restore's single section). */
   heldConfigWriteLock?: LockHandle;
 }
 
@@ -191,6 +166,12 @@ export interface RemoveCodexConfigResult {
   retainedProviderTable?: string[];
 }
 
+const KEPT_PROFILE = {
+  removed: "",
+  not_generated: " Kept opencodex.config.toml because it holds content OpenCodex did not generate. Delete it yourself if you no longer need it.",
+  changed: " Kept opencodex.config.toml because it changed during the restore. Delete it yourself if you no longer need it.",
+};
+
 export function removeCodexConfig(
   options: RemoveCodexConfigOptions = {},
 ): RemoveCodexConfigResult {
@@ -200,16 +181,17 @@ export function removeCodexConfig(
   };
   const historyDisposition = options.historyDisposition ?? "refuse-on-any";
   const historyError = preflightCodexHistoryInjection(false, false);
-  // The preflight answers "may I rewrite conversation history?". Routing removal is a
-  // different question, and treating one answer as both is what left `ocx uninstall`
-  // pointing a live config at a port it had just removed (#4812). Only the stand-down
-  // reason is separable; every other reason still means something is wrong with the
-  // history state itself, and those keep the hard refusal even for a caller that decided.
   if (historyError && !(historyDisposition !== "refuse-on-any" && historyError === HISTORY_RELABEL_STANDS_DOWN)) {
     return { success: false, message: `Codex configuration preserved: ${historyError}. Native writer coordination is required.` };
   }
   const locked = withConfigWriteLockHeld(CODEX_CONFIG_PATH, options.heldConfigWriteLock, held => {
   beginCodexWriteSection(held);
+  // No journal says whose the profile is, so its content decides (profile-ownership.ts).
+  let profile: string | null = null;
+  let keptProfile = "";
+  const removeProfile = () => {
+    if (!options.preserveProfile && existsSync(CODEX_PROFILE_PATH)) keptProfile = KEPT_PROFILE[removeCodexProfileEntry(held, profile)];
+  };
   if (!options.preserveProfile) {
     try {
       if (lstatSync(CODEX_PROFILE_PATH).isSymbolicLink()) {
@@ -218,13 +200,17 @@ export function removeCodexConfig(
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
+    // Asked before config.toml changes, so a refusal leaves both as they are.
+    try { profile = readBoundedCodexConfig(CODEX_PROFILE_PATH); }
+    catch {
+      return { success: false, message: "Codex profile opencodex.config.toml could not be read safely, so OpenCodex cannot tell whether it generated it. Configuration and recovery evidence were preserved. Move that file away and retry." };
+    }
   }
   if (!existsSync(CODEX_CONFIG_PATH)) {
-    if (!options.preserveProfile && existsSync(CODEX_PROFILE_PATH))
-      removeCodexProfileEntry(held);
+    removeProfile();
     return {
       success: true,
-      message: `Codex config not found; no native restore was needed${options.preserveProfile ? "." : ", and the opencodex profile was removed if present."}`,
+      message: `Codex config not found; no native restore was needed${options.preserveProfile || keptProfile ? "." : ", and the opencodex profile was removed if present."}${keptProfile}`,
     };
   }
   const preimage = readFileSync(CODEX_CONFIG_PATH);
@@ -236,21 +222,20 @@ export function removeCodexConfig(
   const content = applyEol(rawContent, "\n");
   const { had, stripped, retainedBlock, finalContent } = planCodexConfigRemoval(content, historyDisposition);
   if (had || finalContent !== content) {
-    publishCodexConfigIfUnchanged(held, "remove", rawContent, applyEol(finalContent, eol));
+    publishCodexConfigIfUnchanged(held, "remove", rawContent, preserveAdvisorTableEol(applyEol(finalContent, eol), rawContent));
   }
-  if (!options.preserveProfile && existsSync(CODEX_PROFILE_PATH))
-    removeCodexProfileEntry(held);
+  removeProfile();
   const retainedNote = retainedBlock === null
     ? ""
     : " Kept [model_providers.opencodex] so conversations already tagged opencodex still open;"
       + " remove it with 'ocx restore --remove-codex-provider-table' (those conversations stop opening).";
   const removedMessage = had
-    ? `Removed opencodex routing from Codex config${options.preserveProfile ? "." : " + profile."}${retainedNote}`
-    : "opencodex not present in Codex config.";
+    ? `Removed opencodex routing from Codex config${options.preserveProfile || keptProfile ? "." : " + profile."}${retainedNote}${keptProfile}`
+    : `opencodex not present in Codex config.${keptProfile}`;
   if (stripped.managedDefaultsError) {
     const routingMessage = had
       ? removedMessage
-      : "No opencodex routing was present in Codex config.";
+      : `No opencodex routing was present in Codex config.${keptProfile}`;
     return {
       success: false,
       message:
@@ -276,10 +261,6 @@ interface CodexConfigRemovalPlan {
   finalContent: string;
 }
 
-/**
- * The removal transform for one LF-normalized config.toml text. Shared by the write path below
- * and by the read-only Connections restore preview, so the preview shows what restore writes.
- */
 function planCodexConfigRemoval(
   content: string,
   historyDisposition: RemoveCodexConfigHistoryDisposition,
@@ -317,10 +298,6 @@ function planCodexConfigRemoval(
   return { had, stripped, retainedBlock, finalContent };
 }
 
-/**
- * Read-only: the config.toml text `removeCodexConfig` would publish for `rawContent`, or the
- * managed-defaults error that makes it fail. No lock, no write.
- */
 export function previewRemovedCodexConfig(
   rawContent: string,
   historyDisposition: RemoveCodexConfigHistoryDisposition,
@@ -330,7 +307,7 @@ export function previewRemovedCodexConfig(
   const plan = planCodexConfigRemoval(content, historyDisposition);
   const published = plan.had || plan.finalContent !== content;
   return {
-    content: published ? applyEol(plan.finalContent, eol) : rawContent,
+    content: published ? preserveAdvisorTableEol(applyEol(plan.finalContent, eol), rawContent) : rawContent,
     managedDefaultsError: plan.stripped.managedDefaultsError,
   };
 }

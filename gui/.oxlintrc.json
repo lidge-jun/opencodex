@@ -15,7 +15,6 @@
   },
   "ignorePatterns": [
     "dist",
-    "classic/**",
     "src/i18n/**",
     "**/*.test.ts",
     "**/*.test.tsx",
@@ -146,7 +145,7 @@
     },
     {
       "files": [
-        "src/provider-workspace-data.ts"
+        "src/provider-workspace/**/*.ts"
       ],
       "rules": {
         "local-i18n/no-hardcoded-data-copy": "error"

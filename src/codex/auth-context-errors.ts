@@ -8,6 +8,7 @@ import {
   CodexCredentialRefreshBusyError,
   CodexCredentialRefreshLockTimeoutError,
   CodexCredentialRefreshStaleError,
+  TokenRefreshError,
 } from "./account-store";
 import { poolCreditRecoveryRetryAt } from "./pool-credit-policy";
 import { nextQuotaQueryDelay } from "./quota-query-backoff";
@@ -35,12 +36,20 @@ export class CodexAuthContextError extends Error {
   }
 }
 
+/** A local first-placement refusal, before any upstream send. */
+type CodexPoolPlacementFailure = "health" | "quota" | "policy" | "credential";
+
 export class CodexPoolAuthenticationError extends Error {
   readonly quarantinedMain: boolean;
-  constructor(message = "OpenAI account pool has no usable account credential", options?: { quarantinedMain?: boolean }) {
+  readonly placement?: CodexPoolPlacementFailure;
+  constructor(message = "OpenAI account pool has no usable account credential", options?: {
+    quarantinedMain?: boolean;
+    placement?: CodexPoolPlacementFailure;
+  }) {
     super(message);
     this.name = "CodexPoolAuthenticationError";
     this.quarantinedMain = options?.quarantinedMain === true;
+    this.placement = options?.placement;
   }
 }
 
@@ -68,16 +77,7 @@ export const CODEX_MAIN_PROFILE_MAINTENANCE_MESSAGE =
   "OpenCodex local native-main profile maintenance is active; retry this request";
 
 export class CodexMainProfileDrainingError extends Error {
-  /**
-   * Which startup-gate state fenced this request, when one did. Undefined means the
-   * fence came from somewhere other than the startup gate — the turn-drain claim race
-   * throws this same error while the gate reads `ready`, and inventing a reason there
-   * would point the next report at a gate that never closed.
-   *
-   * Captured here rather than at the throw sites because this is the last moment it is
-   * both in scope and still true: every catch site has already lost it, and re-reading
-   * the gate later can observe a recovery that completed in between (#2108).
-   */
+  /** Which startup-gate state fenced this request, when one did. */
   readonly reason?: NativeMainStartupBlockReason;
 
   constructor() {
@@ -90,18 +90,8 @@ export class CodexMainProfileDrainingError extends Error {
   }
 }
 
-/**
- * #2108: a reboot could leave this fence closed until `ocx restart`, and the report was
- * unactionable because the settled reason was never written anywhere. It cannot ride the
- * message (claude-messages.ts matches that string exactly to keep the fence a 503 rather
- * than an Anthropic 529) and it cannot ride a header (/api/logs reads only error.message
- * from the body, and the Claude surface rebuilds its response headers from scratch), so
- * stdout is the one surface that covers every path this fence fires on.
- *
- * Deduped per distinct reason: the original report shows three 503s in eleven seconds and
- * a real client retries harder than that, so a per-request line would bury the signal.
- * Only the reason is emitted; the snapshot's homeId is derived from a profile directory.
- */
+// A reboot could leave this fence closed until `ocx restart`, and the report was unactionable
+// because the settled reason was never written anywhere.
 const reportedFenceReasons = new Set<NativeMainStartupBlockReason>();
 
 function reportNativeMainFenceReason(reason: NativeMainStartupBlockReason): void {
@@ -112,15 +102,7 @@ function reportNativeMainFenceReason(reason: NativeMainStartupBlockReason): void
   );
 }
 
-/**
- * Test-only reset for the dedup set above.
- *
- * The dedup is process-lifetime module state, so it is order-sensitive across test files
- * sharing one Bun process: whichever file constructs this error first consumes the one-shot
- * warn, and a later file asserting on it would see nothing and pass vacuously. Any test that
- * asserts on the warn must call this first — an `afterEach` in the asserting file is not
- * enough on its own, because the consuming file may not be the asserting one.
- */
+/** Test-only reset for the dedup set above. */
 export function __resetNativeMainFenceReasonLog(): void {
   reportedFenceReasons.clear();
 }
@@ -223,7 +205,6 @@ export class CodexReserveUnavailableError extends CodexAccountCooldownError {
   }
 }
 
-/** A local unsupported-helper refusal; retain Reserve policy error mapping on delayed sends. */
 export class CodexReserveHelperUnsupportedError extends CodexReserveUnavailableError {
   constructor() {
     super();
@@ -232,29 +213,9 @@ export class CodexReserveHelperUnsupportedError extends CodexReserveUnavailableE
   }
 }
 
-/**
- * Every account bound to this conversation is held after upstream failures, the recovery
- * budget for this window is spent, and there is no detour left -- so this request is refused
- * BEFORE any upstream I/O (#4701).
- *
- * This is not a quota cooldown, and the message below says so. It subclasses
- * {@link CodexAccountCooldownError} for one reason: the deadline-carrying refusal has exactly
- * one representation in this codebase, and roughly a dozen transports already map it to a 429
- * with `Retry-After` and treat it as an expected terminal answer rather than a credential
- * fault. Introducing a parallel type would mean either re-deriving that handling in every one
- * of them or silently falling through to a 500 in the ones that were missed.
- *
- * What must NOT be inherited is the quota wording -- "cooling down", `ocx account
- * clear-cooldown` -- because none of it describes a 5xx hold and following it would do
- * nothing. {@link cooldownErrorMessage} therefore returns this class's own message verbatim,
- * the same escape hatch {@link CodexMainAccountHardLockError} and
- * {@link CodexReserveUnavailableError} already use.
- *
- * `cooldownUntil` carries the limiter's own change point, which is strictly in the future:
- * either the moment the held account may next be probed or the moment the recovery window
- * moves, whichever is later. A refusal that answered `now` would busy-loop the caller into
- * the same load it just declined.
- */
+// Every account bound to this conversation is held after upstream failures, the recovery budget for
+// this window is spent, and there is no detour left -- so this request is refused BEFORE any
+// upstream I/O.
 export class CodexRecoveryWithheldError extends CodexAccountCooldownError {
   /** The sibling still remembered for this thread, when one exists but is itself unusable. */
   readonly detourAccountId?: string;
@@ -280,12 +241,6 @@ export function cooldownAccountLabel(accountId: string): string {
   return accountId === MAIN_CODEX_ACCOUNT_ID ? "main" : maskAccountId(accountId) ?? "account-…????";
 }
 
-/**
- * Actionable message for a cooled-down account: until when, why, and how to escape.
- * Shared by every transport so the WebSocket surface (Codex Desktop) says the same thing
- * as HTTP. The bare "cooling down" string left users with no route but commenting out the
- * injected `openai_base_url` in config.toml.
- */
 export function cooldownErrorMessage(err: CodexAccountCooldownError, accountSelector?: string): string {
   if (err instanceof CodexMainAccountHardLockError) return formatMainHardLockMessage(err.details, Date.now());
     // A credits-off refusal is a configuration policy, not a cooldown: clearing a cooldown
@@ -320,9 +275,6 @@ export function cooldownErrorResponse(
   accountSelector?: string,
 ): Response {
   if (err instanceof CodexMainAccountHardLockError) {
-    // A local policy refusal with a known horizon, not a transient throttle (#7046): Codex keeps
-    // a Goal active and sleeps through `rate_limit_exceeded` for the whole Retry-After, but
-    // stops on `usage_limit_reached` and shows the reset. The guard itself is unchanged.
     const retryAt = mainHardLockRetryAt(err, now);
     return markProxyError(formatUsageLimitReachedResponse(cooldownErrorMessage(err, accountSelector), retryAt,
       retryAt === null ? 60 : Math.max(1, Math.ceil((retryAt - now) / 1000))), "hard_lock", "usage_limit_reached");
@@ -356,6 +308,7 @@ export function shouldMarkAccountNeedsReauthForCodexAuthFailure(cause: unknown):
     && !(cause instanceof CodexCredentialRefreshLockTimeoutError)
     && !(cause instanceof CodexCredentialRefreshBusyError)
     && !(cause instanceof CodexCredentialRefreshStaleError)
+    && !(cause instanceof TokenRefreshError && cause.reason === "unknown")
     && !(cause instanceof MainAuthJsonChangedDuringRefreshError)
     && !(cause instanceof MainAccountTokenRefreshError)
     && !(cause instanceof NativeProfileError && cause.retryable)

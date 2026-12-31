@@ -12,10 +12,11 @@
 import {
   DESKTOP_ACQUIRE_LIMITS,
   DESKTOP_REDIRECT_HOSTS,
+  DESKTOP_RELEASE_INDEX_URL,
   DESKTOP_RELEASE_PATH_PREFIX,
 } from "./trust";
 
-export type DesktopAcquireErrorCode =
+type DesktopAcquireErrorCode =
   | "url_refused"
   | "redirect_refused"
   | "too_many_redirects"
@@ -28,7 +29,7 @@ export type DesktopAcquireErrorCode =
   | "transport";
 
 export class DesktopAcquireError extends Error {
-  constructor(readonly code: DesktopAcquireErrorCode, readonly retryable: boolean, message: string) {
+  constructor(readonly code: DesktopAcquireErrorCode, readonly retryable: boolean, message: string, readonly status?: number) {
     super(message);
     this.name = "DesktopAcquireError";
   }
@@ -42,7 +43,7 @@ export interface AcquireResponse {
   cancel?: () => void;
 }
 
-export interface AcquireTransport {
+interface AcquireTransport {
   request(url: string, signal: AbortSignal): Promise<AcquireResponse>;
 }
 
@@ -51,7 +52,7 @@ export interface AcquireTimers {
   schedule(ms: number, fire: () => void): () => void;
 }
 
-export interface AcquireLimits {
+interface AcquireLimits {
   maxBytes: number;
   maxRedirects?: number;
   connectMs?: number;
@@ -64,11 +65,12 @@ const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 /**
  * Admit one hop. The first request must name the exact release source on github.com; a redirect
  * may move to a listed asset host, and a redirect back to github.com stays inside the same
- * repository's releases.
+ * repository's releases. The release index is admitted as a first request only.
  */
 export function admitAcquireUrl(raw: string, initial: boolean): URL {
   let url: URL;
   try { url = new URL(raw); } catch { throw new DesktopAcquireError(initial ? "url_refused" : "redirect_refused", false, "not an absolute URL"); }
+  if (initial && raw === DESKTOP_RELEASE_INDEX_URL) return url;
   const code = initial ? "url_refused" : "redirect_refused";
   if (url.protocol !== "https:") throw new DesktopAcquireError(code, false, `${url.protocol} is not https`);
   if (url.username || url.password) throw new DesktopAcquireError(code, false, "a URL with credentials is refused");
@@ -134,7 +136,7 @@ export async function acquireBounded(
       if (response.status !== 200) {
         response.cancel?.();
         const retryable = response.status === 429 || response.status >= 500;
-        throw new DesktopAcquireError("http_status", retryable, `the release source answered HTTP ${response.status}`);
+        throw new DesktopAcquireError("http_status", retryable, `the release source answered HTTP ${response.status}`, response.status);
       }
       // A transfer encoding changes what Content-Length counts, so only an identity body binds it.
       const declaredRaw = response.headers.get("content-encoding") ? null : response.headers.get("content-length");

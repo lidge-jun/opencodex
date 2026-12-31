@@ -1,0 +1,42 @@
+{
+  "v": 1,
+  "id": "pool.quota.parse_unknown_window",
+  "kernel": "quota.parse_usage_output",
+  "origin": {
+    "kind": "contract",
+    "refs": [
+      "src/lib/ocx-wasm-bridge.ts#parseAntigravityUsageOutput",
+      "src/adapters/agy-acp/usage.ts#parseAgyUsageGroups"
+    ],
+    "license": "MIT"
+  },
+  "now": "2026-12-27T00:00:00Z",
+  "random": [],
+  "input": {
+    "source": "agy_usage_json",
+    "stdout": "{\"status\":\"SUCCESS\",\"num_turns\":0,\"command\":{\"name\":\"usage\",\"data\":{\"groups\":[{\"name\":\"Gemini Models\",\"buckets\":[{\"id\":\"gemini-daily\",\"window\":\"daily\",\"remaining_fraction\":0.5},{\"id\":\"gemini-5h\",\"window\":\"5h\",\"remaining_fraction\":0.75}]}]}}}"
+  },
+  "expect": {
+    "ok": true,
+    "data": {
+      "groups": [
+        {
+          "family": "gemini",
+          "name": "Gemini Models",
+          "buckets": [
+            {
+              "id": "gemini-daily",
+              "window": "other",
+              "remainingFraction": 0.5
+            },
+            {
+              "id": "gemini-5h",
+              "window": "five_hour",
+              "remainingFraction": 0.75
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

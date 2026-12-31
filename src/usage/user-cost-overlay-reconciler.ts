@@ -1,26 +1,8 @@
-/**
- * Cross-process reconciliation for user cost overlays.
- *
- * `refreshUserCostOverlays` is process-local by design: `ocx config set`
- * executes `saveConfig()` in the CLI process, and a direct `config.json` edit
- * runs no in-process code at all. A running proxy therefore keeps its previous
- * `activeUserCostOverlays()`/version until restart or another in-process
- * refresh.
- *
- * This module gives the long-lived server a lightweight stat-based poller:
- * when `config.json` changes on disk, it re-reads the persisted config, mirrors
- * the disk `modelCosts` rows into the live provider rows (so a later in-process
- * save cannot erase the external edit), and refreshes the overlay registry so
- * Logs/Usage estimates follow the edit without a restart.
- *
- * The reconciler is owner-scoped: every `startServer` acquires its own lease
- * (with its own live config), and the shared timer is torn down only when the
- * LAST owner stops. This mirrors `acquireServerBackgroundLifecycle` so stopping
- * one of several servers cannot kill reconciliation for the others.
- */
+/** Cross-process reconciliation for user cost overlays. */
 import { statSync } from "node:fs";
 
 import { getConfigPath, readConfigDiagnostics } from "../config";
+import { rebaseAdoptedProvider } from "../config/live-reconcile";
 import type { OcxConfig, OcxProviderConfig } from "../types";
 import { refreshConfigDerivedRegistries } from "../config/derived-registries";
 import {
@@ -70,12 +52,7 @@ function liveConfigsForPreservation(extra?: OcxConfig | null): OcxConfig[] {
   return liveConfigs;
 }
 
-/**
- * Mirror disk `modelCosts` rows into provider rows the live config already
- * knows. Providers added by the external edit are left out of the live config
- * (they would change the routing surface); their overlays still become active
- * because the registry below is refreshed from the disk config.
- */
+/** Mirror disk `modelCosts` rows into provider rows the live config already knows. */
 function adoptDiskModelCosts(live: OcxConfig, disk: OcxConfig): void {
   if (!live.providers || !disk.providers) return;
   for (const [name, diskProvider] of Object.entries(disk.providers)) {
@@ -86,20 +63,11 @@ function adoptDiskModelCosts(live: OcxConfig, disk: OcxConfig): void {
     } else {
       liveProvider.modelCosts = structuredClone(diskProvider.modelCosts);
     }
+    rebaseAdoptedProvider(live, name, "modelCosts");
   }
 }
 
-/**
- * Remember provider rows present on disk that at least one live routing
- * config does NOT own. They stay out of the live configs that lack them
- * (adding them would change the routing surface), but
- * `persistConfigUnlocked` merges them back at serialization so ANY owner's
- * unrelated save preserves a provider row that another active owner owns.
- *
- * A row is preserved when it is missing from at least one live config: the
- * writer that lacks it would otherwise erase it. Rows every live config owns
- * need no protection because every writer carries them from its own config.
- */
+/** Remember provider rows present on disk that at least one live routing config does NOT own. */
 function rememberDiskOnlyProviders(liveConfigs: readonly OcxConfig[], disk: OcxConfig): void {
   const preserved: Record<string, OcxProviderConfig> = {};
   if (disk.providers && liveConfigs.length > 0) {
@@ -115,16 +83,8 @@ function rememberDiskOnlyProviders(liveConfigs: readonly OcxConfig[], disk: OcxC
   for (const live of liveConfigs) refreshPreservedProviderOwner(live, disk);
 }
 
-/**
- * Re-read the persisted config and recompute the disk-only provider
- * preservation registry against the CURRENT owner set. Used when an owner
- * stops but others remain: a newer owner may have owned a provider that an
- * older owner still treats as disk-only, and the registry must reflect the
- * remaining owners rather than the stale pre-stop snapshot.
- *
- * A missing or transiently invalid file leaves the registry untouched so a
- * bad write cannot erase preservation state.
- */
+// Re-read the persisted config and recompute the disk-only provider preservation registry against the
+// CURRENT owner set.
 function recomputePreservedDiskOnlyProviders(): void {
   const diagnostics = readConfigDiagnostics();
   if (diagnostics.source !== "file") return;
@@ -138,12 +98,7 @@ function recomputePreservedDiskOnlyProviders(): void {
   }
 }
 
-/**
- * Re-read the persisted config and make external overlay edits live.
- *
- * Returns `false` (and leaves the registry untouched) when the file is missing
- * or invalid, so a transient bad write cannot wipe display-only prices.
- */
+/** Re-read the persisted config and make external overlay edits live. */
 export function reconcileUserCostOverlaysFromDisk(liveConfig?: OcxConfig | null): boolean {
   const diagnostics = readConfigDiagnostics();
   if (diagnostics.source !== "file") return false;
@@ -155,10 +110,8 @@ export function reconcileUserCostOverlaysFromDisk(liveConfig?: OcxConfig | null)
     // a provider absent from an older live projection.
     rememberDiskOnlyProviders(liveConfigsForPreservation(liveConfig), disk);
   } else {
-    // No live routing config was supplied: mirror the owners path so a stale
-    // preservation registry cannot resurrect externally deleted providers on
-    // the next saveConfig. Registered owners still protect disk-only rows;
-    // without any, preservation is cleared.
+    // No live routing config was supplied: mirror the owners path so a stale preservation registry cannot
+    // resurrect externally deleted providers on the next saveConfig.
     const liveConfigs = liveConfigsForPreservation();
     if (liveConfigs.length > 0) {
       for (const live of liveConfigs) adoptDiskModelCosts(live, disk);
@@ -207,13 +160,7 @@ function effectiveIntervalMs(): number {
   return min === Number.POSITIVE_INFINITY ? USER_COST_OVERLAY_RECONCILE_INTERVAL_MS : min;
 }
 
-/**
- * Keep the shared timer on the effective minimum cadence across owners. A
- * later owner may request a smaller interval, which restarts the timer; when
- * an owner stops, the cadence relaxes back up to the smallest still-active
- * owner's request. The timer therefore never outlives or ignores an owner's
- * faster polling need, and never polls faster than the active set requires.
- */
+/** Keep the shared timer on the effective minimum cadence across owners. */
 function syncReconcileTimer(): void {
   const intervalMs = effectiveIntervalMs();
   if (reconcileTimer && reconcileTimerMs === intervalMs) return;
@@ -239,11 +186,6 @@ function syncReconcileTimer(): void {
   reconcileTimerMs = intervalMs;
 }
 
-/**
- * Start the stat-based reconciler. Each call registers an owner lease; the
- * shared timer starts with the first owner and stops when the last owner's
- * `stop()` releases it.
- */
 export function startUserCostOverlayReconciler(
   options: { intervalMs?: number; liveConfig?: OcxConfig | null } = {},
 ): { stop(): void } {
@@ -271,10 +213,7 @@ export function startUserCostOverlayReconciler(
         return;
       }
       syncReconcileTimer();
-      // Other owners remain: recompute preservation against their live
-      // configs. A newer owner may have owned providers that an older owner
-      // still sees as disk-only; without this recompute the older owner's next
-      // unrelated save could erase them.
+      // Other owners remain: recompute preservation against their live configs.
       try {
         recomputePreservedDiskOnlyProviders();
       } catch {
@@ -284,13 +223,7 @@ export function startUserCostOverlayReconciler(
   };
 }
 
-/**
- * Process-wide stop: releases EVERY owner's lease and the shared timer.
- * Intended for tests and full process teardown. A per-server shutdown must
- * call its own owner-scoped `stop()` handle instead — this function would
- * otherwise tear down reconciliation (and disk-only preservation) for every
- * other server still running in the same process.
- */
+/** Process-wide stop: releases EVERY owner's lease and the shared timer. */
 export function stopUserCostOverlayReconciler(): void {
   for (const config of owners.values()) {
     if (config) unregisterPreservedProviderOwner(config);

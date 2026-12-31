@@ -54,22 +54,17 @@ export function localControlSocketWanted(config: Pick<OcxConfig, "hostname">): b
   return localControlSocketSupported() && !isLoopbackHostname(config.hostname ?? "127.0.0.1");
 }
 
-export interface LocalControlStartContext<T> {
+interface LocalControlStartContext<T> {
   config: OcxConfig;
   publicPort: number;
   dispatch: (req: Request, server: Server<T>) => Promise<Response>;
   configDir?: string;
 }
 
-export interface LocalControlListener<T> {
+interface LocalControlListener<T> {
   ownsListener(server: Server<T>): boolean;
   socketPath(): string | null;
   start(ctx: LocalControlStartContext<T>): void;
-  /**
-   * Synchronous teardown for a startup that failed after this listener started. `startServer` is
-   * synchronous, so the ownership record has to go before the startup error propagates; an
-   * awaited `stop()` would leave a live lease nobody serves.
-   */
   abort(): void;
   stop(): Promise<void>;
 }
@@ -83,10 +78,6 @@ function preparePrivateDir(dir: string): void {
     try { mkdirSync(dir); } catch (error) { if (!isCode(error, "EEXIST")) throw error; created = false; }
     // Refuse a pre-existing junction or other reparse point before any ACL operation can follow it.
     if (!windowsPlainDirectory(dir)) throw new Error("socket directory is not a plain directory");
-    // A run directory that already existed without private permissions may hold a socket and lease
-    // someone else planted while it was open. Hardening it would make those entries look trusted to
-    // the client, which checks only the directory's current permissions, so refuse instead and leave
-    // it loose: the client then refuses it too. No released runtime creates this directory loose.
     if (!created && !isPrivateSocketDir(dir)) {
       throw new Error("socket directory already existed without private permissions; remove it to enable the control socket");
     }
@@ -336,7 +327,6 @@ function acquireLease(leasePath: string, token: string, publish: () => void, rol
   return { kind: "contended" };
 }
 
-/** The record and the paths one runtime published, kept until the release actually succeeds. */
 interface OwnedSocket {
   leasePath: string;
   token: string;
@@ -350,10 +340,6 @@ type ReleaseOutcome =
   | { kind: "contended" }
   | { kind: "failed"; error: unknown };
 
-/**
- * A stop that could not give the port back. The record stays on the listener, so a later stop()
- * or start() retries it; this error is how the caller learns the socket may still be live.
- */
 export class LocalControlReleaseError extends Error {
   readonly code = "LOCAL_CONTROL_RELEASE_FAILED";
   constructor(readonly outcome: "contended" | "failed", cause?: unknown) {
@@ -400,13 +386,6 @@ function releaseOwnedSocket(state: OwnedSocket): ReleaseOutcome {
   }
 }
 
-/**
- * Retry a contended release a bounded number of times. The wait is synchronous on purpose:
- * stop() has to give the record up before it suspends on its own socket teardown, or a successor
- * starting in the same turn reads a live lease and abandons a port nobody will serve. A
- * same-process peer holds this mutex only inside a synchronous critical section, so a blocking
- * wait always reaches it; a peer process makes progress on its own.
- */
 function releaseBlocking(state: OwnedSocket): ReleaseOutcome {
   let outcome = releaseOwnedSocket(state);
   for (let attempt = 1; attempt < RELEASE_ATTEMPTS && outcome.kind === "contended"; attempt += 1) {

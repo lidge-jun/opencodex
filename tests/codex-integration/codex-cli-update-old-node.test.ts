@@ -14,14 +14,12 @@ import { createWindowsWholeUpdates } from "../helpers/codex-cli-windows-whole-up
 const { fixture, approved } = createWindowsApplyFixtures();
 const { update, locked, installed } = createWindowsWholeUpdates(approved);
 const node = Bun.which("node")!;
-/** Makes the Node that is started with these arguments one without registerHooks, as before 22.15. */
 function asOldNode(args: readonly string[]): string[] {
   const at = args.indexOf("--import");
   if (at < 0) throw new Error("no hook in this call");
   const module = 'import m,{syncBuiltinESMExports} from "node:module";delete m.registerHooks;syncBuiltinESMExports();';
   return [...args.slice(0, at), "--import", "data:text/javascript," + encodeURIComponent(module), ...args.slice(at)];
 }
-/** An npm that says so when it runs. */
 function fakeNpm(body = 'console.log("npm ran");'): string {
   const root = mkdtempSync(join(tmpdir(), "ocx-old-node-")), bin = join(root, "npm", "bin");
   mkdirSync(bin, { recursive: true });
@@ -30,7 +28,10 @@ function fakeNpm(body = 'console.log("npm ran");'): string {
 }
 const resolveWith = (spawn: CodexCliUpdateSpawn, npmCli = fakeNpm()) =>
   resolveCodexCliUpdateArtifactTarget("latest", spawn, undefined, "win32", "x64", { node, npmCli });
-const manual = ["npm", "install", "-g", "--registry=https://registry.npmjs.org", "@openai/codex@latest"];
+const manual = [
+  "npm", "install", "-g", "--registry=https://registry.npmjs.org",
+  "--@openai:registry=https://registry.npmjs.org", "@openai/codex@latest",
+];
 
 test("a Node without the hook says so and never starts npm", () => {
   const run = spawnSync(node, asOldNode(windowsNpmExecutionArgs(fakeNpm(), [])), { encoding: "utf8" });
@@ -99,6 +100,7 @@ for (const [name, target, refusal, command, help] of [
   const text = await print(plan);
   expect(text).toContain(help);
   expect(text.includes("npm install -g")).toBe(command !== null);
+  if (command) expect(text.split("\n")).toContain(`command: ${command.join(" ")}`);
   expect(text).not.toMatch(/indicative|ocx doctor/);
   // An earlier update may still be open: nothing leads around it.
   const open = await print(withoutCommandWhileUpdateIsOpen(plan, true));

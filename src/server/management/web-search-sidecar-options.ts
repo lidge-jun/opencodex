@@ -1,18 +1,3 @@
-/**
- * The one place that decides which models the management API offers as the
- * web-search sidecar, and which it refuses to persist (#2188).
- *
- * Two routes write `webSearchSidecar.model` — `PUT /api/sidecar-settings`
- * and the `webSearchSidecar` override in `PUT /api/claude-code`. They share
- * this module for the same reason the vision routes share
- * vision-sidecar-options.ts: a gate on one route and a stale copy on the
- * other is the same as no gate at all. `ocx config set` raw JSON writes
- * bypass management gates by design (operator escape hatch, same as vision).
- *
- * Unlike vision's provably-blind gate (reject only on positive proof), the
- * web-search gate is MEMBERSHIP: the executor set is closed and known, so an
- * id outside (candidates ∪ auth slots) can never run and is refused.
- */
 import type { OcxConfig } from "../../types";
 import { AUTH_SLOT_MODELS, isCodexAuthSlotModel, resolveSidecarAuth, resolveAnthropicSidecarAuth, resolveAnthropicHelperInstance, AnthropicHelperUnavailableError, type SidecarAuthState } from "../../sidecar/auth";
 import { ANTHROPIC_INSTANCE_IDS, isAnthropicInstanceId, type AnthropicInstanceId } from "../../providers/anthropic-instance-id";
@@ -73,12 +58,12 @@ export function sidecarSettingsAfterPatch<T extends { backend?: string; model?: 
   return next;
 }
 
-export interface WebSearchCandidateRow extends SidecarCandidate {
+interface WebSearchCandidateRow extends SidecarCandidate {
   /** Executor backend that admitted this exact candidate row. */
   backend: WebSearchBackend;
 }
 
-export interface WebSearchModelOption {
+interface WebSearchModelOption {
   value: string;
   label: string;
   /** Exact runnable pair represented by this picker row. */
@@ -99,11 +84,6 @@ export async function webSearchCandidateRows(config: OcxConfig): Promise<WebSear
   });
 }
 
-/**
- * The GUI/CLI option list. The persisted model is display-grandfathered so an
- * operator can SEE a now-illegal setting in the picker (parity with the vision
- * GET); new writes of such an id are still rejected by the gate below.
- */
 export function webSearchModelOptionsFrom(
   config: Pick<OcxConfig, "webSearchSidecar">,
   candidates: readonly WebSearchCandidateRow[],
@@ -131,12 +111,6 @@ export function webSearchModelOptionsFrom(
   return [...byValue.values()].sort((a, b) => a.value.localeCompare(b.value));
 }
 
-/**
- * Membership gate: reject when the id is neither a runnable candidate nor an
- * auth-slot model. Auth slots pass even when the matching login is currently
- * absent — the slot is a legal setting whose executor simply is not live yet,
- * and refusing it would make settings order-dependent on login state.
- */
 export function webSearchModelIsRejected(
   backend: WebSearchBackend,
   requested: string,

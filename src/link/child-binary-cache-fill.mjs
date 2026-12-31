@@ -45,7 +45,7 @@ import { detectInstallFromPath } from "../update/install-detection.mjs";
 
 /** Digests of the release's ocx-child builds, relative to the package root ("<sha256>  ocx-child-<triple>[.exe]"). */
 export const CHILD_RELEASE_DIGESTS_PATH = "native/ocx-child/SHA256SUMS";
-export const CHILD_RELEASE_REPOSITORY = "lidge-jun/opencodex";
+const CHILD_RELEASE_REPOSITORY = "lidge-jun/opencodex";
 /** The build file names child-binary-source.ts plants from (childArtifactFilename of every target). */
 export const CHILD_CACHE_ARTIFACT_FILES = Object.freeze([
   "ocx-child-darwin-arm64", "ocx-child-darwin-x64", "ocx-child-linux-x64", "ocx-child-linux-arm64", "ocx-child-windows-x64.exe",
@@ -68,16 +68,16 @@ export function childBinaryCacheDir(opencodexHome, version) {
   return join(opencodexHome, CHILD_FILL_DIR, version);
 }
 
-function parseVersion(value) {
-  if (typeof value !== "string" || value.length > 96) return null;
+function parseVersion(value, maxLength) {
+  if (typeof value !== "string" || value.length > maxLength) return null;
   const match = SEMVER.exec(value);
   if (!match) return null;
   return { core: [BigInt(match[1]), BigInt(match[2]), BigInt(match[3])], pre: match[4] === undefined ? [] : match[4].split(".") };
 }
 
-/** SemVer precedence (build metadata ignored): -1 older, 0 equal, 1 newer. */
-export function compareReleaseVersions(left, right) {
-  const a = parseVersion(left), b = parseVersion(right);
+/** SemVer precedence (build metadata ignored): -1 older, 0 equal, 1 newer, null when one is no version of at most maxLength characters. */
+export function compareReleaseVersions(left, right, maxLength = 96) {
+  const a = parseVersion(left, maxLength), b = parseVersion(right, maxLength);
   if (!a || !b) return null;
   for (let i = 0; i < 3; i++) if (a.core[i] !== b.core[i]) return a.core[i] > b.core[i] ? 1 : -1;
   if (a.pre.length === 0 || b.pre.length === 0) return a.pre.length === b.pre.length ? 0 : a.pre.length === 0 ? 1 : -1;

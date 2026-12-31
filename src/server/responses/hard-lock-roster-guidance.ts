@@ -1,13 +1,3 @@
-/**
- * Subagent roster guidance while the main-account hard lock blocks native traffic.
- *
- * A routed conversation's agent picks spawned-child models from the roster OpenCodex injects. The
- * proxy cannot tell a roster pick from an explicit native request on the child's wire, so it never
- * rewrites a native child; instead, while the lock blocks and no Pool account can serve native
- * traffic, a ROUTED request's injected guidance leaves out native rows the Pool cannot serve. Agents then pick routed
- * children, and a child the user explicitly asks to run on a native model keeps the lock's
- * behavior. Native requests, an open lock and a serving Pool keep the full configured roster.
- */
 import type { OcxConfig } from "../../types";
 import { previewRouteModel, type RouteResult } from "../../router";
 import { codexQuotaScopeForModel } from "../../codex/routing/health-store";
@@ -33,10 +23,6 @@ export function hardLockRosterGuidance(config: OcxConfig, route: Pick<RouteResul
   if (isCanonicalOpenAiForwardProvider(route.provider)) return full;
   if (getMainAccountHardLockStatus(config, now).state !== "blocked") return full;
   const pool = providerCodexAccountMode(OPENAI_CODEX_PROVIDER_ID, config.providers?.[OPENAI_CODEX_PROVIDER_ID]) !== "direct";
-  // A native row pinned to a non-main account routes to that account in Pool and Direct mode alike,
-  // under that account's own rules, so the lock on the main account does not speak for it and the
-  // row stays. An unqualified native row stays only while Pool selection can serve that model
-  // under its own quota scope.
   const poolServes = (model: string): boolean => {
     try {
       const route = previewRouteModel(config, model);

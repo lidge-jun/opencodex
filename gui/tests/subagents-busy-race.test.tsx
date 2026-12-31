@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import Subagents from "../src/pages/Subagents";
@@ -12,9 +12,7 @@ import { clearClientResourceStoresForTests } from "../src/client-resource";
  * failed final write restores the last list the server accepted.
  */
 
-const globals = ["document", "window", "navigator", "localStorage", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previousGlobals: Record<(typeof globals)[number], unknown>;
-let testWindow: Window;
+let dom: DomHarness;
 let container: HTMLElement;
 let root: Root | null = null;
 let available: string[] = [];
@@ -25,75 +23,50 @@ let outcomes: Array<"ok" | "fail"> = [];
 let appliedOverride: string[] | null = null;
 
 beforeEach(() => {
-  previousGlobals = Object.fromEntries(globals.map((k) => [k, Reflect.get(globalThis, k)])) as typeof previousGlobals;
-  testWindow = new Window({ url: "http://localhost/" });
-  Object.defineProperty(testWindow.navigator, "language", { configurable: true, value: "en-US" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
+  dom = installDom({ navigatorLanguage: "en-US", saveGlobals: ["fetch"], createHost: true });
+  container = dom.host;
   available = ["a-1", "a-2", "a-3", "a-4"];
   chosen = ["a-1", "a-2"];
   putBodies = [];
   gates = [];
   outcomes = [];
   appliedOverride = null;
-  // The roster resource store is module state; a cached roster would skip the load under test.
   clearClientResourceStoresForTests();
-
-  Object.defineProperty(globalThis, "fetch", {
-    configurable: true,
-    value: async (_url: string, init?: RequestInit) => {
-      if (init?.method === "PUT") {
-        const models = (JSON.parse(String(init.body)) as { models: string[] }).models;
-        putBodies.push(models);
-        await new Promise<void>((resolve) => { gates.push(resolve); });
-        if (outcomes.shift() === "fail") {
+  dom.setFetch((async (_url: string, init?: RequestInit) => {
+        if (init?.method === "PUT") {
+          const models = (JSON.parse(String(init.body)) as { models: string[] }).models;
+          putBodies.push(models);
+          await new Promise<void>((resolve) => { gates.push(resolve); });
+          if (outcomes.shift() === "fail") {
+            return {
+              ok: false,
+              status: 500,
+              json: async () => ({ error: "disk full" }),
+              text: async () => JSON.stringify({ error: "disk full" }),
+            } as unknown as Response;
+          }
+          const applied = appliedOverride ?? models;
           return {
-            ok: false,
-            status: 500,
-            json: async () => ({ error: "disk full" }),
-            text: async () => JSON.stringify({ error: "disk full" }),
+            ok: true,
+            status: 200,
+            json: async () => ({ applied }),
+            text: async () => JSON.stringify({ applied }),
           } as unknown as Response;
         }
-        const applied = appliedOverride ?? models;
+        const body = JSON.stringify({ available, chosen });
         return {
           ok: true,
           status: 200,
-          json: async () => ({ applied }),
-          text: async () => JSON.stringify({ applied }),
+          text: async () => body,
+          json: async () => ({ available, chosen }),
         } as unknown as Response;
-      }
-      const body = JSON.stringify({ available, chosen });
-      return {
-        ok: true,
-        status: 200,
-        text: async () => body,
-        json: async () => ({ available, chosen }),
-      } as unknown as Response;
-    },
-  });
-
-  container = testWindow.document.createElement("div") as unknown as HTMLElement;
-  testWindow.document.body.appendChild(container as never);
+      }) as typeof fetch);
 });
 
 afterEach(async () => {
   for (const release of gates.splice(0)) release();
-  if (root) {
-    const current = root;
-    await act(async () => {
-      current.unmount();
-    });
-    root = null;
-  }
-  for (const key of globals) {
-    Object.defineProperty(globalThis, key, { configurable: true, value: previousGlobals[key] });
-  }
+  await dom.teardown(root);
+  root = null;
 });
 
 async function mount() {
@@ -190,7 +163,7 @@ test("the server's applied list replaces the local roster", async () => {
   await releaseNextPut();
 
   expect(featured()).toEqual(["a-1"]);
-  expect(container.textContent).toContain("1/5");
+  expect(container.textContent).toContain("1/16");
 });
 
 test("a failed save restores the last saved roster and reports the error", async () => {

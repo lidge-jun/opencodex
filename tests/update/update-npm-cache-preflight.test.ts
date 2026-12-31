@@ -253,7 +253,10 @@ describe("npm cache access pre-flight", () => {
       ok: false,
       reason: "cache_root_dangling_link",
     });
-    expect(workerArgs.slice(1)).toEqual(["--ocx-npm-cache-preflight-worker", "--root-only", "C:\\cache\\npm-cache"]);
+    expect(workerArgs[0]).toBe("--no-env-file");
+    expect(workerArgs[1]).toMatch(/^--config=.*bun-probe\.toml$/);
+    expect(workerArgs[2]).toEndWith("npm-cache-preflight.mjs");
+    expect(workerArgs.slice(3)).toEqual(["--ocx-npm-cache-preflight-worker", "--root-only", "C:\\cache\\npm-cache"]);
   });
 });
 
