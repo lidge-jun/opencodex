@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { createResponsesPassthroughAdapter } from "../../../src/adapters/openai-responses";
+import { createResponsesPassthroughAdapter } from "../../../src/adapters/openai-responses/passthrough";
 import { repairOrphanedInputItems, restoreBridgedWebSearchCalls } from "../../../src/adapters/openai-responses/tool-output-recovery";
 import { injectXaiResponsesXSearch } from "../../../src/adapters/xai-web-search";
 import { liftZedAdditionalTools } from "../../../src/adapters/zed-additional-tools";

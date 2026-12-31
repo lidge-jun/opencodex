@@ -47,9 +47,8 @@ import type { CursorClientMessage, CursorRunRequest, CursorServerMessage } from 
 
 export { armTimeoutDestroyFallback, createTerminalSettler, finalizeAfterDrain, parseConnectEndStreamError } from "./stream-pipeline";
 export {
-  CursorMissingCredentialError, clientToolFinalizeGraceMsForRequest, isClientToolFrame,
-  partialUsageFromEventState, planInteractionQueryReply, planMcpArgsHandling,
-  rekeyCursorContextUsage, resolveCursorToken, shouldExtendForCheckpointCapture, type McpArgsPlan,
+  CursorMissingCredentialError, clientToolFinalizeGraceMsForRequest, planMcpArgsHandling,
+  rekeyCursorContextUsage, resolveCursorToken, shouldExtendForCheckpointCapture,
 } from "./live-transport-protocol";
 
 export class LiveCursorTransport implements CursorStreamHost {

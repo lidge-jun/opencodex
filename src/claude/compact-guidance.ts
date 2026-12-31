@@ -20,7 +20,7 @@ const COMPACT_CLOSING = "REMINDER: Do NOT call any tools.";
 const USER_INSTRUCTIONS_LABEL = "\nAdditional Instructions:";
 
 /** The paragraph added to a recognized compact prompt; fixed text with no conversation content. */
-export const CLAUDE_COMPACT_GUIDANCE = "Summary length: keep the whole summary concise, about 3,000 to 5,000 tokens."
+const CLAUDE_COMPACT_GUIDANCE = "Summary length: keep the whole summary concise, about 3,000 to 5,000 tokens."
   + " Use short bullet points. Keep file paths, identifiers, commands, error messages and the user's explicit"
   + " instructions exact, but summarize long tool output and code instead of copying it, and leave out"
   + " superseded attempts. Never drop pending tasks, the current work or the next step to save space."
@@ -46,11 +46,6 @@ function guidanceInsertAt(text: string): number | undefined {
   return labelLine ? user + 1 : closing + 1;
 }
 
-/** True when `text` is a complete Claude Code compact prompt. */
-export function isClaudeCodeCompactPrompt(text: string): boolean {
-  return guidanceInsertAt(text) !== undefined;
-}
-
 function withGuidance(text: string): string | undefined {
   const at = guidanceInsertAt(text);
   if (at === undefined) return undefined;
@@ -71,4 +66,3 @@ export function claudeCompactGuidanceText(
   return isRec(block) && block.type === "text" && typeof block.text === "string"
     ? withGuidance(block.text) : undefined;
 }
-

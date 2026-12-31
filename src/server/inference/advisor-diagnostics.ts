@@ -1,7 +1,7 @@
 import type { RequestLogContext } from "../request-log";
 import { ADVISOR_INTERNAL_CAPABILITY_HEADER, isInternalCallCapability } from "../../lib/local-internal-call-capability";
 
-export const ADVISOR_REASONING_HEADER = "x-opencodex-advisor-reasoning";
+const ADVISOR_REASONING_HEADER = "x-opencodex-advisor-reasoning";
 const EFFORTS = new Set(["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]);
 
 /** Native Chat sends the finalized body directly instead of the translating adapter builder. */

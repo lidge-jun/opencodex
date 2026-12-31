@@ -90,7 +90,9 @@ for (const wrongVersion of [true, false]) {
 native("Desktop publication keeps prior packages on a partial reversal and leaves launchers alone", async () => {
   const archive = artifacts("1.1.0");
   const layout = await verifyWindowsCodexCliLayout(archive.set, archive.main, archive.backing);
-  for (const mode of ["publish", "rollback", "blocked-rollback", "unknown-owner"]) {
+  const mib = 1024 * 1024;
+  const entry = (relativePath: string, size: number) => ({ relativePath, size, digest: "fixture", identity: "fixture" });
+  for (const mode of ["publish", "rollback", "blocked-rollback", "unknown-owner", "bytes", "entries"]) {
     const root = createCodexCliTestRoot("ocx-win-payload-");
     roots.push(root);
     const stage = join(root, "stage"), prefix = join(root, "prefix");
@@ -102,20 +104,32 @@ native("Desktop publication keeps prior packages on a partial reversal and leave
       });
       return { files: [], directories, absent: [] };
     };
-    const original = sample(prefix, "old"), staged = sample(join(stage, "payload"), "new");
+    const original = { ...sample(prefix, "old"), files: [entry(layout.nativePath, 1), entry("codex.cmd", 7),
+      entry("other.bin", 96 * mib - 8 + Number(mode === "bytes"))] };
+    const staged = { ...sample(join(stage, "payload"), "new"), files: [entry(layout.nativePath, 416 * mib),
+      entry(mainRoot + "/version", 1), entry("codex.cmd", 15)] };
+    // The combined prefix has four directories and four files before these extra directories.
+    const extra = mode === "entries" ? 4096 - 8 + 1 : mode === "publish" ? 4096 - 8 : 0;
+    for (let n = 0; n < extra; n++) staged.directories.push(mainRoot + "/dir" + n + ":1:" + n);
     write(join(prefix, "codex.cmd"), "wrapper");
     if (mode === "unknown-owner") original.directories[1] += "changed";
     const rename = fs.renameSync;
     let count = 0;
     const fault = spyOn(fs, "renameSync").mockImplementation((from, to) => {
       ++count;
-      if ((count === 3 && mode !== "publish") || (count === 4 && mode === "blocked-rollback")) throw new Error("busy");
+      if ((count === 3 && (mode === "rollback" || mode === "blocked-rollback")) || (count === 4 && mode === "blocked-rollback")) throw new Error("busy");
       rename(from, to);
     });
     let result;
     try { result = installDesktopPackages(prefix, stage, layout, original, staged); }
     finally { fault.mockRestore(); }
     expect(readFileSync(join(prefix, "codex.cmd"), "utf8")).toBe("wrapper");
+    if (mode === "bytes" || mode === "entries") {
+      expect(count).toBe(0);
+      expect(result).toBe("installation_readback_limit");
+      for (const dir of [mainRoot, backingRoot]) expect(readFileSync(join(prefix, dir, "version"), "utf8")).toBe("old");
+      continue;
+    }
     expect(readFileSync(join(prefix, mainRoot, "version"), "utf8")).toBe(mode === "publish" ? "new" : "old");
     if (mode === "blocked-rollback") {
       expect(result).toBe("recovery-required");

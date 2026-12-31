@@ -473,5 +473,3 @@ export async function handleAgentCommand(argv: string[], deps: RuntimeApiDeps = 
     else throw new CliUsageError(`unknown agent command ${sub}`, USAGE);
   });
 }
-
-export const AGENT_USAGE = USAGE;

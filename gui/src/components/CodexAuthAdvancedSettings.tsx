@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { IconChevron } from "../icons";
-import type { TFn } from "../i18n/shared";
+import type { TFn } from "../i18n/translation-context";
 
 export default function CodexAuthAdvancedSettings({
   t,

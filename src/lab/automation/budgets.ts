@@ -65,14 +65,3 @@ export function isLiveRequestBudgetExhausted(
 ): boolean {
   return liveRequestBudgetRemaining(policy, state, now) <= 0;
 }
-
-/** Legacy persisted counters remain for schema compatibility; startedAt records are rolling authority. */
-export function recordRunBudgetUse(state: LabAutomationStateV1, liveRequest: boolean): LabAutomationStateV1 {
-  return {
-    ...state,
-    runsThisHour: Math.min(LAB_AUTOMATION_HARD_MAX.maxRunsPerHour, state.runsThisHour + 1),
-    liveRequestsThisHour: liveRequest
-      ? Math.min(LAB_AUTOMATION_HARD_MAX.maxLiveRequestsPerHour, state.liveRequestsThisHour + 1)
-      : state.liveRequestsThisHour,
-  };
-}

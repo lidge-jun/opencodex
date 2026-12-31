@@ -1,7 +1,7 @@
 import { lstatSync, renameSync } from "node:fs";
 import { win32 } from "node:path";
 import { WINDOWS_NPM_LAUNCHERS, type WindowsCodexArchiveLayout } from "./cli-update-windows-layout";
-import { onlyWindowsImageChangeTime, sameWindowsInstall, windowsCodexOwnedPath, type WindowsInstallSnapshot } from "./cli-update-windows-observation";
+import { desktopReadbackFits, onlyWindowsImageChangeTime, sameWindowsInstall, windowsCodexOwnedPath, type WindowsInstallSnapshot } from "./cli-update-windows-observation";
 
 export function desktopLayoutFiles(initial: WindowsInstallSnapshot, current: WindowsInstallSnapshot) {
   const entries = current.files.filter(f => windowsCodexOwnedPath(f.relativePath));
@@ -35,7 +35,7 @@ function move(from: string, to: string, identity: string, beforeRename?: () => v
   beforeRename?.();
   renameSync(from, to);
 }
-type DesktopSwapResult = { rollback(beforeFirstMove?: () => void): boolean } | "unmodified" | "recovery-required";
+type DesktopSwapResult = { rollback(beforeFirstMove?: () => void): boolean } | "unmodified" | "recovery-required" | "installation_readback_limit";
 
 export function publishedPackagesMatch(staged: WindowsInstallSnapshot, current: WindowsInstallSnapshot,
   nativePath: string, pinned?: (before: string, after: string) => boolean) {
@@ -62,6 +62,7 @@ function undoMoves(moves: readonly DirectoryMove[], begin?: () => void): boolean
 
 export function installDesktopPackages(prefix: string, staging: string, layout: WindowsCodexArchiveLayout,
   original: WindowsInstallSnapshot, staged: WindowsInstallSnapshot): DesktopSwapResult {
+  if (!desktopReadbackFits(original, staged)) return "installation_readback_limit";
   const moves: DirectoryMove[] = [];
   const active = win32.join(staging, "payload");
   let attempted = false;

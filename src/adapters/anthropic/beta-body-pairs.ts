@@ -34,7 +34,7 @@ export const ANTHROPIC_BETA_BODY_PAIRS: readonly BetaBodyPair[] = [
 ];
 
 /** OAuth edit exclusions name the same prefixed client tools as declarations. Copy-on-write. */
-export function contextManagementForWire(value: unknown, oauthToolNames?: ReadonlyMap<string, string>): unknown {
+function contextManagementForWire(value: unknown, oauthToolNames?: ReadonlyMap<string, string>): unknown {
   if (!oauthToolNames?.size || !isRec(value) || !Array.isArray(value.edits)) return value;
   const callerToWire = new Map([...oauthToolNames].map(([wire, caller]) => [caller, wire]));
   let changed = false;

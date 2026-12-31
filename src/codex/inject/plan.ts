@@ -48,7 +48,7 @@ import { applyPaginatedOpenaiCompat, codexLocksResumeProvider, HISTORY_VERSION_U
 import { editableText } from "../../lib/editable-text";
 
 /** Everything the plan needs that is not the config.toml input text. */
-export interface CodexInjectionPlanContext {
+interface CodexInjectionPlanContext {
   readonly config: OcxConfig | undefined;
   readonly routingTarget: CodexRoutingTarget;
   /** The caller's catalog path option — the RESOLVED path lands on the plan. */

@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
-import { providerFetch, sendWithConnectionPolicy } from "../../src/server/responses/fetch-helpers";
+import { providerFetch } from "../../src/server/responses/provider-fetch";
+import { sendWithConnectionPolicy } from "../../src/server/responses/http-send";
 import { codexWsExchange } from "../../src/server/responses/codex-ws-exchange";
 import { CodexWsSession } from "../../src/server/responses/codex-ws-session";
 import { prepareCodexWsRequest } from "../../src/server/responses/codex-ws-request";

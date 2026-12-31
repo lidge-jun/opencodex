@@ -89,7 +89,7 @@ export const DEVIN_MODEL_CONTEXT_WINDOWS: Record<string, number> = {
 };
 
 /** Trailing tokens that the Cognition catalog appends as effort/variant suffixes. */
-export const EFFORT_TOKENS = new Set([
+const EFFORT_TOKENS = new Set([
   "low", "medium", "high", "xhigh", "max", "none", "fast", "priority", "1m",
 ]);
 
@@ -106,7 +106,7 @@ export function collapseDevinModelUid(uid: string): string {
 const REASONING_RUNG_TOKENS = new Set(["none", "minimal", "low", "medium", "high", "xhigh", "max"]);
 
 /** The reasoning rungs a catalog UID carries, in ladder order. */
-export function devinReasoningRungsOf(uid: string): string[] {
+function devinReasoningRungsOf(uid: string): string[] {
   const parts = uid.split("-");
   const rungs: string[] = [];
   while (parts.length > 1 && EFFORT_TOKENS.has(parts[parts.length - 1]!)) {
@@ -118,7 +118,7 @@ export function devinReasoningRungsOf(uid: string): string[] {
 
 /** Ladder order for display, matching the Codex rung order. */
 const RUNG_ORDER = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
-export function sortDevinRungs(rungs: Iterable<string>): string[] {
+function sortDevinRungs(rungs: Iterable<string>): string[] {
   return [...new Set(rungs)].sort((a, b) => RUNG_ORDER.indexOf(a) - RUNG_ORDER.indexOf(b));
 }
 
@@ -139,7 +139,7 @@ function isEffortAxis(axis: string): boolean {
 }
 
 /** The effort rung a family member sits on, read from its axis value name rather than its uid. */
-export function devinFamilyEffortOf(entry: ModelCatalogEntry): string | undefined {
+function devinFamilyEffortOf(entry: ModelCatalogEntry): string | undefined {
   const axes = entry.familyAxes;
   if (!axes) return undefined;
   for (const axis of EFFORT_AXES) {
@@ -255,24 +255,7 @@ export function selectDevinFamilyMember(
   return closestMember(enabled.length > 0 ? enabled : members, targets, request.effort ?? devinFamilyEffortOf(base));
 }
 
-/**
- * Degraded-mode ladders, used only before the account catalog is readable. SWE-2 ships exactly three
- * native lanes and SWE-2.1 five (see SWE_EFFORT_LANES in src/adapters/devin.ts); inventing ladders
- * for the rest would advertise rungs nobody verified, and the live catalog replaces this table as
- * soon as a credential is present.
- */
-export const DEVIN_MODEL_EFFORTS: Record<string, string[]> = {
-  "swe-2": ["medium", "high", "max"],
-  // Live Devin catalog, 2026-11-25: Low, Medium (family default), High, XHigh, Max.
-  "swe-2-1": ["low", "medium", "high", "xhigh", "max"],
-  // Live Devin catalog, 2026-09-23:md.
-  "grok-4-7": ["low", "medium", "high", "xhigh", "max"],
-};
-
-/** Provider-level fallback ladder. */
-export const DEVIN_DEFAULT_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
-
-export type DevinUsableModelsResult =
+type DevinUsableModelsResult =
   | {
       ok: true;
       models: string[];

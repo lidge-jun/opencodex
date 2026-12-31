@@ -2,7 +2,7 @@ import { scenarioManifestDigest, suiteManifestDigest } from "../digest";
 import type { CaseAuthority, CaseRecord, VerificationRole } from "./types";
 import { expandScenario } from "./manifest";
 
-export interface SuiteScenarioRefV1 {
+interface SuiteScenarioRefV1 {
   id: string;
   version: string;
   role: VerificationRole;

@@ -6,13 +6,13 @@ import { assertNotRealClaudeConfigUnderTest } from "../lib/test-home-guard";
 import type { OcxConfig } from "../types";
 import { clientWriteRefusal } from "../features/kill-switches";
 
-export interface GatewayModelRow {
+interface GatewayModelRow {
   id: string;
   display_name?: string;
   description?: string;
 }
 
-export interface GatewayModelCacheRefreshOptions {
+interface GatewayModelCacheRefreshOptions {
   timeoutMs?: number;
   configDir?: string;
   /**
@@ -25,7 +25,7 @@ export interface GatewayModelCacheRefreshOptions {
   fetchImpl?: typeof fetch;
 }
 
-export interface GatewayModelTarget {
+interface GatewayModelTarget {
   baseUrl: string;
   admissionToken: string;
 }
@@ -77,7 +77,7 @@ export function writeGatewayModelCache(baseUrl: string, models: readonly Gateway
   }
 }
 
-export interface GatewayModelSnapshot { baseUrl: string; models: GatewayModelRow[] }
+interface GatewayModelSnapshot { baseUrl: string; models: GatewayModelRow[] }
 
 /** Acquire fresh exposure independently of whether the local cache is writable. */
 export async function fetchGatewayModels(

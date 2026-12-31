@@ -77,7 +77,7 @@ export interface CodexProvenanceLedger {
   readonly [extra: string]: unknown;
 }
 
-export type CodexArtifactObservation =
+type CodexArtifactObservation =
   | "applied"
   | "absent"
   | "missing"
@@ -168,7 +168,7 @@ export interface CatalogConvergeRequestInput {
   deadlineMs: number;
 }
 
-export type ConvergeOutcome =
+type ConvergeOutcome =
   | { kind: "catalog-only"; changed: boolean;
       observed: CodexObservedState; catalogRefresh: CatalogDisposition;
       history: CodexHistoryState }
@@ -194,7 +194,7 @@ export interface ProjectCatalogOnlyOutcomeInput {
   catalogRefresh: CatalogDisposition;
 }
 
-export type UnresolvedSurface =
+type UnresolvedSurface =
   | "config"
   | "native"
   | "catalog"
@@ -206,9 +206,6 @@ export type UnresolvedSurface =
 /** Bumped by every cooperating CONFIG write. Owned by src/config.ts. */
 export interface ConfigGeneration { readonly value: number; }
 
-/** Bumped by every cooperating NATIVE commit. Owned by transition-state.ts. */
-export interface NativeGeneration { readonly value: number; }
-
 export type ConfigGenerationRead =
   | { kind: "ready"; generation: ConfigGeneration }
   | { kind: "unavailable"; reason: "busy" | "database" };
@@ -218,7 +215,7 @@ export type ConfigGenerationBump =
   | { kind: "conflict"; current: ConfigGeneration }
   | { kind: "unavailable"; reason: "busy" | "database" };
 
-export type ExpectedConfigGenerationSyncResult<T> =
+type ExpectedConfigGenerationSyncResult<T> =
   | { kind: "matched"; generation: ConfigGeneration; value: T }
   | { kind: "conflict"; current: ConfigGeneration }
   | { kind: "unavailable"; reason: "busy" | "database" };
@@ -262,7 +259,7 @@ export type TransitionStateUpdate =
   | { kind: "conflict"; current: CodexTransitionState }
   | { kind: "unavailable"; reason: "busy" | "unsafe-path" | "database" };
 
-export interface BeginCodexTransitionNext {
+interface BeginCodexTransitionNext {
   readonly txId: string;
   readonly direction: "apply" | "remove";
   readonly authoritySnapshotId: string;
@@ -323,7 +320,7 @@ export interface CatalogFilesystemIdentity {
   readonly fileId: string;
 }
 
-export interface CatalogParentIdentity extends CatalogFilesystemIdentity {
+interface CatalogParentIdentity extends CatalogFilesystemIdentity {
   readonly canonicalPath: string;
 }
 
@@ -338,7 +335,7 @@ export interface CatalogHomeSelectionObservation {
   readonly rootIdentity: CatalogFilesystemIdentity;
 }
 
-export type CatalogProcessLocalObservation =
+type CatalogProcessLocalObservation =
   | { readonly state: "unused" }
   | { readonly state: "used"; readonly epoch: number; readonly valueIdentity: string };
 

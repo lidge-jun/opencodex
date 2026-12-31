@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import { useDataSurface } from "../../data-surface";
 import { formatMuseResetCountdown, museObservationResetAt, withoutExpiredMuseObservation } from "../../muse-limit-observation";
-import { useI18n, type Locale, type TFn } from "../../i18n/shared";
+import { useI18n, type Locale, type TFn } from "../../i18n/translation-context";
 import { formatUnifiedQuotaCopy } from "../../i18n/unified-quota-copy";
 import { formatProviderDisplayName } from "../../provider-icons";
 import { parsePassiveQuotaRows, passiveDimensionKeys, type PassiveQuotaRow, type PassiveQuotaWindow } from "../../passive-quota-summary";
@@ -19,7 +19,7 @@ import {
 import { bcp47ForLocale, formatResetClockTime, isModelQuotaWindow, isQuotaPercentExhausted } from "../../quota/unified-model";
 import { useQuotaClock, useQuotaPollingCadence } from "../../quota/use-quota-clock";
 import { QuotaStatusPill } from "../quota/QuotaStatusPill";
-import { formatObservedAge, formatResetFuture } from "../QuotaBars";
+import { formatObservedAge, formatResetFuture } from "../../quota/bar-model";
 import { publishStickyTop } from "./sticky-top";
 import "./quota-summary-bar.css";
 

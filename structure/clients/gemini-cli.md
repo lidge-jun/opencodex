@@ -60,4 +60,4 @@ disconnect still had, never of a value the user had changed.
 Disconnect and undo never ask these questions. Gemini CLI prefers a `.env` in the project it is started in and ignores the sign-in
 mode in a folder it does not trust. Neither can be seen from here, and the [public guide](../../docs-site/src/content/docs/guides/integrations.md) says so.
 
-`tests/clients/gemini-cli-client.test.ts` covers this contract, and `tests/integrations/gemini-cli-crash-recovery.test.ts` the crashes.
+tests/clients/gemini-cli-client.test.ts covers this contract, and tests/integrations/gemini-cli-crash-recovery.test.ts the crashes.

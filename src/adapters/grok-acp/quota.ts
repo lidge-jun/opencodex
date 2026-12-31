@@ -28,11 +28,11 @@ import { grokProfileStore, launchForGrokProfile } from "./profiles";
 import { disabledFeatures } from "../../features/kill-switches";
 import { disabledProviderMessage } from "../../features/provider-kill-switch";
 
-export type GrokAcpQuotaStatus = "ok" | "needs_login" | "not_eligible" | "unavailable" | "error";
+type GrokAcpQuotaStatus = "ok" | "needs_login" | "not_eligible" | "unavailable" | "error";
 
-export type GrokAcpQuotaSource = "grok_usage_json" | "grok_billing_credits";
+type GrokAcpQuotaSource = "grok_usage_json" | "grok_billing_credits";
 
-export interface GrokAcpQuotaBucket {
+interface GrokAcpQuotaBucket {
   id: string;
   window: "five_hour" | "weekly" | "monthly" | "other";
   /** 0 (exhausted) to 1 (untouched). */
@@ -40,7 +40,7 @@ export interface GrokAcpQuotaBucket {
   resetAtMs?: number;
 }
 
-export interface GrokAcpQuotaGroup {
+interface GrokAcpQuotaGroup {
   family: "grok" | "other";
   name: string;
   buckets: GrokAcpQuotaBucket[];
@@ -59,7 +59,7 @@ export interface UnifiedGrokAcpQuota {
   detail?: string;
 }
 
-export type GrokAcpErrorKind = "not_eligible" | "needs_login" | "quota_exhausted" | "protocol";
+type GrokAcpErrorKind = "not_eligible" | "needs_login" | "quota_exhausted" | "protocol";
 
 const NOT_ELIGIBLE_MARKERS = [
   "eligibility check failed",
@@ -227,7 +227,7 @@ function parseCents(value: unknown): number | undefined {
   return undefined;
 }
 
-export interface ParsedGrokUsage {
+interface ParsedGrokUsage {
   groups: GrokAcpQuotaGroup[];
   quota: ProviderQuota;
 }
@@ -401,7 +401,7 @@ const DEFAULT_QUOTA_BUDGET_MS = 20_000;
 
 /** Run a bounded, profile-isolated `grok usage --json` quota probe. */
 /** True when JSON output proves the CLI executed a model turn (`num_turns > 0`). */
-export function isModelTurnUsageOutput(rawInput: string | unknown): boolean {
+function isModelTurnUsageOutput(rawInput: string | unknown): boolean {
   let rootValue: unknown = rawInput;
   if (typeof rawInput === "string") {
     const trimmed = rawInput.trim();

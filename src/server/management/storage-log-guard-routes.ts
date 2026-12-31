@@ -117,7 +117,7 @@ interface StorageScanFlight {
 }
 const storageScanFlights = new Map<string, StorageScanFlight>();
 
-export function sharedStorageScan(
+function sharedStorageScan(
   codexHome: string,
   scan: (codexHome: string) => Promise<StorageReport> = scanStorageAsync,
 ): Promise<StorageReport> {
@@ -144,7 +144,7 @@ const REFUSED_BEFORE_CHANGE: ReadonlySet<string> = new Set([
   "auto_vacuum_not_incremental",
 ]);
 
-export function logGuardResultMayHaveChangedStorage(
+function logGuardResultMayHaveChangedStorage(
   result: CodexLogGuardMutationResult | CodexLogGuardCompactionResult,
 ): boolean {
   if (result.ok) return true;

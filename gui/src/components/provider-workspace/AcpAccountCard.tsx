@@ -1,8 +1,8 @@
 import { useCallback, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { useI18n, type TKey } from "../../i18n/shared";
+import { useI18n, type TKey } from "../../i18n/translation-context";
 import { formatRemainingTime } from "../../intl-formatters";
 import { classifyQuotaTier, remainingPercentFromUsed, usedPercentFromFraction } from "../../quota/unified-model";
-import { formatResetFuture } from "../QuotaBars";
+import { formatResetFuture } from "../../quota/bar-model";
 import {
   AGY_HEALTH_LABELS, agyAccountHealth, QUOTA_WINDOW_LABELS, type AgyAccount, type AgyHealth,
 } from "./agy-account-view";

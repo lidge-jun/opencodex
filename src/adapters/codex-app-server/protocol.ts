@@ -21,7 +21,7 @@ export interface RpcErrorObject {
   data?: unknown;
 }
 
-export type ClassifiedRpcFrame =
+type ClassifiedRpcFrame =
   | { kind: "response"; id: RpcId; result?: unknown; error?: RpcErrorObject }
   | { kind: "request"; id: RpcId; method: string; params: unknown }
   | { kind: "notification"; method: string; params: unknown }

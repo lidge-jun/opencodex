@@ -387,14 +387,14 @@ function releaseLock(ctx: Ctx, held: HeldLock): boolean {
   return ownerDeleted && dirDeleted;
 }
 
-export interface WindowsCliRecoveryIo {
+interface WindowsCliRecoveryIo {
   readonly dir: string;
   names(): string[];
   read(name: string): string;
   withProofHandle<T>(name: string, run: (handle: bigint) => T): T;
   write(name: string, pendingName: string, body: string, adoptPending?: boolean): void;
 }
-export interface WindowsCliRecoveryAsyncIo {
+interface WindowsCliRecoveryAsyncIo {
   readonly dir: string;
   names(): string[];
   read(name: string): Promise<string>;
@@ -453,6 +453,7 @@ export async function withWindowsAutostartRecord<T>(
   config: string, run: (record: Buffer, binding: string,
     files: Extract<WindowsInstallationFilesResult, { kind: "observed" }>["files"]) => Promise<T>,
   launchers?: readonly WindowsInstallationFileRequest[],
+  waitForFinalAclRetry?: (error: unknown) => Promise<void>,
 ): Promise<T | undefined> {
   const ctx = openRecoveryContext(config);
   let entered = false;
@@ -491,7 +492,14 @@ export async function withWindowsAutostartRecord<T>(
       if (entered) throw new Error("desktop_selection_reentry");
       entered = true;
       const result = await run(record.bytes, record.binding, files);
-      await verifyAcl(entries);
+      // One failed ACL read settles just that recovery attempt. Never run the installer again.
+      for (;;) {
+        try { await verifyAcl(entries); break; }
+        catch (error) {
+          if (!waitForFinalAclRetry) throw error;
+          await waitForFinalAclRetry(error);
+        }
+      }
       if (observe().binding !== record.binding) throw unsafe();
       return result;
     };
@@ -654,7 +662,7 @@ function* recoveryStoreSteps(ctx: Ctx, config: string, create: boolean, publish:
     };
 }
 
-export interface WindowsJobStoreIo {
+interface WindowsJobStoreIo {
   /** Ledger body text; null when the file is absent. */
   readStore(): Promise<string | null>;
   /** Atomically publish a replacement ledger body. */

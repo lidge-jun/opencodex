@@ -35,7 +35,7 @@ const COUNT_TABLE_SQL: Record<CountableTable, string> = {
   corruption: "SELECT COUNT(*) AS c FROM corruption",
 };
 
-export function resolveLabSqlitePath(configDir?: string): string {
+function resolveLabSqlitePath(configDir?: string): string {
   return labSqlitePath(configDir);
 }
 

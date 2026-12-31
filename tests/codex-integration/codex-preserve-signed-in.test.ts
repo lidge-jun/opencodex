@@ -15,7 +15,7 @@ import * as runtimeConfig from "../../src/codex/auth-api/runtime-config";
 import * as authRead from "../../src/codex/auth-collision";
 import { setMainAccountPlan } from "../../src/codex/main-account";
 import { clearCodexUpstreamHealth, clearThreadAccountMap, previewCodexAccountForRequest, resolveCodexAccountForThread } from "../../src/codex/routing";
-import { clearPoolRotationState } from "../../src/codex/pool-rotation";
+import { clearPoolRotationState } from "../../src/oauth/pool-kernel";
 import { setCodexAccountPin } from "../../src/codex/account-priority";
 import { signedInCodexAccountIds } from "../../src/codex/account-preservation";
 import { getEligiblePoolAccounts } from "../../src/codex/routing/selection";

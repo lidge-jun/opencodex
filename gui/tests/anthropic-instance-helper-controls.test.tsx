@@ -8,7 +8,7 @@ import { DashboardSidecarPanels } from "../src/pages/dashboard-overview-sections
 import { ClaudeCodeSettingsCard } from "../src/pages/claude-code-sections";
 import { claudeCodeSaveBody } from "../src/pages/claude-code-save";
 import type { ClaudeCodeState } from "../src/pages/claude-code-types";
-import { mergeSidecarSetting, sidecarPatchForSave, type SidecarData, type SidecarPatch } from "../src/pages/dashboard-shared";
+import { mergeSidecarSetting, sidecarPatchForSave, type SidecarData, type SidecarPatch } from "../src/pages/dashboard-settings";
 import type { useDashboardData } from "../src/pages/use-dashboard-data";
 
 let dom: DomHarness;

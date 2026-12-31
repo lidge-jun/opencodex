@@ -4,7 +4,7 @@ import ClientMark from "../../components/ClientMark";
 import { INTEGRATION_MARKS } from "../../components/integration-marks";
 import { StatusPill } from "../../components/shared/StatusPill";
 import { useDataSurface } from "../../data-surface";
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 import { Switch } from "../../ui";
 
 interface Props {

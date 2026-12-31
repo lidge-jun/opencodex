@@ -5,7 +5,7 @@ import { getProviderRegistryEntry } from "../../providers/registry";
 import { providerUsesKeyAuthOverride } from "../../providers/key-store";
 import { readConfigFileSnapshot } from "../../config/diagnostics";
 
-export function rowUsesOAuthLogin(row: string, provider: OcxProviderConfig): boolean {
+function rowUsesOAuthLogin(row: string, provider: OcxProviderConfig): boolean {
   const entry = getProviderRegistryEntry(row);
   if (entry?.authKind === "oauth") return !providerUsesKeyAuthOverride(entry, provider);
   return provider.authMode === "oauth";

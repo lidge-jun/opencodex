@@ -22,7 +22,9 @@ import {
 } from "../request-log";
 import { noteAttemptRecoveryWithheld } from "../request-log";
 import { withProviderRequestSlot } from "../../providers/request-pacing";
-import { providerFetch, fetchWithHeaderTimeout, safeHostLabel } from "./fetch-helpers";
+import { providerFetch } from "./provider-fetch";
+import { fetchWithHeaderTimeout } from "./header-timeout";
+import { safeHostLabel } from "./upstream-host";
 import { isLocalUpstream } from "../../lib/local-upstream";
 import {
   transientRetryPolicyFor,
@@ -44,10 +46,7 @@ import { HostedAdvisorSpendRefusal } from "./policy-request-scope";
 import { redactSecretString } from "../../lib/redact";
 import { resolveWireProtocolOverride } from "../adapter-resolve";
 import { bindRouteReasoningReplayScope } from "./core-replay";
-import {
-  anthropicRoutingFor,
-  formatAnthropicProviderForLog,
-} from "../../oauth/anthropic-routing";
+import { anthropicRoutingFor, formatAnthropicProviderForLog } from "../../oauth/anthropic-routing";
 import {
   hasEligibleGenericOAuthFailoverTarget,
   isGenericOAuthFailoverEnabled,

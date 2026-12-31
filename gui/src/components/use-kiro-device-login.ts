@@ -4,7 +4,7 @@ import {
   finalizeKiroDeviceFlow, observeKiroDeviceFinal, readKiroDeviceStatus,
   type KiroFinalOutcome, type KiroStatusRead,
 } from "../kiro-device-login-finalizer";
-import { parseKiroDeviceView, type KiroDeviceMethod, type KiroDeviceView, type KiroIamOptions } from "../kiro-device-login-helpers";
+import { parseKiroDeviceView, type KiroDeviceMethod, type KiroDeviceView, type KiroIamOptions } from "../kiro-device-authorization";
 import { targetFetch, type ApiTargetCapture } from "../api";
 import { useRenderTargetCapture } from "../use-render-target-capture";
 

@@ -1,8 +1,8 @@
-import { useI18n } from "../i18n/shared";
+import { useI18n } from "../i18n/translation-context";
 import { Switch } from "../ui";
 import { card, cardHint, cardTitle, quietButton } from "../components/v2-logs/classes";
-import type { DebugSettings } from "./debug-shared";
-import { isDebugFlagEnabled } from "./debug-shared";
+import type { DebugSettings } from "./debug-streams";
+import { isDebugFlagEnabled } from "./debug-streams";
 
 const FLAGS = ["debug", "usage", "injection", "claude"] as const;
 

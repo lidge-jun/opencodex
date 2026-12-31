@@ -24,7 +24,7 @@ import {
 import { readManagementJsonBody, readManagementJsonBodyOr, rethrowManagementBodyTooLarge, readManagementJsonFields } from "./body";
 import type { ManagementContext } from "./context";
 import { commitProviderPatch } from "./provider-patch-transaction";
-import { isPlainRecord } from "./shared";
+import { isPlainRecord } from "./request-input";
 
 async function readJsonBody(req: Request): Promise<Record<string, unknown> | null> {
   try {

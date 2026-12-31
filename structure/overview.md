@@ -145,7 +145,7 @@ still cover the rule, which is a judgement only review makes.
 - **INV-RESTORE-01** — `ocx restore` restores native Codex from the pristine catalog with
   retired bare/account-qualified native rows omitted from the output; the original backup stays
   unchanged. The service-stop and uninstall paths of the same promise are covered
-  separately in `tests/cli/restore-completes-shared-teardown.test.ts` and are not bound to this id.
+  separately in tests/cli/restore-completes-shared-teardown.test.ts and are not bound to this id.
   Enforced by `tests/codex-integration/codex-catalog-restore.test.ts`.
 - **INV-RESTORE-02** — Restore never reverts a `config.toml` change made after injection: every
   stop, recovery and disconnect path removes only OpenCodex's own keys, a whole saved original is
@@ -154,7 +154,7 @@ still cover the rule, which is a judgement only review makes.
   rename is not detectable); see [codex-home.md](codex-home.md#codex-home).
   Enforced by `tests/codex-integration/codex-restore-later-edits.test.ts`.
 - **INV-TESTS-01** — `tests/` is organised by domain (`tests/<domain>/`, mirroring `src/`).
-  `tests/test-layout.test.ts` holds the list of domain directories and rejects a test at the root,
+  tests/test-layout.test.ts holds the list of domain directories and rejects a test at the root,
   in an unknown or deeper directory, under `tests/helpers/` or `tests/fixtures/`, or with a file
   name used in another domain. No list names individual test files, so files can merge and move
   freely inside the convention. Source-oracle tests reach the repository through

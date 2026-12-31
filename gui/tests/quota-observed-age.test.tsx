@@ -11,9 +11,10 @@ import type { Window } from "happy-dom";
 import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import QuotaBars, { formatObservedAge } from "../src/components/QuotaBars";
+import QuotaBars from "../src/components/QuotaBars";
+import { formatObservedAge } from "../src/quota/bar-model";
 import { LanguageProvider } from "../src/i18n/provider";
-import type { AccountQuota } from "../src/codex-quota-utils";
+import type { AccountQuota } from "../src/codex-quota-scoring";
 
 let dom: DomHarness;
 let testWindow: Window;

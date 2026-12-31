@@ -1,18 +1,14 @@
 import type { Server } from "bun";
 import { bridgeToResponsesSSE, buildResponseJSON, formatErrorResponse, type ResponsesTerminalStatus } from "../../bridge";
-import {
-  getConfigPath,
-  loadConfig,
-  multiAgentGuidanceEnabled,
-  resolveEnvValue,
-} from "../../config";
+import { getConfigPath, loadConfig, multiAgentGuidanceEnabled, resolveEnvValue } from "../../config";
 import { parseRequest } from "../../responses/parser";
 import { externalTaskInputContent } from "../../responses/task-input";
 import { MULTI_AGENT_MODE_HINT_RECOMMENDATION } from "../../codex/multi-agent-mode-policy";
 import { analyzeCodeModeExec } from "./code-mode-collab-surface";
 import { deferredV1Evidence } from "./deferred-collab-surface";
 import { buildCompactV1Output, COMPACT_PROMPT, decodeCompactionSummary, extractCompactUserMessages } from "../../responses/compaction";
-import { FORWARD_HEADERS, sanitizeReasoningInputContent } from "../../adapters/openai-responses";
+import { FORWARD_HEADERS } from "../../adapters/openai-responses/passthrough";
+import { sanitizeReasoningInputContent } from "../../adapters/openai-responses/reasoning";
 import { expandPreviousResponseInput, previousResponseProviderState, rememberResponseState } from "../../responses/state";
 import { routeModel } from "../../router";
 import type { RawEntry } from "../../codex/catalog/parsing";

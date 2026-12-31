@@ -24,8 +24,8 @@ image and vision sidecars, the advisor, JEV decision calls), never seal it. The 
 checks the seal after it reads each iteration and before it fulfills an image or video call: a sealed
 turn cannot carry the result back to the model, so it ends there without paying for generation. The managed native
 Messages relay keeps its exact upstream read pacing and records only the header verdict at receipt.
-`tests/routing/combo-turn-replay-gate.test.ts` drives vetoed and allowed failovers through
-`handleResponses`; `tests/lib/turn-replay-gate.test.ts` covers the state, tap and send boundary.
+tests/routing/combo-turn-replay-gate.test.ts drives vetoed and allowed failovers through
+`handleResponses`; tests/lib/turn-replay-gate.test.ts covers the state, tap and send boundary.
 
 ## Client projection
 
@@ -46,7 +46,7 @@ response carries no explicit veto. The client can then retry a turn that may alr
 `upstream_response_refused` and an explicit veto on either code always use 429/false.
 An uncoded veto retains its error status. Refusal responses omit `Retry-After`.
 
-`src/server/responses/fetch-helpers.ts`, the Google and Kiro attempt wrappers, image-model
+`src/server/responses/header-timeout.ts`, the Google and Kiro attempt wrappers, image-model
 physical sends and native Anthropic Messages passthrough give caller cancellation precedence.
 When a dispatched POST hits the response header deadline in `fetchWithHeaderTimeout`, the proxy logs
 the timeout in milliseconds and the upstream host before refusing to replay the request.
@@ -113,7 +113,7 @@ in-process marker that only the synthesizing transport sets (see
 logger. A refusal code read from a wire body, such as a failed Responses envelope relayed from
 another proxy or a Home link, stays upstream evidence. Identical bytes can come from a process
 that wrote the refusal itself, so the code alone cannot show that this process wrote the terminal.
-`tests/server/replay-refusal-parity.test.ts` covers both surfaces, both codes and both provenances.
+tests/server/replay-refusal-parity.test.ts covers both surfaces, both codes and both provenances.
 
 ## Resend and quota evidence
 
@@ -247,7 +247,7 @@ summary send. A larger bounded delivery read can still project a trailing refusa
 A refusal on the summary stops the image resend. Already observed summary usage still settles
 its physical-send receipt before fixed error projection, and internal summary text never becomes
 the requested answer. A parser failure cannot erase an already recognized refusal code.
-`tests/responses/responses-anthropic-image-context-recovery.test.ts` covers the direct, search and
+tests/responses/responses-anthropic-image-context-recovery.test.ts covers the direct, search and
 media paths, header and body verdicts, the bounded probe boundary and observed-usage settlement.
 
 ## Transient retry and bounded error inspection
@@ -263,9 +263,9 @@ Hypothetical, negated, question-form and configuration-failure mentions are excl
 so they cannot hide a definite overflow in another sentence. A throttle worded only as
 "too many tokens" is not a verdict. An explicit "prompt is too long" remains a verdict when no throughput signal is present.
 Body inspection time does not count toward the upstream slow-attempt budget, and empty chunks cannot
-starve the deadline or cancellation. `tests/lib/upstream-retry.test.ts` covers retry and cancellation.
+starve the deadline or cancellation. tests/lib/upstream-retry.test.ts covers retry and cancellation.
 Before a spend-guarded retry, paced responses release their body lease by retaining bounded raw bytes via an optional caller-supplied reader.
-The retained body carries read failures for the receiver's usual error policy, and retry accounting keeps the upstream status. The shared detector handles negation asides in bounded time. `tests/lib/definite-overflow-verdict.test.ts` covers its classification and abort-timer responsiveness.
+The retained body carries read failures for the receiver's usual error policy, and retry accounting keeps the upstream status. The shared detector handles negation asides in bounded time. tests/lib/definite-overflow-verdict.test.ts covers its classification and abort-timer responsiveness.
 
 Buffered Responses delivery treats an error-bearing `response.completed` as a failed turn.
 A recognized refusal code on the event, snapshot, or one of their error carriers establishes failure on completion.

@@ -38,7 +38,7 @@ function protectionLines(report: DoctorReport): string[] {
   }
 }
 
-export function formatCodexLogGuardDoctor(report: DoctorReport): string[] {
+function formatCodexLogGuardDoctor(report: DoctorReport): string[] {
   const lines = ["Codex diagnostic logs"];
   lines.push(...protectionLines(report));
 

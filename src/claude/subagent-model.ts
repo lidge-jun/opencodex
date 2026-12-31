@@ -91,7 +91,7 @@ export function entryParts(entry: string, config: OcxConfig): { alias: string; i
   return { alias: claudeCodeNativeAlias(entry), id: entry, provider: "native" };
 }
 
-export type SubagentForceExposure = { entries: readonly string[] } | { selectors: readonly string[] };
+type SubagentForceExposure = { entries: readonly string[] } | { selectors: readonly string[] };
 
 function fullSelectorIdentity(selector: string): string {
   const route = resolveAlias(selector) ?? resolveDesktop3pAlias(selector) ?? selector;

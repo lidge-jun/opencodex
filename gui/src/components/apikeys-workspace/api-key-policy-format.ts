@@ -1,4 +1,4 @@
-import type { ApiKeyBudgetMetric } from "../../pages/api-keys-utils";
+import type { ApiKeyBudgetMetric } from "../../pages/api-key-policy";
 
 const TYPED_GROUPING = [/\s/, /['\u2019]/];
 

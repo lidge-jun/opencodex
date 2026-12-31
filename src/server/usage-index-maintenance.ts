@@ -2,13 +2,13 @@ import type { OcxConfig } from "../types";
 import { trackHomeUsageFilterIndexWork } from "../usage/filter-index-home-work";
 import type { UsageFilterIndexHealth } from "../usage/filter-index";
 
-export const USAGE_INDEX_MAINTENANCE_INTERVAL_MS = 5 * 60_000;
+const USAGE_INDEX_MAINTENANCE_INTERVAL_MS = 5 * 60_000;
 /** A passive keyed read streams the unindexed suffix itself; beyond this the Home appends it once. */
-export const USAGE_INDEX_MAINTENANCE_MAX_LAG_BYTES = 16 * 1024 * 1024;
+const USAGE_INDEX_MAINTENANCE_MAX_LAG_BYTES = 16 * 1024 * 1024;
 
-export type UsageIndexMaintenanceOutcome = "skipped" | "refreshed" | "failed" | "stopped";
+type UsageIndexMaintenanceOutcome = "skipped" | "refreshed" | "failed" | "stopped";
 
-export interface UsageIndexMaintenanceOptions {
+interface UsageIndexMaintenanceOptions {
   servesKeyedPassiveUsage: () => boolean | Promise<boolean>;
   startupDelayMs?: number;
   intervalMs?: number;
@@ -23,7 +23,7 @@ export interface UsageIndexMaintenance {
   drain(): Promise<void>;
 }
 
-export function usageIndexNeedsMaintenance(
+function usageIndexNeedsMaintenance(
   health: UsageFilterIndexHealth,
   options: { servesKeyedPassiveUsage: boolean; maxLagBytes: number },
 ): boolean {

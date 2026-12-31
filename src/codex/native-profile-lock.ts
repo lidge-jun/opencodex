@@ -81,7 +81,7 @@ export function profileError(
   return new NativeProfileError(code, message, status, retryable);
 }
 
-export async function hardenNativeProfilePath(path: string): Promise<void> {
+async function hardenNativeProfilePath(path: string): Promise<void> {
   const entry = lstatSync(path);
   if (entry.isSymbolicLink() || (!entry.isDirectory() && !entry.isFile())) {
     throw profileError("PROFILE_STORAGE_UNSAFE", "A native-profile path is not a private file or directory.");

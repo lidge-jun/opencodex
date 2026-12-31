@@ -1,5 +1,5 @@
 import { catalogValue } from "../i18n/loader";
-import { getActiveLocale, type TFn } from "../i18n/shared";
+import { getActiveLocale, type TFn } from "../i18n/translation-context";
 
 /** Localize the proxy's own choices while preserving unknown diagnostic values. */
 export function autoSpeedName(tier: string, t: TFn): string {

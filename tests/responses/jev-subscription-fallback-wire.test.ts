@@ -13,7 +13,7 @@ import { removeTreeAfterBackgroundWork } from "../helpers/remove-tree";
 import { saveCodexAccountCredential } from "../../src/codex/account-store";
 import { clearAccountQuota, setAccountQuotaFromParsed } from "../../src/codex/quota";
 import { clearCodexUpstreamHealth, clearThreadAccountMap } from "../../src/codex/routing";
-import { clearPoolRotationState } from "../../src/codex/pool-rotation";
+import { clearPoolRotationState } from "../../src/oauth/pool-kernel";
 import { clearPoolRecoveryState } from "../../src/routing/probe-lease";
 import { resetCodexAccountEgressConfigForTests } from "../../src/codex/account-egress-runtime";
 import { clearCachedProviderQuotas } from "../../src/providers/quota-routing-cache";

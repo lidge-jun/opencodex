@@ -75,7 +75,7 @@ const LOCAL_REFUSAL_CODES: ReadonlyMap<string, string> = new Map([
   ["workflow_spend_undurable", "workflow_spend_undurable"],
 ]);
 
-export interface NativeRefusalParts {
+interface NativeRefusalParts {
   status: number;
   message: string;
   retryAfter: string | null;
@@ -137,10 +137,10 @@ export function commitCancelled(finalLog: NativeFinalLog): void {
   finalLog.commit({ status: 499, closeReason: "client_cancel" });
 }
 
-export type NativeStreamTerminal = { ok: true; frames(): Uint8Array[] } | { ok: false; error: string };
+type NativeStreamTerminal = { ok: true; frames(): Uint8Array[] } | { ok: false; error: string };
 
 /** The protocol-specific half of a native stream: how Chat chunks become frames. */
-export interface NativeStreamTranslator {
+interface NativeStreamTranslator {
   contentType: string;
   chunk(parsed: unknown): Uint8Array[];
   /** Evaluated once at end of stream, before settlement is known; frames are produced only on success. */

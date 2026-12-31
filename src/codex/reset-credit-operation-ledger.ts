@@ -9,7 +9,7 @@ import {
 } from "./reset-credit-ledger-records";
 import {
   MAX_MANUAL_RESET_CREDIT_OPERATION_IDS, MAX_RESET_CREDIT_OPERATION_ACCOUNTS,
-  type ManualResetCreditOperationIdentity, type OpenManualResetCreditOperationResult,
+  type ManualResetCreditOperationIdentity,
   type OpenResetCreditOperationResult, type ResetCreditOperationRecord, type UpdateResetCreditOperationResult,
 } from "./reset-credit-ledger-schema";
 import {
@@ -32,9 +32,6 @@ export {
 };
 export type {
   ManualResetCreditOperationIdentity,
-  OpenManualResetCreditOperationResult,
-  OpenResetCreditOperationResult,
-  UpdateResetCreditOperationResult,
 };
 
 function evaluateExistingRecoveryRecord(

@@ -33,7 +33,7 @@ import {
   type ExecServerMessage,
   type GrepArgs,
 } from "./gen/agent_pb";
-import { errorText, execBytes, lineCount, textDecoder, textEncoder } from "./native-exec-common";
+import { errorText, execBytes, lineCount, textDecoder, textEncoder } from "./native-exec-wire";
 
 import { CURSOR_TOOL_CALL_CONTINUATION } from "./tool-wording";
 

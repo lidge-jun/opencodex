@@ -4,7 +4,7 @@ import { createRequestExecutionBudget } from "../../src/lib/request-execution-bu
 import { SendBudgetExhaustedError } from "../../src/lib/upstream-retry";
 import { budgetOwner } from "../helpers/send-budget-owner";
 import { resetProviderRequestPacingForTest } from "../../src/providers/request-pacing";
-import { providerFetch } from "../../src/server/responses/fetch-helpers";
+import { providerFetch } from "../../src/server/responses/provider-fetch";
 import type { OcxProviderConfig } from "../../src/types";
 
 const url = "https://adapter-fixture.invalid/inference";

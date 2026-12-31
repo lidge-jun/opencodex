@@ -8,7 +8,7 @@
  */
 import type { DesktopRefusalCode } from "./release";
 
-export type DesktopInstallKind = "msi" | "app-bundle" | "deb" | "appimage";
+type DesktopInstallKind = "msi" | "app-bundle" | "deb" | "appimage";
 
 export interface DesktopTarget {
   kind: DesktopInstallKind;

@@ -20,7 +20,7 @@ export interface WindowsDesktopInstall {
   desktopExe: string;
 }
 
-export interface DesktopInstallProbe {
+interface DesktopInstallProbe {
   platform?: NodeJS.Platform;
   execPath?: string;
   standalone?: boolean;
@@ -43,7 +43,7 @@ export type HeadlessInstall =
   | MacDesktopInstall
   | DebDesktopInstall;
 
-export type DetectedInstall =
+type DetectedInstall =
   | HeadlessInstall
   | { platform: "linux"; kind: "appimage"; appImage: string }
   | null;
@@ -72,7 +72,7 @@ export function readBundleInfo(appPath: string): BundleInfo | null {
 }
 
 /** `ii` and the version of the Desktop package, read through the trusted dpkg-query; null otherwise. */
-export function installedDebVersion(): string | null {
+function installedDebVersion(): string | null {
   const result = spawnSync("/usr/bin/dpkg-query", ["-W", "-f", "${db:Status-Abbrev}|${Architecture}|${Version}", DEB_PACKAGE], {
     encoding: "utf8", timeout: 2_000, shell: false, maxBuffer: 64 * 1024, env: { PATH: "/usr/bin:/bin", LC_ALL: "C" },
   });

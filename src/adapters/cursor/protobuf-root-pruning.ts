@@ -61,7 +61,7 @@ function sumBytes(entries: readonly RootBlobCandidate[]): number {
   return entries.reduce((sum, entry) => sum + entry.byteLength, 0);
 }
 
-export function truncateToolResultBlob(entry: RootBlobCandidate, maxBytes: number): RootBlobCandidate | null {
+function truncateToolResultBlob(entry: RootBlobCandidate, maxBytes: number): RootBlobCandidate | null {
   if (entry.byteLength <= maxBytes) return entry;
   if (entry.role !== "toolResult" || entry.text === undefined) return null;
   const marker = "\n…[truncated for Cursor external replay budget]";

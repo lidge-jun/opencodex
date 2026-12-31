@@ -10,7 +10,7 @@ import {
   peekRoundRobinAccount,
   pickRoundRobinAccount,
   selectPriorityTier,
-} from "../../src/codex/pool-rotation";
+} from "../../src/oauth/pool-kernel";
 import {
   clearCodexAccountPin,
   codexAccountPriorityLookup,

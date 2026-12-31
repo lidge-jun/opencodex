@@ -10,7 +10,7 @@ type ConfigWithLogGuard = OcxConfig & {
   };
 };
 
-export interface CodexLogGuardPolicyDeps {
+interface CodexLogGuardPolicyDeps {
   load?: () => OcxConfig;
   save?: (config: OcxConfig) => void;
 }

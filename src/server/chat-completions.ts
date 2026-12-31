@@ -16,7 +16,7 @@ import type { FailureVerdictSink } from "../chat/failure-verdict";
  * Ordinary openai-chat routes send directly on the Chat Completions wire. Routes
  * that need Responses-only behavior keep the Chat -> Responses -> Chat bridge.
  */
-import { FORWARD_HEADERS } from "../adapters/openai-responses";
+import { FORWARD_HEADERS } from "../adapters/openai-responses/passthrough";
 import { copyInternalSessionAffinityHeaders } from "../providers/command-code-session";
 import {
   assertChatCompletionsRoutingBody,

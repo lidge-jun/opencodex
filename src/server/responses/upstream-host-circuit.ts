@@ -2,7 +2,7 @@ import { formatErrorResponse } from "../../bridge";
 import { acquireUpstreamHostAdmission, disableUpstreamHostCircuitForKey, normalizeUpstreamHostCircuitThreshold, recordUpstreamHostFailure, releaseUpstreamHostAdmission, resetUpstreamHostHealth, upstreamHostHealthKey, type UpstreamHostAdmissionLease } from "../../codex/upstream-host-health";
 import { transportErrorCode } from "../../lib/upstream-reachability";
 import { upstreamHostCircuitOpenResponse } from "./core-codex-account";
-import { safeOriginLabel } from "./fetch-helpers";
+import { safeOriginLabel } from "./upstream-host";
 
 interface UpstreamHostCircuitState { lease: UpstreamHostAdmissionLease | null; }
 

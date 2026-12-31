@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { useI18n, LOCALES, type TFn } from "../i18n/shared";
+import { useI18n, LOCALES, type TFn } from "../i18n/translation-context";
 import { formatProviderDisplayName } from "../provider-icons";
 import { statusCodeInfo } from "../status-codes";
 import { IconChevron, IconX } from "../icons";
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/class-names";
 import { panel, panelBody } from "../components/v2-logs/classes";
 import { ColumnsMenu } from "../components/v2-logs/columns-menu";
 import { StatusPill } from "../components/v2-logs/status-pill";

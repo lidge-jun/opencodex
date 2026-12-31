@@ -42,10 +42,8 @@ import { grokAcpNetworkEnv, grokAcpProbeEnv } from "./env";
 import { GROK_ACP_DISPLAY_NAME, GROK_ACP_IDENTITY_URL, GROK_ACP_PROVIDER_ID } from "./metadata";
 import { grokProfileStore, launchForGrokProfile, type GrokProfileLaunchSpec } from "./profiles";
 import { GROK_NEEDS_LOGIN_MESSAGE } from "./quota";
-import { grokErrorEvent, type GrokAcpFailureCode } from "./errors";
+import { grokErrorEvent } from "./errors";
 import { runGrokAcpTurn } from "./turn-driver";
-
-export type { GrokAcpFailureCode };
 
 const TURN_TIMEOUT_MS = 10 * 60 * 1000;
 const VERSION_TIMEOUT_MS = 15_000;
@@ -68,7 +66,7 @@ function effectiveProfileKey(
   return JSON.stringify([baseKey, provider.proxy ?? null, noProxy]);
 }
 
-export interface GrokAcpDeps {
+interface GrokAcpDeps {
   spawn?: AcpSpawnFn;
   resolveBinary?: () => string | undefined;
   probeVersion?: (binary: string, signal?: AbortSignal) => Promise<GrokVersionProbe>;

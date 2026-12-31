@@ -65,7 +65,7 @@ unchanged.
   for headless hosts, **not** tenant isolation: do not use it to host several unrelated users on
   one instance.
 
-Tests: `tests/oauth/oauth-code-login.test.ts` (flow keying, cross-provider isolation, error
-classification, paste contract) and the `--headless` cases in `tests/cli/cli-provider.test.ts`.
+Tests: tests/oauth/oauth-code-login.test.ts (flow keying, cross-provider isolation, error
+classification, paste contract) and the `--headless` cases in tests/cli/cli-provider.test.ts.
 
 > Decision record: [ADR-7378](../decisions/ADR-7378-oauth-failed-flow-dismissal.md)

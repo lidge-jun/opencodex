@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 import type { IntegrationJournalRow } from "./integration-api";
 import { JOURNAL_KIND_KEY } from "./overview-clients";
 

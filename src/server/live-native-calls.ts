@@ -1,5 +1,5 @@
-export const NATIVE_LIVE_CALL_TTL_MS = 6 * 60 * 60_000;
-export const MAX_NATIVE_LIVE_CALLS = 1024;
+const NATIVE_LIVE_CALL_TTL_MS = 6 * 60 * 60_000;
+const MAX_NATIVE_LIVE_CALLS = 1024;
 const MAX_LOCATION_LENGTH = 4096;
 const MAX_CALL_ID_LENGTH = 128;
 const RTC_CALL_ID_RE = /^rtc_[A-Za-z0-9_-]+$/;

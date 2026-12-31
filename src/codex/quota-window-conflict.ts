@@ -18,7 +18,7 @@ import type { QuotaHistorySample, ReadonlyQuotaHistorySample } from "./quota-his
  * A's reset passes. That is deliberate, since the stored reading may have followed that stray
  * one, and the warning only says the two disagree.
  */
-export const RESET_TOLERANCE_MS = 60 * 60_000;
+const RESET_TOLERANCE_MS = 60 * 60_000;
 
 /** The largest epoch-ms JavaScript Date can hold; beyond it date formatting throws (8.64e15). */
 const MAX_DATE_MS = 8.64e15;

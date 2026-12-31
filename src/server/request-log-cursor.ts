@@ -21,10 +21,10 @@ interface LegacyCursor {
   id: string;
 }
 
-export type RequestLogCursor = SnapshotCursor | LegacyCursor;
+type RequestLogCursor = SnapshotCursor | LegacyCursor;
 
 /** What a poll needs beyond its own window to recognize rows that newer ones pushed out of it. */
-export interface RequestLogPollContext<T> {
+interface RequestLogPollContext<T> {
   /** Matching rows still in the ring just before the window, oldest first. */
   earlier?: readonly T[];
   /** Digests of the rows that left the ring before those, oldest first. */

@@ -22,6 +22,6 @@ destination keep `original`. `src/adapters/openai-responses/passthrough.ts` appl
 after the [OpenGateway projection](opengateway.md), whose destination is disjoint. The Chat wire
 already degrades `original` for every provider in `src/responses/parser-content.ts`.
 
-`tests/adapters/openai/zai-input.test.ts` covers message and tool-output projection, identity
+tests/adapters/openai/zai-input.test.ts covers message and tool-output projection, identity
 preservation, the destination boundary and adapter serialization for the registry row, a
 custom-named provider at the same URL and an unrelated Responses destination.

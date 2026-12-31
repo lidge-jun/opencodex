@@ -11,31 +11,39 @@
  * Every credential is a marked fake. The script refuses to run when the work folder or the output folder is,
  * contains, or resolves into a real user home, and it never opens one.
  */
-import { dlopen, ptr, read, type Pointer } from "bun:ffi";
 import { Database } from "bun:sqlite";
-import { createHash } from "node:crypto";
-import {
-  existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync,
-} from "node:fs";
-import { homedir, hostname, release, tmpdir, userInfo } from "node:os";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { hostname, release, userInfo } from "node:os";
 import { join, relative, resolve, sep, win32 } from "node:path";
-import { resolveTrustedWindowsSystemDirectory } from "../src/lib/windows-elevation";
-import { scanText } from "./privacy-scan";
+import {
+  CaptureRefusal, machineIsolationContext, assertToolOutsideRealState, assertIsolatedWorkDir,
+  assertIsolatedOutDir, createOwnedFolder, assertSeparateFolders,
+} from "./lib/fixture-home-win-isolation";
+import {
+  FIXTURE_PLATFORM, FAKE_SECRET_PREFIX, FAKE_ADMIN_TOKEN, MANIFEST_FILE, HOME_FOLDER, ATTRIBUTES_FILE,
+  ATTRIBUTES_TEXT, PLACEHOLDER_PROFILE, PLACEHOLDER_SID, PLACEHOLDER_HOME, REGISTRY_FOLDER,
+  registryEntryPath, SERVER_FILES, scenarioProblems, type FixtureManifest, decodeFixtureText, describeFile,
+  listFixtureFiles, verifyFixtureHome, auditFixtureFile, type Replacement, escapeRegExp, sanitizeBytes,
+} from "./lib/fixture-home-win-manifest";
+import {
+  FIXTURE_PACKAGE, FIXTURE_VERSION, FIXTURE_INTEGRITY, FIXTURE_HOMES_ROOT, tarballIntegrity,
+  FIXTURE_LISTENER,
+} from "./lib/fixture-home-release";
+export { FIXTURE_PACKAGE, FIXTURE_VERSION, FIXTURE_INTEGRITY } from "./lib/fixture-home-release";
 
-export const FIXTURE_PACKAGE = "@bitkyc08/opencodex";
-export const FIXTURE_VERSION = "2.100.38";
-export const FIXTURE_PLATFORM = "win32";
-/** The registry's integrity value for the pinned tarball. A republished or altered package stops the capture. */
-export const FIXTURE_INTEGRITY =
-  "sha512-UB7QyFDAMDfkdPV15ChVrl4ZfoAmfFJysJ6vGZn05s9b2MXkyk7CeCX2yS2RDmBa4CIDx7tr3+pSkf5GclnImg==";
-export const WORK_DIR_PREFIX = "ocx-fixture-home-";
+export {
+  WORK_DIR_PREFIX, CaptureRefusal, type FolderEntry, type IsolationContext, accountProfile,
+  machineIsolationContext, assertToolOutsideRealState, assertIsolatedWorkDir, assertIsolatedOutDir,
+  assertSeparateFolders,
+} from "./lib/fixture-home-win-isolation";
+export {
+  FIXTURE_PLATFORM, FAKE_SECRET_PREFIX, MANIFEST_FILE, HOME_FOLDER, PLACEHOLDER_PROFILE, scenarioProblems,
+  type FixtureFile, type FixtureManifest, decodeFixtureText, listFixtureFiles, verifyFixtureHome,
+  auditFixtureFile, replaceEverywhere,
+} from "./lib/fixture-home-win-manifest";
+
 /** Dependencies resolve as they did just after this release, so a later capture installs the same versions. */
 const DEPENDENCIES_BEFORE = "2026-12-27T06:00:00.000Z";
-/** Every credential in the fixture starts with this, so a real one cannot pass for a fixture value. */
-export const FAKE_SECRET_PREFIX = "ocx_test_fixture_";
-/** The runtime reads its generated secrets only as 43 base64url characters. An admin token adds a prefix. */
-const ADMIN_TOKEN_PREFIX = "ocx_admin_";
-const FAKE_ADMIN_TOKEN = ADMIN_TOKEN_PREFIX + (FAKE_SECRET_PREFIX + "admin_token_").padEnd(43, "0");
 const FAKE_ATTESTATION_SECRET = (FAKE_SECRET_PREFIX + "attestation_").padEnd(43, "0");
 /** Some values are read only as 64 hexadecimal digits or 32 bytes, so the marker is written in that form. */
 const FAKE_HEX_SECRET = Buffer.from(FAKE_SECRET_PREFIX + "quota_pool_key_").toString("hex");
@@ -44,579 +52,8 @@ const FAKE_REPLAY_SALT = FAKE_SECRET_PREFIX + "replay_salt_000";
 const FAKE_AFFINITY_KEY = FAKE_SECRET_PREFIX + "affinity_key_00";
 /** The runtime record names its host by an unsalted 32-digit digest, which would confirm a guessed host name. */
 const FAKE_HOST_DIGEST = Buffer.from("ocx_test_fixture").toString("hex");
-export const MANIFEST_FILE = "manifest.json";
-export const HOME_FOLDER = "home";
-/** Git would otherwise turn CRLF into LF at commit, and the hashes would no longer match. */
-const ATTRIBUTES_FILE = ".gitattributes";
-const ATTRIBUTES_TEXT = HOME_FOLDER + "/** -text\n";
-/** Where the captured profile appears to live once the machine's own paths are replaced. */
-export const PLACEHOLDER_PROFILE = win32.join("C:\\", "Users", "example");
-const PLACEHOLDER_SID = "S-1-5-21-1000000000-2000000000-3000000000-1001";
-const PLACEHOLDER_HOME = win32.join(PLACEHOLDER_PROFILE, ".opencodex");
 /** The service files list the folder of node.exe, which a version manager keeps inside the real profile. */
 const PLACEHOLDER_NODE_DIR = win32.join("C:\\", "Program Files", "nodejs");
-const REGISTRY_FOLDER = "ocx-homes/";
-
-const REPO_ROOT = resolve(import.meta.dir, "..");
-const FIXTURES_ROOT = join(REPO_ROOT, "tests", "fixtures", "homes");
-
-// ── Isolation guard ──────────────────────────────────────────────────────────
-
-export class CaptureRefusal extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "CaptureRefusal";
-  }
-}
-
-export interface FolderEntry {
-  readonly name: string;
-  readonly link: boolean;
-}
-
-export interface IsolationContext {
-  /** Every spelling of the user's real profile folder. The first one is the account's own. */
-  readonly homes: readonly string[];
-  /** Real state folders that live somewhere else, such as a custom OPENCODEX_HOME. */
-  readonly stateRoots: readonly string[];
-  readonly tempDir: string;
-  /** What a folder holds. This opens the folder and none of its entries. Null when there is no such folder. */
-  readonly list: (folder: string) => readonly FolderEntry[] | null;
-  /** Where a link leads, read from the link itself. */
-  readonly readLink: (path: string) => string;
-}
-
-const HOME_STATE_FOLDERS = [".opencodex", ".codex", ".claude", ".grok"];
-
-function listFolder(folder: string): FolderEntry[] | null {
-  try {
-    return readdirSync(folder, { withFileTypes: true }).map(entry => ({ name: entry.name, link: entry.isSymbolicLink() }));
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === "ENOENT" || code === "ENOTDIR") return null;
-    throw new CaptureRefusal("a folder on the way to a chosen path cannot be listed, so it cannot be checked");
-  }
-}
-
-/**
- * The profile folder Windows records for this account, asked for by the process token.
- *
- * Bun's homedir() and userInfo() both answer with USERPROFILE, so in a shell that rewrote it they would hide the
- * real home from this guard. Without an answer from Windows the capture refuses to run.
- */
-export function accountProfile(): string {
-  if (process.platform !== "win32") return homedir();
-  const TOKEN_QUERY = 0x0008;
-  const MAX_PATH_UNITS = 32_768;
-  const system = resolveTrustedWindowsSystemDirectory();
-  const kernel = dlopen(win32.join(system, "kernel32.dll"), {
-    GetCurrentProcess: { args: [], returns: "ptr" }, CloseHandle: { args: ["ptr"], returns: "i32" },
-  });
-  const security = dlopen(win32.join(system, "advapi32.dll"), { OpenProcessToken: { args: ["ptr", "u32", "ptr"], returns: "i32" } });
-  const profiles = dlopen(win32.join(system, "userenv.dll"), { GetUserProfileDirectoryW: { args: ["ptr", "ptr", "ptr"], returns: "i32" } });
-  const handle = Buffer.alloc(8);
-  const refusal = "Windows did not name this account's profile folder, so the real home cannot be protected";
-  if (security.symbols.OpenProcessToken(kernel.symbols.GetCurrentProcess(), TOKEN_QUERY, ptr(handle)) === 0) {
-    throw new CaptureRefusal(refusal);
-  }
-  const token = read.ptr(ptr(handle), 0) as Pointer;
-  try {
-    const size = Buffer.alloc(4);
-    size.writeUInt32LE(MAX_PATH_UNITS);
-    const text = Buffer.alloc(MAX_PATH_UNITS * 2);
-    const found = profiles.symbols.GetUserProfileDirectoryW(token, ptr(text), ptr(size)) !== 0;
-    const path = found ? text.toString("utf16le").split("\0")[0] ?? "" : "";
-    if (!/^[A-Za-z]:\\./.test(path)) throw new CaptureRefusal(refusal);
-    return path;
-  } finally {
-    kernel.symbols.CloseHandle(token);
-  }
-}
-
-export function machineIsolationContext(env: NodeJS.ProcessEnv = process.env): IsolationContext {
-  const homes = [accountProfile(), homedir(), env.USERPROFILE, env.HOME, env.OCX_REAL_HOME];
-  const stateRoots = [
-    env.OPENCODEX_HOME, env.CODEX_HOME, env.CLAUDE_CONFIG_DIR, env.OCX_REAL_CLAUDE_CONFIG_DIR, env.GROK_HOME,
-  ];
-  return {
-    homes: absoluteFolders(homes), stateRoots: absoluteFolders(stateRoots), tempDir: tmpdir(),
-    list: listFolder, readLink: path => readlinkSync(path),
-  };
-}
-
-/** Each folder as an absolute path, read the way OpenCodex reads it: ~ is the home, a relative path starts here. */
-function absoluteFolders(paths: readonly (string | undefined)[]): string[] {
-  const named = paths.map(path => path?.trim() ?? "").filter(path => path !== "");
-  return [...new Set(named.map(path =>
-    win32.resolve(withoutDevicePrefix(/^~(?:[\\/]|$)/.test(path) ? homedir() + path.slice(1) : path))))];
-}
-
-function withoutDevicePrefix(path: string): string {
-  return path.replace(/^\\\\[?.]\\UNC\\/i, "\\\\").replace(/^\\\\[?.]\\(?=[A-Za-z]:)/, "").replace(/^\\\?\?\\(?=[A-Za-z]:)/, "");
-}
-
-/** Whether child is parent or sits below it. win32.relative compares names without case, as Windows does. */
-function isWithin(parent: string, child: string): boolean {
-  const rel = win32.relative(parent, child);
-  return rel === "" || (!win32.isAbsolute(rel) && rel !== ".." && !rel.startsWith("..\\"));
-}
-
-function samePath(a: string, b: string): boolean {
-  return win32.relative(a, b) === "";
-}
-
-function namesBelowDrive(path: string): string[] {
-  return win32.resolve(path).slice(3).split("\\").filter(Boolean);
-}
-
-/**
- * Only the account's own drive is accepted. Any other letter can stand for a folder or a network share, and
- * finding out which would mean opening it.
- */
-function assertPlainWindowsPath(label: string, path: string, context: IsolationContext): void {
-  if (!/^[A-Za-z]:[\\/]/.test(path)) {
-    throw new CaptureRefusal(label + " must be an absolute path on a drive letter");
-  }
-  // Windows drops a trailing dot or space from a name, so such a spelling can name a protected folder.
-  const names = path.slice(3).split(/[\\/]+/).filter(name => name !== "" && name !== "." && name !== "..");
-  if (names.some(name => /[. ]$/.test(name) || name.includes(":"))) {
-    throw new CaptureRefusal(label + " contains a name that Windows would rewrite");
-  }
-  if (path[0]?.toLowerCase() !== context.homes[0]?.[0]?.toLowerCase()) {
-    throw new CaptureRefusal(label + " must be on the same drive as the user profile");
-  }
-}
-
-function assertNotInRealState(label: string, path: string, context: IsolationContext): void {
-  for (const home of context.homes) for (const folder of HOME_STATE_FOLDERS) {
-    if (isWithin(win32.join(home, folder), path)) {
-      throw new CaptureRefusal(label + " is inside a real user home (" + folder + ")");
-    }
-  }
-  if (context.stateRoots.some(root => isWithin(root, path))) {
-    throw new CaptureRefusal(label + " overlaps a state folder this environment already uses");
-  }
-}
-
-/** Refuse a path that is a real home, contains one, or sits in the state one holds. */
-function assertOutsideRealState(label: string, path: string, context: IsolationContext, mayContainState: boolean): void {
-  if (context.homes.some(home => isWithin(path, home))) {
-    throw new CaptureRefusal(label + " is a real user home or contains one");
-  }
-  assertNotInRealState(label, path, context);
-  if (!mayContainState && context.stateRoots.some(root => isWithin(path, root))) {
-    throw new CaptureRefusal(label + " overlaps a state folder this environment already uses");
-  }
-}
-
-function findEntry(label: string, entries: readonly FolderEntry[] | null, name: string): FolderEntry | undefined {
-  const entry = entries?.find(candidate => candidate.name.toLowerCase() === name.toLowerCase());
-  // Windows also answers to a short name such as OPENCO~1, which a listing does not show.
-  if (!entry && entries && /~\d/.test(name)) {
-    throw new CaptureRefusal(label + " uses a short 8.3 name; write the full name");
-  }
-  return entry;
-}
-
-/**
- * Refuse to run when a real state folder is reached through a link or lies on another drive. It would then also
- * exist under a path that looks unrelated, and only opening it could tell which.
- */
-function assertRealStateHasNoAlias(context: IsolationContext): void {
-  const isState = (path: string): boolean => {
-    try {
-      assertNotInRealState("", path, context);
-      return false;
-    } catch {
-      return true;
-    }
-  };
-  for (const folder of [...context.homes, ...context.stateRoots]) {
-    assertPlainWindowsPath("a real user home or its state", folder, context);
-    let current = win32.parse(folder).root;
-    let found = true;
-    for (const name of namesBelowDrive(folder)) {
-      // Everything below a state folder is protected by that folder already.
-      const entry = isState(current) ? undefined : findEntry("a real user home or its state", context.list(current), name);
-      if (entry?.link) throw new CaptureRefusal("a real user home or its state is reached through a link");
-      if (!entry) {
-        found = false;
-        break;
-      }
-      current = win32.join(current, entry.name);
-    }
-    if (!found || isState(current)) continue;
-    const linked = context.list(current)?.find(entry => entry.link && HOME_STATE_FOLDERS.includes(entry.name.toLowerCase()));
-    if (linked) throw new CaptureRefusal("a real user home keeps " + linked.name + " behind a link");
-  }
-}
-
-/** Follow links one folder at a time, and stop with a refusal before entering a protected folder. */
-function followLinks(label: string, path: string, context: IsolationContext): string {
-  const root = win32.parse(win32.resolve(path)).root;
-  let current = root;
-  let names = namesBelowDrive(path);
-  for (let hops = 0; names.length > 0;) {
-    const [name = "", ...rest] = names;
-    const next = win32.join(current, name);
-    assertNotInRealState(label, next, context);
-    const entry = findEntry(label, context.list(current), name);
-    if (!entry) return win32.join(current, ...names);
-    if (!entry.link) {
-      current = win32.join(current, entry.name);
-      names = rest;
-      continue;
-    }
-    hops += 1;
-    if (hops > 32) throw new CaptureRefusal(label + " goes through too many links");
-    const target = win32.resolve(current, withoutDevicePrefix(context.readLink(next)));
-    assertPlainWindowsPath(label, target, context);
-    current = root;
-    names = [...namesBelowDrive(target), ...rest];
-  }
-  return current;
-}
-
-/**
- * Judge a path as written, then where its links lead. No step opens a real state folder: naming one is refused
- * before any filesystem call, and a link is read and judged before it is followed.
- */
-function resolveOutsideRealState(label: string, path: string, context: IsolationContext, mayContainState = false): string {
-  assertPlainWindowsPath(label, path, context);
-  assertOutsideRealState(label, path, context, mayContainState);
-  assertRealStateHasNoAlias(context);
-  const resolved = followLinks(label, path, context);
-  assertOutsideRealState(label, resolved, context, mayContainState);
-  return resolved;
-}
-
-/** A program the capture starts, resolved. One kept among a real home's state is refused. */
-export function assertToolOutsideRealState(label: string, path: string, context: IsolationContext): string {
-  return resolveOutsideRealState(label, path, context);
-}
-
-/** The resolved work folder, or a refusal. It must be a new, direct child of the OS temp folder. */
-export function assertIsolatedWorkDir(target: string | undefined, context: IsolationContext): string {
-  if (!target?.trim()) {
-    throw new CaptureRefusal("--work-dir is required: name a new folder in the OS temp folder");
-  }
-  const resolved = resolveOutsideRealState("--work-dir", target, context);
-  const tempDir = resolveOutsideRealState("the OS temp folder", context.tempDir, context, true);
-  if (!samePath(win32.dirname(resolved), tempDir)) {
-    throw new CaptureRefusal("--work-dir must be directly inside the OS temp folder");
-  }
-  if (!win32.basename(resolved).toLowerCase().startsWith(WORK_DIR_PREFIX)) {
-    throw new CaptureRefusal("--work-dir must have a name that starts with " + WORK_DIR_PREFIX);
-  }
-  return resolved;
-}
-
-/** The resolved output folder, or a refusal. Only the fixture tree or the OS temp folder can hold it. */
-export function assertIsolatedOutDir(target: string, fixturesRoot: string, context: IsolationContext): string {
-  const resolved = resolveOutsideRealState("--out", target, context);
-  const holds = (root: string): boolean => {
-    try {
-      const folder = resolveOutsideRealState("an output root", root, context, true);
-      return isWithin(folder, resolved) && !samePath(folder, resolved);
-    } catch (error) {
-      // A checkout that cannot be checked is no place to write, and the temp folder may still be one.
-      if (error instanceof CaptureRefusal) return false;
-      throw error;
-    }
-  };
-  if (![fixturesRoot, context.tempDir].some(holds)) {
-    throw new CaptureRefusal("--out must be inside tests/fixtures/homes or the OS temp folder");
-  }
-  return resolved;
-}
-
-/** Create a folder that must not exist yet. The guard has already resolved every link above it. */
-function createOwnedFolder(label: string, path: string): void {
-  mkdirSync(path);
-  if (lstatSync(path).isSymbolicLink()) throw new CaptureRefusal(label + " changed while it was being created");
-}
-
-/** The work folder is deleted at the end, and must not exist before this run creates it. */
-export function assertSeparateFolders(workDir: string, outDir: string): void {
-  if (isWithin(workDir, outDir) || isWithin(outDir, workDir)) {
-    throw new CaptureRefusal("--out and --work-dir must not contain each other");
-  }
-}
-
-// ── Manifest ─────────────────────────────────────────────────────────────────
-
-/** The name the published package gives a home's registry entry: a digest of the home's path. */
-function registryEntryPath(home: string): string {
-  return REGISTRY_FOLDER + createHash("sha256").update(win32.resolve(home)).digest("hex").slice(0, 24) + ".json";
-}
-
-/**
- * What the published server leaves in a home during this capture. It writes some of these in the background, so
- * the capture waits for all of them. It writes codex-runtime.json only on a machine with the Codex app installed.
- */
-const SERVER_FILES = [
-  "admin-api-token", "codex-affinity.sqlite", "codex-runtime.json", "config-mutation.sqlite", "config.json",
-  "config.json.pre-openai-tiers-v2.bak", "local-credential-publication.sqlite", "local-credentials.json", "ocx.pid",
-  "quota-pool-identity.json", "responses-state.json", "runtime-port.json", "serving-runtimes-seen.json",
-  "serving-runtimes.json", "spend-ledger-owner.sqlite", "spend-ledger-owner.sqlite-journal", "spend-ledger.jsonl",
-  "spend-ledger.salt", "telemetry-state.json", "thought-signature-replay.salt", "usage.jsonl",
-];
-/** What the published store writers add after the server has ended. */
-const WRITER_FILES = [
-  "auth.json", "codex-accounts.json", "opencodex-service-launcher.vbs", "opencodex-service-task.xml",
-  "opencodex-service.cmd", "service-state.json",
-];
-
-/** How a captured home differs from the files this capture must leave. A short capture would otherwise pass as whole. */
-export function scenarioProblems(paths: readonly string[]): string[] {
-  const expected = [...SERVER_FILES, ...WRITER_FILES, registryEntryPath(PLACEHOLDER_HOME)];
-  return [
-    ...expected.filter(path => !paths.includes(path)).map(path => "the capture lacks " + path),
-    ...paths.filter(path => !expected.includes(path)).map(path => "the capture has an unexpected " + path),
-  ];
-}
-
-export interface FixtureFile {
-  readonly path: string;
-  readonly bytes: number;
-  readonly sha256: string;
-  readonly lineEndings: "crlf" | "lf" | "mixed" | "none" | "binary";
-  readonly encoding: "utf-8" | "utf-16le" | "binary";
-}
-
-export interface FixtureManifest {
-  readonly schema: "ocx.fixture-home/1";
-  readonly package: { readonly name: string; readonly version: string; readonly integrity: string };
-  readonly platform: string;
-  readonly capture: {
-    readonly capturedAt: string;
-    readonly script: string;
-    readonly osRelease: string;
-    readonly arch: string;
-    readonly node: string;
-    readonly bun: string;
-    /** Every package npm installed, as name@version. */
-    readonly dependencies: readonly string[];
-    /** What each step ran, in order. */
-    readonly steps: readonly string[];
-    /** What was changed after the package wrote the files. */
-    readonly edits: readonly string[];
-    /** What the package wrote that the fixture leaves out, and why. */
-    readonly omitted: readonly string[];
-  };
-  readonly files: readonly FixtureFile[];
-}
-
-function sha256(bytes: Uint8Array): string {
-  return createHash("sha256").update(bytes).digest("hex");
-}
-
-function isUtf16(bytes: Uint8Array): boolean {
-  return bytes[0] === 0xff && bytes[1] === 0xfe;
-}
-
-/** The text of a fixture file, or null for a database, a salt or any other bytes that are not text. */
-export function decodeFixtureText(bytes: Uint8Array): string | null {
-  if (isUtf16(bytes)) return new TextDecoder("utf-16le", { ignoreBOM: true }).decode(bytes);
-  if (bytes.includes(0)) return null;
-  try {
-    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
-  } catch {
-    return null;
-  }
-}
-
-function describeFile(path: string, bytes: Uint8Array): FixtureFile {
-  const text = decodeFixtureText(bytes);
-  const base = { path, bytes: bytes.length, sha256: sha256(bytes) };
-  if (text === null) return { ...base, lineEndings: "binary", encoding: "binary" };
-  const all = text.split("\n").length - 1;
-  const crlf = text.split("\r\n").length - 1;
-  const lineEndings = all === 0 ? "none" : crlf === all ? "crlf" : crlf === 0 ? "lf" : "mixed";
-  return { ...base, lineEndings, encoding: isUtf16(bytes) ? "utf-16le" : "utf-8" };
-}
-
-/** Relative paths of every file below a folder, with forward slashes. A link is an error. */
-export function listFixtureFiles(root: string): string[] {
-  const files: string[] = [];
-  const visit = (folder: string, prefix: string): void => {
-    for (const entry of readdirSync(folder, { withFileTypes: true })) {
-      const path = prefix + entry.name;
-      if (entry.isDirectory()) visit(join(folder, entry.name), path + "/");
-      else if (entry.isFile()) files.push(path);
-      else throw new Error("fixture entry is neither a file nor a folder: " + path);
-    }
-  };
-  visit(root, "");
-  return files.sort();
-}
-
-function captureMetadataProblems(capture: Partial<FixtureManifest["capture"]> | undefined): string[] {
-  const problems: string[] = [];
-  if (Number.isNaN(Date.parse(String(capture?.capturedAt)))) problems.push("capture metadata: no valid capturedAt");
-  for (const field of ["script", "osRelease", "arch", "node", "bun"] as const) {
-    if (typeof capture?.[field] !== "string" || capture[field] === "") problems.push("capture metadata: no " + field);
-  }
-  for (const field of ["dependencies", "steps", "edits", "omitted"] as const) {
-    if (!Array.isArray(capture?.[field]) || capture[field].length === 0) problems.push("capture metadata: no " + field);
-  }
-  return problems;
-}
-
-/** Every way the fixture on disk differs from its manifest. An empty list means it is intact. */
-export function verifyFixtureHome(root: string): string[] {
-  const manifest = JSON.parse(readFileSync(join(root, MANIFEST_FILE), "utf8")) as FixtureManifest;
-  const problems: string[] = [];
-  const expect = (label: string, actual: unknown, expected: string): void => {
-    if (actual !== expected) problems.push(label + ": expected " + expected + ", found " + String(actual));
-  };
-  expect("schema", manifest.schema, "ocx.fixture-home/1");
-  expect("package name", manifest.package?.name, FIXTURE_PACKAGE);
-  expect("package version", manifest.package?.version, FIXTURE_VERSION);
-  expect("package integrity", manifest.package?.integrity, FIXTURE_INTEGRITY);
-  expect("platform", manifest.platform, FIXTURE_PLATFORM);
-  problems.push(...captureMetadataProblems(manifest.capture));
-  // The manifest cannot hold its own hash, and the attributes file has one fixed text. Nothing else belongs beside them.
-  const beside = listFixtureFiles(root).filter(path => !path.startsWith(HOME_FOLDER + "/"));
-  for (const path of beside) if (path !== MANIFEST_FILE && path !== ATTRIBUTES_FILE) problems.push("not part of a fixture: " + path);
-  if (!beside.includes(ATTRIBUTES_FILE)) problems.push("missing: " + ATTRIBUTES_FILE);
-  else if (readFileSync(join(root, ATTRIBUTES_FILE), "utf8") !== ATTRIBUTES_TEXT) problems.push("content changed: " + ATTRIBUTES_FILE);
-
-  const recorded = new Map((manifest.files ?? []).map(file => [file.path, file]));
-  if (recorded.size === 0) problems.push("the manifest lists no files");
-  else problems.push(...scenarioProblems([...recorded.keys()]));
-  const present = listFixtureFiles(join(root, HOME_FOLDER));
-  for (const path of present) {
-    const file = recorded.get(path);
-    if (!file) {
-      problems.push("not in the manifest: " + path);
-      continue;
-    }
-    const actual = describeFile(path, readFileSync(join(root, HOME_FOLDER, path)));
-    if (actual.sha256 !== file.sha256 || actual.bytes !== file.bytes) problems.push("content changed: " + path);
-    else if (actual.lineEndings !== file.lineEndings || actual.encoding !== file.encoding) {
-      problems.push("text format recorded wrongly: " + path);
-    }
-  }
-  for (const path of recorded.keys()) if (!present.includes(path)) problems.push("missing: " + path);
-  return problems;
-}
-
-// ── Secrets and identity ─────────────────────────────────────────────────────
-
-function isMarkedFake(value: string): boolean {
-  return value === FAKE_ADMIN_TOKEN || value.startsWith(FAKE_SECRET_PREFIX)
-    || value.startsWith(Buffer.from(FAKE_SECRET_PREFIX).toString("hex"));
-}
-
-const CREDENTIAL_KEY = /(?:token|secret|password|api[_-]?key|authorization|cookie|bearer|^key|^access|^refresh)$/i;
-/** NAME=value or NAME: value in a script. A value read from a file or another variable is not a credential. */
-const CREDENTIAL_ASSIGNMENT = /[\w-]*(?:token|secret|password|api[_-]?key|authorization|cookie)["']?\s*[=:]\s*["']?([^\s"'<>%&|]+)/gi;
-
-function credentialProblems(value: unknown, trail: string): string[] {
-  if (Array.isArray(value)) return value.flatMap((item, index) => credentialProblems(item, trail + "[" + index + "]"));
-  if (value === null || typeof value !== "object") return [];
-  return Object.entries(value).flatMap(([key, child]) => {
-    const here = trail === "" ? key : trail + "." + key;
-    if (typeof child === "string" && CREDENTIAL_KEY.test(key) && !isMarkedFake(child)) {
-      return ["credential without the fixture marker at " + here];
-    }
-    return credentialProblems(child, here);
-  });
-}
-
-/** Unmarked credentials in a database: a column named like one, or a name and value row such as ("secret", key). */
-function databaseProblems(bytes: Uint8Array): string[] {
-  const database = Database.deserialize(bytes, true);
-  try {
-    const tables = database.query("SELECT name FROM sqlite_schema WHERE type = 'table'").all() as Array<{ name: string }>;
-    return tables.flatMap(({ name: table }) => {
-      const rows = database.query('SELECT * FROM "' + table.replaceAll('"', '""') + '"').all() as Array<Record<string, unknown>>;
-      return rows.flatMap(row => {
-        const named = Object.values(row).some(value => typeof value === "string" && CREDENTIAL_KEY.test(value));
-        return Object.entries(row).filter(([column, value]) => {
-          const text = value instanceof Uint8Array ? Buffer.from(value).toString("latin1") : value;
-          if (typeof text !== "string" || CREDENTIAL_KEY.test(text)) return false;
-          return (named || CREDENTIAL_KEY.test(column)) && !isMarkedFake(text);
-        }).map(([column]) => "credential without the fixture marker at " + table + "." + column);
-      });
-    });
-  } finally {
-    database.close();
-  }
-}
-
-function parsedJsonDocuments(path: string, text: string): unknown[] {
-  if (path.endsWith(".jsonl")) return text.split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line) as unknown);
-  // By content, so a backup such as config.json.<reason>.bak is read too.
-  return /^\uFEFF?\s*[{[]/.test(text) ? [JSON.parse(text.replace(/^\uFEFF/, ""))] : [];
-}
-
-/**
- * Reasons a fixture file may not be published.
- *
- * The repository scan reads only known text extensions and matches home folders written with forward slashes,
- * so it passes over a ledger, a database, a .cmd file and every C:\ path. This reads all of them.
- */
-export function auditFixtureFile(path: string, bytes: Uint8Array): string[] {
-  const text = decodeFixtureText(bytes);
-  // A database is searched as single-byte text and as UTF-16, the two ways SQLite stores a string.
-  const views = text === null ? [Buffer.from(bytes).toString("latin1"), Buffer.from(bytes).toString("utf16le")] : [text];
-  const problems = views.flatMap(view => [
-    ...scanText("tests/fixtures/homes/" + path, view).map(finding => finding.kind),
-    ...[...view.matchAll(/[A-Za-z]:(?:\\+|\/)Users(?:\\+|\/)([^\\/"'\r\n<>|]+)/gi)]
-      .filter(match => match[1]?.toLowerCase() !== "example").map(() => "Windows home path"),
-    ...[...view.matchAll(/S-1-5-21-\d+-\d+-\d+-\d+/g)]
-      .filter(match => match[0] !== PLACEHOLDER_SID).map(() => "Windows account SID"),
-  ]);
-  if (/token$|\.salt$/i.test(path) && !isMarkedFake(Buffer.from(bytes).toString("latin1").trim())) {
-    problems.push("secret file without the fixture marker");
-  }
-  if (path.endsWith(".sqlite") && bytes.length > 0) problems.push(...databaseProblems(bytes));
-  if (text !== null) {
-    const documents = parsedJsonDocuments(path, text);
-    problems.push(...documents.flatMap(value => credentialProblems(value, "")));
-    if (documents.length === 0 && [...text.matchAll(CREDENTIAL_ASSIGNMENT)].some(match => !isMarkedFake(match[1] ?? ""))) {
-      problems.push("assigned credential without the fixture marker");
-    }
-  }
-  if (path.startsWith(REGISTRY_FOLDER) && path !== registryEntryPath(PLACEHOLDER_HOME)) {
-    problems.push("file name derived from another home path");
-  }
-  return [...new Set(problems)].map(problem => path + ": " + problem);
-}
-
-interface Replacement {
-  readonly from: string;
-  readonly to: string;
-}
-
-function escapeRegExp(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-/** Replace a value in each form it takes: as written, inside JSON, inside JSON in JSON, and with slashes. */
-export function replaceEverywhere(text: string, replacements: readonly Replacement[]): string {
-  let result = text;
-  for (const { from, to } of replacements) {
-    const forms: Array<(value: string) => string> = [
-      value => value.replaceAll("\\", "\\\\\\\\"), value => value.replaceAll("\\", "\\\\"),
-      value => value, value => value.replaceAll("\\", "/"),
-    ];
-    for (const form of forms) result = result.replace(new RegExp(escapeRegExp(form(from)), "gi"), () => form(to));
-  }
-  return result;
-}
-
-function sanitizeBytes(path: string, bytes: Uint8Array, replacements: readonly Replacement[]): Uint8Array {
-  const text = decodeFixtureText(bytes);
-  if (text === null) return bytes;
-  const replaced = replaceEverywhere(text, replacements);
-  if (replaced === text) return bytes;
-  return Buffer.from(replaced, isUtf16(bytes) ? "utf16le" : "utf8");
-}
-
-// ── Capture ──────────────────────────────────────────────────────────────────
 
 interface CapturePaths {
   readonly root: string;
@@ -752,7 +189,7 @@ async function installPublishedPackage(paths: CapturePaths, env: Record<string, 
     node, npmCli, "pack", spec, "--json", "--ignore-scripts", "--pack-destination", paths.root,
   ], { cwd: paths.root, env: npmEnv })) as Array<{ filename: string }>;
   const tarball = join(paths.root, packed[0]?.filename ?? "");
-  const integrity = "sha512-" + createHash("sha512").update(readFileSync(tarball)).digest("base64");
+  const integrity = tarballIntegrity(readFileSync(tarball));
   if (integrity !== FIXTURE_INTEGRITY) throw new Error(spec + " does not match its pinned integrity value");
   await run("npm install", [
     node, npmCli, "install", "--global", "--prefix", paths.npmPrefix, "--ignore-scripts", "--no-audit", "--no-fund", tarball,
@@ -778,8 +215,7 @@ function publishedBun(paths: CapturePaths): string {
 /** A provider on loopback that answers with fixed text and fixed token counts. */
 function startFakeProvider(): ReturnType<typeof Bun.serve> {
   return Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
+    ...FIXTURE_LISTENER,
     fetch: async request => {
       if (!request.url.endsWith("/chat/completions")) {
         return Response.json({ object: "list", data: [{ id: "fixture-model", object: "model", owned_by: "fixture" }] });
@@ -807,7 +243,7 @@ function startFakeProvider(): ReturnType<typeof Bun.serve> {
 }
 
 function freePort(): number {
-  const probe = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
+  const probe = Bun.serve({ ...FIXTURE_LISTENER, fetch: () => new Response() });
   const port = probe.port;
   probe.stop(true);
   if (port === undefined) throw new Error("no free loopback port");
@@ -1181,7 +617,7 @@ async function main(): Promise<void> {
   const context = machineIsolationContext();
   // Both folders are judged before the platform check, so a refusal is the same on every machine.
   const workDir = assertIsolatedWorkDir(args.workDir, context);
-  const out = assertIsolatedOutDir(args.out ?? join(FIXTURES_ROOT, "v" + FIXTURE_VERSION + "-win"), FIXTURES_ROOT, context);
+  const out = assertIsolatedOutDir(args.out ?? join(FIXTURE_HOMES_ROOT, "v" + FIXTURE_VERSION + "-win"), FIXTURE_HOMES_ROOT, context);
   if (process.platform !== FIXTURE_PLATFORM) throw new CaptureRefusal("this capture runs only on Windows");
   assertSeparateFolders(workDir, out);
   for (const [label, path] of [["--work-dir", workDir], ["--out", out]] as const) {

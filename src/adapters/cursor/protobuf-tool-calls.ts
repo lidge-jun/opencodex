@@ -56,7 +56,7 @@ export function mcpArgsFromToolCall(toolCall: ToolCall | undefined): McpArgs | u
   return args?.providerIdentifier === OCX_RESPONSES_TOOL_PROVIDER ? args : undefined;
 }
 
-export function mcpWireNameFromArgs(args: McpArgs | undefined): string | undefined {
+function mcpWireNameFromArgs(args: McpArgs | undefined): string | undefined {
   const raw = args?.toolName || args?.name;
   return raw && raw.length > 0 ? normalizeCursorWireName(raw) : undefined;
 }

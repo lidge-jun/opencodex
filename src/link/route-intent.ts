@@ -73,7 +73,7 @@ export function emptyRouteIntentState(): RouteIntentState {
   return { version: 1, defaults: {}, devices: {} };
 }
 
-export interface HomeRouteProjectionOptions {
+interface HomeRouteProjectionOptions {
   /**
    * The native client a Home write is deciding right now. The decision is applied through the
    * Home's native switch; every other native client on the Home reads that switch as it is.
@@ -161,7 +161,7 @@ export function parseHomeRouteIntentDocument(value: unknown, options: { allowNat
     ...(value.clientRevisions === undefined ? {} : { clientRevisions: revisions }) };
 }
 /** Compact JSON: version, ordered clients (enabled/modelNames/accounts), ordered sources. */
-export function routeIntentDigestPayload(document: HomeRouteIntentDocument): string {
+function routeIntentDigestPayload(document: HomeRouteIntentDocument): string {
   const clients = Object.fromEntries(ROUTE_CLIENT_IDS.map(client => {
     const intent = document.clients[client];
     return [client, { enabled: intent.enabled, ...(intent.modelNames === undefined ? {} : { modelNames: intent.modelNames }),

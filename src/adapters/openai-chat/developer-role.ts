@@ -4,7 +4,7 @@ import type { OcxProviderConfig } from "../../types";
  * The role a `developer` message carries on the Chat wire, decided in one place for both the
  * translated adapter and the native passthrough.
  */
-export function explicitChatDeveloperWireRole(
+function explicitChatDeveloperWireRole(
   provider: OcxProviderConfig,
 ): "developer" | "system" | undefined {
   if (provider.foldDeveloperRoleToSystem === undefined) return undefined;

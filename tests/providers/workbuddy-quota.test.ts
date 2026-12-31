@@ -91,7 +91,7 @@ test("enterprise decimal balance retains half-percent rounding in the dashboard"
 });
 
 async function dashboardShare(percent: number | undefined) {
-  const { DICTS, interpolate } = await import("../../gui/src/i18n/shared");
+  const { DICTS, interpolate } = await import("../../gui/src/i18n/translation-context");
   return formatQuotaPercent(percent, (key, vars) => interpolate(DICTS.en[key], vars));
 }
 

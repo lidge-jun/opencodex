@@ -7,7 +7,7 @@ import {
   COMBO_STRATEGY_LABEL_KEYS,
 } from "../combo-workspace-data";
 import { navigateHash } from "../hash-routing";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { Select, Switch } from "../ui";
 import { withStaleSelectOption } from "./shared/model-picker-options";
 import type { ModelOption } from "./combo-workspace-types";

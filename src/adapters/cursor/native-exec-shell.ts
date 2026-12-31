@@ -18,7 +18,7 @@ import {
   WriteShellStdinSuccessSchema,
   type ExecServerMessage,
 } from "./gen/agent_pb";
-import { errorText, execBytes } from "./native-exec-common";
+import { errorText, execBytes } from "./native-exec-wire";
 import {
   createAdmissionGate,
   type AdmissionLease,
@@ -48,7 +48,7 @@ export interface BackgroundShellTerminationReport {
   killFailures: number;
 }
 
-export interface BackgroundShellRuntime {
+interface BackgroundShellRuntime {
   spawn: typeof spawn;
   now(): number;
   setTimer(callback: () => void, delayMs: number): BackgroundShellTimer;

@@ -1,11 +1,5 @@
-/** Value-free wire boundary. Canonical DTO imports erase at runtime; no GUI or writer dependency. */
-import type {
-  IntegrationMutationPlan, IntegrationPlanOperation, IntegrationPlanChangeKind,
-  IntegrationPlanForeignEdit, IntegrationPlanChange, RefusalReason as IntegrationRefusalReason,
-} from "../integrations/mutation-plan";
-import type { IntegrationClientId as FileIntegrationClientId } from "../integrations/registry";
-import type { IntegrationState } from "../integrations/state";
-import type { IneffectiveWriteReason } from "../integrations/target";
+import type { ClientPlanOperation, FileClientId } from "../integrations/client-contract";
+import type { IntegrationSafetyState } from "../integrations/unified-state";
 
 export const FILE_INTEGRATION_CLIENTS = [
   "opencode",
@@ -35,9 +29,9 @@ export const FILE_INTEGRATION_CLIENTS = [
   "github-copilot-app",
   "github-copilot",
   "gemini-cli",
-] as const;
+] as const satisfies readonly FileClientId[];
 
-export const INTEGRATION_REFUSAL_REASONS: ReadonlySet<string> = new Set<IntegrationRefusalReason>([
+const REFUSAL_REASONS = [
   "not_installed",
   "conflict",
   "unsafe",
@@ -49,19 +43,48 @@ export const INTEGRATION_REFUSAL_REASONS: ReadonlySet<string> = new Set<Integrat
   "drift_requires_confirm",
   "snapshot_expired",
   "write_failed",
-]);
-export const INTEGRATION_STATES: ReadonlySet<string> = new Set<IntegrationState>([
+] as const;
+type IntegrationRefusalReason = (typeof REFUSAL_REASONS)[number];
+export const INTEGRATION_REFUSAL_REASONS: ReadonlySet<string> = new Set(REFUSAL_REASONS);
+export const INTEGRATION_STATES: ReadonlySet<string> = new Set<IntegrationSafetyState>([
   "absent",
   "current",
   "stale",
   "conflict",
   "unsafe",
 ]);
-const PLAN_OPERATIONS: readonly IntegrationPlanOperation[] = ["apply", "overwrite", "disable", "restore"];
-const PLAN_CHANGE_KINDS: readonly IntegrationPlanChangeKind[] = ["add", "replace", "remove", "snapshot", "ownership", "journal"];
-const PLAN_FOREIGN_EDITS: readonly IntegrationPlanForeignEdit[] = ["none", "unowned", "foreign-edit", "drift"];
+const PLAN_OPERATIONS: readonly ClientPlanOperation[] = ["apply", "overwrite", "disable", "restore"];
+const PLAN_CHANGE_KINDS = ["add", "replace", "remove", "snapshot", "ownership", "journal"] as const;
+const PLAN_FOREIGN_EDITS = ["none", "unowned", "foreign-edit", "drift"] as const;
+const SUPERSEDED_REASONS = ["owned-config-file", "unestablished-schema", "missing-store"] as const;
+
+type IntegrationPlanChangeKind = (typeof PLAN_CHANGE_KINDS)[number];
+type IntegrationPlanForeignEdit = (typeof PLAN_FOREIGN_EDITS)[number];
+type IntegrationSupersededReason = (typeof SUPERSEDED_REASONS)[number];
+
+interface IntegrationPlanChange {
+  kind: IntegrationPlanChangeKind;
+  path: string;
+}
+
+export interface IntegrationMutationPlan {
+  version: 1;
+  clientId: FileClientId;
+  operation: ClientPlanOperation;
+  state: IntegrationSafetyState;
+  foreignEdit: IntegrationPlanForeignEdit;
+  changes: IntegrationPlanChange[];
+  fingerprint: string;
+  canApply: boolean;
+  willChange: boolean;
+  refusalReason?: IntegrationRefusalReason;
+  /** `superseded_store` refusals only. The store's path is on the status row, not the plan. */
+  supersededReason?: IntegrationSupersededReason;
+  missingStoreDocument?: string;
+  profileId?: number;
+}
+
 const PLAN_KEYS = new Set(["version", "clientId", "operation", "state", "foreignEdit", "changes", "fingerprint", "canApply", "willChange", "refusalReason", "supersededReason", "missingStoreDocument", "profileId"]);
-const SUPERSEDED_REASONS: ReadonlySet<string> = new Set<IneffectiveWriteReason>(["owned-config-file", "unestablished-schema", "missing-store"]);
 /** What to create a missing store with: echoed to a terminal, so one short printable-ASCII line. */
 const MISSING_STORE_DOCUMENT = /^[\x20-\x7e]{1,64}$/;
 const PLAN_CHANGE_KEYS = new Set(["kind", "path"]);
@@ -105,76 +128,80 @@ function hasOnlyKeys(value: Record<string, unknown>, allowed: ReadonlySet<string
   return Object.keys(value).every(key => allowed.has(key));
 }
 
+export function isPlanOperation(value: unknown): value is ClientPlanOperation {
+  return PLAN_OPERATIONS.includes(value as ClientPlanOperation);
+}
+
 function isSafePlanPath(path: string): boolean {
   return PLAN_PSEUDO_PATHS.has(path) || PLAN_SCHEMA_PATHS.has(path);
 }
 
-function invalidPreviewResponse(): Error {
-  return new Error("Invalid integration preview response");
-}
-
-export function decodeIntegrationPlan(value: unknown): IntegrationMutationPlan {
-  if (!isRecord(value) || !hasOnlyKeys(value, PLAN_KEYS)
-    || value.version !== 1
-    || !FILE_INTEGRATION_CLIENTS.includes(value.clientId as FileIntegrationClientId)
-    || !PLAN_OPERATIONS.includes(value.operation as IntegrationPlanOperation)
-    || (typeof value.state !== "string" || !INTEGRATION_STATES.has(value.state))
-    || !PLAN_FOREIGN_EDITS.includes(value.foreignEdit as IntegrationPlanForeignEdit)
-    /*
-     * The version is matched as a version, not as `p1`. The server calls this
-     * token opaque and bumps its prefix whenever the inputs it binds change; a
-     * literal here made that bump a silent client-side rejection of every
-     * preview, which is a worse failure than the drift it was meant to catch.
-     */
-    || typeof value.fingerprint !== "string" || !/^p[0-9]+:(?:[0-9a-f]{32}|unbound)$/.test(value.fingerprint)
-    || typeof value.canApply !== "boolean" || typeof value.willChange !== "boolean"
-    || !Array.isArray(value.changes) || value.changes.length > PLAN_CHANGE_LIMIT
-    || (value.profileId !== undefined && (typeof value.profileId !== "number" || !Number.isSafeInteger(value.profileId) || value.profileId < 0))
-    || (value.profileId !== undefined && value.clientId !== "aside")
-    || (value.refusalReason !== undefined && (typeof value.refusalReason !== "string" || !INTEGRATION_REFUSAL_REASONS.has(value.refusalReason)))
-    // Descriptive fields of a superseded-store refusal; anywhere else they are a malformed plan.
-    || (value.supersededReason !== undefined && (value.refusalReason !== "superseded_store"
-      || typeof value.supersededReason !== "string" || !SUPERSEDED_REASONS.has(value.supersededReason)))
-    || (value.missingStoreDocument !== undefined && (value.supersededReason !== "missing-store"
-      || typeof value.missingStoreDocument !== "string" || !MISSING_STORE_DOCUMENT.test(value.missingStoreDocument)))) {
-    throw invalidPreviewResponse();
-  }
+function readChanges(items: unknown[]): IntegrationPlanChange[] | null {
   const changes: IntegrationPlanChange[] = [];
   let previousOrder = -1;
   let previousPath = "";
-  const seenByKind = new Map<IntegrationPlanChangeKind, Set<string>>();
-  for (const item of value.changes) {
+  for (const item of items) {
     if (!isRecord(item) || !hasOnlyKeys(item, PLAN_CHANGE_KEYS)
-      || !PLAN_CHANGE_KINDS.includes(item.kind as IntegrationPlanChangeKind)
-      || typeof item.path !== "string" || !isSafePlanPath(item.path)) throw invalidPreviewResponse();
-    const order = PLAN_CHANGE_KINDS.indexOf(item.kind as IntegrationPlanChangeKind);
-    if (order < previousOrder || (order === previousOrder && item.path <= previousPath)) throw invalidPreviewResponse();
+      || typeof item.path !== "string" || !isSafePlanPath(item.path)) return null;
     const kind = item.kind as IntegrationPlanChangeKind;
-    const paths = seenByKind.get(kind) ?? new Set<string>();
-    if (paths.has(item.path)) throw invalidPreviewResponse();
-    paths.add(item.path);
-    seenByKind.set(kind, paths);
+    const order = PLAN_CHANGE_KINDS.indexOf(kind);
+    if (order < 0 || order < previousOrder || (order === previousOrder && item.path <= previousPath)) return null;
     previousOrder = order;
     previousPath = item.path;
     changes.push({ kind, path: item.path });
   }
-  if ((value.willChange && (!value.canApply || changes.length === 0))
-    || (!value.willChange && changes.length !== 0)
-    || ((value.fingerprint as string).endsWith(":unbound") && value.canApply)
-    || (value.canApply === (value.refusalReason !== undefined))) throw invalidPreviewResponse();
+  return changes;
+}
+
+type EnumMatch = (allowed: ReadonlySet<string>, value: unknown) => boolean;
+
+function validPlanDetails(value: Record<string, unknown>, matches: EnumMatch): boolean {
+  if (value.profileId !== undefined && (value.clientId !== "aside"
+    || typeof value.profileId !== "number" || !Number.isSafeInteger(value.profileId) || value.profileId < 0)) return false;
+  if (value.refusalReason !== undefined && !matches(INTEGRATION_REFUSAL_REASONS, value.refusalReason)) return false;
+  if (value.supersededReason !== undefined && (value.refusalReason !== "superseded_store"
+    || !SUPERSEDED_REASONS.includes(value.supersededReason as IntegrationSupersededReason))) return false;
+  return value.missingStoreDocument === undefined || (value.supersededReason === "missing-store"
+    && typeof value.missingStoreDocument === "string" && MISSING_STORE_DOCUMENT.test(value.missingStoreDocument));
+}
+
+export function readIntegrationPlan(value: unknown, matches: EnumMatch): IntegrationMutationPlan | null {
+  if (!isRecord(value) || !hasOnlyKeys(value, PLAN_KEYS)
+    || value.version !== 1
+    || !FILE_INTEGRATION_CLIENTS.includes(value.clientId as FileClientId)
+    || !isPlanOperation(value.operation)
+    || !matches(INTEGRATION_STATES, value.state)
+    || !PLAN_FOREIGN_EDITS.includes(value.foreignEdit as IntegrationPlanForeignEdit)
+    // Fingerprint versions advance independently of the plan schema.
+    || typeof value.fingerprint !== "string" || !/^p[0-9]+:(?:[0-9a-f]{32}|unbound)$/.test(value.fingerprint)
+    || typeof value.canApply !== "boolean" || typeof value.willChange !== "boolean"
+    || !Array.isArray(value.changes) || value.changes.length > PLAN_CHANGE_LIMIT
+    || !validPlanDetails(value, matches)) return null;
+
+  const changes = readChanges(value.changes);
+  if (!changes || value.willChange !== (changes.length > 0)
+    || (value.willChange && !value.canApply)
+    || (value.fingerprint.endsWith(":unbound") && value.canApply)
+    || value.canApply === (value.refusalReason !== undefined)) return null;
   return {
     version: 1,
-    clientId: value.clientId as FileIntegrationClientId,
-    operation: value.operation as IntegrationPlanOperation,
-    state: value.state as IntegrationState,
+    clientId: value.clientId as FileClientId,
+    operation: value.operation,
+    state: value.state as IntegrationSafetyState,
     foreignEdit: value.foreignEdit as IntegrationPlanForeignEdit,
     changes,
     fingerprint: value.fingerprint,
     canApply: value.canApply,
     willChange: value.willChange,
     ...(value.refusalReason === undefined ? {} : { refusalReason: value.refusalReason as IntegrationRefusalReason }),
-    ...(value.supersededReason === undefined ? {} : { supersededReason: value.supersededReason as IneffectiveWriteReason }),
+    ...(value.supersededReason === undefined ? {} : { supersededReason: value.supersededReason as IntegrationSupersededReason }),
     ...(value.missingStoreDocument === undefined ? {} : { missingStoreDocument: value.missingStoreDocument as string }),
     ...(value.profileId === undefined ? {} : { profileId: Number(value.profileId) }),
   };
+}
+
+export function decodeIntegrationPlan(value: unknown): IntegrationMutationPlan {
+  const plan = readIntegrationPlan(value, (allowed, field) => typeof field === "string" && allowed.has(field));
+  if (!plan) throw new Error("Invalid integration preview response");
+  return plan;
 }

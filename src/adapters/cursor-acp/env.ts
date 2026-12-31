@@ -10,19 +10,16 @@ import {
   buildScopedAcpEnv,
   defaultAcpCaProbe,
   InvalidProviderEgressError,
-  isScrubbedAcpEnvKey,
   type AcpCaProbe,
 } from "../acp-core/env";
 import { AcpProfileError, ensurePrivateProfileDir } from "../acp-core/profiles";
 import type { CursorTurnWorkspace } from "./process";
 
-export const CURSOR_ALLOWED_CREDENTIAL_ENVS = ["CURSOR_API_KEY", "CURSOR_AUTH_TOKEN"] as const;
-export const CURSOR_CONFIG_DIR_ENV = "CURSOR_CONFIG_DIR";
+const CURSOR_ALLOWED_CREDENTIAL_ENVS = ["CURSOR_API_KEY", "CURSOR_AUTH_TOKEN"] as const;
+const CURSOR_CONFIG_DIR_ENV = "CURSOR_CONFIG_DIR";
 
 const CURSOR_EXTRA_DENIED_PATTERNS: readonly RegExp[] = [/^GOAT_/i];
 const CURSOR_EXEMPT_PATTERNS: readonly RegExp[] = [/^CURSOR_/i];
-const CURSOR_ALLOWED_SET = new Set<string>(CURSOR_ALLOWED_CREDENTIAL_ENVS);
-
 export class CursorConfigDirError extends Error {}
 export class CursorCredentialReferenceError extends Error {}
 
@@ -42,11 +39,6 @@ export function resolveCursorConfiguredApiKey(rawKey: string | undefined): strin
   return resolved;
 }
 
-/** True when `key` is an unrelated provider or host identity variable that must never reach `cursor-agent`. */
-export function isScrubbedCredentialKey(key: string): boolean {
-  return isScrubbedAcpEnvKey(key, CURSOR_ALLOWED_SET, CURSOR_EXTRA_DENIED_PATTERNS, CURSOR_EXEMPT_PATTERNS);
-}
-
 /**
  * Prepare `<profileHome>/cursor` with mode `0o700` (private NTFS ACL on Windows) and refuse
  * symbolic links. Returns `undefined` when `profileHome` is absent (preserves user's own config).
@@ -61,7 +53,7 @@ export async function prepareCursorConfigDir(profileHome?: string): Promise<stri
   }
 }
 
-export interface CursorEnvOptions {
+interface CursorEnvOptions {
   hostEnv?: NodeJS.ProcessEnv;
   apiKey?: string;
   configDir?: string;

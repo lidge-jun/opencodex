@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { setClientResourceData } from "../client-resource";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { IconGithub, IconStar } from "../icons";
 import { isDesktopShell } from "../lib/desktop-shell";
 

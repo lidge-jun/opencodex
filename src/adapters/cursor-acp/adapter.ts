@@ -49,8 +49,6 @@ import { systemPromptKey, takeKeptCursorSession, type CursorResumeCandidate } fr
 import { trackCursorChild } from "./shutdown";
 import { driveCursorTurn } from "./turn-driver";
 
-export { CURSOR_ACP_IDENTITY_URL };
-
 const TURN_TIMEOUT_MS = 10 * 60 * 1000;
 const VERSION_TIMEOUT_MS = 15_000;
 const KILL_GRACE_MS = 2_000;

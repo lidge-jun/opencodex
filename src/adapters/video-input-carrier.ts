@@ -35,7 +35,7 @@ export function unrepresentableVideo(
 }
 
 /** Fixed vocabulary only: never the model id, URL or bytes. */
-export const UNDECLARED_CHAT_VIDEO_MESSAGE = "OpenCodex cannot send video input to this model: no video input is declared for it. "
+const UNDECLARED_CHAT_VIDEO_MESSAGE = "OpenCodex cannot send video input to this model: no video input is declared for it. "
   + "Add \"video\" to the model's modelCapabilities inputModalities when its provider accepts Chat video_url parts, "
   + "or route the request to a video-capable model.";
 
@@ -44,7 +44,7 @@ export const UNDECLARED_CHAT_VIDEO_MESSAGE = "OpenCodex cannot send video input 
  * `modelCapabilities` entry, the per-model map (registry seed beneath operator entries), then
  * the provider-wide list. Absent evidence is not video support.
  */
-export function modelDeclaresVideoInput(
+function modelDeclaresVideoInput(
   provider: Pick<OcxProviderConfig, "modelCapabilities" | "modelInputModalities" | "inputModalities">,
   modelId: string,
 ): boolean {

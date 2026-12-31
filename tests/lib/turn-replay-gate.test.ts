@@ -7,7 +7,7 @@ import {
 import { createReplayVetoScanner, observeTurnReplayReceipt } from "../../src/lib/turn-replay-receipt";
 import { createRequestExecutionBudget, deriveRequestExecutionBudget, turnReplayStateOf, CODEX_TEXT_GUARDED_BUDGET_POLICY } from "../../src/lib/request-execution-budget";
 import { isAutomaticReplayBlocked, isNonReplayableResponse, markResponseNonReplayable, requireClientReplayVeto } from "../../src/lib/upstream-retry";
-import { providerFetch } from "../../src/server/responses/fetch-helpers";
+import { providerFetch } from "../../src/server/responses/provider-fetch";
 import { withSendAdmissionScope, TurnReplaySealedError } from "../../src/server/responses/send-admission";
 
 const originalFetch = globalThis.fetch;

@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 import { Notice, Select, Switch } from "../../ui";
 import { readJsonOrThrow } from "../../fetch-json";
 import { Frame, FrameBody } from "../v2-subagents/frame";
