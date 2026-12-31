@@ -363,6 +363,18 @@ function replayFields(response: Response, event?: Record<string, unknown>) {
   return { ...(refusalCode && { code: refusalCode }), ...(veto && { retryable: false }) };
 }
 
+function commandCodeStreamError(response: Response, event: Record<string, unknown>): AdapterEvent {
+  const error = event.error && typeof event.error === "object" ? event.error as Record<string, unknown> : undefined;
+  const detail = typeof event.error === "string" ? event.error : error?.message;
+  const message = typeof detail === "string" && detail ? detail : "Command Code stream error";
+  const missing = error?.code === "missing_tool_result" || /tool[ _]result is missing/i.test(message);
+  return {
+    type: "error", message, status: 502,
+    ...(missing && { errorType: "upstream_error", code: "missing_tool_result" }),
+    ...replayFields(response, event),
+  };
+}
+
 function finishReason(value: unknown): string | undefined {
   return typeof value === "string" ? value.trim() || undefined : undefined;
 }
@@ -831,12 +843,7 @@ export function createCommandCodeAdapter(provider: OcxProviderConfig): ProviderA
           }
           case "error": {
             yield* emitOrderedToolEvents(toolText.releaseAll(), budget);
-            const error = event.error as string | { message?: unknown; code?: unknown } | null;
-            const detail = typeof error === "string" ? error : error?.message;
-            const message = typeof detail === "string" && detail ? detail : "Command Code stream error";
-            const missing = (typeof error === "object" && error?.code === "missing_tool_result") || /tool[ _]result is missing/i.test(message);
-            yield { type: "error", message, status: 502,
-              ...(missing && { errorType: "upstream_error", code: "missing_tool_result" }), ...replayFields(response, event) };
+            yield commandCodeStreamError(response, event);
             return;
           }
           default:
