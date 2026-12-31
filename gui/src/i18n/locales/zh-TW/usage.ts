@@ -3,7 +3,7 @@ import type { usage as source } from "../en/usage";
 export const usage: Record<keyof typeof source, string> = {
   "usage.incomplete": "部分用量記錄無法納入。次數、日期和排名僅反映可讀取的記錄。",
   "usage.ledgerFull": "用量記錄檔已滿，可能無法儲存新請求的詳細資料。",
-  "usage.summaryOnly": "部分請求僅計入總用量，沒有詳細的記錄。",
+  "usage.summaryOnly": "部分請求的詳細記錄無法儲存至磁碟。這些請求仍計入總用量。",
   "usage.nonReadInput": "非快取讀取輸入",
   "usage.averageDuration": "平均耗時",
   "usage.metricCoverage": "{measured} / {total} 個請求",

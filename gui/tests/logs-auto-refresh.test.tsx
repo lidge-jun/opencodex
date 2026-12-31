@@ -265,12 +265,12 @@ test("Logs: A to B to A and remount start without a cached cursor", async () => 
       await advanceSilentRefresh();
       expect(urls[start]).toBe(`http://proxy-${name}/api/logs?limit=2000`);
       expect(visibleRequestIds(first.container)).toEqual([name]);
-      expect(first.container.textContent?.includes("Some requests appear only in usage totals")).toBe(name === "a");
+      expect(first.container.textContent?.includes("Usage totals include requests whose details could not be saved to disk.")).toBe(name === "a");
     }
     await renderLogsAt(first.root, "http://native");
     expect(visibleRequestIds(first.container)).toEqual([]);
     expect(first.container.textContent).toContain("The usage ledger is full");
-    expect(first.container.textContent).toContain("Some requests appear only in usage totals");
+    expect(first.container.textContent).toContain("Usage totals include requests whose details could not be saved to disk.");
   } finally {
     await act(async () => { first.root.unmount(); });
   }

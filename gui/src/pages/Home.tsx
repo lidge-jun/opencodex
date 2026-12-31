@@ -128,9 +128,8 @@ export default function Home({ apiBase, navigate, onReloadCodex, reloadingCodex 
       }
     },
     { pollMs: 30_000, ...(cachedFailures ? { initialData: cachedFailures } : {}) });
-  const healthPending = isResourceColdPending(health);
   const failuresPending = isResourceColdPending(failureRead);
-  const statusPending = healthPending || failuresPending;
+  const statusPending = isResourceColdPending(health) || failuresPending;
   const failuresKnown = failureRead.error == null && failureRead.data !== undefined;
   const failures = failuresKnown ? failureRead.data ?? [] : [];
 

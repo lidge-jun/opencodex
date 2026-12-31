@@ -199,7 +199,7 @@ test("Home warm refresh renders full ready state immediately while fetches stay 
   expect(first.textContent).toContain("Everything is running");
   expect(first.textContent).toContain("3 of 3 done");
   expect(first.textContent).toContain("The usage ledger is full");
-  expect(first.textContent).toContain("Some requests appear only in usage totals");
+  expect(first.textContent).toContain("Usage totals include requests whose details could not be saved to disk.");
 
   // Simulate full browser reload / revisit: unmount + drop all in-memory stores.
   await unmount();
@@ -215,7 +215,7 @@ test("Home warm refresh renders full ready state immediately while fetches stay 
   expect(reloaded.textContent).toContain("42");
   expect(reloaded.textContent).toContain("12.5K");
   expect(reloaded.textContent).toContain("The usage ledger is full");
-  expect(reloaded.textContent).toContain("Some requests appear only in usage totals");
+  expect(reloaded.textContent).toContain("Usage totals include requests whose details could not be saved to disk.");
   expect(reloaded.textContent).toContain("@jun-dev");
   expect(reloaded.textContent).toContain("#2 of 50");
   expect(reloaded.textContent).toContain("3 of 3 done");

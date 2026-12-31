@@ -3,7 +3,7 @@ import type { usage as source } from "../en/usage";
 export const usage: Record<keyof typeof source, string> = {
   "usage.incomplete": "일부 사용량 기록을 집계하지 못했습니다. 횟수, 날짜, 순위는 읽을 수 있는 기록만 반영합니다.",
   "usage.ledgerFull": "사용량 기록 파일이 가득 찼습니다. 새 요청의 상세 로그가 저장되지 않을 수 있습니다.",
-  "usage.summaryOnly": "일부 요청은 사용량 합계에만 반영되어 상세 로그가 없습니다.",
+  "usage.summaryOnly": "일부 요청의 상세 로그를 디스크에 저장하지 못했습니다. 해당 요청은 사용량 합계에 포함됩니다.",
   "usage.nonReadInput": "캐시 읽기 제외 입력",
   "usage.averageDuration": "평균 소요 시간",
   "usage.metricCoverage": "{measured} / {total} 요청",

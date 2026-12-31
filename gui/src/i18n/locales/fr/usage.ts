@@ -3,7 +3,7 @@ import type { usage as source } from "../en/usage";
 export const usage: Record<keyof typeof source, string> = {
   "usage.incomplete": "Certains enregistrements d’utilisation n’ont pas pu être inclus. Les totaux, dates et classements reposent uniquement sur les enregistrements lisibles.",
   "usage.ledgerFull": "Le registre d’utilisation est plein. Les détails des nouvelles requêtes risquent de ne pas être enregistrés.",
-  "usage.summaryOnly": "Certaines requêtes sont comptabilisées uniquement dans les totaux d’utilisation. Le journal ne contient pas leurs détails.",
+  "usage.summaryOnly": "Les totaux d’utilisation incluent les requêtes dont les détails n’ont pas pu être enregistrés sur disque.",
   "usage.nonReadInput": "Entrée hors lecture du cache",
   "usage.averageDuration": "Durée moyenne",
   "usage.metricCoverage": "{measured} / {total} requêtes",

@@ -387,10 +387,11 @@ On older proxies, **Clear all** only clears loaded sessions and requires at leas
 
 ### Filtering request logs
 
-With the experimental `ocx-host`, the dashboard overview and request logs warn
-when the usage ledger is full. New requests can still run. A separate warning
-means some requests count toward usage totals but have no detailed log entry.
-These warnings cover the whole host, regardless of the selected date range.
+With the experimental `ocx-host`, the dashboard and request logs warn when the
+usage ledger is full. New requests can still run. A separate warning means
+usage totals include requests whose details could not be saved to disk.
+You may still see those details in the live log until the host evicts them or
+restarts. Both warnings cover the whole host, regardless of the date range.
 
 For Codex requests, the reasoning column labels the client's initial `disabled` effort as
 **Persistent**. Hover over the label to see the recorded value. A later change appears as a

@@ -87,12 +87,11 @@ function recoveryKindKey(kind: AttemptRecoveryKind) {
 
 export default function Logs({ apiBase }: { apiBase: string }) {
   const { t, locale } = useI18n();
-  const feed = useLogsFeed(apiBase);
   const {
     filters, setFilters, resourceKey, cachedLogs, autoRefresh, setAutoRefresh,
-    activeRequests, liveDetail, setLiveDetail, filterClockNow, serverTimeZone,
+    activeRequests, liveDetail, setLiveDetail, filterClockNow, serverTimeZone, usageMetadata,
     tab, debugMounted, conversationQuery, loadLogs, resetPollAndRetry,
-  } = feed;
+  } = useLogsFeed(apiBase);
   const [failureStreak, setFailureStreak] = useState<{ error: unknown; count: number }>({ error: null, count: 0 });
   const [detail, setDetail] = useState<LogEntry | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -185,7 +184,7 @@ export default function Logs({ apiBase }: { apiBase: string }) {
             failedInView={failedInView}
             t={t}
           />
-          <UsageIncompleteNotice data={feed.usageMetadata} />
+          <UsageIncompleteNotice data={usageMetadata} />
           <LogsFilterBar
             filters={filters}
             options={filterOptions}

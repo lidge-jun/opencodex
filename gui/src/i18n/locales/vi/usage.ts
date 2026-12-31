@@ -3,7 +3,7 @@ import type { usage as source } from "../en/usage";
 export const usage: Record<keyof typeof source, string> = {
   "usage.incomplete": "Không thể đưa một số bản ghi sử dụng vào. Số lượng, ngày tháng và thứ hạng chỉ phản ánh các bản ghi có thể đọc được.",
   "usage.ledgerFull": "Tệp nhật ký sử dụng đã đầy. Chi tiết của các yêu cầu mới có thể không được lưu.",
-  "usage.summaryOnly": "Một số yêu cầu chỉ được tính vào tổng mức sử dụng và không có nhật ký chi tiết.",
+  "usage.summaryOnly": "Tổng mức sử dụng bao gồm cả các yêu cầu có thông tin chi tiết không lưu được vào ổ đĩa.",
   "usage.nonReadInput": "Đầu vào không đọc từ bộ nhớ đệm",
   "usage.averageDuration": "Thời gian trung bình",
   "usage.metricCoverage": "{measured} / {total} yêu cầu",

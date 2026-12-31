@@ -104,7 +104,7 @@ test("Dashboard warns even when no readable requests remain", async () => {
     usageLoading={false} healthLoading={false} startupHealth={null} projectConfigWarnings={[]} />;
   await mount(overview(partial));
   const full = "The usage ledger is full";
-  const totals = "Some requests appear only in usage totals";
+  const totals = "Usage totals include requests whose details could not be saved to disk.";
   await mount(overview({ usageLedgerFull: true }), full);
   expect(host.textContent).not.toContain(totals);
   expect(host.textContent).not.toContain(warning);

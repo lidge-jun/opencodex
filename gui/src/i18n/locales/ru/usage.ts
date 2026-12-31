@@ -3,7 +3,7 @@ import type { usage as source } from "../en/usage";
 export const usage: Record<keyof typeof source, string> = {
   "usage.incomplete": "Часть записей об использовании не удалось учесть. Счётчики, даты и рейтинги основаны только на читаемых записях.",
   "usage.ledgerFull": "Журнал использования заполнен. Сведения о новых запросах могут не сохраниться.",
-  "usage.summaryOnly": "Некоторые запросы учтены только в итоговых показателях использования. Подробных записей о них нет.",
+  "usage.summaryOnly": "В итоговые показатели использования включены запросы, сведения о которых не удалось сохранить на диск.",
   "usage.nonReadInput": "Вход вне чтения кэша",
   "usage.averageDuration": "Средняя длительность",
   "usage.metricCoverage": "{measured} / {total} запросов",
