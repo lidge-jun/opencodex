@@ -159,6 +159,18 @@ describe.skipIf(process.platform === "win32")("PH-13 link teardown", () => {
     await made.end();
   });
 
+  test("an attach that lost its port picks another one, at most twice, and no other refusal is tried again", async () => {
+    for (const [refusals, code, ports] of [[["child_port_busy", "child_external_provider_conflict"], 3, 2], [["child_port_busy", "child_port_busy", "child_port_busy", "unread"], 3, 3]] as const) {
+      const { made, inside } = child({ issue: async () => ({ linkId: "link", apiKeyId: "id", key: "link-key" }) });
+      const used: number[] = [];
+      inside.launch = async () => { used.push(made.port); return supervised(async () => report, Promise.resolve({ code: 3, signal: null }), refusals[used.length - 1]); };
+      expect(await made.attach("box")).toBe(code);
+      expect(used).toHaveLength(ports);
+      expect(made.refusal).toBe(refusals.slice(0, ports).join(""));
+      await made.end();
+    }
+  });
+
   test("a Home whose supervisor is lost still ends its upstream and removes its folder", async () => {
     const home = new Home();
     (home as unknown as { engine: IsolatedProcess }).engine = supervised(async () => { throw new Error("the supervisor of the Home is lost"); });
