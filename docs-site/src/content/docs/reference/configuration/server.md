@@ -785,17 +785,20 @@ Codex app-servers are running, the proxy logs a restart hint and records `reload
 in its auto-refresh status. Run `ocx sync --restart-codex` when ready to restart those sessions.
 Automatic refresh never restarts them.
 
-Only a background refresh that updates the local Codex catalog also updates client integrations. With
+When you save model or provider changes that refresh the catalog through the dashboard or management API,
+OpenCodex schedules a client update about half a second after the last save. This works even if the Codex
+catalog stays the same or `catalogAutoRefresh` is off.
+
+Scheduled refreshes update client integrations only when they change the local Codex catalog. With
 the Codex integration turned off, the default refresh of a standalone instance or a hub leaves client
 settings as they are. To update them, run `ocx system sync` while the proxy is running. It updates
 every client whose integration is turned on and leaves Codex files unchanged. You can also set
 `"enabled": true`.
 
-When such a refresh changes the served set, OpenCodex also updates client integrations
-it has already written: an existing Grok Build block, the Claude Desktop gateway profile it
+Both kinds of automatic updates refresh only integrations OpenCodex has already written: an existing Grok Build block, the Claude Desktop gateway profile it
 applied (only while that profile is still selected and unedited, keeping its static, hybrid or
 discovery mode), and the owned blocks of file integrations such as OpenCode, Kilo, Pi, omo and
-Aside. It never connects a client for the first time, never refreshes Cline (stop Cline and
+Aside. It never connects a client for the first time, skips Gentle Shell and Cline (stop Cline and
 run `ocx sync` instead), and skips local clients on a hub without the loopback listener. A
 client it could not refresh is counted in the proxy log; `ocx sync` retries it.
 

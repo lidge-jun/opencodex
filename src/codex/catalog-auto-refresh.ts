@@ -51,12 +51,59 @@ let lastHealMissingKeys: readonly string[] = [];
 let healReported = false;
 let inFlight = false;
 
+type ConfigInvalidated = (ownerCurrent: () => boolean) => void;
 export type CatalogChangedClientFanout =
-  (isCurrent: () => boolean) => Promise<ReadonlyArray<{ readonly ok: boolean }>>;
-let clientFanout: CatalogChangedClientFanout | null = null;
+  (isCurrent: () => boolean, invalidated?: ConfigInvalidated) => Promise<ReadonlyArray<{ readonly ok: boolean }>>;
+let clientFanout: { deliver: CatalogChangedClientFanout; revision: number } | null = null;
 export function setCatalogAutoRefreshClientFanout(fanout: CatalogChangedClientFanout | null): void {
-  clientFanout = fanout;
+  clientFanout = fanout && { deliver: fanout, revision: 0 };
+  if (savedChangeTimer) clearTimeout(savedChangeTimer);
+  savedChangeTimer = null;
 }
+/** One dashboard action can save several times; the clients are written once, after the last one. */
+const SAVED_CHANGE_DELAY_MS = 500;
+let savedChangeTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** Bring connected clients up to date. Never rejects. */
+async function deliverToClients(current: () => boolean, invalidated?: ConfigInvalidated): Promise<void> {
+  const fanout = clientFanout?.deliver;
+  if (!fanout) return;
+  try {
+    const failed = (await fanout(current, invalidated)).filter(result => !result.ok).length;
+    // Outcomes can contain private paths and reasons; only the failure count leaves this hook.
+    if (current() && failed > 0) console.warn(`[catalog-auto-refresh] ${failed} client integration(s) were not refreshed; ocx sync retries them`);
+  } catch {
+    if (current()) console.warn("[catalog-auto-refresh] client integrations were not refreshed; ocx sync retries them");
+  }
+}
+
+function scheduleSavedDelivery(current: () => boolean, deliver: () => Promise<void>): void {
+  if (savedChangeTimer) clearTimeout(savedChangeTimer);
+  savedChangeTimer = setTimeout(() => {
+    savedChangeTimer = null;
+    if (current()) void deliver();
+  }, SAVED_CHANGE_DELAY_MS);
+  savedChangeTimer.unref?.();
+}
+
+/** A save can finish after the next server registers the same delivery function. */
+export function captureClientRefreshAfterSave(): () => void {
+  const owner = clientFanout;
+  return () => {
+    if (!owner || clientFanout !== owner) return;
+    const revision = ++owner.revision;
+    const current = () => clientFanout === owner && owner.revision === revision;
+    scheduleSavedDelivery(current, async () => {
+      let ownerCurrent: (() => boolean) | undefined;
+      await deliverToClients(current, check => { ownerCurrent = check; });
+      const stillOwned = ownerCurrent;
+      if (!stillOwned || !current() || !stillOwned()) return;
+      const retryCurrent = () => current() && stillOwned();
+      scheduleSavedDelivery(retryCurrent, () => deliverToClients(retryCurrent));
+    });
+  };
+}
+
 export type CatalogChangedLinkFanout = () => void;
 let linkFanout: CatalogChangedLinkFanout | null = null;
 export function setCatalogAutoRefreshLinkFanout(fanout: CatalogChangedLinkFanout | null): void {
@@ -309,17 +356,7 @@ async function tick(): Promise<void> {
         ? "[catalog-auto-refresh] served model set changed; running Codex sessions keep the old list until restarted (ocx sync --restart-codex)"
         : "[catalog-auto-refresh] served model set changed");
     }
-    const fanout = clientFanout;
-    if (outcome.changed && fanout) {
-      const current = () => entryGeneration === generation;
-      try {
-        const failed = (await fanout(current)).filter(result => !result.ok).length;
-        // Outcomes can contain private paths and reasons; only the failure count leaves this hook.
-        if (current() && failed > 0) console.warn(`[catalog-auto-refresh] ${failed} client integration(s) were not refreshed; ocx sync retries them`);
-      } catch {
-        if (current()) console.warn("[catalog-auto-refresh] client integrations were not refreshed; ocx sync retries them");
-      }
-    }
+    if (outcome.changed) await deliverToClients(() => entryGeneration === generation);
   } catch {
     // A failed refresh is not an error worth surfacing: the next tick tries again.
   } finally {

@@ -3219,6 +3219,7 @@
 1	a deleted token flips an applied env to stale and inspection does not recreate it
 1	a deletion refused by the save itself answers with the reason and keeps the combo
 1	a delivered hard-lock refusal is recorded with its local usage limit code
+1	a delivery that a save requested is dropped with its server and never reaches the next one
 1	a delta that merely mentions a terminal type is forwarded byte for byte
 1	a denied combo member is skipped and the permitted sibling serves the turn
 1	a denied hop reservation with base headroom sends nothing more but still records the refusal
@@ -4543,6 +4544,7 @@
 1	a same-size edit to config.toml still reaches the store check
 1	a same-subject export cannot lend a sibling's DER to a mismatched nickname
 1	a save over an unreadable config.json never turns an unread decline back into an accept
+1	a save reaches the clients with the background refresh turned off and its timer restarted
 1	a save that creates config.json never turns a pending decline into an accept
 1	a save that did not move the switch cannot clear an outstanding failure
 1	a save that published before failing keeps the new value, so a later On is a real transition
@@ -24110,7 +24112,9 @@
 1	the admin token alone cannot spend a reset
 1	the dashboard's chosen grant is gated and claimed by its own id, not the first grant
 # POST /api/client-integrations/pi/sync
+3	%s
 1	a connected Pi is rebuilt from the serving proxy's own configuration
+1	a saved model limit reaches a connected Pi although the Codex catalog did not change
 1	an unconnected Pi is left alone
 1	only an empty object is accepted
 # POST /api/client-integrations/restore
