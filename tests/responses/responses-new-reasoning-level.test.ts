@@ -40,6 +40,7 @@ import shippedReasoningLists from "../../src/providers/data/shipped-reasoning-li
 import { addCurrentLists, addCurrentSets, reasoningSet, type ShippedSets } from "../../scripts/shipped-reasoning-lists";
 import shippedReasoningSets from "../../src/providers/data/shipped-reasoning-sets.json";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
+import { resetProviderRequestPacingForTest, setProviderRequestPacingLimitsForTest, waitForProviderRequestSlot } from "../../src/providers/request-pacing";
 
 const NEW = "future";
 type Sent = { provider: string; body: Record<string, any> };
@@ -82,7 +83,6 @@ beforeEach(() => {
       choices: [{ index: 0, message: { role: "assistant", content: "OK" }, finish_reason: "stop" }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } });
   } });
 });
-
 test("shipped reasoning sets track the complete current combination with unordered lists and maps", () => {
   const known = structuredClone(shippedReasoningSets) as ShippedSets;
   expect(addCurrentSets(known)).toEqual([]);
@@ -114,7 +114,6 @@ test("shipped reasoning sets track the complete current combination with unorder
   expect(addCurrentSets(missingOrphans, [orphan])).toContain("deepseek/map-only");
   expect(missingOrphans.deepseek!["default-only"]).toEqual([[null, null, "low"]]);
 });
-
 afterEach(async () => {
   await proxy?.stop(true);
   proxy = undefined;
@@ -125,11 +124,9 @@ afterEach(async () => {
   }
   removeTreeWithRetry(home);
 });
-
 const provider = (name: string, extra: Partial<OcxProviderConfig> = {}): OcxProviderConfig => ({
   adapter: "openai-responses", baseUrl: `http://127.0.0.1:${upstream.port}/${name}/v1`, authMode: "key", apiKey: "fixture-key", allowPrivateNetwork: true, ...extra,
 } as OcxProviderConfig);
-
 /** Start the proxy on this config, after discovery unless told otherwise. */
 async function start(providers: Record<string, OcxProviderConfig>, extra: Partial<OcxConfig> = {}, discover = true): Promise<void> {
   writeFileSync(getConfigPath(), JSON.stringify({ port: 0, defaultProvider: "a", providers, ...extra }));
@@ -147,7 +144,6 @@ async function ask(model: string, effort = NEW, path = "responses", headers: Rec
   const last = sent.at(-1)?.body;
   return last?.reasoning?.effort ?? last?.reasoning_effort;
 }
-
 describe.each(["openai-responses", "openai-chat"] as const)("a level OpenCodex does not know, over %s (#10031)", adapter => {
   test("reaches the provider when its live list has it", async () => {
     live.a = { nova: ["low", "high", NEW] };
@@ -156,19 +152,16 @@ describe.each(["openai-responses", "openai-chat"] as const)("a level OpenCodex d
     expect(getRequestLogEntries().at(-1)?.requestedEffort).toBe(NEW);
     expect(await ask("a/nova", "high")).toBe("high");
   });
-
   test("the live list is read in the provider's own words, not after a configured list replaced it", async () => {
     live.a = { nova: ["low", "high", NEW] };
     await start({ a: provider("a", { adapter, modelReasoningEfforts: { nova: ["low", "high"] } }) });
     expect(await ask("a/nova")).toBe(NEW);
   });
-
   test("a level the user configured is sent although the live list does not have it", async () => {
     live.a = { nova: ["low", "high"] };
     await start({ a: provider("a", { adapter, modelReasoningEfforts: { nova: ["low", NEW] } }) });
     expect(await ask("a/nova")).toBe(NEW);
   });
-
   test("is left out after a switch to a model that does not list it", async () => {
     live.a = { nova: ["low", NEW], older: ["low", "high"] };
     await start({ a: provider("a", { adapter }) });
@@ -177,7 +170,6 @@ describe.each(["openai-responses", "openai-chat"] as const)("a level OpenCodex d
     expect(getRequestLogEntries().map(row => row.requestedEffort)).toContain(`${NEW}->none`);
     expect(await ask("a/older", "high")).toBe("high");
   });
-
   test("is left out when a combo falls back to a model that does not list it", async () => {
     const [first, second] = [`first-${adapter}`, `second-${adapter}`];
     live = { [first]: { nova: ["low", NEW] }, [second]: { older: ["low", "high"] } };
@@ -194,7 +186,6 @@ describe.each(["openai-responses", "openai-chat"] as const)("a level OpenCodex d
     } finally { for (const name of [first, second]) clearModelCache(name); }
   });
 });
-
 test("choosing one also turns thinking on for a model with a separate switch", async () => {
   live.a = { nova: ["low", NEW] };
   await start({ a: provider("a", { adapter: "openai-chat", thinkingToggleModels: ["nova"], modelCapabilities: { nova: { supportsThinkingToggle: true, supportsReasoningEffort: true, defaultThinkingEnabled: false } } }) });
@@ -203,7 +194,6 @@ test("choosing one also turns thinking on for a model with a separate switch", a
     expect({ effort, thinking: sent.at(-1)?.body.thinking }).toEqual({ effort: level, thinking: { type: "enabled" } });
   }
 });
-
 test("a Chat Completions request to a Chat Completions provider gets the same answer", async () => {
   live.a = { nova: ["low", NEW], older: ["low", "high"], bare: undefined };
   await start({ a: provider("a", { adapter: "openai-chat" }) });
@@ -212,7 +202,6 @@ test("a Chat Completions request to a Chat Completions provider gets the same an
   expect(getRequestLogEntries().map(row => row.requestedEffort)).toContain(`${NEW}->none`);
   expect(await ask("a/older", "high", "chat/completions")).toBe("high");
 });
-
 test.each(["responses", "chat/completions"])("an effort cap also holds for a level without a known rank, over %s", async path => {
   live.a = { nova: ["low", "high", NEW] };
   await start({ a: provider("a", { adapter: path === "responses" ? "openai-responses" : "openai-chat" }) }, { effortCap: "high" } as Partial<OcxConfig>);
@@ -222,7 +211,6 @@ test.each(["responses", "chat/completions"])("an effort cap also holds for a lev
   expect(getRequestLogEntries().map(row => row.requestedEffort)).toContain(`${NEW}->high`);
   expect(await ask("a/nova", "low", path, child)).toBe("low");
 });
-
 describe("a level nobody can judge stays as it is", () => {
   test("a model without any list, and a configured list before discovery has run", async () => {
     live.a = { bare: undefined };
@@ -335,6 +323,16 @@ describe("google, cursor, step-cli and devin log what a new level actually sent 
     await ask("a/gemini-3.8-flash", "low");
     expect(sent.at(-1)!.body.generationConfig?.thinkingConfig).toEqual({ thinkingLevel: "low" });
     expect(getRequestLogEntries().at(-1)?.effectiveEffort).toBeUndefined();
+    await proxy?.stop(true); proxy = undefined;
+    const model = "gemini-3.8-mapped", paced = provider("a", { adapter: "google", baseUrl: `http://127.0.0.1:${upstream.port}/a`, ...levels([model]), modelReasoningEffortMap: { [model]: { [NEW]: "high" } }, requestPacing: { enabled: true, maxConcurrentRequests: 1 } });
+    const held = await waitForProviderRequestSlot("a", paced, model);
+    setProviderRequestPacingLimitsForTest({ maxQueueDepth: 0 });
+    try {
+      await start({ a: paced }, {}, false);
+      const response = await fetch(`http://127.0.0.1:${proxy!.port}/v1/responses`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ model: `a/${model}`, input: "hi", reasoning: { effort: NEW }, stream: false }) });
+      await response.text(); const entry = getRequestLogEntries().at(-1)!;
+      expect(response.status).toBe(429); expect(entry.effectiveEffort).toBeUndefined(); expect(entry.attempts?.[0]?.sendCount).toBe(0); expect(entry.attempts?.[0]?.effectiveEffort).toBeUndefined();
+    } finally { held.release(); resetProviderRequestPacingForTest(); }
   });
 
   test("google Vertex and Cloud Code Assist buildRequest report exact sent effort, wire model, or provider default", async () => {
@@ -498,13 +496,14 @@ describe("google, cursor, step-cli and devin log what a new level actually sent 
     }) as typeof fetch;
     try {
       const minimal = "gemini-3-5-flash-minimal";
-      await start({ a: provider("a", { adapter: "devin", baseUrl: host, apiKey, ...levels(["gpt-5-6-sol", "swe-2", "glm-5-2", minimal]) }) }, {}, false);
+      await start({ a: provider("a", { adapter: "devin", baseUrl: host, apiKey, ...levels(["gpt-5-6-sol", "swe-2", "glm-5-2", minimal, "nova"]) }) }, {}, false);
       setCachedCatalogForTests(null);
       await ask("a/gpt-5-6-sol");
       expect(sentUids.at(-1)).toBe("gpt-5-6-sol-medium");
       checkLog("medium", "model", "gpt-5-6-sol-medium");
       const modelRow = (modelUid: string): ModelCatalogEntry => ({ modelUid, label: modelUid, contextWindow: 200_000, disabled: false });
       const byUid = new Map([minimal, "glm-5-2"].map(id => [id, modelRow(id)]));
+      byUid.set("nova-future", { ...modelRow("nova-future"), familyUid: "nova", familyAxes: { Effort: { name: "Future", order: 0 } }, isFamilyDefault: true });
       for (const [order, name] of ["Medium", "High"].entries()) {
         const uid = "swe-2-" + name.toLowerCase();
         byUid.set(uid, { ...modelRow(uid), familyUid: "swe-2", familyAxes: { Effort: { name, order } }, isFamilyDefault: name === "High" });
@@ -518,6 +517,7 @@ describe("google, cursor, step-cli and devin log what a new level actually sent 
       await ask("a/glm-5-2");
       expect(sentUids.at(-1)).toBe("glm-5-2");
       checkLog("default");
+      await ask("a/nova"); expect(sentUids.at(-1)).toBe("nova-future"); checkLog(NEW, "model", "nova-future");
       await ask("a/swe-2", "low");
       expect(getRequestLogEntries().at(-1)?.effectiveEffort).toBeUndefined();
     } finally {

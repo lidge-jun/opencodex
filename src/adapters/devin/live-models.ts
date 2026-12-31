@@ -154,7 +154,7 @@ export function devinReasoningLog(requested: string | undefined, uid: string, ca
   if (!isNewReasoningLevel(requested)) return;
   const row = catalog?.byUid.get(uid);
   const swe = parseSweLaneId(uid);
-  const effort = (row && devinFamilyEffortOf(row))
+  const effort = (row && devinFamilyDiagnosticEffortOf(row))
     ?? (swe && (swe.lane ?? SWE_BARE_ROW_LANE[swe.family]))
     ?? devinReasoningRungsOf(uid, true)[0];
   return effort ? { effectiveEffort: effort, wireField: "model", wireValue: uid } : { effectiveEffort: "default" };
@@ -220,6 +220,18 @@ function devinFamilyEffortOf(entry: ModelCatalogEntry): string | undefined {
     if (!name) continue;
     const rung = name === "no thinking" ? "none" : name;
     if (FAMILY_EFFORT_LADDER.includes(rung)) return rung;
+  }
+  return undefined;
+}
+
+function devinFamilyDiagnosticEffortOf(entry: ModelCatalogEntry): string | undefined {
+  const axes = entry.familyAxes;
+  if (!axes) return undefined;
+  for (const axis of EFFORT_AXES) {
+    const name = axes[axis]?.name?.toLowerCase();
+    if (!name) continue;
+    const rung = name === "no thinking" ? "none" : name;
+    if (FAMILY_EFFORT_LADDER.includes(rung) || rung === "future") return rung;
   }
   return undefined;
 }
