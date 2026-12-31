@@ -354,9 +354,11 @@ The command polls the job every 2 s and prints the final `ocx.link.child-job/1` 
 queued job. One operation runs per link on a running Home: a single-link request for a link another job
 holds answers 409, and in a multi-link job that link's item ends `busy` (`link-operation-in-progress`).
 
-`ocx link status` asks the Home for each row's `child` block: installed and running versions, the
-update route from the last check, whether the Child last pulled the Home's current catalog, and whether
-a relayed model request is running. An older Home omits the block.
+`ocx link status` asks the Home for each row's `child` block. It includes version, update,
+catalog and activity information. An older Home omits the block. A full installation needs a check
+to show an update route. A link recorded as ephemeral shows `ocx-child` and `replant` immediately.
+Its `installedVersion` stays null and `versionSkew` stays unknown. Use the Child's
+`ocx-child status --json` for the build version.
 
 ### Operating Children from the Home (`ocx link sync|restart-codex|update`)
 

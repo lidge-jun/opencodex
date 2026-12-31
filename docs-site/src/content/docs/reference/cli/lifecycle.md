@@ -1775,20 +1775,14 @@ starts and then once a minute; the Home keeps reports in memory only, so after a
 fields read `null` until the next report. A Child whose runtime started before `lastApplyAt` is
 running an older runtime than its last apply.
 
-With a Home and CLI that support it, each row also carries a `child` block: the Child's running and
-installed versions, its version skew against the Home, its update route, whether it last downloaded the
-Home's current catalog, whether a relayed model request is running, and the last operation.
+The optional `child` block reports running and installed versions, version skew, update route,
+catalog freshness, active requests and the last operation. See [Home and Child versions](/guides/remote-link/#child-install-catalog-and-activity).
 
-`ocx link check (--link-id <id> | --all) [--no-wait] [--json]` checks Home-initiated links without
-changing the installation (60 seconds per Child, three at a time). On a full installation it runs
-`ocx update --plan` over SSH. For a Child older than 2.97.0, the Home gets the version from another
-read-only SSH call on POSIX or from the Child's own report on Windows.
-
-For `ocx-child` on macOS or Linux the Home reads status over SSH. It records a version only when
-the running relay for that link matches the installed release build. A source build, an inconclusive
-check or a Windows `ocx-child` leaves the version unknown. The Home skips SSH for Windows
-`ocx-child` and Child-initiated links. See
-[Home and Child versions](/guides/remote-link/#child-install-catalog-and-activity).
+`ocx link check (--link-id <id> | --all) [--no-wait] [--json]` checks up to three Children at a time
+without changing their installs. Each call has a 60-second budget.
+For full installations the Home runs `ocx update --plan` over SSH. Before 2.97.0 it uses a second read-only call on POSIX or the Child's report on Windows.
+For a lightweight `ocx-child` on macOS or Linux, the Home checks status over SSH and reports a version only if the running relay matches the installed release build.
+The Home skips SSH for a Windows `ocx-child` and for Child-initiated links.
 
 Lightweight `ocx-child` Child hosts run `ocx-child sync [--expect-link <id>] [--json]`, `ocx-child status [--json]` (while `ocx link status --json` remains on the Home), and `ocx-child disconnect` / `ocx-child detach`: on an attached `ocx-child` host (which runs without a system service manager), a successful `ocx-child sync` starts `ocx-child serve` if no relay is running even when settings are unchanged, rolls it over when `runtimeStartedAt < lastApplyAt`, and posts a best-effort parity report on non-stale syncs. A local `ocx-child restart` restarts the relay. `ocx-child sync` accepts `--restart-codex` and `--restart-app-server-only` for compatibility but ignores them. The Home reports Codex restarts as `unsupported`. Codex Desktop and long-lived `app-server` processes need a separate restart. `ocx-child disconnect` / `ocx-child detach` restores `~/.codex` files offline and stops `ocx-child serve` with zero background daemon left running. Only one `ocx-child` install may manage a given `CODEX_HOME` at a time: lifecycle commands lock `CODEX_HOME/.ocx-child.lock` (kept permanently) and record the owning `OPENCODEX_HOME` in `CODEX_HOME/.ocx-child-owner.json` until `ocx-child detach` completes, so an `ocx-child attach` or `sync` from a different `OPENCODEX_HOME` sharing that `CODEX_HOME` exits nonzero without changing any file and names the owning home to detach first.
 
