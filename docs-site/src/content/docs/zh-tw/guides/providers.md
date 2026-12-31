@@ -648,5 +648,8 @@ Providers 總覽的**速率限制**區段會顯示每個時段的剩餘配額，
 如果供應商提供用量或帳務查詢端點，系統會從該端點更新資料。
 
 具有 live probe 的 provider：OpenAI/Codex、Anthropic、xAI、Cursor、Kimi、Google Antigravity、
-OpenRouter、DeepSeek、ClinePass、Z.AI、MiniMax、Moonshot、Venice、Synthetic、DeepInfra、Neuralwatt，
+OpenRouter、DeepSeek、ClinePass、Z.AI、MiniMax、Moonshot、Venice、Vercel AI Gateway、Synthetic、DeepInfra、Neuralwatt，
 以及任何由 a6api 或 Abliteration 支援的 custom provider。
+
+**Vercel AI Gateway。** 使用 `https://ai-gateway.vercel.sh/v1` 時，OpenCodex 會從 `/v1/credits` 讀取 Token Pass 配額及付費餘額。
+5 小時時段尚未開始時，會顯示完整額度，開始後才會顯示重設時間。若方案沒有時段限制，也未提供每月總額，則以美元顯示每月剩餘額度。付費餘額大於零時會另列顯示。這些資料僅供參考，不影響路由、金鑰選擇或請求頻率。

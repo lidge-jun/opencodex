@@ -1,15 +1,16 @@
-/** Vercel AI Gateway `GET /v1/credits`: the paid balance and the optional token pass with its rolling window. */
+/** Vercel AI Gateway `GET /v1/credits`: paid balance and optional Token Pass. */
 
 import { providerEgressFetchInit, resolveProviderEgress } from "../../lib/provider-egress";
 import { configuredOutboundFetch } from "../../lib/proxy-env";
 import type { OcxProviderConfig } from "../../types";
 import { resolveProviderApiKey } from "../key-store";
-import type { ProviderQuota, ProviderQuotaWindow } from "../quota-types";
+import { markDisplayOnlyQuota, type ProviderQuota, type ProviderQuotaWindow } from "../quota-types";
 import { asRecord, normalizePercent, normalizeResetAt, readQuotaJson, REQUEST_TIMEOUT_MS, toFiniteNumber } from "../quota-wire";
-import { report, TERMINAL_QUOTA_FAILURE, type ProviderQuotaProbeResult } from "./report-cache";
+import { AUTHORITATIVE_EMPTY_QUOTA, report, TERMINAL_QUOTA_FAILURE, type ProviderQuotaProbeResult } from "./report-cache";
 
 const VERCEL_AI_GATEWAY_BASE_URL = "https://ai-gateway.vercel.sh/v1";
 const FIVE_HOURS_MS = 5 * 60 * 60 * 1000;
+const WINDOW_SHARE_OF_GRANT = 0.2;
 
 function isCanonicalVercelAiGatewayBaseUrl(baseUrl: string): boolean {
   return baseUrl.trim().replace(/\/+$/, "") === VERCEL_AI_GATEWAY_BASE_URL;
@@ -19,41 +20,52 @@ function usedPercent(used: number | undefined, limit: number | undefined): numbe
   return used === undefined || limit === undefined || limit <= 0 ? undefined : normalizePercent((used / limit) * 100);
 }
 
-function rollingWindow(value: unknown): { percent: number; resetAt?: number; durationMs?: number; limit: number } | null {
+function tokenPassWindow(value: unknown) {
   const window = asRecord(value);
   const limit = toFiniteNumber(window?.limit);
   const percent = usedPercent(toFiniteNumber(window?.used), limit);
   if (!window || limit === undefined || percent === undefined) return null;
   const resetAt = normalizeResetAt(window.resets_at);
   const startedAt = normalizeResetAt(window.started_at);
-  const durationMs = resetAt !== undefined && startedAt !== undefined ? resetAt - startedAt : undefined;
-  return { percent, limit, ...(resetAt !== undefined ? { resetAt } : {}), ...(durationMs !== undefined ? { durationMs } : {}) };
+  const idle = window.started_at === null && window.resets_at === null;
+  const fiveHour = idle || (resetAt !== undefined && startedAt !== undefined && resetAt - startedAt === FIVE_HOURS_MS);
+  return { percent, limit, fiveHour, resetAt };
 }
 
-/** Maps a `/v1/credits` body to display rows, or null when it carries no usable value. */
-function parseVercelAiGatewayCredits(body: Record<string, unknown>): ProviderQuota | null {
+function parseVercelAiGatewayCredits(tokenPass: unknown, balance: number | undefined): ProviderQuota {
   const quota: ProviderQuota = { updatedAt: Date.now() };
   const customWindows: ProviderQuotaWindow[] = [];
-  const pass = asRecord(body.token_pass);
-  const granted = toFiniteNumber(pass?.granted);
+  const pass = asRecord(tokenPass);
+  const window = tokenPassWindow(pass?.window);
+  const granted = pass?.granted === undefined && window?.fiveHour
+    ? window.limit / WINDOW_SHARE_OF_GRANT
+    : toFiniteNumber(pass?.granted);
   const remaining = toFiniteNumber(pass?.remaining);
-  const passPercent = usedPercent(granted !== undefined && remaining !== undefined ? granted - remaining : undefined, granted);
-  if (pass && passPercent !== undefined) {
-    quota.monthlyPercent = passPercent;
+  if (pass && remaining !== undefined) {
     const resetAt = normalizeResetAt(pass.resets_at);
-    if (resetAt !== undefined) quota.monthlyResetAt = resetAt;
+    const percent = granted === undefined ? undefined : usedPercent(granted - remaining, granted);
+    if (percent !== undefined) {
+      quota.monthlyPercent = percent;
+      if (resetAt !== undefined) quota.monthlyResetAt = resetAt;
+    } else if (pass.window === null) {
+      quota.unknownBudgetWindows = [{
+        label: `Monthly Token Pass ($${remaining.toFixed(2)} left)`,
+        ...(resetAt !== undefined ? { resetAt } : {}),
+      }];
+    }
   }
-  const rolling = rollingWindow(pass?.window);
-  if (rolling && rolling.durationMs === FIVE_HOURS_MS) {
-    quota.fiveHourPercent = rolling.percent;
-    if (rolling.resetAt !== undefined) quota.fiveHourResetAt = rolling.resetAt;
-  } else if (rolling) {
-    customWindows.push({ label: `Token pass window ($${rolling.limit.toFixed(2)})`, percent: rolling.percent, ...(rolling.resetAt !== undefined ? { resetAt: rolling.resetAt } : {}) });
+  if (window?.fiveHour) {
+    quota.fiveHourPercent = window.percent;
+    if (window.resetAt !== undefined) quota.fiveHourResetAt = window.resetAt;
+  } else if (window) {
+    customWindows.push({
+      label: `Token pass window ($${window.limit.toFixed(2)})`, percent: window.percent,
+      ...(window.resetAt !== undefined ? { resetAt: window.resetAt } : {}),
+    });
   }
-  const balance = toFiniteNumber(body.balance);
   if (balance !== undefined && balance > 0) customWindows.push({ label: `Credit balance ($${balance.toFixed(2)})`, percent: 0 });
   if (customWindows.length) quota.customWindows = customWindows;
-  return Object.keys(quota).length > 1 ? quota : null;
+  return quota;
 }
 
 export async function fetchVercelAiGatewayQuota(provider: string, config: OcxProviderConfig): Promise<ProviderQuotaProbeResult> {
@@ -74,7 +86,10 @@ export async function fetchVercelAiGatewayQuota(provider: string, config: OcxPro
       : null;
   }
   const body = asRecord(await readQuotaJson(response));
-  const quota = body ? parseVercelAiGatewayCredits(body) : null;
+  if (!body) return null;
+  const balance = toFiniteNumber(body.balance);
+  if (body.token_pass === null && balance !== undefined && balance <= 0) return AUTHORITATIVE_EMPTY_QUOTA;
+  const quota = parseVercelAiGatewayCredits(body.token_pass, balance);
   // Paid balance can keep serving after the pass runs out, so these rows never drive routing.
-  return quota ? report(provider, "vercel-ai-gateway:credits", quota) : null;
+  return report(provider, "vercel-ai-gateway:credits", markDisplayOnlyQuota(quota));
 }

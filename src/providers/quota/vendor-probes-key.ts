@@ -10,11 +10,9 @@ import {
   keyReport,
   report,
   TERMINAL_QUOTA_FAILURE,
-  type ProviderQuotaProbeResult,
-  type ProviderQuotaReport,
+  type ProviderQuotaProbeResult, type ProviderQuotaReport,
 } from "./report-cache";
-import type { AccountQuotaMode, ProviderQuota, ProviderQuotaCreditsUsd, ProviderQuotaWindow } from "../quota-types";
-import { markDisplayOnlyQuota } from "../quota-types";
+import { markDisplayOnlyQuota, type AccountQuotaMode, type ProviderQuota, type ProviderQuotaCreditsUsd, type ProviderQuotaWindow } from "../quota-types";
 import type { OcxProviderConfig } from "../../types";
 import { volcengineArkPlanForBaseUrl } from "../volcengine-ark-plan";
 import {

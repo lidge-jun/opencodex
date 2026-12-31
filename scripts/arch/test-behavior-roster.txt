@@ -1170,8 +1170,12 @@
 1	V1 revocations are bounded to one already-verified anchor bundle
 1	Venice falls back when billing rejects
 1	Venice rejects noncanonical and lookalike hosts without sending credentials
+1	Vercel AI Gateway clears a paid balance only on confirmed depletion or a hard refusal
 1	Vercel AI Gateway maps the token pass to 5h and monthly rows
 1	Vercel AI Gateway never sends the key to a lookalike or non-HTTPS host
+1	Vercel AI Gateway pass exhaustion never ranks keys or contributes pool capacity
+1	Vercel AI Gateway recognizes an idle five-hour window without inventing a reset
+1	Vercel AI Gateway uses the pass grant before the five-hour limit and shows dollars without either
 9	Vibe D12 dispatch after %s
 1	Vibe documents and dispatches singleton and pinned accounts during cooldown
 2	Vibe email label %s never becomes an account identifier
