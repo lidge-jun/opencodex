@@ -14026,6 +14026,7 @@
 2	`same upstream wire and same answer as the bridge (stream=${stream})`
 1	a declined request names the reason and keeps the bridge
 1	charges the decoded conversation before building the Antigravity request
+1	user audio survives a subagent fallback that leaves the direct lane
 # Antigravity direct lane through the Messages ingress
 2	`same upstream wire and same answer as the bridge (stream=${stream})`
 12	`tool catalog ${catalog}, direct=${direct}, SSE=${stream}`
