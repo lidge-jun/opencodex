@@ -48,14 +48,14 @@ function writeOriginGuard(home: string, port: number): string {
   return guard;
 }
 
-async function connectStdioClient(home: string, port: number, models: string[]): Promise<Client> {
+async function connectStdioClient(home: string, port: number, models: string[], env: Record<string, string> = {}): Promise<Client> {
   const guard = writeOriginGuard(home, port);
   const client = new Client({ name: "test-media", version: "1" });
   const modelArgs = models.flatMap(model => ["--model", model]);
   await client.connect(new StdioClientTransport({
     command: process.execPath,
     args: ["--preload", guard, repoPath("src/cli.ts"), "media", "mcp", ...modelArgs],
-    env: { HOME: home, OPENCODEX_HOME: home, CODEX_HOME: join(home, "codex") },
+    env: { HOME: home, OPENCODEX_HOME: home, CODEX_HOME: join(home, "codex"), ...env },
     stderr: "inherit",
   }));
   return client;
@@ -173,7 +173,8 @@ test("stdio media tools use one attested local relay POST, validate images, and 
     } };
     writeFileSync(configPath, JSON.stringify(config));
     writeRuntimeRecord(home, proxy.port, attestationSecret);
-    client = await connectStdioClient(home, proxy.port, ["demo", "second"]);
+    // A prompt for the local relay must not take the environment's HTTP proxy; nothing answers on this one.
+    client = await connectStdioClient(home, proxy.port, ["demo", "second"], { HTTP_PROXY: "http://127.0.0.1:9", http_proxy: "http://127.0.0.1:9" });
     expect((await client.listTools()).tools.map(t => t.name).sort()).toEqual(["generate_image", "list_media_models"]);
     expect((await client.callTool({ name: "list_media_models" })).content).toEqual([{ type: "text", text: '["demo","second"]' }]);
     const call = (extra = {}) => client!.callTool({ name: "generate_image", arguments: { model: "demo", prompt: "circle", ...extra } });

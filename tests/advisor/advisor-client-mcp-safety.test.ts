@@ -39,20 +39,45 @@ function tempHome(prefix: string): string {
   return home;
 }
 
+function clientHome(label: string) {
+  const home = tempHome(`ocx-advisor-${label}-`);
+  return { home, configDir: join(home, ".opencodex") };
+}
+
+function codexFixture(label: string, directory = ".codex") {
+  const { home } = clientHome("codex-" + label);
+  const codexHome = join(home, directory);
+  mkdirSync(codexHome);
+  const options = { homeDir: home };
+  const standalone = { ...options, execPath: "fixture", isStandaloneExecutable: true };
+  return { home, codexHome, path: join(codexHome, "config.toml"), options, standalone };
+}
+
+function clientFixture(label: string, client: "qoder" | "commandcode") {
+  const { home, configDir } = clientHome(label);
+  const dir = join(home, client);
+  const env = client === "qoder" ? { QODER_CONFIG_DIR: dir } : { COMMANDCODE_CONFIG_DIR: dir };
+  return { home, configDir, dir, opts: { homeDir: home, configDir, env } };
+}
+
+function movedQoder(label: string) {
+  const { home, configDir } = clientHome(label);
+  const oldDir = join(home, "old-qoder");
+  const newDir = join(home, "new-qoder");
+  const at = (QODER_CONFIG_DIR: string) => ({ homeDir: home, configDir, env: { QODER_CONFIG_DIR } });
+  return { home, configDir, oldDir, newDir, oldOpts: at(oldDir), newOpts: at(newDir) };
+}
+
 describe("Advisor client MCP safety", () => {
   test("Codex edits a linked config under its target lock and launches in the client home", () => {
-    const home = tempHome("ocx-advisor-codex-link-");
-    const codexHome = join(home, ".codex");
+    const { home, codexHome, path: config, standalone: options } = codexFixture("link");
     const dotfiles = join(home, "dotfiles");
-    mkdirSync(codexHome);
     mkdirSync(dotfiles);
     const target = join(dotfiles, "codex-settings.toml");
-    const config = join(codexHome, "config.toml");
     const original = '\ufeff# operator settings\r\nmodel = "fixture"';
     writeFileSync(target, original);
     symlinkSync(target, config, "file");
     const link = readlinkSync(config);
-    const options = { homeDir: home, execPath: "fixture", isStandaloneExecutable: true };
 
     expect(withConfigWriteLock(target, () => mountAdvisorMcpForClient("codex", options))).toMatchObject({
       ok: true, value: { ok: false, changed: false },
@@ -72,11 +97,7 @@ describe("Advisor client MCP safety", () => {
   });
 
   test("Codex preserves literal replacement characters and rejects malformed UTF-8 bytes", () => {
-    const home = tempHome("ocx-advisor-codex-utf8-");
-    const codexHome = join(home, ".codex");
-    mkdirSync(codexHome);
-    const path = join(codexHome, "config.toml");
-    const options = { homeDir: home };
+    const { path, options } = codexFixture("utf8");
     const original = Buffer.from('\ufeff# \ufffd\r\nmodel = "\ufffd"');
     writeFileSync(path, original);
     expect(mountAdvisorMcpForClient("codex", options)).toMatchObject({ ok: true, changed: true, status: { registrationOwner: "opencodex" } });
@@ -90,11 +111,7 @@ describe("Advisor client MCP safety", () => {
   });
 
   test("Codex keeps signed i64 values distinct from strings and numbers across a managed edit", () => {
-    const home = tempHome("ocx-advisor-codex-wide-");
-    const codexHome = join(home, ".codex");
-    mkdirSync(codexHome);
-    const path = join(codexHome, "config.toml");
-    const options = { homeDir: home };
+    const { path, options } = codexFixture("wide");
     const original = [
       'model_context_window = 9223372036854775807',
       'nested = [',
@@ -124,13 +141,9 @@ describe("Advisor client MCP safety", () => {
   });
 
   test("Codex ignores marker pairs inside multiline values", () => {
-    const home = tempHome("ocx-advisor-codex-structural-");
-    const codexHome = join(home, ".codex");
-    mkdirSync(codexHome);
-    const path = join(codexHome, "config.toml");
+    const { path, options } = codexFixture("structural");
     const marker = "# ocx-managed:advisor-codex-mcp:v1";
     const original = `note = '''\n${marker} 0 ${"0".repeat(64)}\n[mcp_servers."opencodex-advisor"]\n${marker} end\n'''\n`;
-    const options = { homeDir: home };
     writeFileSync(path, original);
     expect(mountAdvisorMcpForClient("codex", options)).toMatchObject({ ok: true, changed: true, status: { registrationOwner: "opencodex" } });
     expect(unmountAdvisorMcpForClient("codex", options)).toEqual({ ok: true, changed: true });
@@ -138,11 +151,7 @@ describe("Advisor client MCP safety", () => {
   });
 
   test("Codex can remove its EOF block after routing removed the unterminated prefix", () => {
-    const home = tempHome("ocx-advisor-codex-prefix-");
-    const codexHome = join(home, ".codex");
-    mkdirSync(codexHome);
-    const path = join(codexHome, "config.toml");
-    const options = { homeDir: home };
+    const { path, options } = codexFixture("prefix");
     for (const bom of ["", "\ufeff"]) {
       writeFileSync(path, bom + '[profiles.opencodex]\r\nmodel = "fixture"');
       expect(mountAdvisorMcpForClient("codex", options)).toMatchObject({ ok: true, changed: true });
@@ -155,8 +164,7 @@ describe("Advisor client MCP safety", () => {
   });
 
   test("Codex registration retains existing uninstall manifest ownership", () => {
-    const home = tempHome("ocx-advisor-codex-manifest-");
-    const configDir = join(home, ".opencodex");
+    const { home, configDir } = clientHome("codex-manifest");
     mkdirSync(configDir);
     expect(initializeConfigOwnership(configDir)).toBe(true);
     const codexHome = join(configDir, "codex");
@@ -197,13 +205,9 @@ describe("Advisor client MCP safety", () => {
   });
 
   test("routing can insert root keys before the first managed Advisor table without taking ownership", () => {
-    const home = tempHome("ocx-advisor-codex-routing-");
-    const codexHome = join(home, ".codex");
-    mkdirSync(codexHome);
-    const path = join(codexHome, "config.toml");
+    const { path, standalone: options } = codexFixture("routing");
     const original = '\ufeff# keep operator comments\r\nmodel = "fixture"\r\n';
     writeFileSync(path, original);
-    const options = { homeDir: home, execPath: "fixture", isStandaloneExecutable: true };
     expect(mountAdvisorMcpForClient("codex", options)).toMatchObject({ ok: true, changed: true });
     const registered = readFileSync(path, "utf8");
     const block = registered.slice(original.length);
@@ -217,11 +221,7 @@ describe("Advisor client MCP safety", () => {
   });
 
   test("routing feature and profile edits retain the following Advisor block", () => {
-    const home = tempHome("ocx-advisor-codex-tables-");
-    const codexHome = join(home, ".codex");
-    mkdirSync(codexHome);
-    const path = join(codexHome, "config.toml");
-    const options = { homeDir: home, execPath: "fixture", isStandaloneExecutable: true };
+    const { path, standalone: options } = codexFixture("tables");
     const cases = [
       { table: "[features]\nexample = true\n", edit: (source: string) => ensureFastModeFeature(source, true) },
       { table: '[profiles.opencodex]\nmodel = "fixture"\n', edit: removeProfileSection },
@@ -240,10 +240,7 @@ describe("Advisor client MCP safety", () => {
   });
 
   test("Codex leaves inline mcp_servers intact and identifies the unsupported table", () => {
-    const home = tempHome("ocx-advisor-codex-inline-");
-    const codexHome = join(home, ".codex");
-    mkdirSync(codexHome);
-    const path = join(codexHome, "config.toml");
+    const { home, path, standalone: options } = codexFixture("inline");
     for (const inline of ['mcp_servers = {}', '"mcp_servers" = { other = { command = "fixture" } } # keep']) {
       const original = `\ufeff# operator fixture\r\n${inline}\r\n[features]\r\nexample = false`;
       writeFileSync(path, original);
@@ -253,7 +250,6 @@ describe("Advisor client MCP safety", () => {
       expect(readFileSync(path, "utf8")).toBe(original);
     }
 
-    const options = { homeDir: home, execPath: "fixture", isStandaloneExecutable: true };
     const dotted = 'description = """\nmcp_servers = {}\n"""\nmcp_servers.other.command = "fixture-other"\nmcp_servers.other.args = ["one", "two"]\n';
     writeFileSync(path, dotted);
     expect(mountAdvisorMcpForClient("codex", options)).toMatchObject({ ok: true, changed: true });
@@ -272,11 +268,7 @@ describe("Advisor client MCP safety", () => {
   });
 
   test("Codex flags a scalar or array mcp_servers root and preserves the original bytes", () => {
-    const home = tempHome("ocx-advisor-codex-invalid-root-");
-    const codexHome = join(home, ".codex");
-    mkdirSync(codexHome);
-    const path = join(codexHome, "config.toml");
-    const options = { homeDir: home };
+    const { path, options } = codexFixture("invalid-root");
     for (const value of ['"fixture"', "false", "42", '["fixture"]', "2026-01-01T00:00:00Z"]) {
       const original = `\ufeff# operator fixture\r\nmcp_servers = ${value}\r\n`;
       writeFileSync(path, original);
@@ -289,13 +281,9 @@ describe("Advisor client MCP safety", () => {
   });
 
   test("Codex reports a completed rename and refreshes status when its verification read fails", () => {
-    const home = tempHome("ocx-advisor-codex-readback-");
-    const codexHome = join(home, ".codex");
-    mkdirSync(codexHome);
-    const path = join(codexHome, "config.toml");
+    const { path, standalone: options } = codexFixture("readback");
     const original = 'model = "fixture"\n';
     writeFileSync(path, original);
-    const options = { homeDir: home, execPath: "fixture", isStandaloneExecutable: true };
     const read = codexConfigReader.readBoundedCodexConfig;
     let failOn: "mounted" | "unmounted" | undefined = "mounted";
     const reader = spyOn(codexConfigReader, "readBoundedCodexConfig").mockImplementation((target) => {
@@ -327,10 +315,7 @@ describe("Advisor client MCP safety", () => {
   });
 
   test("Codex retains the rename receipt when verification and status reads both fail", () => {
-    const homeDir = tempHome("ocx-advisor-codex-receipt-");
-    const oldHome = join(homeDir, "old");
-    mkdirSync(oldHome);
-    const path = join(oldHome, "config.toml");
+    const { home: homeDir, codexHome: oldHome, path } = codexFixture("receipt", "old");
     const read = codexConfigReader.readBoundedCodexConfig;
     const reader = spyOn(codexConfigReader, "readBoundedCodexConfig").mockImplementation((target, options) => {
       const content = read(target, options);
@@ -393,10 +378,7 @@ describe("Advisor client MCP safety", () => {
   });
 
   test("Codex upgrades a verified legacy block in place and can still undo it exactly", () => {
-    const home = tempHome("ocx-advisor-codex-legacy-");
-    const codexHome = join(home, ".codex");
-    mkdirSync(codexHome);
-    const path = join(codexHome, "config.toml");
+    const { home, codexHome, path } = codexFixture("legacy");
     const original = '\ufeff# Keep this line\r\napproval_policy = "on-request"';
     const owner = join(home, ".opencodex");
     const command = join(home, "bin with spaces", "ocx");
@@ -425,10 +407,7 @@ describe("Advisor client MCP safety", () => {
   });
 
   test("Codex preserves both operator-installed and operator-edited Advisor entries", () => {
-    const home = tempHome("ocx-advisor-codex-ownership-");
-    const codexHome = join(home, ".codex");
-    mkdirSync(codexHome);
-    const path = join(codexHome, "config.toml");
+    const { home, codexHome, path } = codexFixture("ownership");
     const options = { homeDir: home, env: { CODEX_HOME: codexHome }, execPath: "fixture", isStandaloneExecutable: true };
     const operator = '[mcp_servers."opencodex-advisor"]\ncommand = "./operator-launcher"\nargs = ["./entry"]\ncwd = "./operator-workdir"\nenv = { "CUSTOM" = "./relative" }\nenabled = false\n';
     writeFileSync(path, operator);
@@ -513,10 +492,7 @@ describe("Advisor client MCP safety", () => {
   });
 
   test("Codex retries failed cleanup of a previous home without a mount in the current home", () => {
-    const homeDir = tempHome("ocx-advisor-codex-retry-");
-    const oldHome = join(homeDir, "old");
-    mkdirSync(oldHome);
-    const path = join(oldHome, "config.toml");
+    const { home: homeDir, codexHome: oldHome, path } = codexFixture("retry", "old");
     const queue = () => JSON.parse(readFileSync(join(homeDir, ".opencodex", "advisor-pending-cleanup.json"), "utf8"));
     expect(mountAdvisorMcpForClient("codex", { homeDir, env: { CODEX_HOME: oldHome } }).ok).toBe(true);
     const managed = readFileSync(path, "utf8");
@@ -581,10 +557,7 @@ describe("Advisor client MCP safety", () => {
   });
 
   test("Codex refuses invalid TOML and respects the shared config writer lock", () => {
-    const home = tempHome("ocx-advisor-codex-lock-");
-    const codexHome = join(home, ".codex");
-    mkdirSync(codexHome);
-    const path = join(codexHome, "config.toml");
+    const { home, codexHome, path } = codexFixture("lock");
     const options = { homeDir: home, env: { CODEX_HOME: codexHome } };
     const malformed = "[mcp_servers.\n";
     writeFileSync(path, malformed);
@@ -889,8 +862,7 @@ describe("Advisor client MCP safety", () => {
   });
 
   test("a user-created opencodex-advisor MCP entry is neither replaced nor removed", () => {
-    const home = tempHome("ocx-advisor-owner-");
-    const configDir = join(home, ".opencodex");
+    const { home, configDir } = clientHome("owner");
     const settingsPath = join(home, ".qoder", "settings.json");
     mkdirSync(join(home, ".qoder"), { recursive: true });
     const userText = JSON.stringify({ mcpServers: { [ADVISOR_MCP_SERVER_NAME]: { command: "/opt/my-own-advisor" } } }, null, 2) + "\n";
@@ -910,8 +882,7 @@ describe("Advisor client MCP safety", () => {
     expect(JSON.parse(readFileSync(settingsPath, "utf8")).mcpServers?.[ADVISOR_MCP_SERVER_NAME]).toBeUndefined();
   });
   test("clients sharing one config entry retain ownership when selection changes", () => {
-    const home = tempHome("ocx-advisor-shared-slot-");
-    const configDir = join(home, ".opencodex");
+    const { home, configDir } = clientHome("shared-slot");
     const shared = join(home, "shared");
     const opts = { homeDir: home, configDir, env: { WORKBUDDY_CONFIG_DIR: shared }, execPath: "/old/bun" };
     expect(mountAdvisorMcpForClient("workbuddy", opts).ok).toBe(true);
@@ -925,8 +896,7 @@ describe("Advisor client MCP safety", () => {
     expect(JSON.parse(readFileSync(join(shared, "mcp.json"), "utf8")).mcpServers[ADVISOR_MCP_SERVER_NAME]).toBeUndefined();
   });
   test("switching clients preserves a shared config reached through a directory alias", () => {
-    const home = tempHome("ocx-advisor-path-alias-");
-    const configDir = join(home, ".opencodex");
+    const { home, configDir } = clientHome("path-alias");
     const realDir = join(home, "qoder-real");
     const alias = join(home, "qoder-alias");
     mkdirSync(realDir);
@@ -938,12 +908,7 @@ describe("Advisor client MCP safety", () => {
     expect(JSON.parse(readFileSync(join(realDir, "settings.json"), "utf8")).mcpServers[ADVISOR_MCP_SERVER_NAME]).toBeDefined();
   });
   test("deselecting after a config-path change cleans only the recorded entry at the old path", () => {
-    const home = tempHome("ocx-advisor-stale-path-");
-    const configDir = join(home, ".opencodex");
-    const oldDir = join(home, "old-qoder");
-    const newDir = join(home, "new-qoder");
-    const oldOpts = { homeDir: home, configDir, env: { QODER_CONFIG_DIR: oldDir } };
-    const newOpts = { homeDir: home, configDir, env: { QODER_CONFIG_DIR: newDir } };
+    const { configDir, oldDir, newDir, oldOpts, newOpts } = movedQoder("stale-path");
     expect(mountAdvisorMcpForClient("qoder", oldOpts).ok).toBe(true);
     mkdirSync(newDir, { recursive: true });
     // The new directory holds the user's own same-named entry, which OpenCodex never recorded.
@@ -958,10 +923,7 @@ describe("Advisor client MCP safety", () => {
     expect(JSON.parse(readFileSync(record, "utf8")).qoder).toBeUndefined();
   });
   test("a hook registration OpenCodex did not record is never rewritten or removed", () => {
-    const home = tempHome("ocx-advisor-user-hook-");
-    const configDir = join(home, ".opencodex");
-    const dir = join(home, "qoder");
-    const opts = { homeDir: home, configDir, env: { QODER_CONFIG_DIR: dir } };
+    const { dir, opts } = clientFixture("user-hook", "qoder");
     mkdirSync(dir, { recursive: true });
     const command = advisorHookCommand(join(dir, "hooks", "opencodex-advisor-notice.sh"));
     const userDoc = { hooks: { UserPromptSubmit: [{ matcher: "mine", hooks: [{ type: "command", command }, { type: "command", command: "/usr/local/bin/other.sh" }] }] }, mcpServers: {} };
@@ -978,12 +940,7 @@ describe("Advisor client MCP safety", () => {
     expect(existsSync(join(dir, "hooks", "opencodex-advisor-notice.sh"))).toBe(true);
   });
   test("remounting a selected client after its config directory moved cleans the old location first", () => {
-    const home = tempHome("ocx-advisor-moved-selected-");
-    const configDir = join(home, ".opencodex");
-    const oldDir = join(home, "old-qoder");
-    const newDir = join(home, "new-qoder");
-    const oldOpts = { homeDir: home, configDir, env: { QODER_CONFIG_DIR: oldDir } };
-    const newOpts = { homeDir: home, configDir, env: { QODER_CONFIG_DIR: newDir } };
+    const { oldDir, newDir, oldOpts, newOpts } = movedQoder("moved-selected");
     const selected = { advisor: { enabled: true, model: "fixture/m", contextSharingConsent: "v1", mcpClients: ["qoder"] } } as unknown as OcxConfig;
     expect(syncAdvisorMcpClients(selected, oldOpts).errors).toEqual([]);
     const oldDoc = () => JSON.parse(readFileSync(join(oldDir, "settings.json"), "utf8"));
@@ -1003,10 +960,7 @@ describe("Advisor client MCP safety", () => {
     expect(newDoc().hooks).toBeUndefined();
   });
   test("a separate user registration of the recorded command makes hook removal ambiguous, so nothing is removed", () => {
-    const home = tempHome("ocx-advisor-ambiguous-hook-");
-    const configDir = join(home, ".opencodex");
-    const dir = join(home, "qoder");
-    const opts = { homeDir: home, configDir, env: { QODER_CONFIG_DIR: dir } };
+    const { dir, opts } = clientFixture("ambiguous-hook", "qoder");
     expect(mountAdvisorMcpForClient("qoder", opts).ok).toBe(true);
     const settingsPath = join(dir, "settings.json");
     const script = join(dir, "hooks", "opencodex-advisor-notice.sh");
@@ -1026,12 +980,7 @@ describe("Advisor client MCP safety", () => {
     expect(existsSync(script)).toBe(false);
   });
   test("moving a selected client keeps the old location when the destination refuses, and retries an unreadable old file", () => {
-    const home = tempHome("ocx-advisor-moved-refused-");
-    const configDir = join(home, ".opencodex");
-    const oldDir = join(home, "old-qoder");
-    const newDir = join(home, "new-qoder");
-    const oldOpts = { homeDir: home, configDir, env: { QODER_CONFIG_DIR: oldDir } };
-    const newOpts = { homeDir: home, configDir, env: { QODER_CONFIG_DIR: newDir } };
+    const { oldDir, newDir, oldOpts, newOpts } = movedQoder("moved-refused");
     expect(mountAdvisorMcpForClient("qoder", oldOpts).ok).toBe(true);
     const oldSettings = join(oldDir, "settings.json");
     const oldBefore = readFileSync(oldSettings, "utf8");
@@ -1053,12 +1002,7 @@ describe("Advisor client MCP safety", () => {
     expect(repaired.hooks).toBeUndefined();
   });
   test("moving a client keeps the old hook script while an unrecorded user hook still runs it", () => {
-    const home = tempHome("ocx-advisor-moved-user-hook-");
-    const configDir = join(home, ".opencodex");
-    const oldDir = join(home, "old-qoder");
-    const newDir = join(home, "new-qoder");
-    const oldOpts = { homeDir: home, configDir, env: { QODER_CONFIG_DIR: oldDir } };
-    const newOpts = { homeDir: home, configDir, env: { QODER_CONFIG_DIR: newDir } };
+    const { oldDir, oldOpts, newOpts } = movedQoder("moved-user-hook");
     mkdirSync(oldDir, { recursive: true });
     const oldScript = join(oldDir, "hooks", "opencodex-advisor-notice.sh");
     const userHooks = { UserPromptSubmit: [{ hooks: [{ type: "command", command: advisorHookCommand(oldScript) }] }] };
@@ -1069,10 +1013,7 @@ describe("Advisor client MCP safety", () => {
     expect(existsSync(oldScript)).toBe(true);
   });
   test.skipIf(process.platform === "win32" || process.getuid?.() === 0)("a cleanup item that fails is reported and kept while the other clients' cleanup still runs", () => {
-    const home = tempHome("ocx-advisor-cleanup-failure-");
-    const configDir = join(home, ".opencodex");
-    const qoderDir = join(home, "qoder");
-    const opts = { homeDir: home, configDir, env: { QODER_CONFIG_DIR: qoderDir } };
+    const { home, dir: qoderDir, opts } = clientFixture("cleanup-failure", "qoder");
     expect(mountAdvisorMcpForClient("qoder", opts).ok).toBe(true);
     expect(mountAdvisorMcpForClient("commandcode", opts).ok).toBe(true);
     const commandCodeConfig = join(home, ".commandcode", "mcp.json");
@@ -1089,10 +1030,7 @@ describe("Advisor client MCP safety", () => {
     expect(JSON.parse(readFileSync(join(qoderDir, "settings.json"), "utf8")).mcpServers[ADVISOR_MCP_SERVER_NAME]).toBeUndefined();
   });
   test("a user hook that runs the script by its unquoted path keeps the script and stops a second registration", () => {
-    const home = tempHome("ocx-advisor-unquoted-hook-");
-    const configDir = join(home, ".opencodex");
-    const dir = join(home, "qoder");
-    const opts = { homeDir: home, configDir, env: { QODER_CONFIG_DIR: dir } };
+    const { dir, opts } = clientFixture("unquoted-hook", "qoder");
     mkdirSync(dir, { recursive: true });
     const script = join(dir, "hooks", "opencodex-advisor-notice.sh");
     const userHooks = { UserPromptSubmit: [{ hooks: [{ type: "command", command: script }] }] };
@@ -1105,10 +1043,7 @@ describe("Advisor client MCP safety", () => {
     expect(existsSync(script)).toBe(true);
   });
   test("a user file carrying the OpenCodex marker is neither overwritten nor deleted without a record", () => {
-    const home = tempHome("ocx-advisor-marked-user-file-");
-    const configDir = join(home, ".opencodex");
-    const dir = join(home, "qoder");
-    const opts = { homeDir: home, configDir, env: { QODER_CONFIG_DIR: dir } };
+    const { home, configDir, dir, opts } = clientFixture("marked-user-file", "qoder");
     const skill = join(dir, "skills", "opencodex-advisor", "SKILL.md");
     mkdirSync(join(dir, "skills", "opencodex-advisor"), { recursive: true });
     const userText = "<!-- ocx-managed:opencodex-advisor-skill:v1 -->\nMy own notes I wrote by hand.\n";
@@ -1130,8 +1065,7 @@ describe("Advisor client MCP safety", () => {
     expect(readFileSync(otherSkill, "utf8")).toBe(edited);
   });
   test("upgrading one of two clients that share a config directory keeps the other client's ownership current", () => {
-    const home = tempHome("ocx-advisor-shared-upgrade-");
-    const configDir = join(home, ".opencodex");
+    const { home, configDir } = clientHome("shared-upgrade");
     const shared = join(home, "workbuddy-shared");
     const env = { WORKBUDDY_CONFIG_DIR: shared };
     const at = (execPath: string) => ({ homeDir: home, configDir, env, execPath });
@@ -1152,8 +1086,7 @@ describe("Advisor client MCP safety", () => {
     expect(existsSync(queue) ? JSON.parse(readFileSync(queue, "utf8")) : []).toEqual([]);
   });
   test("a client with a different entry format never replaces another client's entry in a shared file", () => {
-    const home = tempHome("ocx-advisor-shared-format-");
-    const configDir = join(home, ".opencodex");
+    const { home, configDir } = clientHome("shared-format");
     const shared = join(home, "shared");
     const opts = { homeDir: home, configDir, env: { WORKBUDDY_CONFIG_DIR: shared, COMMANDCODE_CONFIG_DIR: shared } };
     expect(mountAdvisorMcpForClient("workbuddy", opts).ok).toBe(true);
@@ -1164,8 +1097,7 @@ describe("Advisor client MCP safety", () => {
     expect(readFileSync(join(shared, "mcp.json"), "utf8")).toBe(before);
   });
   test("a hook already registered through another spelling of the same script is not registered twice", () => {
-    const home = tempHome("ocx-advisor-hook-alias-");
-    const configDir = join(home, ".opencodex");
+    const { home, configDir } = clientHome("hook-alias");
     const real = join(home, "qoder-real");
     const alias = join(home, "qoder-alias");
     mkdirSync(real, { recursive: true });
@@ -1178,10 +1110,7 @@ describe("Advisor client MCP safety", () => {
     expect(inspectAdvisorMcpClientStatus("qoder-cn", { advisor: { enabled: true } } as Pick<OcxConfig, "advisor">, { homeDir: home, configDir, env: { QODERCN_CONFIG_DIR: alias } }).hooksMounted).toBe(true);
   });
   test("cleanup intent is written before ownership is released, so a failed handoff can be finished later", () => {
-    const home = tempHome("ocx-advisor-handoff-");
-    const configDir = join(home, ".opencodex");
-    const dir = join(home, "commandcode");
-    const opts = { homeDir: home, configDir, env: { COMMANDCODE_CONFIG_DIR: dir } };
+    const { configDir, dir, opts } = clientFixture("handoff", "commandcode");
     expect(mountAdvisorMcpForClient("commandcode", opts).ok).toBe(true);
     const queue = join(configDir, "advisor-pending-cleanup.json");
     mkdirSync(queue);
@@ -1192,10 +1121,7 @@ describe("Advisor client MCP safety", () => {
     expect(JSON.parse(readFileSync(join(dir, "mcp.json"), "utf8")).mcpServers[ADVISOR_MCP_SERVER_NAME]).toBeUndefined();
   });
   test.skipIf(process.platform === "win32" || process.getuid?.() === 0)("a recorded skill that cannot be read stays queued and is removed once readable", () => {
-    const home = tempHome("ocx-advisor-unreadable-skill-");
-    const configDir = join(home, ".opencodex");
-    const dir = join(home, "qoder");
-    const opts = { homeDir: home, configDir, env: { QODER_CONFIG_DIR: dir } };
+    const { dir, opts } = clientFixture("unreadable-skill", "qoder");
     expect(mountAdvisorMcpForClient("qoder", opts).ok).toBe(true);
     const skill = join(dir, "skills", "opencodex-advisor", "SKILL.md");
     chmodSync(skill, 0o000);
@@ -1211,8 +1137,7 @@ describe("Advisor client MCP safety", () => {
     expect(existsSync(skill)).toBe(false);
   });
   test("a move keeps the old directory's entry while another selected client still targets it", () => {
-    const home = tempHome("ocx-advisor-move-protected-");
-    const configDir = join(home, ".opencodex");
+    const { home, configDir } = clientHome("move-protected");
     const oldDir = join(home, "dir-a");
     const newDir = join(home, "dir-b");
     expect(mountAdvisorMcpForClient("qoder", { homeDir: home, configDir, env: { QODER_CONFIG_DIR: oldDir } }).ok).toBe(true);
@@ -1225,27 +1150,22 @@ describe("Advisor client MCP safety", () => {
     expect(JSON.parse(readFileSync(join(newDir, "settings.json"), "utf8")).mcpServers[ADVISOR_MCP_SERVER_NAME]).toBeDefined();
   });
   test("deselecting a client whose config cannot be parsed queues its recorded entry and reports it", () => {
-    const home = tempHome("ocx-advisor-deselect-malformed-");
-    const configDir = join(home, ".opencodex");
-    const dir = join(home, "commandcode");
-    const opts = { homeDir: home, configDir, env: { COMMANDCODE_CONFIG_DIR: dir } };
+    const opts = { homeDir: tempHome("ocx-advisor-deselect-malformed-") };
+    const mcpPath = join(opts.homeDir, ".commandcode", "mcp.json");
     expect(mountAdvisorMcpForClient("commandcode", opts).ok).toBe(true);
-    const mcpPath = join(dir, "mcp.json");
-    const valid = readFileSync(mcpPath, "utf8");
-    writeFileSync(mcpPath, "{ not json");
-    const sync = syncAdvisorMcpClients({ advisor: { enabled: false } }, opts);
-    expect(sync.errors.some(error => error.clientId === "commandcode" && error.message.includes("invalid JSON"))).toBe(true);
+    const valid = readFileSync(mcpPath);
+    for (const broken of [Buffer.from("{ not json"), Buffer.concat([Buffer.from('{"note":"\xff",', "latin1"), valid.subarray(1)])]) {
+      writeFileSync(mcpPath, broken);
+      const sync = syncAdvisorMcpClients({ advisor: { enabled: false } }, opts);
+      expect(sync.errors.some(error => error.clientId === "commandcode" && error.message.includes("invalid JSON"))).toBe(true);
+      expect(readFileSync(mcpPath)).toEqual(broken);
+    }
     writeFileSync(mcpPath, valid);
     expect(syncAdvisorMcpClients({ advisor: { enabled: false } }, opts).errors).toEqual([]);
     expect(JSON.parse(readFileSync(mcpPath, "utf8")).mcpServers[ADVISOR_MCP_SERVER_NAME]).toBeUndefined();
   });
   test("a user edit at the old recorded path is kept, and a removed old file only drops the record", () => {
-    const home = tempHome("ocx-advisor-stale-path-edited-");
-    const configDir = join(home, ".opencodex");
-    const oldDir = join(home, "old-qoder");
-    const newDir = join(home, "new-qoder");
-    const oldOpts = { homeDir: home, configDir, env: { QODER_CONFIG_DIR: oldDir } };
-    const newOpts = { homeDir: home, configDir, env: { QODER_CONFIG_DIR: newDir } };
+    const { home, configDir, oldDir, oldOpts, newOpts } = movedQoder("stale-path-edited");
     const record = join(configDir, "advisor-mcp-entries.json");
     expect(mountAdvisorMcpForClient("qoder", oldOpts).ok).toBe(true);
     const edited = JSON.parse(readFileSync(join(oldDir, "settings.json"), "utf8"));
@@ -1262,8 +1182,7 @@ describe("Advisor client MCP safety", () => {
     expect(JSON.parse(readFileSync(record, "utf8")).qoder).toBeUndefined();
   });
   test("an identical opencodex-advisor entry OpenCodex never recorded is used but never deleted", () => {
-    const home = tempHome("ocx-advisor-identical-");
-    const configDir = join(home, ".opencodex");
+    const { home, configDir } = clientHome("identical");
     const settingsPath = join(home, ".qoder", "settings.json");
     // Learn the exact bytes OpenCodex writes from a separate home, then plant them unrecorded.
     const probe = tempHome("ocx-advisor-probe-");
