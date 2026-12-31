@@ -3,7 +3,6 @@ import { handleResponses } from "../../src/server/responses";
 import type { OcxConfig } from "../../src/types";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 
-// #10449: finished replies that the announcement heuristic reads as a plan.
 const FINISHED_REPLIES = [
   { user: "Can you check the logs?",
     reply: "I checked the logs and found no errors. I'll leave the config as it is." },
@@ -90,9 +89,10 @@ describe("terminalContinuationGuard on an anthropic provider", () => {
     }
 
     test(`unset and true keep the re-ask (stream=${stream})`, async () => {
-      const { user, reply } = FINISHED_REPLIES[0]!;
-      for (const guard of [undefined, true]) {
-        expect((await run(claudeConfig(guard), stream, afterTool(user), execTool, [reply])).sends).toBe(2);
+      for (const { user, reply } of FINISHED_REPLIES) {
+        for (const guard of [undefined, true]) {
+          expect((await run(claudeConfig(guard), stream, afterTool(user), execTool, [reply])).sends).toBe(2);
+        }
       }
     });
 

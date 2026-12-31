@@ -347,7 +347,6 @@ export interface GuardedEventStreamOptions {
   /** Buffered translations own event leases even when one text block becomes two. */
   bufferedBudget?: TranslatorBudget;
   maxAutoContinuations?: number;
-  /** False: never re-ask because a reply sounds like an announcement. Browser markers are still handled. */
   reaskAnnouncements?: boolean;
   onHiddenUsage?: (usage: OcxUsage) => void;
 }
@@ -417,6 +416,11 @@ export function mergeUsage(first: OcxUsage | undefined, second: OcxUsage | undef
   };
 }
 
+function shouldRetainTurn(options: GuardedEventStreamOptions, browserTurn: boolean, continuations: number, limit: number): boolean {
+  if (options.adapterName === "openai-chat") return limit > 0 && options.reaskAnnouncements !== false;
+  return options.adapterName === "anthropic" && continuations < limit && (browserTurn || options.reaskAnnouncements !== false);
+}
+
 // Forward adapter events and re-ask only short, suspicious no-tool completions. Retention is bounded
 // per turn; tools or overflow disable analysis without truncating output.
 export async function* guardTerminalEventStream(options: GuardedEventStreamOptions): AsyncGenerator<AdapterEvent> {
@@ -437,8 +441,7 @@ export async function* guardTerminalEventStream(options: GuardedEventStreamOptio
     const seen: AdapterEvent[] = [];
     let retainedContentChars = 0;
     let retainedText = "";
-    let analysisEnabled = (options.adapterName === "anthropic" || options.adapterName === "openai-chat")
-      && maxContinuations > 0 && (continuations < maxContinuations || options.adapterName === "openai-chat");
+    let analysisEnabled = shouldRetainTurn(options, browserTurn, continuations, maxContinuations);
     let terminalSeen = false;
     for await (const event of browser ? releaseAtEnd(source, browser) : source) {
       if (isTerminalGuardPassthroughOnly(event)) {

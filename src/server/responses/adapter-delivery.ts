@@ -7,7 +7,6 @@ import type { ResponsesEffects } from "./response-effects";
 import type { ResponsesCompletionPolicy } from "./completion-policy";
 import type { AdapterExchange } from "./adapter-dispatch";
 import type { AdapterContinuations } from "./adapter-continuation";
-import { guardTerminalEventStream } from "./terminal-guard";
 import { guardEmptyCompletionEventStream, mergeUsage } from "./empty-completion-guard";
 import { UNDECLARED_TOOL_CALL_ERROR_CODE } from "../../lib/errors";
 import { bridgeToResponsesSSE, buildResponseJSON, formatErrorResponse } from "../../bridge";
@@ -59,7 +58,7 @@ export async function deliverAdapterResponse(
   >,
   completionPolicy: Pick<ResponsesCompletionPolicy, "emptyCompletionGuardEnabled">,
   adapterExchange: Pick<AdapterExchange, "upstreamResponse" | "upstream" | "cleanupUpstreamAbort" | "localUpstream" | "thinkingSignatureRecovery" | "refetchThinkingSignature">,
-  continuationState: Pick<AdapterContinuations, "terminalGuardEnabled" | "reaskAnnouncements" | "continuationSends" | "observeContinuationResponse" | "fetchTerminalGuardContinuation" | "fetchGuardedEmptyCompletionRetry" | "isContinuationBodyStall">,
+  continuationState: Pick<AdapterContinuations, "terminalGuardEnabled" | "guardTerminalEvents" | "continuationSends" | "observeContinuationResponse" | "fetchTerminalGuardContinuation" | "fetchGuardedEmptyCompletionRetry" | "isContinuationBodyStall">,
 ): Promise<Response> {
   const { logCtx, options, config } = requestContext;
   const {
@@ -74,7 +73,7 @@ export async function deliverAdapterResponse(
   const replayAllowed = !isAutomaticReplayBlocked(upstreamResponse);
   const {
     terminalGuardEnabled,
-    reaskAnnouncements,
+    guardTerminalEvents,
     continuationSends,
     fetchTerminalGuardContinuation,
     fetchGuardedEmptyCompletionRetry,
@@ -207,17 +206,7 @@ export async function deliverAdapterResponse(
     })();
     const recoveredEvents = recoverThinkingSignature(initialEventStream);
     const eventStream = terminalGuardEnabled && replayAllowed
-      ? guardTerminalEventStream({
-          parsed,
-          firstEvents: recoveredEvents,
-          inboundWire: options.inboundWire,
-          adapterName: transportState.activeAdapter.name,
-          maxAutoContinuations: 1,
-          reaskAnnouncements,
-          continuation: next => fetchTerminalGuardContinuation(next, undefined, !parsed.stream),
-          continuationSends,
-          onHiddenUsage,
-        })
+      ? guardTerminalEvents(recoveredEvents, onHiddenUsage)
       : recoveredEvents;
     // Optional advisor guard (registered per request by the sidecar planner; absent unless the
     // user enabled the advisor): holds synthetic `advisor` tool calls, consults the configured
@@ -370,18 +359,8 @@ export async function deliverAdapterResponse(
       let guardedEvents: AdapterEvent[];
       if (terminalGuardEnabled && replayAllowed) {
         guardedEvents = [];
-        for await (const event of guardTerminalEventStream({
-          parsed,
-          firstEvents: (async function* () { yield* recoveredEvents; })(),
-          inboundWire: options.inboundWire,
-          bufferedBudget: translatorBudget,
-          adapterName: transportState.activeAdapter.name,
-          maxAutoContinuations: 1,
-          reaskAnnouncements,
-          continuation: next => fetchTerminalGuardContinuation(next, undefined, !parsed.stream),
-          continuationSends,
-          onHiddenUsage,
-        })) guardedEvents.push(event);
+        const stream = (async function* () { yield* recoveredEvents; })();
+        for await (const event of guardTerminalEvents(stream, onHiddenUsage)) guardedEvents.push(event);
       } else {
         guardedEvents = recoveredEvents;
       }
