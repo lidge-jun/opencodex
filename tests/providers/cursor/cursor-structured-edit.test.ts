@@ -748,26 +748,14 @@ describe("translateStructuredEditCall", () => {
   });
 
   test("does not drop a binary file from a mixed git diff", () => {
-    const mixed = [
-      "diff --git a/a.txt b/a.txt",
-      "--- a/a.txt",
-      "+++ b/a.txt",
-      "@@ -1 +1 @@",
-      "-old",
-      "+new",
-      "diff --git a/x.bin b/x.bin",
-      "Binary files a/x.bin and b/x.bin differ",
-    ].join("\n");
-    expect(sanitizeCodexApplyPatch(mixed)).toBe(mixed);
-    // The same holds for a file with plain names.
     const git = ["--- a/a.txt", "+++ b/a.txt", "@@ -1 +1 @@", "-old", "+new"], plain = ["--- b.txt", "+++ b.txt", "@@ -1 +1 @@", "-x", "+y"];
     const added = ["--- /dev/null", "+++ b/c.txt", "@@ -0,0 +1 @@", "+z"], removed = ["--- b.txt", "+++ /dev/null", "@@ -1 +0,0 @@", "-x"], diffGit = "diff --git a/a.txt b/a.txt";
+    // A binary file or a file with plain names refuses the whole diff. A second Git file without its own diff --git line converts.
     for (const lines of [
-      [...plain, ...git], [diffGit, ...git, "diff --git b.txt b.txt", ...plain], [...added, ...plain],
-      [...git, ...removed], [diffGit, ...git, ...removed], [diffGit, "old mode 100644", "new mode 100755", ...removed],
+      [diffGit, ...git, "diff --git a/x.bin b/x.bin", "Binary files a/x.bin and b/x.bin differ"], [...plain, ...git], [...added, ...plain],
+      [diffGit, ...git, "diff --git b.txt b.txt", ...plain], [...git, ...removed], [diffGit, ...git, ...removed], [diffGit, "old mode 100644", "new mode 100755", ...removed],
       [diffGit, "--- /dev/null", "+++ a.txt", "@@ -0,0 +1 @@", "+z"], [diffGit, "new file mode 100644", "+++ a.txt", "+z"],
     ]) expect(sanitizeCodexApplyPatch(lines.join("\n"))).toBe(lines.join("\n"));
-    // A second Git file without its own diff --git line is still another file.
     expect(sanitizeCodexApplyPatch([diffGit, ...git, "--- a/b.txt", ...removed.slice(1)].join("\n")))
       .toBe(["*** Begin Patch", "*** Update File: a.txt", "@@", "-old", "+new", "*** Delete File: b.txt", "*** End Patch"].join("\n"));
     expect(sanitizeCodexApplyPatch(["diff --git a/b.txt b/b.txt", ...removed].join("\n"))).toBe("*** Begin Patch\n*** Delete File: b.txt\n*** End Patch");
