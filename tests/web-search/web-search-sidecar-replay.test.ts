@@ -210,6 +210,25 @@ test("text streamed before a search is in the history of the next iteration, as 
   expect(callOrder(replayed.context.messages)).toEqual(callOrder(seen[1]!));
 });
 
+test.each([
+  ["text last", ["assistant[thinking,text]", "assistant[thinking,text,search]"], [{ type: "text_delta", text: "Text Y." }]],
+  ["reasoning last", ["assistant[thinking,text,thinking,search]"], []],
+] as [string, string[], AdapterEvent[]][])("reasoning between streamed texts keeps its place, as the client replays it: %s", async (_name, expected, tail) => {
+  const { seen, frames } = await turn(searchRequest(), [
+    [{ type: "reasoning_raw_delta", text: "Plan A." }, { type: "text_delta", text: "Text X." }, { type: "reasoning_raw_delta", text: "Plan B." },
+      ...tail, ...searchCall("search"), { type: "done" }],
+    answerPass,
+  ], true);
+  const shape = (messages: OcxMessage[]) => messages.filter(message => message.role === "assistant").map(message => message.content
+    .map(part => part.type === "text" ? part.text : part.type === "thinking" ? part.thinking : "search"));
+  expect(callOrder(seen[1]!)).toEqual(["user", ...expected, "result:search"]);
+
+  const items = frames.filter(frame => frame.type === "response.output_item.done").map(frame => frame.item);
+  const round = items.slice(0, items.findIndex(item => item.type === "web_search_call") + 1);
+  const replayed = parseRequest(body([{ role: "user", content: "go" }, ...round]));
+  expect(shape(replayed.context.messages)).toEqual(shape(seen[1]!));
+});
+
 test("text before a search that never reached the client stays out of the history", async () => {
   const { seen } = await turn(searchRequest(), [
     [{ type: "text_delta", text: "Let me look." }, ...searchCall("ws_1"), { type: "done" }],

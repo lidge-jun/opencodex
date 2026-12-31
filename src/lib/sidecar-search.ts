@@ -123,12 +123,16 @@ function toolCallPart(call: SearchCall): OcxToolCall {
   };
 }
 
-export function searchRoundMessage(precedingContent: OcxAssistantContentPart[], calls: SearchCall[]): OcxAssistantMessage {
-  return {
-    role: "assistant",
-    content: [...precedingContent, ...calls.filter(call => call.kind !== "staleAdvisor").map(toolCallPart)],
-    timestamp: Date.now(),
-  };
+/** One search round as the parser rebuilds it on the next turn: each text ends a message, and what follows the last text joins it. */
+export function searchRoundMessages(orderedContent: OcxAssistantContentPart[], calls: SearchCall[]): OcxAssistantMessage[] {
+  const contents: OcxAssistantContentPart[][] = [[]];
+  const lastText = orderedContent.findLastIndex(part => part.type === "text");
+  for (const [index, part] of orderedContent.entries()) {
+    if (index <= lastText && contents.at(-1)!.at(-1)?.type === "text") contents.push([]);
+    contents.at(-1)!.push(part);
+  }
+  contents.at(-1)!.push(...calls.filter(call => call.kind !== "staleAdvisor").map(toolCallPart));
+  return contents.map(content => ({ role: "assistant", content, timestamp: Date.now() }));
 }
 
 export function createSearchCalls(parsed: OcxParsedRequest, plan: SearchConfig, signal: AbortSignal | undefined,

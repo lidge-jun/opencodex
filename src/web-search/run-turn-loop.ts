@@ -12,7 +12,7 @@ import { hasVisibleAssistantText, scanEventsForWebSearch } from "./loop";
 import { guardEmptyCompletionEventStream } from "../server/responses/empty-completion-guard";
 import { jsonUtf8Bytes } from "../lib/json-byte-size";
 import { iterationContent, liveTypes } from "../lib/sidecar-tool-loop";
-import { createSearchCalls, forcedAnswerNudge, forcedAnswerRetryNudge, searchRoundMessage } from "../lib/sidecar-search";
+import { createSearchCalls, forcedAnswerNudge, forcedAnswerRetryNudge, searchRoundMessages } from "../lib/sidecar-search";
 
 export function runTurnWebSearchIterationLimit(maxSearches: number): number {
   return maxSearches + 3;
@@ -256,7 +256,7 @@ export async function* runTurnWebSearchLoop(
       for (const event of replayEvents) {
         if (event.type === "text_delta" && event.anthropicThinkingSignature) yield event;
       }
-      appendMessage(searchRoundMessage(iterationContent(split.passthrough, "runTurn"), split.calls));
+      for (const message of searchRoundMessages(iterationContent(split.passthrough, "runTurn"), split.calls)) appendMessage(message);
       for (const call of split.calls) {
         if (abortSignal?.aborted) { yield abortEvent(); return; }
         yield* search.runSearchCall(call);

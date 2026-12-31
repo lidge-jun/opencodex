@@ -3,7 +3,7 @@ import { anthropicDeclaredTools } from "../adapters/anthropic-tool-catalog";
 import { bindAnthropicReplay, type AnthropicReplaySnapshot } from "../adapters/anthropic-replay";
 import { anthropicSearchAssistantContent } from "./anthropic-history";
 import type { IncomingMeta } from "../adapters/base";
-import type { AdapterEvent, OcxMessage, OcxParsedRequest, OcxProviderOpaqueToolCallMetadata } from "../types";
+import type { AdapterEvent, OcxAssistantContentPart, OcxMessage, OcxParsedRequest, OcxProviderOpaqueToolCallMetadata } from "../types";
 import { isTruncatedStopReason } from "../responses/truncated-stop-reason";
 import { emptyCompletionRetryFailedEvent } from "../server/responses/empty-completion-guard";
 import { analyzeTerminalTurn, buildContinuationRequest } from "../server/responses/terminal-guard";
@@ -28,7 +28,7 @@ import { LoopError } from "../server/responses/sidecar-loop-error";
 import { consumeSearch, type SearchEvents } from "../lib/sidecar-model-stream";
 import { runSidecarToolLoop } from "../lib/sidecar-response";
 import { iterationContent, canExecuteTools, type ToolContinuation } from "../lib/sidecar-tool-loop";
-import { createSearchCalls, forcedAnswerNudge, forcedAnswerRetryNudge, searchRoundMessage, type SearchCall, type SearchConfig } from "../lib/sidecar-search";
+import { createSearchCalls, forcedAnswerNudge, forcedAnswerRetryNudge, searchRoundMessages, type SearchCall, type SearchConfig } from "../lib/sidecar-search";
 
 function parseQueries(argsBuf: string): string[] {
   try {
@@ -241,6 +241,27 @@ function createSearchHistory(deps: WebSearchLoopDeps, messages: OcxMessage[]) {
   return { schema, advisorResolver, runAdvisorCall };
 }
 
+/** A round's reasoning and the text the client already received, in the order they were sent. */
+function shownContent(split: SearchRound): OcxAssistantContentPart[] {
+  const parts: OcxAssistantContentPart[] = [];
+  let start = 0;
+  let text = "";
+  const close = (end: number): void => {
+    parts.push(...iterationContent(split.passthrough.slice(start, end), "web-search"));
+    if (text.trim()) parts.push({ type: "text", text });
+    start = end;
+    text = "";
+  };
+  for (const [index, event] of split.passthrough.entries()) {
+    if (event.type === "text_delta" && !event.anthropicThinkingSignature) {
+      if (index < split.streamedPassthroughCount) text += event.text;
+    } else if (text.trim() && (event.type === "text_delta" || event.type === "thinking_delta"
+      || event.type === "reasoning_raw_delta" || event.type === "redacted_thinking")) close(index);
+  }
+  close(split.passthrough.length);
+  return parts;
+}
+
 function guardReplay(response: Response) {
   if (isAutomaticReplayBlocked(response)) throw new LoopError(502,
     "Provider completed without usable output and automatic replay was refused",
@@ -429,14 +450,7 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
     async *execute(split, prepared) {
       const preserveAnthropicHistory = prepared.responseAdapter.name === "anthropic";
       if (preserveAnthropicHistory) appendAnthropicHistory(split, messages);
-      else {
-        const shownText = split.passthrough.slice(0, split.streamedPassthroughCount)
-          .map(event => event.type === "text_delta" && !event.anthropicThinkingSignature ? event.text : "").join("");
-        messages.push(searchRoundMessage([
-          ...iterationContent(split.passthrough, "web-search"),
-          ...(shownText.trim() ? [{ type: "text" as const, text: shownText }] : []),
-        ], split.calls));
-      }
+      else messages.push(...searchRoundMessages(shownContent(split), split.calls));
       for (const call of split.calls) {
         turn.outputStarted = true;
         if (call.kind === "staleAdvisor") messages.push(deps.advisor!.unavailableCallResult(call.id));
