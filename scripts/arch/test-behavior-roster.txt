@@ -2699,6 +2699,7 @@
 3	a %s selector equal to the worker id still consults its routed destination
 3	a %s stop refusal keeps fixed guidance and claims no unchanged package state
 2	a %s tunnel exit whose pidfile cannot be removed is still classified
+1	a --fast--persistent selector sends Persistent on the Fast tier with the same Codex instructions
 1	a --no-sync link over a standalone integration disconnects and keeps it, because no route apply began
 1	a --persistent selector on an opted-in routed model sends Codex Persistent to the base model
 1	a .wslconfig ignoredPorts entry is matched by port, and an unparsable one is not clear (#9416)
@@ -4174,6 +4175,7 @@
 1	a real link listener refuses a revoked key after reading a delayed context body
 3	a real loopback session cannot supply an explicit route to %s
 1	a real loopback session keeps the plain-alias enrollment flow
+1	a real model whose id ends in --fast is not rerouted by a model-map entry on the shorter id
 1	a real paired session may enroll with an explicit route
 1	a real temporary listener proves its record and a replacement record is refused
 4	a reauth hold under a usage limit keeps Combo fallback constraints (%s)
@@ -15281,12 +15283,16 @@
 1	routes tool requests to the fixed host without unsupported reasoning or parallel fields
 1	uses the documented Bearer endpoint without treating its public catalog as key proof
 # Claude --persistent selector
+1	a Fast base is judged by the route a model-map entry on its bare model selects
+1	a Fast row composes with Persistent and keeps its marker for the Fast parser
 1	a bare id follows the router to the provider that lists it, not the default provider
 1	a bare id resolves against the default provider like its qualified form
 1	a configured model alias ending in the marker keeps routing to its target
+1	a real model whose id ends in the Fast marker is judged by its own ladder
 1	a real model whose id ends in the marker keeps its own selector
 1	an exact model-map entry keeps its own selector
 1	decodes only selectors whose base route can run Persistent
+1	with Fast rows off, a Fast base is not decoded
 # Claude / Responses / intended Anthropic replay fidelity
 10	`${fixture.name}: ${streaming ? "SSE" : "JSON"} full chain preserves exact blocks`
 1	explicitly empty signed envelope text does not fall back to a different summary
@@ -24440,6 +24446,8 @@
 1	resumes past a full window of owned files on the next tick
 # Persistent discovery rows
 1	list a Persistent sibling only for readable natives that support it
+1	list the Fast + Persistent sibling only where both rows are listed
+1	listing drops only the row whose id does not select what it names
 1	listing excludes native Persistent when destination disables reasoning
 # Persistent texts for token counting
 1	append to every system shape on a Persistent native destination
