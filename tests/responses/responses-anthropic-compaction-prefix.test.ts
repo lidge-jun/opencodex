@@ -585,6 +585,13 @@ describe("Anthropic compaction through Responses delivery", () => {
     expect(sidecarSends).toBe(0);
   });
 
+  function chatStream(frames: unknown[], end: string) {
+    globalThis.fetch = (async () => new Response(
+      frames.map(choice => `data: ${JSON.stringify({ choices: [choice] })}\n\n`).join("") + end,
+      { headers: { "content-type": "text/event-stream" } },
+    )) as typeof fetch;
+  }
+
   test("routed Chat keeps the ordinary tool catalog but forbids calls while summarizing", async () => {
     const sent: Array<Record<string, unknown>> = [];
     globalThis.fetch = (async (_input, init) => {
@@ -616,6 +623,16 @@ describe("Anthropic compaction through Responses delivery", () => {
     const combo = await send({ ...required, model: "combo/summary" }, limited);
     expect(await combo.json()).toMatchObject({ status: "completed", output: [{ type: "compaction" }] });
     expect(sent[3]!.tool_choice).toBe("none");
+
+    for (const finish_reason of ["length", "content_filter"]) {
+      const frames = [{ delta: { content: "partial" }, finish_reason }, { delta: {}, finish_reason: "stop" }];
+      for (const end of ["", "data: [DONE]\n\n"]) {
+        chatStream(frames, end);
+        const text = await (await send({ ...required, stream: true }, limited)).text();
+        expect(text).toContain('"type":"response.incomplete"');
+        expect(text).not.toContain('"type":"compaction"');
+      }
+    }
   });
 
   test("Chat tool calls cannot become a compaction item when the provider ignores none", async () => {
@@ -640,10 +657,7 @@ describe("Anthropic compaction through Responses delivery", () => {
 
       const frames = [{ delta: message }, { delta: {}, finish_reason }];
       for (const trailing of ["data: [DONE]\n\n", 'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n']) {
-        globalThis.fetch = (async () => new Response(
-          frames.map(choice => `data: ${JSON.stringify({ choices: [choice] })}\n\n`).join("") + trailing,
-          { headers: { "content-type": "text/event-stream" } },
-        )) as typeof fetch;
+        chatStream(frames, trailing);
         const text = await (await send(body(true), config("openai-chat"))).text();
         expect(text).toContain('"type":"response.failed"');
         expect(text).toContain("compaction_invalid_summary");

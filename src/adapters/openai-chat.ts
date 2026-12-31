@@ -37,7 +37,7 @@ import {
   invalidToolCallsEvent,
   reasoningDetailSegmentsFrom,
   reasoningTextFrom,
-  chatToolAttempt, stopReasonFor,
+  chatToolAttempt, nextChatFinish, stopReasonFor,
   unnamedToolCallEvent,
   usageFromOpenAIChat,
 } from "./openai-chat/response-events";
@@ -553,7 +553,7 @@ export function createOpenAIChatAdapter(provider: OcxProviderConfig): ProviderAd
         }
 
         if (typeof choice.finish_reason === "string" && choice.finish_reason) {
-          finishReason = choice.finish_reason;
+          finishReason = nextChatFinish(finishReason, choice.finish_reason, request.summary);
           yield* emitContent(inlineThink.flush());
           if ((yield* flushToolCalls()) === "terminate") return "terminate";
         }
