@@ -24,23 +24,6 @@ import { clientNameField, normalizeRecordedClient, type UsageClient } from "../u
 import { daybreakProgramFields, observeDaybreakProgram, type DaybreakProgramFields } from "../usage/daybreak-program";
 import { anthropicAccountTagField, stampApiKeyAccountLabel, usesApiKeyAccount } from "../providers/label";
 import { finalizeProviderCacheAffinity } from "./request-log-cache-affinity";
-import {
-  clearNoAccountAffinityReasonsForTests,
-  noteAffinityMove,
-  noteCodexSelectionAffinity,
-  noteNoAccountAffinityReason,
-  recordNoAccountAffinityFailure,
-  takeNoAccountAffinityReason,
-} from "./request-log-affinity";
-export {
-  clearNoAccountAffinityReasonsForTests,
-  noteAffinityMove,
-  noteCodexSelectionAffinity,
-  noteNoAccountAffinityReason,
-  recordNoAccountAffinityFailure,
-  takeNoAccountAffinityReason,
-};
-export type { AffinityModelLane } from "./request-log-affinity";
 import { aggregateAttemptUsage, completeParsedAttemptCharge } from "./request-log-attempt-usage";
 export { aggregateAttemptUsage } from "./request-log-attempt-usage";
 

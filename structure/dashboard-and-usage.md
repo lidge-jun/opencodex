@@ -309,10 +309,11 @@ physical sends: `sends` totals every attempt on the row, `settled` counts the se
 reached a terminal status, and `unresolved` holds the rest — an attempt abandoned in flight, or a
 budget charge no attempt row accounted for. Unresolved spend is never folded into settled, because
 an unexplained send is the quantity the record exists to expose. `reserved` and `policyVersion`
-report the request execution budget's final state, and `moveReasons` names every pool-binding move
-that discarded a warmed prompt-cache prefix. `/api/usage` totals these as `sends`,
-`settledSends`, `unresolvedSends` and `spendRequests`; per-attempt `sendCount` remains the
-accounting source, and `attemptCount` is the smaller number because retry layers re-send inside one attempt.
+report the request execution budget's final state. `moveReasons` lists distinct recorded affinity
+reasons. In the absence of an explicit list, it uses the selection reason unless the decision
+was `unbound`. `/api/usage` reports `sends`, `settledSends`, `unresolvedSends` and `spendRequests`.
+It counts sends using each attempt's `sendCount`. Retries within an attempt can make the send
+total higher than `attemptCount`.
 
 Cache detail is qualified by provenance rather than read as a measurement. `cacheProvenance` is
 `observed`, `synthesized` or `unknown`: strict-client normalization emits zero-default
@@ -324,13 +325,12 @@ written before the field existed is reconstructed from its own shape, so histori
 their previous reading. `/api/logs` marks a non-observed detail with `cache_detail_missing` on
 the cost estimate rather than pricing the turn as a measured uncached send.
 
-A pool selection that produced no account reaches no auth context, so its cause is recorded on
-the request that failed for it: reasons are held per (thread, model lane) and consumed by that
-lane alone, because a thread holds one binding per lane and a thread-keyed reason lets one lane
-report a cause that fired on another. The failing row carries `affinity: "cleared"`, its reason
-and `errorCode: "codex_no_account"`; no synthetic row is emitted, since `/api/usage` counts one
-row as one request. Affinity now reaches disk with the rest of the row — the field-by-field
-projection in `addRequestLog` did not name it, so a move survived only until the next restart.
+`src/server/request-log-affinity.ts` copies the Codex selection decision from the auth context
+to `affinity` and `affinityReason` on the request log. Without a decision it leaves both fields
+unchanged. If routing releases a binding and finds no account, `src/codex/routing/thread-affinity.ts`
+keeps the release reason for the thread's next binding. The logger does not infer a decision
+or an error code from an empty pool. `addRequestLog` persists recognized affinity values with
+the request row.
 
 Usage aggregation does not infer confirmed model identity merely from a requested selector. Model
 rows with saved unchanged default-provider route evidence carry `hasUnresolvedRequestedModel`: their tokens stay under

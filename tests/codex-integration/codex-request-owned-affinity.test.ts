@@ -403,7 +403,7 @@ test("cooldown arriving after pool selection labels caller-main as a detour", as
   const { saveCodexAccountCredential } = await import("../../src/codex/account-store");
   const { resolveCodexAuthContext } = await import("../../src/codex/auth-context");
   const { recordCodexUpstreamOutcome, clearCodexUpstreamHealth } = await import("../../src/codex/routing");
-  const { noteCodexSelectionAffinity } = await import("../../src/server/request-log");
+  const { noteCodexSelectionAffinity } = await import("../../src/server/request-log-affinity");
   const home = mkdtempSync(join(tmpdir(), "ocx-owned-cooldown-"));
   const oldHome = process.env.OPENCODEX_HOME, oldCodex = process.env.CODEX_HOME;
   process.env.OPENCODEX_HOME = home; process.env.CODEX_HOME = home;
