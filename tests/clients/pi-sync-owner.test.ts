@@ -199,6 +199,28 @@ describe("POST /api/client-integrations/pi/sync", () => {
     expect(deliveries).toBe(1);
     expect(store.listOperations("pi").map(row => row.kind)).toEqual(["refresh", "apply"]);
 
+    const attempts: number[] = [];
+    const retried = Promise.withResolvers<void>();
+    setCatalogAutoRefreshClientFanout(async (isCurrent, invalidated) => {
+      const snapshot = loadConfig();
+      const outcomes = await syncEnabledClientIntegrations(10100, snapshot, {
+        refreshOwnedCatalogIntegrations: (input, _clients, options) => {
+          const queued = refreshOwnedCatalogIntegrations({ ...input, home, env, store }, ["pi"], options);
+          if (!attempts.length) saveConfig({ ...snapshot, showCodexCredits: !snapshot.showCodexCredits });
+          return queued;
+        },
+      }, { unattended: { isCurrent, onConfigInvalidated: () => invalidated?.(isCurrent) } });
+      attempts.push(outcomes.length);
+      if (attempts.length === 2) retried.resolve();
+      return outcomes;
+    });
+    const changed = await api("/api/model-settings", "PUT", JSON.stringify({ provider: "fixture", modelId: "one", contextWindow: 160_000 }));
+    expect(changed.status).toBe(200);
+    await Promise.race([retried.promise, Bun.sleep(2000)]);
+    expect(attempts).toEqual([0, 1]);
+    const refreshed = (JSON.parse(readFileSync(piFile(), "utf8")) as PiGeneratedConfig).providers.opencodex!.models;
+    expect(refreshed.find(model => model.id === "fixture/one")?.contextWindow).toBe(160_000);
+
     jest.useFakeTimers();
     try {
       const body = JSON.stringify({ provider: "fixture", modelId: "one", contextWindow: 175_000 });

@@ -51,8 +51,9 @@ let lastHealMissingKeys: readonly string[] = [];
 let healReported = false;
 let inFlight = false;
 
+type ConfigInvalidated = (ownerCurrent: () => boolean) => void;
 export type CatalogChangedClientFanout =
-  (isCurrent: () => boolean) => Promise<ReadonlyArray<{ readonly ok: boolean }>>;
+  (isCurrent: () => boolean, invalidated?: ConfigInvalidated) => Promise<ReadonlyArray<{ readonly ok: boolean }>>;
 let clientFanout: { deliver: CatalogChangedClientFanout; revision: number } | null = null;
 export function setCatalogAutoRefreshClientFanout(fanout: CatalogChangedClientFanout | null): void {
   clientFanout = fanout && { deliver: fanout, revision: 0 };
@@ -64,16 +65,25 @@ const SAVED_CHANGE_DELAY_MS = 500;
 let savedChangeTimer: ReturnType<typeof setTimeout> | null = null;
 
 /** Bring connected clients up to date. Never rejects. */
-async function deliverToClients(current: () => boolean): Promise<void> {
+async function deliverToClients(current: () => boolean, invalidated?: ConfigInvalidated): Promise<void> {
   const fanout = clientFanout?.deliver;
   if (!fanout) return;
   try {
-    const failed = (await fanout(current)).filter(result => !result.ok).length;
+    const failed = (await fanout(current, invalidated)).filter(result => !result.ok).length;
     // Outcomes can contain private paths and reasons; only the failure count leaves this hook.
     if (current() && failed > 0) console.warn(`[catalog-auto-refresh] ${failed} client integration(s) were not refreshed; ocx sync retries them`);
   } catch {
     if (current()) console.warn("[catalog-auto-refresh] client integrations were not refreshed; ocx sync retries them");
   }
+}
+
+function scheduleSavedDelivery(current: () => boolean, deliver: () => Promise<void>): void {
+  if (savedChangeTimer) clearTimeout(savedChangeTimer);
+  savedChangeTimer = setTimeout(() => {
+    savedChangeTimer = null;
+    if (current()) void deliver();
+  }, SAVED_CHANGE_DELAY_MS);
+  savedChangeTimer.unref?.();
 }
 
 /** A save can finish after the next server registers the same delivery function. */
@@ -82,12 +92,15 @@ export function captureClientRefreshAfterSave(): () => void {
   return () => {
     if (!owner || clientFanout !== owner) return;
     const revision = ++owner.revision;
-    if (savedChangeTimer) clearTimeout(savedChangeTimer);
-    savedChangeTimer = setTimeout(() => {
-      savedChangeTimer = null;
-      void deliverToClients(() => clientFanout === owner && owner.revision === revision);
-    }, SAVED_CHANGE_DELAY_MS);
-    savedChangeTimer.unref?.();
+    const current = () => clientFanout === owner && owner.revision === revision;
+    scheduleSavedDelivery(current, async () => {
+      let ownerCurrent: (() => boolean) | undefined;
+      await deliverToClients(current, check => { ownerCurrent = check; });
+      const stillOwned = ownerCurrent;
+      if (!stillOwned || !current() || !stillOwned()) return;
+      const retryCurrent = () => current() && stillOwned();
+      scheduleSavedDelivery(retryCurrent, () => deliverToClients(retryCurrent));
+    });
   };
 }
 

@@ -121,6 +121,32 @@ test("a delivery that a save requested is dropped with its server and never reac
     expect(deliveries[1]!()).toBe(false);
     scheduler.setCatalogAutoRefreshClientFanout(hook);
     expect(deliveries[1]!()).toBe(false);
+
+    let owned = true;
+    let attempts = 0;
+    scheduler.setCatalogAutoRefreshClientFanout(async (_current, invalidated) => {
+      attempts++;
+      invalidated?.(() => owned);
+      return [];
+    });
+    const save = scheduler.captureClientRefreshAfterSave();
+    const advance = async (ms: number) => {
+      jest.advanceTimersByTime(ms);
+      await Promise.resolve();
+      await Promise.resolve();
+    };
+    save();
+    await advance(500);
+    await advance(499);
+    expect(attempts).toBe(1);
+    await advance(1);
+    await advance(1000);
+    expect(attempts).toBe(2);
+    save();
+    await advance(500);
+    owned = false;
+    await advance(500);
+    expect(attempts).toBe(3);
   } finally { jest.useRealTimers(); }
 });
 
