@@ -2,7 +2,9 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { clearModelCache } from "../../src/codex/model-cache";
+import { captureProviderGather } from "../../src/codex/catalog/gather-capture";
+import { fetchProviderModelsWithAuth } from "../../src/codex/catalog/provider-models";
+import { clearModelCache, getProviderLiveModelCount, getStaleCached } from "../../src/codex/model-cache";
 import { fetchAllModels } from "../../src/server/management/model-discovery";
 import type { OcxConfig, OcxProviderConfig } from "../../src/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
@@ -24,7 +26,7 @@ const status = (code: number) => async () => new Response("{}", { status: code }
 /** The provider's rows as a client list shows them: `id: context window`. */
 async function listed(cfg: OcxConfig, engine: () => Promise<Response>): Promise<Record<string, number | undefined>> {
   cfg.providers[NAME]!.fetch = engine as unknown as typeof fetch;
-  return Object.fromEntries((await fetchAllModels(cfg)).filter(model => model.provider === NAME).map(model => [model.id, model.contextWindow]));
+  return Object.fromEntries((await fetchAllModels(cfg, { skipCodexRuntimeProbe: true })).filter(model => model.provider === NAME).map(model => [model.id, model.contextWindow]));
 }
 /** A new process has the files in its home and nothing in memory. */
 const restart = () => clearModelCache(NAME);
@@ -48,6 +50,8 @@ test("a provider that is off after a restart keeps its models and their limits",
   expect(await listed(config(), on)).toEqual(REPORTED);
   restart();
   expect(await listed(config(), off)).toEqual(REPORTED);
+  expect(getStaleCached(NAME)).toBeNull();
+  expect(getProviderLiveModelCount(NAME)).toBeUndefined();
   // Within the failure cooldown the provider is not asked again.
   expect(await listed(config(), off)).toEqual(REPORTED);
 });
@@ -80,6 +84,12 @@ test("models from the settings stay beside the saved rows, also one added while 
   clearModelCache(NAME);
   // A model in both takes the reported limit.
   expect(await listed(config({ models: ["added-now", "glow-7b"] }), off)).toStrictEqual({ ...REPORTED, "added-now": undefined });
+  restart();
+  const alias = config({ models: ["glow"] });
+  const dated = { "glow-20260101": 65_536, glow: 65_536 };
+  expect(await listed(alias, async () => Response.json({ data: [{ id: "glow-20260101", context_length: 65_536 }] }))).toEqual(dated);
+  restart();
+  expect(await listed(alias, off)).toEqual(dated);
 });
 
 test("another destination never sees the rows, and a new answer replaces them", async () => {
@@ -90,13 +100,54 @@ test("another destination never sees the rows, and a new answer replaces them", 
   await listed(config(), async () => Response.json({ data: [{ id: "glow-8b", context_length: 65_536 }] }));
   restart();
   expect(await listed(config(), off)).toEqual({ "glow-8b": 65_536 });
+  restart();
+  expect(await listed(config(), async () => Response.json({ data: [] }))).toEqual({});
+  restart();
+  expect(await listed(config(), off)).toEqual({});
+
+  const otherHome = join(home, "other");
+  process.env.OPENCODEX_HOME = otherHome;
+  restart();
+  await listed(config(), on);
+  process.env.OPENCODEX_HOME = home;
+  restart();
+  expect(await listed(config(), async () => {
+    process.env.OPENCODEX_HOME = otherHome;
+    return off();
+  })).toEqual({});
+  process.env.OPENCODEX_HOME = home;
+
+  const signIn = (activeAccountId: string) => writeFileSync(join(home, "auth.json"), JSON.stringify({
+    [NAME]: { activeAccountId, accounts: ["a", "b"].map(id => ({
+      id, credential: { access: `fixture-${id}`, refresh: "fixture", expires: Date.now() + 3_600_000 },
+    })) },
+  }));
+  const observed = async (oauthAccountId: string, engine: typeof on) => {
+    restart();
+    const resolver = { kind: "observed" as const, resolve: () => ({ observed: true, apiKey: `fixture-${oauthAccountId}`, oauthAccountId }) };
+    const provider = config({ authMode: "oauth", apiKey: undefined, fetch: engine as unknown as typeof fetch }).providers[NAME]!;
+    const result = await fetchProviderModelsWithAuth(captureProviderGather(NAME, provider, resolver), 0, undefined, resolver);
+    return result.models.map(row => row.id);
+  };
+  signIn("a");
+  await observed("a", on);
+  expect(await observed("a", off)).toEqual(["glow-30b", "glow-7b"]);
+  signIn("b");
+  expect(await observed("b", off)).toEqual([]);
+  await observed("a", on);
+  expect(await observed("b", off)).toEqual([]);
 });
 
 test("a damaged file is ignored as a whole and replaced by the next answer", async () => {
   await listed(config(), on);
   const saved = JSON.parse(readFileSync(file(), "utf8"));
-  saved.providers[0].models[1].provider = "someone-else";
-  for (const content of ["{", JSON.stringify({ version: 2, providers: [] }), JSON.stringify(saved)]) {
+  const damaged = [{ provider: "someone-else" }, { contextWindow: -1 }, { id: " " }, { inputModalities: ["video"] },
+    { alias: "wrong" }, { maxOutputTokens: "bad" }].map(change => {
+    const copy = structuredClone(saved);
+    Object.assign(copy.providers[0].models[1], change);
+    return JSON.stringify(copy);
+  });
+  for (const content of ["{", JSON.stringify({ version: 2, providers: [] }), ...damaged]) {
     writeFileSync(file(), content);
     restart();
     expect(await listed(config(), off)).toEqual({});

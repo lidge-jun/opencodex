@@ -1,6 +1,8 @@
 import { isAnthropicOAuthInstance } from "../../providers/anthropic-instance";
 import { isDeclaredEmbeddingModel } from "../../providers/embedding-models";
-import { captureOAuthAccountSelection } from "../../oauth/store";
+import { getConfigDir } from "../../config/paths";
+import { oauthCredentialSlot } from "../../oauth/credential-siblings";
+import { captureOAuthAccountSelection, peekAuthStore } from "../../oauth/store";
 import {
   canPublishModelDiscovery,
   callerLocalModelDiscoveryRevision,
@@ -12,7 +14,6 @@ import {
   setCached,
 } from "../model-cache";
 import { liveRosterDestination, rememberLiveModelIds } from "../live-model-ids";
-import { rememberLiveModelRows } from "../live-model-rows";
 import { mayResolveModelsOAuth } from "../../oauth/model-discovery-auth";
 import type { OcxProviderConfig } from "../../types";
 import { OPENAI_API_PROVIDER_ID } from "../../providers/openai-tiers";
@@ -65,12 +66,20 @@ export function captureDiscoveryPublication(captured: CapturedProviderGather) {
     contentRevision: current ? observeModelCacheRevision(name) : "superseded",
   });
   const rosterDestination = liveRosterDestination(name, prov);
-  const publishCache = (models: CatalogModel[], authority?: string, reported?: readonly CatalogModel[]) => {
+  const currentRowsDestination = (accountId: string | undefined) => {
+    if (!rosterDestination || metadataConfigDir !== getConfigDir()) return undefined;
+    if (prov.authMode === "oauth") {
+      try {
+        if (!accountId || peekAuthStore()[oauthCredentialSlot(name)]?.activeAccountId !== accountId) return undefined;
+      } catch { return undefined; }
+    }
+    return rosterDestination === liveRosterDestination(name, prov) ? rosterDestination : undefined;
+  };
+  const publishCache = (models: CatalogModel[], authority?: string) => {
     if (!setCached(name, models, Date.now(), cacheGeneration, authority, discoveryGeneration)) return false;
     // A list fetched while the active account changed belongs to neither account for certain.
     if (rosterDestination === liveRosterDestination(name, prov)) {
       rememberLiveModelIds(name, rosterDestination, models.map(model => model.id), metadataConfigDir);
-      if (reported && authority === undefined) rememberLiveModelRows(name, rosterDestination, reported, metadataConfigDir);
     }
     return true;
   };
@@ -80,7 +89,7 @@ export function captureDiscoveryPublication(captured: CapturedProviderGather) {
   });
   return {
     cacheGeneration, anthropicSelection, isCurrentCacheGeneration, canPublish, claimPublication,
-    observed, publishCache, supersededSuccess, rosterDestination,
+    observed, publishCache, supersededSuccess, currentRowsDestination,
   };
 }
 
