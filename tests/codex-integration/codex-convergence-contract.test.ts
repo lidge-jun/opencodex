@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 
 import { captureCatalogAdmissionSnapshot } from "../../src/codex/catalog-admission";
+import * as macApps from "../../src/codex/mac-app-bundle";
 import {
   commitCodexCatalogCandidate,
   gatherCodexCatalogCandidate,
@@ -242,6 +243,31 @@ test("same-inode source drift rejects before every catalog target write", async 
   expect(await commitCodexCatalogCandidate(gathered, 1_000)).toEqual({ kind: "stale", reason: "source-observation" });
   expect(readFileSync(path, "utf8")).toBe(drifted);
   expect(existsSync(join(codexHome, "models_cache.json"))).toBe(false);
+
+  const runtime = { command: join(root, "codex-cli"), version: "0.173.0", source: "configured" as const };
+  setCodexRuntimeResolveCacheForTests({ runtime, failures: [] });
+  setBundledCatalogCacheForTests(runtime, JSON.parse(sourceCatalog("bundled")));
+  const directory = join(root, "Codex.app", "Contents", "Resources", "codex-cli");
+  const manifestPath = join(directory, "codex-package.json");
+  const manifests = spyOn(macApps, "localDesktopCliManifests").mockReturnValue([manifestPath]);
+  try {
+    for (const version of ["0.177.0", "0.176.0", null]) {
+      const pending = await candidate();
+      mkdirSync(directory, { recursive: true });
+      if (version === null) rmSync(manifestPath);
+      else writeFileSync(manifestPath, JSON.stringify({ version }));
+      expect(await commitCodexCatalogCandidate(pending, 1_000)).toEqual({ kind: "stale", reason: "source-observation" });
+      expect(readFileSync(path, "utf8")).toBe(drifted);
+      expect(existsSync(join(codexHome, "models_cache.json"))).toBe(false);
+    }
+    const oldSelection = await candidate();
+    manifests.mockReturnValue([join(root, "other", "codex-package.json")]);
+    expect(await commitCodexCatalogCandidate(oldSelection, 1_000)).toEqual({ kind: "stale", reason: "source-observation" });
+    expect(readFileSync(path, "utf8")).toBe(drifted);
+    expect((await commitCodexCatalogCandidate(await candidate(), 1_000)).kind).toBe("committed");
+  } finally {
+    manifests.mockRestore();
+  }
 });
 
 test("target identity drift wins before source comparison and writes nothing", async () => {

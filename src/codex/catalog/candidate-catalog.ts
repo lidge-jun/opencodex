@@ -9,6 +9,8 @@ import {
 import { isNativeAliasCatalogEntry } from "./metadata";
 import { trustedAccountBoundNativeCatalogSlug } from "./account-models";
 import { clampCatalogModelsToObservedCodexSupport, supportedCodexReasoningEffortsFromObservedCatalog } from "./effort";
+import { localCatalogEfforts } from "./desktop-efforts";
+import type { CatalogFilesystemEvidenceSession } from "./filesystem-evidence";
 import { type CodexModelEntitlementSnapshot } from "../model-entitlements";
 import type { CatalogNotice } from "../convergence-types";
 import { nativeCatalogSelection, projectObservedCatalog } from "./observed-projection";
@@ -51,7 +53,11 @@ interface CandidateSources {
 
 export function candidateCatalogSources({
   activeBytes, cacheBytes, keyedBackupBytes, legacyBackupBytes, hasLegacyBackup, source,
-}: CandidateSources) {
+}: CandidateSources, session: CatalogFilesystemEvidenceSession) {
+  const runtime = source.runtimeSupport;
+  const supported = runtime.kind === "available" ? localCatalogEfforts(
+    supportedCodexReasoningEffortsFromObservedCatalog(runtime.catalog, runtime.version), runtime.version, {}, session,
+  ) : null;
   const active = catalogFrom(activeBytes);
   // Retained sync restores native priorities from the once-only pristine backup. Convergence
   // must use the same admitted evidence instead of treating its already-featured active catalog
@@ -65,7 +71,7 @@ export function candidateCatalogSources({
         ? active
         : !hasRoutedEntries(source.catalog) ? source.catalog : null)
       : null);
-  return { active, activeBytes, cacheBytes, keyedBackupBytes, legacyBackupBytes, baselineCatalog, source };
+  return { active, activeBytes, cacheBytes, keyedBackupBytes, legacyBackupBytes, baselineCatalog, source, supported };
 }
 
 export function prepareCandidateCatalog(
@@ -99,9 +105,7 @@ export function prepareCandidateCatalog(
     clampSupport(mergedModels) {
       clampCatalogModelsToObservedCodexSupport(
         mergedModels,
-        source.runtimeSupport.kind === "available"
-          ? supportedCodexReasoningEffortsFromObservedCatalog(source.runtimeSupport.catalog, source.runtimeSupport.version)
-          : null,
+        sources.supported,
         source.runtimeSupport.kind === "available" ? source.runtimeSupport.version : null,
       );
     },
