@@ -42,7 +42,7 @@ kataloğa son geçiş olarak uygular. Bir mod değişikliğinin yeni oluşturula
 CLI ve TUI oturumlarını tutarlı bir şekilde etkilemesinin nedeni budur.
 
 Bir v2 üst ajanı, `multi_agent_version` değeri `"v1"` veya `null` olan ya da bu alanı içermeyen
-bir modele görev verebilir. Bu modeller görevi tamamlayabilir. Yalnızca `"v2"` olan bir model
+bir modele görev verebilir. Bu modeller içeriğini okuyabildikleri görevleri tamamlayabilir. Yalnızca `"v2"` olan bir model
 görevi başka bir ajana devredebilir. Codex v2'de `"disabled"` olanları atlar.
 
 ## `spawn_agent` hangi modelleri sunar?
@@ -296,7 +296,7 @@ sayıya ayarlayan bir spawn kullanın.
 
 Modelin katalogda yer aldığını, seçicide göründüğünü ve öncelik sırasına göre ilk 16 uygun model
 arasında olduğunu doğrulayın. v2'de `"disabled"` modeli dışarıda bırakır. `"v1"` olan bir model
-görevi başkasına devretmeden çalışabilir.
+okuyabildiği görevleri başkasına devretmeden tamamlayabilir.
 
 ### `spawn_agent` neden öne çıkarmadığım modelleri listeliyor?
 

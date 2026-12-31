@@ -355,7 +355,7 @@ Pool 2가 없는 버전은 `anthropic2` 항목을 이해하지 못합니다. 이
 
 일반 OAuth 풀에서는 `providers.<name>.oauthAccountFailover.enabled`가 전역 `oauthAccountFailover.enabled`(기본값은 꺼짐)보다 우선합니다. 사전 선택에는 일시 중지되지 않았고 재인증이 필요 없는 계정이 두 개 이상 필요합니다. `pool.kernel`은 명시적으로 `false`를 지정하지 않는 한 켜져 있습니다.
 
-커널과 사전 선택이 켜져 있고 `strategy: "fill-first"`일 때만 `providers.<name>.oauthAccountFailover.autoSwitchThreshold`(0~100, 기본값 80%)를 사용합니다. 활성 계정의 측정된 사용률이 임계값에 도달하면 다른 적격 계정을 선택할 수 있습니다. 이 값은 사용량을 제한하지 않습니다. `0`은 사용률에 따른 전환을 끄며 사용률을 알 수 없다는 이유만으로 전환하지 않습니다. 429 응답 후 복구는 사전 선택 설정 및 임계값과 독립적으로 작동합니다.
+커널과 사전 선택이 켜져 있고 `strategy: "fill-first"`일 때만 `providers.<name>.oauthAccountFailover.autoSwitchThreshold`(0~100 사이의 정수, 기본값 80%)를 사용합니다. 활성 계정의 측정된 사용률이 임계값에 도달하면 다른 적격 계정을 선택할 수 있습니다. 이 값은 사용량을 제한하지 않습니다. `0`은 사용률에 따른 전환을 끄며 사용률을 알 수 없다는 이유만으로 전환하지 않습니다. 429 응답 후 복구는 사전 선택 설정 및 임계값과 독립적으로 작동합니다.
 
 ### 관리되는 레코드 구조
 

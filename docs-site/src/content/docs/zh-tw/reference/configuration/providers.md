@@ -307,7 +307,7 @@ Pool 2 帳號只能透過瀏覽器 OAuth 新增。與 `anthropic` 不同，Pool 
 
 在通用 OAuth 帳戶池中，`providers.<name>.oauthAccountFailover.enabled` 優先於全域的 `oauthAccountFailover.enabled`（預設關閉）。主動選擇至少需要兩個未暫停且無須重新驗證的帳戶。除非明確設為 `false`，否則 `pool.kernel` 預設啟用。
 
-只有啟用核心和主動選擇並使用 `strategy: "fill-first"` 時，才會考慮 `providers.<name>.oauthAccountFailover.autoSwitchThreshold`（0–100，預設為 80%）。目前帳戶的實測用量達到閾值時，帳戶池可選擇其他符合條件的帳戶。此閾值不限制用量。明確設為 `0` 會停用依用量切換，用量未知本身不會觸發切換。收到 429 後的輪替與主動選擇設定和閾值無關。
+只有啟用核心和主動選擇並使用 `strategy: "fill-first"` 時，才會考慮 `providers.<name>.oauthAccountFailover.autoSwitchThreshold`（0 到 100 的整數，預設為 80%）。目前帳戶的實測用量達到閾值時，帳戶池可選擇其他符合條件的帳戶。此閾值不限制用量。明確設為 `0` 會停用依用量切換，用量未知本身不會觸發切換。收到 429 後的輪替與主動選擇設定和閾值無關。
 
 ### 受管記錄結構
 

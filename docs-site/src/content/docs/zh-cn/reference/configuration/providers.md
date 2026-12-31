@@ -373,7 +373,7 @@ Pool 2 账户只能通过浏览器 OAuth 添加。与 `anthropic` 不同，Pool 
 
 在通用 OAuth 账户池中，`providers.<name>.oauthAccountFailover.enabled` 优先于全局的 `oauthAccountFailover.enabled`（默认关闭）。主动选择至少需要两个未暂停且无需重新认证的账户。除非显式设为 `false`，否则 `pool.kernel` 默认开启。
 
-只有开启内核和主动选择并使用 `strategy: "fill-first"` 时，才会考虑 `providers.<name>.oauthAccountFailover.autoSwitchThreshold`（0–100，默认为 80%）。当前账户的实测用量达到阈值时，账户池可选择其他符合条件的账户。该阈值不限制用量。显式设为 `0` 会关闭按用量切换，用量未知本身不会触发切换。收到 429 后的轮换与主动选择设置和阈值无关。
+只有开启内核和主动选择并使用 `strategy: "fill-first"` 时，才会考虑 `providers.<name>.oauthAccountFailover.autoSwitchThreshold`（0 到 100 的整数，默认为 80%）。当前账户的实测用量达到阈值时，账户池可选择其他符合条件的账户。该阈值不限制用量。显式设为 `0` 会关闭按用量切换，用量未知本身不会触发切换。收到 429 后的轮换与主动选择设置和阈值无关。
 
 ### 托管记录形状
 

@@ -343,7 +343,7 @@ Pool 2 のないバージョンは `anthropic2` エントリを理解しませ�
 
 汎用 OAuth プールでは `providers.<name>.oauthAccountFailover.enabled` が全体の `oauthAccountFailover.enabled`（既定で無効）に優先します。送信前の選択には一時停止中でも再認証待ちでもないアカウントが 2 件以上必要です。`pool.kernel` は `false` を明示しない限り有効です。
 
-`providers.<name>.oauthAccountFailover.autoSwitchThreshold`（0～100、既定値 80%）を使うのは、カーネルと送信前の選択が有効で `strategy: "fill-first"` の場合だけです。使用率の実測値がしきい値に達すると、別の利用可能なアカウントを選ぶことがあります。使用量に上限は設けません。`0` を明示すると使用率による切り替えが無効になり、使用率が不明なだけでは切り替わりません。429 発生時の切り替えは送信前の選択設定やしきい値とは独立しています。
+`providers.<name>.oauthAccountFailover.autoSwitchThreshold`（0～100 の整数、既定値 80%）を使うのは、カーネルと送信前の選択が有効で `strategy: "fill-first"` の場合だけです。使用率の実測値がしきい値に達すると、別の利用可能なアカウントを選ぶことがあります。使用量に上限は設けません。`0` を明示すると使用率による切り替えが無効になり、使用率が不明なだけでは切り替わりません。429 発生時の切り替えは送信前の選択設定やしきい値とは独立しています。
 
 ### 管理されたレコードの形状
 

@@ -398,7 +398,7 @@ Pool 2 içermeyen sürümler `anthropic2` girdisini anlamaz. Daha eski bir sür�
 
 Genel OAuth havuzunda `providers.<name>.oauthAccountFailover.enabled`, genel `oauthAccountFailover.enabled` ayarından (varsayılan olarak kapalı) önceliklidir. Proaktif seçim için duraklatılmamış ve yeniden oturum açılması gerekmeyen en az iki hesap gerekir. `pool.kernel` açıkça `false` olarak ayarlanmadıkça açıktır.
 
-`providers.<name>.oauthAccountFailover.autoSwitchThreshold` (0–100, varsayılan %80) yalnızca çekirdek ve proaktif seçim açıkken `strategy: "fill-first"` ile kullanılır. Etkin hesabın ölçülen kullanımı eşiğe ulaştığında havuz başka bir uygun hesap seçebilir. Eşik kullanımı sınırlamaz. Açıkça `0` verilirse kullanıma bağlı geçiş kapanır. Kullanımın bilinmemesi tek başına geçişi tetiklemez. 429 sonrası geçiş proaktif tercihten ve eşikten bağımsızdır.
+`providers.<name>.oauthAccountFailover.autoSwitchThreshold` (0–100 arasında bir tam sayı, varsayılan %80) yalnızca çekirdek ve proaktif seçim açıkken `strategy: "fill-first"` ile kullanılır. Etkin hesabın ölçülen kullanımı eşiğe ulaştığında havuz başka bir uygun hesap seçebilir. Eşik kullanımı sınırlamaz. Açıkça `0` verilirse kullanıma bağlı geçiş kapanır. Kullanımın bilinmemesi tek başına geçişi tetiklemez. 429 sonrası geçiş proaktif tercihten ve eşikten bağımsızdır.
 
 ### Yönetilen kayıt biçimleri
 
