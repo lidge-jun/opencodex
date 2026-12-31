@@ -3,11 +3,12 @@ type UploadFormat = { extension: string; type: string };
 /** How many leading bytes the checks below read. */
 export const AUDIO_SIGNATURE_BYTES = 12;
 
-/** Major brands of HEIF, AVIF and Canon raw photos, which share the `ftyp` box with M4A. */
-const PHOTO_BRAND = /^(?:hei[cxms]|hev[cxms]|mif[12]|miaf|msf1|avi[fos]|crx )$/;
-
 const ascii = (head: Uint8Array, start: number, text: string) =>
   [...text].every((char, index) => head[start + index] === char.charCodeAt(0));
+
+/** HEIF, AVIF and Canon raw photos share the `ftyp` box with M4A; the major brand tells them apart. */
+export const isPhotoFile = (head: Uint8Array) => ascii(head, 4, "ftyp")
+  && /^(?:hei[cxms]|hev[cxms]|mif[12]|miaf|msf1|avi[fos]|crx )$/.test(String.fromCharCode(...head.subarray(8, 12)));
 
 /**
  * The container a file's leading bytes declare. openai/codex names its upload from the clip's MIME
@@ -18,9 +19,7 @@ export function sniffAudioFormat(head: Uint8Array): UploadFormat | undefined {
   if (ascii(head, 0, "RIFF") && ascii(head, 8, "WAVE")) return { extension: ".wav", type: "audio/wav" };
   if (ascii(head, 0, "OggS")) return { extension: ".ogg", type: "audio/ogg" };
   if (ascii(head, 0, "fLaC")) return { extension: ".flac", type: "audio/flac" };
-  if (ascii(head, 4, "ftyp") && !PHOTO_BRAND.test(String.fromCharCode(...head.subarray(8, 12)))) {
-    return { extension: ".m4a", type: "audio/mp4" };
-  }
+  if (ascii(head, 4, "ftyp") && !isPhotoFile(head)) return { extension: ".m4a", type: "audio/mp4" };
   if (head[0] === 0x1a && head[1] === 0x45 && head[2] === 0xdf && head[3] === 0xa3) return { extension: ".webm", type: "audio/webm" };
   // ID3 tag, or an MPEG audio frame sync whose layer bits are set (ADTS AAC leaves them zero).
   if (ascii(head, 0, "ID3") || (head[0] === 0xff && (head[1]! & 0xe0) === 0xe0 && ((head[1]! >> 1) & 3) !== 0)) {

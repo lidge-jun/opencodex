@@ -323,6 +323,7 @@ refuses the singular field. Of the other models, only `gemini-transcribe-1` take
 list fields. An upload
 whose filename has no extension is named and typed from its audio signature (WAV, MP3,
 M4A, Ogg, WebM or FLAC) before it is sent upstream; anything else keeps the `.webm` name.
+HEIC, AVIF and Canon raw photos are refused with HTTP 400 and not sent.
 
 `model=gemini-transcribe-1` uses the API key of an enabled Google Gemini provider that
 points at Google's own API, and that provider's `proxy` and `noProxy` settings; Vertex AI

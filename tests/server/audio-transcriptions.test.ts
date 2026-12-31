@@ -556,6 +556,16 @@ describe("gpt-transcribe fields and upload naming", () => {
       expect(raw).toContain(`filename="${expected}"`);
       if (type) expect(raw).toContain(`Content-Type: ${type}`);
     }
+    captured = [];
+    for (const brand of ["heic", "avif", "crx "]) {
+      const data = new FormData();
+      data.append("file", new File([bytes([0, 0, 0, 0x18], "ftyp", brand)], "voice.m4a"));
+      data.append("model", "gpt-4o-transcribe");
+      const refused = await request(data);
+      expect(refused.status).toBe(400);
+      expect(await refused.text()).toContain("a photo, not audio");
+    }
+    expect(captured).toHaveLength(0);
   });
 });
 

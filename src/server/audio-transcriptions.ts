@@ -5,7 +5,7 @@ import type { AdmissionLease } from "../lib/admission";
 import { sidecarEnter } from "../lib/sidecar-tracker";
 import type { OcxConfig } from "../types";
 import type { DataPlaneAdmission } from "./auth-cors";
-import { AUDIO_SIGNATURE_BYTES, sniffAudioFormat } from "../lib/audio-format";
+import { AUDIO_SIGNATURE_BYTES, isPhotoFile, sniffAudioFormat } from "../lib/audio-format";
 import { GEMINI_TRANSCRIPTION_MODEL, LIST_FIELD_MODELS, LIST_TRANSCRIPTION_MODEL, TRANSCRIPTION_MODEL, TRANSCRIPTION_MODELS } from "../lib/transcription-models";
 import { geminiTranscript, geminiTranscriptionRequest, resolveGeminiAudioUpstream } from "./audio-gemini";
 import { resolveAudioUpstream, type AudioUpstream } from "./audio-upstream";
@@ -116,8 +116,10 @@ async function parseTranscription(req: Request, operationSignal: AbortSignal): P
 }
 
 /** Name and type the upstream part so it can be identified; an unknown extensionless clip keeps the old .webm name. */
-async function uploadFile(file: File): Promise<File> {
-  const sniffed = sniffAudioFormat(new Uint8Array(await file.slice(0, AUDIO_SIGNATURE_BYTES).arrayBuffer()));
+async function uploadFile(file: File): Promise<File | Response> {
+  const head = new Uint8Array(await file.slice(0, AUDIO_SIGNATURE_BYTES).arrayBuffer());
+  if (isPhotoFile(head)) return invalid("The file is a photo, not audio");
+  const sniffed = sniffAudioFormat(head);
   const extension = /\.[a-z0-9]{1,8}$/i.exec(file.name)?.[0] ?? sniffed?.extension ?? ".webm";
   return new File([file], "audio" + extension, sniffed ? { type: sniffed.type } : {});
 }
@@ -135,6 +137,8 @@ async function openAiTranscriptionRequest(
   input: TranscriptionInput,
 ): Promise<{ url: string; headers: Headers; body: FormData } | Response> {
   if (!relay.keyed && input.model !== TRANSCRIPTION_MODEL) return invalid(`ChatGPT transcription supports only ${TRANSCRIPTION_MODEL}`);
+  const file = await uploadFile(input.file);
+  if (file instanceof Response) return file;
   const headers = new Headers();
   for (const name of ["authorization", "chatgpt-account-id", "user-agent", "originator", "version"]) {
     const value = new Headers(relay.headers).get(name);
@@ -147,7 +151,7 @@ async function openAiTranscriptionRequest(
     if (!headers.has("originator")) headers.set("originator", "codex_cli_rs");
   }
   const body = new FormData();
-  body.append("file", await uploadFile(input.file));
+  body.append("file", file);
   if (input.prompt !== undefined) body.append("prompt", input.prompt);
   if (input.language !== undefined) body.append("language", input.language);
   for (const keyword of input.keywords) body.append("keywords[]", keyword);
