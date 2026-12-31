@@ -790,16 +790,15 @@ impl HostState {
             .await;
     }
 
+    /// Pair counters with their rows before releasing the lock used by record_request.
+    pub(crate) fn usage_snapshot<T>(&self, read: impl FnOnce(&LogStore) -> T) -> ((bool, u64), T) {
+        let store = self.logs.lock().unwrap_or_else(|e| e.into_inner());
+        (self.usage_overflow(), read(&store))
+    }
+
     pub fn snapshot_logs(&self) -> (u64, Vec<RequestLogEntry>) {
         let store = self.logs.lock().unwrap_or_else(|e| e.into_inner());
-        (
-            store.total_count,
-            store
-                .entries
-                .iter()
-                .map(|(entry, _)| entry.clone())
-                .collect(),
-        )
+        store.snapshot_logs()
     }
 
     pub fn summarize_usage(&self) -> UsageSummary {

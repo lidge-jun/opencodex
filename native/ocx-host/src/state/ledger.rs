@@ -112,7 +112,7 @@ impl UsageLogWriter {
                 Ok::<_, std::io::Error>((file, slot))
             };
             let (mut file, slot) = prepare().map_err(|err| {
-                if err.kind() == std::io::ErrorKind::FileTooLarge {
+                if kind == UsageKind::Accounting && err.kind() == std::io::ErrorKind::FileTooLarge {
                     overflow.mark_full();
                 }
                 if kind == UsageKind::Accounting

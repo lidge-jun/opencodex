@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use crate::attestation;
 use crate::state::{HostState, unix_now_ms};
-use crate::usage_store::UsageRange;
+use crate::usage_store::{LogStore, UsageRange};
 
 pub const VERSION: &str = "0.1.0-rust-m1";
 
@@ -213,8 +213,11 @@ pub fn handle_system_memory(state: &HostState) -> Response<RespBody> {
     )
 }
 
-fn usage_response(state: &HostState, mut body: Value) -> Response<RespBody> {
-    let (full, summarized) = state.usage_overflow();
+fn usage_response(
+    state: &HostState,
+    (full, summarized): (bool, u64),
+    mut body: Value,
+) -> Response<RespBody> {
     if full {
         body["usageLedgerFull"] = Value::Bool(true);
     }
@@ -228,9 +231,10 @@ fn usage_response(state: &HostState, mut body: Value) -> Response<RespBody> {
 }
 
 pub fn handle_logs(state: &HostState) -> Response<RespBody> {
-    let (total, logs) = state.snapshot_logs();
+    let (overflow, (total, logs)) = state.usage_snapshot(LogStore::snapshot_logs);
     usage_response(
         state,
+        overflow,
         json!({
             "timeZone": "UTC",
             "generatedAt": unix_now_ms(),
@@ -261,9 +265,11 @@ pub fn handle_usage(state: &HostState, uri: &Uri) -> Response<RespBody> {
             "ocx-host /api/usage supports range=today|7d|30d|all and surface=all",
         );
     };
-    let (summary, since) = state.summarize_usage_range(parsed_range);
+    let (overflow, (summary, since)) =
+        state.usage_snapshot(|store| store.summary_for(parsed_range, unix_now_ms()));
     usage_response(
         state,
+        overflow,
         json!({
             "range": parsed_range.as_str(),
             "surface": "all",

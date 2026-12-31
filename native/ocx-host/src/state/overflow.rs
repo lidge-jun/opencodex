@@ -23,18 +23,19 @@ struct Totals {
 impl Totals {
     fn retain_window(&mut self, today: i64) {
         let oldest = today - (RETAINED_DAYS - 1);
-        self.days.retain(|day, _| (oldest..=today).contains(day));
+        // Keep future buckets after a clock rollback. Range queries stop at today.
+        self.days.retain(|day, _| *day >= oldest);
+        while self.days.len() > RETAINED_DAYS as usize {
+            self.days.pop_first();
+        }
     }
 
-    fn add(&mut self, entry: &RequestLogEntry) {
+    fn add(&mut self, entry: &RequestLogEntry, today: i64) {
         accumulate_usage(&mut self.summary, entry);
-        let today = unix_now_ms().div_euclid(DAY_MS);
-        self.retain_window(today);
-        if let Some(day) = parse_iso8601_ms(&entry.timestamp).map(|ms| ms.div_euclid(DAY_MS))
-            && (today - (RETAINED_DAYS - 1)..=today).contains(&day)
-        {
+        if let Some(day) = parse_iso8601_ms(&entry.timestamp).map(|ms| ms.div_euclid(DAY_MS)) {
             accumulate_usage(self.days.entry(day).or_default(), entry);
         }
+        self.retain_window(today);
     }
 }
 
@@ -135,7 +136,7 @@ impl Overflow {
             return false;
         }
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        state.totals.add(entry);
+        state.totals.add(entry, unix_now_ms().div_euclid(DAY_MS));
         state.dirty = true;
         true
     }
@@ -170,5 +171,39 @@ impl Overflow {
             ));
         }
         crate::security::write_secret_file_atomic(&self.home, &self.home.join(FILE), &text)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::usage_store::UsageRange;
+
+    #[test]
+    fn a_clock_rollback_keeps_the_newest_thirty_days_through_replay() {
+        let mut totals = Totals::default();
+        let mut entry = super::super::tests::row("clock");
+        let now = parse_iso8601_ms("2026-01-30T12:00:00Z").unwrap();
+        let today = now.div_euclid(DAY_MS);
+        // The 31st is already recorded when the clock moves back to the 30th.
+        for day in 1..=31 {
+            entry.timestamp = format!("2026-01-{day:02}T12:00:00Z");
+            totals.add(&entry, today);
+        }
+        entry.timestamp = "2026-01-30T18:00:00Z".into();
+        totals.add(&entry, today);
+        let bytes = serde_json::to_vec(&totals).unwrap();
+        let mut replay: Totals = serde_json::from_slice(&bytes).unwrap();
+        replay.retain_window(today);
+        assert_eq!(replay.days.len(), 30);
+        assert!(!replay.days.contains_key(&(today - 29)));
+        let mut logs = LogStore::default();
+        logs.restore_summary(&replay.summary, &replay.days);
+        let count = |range, at| logs.summary_for(range, at).0.requests;
+        assert_eq!(count(UsageRange::Today, now), 2);
+        assert_eq!(count(UsageRange::Today, now + DAY_MS), 1);
+        assert_eq!(count(UsageRange::Days7, now + DAY_MS), 8);
+        assert_eq!(count(UsageRange::Days30, now + DAY_MS), 31);
+        assert_eq!(count(UsageRange::All, now), 32);
     }
 }

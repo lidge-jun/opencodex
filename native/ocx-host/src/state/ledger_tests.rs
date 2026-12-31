@@ -743,6 +743,65 @@ fn invalid_overflow_is_never_silently_replaced() {
 }
 
 #[test]
+fn a_gap_marker_blocked_by_tail_framing_does_not_mark_accounting_full() {
+    let ledger = TestLedger::new();
+    let tail = serde_json::to_string(&super::tests::row("saved")).unwrap();
+    fs::write(ledger.path(), &tail).unwrap();
+    let soft = (tail.len() + PERSISTENCE_GAP.len() + 1) as u64;
+    let mut host = HostState::new(HostConfig::default(), ledger.0.clone(), "test".into(), 0);
+    Arc::get_mut(&mut host).unwrap().usage_writer = Arc::new(UsageLogWriter::spawn_with_limits(
+        ledger.0.clone(),
+        soft,
+        soft + 4096,
+    ));
+    host.acquire_home_lock().unwrap();
+    host.usage_writer.shared.queue().pending_requests = USAGE_WRITER_QUEUE_CAP;
+    host.record_request(super::tests::row("omitted"));
+    assert!(host.usage_writer.flush_bounded(Duration::from_secs(5)));
+    assert_eq!(
+        fs::read_to_string(ledger.path()).unwrap(),
+        format!("{tail}\n")
+    );
+    assert!(host.usage_persistence_warning());
+    assert_eq!(host.usage_overflow(), (false, 1));
+    host.usage_writer.shared.queue().pending_requests = 0;
+    host.record_request(super::tests::row("still-fits"));
+    assert!(host.usage_writer.flush_bounded(Duration::from_secs(5)));
+    host.release_home_lock();
+
+    let next = HostState::new(HostConfig::default(), ledger.0.clone(), "test".into(), 0);
+    next.acquire_home_lock().unwrap();
+    assert_eq!(next.usage_overflow(), (false, 1));
+    assert_eq!(next.summarize_usage().requests, 3);
+    assert_eq!(next.snapshot_logs().1.len(), 2);
+    next.release_home_lock();
+}
+
+#[test]
+fn management_reads_counts_before_releasing_the_recording_lock() {
+    let ledger = TestLedger::new();
+    let host = HostState::new(HostConfig::default(), ledger.0.clone(), "test".into(), 0);
+    host.acquire_home_lock().unwrap();
+    let first = host.usage_snapshot(|store| {
+        assert!(matches!(
+            host.logs.try_lock(),
+            Err(std::sync::TryLockError::WouldBlock)
+        ));
+        store.total_count
+    });
+    host.usage_writer.shared.queue().pending_requests = USAGE_WRITER_QUEUE_CAP;
+    host.record_request(super::tests::row("between-reads"));
+    host.usage_writer.shared.queue().pending_requests = 0;
+    assert_eq!(first, ((false, 0), 0));
+    assert_eq!(
+        host.usage_snapshot(|store| store.summary.requests),
+        ((false, 1), 1)
+    );
+    assert!(host.usage_writer.flush_bounded(Duration::from_secs(5)));
+    host.release_home_lock();
+}
+
+#[test]
 fn a_full_zero_send_region_warns_without_spending_the_reserve_on_markers() {
     let ledger = TestLedger::new();
     let path = ledger.path();

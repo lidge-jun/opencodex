@@ -184,6 +184,16 @@ pub(crate) struct LogStore {
 }
 
 impl LogStore {
+    pub(crate) fn snapshot_logs(&self) -> (u64, Vec<RequestLogEntry>) {
+        (
+            self.total_count,
+            self.entries
+                .iter()
+                .map(|(entry, _)| entry.clone())
+                .collect(),
+        )
+    }
+
     pub(crate) fn restore_summary(
         &mut self,
         summary: &UsageSummary,
