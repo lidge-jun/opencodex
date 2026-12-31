@@ -24,6 +24,7 @@ export interface NativeResponseControl {
   steer(frame: Record<string, unknown>): void;
   inject?(frame: Record<string, unknown>): void;
   continue(frame: Record<string, unknown>): boolean;
+  willContinue(frame: Record<string, unknown>): boolean;
   /** Apply operator-configured limits to the exact reconstructed upstream frame. */
   assertOutboundFrame?(text: string): void;
   /**

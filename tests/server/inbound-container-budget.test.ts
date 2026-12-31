@@ -58,6 +58,26 @@ describe("the budget", () => {
     alone.release();
     expect(budget.metrics().charged).toBe(0);
   });
+
+  test("tracks each owner's charge and tells waiting on others from exceeding the limit alone", () => {
+    const budget = createRequestContainerBudget(100_000);
+    const turn = {};
+    const own = budget.tryCharge(60_000, turn)!;
+    expect(budget.fitsWithoutOthers(40_000, turn)).toBe(true);
+    expect(budget.fitsWithoutOthers(40_001, turn)).toBe(false);
+    const other = budget.tryCharge(30_000)!;
+    expect(budget.tryCharge(40_000, turn)).toBeNull();
+    expect(budget.fitsWithoutOthers(40_000, turn)).toBe(true);
+    expect(budget.fitsWithoutOthers(40_001, turn)).toBe(false);
+    other.release();
+    own.release();
+    expect(budget.fitsWithoutOthers(1_000_000, turn)).toBe(true);
+    expect(budget.metrics().charged).toBe(0);
+    const second = budget.tryCharge(90_000, turn)!;
+    expect(budget.fitsWithoutOthers(20_001, turn)).toBe(false);
+    second.release();
+    expect(budget.metrics().charged).toBe(0);
+  });
 });
 
 describe("over the real listener", () => {
