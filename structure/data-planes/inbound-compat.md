@@ -544,9 +544,9 @@ default and require an explicit `thinking:{type:"disabled"}` to stop.
 
 The native Chat path retains provider-native file/audio blocks. When a request instead needs
 Chat-to-Responses projection, `src/chat/inbound.ts` rejects recognized audio/file content
-before it can become empty text. The one exception is a `file` part carrying inline base64
-bytes in a `user` message: that projection builds an `input_file` block and the bytes survive
-to any wire with a counterpart. `src/responses/inline-document.ts` checks the base64 alphabet
+before it can become empty text. User audio passes only to the routes the [adapter contract](../adapters/registry.md#untranslated-input-media)
+names. The other exception is a `file` part carrying inline base64 bytes in a `user` message: that
+projection builds an `input_file` block and the bytes survive to any wire with a counterpart. `src/responses/inline-document.ts` checks the base64 alphabet
 and quantum/padding lengths without decoding the payload; valid unpadded bytes remain valid,
 while malformed one-character or incomplete padded encodings follow the explicit refusal.
 The same part in a `system`, `developer`, `assistant` or
