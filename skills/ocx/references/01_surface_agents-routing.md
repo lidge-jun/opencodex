@@ -118,7 +118,7 @@ State-changing: yes. JSON mode: `payload`.
 
 - A bare invocation reads and never writes.
 - Requires Codex-based omo (LazyCodex): the omo@sisyphuslabs Codex plugin enabled in config.toml and installed; otherwise status lists no roles, and set and suggest are refused.
-- set rewrites only the root model value of $CODEX_HOME/agents/<role>.toml, plus model_reasoning_effort with --effort; omo.jsonc gets the same model and, when LazyCodex has that level, the effort as reasoning; it is skipped when absent or when it contains comments.
+- set rewrites only the root model value of $CODEX_HOME/agents/<role>.toml, plus model_reasoning_effort with --effort; omo.jsonc gets the same model and, when LazyCodex has that level, the effort as reasoning; its comments and formatting stay, and it is skipped when absent or invalid.
 - suggest sizes every role with one model call and prints proposals without writing; --apply writes each proposed model and effort.
 - history lists restore points; history restore previews without --yes, and with it puts every role changed since that point back in its TOML and omo.jsonc, all files or none. The newest point cannot be removed.
 

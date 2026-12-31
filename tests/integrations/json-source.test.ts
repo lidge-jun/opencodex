@@ -57,6 +57,8 @@ describe("json source patching", () => {
     expect(remove(text, true)!.text).toBe('{\n  "provider": {\n    "a": 1, // a\n    // above ours\n    // behind ours\n    "b": 2 // b\n  }\n}\n');
     const last = '{\n  "provider": {\n    "a": 1, // a\n    "opencodex": {}\n  }\n}\n';
     expect(remove(last, true)!.text).toBe('{\n  "provider": {\n    "a": 1 // a\n  }\n}\n');
+    const padded = '{"provider":{"a":1, // keep \t\r\n  "opencodex": {}  \r\n}}';
+    expect(remove(padded, true)!.text).toBe('{"provider":{"a":1 // keep \t\r\n}}');
   });
 
   test("keeps a container we made when somebody left a comment in it", () => {

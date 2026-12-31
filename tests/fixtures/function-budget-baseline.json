@@ -104,7 +104,7 @@
   "gui/src/pages/integrations/FileIntegrationPage.tsx::FileIntegrationControls": {"lines":429,"branches":80},
   "gui/src/pages/integrations/IntegrationsOverview.tsx::IntegrationsOverview": {"lines":624,"branches":46},
   "gui/src/pages/integrations/IntegrationsOverview.tsx::OverviewCard": {"lines":100,"branches":45},
-  "gui/src/pages/integrations/LazyCodexRoleModels.tsx::LazyCodexRoleModels": {"lines":230,"branches":11},
+  "gui/src/pages/integrations/LazyCodexRoleModels.tsx::LazyCodexRoleModels": {"lines":229,"branches":11},
   "gui/src/pages/integrations/RestoreDialog.tsx::RestoreDialog": {"lines":215,"branches":20},
   "gui/src/pages/logs-filter.ts::filterLogs/filter[0]": {"lines":44,"branches":42},
   "gui/src/pages/startup-sections.tsx::StartupOptionsSection": {"lines":76,"branches":52},

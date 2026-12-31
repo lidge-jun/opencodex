@@ -294,6 +294,9 @@ function PointDialog({ apiBase, point, at, route, later, describe, onClose, onFi
     } catch {
       return warn(t("integrations.lazycodexRoles.history.failed"));
     }
+    window.dispatchEvent(new window.CustomEvent(`lazycodex-roles-restored:${apiBase}`, {
+      detail: preview.roles.roles.filter(row => row.status === "change").map(row => row.role),
+    }));
     onFinish(null);
   };
 
@@ -304,7 +307,7 @@ function PointDialog({ apiBase, point, at, route, later, describe, onClose, onFi
     if (value === "unchanged") return t("integrations.lazycodexRoles.history.unchanged");
     if (value === "missing" || value === "absent") return t("integrations.cursor.notFound");
     if (value === "blocked") return t("integrations.error.unsafe");
-    if (value === "skipped_comments") return t("integrations.lazycodexRoles.omoCommentsState");
+    if (value === "invalid") return t("integrations.lazycodexRoles.omoInvalidState");
     return t("integrations.lazycodexRoles.history.skipped");
   };
   return (
