@@ -497,7 +497,8 @@ Native steering generation overrides, explicit public-API eligibility and the co
 
 ## Durable spill admission
 
-The response snapshot writer reserves space for spill stubs and tombstones first. It writes UTF-8 entries backwards into a shared buffer so newest-first admission preserves map order in the version-2 JSON payload and the persisted ID list. Cached sizes only guide allocation. Exact serialized entry bytes determine both caps, excluding the envelope and separators. If the estimate is too small, the writer grows to the bounded capacity and copies only the initialized suffix. Hashing, disk comparison and atomic writes use only the completed payload slice.
+The response snapshot writer reserves space for spill stubs and tombstones first. It writes UTF-8 entries backwards into a shared buffer so newest-first admission preserves map order in the version-2 JSON payload and the persisted ID list. Exact serialized entry bytes determine both caps, excluding the envelope and separators. Hashing, disk comparison and atomic writes use only the completed payload slice.
+The initial allocation ignores resident size estimates above either cap. Those residents still qualify if their measured bytes fit. When space runs short, the writer doubles the buffer or grows it to fit the next entry, whichever is larger, up to the total budget plus framing. A small underestimate no longer reserves the entire budget. Repeated growth can copy the initialized suffix several times, with both buffers live during each copy. Stale estimates within the caps can still leave unused space.
 
 `src/responses/state/spill-codec.ts` encodes compressible 128 KiB–16 MiB spill payloads
 in self-contained JSON envelopes `{ "ocxSpillCodec": "zstd/1", "decodedBytes", "data" }`

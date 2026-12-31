@@ -48,6 +48,26 @@ test("snapshot growth preserves UTF-8 bytes, stub priority and journal ID order 
   expect(result.payload.toString()).toBe(JSON.stringify({ version: 2, states: entries }));
   expect(assembleSnapshot(states, cap - 1, cap).ids).toEqual(["stub"]);
   expect(assembleSnapshot(states, 0, cap).payload.toString()).toBe('{"version":2,"states":[]}');
+
+  const entryLimit = 2_048;
+  const budget = 12 * entryLimit;
+  const oversized = new Map<string, StoredResponseState>();
+  for (let i = 0; i < 12; i++) {
+    oversized.set(String(i), { ...resident, createdAt: i, items: ["x".repeat(entryLimit)], serializedBytes: entryLimit + 40 });
+  }
+  const empty = assembleSnapshot(oversized, budget, entryLimit);
+  expect(empty.payload.toString()).toBe('{"version":2,"states":[]}');
+  const small = { createdAt: 4, items: ["x".repeat(240)] };
+  const expected = JSON.stringify({ version: 2, states: [["small", small], ["最新", newest]] });
+  const mixed = assembleSnapshot(new Map<string, StoredResponseState>([
+    ["small", { ...resident, ...small, serializedBytes: entryLimit + 1 }],
+    ["最新", { ...resident, ...newest }],
+  ]), budget, entryLimit);
+  expect(mixed.ids).toEqual(["small", "最新"]);
+  expect(mixed.payload.toString()).toBe(expected);
+  for (const { payload } of [empty, mixed, assembleSnapshot(states, budget, entryLimit)]) {
+    expect(payload.buffer.byteLength).toBeLessThanOrEqual(2 * payload.length);
+  }
 });
 
 describe("Responses snapshot spill stub retention", () => {

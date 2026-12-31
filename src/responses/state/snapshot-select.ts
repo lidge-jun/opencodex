@@ -30,10 +30,15 @@ export function assembleSnapshot(
   const ordered = [...states].reverse();
   const stubs = new Map<string, string>();
   let total = 0;
-  let estimate = 0;
+  const hintLimit = Math.min(residentEntryMaxBytes, totalMaxBytes);
+  let estimatedResidentBytes = 0;
+  let estimatedResidents = 0;
   for (const [id, state] of ordered) {
     if (state.kind === "resident") {
-      if (!state.connectionOwned) estimate += Math.min(state.serializedBytes || 0, residentEntryMaxBytes);
+      if (!state.connectionOwned && state.serializedBytes > 0 && state.serializedBytes <= hintLimit) {
+        estimatedResidentBytes += state.serializedBytes;
+        estimatedResidents++;
+      }
       continue;
     }
     const { sizeBytes: _sizeBytes, ...smallState } = state;
@@ -45,8 +50,10 @@ export function assembleSnapshot(
   }
   const prefix = '{"version":2,"states":[';
   const suffix = "]}";
-  const overhead = prefix.length + suffix.length + ordered.length;
-  let buffer = Buffer.allocUnsafe(Math.min(totalMaxBytes, total + estimate) + overhead);
+  const overhead = (count: number) => prefix.length + suffix.length + Math.max(0, count - 1);
+  const maxCapacity = totalMaxBytes + overhead(ordered.length);
+  const estimatedBytes = Math.min(totalMaxBytes, total + estimatedResidentBytes);
+  let buffer = Buffer.allocUnsafe(estimatedBytes + overhead(stubs.size + estimatedResidents));
   let offset = buffer.length - suffix.length;
   buffer.write(suffix, offset);
   const ids: string[] = [];
@@ -71,10 +78,11 @@ export function assembleSnapshot(
       entry = stub;
       size = Buffer.byteLength(entry);
     }
-    // Admission measurements are hints only. Exact UTF-8 bytes govern both caps.
-    if (offset < prefix.length + size + Number(ids.length > 0)) {
-      const larger = Buffer.allocUnsafe(totalMaxBytes + overhead);
-      const next = larger.length - (buffer.length - offset);
+    const written = buffer.length - offset;
+    const required = prefix.length + size + Number(ids.length > 0) + written;
+    if (required > buffer.length) {
+      const larger = Buffer.allocUnsafe(Math.min(maxCapacity, Math.max(required, buffer.length * 2)));
+      const next = larger.length - written;
       buffer.copy(larger, next, offset);
       buffer = larger;
       offset = next;
