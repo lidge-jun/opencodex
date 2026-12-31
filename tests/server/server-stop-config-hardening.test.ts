@@ -3,6 +3,8 @@ import { mkdtempSync, readFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { clearAccountQuota, setAccountQuotaFromParsed, settleQuotaPersistenceForTests } from "../../src/codex/quota";
+import * as quotaPersistence from "../../src/codex/quota-persistence";
+import * as backgroundWork from "../../src/lib/background-work";
 import { setWindowsHardeningForTests } from "../../src/config/atomic-write";
 import { heldHomeId } from "../../src/runtime/home-lease";
 import { saveConfig } from "../../src/config";
@@ -190,21 +192,36 @@ test("server.stop(true) resolves promptly when no flight is in progress", async 
     if (target.startsWith(otherPath + ".ocx.")) await resumeOther.promise;
     return harden(target, options);
   });
+  const drainStarted = Promise.withResolvers<string>();
+  const drain = quotaPersistence.drainQuotaPersistence;
+  const drainSpy = spyOn(quotaPersistence, "drainQuotaPersistence").mockImplementation(dir => {
+    const pending = drain(dir);
+    drainStarted.resolve(dir);
+    return pending;
+  });
+  const track = backgroundWork.trackBackgroundWork;
+  let queued = Promise.withResolvers<void>();
+  const trackSpy = spyOn(backgroundWork, "trackBackgroundWork").mockImplementation((label, work) => {
+    const pending = track(label, work);
+    if (label === "codex-quota-cache-save") queued.resolve();
+    return pending;
+  });
   setWindowsHardeningForTests(true);
   try {
     setAccountQuotaFromParsed("pool-a", { weeklyPercent: 37 });
     await entered.promise;
     const queue = async (weeklyPercent: number) => {
+      queued = Promise.withResolvers<void>();
       const previous = settleQuotaPersistenceForTests();
       setAccountQuotaFromParsed("pool-a", { weeklyPercent });
-      await Bun.sleep(300);
+      await queued.promise;
       expect(settleQuotaPersistenceForTests()).not.toBe(previous);
     };
     await queue(48);
     process.env.OPENCODEX_HOME = other;
     await queue(59);
     const stopping = owner.stop(true);
-    expect(await Promise.race([stopping.then(() => "stopped"), Bun.sleep(100).then(() => "pending")])).toBe("pending");
+    expect(await Promise.race([stopping.then(() => "stopped"), drainStarted.promise])).toBe(testDir);
     expect(heldHomeId(testDir)).not.toBeNull();
     resume.resolve();
     await stopping;
@@ -220,6 +237,8 @@ test("server.stop(true) resolves promptly when no flight is in progress", async 
     await settleQuotaPersistenceForTests();
     await owner.stop(true);
     process.env.OPENCODEX_HOME = testDir;
+    trackSpy.mockRestore();
+    drainSpy.mockRestore();
     spy.mockRestore();
     setWindowsHardeningForTests(null);
     clearAccountQuota();
