@@ -1,3 +1,6 @@
+/** Client version the discovery-only roster request claims. */
+export const CODEX_ROSTER_DISCOVERY_CLIENT_VERSION = "99.0.0";
+
 /** Hard process-wide limits shared by all live model-discovery parsers. */
 export const MODEL_DISCOVERY_MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 export const MODEL_DISCOVERY_MAX_MODELS = 2_000;

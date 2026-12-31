@@ -23,8 +23,9 @@ ocx agent subagents set ark/model-a,openai/gpt-5.5
 `$CODEX_HOME/agents` with its model pin and whether `~/.omo/omo.jsonc` can be updated, or says
 LazyCodex is not installed, in which case `set` is refused. `ocx agent roles set <role> <model> [--effort <level>]` rewrites only
 that role's root `model` line, and its `model_reasoning_effort` line with `--effort`, and mirrors both into omo.jsonc at
-`[codex].agents.<role>` as `model` and `reasoning`. An effort LazyCodex has no level for, such as `ultra`, is written to the role file only. A missing omo.jsonc, or one containing comments, is left unchanged
-and the command says so. See [omo (Codex / LazyCodex) role models](/guides/integrations/#omo-codex--lazycodex-role-models).
+`[codex].agents.<role>` as `model` and `reasoning`. An effort LazyCodex has no level for, such as `ultra`, is written to the role file only. Comments and formatting in omo.jsonc stay as they are. A missing omo.jsonc is not created,
+and the command says so. One that cannot be edited safely is left unchanged and reported as `invalid`.
+See [omo (Codex / LazyCodex) role models](/guides/integrations/#omo-codex--lazycodex-role-models).
 
 ```bash
 ocx agent roles set explorer xai/grok-4.5 --effort medium
@@ -580,10 +581,11 @@ without mixing the token into the row stream. Empty matches succeed. `get`
 returns one canonical row by request ID; `ocx logs explain` remains the
 route-decision view for that same ID.
 
-Look for `kind=alpha_search` in `ocx logs`, `ocx logs history` and `ocx logs get`
-to identify a standalone `POST /v1/alpha/search` request even when it names the
-same model as a chat turn. JSON and JSONL rows use `requestKind` with the value
-`alpha_search`. Older rows can lack this field. Unreported usage stays unknown.
+In `ocx logs`, `ocx logs history` and `ocx logs get`, `kind=advisor` marks an internal
+Advisor consultation. A direct chat request to the same model has no marker.
+`kind=alpha_search` marks a standalone search (`POST /v1/alpha/search`).
+In JSON, JSONL and `usage.jsonl`, look for `requestKind` equal to `advisor` or
+`alpha_search`. Older rows may lack this field. Unreported usage stays unknown.
 
 Use the same conversation ID, stored digest, or copied Codex chat link as in the
 recent Logs filter. Requests attributed to the parent conversation can include
@@ -962,7 +964,8 @@ about a newly selected key.
 
 Transcription requires a nonempty regular file of at most 25,000,000 bytes with a
 30-second local read limit, and a multipart body capped at 32 MiB. Models are
-`gpt-4o-transcribe`, `gpt-4o-mini-transcribe` or `whisper-1`, subject to target support.
+`gpt-4o-transcribe`, `gpt-4o-mini-transcribe`, `whisper-1`, `gpt-transcribe` or
+`gemini-transcribe-1`, subject to target support.
 Upload/response share 130 seconds; response is capped at 2 MiB. Success returns
 only `{text}`, including empty text, with exact-key redaction. Failure leaves
 stdout empty and prints fixed stderr/nonzero; no JSON error envelope or raw body.

@@ -6,6 +6,7 @@ import { captureOAuthAccountSelection, credentialGeneration, getAccountCredentia
 import {
   captureProviderDiscoveryObservation,
   getFreshCached,
+  getProviderDiscoveryStatus,
   getStaleCached,
   isModelsFetchCoolingDown,
   isProviderDiscoveryObservationCurrent,
@@ -16,6 +17,7 @@ import {
   type ProviderModelDiscoveryFailure,
   type ProviderModelDiscoveryWarningCondition,
 } from "../model-cache";
+import { rememberedLiveModelRows, rememberLiveModelRows } from "../live-model-rows";
 import { mayResolveModelsOAuth } from "../../oauth/model-discovery-auth";
 import { effectiveGoogleMode } from "../../providers/registry";
 import {
@@ -110,17 +112,26 @@ function prepareDiscoveryRequest(
         ...(auth.oauthGeneration !== undefined ? { credentialGeneration: auth.oauthGeneration } : {}),
         ...(apiKey !== undefined ? { apiKey } : {}),
       });
-  const discoveryFallbackRows = () => {
+  const rowsDestination = () => catalogAuthority === undefined && !cloudCodeAssist
+    ? session.currentRowsDestination(auth.oauthAccountId) : undefined;
+  const discoveryFallbackRows = (failure?: ProviderModelDiscoveryFailure): { models: CatalogModel[]; fallback: "stale" | "configured" } => {
     const stale = getStaleCached(name, catalogAuthority);
-    return {
-      models: withConfiguredRetention(stale ? withVertexDefaultSeed(applyHints(stale)) : failedDiscoveryConfigured),
-      fallback: stale ? "stale" as const : "configured" as const,
-    };
+    if (stale) return { models: withConfiguredRetention(withVertexDefaultSeed(applyHints(stale))), fallback: "stale" };
+    const allowSaved = failure && (failure.reason === "network" || failure.reason === "invalid_response"
+      || failure.httpStatus === 408 || failure.httpStatus === 429 || (failure.httpStatus ?? 0) >= 500);
+    const saved = allowSaved ? rememberedLiveModelRows(name, rowsDestination()) : null;
+    if (!saved) return { models: withConfiguredRetention(failedDiscoveryConfigured), fallback: "configured" };
+    // Resolve dated aliases from the reported rows before a bare configured id can mask them.
+    const savedById = new Map(withConfiguredRetention(applyHints(saved)).map(row => [row.id, row]));
+    const configuredRows = failedDiscoveryConfigured.map(row => savedById.get(row.id) ?? row);
+    for (const row of configuredRows) savedById.delete(row.id);
+    return { models: [...configuredRows, ...savedById.values()], fallback: "stale" };
   };
   const fresh = getFreshCached(name, ttlMs, Date.now(), catalogAuthority);
   if (fresh) return observed(withConfiguredRetention(withVertexDefaultSeed(applyHints(fresh))), "authoritative");
   if (isModelsFetchCoolingDown(name, undefined, undefined, catalogAuthority)) {
-    return observed(discoveryFallbackRows().models, "degraded");
+    const status = session.canPublish() ? getProviderDiscoveryStatus(name) : undefined;
+    return observed(discoveryFallbackRows(status?.status === "failed" ? status : undefined).models, "degraded");
   }
   if (effectiveGoogleMode(name, prov) === "vertex" && !apiKey) {
     return observed(withConfiguredRetention(withVertexDefaultSeed(configured)), "degraded");
@@ -168,7 +179,7 @@ function prepareDiscoveryRequest(
     const shouldLog = shouldLogDiscoveryFailure(name, failure, warningCondition);
     markModelsFetchFailure(name, undefined, catalogAuthority);
     markProviderDiscoveryFailed(name, failure, warningCondition, discoveryObservation);
-    return { ...discoveryFallbackRows(), shouldLog };
+    return { ...discoveryFallbackRows(failure), shouldLog };
   };
   const degraded = (models: CatalogModel[]) => observed(models, "degraded", vertexResponseRevoked ? false : undefined);
   const cancelled = () => {
@@ -182,7 +193,7 @@ function prepareDiscoveryRequest(
   return {
     request, url, headers, urlClass, cloudCodeAssist, project, xaiOAuth, catalogAuthority, observation,
     failedDiscoveryFallback, failedDiscoveryConfigured, degraded, cancelled, outboundDependencies,
-    maySendAnthropicDiscovery, vertexResponseCurrent, canPublishDiscovery,
+    maySendAnthropicDiscovery, vertexResponseCurrent, canPublishDiscovery, rowsDestination,
   };
 }
 
@@ -267,10 +278,12 @@ async function publishListing(
       (pageUrl, signal) => providerOutboundGet(name, prov, pageUrl, { headers, signal }, outboundDependencies(pageUrl)))
     : { ok: true as const, value: value };
   if (!listing.ok) {
-    const { models, fallback, shouldLog } = failedDiscoveryFallback({ reason: "invalid_response" });
+    const { models, fallback, shouldLog } = failedDiscoveryFallback(listing.httpStatus === undefined
+      ? { reason: "invalid_response" }
+      : { reason: "http", httpStatus: listing.httpStatus });
     if (shouldLog) {
       console.warn(
-        `[opencodex] Provider model discovery for "${name}" returned an incomplete paginated listing (${listing.diagnostic}) [status=${res.status}, contentType=${contentType}, urlClass=${urlClass}, fallback=${fallback}].`,
+        `[opencodex] Provider model discovery for "${name}" returned an incomplete paginated listing (${listing.diagnostic}) [status=${listing.httpStatus ?? res.status}, contentType=${contentType}, urlClass=${urlClass}, fallback=${fallback}].`,
       );
     }
     return degraded(models);
@@ -343,7 +356,7 @@ async function publishListing(
   const liveModelCount = live.length;
   // Cache without combo retention so each gather applies its own targets.
   // Azure metadata and output headroom require the original upstream rows.
-  const rawCache = !!azureMetadata || captured.policy.reserveReasoningOutputHeadroom;
+  const rawCache = discovery.profile !== undefined || !!azureMetadata || captured.policy.reserveReasoningOutputHeadroom;
   const forCache = rawCache ? upstream : withConfiguredRetention(live, { retainComboTargets: false });
   const returned = withConfiguredRetention(rawCache ? live : forCache, { warnDrops: true });
   const droppedConfiguredIds = configured
@@ -362,6 +375,7 @@ async function publishListing(
   // The original caller can inspect its own rows, but a superseded revision
   // prevents a sync or arrival-policy writer from adopting a superseded result.
   if (!publishCache(forCache, catalogAuthority)) return supersededSuccess(returned);
+  rememberLiveModelRows(name, prepared.rowsDestination(), upstream, captured.metadataConfigDir);
   observation.accept(liveModelCount);
   return observed(returned, "authoritative");
 }

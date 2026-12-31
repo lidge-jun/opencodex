@@ -69,6 +69,55 @@ function installSharedSession(token: string) {
   const html = `<meta name="opencodex-session-token" content="${token}"><meta name="opencodex-session-csrf" content="csrf"><meta name="opencodex-session-origin" content="http://localhost"><meta name="opencodex-session-server-origin" content="http://localhost">`;
   expect(installApiSessionFromHtml("shared", html)).toBe(true);
 }
+test("Orca waits for the first valid app list and keeps its last known support during a refresh", async () => {
+  const original = globalThis.fetch;
+  const first = Promise.withResolvers<Response>();
+  const refresh = Promise.withResolvers<Response>();
+  const { orca: _orca, ...apps } = counts;
+  const reads: string[] = [];
+  dom.setFetch((async (input, init) => {
+    const url = String(input);
+    if (!url.includes("source-facets")) return original(input, init);
+    reads.push(url);
+    if (reads.length === 1) return first.promise;
+    if (reads.length === 2) return response({ ...facets(url), apps });
+    return reads.length === 3 ? refresh.promise : original(input, init);
+  }) as typeof fetch);
+  await mount();
+  await click(trigger());
+  expect(radio("Grok").disabled).toBe(false);
+  for (const app of ["Orca", "GOAT", "T3 Code"]) expect(radio(app).disabled).toBe(true);
+  await click(radio("Orca"));
+  expect(calls.some(call => call.url.includes("client=orca"))).toBe(false);
+  await act(async () => first.resolve(new Response(null, { status: 503 })));
+  expect(radio("Orca").disabled).toBe(true);
+  await act(async () => win.dispatchEvent(new win.Event("focus")));
+  expect(radio("Orca").disabled).toBe(true);
+  for (const app of ["GOAT", "T3 Code"]) expect(radio(app).disabled).toBe(false);
+  await act(async () => win.dispatchEvent(new win.Event("focus")));
+  expect(reads).toHaveLength(3);
+  expect(radio("Orca").disabled).toBe(true);
+  expect(radio("GOAT").disabled).toBe(false);
+  await act(async () => refresh.resolve(response(facets(reads[2]!))));
+  expect(radio("Orca").disabled).toBe(false);
+  const appsGroup = radio("Orca").closest('[role="radiogroup"]')!;
+  const tabStops = [...appsGroup.querySelectorAll<HTMLButtonElement>('[role="radio"]')]
+    .filter(button => !button.disabled && button.tabIndex === 0);
+  expect(tabStops).toHaveLength(1);
+  expect(tabStops[0]).toBe(radio("All apps"));
+  await click(radio("Orca"));
+  expect(calls.some(call => call.url.includes("/api/usage?") && call.url.includes("client=orca"))).toBe(true);
+});
+
+test("a linked device can filter Orca usage without fetching the hub inventory", async () => {
+  await mount({ connected: true, apiKeyId: "key-a", topology: "link" });
+  await click(trigger());
+  expect(radio("Orca").disabled).toBe(false);
+  await click(radio("Orca"));
+  expect(calls.some(call => call.url.includes("client=orca&device=key&apiKeyId=key-a"))).toBe(true);
+  expect(calls.some(call => call.url.includes("source-facets") || call.url.includes("/devices"))).toBe(false);
+});
+
 test("logout immediately clears reports and aliases and fences a late successful report", async () => {
   installSharedSession("ocx_session_test_logout");
   let release: ((response: Response) => void) | undefined;

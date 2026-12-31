@@ -16,7 +16,7 @@ import { withProviderRequestSlot } from "../../providers/request-pacing";
 import { recordSessionInspectorAdapterRequest } from "../../session-inspector/request-log-hook";
 import { providerConnectTimeoutMs, resolveConnectTimeoutMs } from "../../stall-timeout";
 import type { AttemptRecoveryKind } from "../../usage/log";
-import { recordAdapterReasoning, recordAdapterTier, recordAttemptCredentialSource, sealRequestAttemptIdentity } from "../request-log";
+import { recordAttemptCredentialSource, sealRequestAttemptIdentity } from "../request-log";
 import { createAntigravityModelDenialRecovery } from "./antigravity-model-denial-recovery";
 import { captureAntigravityQuarantineTrust } from "./antigravity-validation-refusal";
 import { clientCancelledResponse } from "./core-errors";
@@ -39,7 +39,7 @@ import type { ResponsesEffects } from "./response-effects";
 
 export type AdapterDispatchRequestState = Pick<PreparedResponsesRequest, "parsed" | "toolBridgeMaps" | "translatorBudget" | "completedToolBlocks" | "selectedForwardHeaders" | "route" | "inboundWire" | "clientRequestedStream" | "subagentQuotaFailureModel" | "subagentFallbackAccountId">;
 
-export type AdapterDispatchTransportState = Pick<ResponsesTransport, "activeAdapter" | "adapter" | "pinAnthropicImageRecovery" | "sameTargetRequest" | "sameTargetParsed" | "sameTargetToken" | "transportToken" | "oauthDispatch" | "triedKeyPoolKeys" | "recoverAutoPausedSelection" | "imageTierBias" | "oauth401ReplayAttempted" | "isOAuth401ReplayProvider" | "sentOAuthSnapshot" | "refreshResolvedOAuthSelection" | "replayOAuthCredentialSnapshot" | "invalidateSameTargetRequest" | "resolveSelectionAdapter" | "resolveCopilotSelection" | "copilotRefusalResponse" | "anthropicInstance" | "currentAnthropicRouteDecision" | "anthropicRouteDecision" | "anthropicPoolAccountId" | "anthropicPoolFailovers" | "triedAnthropicAccountIds" | "anthropicSessionKey" | "commitResolvedOAuthSelection" | "genericFailoverAccountId" | "genericFailovers" | "genericFailoverLimit" | "anthropicFailoverLimit" | "anthropicProvenWindowFailoverLimit" | "applyFailoverSnapshot" | "noteRoutedAttemptSend" | "attemptSendDeferred" | "deferPhysicalAttribution" | "commitAdapterAttemptSend" | "createCredentialReplayAttempt" | "credentialReplayHandoff">;
+export type AdapterDispatchTransportState = Pick<ResponsesTransport, "activeAdapter" | "adapter" | "pinAnthropicImageRecovery" | "sameTargetRequest" | "sameTargetParsed" | "sameTargetToken" | "transportToken" | "oauthDispatch" | "triedKeyPoolKeys" | "recoverAutoPausedSelection" | "imageTierBias" | "oauth401ReplayAttempted" | "isOAuth401ReplayProvider" | "sentOAuthSnapshot" | "refreshResolvedOAuthSelection" | "replayOAuthCredentialSnapshot" | "invalidateSameTargetRequest" | "resolveSelectionAdapter" | "resolveCopilotSelection" | "copilotRefusalResponse" | "anthropicInstance" | "currentAnthropicRouteDecision" | "anthropicRouteDecision" | "anthropicPoolAccountId" | "anthropicPoolFailovers" | "triedAnthropicAccountIds" | "anthropicSessionKey" | "commitResolvedOAuthSelection" | "genericFailoverAccountId" | "genericFailovers" | "genericFailoverLimit" | "anthropicFailoverLimit" | "anthropicProvenWindowFailoverLimit" | "applyFailoverSnapshot" | "noteRoutedAttemptSend" | "deferPhysicalAttribution" | "commitAdapterAttemptSend" | "createCredentialReplayAttempt" | "credentialReplayHandoff">;
 
 export type AdapterDispatchSendBudgetState = Pick<ResponsesSendBudget, "adapterSendBudget" | "adapterDispatchBudget" | "noteAdapterPhysicalSend" | "noteAdapterRecoveryWithheld" | "imageRecoverySendReporter" | "remainingTransientSendBudget" | "transientSendReporter" | "recoverySendAllowance" | "recoveryClassFor" | "sendBudgetExhausted" | "reserveCredentialHop" | "pendingHopPermit" | "workflowRootId" | "claimAmbiguousResend" | "sendsUsed" | "targetSendsUsed" | "compactHandoffSendCeiling" | "initialSendAllowance" | "noteInitialDispatch">;
 
@@ -78,10 +78,6 @@ export async function buildInitialAdapterRequest(
     });
     ctx.responseEffects.refreshRequestToolAliases(initialRequest);
     recordSessionInspectorAdapterRequest(logCtx, parsed, initialRequest, route.providerName, activeAdapter.name);
-    if (!handoffReplay && !activeAdapter.fetchResponse) {
-      recordAdapterReasoning(logCtx, initialRequest);
-      recordAdapterTier(logCtx, initialRequest);
-    }
     const inputTokenEstimate = typeof initialRequest.usageLog?.inputTokens === "number" ? initialRequest.usageLog.inputTokens : undefined;
     if (!handoffReplay && inputTokenEstimate !== undefined) logCtx.usageLogInputTokens = inputTokenEstimate;
     return { request: initialRequest, inputTokenEstimate };
@@ -110,10 +106,6 @@ export async function buildRetryAdapterRequest(
         providerName: route.providerName, translatorBudget, abortSignal: ctx.upstream.signal,
         ...(transportState.imageTierBias > 0 ? { imageTierBias: transportState.imageTierBias } : {}),
       });
-      if (!replay && !transportState.activeAdapter.fetchResponse) {
-        recordAdapterReasoning(logCtx, retryRequest);
-        recordAdapterTier(logCtx, retryRequest);
-      }
     } catch (err) {
       return { failed: onBuildError(err, preserveFailureResponse, recovery) };
     }
@@ -191,7 +183,6 @@ export async function dispatchInitialGenericAdapter(
   ctx: AdapterSendContext,
   args: {
     builtInitialRequest: AdapterRequest;
-    inputTokenEstimate: number | undefined;
     handoffReplay: AdapterDispatchTransportState["credentialReplayHandoff"];
     initialRecovery: AttemptRecoveryKind | undefined;
     autoPauseEnabled: boolean;
@@ -201,7 +192,7 @@ export async function dispatchInitialGenericAdapter(
   const { config, logCtx, options } = ctx.requestContext;
   const { parsed, route } = ctx.requestState;
   const { transportState, sendBudgetState, upstream } = ctx;
-  const { builtInitialRequest, inputTokenEstimate, handoffReplay, initialRecovery, autoPauseEnabled, imageRecovery } = args;
+  const { builtInitialRequest, handoffReplay, initialRecovery, autoPauseEnabled, imageRecovery } = args;
   const transientPolicy = transientRetryPolicyFor(route.provider);
   const resetPolicy = resetReplayPolicyFor(route.provider);
   let handoffPermit: ResponsesSendBudget["pendingHopPermit"];
@@ -243,12 +234,11 @@ export async function dispatchInitialGenericAdapter(
             if (!compactPrepaid.use()) throw new SendBudgetExhaustedError(errorDestinationLabel(builtInitialRequest.url));
             compactPrepaidUsed = true;
           }
-          if (!handoffReplay) transportState.noteRoutedAttemptSend(inputTokenEstimate, recovery ?? initialRecovery);
           return fetchWithHeaderTimeout(builtInitialRequest.url,
             applyUpstreamRecoveryInit({ method: builtInitialRequest.method, headers: builtInitialRequest.headers, body: builtInitialRequest.body }, recovery),
             upstream.signal, ctx.sendConnectMs(), parsed.stream,
             providerFetch(route.provider, options.codexWsRuntimeIdentity, {
-              dispatchOverride: transportState.oauthDispatch(builtInitialRequest, parsed, "adapter", Boolean(handoffReplay)),
+              dispatchOverride: transportState.oauthDispatch(builtInitialRequest, parsed, "adapter", true),
               providerName: route.providerName, modelId: route.modelId, onWireSend: ctx.observeDispatch(builtInitialRequest),
               onPhysicalDispatch: () => {
                 if (deferredInitial && !deferredInitial.beforeDispatch()) {
@@ -262,7 +252,8 @@ export async function dispatchInitialGenericAdapter(
                   sendBudgetState.noteInitialDispatch(compactPrepaid && !compactPrepaidUsed ? compactPrepaid : undefined);
                   compactPrepaidUsed = true;
                 }
-                handoffReplay?.(builtInitialRequest, transportState.activeAdapter.name, recovery);
+                if (handoffReplay) handoffReplay(builtInitialRequest, transportState.activeAdapter.name, recovery);
+                else transportState.commitAdapterAttemptSend(builtInitialRequest, transportState.activeAdapter.name, recovery ?? initialRecovery);
               },
               beforeDispatch: ctx.dispatchGuard(),
             }));
@@ -290,7 +281,6 @@ export async function dispatchRetryGenericAdapter(
   ctx: AdapterSendContext,
   args: {
     retryRequest: AdapterRequest;
-    retryEstimate: number | undefined;
     recovery: AttemptRecoveryKind;
     replay: CredentialReplay | undefined;
     onDispatch?: () => void;
@@ -303,7 +293,7 @@ export async function dispatchRetryGenericAdapter(
   const { logCtx, options } = ctx.requestContext;
   const { parsed, route } = ctx.requestState;
   const { transportState, sendBudgetState, upstream } = ctx;
-  const { retryRequest, retryEstimate, recovery, replay, onDispatch, preserveFailureResponse, queuedScopeRefusal } = args;
+  const { retryRequest, recovery, replay, onDispatch, preserveFailureResponse, queuedScopeRefusal } = args;
   const refetchTransientPolicy = transientRetryPolicyFor(route.provider);
   const refetchWithPolicy = (route.provider.adapter === "google" || refetchTransientPolicy) ? fetchWithTransientRetry : fetchWithResetRetry;
   const helperCountsSends = ctx.genericRefetchCountsSends();
@@ -323,18 +313,15 @@ export async function dispatchRetryGenericAdapter(
   const refetchReporter = refetchAllowance ? sendBudgetState.transientSendReporter(refetchAllowance.permit) : undefined;
   const deferredRefetch = refetchReporter && (queuedScopeRefusal || shouldDeferGenericSend(retryRequest, route, ctx.billingPoolRequest) || options.comboAttempt)
     ? deferPhysicalSendReporter(refetchReporter) : undefined;
-  const pendingKeyMetadata = !replay && deferredRefetch && transportState.attemptSendDeferred();
   try {
     const response = await refetchWithPolicy(
       recoveryKind => {
         sendBudgetState.adapterSendBudget?.startRequest?.(responsesSpendTarget(logCtx, route.providerName));
-        if (pendingKeyMetadata) transportState.noteRoutedAttemptSend(retryEstimate, recoveryKind ?? recovery);
         const confirmDispatch = () => {
           if (refetchAllowance?.permit && !refetchPermitUsed && (!onDispatch || refetchAllowance.permit !== prepaid)) {
             if (!refetchAllowance.permit.use()) throw new SendBudgetExhaustedError(errorDestinationLabel(retryRequest.url));
             refetchPermitUsed = true;
           }
-          if (!replay && !pendingKeyMetadata) transportState.noteRoutedAttemptSend(retryEstimate, recoveryKind ?? recovery);
           if (!dispatchConfirmed) { onDispatch?.(); dispatchConfirmed = true; }
           if (preserveFailureResponse) args.onReplacementAdmitted();
           if (!refetchAllowance) args.chargeFastDowngradeWorkflowSend();
@@ -344,14 +331,15 @@ export async function dispatchRetryGenericAdapter(
           applyUpstreamRecoveryInit({ method: retryRequest.method, headers: retryRequest.headers, body: retryRequest.body }, recoveryKind),
           upstream.signal, ctx.sendConnectMs(), parsed.stream,
           providerFetch(route.provider, options.codexWsRuntimeIdentity, {
-            dispatchOverride: transportState.oauthDispatch(retryRequest, parsed, "adapter", Boolean(replay)),
+            dispatchOverride: transportState.oauthDispatch(retryRequest, parsed, "adapter", true),
             onWireSend: ctx.observeDispatch(retryRequest),
             onPhysicalDispatch: () => {
               if (replay) upstream.signal.throwIfAborted();
               if (deferredRefetch && !deferredRefetch.beforeDispatch()) throw new SendBudgetExhaustedError(errorDestinationLabel(retryRequest.url));
               if (queuedScopeRefusal) args.onReplacementAdmitted();
               if (deferredRefetch || replay) confirmDispatch();
-              replay?.(retryRequest, transportState.activeAdapter.name, recoveryKind);
+              if (replay) replay(retryRequest, transportState.activeAdapter.name, recoveryKind);
+              else transportState.commitAdapterAttemptSend(retryRequest, transportState.activeAdapter.name, recoveryKind ?? recovery);
             },
             providerName: route.providerName, modelId: route.modelId, beforeDispatch: ctx.dispatchGuard(),
           }));

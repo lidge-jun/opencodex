@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, jest, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { pathToFileURL } from "node:url";
+import { repoPath } from "../helpers/repo-root";
 import { join } from "node:path";
 import { capturePoolQuotaWriter, readCodexAccountRecord, saveCodexAccountCredential } from "../../src/codex/account-store";
-import { applyAccountQuotaFromUpstreamHeaders, clearAccountQuota, flushQuotaObservationsForTests, getAccountQuota, getAccountQuotaHistory, hasCurrentMainShortWindowAbsence, hasCurrentPoolShortWindowAbsence, parseUsageQuota, peekAccountQuotaHistory, poolQuotaRefreshObservedAt, poolWhamPolicyObservation, setAccountQuotaFromParsed, settleQuotaPersistenceForTests } from "../../src/codex/quota";
+import { applyAccountQuotaFromUpstreamHeaders, clearAccountQuota, flushQuotaObservationsForTests, getAccountQuota, getAccountQuotaHistory, hasCurrentMainShortWindowAbsence, hasCurrentPoolShortWindowAbsence, parseUsageQuota, peekAccountQuotaHistory, poolQuotaRefreshObservedAt, poolWhamPolicyObservation, recentPoolActivationSamples, setAccountQuotaFromParsed, settleQuotaPersistenceForTests } from "../../src/codex/quota";
 import type { WhamUsageResponse } from "../../src/codex/quota-types";
 import { codexQuotaHasFreshUsage } from "../../src/codex/quota-observation-freshness";
 import { flushConfigDirHardeningForTests } from "../../src/config/paths";
@@ -255,6 +257,80 @@ describe("Codex quota snapshot persistence", () => {
     expect(existsSync(join(oldHome, FILE))).toBe(false);
     advance(1);
     expect(snapshot()).toEqual({ "new-account": expect.objectContaining({ weeklyPercent: 15 }) });
+  });
+
+  function legacyHistory() {
+    const now = Date.now();
+    const samples = Array.from({ length: 200 }, (_, index) => ({
+      observedAt: now - 200 + index, source: "wham", credentialGeneration: 1,
+      windows: [{ family: "account", window: "weekly", usedPercent: index % 100 }],
+    }));
+    const accounts = Object.fromEntries(Array.from({ length: 8 }, (_, index) => [
+      `pool-${index}`, { identity: crypto.randomUUID(), samples },
+    ]));
+    return { accounts, samples };
+  }
+
+  test.each(["before", "after"])("restart reads the last complete v1 quota snapshot on exit %s rename", phase => {
+    const path = join(home, FILE);
+    const { accounts, samples } = legacyHistory();
+    const quotas = { "pool-0": { weeklyPercent: 10, updatedAt: Date.now() } };
+    writeFileSync(path, JSON.stringify({ version: 1, quotas, history: { version: 1, accounts } }));
+    const module = pathToFileURL(repoPath("src/codex/quota.ts")).href;
+    const child = Bun.spawnSync([process.execPath, "--eval", `
+      import { mock } from "bun:test";
+      import * as fs from "node:fs";
+      const real = { ...fs };
+      mock.module("node:fs", () => ({ ...real, renameSync(from, to) {
+        if (!String(to).endsWith(${JSON.stringify(FILE)})) return real.renameSync(from, to);
+        if (${JSON.stringify(phase)} === "before") process.exit(71);
+        real.renameSync(from, to);
+        process.exit(72);
+      }}));
+      const { setAccountQuotaFromParsed, settleQuotaPersistenceForTests } = await import(${JSON.stringify(module)});
+      setAccountQuotaFromParsed("pool-0", { weeklyPercent: 80 });
+      await Bun.sleep(400);
+      await settleQuotaPersistenceForTests();
+    `], { env: { ...process.env, OPENCODEX_HOME: home }, timeout: 10_000 });
+    expect(child.exitCode).toBe(phase === "before" ? 71 : 72);
+    expect(getAccountQuota("pool-0")?.weeklyPercent).toBe(phase === "before" ? 10 : 80);
+    expect(JSON.parse(readFileSync(path, "utf8")).history).toEqual({ version: 1, accounts });
+    expect(recentPoolActivationSamples("pool-0", accounts["pool-0"].identity)).toEqual(samples.slice(-2));
+    expect(recentPoolActivationSamples("pool-0", accounts["pool-1"].identity)).toEqual([]);
+  });
+
+  test("large legacy history survives current-only updates, removal and a fresh hydration", async () => {
+    const path = join(home, FILE);
+    const { accounts, samples } = legacyHistory();
+    writeFileSync(path, JSON.stringify({ version: 1, quotas: {}, history: { version: 1, accounts } }));
+    let historyOffset: number | undefined;
+    for (const weeklyPercent of [10, 100, 7]) {
+      setAccountQuotaFromParsed("pool-0", { weeklyPercent });
+      advance(250);
+      await settleQuotaPersistenceForTests();
+      const saved = readFileSync(path, "utf8");
+      const file = JSON.parse(saved);
+      const offset = saved.indexOf(JSON.stringify(file.history));
+      expect(offset).toBeGreaterThan(0);
+      historyOffset ??= offset;
+      expect(offset).toBe(historyOffset);
+      expect(file.version).toBe(1);
+      expect(file.quotas["pool-0"].weeklyPercent).toBe(weeklyPercent);
+      expect(file.history).toEqual({ version: 1, accounts });
+    }
+    clearAccountQuota("pool-1");
+    advance(250);
+    await settleQuotaPersistenceForTests();
+    const persisted = readFileSync(path, "utf8");
+    const retained = { ...accounts };
+    delete retained["pool-1"];
+    expect(JSON.parse(persisted).history.accounts).toEqual(retained);
+    clearAccountQuota();
+    writeFileSync(path, persisted);
+    expect(getAccountQuota("pool-0")?.weeklyPercent).toBe(7);
+    expect(recentPoolActivationSamples("pool-0", accounts["pool-0"].identity)).toEqual(samples.slice(-2));
+    expect(recentPoolActivationSamples("pool-1", accounts["pool-1"].identity)).toEqual([]);
+    expect(recentPoolActivationSamples("pool-0", accounts["pool-1"].identity)).toEqual([]);
   });
 
   test("a failed write remains best-effort and the next update gets a fresh debounce", () => {

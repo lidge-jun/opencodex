@@ -12,9 +12,13 @@
  * already installed by older versions get it too. The wait itself is in start-refusal-pacing.mjs, which the Node
  * launcher shares.
  */
+import { readConfigDiagnostics } from "../config";
 import { atomicWriteFile } from "../config/atomic-write";
 import { getConfigDir } from "../config/paths";
-import { serviceRefusalStateFile, waitBeforeRefusedServiceExit } from "./start-refusal-pacing.mjs";
+import { readRuntimePort } from "../config/process-state";
+import { interfaceAddresses } from "../server/interface-addresses";
+import { isMissingInterfaceAddress } from "../server/proxy-liveness";
+import { SERVICE_REFUSAL_BACKOFF, serviceRefusalStateFile, waitBeforeRefusedServiceExit } from "./start-refusal-pacing.mjs";
 
 export { SERVICE_REFUSAL_BACKOFF, serviceRefusalDelayMs } from "./start-refusal-pacing.mjs";
 
@@ -24,7 +28,15 @@ export function isPacedStartRefusal(error: unknown): error is Error {
   return error instanceof Error && PACED_REFUSAL.test(error.message);
 }
 
+/** The end of startupOwnershipRefusal("address-unavailable"). */
+const ADDRESS_REFUSAL = /\(Check: address-unavailable\)$/;
+
 interface ServiceRefusalBackoffIo {
+  /** The refusal's message; a missing address ends the wait early once it is there. */
+  refusal?: string;
+  /** Test seam for {@link readStartAddresses}. */
+  startAddressesFn?: typeof readStartAddresses;
+  interfaceAddressesFn?: () => string[];
   path?: string;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
@@ -35,6 +47,34 @@ function serviceRefusalStatePath(): string {
   return serviceRefusalStateFile(getConfigDir());
 }
 
+/** The configured and the recorded address, the two a start checks; null when they cannot be read. */
+function readStartAddresses(): (string | undefined)[] | null {
+  const { config, source } = readConfigDiagnostics({ passive: true });
+  return source === "fallback" ? null : [config.hostname, readRuntimePort()?.hostname];
+}
+
+async function sleepUntilAddressIsThere(delayMs: number, io: ServiceRefusalBackoffIo, recorded: boolean): Promise<void> {
+  const sleep = io.sleep ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
+  if (!recorded) return sleep(delayMs);
+  let addresses: (string | undefined)[] | null = null;
+  try { addresses = (io.startAddressesFn ?? readStartAddresses)(); } catch { /* keep the whole wait */ }
+  if (!addresses) return sleep(delayMs);
+  for (let leftMs = delayMs; leftMs > 0; leftMs -= SERVICE_REFUSAL_BACKOFF.firstMs) {
+    await sleep(Math.min(SERVICE_REFUSAL_BACKOFF.firstMs, leftMs));
+    // A missing address in either record would trigger another refusal on the next start.
+    const present = (io.interfaceAddressesFn ?? interfaceAddresses)();
+    if (present.length > 0 && !addresses.some(address => isMissingInterfaceAddress(address, present))) {
+      (io.log ?? console.error)("The proxy's address is on this computer now; exiting so the service manager starts again.");
+      return;
+    }
+  }
+}
+
 export async function waitBeforeServiceRefusalExit(io: ServiceRefusalBackoffIo = {}): Promise<number> {
-  return waitBeforeRefusedServiceExit({ write: atomicWriteFile, ...io, path: io.path ?? serviceRefusalStatePath() });
+  let recorded = false;
+  return waitBeforeRefusedServiceExit({
+    ...io, path: io.path ?? serviceRefusalStatePath(),
+    write: (path, text) => { atomicWriteFile(path, text); recorded = true; },
+    ...(ADDRESS_REFUSAL.test(io.refusal ?? "") ? { sleep: (ms: number) => sleepUntilAddressIsThere(ms, io, recorded) } : {}),
+  });
 }

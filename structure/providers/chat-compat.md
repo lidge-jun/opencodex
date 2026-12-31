@@ -575,7 +575,7 @@ passthrough; native Responses and native Chat retain their existing wire behavio
 formats, the top-level `audio` spelling, developer audio, and system or assistant audio are refused. The final
 adapter checks the original input under the [untranslated-media contract](../adapters/registry.md#untranslated-input-media);
 translated adapters refuse unsupported inputs while native Responses retains the original body. The opposite
-Chat-to-Responses projection still rejects audio/file parts, except user-content inline documents and, for a union combo or a [Codex (App Server) route](codex-app-server.md#native-turn-input-options-and-limits), user-content audio. No audio
+Chat-to-Responses projection still rejects audio/file parts, except user-content inline documents and, for a union combo, a [Codex (App Server) route](codex-app-server.md#native-turn-input-options-and-limits) or a Google route that carries it, user-content audio. No audio
 transport or URL fetch is added, and no client filename, payload, URL or metadata enters errors. Admission
 charges supported audio by decoded size at the conservative 256-bytes-per-token proxy, not an upstream token formula.
 

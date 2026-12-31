@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gentleShellPaths } from "../../src/clients/gentle-shell-path";
-import { piConfigPath } from "../../src/clients/config-export";
+import { piConfigPath } from "../../src/clients/config-export-paths";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
 function fixture(run: (home: string, save: (value: unknown) => void) => void): void {

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { existsSync, linkSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { atomicWriteFileNoFollow } from "../../src/config/atomic-write";
+import { atomicWriteFileNoFollow, createAtomicSnapshotWriter } from "../../src/config/atomic-write";
 import { createTempHome } from "../helpers/temp-home";
 import { repoPath } from "../helpers/repo-root";
 
@@ -149,4 +149,35 @@ test("a filesystem reporting zero inode identity still accepts ordinary private 
     expect(readFileSync(ordinary, "utf8")).toBe("ordinary-save");
     expect(existsSync(exclusive)).toBe(false);
   } finally { home.remove(); }
+});
+
+test("large snapshots replace complete private files across edits, shrink, growth, and interrupted publication", () => {
+  const home = createTempHome("ocx-snapshot-");
+  const writer = createAtomicSnapshotWriter();
+  try {
+    const path = home.path("snapshot.json");
+    const prefix = "a".repeat(160 * 1024);
+    const snapshot = (text: string) => JSON.stringify({ history: prefix + text, quotas: { current: text.length } });
+    for (const text of ["x".repeat(70_000), "é".repeat(17_000), "b".repeat(34_000), "短", "c".repeat(80_000)]) {
+      const expected = snapshot(text);
+      writer.write(path, expected);
+      expect(readFileSync(path, "utf8")).toBe(expected);
+      if (process.platform !== "win32") expect(statSync(path).mode & 0o777).toBe(0o600);
+    }
+    const previous = readFileSync(path, "utf8");
+    const next = snapshot("updated");
+    expect(() => writer.write(path, next, {
+      beforeRename: temp => {
+        expect(readFileSync(temp, "utf8")).toBe(next);
+        expect(readFileSync(path, "utf8")).toBe(previous);
+        throw new Error("stop before publish");
+      },
+    })).toThrow("stop before publish");
+    expect(readFileSync(path, "utf8")).toBe(previous);
+    expect(() => writer.write(path, next, { afterRename: () => { throw new Error("lost receipt"); } })).toThrow();
+    expect(readFileSync(path, "utf8")).toBe(next);
+    writer.write(path, "small");
+    expect(readFileSync(path, "utf8")).toBe("small");
+    expect(readdirSync(home.root).filter(name => name.endsWith(".tmp"))).toEqual([]);
+  } finally { writer.reset(); home.remove(); }
 });

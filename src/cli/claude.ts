@@ -491,7 +491,7 @@ export async function fetchClaudeCodeState(config: OcxConfig, port: number, time
     const token = configuredAdminToken();
     if (token) headers.set("x-opencodex-api-key", token);
     const res = await fetch(`${localManagementOrigin(config, port)}/api/claude-code?view=launch`, {
-      headers,
+      headers, proxy: false,
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!res.ok) return { contextWindows: {} };

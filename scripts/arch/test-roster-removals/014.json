@@ -1,0 +1,9 @@
+{
+  "removals": [
+    {
+      "name": "Anthropic compaction through Responses delivery > an Anthropic provider resolved onto Chat still deletes the compaction tool catalog",
+      "replacedBy": "Anthropic compaction through Responses delivery > routed Chat keeps the ordinary tool catalog but forbids calls while summarizing",
+      "reason": "Routed Chat now preserves the ordinary tool catalog for prefix reuse and disables calls on the summary request."
+    }
+  ]
+}

@@ -261,13 +261,7 @@ export function captureProviderGather(
   const refreshingOAuthAccountId = !observedAuth && authResolver.kind === "refreshing" && provider.authMode === "oauth" && mayResolveModelsOAuth(name, provider)
     ? getAccountSet(name)?.activeAccountId
     : undefined;
-  const resolved = resolveProviderModelDiscovery(name, provider);
-  const discovery = detachedFrozen({
-    ...(resolved.spec ? { spec: resolved.spec } : {}),
-    maxResponseBytes: resolved.maxResponseBytes,
-    maxModels: resolved.maxModels,
-    ...(resolved.skipInvalidRows ? { skipInvalidRows: true as const } : {}),
-  });
+  const discovery = detachedFrozen(resolveProviderModelDiscovery(name, provider));
   const trustedOpenAiApi = captureTrustedOpenAiApiPolicy(name, registryTransportMatch);
   const policy = detachedFrozen({
     provider: name,

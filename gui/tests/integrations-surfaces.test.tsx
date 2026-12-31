@@ -1,71 +1,22 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import type { Window } from "happy-dom";
-import { installDom, type DomHarness } from "./helpers/dom-harness";
-import { act } from "react";
-import type { Root } from "react-dom/client";
+import { act, type ReactNode } from "react";
+import { installDom, type DomHarnessWithHost } from "./helpers/dom-harness";
 
-/**
- * Mounted behavior for the Integrations surfaces.
- *
- * The adapter suite proves the wire contract and stops there, which let three
- * real defects ship green: a switch labelled Disable that sent an apply, a
- * restore control disabled for every row the server would actually have
- * accepted, and refusals that reached the user without the recovery
- * information the server took care to send. Each test here drives the real
- * component against a real fetch mock and asserts what the user sees or what
- * goes out on the wire.
- */
-
-let dom: DomHarness;
-let testWindow: Window;
-let container: HTMLElement;
-let root: Root | null = null;
 type RecordedRequest = { url: string; method: string; body: unknown };
+type PreviewRequest = { clientId: string; operation: "apply" | "overwrite" | "disable" };
 
-let requests: RecordedRequest[] = [];
-/**
- * `useDataSurface` caches by key, and the key includes `apiBase`. Reusing one
- * base across tests replayed the previous test's response, so a fixture change
- * silently had no effect — several of these tests passed against stale data
- * before this counter existed.
- */
+let dom: DomHarnessWithHost;
+let container: HTMLElement;
+let requests: RecordedRequest[];
 let mountCount = 0;
-let apiBase = "";
-
-type JournalRow = {
-  opId: string;
-  clientId: string;
-  kind: string;
-  at: string;
-  configPath: string;
-  snapshot: "none" | "stored" | "expired";
-  undoable: boolean;
-  deletable?: boolean;
-};
-
-let stateResponse: () => Response;
-let advisorResponse: () => Response;
-let journalRows: JournalRow[];
+let apiBase: string;
+let stateResponse: (request: RecordedRequest) => Response;
 let putResponse: (request: RecordedRequest) => Response;
-let codexRoutingResponse: () => Response;
-let codexDesiredEnabled = true;
-let deleteResponse: () => Response;
-let recoverResponse: () => Response;
-let previewResponse: (body: Record<string, unknown>, signal?: AbortSignal | null) => Response | Promise<Response>;
-/**
- * The overview also reads Codex routing, API keys, Claude Code, Claude Desktop
- * and the Grok fence. Default answers keep every existing test's card grid
- * shaped the way it was written; flipping this makes all five fail so the
- * unknown path can be driven.
- */
-let failExtraSources = false;
-let lazycodexRoles: Record<string, unknown>;
+let orcaRoute: (request: RecordedRequest) => Response | Promise<Response>;
+let previewResponse: (body: PreviewRequest, signal?: AbortSignal | null) => Response | Promise<Response>;
 
 function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "content-type": "application/json" },
-  });
+  return Response.json(body, { status });
 }
 
 function status(overrides: Record<string, unknown> = {}) {
@@ -80,10 +31,6 @@ function status(overrides: Record<string, unknown> = {}) {
   };
 }
 
-function asideStatus(overrides: Record<string, unknown> = {}) {
-  return status({ clientId: "aside", configPath: "/tmp/aside/profiles.json", ...overrides });
-}
-
 function previewPlan(operation: "apply" | "overwrite" | "disable" | "restore", overrides: Record<string, unknown> = {}) {
   return {
     version: 1,
@@ -91,9 +38,10 @@ function previewPlan(operation: "apply" | "overwrite" | "disable" | "restore", o
     operation,
     state: operation === "apply" ? "absent" : "current",
     foreignEdit: "none",
-    changes: operation === "disable"
-      ? [{ kind: "remove", path: "providers.opencodex" }, { kind: "snapshot", path: "$snapshot" }, { kind: "ownership", path: "$ownership" }, { kind: "journal", path: "$journal" }]
-      : [{ kind: "replace", path: "providers.opencodex" }, { kind: "snapshot", path: "$snapshot" }, { kind: "ownership", path: "$ownership" }, { kind: "journal", path: "$journal" }],
+    changes: [
+      { kind: operation === "disable" ? "remove" : "replace", path: "providers.opencodex" },
+      { kind: "snapshot", path: "$snapshot" }, { kind: "ownership", path: "$ownership" }, { kind: "journal", path: "$journal" },
+    ],
     fingerprint: `p1:${({ apply: "1", overwrite: "2", disable: "3", restore: "4" } as const)[operation].repeat(32)}`,
     canApply: true,
     willChange: true,
@@ -103,174 +51,67 @@ function previewPlan(operation: "apply" | "overwrite" | "disable" | "restore", o
 
 beforeEach(() => {
   dom = installDom({ url: "http://localhost/#integrations/hermes", navigatorLanguage: "en-US", windowGlobals: ["sessionStorage"], saveGlobals: ["fetch", "confirm"], createHost: true });
-  testWindow = dom.window;
   container = dom.host;
   requests = [];
-  journalRows = [];
-  mountCount += 1;
-  apiBase = `http://ocx-test-${mountCount}.invalid`;
+  // Each mount needs a separate useDataSurface cache.
+  apiBase = `http://ocx-test-${++mountCount}.invalid`;
   stateResponse = () => json(status());
-  advisorResponse = () => json(null, 404);
+  orcaRoute = () => json({}, 404);
   putResponse = () => json({ ok: true, clientId: "hermes", changed: true, state: "absent", message: "disabled" });
-  codexRoutingResponse = () => json({ routingInjected: false, status: "native", recommendedCommand: null });
-  codexDesiredEnabled = true;
-  deleteResponse = () => json({ ok: true, clientId: "hermes", opId: "op-old", snapshotRemoved: true });
-  recoverResponse = () => json({ ok: true, clientId: "hermes", changed: true, message: "settled" });
-  previewResponse = body => {
-    const clientId = body.clientId ?? "hermes";
-    return json(previewPlan((body.operation as "apply" | "overwrite" | "disable") ?? "apply", {
-      clientId,
-      ...(clientId === "pi" ? { fingerprint: `p1:${"5".repeat(32)}` } : {}),
-    }));
-  };
-  failExtraSources = false;
-  lazycodexRoles = { lazycodex: { detected: false }, omoJsonc: null, roles: [] };
-  const mockFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  previewResponse = body => json(previewPlan(body.operation, { clientId: body.clientId }));
+  dom.setFetch((async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input instanceof Request ? input.url : input);
     const method = (init?.method ?? "GET").toUpperCase();
-    const request = {
-      url,
-      method,
-      body: init?.body ? JSON.parse(String(init.body)) : undefined,
-    };
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    const request = { url, method, body };
     requests.push(request);
-    if (url.endsWith("/api/advisor/settings")) return advisorResponse();
-    if (url.endsWith("/api/client-integrations/recover")) return recoverResponse();
-    if (url.endsWith("/api/client-integrations/restore/preview")) return json(previewPlan("restore"));
-    if (url.endsWith("/api/client-integrations/preview")) {
-      const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : {};
-      return previewResponse(body, init?.signal);
-    }
-    if (url.includes("/journal") && method === "DELETE") return deleteResponse();
-    if (url.includes("/journal")) return json({ operations: journalRows });
-    if (url.includes("/api/startup-health")) {
-      return failExtraSources
-        ? json({ error: "nope" }, 500)
-        : codexRoutingResponse();
-    }
-    if (url.includes("/api/keys")) {
-      return failExtraSources ? json({ error: "nope" }, 500) : json({ keys: [] });
-    }
-    if (url.includes("/api/claude-desktop/status")) {
-      return failExtraSources
-        ? json({ error: "nope" }, 500)
-        : json({ desiredEnabled: true, installed: true, observedKind: "standard", applied: false, stale: false, activeProfile: null, appliedAt: null });
-    }
-    if (method === "PUT" && url.endsWith("/api/native-integrations/codex")) {
-      const body = init?.body ? JSON.parse(String(init.body)) as { enabled?: unknown } : {};
-      codexDesiredEnabled = body.enabled === true;
-      codexRoutingResponse = () => json({
-        routingInjected: codexDesiredEnabled,
-        status: "native",
-        recommendedCommand: null,
-      });
-      return json({
-        ok: true,
-        clientId: "codex",
-        changed: true,
-        state: codexDesiredEnabled ? "current" : "absent",
-        message: codexDesiredEnabled ? "enabled" : "disabled",
-        desiredEnabled: codexDesiredEnabled,
-      });
-    }
-    if (method === "GET" && url.includes("/api/native-integrations")) {
-      return failExtraSources
-        ? json({ error: "nope" }, 500)
-        : json({ clients: [{
-          clientId: "codex",
-          state: codexDesiredEnabled ? "current" : "absent",
-          installed: true,
-          configPath: "/tmp/codex/config.toml",
-          desiredEnabled: codexDesiredEnabled,
-          disableBlocked: null,
-        }, {
-          clientId: "claude-desktop",
-          state: "absent",
-          installed: true,
-          configPath: "/tmp/desktop",
-          desiredEnabled: true,
-          disableBlocked: null,
-        }] });
-    }
-    if (url.includes("/api/claude-code")) {
-      return failExtraSources ? json({ error: "nope" }, 500) : json({ enabled: false });
-    }
-    if (url.includes("/api/grok")) {
-      return failExtraSources ? json({ error: "nope" }, 500) : json({ present: false, models: [] });
-    }
-    if (url.endsWith("/api/codex-agent-roles")) return json(lazycodexRoles);
-    if (url.endsWith("/api/subagent-models")) return json({ available: ["gpt-5.6-sol"] });
+    if (url.endsWith("/api/orca/route")) return orcaRoute(request);
+    if (url.endsWith("/api/client-integrations/preview")) return previewResponse(body, init?.signal);
     if (method === "PUT") return putResponse(request);
-    if (url.includes("/restore")) return json({ ok: true, clientId: "hermes", changed: true, state: "current", message: "restored" });
-    return stateResponse();
-  }) as typeof fetch;
-  dom.setFetch(mockFetch as typeof fetch);
-  Object.defineProperty(testWindow, "fetch", { configurable: true, value: mockFetch });
+    if (url.includes("/journal")) return json({ operations: [] });
+    if (url.includes("/api/startup-health")) return json({ routingInjected: false, status: "native", recommendedCommand: null });
+    if (url.includes("/api/keys")) return json({ keys: [] });
+    if (url.includes("/api/claude-desktop/status")) {
+      return json({ desiredEnabled: true, installed: true, observedKind: "standard", applied: false, stale: false, activeProfile: null, appliedAt: null });
+    }
+    if (url.includes("/api/native-integrations")) {
+      const defaults = { installed: true, desiredEnabled: true, disableBlocked: null };
+      return json({ clients: [
+        { ...defaults, clientId: "codex", state: "current", configPath: "/tmp/codex/config.toml" },
+        { ...defaults, clientId: "claude-desktop", state: "absent", configPath: "/tmp/desktop" },
+      ] });
+    }
+    if (url.includes("/api/claude-code")) return json({ enabled: false });
+    if (url.includes("/api/grok")) return json({ present: false, models: [] });
+    return stateResponse(request);
+  }) as typeof fetch, true);
 });
 
-afterEach(async () => {
-  await dom.teardown(root);
-  root = null;
-});
+afterEach(() => dom.teardown());
 
-async function mountClient(
-  active = true,
-  client: "hermes" | "dsh" | "kilo" | "droid" | "qoder" | "gemini-cli" = "hermes",
-): Promise<void> {
-  const [{ createRoot }, { LanguageProvider }, { default: FileIntegrationPage }] = await Promise.all([
-    import("react-dom/client"),
-    import("../src/i18n/provider"),
-    import("../src/pages/integrations/FileIntegrationPage"),
-  ]);
-  await act(async () => {
-    root = createRoot(container);
-    root.render(
-      <LanguageProvider>
-        <FileIntegrationPage apiBase={apiBase} client={client} active={active} />
-      </LanguageProvider>,
-    );
-  });
-  await act(async () => { await new Promise<void>(resolve => testWindow.setTimeout(resolve, 30)); });
+async function render(page: ReactNode) {
+  const { LanguageProvider } = await import("../src/i18n/provider");
+  await dom.mount(<LanguageProvider>{page}</LanguageProvider>);
 }
 
-function buttons(): HTMLButtonElement[] {
-  return Array.from(container.querySelectorAll("button")) as unknown as HTMLButtonElement[];
+async function mountClient() {
+  const { default: FileIntegrationPage } = await import("../src/pages/integrations/FileIntegrationPage");
+  await render(<FileIntegrationPage apiBase={apiBase} client="hermes" active />);
+  await settle();
 }
 
-/**
- * The switch belonging to ONE card.
- *
- * `buttons()[0]` used to be the file client's switch because it was the only
- * card with one. The Codex card now renders too, so "the first switch" is
- * whichever card sorts first — a fact about layout, not about the client under
- * test.
- */
-function switchFor(clientId: string): HTMLButtonElement | undefined {
-  const card = container.querySelector(`[data-client="${clientId}"]`);
-  if (!card) return undefined;
-  return Array.from(card.querySelectorAll("button")).find(
-    button => (button as HTMLButtonElement).className.includes("switch"),
-  ) as HTMLButtonElement | undefined;
+function settle() {
+  return act(async () => { await dom.window.happyDOM.waitUntilComplete(); });
 }
 
-function buttonByText(text: string): HTMLButtonElement | undefined {
-  return buttons().find(button => (button.textContent ?? "").trim() === text);
+function switchIn(view: HTMLElement) {
+  return view.querySelector<HTMLButtonElement>('[role="switch"]');
 }
 
-function toggleSwitch(): HTMLButtonElement {
-  const found = buttons().find(button => button.className.includes("switch"));
-  if (!found) throw new Error("integration switch not found");
-  return found;
-}
-
-async function confirmDialog(label: string): Promise<void> {
-  await act(async () => { await new Promise<void>(resolve => testWindow.setTimeout(resolve, 0)); });
-  const dialog = container.querySelector("dialog[open]")!;
-  const confirm = Array.from(dialog.querySelectorAll("button")).find(
-    button => (button.textContent ?? "").trim() === label,
-  ) as HTMLButtonElement;
-  await act(async () => { confirm.click(); });
-  await act(async () => { await new Promise<void>(resolve => testWindow.setTimeout(resolve, 0)); });
+function buttonByText(text: string, view: ParentNode = container) {
+  const button = [...view.querySelectorAll("button")].find(item => item.textContent?.trim() === text);
+  if (!button) throw new Error(`Missing button: ${text}`);
+  return button;
 }
 
 test("a hostile preview fails closed without leaking payload data into the page", async () => {
@@ -282,8 +123,8 @@ test("a hostile preview fails closed without leaking payload data into the page"
     message: canary,
   });
   await mountClient();
-  await act(async () => { toggleSwitch().click(); });
-  await act(async () => { await new Promise<void>(resolve => testWindow.setTimeout(resolve, 20)); });
+  await act(async () => { switchIn(container)!.click(); });
+  await settle();
 
   expect(container.textContent).toContain("The change plan could not be loaded. Nothing was changed.");
   expect(container.textContent).not.toContain(canary);
@@ -299,9 +140,9 @@ test("closing a loading preview aborts it and fences a late response", async () 
     return new Promise<Response>(resolve => { resolvePreview = resolve; });
   };
   await mountClient();
-  await act(async () => { toggleSwitch().click(); });
+  await act(async () => { switchIn(container)!.click(); });
   const dialog = container.querySelector("dialog[open]")!;
-  const close = Array.from(dialog.querySelectorAll("button")).find(button => button.textContent?.trim() === "Close") as HTMLButtonElement;
+  const close = buttonByText("Close", dialog);
   expect(close.disabled).toBe(false);
   await act(async () => { close.click(); });
   expect(previewSignal?.aborted).toBe(true);
@@ -309,7 +150,7 @@ test("closing a loading preview aborts it and fences a late response", async () 
 
   await act(async () => {
     resolvePreview!(json(previewPlan("apply")));
-    await new Promise<void>(resolve => testWindow.setTimeout(resolve, 0));
+    await dom.window.happyDOM.waitUntilComplete();
   });
   expect(container.querySelector("dialog[open]")).toBeNull();
   expect(container.textContent).not.toContain("Server change plan");
@@ -319,7 +160,7 @@ test("the overwrite button mutates nothing until the dialog is confirmed", async
   stateResponse = () => json(status({ state: "conflict", reason: "unowned-key" }));
   await mountClient();
 
-  await act(async () => { buttonByText("Replace")!.click(); });
+  await act(async () => { buttonByText("Replace").click(); });
   // Opening the dialog is not the operation.
   expect(requests.some(request => request.method === "PUT")).toBe(false);
 
@@ -329,31 +170,104 @@ test("the overwrite button mutates nothing until the dialog is confirmed", async
   expect(dialog.textContent).toContain("/tmp/home/.hermes/config.yaml");
   expect(dialog.textContent).toContain("rollback list");
 
-  const confirm = Array.from(dialog.querySelectorAll("button")).find(
-    button => (button.textContent ?? "").trim() === "Replace",
-  ) as HTMLButtonElement;
+  const confirm = buttonByText("Replace", dialog);
   await act(async () => { confirm.click(); });
 
   const put = requests.find(request => request.method === "PUT");
   expect(put?.body).toEqual({ enabled: true, overwriteConflict: true, operation: "overwrite", planFingerprint: previewPlan("overwrite").fingerprint });
 });
 
-async function mountOverview(): Promise<void> {
-  const [{ createRoot }, { LanguageProvider }, { default: IntegrationsOverview }] = await Promise.all([
-    import("react-dom/client"),
-    import("../src/i18n/provider"),
-    import("../src/pages/integrations/IntegrationsOverview"),
-  ]);
-  await act(async () => {
-    root = createRoot(container);
-    root.render(
-      <LanguageProvider>
-        <IntegrationsOverview apiBase={apiBase} active />
-      </LanguageProvider>,
-    );
-  });
-  await act(async () => { await new Promise<void>(resolve => testWindow.setTimeout(resolve, 30)); });
+async function mountOverview() {
+  const { default: IntegrationsOverview } = await import("../src/pages/integrations/IntegrationsOverview");
+  await render(<IntegrationsOverview apiBase={apiBase} active />);
+  await settle();
 }
+
+async function mountOrca() {
+  dom.window.history.replaceState(null, "", "#integrations");
+  stateResponse = () => json({ clients: [] });
+  const { default: Integrations } = await import("../src/pages/Integrations");
+  await render(<Integrations apiBase={apiBase} />);
+  return container.querySelector<HTMLElement>('[data-client="orca"]')!;
+}
+
+async function openOrcaTab(card: HTMLElement) {
+  await act(async () => {
+    buttonByText("Orca", card).click();
+    await dom.window.happyDOM.waitUntilComplete();
+  });
+  return container.querySelector<HTMLElement>("#integrations-panel-orca")!;
+}
+
+function expectSharedOrcaSettings(card: HTMLElement) {
+  expect(card.textContent).toContain("Shares Codex settings");
+  expect(card.querySelector('[role="alert"], [role="switch"]')).toBeNull();
+  expect(card.textContent).not.toContain("Retry");
+  expect(card.textContent).not.toContain("Launch Orca");
+}
+
+test("Orca waits for an older server's 404 before reporting shared Codex settings", async () => {
+  const read = Promise.withResolvers<Response>();
+  orcaRoute = () => read.promise;
+  const card = await mountOrca();
+  expect(card.textContent).toContain("Checking…");
+  expect(card.textContent).not.toContain("Shares Codex settings");
+  expect(switchIn(card)).toBeNull();
+  await act(async () => read.resolve(json({}, 404)));
+  expectSharedOrcaSettings(card);
+});
+
+test("Orca shares Codex settings when the server explicitly reports an unsupported launcher", async () => {
+  orcaRoute = () => json({ supported: false });
+  expectSharedOrcaSettings(await mountOrca());
+});
+
+test("Orca retries failed reads in both views without launching or writing cached settings", async () => {
+  orcaRoute = () => json({}, 503);
+  async function retry(view: HTMLElement, enabled: boolean) {
+    expect(view.querySelector('[role="alert"]')?.textContent).toContain("Couldn’t confirm the Orca settings");
+    expect(switchIn(view)).toBeNull();
+    expect(view.textContent).not.toContain("Shares Codex settings");
+    expect(view.textContent).not.toContain("Launch Orca");
+    orcaRoute = () => json({ supported: true, enabled });
+    await act(async () => buttonByText("Retry", view).click());
+    expect(view.querySelector('[role="alert"]')).toBeNull();
+    expect(switchIn(view)?.getAttribute("aria-checked")).toBe(String(enabled));
+  }
+  const card = await mountOrca();
+  await retry(card, false);
+  orcaRoute = () => json({ supported: true, enabled: "invalid" });
+  await retry(await openOrcaTab(card), true);
+  expect(requests.filter(r => r.method !== "GET")).toEqual([]);
+});
+
+test("a late Orca overview reply cannot replace the newer preference saved in the tab", async () => {
+  const initialRead = Promise.withResolvers<Response>();
+  orcaRoute = () => initialRead.promise;
+  const card = await mountOrca();
+  expect(switchIn(card)).toBeNull();
+  const first = Promise.withResolvers<Response>();
+  let enabled = false;
+  orcaRoute = request => {
+    if (request.method === "PUT") {
+      enabled = (request.body as { enabled: boolean }).enabled;
+      if (enabled) return first.promise;
+    }
+    return json({ supported: true, enabled });
+  };
+  await act(async () => initialRead.resolve(json({ supported: true, enabled })));
+  await act(async () => switchIn(card)!.click());
+  const panel = await openOrcaTab(card);
+  const toggle = switchIn(panel)!;
+  expect(toggle.getAttribute("aria-checked")).toBe("true");
+  await act(async () => toggle.click());
+  expect(toggle.getAttribute("aria-checked")).toBe("false");
+  const beforeReply = requests.length;
+  await act(async () => first.resolve(json({ supported: true, enabled: true })));
+  expect(requests.slice(beforeReply).some(r => r.method === "GET" && r.url.endsWith("/api/orca/route"))).toBe(true);
+  expect(toggle.getAttribute("aria-checked")).toBe("false");
+  expect(requests.filter(r => r.method === "PUT").map(r => r.body)).toEqual([{ enabled: true }, { enabled: false }]);
+});
 
 test("bulk confirmation is disabled when every planned target is refused", async () => {
   stateResponse = () => json({ clients: [status()] });
@@ -365,10 +279,10 @@ test("bulk confirmation is disabled when every planned target is refused", async
     refusalReason: "unsafe",
   }));
   await mountOverview();
-  await act(async () => { buttonByText("Disable all…")!.click(); });
-  await act(async () => { await new Promise<void>(resolve => testWindow.setTimeout(resolve, 30)); });
+  await act(async () => { buttonByText("Disable all…").click(); });
+  await settle();
 
-  expect(buttonByText("Disable all")?.disabled).toBe(true);
+  expect(buttonByText("Disable all").disabled).toBe(true);
   expect(requests.filter(request => request.method === "PUT")).toHaveLength(0);
 });
 
@@ -398,10 +312,10 @@ test("bulk stale plans require reconfirmation without repeating completed disabl
   };
 
   await mountOverview();
-  await act(async () => { buttonByText("Disable all…")!.click(); });
-  await act(async () => { await new Promise<void>(resolve => testWindow.setTimeout(resolve, 30)); });
-  await act(async () => { buttonByText("Disable all")!.click(); });
-  await act(async () => { await new Promise<void>(resolve => testWindow.setTimeout(resolve, 40)); });
+  await act(async () => { buttonByText("Disable all…").click(); });
+  await settle();
+  await act(async () => { buttonByText("Disable all").click(); });
+  await settle();
 
   expect(container.textContent).toContain("Review the updated plan");
   expect(requests.filter(request => request.method === "PUT" && request.url.endsWith("/hermes"))).toHaveLength(1);
@@ -409,18 +323,14 @@ test("bulk stale plans require reconfirmation without repeating completed disabl
   expect(requests.filter(request => request.method === "PUT" && request.url.endsWith("/dsh"))).toHaveLength(0);
 
   const staleDialog = container.querySelector("dialog")!;
-  const reconfirm = Array.from(staleDialog.querySelectorAll("button")).find(
-    button => (button.textContent ?? "").trim() === "Disable all",
-  ) as HTMLButtonElement;
-  const close = Array.from(staleDialog.querySelectorAll("button")).find(
-    button => (button.textContent ?? "").trim() === "Close",
-  ) as HTMLButtonElement;
+  const reconfirm = buttonByText("Disable all", staleDialog);
+  const close = buttonByText("Close", staleDialog);
   expect(staleDialog.getAttribute("aria-busy")).toBe("false");
   expect(reconfirm.disabled).toBe(false);
   expect(close.disabled).toBe(false);
 
   await act(async () => { reconfirm.click(); });
-  await act(async () => { await new Promise<void>(resolve => testWindow.setTimeout(resolve, 40)); });
+  await settle();
   const hermesPuts = requests.filter(request => request.method === "PUT" && request.url.endsWith("/hermes"));
   const piPuts = requests.filter(request => request.method === "PUT" && request.url.endsWith("/pi"));
   expect(hermesPuts).toHaveLength(1);
@@ -428,4 +338,78 @@ test("bulk stale plans require reconfirmation without repeating completed disabl
   expect(piPuts[1]?.body).toEqual({ enabled: false, operation: "disable", planFingerprint: `p1:${"9".repeat(32)}` });
   expect(container.querySelector("dialog")).toBeNull();
   expect(container.textContent).toContain("dsh");
+});
+
+test("Apply all keeps each role's omo.jsonc warning until its mirror succeeds", async () => {
+  const roles = ["alpha", "beta", "delta", "gamma"].map(role => ({ role, model: "old", effort: "high", omoJsoncModel: "old" }));
+  const outcomes = ["invalid", "write_failed", "skipped_comments", "written", "written", "invalid", "invalid", "written"];
+  const before = { model: "old", effort: "high" };
+  const change = { role: "alpha", path: "alpha.toml", before, after: { model: "new", effort: "low" } };
+  stateResponse = ({ url }) => {
+    if (url.endsWith("/api/codex-agent-roles")) return json({ lazycodex: { detected: true }, roles, omoJsonc: { state: "present" } });
+    if (url.endsWith("/api/codex-agent-roles/auto-assign")) return json({
+      sizingModel: "sizer",
+      proposals: roles.map(row => ({ ...row, status: "proposed", proposedModel: "new", proposedEffort: "low" })),
+    });
+    if (url.endsWith("/api/injection-model")) return json({ efforts: ["low", "high"] });
+    if (url.endsWith("/api/subagent-models")) return json({ available: ["gpt-5.6-sol"] });
+    if (url.endsWith("/history")) return json({ points: [{ batch: "one", at: "2026-01-01", changes: [change] }] });
+    if (url.endsWith("/history/restore/preview")) return json({
+      batch: "one", fingerprint: "preview", canApply: true, omoJsonc: { status: "change" },
+      roles: [{ ...change, current: change.after, target: before, status: "change" },
+        { role: "delta", path: "delta.toml", current: change.after, target: change.after, status: "unchanged" }],
+    });
+    if (url.endsWith("/history/restore")) {
+      Object.assign(roles[0]!, before);
+      return json({ ok: true, restores: "one" });
+    }
+    return json({}, 404);
+  };
+  putResponse = request => {
+    const row = roles.find(r => request.url.endsWith("/" + r.role))!;
+    const status = outcomes.shift();
+    Object.assign(row, request.body);
+    if (status === "written") row.omoJsoncModel = "new";
+    return json({ batch: "batch-one", omoJsonc: { status } });
+  };
+  const { default: History } = await import("../src/pages/integrations/OmoHistory");
+  const { default: RoleModels } = await import("../src/pages/integrations/LazyCodexRoleModels");
+  await render(<>
+    <RoleModels apiBase={apiBase} active />
+    <History apiBase={apiBase} active rows={[]} loading={false} failed={false} refresh={() => {}} onDelete={() => {}} />
+  </>);
+  await act(async () => { buttonByText("Auto-assign").click(); });
+  await act(async () => { buttonByText("Apply all").click(); });
+  const writes = () => requests.filter(request => request.method === "PUT");
+  expect(writes().map(request => request.url.split("/").pop())).toEqual(["alpha", "beta", "delta", "gamma"]);
+  expect(writes()[3]!.body).toEqual({ model: "new", effort: "low", batch: "batch-one" });
+  expect(container.textContent).toContain("[codex].agents.alpha");
+  expect(container.textContent).toContain("beta now runs on new · low, but omo.jsonc could not be written.");
+  const retryBeta = [...container.querySelectorAll("button")].find(
+    button => button.textContent === "Retry omo.jsonc" && button.closest("tr")?.textContent?.includes("beta"),
+  );
+  await act(async () => retryBeta!.click());
+  expect(writes().at(-1)!.url).toBe(apiBase + "/api/codex-agent-roles/beta");
+  expect(container.textContent).toContain("delta now runs on new · low, but omo.jsonc could not be written.");
+  expect(container.textContent).not.toContain("beta now runs on new · low, but omo.jsonc could not be written.");
+  expect(container.textContent).toContain("[codex].agents.alpha");
+  const alpha = () => container.querySelector("tbody tr")!;
+  async function pick(index: number, label: string) {
+    await act(async () => alpha().querySelectorAll<HTMLButtonElement>('[role="combobox"]')[index]!.click());
+    const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(item => item.textContent?.trim() === label);
+    await act(async () => option!.click());
+    await act(async () => alpha().querySelector<HTMLButtonElement>("button.btn-primary")!.click());
+  }
+  await pick(1, "Inherit effort");
+  await pick(0, "gpt-5.6-sol");
+  expect(writes().at(-1)!.body).toEqual({ model: "gpt-5.6-sol", effort: null });
+  expect(container.textContent).toContain("[codex].agents.alpha");
+  await act(async () => buttonByText("Restore this point…").click());
+  await act(async () => buttonByText("Restore").click());
+  expect(container.textContent).not.toContain("[codex].agents.alpha");
+  expect(alpha().textContent).toContain("old · high");
+  expect(alpha().textContent).not.toContain("Retry omo.jsonc");
+  expect(container.textContent).toContain("delta now runs on new · low");
+  await pick(0, "gpt-5.6-sol");
+  expect(writes().at(-1)!.body).toEqual({ model: "gpt-5.6-sol" });
 });

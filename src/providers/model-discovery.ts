@@ -2,6 +2,7 @@ import { extractWorkBuddyModels } from "./workbuddy-models";
 import type { OcxProviderConfig } from "../types";
 import { providerSkipsInvalidModelRows } from "./model-discovery-config";
 import {
+  CODEX_ROSTER_DISCOVERY_CLIENT_VERSION,
   isValidModelDiscoveryModelId,
   MODEL_DISCOVERY_MAX_MODEL_ID_LENGTH,
   MODEL_DISCOVERY_MAX_MODELS,
@@ -27,7 +28,14 @@ const MODEL_DISCOVERY_MAX_FILTER_STRING_LENGTH = 1_024;
 const TRAILING_SLASHES = /\/+$/;
 const TRAILING_MODELS = /\/models$/;
 
+const CODEX_CATALOG_SPEC: ProviderModelDiscoverySpec = {
+  query: { client_version: CODEX_ROSTER_DISCOVERY_CLIENT_VERSION },
+  envelopeKey: "models",
+  idField: "slug",
+};
+
 export interface ResolvedProviderModelDiscovery {
+  profile?: "codex-catalog";
   spec?: ProviderModelDiscoverySpec;
   maxResponseBytes: number;
   maxModels: number;
@@ -164,8 +172,13 @@ export function resolveProviderModelDiscovery(
   const entry = namedEntry
     ? (providerMatchesRegistryTransport(providerName, provider) ? namedEntry : undefined)
     : registryEntryForProviderDestination(provider);
-  const spec = entry?.modelDiscovery;
+  const codexCatalog = !namedEntry && !entry && provider.modelDiscovery?.profile === "codex-catalog"
+    && provider.authMode !== "oauth" && provider.authMode !== "forward"
+    && ["openai-chat", "openai-responses", "anthropic"].includes(provider.adapter)
+    && /^https?:\/\//i.test(provider.baseUrl.trim());
+  const spec = codexCatalog ? CODEX_CATALOG_SPEC : entry?.modelDiscovery;
   return {
+    ...(codexCatalog ? { profile: "codex-catalog" as const } : {}),
     ...(spec ? { spec } : {}),
     maxResponseBytes: positiveIntegerAtMost(spec?.maxResponseBytes, MODEL_DISCOVERY_MAX_RESPONSE_BYTES),
     maxModels: positiveIntegerAtMost(spec?.maxModels, MODEL_DISCOVERY_MAX_MODELS),
@@ -231,10 +244,10 @@ export function isRegistryModelDiscoveryUrl(providerName: string, url: string): 
   return false;
 }
 
-/** Apply a registry-owned URL/path/query policy to the adapter's normal discovery endpoint. */
+/** Apply the resolved URL/path/query policy to the adapter's normal discovery endpoint. */
 export function resolveProviderModelDiscoveryUrl(
   providerName: string,
-  configuredProvider: Pick<OcxProviderConfig, "baseUrl" | "adapter"> & Partial<Pick<OcxProviderConfig, "authMode">>,
+  configuredProvider: Parameters<typeof resolveProviderModelDiscovery>[1],
   effectiveBaseUrl: string,
   defaultUrl: string,
 ): string {
@@ -470,7 +483,7 @@ export function extractProviderModelItems(
   if (discovery.spec?.format === "workbuddy") return extractWorkBuddyModels(value, limit);
   let data: unknown[];
   let siblings: SiblingIndex | null = null;
-  if (Array.isArray(value)) {
+  if (Array.isArray(value) && !discovery.profile) {
     // Together-style top-level /models arrays. The default contract must not treat a stray
     // `models` key on openai-chat responses as valid; only a provider spec may opt into it.
     if (value.length > limit) return { ok: false, reason: "too_many_models" };
@@ -499,16 +512,17 @@ export function extractProviderModelItems(
     }
     // A strict listing is already rejected; keep scanning only to count the invalid rows.
     if (invalidRows > 0 && !skipInvalidRows) continue;
-    const id = (raw as Record<string, unknown>)[idField] as string;
+    const row = raw as Record<string, unknown>;
+    const id = row[idField] as string;
     const prefix = discovery.spec?.stripIdPrefix;
     let finalId = id;
     if (prefix && finalId.startsWith(prefix)) {
       finalId = finalId.slice(prefix.length);
       if (!isValidModelDiscoveryModelId(finalId)) continue;
     }
-    const item = finalId === id && idField === "id"
-      ? raw as ProviderModelsApiItem
-      : { ...(raw as Record<string, unknown>), id: finalId };
+    const item = discovery.profile === "codex-catalog"
+      ? { id: finalId, context_window: row.context_window }
+      : finalId === id && idField === "id" ? row as ProviderModelsApiItem : { ...row, id: finalId };
     // Admission is decided on the ORIGINAL `data[]` row, before any sibling enrichment.
     if (!providerModelMatchesDiscoveryFilter(item, discovery.spec?.filter) || seen.has(finalId)) continue;
     seen.add(finalId);

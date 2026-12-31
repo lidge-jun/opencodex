@@ -114,6 +114,15 @@ async function handleProviderTestAuthenticatedSpecialCase(
   return null;
 }
 
+function extractProbeModels({ target, discovery }: ProviderTestProbe, value: unknown) {
+  const native = extractGoogleNativeModelItems(target.name, target.provider, value, discovery.maxModels);
+  if (native) return native;
+  const record = value !== null && typeof value === "object" ? value as Record<string, unknown> : undefined;
+  return discovery.profile || Array.isArray(value) || Array.isArray(record?.data)
+    ? extractProviderModelItems(value, discovery)
+    : extractModelEnvelopeRows(value, discovery.maxModels, ["models"]);
+}
+
 async function processProviderTestResponse(
   ctx: ManagementContext,
   probe: ProviderTestProbe,
@@ -163,18 +172,7 @@ async function processProviderTestResponse(
       (pageUrl, signal) => providerOutboundGet(name, provider, pageUrl, { headers, signal }, outboundDependencies(pageUrl)))
     : { ok: true as const, value: bounded.value };
   if (!listing.ok) return jsonResponse({ ok: false, latencyMs, error: `upstream Vertex model listing is incomplete: ${listing.diagnostic}` });
-  const record = listing.value !== null && typeof listing.value === "object" && !Array.isArray(listing.value)
-    ? listing.value as Record<string, unknown>
-    : undefined;
-  const googleNative = !ccaModels
-    ? extractGoogleNativeModelItems(name, provider, listing.value, discovery.maxModels)
-    : undefined;
-  const extracted = ccaModels
-    ? undefined
-    : googleNative
-    ?? (Array.isArray(listing.value) || Array.isArray(record?.data)
-      ? extractProviderModelItems(listing.value, discovery)
-      : extractModelEnvelopeRows(listing.value, discovery.maxModels, ["models"]));
+  const extracted = ccaModels ? undefined : extractProbeModels(probe, listing.value);
   if (extracted && !extracted.ok) {
     return jsonResponse({
       ok: false,

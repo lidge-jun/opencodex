@@ -2,9 +2,6 @@ import { ProviderCapabilityError } from "../providers/registry";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
-import { isLoopbackHostname } from "../codex/loopback-target";
-import { readConfigFileSnapshot } from "../config/diagnostics";
-import { findLiveProxy, proveLiveProxyOwnedByHome } from "../server/proxy-liveness";
 import { decodeValidatedImageBase64, sniffImageExtension } from "../images/artifacts";
 import {
   resolveStandaloneXaiImageBridgeTarget,
@@ -12,10 +9,12 @@ import {
   STRICT_IMAGE_MODEL_RESPONSE_HEADER,
 } from "../images/plan";
 import { signalWithTimeout } from "../lib/abort";
-import { readBoundedDataJson, selectTarget, type DataClientDeps } from "./access-data-client";
+import { TRANSCRIPTION_MODELS } from "../lib/transcription-models";
+import { readBoundedDataJson, type DataClientDeps } from "./access-data-client";
+import { registerTranscribeTool, TRANSCRIBE_INSTRUCTIONS } from "./media-mcp-audio";
+import { failed, mediaProxyConfig, mediaProxyTarget } from "./media-mcp-target";
 
 const imageResult = z.object({ data: z.array(z.object({ b64_json: z.string() })).length(1) });
-const failed = (text: string) => ({ isError: true, content: [{ type: "text" as const, text }] });
 
 export function parseMediaModels(args: string[]): string[] | undefined {
   if (args[0] !== "mcp" || args.length < 3 || args.length % 2 !== 1) return;
@@ -29,62 +28,58 @@ export function parseMediaModels(args: string[]): string[] | undefined {
 }
 
 function createMediaServer(models: string[], deps: DataClientDeps = {}) {
-  const server = new McpServer({ name: "opencodex-media", version: "1.0.0" });
-  const allowed = z.enum(models);
+  const audioModels = models.filter(model => TRANSCRIPTION_MODELS.has(model));
+  const imageModels = models.filter(model => !TRANSCRIPTION_MODELS.has(model));
+  const server = new McpServer(
+    { name: "opencodex-media", version: "1.0.0" },
+    audioModels.length > 0 ? { instructions: TRANSCRIBE_INSTRUCTIONS } : undefined,
+  );
   server.registerTool("list_media_models", {
-    description: "List image model IDs allowed by this MCP host. Availability depends on the configured proxy route.",
+    description: "List image and transcription model IDs allowed by this MCP host. Availability depends on the configured proxy route.",
     inputSchema: {},
     annotations: { readOnlyHint: true, openWorldHint: false },
   }, async () => ({ content: [{ type: "text", text: JSON.stringify(models) }] }));
 
   const shutdown = new AbortController();
   server.server.onclose = () => shutdown.abort();
+  if (audioModels.length > 0) registerTranscribeTool(server, audioModels, deps, shutdown.signal);
+  if (imageModels.length > 0) registerImageTool(server, imageModels, deps, shutdown.signal);
+  return server;
+}
+
+function registerImageTool(server: McpServer, models: string[], deps: DataClientDeps, shutdown: AbortSignal): void {
   let busy = false;
   server.registerTool("generate_image", {
     description: "Generate one inline image via the local OpenCodex image route. May incur charges. Never retry automatically.",
     inputSchema: z.strictObject({
       prompt: z.string().trim().min(1).max(4000),
-      model: allowed,
+      model: z.enum(models),
       size: z.enum(["1024x1024", "1536x1024", "1024x1536"]).optional(),
     }),
     annotations: { readOnlyHint: false, idempotentHint: false, openWorldHint: true },
   }, async (input, extra) => {
     if (busy) return failed("An image request is already in progress.");
     busy = true;
-    const deadline = signalWithTimeout(180_000, AbortSignal.any([extra.signal, shutdown.signal]));
+    const deadline = signalWithTimeout(180_000, AbortSignal.any([extra.signal, shutdown]));
     const { signal } = deadline;
     let response: Response | undefined;
     try {
-      // Discovery normally falls back to the default port on broken config.
-      // A billable tool must never send a prompt to that fallback.
-      const { diagnostics, raw } = readConfigFileSnapshot({ passive: true });
-      if (diagnostics.source !== "file" || diagnostics.error || !raw) return failed("Valid local proxy configuration required.");
-      const config = diagnostics.config;
-      if (!config.port || JSON.parse(raw)?.port !== config.port) return failed("Set an explicit proxy port.");
+      const config = mediaProxyConfig();
+      if (typeof config === "string") return failed(config);
       const bridge = resolveStandaloneXaiImageBridgeTarget(config);
       if (bridge && bridge.model !== input.model) {
         return failed("The configured image bridge routes to a different model than requested.");
       }
-      const discover = async () => {
-        const live = await findLiveProxy({ signal, configFn: () => config });
-        if (!live || live.port !== config.port) return null;
-        const proof = await proveLiveProxyOwnedByHome(live, { signal });
-        signal.throwIfAborted();
-        return proof === "proven" ? live : null;
-      };
-      const target = await selectTarget({ ...deps, findLiveProxy: discover }, signal, true);
-      const url = new URL("/v1/images/generations", target.origin);
-      if (!isLoopbackHostname(url.hostname)) return failed("A local OpenCodex proxy is required.");
-      await target.assertCurrent();
-      signal.throwIfAborted();
+      const target = await mediaProxyTarget(config, deps, signal);
+      if (typeof target === "string") return failed(target);
       // The image relay owns authentication and provider selection. Never send management credentials.
-      response = await (deps.fetchImpl ?? fetch)(url, {
+      response = await (deps.fetchImpl ?? fetch)(new URL("/v1/images/generations", target.origin), {
         method: "POST",
         headers: {
           "content-type": "application/json",
           [STRICT_IMAGE_MODEL_HEADER]: "1",
         },
-        credentials: "omit", redirect: "error", signal,
+        proxy: false, credentials: "omit", redirect: "error", signal,
         body: JSON.stringify({ ...input, n: 1 }),
       });
       if (!response.ok) return failed("Image relay returned HTTP " + response.status + ". Check the route before retrying.");
@@ -107,7 +102,6 @@ function createMediaServer(models: string[], deps: DataClientDeps = {}) {
       busy = false;
     }
   });
-  return server;
 }
 
 export async function runMediaMcp(args: string[]): Promise<number> {

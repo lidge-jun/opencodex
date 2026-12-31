@@ -1,26 +1,46 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { AdapterReasoningLog } from "../../src/adapters/base";
+import { createCursorAdapter } from "../../src/adapters/cursor";
+import type { CursorTransport, CursorTransportFactory } from "../../src/adapters/cursor/transport";
+import { createDevinAdapter } from "../../src/adapters/devin";
+import { setCachedCatalogForTests, type ModelCatalogEntry } from "../../src/adapters/devin/cloud-direct/catalog";
+import { devinCacheIdentity, invalidateSessionIdentity } from "../../src/adapters/devin/cloud-direct/chat";
+import { encodeString, encodeVarintField, frameConnectStream, iterFields, parseConnectFrames } from "../../src/adapters/devin/cloud-direct/wire";
+import { createGoogleAdapter } from "../../src/adapters/google";
+import { host as stepHost, parsed as stepParsed, Session, event as stepEvent } from "../helpers/step-cli-ownership";
+import { STEP_CLI_PROFILE } from "../../src/adapters/step-cli/profiles";
+import { clearLiveCursorRosterState, cursorLiveRosterScope, recordLiveCursorClaudeModels } from "../../src/adapters/cursor/catalog";
+import { createStepCliAdapter } from "../../src/adapters/step-cli/adapter";
+import type { StepConversationSession } from "../../src/adapters/step-cli/session-pool";
+import { handleRuntimeEvent } from "../../src/adapters/step-cli/events";
 import { catalogHintsFromModelsApiItem } from "../../src/codex/catalog/model-hints";
 import { applyCatalogModelMetadata, clampCatalogModelsToCodexSupport, clampCatalogModelsToObservedCodexSupport } from "../../src/codex/catalog/effort";
 import { clearModelCache } from "../../src/codex/model-cache";
 import { getConfigPath, loadConfig, saveConfig } from "../../src/config";
+import { createTranslatorBudget } from "../../src/lib/translator-budget";
 import { keepReasoningLevels, mapReasoningEffort } from "../../src/reasoning-effort";
 import { PROVIDER_REGISTRY } from "../../src/providers/registry";
 import { startServer } from "../../src/server";
-import { clearRequestLogsForTests, getRequestLogEntries } from "../../src/server/request-log";
+import * as adapterResolve from "../../src/server/adapter-resolve";
+import {
+  beginRequestAttempt, clearRequestLogsForTests, getRequestLogEntries, noteAttemptSend, recordAdapterReasoning, type RequestLogContext,
+} from "../../src/server/request-log";
+import { sealCredentialRefusal } from "../../src/server/credential-recovery-attempt";
 import { fetchAllModels } from "../../src/server/management/model-discovery";
 import { resolveAdapter } from "../../src/server/adapter-resolve";
 import { effectiveModelReasoningEfforts } from "../../src/server/management/model-rows";
 import { newReasoningLevelVerdict } from "../../src/server/new-reasoning-level";
 import { concreteComboRequestBody } from "../../src/combos/request";
 import { parseReasoningArgs } from "../../src/cli/models-custom-input";
-import type { OcxConfig, OcxParsedRequest, OcxProviderConfig } from "../../src/types";
+import type { AdapterEvent, OcxConfig, OcxParsedRequest, OcxProviderConfig } from "../../src/types";
 import shippedReasoningLists from "../../src/providers/data/shipped-reasoning-lists.json";
 import { addCurrentLists, addCurrentSets, reasoningSet, type ShippedSets } from "../../scripts/shipped-reasoning-lists";
 import shippedReasoningSets from "../../src/providers/data/shipped-reasoning-sets.json";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
+import { resetProviderRequestPacingForTest, setProviderRequestPacingLimitsForTest, waitForProviderRequestSlot } from "../../src/providers/request-pacing";
 
 const NEW = "future";
 type Sent = { provider: string; body: Record<string, any> };
@@ -50,6 +70,10 @@ beforeEach(() => {
     const body = await request.json() as Record<string, any>;
     sent.push({ provider: provider!, body });
     if (failing.has(provider!)) return Response.json({ error: { message: "overloaded" } }, { status: 503 });
+    if (rest.at(-1)?.endsWith(":generateContent")) {
+      return Response.json({ candidates: [{ content: { role: "model", parts: [{ text: "OK" }] }, finishReason: "STOP" }],
+        usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1, totalTokenCount: 2 } });
+    }
     if (rest.at(-1) === "responses") {
       return Response.json({ id: "resp_1", object: "response", status: "completed", model: body.model,
         output: [{ type: "message", id: "m", role: "assistant", content: [{ type: "output_text", text: "OK" }] }],
@@ -59,7 +83,6 @@ beforeEach(() => {
       choices: [{ index: 0, message: { role: "assistant", content: "OK" }, finish_reason: "stop" }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } });
   } });
 });
-
 test("shipped reasoning sets track the complete current combination with unordered lists and maps", () => {
   const known = structuredClone(shippedReasoningSets) as ShippedSets;
   expect(addCurrentSets(known)).toEqual([]);
@@ -91,7 +114,6 @@ test("shipped reasoning sets track the complete current combination with unorder
   expect(addCurrentSets(missingOrphans, [orphan])).toContain("deepseek/map-only");
   expect(missingOrphans.deepseek!["default-only"]).toEqual([[null, null, "low"]]);
 });
-
 afterEach(async () => {
   await proxy?.stop(true);
   proxy = undefined;
@@ -102,11 +124,9 @@ afterEach(async () => {
   }
   removeTreeWithRetry(home);
 });
-
 const provider = (name: string, extra: Partial<OcxProviderConfig> = {}): OcxProviderConfig => ({
   adapter: "openai-responses", baseUrl: `http://127.0.0.1:${upstream.port}/${name}/v1`, authMode: "key", apiKey: "fixture-key", allowPrivateNetwork: true, ...extra,
 } as OcxProviderConfig);
-
 /** Start the proxy on this config, after discovery unless told otherwise. */
 async function start(providers: Record<string, OcxProviderConfig>, extra: Partial<OcxConfig> = {}, discover = true): Promise<void> {
   writeFileSync(getConfigPath(), JSON.stringify({ port: 0, defaultProvider: "a", providers, ...extra }));
@@ -124,7 +144,6 @@ async function ask(model: string, effort = NEW, path = "responses", headers: Rec
   const last = sent.at(-1)?.body;
   return last?.reasoning?.effort ?? last?.reasoning_effort;
 }
-
 describe.each(["openai-responses", "openai-chat"] as const)("a level OpenCodex does not know, over %s (#10031)", adapter => {
   test("reaches the provider when its live list has it", async () => {
     live.a = { nova: ["low", "high", NEW] };
@@ -133,19 +152,16 @@ describe.each(["openai-responses", "openai-chat"] as const)("a level OpenCodex d
     expect(getRequestLogEntries().at(-1)?.requestedEffort).toBe(NEW);
     expect(await ask("a/nova", "high")).toBe("high");
   });
-
   test("the live list is read in the provider's own words, not after a configured list replaced it", async () => {
     live.a = { nova: ["low", "high", NEW] };
     await start({ a: provider("a", { adapter, modelReasoningEfforts: { nova: ["low", "high"] } }) });
     expect(await ask("a/nova")).toBe(NEW);
   });
-
   test("a level the user configured is sent although the live list does not have it", async () => {
     live.a = { nova: ["low", "high"] };
     await start({ a: provider("a", { adapter, modelReasoningEfforts: { nova: ["low", NEW] } }) });
     expect(await ask("a/nova")).toBe(NEW);
   });
-
   test("is left out after a switch to a model that does not list it", async () => {
     live.a = { nova: ["low", NEW], older: ["low", "high"] };
     await start({ a: provider("a", { adapter }) });
@@ -154,7 +170,6 @@ describe.each(["openai-responses", "openai-chat"] as const)("a level OpenCodex d
     expect(getRequestLogEntries().map(row => row.requestedEffort)).toContain(`${NEW}->none`);
     expect(await ask("a/older", "high")).toBe("high");
   });
-
   test("is left out when a combo falls back to a model that does not list it", async () => {
     const [first, second] = [`first-${adapter}`, `second-${adapter}`];
     live = { [first]: { nova: ["low", NEW] }, [second]: { older: ["low", "high"] } };
@@ -171,7 +186,6 @@ describe.each(["openai-responses", "openai-chat"] as const)("a level OpenCodex d
     } finally { for (const name of [first, second]) clearModelCache(name); }
   });
 });
-
 test("choosing one also turns thinking on for a model with a separate switch", async () => {
   live.a = { nova: ["low", NEW] };
   await start({ a: provider("a", { adapter: "openai-chat", thinkingToggleModels: ["nova"], modelCapabilities: { nova: { supportsThinkingToggle: true, supportsReasoningEffort: true, defaultThinkingEnabled: false } } }) });
@@ -180,7 +194,6 @@ test("choosing one also turns thinking on for a model with a separate switch", a
     expect({ effort, thinking: sent.at(-1)?.body.thinking }).toEqual({ effort: level, thinking: { type: "enabled" } });
   }
 });
-
 test("a Chat Completions request to a Chat Completions provider gets the same answer", async () => {
   live.a = { nova: ["low", NEW], older: ["low", "high"], bare: undefined };
   await start({ a: provider("a", { adapter: "openai-chat" }) });
@@ -189,7 +202,6 @@ test("a Chat Completions request to a Chat Completions provider gets the same an
   expect(getRequestLogEntries().map(row => row.requestedEffort)).toContain(`${NEW}->none`);
   expect(await ask("a/older", "high", "chat/completions")).toBe("high");
 });
-
 test.each(["responses", "chat/completions"])("an effort cap also holds for a level without a known rank, over %s", async path => {
   live.a = { nova: ["low", "high", NEW] };
   await start({ a: provider("a", { adapter: path === "responses" ? "openai-responses" : "openai-chat" }) }, { effortCap: "high" } as Partial<OcxConfig>);
@@ -199,7 +211,6 @@ test.each(["responses", "chat/completions"])("an effort cap also holds for a lev
   expect(getRequestLogEntries().map(row => row.requestedEffort)).toContain(`${NEW}->high`);
   expect(await ask("a/nova", "low", path, child)).toBe("low");
 });
-
 describe("a level nobody can judge stays as it is", () => {
   test("a model without any list, and a configured list before discovery has run", async () => {
     live.a = { bare: undefined };
@@ -234,6 +245,342 @@ test("a Claude model with a token budget logs what a new level became", async ()
   // Adaptive models take a level by name.
   await ask("a/claude-opus-4-8");
   expect(sent.at(-1)!.body.output_config).toEqual({ effort: NEW });
+});
+
+describe("google, cursor, step-cli and devin log what a new level actually sent (#10038)", () => {
+  const levels = (models: string[]) => ({
+    liveModels: false, models, modelReasoningEfforts: Object.fromEntries(models.map(id => [id, ["low", NEW]])),
+  });
+  const parsed = (modelId: string, reasoning = NEW): OcxParsedRequest => ({
+    modelId, stream: false, context: { messages: [{ role: "user", content: "hi", timestamp: 0 }] }, options: { reasoning },
+  });
+  const checkLog = (effectiveEffort: string | undefined, field?: string, value?: string | number) => {
+    const entry = getRequestLogEntries().at(-1)!;
+    expect(entry.attempts).toHaveLength(1);
+    expect(entry.requestedEffort).toBe(NEW);
+    if (effectiveEffort === undefined) expect(entry.attempts![0]!.sendCount).toBe(0);
+    else expect(entry.attempts![0]!.requestedEffort).toBe(NEW);
+    for (const row of [entry, entry.attempts![0]!]) {
+      expect(row.effectiveEffort).toBe(effectiveEffort);
+      expect(row.reasoningWireField).toBe(field);
+      expect(row.reasoningWireValue).toBe(value);
+    }
+  };
+  const intercept = (name: string, create: (p: OcxProviderConfig, id?: string) => ReturnType<typeof resolveAdapter>) => {
+    const real = adapterResolve.resolveAdapter;
+    return spyOn(adapterResolve, "resolveAdapter").mockImplementation((p, retention, id) =>
+      p.adapter === name ? create(p, id) : real(p, retention, id));
+  };
+
+  test("recordAdapterReasoning accepts thinkingLevel, model, effort, and omitted provider-default entries safely", () => {
+    const attempt = beginRequestAttempt(1, "p", "m", "google");
+    const ctx: RequestLogContext = { model: "m", provider: "p", requestedEffort: NEW, activeAttempt: attempt };
+    const record = (reasoningLog: AdapterReasoningLog) => recordAdapterReasoning(ctx, { reasoningLog });
+    for (const wireField of ["thinkingLevel", "model", "effort"] as const) {
+      const wireValue = wireField === "model" ? "swe-2-high" : "high";
+      record({ effectiveEffort: "high", wireField, wireValue });
+      for (const row of [ctx, attempt]) {
+        expect(row).toMatchObject({ requestedEffort: NEW, effectiveEffort: "high", reasoningWireField: wireField, reasoningWireValue: wireValue });
+      }
+    }
+    record({ effectiveEffort: "default" });
+    for (const row of [ctx, attempt]) {
+      expect(row.effectiveEffort).toBe("default");
+      expect(row.reasoningWireField).toBeUndefined();
+      expect(row.reasoningWireValue).toBeUndefined();
+    }
+    for (const bad of [{}, { wireValue: "high" }, { wireField: "model" },
+      { wireField: "model", wireValue: "" }, { wireField: "model", wireValue: 10 }]) {
+      record({ effectiveEffort: "high", ...bad } as never);
+      expect(ctx.effectiveEffort).toBeUndefined();
+      expect(attempt.reasoningWireValue).toBeUndefined();
+    }
+    const sensitive = ["sk", "proj", "adapter-reasoning-canary"].join("-");
+    record({ effectiveEffort: sensitive, wireField: "model", wireValue: sensitive });
+    expect(ctx.effectiveEffort).not.toContain("adapter-reasoning-canary");
+    expect(ctx.reasoningWireValue).not.toContain("adapter-reasoning-canary");
+    noteAttemptSend(attempt, undefined);
+    sealCredentialRefusal(ctx, 429, "oauth-account-429");
+    const preserved = attempt.effectiveEffort;
+    record({ effectiveEffort: "default" });
+    expect(attempt.effectiveEffort).toBe(preserved);
+  });
+
+  test("google direct AI Studio logs provider default when a new level is omitted, and thinkingLevel when mapped", async () => {
+    const models = ["gemini-3.8-flash", "gemini-3.8-mapped", "gemini-3.8-maxmap"];
+    await start({ a: provider("a", {
+      adapter: "google", baseUrl: `http://127.0.0.1:${upstream.port}/a`, ...levels(models),
+      modelReasoningEffortMap: { "gemini-3.8-mapped": { [NEW]: "high" }, "gemini-3.8-maxmap": { [NEW]: "max" } },
+    }) }, {}, false);
+    await ask("a/gemini-3.8-flash");
+    expect(sent.at(-1)!.body.generationConfig?.thinkingConfig).toBeUndefined();
+    checkLog("default");
+    for (const model of models.slice(1)) {
+      await ask(`a/${model}`);
+      expect(sent.at(-1)!.body.generationConfig?.thinkingConfig).toEqual({ thinkingLevel: "high" });
+      checkLog("high", "thinkingLevel", "high");
+      expect(getRequestLogEntries().at(-1)?.attempts?.[0]?.sendCount).toBe(1);
+    }
+    await ask("a/gemini-3.8-flash", "low");
+    expect(sent.at(-1)!.body.generationConfig?.thinkingConfig).toEqual({ thinkingLevel: "low" });
+    expect(getRequestLogEntries().at(-1)?.effectiveEffort).toBeUndefined();
+    await proxy?.stop(true); proxy = undefined;
+    const model = "gemini-3.8-mapped", paced = provider("a", { adapter: "google", baseUrl: `http://127.0.0.1:${upstream.port}/a`, ...levels([model]), modelReasoningEffortMap: { [model]: { [NEW]: "high" } }, requestPacing: { enabled: true, maxConcurrentRequests: 1 } });
+    const held = await waitForProviderRequestSlot("a", paced, model);
+    setProviderRequestPacingLimitsForTest({ maxQueueDepth: 0 });
+    try {
+      await start({ a: paced }, {}, false);
+      const response = await fetch(`http://127.0.0.1:${proxy!.port}/v1/responses`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ model: `a/${model}`, input: "hi", reasoning: { effort: NEW }, stream: false }) });
+      await response.text(); const entry = getRequestLogEntries().at(-1)!;
+      expect(response.status).toBe(429); expect(entry.effectiveEffort).toBeUndefined(); expect(entry.attempts?.[0]?.sendCount).toBe(0); expect(entry.attempts?.[0]?.effectiveEffort).toBeUndefined();
+    } finally { held.release(); resetProviderRequestPacingForTest(); }
+  });
+
+  test("google Vertex and Cloud Code Assist buildRequest report exact sent effort, wire model, or provider default", async () => {
+    const meta = { headers: new Headers(), translatorBudget: createTranslatorBudget() };
+    const flash = "gemini-3.8-flash";
+    for (const mapped of [false, true]) {
+      const vertex = createGoogleAdapter(provider("v", {
+        adapter: "google", googleMode: "vertex", ...levels([flash]),
+        ...(mapped ? { modelReasoningEffortMap: { [flash]: { [NEW]: "high" } } } : {}),
+      }));
+      const request = await vertex.buildRequest(parsed(flash), meta);
+      expect(JSON.parse(request.body).generationConfig?.thinkingConfig).toEqual(mapped ? { thinkingLevel: "high" } : undefined);
+      expect(request.reasoningLog).toEqual(mapped ? { effectiveEffort: "high", wireField: "thinkingLevel", wireValue: "high" } : { effectiveEffort: "default" });
+      if (!mapped) continue;
+      const sentLevels: unknown[] = [], repairs: unknown[] = [];
+      await vertex.fetchResponse!(request, { onReasoningLog: log => repairs.push(log), executor: (async (_url, init) => {
+        sentLevels.push(JSON.parse(String(init?.body)).generationConfig?.thinkingConfig?.thinkingLevel);
+        return sentLevels.length === 1 ? Response.json({ error: { message: "invalid thinkingConfig" } }, { status: 400 }) : Response.json({});
+      }) as typeof fetch });
+      expect(sentLevels).toEqual(["high", undefined]);
+      expect(repairs).toEqual([{ effectiveEffort: "default" }]);
+    }
+    const cca = (extra: Partial<OcxProviderConfig> = {}) => createGoogleAdapter(provider("cca", {
+      adapter: "google", googleMode: "cloud-code-assist", baseUrl: "https://daily-cloudcode-pa.sandbox.googleapis.com",
+      apiKey: "cca-token", project: "proj-1", ...levels([flash, "gemini-3.1-pro", "gemini-3.7-flash", "gemini-4-argon", "claude-opus-4-6-thinking"]), ...extra,
+    }));
+    for (const [id, wireValue, effectiveEffort] of [[flash, "gemini-3.8-flash-medium", "medium"], ["gemini-3.1-pro", "gemini-pro-agent", "high"]] as const) {
+      const request = await cca().buildRequest(parsed(id), meta);
+      expect(JSON.parse(request.body).model).toBe(wireValue);
+      expect(request.reasoningLog).toEqual({ effectiveEffort, wireField: "model", wireValue });
+    }
+    for (const id of ["gemini-3.7-flash", "gemini-4-argon"]) {
+      const summary = id === "gemini-4-argon";
+      const request = await cca({ showThinkingSummary: summary }).buildRequest(parsed(id), meta);
+      const body = JSON.parse(request.body);
+      if (summary) expect(body.model).toBe("gemini-4-argon-medium");
+      expect(body.request.generationConfig.thinkingConfig).toEqual({ thinkingLevel: "medium", ...(summary ? { includeThoughts: true } : {}) });
+      expect(request.reasoningLog).toEqual({ effectiveEffort: "medium", wireField: "thinkingLevel", wireValue: "medium" });
+    }
+    const claude = await cca().buildRequest(parsed("claude-opus-4-6-thinking"), meta);
+    expect(JSON.parse(claude.body).request.generationConfig?.thinkingConfig).toBeUndefined();
+    expect(claude.reasoningLog).toEqual({ effectiveEffort: "default" });
+    expect((await cca().buildRequest(parsed(flash, "high"), meta)).reasoningLog).toBeUndefined();
+  });
+
+  test("cursor logs the resolved wire tier, effort parameter, or default end-to-end through /v1/responses", async () => {
+    const wireModels: Array<{ modelId: string; params?: readonly { id: string; value: string }[] }> = [];
+    let retry = false;
+    const fakeTransport: CursorTransportFactory = input => ({
+      async *run(request) {
+        input.onRunDispatch?.();
+        wireModels.push({ modelId: request.modelId, params: request.requestedModelParameters });
+        if (retry) {
+          retry = false;
+          const key = cursorLiveRosterScope(input.provider.baseUrl, input.provider.apiKey!);
+          recordLiveCursorClaudeModels(["claude-5-opus-thinking-high"], { provider: "test-retry", key });
+          throw new Error("Cursor Connect error invalid_argument: Error");
+        }
+        yield { type: "text", text: "OK" };
+        yield { type: "done" };
+      },
+      async writeClient() {},
+      close() {},
+    }) as CursorTransport;
+    const models = ["claude-opus-5", "grok-4.6-fast", "claude-4.5-sonnet", "auto", "unknown-cursor-model", "gpt-5.6-sol-thinking"];
+    const spy = intercept("cursor", p => createCursorAdapter(p, { createTransport: fakeTransport }));
+    try {
+      await start({ a: provider("a", { adapter: "cursor", baseUrl: "https://api2.cursor.sh", apiKey: "cursor-fixture-token", ...levels(models) }) }, {}, false);
+      await ask("a/claude-opus-5");
+      expect(wireModels.at(-1)?.modelId).toBe("claude-opus-5-thinking-max");
+      checkLog("max", "model", "claude-opus-5-thinking-max");
+      await ask("a/grok-4.6-fast");
+      expect(wireModels.at(-1)).toEqual({ modelId: "grok-4.6", params: [{ id: "effort", value: "xhigh" }, { id: "fast", value: "true" }] });
+      checkLog("xhigh", "effort", "xhigh");
+      for (const model of models.slice(2)) {
+        await ask(`a/${model}`);
+        checkLog("default");
+      }
+      expect(wireModels.at(-1)?.modelId).toBe("gpt-5.6-sol");
+      await ask("a/claude-opus-5", "low");
+      expect(getRequestLogEntries().at(-1)?.effectiveEffort).toBeUndefined();
+      retry = true;
+      await ask("a/claude-opus-5");
+      expect(wireModels.slice(-2).map(row => row.modelId)).toEqual(["claude-opus-5-thinking-max", "claude-5-opus-max-thinking"]);
+      checkLog("max", "model", "claude-5-opus-max-thinking");
+    } finally { spy.mockRestore(); clearLiveCursorRosterState("test-retry"); }
+  });
+
+  test("step-cli logs the fallback high thinking_budget (32768) for a new level, and skips known or continued queries", async () => {
+    const fakeHost = stepHost();
+    const session: StepConversationSession = new Session();
+    const starts = spyOn(session, "startQuery").mockImplementation(async (_options, onWrite) => {
+      onWrite?.();
+      return { queryId: "q_1", sessionId: session.sessionId };
+    });
+    session.sendInput = async queryId => {
+      handleRuntimeEvent(session, stepEvent(queryId, { type: "stream_event", event: { delta: { type: "text_delta", text: "OK" } } }));
+      handleRuntimeEvent(session, stepEvent(queryId, { type: "status", status: "turn_complete" }));
+    };
+    fakeHost.open = async () => session;
+    const step = provider("a", { adapter: "step-cli", authMode: "cli", baseUrl: STEP_CLI_PROFILE.canonicalBaseUrl,
+      models: ["step-3.5-flash"], liveModels: false, modelReasoningEfforts: { "step-3.5-flash": [NEW, "low", "constructor"] } });
+    const spy = intercept("step-cli", p => createStepCliAdapter(p, { openSession: fakeHost }));
+    try {
+      await start({ a: step }, {}, false);
+      await ask("a/step-3.5-flash");
+      expect(starts.mock.calls.at(-1)?.[0].maxThinkingTokens).toBe(32_768);
+      checkLog("high", "thinking_budget", 32_768);
+      await ask("a/step-3.5-flash", "low");
+      expect(starts.mock.calls.at(-1)?.[0].maxThinkingTokens).toBe(4_096);
+      expect(getRequestLogEntries().at(-1)?.effectiveEffort).toBeUndefined();
+      await ask("a/step-3.5-flash", "constructor");
+      expect(getRequestLogEntries().at(-1)).toMatchObject({ requestedEffort: "constructor", effectiveEffort: "default" });
+      expect(getRequestLogEntries().at(-1)?.reasoningWireField).toBeUndefined();
+    } finally { spy.mockRestore(); starts.mockRestore(); }
+    const pool = stepHost();
+    const run = createStepCliAdapter(step, { openSession: pool }).runTurn!;
+    const received: Array<AdapterReasoningLog | undefined> = [];
+    const meta = { headers: new Headers({ "thread-id": "shared" }), translatorBudget: createTranslatorBudget(),
+      onReasoningLog: (log: AdapterReasoningLog | undefined) => received.push(log) };
+    const events: AdapterEvent[] = [];
+    const emit = (event: AdapterEvent) => events.push(event);
+    try {
+      await run(stepParsed("caller"), meta, emit);
+      const held = [...pool.entries.values()][0]!;
+      const next = stepParsed("caller", [{ role: "toolResult", toolCallId: "call-1", content: "ok", timestamp: 1 }]);
+      next.options.reasoning = NEW;
+      events.length = 0;
+      await run(next, meta, emit);
+      expect(held.delivered).toHaveLength(1);
+      expect(held.next).toBe(1);
+      expect(events.at(-1)?.type).toBe("done");
+      expect(received).toEqual([]);
+      held.startQuery = async () => { throw new Error("Session closed"); };
+      await run({ ...stepParsed("caller"), options: { reasoning: NEW } }, meta, emit);
+      expect(events.at(-1)?.type).toBe("error");
+      expect(received).toEqual([]);
+    } finally { await pool.closeAll(); }
+  });
+  test("devin logs the resolved model UID and effective effort across degraded, family-default, and bare-model paths", async () => {
+    const previousJwt = process.env.OPENCODEX_DEVIN_SEND_USER_JWT;
+    const apiKey = "devin-fixture-key", host = "https://server.codeium.com";
+    const sentUids: string[] = [];
+    const devinFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(input).endsWith("/GetChatMessage")) return new Response("unavailable", { status: 503 });
+      const [frameData] = parseConnectFrames(Buffer.from(await (init!.body as Blob).arrayBuffer()));
+      const uid = [...iterFields(frameData!.payload)].find(f => f.num === 21);
+      sentUids.push(String(uid?.value));
+      return new Response(Buffer.concat([
+        frameConnectStream(Buffer.concat([encodeString(3, "OK"), encodeVarintField(5, 2)]), false),
+        Buffer.from([2, 0, 0, 0, 2, 123, 125]),
+      ]), { headers: { "content-type": "application/connect+proto" } });
+    }) as typeof fetch;
+    const spy = intercept("devin", (p, providerId) => createDevinAdapter({ ...p, fetch: devinFetch }, { providerId }));
+    process.env.OPENCODEX_DEVIN_SEND_USER_JWT = "0";
+    const previousGlobalFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).startsWith(host)) return devinFetch(input, init);
+      return previousGlobalFetch(input, init);
+    }) as typeof fetch;
+    try {
+      const minimal = "gemini-3-5-flash-minimal";
+      await start({ a: provider("a", { adapter: "devin", baseUrl: host, apiKey, ...levels(["gpt-5-6-sol", "swe-2", "glm-5-2", minimal, "nova", "zeta"]) }) }, {}, false);
+      setCachedCatalogForTests(null);
+      await ask("a/gpt-5-6-sol");
+      expect(sentUids.at(-1)).toBe("gpt-5-6-sol-medium");
+      checkLog("medium", "model", "gpt-5-6-sol-medium");
+      const modelRow = (modelUid: string): ModelCatalogEntry => ({ modelUid, label: modelUid, contextWindow: 200_000, disabled: false });
+      const byUid = new Map([minimal, "glm-5-2"].map(id => [id, modelRow(id)]));
+      byUid.set("nova-future", { ...modelRow("nova-future"), familyUid: "nova", familyAxes: { Effort: { name: "Future", order: 0 } }, isFamilyDefault: true });
+      byUid.set("zeta-z9", { ...modelRow("zeta-z9"), familyUid: "zeta", familyAxes: { "Reasoning Effort": { name: "Turbo_v2", order: 0 } }, isFamilyDefault: true });
+      for (const [order, name] of ["Medium", "High"].entries()) {
+        const uid = "swe-2-" + name.toLowerCase();
+        byUid.set(uid, { ...modelRow(uid), familyUid: "swe-2", familyAxes: { Effort: { name, order } }, isFamilyDefault: name === "High" });
+      }
+      setCachedCatalogForTests({ byUid, fetchedAt: Date.now(), apiKey, host });
+      for (const [model, effort, uid] of [
+        ["swe-2", "high", "swe-2-high"], [minimal, "minimal", minimal], ["nova", NEW, "nova-future"], ["zeta", "turbo_v2", "zeta-z9"],
+      ] as const) {
+        await ask(`a/${model}`);
+        expect(sentUids.at(-1)).toBe(uid);
+        checkLog(effort, "model", uid);
+      }
+      await ask("a/glm-5-2");
+      expect(sentUids.at(-1)).toBe("glm-5-2");
+      checkLog("default");
+      await ask("a/swe-2", "low");
+      expect(getRequestLogEntries().at(-1)?.effectiveEffort).toBeUndefined();
+    } finally {
+      spy.mockRestore();
+      globalThis.fetch = previousGlobalFetch;
+      setCachedCatalogForTests(null);
+      invalidateSessionIdentity(devinCacheIdentity(apiKey, host));
+      if (previousJwt === undefined) delete process.env.OPENCODEX_DEVIN_SEND_USER_JWT;
+      else process.env.OPENCODEX_DEVIN_SEND_USER_JWT = previousJwt;
+    }
+  });
+
+  test("reportsPhysicalSends runTurn does not log reasoning before a physical send succeeds", async () => {
+    const spy = intercept("cursor", p => ({
+      ...createCursorAdapter(p), async runTurn(_parsed, incoming, emit) {
+        incoming.onReasoningLog?.({ effectiveEffort: "max", wireField: "model", wireValue: "claude-opus-5-thinking-max" });
+        emit({ type: "error", status: 400, errorType: "invalid_request_error", message: "refused locally before send" });
+      },
+    }));
+    try {
+      await start({ a: provider("a", { adapter: "cursor", baseUrl: "https://api2.cursor.sh", ...levels(["claude-opus-5"]) }) }, {}, false);
+      await ask("a/claude-opus-5");
+      checkLog(undefined);
+    } finally { spy.mockRestore(); }
+  });
+
+  test("credential-rotation runTurn replay keeps sealed attempt reasoning and records or clears replacement reasoning", async () => {
+    let calls = 0, report = true;
+    const spy = intercept("qoder", p => ({
+      ...createCursorAdapter(p), name: "qoder", reportsPhysicalSends: true,
+      async runTurn(_parsed, incoming, emit) {
+        const first = ++calls === 1;
+        const effort = first ? "medium" : "high";
+        if (first || report) incoming.onReasoningLog?.({ effectiveEffort: effort, wireField: "model", wireValue: `swe-2-${effort}` });
+        incoming.onPhysicalSend?.({ ordinal: 1 });
+        if (first) return emit({ type: "error", status: 429, errorType: "rate_limit_error", apiKeyRecovery: true, message: "rate limited" });
+        emit({ type: "text_delta", text: "OK" });
+        emit({ type: "done" });
+      },
+    }));
+    const pool = (id: string) => provider(id, {
+      adapter: "qoder", baseUrl: "https://qoder.test", apiKey: id + "-1", ...levels(["swe-2"]),
+      apiKeyPool: [1, 2].map(n => ({ id: id + n, key: id + "-" + n })),
+    });
+    try {
+      await start({ a: pool("a"), b: pool("b") }, {}, false);
+      for (const id of ["a", "b"]) {
+        report = id === "a";
+        calls = 0;
+        await ask(`${id}/swe-2`);
+        const entry = getRequestLogEntries().at(-1)!;
+        expect(entry.attempts).toHaveLength(2);
+        expect(entry.attempts![0]).toMatchObject({ status: 429, effectiveEffort: "medium", reasoningWireField: "model", reasoningWireValue: "swe-2-medium" });
+        for (const row of [entry, entry.attempts![1]!]) {
+          expect(row.effectiveEffort).toBe(report ? "high" : undefined);
+          expect(row.reasoningWireField).toBe(report ? "model" : undefined);
+          expect(row.reasoningWireValue).toBe(report ? "swe-2-high" : undefined);
+        }
+      }
+    } finally { spy.mockRestore(); }
+  });
 });
 
 test.each([

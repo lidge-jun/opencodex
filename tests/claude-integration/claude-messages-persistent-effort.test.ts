@@ -133,6 +133,42 @@ test("a bare --persistent selector reaches the provider that lists the base mode
   }
 });
 
+test("a real model whose id ends in --fast is not rerouted by a model-map entry on the shorter id", async () => {
+  const { server: upstream, captured } = mockChatUpstreamCapturing();
+  const base = mockConfig(`${upstream.url.toString().replace(/\/$/, "")}/v1`);
+  saveConfig({
+    ...base,
+    providers: { mock: {
+      ...base.providers.mock!,
+      models: ["opted", "opted--fast", "plain"],
+      modelReasoningEfforts: { "opted--fast": ["high", "persistent"], plain: ["high"] },
+    } },
+    claudeCode: { modelMap: { "mock/opted": "mock/plain" } },
+  } as OcxConfig);
+  const server = startServer(0);
+  try {
+    for (const model of ["mock/opted--fast", "mock/opted--fast--persistent"]) {
+      const response = await postMessages(server.url.toString(), {
+        model,
+        max_tokens: 1024,
+        stream: true,
+        thinking: { type: "adaptive" },
+        output_config: { effort: "high" },
+        messages: [{ role: "user", content: "hi" }],
+      });
+      const text = await response.text();
+      expect(response.status, text).toBe(200);
+    }
+    expect(captured.map(body => ({ model: body.model, effort: body.reasoning_effort }))).toEqual([
+      { model: "opted--fast", effort: "high" },
+      { model: "opted--fast", effort: "disabled" },
+    ]);
+  } finally {
+    await server.stop(true);
+    upstream.stop(true);
+  }
+});
+
 function serveResponsesCapture() {
   const bodies: Array<Record<string, any>> = [];
   const upstream = serveUpstream({
@@ -196,6 +232,34 @@ test("native gpt-6.3-astra Persistent carries the Codex instructions whether the
   }
 });
 
+test("a --fast--persistent selector sends Persistent on the Fast tier with the same Codex instructions", async () => {
+  const { upstream, bodies } = serveResponsesCapture();
+  const server = startServer(0);
+  try {
+    for (const suffix of ["--persistent", "--fast--persistent"]) {
+      const response = await postMessages(server.url.toString(), {
+        model: `native/gpt-6.3-astra${suffix}`,
+        max_tokens: 1024,
+        system: [{ type: "text", text: "Keep answers brief." }],
+        thinking: { type: "adaptive" },
+        output_config: { effort: "high" },
+        messages: [{ role: "user", content: "hi" }],
+      });
+      const text = await response.text();
+      expect(response.status, text).toBe(200);
+    }
+    expect(bodies.map(body => ({ model: body.model, effort: body.reasoning?.effort, tier: body.service_tier }))).toEqual([
+      { model: "gpt-6.3-astra", effort: "disabled", tier: undefined },
+      { model: "gpt-6.3-astra", effort: "disabled", tier: "priority" },
+    ]);
+    expect(bodies[1]!.input.slice(0, 3)).toEqual(bodies[0]!.input.slice(0, 3));
+  } finally {
+    globalThis.fetch = originalFetch;
+    await server.stop(true);
+    upstream.stop(true);
+  }
+});
+
 test("count_tokens counts the Persistent instructions a native Persistent turn will carry", async () => {
   const { upstream } = serveResponsesCapture();
   const server = startServer(0);
@@ -211,7 +275,9 @@ test("count_tokens counts the Persistent instructions a native Persistent turn w
   };
   try {
     const plain = await count("native/gpt-6.3-astra");
-    expect(await count("native/gpt-6.3-astra--persistent")).toBeGreaterThan(plain + 1000);
+    const persistent = await count("native/gpt-6.3-astra--persistent");
+    expect(persistent).toBeGreaterThan(plain + 1000);
+    expect(await count("native/gpt-6.3-astra--fast--persistent")).toBe(persistent);
   } finally {
     globalThis.fetch = originalFetch;
     await server.stop(true);

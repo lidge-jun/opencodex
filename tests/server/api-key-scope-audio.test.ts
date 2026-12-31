@@ -15,7 +15,8 @@ import { resolveAudioClient, type AudioClient } from "../../src/server/audio-cli
 import { resolveDictationSocket } from "../../src/server/audio-dictation";
 import { handleExternalLive, resolveExternalLiveSocket } from "../../src/server/audio-live";
 import { handleAudioTranscriptions } from "../../src/server/audio-transcriptions";
-import { LIVE_AUDIO_MODEL, resolveAudioUpstream, TRANSCRIPTION_MODEL } from "../../src/server/audio-upstream";
+import { TRANSCRIPTION_MODEL } from "../../src/lib/transcription-models";
+import { LIVE_AUDIO_MODEL, resolveAudioUpstream } from "../../src/server/audio-upstream";
 import * as openAiSidecar from "../../src/providers/openai-sidecar";
 import { LiveCallBindings } from "../../src/server/live-call-bindings";
 import { tryAdmitTurn } from "../../src/server/lifecycle";

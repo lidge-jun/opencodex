@@ -6,9 +6,14 @@
 state behind the default-off `codexWsIncrementalUpload` switch. The process flag lives in
 `src/config/codex-ws-incremental-setting.ts`, so config loading never reaches the Responses
 transport from a Child or Hub client; the transport subscribes to clear its state on disable.
-It implies cross-turn reuse for requests with a resolved data-plane caller principal.
-Unidentified requests, including keyless loopback requests, use one-shot sockets and neither
-send a delta nor retain a prefix. Caller identity comes from admission, never the request body.
+Enabling incremental upload also enables cross-turn reuse for attempts that pass the
+admitted caller principal to the WebSocket transport. While enabled, the planner counts
+each ordinary canonical WebSocket attempt it receives without that principal as
+`unidentifiedCaller` before sending. Such attempts
+use one-shot sockets and neither send a delta nor retain a prefix. They include keyless loopback
+requests and retries on another account after a 429. Even for an authenticated request,
+`src/server/responses/core-codex-account.ts` passes the cooldown turn to `providerFetch`
+on retry without forwarding `codexWsCaller`. Caller identity comes from admission, never the request body.
 Ordinary canonical ChatGPT creates can send only newly
 appended input and the acknowledged response ID when the envelope and full prefix match.
 Previously sent input items must match every field of the adapter-prepared input. Only
