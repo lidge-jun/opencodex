@@ -3,7 +3,7 @@ import { codexWsUpstreamFetch } from "../../src/server/responses/ws-upstream";
 import { runOptionalShutdownHooks } from "../../src/lib/optional-shutdown-hooks";
 import { CodexWsPool, codexWsPool } from "../../src/server/responses/codex-ws-pool";
 import { prepareCodexWsRequest } from "../../src/server/responses/codex-ws-request";
-import { createResponsesPassthroughAdapter } from "../../src/adapters/openai-responses";
+import { createResponsesPassthroughAdapter } from "../../src/adapters/openai-responses/passthrough";
 import { withTestTranslatorBudget } from "../helpers/translator-budget";
 
 const URL = "https://chatgpt.com/backend-api/codex/responses";

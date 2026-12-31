@@ -4,7 +4,7 @@ import { LanguageProvider } from "../src/i18n/provider";
 import { ProviderCapacityQuota } from "../src/components/provider-workspace/ProviderCapacityQuota";
 import ProviderAccountQuota from "../src/components/provider-workspace/ProviderAccountQuota";
 import { accountQuotaFromReport } from "../src/provider-workspace/report";
-import { normalizeQuotaForPlan } from "../src/codex-quota-utils";
+import { normalizeQuotaForPlan } from "../src/codex-quota-scoring";
 import { maxQuotaUtilisation } from "../src/quota/bar-model";
 
 const balance = { total: 350, used: 0, remaining: 350, frozen: 0, groups: [

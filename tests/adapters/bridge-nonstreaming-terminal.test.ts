@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { bridgeToResponsesSSE, buildResponseJSON } from "../../src/bridge";
-import { createResponsesPassthroughAdapter } from "../../src/adapters/openai-responses";
+import { createResponsesPassthroughAdapter } from "../../src/adapters/openai-responses/passthrough";
 import { createTranslatorBudget } from "../../src/lib/translator-budget";
 import { isTruncatedStopReason, truncationReasonFor } from "../../src/responses/truncated-stop-reason";
 import type { AdapterEvent } from "../../src/types";

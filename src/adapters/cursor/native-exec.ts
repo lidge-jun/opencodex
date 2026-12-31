@@ -19,7 +19,7 @@ import {
 import {
   computerUseExec, listMcpResourcesExec, mcpExec, readMcpResourceExec, recordScreenExec, type CursorNativeToolDeps,
 } from "./native-exec-tools";
-import { execBytes, execStreamCloseBytes, execThrowBytes } from "./native-exec-common";
+import { execBytes, execStreamCloseBytes, execThrowBytes } from "./native-exec-wire";
 import { OCX_RESPONSES_TOOL_PROVIDER } from "./tool-definitions";
 import { cursorPlainNativeExecFallback } from "./tool-wording";
 

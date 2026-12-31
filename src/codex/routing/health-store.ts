@@ -1,7 +1,7 @@
 import { isCodexAccountGenerationLive } from "../account-store";
 import { NATIVE_RESERVE_MODEL } from "../catalog/native-models";
 import { MAIN_CODEX_ACCOUNT_ID } from "../account-id";
-import { POOL_KEY_CODEX } from "../pool-rotation";
+import { POOL_KEY_CODEX } from "../../oauth/pool-kernel";
 import { isCanonicalOpenAiForwardProvider } from "../../providers/openai-tiers";
 import type { OcxConfig } from "../../types";
 import type { CodexCooldownSource } from "./cooldown-math";

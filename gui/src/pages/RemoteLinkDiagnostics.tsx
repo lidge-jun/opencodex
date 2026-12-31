@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactElement } from "rea
 import { Button } from "@/components/ui-v2/button";
 import { Banner } from "../components/v2-startup/primitives";
 import { IconRefresh } from "../icons";
-import { useI18n } from "../i18n/shared";
+import { useI18n } from "../i18n/translation-context";
 import { cachedDateFormatter } from "../intl-formatters";
 import { fetchLinkDiagnostics, type LinkDiagnosticView, type LinkDiagnosticsView } from "../remote-link-diagnostics-api";
 

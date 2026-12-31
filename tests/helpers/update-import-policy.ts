@@ -422,8 +422,6 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
   "src/update/deb-ownership.ts": [
     'import { spawnSync } from "node:child_process";',
   ],
-  // Pre-mutation admission mutex and read-only inspection re-export.
-  "src/update/sync-update-mutex.ts": ['export * from "./sync-update-mutex.mjs";'],
   // Read-only construction and comparison of protected home paths.
   "src/update/test-home-guard.mjs": ['import { basename, dirname, join, resolve } from "node:path";'],
   "src/update/ownership-transaction.ts": [

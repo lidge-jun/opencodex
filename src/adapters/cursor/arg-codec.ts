@@ -1,6 +1,6 @@
 import { fromBinary, toBinary, toJson } from "@bufbuild/protobuf";
 import { ValueSchema } from "@bufbuild/protobuf/wkt";
-import { textDecoder } from "./native-exec-common";
+import { textDecoder } from "./native-exec-wire";
 
 function parseJsonText(text: string): unknown {
   try {

@@ -1,8 +1,8 @@
 import { useMemo, useState } from "react";
 import { IconSearch } from "../../icons";
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 import { Notice } from "../../ui";
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/class-names";
 import { modelLabel } from "../../model-display";
 import { providerDisplaySlug } from "../../provider-icons";
 import { CountPill, Frame, FrameBody } from "../../components/v2-subagents/frame";
@@ -11,7 +11,7 @@ import { DataSurfaceSkeleton } from "../../components/data-surface";
 import { IntegrationRefreshWarning } from "../../components/integration-refresh-warning";
 import { ModelVisibilitySwitch } from "../../model-visibility-switch";
 import type { ClientCatalogRefreshFailure } from "../../model-visibility";
-import type { ModelRow } from "../models-shared";
+import type { ModelRow } from "../model-options";
 
 type StateFilter = "all" | "on" | "off";
 const FILTERS: readonly StateFilter[] = ["all", "on", "off"];

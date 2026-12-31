@@ -1,5 +1,5 @@
 import { useEffect, useRef, type RefObject } from "react";
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 import { isTopmostOverlayLayer } from "../overlay-layers";
 
 function useEscapeToCancel(layer: RefObject<HTMLElement | null>, onCancel: () => void, enabled = true): void {

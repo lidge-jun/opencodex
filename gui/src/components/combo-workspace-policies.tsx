@@ -4,7 +4,7 @@ import {
   type ComboPolicies, invalidReprobe, REPROBE_DEFAULT_MS, REPROBE_MAX_MS, REPROBE_MIN_MS,
 } from "../combo-policies";
 import type { ComboItem } from "../combo-workspace-data";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { Select, Switch } from "../ui";
 import "./combo-policies.css";
 

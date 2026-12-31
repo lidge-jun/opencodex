@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useRef, useState, type ReactElement } from "react";
 import { Button } from "@/components/ui-v2/button";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { Banner } from "../components/v2-startup/primitives";
 import { IconPlus, IconTrash } from "../icons";
 import { editLinkRoutes, fetchLinkRoutes, routeListFromError } from "../remote-link-parity-api";

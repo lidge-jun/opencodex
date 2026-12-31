@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { applyProviderConfigHints, catalogHintsFromModelsApiItem } from "../../src/codex/catalog/model-hints";
-import { deriveEntry } from "../../src/codex/catalog/sync";
+import { deriveEntry } from "../../src/codex/catalog/derive-entry";
 import { OPENCODE_GO_BASE_URL } from "../../src/types/opencode-go";
 
 const GO = "opencode-go";

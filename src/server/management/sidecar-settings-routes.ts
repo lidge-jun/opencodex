@@ -36,7 +36,7 @@ import {
 } from "./web-search-sidecar-options";
 import { validateXaiSearchOptions } from "../../web-search/xai-executor";
 import { jsonResponse } from "../auth-cors";
-import { isPlainRecord } from "./shared";
+import { isPlainRecord } from "./request-input";
 import type { ManagementContext } from "./context";
 import { readManagementJsonBody, rethrowManagementBodyTooLarge } from "./body";
 

@@ -54,7 +54,7 @@ import { eligibleCodexPoolAccountIdsForModel } from "./routing/selection";
 import { codexAccountUsesCreditsAfterLimit } from "./account-credit-use";
 import { codexUltraFastDispatchEligible } from "./ultra-fast-dispatch";
 import type { CodexAccountMode, OcxConfig, OcxProviderConfig } from "../types";
-import { FORWARD_HEADERS } from "../adapters/openai-responses";
+import { FORWARD_HEADERS } from "../adapters/openai-responses/passthrough";
 import { isolateCodexPoolAccountHeaders } from "./forward-transport-headers";
 import { captureConfigGeneration } from "../lib/state-store-sweeper";
 import { explicitChatGptAccountId } from "../oauth/chatgpt";

@@ -17,7 +17,7 @@ import {
   peekRoundRobinAccount,
   pickRoundRobinAccount,
   selectPriorityTier,
-} from "../pool-rotation";
+} from "../../oauth/pool-kernel";
 import { CODEX_UNKNOWN_USAGE_SCORE, getAccountQuota, resetAtToMs } from "../quota";
 import { CODEX_EXHAUSTED_USAGE_PERCENT, TERMINAL_SHORT_WINDOW_FRESHNESS_MS, isTerminalShortWindow, type StoredAccountQuota } from "../quota-types";
 import { codexPlanKey, isThirtyDayOnlyCodexPlan } from "../plan";

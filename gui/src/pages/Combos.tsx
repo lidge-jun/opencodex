@@ -25,7 +25,7 @@ import { clearSessionListCache, readSessionListCacheEntry, writeSessionListCache
 import { RetryNotice } from "../components/shared/FeedbackBanner";
 import { Notice, type NoticeTone } from "../ui";
 import { catalogRefreshPending } from "../provider-workspace/model-inventory";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { useDataSurface } from "../data-surface";
 import { invalidateClientResource, setClientResourceData } from "../client-resource";
 import { DataSurfaceSkeleton } from "../components/data-surface";

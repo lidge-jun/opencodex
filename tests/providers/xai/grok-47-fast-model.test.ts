@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createOpenAIChatAdapter } from "../../../src/adapters/openai-chat";
-import { createResponsesPassthroughAdapter } from "../../../src/adapters/openai-responses";
+import { createResponsesPassthroughAdapter } from "../../../src/adapters/openai-responses/passthrough";
 import { parseRequest } from "../../../src/responses/parser";
 import { XAI_GROK_CLI_BASE_URL } from "../../../src/providers/xai-transport";
 import { withTestTranslatorBudget } from "../../helpers/translator-budget";

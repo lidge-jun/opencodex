@@ -1,6 +1,6 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { ProviderBadge } from "./shared/ProviderBadge";
-import { useI18n } from "../i18n/shared";
+import { useI18n } from "../i18n/translation-context";
 import { Notice, Select } from "../ui";
 import { LANE_PAGE } from "../pages/claude-desktop-lane";
 import {

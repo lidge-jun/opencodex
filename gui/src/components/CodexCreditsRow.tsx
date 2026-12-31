@@ -1,5 +1,5 @@
 import type { CodexCredits } from "../hooks/useCodexAccountPool";
-import type { Locale, TFn } from "../i18n/shared";
+import type { Locale, TFn } from "../i18n/translation-context";
 import "../styles/codex-credits.css";
 
 /** A remaining-credit status, with no denominator or utilisation percentage. */

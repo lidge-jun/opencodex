@@ -1,4 +1,4 @@
-import type { TFn } from "../i18n/shared";
+import type { TFn } from "../i18n/translation-context";
 import { requestTextValue } from "../action-dialogs";
 
 // Uses in-page requestTextValue dialogs instead of window.prompt(): wry/WKWebView implements no text input panel.

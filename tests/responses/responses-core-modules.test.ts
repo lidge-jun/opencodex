@@ -12,7 +12,7 @@ const EXISTING_BOUNDARIES = new Set([
   "account-change-state.ts", "agent-task-recovery.ts", "codex-auth-error.ts",
   "codex-ws-metadata.ts", "codex-ws-wire.ts", "collaboration.ts",
   "combo-session-recall.ts", "combo-stream-preflight.ts", "context-overflow.ts",
-  "empty-completion-guard.ts", "encrypted-payload.ts", "fetch-helpers.ts",
+  "empty-completion-guard.ts", "encrypted-payload.ts", "provider-fetch.ts", "header-timeout.ts", "http-send.ts", "upstream-host.ts",
   "input-admission.ts", "outbound-body-guard.ts", "passthrough-error.ts",
   "responses-field-backfill.ts", "terminal-guard.ts", "upstream-error.ts", "ws-upstream.ts",
 ]);

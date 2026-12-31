@@ -1,11 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Select, Switch } from "../../ui";
 import { IconArrowDown, IconArrowUp, IconChevron, IconX } from "../../icons";
-import { useT, type TKey } from "../../i18n/shared";
+import { useT, type TKey } from "../../i18n/translation-context";
 import { formatNamespacedModelId } from "../../provider-icons";
 import { subagentSurfaceModes } from "../../subagent-surface";
 import { clampNumberDraft } from "../../clamp-draft";
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/class-names";
 import { Button } from "../ui-v2/button";
 import { iconButton, stepIndicator } from "../shared/classes";
 import { HelpTip } from "../shared/HelpDisclosure";

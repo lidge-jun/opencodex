@@ -12,13 +12,13 @@ import {
   validateComboDraft,
 } from "../combo-workspace-data";
 import { IconX } from "../icons";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { Notice } from "../ui";
 import type { ModelOption, ProviderOption } from "./combo-workspace-types";
 import { ComboCapabilities, EffortSelect } from "./combo-workspace-controls";
 import { ComboRoutingEditor } from "./combo-workspace-fallback";
 import { ComboJevDecisionSection } from "./combo-workspace-jev-decision";
-import { clampedNumberInput, comboDraftErrorText } from "./combo-workspace-utils";
+import { clampedNumberInput, comboDraftErrorText } from "./combo-draft";
 import type { JevDecisionRow } from "../jev-decision-service";
 
 /** Stable default so an omitted combo list does not change identity every render. */

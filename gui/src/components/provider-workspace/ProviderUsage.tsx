@@ -1,5 +1,5 @@
 import { Fragment, useMemo, useState } from "react";
-import { useT, useI18n } from "../../i18n/shared";
+import { useT, useI18n } from "../../i18n/translation-context";
 import type { WorkspaceItem } from "../../provider-workspace/catalog";
 import { formatRequestCount, formatTokenCount, formatCostUsd } from "../../provider-workspace/usage";
 import type { ProviderQuotaReportView } from "../../provider-workspace/report";

@@ -9,7 +9,7 @@ import {
   type PoolAccountRoute,
 } from "../../src/lib/provider-egress";
 import { codexAccountEgressRoute } from "../../src/codex/account-egress";
-import { providerFetch } from "../../src/server/responses/fetch-helpers";
+import { providerFetch } from "../../src/server/responses/provider-fetch";
 import { saveConfig } from "../../src/config";
 import type { OcxConfig, OcxProviderConfig } from "../../src/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";

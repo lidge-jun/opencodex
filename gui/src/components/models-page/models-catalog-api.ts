@@ -1,4 +1,4 @@
-import type { TFn, TKey } from "../../i18n/shared";
+import type { TFn, TKey } from "../../i18n/translation-context";
 import type { ModelsTab } from "../../pages/models-tab";
 
 export const MODELS_SUBTITLE_TKEY: Record<ModelsTab, [lede: TKey, about?: TKey]> = {
@@ -26,7 +26,7 @@ import {
   type ModelRow,
   type ProviderContextCapsResponse,
   type V2Status,
-} from "../../pages/models-shared";
+} from "../../pages/model-options";
 import { confirmsPlaintextV2Mode } from "../../subagent-surface";
 
 export type CachedModelsPage = {

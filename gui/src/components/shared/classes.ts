@@ -1,4 +1,4 @@
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/class-names";
 
 /** Bare icon at rest, a soft plate on hover; sized from the small control token (28px). */
 export const iconButton = cn(

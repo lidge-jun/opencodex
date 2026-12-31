@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useI18n } from "../../i18n/shared";
+import { useI18n } from "../../i18n/translation-context";
 import { Switch } from "../../ui";
 import { IconTrash } from "../../icons";
 import { card, cardHint, cardTitle, fieldControl, fieldLabel, quietButton } from "../v2-logs/classes";

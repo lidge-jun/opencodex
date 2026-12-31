@@ -1,11 +1,11 @@
 import type { OcxConfig } from "../../types";
 import { type CatalogGatherPathKind, type CatalogSourceForGather } from "./bundled";
-import { type CatalogGatherProviderAuthOutcome, type CatalogGatherProviderModelOutcome } from "./provider-fetch";
+import type { CatalogGatherProviderAuthOutcome, CatalogGatherProviderModelOutcome } from "./gather-capture";
 import { catalogHasRoutedEntries, parseCatalogJson, type CatalogModel, type RawCatalog, type RawEntry } from "./parsing";
 import {
   buildCatalogEntriesFromObservedState,
   mergeCatalogModelsWithNativeRecovery,
-} from "./sync";
+} from "./build-entries";
 import { isNativeAliasCatalogEntry } from "./metadata";
 import { trustedAccountBoundNativeCatalogSlug } from "./account-models";
 import { clampCatalogModelsToObservedCodexSupport, supportedCodexReasoningEffortsFromObservedCatalog } from "./effort";

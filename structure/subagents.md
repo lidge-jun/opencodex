@@ -29,7 +29,7 @@ The compiler preserves caller objects,
 aliases the namespace and three message functions, and removes only their true encryption marker.
 Declaration/reference collisions refuse the whole rewrite without changing the request. The request-level mode decision is captured once for combo children and internal retries; a disabled setting at normalization prevents compilation while keeping the captured replay scope strict.
 
-`src/adapters/openai-responses.ts` returns request-local alias capabilities. The Responses core
+`src/adapters/openai-responses/passthrough.ts` returns request-local alias capabilities. The Responses core
 refreshes them after every request rebuild and restores JSON, SSE and WebSocket identities after
 snapshot repair. Malformed, conflicting, unsupported or over-limit responses fail closed without
 retrying the model. Raw stream inspection cannot publish plaintext continuation state: only
