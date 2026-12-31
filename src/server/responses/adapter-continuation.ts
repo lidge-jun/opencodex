@@ -68,7 +68,7 @@ import {
   ResponseBodyInactivityError,
 } from "../../lib/response-body-inactivity";
 import { providerStallTimeoutSec, resolveStallTimeoutMs } from "../../stall-timeout";
-import { guardTerminalEventStream } from "./terminal-guard";
+import { defaultTerminalGuard, guardTerminalEventStream } from "./terminal-guard";
 
 /** One responsibility of the Responses request pipeline; state owners are explicit. */
 export function createAdapterContinuations(
@@ -182,8 +182,8 @@ export function createAdapterContinuations(
     };
   };
 
-  // Anthropic browser markers still need the guard when announcement re-asks are disabled.
-  const terminalGuardEnabled = (transportState.activeAdapter.name === "anthropic"
+  // Browser markers still need recovery when announcement retries are disabled.
+  const terminalGuardEnabled = (defaultTerminalGuard(transportState.activeAdapter.name, inboundWire, parsed)
       || (transportState.activeAdapter.name === "openai-chat" && route.provider.terminalContinuationGuard === true))
     && !options.comboAttempt && !routedCompaction;
   let continuationReplayVetoed = false;

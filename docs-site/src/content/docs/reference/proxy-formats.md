@@ -638,10 +638,10 @@ reported," not necessarily "the provider performed no such work."
 
 A failed continuation follows the [replay refusal policy](#replay-refusals).
 
-On direct Responses requests translated to Anthropic, a leading `::browser-complete` marker
+On direct Responses requests translated to Anthropic or Google, a leading `::browser-complete` marker
 after Codex Browser Use is delivered as commentary. An answer following the marker is delivered
 separately. If the provider ends the turn with just the marker, the terminal guard can ask for
-the answer once. This extra request counts toward the send and spend limits. If the provider
+the answer once. Google must report `STOP` without a tool call. This extra request counts toward the send and spend limits. If the provider
 again ends without an answer or a tool call, the client receives `terminal_continuation_failed`.
 Turns that offer hosted web search or image and video generation are handled the same way, and the
 request for the answer keeps the search and media results already gathered. An image and video turn

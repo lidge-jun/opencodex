@@ -384,10 +384,10 @@ Cada objeto de uso del terminal Responses incluye ambos objetos de detalle, incl
 
 Cuando esté disponible, `input_tokens_details` También puede incluir `cache_write_tokens`. El siempre presente Los objetos de detalle son una garantía de compatibilidad para clientes Responses estrictos; cero puede significar "no" No necesariamente "el proveedor no realizó tal trabajo".
 
-En las solicitudes directas de Responses traducidas a Anthropic, un marcador `::browser-complete` inicial
+En las solicitudes directas de Responses traducidas a Anthropic o Google, un marcador `::browser-complete` inicial
 después de Codex Browser Use se entrega como comentario. Una respuesta que sigue al marcador se entrega
 por separado. Si el proveedor termina el turno solo con el marcador, el guardián de continuación del terminal puede pedir
-la respuesta una vez. Esta solicitud adicional cuenta para los límites de envíos y de gasto. Si el proveedor
+la respuesta una vez. Google debe indicar `STOP` sin llamar a herramientas. Esta solicitud adicional cuenta para los límites de envíos y de gasto. Si el proveedor
 vuelve a terminar sin una respuesta ni una llamada a herramienta, el cliente recibe `terminal_continuation_failed`.
 Los turnos que ofrecen búsqueda web alojada o generación de imágenes y vídeo se tratan igual, y la petición de
 la respuesta conserva los resultados de búsqueda y multimedia ya obtenidos. Un turno de imágenes y vídeo informa
