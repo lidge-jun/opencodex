@@ -44,6 +44,8 @@ Denetlenen bildirim dosyalarının hiçbiri yoksa entegrasyon `$DSH_HOME/setting
 
 Entegrasyon `settings.yaml` içindeki bölümü hâlâ yönetirken yama oluşturulursa Uygula işlemi `superseded_store` döndürür. Bölümün sahibi olan entegrasyonu devre dışı bırakın. Profili yalnızca bölüm başarıyla kaldırıldıktan sonra etkinleştirin. `conflict` veya `unsafe` alırsanız durun ve belirtilen dosyayı inceleyin. DSH bölümü profile zaten aktardıysa yönetimi devralmadan önce bu kaydı kontrol edin.
 
+Bloğu elle sildiyseniz panelde entegrasyon kapalı görünse bile OpenCodex sahiplik kaydını tutabilir. Önce yarım kalan işlemleri tamamlayın. Bloğun sahibi Desktop ise `ocx client off dsh`, TUI ise `ocx client off dsh-tui` komutunu çalıştırın. Diğer entegrasyonu ancak komut başarıyla tamamlandıktan sonra etkinleştirin.
+
 Uygula ve Yenile yalnızca yönetilen sağlayıcıyı değiştirir. Geri Yükle kaydedilmiş bir anlık görüntüyü geri getirir. Bu işlemler varsayılan modeli veya yerleşik `deepseek-official` sağlayıcısını değiştirmez. İki entegrasyon da yalnızca geri döngü üzerinden çalışır ve gerçek kimlik bilgisi yazmaz.
 
 MiniMax Code önce `MINIMAX_DATA_DIR`, ardından `MAVIS_DATA_DIR` yolunu izler ve

@@ -56,6 +56,8 @@ modelProfile:
 
 `settings.yaml` のブロックを管理中にパッチが作成されると、Apply は `superseded_store` を返します。所有元の統合で Disable を実行し、削除に成功した場合のみプロファイルを有効にしてください。`conflict` または `unsafe` が出たら操作を中断し、表示されたファイルを確認してください。DSH がすでにブロックをプロファイルに取り込んでいる場合は、管理を引き継ぐ前にその項目を確認してください。
 
+ブロックを手動で削除すると、ダッシュボードにはオフと表示されても、OpenCodex に所有者の記録が残ることがあります。中断した操作を先に完了してください。所有者が Desktop なら `ocx client off dsh`、TUI なら `ocx client off dsh-tui` を実行し、成功してからもう一方の連携を有効にしてください。
+
 Apply と Refresh は管理対象のプロバイダーだけを置き換え、Restore は記録したスナップショットを復元します。デフォルトモデルやネイティブの `deepseek-official` プロバイダーは変更しません。どちらの統合もループバック専用で、実際の認証情報は書き込みません。
 
 MiniMax Code は `MINIMAX_DATA_DIR`、次に `MAVIS_DATA_DIR` を参照し、どちらもなければ `~/.minimax` を使います。管理対象ブロックが所有するのは `custom_provider.opencodex` のみです。`defaultModel`、選択済みの MiniMax 認証情報の取得元、ユーザーの MiniMax ログインは変更しません。接続後に MCode で `custom_provider:opencodex/<provider/model>` の項目を選んでください。統合の更新では、モデルごとの信頼できるコンテキストウィンドウと推論負荷の選択肢も更新されます。不明な機能は省略し、MCode のセッションが所有する現在の負荷は維持します。

@@ -56,6 +56,8 @@ modelProfile:
 
 `settings.yaml`의 블록을 관리하는 동안 패치가 생기면 Apply가 `superseded_store`를 반환합니다. 블록을 소유한 연동에서 Disable을 실행하고 삭제에 성공한 경우에만 프로필을 활성화하세요. `conflict` 또는 `unsafe`가 나오면 중단하고 표시된 파일을 확인하세요. DSH가 이미 블록을 프로필로 가져왔다면 관리를 맡기 전에 해당 항목을 검토하세요.
 
+블록을 직접 삭제하면 대시보드에 연동이 꺼진 것으로 표시돼도 OpenCodex에 소유 기록이 남을 수 있습니다. 중단된 작업부터 마무리하세요. 소유자가 Desktop이면 `ocx client off dsh`를, TUI이면 `ocx client off dsh-tui`를 실행합니다. 명령이 성공한 뒤 다른 연동을 켜세요.
+
 Apply와 Refresh는 관리 대상 프로바이더만 교체하고 Restore는 기록된 스냅샷을 복원합니다. 기본 모델이나 네이티브 `deepseek-official` 프로바이더는 바꾸지 않습니다. 두 연동은 루프백 전용이며 실제 자격 증명을 기록하지 않습니다.
 
 MiniMax Code는 `MINIMAX_DATA_DIR`, 다음으로 `MAVIS_DATA_DIR`를 확인한 뒤 기본값 `~/.minimax`를 사용합니다. 관리형 블록은 `custom_provider.opencodex`만 소유합니다. `defaultModel`, 선택된 MiniMax 자격 증명 출처, MiniMax 로그인은 바꾸지 않습니다. 연결 후 MCode에서 `custom_provider:opencodex/<provider/model>` 항목을 선택하세요. 연동을 새로 고치면 모델별로 신뢰할 수 있는 컨텍스트 창과 추론 강도 선택지도 갱신합니다. 알 수 없는 기능은 생략하고 MCode 세션이 소유한 현재 강도는 유지합니다.

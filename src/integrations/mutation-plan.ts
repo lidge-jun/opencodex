@@ -40,7 +40,7 @@ import {
   type ResolvedIntegrationPaths,
   type IntegrationClientId,
 } from "./registry";
-import { resolveOwnedTarget, restoreOwnershipCollision } from "./target-ownership";
+import { readTargetOwnership, restoreOwnershipCollision } from "./target-ownership";
 import { declaredIntegrationTarget, recordedBlockStillPresent, type IneffectiveWrite, type IneffectiveWriteReason, type IntegrationTarget } from "./target";
 import { shouldInjectApiAuthHeader } from "../codex/inject";
 import { buildIntegrationContribution, classifyIntegration, exportContextOf, qoderLegacyCatalogConflict, readPath, type IntegrationState, type StateReason } from "./state";
@@ -1018,7 +1018,7 @@ export function observeIntegration(
      * we wrote from where we wrote it. Matching by path happens after the
      * target is known, because that is the path it has to match.
      */
-    ({ record: stored, effective, sharedOwner } = resolveOwnedTarget(input, io, store, resolved));
+    ({ record: stored, effective, sharedOwner } = readTargetOwnership(input, store).resolve(io, resolved));
     configPath = effective.configPath;
     if (effective.pathError && operation !== "disable") {
       return { failed: observationFailure("unsafe", "unsafe", effective.pathError) } as const;

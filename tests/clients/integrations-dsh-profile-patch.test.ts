@@ -662,6 +662,16 @@ describe("DSH TUI profile patch", () => {
     expect(store.readRecordsStrict()).toEqual({});
     const managed = readFileSync(settingsPath(), "utf8");
     expect(overwriteIntegration(tuiInput())).toMatchObject({ ok: false, reason: "conflict" });
+    const linked = join(home, "alternate-home");
+    symlinkSync(dirname(settingsPath()), linked, "junction");
+    const alias = tuiInput({ env: { DSH_HOME: linked } });
+    const pending = store.listPendingOperations()[0]!.path;
+    const original = readFileSync(pending, "utf8");
+    writeFileSync(pending, JSON.stringify({ ...JSON.parse(original), version: 999 }));
+    expect(store.listPendingOperations()[0]?.content.kind).toBe("newer");
+    expect(previewIntegration(alias, { operation: "overwrite" })).toMatchObject({ canApply: false, refusalReason: "conflict" });
+    expect(overwriteIntegration(alias)).toMatchObject({ ok: false, reason: "conflict" });
+    writeFileSync(pending, original);
     expect(readFileSync(settingsPath(), "utf8")).toBe(managed);
     expect(await disableIntegrationCoordinated(input())).toMatchObject({ ok: true, changed: true });
     expect(store.listPendingOperations()).toEqual([]);

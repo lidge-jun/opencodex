@@ -48,7 +48,7 @@ import {
   unresolvedPathHintFor,
   type IntegrationClientId,
 } from "./registry";
-import { resolveOwnedTarget } from "./target-ownership";
+import { readTargetOwnership } from "./target-ownership";
 import { resolveIntegrationTarget, type IneffectiveWriteReason, type IntegrationTarget } from "./target";
 import type { TargetFormat } from "./serialize";
 import { inspectKiloCandidates } from "./kilo-candidates";
@@ -694,7 +694,9 @@ function readLegacyIntegrationState(input: IntegrationStateInput): LegacyIntegra
      * whichever file the next mutation would act on; reading a different one
      * would let the badge and the switch disagree.
      */
-    ({ record, effective, sharedOwner } = resolveOwnedTarget(input, io, store, paths));
+    const ownership = readTargetOwnership(input, store);
+    record = ownership.record;
+    ({ effective, sharedOwner } = ownership.resolve(io, paths));
   } catch (error) {
     if (!(error instanceof ClientPathError)) throw error;
     /*
@@ -714,10 +716,8 @@ function readLegacyIntegrationState(input: IntegrationStateInput): LegacyIntegra
     };
     const hint = unresolvedPathHintFor(input.clientId, input.env, input.home);
     return {
-      clientId: input.clientId,
-      state: hint ? "absent" : "unsafe",
-      installed: false,
-      configPath: hint,
+      clientId: input.clientId, state: hint ? "absent" : "unsafe",
+      installed: false, configPath: hint,
       reason: "unresolvable-path",
       ...retention,
     };

@@ -43,6 +43,8 @@ En l’absence des manifestes recherchés, l’intégration peut utiliser `llm-p
 
 Si le patch apparaît alors que l’intégration gère encore le bloc de `settings.yaml`, **Appliquer** renvoie `superseded_store`. Désactivez l’intégration propriétaire. N’activez le profil qu’après la suppression effective du bloc. En cas de `conflict` ou de `unsafe`, arrêtez-vous et vérifiez le fichier indiqué. Si DSH a déjà importé le bloc dans le profil, examinez l’entrée avant d’en prendre le contrôle.
 
+Si vous avez supprimé le bloc à la main, le tableau de bord peut indiquer que l’intégration est désactivée alors qu’OpenCodex enregistre toujours son propriétaire. Terminez d’abord toute opération interrompue. Exécutez `ocx client off dsh` si Desktop possède le bloc ou `ocx client off dsh-tui` si la TUI le possède. Attendez la réussite de la commande avant d’activer l’autre intégration.
+
 **Appliquer** et **Actualiser** remplacent uniquement le fournisseur géré. **Restaurer** rétablit un instantané enregistré. Ces opérations ne changent ni le modèle par défaut ni le fournisseur natif `deepseek-official`. Les deux intégrations sont limitées au bouclage et n’écrivent jamais de véritables identifiants.
 
 MiniMax Code recherche d’abord `MINIMAX_DATA_DIR`, puis `MAVIS_DATA_DIR`, avant de se rabattre sur
