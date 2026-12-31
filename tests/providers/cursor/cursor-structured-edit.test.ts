@@ -733,7 +733,11 @@ describe("translateStructuredEditCall", () => {
     const git = names + edit, plain = "--- b.txt\n+++ b.txt\n@@ -1 +1 @@\n-x\n+y", add = "@@ -0,0 +1 @@\n+z";
     const deletion = "+++ /dev/null\n@@ -1 +0,0 @@\n-x", removed = "--- b.txt\n" + deletion;
     const modes = "old mode 100644\nnew mode 100755\n", other = "--- a/g\n+++ b/g\n" + edit;
+    const mail = "From " + "a".repeat(40) + " Mon Sep 17 00:00:00 2001\nFrom: Test <test@example.org>\nDate: Tue, 1 Jan 2030 00:00:00 +0000\nSubject: [PATCH] Edit\n\n";
+    expect(sanitizeCodexApplyPatch(diff + names + "@@ -1 +0,0 @@\n-- ")).toBe("*** Begin Patch\n*** Update File: a.txt\n@@\n-- \n*** End Patch");
     for (const patch of [
+      mail + "- Fix typo\n---\n a.txt | 2 +-\n 1 file changed, 1 insertion(+), 1 deletion(-)\n\n" + diff + "index 3367afd..3e75765 100644\n" + git + "\n-- \n2.47.0\n\n",
+      "- Fix typo\n\n" + diff + git + "\n-- \n2.47.0\n",
       diff + git + "\ndiff --git a/x.bin b/x.bin\nBinary files a/x.bin and b/x.bin differ",
       plain + "\n" + git, edit + "\n" + diff + git, "--- /dev/null\n+++ b/c.txt\n" + add + "\n" + plain,
       diff + git + "\ndiff --git b.txt b.txt\n" + plain, diff + names + plain,
@@ -759,12 +763,7 @@ describe("translateStructuredEditCall", () => {
   });
 
   test("does not treat a git copy as a Move (source must stay)", () => {
-    const copy = [
-      "diff --git a/old.txt b/new.txt",
-      "similarity index 100%",
-      "copy from old.txt",
-      "copy to new.txt",
-    ].join("\n");
+    const copy = "diff --git a/old.txt b/new.txt\nsimilarity index 100%\ncopy from old.txt\ncopy to new.txt";
     // A 100% copy has no hunk bytes. Inventing Move would delete the source;
     // inventing an empty Add File would not copy contents. Leave the original.
     expect(sanitizeCodexApplyPatch(copy)).toBe(copy);

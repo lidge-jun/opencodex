@@ -197,7 +197,7 @@ function markHunkEdits(lines: readonly string[]): boolean[] {
     if ((state.mode === "update" || state.mode === "git" || state.inHunk) && /^[-+ ]/.test(line)) {
       state.inHunk = true;
       state.sawGitHeader = false;
-      return true;
+      return line !== "-- ";
     }
     return false;
   });
@@ -344,7 +344,7 @@ function splitGitSections(lines: readonly string[], edits: readonly boolean[]): 
   const sections: GitSection[] = [];
   let section: GitSection = { headers: new Map(), body: [] };
   for (const [index, line] of lines.entries()) {
-    if (/^(Binary files |GIT binary patch|copy from |copy to )/.test(line)) return undefined;
+    if ((line === "-- " && !edits[index]) || /^(Binary files |GIT binary patch|copy from |copy to )/.test(line)) return undefined;
     const inBody = section.body.length > 0;
     const header = inBody && edits[index] ? undefined
       : GIT_META_PREFIX.exec(line)?.[1] ?? /^(---|\+\+\+) /.exec(line)?.[1];
