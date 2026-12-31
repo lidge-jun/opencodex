@@ -964,8 +964,8 @@ describe("advisor responses wiring (end-to-end)", () => {
       ? message.tool_calls.map(call => `call:${call.id}`)
       : message.role === "tool" ? [`result:${message.tool_call_id}`] : []);
     expect(sequence).toEqual([
-      "call:call_adv_mixed", "result:call_adv_mixed",
-      "call:call_search_mixed", "result:call_search_mixed",
+      "call:call_adv_mixed", "call:call_search_mixed",
+      "result:call_adv_mixed", "result:call_search_mixed",
     ]);
     expect(workerBodies[1]).toContain(ADVISOR_ADVICE);
     expect(workerBodies[1]).toContain("search evidence");

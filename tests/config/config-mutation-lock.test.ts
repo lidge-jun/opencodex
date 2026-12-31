@@ -4,7 +4,8 @@ import * as fs from "node:fs";
 import { closeSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { armClaudeCodeBaseline, ConfigMutationLockError, deleteConfigTopLevelKey, getConfigPath, initializePersistedConfigIfMissing, loadConfig, observeInitialConfigState, readConfigGeneration, saveConfig, saveConfigPreservingClaudeCode, withConfigMutationLockSync } from "../../src/config";
+import { armClaudeCodeBaseline, ConfigMutationLockError, deleteConfigTopLevelKey, getConfigPath, initializePersistedConfigIfMissing, loadConfig, mutatePersistedConfig, observeInitialConfigState, readConfigGeneration, saveConfig, saveConfigPreservingClaudeCode, withConfigMutationLockSync } from "../../src/config";
+import { deleteConfigObjectChildKey } from "../../src/config/rebase-provenance";
 import { setCodexAccountAutoSwitchThresholdOverride } from "../../src/codex/account-auto-switch";
 import { InitialConfigPublicationError, publishInitialConfigNoReplace } from "../../src/config/initialize";
 import { nextAtomicTempSequence } from "../../src/config/atomic-write";
@@ -477,6 +478,48 @@ test("successful init adopts deletion provenance before a subsequent explicit sa
   candidate.hostname = "127.0.0.1";
   saveConfig(candidate);
   expect(JSON.parse(readFileSync(getConfigPath(), "utf8")).hostname).toBe("127.0.0.1");
+});
+
+test("a live Claude save preserves independent disk edits and intentional clears", () => {
+  saveConfig({ ...config(), claudeCode: { tierModels: { opus: "before" }, autoContext: true, model: "old" } });
+  const live = loadConfig();
+  armClaudeCodeBaseline(live);
+  mutatePersistedConfig(disk => {
+    disk.claudeCode = { tierModels: { opus: "before", haiku: "other" }, compactGuidance: true, model: "disk" };
+    return { changed: true, value: undefined };
+  });
+  live.claudeCode!.tierModels!.opus = "after";
+  live.claudeCode!.model = "local";
+  saveConfigPreservingClaudeCode(live);
+  const expected = { tierModels: { opus: "after", haiku: "other" }, compactGuidance: true, model: "local" };
+  expect(loadConfig().claudeCode).toEqual(expected);
+  expect(live.claudeCode).toEqual(expected);
+
+  mutatePersistedConfig(disk => {
+    disk.claudeCode = { ...disk.claudeCode, compactGuidance: false, autoContext: true };
+    return { changed: true, value: undefined };
+  });
+  delete live.claudeCode!.compactGuidance;
+  deleteConfigObjectChildKey(live, "claudeCode", "autoContext");
+  saveConfigPreservingClaudeCode(live);
+  expect(loadConfig().claudeCode).toEqual({ tierModels: expected.tierModels, model: "local" });
+  expect(live.claudeCode).toEqual(loadConfig().claudeCode);
+
+  for (const key of ["cliModelVisibility", "desktopModelVisibility"] as const) {
+    const initial = { mode: "include" as const, routes: ["custom/a"] };
+    saveConfig({ ...config(), claudeCode: { [key]: initial } });
+    const client = loadConfig();
+    armClaudeCodeBaseline(client);
+    mutatePersistedConfig(disk => {
+      disk.claudeCode![key] = { ...initial, mode: "exclude" };
+      return { changed: true, value: undefined };
+    });
+    const selection = { ...initial, routes: ["custom/b"] };
+    client.claudeCode![key] = selection;
+    saveConfigPreservingClaudeCode(client);
+    expect(loadConfig().claudeCode?.[key]).toEqual(selection);
+    expect(client.claudeCode?.[key]).toEqual(selection);
+  }
 });
 
 test("management API maps config mutation lock contention to retryable 503", async () => {

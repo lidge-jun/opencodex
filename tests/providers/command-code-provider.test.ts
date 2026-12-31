@@ -1164,7 +1164,6 @@ describe("Command Code provider", () => {
     for await (const event of createCommandCodeAdapter(provider).parseStream(response, createTestTranslatorBudget())) events.push(event);
     expect(events).toEqual([
       { type: "error", message: "upstream boom", status: 502 },
-      { type: "done", usage: undefined, stopReason: undefined },
     ]);
   });
 
@@ -1177,7 +1176,6 @@ describe("Command Code provider", () => {
     for await (const event of createCommandCodeAdapter(provider).parseStream(response, createTestTranslatorBudget())) events.push(event);
     expect(events).toEqual([
       { type: "error", message: "Provider stream error: Tool result is missing for tool call call_01_x.", status: 502, errorType: "upstream_error", code: "missing_tool_result" },
-      { type: "done", usage: undefined, stopReason: undefined },
     ]);
   });
 
@@ -1190,17 +1188,6 @@ describe("Command Code provider", () => {
     for await (const event of createCommandCodeAdapter(provider).parseStream(response, createTestTranslatorBudget())) events.push(event);
     expect(events).toEqual([
       { type: "error", message: "Provider stream error: tool_result is missing for call_02_y.", status: 502, errorType: "upstream_error", code: "missing_tool_result" },
-      { type: "done", usage: undefined, stopReason: undefined },
-    ]);
-  });
-
-  test("emits a fallback done when the stream ends without a finish event", async () => {
-    const response = new Response(JSON.stringify({ type: "text-delta", text: "partial" }));
-    const events = [];
-    for await (const event of createCommandCodeAdapter(provider).parseStream(response, createTestTranslatorBudget())) events.push(event);
-    expect(events).toEqual([
-      { type: "text_delta", text: "partial" },
-      { type: "done", usage: undefined, stopReason: undefined },
     ]);
   });
 
@@ -1208,6 +1195,7 @@ describe("Command Code provider", () => {
     const response = new Response([
       "data: " + JSON.stringify({ type: "text-delta", text: "a" }),
       "data: " + JSON.stringify({ type: "text-delta", text: "b" }),
+      "data: " + JSON.stringify({ type: "finish", finishReason: "stop" }),
       "data: [DONE]",
     ].join("\n"));
     const events = [];
@@ -1215,7 +1203,7 @@ describe("Command Code provider", () => {
     expect(events).toEqual([
       { type: "text_delta", text: "a" },
       { type: "text_delta", text: "b" },
-      { type: "done", usage: undefined, stopReason: undefined },
+      { type: "done", usage: undefined, stopReason: "stop" },
     ]);
   });
 

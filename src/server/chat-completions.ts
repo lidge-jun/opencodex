@@ -236,25 +236,25 @@ async function handleChatCompletionsWithBudget(
   translatorBudget: TranslatorBudget,
   logIds?: ChatCompletionsRequestOptions,
 ): Promise<Response> {
-  const advisorInternal = isInternalCallCapability(req.headers.get(ADVISOR_INTERNAL_CAPABILITY_HEADER));
+  const advisorCapability = req.headers.get(ADVISOR_INTERNAL_CAPABILITY_HEADER);
+  const advisorInternal = isInternalCallCapability(advisorCapability);
   const sidecarCapability = req.headers.get(SIDECAR_INTERNAL_CAPABILITY_HEADER);
   const sidecarInternal = isInternalCallCapability(sidecarCapability);
   const sidecarRegistration = readInternalCallRegistration(req.headers.get(SIDECAR_ADMISSION_POLICY_HEADER), sidecarCapability);
   const callerPolicy = advisorInternal
-    ? readAdvisorAdmissionPolicy(req.headers.get(ADVISOR_ADMISSION_POLICY_HEADER), req.headers.get(ADVISOR_INTERNAL_CAPABILITY_HEADER))
+    ? readAdvisorAdmissionPolicy(req.headers.get(ADVISOR_ADMISSION_POLICY_HEADER), advisorCapability)
     : sidecarRegistration?.policy;
-  const decodedScope = advisorInternal
-    ? decodeAdvisorAdmissionScope(req.headers.get(ADVISOR_ADMISSION_SCOPE_HEADER))
-    : undefined;
+  const encodedScope = req.headers.get(ADVISOR_ADMISSION_SCOPE_HEADER);
   // Only a validated internal hop gets its presented credential resolved; loopback admission for
   // every other caller is untouched. An unknown credential fails closed (#7894).
   const selfFetchPolicy = callerPolicy ? captureSelfFetchCredentialPolicy(req, config) : undefined;
   if (selfFetchPolicy === null || (sidecarInternal && !sidecarRegistration)
-    || (advisorInternal && (!callerPolicy || (req.headers.has(ADVISOR_ADMISSION_SCOPE_HEADER) && !decodedScope)))) {
+    || (advisorInternal && (!callerPolicy || (encodedScope !== null && !decodeAdvisorAdmissionScope(encodedScope))))) {
     // Refused requests still own a final log row like every other early rejection.
     if (logIds) addFinalRequestLog(logIds.requestId, logIds.start, logCtx, 403, { closeReason: "non_stream" });
     return chatCompletionsErrorResponse(403, "invalid inherited advisor admission scope", "permission_error", MODEL_NOT_ALLOWED_FOR_KEY);
   }
+  if (advisorInternal) logCtx.requestKind = "advisor";
   // The listener snapshot was captured at authentication; internal hops add the policy of the
   // credential they selected (which loopback admission never read) and their frozen registration.
   const listenerPolicy = logIds?.advisorAdmissionPolicy ?? captureAdmissionPolicy(config, logIds?.admission);

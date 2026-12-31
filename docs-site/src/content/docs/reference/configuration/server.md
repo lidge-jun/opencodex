@@ -299,6 +299,11 @@ interactive shell that later runs `ocx account list`. Configure the service's
 proxy setting or environment, then restart it; changing variables in another
 terminal does not update an already running service.
 
+No proxy receives the requests that `ocx` commands send to OpenCodex on this machine, link tunnels
+included; `NO_PROXY` does not have to list it. The exception is `ocx catalog pull` with a loopback HTTP
+URL, which is refused while `HTTP_PROXY` applies to it. Requests to a remote Hub still use the proxy
+that applies to its address.
+
 An unset `proxy` leaves inherited proxy variables unchanged. An explicit HTTP(S)
 proxy URL fills `HTTP_PROXY` and `HTTPS_PROXY` only where they are unset.
 `"proxy": "auto"` reads Windows static WinINET or macOS static HTTP/HTTPS

@@ -20,10 +20,13 @@ import { collectSse } from "../helpers/responses-conformance";
 import { fakeChatGptJwt } from "../helpers/fake-chatgpt-jwt";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import {
+  ADVISOR_ADMISSION_POLICY_HEADER,
   ADVISOR_ADMISSION_SCOPE_HEADER,
   decodeAdvisorAdmissionScope,
   encodeAdvisorAdmissionScope,
+  registerAdvisorAdmissionPolicy,
 } from "../../src/server/advisor-admission-scope";
+import { captureAdmissionPolicy } from "../../src/server/capture-admission-policy";
 import {
   ADVISOR_INTERNAL_CAPABILITY_HEADER,
   internalCallCapability,
@@ -47,7 +50,7 @@ afterEach(() => {
   }
 });
 
-const logCtx = { model: "", provider: "" };
+const newLogContext = () => ({ model: "", provider: "" });
 const ADVISOR_ADVICE = "Sequence the fix: token store first, then the refresh window.";
 
 const advisorCallFrames = [
@@ -116,7 +119,7 @@ function loopbackInterceptor(config: OcxConfig, consults: ConsultRecord[]) {
     const admission = presented
       ? resolveDataPlaneAdmissionSecret(presented, config, "x-api-key") ?? undefined
       : undefined;
-    const res = await handleChatCompletions(new Request(url, init), config, logCtx, {
+    const res = await handleChatCompletions(new Request(url, init), config, newLogContext(), {
       requestId,
       start: Date.now(),
       ...(admission ? { admission } : {}),
@@ -204,7 +207,7 @@ describe("advisor admission-scope transport (end-to-end)", () => {
     loopbackInterceptor(config, consults);
 
     const response = await handleResponses(
-      workerRequest("Fix the failing auth tests"), config, logCtx, { admission: CALLER_ADMISSION },
+      workerRequest("Fix the failing auth tests"), config, newLogContext(), { admission: CALLER_ADMISSION },
     );
     expect(response.status).toBe(200);
     const frames = await collectSse(response.body!);
@@ -235,7 +238,7 @@ describe("advisor admission-scope transport (end-to-end)", () => {
     loopbackInterceptor(config, consults);
 
     const response = await handleResponses(
-      workerRequest("Fix the failing auth tests"), config, logCtx, { admission: CALLER_ADMISSION },
+      workerRequest("Fix the failing auth tests"), config, newLogContext(), { admission: CALLER_ADMISSION },
     );
     expect(response.status).toBe(200);
     const frames = await collectSse(response.body!);
@@ -278,7 +281,7 @@ describe("advisor admission-scope transport (end-to-end)", () => {
     loopbackInterceptor(config, consults);
 
     const response = await handleResponses(
-      workerRequest("Fix the failing auth tests"), config, logCtx, { admission: CALLER_ADMISSION },
+      workerRequest("Fix the failing auth tests"), config, newLogContext(), { admission: CALLER_ADMISSION },
     );
     expect(response.status).toBe(200);
     const frames = await collectSse(response.body!);
@@ -329,7 +332,7 @@ describe("advisor admission-scope metadata without the capability (negative regr
         messages: [{ role: "user", content: "hi" }],
         stream: false,
       }),
-    }), config, logCtx, {
+    }), config, newLogContext(), {
       requestId: "scope-neg-" + chatSeq,
       start: Date.now(),
       admission: CALLER_ADMISSION,
@@ -375,10 +378,13 @@ describe("advisor admission-scope metadata without the capability (negative regr
   test("a malformed scope header beside the real capability IS refused", async () => {
     releaseSpendHome = acquireOwnedSpendHome();
     const workerBodies: string[] = [];
-    const response = await sendChat(chatConfig(workerBodies), {
+    const config = chatConfig(workerBodies);
+    const registration = registerAdvisorAdmissionPolicy(captureAdmissionPolicy(config, CALLER_ADMISSION));
+    const response = await sendChat(config, {
+      [ADVISOR_ADMISSION_POLICY_HEADER]: registration.token,
       [ADVISOR_INTERNAL_CAPABILITY_HEADER]: internalCallCapability(),
       [ADVISOR_ADMISSION_SCOPE_HEADER]: "not-a-scope",
-    });
+    }).finally(registration.release);
     expect(response.status).toBe(403);
     const body = await response.json() as { error?: { code?: string } };
     expect(body.error?.code).toBe(MODEL_NOT_ALLOWED_FOR_KEY);
@@ -388,6 +394,7 @@ describe("advisor admission-scope metadata without the capability (negative regr
     const rows = getRequestLogEntries().filter(entry => entry.requestId === `scope-neg-${chatSeq}`);
     expect(rows).toHaveLength(1);
     expect(rows[0]!.status).toBe(403);
+    expect(rows[0]).not.toHaveProperty("requestKind");
     expect(JSON.stringify(rows)).not.toContain("not-a-scope");
   });
 });

@@ -152,6 +152,10 @@ function endOfPrevious(text: string, position: number): number {
   return position;
 }
 
+function precedingLineComment({ text, comments }: JsonSource, position: number): Span | undefined {
+  return comments.find(({ start, end }) => start < position && position <= end && text.startsWith("//", start));
+}
+
 /** The white space a line begins with, when nothing else stands before "position" on it. Null otherwise. */
 function ownLineIndent(text: string, position: number): string | null {
   let start = position;
@@ -204,18 +208,17 @@ function removeMember(source: JsonSource, path: readonly string[]): string {
   const before = endOfPrevious(text, member.keyStart);
   const endsLine = NEWLINE.test(text[after] ?? "");
   const isLast = index === container.members.length - 1;
+  const lineComment = precedingLineComment(source, before);
   // Whatever moves up behind a line comment would become part of it.
-  const afterLineComment = source.comments.some(comment => comment.end === before && text.startsWith("//", comment.start));
-  if (isLast && after === container.end - 1 && !afterLineComment) {
+  if (isLast && after === container.end - 1 && !lineComment) {
     spans.push({ start: before, end });
   } else if (ownLineIndent(text, member.keyStart) !== null) {
     if (endsLine) {
-      // The line goes, with the line break before it. Empty lines above it stay, and so does white space behind the member:
-      // it stood behind the line above before the member was added (putMember).
+      // putMember moves trailing spaces to the new member, except when they belong to a line comment.
       let start = member.keyStart;
       while (!NEWLINE.test(text[start - 1]!)) start -= 1;
       start -= text.slice(start - 2, start) === "\r\n" ? 2 : 1;
-      spans.push({ start, end });
+      spans.push({ start, end: lineComment?.end === start ? after : end });
     } else spans.push({ start: member.keyStart, end: after });
   } else if (endsLine || isLast) {
     spans.push({ start: before, end });
@@ -252,19 +255,20 @@ function putMember(source: JsonSource, path: readonly string[], value: unknown):
   while (container === undefined) container = objectAt(source, path.slice(0, depth -= 1));
   const key = path[depth]!;
   const nested = path.slice(depth + 1).reduceRight<unknown>((inner, name) => ({ [name]: inner }), value);
-  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  const eol = /\r\n|[\r\n]/.exec(text)?.[0] ?? "\n";
   const unit = indentUnit(source);
   const oneLine = !NEWLINE.test(text.slice(container.start, container.end));
   const existing = memberOf(container, key);
   if (existing) {
     const { start, end } = existing.value;
-    if (commentsIn(source, { start: existing.keyStart, end })) throw new UnsupportedLayoutError();
+    if (commentsIn(source, existing.value)) throw new UnsupportedLayoutError();
     const rendered = oneLine && existing.value.members !== null ? compact(nested) : render(nested, lineIndent(text, existing.keyStart), unit, eol);
     return text.slice(0, start) + rendered + text.slice(end);
   }
   const name = JSON.stringify(key);
   const last = container.members[container.members.length - 1];
-  const contentEnd = endOfPrevious(text, container.end - 1);
+  const tail = endOfPrevious(text, container.end - 1);
+  const contentEnd = precedingLineComment(source, tail)?.end ?? tail;
   if (last === undefined) {
     const outer = lineIndent(text, container.start);
     const lead = `${eol}${outer}${unit}${name}: ${render(nested, outer + unit, unit, eol)}`;

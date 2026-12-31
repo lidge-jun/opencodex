@@ -170,7 +170,7 @@ export async function apiJson(
       headers.set("X-OpenCodex-Pool-Circuits", "1");
     }
     const res = await fetchImpl(`${baseUrl}${path}`, {
-      method, headers,
+      method, headers, proxy: false,
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: options.signal,
       ...(options.redirect ? { redirect: options.redirect } : {}),

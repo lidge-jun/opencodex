@@ -61,6 +61,39 @@ function persisted(): OcxConfig {
   return JSON.parse(readFileSync(home.path("config.json"), "utf8")) as OcxConfig;
 }
 
+test("Claude settings preserve later sibling fields while applying the requested tier scope", async () => {
+  const env = spyOn(systemEnv, "applySystemEnvToggle").mockResolvedValue({ reverted: false });
+  try {
+    const base = { port: 10100, defaultProvider: "fixture", providers: {
+      fixture: { adapter: "openai-chat", baseUrl: "https://fixture.invalid/v1", liveModels: false },
+    } };
+    const edit = (tiers: Record<string, string>, extra: object) =>
+      writeFileSync(getConfigPath(), JSON.stringify({ ...base, claudeCode: { tierModels: tiers, ...extra } }));
+    edit({ opus: "before" }, {});
+    const live = loadConfig();
+    armClaudeCodeBaseline(live);
+    const save = async (body: object, expected: object) => {
+      expect((await request(live, "/api/claude-code", body)).status).toBe(200);
+      expect(persisted().claudeCode).toMatchObject(expected);
+      expect(live.claudeCode).toEqual(persisted().claudeCode);
+    };
+    edit({ opus: "before" }, { compactGuidance: true });
+    await save({ tierModels: { opus: "after" } }, { compactGuidance: true, tierModels: { opus: "after" } });
+    edit({ opus: "disk", haiku: "added", future: "later" }, { compactGuidance: false });
+    await save({ tierModels: { opus: "after" } }, { compactGuidance: false });
+    expect(live.claudeCode?.tierModels).toEqual({ opus: "after", future: "later" });
+    edit({ opus: "disk", sonnet: "keep", future: "updated" }, { compactGuidance: true });
+    await save({ tierModelEdits: { opus: "after" } }, { compactGuidance: true });
+    expect(live.claudeCode?.tierModels).toEqual({ opus: "after", sonnet: "keep", future: "updated" });
+    await save({ tierModels: {} }, { compactGuidance: true });
+    expect(live.claudeCode?.tierModels).toEqual({ future: "updated" });
+    await save({ tierModels: null }, { compactGuidance: true });
+    expect(persisted().claudeCode).not.toHaveProperty("tierModels");
+  } finally {
+    env.mockRestore();
+  }
+});
+
 test.each([false, true])("normal Claude management saves retain retired disable intent; explicit reset and model edits work (backend: %s)", async withBackend => {
   let outbound = 0;
   const network = spyOn(globalThis, "fetch").mockImplementation(async () => { outbound++; throw new Error("Network forbidden in settings roundtrip"); });

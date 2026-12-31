@@ -834,7 +834,7 @@ State-changing: yes. JSON mode: `payload`.
 
 ### `ocx access audio transcribe`
 
-Usage: `ocx access audio transcribe <file> --model <gpt-4o-transcribe|gpt-4o-mini-transcribe|whisper-1> --api-key-stdin [--json]`
+Usage: `ocx access audio transcribe <file> --model <gpt-4o-transcribe|gpt-4o-mini-transcribe|whisper-1|gpt-transcribe|gemini-transcribe-1> --api-key-stdin [--json]`
 
 Transcribe an explicitly chosen bounded audio file with a supplied data key.
 

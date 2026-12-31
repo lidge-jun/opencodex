@@ -1,5 +1,8 @@
 import { expect, spyOn, test } from "bun:test";
-import { chatCompletionsErrorBody, chatCompletionsFailedResponse, ownedChatErrorResponse, collectChatCompletion, responsesSseToChatCompletionsSse, ChatCompletionsStreamError } from "../../src/chat/outbound";
+import { createCommandCodeAdapter } from "../../src/adapters/command-code";
+import { buildResponseJSON } from "../../src/bridge";
+import { foldAnthropicMessage } from "../../src/protocols/encoders/messages";
+import { chatCompletionsErrorBody, chatCompletionsFailedResponse, chatCompletionsStreamErrorPayload, ownedChatErrorResponse, collectChatCompletion, responsesSseToChatCompletionsSse, ChatCompletionsStreamError } from "../../src/chat/outbound";
 import { nativeChatSse } from "../../src/server/chat-native-sse";
 import { collectChatCompletionResponse, encodeChatCompletionSse } from "../../src/protocols/encoders/chat";
 import { CLIENT_ERROR_CONTRACTS, rememberProxyErrorMessage } from "../../src/lib/client-error-body";
@@ -159,4 +162,58 @@ for (const producer of ["direct", "translated"] as const) test(`Chat ${producer}
     expect(body.error).toEqual(event.error);
     expect(body.error).toMatchObject({ code: example.code, message: example.text });
   }
+});
+
+test("a provider failure inside a 200 stream says so in its text, and every other text stays", async () => {
+  const detail = "upstream detail that stays private";
+  const midStream = "The provider returned an error before the response was complete.";
+  const cutOff = "upstream stream ended without a terminal signal — possible truncation";
+  const streamed = (message: string, details?: Parameters<typeof chatCompletionsStreamErrorPayload>[1]) =>
+    chatCompletionsStreamErrorPayload(message, details).payload as { error: { message: string; type: string }; retryable?: boolean };
+  expect(streamed(detail, { status: 502 }).error).toMatchObject({ message: midStream, type: "server_error" });
+  expect(streamed(cutOff, { status: 502 }).error.message).toBe(cutOff);
+  expect(streamed(detail, { status: 429 }).error.message).toBe("The provider rate limit was reached; retry later.");
+  // A specific refusal comes back on every repeat, and a vetoed failure must not be repeated: both keep the neutral text.
+  expect(streamed(detail, { status: 502, code: "missing_tool_result" }).error.message).toBe("The provider failed to complete the request.");
+  expect(streamed(detail, { status: 502, replayVeto: "preserve_error" })).toMatchObject({ error: { message: "The provider failed to complete the request." }, retryable: false });
+  // An HTTP error still carries its status, so its text is unchanged.
+  const http = await ownedChatErrorResponse(502, detail).json() as { error: { message: string } };
+  expect(http.error.message).toBe("The provider failed to complete the request.");
+  const buffered = ownedChatErrorResponse(502, cutOff, "server_error", "upstream_server_error");
+  expect((await buffered.json()).error.message).toBe("The provider failed to complete the request.");
+});
+
+test("translated Chat does not invite a retry for a rejected request with generic text", async () => {
+  for (const source of [{ status: 403 }, { status: 429, code: "server_error" }, { type: "invalid_request_error" }, { type: "permission_error" }]) {
+    const error = { ...source, message: "private detail" };
+    const body = new Response("event: response.failed\n" + frame({ type: "response.failed", response: { status: "failed", error } }));
+    const data = responsesSseToChatCompletionsSse(body.body!, "fixture", { translatorBudget: createTestTranslatorBudget() });
+    const wire = await new Response(data).text();
+    const events = wire.split("\n").filter(line => line.startsWith("data: ")).map(line => JSON.parse(line.slice(6)));
+    expect(events.at(-1).error, JSON.stringify(source)).toEqual({
+      message: "The provider failed to complete the request.", param: null,
+      type: source.type === "permission_error" ? "permission_error" : "server_error",
+      code: source.type === "permission_error" ? "permission_denied" : "upstream_server_error",
+    });
+  }
+});
+
+test("Command Code keeps a missing tool result distinct from a broken answer across client protocols", async () => {
+  const adapter = createCommandCodeAdapter({ adapter: "command-code", baseUrl: "https://command.example" });
+  const body = [
+    { type: "text-delta", text: "partial" },
+    { type: "error", error: { code: "missing_tool_result", message: "rejected continuation" } },
+    { type: "finish", finishReason: "stop" },
+  ].map(event => JSON.stringify(event)).join("\n");
+  const source = () => adapter.parseStream(new Response(body), createTestTranslatorBudget());
+  const options = () => ({ model: "fixture", translatorBudget: createTestTranslatorBudget() });
+  const chat = await new Response(encodeChatCompletionSse(source(), options())).text();
+  const frames = chat.split("\n").filter(line => line.startsWith("data: ")).map(line => JSON.parse(line.slice(6)));
+  expect(frames.at(-1).error).toEqual({ message: "The provider failed to complete the request.",
+    type: "server_error", code: "upstream_server_error", param: null });
+  const messages = await foldAnthropicMessage(source(), options());
+  expect(messages.status).toBe(502);
+  expect(await messages.json()).toMatchObject({ type: "error", error: { type: "overloaded_error", message: "The provider failed to complete the request." } });
+  const events = await adapter.parseResponse!(new Response(body), createTestTranslatorBudget());
+  expect(buildResponseJSON(events, "fixture")).toMatchObject({ status: "failed", error: { code: "missing_tool_result", type: "upstream_error" } });
 });
