@@ -726,39 +726,39 @@ describe("translateStructuredEditCall", () => {
   });
 
   test("strips a trailing CR from CRLF-encoded git patch lines", () => {
-    const lf = [
-      "diff --git a/a.txt b/a.txt",
-      "--- a/a.txt",
-      "+++ b/a.txt",
-      "@@ -1 +1 @@",
-      "-old",
-      "+new",
-    ].join("\n");
-    expect(sanitizeCodexApplyPatch(["diff --git a/a.txt b/a.txt", "--- a/a.txt", "+++ b/a.txt", "@@ -1 +1 @@", "-old", "+new"].join("\r\n"))).toBe(sanitizeCodexApplyPatch(lf));
+    const lf = "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-old\n+new";
+    expect(sanitizeCodexApplyPatch(lf.replaceAll("\n", "\r\n"))).toBe(sanitizeCodexApplyPatch(lf));
   });
 
   test("does not invent an Update File for a git binary diff", () => {
-    const binary = [
-      "diff --git a/x.bin b/x.bin",
-      "index 111..222",
-      "Binary files a/x.bin and b/x.bin differ",
-    ].join("\n");
+    const binary = "diff --git a/x.bin b/x.bin\nindex 111..222\nBinary files a/x.bin and b/x.bin differ";
     expect(sanitizeCodexApplyPatch(binary)).toBe(binary);
     expect(sanitizeCodexApplyPatch(binary).startsWith("*** Begin Patch")).toBe(false);
   });
 
   test("does not drop a binary file from a mixed git diff", () => {
-    const git = ["--- a/a.txt", "+++ b/a.txt", "@@ -1 +1 @@", "-old", "+new"], plain = ["--- b.txt", "+++ b.txt", "@@ -1 +1 @@", "-x", "+y"];
-    const added = ["--- /dev/null", "+++ b/c.txt", "@@ -0,0 +1 @@", "+z"], removed = ["--- b.txt", "+++ /dev/null", "@@ -1 +0,0 @@", "-x"], diffGit = "diff --git a/a.txt b/a.txt";
-    // A binary file or a file with plain names refuses the whole diff. A second Git file without its own diff --git line converts.
-    for (const lines of [
-      [diffGit, ...git, "diff --git a/x.bin b/x.bin", "Binary files a/x.bin and b/x.bin differ"], [...plain, ...git], [...added, ...plain],
-      [diffGit, ...git, "diff --git b.txt b.txt", ...plain], [diffGit, "--- a/a.txt", "+++ b/a.txt", ...plain], [...git, ...removed], [diffGit, ...git, ...removed], [diffGit, "old mode 100644", "new mode 100755", ...removed],
-      [diffGit, "--- /dev/null", "+++ a.txt", "@@ -0,0 +1 @@", "+z"], [diffGit, "new file mode 100644", "+++ a.txt", "+z"],
-    ]) expect(sanitizeCodexApplyPatch(lines.join("\n"))).toBe(lines.join("\n"));
-    expect(sanitizeCodexApplyPatch([diffGit, ...git, "--- a/b.txt", ...removed.slice(1)].join("\n")))
-      .toBe(["*** Begin Patch", "*** Update File: a.txt", "@@", "-old", "+new", "*** Delete File: b.txt", "*** End Patch"].join("\n"));
-    expect(sanitizeCodexApplyPatch(["diff --git a/b.txt b/b.txt", ...removed].join("\n"))).toBe("*** Begin Patch\n*** Delete File: b.txt\n*** End Patch");
+    const diff = "diff --git a/a.txt b/a.txt\n", names = "--- a/a.txt\n+++ b/a.txt\n", edit = "@@ -1 +1 @@\n-old\n+new";
+    const git = names + edit, plain = "--- b.txt\n+++ b.txt\n@@ -1 +1 @@\n-x\n+y", add = "@@ -0,0 +1 @@\n+z";
+    const deletion = "+++ /dev/null\n@@ -1 +0,0 @@\n-x", removed = "--- b.txt\n" + deletion;
+    const modes = "old mode 100644\nnew mode 100755\n", other = "--- a/g\n+++ b/g\n" + edit;
+    for (const patch of [
+      diff + git + "\ndiff --git a/x.bin b/x.bin\nBinary files a/x.bin and b/x.bin differ",
+      plain + "\n" + git, "--- /dev/null\n+++ b/c.txt\n" + add + "\n" + plain,
+      diff + git + "\ndiff --git b.txt b.txt\n" + plain, diff + names + plain,
+      git + "\n" + removed, diff + git + "\n" + removed, diff + modes + removed,
+      diff + "--- /dev/null\n+++ a.txt\n" + add, diff + "new file mode 100644\n+++ a.txt\n+z",
+      diff + git + "\n--- b/g\n+++ b/g\n@@ -1 +1,2 @@\n keep\n+tail",
+      diff + git + "\n--- a/g\n+++ a/g\n" + edit, diff + git + "\n--- b/g\n" + deletion,
+      diff + "deleted file mode 100644\nindex e69de29..0000000\n" + other, diff + "new file mode 100644\n" + other,
+      diff + "deleted file mode 100644\n" + git, diff + "new file mode 100644\n--- a/a.txt\n" + deletion,
+      diff + other, diff + "--- a/g\n" + deletion, diff + "--- /dev/null\n+++ b/g\n" + add,
+      diff + "rename from a.txt\nrename to g\n" + git, diff + "--- /dev/null\n" + deletion,
+    ]) expect(sanitizeCodexApplyPatch(patch)).toBe(patch);
+    expect(sanitizeCodexApplyPatch(diff + git + "\n--- a/b.txt\n" + deletion))
+      .toBe("*** Begin Patch\n*** Update File: a.txt\n@@\n-old\n+new\n*** Delete File: b.txt\n*** End Patch");
+    expect(sanitizeCodexApplyPatch(diff + modes + "diff --git a/b.txt b/b.txt\ndeleted file mode 100644\nindex e69de29..0000000"))
+      .toBe("*** Begin Patch\n*** Delete File: b.txt\n*** End Patch");
+    expect(sanitizeCodexApplyPatch("diff --git a/b.txt b/b.txt\n" + removed)).toBe("*** Begin Patch\n*** Delete File: b.txt\n*** End Patch");
   });
 
   test("does not treat a git copy as a Move (source must stay)", () => {
