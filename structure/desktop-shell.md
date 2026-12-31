@@ -561,8 +561,8 @@ It accepts a versioned display-only snapshot and emits UI actions; it owns no ne
 runtime process or application loop. `NativeTrayTests` exercises its decoding and formatting.
 The library is built separately from the WidgetKit extension.
 
-**Show Usage** in the tray menu opens a small always-on-top window anchored to the icon, not the
-dashboard. Reading the current numbers is the reason to look at a tray icon at all, and the
+**Show Usage** in the tray menu opens a small always-on-top window anchored to the icon’s center when
+available or to `(0, 0)` otherwise. Reading the current numbers is the reason to look at a tray icon at all, and the
 dashboard is still one menu item away. On Windows/Linux the web popup reuses the dashboard
 session and management endpoints, with no additional IPC capability or admin token. The
 macOS native collector uses the shell's existing authenticated client, described below.
