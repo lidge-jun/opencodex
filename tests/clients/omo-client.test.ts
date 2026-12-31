@@ -58,16 +58,6 @@ describe("omo client config", () => {
     expect(kept.success && (kept.data as OcxConfig).omoClientExport?.api).toBe("openai-responses");
   });
 
-  /**
-   * The opposite of Prime's assertion, deliberately.
-   *
-   * Prime and Aside reuse Pi's builder with the session-affinity flag left at
-   * its default, because nobody has verified that their engines read it. omo's
-   * engine WAS verified: senpi's compiled validator accepts `compat` with
-   * `sendSessionAffinityHeaders`, and senpi documents `supportsDeveloperRole`
-   * in the same block (#5664), so omo opts in and the generated provider is
-   * byte-identical to Pi's.
-   */
   test("is Pi's document including the session-affinity opt-in", () => {
     const omo = buildClientConfig("omo", context()) as PiGeneratedConfig;
     const pi = buildClientConfig("pi", context()) as PiGeneratedConfig;
@@ -75,13 +65,6 @@ describe("omo client config", () => {
     expect(omo.providers[OPENCODE_PROVIDER_ID]!.compat).toEqual({ sendSessionAffinityHeaders: true, supportsDeveloperRole: false });
   });
 
-  /**
-   * The flag has to be on BOTH paths or they drift: `build` feeds `ocx export`
-   * and `/api/client-config`, while `buildContribution` is what the writer
-   * actually puts on disk when the integration is enabled or refreshed. One
-   * carrying `compat` and the other not would look correct in every unit test
-   * that only reads one of them.
-   */
   test("the exported document and the written fragment are the same bytes", () => {
     const document = buildClientConfig("omo", context()) as PiGeneratedConfig;
     expect(buildClientContribution("omo", context()).fragments[0]!.value)

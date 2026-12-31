@@ -1,9 +1,5 @@
-/**
- * Consumption of one key over a chosen window: totals and a per-model table, read from the same
- * `/api/usage` aggregate the Usage page uses, filtered to this key.
- */
 import { useEffect, useState, type ReactNode } from "react";
-import { useT, type TKey } from "../../i18n/shared";
+import { useT, type TKey } from "../../i18n/translation-context";
 import { Notice } from "../../ui";
 import { withFetchDeadline } from "../../bounded-fetch";
 import { readUsageMetadata, readUsageResponseJson, type UsageReadMetadata } from "../../usage-summary-resource";

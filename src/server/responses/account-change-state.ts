@@ -1,15 +1,3 @@
-/**
- * Codex pool account-change conversation-state portability (#4546).
- *
- * OpenAI `encrypted_content` blobs and `previous_response_id` are bound to the
- * account that minted them. When pool routing serves a live conversation on a
- * different account, the next turn must drop that state once before dispatch so
- * the new account can continue from readable history instead of rejecting the
- * ciphertext.
- *
- * The issuer association lives next to thread affinity in `src/codex/routing.ts`.
- */
-
 import { conversationStateAccountId } from "../../codex/request-owned-affinity";
 import type { CodexAuthContext } from "../../codex/auth-context";
 import { CODEX_UNKNOWN_CONVERSATION_STATE_ISSUER, peekConversationStateStoredIssuerAccount } from "../../codex/routing/thread-affinity";
@@ -23,19 +11,7 @@ import { formatErrorResponse } from "../../bridge/errors";
 
 export type ConversationStateScrubReason = "account-change";
 
-/**
- * Cause AND remedy, because this refusal does not clear itself.
- *
- * Dropping a `previous_response_id` costs one cold turn and the conversation continues. This is
- * not that. The file reference lives in the conversation's history, so once pool rotation has
- * moved a conversation carrying an attachment, every following turn presents the same reference
- * and is refused the same way. A caller told only that the reference is invalid will send the
- * same request back and watch the conversation appear dead, which is the one outcome a refusal
- * is supposed to prevent. So the text says what happened, that it will keep happening, and the
- * two things that actually end it.
- *
- * Names no account id, no file id, and no conversation id.
- */
+/** Cause AND remedy, because this refusal does not clear itself. */
 export const ACCOUNT_CHANGE_FILE_SCOPE_MESSAGE =
   "This conversation is now being served by a different account than the one its uploaded files "
   + "were sent to, and an uploaded file can only be read by the account that received it. The "
@@ -51,10 +27,6 @@ export type PortabilityDenial =
   | "uploaded-file-ids"
   | "encrypted-reasoning";
 
-/**
- * The parts of a request that bind it to the credential that produced them.
- * Presence is what matters; the values stay opaque so nothing here logs ids.
- */
 export interface ConversationStateCarriers {
   readonly previousResponseId?: string | null;
   readonly providerConversationId?: string | null;
@@ -72,13 +44,6 @@ function present(value: unknown): boolean {
   return true;
 }
 
-/**
- * Whether a request's conversational state can move credentials at all.
- *
- * `src/routing/identity-domains.ts` owns this decision once that module lands
- * on this integration line (#4546). Keep the check in this one function so it
- * can be swapped for the shared export without hunting call sites.
- */
 export function canPortConversationState(
   state: ConversationStateCarriers,
 ): PortabilityVerdict {
@@ -169,16 +134,7 @@ export function collectConversationStateCarriers(body: unknown): ConversationSta
   };
 }
 
-/**
- * Does this body reference an uploaded file?
- *
- * Answerable from the body alone, which is what lets an alternate-account path ask BEFORE it
- * resolves an alternate: the answer cannot depend on which account is chosen, because an
- * uploaded file is readable only by the account it was sent to (#4710).
- *
- * `fileIds` is optional on the carrier type, so the emptiness test lives here rather than being
- * rewritten at each caller. One of those rewrites already dereferenced it directly.
- */
+/** Does this body reference an uploaded file? */
 export function conversationCarriesUploadedFiles(body: unknown): boolean {
   const fileIds = collectConversationStateCarriers(body).fileIds;
   return fileIds !== undefined && fileIds.length > 0;
@@ -257,11 +213,6 @@ export interface ApplyAccountChangeConversationStateScrubArgs {
   logCtx?: RequestLogContext;
 }
 
-/**
- * If the serving account is not the issuer of the carried state, strip that
- * state from the outbound body before dispatch. One cold turn, not a permanent
- * downgrade: the next successful serve records the new issuer.
- */
 export function applyAccountChangeConversationStateScrub(
   args: ApplyAccountChangeConversationStateScrubArgs,
 ): boolean {
@@ -297,26 +248,8 @@ export function applyAccountChangeConversationStateScrub(
   return true;
 }
 
-/**
- * Refuse an account change that would carry an uploaded-file reference to an account that
- * cannot read it (#4710).
- *
- * The classifier has always called `file_id` account-bound, and the scrubber has always removed
- * only `previous_response_id` and `conversation`. A body whose ONLY account-bound state was an
- * uploaded file therefore reported nothing scrubbed and was replayed unchanged against the new
- * account, which is the one case the safety fix was supposed to cover.
- *
- * Deleting the references is not the fix. A file reference is not continuation state the model
- * can do without: it is content the caller attached, and silently dropping it answers a
- * different question than the one that was asked, with no way for the caller to tell. Pinning
- * the request to the issuing account is not available either — every call site resolves and
- * materialises its credential before reaching here, and the retry sites are reached precisely
- * because the issuing account just refused the request.
- *
- * So the move is refused, before dispatch, and the caller is told exactly what to do about it.
- * A 400 rather than a 409: re-uploading is required, and a retryable status would invite the
- * same request back unchanged.
- */
+// Refuse an account change that would carry an uploaded-file reference to an account that cannot
+// read it.
 export function accountChangeFileReferenceRefusal(
   args: Pick<ApplyAccountChangeConversationStateScrubArgs, "body" | "bindingKey" | "servingAccountId" | "priorAccountId">,
 ): Response | undefined {

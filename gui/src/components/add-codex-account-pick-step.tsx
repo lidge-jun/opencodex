@@ -1,6 +1,6 @@
 import { useId, useState } from "react";
 import { IconChevron, IconGlobe, IconLink } from "../icons";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 
 export function AddCodexAccountPickStep({
   id,

@@ -1,5 +1,5 @@
 import { IconCheck, IconPlus, IconX } from "../icons";
-import { useI18n } from "../i18n/shared";
+import { useI18n } from "../i18n/translation-context";
 import { CopyableExample } from "./api-keys-copy";
 export { ApiKeysEndpointsPanel } from "./api-keys-endpoints-panel";
 import {
@@ -14,7 +14,7 @@ import {
   type ApiEndpointInfo,
   type ApiKeyEntry,
   type ModelTests,
-} from "./api-keys-utils";
+} from "./api-key-policy";
 import { DataSurfaceSkeleton } from "../components/data-surface";
 
 export function ApiKeysManagePanel({

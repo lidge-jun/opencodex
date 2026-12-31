@@ -1,6 +1,6 @@
 import { putCodexPoolStrategy } from "../pool-settings";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import {
   DEFAULT_ACCOUNT_POOL_STRATEGY,
   DEFAULT_ACCOUNT_POOL_STICKY_LIMIT,
@@ -13,9 +13,18 @@ import {
 import AccountPoolStrategyControls from "./AccountPoolStrategyControls";
 import type { CodexAccountLoadObserver } from "../hooks/useCodexAccountPool";
 
-/**
- * Extract normalized strategy, sticky limit, and optional autoSwitchThreshold from an active-response payload.
- */
+type ActiveStrategy = {
+  accountPoolStrategy?: unknown;
+  accountPoolStickyLimit?: unknown;
+  autoSwitchThreshold?: unknown;
+};
+
+async function fetchActiveStrategy(apiBase: string): Promise<ActiveStrategy> {
+  const res = await fetch(`${apiBase}/api/codex-auth/active`);
+  if (!res.ok) throw new Error("load");
+  return res.json();
+}
+
 function strategyFieldsFromActive(value: unknown): {
   strategy: AccountPoolStrategy;
   stickyLimit: number;
@@ -32,11 +41,6 @@ function strategyFieldsFromActive(value: unknown): {
   };
 }
 
-/**
- * Codex account-pool rotation strategy controls.
- * Prefers the shared /active read from the account-pool controller (no blocked wait).
- * Falls back to its own GET only when no shared observer is wired.
- */
 export default function CodexPoolStrategySetting({
   apiBase,
   subscribeLoadObserver,
@@ -66,11 +70,7 @@ export default function CodexPoolStrategySetting({
   const [loadError, setLoadError] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const applyServer = useCallback((json: {
-    accountPoolStrategy?: unknown;
-    accountPoolStickyLimit?: unknown;
-    autoSwitchThreshold?: unknown;
-  }) => {
+  const applyServer = useCallback((json: ActiveStrategy) => {
     const nextStrategy = normalizeAccountPoolStrategy(json.accountPoolStrategy);
     const nextSticky = normalizeAccountPoolStickyLimit(json.accountPoolStickyLimit);
     if (typeof json.autoSwitchThreshold === "number") {
@@ -96,25 +96,18 @@ export default function CodexPoolStrategySetting({
     });
   }, [applyServer]);
 
-  const load = useCallback(async () => {
-    try {
-      const res = await fetch(`${apiBase}/api/codex-auth/active`);
-      if (!res.ok) throw new Error("load");
-      const payload = await res.json() as {
-        accountPoolStrategy?: unknown;
-        accountPoolStickyLimit?: unknown;
-        autoSwitchThreshold?: unknown;
-      };
+  const load = useCallback(() => fetchActiveStrategy(apiBase)
+    .then(payload => {
       // A save started while this GET was in flight — retry once after it settles.
       if (savingRef.current) {
         deferredActiveRefreshRef.current = true;
         return;
       }
       applyServer(payload);
-    } catch {
+    })
+    .catch(() => {
       if (!savingRef.current) setLoadError(true);
-    }
-  }, [apiBase, applyServer]);
+    }), [apiBase, applyServer]);
 
   const scheduleDeferredActiveRefresh = useCallback(() => {
     if (!deferredActiveRefreshRef.current) return;
@@ -128,10 +121,6 @@ export default function CodexPoolStrategySetting({
     });
   }, [load]);
 
-  // Shared /active observer (preferred): same payload the pool already fetched.
-  // Ignore stale polls that started before a PUT bumped revision; mid-save reads
-  // arm one post-save /active refresh instead of being dropped forever.
-  // Replay readLastActive on subscribe so late mounts hydrate without waiting a poll.
   useEffect(() => {
     if (!subscribeLoadObserver) return;
     const observer: CodexAccountLoadObserver = {
@@ -162,9 +151,6 @@ export default function CodexPoolStrategySetting({
   // Standalone fallback when no shared controller observer is wired (keeps tests without observer green).
   useEffect(() => {
     if (subscribeLoadObserver) return;
-    // Not a synchronous cascade: load() reaches `await fetch(...)` before it touches any
-    // setter, so state never updates during this effect's own render pass.
-    // eslint-disable-next-line react-hooks/set-state-in-effect, react/react-compiler
     void load();
   }, [load, subscribeLoadObserver]);
 

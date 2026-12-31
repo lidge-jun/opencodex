@@ -76,12 +76,6 @@ function isSafeDiagnosticToken(value: unknown): value is string {
   return typeof value === "string" && UPSTREAM_DIAGNOSTIC_TOKEN.test(value) && redactSecretString(value) === value;
 }
 
-/**
- * Error classes published by the supported provider APIs (OpenAI/Responses, Anthropic, Gemini).
- * The type is diagnostic only, so the vocabulary is closed: a gateway can echo anything in
- * `error.type`, including a configured credential whose format no redactor recognizes, and a
- * value outside this set is simply not recorded, which is what 2.82.0 did for every type.
- */
 const KNOWN_UPSTREAM_ERROR_TYPES: ReadonlySet<string> = new Set([
   "api_error", "authentication_error", "billing_error", "insufficient_quota", "invalid_request_error",
   "not_found_error", "overloaded_error", "permission_error", "rate_limit_error", "request_too_large",
@@ -120,7 +114,6 @@ function noteBoundedDiagnostic(
   if (!isSafeDiagnosticToken(value)) return;
   if (field === "upstreamErrorType" && !KNOWN_UPSTREAM_ERROR_TYPES.has(value)) return;
   if (!diagnosticValueAllowed(value)) return;
-  // Closed vocabulary is public; anything else is refused when it repeats a value this request sent.
   if (!isClosedDiagnosticVocabulary(field, value) && repeatsRequestSentValue(logCtx, value)) return;
   logCtx[field] = value;
   const status = logCtx.terminalHttpStatus;
@@ -201,10 +194,6 @@ export function noteUpstreamRequestId(logCtx: TerminalStatusContext, headers: He
  */
 const relaySyntheticTails = new WeakMap<TerminalStatusContext, Array<{ payload: string; verdict?: BareUpstreamError }>>();
 
-/**
- * The verdict travels with its tail: the relay withholds an untyped envelope from the client, so a
- * client-stream reader sees only the tail and records the verdict it renders.
- */
 export function noteRelaySyntheticTail(logCtx: TerminalStatusContext, payload: string, verdict?: BareUpstreamError): void {
   const tails = relaySyntheticTails.get(logCtx) ?? [];
   tails.push({ payload, verdict });
@@ -292,10 +281,6 @@ export function captureUpstreamTerminalDiagnostics(logCtx: TerminalStatusContext
       json.error?.type ?? json.last_error?.type ?? json.response?.error?.type);
     return true;
   }
-  // The client already ended on the genuine terminal, so a bare frame after it is not the
-  // turn's verdict: it may not restart evidence or touch status, code or type. Readers that
-  // keep inspecting past the terminal (the WS EOF observer, the metadata consumer) reach here.
-  // Its copy stays guarded as before: untyped text that fails the credential check is redacted.
   if (genuineTerminals.has(logCtx)) {
     if (logCtx.upstreamError === undefined && isUntypedBareUpstreamError(json)) {
       const message = upstreamErrorMessageFromPayload(json);
@@ -310,7 +295,6 @@ export function captureUpstreamTerminalDiagnostics(logCtx: TerminalStatusContext
   return true;
 }
 
-/** The row writes for a winning bare verdict: status, code, type and guarded copy together. */
 function recordBareEvidence(logCtx: TerminalStatusContext, evidence: BareUpstreamEvidence, resetAt?: number): void {
   bareEvidence.set(logCtx, evidence);
   const previous = provisionalStatuses.get(logCtx);

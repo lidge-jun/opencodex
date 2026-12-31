@@ -38,7 +38,6 @@ describe("concurrent request limit 403/429 classification (magpie bc3482a + bb24
     expect(isConcurrentRequestLimit(429, "Too many concurrent requests. Please wait.")).toBe(true);
     expect(isConcurrentRequestLimit(429, "并发请求超限，请稍后再试")).toBe(true);
     expect(isConcurrentRequestLimit(403, "Concurrency limit exceeded. Docs: https://example.com/billing-quota")).toBe(true);
-    // Compact JSON URL stripping must not eat across string/object boundaries
     expect(isConcurrentRequestLimit(403, '{"docs":"https://example.com/limits","code":"concurrent_request_limit"}')).toBe(true);
     expect(isConcurrentRequestLimit(429, '{"docs":"https://example.com/limits","message":"Too many concurrent requests"}')).toBe(true);
     expect(isConcurrentRequestLimit(403, '{"message":"concurrent request limit","docs":"https://example.com/help","detail":"insufficient_balance"}')).toBe(false);
@@ -104,7 +103,6 @@ describe("concurrent request limit 403/429 classification (magpie bc3482a + bb24
       _apiKeyAttempt: { entryId: "k1", reference: "key-a", revision: 1, distributed: true },
     };
 
-    // Billing-cycle 403 must NOT trigger concurrent-limit rotation
     expect(rotateProviderTransportOnConcurrentLimit(config, providerName, routed, 403, KIMI_BILLING_CYCLE_403, { now })).toBeNull();
 
     // Concurrent-limit 403 rotates to k2 with 5s transient cooldown and quotaExhausted=false

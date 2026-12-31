@@ -1,9 +1,3 @@
-/**
- * A store written by a newer build is refused and stays byte for byte as it is.
- *
- * Each case lets the store's own writer create a current-format file, raises its version by one the
- * way a newer build would, and then drives the reads and saves of the store that would replace it.
- */
 import { afterEach, beforeEach, describe, expect, spyOn, test, type Mock } from "bun:test";
 import { Database } from "bun:sqlite";
 import { chmodSync, copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
@@ -1061,14 +1055,12 @@ describe("the version in the store decides", () => {
     expect(check("{\"rows\":[],\"version\":2}")).toThrow(StateStoreForwardFormatError);
     expect(check("{\"minReader\":2,\"version\":1}")).toThrow(StateStoreForwardFormatError);
     expect(check("{\"version\":1,\"rows\":[{\"a\":1}],\"minReader\":2}")).toThrow(StateStoreForwardFormatError);
-    // Cut short inside the version: more digits could only make it larger.
     expect(check("{\"version\":2")).toThrow(StateStoreForwardFormatError);
     expect(check("{\"version\":1")).not.toThrow();
     expect(check("{\"version\":1,\"note\":\"a \\\" b\",\"minReader\":2,\"rows\":[]}")).toThrow(StateStoreForwardFormatError);
     for (const accepted of ["{\"version\":1,\"rows\":[]}", "{\"rows\":[{\"version\":2}]}", "{\"version\":\"2\"}", "[2]", "null", "", "{ damaged"]) {
       expect(check(accepted), accepted).not.toThrow();
     }
-    // Content that only looks like a version is data.
     expect(check("{\"version\":1,\"rows\":[{\"minReader\":9}]}")).not.toThrow();
     rmSync(file());
     expect(() => assertJsonStoreFileSupported(id, file())).not.toThrow();
@@ -1098,8 +1090,8 @@ describe("the version in the store decides", () => {
 
   /**
    * Run a child script with few file descriptors, which `exhaust()` uses up and `release()` gives back.
-   * The limit is a POSIX one, and it has to be real: SQLite opens the files itself. The script prints
-   * the hashes that have to survive the end of the process.
+   * The limit is a POSIX one, and it has to be real: SQLite opens the files itself. Bun on macOS reports
+   * it as EBADF. The script prints the hashes that have to survive the end of the process.
    */
   function expectKeptWithoutDescriptors(path: string, script: string): void {
     const child = Bun.spawnSync(["sh", "-c", 'ulimit -n 128 && exec "$0" -e "$1" "$2"', process.execPath, `
@@ -1109,7 +1101,7 @@ describe("the version in the store decides", () => {
       import { closeWithoutCheckpoint, readSqliteUserVersion } from ${JSON.stringify(repoPath("src/state/sqlite-version-probe.ts"))};
       ${hashesSource}
       const taken = [];
-      const exhaust = () => { try { for (;;) taken.push(openSync("/dev/null", "r")); } catch (error) { if (error.code !== "EMFILE") throw error; } };
+      const exhaust = () => { try { for (;;) taken.push(openSync("/dev/null", "r")); } catch (error) { if (!taken.length || !(error.code === "EMFILE" || process.platform === "darwin" && error.code === "EBADF")) throw error; } };
       const release = () => { for (const descriptor of taken.splice(0)) closeSync(descriptor); };
       const upgrade = sql => { const newer = new Database(path); newer.exec(sql); newer.close(); console.log(hashes()); };
       ${script}`, path], { env: process.env });
@@ -1137,7 +1129,7 @@ describe("the version in the store decides", () => {
   });
 
   test.skipIf(process.platform === "win32")("creating the coordinator sets the descriptors aside as well", () => {
-    expectKeptWithoutDescriptors(join(home, "coordinator.sqlite"), `
+    expectKeptWithoutDescriptors(join(realpathSync.native(home), "coordinator.sqlite"), `
       const { openCodexCoordinatorTransaction } = await import(${JSON.stringify(repoPath("src/codex/transition-state.ts"))});
       const created = openCodexCoordinatorTransaction(path);
       created.commit();

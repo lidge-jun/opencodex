@@ -191,14 +191,11 @@ describe("anthropic-flavor ModelInfo discovery entries (devlog 130 B4b)", () => 
     expect(variants[0]!.id).toBe(`${infos[0]!.id}[1m]`);
     expect(variants[0]!.display_name.endsWith("· 1M")).toBe(true);
     expect(variants[0]!.max_input_tokens).toBe(1_000_000);
-    // capabilities are shared with the base row.
     expect(variants[0]!.capabilities.effort.max.supported).toBe(true);
     expect(String(lunaBase)).toBeDefined();
   });
 
   test("[1m] variants skip natives — none have a >=1M window after gpt-5.4 retirement", () => {
-    // gpt-5.4 was the only authoritative 1M native; that override is gone. gpt-5.6-sol
-    // stays below 1M even with the long-window opt-in; gpt-5.5 and Astra default to 272k.
     const infos = buildAnthropicModelInfos(["gpt-5.6-sol", "gpt-5.5", "gpt-6-astra"], []);
     expect(infos.filter(i => i.id.endsWith("[1m]"))).toHaveLength(0);
   });
@@ -213,9 +210,6 @@ describe("anthropic-flavor ModelInfo discovery entries (devlog 130 B4b)", () => 
   });
 
   test("a routed row with its own input ceiling reports it on both the base and [1m] rows", () => {
-    // The same GPT-5.6 contract reaching Claude through a provider rather than the native
-    // path: a 1.05M window with a 922k input ceiling. Reporting the window here would push
-    // Claude Code past what the upstream accepts, and the [1m] variant's flat 1e6 would too.
     const infos = buildAnthropicModelInfos([], [
       { provider: "cursor", id: "gpt-5.6-sol", contextWindow: 1_050_000, maxInputTokens: 922_000 },
     ]);
@@ -249,9 +243,6 @@ describe("anthropic-flavor ModelInfo discovery entries (devlog 130 B4b)", () => 
       { provider: "mock", id: "mid-model", contextWindow: 300_000 }, // < compact window: unsafe, no row
     ], auto);
     const variants = infos.filter(i => i.id.endsWith("[1m]"));
-    // The [1m] marker makes Claude Code account 1e6 tokens. No surviving native
-    // is >=1M, and auto-context must not mint the marker for 272k natives or
-    // sub-compact-window mocks (#854).
     expect(variants).toHaveLength(0);
   });
 
@@ -275,7 +266,6 @@ describe("anthropic-flavor ModelInfo discovery entries (devlog 130 B4b)", () => 
     ], auto, "readable");
     const ids = infos.map(i => i.id);
     expect(ids).toContain("ocx-claude-native--gpt-5.5");
-    // 272k native: NO [1m] variant under the authoritative-window contract.
     expect(ids).not.toContain("ocx-claude-native--gpt-5.5[1m]");
     expect(ids).toContain("ocx-claude-cursor--gpt-5.6-luna");
     expect(ids).toContain("ocx-claude-cursor--gpt-5.6-luna[1m]");

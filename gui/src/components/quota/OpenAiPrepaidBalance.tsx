@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { OPENAI_BILLING_OVERVIEW_URL, type OpenAiPrepaidBalance as Balance } from "../../../../src/providers/quota-unified/openai-prepaid-balance";
-import { useI18n, useT } from "../../i18n/shared";
+import { useI18n, useT } from "../../i18n/translation-context";
 import { useUnifiedQuotaCopy } from "../../i18n/unified-quota-copy";
 import { IconExternal } from "../../icons";
 import { formatProviderDisplayName } from "../../provider-icons";
@@ -8,10 +8,6 @@ import { formatRelativeTime, relativeTimeLabelsFromT } from "../../provider-work
 import { formatUsdBalance } from "../../quota/unified-model";
 import "./unified-quota.css";
 
-/**
- * OpenAI API prepaid balance, shared by `UnifiedQuotaCard` and `ProviderCurrentQuota`.
- * An unavailable balance states why and links to OpenAI Billing. It never shows an amount.
- */
 export function OpenAiPrepaidBalance({ balance, now, children }: {
   balance: Balance;
   /** Shared clock value; the current time when omitted. */

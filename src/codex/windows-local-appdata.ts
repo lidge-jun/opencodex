@@ -15,10 +15,14 @@ export interface WindowsKnownFolderApi {
 
 /** Same current-token/default-path API as the PowerShell fallback, without Add-Type. */
 export function readWindowsLocalAppData(api: WindowsKnownFolderApi): string {
+  return readKnownFolder(api, LOCAL_APPDATA_ID, KF_FLAG_DEFAULT_PATH);
+}
+
+function readKnownFolder(api: WindowsKnownFolderApi, id: Buffer, flags: number): string {
   const output = new BigUint64Array(1);
   let address = 0;
   try {
-    const hr = api.getPath(LOCAL_APPDATA_ID, KF_FLAG_DEFAULT_PATH, null, output);
+    const hr = api.getPath(id, flags, null, output);
     address = Number(output[0]);
     if (hr !== 0 || !Number.isSafeInteger(address) || address <= 0) {
       throw new Error("Windows LocalAppData known-folder lookup failed.");
@@ -42,9 +46,10 @@ export function readWindowsLocalAppData(api: WindowsKnownFolderApi): string {
   }
 }
 
-let nativeLookup: (() => string) | null | undefined;
+type KnownFolderReader = (id?: Buffer, flags?: number) => string;
+let nativeLookup: KnownFolderReader | null | undefined;
 
-function loadNativeLookup(): (() => string) | null {
+function loadNativeLookup(): KnownFolderReader | null {
   if (nativeLookup !== undefined) return nativeLookup;
   if (process.platform !== "win32" || process.arch !== "x64") return null;
   try {
@@ -68,7 +73,7 @@ function loadNativeLookup(): (() => string) | null {
       readCodeUnit: (address, offset) => read.u16(address as Pointer, offset),
       free: address => { ole.symbols.CoTaskMemFree(address as Pointer); },
     };
-    nativeLookup = () => readWindowsLocalAppData(api);
+    nativeLookup = (id = LOCAL_APPDATA_ID, flags = KF_FLAG_DEFAULT_PATH) => readKnownFolder(api, id, flags);
   } catch {
     nativeLookup = null;
   }
@@ -81,4 +86,26 @@ export function resolveWindowsLocalAppData(
   lookup: (() => string) | null = loadNativeLookup(),
 ): string {
   return lookup ? lookup() : powershellLookup();
+}
+
+/** Default x64 Desktop layout only. No PATH or dotenv lookup and no resolution of redirected shares. */
+export function windowsDesktopNpmRoots(): { prefix: string; nodeDir: string } | null {
+  if (win32.basename(process.execPath).toLowerCase() !== "ocx.exe") return null;
+  const read = loadNativeLookup();
+  if (!read) return null;
+  const dontVerify = 0x4000; // KF_FLAG_DONT_VERIFY
+  const local = (id: string): string => {
+    const guid = Buffer.from(id, "hex");
+    const current = read(guid, dontVerify);
+    if (!/^[a-z]:\\/i.test(current) || current !== read(guid, dontVerify | KF_FLAG_DEFAULT_PATH)) {
+      throw new Error("unsupported_windows_desktop_folder");
+    }
+    return current;
+  };
+  try {
+    return {
+      prefix: win32.join(local("db85b63ef965f64ca03ae3ef65729f3d"), "npm"), // FOLDERID_RoamingAppData
+      nodeDir: win32.join(local("b6635e90bfc14e49b29c65b732d3d21a"), "nodejs"), // FOLDERID_ProgramFiles
+    };
+  } catch { return null; }
 }

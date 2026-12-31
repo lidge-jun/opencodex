@@ -1,6 +1,3 @@
-// Production seam for the experimental Anthropic perMessageEffort option (#6895): the real adapter
-// builds every body, the real parser and bridge produce every echoed item, and the process store is
-// reset per case. No network.
 import { beforeEach, describe, expect, test } from "bun:test";
 import { createAnthropicAdapter } from "../../../src/adapters/anthropic";
 import {
@@ -113,7 +110,6 @@ describe("a conversation that changes effort keeps its prefix", () => {
     const store = perMessageEffortStoreForTests();
     const input1 = [userMsg("fix the bug")];
     const t1 = await build(input1, "high");
-    // Turn 1 is today's body; only the beta header is added.
     expect(JSON.stringify(t1.body)).toBe(await todayBody(input1, "high"));
     expect(betaOf(t1.headers)).toContain(PER_MESSAGE_EFFORT_BETA);
     const r1 = await respond(t1, "first");
@@ -316,7 +312,6 @@ describe("turn metadata and input mapping", () => {
   test("HTTP reads the request header; WebSocket reads only the frame's own client_metadata", () => {
     const upgrade = new Headers({ "x-codex-turn-metadata": NEW_META });
     expect(codexTurnStartsNewHistory({}, upgrade)).toBe(true);
-    // Codex 0.167 sends the lowercase serde spelling.
     expect(codexTurnStartsNewHistory({}, new Headers({ "x-codex-turn-metadata": JSON.stringify({ history_initialization: "new", request_kind: "turn" }) }))).toBe(true);
     expect(codexTurnStartsNewHistory({}, new Headers({ "x-codex-turn-metadata": JSON.stringify({ history_initialization: "ColdResume" }) }))).toBe(false);
     expect(codexTurnStartsNewHistory({}, new Headers({ "x-codex-turn-metadata": "{not json" }))).toBe(false);
@@ -340,7 +335,6 @@ describe("turn metadata and input mapping", () => {
       { role: "assistant", content: [{ type: "text", text: "ok" }] },
       { role: "user", content: [{ type: "text", text: "env" }, { type: "text", text: "continue" }] },
     ];
-    // Merged behind other content: not placeable, and an earlier identical message is never used.
     expect(userMessageWireIndex(messages, [userMsg("continue")])).toBeUndefined();
     expect(userMessageWireIndex([...messages.slice(0, 2), { role: "user", content: [{ type: "text", text: "continue" }] }], [userMsg("continue")])).toBe(2);
     expect(userMessageWireIndex(messages, [{ type: "message", role: "user", content: [{ type: "input_image", image_url: "data:" }] }])).toBeUndefined();

@@ -47,12 +47,6 @@ export interface Desktop3pModelEntry {
   prefer1m?: true;
 }
 
-/**
- * static (default, Pro-verified devlog 138): pinned inferenceModels with
- * modelDiscoveryEnabled:false — a static list OVERRIDES discovery (no merge), so
- * this is the deterministic shape. hybrid keeps discovery:true alongside the list
- * (claude-code-router's version-defensive pattern). discovery: /v1/models only.
- */
 export type Desktop3pConfigMode = "hybrid" | "discovery" | "static";
 
 export interface Desktop3pRoutedModel {
@@ -136,14 +130,8 @@ export function deriveDesktop3pCode(route: string): string {
   return first + rest;
 }
 
-/**
- * Alias for one proxy model. Real Anthropic models pass through unchanged (they must
- * keep hitting the sk-ant native passthrough); everything else gets a Claude-shaped
- * `claude-opus-4-8-{code}` id. Opus 4.8 is chosen deliberately: Desktop's effort
- * selector is an allowlist keyed on exact supported model ids (Opus 4.8/4.7/4.6,
- * Sonnet 4.6 — devlog 131), and 4.6+ canonical ids are dateless, so the letter-first
- * 3-char suffix can never collide with a real id or a legacy date suffix.
- */
+// Alias for one proxy model. Real Anthropic models pass through unchanged (they must keep hitting
+// the sk-ant native passthrough); everything else gets a Claude-shaped `claude-opus-4-8-{code}` id.
 export function desktop3pAlias(provider: string, modelId: string): string {
   if (provider === "anthropic" && modelId.startsWith("claude-")) return modelId;
   return `claude-opus-4-8-${deriveDesktop3pCode(`${provider}/${modelId}`)}`;
@@ -330,7 +318,6 @@ function installDesktop3pRegistry({ registry, aliasesByRoute, realAnthropicIds }
   desktop3pRealAnthropicIds = realAnthropicIds;
 }
 
-/** Build and install the registry used to decode Desktop aliases. */
 export function buildDesktop3pRegistry(
   nativeSlugs: string[],
   routedModels: Array<Desktop3pRoutedModel>,
@@ -349,10 +336,6 @@ export interface Desktop3pModelOptions {
    * (`supports1m`) but no longer defaults to it (`prefer1m` dropped).
    */
   preferOneMillion?: boolean;
-  /**
-   * Rows Desktop lists (#7702). Filters only the emitted list: the decode registry keeps every
-   * route so a running session holding a just-hidden alias still routes.
-   */
   visibility?: DesktopModelVisibility;
   /** Optional operator label lookup for routed rows; invalid labels fall back per row. */
   labelFor?: (provider: string, id: string) => string | undefined;
@@ -370,8 +353,6 @@ export function generateDesktop3pModels(
   const { models: all, routes } = collected;
   let models = filterDesktopModelsByVisibility(all, routes, options.visibility);
   if (models.length === 0 && all.length > 0) {
-    // An empty static list leaves Desktop with no usable picker. The dashboard refuses to save
-    // such a selection; this covers selections whose every model has since disappeared.
     console.warn("[opencodex] Claude Desktop model visibility hides every available model; listing all models instead");
     models = all;
   }
@@ -424,7 +405,6 @@ export function desktopAppliedLabelsStale(
   });
 }
 
-/** Resolve an alias using the most recently generated Desktop model registry. */
 export function resolveDesktop3pAlias(alias: string): string | null {
   return desktop3pRegistry.get(alias) ?? null;
 }
@@ -447,8 +427,6 @@ export function isRealDesktop3pModelId(id: string): boolean {
 /** Only missing IDs in the emitted Desktop namespaces are managed-alias errors. */
 export function isUnresolvedDesktop3pAlias(id: string): boolean {
   if (isKnownDesktop3pModelId(id)) return false;
-  // Validate the managed base even when Fast routing is disabled. This checks
-  // identity only; it neither enables a tier nor strips an exact full catalog ID.
   const base = id.endsWith("--fast") ? id.slice(0, -"--fast".length) : id;
   if (isKnownDesktop3pModelId(base)) return false;
   return validDateAlias(base)
@@ -500,7 +478,6 @@ export function generateDesktop3pConfig(
     inferenceGatewayApiKey: apiKey,
   };
   if (mode === "discovery") {
-    // Build/refresh the decode registry even though no static list is emitted.
     buildDesktop3pRegistry(nativeSlugs, routedModels, profile, nativeContextCap);
     return { ...base, modelDiscoveryEnabled: true };
   }
@@ -598,17 +575,9 @@ export function inspectDesktop3pConfigLibrary(
   };
 }
 
-/**
- * Select a credential-free standard profile before deleting an owned gateway.
- * The old metadata row remains as a retry locator only until both its profile
- * and backup are absent; successful cleanup removes it in the same operation.
- *
- * `gateway_drifted` is still an owned opencodex gateway (name + valid shape); the
- * fingerprint only says on-disk bytes differ from the last saved marker. Refusing
- * OFF for drift left users unable to disable after a lost `appliedFingerprint`
- * (or any other benign mismatch), while the Integrations card still showed the
- * leftover profile as applied/stale.
- */
+// Refusing OFF for drift left users unable to disable after a lost `appliedFingerprint` (or any
+// other benign mismatch), while the Integrations card still showed the leftover profile as
+// applied/stale.
 /** Keep failures diagnosable without reflecting paths, config bytes or arbitrary errors. */
 function desktopMutationFailureReason(error: unknown): string {
   const code = error !== null && typeof error === "object" && "code" in error ? error.code : undefined;
@@ -708,10 +677,6 @@ function removeDesktop3pStandardPivotLocal(
   try {
     const metadata = parseMetadata(metadataPath);
     const selectedId = inspected.appliedId;
-    // When Desktop is actively using our gateway (current or drifted), pivot only
-    // that selected row first. Any second owned row is residue for a later
-    // standard-mode retry; this preserves the selected-row preference after an
-    // interrupted cleanup.
     const selectedOwnedGatewayActive =
       inspected.kind === "gateway_ours" || inspected.kind === "gateway_drifted";
     const targetIds = selectedOwnedGatewayActive
@@ -773,7 +738,6 @@ function removeDesktop3pStandardPivotLocal(
   }
 }
 
-/** Write and apply the opencodex config in Claude Desktop 3P's config library. */
 export function writeDesktop3pConfig(
   port: number,
   nativeSlugs: string[],
@@ -853,7 +817,6 @@ export function writeDesktop3pConfig(
   } catch { return { written: false, path: resolveDesktop3pConfigLibraryPath(), reason: "desktop_lifecycle_busy_or_unsafe" }; }
 }
 
-/** Write the hub's exact entries without constructing a client-local alias registry. */
 export function writeRemoteDesktop3pConfig(options: {
   baseUrl: string;
   apiKey: string;

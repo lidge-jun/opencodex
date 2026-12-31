@@ -11,7 +11,7 @@ import { reconcileHomeRouteDevices } from "../../routing/home-route-intent";
 import type { ManagementContext } from "./context";
 import { issueApiKeyInProcess, revokeApiKeyInProcess, type IssuedApiKey } from "./oauth-account-routes";
 
-export interface PendingLinkHost {
+interface PendingLinkHost {
   alias: string;
   fingerprint: string;
   keyType: string;
@@ -26,14 +26,14 @@ export interface PendingLinkHost {
   exclusive?: true;
 }
 
-export interface ConfirmedLinkHost extends PendingLinkHost {
+interface ConfirmedLinkHost extends PendingLinkHost {
   ocxVersion: string | null;
   plantable?: boolean;
   binarySizeBytes?: number;
   plantUnavailableReason?: import("../../link/child-binary-source").PlantUnavailableReason;
 }
 
-export interface LinkRouteListener {
+interface LinkRouteListener {
   ensureStarted(): Promise<void>;
   status(): { state: "off" | "listening" | "failed"; port: number | null; reason: string | null };
   close(): Promise<void>;
@@ -107,7 +107,7 @@ export function pairedSession(ctx: ManagementContext): boolean {
  * secret-backed boundary like the admin token. Hubs keep the paired-only rule. Durable operations
  * that require operator approval, such as joining this machine as a Child, use pairedSession.
  */
-export function dashboardSession(ctx: ManagementContext): boolean {
+function dashboardSession(ctx: ManagementContext): boolean {
   if (pairedSession(ctx)) return true;
   return ctx.principal === "gui-session"
     && (ctx.config.runtimeRole ?? "standalone") === "standalone"
@@ -145,9 +145,8 @@ export function knownHostsFile(ctx: ManagementContext): string {
   return ctx.deps.linkKnownHostsPath?.() ?? linkKnownHostsPath();
 }
 
-export function putKnownHost(path: string, alias: string, line: string): string {
+function putKnownHost(path: string, alias: string, line: string): string {
   const before = (() => { try { return readFileSync(path, "utf8"); } catch { return ""; } })();
-  // OpenSSH compares known_hosts names without case, so every spelling of the alias is replaced.
   const lines = withoutAliasLines(before, alias);
   lines.push(line.trim());
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
@@ -177,7 +176,7 @@ export function issueKey(ctx: ManagementContext, name: string, reservedId?: stri
   return reservedId === undefined ? issue(ctx.config, name) : issue(ctx.config, name, reservedId);
 }
 
-export function revokeKey(ctx: ManagementContext, id: string): boolean {
+function revokeKey(ctx: ManagementContext, id: string): boolean {
   return (ctx.deps.revokeApiKey ?? revokeApiKeyInProcess)(ctx.config, id);
 }
 
@@ -193,7 +192,7 @@ export function revokeKeyIdempotent(ctx: ManagementContext, id: string): boolean
   return !(ctx.config.apiKeys ?? []).some(entry => entry.id === id);
 }
 
-export function compensationFailure(ctx: ManagementContext, state: LinkRouteState, record: LinkStore["links"][number], phase: string): Response {
+function compensationFailure(ctx: ManagementContext, state: LinkRouteState, record: LinkStore["links"][number], phase: string): Response {
   const since = new Date((ctx.deps.now ?? Date.now)()).toISOString();
   (state.compensationFailures ??= new Map()).set(record.id, { since, reason: "compensation_failed" });
   try { markCompensationFailed(record.id, since, compensationPath()); } catch (error) {
@@ -203,7 +202,6 @@ export function compensationFailure(ctx: ManagementContext, state: LinkRouteStat
   return fail("compensation_failed", "The link compensation could not be completed.", 500);
 }
 
-// All last-link closures share the listener, including failed-enrollment compensation.
 const listenerReconciliations = new WeakMap<LinkRouteListener, Promise<void>>();
 export async function reconcileLinkListener(ctx: ManagementContext, listener: LinkRouteListener): Promise<void> {
   const previous = listenerReconciliations.get(listener);
@@ -246,8 +244,6 @@ export async function compensateNewLink(ctx: ManagementContext, state: LinkRoute
         }
       });
     } catch {
-      // Whether the link is stored is now unknown. The in-memory marker shows it if it is; the
-      // response says the key may be left over either way.
       uncertain = true;
     }
     if (rejected) {
@@ -279,7 +275,6 @@ export async function compensateNewLink(ctx: ManagementContext, state: LinkRoute
     if (next.links.length === 0) await reconcileLinkListener(ctx, state.listener);
     return null;
   } catch {
-    // The record can already be gone: the write may throw after its rename.
     state.listener.pruneChildAcpQuotas?.();
     return compensationFailure(ctx, state, record, "store");
   }

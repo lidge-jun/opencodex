@@ -5,7 +5,7 @@ import type {
   RoutingCompatibilityEvidenceLayer,
 } from "./types";
 
-export interface CompatibilityCatalogSuite {
+interface CompatibilityCatalogSuite {
   suiteId: string;
   evidenceLayer: RoutingCompatibilityEvidenceLayer;
   suiteVersion: string;
@@ -31,10 +31,7 @@ function scenarioMaxAge(row: CatalogScenarioDto): number | null | undefined {
   return value;
 }
 
-/**
- * Resolve current suite identities/freshness once per evidence layer before a
- * routing evaluation. The pure evaluator never performs manifest I/O.
- */
+/** Resolve current suite identities/freshness once per evidence layer before a routing evaluation. */
 export function loadCompatibilityCatalogSnapshot(
   requirements: readonly CompatibilitySuiteRequirement[],
 ): CompatibilityCatalogSnapshot {

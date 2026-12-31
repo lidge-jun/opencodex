@@ -110,7 +110,7 @@ Zaten kullandığınız aracı bağlayın:
 | Grok Build | Yerel bir dinleyicide Grok entegrasyonu etkinse ve `~/.grok` mevcutsa, `ocx start` modelleri kaydeder; Grok Build içinde bir `ocx-*` modeli seçin. Uzak kurulumlar için [Grok Build kılavuzuna](https://opencodex.me/tr/guides/grok-build/) bakın. Sağlayıcı ekledikten sonra listeyi yenilemek için proxy’yi yeniden başlatın (veya Codex otomatik başlatma etkinse `ocx ensure` çalıştırın). |
 | Google Antigravity (masaüstü) | Panoda **Rota → Antigravity** bölümünü açın (**Rota → İstemciler** bölümünde de bağlantısı var) veya kurulu olduğu makinede `ocx connect antigravity` komutunu çalıştırın. |
 | agy (CLI) | **Rota → Antigravity** bölümünü açın veya kurulu olduğu makinede `ocx connect agy` komutunu çalıştırın. `agy` komutunu çalıştırmadan önce belirtilen kabuk profilini yeniden yükleyin. |
-| Yönetilen entegrasyonu olan araçlar | Panelin **Rota** sayfasını veya `ocx integration client enable --client <id>` komutunu kullanın. |
+| Yönetilen entegrasyonu olan araçlar | Panelin **Rota** sayfasını veya `ocx client on <id>` komutunu kullanın. |
 | Diğer tüm araçlar | Özel OpenAI uyumlu temel URL’yi `http://localhost:10100/v1` veya Anthropic temel URL’sini `http://localhost:10100` olarak ayarlayın. |
 
 [İstemci desteği sayfası](https://opencodex.me/tr/reference/client-support/), her aracın bağlantı yolunu ve kullandığı protokolü listeler.
@@ -153,18 +153,6 @@ Her yukarı akış protokol değişiminde opencodex'in bakımını sürdürebilm
 <!-- sponsors:standard — one row per sponsor, in order of signing -->
 <table>
 <tbody>
-<tr>
-<td width="180"><a href="https://www.orcarouter.ai/?utm_source=opencodex&utm_medium=readme"><img src="../assets/sponsors/orcarouter.png" alt="OrcaRouter" width="150"></a></td>
-<td>Bu projeye sponsor olduğu için <a href="https://www.orcarouter.ai/?utm_source=opencodex&utm_medium=readme">OrcaRouter</a>'a teşekkürler! OrcaRouter, üretimdeki yapay zekâ için tek bir OpenAI uyumlu yapay zekâ ağ geçidi: her istemi puanlayıp çıtanızı geçen modele gönderen uyarlanabilir yönlendirme, otomatik failover, kod olarak yazılan yönlendirme kuralları, istem önbelleğiyle birlikte sıfır marjlı sağlayıcı fiyatlandırması ve 200'den fazla modeldeki her çağrıda koruma kuralları, bir ajan güvenlik duvarı ve istek günlükleri. Add provider seçicisinden <code>OrcaRouter</code> seçin ya da <code>ocx provider add orcarouter</code> çalıştırın; uyarlanabilir yönlendirici <code>orcarouter/auto</code>.</td>
-</tr>
-<tr>
-<td width="180"><a href="https://tokenlab.sh/r/OPENCODEX"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/sponsors/tokenlab-dark.png"><img src="../assets/sponsors/tokenlab-light.png" alt="TokenLab" width="150"></picture></a></td>
-<td>Bu projeye sponsor olduğu için <a href="https://tokenlab.sh/r/OPENCODEX">TokenLab</a>'a teşekkürler! TokenLab, kodlama ajanlarına önde gelen modeller için tek bir API anahtarı sunar; OpenAI Responses ve Chat Completions, Anthropic Messages ve Gemini'nin yerel API biçimleri, akış ve araç çağırma ile desteklenir. Kolay entegrasyon için bir MCP sunucusu ve ajan Skills'i de sağlar. Teslimat modunuzu seçin, kullandıkça ödeyin. Add provider seçicisinden <code>TokenLab</code> seçin ya da <code>ocx provider add tokenlab</code> çalıştırın.<br><sub>TokenLab 为编程智能体提供统一的多模型 API，一枚 API Key 即可接入主流模型，支持 OpenAI Responses、Chat Completions、Anthropic Messages 和 Gemini 原生 API 格式，以及流式输出和工具调用。同时提供 MCP 服务器和 Agent Skills，方便接入现有工作流；交付模式可选，按量付费。</sub></td>
-</tr>
-<tr>
-<td width="180"><a href="https://runapi.host/register?aff=5RJC"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/sponsors/runapi-dark.svg"><img src="../assets/sponsors/runapi-light.svg" alt="RunAPI" width="150"></picture></a></td>
-<td>Bu projeye sponsor olduğu için <a href="https://runapi.host/register?aff=5RJC">RunAPI</a>'ye teşekkürler! RunAPI birleşik bir yapay zekâ API ağ geçididir: tek bir API anahtarı OpenAI, Anthropic, Google, xAI, DeepSeek, Alibaba, Moonshot ve diğerlerinden 200'den fazla modellik bir kataloğu açar. Modele bağlı olarak OpenAI Chat Completions ve Responses, Anthropic Messages ve Gemini'nin yerel API biçimlerini destekler. Akıllı yönlendirme, otomatik yük devretmeyle hızlı ve kararlı erişim sağlar. Ücretlendirme kullandıkça öde şeklindedir ve fiyatlar resmî API ücretlerinin %10'una kadar düşer. Add provider seçicisinden <code>RunAPI</code> seçin ya da <code>ocx provider add runapi</code> çalıştırın.</td>
-</tr>
 <tr>
 <td width="180"><a href="https://www.cometapi.com/quickstart/?utm_source=github&utm_medium=oss_sponsor&utm_campaign=opencodex&utm_content=sponsor_main"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/sponsors/cometapi-dark.png"><img src="../assets/sponsors/cometapi-light.png" alt="CometAPI" width="150"></picture></a></td>
 <td>Bu projeye sponsor olduğu için <a href="https://www.cometapi.com/quickstart/?utm_source=github&utm_medium=oss_sponsor&utm_campaign=opencodex&utm_content=sponsor_main">CometAPI</a>'ye teşekkürler! CometAPI, geliştiricilere GPT, Grok, Gemini ve DeepSeek dahil 480'den fazla yapay zekâ modeline tek bir uç nokta ve tek bir API anahtarıyla erişim sağlayan, OpenAI uyumlu çok modelli bir API ağ geçididir. Her sağlayıcı için ayrı anahtar ve faturalandırma düzenleriyle uğraşmadan kodlama iş akışlarınızda model değiştirin; fiyatlandırma şeffaf ve kullandıkça öde şeklindedir. Add provider seçicisinden <code>CometAPI</code> seçin ya da <code>ocx provider add cometapi</code> çalıştırın.</td>
@@ -322,7 +310,7 @@ OpenCodex, süreçte tutulan durumu aşağıdaki kategorilerde izler. Her birini
   sabitlenmiştir ve hiç tahliye edilmez.
 - **4 gözlenen arabellek** (çevirici biriktiricileri, görsel/OAuth/Grok kuyrukları) tahliye edilmeden,
   yalnızca uçuştaki bayt baskısı için izlenir.
-- **32 state-store kaydı**, süre dolumu taramalarını (60 sn aralık) ve yapılandırma kuşağı uzlaştırmasını
+- **31 state-store kaydı**, süre dolumu taramalarını (60 sn aralık) ve yapılandırma kuşağı uzlaştırmasını
   yürüterek eski sağlayıcı/hesap anahtarlarını kaldırır.
 - **Yol ve parmak izi notları** (çalışma alanı meta verileri, sağlamlaştırılmış kimlikler, kurulum
   tuzları, mod ipucu yetenekleri) ekleme sıralı LRU sınırları kullanır (8–128 girdi).

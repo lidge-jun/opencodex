@@ -313,6 +313,15 @@ describe("Home enrollment of a standalone Child", () => {
     expect(h.state.operations?.size).toBe(0);
   });
 
+  test("a failed Child connect reports the Child's error, not the ProxyCommand teardown after it", async () => {
+    const h = harness(); h.confirmed();
+    h.overrides.connect = () => ({ code: 1, stdout: "", stderr: "Error: config_unavailable\ngoat2-pen pipe: context canceled\n" });
+    const payload = await denied(await h.call("apply", { alias: "child" }), "remote_connect_failed") as { error: { hint: string } };
+    expect(payload.error.hint).toContain("Error: config_unavailable");
+    expect(payload.error.hint).not.toContain("context canceled");
+    cleanFailure(h, false);
+  });
+
   for (const [name, step, output, code, status] of [
     ["effective Hub configuration", "config", result('{"port":10100,"runtimeRole":"hub"}'), "child_restart_unsupported", 409],
     ["explicit Hub health", "before", health("hub"), "child_restart_unsupported", 409],
@@ -328,8 +337,6 @@ describe("Home enrollment of a standalone Child", () => {
     expect(h.state.confirmedHosts?.has("child")).toBe(true);
   });
 
-  // The refusal names the failed condition and the command that fixes it; a phase name alone
-  // left a Home operator guessing whether the Child was still linked, stale, old or misbound.
   for (const [name, step, output, hint] of [
     ["config still linked", "config", result('{"port":10100,"runtimeRole":"client"}'), "Still linked (runtimeRole client). Home: ocx link operations --json. Child: ocx connect status --json, then ocx disconnect --expect-link <id> and ocx restart."],
     ["config Hub", "config", result('{"port":10100,"runtimeRole":"hub"}'), "is a Hub (config runtimeRole hub). On the Child run: ocx hub disable"],
@@ -421,8 +428,6 @@ describe("Home enrollment of a standalone Child", () => {
 
   test("a Child whose config show exceeds the ordinary SSH output cap still passes preflight", async () => {
     const h = harness(); h.confirmed();
-    // Reproduces #8356: a Child with a large saved configuration printed far more than the
-    // runner's 64 KiB default, so readOutput threw output_limit before preflight could read port.
     const padding = "x".repeat(SSH_OUTPUT_CAP_BYTES + 8 * 1024);
     h.overrides.config = () => result(JSON.stringify({ port: 10100, runtimeRole: "standalone", padding }) + "\n");
     const response = await h.call("apply", { alias: "child" });
@@ -433,8 +438,6 @@ describe("Home enrollment of a standalone Child", () => {
   });
 
   test("a Child preflight failure carries the Child's own reason (#8357)", async () => {
-    // The line a real `ocx config show --json` prints for an invalid saved configuration: generic,
-    // and long enough that the 160-code-point cap cuts it before naming any defect.
     const showWarning = "Warning: Config at /var/lib/opencodex-child/Library/Application Support/opencodex/config.json is invalid or unreadable; defaults are being shown for invalid settings. Run: ocx config validate. Inspect: ocx config show --source.\n";
     const h = harness(); h.confirmed();
     h.overrides.config = () => ({ code: 1, stdout: "", stderr: showWarning });
@@ -693,7 +696,6 @@ describe("failed enrollment rolls a connected full Child back to no link", () =>
     };
     const payload = await denied(await h.call("apply", { alias: "child" }), "child_restart_failed");
     expect(payload).toMatchObject({ childDisconnected: true });
-    // The dashboard and the CLI show only error.hint: it leads with the rollback and the next step, then the Child's reason.
     expect((payload.error as { hint: string }).hint).toBe(CHILD_ROLLED_BACK_HINT + " Child said: service ownership is unverified");
     expect(payload.residual).toBeUndefined(); expect(payload.recovery).toBeUndefined(); expect(payload.operationId).toBeUndefined();
     expect(disconnectOf(h)).toHaveLength(1);

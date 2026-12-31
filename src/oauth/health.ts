@@ -71,10 +71,6 @@ export type OAuthAccountHealthFields = {
 export type CollectOAuthHealthOptions = {
   /** Skip chmod/backup side effects when reading credential files (doctor/status). */
   observeOnly?: boolean;
-  /**
-   * When true (default), include Codex entries from this process's in-memory maps.
-   * CLI surfaces should prefer {@link collectOAuthHealthEntriesForCli} which queries the live proxy.
-   */
   includeLocalCodex?: boolean;
 };
 
@@ -231,7 +227,6 @@ export function projectStoredOAuthAccountStatus(
   const anthropicSnap = isAnthropicInstanceId(provider)
     ? anthropicRoutingFor(provider).getAnthropicAccountHealthSnapshot(account.id, now)
     : null;
-  // An explicit null is a healthy snapshot. Only an absent snapshot needs a store read.
   let genericSnap = opts.genericCooldown;
   if (!anthropicSnap && genericSnap === undefined) {
     const read = () => genericAccountEffectiveCooldownSnapshot(provider, account.id, now);

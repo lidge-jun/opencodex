@@ -7,14 +7,14 @@ import { replaceActiveCodexCatalog } from "../internal/catalog-writer";
 import { resetCodexAppServerCatalogStateCache } from "../app-server-processes";
 import { getCodexHome } from "../paths";
 import { readCodexCatalogPathForHome } from "./parsing";
-import { invalidateCodexModelsCacheWithPermitOutcome } from "./sync";
+import { invalidateCodexModelsCacheWithPermitOutcome } from "./retained-sync";
 
 const DEFAULT_TIMEOUT_MS = 15_000;
 const MAX_MODELS = 2_000;
 const MAX_SLUG_BYTES = 512;
 const ALLOWED_MODALITIES = new Set(["text", "image", "audio"]);
 
-export type RemoteCatalogFailureCode =
+type RemoteCatalogFailureCode =
   | "url_invalid" | "insecure_http_refused" | "credential_invalid" | "request_failed"
   | "redirect_refused" | "http_error" | "body_too_large" | "body_invalid"
   | "catalog_invalid" | "write_failed" | "lock_busy" | "lock_database" | "unsafe_path" | "foreign_owner" | "owner_unknown";
@@ -26,11 +26,11 @@ export class RemoteCatalogError extends Error {
   }
 }
 
-export interface RemoteCatalogDocument extends Record<string, unknown> {
+interface RemoteCatalogDocument extends Record<string, unknown> {
   models: Record<string, unknown>[];
 }
 
-export interface PullRemoteCatalogOptions {
+interface PullRemoteCatalogOptions {
   token?: string;
   timeoutMs?: number;
   maxBytes?: number;
@@ -38,7 +38,7 @@ export interface PullRemoteCatalogOptions {
   codexHome?: string;
 }
 
-export interface PullRemoteCatalogResult {
+interface PullRemoteCatalogResult {
   status: "updated" | "unchanged";
   catalogWritten: boolean;
   cacheSynced: boolean;
@@ -209,15 +209,7 @@ function mapSerializationFailure<T>(outcome: CatalogSerializationOutcome<T>): ne
   throw new RemoteCatalogError(code, `Remote catalog installation unavailable (${outcome.reason})`);
 }
 
-/**
- * Put the catalog file back the way this pull found it.
- *
- * `replaceActiveCodexCatalog` is an atomic FILE write; the serialization permit rolls back the
- * SQLite transaction and nothing on disk. Without this, a cache rebuild that fails after the
- * catalog was replaced leaves a new catalog paired with a stale `models_cache.json` — the exact
- * split the last-known-good guarantee exists to prevent — while the caller is told the pull
- * failed and wrote nothing.
- */
+/** Put the catalog file back the way this pull found it. */
 function restorePreviousCatalog(
   permit: CatalogWritePermit,
   codexHome: string,

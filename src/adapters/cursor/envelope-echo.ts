@@ -1,16 +1,4 @@
-/**
- * External Cursor output quarantine (devlog 260826 gaps 10-11).
- *
- * Gap 10: flattened tool-result history can prime an external model to echo the
- * "[Tool Result]" envelope as its own reply.
- *
- * Gap 11: a model can invent a blocked native-tool attempt in visible commentary
- * even though the only real current-turn tool is the advertised Codex bridge.
- *
- * Both failures are observable only at the output boundary. The sniffers below
- * hold a bounded prefix until it either diverges or proves the failure, allowing
- * cursor.ts to retry before any invalid text reaches the client.
- */
+/** External Cursor output quarantine. */
 
 import { closedFenceLines, isWholeLineEchoMarker } from "../../lib/tool-envelope-echo-filter";
 
@@ -20,29 +8,7 @@ const REPLAY_ECHO_PREFIXES = ["[Tool call:", "[Tool Call]", "[Tool Result", "[To
 // Whole-line only, the same rule as the live filter: prose that starts with a marker survives.
 const isEchoMarkerLine = isWholeLineEchoMarker;
 
-/**
- * Drop echoed tool-result envelopes from assistant history before Cursor root replay.
- *
- * The prefix sniffer catches an echo that STARTS a turn, but grok-4.6 routinely writes a real
- * sentence first and pastes the envelope after it. That text has already reached the client and
- * is stored as assistant output, so replaying it verbatim re-primes the next turn with the very
- * envelope the model is copying.
- *
- * Scope starts AT the marker line and runs to the next blank line, rather than to the end of
- * the message. The echoed envelope has no terminator we can recognise — we build it as a marker
- * line plus arbitrary result text (protobuf-request.ts), and the observed copies are not
- * byte-exact, so matching against the replayed envelope is not available either. Truncating to
- * the end of the message was the alternative, and it discards a genuine answer whenever the
- * model resumes after the echo. A blank line is the one boundary the model reliably writes when
- * it goes back to prose.
- *
- * The tradeoff is explicit: an echoed envelope whose pasted result itself contains a blank line
- * leaves its remainder in replay. That is the safer direction to be wrong in — conversation
- * remint, not this filter, is the primary defence against a poisoned conversation, and this only
- * stops the transcript from feeding itself.
- *
- * Only whole-line markers count, so prose such as "the string [Tool Result] appeared" survives.
- */
+/** Drop echoed tool-result envelopes from assistant history before Cursor root replay. */
 export function stripAssistantEchoedToolEnvelope(text: string): string {
   if (!text || !REPLAY_ECHO_PREFIXES.some(marker => text.includes(marker))) return text;
   const newline = text.includes("\r\n") ? "\r\n" : "\n";
@@ -76,7 +42,7 @@ const MAX_MIDSTREAM_LINE_INDENT = 128;
 /** Mid-stream observer: post-marker window watched for call-id corruption. */
 const MIDSTREAM_CORRUPTION_WINDOW = 512;
 /** Mid-stream observer: cumulative scan cap (UTF-16 code units, checked between feeds). */
-export const MAX_MIDSTREAM_SCAN_LENGTH = 512 * 1024;
+const MAX_MIDSTREAM_SCAN_LENGTH = 512 * 1024;
 /** Mid-stream observer: findings retained per turn. */
 const MAX_MIDSTREAM_FINDINGS = 8;
 const MAX_ROUTING_COMMENTARY_BYTES = 512;
@@ -103,32 +69,19 @@ export class CursorRoutingCommentaryError extends Error {
   }
 }
 
-export type EchoSnifferDecision =
+type EchoSnifferDecision =
   | { kind: "hold" }
   | { kind: "flush" }
   | { kind: "echo"; marker: string };
 
-export interface MidstreamEchoFinding {
+interface MidstreamEchoFinding {
   marker: string;
   /** UTF-16 offset of the marker's line start within the turn's full text. */
   offset: number;
   callIdCorrupt: boolean;
 }
 
-/**
- * Diagnostic-only mid-stream envelope-echo observer (devlog 260828 F1/F2).
- *
- * The prefix sniffer only watches the first ~40 bytes of a turn, but live
- * probing caught grok-4.6 echoing "[Tool Result]" envelope blocks in the
- * MIDDLE of an agent message — after legitimate leading text — one of them
- * carrying a whitespace-spliced call-id ("fc_x mar-y" instead of "fc_x-y").
- * Deltas at that point have already reached the client, so this observer
- * never throws and never withholds output. It records findings so the adapter
- * can emit a structured diagnostic and remint the conversation for the next
- * turn at turn end. Only fixed marker
- * enums, numeric offsets, and corruption booleans are retained — never
- * content bytes.
- */
+/** Diagnostic-only mid-stream envelope-echo observer. */
 export class CursorMidstreamEchoObserver {
   private lineBuffer = "";
   private lineStartOffset = 0;
@@ -198,11 +151,8 @@ export class CursorMidstreamEchoObserver {
           this.lineDisarmed = true;
           return;
         }
-        // A new marker ends the previous marker's corruption window: the text
-        // between two markers belongs to the earlier finding only. Without this,
-        // every open watch consumed the same following text, so one corrupt
-        // call-id after a second marker also marked the first, clean finding
-        // corrupt (clean-then-corrupt cross-contamination).
+        // A new marker ends the previous marker's corruption window: the text between two markers belongs
+        // to the earlier finding only.
         while (this.corruptionWatches.length > 0) this.settleCorruption(0);
         if (this.recorded.length + this.corruptionWatches.length < MAX_MIDSTREAM_FINDINGS) {
           const finding: MidstreamEchoFinding = {
@@ -251,10 +201,7 @@ export class CursorMidstreamEchoObserver {
   }
 }
 
-/**
- * Incremental envelope-prefix sniffer. Leading whitespace is tolerated so a
- * marker copied after a newline is still caught.
- */
+/** Incremental envelope-prefix sniffer. */
 export class CursorEnvelopeEchoSniffer {
   private buffered = "";
   private byteCount = 0;
@@ -296,17 +243,12 @@ export class CursorEnvelopeEchoSniffer {
   }
 }
 
-export type RoutingCommentaryDecision =
+type RoutingCommentaryDecision =
   | { kind: "hold" }
   | { kind: "flush" }
   | { kind: "hallucination" };
 
 // The Korean alternative is deliberately asymmetric: it has a left boundary and no right one.
-// Korean attaches particles directly to the noun, so the real sentences this detector exists to
-// catch read "네이티브 셸이 차단되어..." and "네이티브 셸과 Read가...". A mirrored
-// (?![\p{L}\p{M}\p{N}_]) lookahead would see the 이/과 particle as a letter and stop matching
-// every one of them, which is why the negative cases below only probe the left side. Adding the
-// right boundary looks like an obvious fix and disables the check; do not.
 const ROUTING_NATIVE_TOOL_NAME = /\b(shell|read|grep|list|bash)\b|(?<![\p{L}\p{M}\p{N}_])네이티브\s*(?:셸|쉘)/giu;
 const ROUTING_TOOL_HINT =
   /(?:\b(?:shell|read|grep|list|bash)\b|exec_command|shell_command|브리지|네이티브\s*(?:셸|쉘))/iu;
@@ -315,13 +257,7 @@ const ROUTING_FAILURE_CLAIM =
 const ROUTING_REDIRECT_CLAIM =
   /(?:exec_command|shell_command|\bexec\b|브리지|redirected|fallback|switch(?:ed|ing)?|전환|우회|통과(?:되|하)|다른\s*(?:도구|경로)|경로로)/iu;
 
-/**
- * Quarantines the first line of code-mode / bridge output long enough to reject
- * an impossible routing claim. It requires a failure claim plus either an
- * explicit redirect to another execution surface or two distinct unadvertised
- * native-tool names; a legitimate sentence such as "Shell is unavailable on
- * this OS" therefore passes.
- */
+/** Quarantines the first line of code-mode / bridge output long enough to reject an impossible routing claim. */
 export class CursorRoutingCommentarySniffer {
   private buffered = "";
   private byteCount = 0;

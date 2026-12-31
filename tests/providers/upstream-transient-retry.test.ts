@@ -60,10 +60,6 @@ describe("transientRetryPolicyFor", () => {
   });
 
   test("key-auth adapters and canonical ChatGPT forward qualify", () => {
-    // The Responses passthrough lane reads this policy now, so a key-auth provider on that
-    // adapter can tune its own ladder. Before #4893 it was rejected here AND ignored there,
-    // so the option was inert in both directions while the same provider on `openai-chat`
-    // honoured it.
     expect(transientRetryPolicyFor({
       ...base,
       adapter: "openai-responses",
@@ -90,7 +86,6 @@ describe("transientRetryPolicyFor", () => {
         } as unknown as OcxProviderConfig)).toBeNull();
       }
     }
-    // An omitted authMode is the documented key-auth default for custom providers.
     expect(transientRetryPolicyFor({ adapter: "openai-chat", transientRetryOn5xx: {} } as unknown as OcxProviderConfig))
       .toEqual({ enabled: true, attempts: 3, holdMaxMs: 10_000 });
   });
@@ -170,19 +165,14 @@ describe("fetchWithTransientRetry", () => {
   });
 
   test("attempts is one total-send budget, not a per-layer multiplier", async () => {
-    // The two layers used to multiply: attempts:3 meant 3 transient rounds each independently
-    // retrying 3 connection resets, so a single call could emit up to 9 upstream sends. All
-    // 503s here, so a per-layer count would keep going well past the budget.
     let sends = 0;
     const res = await fetchWithTransientRetry(async () => {
       sends += 1;
       return bodyResponse(503);
     }, { attempts: 3, slowAttemptMs: 60_000 });
 
-    // Exactly the budget: 3 real upstream requests, never 9.
     expect(sends).toBe(3);
     expect(res.status).toBe(503);
-    // Exhaustion returns the last response with its body intact.
     expect((res as Response & { __wasCancelled: () => boolean }).__wasCancelled()).toBe(false);
     expect(await res.text()).toBe("upstream fixture");
   });
@@ -211,7 +201,6 @@ describe("fetchWithTransientRetry", () => {
       return bodyResponse(503);
     }, { attempts: remaining, slowAttemptMs: 60_000, onSendsConsumed: n => reported.push(n) });
 
-    // One send, not a fresh three: the request-scoped total stays at the configured 3.
     expect(legTwoSends).toBe(1);
     expect(reported).toEqual([2, 1]);
     expect(reported.reduce((a, b) => a + b, 0)).toBe(3);
@@ -359,13 +348,6 @@ describe("fetchWithTransientRetry", () => {
   });
 });
 
-/**
- * The native Chat surface answers from its own classifier rather than the bridge formatter, so
- * the refusal reaches the client only if that classifier preserves it. It did not: 429 maps to
- * `rate_limit_error`, which already carries a code, and the only branch that copied an upstream
- * code required the classified one to be empty. The client was therefore told the provider
- * throttled the turn and handed a two-second Retry-After for a rate limit that never happened.
- */
 describe("native Chat completions and the replay refusal", () => {
   const originalFetch = globalThis.fetch;
   afterEach(() => { globalThis.fetch = originalFetch; });

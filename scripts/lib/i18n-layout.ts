@@ -23,15 +23,21 @@ export const NON_ENGLISH_GUI_LOCALES: readonly Exclude<GuiLocale, "en">[] = GUI_
   (loc): loc is Exclude<GuiLocale, "en"> => loc !== "en",
 );
 
+/** The name `<locale>.ts` exports its catalog under. */
+export function localeExportName(locale: GuiLocale): string {
+  return locale === "zh-TW" ? "zhTW" : locale;
+}
+
 export const DEFAULT_REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
 export interface TsModule {
   ScriptTarget: { Latest: number };
   ScriptKind: { TS: number; TSX: number };
   SyntaxKind: Record<string, number>;
-  createSourceFile(fileName: string, sourceText: string, languageVersion: number, setParentNodes?: boolean, scriptKind?: number): TsNode;
+  createSourceFile(fileName: string, sourceText: string, languageVersion: number, setParentNodes?: boolean, scriptKind?: number): TsSourceFile;
   forEachChild<T>(node: TsNode, cbNode: (node: TsNode) => T | undefined): T | undefined;
   isPropertyAssignment(node: TsNode): node is TsPropertyAssignment;
+  isShorthandPropertyAssignment(node: TsNode): node is TsNode & { name: TsIdentifier };
   isSpreadAssignment(node: TsNode): node is TsSpreadAssignment;
   isStringLiteral(node: TsNode): node is TsStringLiteral;
   isNoSubstitutionTemplateLiteral(node: TsNode): node is TsNoSubstitutionTemplateLiteral;
@@ -169,6 +175,7 @@ export const SHARED_UNTRANSLATABLE_VALUES: ReadonlySet<string> = new Set([
   "GitHub",
   "GitHub Copilot",
   "GitHub Copilot CLI",
+  "Gemini CLI",
   "Google",
   "Gemini",
   "Antigravity",

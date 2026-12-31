@@ -54,9 +54,6 @@ export function encodeVarint(value: number | bigint): Uint8Array {
 
 const MAX_PROTOBUF_VARINT_BYTES = 10;
 
-/**
- * Decodes a protobuf varint from bytes at offset.
- */
 export function decodeVarint(bytes: Uint8Array, offset: number): { value: number; bytesRead: number } {
   if (!Number.isInteger(offset) || offset < 0 || offset >= bytes.length) {
     throw new Error("Invalid protobuf varint offset");
@@ -96,9 +93,6 @@ function decodeLength(bytes: Uint8Array, offset: number): { start: number; end: 
   return { start, end: start + length };
 }
 
-/**
- * Encodes RedeemResetRequest protobuf: field 1 (string token_id).
- */
 export function encodeRedeemResetRequest(tokenId: string): Uint8Array {
   const tokenBytes = new TextEncoder().encode(tokenId);
   const tag = (1 << 3) | 2; // Field 1, Wire Type 2
@@ -112,9 +106,6 @@ export function encodeRedeemResetRequest(tokenId: string): Uint8Array {
   return out;
 }
 
-/**
- * Decodes a Timestamp submessage (field 1: int64 seconds).
- */
 function decodeTimestamp(bytes: Uint8Array): number {
   let offset = 0;
   let seconds = 0;
@@ -140,9 +131,6 @@ function decodeTimestamp(bytes: Uint8Array): number {
   return seconds;
 }
 
-/**
- * Decodes a ConsumerResetToken submessage.
- */
 function decodeConsumerResetToken(bytes: Uint8Array): GrokResetCoupon | null {
   let offset = 0;
   let tokenId = "";
@@ -184,9 +172,6 @@ function decodeConsumerResetToken(bytes: Uint8Array): GrokResetCoupon | null {
   };
 }
 
-/**
- * Decodes GetRemainingResetsResponse protobuf message: field 10 (repeated ConsumerResetToken).
- */
 export function decodeGetRemainingResetsResponse(payload: Uint8Array): GrokResetCoupon[] {
   const tokens: GrokResetCoupon[] = [];
   let offset = 0;
@@ -227,9 +212,6 @@ function buildGrokHeaders(accessToken: string): Record<string, string> {
   };
 }
 
-/**
- * Reads available Grok reset tokens for the authenticated xAI account.
- */
 function assertConfirmedCouponStatus(decoded: ReturnType<typeof decodeGrpcWebResponse>): void {
   const rawStatus = decoded.statusValues[0];
   // The shared decoder defaults a missing/malformed status to zero. Coupon

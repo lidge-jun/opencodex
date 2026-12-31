@@ -5,7 +5,7 @@ import { captureMainQuotaWriter, observeMainQuotaIdentity } from "../../src/code
 import { preserveLongQuotaCandidates } from "../../src/codex/routing/preserve-long-quota";
 import { clearAccountQuota, getAccountQuota, parseMainPolicyUsageQuota, parseUsageQuota, poolWhamPolicyObservation, setAccountQuotaFromParsed } from "../../src/codex/quota";
 import type { StoredAccountQuota, WhamUsageResponse } from "../../src/codex/quota-types";
-import { clearPoolRotationState, parseAccountPoolStrategy, parseCodexAccountPoolStrategy } from "../../src/codex/pool-rotation";
+import { clearPoolRotationState, parseAccountPoolStrategy, parseCodexAccountPoolStrategy } from "../../src/oauth/pool-kernel";
 import { setCodexAccountPriority } from "../../src/codex/account-priority";
 import { clearCodexUpstreamHealth, clearThreadAccountMap, getEffectiveActiveCodexAccountId, pickAlternateCodexAccount, previewCodexAccountForRequest, recordCodexUpstreamOutcome, resolveCodexAccountForThread, resolveCodexAccountForThreadDetailed } from "../../src/codex/routing";
 import { codexAccountHasFreshAvailableUsage, codexAccountHasFreshConfirmedUsageLimit } from "../../src/codex/routing/selection";
@@ -205,7 +205,6 @@ describe("preserve-long-quota", () => {
       const partial = shortOnlyWham(false);
       partial.rate_limit!.primary_window!.used_percent = invalid as number;
       publish(partial);
-      // Pool policy already treats a present non-numeric reading as malformed, not an ordinary partial.
       expect(getAccountQuota(id)?.shortOnlyObservedAt).toBe(owner === "pool" && invalid === "abc" ? undefined : observed);
       publish(shortOnlyWham());
       const renewed = getAccountQuota(id)?.shortOnlyObservedAt;

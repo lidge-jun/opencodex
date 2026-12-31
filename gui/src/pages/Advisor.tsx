@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Notice, Select } from "../ui";
-import { cn } from "../lib/utils";
+import { cn } from "../lib/class-names";
 import { useDataSurface } from "../data-surface";
-import { useT, type TKey } from "../i18n/shared";
+import { useT, type TKey } from "../i18n/translation-context";
 import { useAdvisorModelCatalog } from "../use-advisor-model-catalog";
 import { AdvisorModelSelect } from "../components/AdvisorModelSelect";
 import { HelpButton, SettingsRow, SettingsSection } from "../components/v2-proxy/settings-layout";
@@ -14,13 +14,6 @@ import {
   type AdvisorMcpClientStatusDto,
 } from "./advisor/AdvisorClientMcpPanel";
 import "./advisor/advisor.css";
-
-/**
- * Advisor sidecar configuration (PR1: minimal but real). Reads and writes the RESOLVED
- * runtime state through GET/PUT /api/advisor/settings — the same view the CLI sees.
- * Loading follows the shared data-surface contract; the editor remounts when the first
- * load settles so its draft always starts from real runtime state.
- */
 
 export interface AdvisorSettings {
   enabled: boolean;
@@ -36,12 +29,12 @@ export interface AdvisorSettings {
   mcpClients?: AdvisorMcpClientId[] | null;
 }
 
-export interface AdvisorMcpSyncErrorDto {
+interface AdvisorMcpSyncErrorDto {
   clientId: AdvisorMcpClientId;
   message: string;
 }
 
-export interface AdvisorMcpSyncDto {
+interface AdvisorMcpSyncDto {
   mounted?: AdvisorMcpClientId[];
   unmounted?: AdvisorMcpClientId[];
   errors?: AdvisorMcpSyncErrorDto[];

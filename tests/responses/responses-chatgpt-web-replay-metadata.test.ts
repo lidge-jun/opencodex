@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { createResponsesPassthroughAdapter as createResponsesPassthroughAdapterProduction } from "../../src/adapters/openai-responses";
+import { createResponsesPassthroughAdapter as createResponsesPassthroughAdapterProduction } from "../../src/adapters/openai-responses/passthrough";
 import type { OcxProviderConfig } from "../../src/types";
 import { withTestTranslatorBudget } from "../helpers/translator-budget";
 
@@ -64,8 +64,6 @@ test("ordinary noncanonical Responses destinations strip input IDs when store: f
 });
 
 test("ordinary noncanonical Responses destinations keep a replayed web_search_call id when store: false (#9300)", () => {
-  // A Claude search as a Responses gateway (CLIProxyAPI) returns it. The gateway rebuilds the
-  // server_tool_use and web_search_tool_result pair from this id and drops a cell without one.
   const cell = {
     id: "ws_srvtoolu_01B1ZVKQAa49ANVWr6Ew94zM",
     type: "web_search_call",

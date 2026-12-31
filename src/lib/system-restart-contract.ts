@@ -36,15 +36,6 @@ export const RESTART_REOBSERVE_RESERVE_MS = 10_000;
  */
 export const CLIENT_RESTART_REQUEST_MIN_REMAINING_MS = CLIENT_RESTART_BUDGET_MS + RESTART_REOBSERVE_RESERVE_MS + 5_000;
 
-/**
- * The env var a restarting process hands its replacement `ocx start`: the restarting (parent) pid.
- *
- * The replacement can probe while its parent still answers on the port it is about to take over
- * (a deadline or listener-stop-fallback handoff spawns before the old listener is gone). Without
- * the marker that answer reads as "a proxy is already running" and the replacement refuses, which
- * leaves no proxy at all once the parent exits. `handleStart` consumes the marker before any probe
- * (`src/cli/restart-handoff.ts`), so no later child of the replacement inherits it.
- */
 export const RESTART_PARENT_PID_ENV = "OCX_RESTART_PARENT_PID";
 
 type RestartEnv = Record<string, string | undefined>;
@@ -74,14 +65,6 @@ export function takeRestartParentMarker(
   return pid;
 }
 
-/**
- * The env var the desktop app sets on the `ocx start` it spawns and waits on
- * (`desktop/src-tauri/src/sidecar.rs`). Under it a restart spawns no detached replacement: it marks
- * recycling and exits {@link DESKTOP_RESTART_EXIT_CODE}, and the app starts the replacement itself.
- * A detached grandchild is a process the app can neither see nor stop, and one that failed to start
- * left no proxy until somebody relaunched the app. `handleStart` consumes the marker before its
- * first probe, so no child of the runtime inherits it.
- */
 export const DESKTOP_SUPERVISED_ENV = "OCX_DESKTOP_SUPERVISED";
 /** EX_TEMPFAIL, "run me again": the desktop's supervisor restarts promptly on exactly this code. */
 export const DESKTOP_RESTART_EXIT_CODE = 75;
@@ -96,11 +79,6 @@ export const DESKTOP_SUPERVISED_PORT_WAIT_MS = 20_000;
 /** The desktop app's pid, recorded when the marker was taken; null when nothing supervises this process. */
 let desktopParentPid: number | null = null;
 
-/**
- * Consume an inherited desktop-supervision marker, removing it from `env` either way. It is recorded
- * only against a real parent process, so {@link isDesktopSupervised} can later check that the same
- * app is still there.
- */
 export function takeDesktopSupervisedMarker(env: RestartEnv, actualParentPid: number = process.ppid): boolean {
   const raw = env[DESKTOP_SUPERVISED_ENV]?.trim();
   delete env[DESKTOP_SUPERVISED_ENV];
@@ -110,7 +88,7 @@ export function takeDesktopSupervisedMarker(env: RestartEnv, actualParentPid: nu
   return desktopParentPid !== null;
 }
 
-export interface DesktopSupervisionIo {
+interface DesktopSupervisionIo {
   parentPid?: () => number;
   isAlive?: (pid: number) => boolean;
 }
@@ -144,7 +122,7 @@ export function resetDesktopSupervisionForTests(): void {
 
 const BASE64URL_256 = /^[A-Za-z0-9_-]{43}$/;
 
-export type ExpectedSystemRestartPid =
+type ExpectedSystemRestartPid =
   | { kind: "absent" }
   | { kind: "invalid" }
   | { kind: "present"; pid: number };

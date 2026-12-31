@@ -8,10 +8,6 @@ import {
   type DataPlaneAdmission, type DataPlaneAdmissionOptions, type RequestPolicyView,
 } from "./auth-cors";
 
-/** Least-privilege data-plane read of the upstream account behind a caller's last relayed Codex quota (#9414). */
-// Core server code may not import link modules; src/link/routes.ts keeps the same literal for the relay.
-export const HUB_UPSTREAM_ACCOUNT_PATH = "/v1/upstream-account";
-
 /** Bound memory: one sample per admitted client key generation, oldest evicted first. */
 const MAX_SAMPLES = 512;
 const RESET_SECONDS = /^[0-9]{1,12}$/;
@@ -61,12 +57,6 @@ function candidateOf(serving: ServingAccount, delivered: Response): Candidate {
   return { ...resetHeaders(delivered.headers), ...(key && adminToken ? { key, keyedBy: adminGeneration(adminToken) } : {}) };
 }
 
-/**
- * Settle the caller's pair from the response the external caller is actually given. A failure withdraws it.
- * A success without reset headers keeps the pair an earlier delivered response established. A success whose
- * reset headers match exactly one identified delivered candidate of this request replaces the pair in one
- * write; unmatched, ambiguous, unidentified or malformed reset headers withdraw it.
- */
 function settle(principal: string, candidates: readonly Candidate[], given: Response, now: number, turn = ++turnSequence): void {
   if ((settledTurns.get(principal) ?? evictedTurnFloor) > turn) return;
   settledTurns.delete(principal);
@@ -97,7 +87,6 @@ function settle(principal: string, candidates: readonly Candidate[], given: Resp
   if (samples.size > MAX_SAMPLES) samples.delete(samples.keys().next().value!);
 }
 
-/** Note a Codex response an exchange delivered; it can name the caller's account only if the caller is given it. */
 export function noteDeliveredCodexQuota(serving: ServingAccount, delivered: Response): void {
   const scope = settlementScope.getStore();
   if (!scope || !delivered.ok) return;
@@ -105,10 +94,8 @@ export function noteDeliveredCodexQuota(serving: ServingAccount, delivered: Resp
   if (candidate.primary !== null || candidate.secondary !== null) scope.candidates.push(candidate);
 }
 
-export interface ExternalResponsesTurn {
-  /** Run the turn inside its scope; a throw withdraws the pair while the turn is still current. */
+interface ExternalResponsesTurn {
   run(turn: () => Promise<Response>): Promise<Response>;
-  /** Settle from the response this caller is about to be given; a superseded turn changes nothing. */
   commit(given: Response): void;
 }
 
@@ -138,7 +125,6 @@ export function openExternalResponsesTurn(
   };
 }
 
-/** Run one external HTTP Responses turn and settle the caller's pair from the response it returns. */
 export async function settleExternalResponsesTurn(
   admission: DataPlaneAdmission | undefined, run: () => Promise<Response>,
 ): Promise<Response> {
@@ -148,7 +134,6 @@ export async function settleExternalResponsesTurn(
   return response;
 }
 
-/** One delivered response given directly to the caller (a single-exchange turn). */
 export function settleRelayedCodexQuota(
   admission: DataPlaneAdmission | undefined, serving: ServingAccount, delivered: Response, now = Date.now(),
 ): void {

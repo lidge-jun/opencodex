@@ -1,18 +1,8 @@
 import { isPlainObject } from "../../lib/plain-data";
 import type { RawCatalog, RawEntry } from "./parsing";
 
-/**
- * Backfill `base_instructions` from `model_messages.instructions_template` when upstream ships
- * only the latter.
- *
- * openai/codex moved the prompt into `model_messages` (#36787) and no longer ships the top-level
- * field in models.json. Its `models_cache.json` writer omits the field as well: only the `/models`
- * response and `codex debug models` still mirror it for older clients. The field is not decorative
- * here: the row-shape check, `findNativeTemplate` and `findSupportedNativeTemplate` all test for it,
- * and a Codex client that predates the move rejects a catalog row without it. Both fields hold the
- * same prompt upstream, so deriving one from the other preserves upstream's content. The source row
- * is never mutated.
- */
+// Backfill `base_instructions` from `model_messages.instructions_template` when upstream ships only
+// the latter.
 export function withDerivedBaseInstructions(entry: RawEntry): RawEntry {
   if (typeof entry.base_instructions === "string" && entry.base_instructions.length > 0) return entry;
   const messages = entry.model_messages;

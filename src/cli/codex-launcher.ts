@@ -21,12 +21,14 @@
  * (--help/-h, --version/-V, internal subcommands, global options with values) is
  * mirrored here so both `codex` entry points behave identically for the same argv.
  */
+import { negotiateBeforeLaunch } from "../server/runtime-discovery";
 import { spawn } from "node:child_process";
 import { loadConfig } from "../config";
 import { getCodexRoutingKind, type CodexRoutingKind } from "../codex/inject";
 import { inspectCodexShimBackingForCommand } from "../codex/shim";
 import { validatedCodexExecInvocationAsync, type CodexExecBoundaryAsyncDeps } from "../codex/exec-boundary";
-import { CODEX_GLOBAL_OPTIONS_WITH_VALUE, CODEX_INTERNAL_COMMANDS, CODEX_SHIM_ENSURE_FAILED_DIAGNOSTIC } from "../codex/shim-templates";
+import { CODEX_SHIM_ENSURE_FAILED_DIAGNOSTIC } from "../codex/shim-templates";
+import { codexFastPathReason } from "../lib/forwarded-argv.mjs";
 import { withoutSiblingMarker } from "../codex/sibling-start";
 import { withProcessRuntimeProvenance } from "../lib/bun-runtime";
 import { tokenCollidesWithAdmin } from "../lib/admin-secrets";
@@ -40,35 +42,11 @@ import { codexTokenArgsAreSafe, codexTokenEnvironmentIsSafe } from "./codex-laun
 import { codexTokenWithheldDiagnostic, type CodexTokenRefusal, type CodexTokenRefusalReporter } from "./codex-launch-diagnostics";
 import { withoutSupervisorMarkers } from "../lib/supervisor-markers";
 
-export interface CodexLaunchEnv {
+interface CodexLaunchEnv {
   [key: string]: string | undefined;
 }
 
-type FastPathReason = "help" | "version" | "internal";
-
-/**
- * Mirrors the generated shim wrapper's argv grammar (src/codex/shim-templates.ts):
- * an invocation whose first positional operand is a Codex-internal subcommand, or
- * which only asks for help/version, never needs the proxy. The shell scanners
- * inline these sets — the exported constants here are the single source they are
- * read from — while the option-value rules (`--model x`, `-c k=v`, ...) stay in
- * this scanner in sync with the same templates.
- */
-export function codexFastPathReason(args: readonly string[]): FastPathReason | null {
-  let skipNext = false;
-  for (const arg of args) {
-    if (skipNext) { skipNext = false; continue; }
-    if (arg === "--") return null; // the shim's `break`: rest is operands, ensure runs
-    const options = CODEX_GLOBAL_OPTIONS_WITH_VALUE;
-    if (options.includes(arg)) { skipNext = true; continue; }
-    if (arg === "--help" || arg === "-h") return "help";
-    if (arg === "--version" || arg === "-V") return "version";
-    if (arg.startsWith("-")) continue;
-    const value = arg;
-    return (CODEX_INTERNAL_COMMANDS.includes(value)) ? "internal" : null;
-  }
-  return null;
-}
+export { codexFastPathReason };
 
 export const CODEX_ROUTING_NATIVE_NOTICE =
   "ℹ️ Codex does not route through OpenCodex (no injected routing in ~/.codex/config.toml). Launching `codex` unchanged. Run `ocx ensure` to start the proxy and sync Codex config.";
@@ -82,7 +60,7 @@ export const CODEX_ROUTING_CUSTOM_LOCAL_NOTICE =
 export const CODEX_ROUTING_CUSTOM_REMOTE_NOTICE =
   "⚠️ Codex routes through a remote gateway. OpenCodex does not own that route; launching `codex` unchanged.";
 
-export type CodexLaunchPlan =
+type CodexLaunchPlan =
   | { kind: "routed" }
   | { kind: "passthrough"; notice?: string; ensureProxy: boolean };
 
@@ -120,7 +98,7 @@ export function codexProxyStartEnv(base: CodexLaunchEnv = process.env): CodexLau
   return withoutSupervisorMarkers({ ...withTokenFile, OCX_SERVICE: "1" }) as CodexLaunchEnv;
 }
 
-export type CodexProxyEnsureDeps = {
+type CodexProxyEnsureDeps = {
   findLiveProxy?: typeof findLiveProxy;
 };
 
@@ -132,7 +110,7 @@ export type CodexProxyEnsureDeps = {
 export async function ensureProxyForCodex(deps: CodexProxyEnsureDeps = {}): Promise<LiveProxy | null> {
   const probe = deps.findLiveProxy ?? findLiveProxy;
   const live = await probe({ attempts: 3 });
-  if (live) return live;
+  if (live) return negotiateBeforeLaunch(live);
   const cfgPort = loadConfig().port;
   const pinPort = typeof cfgPort === "number" && cfgPort > 0 ? cfgPort : 10100;
   const child = spawn(process.execPath, selfLaunchArgv(["start", "--port", String(pinPort)]), {
@@ -149,7 +127,7 @@ export async function ensureProxyForCodex(deps: CodexProxyEnsureDeps = {}): Prom
   const deadline = Date.now() + 8_000;
   while (Date.now() < deadline) {
     const started = await probe();
-    if (started) return started;
+    if (started) return negotiateBeforeLaunch(started);
     await new Promise(resolve => setTimeout(resolve, 250));
   }
   return null;
@@ -235,13 +213,13 @@ export function codexNotFoundHint(
   return platform === "win32" && code === 9009 && !signal ? CODEX_INSTALL_HINT : null;
 }
 
-export type CodexLaunchCommandDeps = {
+type CodexLaunchCommandDeps = {
   findOnPath?: (name: string) => string | null;
   inspectShim?: typeof inspectCodexShimBackingForCommand;
   verifyBypass?: typeof codexCommandCanBypass;
 };
 
-export type CodexLaunchCommand = { command: string; env: CodexLaunchEnv };
+type CodexLaunchCommand = { command: string; env: CodexLaunchEnv };
 
 /**
  * The launcher has already made the ensure decision, so the generated autostart shim

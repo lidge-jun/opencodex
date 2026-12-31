@@ -1,11 +1,3 @@
-/**
- * A generic OAuth pool's spent account must not park the whole combo target.
- *
- * The per-request account budget stops the pool's own rotation before it reaches every stored
- * account, so a 429 can reach the combo layer while a sibling is still healthy. Cooling the target
- * for that account's `Retry-After` (up to the 24h server-delay ceiling) would answer zero-attempt
- * 503s, or pay for a fallback target, while the pool still has an account that answers.
- */
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -259,6 +251,5 @@ test("the combo's sibling check does not advance a round-robin pool onto an unse
   expect(await response.text()).toContain("fallback answer");
   expect(sends).not.toContain("5");
   expect(isComboTargetInCooldown("pooled", TARGET)).toBe(false);
-  // Account 5 was only probed for eligibility, never sent; the ring must not stick to it.
   expect(peekRoundRobinAccount(genericPoolKey("xai"), ids, 3)).not.toBe(ids[4]);
 }, 20_000);

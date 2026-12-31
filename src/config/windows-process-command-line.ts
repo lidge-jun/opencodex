@@ -115,7 +115,6 @@ export function readWindowsProcessCommandLineNative(pid: number): string | undef
   }
 }
 
-/** Read argv from the caller's open process handle, without resolving a PID again. */
 export function readWindowsProcessCommandLineFromHandle(handle: ProcessHandle): string | undefined {
   try {
     return loadNativeReader()?.readHandle(handle);

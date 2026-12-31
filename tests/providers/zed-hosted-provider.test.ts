@@ -31,7 +31,7 @@ import { createRequestExecutionBudget } from "../../src/lib/request-execution-bu
 import { createSpendReservationLedger, DEFAULT_SPEND_RESERVATION_POLICY } from "../../src/lib/spend-reservation-ledger";
 import { createRequestSpendTracker } from "../../src/server/responses/request-spend";
 import { SendBudgetExhaustedError } from "../../src/lib/upstream-retry";
-import { providerFetch } from "../../src/server/responses/fetch-helpers";
+import { providerFetch } from "../../src/server/responses/provider-fetch";
 
 const originalFetch = globalThis.fetch;
 
@@ -864,7 +864,6 @@ describe("Zed OpenAI tool relay", () => {
       let step = await iterator.next();
       while (!step.done && step.value.type !== "tool_call_delta") step = await iterator.next();
       expect(step.done).toBe(false);
-      // Both calls are still open: a is mid-stream and b's arguments are buffered behind it.
       expect(budget.snapshot().activeCalls).toBeGreaterThan(0);
       await iterator.return(undefined);
       expect(budget.snapshot()).toMatchObject({ currentBytes: 0, activeCalls: 0 });
@@ -1017,7 +1016,6 @@ describe("Zed stream framing", () => {
     const usage = { choices: [], usage: { prompt_tokens: 10, completion_tokens: 5 } };
     expect(await translate([`${JSON.stringify({ event: xai })}\n${JSON.stringify({ event: usage })}\n${JSON.stringify({ status: "stream_ended" })}\n`], "x_ai"))
       .toEqual([xai, usage]);
-    // A cross-protocol terminal shape must not suppress the active provider's terminal.
     expect(await translate([`${JSON.stringify({ event: xai })}\n${JSON.stringify({ status: "stream_ended" })}\n`], "anthropic"))
       .toEqual([xai, { type: "message_stop" }]);
   });

@@ -4,8 +4,8 @@
  * process can always bind it. The hub listener port L is chosen by the OS and keeps the
  * plain 1-65535 range; it does not use this contract.
  */
-export const MIN_LINK_PORT = 1024;
-export const MAX_LINK_PORT = 65535;
+const MIN_LINK_PORT = 1024;
+const MAX_LINK_PORT = 65535;
 
 /**
  * A Child joining from its dashboard picks its tunnel port from this range. It sits below the

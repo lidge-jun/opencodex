@@ -8,14 +8,13 @@ import {
 } from "../../src/adapters/qoder/live-models";
 import { clearQoderBinaryCache, QODER_GLOBAL_PROFILE } from "../../src/adapters/qoder/profiles";
 import { collectDefaultModelExposure } from "../../src/cli/doctor";
-import { fetchProviderModels } from "../../src/codex/catalog/provider-fetch";
+import { fetchProviderModels } from "../../src/codex/catalog/provider-models";
 import { clearGatherRoutedModelsInflight, gatherRoutedModels } from "../../src/codex/catalog/routed-gather";
 import { clearModelCache, getProviderDiscoveryStatus, providerCacheGenerations } from "../../src/codex/model-cache";
 import { probeQoderProvider } from "../../src/server/management/qoder-provider-probe";
 import type { OcxConfig, OcxProviderConfig } from "../../src/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
-// #8115: qoder --list-models took 14.5 s on a working install, past the former 8 s bound.
 const NAME = "qoder-slow";
 const provider = { adapter: "qoder", baseUrl: "https://qoder.com", apiKey: "pat", authMode: "key", liveModels: true, models: ["Static-Model"] } as OcxProviderConfig;
 const roster = { stdout: "MODEL\nQwen3.8-Max\n", stderr: "" };

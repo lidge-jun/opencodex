@@ -1,5 +1,4 @@
-/** Mistral Vibe profile observations and same-turn recovery guards.
- * The shared provider selector owns eligibility and strategy decisions. */
+/** Mistral Vibe profile observations and same-turn recovery guards. */
 import { getConfigDir } from "../../config/paths";
 import type { OcxParsedRequest } from "../../types";
 import { readVibeAcpSettings, type VibeAcpSettings } from "./settings";
@@ -26,11 +25,7 @@ export function hasPendingToolResultWait(parsed: Pick<OcxParsedRequest, "context
   return false;
 }
 
-/**
- * Strict D12 zero-output same-turn 429 failover predicate.
- * Never switches mid-stream (once any text/thinking/tool event has been emitted) or during
- * a tool-result continuation or after a permission exchange on the current attempt.
- */
+/** Strict D12 zero-output same-turn 429 failover predicate. */
 export function isVibeD12FailoverAllowed(state: {
   emittedOutput: boolean;
   hasPendingToolResult: boolean;
@@ -43,11 +38,7 @@ export function isVibeD12FailoverAllowed(state: {
     && state.sawToolActivity !== true;
 }
 
-// ---------------------------------------------------------------------------
-// Process-local runtime health, cooldown, sticky & round-robin cursor state
-// ---------------------------------------------------------------------------
-
-export interface VibeProfileRuntimeState {
+interface VibeProfileRuntimeState {
   status?: QuotaStatus;
   cooldownUntilMs?: number;
   observedAt?: number;
@@ -99,8 +90,7 @@ export function getVibePoolCursors(configDir = getConfigDir()): {
   };
 }
 
-/** A manual selection supersedes every turn already in flight. Only dispatch advances
- * automatic cursors, since concurrent attempts can complete in either order. */
+/** A manual selection supersedes every turn already in flight. */
 export function noteVibePoolSelection(
   profileName: string,
   configDir = getConfigDir(),
@@ -237,12 +227,7 @@ export function vibeSelectedProfile(configDir: string, settings: VibeAcpSettings
   }
 }
 
-/**
- * Canonical pool-eligibility resolver shared by the adapter, circuit-breaker contract, and
- * management API:
- * - `poolProfiles`: `"default"` plus signed-in named profiles only (never unsigned-in profiles).
- * - `usableProfiles`: contributors to routing health, narrowed to the pin when one is active.
- */
+/** Canonical pool-eligibility resolver shared by the adapter, circuit-breaker contract, and management API. */
 export function listEligibleVibePoolProfiles(options: {
   profileRoot?: string;
   configDir?: string;
@@ -264,11 +249,7 @@ export function listEligibleVibePoolProfiles(options: {
   return { poolProfiles, usableProfiles };
 }
 
-/**
- * Build `PoolAccount[]` for the given profile list using live runtime state.
- * Expired `needs_login` marks (`now - observedAt >= SIGN_IN_VERDICT_TTL_MS`) clear automatically
- * so a profile the user signed back into can recover without a proxy restart.
- */
+/** Build `PoolAccount[]` for the given profile list using live runtime state. */
 export function buildVibePoolAccounts(
   profileNames: readonly string[],
   configDir = getConfigDir(),

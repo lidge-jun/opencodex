@@ -1,34 +1,3 @@
-/**
- * The hub-state contract shared by `GET|HEAD /v1/hub-state` and every connected client.
- *
- * Why it exists (#4236): an agent working on a connected client machine read that machine's
- * own `~/.opencodex/config.json` and `ocx status`, saw `xai ✗ not logged in`, no grok provider
- * and five delegable models, and concluded the hub could not serve grok — while the hub had
- * xAI logged in and was serving grok all along. A client's local credential store is empty BY
- * DESIGN, so reporting it as the truth is not a cosmetic defect: it makes the client lie about
- * the only machine that has the facts.
- *
- * What may cross this boundary is deliberately narrow. The client holds a per-client DATA key
- * and no management credential, so this is a least-privilege data-plane read in the `/v1/catalog`
- * (#809) tradition rather than a widened `/api/*` boundary. The payload is BOOLEANS and model
- * ids: `hasCredential` is the same `!!p.apiKey` projection `GET /api/providers` already ships,
- * and `loggedIn` is `oauthLoginSummary`'s boolean with the email and account id dropped
- * entirely. No keys, no tokens, no quotas, no usage, no account identity — and nothing of that
- * shape may be added later, because this surface is reachable with a data key.
- *
- * The delta over `/v1/catalog`, stated exactly, because "only two booleans" was wrong and a
- * wrong boundary claim is worse than none. Provider names already leak through `/v1/catalog`
- * slugs and `/v1/models` ids, but only for providers those routes list. What this route adds is:
- * `hasCredential`, `loggedIn`, `authMode`, the featured roster — and the NAME and adapter of an
- * ENABLED provider that the catalog omits for want of a usable credential. That last one is the
- * point of the route (a client has to be able to say "the hub has xai configured and has no key
- * for it" rather than "the hub cannot serve grok"), and it is the whole widening.
- *
- * A provider the operator marked `disabled` is NOT exported — see `src/server/hub-state.ts`.
- * Naming it would tell a data-key holder about a provider no other data-plane route mentions,
- * and a client has no use for it: it is not routable, so "absent" is the truthful report.
- */
-
 export const HUB_STATE_SCHEMA_VERSION = 1;
 
 /** Hard caps, so the serialized body is bounded by construction rather than by hope. */
@@ -39,12 +8,6 @@ export const MAX_HUB_STATE_STRING_CHARS = 200;
 /** Response/transfer ceiling. The caps above keep a realistic body two orders below this. */
 export const MAX_HUB_STATE_BYTES = 64 * 1024;
 
-/**
- * Mirrors `OcxProviderConfig.authMode` (src/types/provider.ts); default `"key"`.
- *
- * It is shape, not secret: it says HOW a provider authenticates, which is what lets a client
- * explain `hasCredential: false` on an `oauth` provider without claiming nothing is configured.
- */
 export const HUB_STATE_AUTH_MODES = ["key", "forward", "oauth", "local"] as const;
 export type HubStateAuthMode = (typeof HUB_STATE_AUTH_MODES)[number] | null;
 
@@ -96,16 +59,7 @@ function boundedString(value: unknown, max = MAX_HUB_STATE_STRING_CHARS): string
   return trimmed;
 }
 
-/**
- * Validate a hub-state body received over the wire.
- *
- * Returns null instead of throwing so both the live fetch and the on-disk cache can reject a
- * malformed document the same way, and so a client NEVER degrades to its own local login state
- * on a shape it does not recognize — degrading quietly is the defect being fixed.
- *
- * Unknown keys are dropped rather than refused: a newer hub must be readable by an older
- * client, and the fields this projection reads are all required.
- */
+/** Validate a hub-state body received over the wire. */
 export function parseHubStateBody(value: unknown): HubStateDTO | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const raw = value as Record<string, unknown>;

@@ -28,14 +28,8 @@ import {
 import { CommandCodeToolTextFilter, type CommandCodeDeclaredTool, type CommandCodeDeclaredTools } from "./command-code-tool-text";
 import { EMPTY_COMMAND_CODE_PROJECT_CONTEXT, loadCommandCodeProjectContext } from "./command-code-project-context";
 
-/**
- * Text-call recovery matches markup against the schema the model was shown, so a
- * root-composed tool keeps the top-level `properties` its markup names. Definitions are dropped
- * because the restored-value validator accepts no `$ref`: a reference left in the normalized
- * schema still fails closed there. The original schema is validated too (`declaredSchema`),
- * because the wire view flattens root alternatives and would otherwise admit calls the tool
- * itself rejects.
- */
+// Text-call recovery matches markup against the schema the model was shown, so a root-composed tool keeps
+// the top-level `properties` its markup names.
 function recoverySchema(normalized: Record<string, unknown>): Record<string, unknown> {
   const { $defs: _defs, definitions: _definitions, ...schema } = normalized;
   return schema;
@@ -77,32 +71,15 @@ function wireImagePart(imageUrl: string): Record<string, unknown> {
   return { type: "image", image: imageUrl, ...(mediaType ? { mediaType } : {}) };
 }
 
-/**
- * The /v1/generate wire pairs every assistant `tool-call` with a following `tool` message
- * whose `tool-result.toolCallId` matches it. Codex history is not guaranteed to carry that
- * pairing (interrupted turns, compacted threads, and multi-step tool rounds all can leave an
- * assistant call with no recorded result), and the upstream rejects an unpaired call with
- * `Tool result is missing for tool call <id>`, which currently surfaces as a generic 502
- * (#1383). This builder keeps the pairing invariant:
- *
- * - a `toolResult` that matches a declared assistant call emits the native `tool-result`;
- * - a `toolResult` with no matching declared call degrades to a user carrier so the model
- *   still sees the outcome without a 400-prone standalone `tool` message;
- * - every declared assistant call that never received a result gets an explicit error
- *   `tool-result`, so the upstream never sees an unpaired call.
- */
+// The /v1/generate wire pairs every assistant `tool-call` with a following `tool` message whose
+// `tool-result.toolCallId` matches it.
 function wireMessages(messages: OcxMessage[]): Array<Record<string, unknown>> {
   const out: Array<Record<string, unknown>> = [];
   const pendingCalls: Array<{ id: string; name: string }> = [];
-  // Image parts returned by a tool cannot live inside the text-only `tool-result` wire
-  // output. They ride a follow-up user message, but that user message must not break the
-  // adjacency of the assistant turn's tool results, so carriers are buffered and flushed
-  // only after every declared call has its native or synthesized result.
+  // Image parts returned by a tool cannot live inside the text-only `tool-result` wire output.
   const pendingImageCarriers: Array<Record<string, unknown>> = [];
-  // The /v1/generate wire requires every assistant tool-call to be closed by a matching
-  // `tool-result` immediately after the declaring assistant message. Close any declared call
-  // that never received a result before a non-toolResult message moves the turn forward, so a
-  // synthesized `tool` message never lands after a user message or a new assistant turn.
+  // The /v1/generate wire requires every assistant tool-call to be closed by a matching `tool-result`
+  // immediately after the declaring assistant message.
   const closePendingCalls = (): void => {
     for (const call of pendingCalls) {
       out.push({ role: "tool", content: [{
@@ -240,7 +217,7 @@ const MAX_GIT_STATUS_LENGTH = 2048;
 /** Keep collected workspace/git metadata fresh for this long (ms) so repeated requests reuse it. */
 const WORKSPACE_METADATA_TTL_MS = 30_000;
 /** Hard cap on cached workspace metadata entries to prevent unbounded growth across distinct cwds. */
-export const MAX_WORKSPACE_METADATA_ENTRIES = 128;
+const MAX_WORKSPACE_METADATA_ENTRIES = 128;
 
 /** Derive a bounded project slug from the working directory for the `x-project-slug` header. */
 function projectSlug(cwd: string): string {
@@ -276,13 +253,10 @@ interface GitWorkspaceInfo {
   recentCommits: string[];
 }
 
-export const workspaceMetadataCache = new Map<string, { collectedAt: number; value: GitWorkspaceInfo }>();
+const workspaceMetadataCache = new Map<string, { collectedAt: number; value: GitWorkspaceInfo }>();
 
-/**
- * Evict expired entries first, then the oldest live entry if at capacity.
- * Called before inserting a new key so the cache never exceeds the cap.
- */
-export function pruneWorkspaceMetadataCache(now: number): void {
+/** Evict expired entries first, then the oldest live entry if at capacity. */
+function pruneWorkspaceMetadataCache(now: number): void {
   // Pass 1: remove expired entries.
   for (const [key, entry] of workspaceMetadataCache) {
     if (now - entry.collectedAt >= WORKSPACE_METADATA_TTL_MS) {
@@ -392,13 +366,8 @@ function eventError(value: unknown): string {
   return "Command Code stream error";
 }
 
-/**
- * True when the upstream rejected a tool-result continuation because an assistant tool call
- * had no matching result (`Tool result is missing for tool call <id>`). The proxy now keeps
- * that pairing invariant before sending, so this error is a distinct provider-side
- * validation failure rather than a generic stream fault; classify it as such for the
- * dashboard/logs instead of a plain upstream 502.
- */
+// True when the upstream rejected a tool-result continuation because an assistant tool call had no
+// matching result (`Tool result is missing for tool call <id>`).
 function isMissingToolResultError(value: unknown): boolean {
   const text = eventError(value).toLowerCase();
   return text.includes("tool result is missing") || text.includes("tool_result is missing");
@@ -476,26 +445,7 @@ async function*ndjson(response: Response, budget: TranslatorBudget): AsyncGenera
   }
 }
 
-/**
- * Yield one NDJSON line as an event record, or nothing.
- *
- * `JSON.parse("null")` returns `null` instead of throwing, so the `try/catch` around the parse
- * cannot see it and the `event.type` read in parseStream crashed the turn — the #1219 defect, on
- * the one streaming transport the #1240 audit did not cover because it is NDJSON rather than SSE.
- *
- * A frame that does not parse to a record is padding, not an event: drop it and continue exactly
- * as an unparseable line is already dropped, so a stream whose only frames are junk ends in the
- * same single terminal `done` as an empty body. Skipping is what preserves an answer whose deltas
- * have already arrived — the observed #1219 case is `null` padding BETWEEN content deltas, where
- * terminating would discard a complete response (#1240).
- *
- * Note this deliberately makes a junk-only stream a quiet `[done]` where it previously threw. That
- * throw was an unguarded type assumption, not a designed failure signal, and `[done]` is already
- * what an empty body, a blank-line-only body and an unparseable-only body all produce here. The
- * broader question — whether this adapter should report *any* no-valid-event stream as a failure
- * rather than an empty success — is pre-existing, applies to all four of those inputs equally, and
- * is deliberately not decided by this change.
- */
+/** Yield one NDJSON line as an event record, or nothing. */
 function* decodeEventLine(line: string): Generator<Record<string, unknown>> {
   let parsed: unknown;
   try {
@@ -562,24 +512,15 @@ function requestWithoutReasoningEffort(request: AdapterRequest): AdapterRequest 
 
 /** The upstream's plan refusal prefix; `MODEL_NOT_IN_PLAN_OTHER` and later mentions do not count. */
 const COMMAND_CODE_PLAN_REFUSAL = /^MODEL_NOT_IN_PLAN(?::|$)/;
-/**
- * Fixed client copy for a plan refusal. The upstream detail is never quoted: it is free text this
- * proxy does not control, and quota or reasoning-effort words in it would steer the downstream
- * classifiers (quota recording, effort repair) on a refusal that no resend can change.
- */
+/** Fixed client copy for a plan refusal. */
 function commandCodePlanRefusalMessage(model: ClientFacingModelLabel): string {
   return `Command Code refused ${clientFacingModelText(model)}: this account's plan does not include it (MODEL_NOT_IN_PLAN). `
     + "Choose a model the plan includes or change the Command Code plan; retrying this request will not succeed.";
 }
 
-/**
- * Command Code refuses a model the account's plan excludes with HTTP 403 and
- * `MODEL_NOT_IN_PLAN: ...` (#7684). Codex reconnects on every 403 through its whole retry budget,
- * and a combo reads a 403 as a provider-wide credential verdict. The refusal names one model on one
- * account, so it becomes a 400 `invalid_request_error` carrying `model_not_in_plan`, which Codex
- * reports without retrying and combo or policy fallback treat as target-local. Every auth mode
- * gets it: no account, key or provider cooldown is involved. Any other 403 stays untouched.
- */
+// Command Code refuses a model the account's plan excludes with HTTP 403 and `MODEL_NOT_IN_PLAN: ...`.
+// Codex reconnects on every 403 through its whole retry budget, and a combo reads a 403 as a
+// provider-wide credential verdict.
 async function normalizeCommandCodePlanRefusal(
   response: Response, modelId: string | undefined, signal?: AbortSignal,
 ): Promise<Response> {
@@ -626,13 +567,8 @@ function commandCodeUpgradeRefusalMessage(minVersion: string | undefined): strin
       + "Update OpenCodex or set commandCodeVersion to a newer CLI version; retrying this request will not succeed.";
 }
 
-/**
- * Command Code refuses an outdated `x-command-code-version` header with HTTP 403 and
- * `{ success: false, error: { code: "upgrade_required", minVersion?: "..." } }` (#9687).
- * Normalize it to a non-retryable 400 `invalid_request_error` with actionable OpenCodex
- * guidance so Codex ends the turn instead of reconnecting through its retry budget on 403.
- * Only a strictly validated semver `minVersion` is named; arbitrary upstream copy is dropped.
- */
+// Command Code refuses an outdated `x-command-code-version` header with HTTP 403 and `{ success: false,
+// error: { code: "upgrade_required", minVersion?: "..." } }`.
 async function normalizeCommandCodeUpgradeRefusal(
   response: Response, signal?: AbortSignal,
 ): Promise<Response> {
@@ -698,37 +634,12 @@ async function fetchCommandCode(request: AdapterRequest, ctx: AdapterFetchContex
   }
 }
 
-/**
- * Has the operator declared their own ladders authoritative for this provider?
- *
- * Comparing a configured row against the shipped table cannot answer this. `providerConfigSeed`
- * copies the whole table into every materialized preset, and both enrichment and routing keep a
- * persisted row over the current seed, so a row written by an older release keeps its old value
- * and starts LOOKING like an operator edit the moment the shipped table is corrected — at which
- * point the stale row would outrank the correction and disable the rejection repair below.
- * Provenance has to be declared rather than inferred, so it is: `providerConfigSeed` never
- * writes this flag, which makes its presence something only a human can have caused.
- */
+/** Has the operator declared their own ladders authoritative for this provider? */
 function operatorChoseCommandCodeLadder(provider: OcxProviderConfig, canonicalId: string): boolean {
   if (provider.modelReasoningEffortsAuthoritative !== true) return false;
   return modelRecordValue(provider.modelReasoningEfforts, canonicalId) !== undefined;
 }
 
-/**
- * Resolve the ladder this request may draw a wire effort from.
- *
- * The shipped table is a default, not a ceiling the operator cannot reach past. Until this
- * existed the adapter read `commandCodeReasoningEfforts() ?? configuredReasoningEfforts()`, so a
- * model with a row ignored configuration outright while a model without one honoured it — and
- * the catalog disagreed with both, because `configuredReasoningEfforts` is what advertises the
- * picker. An operator who widened a pinned row saw the wider ladder offered in Codex and then
- * watched the adapter strip the rung on the way out (#5096).
- *
- * An operator who sets `modelReasoningEffortsAuthoritative` now resolves through the same
- * function the catalog uses, so the picker and the wire agree, and sanitization, tier healing and
- * learned-refusal dropping apply to it. Every other provider keeps the shipped table, including a
- * value learned by a profile refresh.
- */
 function commandCodeEffortLadder(provider: OcxProviderConfig, canonicalId: string): readonly string[] | undefined {
   if (operatorChoseCommandCodeLadder(provider, canonicalId)) {
     return configuredReasoningEfforts(provider, canonicalId);
@@ -755,10 +666,8 @@ function supportedCommandCodeEffort(provider: OcxProviderConfig, modelId: string
   if (requested === "xhigh" && !supported.includes("xhigh") && supported.includes("max")) {
     wire = "max";
   } else if (requested === "ultra" && needsAlias && !supported.includes("ultra") && supported.includes("max")) {
-    // The xhigh branch above already refuses to alias a rung the ladder advertises; ultra has to
-    // match it. No shipped row offers ultra, so this changes nothing for the built-in table — but
-    // an authoritative operator ladder that does offer it would otherwise advertise ultra in the
-    // picker and quietly send max, which is the catalog/wire disagreement this file just fixed.
+    // The xhigh branch above already refuses to alias a rung the ladder advertises; ultra has to match
+    // it.
     wire = "max";
   }
   return (supported as readonly string[]).includes(wire) ? wire : undefined;
@@ -848,10 +757,7 @@ export function createCommandCodeAdapter(provider: OcxProviderConfig): ProviderA
       } catch { return response; }
       if (!isReasoningEffortRejection(response.status, body)) return response;
       if (typeof modelId !== "string") return response;
-      // An operator who wrote this ladder authorized the rung deliberately. Replaying the turn
-      // without it would answer at the provider default and hide a wrong configuration behind a
-      // successful-looking response, so the upstream rejection is what the caller gets. The
-      // downgrade below stays for the shipped table, where the rung was never the caller's idea.
+      // An operator who wrote this ladder authorized the rung deliberately.
       if (operatorChoseCommandCodeLadder(provider, canonicalCommandCodeModelId(modelId))) return response;
       const refreshed = await refreshCommandCodeReasoningEfforts(modelId, executor, currentEffort, provider.baseUrl);
       if (!refreshed || refreshed.includes(currentEffort)) return response;
@@ -915,10 +821,7 @@ export function createCommandCodeAdapter(provider: OcxProviderConfig): ProviderA
             const usageValue = event.totalUsage ?? event.usage;
             let stopReason = typeof event.rawFinishReason === "string" ? event.rawFinishReason : typeof event.finishReason === "string" ? event.finishReason : undefined;
             // The AI SDK's `error` finish reason means the generation failed upstream, not that it
-            // stopped. Reporting it as a `done` left the bridge to infer failure from a stop-reason
-            // string, which either read as a clean completion or (once classified) mislabelled an
-            // upstream error as a content filter and rejected it from the replay cache for the
-            // wrong reason.
+            // stopped.
             if (stopReason === "error") {
               yield* emitOrderedToolEvents(toolText.releaseAll(), budget);
               // Keep the usage: a failed turn still consumed tokens, and dropping it makes the

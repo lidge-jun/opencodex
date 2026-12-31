@@ -1,14 +1,4 @@
-/**
- * Multi-`CODEX_HOME` profile manager for the separate `codex-app-server` provider adapter.
- *
- * Every named profile lives in its own private directory under
- * `<configDir>/codex-app-server-profiles/<name>` and sets both `CODEX_HOME` and
- * `CODEX_SQLITE_HOME` to that directory. Default `~/.codex` and OpenCodex's `openai-codex`
- * OAuth store (`auth.json`) are never read, mutated, or overlapped.
- *
- * Codex owns `auth.json` inside each profile directory; this module inspects it read-only to
- * classify SIWC (`chatgpt`) vs API-key profiles for D8 policy enforcement and never writes it.
- */
+/** Multi-`CODEX_HOME` profile manager for the separate `codex-app-server` provider adapter. */
 import { randomUUID } from "node:crypto";
 import { chmodSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -42,9 +32,9 @@ export interface CodexAppServerProfile {
   readonly authKind: CodexAppServerProfileAuthKind;
 }
 
-export type CodexAppServerProfileMetadata = ProfileMetadataEntry;
+type CodexAppServerProfileMetadata = ProfileMetadataEntry;
 
-export interface ProfileStoreOptions {
+interface ProfileStoreOptions {
   configDir?: string;
   profilesRoot?: string;
   defaultCodexHome?: string;
@@ -212,7 +202,7 @@ export async function ensureCodexAppServerProfile(
   return { name, codexHome, authKind: readProfileAuthKind(codexHome) };
 }
 
-export interface CodexAppServerProfileIdentity {
+interface CodexAppServerProfileIdentity {
   readonly codexHome: string;
   readonly dev: bigint;
   readonly ino: bigint;
@@ -400,12 +390,7 @@ export function setCodexAppServerProfileLabel(
   }, configDir);
 }
 
-/**
- * Record (or clear) real email / planType observed from official `account/read` for a named profile.
- * When `expectedIdentity` is provided, verifies under the config mutation lock that the profile
- * directory still exists with the same `(dev, ino)` so a probe racing profile removal/recreation
- * can never write an old account's email back onto a fresh profile.
- */
+/** Record (or clear) real email / planType observed from official `account/read` for a named profile. */
 export function recordCodexAppServerProfileAccountInfo(
   name: string,
   info: {
@@ -491,11 +476,7 @@ function mergeNoProxy(...values: Array<string | string[] | undefined>): string |
   return out.length > 0 ? out.join(",") : undefined;
 }
 
-/**
- * Build a strictly scoped environment for a `codex app-server` child pinned to `profile.codexHome`.
- * Host API keys, proxy-loop URLs, and OpenCodex variables are stripped; `CODEX_HOME` and
- * `CODEX_SQLITE_HOME` are pinned last to the isolated profile directory.
- */
+/** Build a strictly scoped environment for a `codex app-server` child pinned to `profile.codexHome`. */
 export function buildCodexAppServerEnv(
   profile: Pick<CodexAppServerProfile, "codexHome">,
   workspace: { tmp: string },

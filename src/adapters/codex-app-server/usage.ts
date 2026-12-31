@@ -1,12 +1,5 @@
-/**
- * Official 0-turn `account/rateLimits/read` + `account/rateLimits/updated` quota probe for the
- * separate `codex-app-server` provider adapter.
- *
- * Never starts a thread or turn: performs `initialize` -> `initialized` -> `account/read` ->
- * `account/rateLimits/read` over stdio against the isolated profile `CODEX_HOME`, folds
- * `limitId`-matched `account/rateLimits/updated` notifications, normalizes into the unified
- * 5-hour / weekly / monthly / status shape, and always tears down the child process tree cleanly.
- */
+// Official 0-turn `account/rateLimits/read` + `account/rateLimits/updated` quota probe for the separate
+// `codex-app-server` provider adapter.
 import type { OcxProviderConfig } from "../../types";
 import { readCodexAppServerExecutable, resolveCodexAppServerBinary } from "./binary";
 import {
@@ -28,13 +21,8 @@ import { disabledFeatures } from "../../features/kill-switches";
 
 export {
   mergeRateLimitsUpdate,
-  parseRateLimitWindow,
   parseRateLimitsResponse,
-  type CodexAppServerCredits,
-  type CodexAppServerQuotaWindow,
-  type CodexAppServerUsageFailureCode,
   type CodexAppServerUsageResult,
-  type CodexAppServerUsageStatus,
 } from "./usage-parse";
 
 const DEFAULT_USAGE_TIMEOUT_MS = 15_000;

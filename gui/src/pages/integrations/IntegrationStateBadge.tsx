@@ -1,32 +1,37 @@
 import { StatusPill, type StatusPillTone } from "../../components/shared/StatusPill";
-import { useT, type TKey } from "../../i18n/shared";
+import { useT, type TKey } from "../../i18n/translation-context";
+import type { UnifiedIntegrationState } from "../../../../src/integrations/unified-state";
 import type { IntegrationState } from "./integration-api";
 
-/**
- * `unknown` is not a server state: it is what the overview renders while a
- * source has not settled or its request failed. Without it an in-flight or
- * broken read paints as "not applied", which is the one thing the badge must
- * never claim on someone else's behalf.
- */
-export type VisualIntegrationState = "not-installed" | "unknown" | IntegrationState;
+export type VisualIntegrationState = "not-installed" | "unknown" | IntegrationState | UnifiedIntegrationState;
 
 const LABEL_KEYS: Record<VisualIntegrationState, TKey> = {
   "not-installed": "integrations.state.notInstalled",
   unknown: "integrations.state.unknown",
+  off: "integrations.state.off",
+  on: "integrations.state.on",
+  modified: "integrations.state.modified",
+  conflict: "integrations.state.conflict",
+  recovering: "integrations.state.recovering",
+  unavailable: "integrations.state.unavailable",
   absent: "integrations.state.absent",
   current: "integrations.state.current",
   stale: "integrations.state.stale",
-  conflict: "integrations.state.conflict",
   unsafe: "integrations.state.unsafe",
 };
 
 const TONES: Record<VisualIntegrationState, StatusPillTone> = {
   "not-installed": "muted",
   unknown: "muted",
+  off: "muted",
+  on: "ok",
+  modified: "warn",
+  conflict: "err",
+  recovering: "warn",
+  unavailable: "err-outline",
   absent: "muted",
   current: "ok",
   stale: "warn",
-  conflict: "err",
   unsafe: "err-outline",
 };
 
@@ -39,13 +44,9 @@ export default function IntegrationStateBadge({
   clientLabel,
   busy,
 }: {
-  state: IntegrationState | VisualIntegrationState;
+  state: VisualIntegrationState;
   installed: boolean;
   id?: string;
-  /**
-   * Turns the pill into a button. Only a caller that has a safe action for this exact
-   * state passes it (the overview offers a one-click re-apply for "Update needed").
-   */
   onActivate?: () => void;
   /** Tooltip naming what the click does; the visible text stays the state itself. */
   activateLabel?: string;
@@ -54,11 +55,14 @@ export default function IntegrationStateBadge({
   busy?: boolean;
 }) {
   const t = useT();
-  // A caller that already resolved the visual state passes it through; the
-  // file-client pages still hand over the raw server state plus `installed`.
-  const visual: VisualIntegrationState = state === "unknown" || state === "not-installed"
-    ? state
-    : installed ? state : "not-installed";
+  // Settled server states are authoritative, including `unavailable` for a
+  // missing client. Older callers can still pass the legacy safety state while
+  // a response is being upgraded, so retain its established visual fallback.
+  const visual: VisualIntegrationState = state === "unavailable" && !installed
+    ? "not-installed"
+    : state === "absent" || state === "current" || state === "stale" || state === "conflict" || state === "unsafe"
+    ? installed ? state : "not-installed"
+    : state;
   const text = t(LABEL_KEYS[visual]);
   const ariaLabel = onActivate && (activateLabel || clientLabel)
     ? [clientLabel, text, activateLabel].filter(Boolean).join(" — ")

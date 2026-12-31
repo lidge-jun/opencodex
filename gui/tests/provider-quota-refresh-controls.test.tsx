@@ -8,7 +8,8 @@
  * pin the busy state and the reported outcome to a handler that settles independently.
  */
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import ProviderUsage from "../src/components/provider-workspace/ProviderUsage";
@@ -19,35 +20,20 @@ import type { WorkspaceItem } from "../src/provider-workspace/catalog";
 import { planDisplayName } from "../src/provider-workspace/account-quota-table";
 import type { ProviderAuthHandlers } from "../src/components/provider-workspace/types";
 
-const globals = ["document", "window", "navigator", "localStorage", "sessionStorage", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness;
 let win: Window;
 let host: HTMLElement;
 let root: Root | null = null;
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)])) as typeof previous;
-  win = new Window({ url: "http://localhost/" });
-  Object.defineProperty(win.navigator, "language", { configurable: true, value: "en-US" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: win.document },
-    window: { configurable: true, value: win },
-    navigator: { configurable: true, value: win.navigator },
-    localStorage: { configurable: true, value: win.localStorage },
-    sessionStorage: { configurable: true, value: win.sessionStorage },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  host = win.document.createElement("div") as unknown as HTMLElement;
-  win.document.body.appendChild(host as never);
+  dom = installDom({ navigatorLanguage: "en-US", windowGlobals: ["sessionStorage"], createHost: true });
+  win = dom.window;
+  host = dom.host;
 });
 
 afterEach(async () => {
-  if (root) {
-    const current = root;
-    await act(async () => { current.unmount(); });
-    root = null;
-  }
-  for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, value: previous[key] });
+  await dom.teardown(root);
+  root = null;
 });
 
 function findButton(label: string): HTMLButtonElement | null {

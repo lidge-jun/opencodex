@@ -11,11 +11,11 @@ import {
   writeTelemetryProfileRankCache,
   writeTelemetryProfileStatusCache,
 } from "../home-session-cache";
-import { getActiveLocale, useT } from "../i18n/shared";
+import { getActiveLocale, useT } from "../i18n/translation-context";
 import { Button } from "@/components/ui-v2/button";
 import { inlineAction } from "@/components/shared/classes";
 import { IconSpinner } from "../icons";
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/class-names";
 import { TELEMETRY_STATUS_CHANGED_EVENT } from "../telemetry-api";
 import {
   PROFILE_AVATARS,
@@ -31,12 +31,6 @@ import {
   type ProfileRank,
   type ProfileStatus,
 } from "../telemetry-profile-api";
-
-/*
- * Home card for the opt-in public leaderboard profile. Shown while anonymous telemetry is on, and
- * whenever a profile exists so it can always be disconnected. Connecting is the user's own choice:
- * nothing is pre-filled or pre-checked, and the server accepts it only from a human session.
- */
 
 const AVATAR_HEX: Readonly<Record<ProfileAvatar, string>> = {
   slate: "#64748b", red: "#ef4444", orange: "#f97316", amber: "#f59e0b", lime: "#84cc16", green: "#22c55e",

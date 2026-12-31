@@ -16,7 +16,7 @@ export class McpCatalogLimitError extends Error {
   readonly code = "MCP_CATALOG_LIMIT";
   constructor() { super("Cursor MCP catalog limit exceeded"); this.name = "McpCatalogLimitError"; }
 }
-export class McpPayloadTooLargeError extends Error {
+class McpPayloadTooLargeError extends Error {
   readonly code = "MCP_PAYLOAD_TOO_LARGE";
   constructor(readonly kind: "result" | "resource") { super(`Cursor MCP ${kind} too large`); this.name = "McpPayloadTooLargeError"; }
 }
@@ -34,7 +34,7 @@ function payloadBytes(value: unknown): number {
 }
 
 /** A tool discovered on a connected MCP server, with its opencodex-advertised name. */
-export interface McpToolHandle {
+interface McpToolHandle {
   serverName: string;
   toolName: string;
   /** Name advertised to the Cursor agent (toolPrefix applied). */
@@ -49,7 +49,7 @@ export interface McpCallResult {
   content: Array<{ type: string; text?: string; data?: string; mimeType?: string }>;
 }
 
-export interface McpResourceListing {
+interface McpResourceListing {
   uri: string;
   name?: string;
   description?: string;
@@ -57,14 +57,14 @@ export interface McpResourceListing {
   server: string;
 }
 
-export interface McpResourceContent {
+interface McpResourceContent {
   uri: string;
   mimeType?: string;
   text?: string;
   blob?: Uint8Array;
 }
 
-export interface CursorMcpManagerOptions {
+interface CursorMcpManagerOptions {
   connectTimeoutMs?: number;
   callTimeoutMs?: number;
   /** Test seam: provide a transport factory instead of spawning real processes. */
@@ -80,16 +80,7 @@ interface ConnectedServer {
   client: Client;
 }
 
-/**
- * Owns the lifecycle of MCP client connections for one Cursor stream. Lazily connects to the
- * configured servers, discovers their tools/resources, and executes tool/resource calls.
- *
- * Connection failures are isolated per-server: one unreachable server never blocks the others
- * and never throws out of `ensureConnected`. Tool-level errors from a server resolve as
- * `{ isError: true }` (they do not throw); only protocol/transport failures throw from
- * `callTool`/`listResources`/`readResource`, and callers are expected to map those to typed
- * protobuf error results.
- */
+/** Owns the lifecycle of MCP client connections for one Cursor stream. */
 export class CursorMcpManager {
   private readonly connectTimeoutMs: number;
   private readonly callTimeoutMs: number;

@@ -3,7 +3,7 @@ import { EmptyState, Select, Switch } from "../ui";
 import {
   updateReasonLabel,
   type UpdateChannel,
-} from "./dashboard-shared";
+} from "./dashboard-settings";
 import type { useDashboardData } from "./use-dashboard-data";
 import { shadowSourceModelLabel } from "./shadow-call-source";
 import SubagentSurfaceWarningModal from "../components/SubagentSurfaceWarningModal";
@@ -36,6 +36,7 @@ export function DashboardDialogs(d: Dash) {
       <dialog
         ref={updateDialogRef}
         id="dashboard-update-dialog"
+        data-draft-neutral
         className="modal-overlay"
         style={{ display: updateOpen ? "flex" : "none", border: "none", margin: 0, maxWidth: "none", maxHeight: "none", width: "100%", height: "100%" }}
         aria-labelledby="update-title"

@@ -18,37 +18,38 @@
  */
 import { Database } from "bun:sqlite";
 import { spawn, type ChildProcess } from "node:child_process";
-import { createHash } from "node:crypto";
 import {
-  chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync,
+  chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync,
+  renameSync, rmdirSync, rmSync, writeFileSync,
 } from "node:fs";
-import { createServer, type Server as NetServer } from "node:net";
 import { constants } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import {
   assertCapturePort, currentHostFacts, errorText, FixtureCaptureRefusal, parseCaptureArguments,
   resolveCaptureTarget, resolveOutputDirectory, type CaptureArguments, type HostFacts,
 } from "./lib/fixture-home-guard";
 import {
-  describeTree, findFixtureLeaks, findUserPaths, FIXTURE_MANIFEST_SCHEMA, neutralizeHostIdentity, readManifest, verifyFixture, writeManifest,
-  type ExpectedRelease, type FixtureManifest, type FixtureVariant,
+  describeTree, findFixtureLeaks, findUserPaths, FIXTURE_MANIFEST_SCHEMA, neutralizeHostIdentity,
+  readManifest, verifyFixture, writeManifest, type ExpectedRelease, type FixtureManifest,
+  type FixtureVariant,
 } from "./lib/fixture-home-manifest";
+import { startUpstream, startEgressSink, randomPort } from "./lib/fixture-home-upstream";
+import { FIXTURE_PACKAGE, FIXTURE_VERSION, FIXTURE_INTEGRITY, FIXTURE_HOMES_ROOT, tarballIntegrity } from "./lib/fixture-home-release";
+export { FIXTURE_HOMES_ROOT } from "./lib/fixture-home-release";
 
 /** Releases this script may run. The pins are what make a capture attributable to one release. */
 export const PINNED_RELEASES: Readonly<Record<string, ExpectedRelease>> = {
-  "2.100.38": {
-    version: "2.100.38",
+  [FIXTURE_VERSION]: {
+    version: FIXTURE_VERSION,
     source: {
-      package: "@bitkyc08/opencodex",
-      integrity: "sha512-UB7QyFDAMDfkdPV15ChVrl4ZfoAmfFJysJ6vGZn05s9b2MXkyk7CeCX2yS2RDmBa4CIDx7tr3+pSkf5GclnImg==",
+      package: FIXTURE_PACKAGE,
+      integrity: FIXTURE_INTEGRITY,
       gitTag: "v2.100.38",
       gitCommit: "d6ebcceb3c4a44aed65792dfca27876147aecfdf",
     },
     bun: "1.5.0",
   },
 };
-
-export const FIXTURE_HOMES_ROOT = resolve(import.meta.dir, "..", "tests", "fixtures", "homes");
 
 const SYNTHETIC_ADMIN_TOKEN = `ocx_admin_${"synthetic-fixture-admin-token".padEnd(43, "0")}`;
 const SYNTHETIC_CLIENT_KEY = "synthetic-fixture-client-key";
@@ -87,20 +88,6 @@ interface Workspace {
   release: string;
   shutdownShim: string;
   runtime: string;
-}
-
-interface Upstream {
-  port: number;
-  /** Resolves once a reply that never finishes has started. */
-  heldReplyStarted: Promise<void>;
-  stop(): Promise<void>;
-}
-
-interface EgressSink {
-  port: number;
-  /** Refused connections by requested host. */
-  targets: Map<string, number>;
-  stop(): Promise<void>;
 }
 
 interface RunningRelease {
@@ -326,7 +313,7 @@ export function releaseEnvironment(
 
 async function installRelease(workspace: Workspace, release: ExpectedRelease, tarball: string | undefined): Promise<Record<string, string>> {
   const bytes = tarball === undefined ? await downloadTarball(release) : readFileSync(tarball);
-  const integrity = `sha512-${createHash("sha512").update(bytes).digest("base64")}`;
+  const integrity = tarballIntegrity(bytes);
   if (integrity !== release.source.integrity) throw new Error("the release tarball does not match its pinned integrity");
   writeFileSync(join(workspace.release, "release.tgz"), bytes);
   writeFileSync(join(workspace.release, "package.json"), JSON.stringify({
@@ -579,83 +566,6 @@ export function publishFixture(staged: string, output: string, replace: boolean)
     // The new fixture is in place, so this is not a failed capture.
     console.warn(`The replaced fixture was not deleted: ${previous} (${errorText(error)})`);
   }
-}
-
-/** An OpenAI-compatible stand-in. `fixture-error` is refused and `fixture-held` never finishes. */
-function startUpstream(): Upstream {
-  let started: () => void = () => {};
-  const heldReplyStarted = new Promise<void>(done => { started = done; });
-  const created = 1_700_000_000;
-  const usage = { prompt_tokens: 11, completion_tokens: 3, total_tokens: 14 };
-  const server = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    idleTimeout: 0,
-    async fetch(request) {
-      const path = new URL(request.url).pathname;
-      if (path === "/v1/models") {
-        return Response.json({ object: "list", data: ["fixture-model", "fixture-held", "fixture-error"].map(id => ({ id, object: "model", created })) });
-      }
-      if (path !== "/v1/chat/completions") return Response.json({ error: { message: "not found" } }, { status: 404 });
-      const { model, stream } = await request.json() as { model: string; stream?: boolean };
-      if (model === "fixture-error") {
-        return Response.json({ error: { message: "Synthetic upstream refusal.", type: "invalid_request_error" } }, { status: 400 });
-      }
-      const id = "chatcmpl-synthetic";
-      if (!stream) {
-        return Response.json({ id, object: "chat.completion", created, model, usage, choices: [
-          { index: 0, message: { role: "assistant", content: "Synthetic reply." }, finish_reason: "stop" },
-        ] });
-      }
-      const event = (value: unknown) => new TextEncoder().encode(`data: ${JSON.stringify(value)}\n\n`);
-      const chunk = (delta: unknown, reason: string | null) => ({ id, object: "chat.completion.chunk", created, model, choices: [{ index: 0, delta, finish_reason: reason }] });
-      return new Response(new ReadableStream<Uint8Array>({
-        start(controller) {
-          controller.enqueue(event(chunk({ role: "assistant", content: "Synthetic reply." }, null)));
-          if (model === "fixture-held") { started(); return; }
-          controller.enqueue(event({ ...chunk({}, "stop"), usage }));
-          controller.enqueue(new TextEncoder().encode("data: [DONE]\n\n"));
-          controller.close();
-        },
-      }), { headers: { "content-type": "text/event-stream" } });
-    },
-  });
-  return { port: server.port!, heldReplyStarted, stop: () => server.stop(true) };
-}
-
-/** The only proxy the release can use. It records the requested host and refuses. */
-async function startEgressSink(): Promise<EgressSink> {
-  const targets = new Map<string, number>();
-  const server: NetServer = createServer(socket => {
-    socket.on("error", () => socket.destroy());
-    socket.once("data", data => {
-      const target = /^[A-Z]+ (?:https?:\/\/)?([^\s/]+)/.exec(data.toString("latin1"))?.[1];
-      if (target) targets.set(target, (targets.get(target) ?? 0) + 1);
-      socket.end("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
-    });
-  });
-  const port = await listen(server);
-  return { port, targets, stop: () => new Promise(done => { server.close(() => done()); }) };
-}
-
-async function randomPort(): Promise<number> {
-  for (;;) {
-    const probe = createServer();
-    const port = await listen(probe);
-    await new Promise<void>(done => { probe.close(() => done()); });
-    try { assertCapturePort(port); return port; } catch { /* The system offered the live port; ask again. */ }
-  }
-}
-
-function listen(server: NetServer): Promise<number> {
-  return new Promise((done, fail) => {
-    server.once("error", fail);
-    server.listen(0, "127.0.0.1", () => {
-      const address = server.address();
-      if (address && typeof address === "object") done(address.port);
-      else fail(new Error("no port was assigned"));
-    });
-  });
 }
 
 function collectOutput(child: ChildProcess): () => string {

@@ -17,6 +17,7 @@ export interface PathBunIo extends DesktopCliIo {
   geteuid?: () => number | undefined;
   isRealBunBinary?: (path: string) => boolean;
   spawnSync?: (path: string, args: string[], options: {
+    cwd: string;
     env: NodeJS.ProcessEnv;
     encoding: "utf8";
     timeout: number;
@@ -31,6 +32,7 @@ export declare function findPathBun(options: {
   env?: NodeJS.ProcessEnv;
   platform?: NodeJS.Platform;
   pinnedVersion: string;
+  launcherPath?: string;
   deadlineMs?: number;
   io?: PathBunIo;
 }): { path: string; version: string } | null;

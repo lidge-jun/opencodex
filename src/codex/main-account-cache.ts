@@ -134,7 +134,6 @@ export function matchesMainQuotaCredential(accessToken: string, effectiveAccount
     && isMainQuotaBearer(accessToken);
 }
 
-/** Whether this is the very token observed for the main account. It names no workspace, so it proves none. */
 export function isMainQuotaBearer(accessToken: string): boolean {
   const observed = mainQuotaCredential;
   if (!accessToken || !observed || !isMainQuotaWriterLive(observed.writer)) return false;

@@ -1,3 +1,4 @@
+import { parseDotenv } from "../../src/integrations/dotenv-source";
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -25,13 +26,6 @@ import {
 } from "../../src/clients/config-export";
 import type { OcxConfig } from "../../src/types";
 
-/**
- * WP1 coverage for the four clients added past OpenCode and Pi
- * (devlog/_fin/260802_client_toggle_api/010 §5, 011 §2).
- *
- * The no-secret assertions are the release-blocking ones: a config we generate
- * must carry an environment reference or a loopback placeholder, never a key.
- */
 // Assembled at runtime: privacy:scan flags token-shaped literals anywhere in
 // the tree, and a fixture is not a reason to commit one.
 const SECRET = ["sk", "test", "DO", "NOT", "SERIALIZE", "0123456789"].join("-");
@@ -65,7 +59,7 @@ describe("no secret reaches a client config", () => {
     // credential wiring is deliberately deferred from those initial generated
     // integrations -- omo and Gentle Shell reuse Pi's builder, which emits no headers at all.
     const loopbackOnly = EXPORT_CLIENT_IDS.filter(id => EXPORT_CLIENTS[id].loopbackOnly);
-    expect(loopbackOnly).toEqual(["qoder", "qoder-cn", "workbuddy", "workbuddy-ai", "pi", "omp", "kimi", "gajae", "dsh", "mcode", "zcode", "commandcode", "prime", "aside", "raycast", "omo", "cline", "droid", "gentle-shell", "t3code", "github-copilot-app", "github-copilot"]);
+    expect(loopbackOnly).toEqual(["qoder", "qoder-cn", "workbuddy", "workbuddy-ai", "pi", "omp", "kimi", "gajae", "dsh", "mcode", "zcode", "commandcode", "prime", "aside", "raycast", "omo", "cline", "droid", "gentle-shell", "t3code", "github-copilot-app", "github-copilot", "gemini-cli"]);
   });
 
   test("every client that is not loopback-only carries the header on a remote bind", () => {
@@ -86,7 +80,7 @@ describe("no secret reaches a client config", () => {
 
   test("even a non-loopback bind never serializes the key", () => {
     for (const id of EXPORT_CLIENT_IDS) {
-      if (id === "t3code" || id === "github-copilot-app" || id === "github-copilot" || id === "qoder" || id === "qoder-cn" || id === "workbuddy" || id === "workbuddy-ai") {
+      if (id === "t3code" || id === "github-copilot-app" || id === "github-copilot" || id === "gemini-cli" || id === "qoder" || id === "qoder-cn" || id === "workbuddy" || id === "workbuddy-ai") {
         expect(() => buildClientConfigText(id, ctx(REMOTE))).toThrow("loopback");
         continue;
       }
@@ -179,12 +173,6 @@ describe("openclaw", () => {
   });
 
   test("OPENCLAW_CONFIG_PATH wins outright", () => {
-    /*
-     * OpenClaw resolves an explicit config path above everything else. Ignoring
-     * it meant the toggle could report success after writing
-     * `~/.openclaw/openclaw.json` while the running gateway read a different
-     * file — and snapshot the wrong one for rollback.
-     */
     expect(openclawConfigPath({ OPENCLAW_CONFIG_PATH: custom }, home))
       .toBe(custom);
     // It outranks the state dir, not merely the home default.
@@ -216,7 +204,6 @@ describe("openclaw", () => {
     expect(openclawHomeDir({ OPENCLAW_PROFILE: "work" }, home)).toBe(join(home, ".openclaw-work"));
     expect(openclawConfigPath({ OPENCLAW_PROFILE: "work" }, home))
       .toBe(join(home, ".openclaw-work", "openclaw.json"));
-    // `default` is the unnamed profile, not a directory suffix.
     expect(openclawHomeDir({ OPENCLAW_PROFILE: "default" }, home)).toBe(join(home, ".openclaw"));
   });
 
@@ -234,16 +221,6 @@ describe("openclaw", () => {
   });
 
   test("a relative selector is refused, not silently anchored to our cwd", () => {
-    /*
-     * A first attempt resolved these against `process.cwd()` and claimed the
-     * path would mean the same thing next time. It does not: `resolve()`
-     * anchors only the current invocation, so applying from one directory and
-     * disabling from another still named two different files — the second
-     * reported "not applied" and left the block behind, unowned.
-     *
-     * We cannot know the gateway's cwd, so the honest answer is to refuse at
-     * the boundary rather than pick a directory and hope.
-     */
     expect(() => openclawConfigPath({ OPENCLAW_CONFIG_PATH: "custom.json" }, home))
       .toThrow(/OPENCLAW_CONFIG_PATH must be an absolute path/);
     expect(() => openclawHomeDir({ OPENCLAW_STATE_DIR: "state" }, home))
@@ -405,6 +382,7 @@ describe("serialized bytes", () => {
       json5: (t: string) => Bun.JSON5.parse(t),
       yaml: (t: string) => Bun.YAML.parse(t),
       toml: (t: string) => Bun.TOML.parse(t),
+      dotenv: parseDotenv,
     } as const;
     for (const id of EXPORT_CLIENT_IDS) {
       const built = buildClientConfigText(id, ctx());

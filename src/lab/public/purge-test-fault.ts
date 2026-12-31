@@ -1,4 +1,4 @@
-export type PublicEvidencePurgeFaultForTests =
+type PublicEvidencePurgeFaultForTests =
   | "before_export_delete"
   | "export_directory_sync"
   | null;

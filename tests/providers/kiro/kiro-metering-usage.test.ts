@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { parseKiroStream } from "../../../src/adapters/kiro";
+import { parseKiroStream } from "../../../src/adapters/kiro/stream";
 import { encodeMessage } from "../../../src/lib/eventstream-decoder";
 import { normalizeUsageEntryForTest } from "../../../src/usage/log";
 import { createTestTranslatorBudget } from "../../helpers/translator-budget";

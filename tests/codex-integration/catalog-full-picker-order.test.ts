@@ -17,8 +17,11 @@ import { resetCodexModelEntitlementCacheForTests } from "../../src/codex/model-e
 import { resolveCodexCatalogSerializationDatabasePath, resolveEffectiveUserIdentity } from "../../src/codex/user-identity";
 import { CODEX_FORWARD_BASE_URL } from "../../src/providers/openai-tiers";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
-import { buildCatalogEntries, effectiveSubagentRoster } from "../../src/codex/catalog/sync";
-import { buildCatalogEntriesFromObservedState, mergeCatalogEntriesFromObservedState, CANONICAL_NATIVE_CATALOG_CONTENT_POLICY, applyFullModelPickerOrder, deriveEntry, mergeCatalogEntriesForSync, SPAWN_PRIORITY_FIELD } from "../../src/codex/catalog/sync";
+import { buildCatalogEntries } from "../../src/codex/catalog/build-entries";
+import { effectiveSubagentRoster } from "../../src/codex/catalog/subagent-roster";
+import { buildCatalogEntriesFromObservedState, mergeCatalogEntriesFromObservedState, CANONICAL_NATIVE_CATALOG_CONTENT_POLICY, applyFullModelPickerOrder, mergeCatalogEntriesForSync } from "../../src/codex/catalog/build-entries";
+import { deriveEntry } from "../../src/codex/catalog/derive-entry";
+import { SPAWN_PRIORITY_FIELD } from "../../src/codex/catalog/subagent-roster";
 import { appendUsageEntry } from "../../src/usage/log";
 import { resetUsageAggregateCacheForTests } from "../../src/server/management/usage-aggregate-cache";
 import { resetPickerSnapshotCacheForTests } from "../../src/codex/catalog/picker-order-policy-runtime";

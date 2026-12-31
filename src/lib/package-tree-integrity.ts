@@ -11,22 +11,12 @@ export interface PackageTreeObservation {
   readonly size: bigint;
 }
 
-export type PackageTreeIntegrityStatus =
+type PackageTreeIntegrityStatus =
   | { readonly ok: true }
   | { readonly ok: false; readonly reason: "package_tree_replaced" | "package_tree_unreadable" };
 
 export interface PackageTreeIntegrityGuard {
   status(): PackageTreeIntegrityStatus;
-  /**
-   * Version recorded in the package manifest that is on disk NOW, once the replacement has
-   * settled. A fenced proxy reports it so `ocx restart` compares the CLI with the files an
-   * in-place respawn would run, not with the version this process booted from.
-   *
-   * A readable manifest is not an install-completion signal: npm can write package.json while
-   * it is still extracting the rest of the tree. So this stays undefined until the guard's own
-   * stability debounce has seen the same replacement identity for the full interval, and again
-   * whenever the tree has moved since. Undefined also covers an unreadable or malformed manifest.
-   */
   installedVersion?(): string | undefined;
   /**
    * Permanently disarms the guard: cancels any pending restart timer and
@@ -38,14 +28,8 @@ export interface PackageTreeIntegrityGuard {
 }
 
 export interface PackageTreeIntegrityOptions {
-  /**
-   * Called once when a replaced package tree persists past `replacedRestartDelayMs`
-   * of sustained failure. The intended handler is the graceful drain-and-restart
-   * acceptor: an out-of-band install (npm/bun/pnpm global upgrade under a live
-   * proxy) then self-heals instead of serving 503s until someone restarts by hand.
-   * Only `package_tree_replaced` counts — an unreadable manifest resets the timer,
-   * so an install still mid-write does not trigger a restart on partial state.
-   */
+  // Called once when a replaced package tree persists past `replacedRestartDelayMs` of sustained
+  // failure.
   onReplaced?: () => void;
   /** Sustained-replacement delay before `onReplaced` fires. 0 fires on first detection. */
   replacedRestartDelayMs?: number;
@@ -57,13 +41,6 @@ export interface PackageTreeIntegrityOptions {
   schedule?: (callback: () => void, delayMs: number) => (() => void) | void;
   /** Test seam for `installedVersion()`; production reads the package manifest. */
   readInstalledVersion?: () => string | undefined;
-  /**
-   * Whether the runtime a restart would spawn is complete. An in-place npm install writes
-   * package.json and extracts the `bun` package's small placeholder before its postinstall
-   * swaps the real binary in, and the replacement spawns `process.execPath`, that same path.
-   * While this answers false the replacement is treated like an unreadable tree: no restart,
-   * then a fresh full debounce once the runtime is ready.
-   */
   runtimeReady?: () => boolean;
 }
 
@@ -137,26 +114,9 @@ export function sameObservation(left: PackageTreeObservation, right: PackageTree
     && left.size === right.size;
 }
 
-/**
- * How long an `ok` observation is reused before the manifest is stat'd again.
- *
- * `status()` runs on `/healthz`, `/readyz` and every `/v1/*` request, so an unthrottled guard
- * adds a filesystem syscall to the proxy's hot path to detect an event that happens at most
- * once per install. A replaced tree is not time-critical either: the process is already
- * serving broken imports, and one more second of that is not worse than a syscall per turn
- * forever.
- *
- * A NEGATIVE result is never cached — once the tree looks wrong, every later request re-checks,
- * so a repaired install recovers on its own instead of staying refused for a window.
- */
+/** How long an `ok` observation is reused before the manifest is stat'd again. */
 const PACKAGE_TREE_RECHECK_MS = 1_000;
 
-/**
- * Fences a live process whose package manifest was replaced, and once the replacement is readable,
- * stable for the debounce interval and any configured `runtimeReady` check passes, hands it to
- * `onReplaced`. If the callback throws, the guard rechecks the tree and may call it again after
- * another debounce interval while the replacement persists.
- */
 export function createPackageTreeIntegrityGuard(
   observe: ObservePackageTree = observePackageManifest,
   now: () => number = Date.now,

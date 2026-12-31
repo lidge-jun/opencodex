@@ -95,7 +95,6 @@ describe("ChatGPT device auth", () => {
     expect(seen?.url).toBe("https://auth.openai.com/codex/device");
     expect(seen?.deviceCode).toBe("ABCD-EFGH");
     expect(seen?.instructions).toContain("ABCD-EFGH");
-    // The opaque polling handle must never reach a rendered surface.
     expect(JSON.stringify(seen)).not.toContain("auth-id-opaque");
   });
 
@@ -185,7 +184,6 @@ describe("ChatGPT device auth", () => {
     expect(exchange).toBeDefined();
     const params = new URLSearchParams(exchange ?? "");
     expect(params.get("code")).toBe("auth-code");
-    // The verifier comes from the poll response; we never generate one here.
     expect(params.get("code_verifier")).toBe("server-verifier");
     expect(params.get("redirect_uri")).toBe("https://auth.openai.com/deviceauth/callback");
   });

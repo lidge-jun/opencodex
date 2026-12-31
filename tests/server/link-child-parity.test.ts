@@ -1,14 +1,10 @@
-/**
- * OCX-6 on the Home: the Child's apply report and the link row that shows it.
- *
- * The report is the one write the link accepts. It is admitted only for the link the admitting key
- * belongs to, read with a hard size cap, and changes nothing but an in-memory status field, which
- * `GET /api/link/status` and `ocx link status --json` then carry as `lastApplyAt` (epoch ms).
- */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fetchBoundLinkRelay } from "../../src/client/link-relay-transport";
+import { serviceApiTokenFingerprint } from "../../src/lib/service-secrets";
+import { createLinkRelaySessions } from "../../src/server/index/link-relay-sessions";
 import { handleLinkManagementRequest } from "../../src/server/index/link-management";
 import {
   createLinkChildParityStore,
@@ -70,7 +66,6 @@ describe("the Child's apply report on the Home", () => {
       lastApplyAt: report.lastApplyAt, runtimeStartedAt: report.runtimeStartedAt, appliedCodexSettingsDigest: DIGEST,
     });
     expect(homeLinkChildParity.get(OTHER_LINK).lastApplyAt).toBeNull();
-    // Nothing durable changes on the Home.
     expect(readFileSync(linkStorePath(), "utf8")).toBe(before);
   });
 
@@ -168,4 +163,29 @@ describe("ocx link status --json on the Home (shape snapshot)", () => {
       child: null,
     });
   });
+});
+
+test("a newer Child's bound parity report ignores extensions and still validates every known field", async () => {
+  const admissionKey = "parity-fixture";
+  const sessions = createLinkRelaySessions({ fingerprints: () => [serviceApiTokenFingerprint(admissionKey)] });
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (r, s) => sessions.dispatch(r, s,
+    async req => handleLinkManagementRequest(req, new URL(req.url), {} as never, {} as never, undefined, KEY_ID)) });
+  try {
+    const target = { tunnelPort: server.port!, admissionKey, linkId: LINK_ID, apiKeyId: KEY_ID };
+    const send = async (extra: object) => {
+      const result = await fetchBoundLinkRelay(target, new URL(LINK_CHILD_PARITY_PATH, server.url).href, {
+        method: "POST", body: JSON.stringify({ ...report, future: { example: "discard" }, ...extra }),
+      });
+      await result.body?.cancel();
+      return result.status;
+    };
+    expect(await send({})).toBe(204);
+    expect(homeLinkChildParity.get(LINK_ID)).toMatchObject({ lastApplyAt: report.lastApplyAt });
+    expect(homeLinkChildParity.get(LINK_ID)).not.toHaveProperty("future");
+    for (const bad of [{ sequence: -1 }, { appliedCodexRoutingDigest: "bad" }, { routeClientOutcomes: [] },
+      { appliedRouteIntentDigest: null }, { lastApplyAt: "time" }, { appliedCodexSettingsDigest: null }]) {
+      expect(await send(bad)).toBe(400);
+    }
+    expect(await send({ linkId: OTHER_LINK })).toBe(403);
+  } finally { sessions.abortReservations(); await server.stop(true); }
 });

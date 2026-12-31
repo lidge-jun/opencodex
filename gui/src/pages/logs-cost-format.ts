@@ -1,4 +1,5 @@
-import type { TFn } from "../i18n/shared";
+import type { TFn } from "../i18n/translation-context";
+import { cachedNumberFormat } from "../intl-formatters";
 
 export type CostBilling =
   | { source: "provider-credits"; providerCredits: number; creditPriceUsd: number }
@@ -16,33 +17,12 @@ export type CostEstimateReason =
   | "priority_lower_bound"
   | "service_tier_transmitted";
 
-/**
- * What a billed estimate can say about itself.
- *
- * `priorityLowerBound` claims the amount is a floor under a rate the proxy could not resolve.
- * A credit charge is `credits x price`, exact for the configured price, so `>=` over it would be
- * a false claim about the amount. The proxy already withholds the marker at read time; this guard
- * covers a row seeded into the dashboard by an older build or served by an older proxy.
- *
- * A `mixed` total is a different case. `credits x price + >=token` is still `>=` the true total,
- * so an exact credit leg does not erase the floor a token leg earned. Only the credits-only basis
- * is stripped here.
- */
 type BillingBasis = { billing?: CostBilling };
 
 export function effectivePriorityLowerBound(estimate: BillingBasis & { priorityLowerBound?: boolean }): boolean {
   return estimate.priorityLowerBound === true && estimate.billing?.source !== "provider-credits";
 }
 
-/**
- * Reasons that qualify the TOKEN price rather than the charge.
- *
- * A credit charge never used the resolved token rates: the cache caveat, both price overlays and
- * the Priority floor describe a rate nobody was billed. `usage_estimated` stays, because the
- * credits were still derived from an estimated usage reading. A `mixed` total keeps its token
- * leg's caveats — including the floor, since `credits + >=token` remains a floor — and a
- * credits-only total keeps none of them.
- */
 const TOKEN_PRICE_REASONS: ReadonlySet<CostEstimateReason> = new Set([
   "cache_detail_missing", "expected_price_overlay", "provider_cost_overlay", "priority_lower_bound",
   "online_price_catalog", "relay_price_multiplier", "subscription_api_equivalent", "service_tier_transmitted",
@@ -65,12 +45,6 @@ type EstimatedCostResult = {
   estimateReasons?: readonly CostEstimateReason[];
 } | PartialCostResult | { kind: "unavailable" };
 
-/**
- * Cost cells render a fixed `$0.1401` in every locale. The column header is the untranslated
- * `~$`, and the CLI usage report prints `~$12.3456`, so a locale-shaped amount under that
- * header (`약 US$0.1401`, `0,1401 $US`) read as a different unit rather than a translation.
- * `narrowSymbol` is what drops the `US` qualifier; en-US fixes the separators.
- */
 const USD_FORMAT = new Intl.NumberFormat("en-US", {
   style: "currency",
   currency: "USD",
@@ -84,30 +58,13 @@ const USD_FLOOR_FORMAT = new Intl.NumberFormat("en-US", {
 });
 const USD_FLOOR_SUPPORTED = USD_FLOOR_FORMAT.resolvedOptions().roundingMode === "floor";
 
-/**
- * A credit count is not a token count: `formatTokens` would round 1.95 to "1.95" but a count
- * like 1,250 becomes "1.3K", and a credit charge is the number the operator reconciles against
- * a provider invoice. Keep significant digits and locale-specific grouping, including tiny values.
- */
-const CREDIT_FORMATS = new Map<string, Intl.NumberFormat>();
+const CREDIT_FORMAT_OPTIONS: Intl.NumberFormatOptions = { maximumSignificantDigits: 17 };
 
 export function formatCredits(value: number, localeCode?: string): string {
   if (!Number.isFinite(value) || value < 0) return "\u2014";
-  const key = localeCode ?? "";
-  let formatter = CREDIT_FORMATS.get(key);
-  if (!formatter) {
-    formatter = new Intl.NumberFormat(key || undefined, { maximumSignificantDigits: 17 });
-    CREDIT_FORMATS.set(key, formatter);
-  }
-  return formatter.format(value);
+  return cachedNumberFormat(localeCode || undefined, CREDIT_FORMAT_OPTIONS).format(value);
 }
 
-/**
- * A unit price, not a charge. `formatEstimatedUsdValue` fixes four decimals, which renders a
- * legitimate sub-cent credit price as `$0.0000` — the same "zero that is not a zero" the credit
- * basis exists to remove. Significant digits keep a small price visible without inventing
- * precision the operator did not configure.
- */
 const USD_PRECISE = new Intl.NumberFormat("en-US", {
   style: "currency",
   currency: "USD",

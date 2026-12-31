@@ -284,7 +284,6 @@ describe("OpenGateway native replay safety", () => {
 });
 
 describe("empty-completion guard hardening", () => {
-  // #6876: Vertex fails a turn with MALFORMED_FUNCTION_CALL after dropping the model's only call.
   const malformed = (usage?: { inputTokens: number; outputTokens: number }): AdapterEvent => ({
     type: "error",
     message: "Vertex AI response truncated upstream before the turn completed (MALFORMED_FUNCTION_CALL)",

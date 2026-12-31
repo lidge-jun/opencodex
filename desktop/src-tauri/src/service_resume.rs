@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_shell::ShellExt;
-use tokio::time::{timeout_at, Instant};
+use tokio::time::Instant;
 
 /// The marker's file name in the app's configuration directory.
 pub const MARKER: &str = "service-resume.json";
@@ -108,12 +108,7 @@ async fn run_bundled(
         Some(home) => command.env("OPENCODEX_HOME", home),
         None => command,
     };
-    match timeout_at(
-        deadline,
-        crate::process_spawn::with_spawn_async(command.output()),
-    )
-    .await
-    {
+    match crate::process_spawn::with_spawn_by(deadline, command.output()).await {
         Ok(Ok(output)) if output.status.success() => Ok(()),
         Ok(Ok(output)) => {
             let detail = String::from_utf8_lossy(&output.stderr);

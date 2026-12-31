@@ -10,7 +10,7 @@ import { clearCodexUpstreamHealth, clearThreadAccountMap, getCodexQuotaHealthSna
 import { clearCodexPoolRefreshFailure, noteCodexPoolRefreshFailure } from "../../src/codex/pool-refresh-backoff";
 import { clearComboTargetCooldowns } from "../../src/combos/failover";
 import { clearComboSelectionState } from "../../src/combos/resolve";
-import { clearPoolRotationState } from "../../src/codex/pool-rotation";
+import { clearPoolRotationState } from "../../src/oauth/pool-kernel";
 import { recordCodexModelDenialEvidence, resetCodexModelEntitlementCacheForTests } from "../../src/codex/model-entitlements";
 import { isNonReplayableResponse, markResponseNonReplayable } from "../../src/lib/upstream-retry";
 import { setAccountHealth } from "../../src/codex/routing/health-store";
@@ -1076,19 +1076,19 @@ test("spend-ledger ceiling stops account-rejection traversal before C when only 
   } finally { tightTracker.settle(undefined); }
 });
 
-test("the traversal deadline stops a later send", async () => {
+test.each(["a", "b"])("the traversal deadline stops a later send", async slow => {
   const originalNow = Date.now;
   const clock = spyOn(Date, "now").mockImplementation(() => originalNow());
   const harness = installHarness({ responseForSend(auth) {
-    if (auth === "Bearer access-a") return modelDenial();
-    if (auth === "Bearer access-b") {
+    if (auth === `Bearer access-${slow}`) {
       clock.mockImplementation(() => originalNow() + 31_000);
       return quotaDenial();
     }
+    if (auth === "Bearer access-a") return modelDenial();
   } });
   try {
     expect((await call()).status).toBe(429);
-    expect(harness.sends).toEqual(["Bearer access-a", "Bearer access-b"]);
+    expect(harness.sends).toEqual(slow === "a" ? ["Bearer access-a"] : ["Bearer access-a", "Bearer access-b"]);
   } finally { clock.mockRestore(); }
 });
 

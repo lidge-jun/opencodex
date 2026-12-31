@@ -8,12 +8,7 @@ export interface AdvisorWorkerRoute {
 
 const normalizeModelRef = (value: string): string => value.trim().toLowerCase();
 
-/**
- * Literal fallback when the worker provider is unavailable or router preview cannot resolve
- * the selector. A whole-string model id or a matching `provider/model` counts, trimmed and
- * case-insensitive. Runtime and native eligibility prefer the router's concrete destination,
- * including aliases; resolved combo and policy selectors never count as the worker.
- */
+/** Literal fallback for a worker without a provider or a selector the router cannot preview; resolved combo and policy selectors never count as the worker. */
 export function advisorModelMatchesWorker(ref: string, worker: AdvisorWorkerRoute): boolean {
   const advisor = normalizeModelRef(ref);
   const modelId = normalizeModelRef(worker.modelId);
@@ -25,11 +20,6 @@ export function advisorModelMatchesWorker(ref: string, worker: AdvisorWorkerRout
   return advisor.slice(0, slash) === provider && advisor.slice(slash + 1) === modelId;
 }
 
-/**
- * Select the primary, or a different fallback when the primary names the worker. Null means
- * neither can supply an independent consultation. Routing-aware callers supply their matcher;
- * settings-only callers retain the literal fallback without loading the router or Advisor runtime.
- */
 export function resolveEffectiveAdvisorModel(
   settings: Pick<OcxAdvisorConfig, "model" | "fallbackModel">,
   worker: AdvisorWorkerRoute,

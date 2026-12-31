@@ -2,7 +2,7 @@
 name = "ocx-core-wasm"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.90"
+rust-version = "1.95"
 license = "MIT"
 publish = false
 
@@ -15,13 +15,16 @@ name = "ocx-core-wasm-wasi"
 path = "src/bin/ocx_core_wasm_wasi.rs"
 
 [dependencies]
+# An unchanged upstream crate. native/BUILDING.md says how to update it.
+goat2-usage = { path = "../goat2/crates/goat2-usage" }
 ocx-protocol = { path = "../ocx-protocol" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 sha2 = "0.10"
 
 [dev-dependencies]
-serde_json = { version = "1", features = ["float_roundtrip", "raw_value"] }
+# float_roundtrip comes from the dependency above, so that the tests notice when it is gone.
+serde_json = { version = "1", features = ["raw_value"] }
 
 [profile.dev]
 # Tests inherit this profile. Avoid debug bundles and incremental state per worktree.

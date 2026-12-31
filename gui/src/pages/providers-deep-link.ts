@@ -1,16 +1,3 @@
-/**
- * `#providers?provider=<name>` opens that provider's settings tab. The plan preview links here
- * (protocol-deep-links.ts) so "which wire does this candidate receive" lands on the panel that
- * answers it. `#providers?provider=<name>&tab=accounts` (the header quota strip's chips) opens
- * the provider's Accounts tab instead, through the caller's `onAccounts`.
- * `&focus=account-mode` also names the Settings field to focus (#8501); an accounts link wins
- * over it, so the field is never focused behind the Accounts tab.
- *
- * The hash is the source of truth: it is read on mount and on every hashchange/popstate, so
- * Back/Forward re-apply it. A name that is not configured (yet) waits for the provider list and
- * is ignored if it never appears. Selecting another provider, or closing this one, drops the
- * query with a passive replace, so a refresh does not reopen a provider the user moved away from.
- */
 import { useEffect, useRef, useState } from "react";
 import { replaceHash } from "../hash-routing";
 import {
@@ -22,7 +9,7 @@ import {
   type ProviderDeepLinkTab,
 } from "../protocol-deep-links";
 
-export interface ProviderSettingsFocus {
+interface ProviderSettingsFocus {
   /** Increases each time a deep link asks for `provider`'s settings. */
   token: number;
   provider: string | null;
@@ -30,16 +17,6 @@ export interface ProviderSettingsFocus {
   field: ProviderDeepLinkFocus | null;
 }
 
-/**
- * `select` must be a state setter of the component calling this hook: a matching link is
- * applied while that component renders (React's "adjust state when a prop changes"), so the
- * provider and its Settings tab appear in the same paint.
- *
- * `onAccounts` has the same constraint: it may only write the caller's own state,
- * synchronously. It selects the provider and focuses its Accounts tab itself. The returned
- * settings focus stays zero for an accounts link, because ProviderDetails applies the settings
- * focus after the accounts focus and would otherwise win.
- */
 export function useProviderSettingsDeepLink(
   providerNames: readonly string[] | null,
   selected: string | null,

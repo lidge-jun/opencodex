@@ -53,14 +53,6 @@ async function isHtmlChallenge(response: Response): Promise<boolean> {
   return isCloudflareChallenge(response, await readResponsePrefix(response));
 }
 
-/**
- * Exchange a pairing code for a session on the selected target's plane.
- *
- * Separate module from the form that calls it so neither file mixes a component export with
- * a plain one. That mix is what `react-refresh/only-export-components` flags, and the two
- * have no reason to share a file: the transport is testable without React and the form
- * owns the pending handoff's validation and retry lifetime.
- */
 export async function submitConnectPairing(
   target: ApiTarget,
   grant: string,
@@ -70,13 +62,6 @@ export async function submitConnectPairing(
   signal?.throwIfAborted();
   const code = grant.trim();
   if (!PAIRING_CODE.test(code)) throw new PairingError("invalid-code");
-  // Resolved at CALL time, not as a default parameter.
-  //
-  // `installApiAuthFetch` replaces `window.fetch` with the wrapper that attaches plane
-  // credentials — including the machine-session headers a relayed exchange needs to reach
-  // the hub. A default of `fetch` binds whatever the global was when this module was
-  // evaluated, which on the relay path is the unwrapped original, so the request went out
-  // unauthenticated and the relay refused it.
   const send = fetchImpl ?? ((input, init) => window.fetch(input, init));
   // Capture authority before either response headers or body can yield to another login.
   const handoff = beginApiSessionHandoff(target.id);

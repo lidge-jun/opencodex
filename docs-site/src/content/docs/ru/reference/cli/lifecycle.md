@@ -448,6 +448,8 @@ identity-проверенную достижимость прокси OpenCodex.
 
 На Unix автоматическое исправление обновляет только частную обёртку: пути менеджера пакетов не перезаписываются, старые shim на месте не переносятся. На Windows после завершённого внешнего обновления, заменившего shim, следующая обычная команда `ocx` сохраняет новый стабильный launcher и восстанавливает shim. Меняющийся launcher остаётся нетронутым до повторной попытки. `ocx status`, `ocx doctor`, `ocx codex-shim status`, `ocx system codex-cli-update check` и некорректные вызовы его зарезервированного пространства не запускают это исправление. Ошибки приводят к предупреждению без изменения кода завершения запрошенной команды. Ручной вариант: `ocx codex-shim install`. Отключение: `codexShimAutoRestore: false` или `OPENCODEX_CODEX_SHIM_AUTO_RESTORE=0` для процесса.
 
+Если пакетный файл Windows останавливается после `call codex.cmd`, выполните `ocx codex-shim install` в отдельном окне командной строки. Команда заменит проблемную обёртку ревизии 1 и сохранит исходную программу запуска. Автоматическое восстановление дождётся запуска команды вне этой обёртки.
+
 | Подкоманда | Действие |
 | --- | --- |
 | `install` | Установить shim (или починить, если он устарел). |
@@ -538,7 +540,7 @@ ocx update --tag preview
 
 ## Жизненный цикл клиента Remote Hub
 
-Используйте `ocx connect <url> --pairing-code-stdin`, `ocx connect status`, `ocx sync` и `ocx connect rotate --pairing-code-stdin`. `ocx disconnect` офлайн восстанавливает локальное состояние, но не отзывает ключ hub. Пока подключение активно, `ocx connect revoke --admin-token-stdin` отзывает сохранённый `apiKeyId`; после отключения используйте **Подключение → API-ключи** на hub. Секреты передаются только через stdin, не argv.
+Используйте `ocx connect <url> --pairing-code-stdin`, `ocx connect status`, `ocx sync` и `ocx connect rotate --pairing-code-stdin`. `ocx disconnect` офлайн восстанавливает локальное состояние, но не отзывает ключ hub. Пока подключение активно, `ocx connect revoke --admin-token-stdin` отзывает сохранённый `apiKeyId`; после отключения используйте **Маршрут → API-ключи** на hub. Секреты передаются только через stdin, не argv.
 
 ## Обёртка команды Claude Code (Linux и macOS)
 

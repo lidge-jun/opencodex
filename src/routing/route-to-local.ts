@@ -28,21 +28,7 @@ export function readHomeRouteToStatus(config: OcxConfig, version: string): Route
 /** What a full Home sync tells the person when it leaves Aside alone. */
 export const HOME_ASIDE_UNRESOLVED_MESSAGE = "Aside was left unchanged on this Home: its existing Aside profiles have no stable userIds in Aside's accounts.json, so route intent cannot name them. Repair the manifest, or decide Aside for the Home with ocx route to aside on|off --device home.";
 
-/**
- * `onlyClient` is the client a single Home write decides: only that client is materialized on the
- * Home. For a native client the decision (`onlyIntent`, else the default Children inherit) is
- * written through the Home's native switch. A sync passes none and never writes a Home native
- * switch: each native client is refreshed to match the switch as it is.
- *
- * A full sync on a Home whose existing Aside ownership cannot be named by stable userIds, and that
- * has no saved Aside decision, leaves Aside exactly as it is and applies every other client, calling
- * `onAsideUnresolved`. A Home upgraded with such profiles therefore keeps a working `ocx sync`;
- * only a write that decides Aside still refuses until the person resolves it.
- *
- * `homeAsideDecision` is the one exception: an explicit `--device home` Aside write is the Home's
- * own decision, so it is applied without deriving the Children's Aside default, which stays absent.
- * The saved `devices.home.aside` entry is what a later full sync reads, so it keeps the decision.
- */
+/** `onlyClient` is the client a single Home write decides: only that client is materialized on the Home. */
 export async function syncHomeRouteTo(config: OcxConfig, version: string, overwriteConflict = false, overwriteClient?: RouteClientId, commit?: () => void,
   deps: { loadModels?: typeof import("../server/management/model-rows").loadExportModels; materialize?: typeof import("../client/route-intent-apply").materializeLocalRouteIntent;
     onlyClient?: RouteClientId; onlyIntent?: () => RouteClientIntent | undefined; onAsideUnresolved?: (message: string) => void;
@@ -54,10 +40,8 @@ export async function syncHomeRouteTo(config: OcxConfig, version: string, overwr
     // that default (or a full sync reading it) does.
     const leaveAside = deps.homeAsideDecision === true || deps.onlyClient === undefined || deps.onlyClient !== "aside";
     let asideUnresolved = false;
-    // The Home's own apply is Home-only: it captures the Children's native defaults only once the
-    // Home has a link. A default write's commit above has already captured them. Without a link it
-    // saves no defaults, and only drops a legacy devices.home native entry if one is there.
-    // A saved Home Aside entry means this apply must not derive the Children's Aside default at all.
+    // The Home's own apply is Home-only: it captures the Children's native defaults only once the Home
+    // has a link.
     const homeAsideSaved = readRouteIntentState().devices.home?.aside !== undefined;
     try {
       if (homeAsideSaved) captureHomeRouteDefaults(undefined, { whenLinked: true });

@@ -84,8 +84,17 @@ export function inspectUpdateSyncMutex(home) {
     try { lstatSync(lock); } catch (error) {
       return error?.code === "ENOENT" ? "free" : "unknown";
     }
-    return holderKind(inspectOwnershipMutationLease(paths(home), { processImage: () => null, lockPath: lock }));
+    const holder = inspectOwnershipMutationLease(paths(home), { processImage: () => null, lockPath: lock });
+    return holder?.record === "complete" && holder.alive === false ? "free" : holderKind(holder);
   } catch { return "unknown"; }
+}
+
+/** How long a live updater has held the mutex, or null when none does. */
+export function updateMutexAgeMs(home) {
+  try {
+    const holder = inspectOwnershipMutationLease(paths(home), { processImage: () => null, lockPath: mutexPath(home) });
+    return holder?.alive === true && holder.record === "complete" && holder.holderKind === "update" ? holder.ageMs : null;
+  } catch { return null; }
 }
 
 /** A delegated child may reuse only its live parent's sync lease. */
@@ -95,6 +104,17 @@ export function parentHoldsSyncMutex(home, claimedPid = process.env.OCX_SYNC_MUT
     const holder = inspectOwnershipMutationLease(paths(home), { processImage: () => null, lockPath: mutexPath(home) });
     return holder?.alive === true && holder.record === "complete" && holder.holderKind === "sync" && String(holder.pid) === claimedPid && holder.delegatePid === process.pid;
   } catch { return false; }
+}
+
+/** A start/stop child may bypass the launcher fence only when its parent owns the update lease. */
+export function parentOwnsUpdateMutex(home, claimedPid) {
+  try {
+    const pid = Number(claimedPid);
+    const holder = inspectOwnershipMutationLease(paths(home), { lockPath: mutexPath(home), processImage: () => null });
+    return holder?.record === "complete" && holder.holderKind === "update"
+      && holder.pid === pid && holder.holderAlive === true;
+  }
+  catch { return false; }
 }
 
 /** Shared wire format for launcher and Bun sync admission refusals. */

@@ -1,12 +1,6 @@
-/**
- * What one path does to each request feature, as declared by the server's plan.
- *
- * The disposition is always spelled out as text; colour only repeats it. These are declared
- * claims about the translators, not Lab evidence, so nothing here reads as "verified".
- */
 import type { FeatureDisposition, ProtocolFeature } from "../../../../src/protocols/features";
 import type { ProtocolFeatureEffectV1 } from "../../../../src/protocols/dto";
-import { useT, type TKey } from "../../i18n/shared";
+import { useT, type TKey } from "../../i18n/translation-context";
 
 const DISPOSITION_KEYS: Record<FeatureDisposition, TKey> = {
   passthrough: "api.plan.disposition.passthrough",

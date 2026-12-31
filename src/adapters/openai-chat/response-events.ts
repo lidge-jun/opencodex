@@ -76,7 +76,7 @@ export function splitChatContentEvents(content: unknown, provider: OcxProviderCo
   }
 }
 
-export interface ReasoningDetailSegment {
+interface ReasoningDetailSegment {
   key: string;
   text: string;
 }
@@ -84,11 +84,7 @@ export interface ReasoningDetailSegment {
 const MAX_REASONING_DETAIL_KEY_BYTES = 1024;
 const MAX_REASONING_DETAIL_SEGMENTS = 1024;
 
-/**
- * Structured `reasoning_details` array (MiniMax M-series with `reasoning_split`).
- * Each segment's key scopes cumulative-snapshot tracking: upstream repeats the
- * full text-so-far under a stable `id`/`index` instead of sending increments.
- */
+/** Structured `reasoning_details` array (MiniMax M-series with `reasoning_split`). */
 export function reasoningDetailSegmentsFrom(record: Record<string, unknown>): ReasoningDetailSegment[] {
   const raw = record.reasoning_details;
   if (!Array.isArray(raw)) return [];
@@ -97,11 +93,7 @@ export function reasoningDetailSegmentsFrom(record: Record<string, unknown>): Re
     const item: unknown = raw[i];
     if (!isRecord(item)) continue;
     if (typeof item.text !== "string" || item.text.length === 0) continue;
-    // Parsing retains nothing, so it rejects nothing. The non-streaming
-    // parseResponse path shares this function and reads only `text`; failing a
-    // whole valid response there because an opaque upstream id is long would be
-    // a new rejection unrelated to the retention bound. The key cap lives with
-    // the map that holds the key; see the tracker below.
+    // Parsing retains nothing, so it rejects nothing.
     const key = typeof item.id === "string" && item.id.length > 0
       ? `id:${item.id}`
       : typeof item.index === "number"
@@ -112,14 +104,7 @@ export function reasoningDetailSegmentsFrom(record: Record<string, unknown>): Re
   return segments;
 }
 
-/**
- * Per-stream cumulative-snapshot store for structured `reasoning_details`. Each stream chunk
- * repeats a detail's full text-so-far, so deltas are derived by prefix-diffing per segment key;
- * a piece that does not extend the previous snapshot is appended whole, which keeps incremental
- * senders parseable on the same path. Retained key+text bytes are charged to the translator
- * budget under the `reasoning` kind, and both the key length and the segment count are capped
- * here, where the map actually retains them, so a hostile upstream cannot grow it without bound.
- */
+/** Per-stream cumulative-snapshot store for structured `reasoning_details`. */
 export function createReasoningDetailSnapshotTracker(budget: TranslatorBudget): {
   ingest(segment: ReasoningDetailSegment): string | null;
   release(): void;
@@ -183,10 +168,8 @@ export function invalidToolCallsEvent(
   usage?: OcxUsage,
   diagnosticOverride?: InvalidToolCallDiagnostic,
 ): Extract<AdapterEvent, { type: "error" }> {
-  // The streamed accumulator knows things a rescan cannot: which field on which pending call
-  // was actually rejected. Without the override, a stream carrying accepted padding on call 0
-  // and a real defect on call 1 blames call 0, because the stateless scan stops at the first
-  // structurally odd value it sees.
+  // The streamed accumulator knows things a rescan cannot: which field on which pending call was actually
+  // rejected.
   const diagnostic = diagnosticOverride ?? diagnoseInvalidToolCalls(rawToolCalls, mode);
   const detail = diagnostic
     ? ` (${diagnostic.reason}${diagnostic.callIndex !== undefined ? `; callIndex=${diagnostic.callIndex}` : ""}; valueType=${diagnostic.valueType})`
@@ -200,21 +183,7 @@ export function invalidToolCallsEvent(
   };
 }
 
-/**
- * A streamed tool call is only dispatchable once the upstream has named the function.
- *
- * The OpenAI streaming convention puts `function.name` in the first chunk for a tool-call
- * index and leaves later chunks carrying only `arguments` deltas, so a stream that never
- * sends a name is non-conforming for every provider rather than quirky for one. The
- * reference implementations accumulate such a call with an empty name and let the caller
- * fail; we sit at the boundary where it would become a Codex tool-call contract event, so
- * the equivalent is to refuse to emit it.
- *
- * Failing closed rather than dropping is deliberate, and matches #1325: a claimed tool call
- * that silently disappears can leave the matching result orphaned on the next turn. Naming
- * it ourselves is worse still — the id is synthesizable because it is an opaque correlation
- * handle, but a function name is a guess at intent.
- */
+/** A streamed tool call is only dispatchable once the upstream has named the function. */
 export function unnamedToolCallEvent(usage?: OcxUsage): Extract<AdapterEvent, { type: "error" }> {
   return {
     type: "error",
@@ -240,8 +209,7 @@ function chatDetailOrAlias(chat: unknown, alias: unknown): number | undefined {
 
 /**
  * Some Chat Completions gateways report usage with Responses field names (`input_tokens`,
- * `output_tokens`, and their `*_details`), which used to record zero tokens (#9306). The
- * standard Chat field wins whenever it carries a number, so a reported zero is kept.
+ * `output_tokens`, and their `*_details`), which used to record zero tokens.
  */
 export function usageFromOpenAIChat(usage: Record<string, unknown> | undefined): OcxUsage | undefined {
   if (!usage) return undefined;

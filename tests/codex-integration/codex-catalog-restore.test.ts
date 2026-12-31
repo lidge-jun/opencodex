@@ -106,7 +106,7 @@ describe("Codex catalog restore", () => {
       mkdirSync(client);
       writeFileSync(join(client, "opencodex-catalog.json"), restarted.stdout);
       const synced = runScript(client, opencodexHome, `
-        import { invalidateCodexModelsCache } from "./src/codex/catalog/sync";
+        import { invalidateCodexModelsCache } from "./src/codex/catalog/retained-sync";
         invalidateCodexModelsCache({ allowWhenDesiredDisabled: true });
       `);
       expect(synced.status).toBe(0);
@@ -682,6 +682,8 @@ describe("Codex catalog restore", () => {
           const skipped = await restoreNativeCodexAsync({ revalidateDesiredState: true });
           if (!skipped.success || !skipped.retainedCodexProviderTable?.followUp || !skipped.artifacts.config.changed || skipped.artifacts.catalog.state !== "skipped"
               || !saved.equals(readFileSync(target)) || !readFileSync(JOURNAL_PATH).length) throw Error(JSON.stringify(skipped));
+          const recovering = require("./src/codex/change-record").codexRecoveryReason();
+          if (recovering !== null) throw Error("a restore that went through is reported: " + recovering);
         } finally { setBeforeCoordinatorCommitForTests(undefined); saveConfig(disabled); }
       }
       writeFileSync(target, "{");

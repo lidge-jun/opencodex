@@ -84,7 +84,7 @@ describe("unattended native and file client admission", () => {
     expect(await syncEnabledClientIntegrations(12345, config, deps(fetch), unattended)).toEqual([]);
     expect(fetch).not.toHaveBeenCalled(); expect(writer).not.toHaveBeenCalled();
     const args = refresh.mock.calls[0]!;
-    expect(args[1]).toEqual(["mcode", "pi", "aside", "raycast", "omo", "commandcode", "dsh", "droid", "opencode", "kilo", "qoder", "qoder-cn", "workbuddy", "workbuddy-ai", "hermes", "t3code", "github-copilot-app", "github-copilot"]);
+    expect(args[1]).toEqual(["mcode", "pi", "aside", "raycast", "omo", "commandcode", "dsh", "droid", "opencode", "kilo", "qoder", "qoder-cn", "workbuddy", "workbuddy-ai", "hermes", "t3code", "github-copilot-app", "github-copilot", "gemini-cli"]);
     expect(args[2]?.refreshOnly).toBe(true); expect(args[2]?.admit?.()).toBe(true);
     config.runtimeRole = "hub"; persist(); expect(args[2]?.admit?.()).toBe(false);
     config.unauthenticatedLoopbackListener = { enabled: true, port: 12346 }; persist();
@@ -190,7 +190,6 @@ describe("Desktop refresh-only retains ownership and selected bytes", () => {
       persist(); const before = snapshot();
       const results = await syncEnabledClientIntegrations(12345, config, deps(), unattended);
       expect(results.find(row => row.client === "claude-desktop")).toBeUndefined(); expect(snapshot()).toEqual(before);
-      // Invoke the writer too: the cheap fan-out gate alone must not be the ownership boundary.
       const result = writeDesktop3pConfig(12345, [], models, "fixture-key", "static", config.claudeCode?.desktopProfile,
         undefined, { lockPath: join(root, "locks", "desktop.sqlite") },
         { appliedFingerprint: config.claudeCode?.desktopProfile?.appliedFingerprint ?? "", admit: () => current && config.runtimeRole !== "hub" });

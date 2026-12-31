@@ -29,7 +29,7 @@ const NON_STORE_GROUPS: Record<string, readonly string[]> = {
     "pending.jsonl", // usage-segments/*.pending.jsonl
   ],
   "temporary file renamed over a registered store": [".purge-*-*.jsonl"],
-  "owner record inside a lock directory, removed with the lock": ["owner.json", "v*-*-*-*.json"],
+  "owner record inside a lock directory, removed with the lock": ["owner.json", "claim.json", "v*-*-*-*.json"],
   "path in an admission snapshot that no code writes": ["*.ocx-backup.json"],
   "private file of one running session or command, removed when it ends": [
     "catalog.json", "client-tools.json", "result.json",
@@ -49,6 +49,7 @@ const NON_STORE_GROUPS: Record<string, readonly string[]> = {
     "data.db", "gateway-models.json", "kilo.json", "lazycodex-install.json", "marketplace.json", "mcp-approvals.json", "mcp.json",
     "openclaw.json", "opencode.json", "orca-data.json", "picker.json", "plugin.json", "product.json",
     "provider_config.json", "providers.json", "setting.json", "settings.local.json", "state.db",
+    "system-defaults.json",
   ],
   "database or cache owned by Codex": ["history.jsonl", "logs_2.sqlite", "models_cache.json", "state.sqlite", "state_5.sqlite"],
   "credential store of another program, read or imported": [
@@ -97,6 +98,13 @@ function isDynamic(name: string): boolean {
   return !/[A-Za-z0-9]/.test(name.replace(/\.(?:jsonl|json|sqlite3?|db)$/, ""));
 }
 
+/**
+ * Sound pre-filter: a source without `.(json|sqlite|db)` or any JS escape that can spell one of
+ * its characters (identity escapes of `. d e i j l o q s`, hex/unicode/octal escapes, or a line
+ * continuation) cannot emit a `FILENAME` match after string-literal unescaping.
+ */
+const POTENTIAL_DATA_EXTENSION = /(?:\.|\\.)(?:json|sqlite|db)|\\(?:[\r\n\u2028\u2029]|[deijloqsux0-7.])/i;
+
 export function checkStateRegistry(
   root: string,
   stores: readonly { filename: string }[] = STATE_STORE_FORMATS,
@@ -109,7 +117,9 @@ export function checkStateRegistry(
     const path = found.replaceAll("\\", "/");
     if (path === REGISTRY_SOURCE) continue;
     files += 1;
-    for (const { text, line } of stringLiterals(readFileSync(join(root, found), "utf8"))) {
+    const source = readFileSync(join(root, found), "utf8");
+    if (!POTENTIAL_DATA_EXTENSION.test(source)) continue;
+    for (const { text, line } of stringLiterals(source)) {
       for (const name of filenamesIn(text)) {
         const place = `${path}:${line}`;
         if (isDynamic(name)) dynamic.push(place);

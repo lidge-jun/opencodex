@@ -8,9 +8,11 @@ import { computeEntryCost } from "../../src/usage/entry-cost";
 import { USAGE_LEDGER_MAX_ROW_BYTES } from "../../src/usage/ledger-layout";
 import { appendUsageEntry, readUsageEntries, resetUsageReadCacheForTests, usageLogPath, type PersistedUsageAttempt, type PersistedUsageEntry } from "../../src/usage/log";
 import { normalizeUsageEntryForTest } from "../../src/usage/log-normalize";
-import { createUsageSummaryAccumulator, summarizeUsage, usageAttributions } from "../../src/usage/summary";
+import { createUsageSummaryAccumulator, usageAttributions } from "../../src/usage/summary";
+import { summarizeUsage } from "../helpers/usage-summary";
 import { requestLogEntryFromPersistedUsage } from "../../src/server/request-log";
-import { costResult, requestLogDto } from "../../src/server/management/shared";
+import { costResult } from "../../src/server/management/request-log-metrics";
+import { requestLogDto } from "../../src/server/management/request-log-dto";
 import { createJevStatsAccumulator, normalizePersistedJevDecision } from "../../src/usage/jev-stats";
 import { aggregateTelemetryEntriesForDay } from "../../src/telemetry/aggregate";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
@@ -81,7 +83,6 @@ test("dropped attempts are counted, and every total stays that of the full reque
   const sends = (legs: readonly PersistedUsageAttempt[]) => legs.reduce((sum, leg) => sum + leg.sendCount, 0);
   expect(sends(row.attempts!) + row.droppedAttempts!.reduce((sum, group) => sum + group.sends, 0)).toBe(sends(attempts));
   expect(row.droppedAttempts!.some(group => group.costUnknown)).toBe(false);
-  // Every paid attempt and the newest of each target are still there.
   expect(row.attempts!.filter(leg => leg.usage).map(leg => leg.ordinal)).toEqual([1, 9_002, 9_004]);
   expect(new Set(row.attempts!.map(leg => `${leg.provider}/${leg.model}`)).size).toBe(3);
 

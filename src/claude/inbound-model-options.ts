@@ -62,14 +62,8 @@ export function effortForThinkingBudget(budget: number): string {
   return "high";
 }
 
-/**
- * Adaptive-thinking wire (devlog 080): Claude Code /effort sends
- * `thinking:{type:"adaptive"}` + `output_config:{effort:"..."}` (verified by local
- * capture of claude 2.1.207 and CLIProxyAPI#1540). Forward the level verbatim when it
- * is a known Responses effort; unknown strings are dropped so downstream defaults win.
- * `persistent` reaches here only through the generated-agent effort directive; the route's
- * Persistent capability decides its wire value downstream.
- */
+// Forward the level verbatim when it is a known Responses effort; unknown strings are dropped so
+// downstream defaults win.
 const OUTPUT_CONFIG_EFFORTS = new Set(["minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"]);
 export function effortFromOutputConfig(outputConfig: unknown): string | undefined {
   if (!isRec(outputConfig)) return undefined;

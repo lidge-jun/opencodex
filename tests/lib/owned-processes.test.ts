@@ -1,22 +1,31 @@
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { EventEmitter } from "node:events";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { acquireSpendLedgerServerLifecycle } from "../../src/server/index/spend-ledger-lifecycle";
 import { SpendLedgerOwnerError } from "../../src/lib/spend-ledger-owner";
-import { observeOwnedTunnel, serverTracksChildren, spawnOwnedProcess } from "../../src/runtime/owned-processes";
+import { createChildShutdownHooks, observeOwnedTunnel, serverTracksChildren, spawnOwnedProcess } from "../../src/runtime/owned-processes";
 import { createLinkSupervisor } from "../../src/link/supervisor";
 import { startIdentityOf } from "../../src/lib/process-holder.mjs";
 import * as processHolder from "../../src/lib/process-holder.mjs";
 import { helperPath } from "../helpers/repo-root";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
-import { COLD_SPAWN_BUDGET_MS, INTERNAL_DEADLINE_MS } from "../helpers/test-budget";
+import { COLD_SPAWN_BUDGET_MS, INTERNAL_DEADLINE_MS, SERVER_BUDGET_MS } from "../helpers/test-budget";
 
-const names = ["acp", "agy", "cursor", "step", "ssh1", "ssh2"];
+/** A proxy start takes about four seconds of CPU time, and a shared runner can withhold most of the CPU. */
+const startBudget = (starts: number) => Math.max(COLD_SPAWN_BUDGET_MS, starts * SERVER_BUDGET_MS + INTERNAL_DEADLINE_MS);
+
+const onWindows = process.platform === "win32";
+const detached = onWindows ? ["detached-ssh", "detached-cli", "detached-acp"] : [];
+const names = ["acp", "agy", "cursor", "step", "ssh1", "ssh2", ...detached];
+/** The children a killed server leaves behind. Windows ends every child that is not detached together with it. */
+const survivors = onWindows ? detached : names;
 let home: string;
 const servers: ReturnType<typeof Bun.spawn>[] = [];
 const children = new Map<number, string>();
+const survivorPids: number[] = [];
 let previousHome: string | undefined;
 beforeEach(() => {
   previousHome = process.env.OPENCODEX_HOME;
@@ -28,10 +37,17 @@ afterEach(async () => {
     if (server.exitCode === null && server.signalCode === null) server.kill("SIGKILL");
     await server.exited;
   }
+  // A server that failed before it was ready can still have registered children. Zero and negative PIDs name groups.
+  try {
+    for (const { pid, startId } of read().children) {
+      if (Number.isSafeInteger(pid) && pid > 1 && typeof startId === "string" && startId && !children.has(pid)) children.set(pid, startId);
+    }
+  } catch { /* no registry, or a test damaged it after its children were collected */ }
   for (const [pid, id] of children) {
     if (startIdentityOf(pid) === id) try { process.kill(pid, "SIGKILL"); } catch { /* already gone */ }
   }
   children.clear();
+  survivorPids.length = 0;
   if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
   else process.env.OPENCODEX_HOME = previousHome;
   removeTreeWithRetry(home);
@@ -45,7 +61,7 @@ async function start(mode: "spawn" | "restart" | "contend" | "disabled") {
   });
   servers.push(child);
   const stderr = new Response(child.stderr).text();
-  const deadline = Date.now() + INTERNAL_DEADLINE_MS;
+  const deadline = Date.now() + SERVER_BUDGET_MS;
   while (!existsSync(marker)) {
     if (child.exitCode !== null || child.signalCode !== null) {
       const message = await stderr;
@@ -62,12 +78,25 @@ async function start(mode: "spawn" | "restart" | "contend" | "disabled") {
       const id = startIdentityOf(pid);
       if (!id) throw new Error("no OS child identity for " + name);
       children.set(pid, id);
+      if (survivors.includes(name)) survivorPids.push(pid);
     }
     expect(children.size).toBe(names.length);
   }
   return child;
 }
 const alive = () => [...children].filter(([pid, id]) => startIdentityOf(pid) === id).map(([pid]) => pid);
+/** Kill the server without any shutdown. Check exactly which children it leaves running, and that it keeps all their records. */
+async function crash(holder: ReturnType<typeof Bun.spawn>): Promise<void> {
+  const recorded = readFileSync(registry(), "utf8");
+  expect(read().children).toHaveLength(names.length);
+  holder.kill("SIGKILL");
+  await holder.exited;
+  const deadline = Date.now() + INTERNAL_DEADLINE_MS;
+  while (onWindows && alive().length > survivors.length && Date.now() < deadline) await Bun.sleep(10);
+  expect(survivorPids).toHaveLength(survivors.length);
+  expect(alive()).toEqual(survivorPids);
+  expect(readFileSync(registry(), "utf8")).toBe(recorded);
+}
 const registry = () => join(home, "owned-processes.json");
 const read = () => JSON.parse(readFileSync(registry(), "utf8")) as { children: Array<{pid: number; startId: string}> };
 
@@ -75,17 +104,15 @@ test("a refused proxy cannot reap live children and a post-SIGKILL restart reaps
   const holder = await start("spawn");
   await start("contend");
   expect(alive()).toHaveLength(names.length);
-  holder.kill("SIGKILL");
-  await holder.exited;
-  expect(alive()).toHaveLength(names.length);
+  await crash(holder);
   const disabled = await start("disabled");
-  expect(alive()).toHaveLength(names.length);
+  expect(alive()).toEqual(survivorPids);
   disabled.kill("SIGKILL");
   await disabled.exited;
   await start("restart");
   expect(alive()).toEqual([]);
   expect(read().children).toEqual([]);
-}, COLD_SPAWN_BUDGET_MS);
+}, startBudget(4));
 
 test("a live unrelated PID with a mismatched startId survives recovery", async () => {
   const holder = await start("spawn");
@@ -98,8 +125,7 @@ test("a live unrelated PID with a mismatched startId survives recovery", async (
   for (const id of ["lnk_0123456789abcdef", "lnk_1123456789abcdef"]) {
     expect(existsSync(join(home, "link", id + ".pid"))).toBe(false);
   }
-  holder.kill("SIGKILL");
-  await holder.exited;
+  await crash(holder);
   const other = Bun.spawn([process.execPath, "-e", "setTimeout(() => {}, 90000)"]);
   servers.push(other);
   const startId = startIdentityOf(other.pid)!;
@@ -110,18 +136,17 @@ test("a live unrelated PID with a mismatched startId survives recovery", async (
   expect(startIdentityOf(other.pid)).toBe(startId);
   expect(other.signalCode).toBeNull();
   expect(alive()).toEqual([]);
-}, COLD_SPAWN_BUDGET_MS);
+}, startBudget(2));
 
 test("a refused spend lock cannot sweep and a corrupt registry prevents managed launches", async () => {
   const holder = await start("spawn");
-  holder.kill("SIGKILL");
-  await holder.exited;
+  await crash(holder);
   const original = readFileSync(registry(), "utf8");
   const lock = new Database(join(home, "spend-ledger-owner.sqlite"));
   lock.exec("BEGIN IMMEDIATE");
   try {
     expect(() => acquireSpendLedgerServerLifecycle(home)).toThrow(SpendLedgerOwnerError);
-    expect(alive()).toHaveLength(names.length);
+    expect(alive()).toEqual(survivorPids);
     expect(readFileSync(registry(), "utf8")).toBe(original);
     expect(serverTracksChildren()).toBe(false);
   } finally { lock.close(); }
@@ -131,11 +156,11 @@ test("a refused spend lock cannot sweep and a corrupt registry prevents managed 
     let launched = false;
     expect(() => spawnOwnedProcess("cli", () => { launched = true; throw new Error("launched"); })).toThrow("unconfirmed");
     expect(launched).toBe(false);
-    expect(alive()).toHaveLength(names.length);
+    expect(alive()).toEqual(survivorPids);
     expect(readFileSync(registry(), "utf8")).toBe("broken");
   } finally { await lifecycle.releaseAfterFailedStart(); }
   expect(serverTracksChildren()).toBe(false);
-}, COLD_SPAWN_BUDGET_MS);
+}, startBudget(1));
 
 test("replacement during registration kills the new handle and blocks further launches", async () => {
   const lifecycle = acquireSpendLedgerServerLifecycle(home);
@@ -210,13 +235,12 @@ test("no lock or disabled recovery leaves legacy SSH records and processes untou
 
 test("replacing a registry between observation and signal protects its live target", async () => {
   const holder = await start("spawn");
-  holder.kill("SIGKILL");
-  await holder.exited;
+  await crash(holder);
   const replacement = '{"schema":1,"children":[]}';
   const kill = process.kill.bind(process);
   let replaced = false;
   const observation = spyOn(process, "kill").mockImplementation((pid, signal) => {
-    if (!replaced && signal === 0 && children.has(pid)) {
+    if (!replaced && signal === 0 && survivorPids.includes(pid)) {
       writeFileSync(registry(), replacement);
       replaced = true;
     }
@@ -227,16 +251,15 @@ test("replacing a registry between observation and signal protects its live targ
     try {
       expect(replaced).toBe(true);
       expect(readFileSync(registry(), "utf8")).toBe(replacement);
-      expect(alive()).toHaveLength(names.length);
+      expect(alive()).toEqual(survivorPids);
       expect(() => spawnOwnedProcess("ssh", () => { throw new Error("launched"); })).toThrow("unconfirmed");
     } finally { lifecycle.release(); }
   } finally { observation.mockRestore(); }
-}, COLD_SPAWN_BUDGET_MS);
+}, startBudget(1));
 
 test("a lock-unsupported home records a real managed child privately and leaves other owners untouched", async () => {
   const holder = await start("spawn");
-  holder.kill("SIGKILL");
-  await holder.exited;
+  await crash(holder);
   const previous = readFileSync(registry(), "utf8");
   const exec = Database.prototype.exec;
   const unsupported = spyOn(Database.prototype, "exec").mockImplementation(function (this: Database, sql: string, ...args: never[]) {
@@ -256,15 +279,15 @@ test("a lock-unsupported home records a real managed child privately and leaves 
       }]);
       expect(readFileSync(registry(), "utf8")).toBe(previous);
       expect(observeOwnedTunnel(home, "owned-test")).toEqual({ state: "running", pid: child.pid });
-      expect(alive()).toHaveLength(names.length);
+      expect(alive()).toEqual(survivorPids);
       child.kill("SIGKILL");
       await child.exited;
       expect(existsSync(path)).toBe(false);
-      expect(alive()).toHaveLength(names.length);
+      expect(alive()).toEqual(survivorPids);
       expect(readFileSync(registry(), "utf8")).toBe(previous);
     } finally { lifecycle.release(); }
   } finally { unsupported.mockRestore(); }
-}, COLD_SPAWN_BUDGET_MS);
+}, startBudget(1));
 
 for (const descriptor of ["missing", "replaced"]) {
   test(`doctor finds a surviving private tunnel with a ${descriptor} lease descriptor`, async () => {
@@ -325,4 +348,17 @@ test("an unreadable live child identity still kills the handle and suspends laun
     expect(child.signalCode !== null || child.exitCode !== 0).toBe(true);
     expect(() => spawnOwnedProcess("ssh", () => { throw new Error("launched"); })).toThrow("unconfirmed");
   } finally { unreadable.mockRestore(); lifecycle.release(); }
+});
+
+test("the exit hook signals only children that have not exited", () => {
+  const killed: number[] = [];
+  const hooks = createChildShutdownHooks(pid => { killed.push(pid); });
+  const child = (pid: number, exitCode: number | null = null, signalCode: NodeJS.Signals | null = null) =>
+    Object.assign(new EventEmitter(), { pid, exitCode, signalCode });
+  const reported = child(101);
+  // 102 and 103 have exited, but their "exit" listeners have not run yet.
+  for (const tracked of [reported, child(102, 0), child(103, null, "SIGKILL"), child(104)]) hooks.track(tracked);
+  reported.emit("exit");
+  hooks.killAll();
+  expect(killed).toEqual([104]);
 });

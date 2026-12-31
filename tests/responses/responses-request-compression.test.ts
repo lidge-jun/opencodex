@@ -7,7 +7,8 @@ import { applyProxyEnvWith } from "../../src/config/proxy-env";
 import { setLiveStateStoreConfig } from "../../src/lib/state-store-registrations";
 import { OutboundCredentialRegistry, setOutboundCredentialRegistryForTests } from "../../src/lib/outbound-credential-registry";
 import { registerUpstreamRewriter, resetUpstreamRewritersForTests } from "../../src/plugins/upstream-hooks";
-import { physicalSendGuardInit, physicalSendObserverInit, providerFetch, sendWithConnectionPolicy } from "../../src/server/responses/fetch-helpers";
+import { physicalSendGuardInit, physicalSendObserverInit, sendWithConnectionPolicy } from "../../src/server/responses/http-send";
+import { providerFetch } from "../../src/server/responses/provider-fetch";
 import { readAttemptWire } from "../../src/server/responses/attempt-wire-marks";
 import {
   bindUpstreamRequestCompressionConfig,
@@ -357,7 +358,6 @@ describe("final HTTP send compression", () => {
     expect(sentHeaders(capture.calls[1]!.init).has("content-length")).toBe(false);
     expect(decode("gzip", capture.calls[1]!.init?.body)).toBe(above);
 
-    // Both hosts and both paths, and gzip even when the ChatGPT opt-in is zstd (NanoGPT rejects zstd).
     bind("zstd");
     for (const host of ["nano-gpt.com", "api.nano-gpt.com"]) {
       for (const path of ["chat/completions", "responses"]) {

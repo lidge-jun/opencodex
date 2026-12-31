@@ -4,21 +4,17 @@ import { resolveCodexHomeDir } from "./home";
 import { parseTomlDocument } from "./project-config-warnings";
 import { redactUserPath } from "../lib/redact";
 
-/**
- * Keys that are valid in model catalog data but not at the top level of the
- * user config. Codex rejects them when strict config parsing is enabled.
- */
 const LEGACY_KEYS = ["persistent_instructions"] as const;
 
-export type LegacyCodexConfigKey = (typeof LEGACY_KEYS)[number];
+type LegacyCodexConfigKey = (typeof LEGACY_KEYS)[number];
 
-export interface LegacyCodexConfigKeyDiagnostic {
+interface LegacyCodexConfigKeyDiagnostic {
   readonly path: string;
   readonly code: LegacyCodexConfigKey;
   readonly detail: string;
 }
 
-export type LegacyCodexConfigKeyDiagnosticsResult =
+type LegacyCodexConfigKeyDiagnosticsResult =
   | { readonly status: "available"; readonly path: string; readonly diagnostics: readonly LegacyCodexConfigKeyDiagnostic[] }
   | { readonly status: "unavailable"; readonly path: string; readonly reason: "read_failed" | "not_a_file" };
 

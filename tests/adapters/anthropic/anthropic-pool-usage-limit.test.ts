@@ -1,10 +1,3 @@
-/**
- * #6991: a pool whose every held account is out on spent quota answers a usage limit, which the
- * Codex client stops on and renders with its reset time. Codex retries `rate_limit_exceeded`
- * through its whole budget and ends on "exceeded retry limit, last status: 429", so that answer is
- * kept only where a retry can succeed: a transient throttle, an entitlement refusal, a family
- * revalidation in flight, or a combo child whose combo owns the next hop.
- */
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { acquireOwnedSpendHome } from "../../helpers/owned-spend-home";
 import { mkdtempSync } from "node:fs";
@@ -468,7 +461,6 @@ test.each([["5h", "five_hour"], ["7d", "seven_day"]] as const)("translated Messa
     expect(headers, phase).toEqual({ [`${LIMIT}-status`]: "rejected", [`${LIMIT}-representative-claim`]: claim, [`${LIMIT}-reset`]: expect.any(String) });
     expect(Number(headers[`${LIMIT}-reset`]) - before, phase).toBeWithin(1800, 1811);
     expectNoAccountMaterial(text + JSON.stringify(headers), ids);
-    // Both accounts refused in the first turn; the second turn must not send at all.
     expect(sent, phase).toHaveLength(2);
   }
 });

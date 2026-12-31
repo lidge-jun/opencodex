@@ -4,7 +4,6 @@ import { previewRouteModel } from "../../router";
 import type { OcxComboConfig, OcxConfig, OcxProviderConfig } from "../../types";
 import { parseSyntheticRowId } from "../fast-row";
 
-/** Resolve synthetic selectors using the same prospective config as route preview. */
 export function normalizeDecisionModelSelector(config: OcxConfig, model: string): string {
   const parsed = parseSyntheticRowId(model, config);
   return parsed.fastRow?.baseId ?? parsed.effortRow?.baseId ?? model;
@@ -28,6 +27,18 @@ export function comboDependsOnProviderRoute(config: OcxConfig, combo: OcxComboCo
   } catch {
     return false;
   }
+}
+
+/** Where a route ends after aliases, account namespaces and redirects, in a form that can be compared. */
+export function routeDestination({ providerName, modelId, codexAccountId }: ReturnType<typeof previewRouteModel>): string {
+  return JSON.stringify([providerName, modelId, codexAccountId ?? null]);
+}
+
+/** Where a decision model goes. For a bare name that can be the default provider. Undefined for a combo or no route. */
+export function decisionModelDestination(config: OcxConfig, model: string): string | undefined {
+  const selector = normalizeDecisionModelSelector(config, model.trim());
+  if (resolveComboId(config, selector)) return undefined;
+  try { return routeDestination(previewRouteModel(config, selector)); } catch { return undefined; }
 }
 
 /** Save-time validation uses preview routing, so it never advances combo selection state. */

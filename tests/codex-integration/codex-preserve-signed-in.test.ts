@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { OcxConfig } from "../../src/types";
 import { getDefaultConfig } from "../../src/config/proxy-env";
 import { loadConfig } from "../../src/config";
+import { ConfigWritePublishedError } from "../../src/config/persist-unlocked";
 import { configSchema } from "../../src/config/schema/config-schema";
 import { flushConfigDirHardeningForTests } from "../../src/config/paths";
 import { clearAccountQuota, updateAccountQuota } from "../../src/codex/auth-api";
@@ -14,7 +15,7 @@ import * as runtimeConfig from "../../src/codex/auth-api/runtime-config";
 import * as authRead from "../../src/codex/auth-collision";
 import { setMainAccountPlan } from "../../src/codex/main-account";
 import { clearCodexUpstreamHealth, clearThreadAccountMap, previewCodexAccountForRequest, resolveCodexAccountForThread } from "../../src/codex/routing";
-import { clearPoolRotationState } from "../../src/codex/pool-rotation";
+import { clearPoolRotationState } from "../../src/oauth/pool-kernel";
 import { setCodexAccountPin } from "../../src/codex/account-priority";
 import { signedInCodexAccountIds } from "../../src/codex/account-preservation";
 import { getEligiblePoolAccounts } from "../../src/codex/routing/selection";
@@ -216,6 +217,15 @@ test("failed persistence keeps the previous policy, manual pin and live binding"
     expect(c.codexPreserveSignedInAccount).toBe(false); expect(c.activeCodexAccountPinned).toBe("copy");
     expect(resolveCodexAccountForThread("save-failure", c)).toBe("copy");
   } finally { save.mockRestore(); }
+});
+
+test("a published save whose bookkeeping failed releases the live binding like any other", async () => {
+  const c = config(); c.codexPreserveSignedInAccount = false; setCodexAccountPin(c, "copy");
+  expect(resolveCodexAccountForThread("published", c)).toBe("copy");
+  const save = spyOn(runtimeConfig, "saveRuntimeConfig").mockImplementation(() => { throw new ConfigWritePublishedError(new Error("bookkeeping")); });
+  try { await expect(api(c, { enabled: true, applyToBound: true })).rejects.toBeInstanceOf(ConfigWritePublishedError); } finally { save.mockRestore(); }
+  expect([c.codexPreserveSignedInAccount, c.activeCodexAccountPinned]).toEqual([true, undefined]);
+  expect(resolveCodexAccountForThread("published", c)).toBe("other");
 });
 
 test("conflicting token claims cannot retract an existing owned identity observation", () => {

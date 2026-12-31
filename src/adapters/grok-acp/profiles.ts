@@ -8,7 +8,7 @@
  * `grok-legacy-oauth`, `xai`).
  */
 import { randomUUID } from "node:crypto";
-import { lstatSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, renameSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { withConfigMutationLockSync } from "../../config/mutation-lock";
@@ -25,13 +25,14 @@ import {
   readProfileMetadataMap,
   updateProfileMetadataEntry,
   validAcpProfileName,
+  writePrivateFileAtomic,
   type ProfileMetadataEntry,
 } from "../acp-core/index";
 import { GROK_ACP_DISPLAY_NAME, GROK_ACP_PROVIDER_ID } from "./metadata";
 
-export { AcpProfileError as GrokProfileError, ProfileLabelError, validAcpProfileName as validGrokProfileName };
+export { ProfileLabelError, validAcpProfileName as validGrokProfileName };
 
-export const GROK_ACP_SELECTED_FILE = "grok-acp-selected-account";
+const GROK_ACP_SELECTED_FILE = "grok-acp-selected-account";
 const GROK_ACP_PROFILE_METADATA_FILE = "grok-acp-profile-meta.json";
 
 export function grokProfileRoot(home = homedir()): string {
@@ -80,10 +81,7 @@ export async function prepareGrokProfileDir(
   return created;
 }
 
-/**
- * Resolve isolated launch env and profile identity for `"default"` or a named Grok Build profile.
- * When `requireSignedIn` is true (default), named profiles must have a private `auth.json`.
- */
+/** Resolve isolated launch env and profile identity for `"default"` or a named Grok Build profile. */
 export function launchForGrokProfile(
   name: string,
   options: { root?: string; requireSignedIn?: boolean } = {},
@@ -115,16 +113,6 @@ export function launchForGrokProfile(
     leaderSocket: join(dir, "leader.sock"),
     env: { GROK_HOME: dir },
   };
-}
-
-export function selectedGrokProfileLaunch(
-  options: { configDir?: string; root?: string; requireSignedIn?: boolean } = {},
-): GrokProfileLaunchSpec {
-  const name = grokProfileStore.selectedName(options.configDir ?? getConfigDir());
-  return launchForGrokProfile(name, {
-    root: options.root,
-    requireSignedIn: options.requireSignedIn,
-  });
 }
 
 /** Read persisted D18 optional user labels for Grok Build (ACP) profiles (including `"default"`). */
@@ -207,13 +195,7 @@ export function removeGrokProfile(
       renameSync(dir, retired);
     } catch (error) {
       if (wasSelected) {
-        const temp = `${selectedFile}.${randomUUID()}`;
-        try {
-          writeFileSync(temp, `${name}\n`, { mode: 0o600, flag: "wx" });
-          renameSync(temp, selectedFile);
-        } finally {
-          rmSync(temp, { force: true });
-        }
+        writePrivateFileAtomic(configDir, GROK_ACP_SELECTED_FILE, `${name}\n`);
       }
       throw error;
     }

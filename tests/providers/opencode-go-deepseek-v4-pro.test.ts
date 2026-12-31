@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { createOpenAIChatAdapter } from "../../src/adapters/openai-chat";
 import { buildCatalogEntries, shouldExposeRoutedModel } from "../../src/codex/catalog";
 import { applyProviderConfigHints, catalogHintsFromModelsApiItem } from "../../src/codex/catalog/model-hints";
-import { deriveEntry } from "../../src/codex/catalog/sync";
+import { deriveEntry } from "../../src/codex/catalog/derive-entry";
 import { KEY_LOGIN_PROVIDERS } from "../../src/oauth/key-providers";
 import { enrichProviderFromRegistry } from "../../src/providers/derive";
 import { PROVIDER_REGISTRY } from "../../src/providers/registry";
@@ -47,7 +47,6 @@ describe("opencode-go/deepseek-v4-pro catalog exposure and compatibility (#9588)
   test("exposes opencode-go/deepseek-v4-pro while keeping unverified third-party gateway exclusions intact", () => {
     expect(shouldExposeRoutedModel({ provider: GO, id: V4_PRO })).toBe(true);
 
-    // Other OpenCode Go exclusions remain hidden.
     expect(shouldExposeRoutedModel({ provider: GO, id: "hy3-preview" })).toBe(false);
     expect(shouldExposeRoutedModel({ provider: GO, id: "mimo-v2-omni" })).toBe(false);
     expect(shouldExposeRoutedModel({ provider: GO, id: "mimo-v2-pro" })).toBe(false);

@@ -44,7 +44,7 @@ import { SENSITIVE_KEY_PATTERN } from "../lib/redact";
 
 const CREDENTIAL_FIELD = /(?:key|token|secret|password|passwd|credential|cookie|authorization)$/i;
 /** How long an incomplete set is trusted before its sources are read again. */
-export const INCOMPLETE_RETRY_MS = 30_000;
+const INCOMPLETE_RETRY_MS = 30_000;
 
 export interface ConfiguredCredentials {
   readonly complete: boolean;
@@ -207,7 +207,6 @@ function build(configRead: StoreRead, authRead: StoreRead, signature: string, no
   };
 }
 
-/** The configured credential set for the active config home, rebuilt when any input changes. */
 export function configuredCredentials(now = Date.now()): ConfiguredCredentials {
   const dir = getConfigDir();
   const configRead = readStore(join(dir, "config.json"));
@@ -221,10 +220,6 @@ export function configuredCredentials(now = Date.now()): ConfiguredCredentials {
   return cached!.view;
 }
 
-/**
- * Whether value holds an 8+ character excerpt of a configured credential key or token, against the
- * same fresh snapshot {@link configuredCredentials} serves. Whole-value matching stays in the view.
- */
 export function containsConfiguredCredentialExcerpt(value: string, now = Date.now()): boolean {
   configuredCredentials(now);
   return cached !== undefined && containsExcerptWindow(value, cached.excerptWindows);

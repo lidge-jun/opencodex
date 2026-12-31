@@ -70,6 +70,10 @@ const within = (time: number, window: TimeWindow | null | undefined, slackMs = 0
 /** Every id of both engines has a digit, so a text such as undefined or null is not one. */
 const GENERATED_ID = /^(?=.*\d)[\w-]{6,128}$/;
 
+/** A version 4 UUID as crypto.randomUUID() writes it. */
+const RANDOM_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+export const isRandomUuid = (value: unknown): value is string => typeof value === "string" && RANDOM_UUID.test(value);
+
 /** Bun reuses a Date header for up to a second, and the header has whole seconds. */
 const DATE_SLACK_MS = 2_000;
 
@@ -77,6 +81,7 @@ const CHECKS = {
   engine_port: (value, facts) => replacePort(value, facts.enginePort, facts.ruleId),
   upstream_port: (value, facts) => replacePort(value, facts.upstreamPort, facts.ruleId),
   generated_id: (value, facts) => (typeof value === "string" && GENERATED_ID.test(value) ? { value: token(facts.alias(value)) } : null),
+  random_uuid: (value, facts) => (isRandomUuid(value) ? { value: token(facts.alias(value)) } : null),
   clock_ms: (value, facts) => accept(isCount(value) && within(value, facts.window), facts),
   snapshot_window: (value, facts) => accept(isCount(value) && within(value, facts.window) && facts.usage?.isWindowOrdered === true, facts),
   duration: (value, { window, lengthMs, ...facts }) => accept(isCount(value) && window !== null && window !== undefined && value <= (lengthMs ?? window.toMs - window.fromMs), facts),
@@ -122,11 +127,17 @@ export type AllowRule = z.infer<typeof rulesSchema>["rules"][number];
 
 export const ALLOW_RULES: readonly AllowRule[] = rulesSchema.parse(rulesFile).rules;
 
-function pointerPattern(pointers: readonly string[]): RegExp {
+/** Matches the places that a list of pointers with * covers. */
+export function pointerPattern(pointers: readonly string[]): RegExp {
   const parts = pointers.map((pointer) => pointer.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replaceAll("*", "[^/]*"));
   return new RegExp("^(?:" + parts.join("|") + ")$");
 }
-const COMPILED = ALLOW_RULES.map((rule) => ({ ...rule, pattern: pointerPattern(rule.at) }));
+/** Rules as the comparator applies them. mutate/trace.ts compiles widened ones to show that they would be noticed. */
+export type CompiledRules = readonly (AllowRule & { pattern: RegExp })[];
+export function compileRules(rules: readonly AllowRule[]): CompiledRules {
+  return rules.map((rule) => ({ ...rule, pattern: pointerPattern(rule.at) }));
+}
+const COMPILED = compileRules(ALLOW_RULES);
 const TIMING_TOKENS = ALLOW_RULES.filter((rule) => TIMING_CHECKS.has(rule.check)).map((rule) => token(rule.id));
 
 /** Whether a normalized value stands for a clock value, a duration or a retry delay. */
@@ -143,11 +154,11 @@ export function hasRunToken(value: string): boolean {
 export class RunView {
   /** Reasons why the recording cannot be compared at all. A ledger entry never excuses these. */
   readonly problems: string[] = [];
-  private readonly rules: typeof COMPILED;
+  private readonly rules: CompiledRules;
   private readonly aliases = new Map<string, Map<string, string>>();
 
-  constructor(caseId: string, private readonly facts: RunFacts = {}) {
-    this.rules = COMPILED.filter((rule) => rule.case === undefined || rule.case === caseId);
+  constructor(caseId: string, private readonly facts: RunFacts = {}, rules: CompiledRules = COMPILED) {
+    this.rules = rules.filter((rule) => rule.case === undefined || rule.case === caseId);
   }
 
   /** The value to compare, or undefined for a header that a rule leaves out. */

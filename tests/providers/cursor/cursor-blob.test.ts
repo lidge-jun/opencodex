@@ -409,10 +409,6 @@ describe("Cursor blob handshake", () => {
     // The first root is the blob id of the system-prompt JSON exactly.
     const sysJson = new TextEncoder().encode(JSON.stringify({ role: "system", content: "You are helpful." }));
     expect(Array.from(roots[0]!)).toEqual(Array.from(sha256(sysJson)));
-    // Client Responses tools are mirrored into the top-level AgentRunRequest.mcp_tools payload
-    // (McpTools wrapper) so cursor models register them as callable. Advertising only via native
-    // exec RequestContext.tools left them unavailable to the model. The wrapper shape IS
-    // wire-compatible (the earlier crash was a wrong-shape assignment, since corrected).
     expect(run?.mcpTools?.mcpTools.length).toBe(1);
     expect(run?.mcpTools?.mcpTools[0]?.toolName).toBe("mcp__fs__read_file");
   });
@@ -512,13 +508,6 @@ describe("Cursor blob handshake", () => {
     expect(rootBytes).toBeLessThanOrEqual(CURSOR_EXTERNAL_ROOT_BYTE_LIMIT);
     expect(JSON.stringify(roots)).toContain("[Tool Result]");
     expect(JSON.stringify(roots)).toContain("truncated for Cursor external replay budget");
-    // #1527: the result surviving is not enough. Byte pressure used to consume the whole budget
-    // with this one result and drop the user turn that asked for it, and `conversationTurns()`
-    // then discarded the result too for lack of a current turn. What went on the wire was system
-    // roots plus a bare result marker and a generic Continue action — no instruction, which a
-    // model answers in a handful of tokens. That is the reported symptom.
-    //
-    // Asserting the marker alone is what let it pass CI, so assert the instruction as well.
     expect(JSON.stringify(roots)).toContain("read it");
     expect(roots.find(root => root.role !== "system")?.role).toBe("user");
     expect(run?.conversationState?.turns.length).toBe(1);
@@ -1145,8 +1134,6 @@ describe("Cursor AgentRunRequest.mcp_tools channel", () => {
   });
 });
 
-// --- #373: the estimate must be derived from the payload that is actually sent,
-// not from the original request — that was the defect that blocked PR #376. -------
 describe("prepared request estimate (#373)", () => {
   const baseRequest = (overrides: Record<string, unknown> = {}) => ({
     modelId: "gpt-5.6-sol-xhigh",
@@ -1191,8 +1178,6 @@ describe("prepared request estimate (#373)", () => {
     const small = withOldest("oldest entry");
     const bloated = withOldest(`oldest entry ${"z".repeat(50_000)}`);
 
-    // The bloated entry is pruned away, so it must not move the estimate — the exact
-    // failure mode that blocked PR #376 (estimating from the pre-pruning request).
     expect(decodeRootMessages(bloated.bytes).length).toBe(decodeRootMessages(small.bytes).length);
     expect(JSON.stringify(decodeRootMessages(bloated.bytes))).not.toContain("zzzz");
     expect(bloated.estimatedInputTokens).toBe(small.estimatedInputTokens);
@@ -1214,7 +1199,6 @@ describe("prepared request estimate (#373)", () => {
 
     const roots = decodeRootMessages(prepared.bytes).map(root => JSON.stringify(root));
     const text = actionText(prepared.bytes) ?? "";
-    // A Cursor-local ratio override would diverge here and under-count Korean prompts.
     expect(prepared.estimatedInputTokens).toBe(
       estimateTokens([...roots, text].join("\n"), "gpt-5.6-sol-xhigh"),
     );
@@ -1546,10 +1530,6 @@ describe("Cursor bounded blob store", () => {
     const afterRows = cursorBlobStoreDebugSnapshotForTests();
     const afterStore = cursorBlobRetainedStoreSnapshot();
     const afterMetrics = cursorBlobMetrics();
-    // Complete deep comparison: content digests, exact pin identity (unique
-    // per-scope tokens), provenance, sizes, recency — byte-for-byte identical,
-    // including the expired TTL candidate (NOT committed-removed) and the
-    // same-key predecessor (2-byte original preserved).
     expect(afterRows).toEqual(beforeRows);
     expect(afterStore).toEqual(beforeStore);
     // The ONLY permitted delta is the intentional rejection counter.
@@ -1587,9 +1567,6 @@ describe("Cursor bounded blob store", () => {
     }
     const beforeRows = cursorBlobStoreDebugSnapshotForTests();
     const beforeMetrics = cursorBlobMetrics();
-    // 4-byte insert: even after logical TTL removal of the 3-byte expired row,
-    // pinned rows (3+3) + 4 = 10 > 9 — pinned saturation with the expired
-    // candidate genuinely in the victim view.
     expect(() => storeCursorBlob(bytes("nw44"))).toThrow(CursorBlobAdmissionError);
     expect(cursorBlobStoreDebugSnapshotForTests()).toEqual(beforeRows);
     expect(cursorBlobMetrics()).toEqual({
@@ -1603,9 +1580,6 @@ describe("Cursor bounded blob store", () => {
   });
 
   test("a released scope token attached after final hydration cannot create a permanent pin", () => {
-    // Review C1-1: after the last advertised blob hydrates, the sealed scope's
-    // state is deleted; a late setBlobArgs carrying that stale token must not
-    // attach an untracked pin that survives terminal release.
     const scope = createCursorBlobRequestScope();
     const advertised = storeCursorBlob(bytes("adv"), scope);
     sealCursorBlobRequestScope(scope);
@@ -1633,8 +1607,6 @@ describe("Cursor bounded blob store", () => {
       messages: [{ role: "user", content: "hi" }],
     })).toThrow(CursorBlobAdmissionError);
     const snapshot = cursorBlobRetainedStoreSnapshot();
-    // The payload cap is what the admission contract bounds; the framework-
-    // facing snapshot bytes additionally include the fixed key strings.
     expect(cursorBlobMetrics().totalBytes).toBeLessThanOrEqual(150);
     expect(snapshot.pinnedBytes).toBe(0);
   });
@@ -1801,10 +1773,8 @@ describe("Cursor blob ID key channel bounds", () => {
     setBlobReply(hugeId, data);
     const snapshot = cursorBlobStoreDebugSnapshotForTests();
     expect(snapshot).toHaveLength(1);
-    // Fixed digest key — the raw 1 MiB ID is never retained as a key.
     expect(snapshot[0]!.key).toMatch(/^d:[0-9a-f]{64}$/);
     expect(cursorBlobMetrics().keyBytes).toBe(66);
-    // Symmetric derivation: the same huge ID fetches the data back.
     expect([...blobData(hugeId)]).toEqual([...data]);
   });
 
@@ -1827,9 +1797,7 @@ describe("Cursor blob ID key channel bounds", () => {
     }
     const metrics = cursorBlobMetrics();
     expect(metrics.count).toBe(32);
-    // 32 entries x fixed 66-char digest keys — never 32 x 512 KiB of hex.
     expect(metrics.keyBytes).toBe(32 * 66);
-    // Payload accounting is untouched by the key channel.
     expect(metrics.totalBytes).toBeGreaterThan(0);
   });
 
@@ -1838,7 +1806,6 @@ describe("Cursor blob ID key channel bounds", () => {
     const digestAsRawId = sha256(longId); // 32 bytes — a conforming raw ID
     setBlobReply(longId, new TextEncoder().encode("long-payload"));
     setBlobReply(digestAsRawId, new TextEncoder().encode("raw32-payload"));
-    // Domain-separated keys: two DISTINCT entries, no silent replacement.
     expect(cursorBlobMetrics().count).toBe(2);
     expect([...blobData(longId)]).toEqual([...new TextEncoder().encode("long-payload")]);
     expect([...blobData(digestAsRawId)]).toEqual([...new TextEncoder().encode("raw32-payload")]);
@@ -1851,7 +1818,6 @@ describe("Cursor blob ID key channel bounds", () => {
     // Same-content re-store replaces in place: still exactly one key's worth.
     storeCursorBlob(new TextEncoder().encode("one"));
     expect(cursorBlobMetrics().keyBytes).toBe(66);
-    // Budget eviction removes the entry AND its key bytes.
     expect(evictOldestCursorBlobForBudget()).toBe(3 + 66);
     expect(cursorBlobMetrics().keyBytes).toBe(0);
     storeCursorBlob(new TextEncoder().encode("three"));
@@ -1867,7 +1833,6 @@ describe("Cursor blob ID key channel bounds", () => {
     }
     const metrics = cursorBlobMetrics();
     expect(metrics.count).toBe(4096);
-    // Fixed digest keys at full capacity: 4096 x 66 = 270,336 — never GiBs of hex.
     expect(metrics.keyBytes).toBe(4096 * 66);
     // Entry 4097 must be rejected typed, leaving count and keys unchanged.
     const extraId = new Uint8Array(65).fill(0xaa);
@@ -1884,7 +1849,6 @@ describe("Cursor blob ID key channel bounds", () => {
     storeCursorBlob(new Uint8Array());
     const snapshot = cursorBlobRetainedStoreSnapshot();
     expect(snapshot.bytes).toBe(66);
-    // The budget can SELECT the reclaimable entry: its key classifies with it.
     expect(snapshot.evictableBytes).toBe(66);
     expect(snapshot.pinnedBytes).toBe(0);
     expect(evictOldestCursorBlobForBudget()).toBe(66);
@@ -1947,7 +1911,7 @@ describe("Cursor checkpoint request construction", () => {
       rootPromptMessagesJson: [new Uint8Array(32).fill(7)],
       turns: [new Uint8Array(32).fill(8)],
     });
-    const prepared = prepareCursorRunRequest({
+    const prepare = () => prepareCursorRunRequest({
       modelId: "grok-4.6",
       conversationId: "cursor_ckpt",
       system: ["You are helpful."],
@@ -1956,20 +1920,13 @@ describe("Cursor checkpoint request construction", () => {
         { role: "user", content: "old user", timestamp: 1 },
         { role: "assistant", content: [{ type: "text", text: "old assistant" }], timestamp: 2 },
         { role: "user", content: "please read", timestamp: 3 },
-        {
-          role: "toolResult",
-          toolCallId: "call_1",
-          toolName: "read_file",
-          content: "FILE CONTENTS HERE",
-          isError: false,
-          timestamp: 4,
-        },
+        { role: "toolResult", toolCallId: "call_1", toolName: "read_file", content: "FILE CONTENTS HERE", isError: false, timestamp: 4 },
       ],
       checkpointBytes: toBinary(ConversationStateStructureSchema, checkpoint),
       continuationMode: "checkpoint",
       checkpointSuffixStart: 2,
     });
-    const message = fromBinary(AgentClientMessageSchema, prepared.bytes);
+    const message = fromBinary(AgentClientMessageSchema, prepare().bytes);
     const run = message.message.case === "runRequest" ? message.message.value : undefined;
     const roots = run?.conversationState?.rootPromptMessagesJson ?? [];
     expect(Array.from(roots[0] ?? [])).toEqual(Array.from({ length: 32 }, () => 7));
@@ -1978,6 +1935,8 @@ describe("Cursor checkpoint request construction", () => {
     const serialized = JSON.stringify(suffix);
     expect(serialized).toContain("FILE CONTENTS HERE");
     expect(serialized).not.toContain("old user");
+    setCursorBlobLimitsForTests({ maxEntryBytes: 64 });
+    expect(prepare).toThrow(CursorBlobAdmissionError);
   });
 
   /**
@@ -2019,15 +1978,12 @@ describe("Cursor checkpoint request construction", () => {
     const run = message.message.case === "runRequest" ? message.message.value : undefined;
     const roots = run?.conversationState?.rootPromptMessagesJson ?? [];
 
-    // The checkpoint's own root is preserved and the suffix is appended after it.
     expect(Array.from(roots[0] ?? [])).toEqual(Array.from({ length: 32 }, () => 7));
     const suffix = roots.slice(1).map(id => new TextDecoder().decode(blobData(id)));
     const serialized = JSON.stringify(suffix);
     expect(serialized).toContain("SUFFIX ONLY CONTENTS");
 
-    // The covered turn stays covered: pulling it back in would replay it a second time.
     expect(serialized).not.toContain("please read the file");
-    // And no synthetic system root is re-appended on top of the checkpoint's own.
     expect(suffix.some(root => root.includes('"role":"system"'))).toBe(false);
   });
 
@@ -2179,11 +2135,6 @@ describe("Cursor checkpoint idle TTL", () => {
   });
 });
 
-/**
- * #1527 envelope enforcement. The 192-root / 512-KiB limits existed but were applied to the
- * pruned history only, so three shapes escaped them entirely. Each of these reproduced a real
- * over-envelope request before the guard moved to the final assembled root set.
- */
 describe("Cursor external replay envelope", () => {
   test("system roots alone cannot exceed the root count limit", () => {
     // 193 system prompts: the history budget is zero, so the pruning branch had nothing to
@@ -2333,9 +2284,6 @@ describe("Cursor external replay envelope", () => {
     expect(JSON.stringify(nonSystem[0])).toContain("please read the files");
   });
 
-  // Review probe, reproduced: three ~220 KB results used to emit only the last two — `call_0`
-  // disappeared while its tool call stayed in the transcript, which is exactly the pairing break
-  // #1527 describes. Every result must survive in some form, even a truncated one.
   test("oversized parallel tool results are all retained, truncated rather than deleted", () => {
     const results = [0, 1, 2].map(i => ({
       role: "toolResult" as const,
@@ -2369,25 +2317,12 @@ describe("Cursor external replay envelope", () => {
     });
 
     const serialized = JSON.stringify(decodeRootMessages(bytes));
-    // Each result is present, identifiable by its own marker. None was silently deleted.
     expect(serialized).toContain("UNIQUE_MARKER_0");
     expect(serialized).toContain("UNIQUE_MARKER_1");
     expect(serialized).toContain("UNIQUE_MARKER_2");
-    // And the whole set still fits the envelope, so retention did not come at the cost of the bound.
     expect(serialized).toContain("truncated for Cursor external replay budget");
   });
 
-  // The shape the guard was moved for. Review noted that every other new fixture here is an
-  // oversized full replay, so a guard that measured only the suffix (or only
-  // `rootPromptMessagesState`) would still satisfy them. These two do not: the suffix is tiny and
-  // legal on its own, and only the checkpoint plus the suffix crosses a limit.
-  //
-  // These two asserted a THROW until devlog 260829 070 (audit r8 finding 3). The throw was reachable
-  // because suffix pruning measured only its own slice, so it happily produced a suffix that was
-  // individually legal and cumulatively fatal — a non-retryable 400 on a long conversation. Pruning now
-  // subtracts the checkpoint's own roots, and a checkpoint with no room left for the suffix is abandoned
-  // for a full replay. The invariant is what matters and it is now stronger: the assembled request stays
-  // inside the envelope. Asserting the throw would pin the old mechanism, so these assert the bound.
   test("a checkpoint plus a legal suffix stays inside the root count limit cumulatively", () => {
     const checkpointRoots = Array.from(
       { length: CURSOR_EXTERNAL_ROOT_BLOB_LIMIT },
@@ -2455,15 +2390,9 @@ describe("Cursor external replay envelope", () => {
     const roots = run?.conversationState?.rootPromptMessagesJson ?? [];
     const measured = roots.reduce((sum, id) => sum + (cursorBlobByteLength(id) ?? 0), 0);
     expect(measured).toBeLessThanOrEqual(CURSOR_EXTERNAL_ROOT_BYTE_LIMIT);
-    // The 600 KB of checkpoint roots is gone, not merely trimmed: an exhausted checkpoint is dropped.
     expect(roots.length).toBeLessThan(checkpointRoots.length + 5);
   });
 
-  // The diagnostic used to read `rootPromptMessagesState?.byteLength`, which is undefined for a
-  // pure checkpoint continuation — so an operator sizing a conversation that was about to be
-  // rejected saw rootBytes=0. The guard and the telemetry now read the same measurement, and a
-  // root the local store never held is disclosed as `unmeasuredRoots` rather than silently
-  // making the total look small.
   /**
    * Audit r8 re-review finding D. The two rewritten envelope tests above both exit through the ABANDON
    * branch — the count case uses unmeasurable checkpoint roots, the byte case a checkpoint large enough to
@@ -2521,21 +2450,9 @@ describe("Cursor external replay envelope", () => {
     const run = message.message.case === "runRequest" ? message.message.value : undefined;
     const roots = run?.conversationState?.rootPromptMessagesJson ?? [];
     expect(roots.length).toBeLessThanOrEqual(CURSOR_EXTERNAL_ROOT_BLOB_LIMIT);
-    // The checkpoint was kept, not abandoned: this is the pruning path, not the fallback path.
     expect(roots.length).toBeGreaterThan(carried);
   });
 
-  /**
-   * Audit r9. The case above and the byte-pressure cases cross COUNT pressure with a SEQUENTIAL suffix
-   * only, where the trailing tool-result run is always length 1 — the single width at which the abandon
-   * test's `carriedRoots.count + suffixSystemCount` happens to predict the suffix exactly. A parallel
-   * tool-call batch makes that run wider than 1, and nothing bounded it: `historyLimit` was consulted by
-   * the prior-history loop alone, and `truncateToolResultBlob` shrinks a result without ever freeing a
-   * root slot. Measured at the head this test was added to: 190 carried roots plus a 3-result batch
-   * assembled 193 roots, 188 carried plus 8 assembled 196, and each threw a NON-RETRYABLE 400 — the exact
-   * failure this unit exists to remove, and reachable by ordinary conversation growth rather than a
-   * crafted fixture. All 188 tests passed with and without the production fix before this case existed.
-   */
   test.each([
     [CURSOR_EXTERNAL_ROOT_BLOB_LIMIT - 2, 3],
     [CURSOR_EXTERNAL_ROOT_BLOB_LIMIT - 4, 8],
@@ -2582,7 +2499,6 @@ describe("Cursor external replay envelope", () => {
     const message = fromBinary(AgentClientMessageSchema, prepared.bytes);
     const run = message.message.case === "runRequest" ? message.message.value : undefined;
     const roots = run?.conversationState?.rootPromptMessagesJson ?? [];
-    // The envelope bound is the whole point: over it, Cursor answers 400 and the retry path fails closed.
     expect(roots.length).toBeLessThanOrEqual(CURSOR_EXTERNAL_ROOT_BLOB_LIMIT);
     // And the newest result still has to reach the model, whether the checkpoint was kept or abandoned —
     // staying inside the envelope by sending nothing useful is the other half of this defect.
@@ -2598,20 +2514,6 @@ describe("Cursor external replay envelope", () => {
     expect(texts.some(text => text.includes(`PARALLEL_OUT_${batch - 1}`))).toBe(true);
   });
 
-  /**
-   * Audit r10. The count bound added for r9 acts in ROOT space; the abandon check derived its trailing run
-   * from `rawMessages`. The two disagree exactly when an assistant message emits no root — a bare tool call
-   * with no narration, which is the most common assistant shape in this file's own fixtures. Two
-   * sequentially-executed results then sit adjacent as roots, both enter the trailing run, the count bound
-   * drops the older one, and a raw-space scan that sees a run of one never notices: the request went out
-   * with a tool call answered by nothing, checkpoint retained, no throw, no diagnostic. Measured at 190
-   * carried roots with bare-call pairs, the first answer vanished from the wire entirely — not in a root, not
-   * in `turns[]`.
-   *
-   * Two defects, and this case covers both. The drop was also UNNECESSARY: `historyLimit` subtracted
-   * `systemEntryCount` on a path where the caller appends only history roots and the checkpoint's own
-   * system roots are already inside `carriedRoots`, so the limit came out 1 where 2 results fit.
-   */
   test.each([
     [CURSOR_EXTERNAL_ROOT_BLOB_LIMIT - 2, 2],
     [CURSOR_EXTERNAL_ROOT_BLOB_LIMIT - 2, 4],
@@ -2679,15 +2581,6 @@ describe("Cursor external replay envelope", () => {
     }
   });
 
-  /**
-   * Audit r10, second half. The silent-loss assertion above passes either way — with the double charge the
-   * checkpoint is abandoned and the full replay carries every answer, which is correct output reached
-   * wastefully. This case pins the arithmetic instead: with exactly as many free slots as results, the
-   * checkpoint must be KEPT and every slot used. `historyLimit` subtracted `systemEntryCount` on a path
-   * where the caller appends only `ids.slice(suffixSystemCount)` and the checkpoint's own system roots are
-   * already inside `carriedRoots.count`, so one genuinely free slot was paid for twice: the limit came out 1
-   * where 2 results fit, and a fully answerable continuation was thrown away.
-   */
   test("a checkpoint continuation uses every root slot the envelope actually leaves free", () => {
     const carried = CURSOR_EXTERNAL_ROOT_BLOB_LIMIT - 2;
     const checkpointRoots = Array.from(
@@ -2730,26 +2623,10 @@ describe("Cursor external replay envelope", () => {
     const message = fromBinary(AgentClientMessageSchema, prepared.bytes);
     const run = message.message.case === "runRequest" ? message.message.value : undefined;
     const roots = run?.conversationState?.rootPromptMessagesJson ?? [];
-    // Two results, two free slots, and the checkpoint retained: exactly the envelope, not one short of it.
     expect(roots.length).toBe(CURSOR_EXTERNAL_ROOT_BLOB_LIMIT);
     expect(roots.length).toBeGreaterThan(carried);
   });
 
-  /**
-   * Audit r11. The repetition breaker appends a synthetic `[context note]` user root AFTER the transcript,
-   * standing for no message and therefore carrying no `messageIndex`. The trailing-result walk tested only
-   * for `role === "toolResult"`, so it stopped dead on that note: the trailing run came out EMPTY, the
-   * results lost their trailing-run status entirely and were pruned as ordinary history with no "keep at
-   * least one" floor, and the empty `activeMessageIndexes` sent the abandon check back to the raw-message
-   * scan that r10 exists to avoid. Measured: at 186 carried roots the note-armed shape was RETAINED while
-   * the identical shape without the note correctly abandoned.
-   *
-   * The note arms on three consecutive identical assistant narrations — the runaway-repetition shape this
-   * whole unit exists to end — so the input most likely to trigger it is the one the fix is for.
-   *
-   * Asserted as an A/B against the same pressure, because the defect is a DIVERGENCE: whatever the no-note
-   * shape does, the note must not change whether a call keeps its answer, and the note itself must survive.
-   */
   test("a repetition note does not cost the trailing results their answers", () => {
     const carried = CURSOR_EXTERNAL_ROOT_BLOB_LIMIT - 6;
     const pairs = 8;
@@ -2820,25 +2697,12 @@ describe("Cursor external replay envelope", () => {
     const plain = build(false);
     const noted = build(true);
     expect(noted.roots).toBeLessThanOrEqual(CURSOR_EXTERNAL_ROOT_BLOB_LIMIT);
-    // The note reached the model: excluding it from the trailing-result walk must not drop it.
     expect(noted.note).toBe(true);
-    // Every replayed call still has its answer, and the note did not change which calls those are.
     expect(noted.answered).toEqual(plain.answered);
     expect(noted.answered.every(Boolean)).toBe(true);
-    // And the note did not flip a coherent full replay into a retained checkpoint.
     expect(noted.kept).toBe(plain.kept);
   });
 
-  /**
-   * Audit r11, second half. Excluding the repetition note from the trailing-result walk means it is
-   * re-appended after pruning, so its root slot has to be PAID FOR during pruning — the same mistake the
-   * count budget already made once, one root further along. Left uncharged, a note-armed continuation under
-   * count pressure assembles past the envelope and throws the non-retryable 400: measured at 188-190 carried
-   * roots for sequential and parallel suffixes alike.
-   *
-   * The note-armed A/B case above cannot catch this — it uses byte-free small results and lands below the
-   * count cliff — which is why the charge needs its own case at the boundary.
-   */
   test.each([
     [CURSOR_EXTERNAL_ROOT_BLOB_LIMIT - 4, 3, false],
     [CURSOR_EXTERNAL_ROOT_BLOB_LIMIT - 3, 2, false],
@@ -2897,26 +2761,6 @@ describe("Cursor external replay envelope", () => {
     expect(roots.length).toBeLessThanOrEqual(CURSOR_EXTERNAL_ROOT_BLOB_LIMIT);
   });
 
-  /**
-   * Audit r12. The note's BYTE reservation had no coverage at all: neutralizing every byte charge in one
-   * edit left the whole suite green, while a sweep against that same mutation produced 148
-   * `CursorRootEnvelopeLimitError` throws. Two distinct failures live here, and this case is built to
-   * catch both.
-   *
-   * The reservation must exist: the note is appended after pruning, so a budget that does not deduct it
-   * assembles past `CURSOR_EXTERNAL_ROOT_BYTE_LIMIT` and 400s non-retryably.
-   *
-   * And it must be deducted BEFORE the equal-share division, not after. Dividing the gross budget by
-   * `active.length` produces shares summing to the whole budget, so adding the note back always exceeds
-   * it: the shrink-toward-equal-share pass becomes structurally unfittable and control falls through to
-   * the loop that deletes a whole result. 246 bytes of note cost an entire 200 KB answer that way, and
-   * with a single large result the recovery block dropped it outright — the model received a 193-byte
-   * instruction to change strategy and no tool output whatsoever, which is precisely the re-execution
-   * loop this unit exists to end.
-   *
-   * Asserted as an A/B on the note alone, because the defect is a divergence: arming it must not cost an
-   * answer, and must not push the request out of the envelope.
-   */
   test.each([
     [1, 600_000],
     [3, 200_000],
@@ -2977,30 +2821,13 @@ describe("Cursor external replay envelope", () => {
     };
     const plain = build(false);
     const armed = build(true);
-    // The note reached the model, and paid for itself: still inside the byte envelope.
     expect(armed.note).toBe(true);
     expect(plain.note).toBe(false);
     expect(armed.bytes).toBeLessThanOrEqual(CURSOR_EXTERNAL_ROOT_BYTE_LIMIT);
-    // Every answer the un-armed request carried is still there. A truncated answer counts; a deleted one
-    // does not, which is the distinction the equal-share pass exists to make.
     expect(armed.answered).toEqual(plain.answered);
     expect(armed.answered.every(Boolean)).toBe(true);
   });
 
-  /**
-   * Audit r13. The note's reservation is a subtraction clamped at zero, so it cannot represent a DEFICIT:
-   * when the note costs more than the budget has left, `Math.max(0, …)` reported "the note costs nothing"
-   * and the tail was appended anyway. An envelope with 26 bytes free emitted a 246-byte note and overran
-   * by 220, throwing the non-retryable 400 this unit exists to remove.
-   *
-   * Every fixture in this file is a tool continuation, and a trailing tool result HIDES this: the abandon
-   * check's survival disjuncts rescue that shape. The exposed shape is a turn that does not end in a
-   * result — an ordinary user interjection after a repetitive stretch — where nothing else bounds the
-   * tail. Measured 13 of 42 carried-byte positions throwing with the note armed and none without it.
-   *
-   * The note is dropped when it cannot be paid for, which is this unit's priority order: a missing
-   * instruction is recoverable, a missing tool result restarts the loop.
-   */
   test.each([0, 100, 220, 400])("an unaffordable repetition note is dropped, not sent past the envelope (deficit=%i)", deficit => {
     const build = (armed: boolean) => {
       const checkpoint = create(ConversationStateStructureSchema, {
@@ -3056,22 +2883,6 @@ describe("Cursor external replay envelope", () => {
     expect(plain.bytes).toBeLessThanOrEqual(CURSOR_EXTERNAL_ROOT_BYTE_LIMIT);
   });
 
-  /**
-   * Audit r14. Two things the deficit case above cannot see, both proven by mutation to be real.
-   *
-   * The count axis. Affordability was briefly decided on bytes alone, on the reasoning that the count bound
-   * always leaves a slot free — wrong at exactly `historyLimit === 1`, where the one free slot is the one
-   * the surviving result takes. The note was then appended anyway and full replay assembled 193 roots: an
-   * armed-only non-retryable 400 where the same request without the note sent 192 and succeeded. Reached by
-   * full replay with many system prompts, which has no abandon branch to rescue it — not by carried roots,
-   * which is why a checkpoint-path sweep missed it.
-   *
-   * And the reservation itself, as distinct from the append. Neutralizing `syntheticCount`/`syntheticBytes`
-   * while leaving the append gated left the whole suite green, because asserting on the assembled payload
-   * cannot distinguish "the deficit was charged" from "the tail was simply not appended". Asserting the
-   * exact root count at the boundary does: with the reservation the result is admitted and the note is
-   * dropped, giving 192; without it the reservation is a no-op and pruning admits one root too few.
-   */
   test.each([
     ["result" as const, 1],
     ["result" as const, 3],
@@ -3111,20 +2922,10 @@ describe("Cursor external replay envelope", () => {
       const run = message.message.case === "runRequest" ? message.message.value : undefined;
       return (run?.conversationState?.rootPromptMessagesJson ?? []).length;
     };
-    // Arming the note must not throw and must not cost a slot: exactly the envelope, same as un-armed.
     expect(build(true)).toBe(CURSOR_EXTERNAL_ROOT_BLOB_LIMIT);
     expect(build(false)).toBe(CURSOR_EXTERNAL_ROOT_BLOB_LIMIT);
   });
 
-  /**
-   * Audit r15. The case above pins the affordability threshold from the loose side only: relaxing it
-   * reddens, but TIGHTENING `historyLimit - syntheticCountRaw >= 1` to `>= 2` left all 212 tests green.
-   * Over-conservative is safer than over-eager, but this unit has already dropped a guard as inert and had
-   * to restore it, so a suite that cannot tell a correct bound from an unnecessarily strict one is exactly
-   * the gap that cost round 14.
-   *
-   * Two free slots is the tight case: the result takes one, the note takes the other, and both must arrive.
-   */
   test("a note that exactly fits the last free slot is kept, not dropped", () => {
     // 190 system roots leaves two free slots out of 192: one for the result, one for the note.
     const systemCount = CURSOR_EXTERNAL_ROOT_BLOB_LIMIT - 2;
@@ -3168,17 +2969,10 @@ describe("Cursor external replay envelope", () => {
       }
     }).join("\n");
     expect(roots.length).toBe(CURSOR_EXTERNAL_ROOT_BLOB_LIMIT);
-    // Both arrive. Dropping either one at an exact fit is a defect in a different direction.
     expect(blob).toContain("EXACT_FIT_OUT");
     expect(blob).toContain("[context note]");
   });
 
-  /**
-   * Audit r10 finding 2. `outputElided` on the marker-only return had no coverage: removing the flag left
-   * all 191 tests green, and `tests/` is not typechecked (`tsconfig` include is `["src"]`), so nothing would
-   * have caught its removal. A result reduced to the truncation marker answers its call with nothing, which
-   * is why the abandon decision reads the flag — so assert the abandonment, not the flag.
-   */
   test("a result truncated to the bare marker abandons the checkpoint instead of answering with nothing", () => {
     // A checkpoint that consumes nearly the whole byte budget leaves room for a marker and no output.
     const carriedBytes = CURSOR_EXTERNAL_ROOT_BYTE_LIMIT - 400;
@@ -3214,7 +3008,6 @@ describe("Cursor external replay envelope", () => {
     const message = fromBinary(AgentClientMessageSchema, prepared.bytes);
     const run = message.message.case === "runRequest" ? message.message.value : undefined;
     const roots = run?.conversationState?.rootPromptMessagesJson ?? [];
-    // Abandoned: the oversized carried root is gone, so the reply is a self-contained full replay.
     expect(roots.length).toBeLessThanOrEqual(CURSOR_EXTERNAL_ROOT_BLOB_LIMIT);
     const texts = roots.map(id => {
       try {
@@ -3225,16 +3018,9 @@ describe("Cursor external replay envelope", () => {
         return "";
       }
     });
-    // The replay carries the call's own output, not a marker standing in for it.
     expect(texts.some(text => text.includes("MARKER_ONLY_PAYLOAD"))).toBe(true);
   });
 
-  /**
-   * Audit r8 re-review finding B. The abandon test compared `carriedRoots.byteLength` against the raw byte
-   * limit while pruning subtracts the system prompt too, so a ~128-byte band just under the limit kept the
-   * checkpoint, gave the suffix a zero budget, and dropped the tool result the model was waiting for —
-   * silently, where the old code at least threw.
-   */
   test("a checkpoint just under the byte limit still lets the latest result through", () => {
     const systemPrompt = "You are helpful.";
     // Land inside the old gap: below the limit, but not far enough below to leave the suffix any room once
@@ -3272,27 +3058,12 @@ describe("Cursor external replay envelope", () => {
       const data = cursorBlobByteLength(id) === null ? undefined : blobData(id);
       return data ? JSON.parse(new TextDecoder().decode(data)) : null;
     }));
-    // The whole point: whatever the pruning decides, the result the model is waiting on must be visible.
     expect(serialized).toContain("BAND-OUTPUT");
     const measured = roots.reduce((sum, id) => sum + (cursorBlobByteLength(id) ?? 0), 0);
     expect(measured).toBeLessThanOrEqual(CURSOR_EXTERNAL_ROOT_BYTE_LIMIT);
   });
 
-  /**
-   * Audit r8 round 3, BLOCKER. The result-survival check asks whether the replayed result root survived
-   * pruning. A native resume model never HAS one: its result travels in server-side turn state, so
-   * `echoToolResultInRoot` is false and `rootPromptMessages` skips the root entirely. Unguarded, the check
-   * answered "no" on every native continuation and discarded the checkpoint 100% of the time — including
-   * `cursor/auto`, the default id.
-   *
-   * That is not cosmetic. `pendingToolCalls`, `readPaths` and `previousWorkspaceUris` exist only inside the
-   * checkpoint, and a full replay does not rebuild them, so the accumulated state was simply lost.
-   */
   test("a native model keeps its checkpoint through a tool continuation", () => {
-    // Model class CROSSED with narration shape. Round 3 fixed the narrated shape and round 4 found the
-    // silent one still broken, because a bare tool call produces no assistant root either — so the suffix
-    // has zero history roots and a different disjunct of the same condition fired. Testing one shape per
-    // model class is what let the second path hide; the cross product is the point of this loop.
     const assistantShapes: Array<{ label: string; content: OcxAssistantContentPart[] }> = [
       { label: "narrated", content: [{ type: "text", text: "Reading." }, { type: "toolCall", id: "n1", name: "read_file", arguments: { path: "a.txt" } }] },
       { label: "silent", content: [{ type: "toolCall", id: "n1", name: "read_file", arguments: { path: "a.txt" } }] },
@@ -3336,12 +3107,6 @@ describe("Cursor external replay envelope", () => {
     }
   });
 
-  /**
-   * Audit r8 round 3, MAJOR. The survival check read only the LAST replayed message. Parallel tool calls
-   * land as a run of results, and under byte pressure the older ones were the ones being emptied — measured
-   * a prompt carrying three calls and one answer. `historyOutputElided` already recorded them; only one
-   * index was consulted. The whole trailing run is checked now.
-   */
   /**
    * An exhausted checkpoint must still produce a usable request: the assembled roots stay inside the
    * envelope and the conversation continues by full replay.
@@ -3388,9 +3153,6 @@ describe("Cursor external replay envelope", () => {
 
   test("parallel results are never delivered as a partial answer set", () => {
     const filler = "Q".repeat(40 * 1024);
-    // 375 bytes below the limit is where a last-index-only check leaves exactly one answer standing: any
-    // further down and pruning keeps all three, any further up and it keeps none. Derived by sweeping 628
-    // (delta, payload) positions against the last-index-only implementation, not guessed.
     const checkpoint = create(ConversationStateStructureSchema, {
       rootPromptMessagesJson: [storeCursorBlob(new Uint8Array(CURSOR_EXTERNAL_ROOT_BYTE_LIMIT - 375).fill(65))],
       turns: [new Uint8Array(32).fill(8)],
@@ -3427,7 +3189,6 @@ describe("Cursor external replay envelope", () => {
       .map(id => (cursorBlobByteLength(id) === null ? "" : new TextDecoder().decode(blobData(id))))
       .join("||");
     const present = ["SENTINEL-ONE", "SENTINEL-TWO", "SENTINEL-THREE"].filter(s => serialized.includes(s));
-    // All three or none — a subset is a prompt with three calls and fewer answers.
     expect(present.length === 0 || present.length === 3).toBe(true);
   });
 
@@ -3439,9 +3200,6 @@ describe("Cursor external replay envelope", () => {
     const originalError = console.error;
     console.error = (line: unknown) => { lines.push(String(line)); };
     try {
-      // A PURE checkpoint continuation: no suffix, so `rootPromptMessagesState` is undefined and
-      // the old expression had nothing to read. One root is in the local store (measurable) and
-      // one was minted by Cursor (not), which is the mix a resumed conversation actually carries.
       const storedRoot = storeCursorBlob(new TextEncoder().encode("root-payload-in-store"));
       const checkpoint = create(ConversationStateStructureSchema, {
         rootPromptMessagesJson: [storedRoot, new Uint8Array(32).fill(7)],
@@ -3470,8 +3228,6 @@ describe("Cursor external replay envelope", () => {
       expect(payload.rootBlobs).toBe(2);
       // The load-bearing assertion: with no suffix state to read, the old expression reported 0.
       expect(payload.rootBytes).toBeGreaterThan(0);
-      // Exactly the one root that came from the checkpoint and was never in the local store, so
-      // the reader knows rootBytes is a floor.
       expect(payload.unmeasuredRoots).toBe(1);
     } finally {
       console.error = originalError;
@@ -3482,20 +3238,6 @@ describe("Cursor external replay envelope", () => {
   });
 });
 
-/**
- * devlog 260829 070. The orphan-strip guard in `rootPromptMessages` assumed the replayed history
- * starts where the CONVERSATION starts, which holds only for a full replay. A checkpoint suffix starts
- * at `checkpointSuffixStart`, so its first entry is routinely the assistant message whose initiating
- * user turn lives inside the checkpoint — and the loop stripped pair after pair until only the trailing
- * active result survived, because its `break` fires only once the survivors ARE the active block.
- *
- * The consequence was not a cosmetic omission. Measured live against `cursor/grok-4.6`, three
- * sequential commands produced 14 tool executions — STEP1 and STEP2 seven times each, STEP3 never —
- * with six "was interrupted" narrations and no terminal answer. Each turn replayed the same collapsed
- * payload, so the model never saw the output of the command it had just run.
- *
- * These assert the property the collapse violated: the replayed suffix grows with the history.
- */
 describe("Cursor checkpoint suffix keeps its completed pairs", () => {
   afterEach(() => {
     clearCursorCheckpointsForTests();
@@ -3558,7 +3300,6 @@ describe("Cursor checkpoint suffix keeps its completed pairs", () => {
 
   test("every completed pair in the uncovered suffix reaches the model", () => {
     const texts = suffixTexts(3);
-    // Before the fix this was a single entry: the STEP3 result, with STEP1 and STEP2 discarded.
     for (const step of ["STEP1", "STEP2", "STEP3"]) {
       expect(texts.some(text => text.includes(`echo ${step}`))).toBe(true);
       expect(texts.some(text => text.startsWith("[Tool Result]") && text.includes(step))).toBe(true);
@@ -3573,16 +3314,6 @@ describe("Cursor checkpoint suffix keeps its completed pairs", () => {
     expect(counts.at(-1)!).toBeGreaterThan(counts[0]!);
   });
 
-  /**
-   * Audit r8 finding 2: the orphan-guard fix alone was INERT under byte pressure, and measurably so —
-   * 8 pairs of 64 KiB results still emitted 2 roots. The `keptPrior` loop admits COMPLETE TURNS, and a
-   * turn starts at a user root; a checkpoint suffix has no user root at all, so `turnStart` walked to 0,
-   * the whole prior block became one all-or-nothing pseudo-turn, and the first budget overrun dropped
-   * every entry — leaving the orphan guard nothing to strip and the model nothing to read.
-   *
-   * Root replay is the only channel carrying suffix history (`conversationTurns` never opens a turn for a
-   * suffix with no user message), so this was a total loss of that history, not a partial one.
-   */
   test("byte pressure prunes a checkpoint suffix incrementally instead of dropping all of it", () => {
     const checkpoint = create(ConversationStateStructureSchema, {
       rootPromptMessagesJson: [new Uint8Array(32).fill(7)],
@@ -3625,9 +3356,7 @@ describe("Cursor checkpoint suffix keeps its completed pairs", () => {
     const message = fromBinary(AgentClientMessageSchema, prepared.bytes);
     const run = message.message.case === "runRequest" ? message.message.value : undefined;
     const roots = run?.conversationState?.rootPromptMessagesJson ?? [];
-    // Two roots (checkpoint seed + one active result) is the defect. More than a handful survive now.
     expect(roots.length).toBeGreaterThan(4);
-    // And the bound still holds: retention did not come at the cost of the envelope.
     expect(roots.length).toBeLessThanOrEqual(CURSOR_EXTERNAL_ROOT_BLOB_LIMIT);
     const measured = roots.reduce((sum, id) => sum + (cursorBlobByteLength(id) ?? 0), 0);
     expect(measured).toBeLessThanOrEqual(CURSOR_EXTERNAL_ROOT_BYTE_LIMIT);

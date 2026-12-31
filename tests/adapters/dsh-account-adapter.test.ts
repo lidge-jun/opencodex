@@ -80,7 +80,6 @@ describe("dsh-account adapter buildRequest", () => {
     expect(req.headers["anthropic-version"]).toBe("2023-06-01");
     expect(req.redirect).toBe("manual");
 
-    // Must NOT have Authorization or x-api-key or Claude headers
     expect(req.headers["Authorization"]).toBeUndefined();
     expect(req.headers["authorization"]).toBeUndefined();
     expect(req.headers["x-api-key"]).toBeUndefined();

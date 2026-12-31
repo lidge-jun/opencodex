@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/class-names";
 
 export type StatusPillTone = "ok" | "warn" | "err" | "err-outline" | "info" | "muted";
 
@@ -24,10 +24,6 @@ const LEGACY_TONE_CLASS: Record<StatusPillTone, string> = {
 interface StatusPillProps {
   tone: StatusPillTone;
   children: ReactNode;
-  /**
-   * `"v2"` uses Tailwind v2 pill tokens; `"legacy"` emits `.badge` classes so surfaces
-   * shared with the classic build and integration selectors stay compatible.
-   */
   surface?: "v2" | "legacy";
   id?: string;
   className?: string;

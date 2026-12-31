@@ -1,10 +1,10 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { captureApiTarget, isApiTargetCaptureCurrent, supportsVerifiedApiTarget, targetFetch, type ApiTargetCapture } from "../api";
 import { readJsonIfOk } from "../fetch-json";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { isResetCreditAccountReceipt } from "./codex-account-pool-handlers";
-import type { CodexAccountEntry } from "./codex-account-pool-types";
-import type { CodexResetCredit } from "./codex-account-pool-utils";
+import type { CodexAccountEntry } from "../hooks/useCodexAccountPool";
+import type { CodexResetCredit } from "./codex-reset-credits";
 import { CodexAccountResetPopup, type ResetCreditOpening, type ResetCreditRefresh, type ResetCreditFeedback } from "./codex-account-reset-popup";
 import { pendingCountOnlySpend } from "./codex-count-only-spend";
 import { readResetCreditHold, type ResetCreditHold } from "./codex-reset-credit-hold";
@@ -37,7 +37,7 @@ export function useCodexResetCreditPopup(apiBase: string, capture: ApiTargetCapt
     if (!isApiTargetCaptureCurrent(capture)) return;
     pendingRead.current?.abort();
     const opening: ResetCreditOpening = { id: ++nextOpening.current, account, capture };
-    // Older classic builds kept unresolved attempts under the relay URL without the hub identity.
+    // Older clients kept unresolved attempts under the relay URL without the hub identity.
     const legacyRelayBase = capture.transport === "same-origin" ? null
       : `${captureApiTarget("machine").apiBase}/api/machine/hub-relay`;
     const legacyHold = legacyRelayBase && holdScope !== legacyRelayBase ? readResetCreditHold(legacyRelayBase, account.id) : null;

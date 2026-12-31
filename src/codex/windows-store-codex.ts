@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { win32 } from "node:path";
 import { resolveTrustedWindowsPowerShellExe } from "../lib/windows-elevation";
+import { loadSystemPowerShellModules } from "../lib/powershell-system-modules";
 import {
   CODEX_PACKAGE_FAMILY,
   CODEX_STORE_PUBLISHER,
@@ -13,7 +14,7 @@ const WINDOWS_STORE_CODEX_MAX_STDOUT_BYTES = 32 * 1024;
 const WINDOWS_DRIVE_PATH = /^[A-Za-z]:\\/;
 const WINDOWS_STORE_FULL_NAME = /^OpenAI\.Codex_[A-Za-z0-9._-]+_2p2nqsd0c76g0$/;
 
-export interface WindowsStoreCodexDiscoveryDeps {
+interface WindowsStoreCodexDiscoveryDeps {
   platform?: NodeJS.Platform;
   signal?: AbortSignal;
   discoverWindowsStoreCodex?: () => string | null;
@@ -35,7 +36,7 @@ function hasMockedDiscoverySeams(deps: WindowsStoreCodexDiscoveryDeps): boolean 
   );
 }
 
-export type WindowsStoreCodexExecAsync = (
+type WindowsStoreCodexExecAsync = (
   file: string,
   args: string[],
   options: {
@@ -54,8 +55,8 @@ export type WindowsStoreCodexExecAsync = (
  * and presence of the bundled `app\resources\codex.exe` binary (#9669).
  */
 export const WINDOWS_STORE_CODEX_DISCOVERY_SCRIPT = [
-  "$ErrorActionPreference='Stop'; $env:PSModulePath=Join-Path $PSHOME 'Modules'",
-  "Import-Module Appx -ErrorAction Stop",
+  "$ErrorActionPreference='Stop'; $env:PSModulePath=[IO.Path]::Combine($PSHOME,'Modules')",
+  loadSystemPowerShellModules("Microsoft.PowerShell.Management", "Microsoft.PowerShell.Utility", "Appx"),
   DESKTOP_PACKAGE_PATH_GUARD_SCRIPT,
   "$packages=@(Get-AppxPackage -Name OpenAI.Codex -PackageTypeFilter Main)",
   "if($packages.Count -ne 1){return}",

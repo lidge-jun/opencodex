@@ -250,19 +250,16 @@ that add or promote a provider must supply all of the following in the descripti
   built-in preset as a maintained route, not as an unverified reseller.
 - **A named maintenance owner.** State who updates the preset when the base URL, authentication, or
   catalog contract changes, and how a break will be reported.
-- **A citable verification date.** Record the primary source and the date it was checked, the same
-  way `lastVerified` works in `src/providers/free-directory.ts`. A date on an unverified row asserts
-  provenance nobody produced.
+- **A citable verification date.** Record the primary source and the date it was checked. A date
+  without primary-source verification asserts provenance nobody produced.
 
 Contributors adding their own service are welcome, and several current presets arrived that way.
 Disclose the affiliation in the pull-request description so reviewers can weigh it; affiliation is
 not a reason for rejection, and it does not lower the evidence bar either.
 
-When the evidence is incomplete, the honest home is a reference row in
-`src/providers/free-directory.ts` rather than the canonical registry. Directory rows carry an
-explicit `verification` grade (`official`, `primary`, `unverified`) and are inert: users can still
-reach the service through the custom OpenAI-compatible flow, while opencodex avoids advertising a
-preset it cannot stand behind. Promote the row to the registry once the evidence above exists.
+When the evidence is incomplete, keep the provider out of the canonical registry until the evidence
+above exists. Users can still reach the service through the custom OpenAI-compatible flow, while
+opencodex avoids advertising a preset it cannot stand behind.
 
 ## Adding an adapter
 
@@ -285,13 +282,10 @@ Use one of the versioned dispositions: `passthrough`, `translated`, `degraded`, 
 Every non-passthrough claim must state its limitation, and every fixture-backed claim must name the
 exact assertion ids that prove it. Add the secret-free request vector under
 `tests/fixtures/compatibility/` and execute it against the production adapter in a focused test.
-A `passthrough` claim may only cite `equals` assertions whose expected value is the caller's own
-value at the same place, on a selector bound to that feature in the manifest test, so a removed,
-rewritten, or unrelated field cannot be labeled lossless. Keep related
-aspects as separate claims when a route can preserve one and lose the other, such as a custom tool
-and its grammar.
+Keep related aspects as separate claims when a route can preserve one and lose the other, such as a
+custom tool and its grammar.
 Compatibility manifests are passive data: the ordinary router, Responses handler, and server
-startup path must not import the manifest catalog or activate Compatibility Lab.
+startup path must not activate Compatibility Lab from compatibility definitions.
 
 ## Verify before you claim done
 

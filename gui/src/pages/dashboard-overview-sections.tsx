@@ -26,7 +26,7 @@ import {
   visionTimeoutPatch,
   VISION_MAX_DESCRIPTIONS_DEFAULT,
   VISION_TIMEOUT_MS_DEFAULT,
-} from "./dashboard-shared";
+} from "./dashboard-settings";
 import { DashboardMultiAgentControl, DashboardMultiAgentHelp } from "./dashboard-overview-head";
 import { VisionAdvancedPopover } from "./dashboard-vision-popover";
 import { shadowBackgroundModelBadge } from "./shadow-call-source";
@@ -39,8 +39,6 @@ type Dash = ReturnType<typeof useDashboardData>;
 /* Row control widths: one model column and one effort column, shared by every row. */
 const MODEL_FIELD = "w-[15rem] max-w-full";
 const EFFORT_FIELD = "w-[9.5rem] max-w-full";
-
-/* ---- Subagents -------------------------------------------------------------------------------- */
 
 export function DashboardSubagentSection({ d }: { d: Dash }) {
   const { t, maMode, maError } = d;
@@ -124,7 +122,7 @@ function DashboardEffortCapRows({ apiBase, d }: { apiBase: string; d: Dash }) {
   );
 }
 
-export function DashboardInjectionPanel({ d }: { apiBase: string; d: Dash }) {
+function DashboardInjectionPanel({ d }: { apiBase: string; d: Dash }) {
   const {
     t, injectionModel, injectionEffort, injectionEfforts, injectionAvailable, injectionSaving,
     saveInjection,
@@ -173,8 +171,6 @@ export function DashboardInjectionPanel({ d }: { apiBase: string; d: Dash }) {
     />
   );
 }
-
-/* ---- Codex app ---------------------------------------------------------------------------------- */
 
 export function DashboardCodexSection({ d }: { d: Dash }) {
   const { t, settings, settingsSaving, syncing, toggleCodexAutoStart, toggleCodexDesktopAuthless, toggleCodexClientCompaction, toggleReplayRefusalRetryable } = d;
@@ -288,6 +284,7 @@ export function DashboardMaintenancePanel({ d }: { d: Dash }) {
               ref={updateTriggerRef}
               type="button"
               className="maintenance-update-anchor"
+              data-draft-neutral
               onClick={openUpdateDialog}
               disabled={updateLoading}
               aria-haspopup="dialog"
@@ -336,8 +333,6 @@ export function DashboardMaintenancePanel({ d }: { d: Dash }) {
     </>
   );
 }
-
-/* ---- Helper models (sidecars) --------------------------------------------------------------------- */
 
 export function DashboardSidecarPanels({ d }: { d: Dash }) {
   const {

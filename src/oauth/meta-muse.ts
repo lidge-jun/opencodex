@@ -66,7 +66,6 @@ export interface MuseImportDeps {
   readPointer?: () => Promise<string | null>;
   readKeychain?: (signal?: AbortSignal) => Promise<string | null>;
   fetchImpl?: typeof fetch;
-  /** Injected so login-order tests exercise the order without running a grant. */
   loginDevice?: (ctrl: OAuthController) => Promise<OAuthCredentials>;
   /** Forwarded into the device grant so no test can reach the network or a real timer. */
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
@@ -87,26 +86,10 @@ async function defaultReadPointer(): Promise<string | null> {
   }
 }
 
-/**
- * Where a user without the CLI gets a key by hand.
- *
- * The Muse Code API key is visible in Meta's own developer console, so a host with no
- * CLI is not out of options ??it is out of an IMPORT path. That distinction is the whole
- * reason this branch exists: refusing a platform because our importer cannot read its
- * store, while the vendor hands the same key to the user in a browser, is a limitation
- * of the importer being reported as a limitation of the platform.
- */
+/** Where a user without the CLI gets a key by hand. */
 const MANUAL_KEY_URL = "https://dev.meta.ai";
 
-/**
- * Accept a hand-entered Muse Code API key.
- *
- * Every guarantee the import path makes still holds here, because they are enforced
- * BELOW this function rather than inside it: the same `LLM|` grammar check, the same
- * live validation against the Model API, and the same consent warning, which has
- * already fired before any of this runs. What is missing is only the pointer, so the
- * credential carries no email and `source` is `manual` rather than `local-cli`.
- */
+/** Accept a hand-entered Muse Code API key. */
 async function manualKeyCredential(
   ctrl: OAuthController,
   reason: string,
@@ -134,11 +117,6 @@ function normalizedEmail(value: unknown): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
-/**
- * Import the credential the Muse Code CLI already holds.
- *
- * Every refusal names what the user should do. None of them includes the credential.
- */
 export async function loginMetaMuse(
   ctrl: OAuthController = {},
   deps: MuseImportDeps = {},

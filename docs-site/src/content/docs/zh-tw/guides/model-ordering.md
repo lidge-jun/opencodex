@@ -10,7 +10,7 @@ priority 決定；priority 相同的路由模型則使用確定性的字母順�
 
 Codex 的 models-manager 按 `priority` 升序排列選擇器中可見的目錄條目。目錄陣列本身的順序會被
 丟棄，因此在生成的 JSON 陣列中把某個條目前移，並不會讓它在選擇器中前移。該約束直接記錄在
-`src/codex/catalog/sync.ts` 中。
+`src/codex/catalog/build-entries.ts` 中。
 
 因此，opencodex 透過分配更低的 priority 控制置頂位置，而不依賴陣列位置。相關 priority 如下：
 
@@ -18,10 +18,10 @@ Codex 的 models-manager 按 `priority` 升序排列選擇器中可見的目錄�
 
 | 目錄條目 | Priority | 來源 |
 | --- | ---: | --- |
-| `subagentModels[i]` | `i`（`0` 至 `15`） | `src/codex/catalog/sync.ts` 中的 featured rank map |
-| 其他路由模型 | `5` (`16`: `subagentModels.length > 5`) | `src/codex/catalog/sync.ts` 中建立路由條目的邏輯 |
-| 預設原生 GPT slug | `sourcePriority` | `src/codex/catalog/sync.ts` 中建立原生條目的邏輯 |
-| 存在 featured 列表時未選中的原生模型 | 至少為 `featured.length + 100` | `src/codex/catalog/sync.ts` 中合併原生目錄的邏輯 |
+| `subagentModels[i]` | `i`（`0` 至 `15`） | `src/codex/catalog/build-entries.ts` 中的 featured rank map |
+| 其他路由模型 | `5` (`16`: `subagentModels.length > 5`) | `src/codex/catalog/build-entries.ts` 中建立路由條目的邏輯 |
+| 預設原生 GPT slug | `sourcePriority` | `src/codex/catalog/build-entries.ts` 中建立原生條目的邏輯 |
+| 存在 featured 列表時未選中的原生模型 | 至少為 `featured.length + 100` | `src/codex/catalog/build-entries.ts` 中合併原生目錄的邏輯 |
 
 管理 API 在 `src/server/management/subagent-model-routes.ts` 中使用 `slice(0, MAX_SUBAGENT_MODELS)`，把
 `subagentModels` 限制為最多 16 項。這與 Codex `spawn_agent` 介面只公佈前 16 個模型 override 的行為
@@ -31,7 +31,7 @@ Codex 的 models-manager 按 `priority` 升序排列選擇器中可見的目錄�
 
 所有普通路由模型的 priority 都是 `5`，因此需要處理並列順序。在建立目錄條目之前，
 `gatherRoutedModels()` 會先按 provider 名稱、再按模型 id 對路由模型列表進行字母排序
-（`src/codex/catalog/provider-fetch.ts`）。
+（`src/codex/catalog/routed-gather.ts`）。
 
 因此，以下設定順序不會影響最終順序：
 
@@ -40,14 +40,14 @@ Codex 的 models-manager 按 `priority` 升序排列選擇器中可見的目錄�
 
 隨後，`orderForSubagents()` 使用穩定排序，把 featured 模型按 `subagentModels` 中的順序移到最前。
 非 featured 模型會保持之前確定的 provider/id 字母相對順序
-（`src/codex/catalog/sync.ts`）。建立條目時，featured rank 還會轉換為 `0` 至 `15` 的
+（`src/codex/catalog/build-entries.ts`）。建立條目時，featured rank 還會轉換為 `0` 至 `15` 的
 priority，因此 Codex 的 priority 排序會保留這個開頭序列。
 
 ## 可見性與排序彼此獨立
 
 `selectedModels` 和 `disabledModels` 只決定暴露哪些路由模型，不控制排序。
 `filterCatalogVisibleModels()` 會把兩類選擇轉換為 `Set` 查詢，並在不把陣列當作 rank 的情況下過濾
-已收集的列表（`src/codex/catalog/provider-fetch.ts`）。
+已收集的列表（`src/codex/catalog/model-visibility.ts`）。
 
 因此，調整 `selectedModels` 或 `disabledModels` 的陣列順序不會改變模型在選擇器中的位置，只會
 影響模型是否包含在內。

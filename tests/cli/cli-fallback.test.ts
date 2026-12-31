@@ -1,7 +1,3 @@
-/**
- * `ocx fallback` (OCX-11): human status lines, `ocx status --json` fallback when no proxy answers,
- * and usage refusals that never reach the proxy.
- */
 import { describe, expect, test } from "bun:test";
 import { fallbackStatusLines, handleFallbackCommand } from "../../src/cli/fallback";
 import { collectStatusFallback } from "../../src/cli/status-fallback";

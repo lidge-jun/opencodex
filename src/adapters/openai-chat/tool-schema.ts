@@ -148,14 +148,8 @@ function shouldSanitizeZenToolParameters(provider: OcxProviderConfig): boolean {
 /** Azure Model Router (and Gemini-in-the-pool) 400s Codex MCP schemas whose root is a union. */
 const AZURE_CHAT_FORBIDDEN_ROOT_KEYS = ["oneOf", "anyOf", "allOf", "enum", "const", "not"] as const;
 
-/**
- * Anthropic validates every tool `input_schema` as a plain object and answers 400
- * "input_schema does not support oneOf, allOf, or anyOf at the top level". Gateways that
- * front Claude behind a Chat Completions wire (new-api / EasyRouter style relays) forward the
- * schema as-is, so a Codex MCP tool with a union root fails the whole turn. The provider-wide
- * adapter cannot be split per model, so decide on the upstream model id: Claude ids get the
- * inline root flattening plus bounded local branch-ref handling; other models are untouched.
- */
+// Anthropic validates every tool `input_schema` as a plain object and answers 400 "input_schema does not
+// support oneOf, allOf, or anyOf at the top level".
 function isClaudeModelId(modelId: string | undefined): boolean {
   if (typeof modelId !== "string") return false;
   const id = modelId.trim().toLowerCase();
@@ -164,9 +158,8 @@ function isClaudeModelId(modelId: string | undefined): boolean {
 }
 
 /**
- * The Claude root flattening above, for other wires that front Claude with a translated tool
- * schema (Devin's GetChatMessage). Root oneOf/anyOf/allOf branches merge into one object;
- * nested schemas, property values and literal data are copied as they are.
+ * The Claude root flattening above, for other wires that front Claude with a translated tool schema
+ * (Devin's GetChatMessage).
  */
 export function flattenClaudeRootToolParameters(parameters: unknown): Record<string, unknown> {
   return ensureZenRootObjectSchema(parameters, false);
@@ -184,12 +177,8 @@ function isAzureOpenAiChatTarget(provider: OcxProviderConfig): boolean {
   }
 }
 
-/**
- * Azure Foundry Model Router validates every function schema against the strictest model in
- * the pool (Gemini-shaped): root must be {type:"object"} with no oneOf/anyOf/allOf/enum/
- * const/not. Codex App MCP tools such as mcp__codex_app__automation_update ship a root
- * union, which 400s the whole turn. Flatten like Zen, then strip leftover forbidden keys.
- */
+// Azure Foundry Model Router validates every function schema against the strictest model in the pool
+// (Gemini-shaped): root must be {type:"object"} with no oneOf/anyOf/allOf/enum/ const/not.
 function sanitizeAzureChatToolParameters(parameters: unknown): Record<string, unknown> {
   const root = ensureZenRootObjectSchema(parameters);
   for (const key of AZURE_CHAT_FORBIDDEN_ROOT_KEYS) delete root[key];
@@ -200,10 +189,8 @@ function sanitizeAzureChatToolParameters(parameters: unknown): Record<string, un
   return root;
 }
 
-// Moonshot validates function schemas against a draft-07 reading of `$ref`, where the
-// keyword stands alone and siblings are ignored. It rejects the whole request rather
-// than ignoring them: "not a valid moonshot flavored json schema ... when using $ref,
-// type should be defined in the referenced schema instead of the parent schema".
+// Moonshot validates function schemas against a draft-07 reading of `$ref`, where the keyword stands
+// alone and siblings are ignored.
 const MOONSHOT_SCHEMA_HOSTNAMES = new Set([
   "api.kimi.com",
   "api.moonshot.ai",
@@ -246,44 +233,23 @@ function isXaiObjectSchema(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
-/**
- * JSON Schema 2020-12 makes `$ref` an in-place applicator: siblings stay in force and are
- * combined with the referenced schema. Moonshot enforces the older draft-07 reading where
- * `$ref` must stand alone, and 400s the entire request when a node carries both. Codex's own
- * deferred tool catalog emits exactly that shape (zod-to-json-schema deduplicates into
- * `$defs.__schema*` nodes that keep `type`/`minLength`/`format` beside the `$ref`), so the
- * schema is not something a user can fix from configuration — see issue #2673.
- *
- * Inline the referenced schema underneath the node's own keywords, which is what 2020-12 says
- * the node means, then drop `$ref`. Constraints reach the model instead of being stripped.
- * The `$defs` bag is preserved: a bare `$ref` (no siblings) is already legal for Moonshot and
- * is left pointing at its definition rather than expanded, which keeps recursive schemas finite.
- */
+// JSON Schema 2020-12 makes `$ref` an in-place applicator: siblings stay in force and are combined with
+// the referenced schema.
 function moonshotRefTargetKeys(node: Record<string, unknown>): string[] {
   return Object.keys(node).filter(key => key !== "$ref");
 }
 
-/**
- * Inlining duplicates the target, so a schema referencing one large definition from many
- * sibling-carrying nodes can multiply. Bound the total expansions and fall back to a bare
- * `$ref` once the budget is spent: still valid for Moonshot, just without the node's own
- * narrowing keywords. Mirrors the node budget in google-tool-schema.ts.
- */
+// Inlining duplicates the target, so a schema referencing one large definition from many sibling-carrying
+// nodes can multiply.
 const MOONSHOT_MAX_REF_EXPANSIONS = 512;
 
-/**
- * Expansion count alone does not bound the walk: a deeply nested ref-free schema, or one
- * large definition repeated across many nodes, still recurses to exhaustion or amplifies the
- * emitted output. Depth and node budgets close both, and mirror google-tool-schema.ts.
- */
+// Expansion count alone does not bound the walk: a deeply nested ref-free schema, or one large definition
+// repeated across many nodes, still recurses to exhaustion or amplifies the emitted output.
 const MOONSHOT_MAX_SCHEMA_DEPTH = 64;
 const MOONSHOT_MAX_SCHEMA_NODES = 4_096;
 const MOONSHOT_MAX_INLINED_SCHEMA_BYTES = 1024 * 1024;
 
-/**
- * Measure only as far as the caller's remaining allowance. Keeping this iterative avoids
- * reintroducing the deep-schema stack exhaustion that the normalizer's depth limit prevents.
- */
+/** Measure only as far as the caller's remaining allowance. */
 function serializedJsonBytesUpTo(value: unknown, limit: number): number {
   const encoder = new TextEncoder();
   const pending: unknown[] = [value];
@@ -310,11 +276,7 @@ function serializedJsonBytesUpTo(value: unknown, limit: number): number {
   return bytes;
 }
 
-/**
- * Assertion keywords whose meaning under a `$ref` is CONJUNCTION, not replacement. A node
- * carrying `required: ["b"]` beside a target requiring `["a"]` means both are required;
- * letting the sibling win emitted a schema that no longer described the tool.
- */
+/** Assertion keywords whose meaning under a `$ref` is CONJUNCTION, not replacement. */
 function unionRequired(target: unknown, sibling: unknown): unknown {
   if (!Array.isArray(target) || !Array.isArray(sibling)) return sibling;
   const seen = new Set<unknown>();
@@ -327,40 +289,16 @@ function unionRequired(target: unknown, sibling: unknown): unknown {
   return out;
 }
 
-/**
- * Keywords whose values are DATA, not schemas.
- *
- * Recursing into them rewrote user data: an `enum` listing a literal object that happens
- * to carry a `"$ref"` string had that key stripped as if it were a schema reference, so a
- * value the tool declared as legal silently changed shape. These are copied through.
- */
+/** Keywords whose values are DATA, not schemas. */
 const MOONSHOT_DATA_VALUED_KEYWORDS = new Set(["enum", "const", "default", "examples", "dependentRequired"]);
 
-/**
- * Keywords whose value is a map from caller-chosen names to schemas. The map itself is not a
- * schema: its keys are names, so a property called `default` or `properties` must not be read
- * as that keyword. Each member is normalized as a schema instead.
- */
+// Keywords whose value is a map from caller-chosen names to schemas. The map itself is not a schema: its
+// keys are names, so a property called `default` or `properties` must not be read as that keyword.
 const MOONSHOT_SCHEMA_MAP_KEYWORDS = new Set([
   "properties", "patternProperties", "$defs", "definitions", "dependentSchemas", "dependencies",
 ]);
 
-/**
- * Numeric assertions whose intersection is a bound, and which direction tightens.
- *
- * `$ref` under 2020-12 is an in-place applicator: the node and its target BOTH apply, so
- * the emitted schema must be their INTERSECTION. The previous code overwrote the target
- * with the node and called that "the narrower reading", which holds only when the node
- * happens to be narrower. A node declaring `minLength: 1` beside a target declaring
- * `minLength: 5` shipped `minLength: 1` - a contract weaker than either side asked for,
- * emitted silently, which is the same failure mode the `required` composition fixed for
- * set-valued keywords.
- *
- * "max" means the surviving value is the larger of the two (lower bounds), "min" the
- * smaller (upper bounds). A keyword absent from this table keeps the overwrite: for
- * `type`, `format`, `description` and friends there is no ordering to intersect along,
- * and the node is the more specific statement.
- */
+/** Numeric assertions whose intersection is a bound, and which direction tightens. */
 const MOONSHOT_BOUND_KEYWORDS: Record<string, "max" | "min"> = {
   minLength: "max",
   minItems: "max",
@@ -374,11 +312,7 @@ const MOONSHOT_BOUND_KEYWORDS: Record<string, "max" | "min"> = {
   exclusiveMaximum: "min",
 };
 
-/**
- * Intersect one numeric bound. Either side being absent or non-finite yields the other,
- * because an unstated bound constrains nothing - returning `undefined` there would drop
- * a constraint the remaining side genuinely made.
- */
+/** Intersect one numeric bound. */
 function intersectBound(target: unknown, sibling: unknown, direction: "max" | "min"): unknown {
   const a = typeof target === "number" && Number.isFinite(target) ? target : null;
   const b = typeof sibling === "number" && Number.isFinite(sibling) ? sibling : null;
@@ -387,13 +321,7 @@ function intersectBound(target: unknown, sibling: unknown, direction: "max" | "m
   return direction === "max" ? Math.max(a, b) : Math.min(a, b);
 }
 
-/**
- * Compose two `properties` maps. A property named in BOTH the referenced target and the
- * node is the same conjunction problem `required` had: letting the sibling win discards
- * the target's constraints for that member. Merge the two member schemas so neither side
- * loses its keywords. Shared member bounds are the same conjunction one level down,
- * and nested object members recurse through this helper instead of replacing the target.
- */
+/** Compose two `properties` maps. */
 function composeProperties(
   target: Record<string, unknown>,
   sibling: Record<string, unknown>,
@@ -429,11 +357,7 @@ function composeProperties(
   return combined;
 }
 
-/**
- * The inline-byte allowance for one request. Sharing it across tools matters: a per-tool
- * budget would let a large catalog multiply the cap by its tool count, reintroducing the
- * request amplification this bound exists to prevent.
- */
+/** The inline-byte allowance for one request. */
 interface MoonshotInlineByteBudget {
   remaining: number;
 }
@@ -446,10 +370,6 @@ interface MoonshotNormalizeState {
   remainingNodes: number;
 }
 
-/**
- * Normalize one keyword's value. Name-to-schema maps keep their names verbatim and charge the
- * same depth and node budget the map would have cost as a node, so limits are unchanged.
- */
 function normalizeMoonshotKeywordValue(
   key: string,
   value: unknown,
@@ -531,11 +451,7 @@ function normalizeMoonshotSchemaNode(
       if (isXaiObjectSchema(resolvedTarget)) {
         for (const [key, value] of Object.entries(resolvedTarget)) merged[key] = value;
       }
-      // "Alongside the target" is conjunction, not replacement. For most keywords the node
-      // narrows the target and overwriting is the narrower reading, but `required` and
-      // `properties` are set-valued: letting the sibling win DROPPED the target's own
-      // members, so a tool requiring `a` beside a node requiring `b` shipped requiring only
-      // `b`. Those two compose; everything else keeps the narrowing overwrite.
+      // "Alongside the target" is conjunction, not replacement.
       for (const [key, value] of Object.entries(node)) {
         if (key === "$ref") continue;
         if (MOONSHOT_DATA_VALUED_KEYWORDS.has(key)) {
@@ -578,11 +494,7 @@ function normalizeMoonshotSchemaNode(
       return merged;
     }
 
-    // Unresolvable pointer: a remote ref, a malformed path, or a non-object target. Dropping
-    // the ref and keeping the siblings silently discards whatever the reference constrained,
-    // which is the one outcome we cannot detect downstream. A bare `$ref` is lossy in the
-    // other direction - it loses the node's own keywords - but it preserves the identity of
-    // what was asked for, and Moonshot accepts it.
+    // Unresolvable pointer: a remote ref, a malformed path, or a non-object target.
     return { $ref: ref };
   }
 
@@ -641,7 +553,7 @@ function normalizeMoonshotToolParameters(
   return isXaiObjectSchema(normalized) ? normalized : rooted;
 }
 
-export function toolsToChatFormat(
+function toolsToChatFormat(
   parsed: OcxParsedRequest,
   provider: OcxProviderConfig,
   registry: OpenAIChatToolNameRegistry = createOpenAIChatToolNameRegistry(parsed.context.tools),
@@ -684,8 +596,8 @@ export function toolsToChatFormatForProvider(
   provider: OcxProviderConfig,
   registry: OpenAIChatToolNameRegistry = createOpenAIChatToolNameRegistry(parsed.context.tools),
 ): unknown[] | undefined {
-  // A chat-only model gets no tools, so the builder also omits tool_choice and parallel_tool_calls,
-  // and a choice that obliges a tool call is refused before the send (#9556).
+  // A chat-only model gets no tools, so the builder also omits tool_choice and parallel_tool_calls, and a
+  // choice that obliges a tool call is refused before the send.
   if (chatToolCallingDisabled(provider, parsed.modelId)) {
     if (requiresToolCall(parsed.options.toolChoice)) throw new Error(chatOnlyToolChoiceRefusal(parsed.modelId));
     return undefined;

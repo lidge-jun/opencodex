@@ -1,38 +1,29 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import type { Root } from "react-dom/client";
 import { act } from "react";
 import RemoteLink from "../src/pages/RemoteLink";
 import { RemoteLinkSheet } from "../src/pages/RemoteLinkSheet";
 import { boundLinkHint, CHILD_RESTART_NOTICE_MS, CHILD_RESTART_POLL_MS, CHILD_RESTART_SLOW_POLL_MS, LINK_ERROR_CODES, LINK_JOIN_DENIALS, LinkApiError, parseRemoteLinkStatus, readLinkJson, waitForChildRuntime, type RemoteLinkStatusWire } from "../src/remote-link-api";
 import { LanguageProvider } from "../src/i18n/provider";
-import { LOCALES } from "../src/i18n/shared";
+import { LOCALES } from "../src/i18n/translation-context";
 
 const baseStatus: RemoteLinkStatusWire = { role: "home", listener: { state: "listening", port: 44123 }, links: [], child: null, joinAvailable: false };
 // A dashboard session on a standalone runtime that runs on its configured port may join as a Child.
 const joinableStatus: RemoteLinkStatusWire = { ...baseStatus, role: "standalone", joinAvailable: true };
 let win: Window;
 let root: Root | null = null;
-let previous: Record<string, unknown>;
-const globals = ["window", "document", "navigator", "localStorage", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
+let dom: DomHarness;
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)]));
-  win = new Window({ url: "http://localhost/#remote" });
-  Object.defineProperties(globalThis, {
-    window: { configurable: true, value: win }, document: { configurable: true, value: win.document }, navigator: { configurable: true, value: win.navigator }, localStorage: { configurable: true, value: win.localStorage }, IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-  });
+  dom = installDom({ url: "http://localhost/#remote", saveGlobals: ["fetch"] });
+  win = dom.window;
 });
 
 afterEach(async () => {
-  try {
-    if (root) await act(async () => { root?.unmount(); });
-  } finally {
-    root = null;
-    try { await win.happyDOM.close(); } finally {
-      for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, value: previous[key] });
-    }
-  }
+  await dom.teardown(root);
+  root = null;
 });
 
 function response(body: unknown, status = 200): Response { return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } }); }
@@ -476,7 +467,6 @@ test("a Home never shows the Child disconnect commands (#8985)", async () => {
   expect(host.querySelector("[data-section='link-child-disconnect']")).toBeNull();
   expect(host.textContent).not.toContain("ocx disconnect");
 });
-
 
 test("join maps join_port_mismatch to guidance about the configured port", async () => {
   declareRuntimeRole("standalone");
@@ -1438,7 +1428,6 @@ test("every locale keeps the force-remove and ownership texts' paths, commands a
     }
   }
 });
-
 
 test("a forced removal of a Child of unknown type names no command up front and checks either install's link afterwards", async () => {
   // A link saved before the Home recorded the Child type has no childKind: it may run a full install or ocx-child, and its

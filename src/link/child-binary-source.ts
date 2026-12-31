@@ -14,10 +14,10 @@ export const CHILD_TARGET_TRIPLES = [
 ] as const;
 
 export type ChildTargetTriple = typeof CHILD_TARGET_TRIPLES[number];
-export type ChildBinarySourceKind = "env" | "sidecar" | "local-release" | "cache";
+type ChildBinarySourceKind = "env" | "sidecar" | "local-release" | "cache";
 export type PlantUnavailableReason = "unsupported_target" | "artifact_not_found" | "checksum_mismatch";
 
-export interface VerifiedChildBinaryArtifact {
+interface VerifiedChildBinaryArtifact {
   readonly targetTriple: ChildTargetTriple;
   readonly bytes: Uint8Array;
   readonly sizeBytes: number;
@@ -29,7 +29,7 @@ export type ChildBinaryResolution =
   | { readonly ok: true; readonly artifact: VerifiedChildBinaryArtifact }
   | { readonly ok: false; readonly reason: PlantUnavailableReason };
 
-export interface ResolveChildBinaryOptions {
+interface ResolveChildBinaryOptions {
   readonly env?: Record<string, string | undefined>;
   readonly hostPlatform?: NodeJS.Platform;
   readonly hostArch?: string;
@@ -44,7 +44,7 @@ const MAX_CHILD_BINARY_BYTES = 32 * 1024 * 1024;
 const MAX_SHA256SUMS_BYTES = 256 * 1024;
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 
-export function isChildTargetTriple(value: unknown): value is ChildTargetTriple {
+function isChildTargetTriple(value: unknown): value is ChildTargetTriple {
   return typeof value === "string" && (CHILD_TARGET_TRIPLES as readonly string[]).includes(value);
 }
 
@@ -97,7 +97,7 @@ function readSafeRegularFile(filePath: string, maxBytes: number, hostPlatform: N
   return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
 }
 
-export function parseSha256Sums(text: string): Map<string, string> {
+function parseSha256Sums(text: string): Map<string, string> {
   const entries = new Map<string, string>();
   for (const rawLine of text.split(/\r?\n/)) {
     const line = rawLine.trim();

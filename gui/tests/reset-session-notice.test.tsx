@@ -3,12 +3,13 @@
  * which way out, and that pairing on the page re-enables the button without a reload.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, type ReactNode } from "react";
 import type { Root } from "react-dom/client";
 import { captureApiTarget, configureApiTargets, hasApiSession, resetApiAuthFetchForTests } from "../src/api";
 import { standaloneApiTargets, targetsFromMachineStatus } from "../src/api-targets";
-import type { CodexAccountEntry } from "../src/components/codex-account-pool-types";
+import type { CodexAccountEntry } from "../src/hooks/useCodexAccountPool";
 import { AnthropicResetGrantModal } from "../src/components/provider-workspace/AnthropicResetGrants";
 import { GrokResetCouponModal } from "../src/components/provider-workspace/GrokResetCoupons";
 import { ResetSessionNotice } from "../src/components/reset-session-notice";
@@ -17,14 +18,13 @@ import { useAnthropicResetGrants } from "../src/hooks/useAnthropicResetGrants";
 import { useGrokResetCoupons } from "../src/hooks/useGrokResetCoupons";
 import { LanguageProvider } from "../src/i18n/provider";
 import { resetSessionCopy } from "../src/i18n/reset-session-copy";
-import { useT } from "../src/i18n/shared";
+import { useT } from "../src/i18n/translation-context";
 import { parseResetSessionPairing, sshForwardCommand, type ResetSessionPairing } from "../src/reset-session-pairing";
 
 const ORIGIN = "http://127.0.0.1:10100";
 const CODE = "ocx_pair_" + "c".repeat(43);
 const RECEIPT = "uai1_" + "a".repeat(64);
-const keys = ["window", "document", "navigator", "sessionStorage", "localStorage", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Record<(typeof keys)[number], unknown>;
+let dom: DomHarness | null = null;
 let win: Window;
 let host: HTMLElement;
 let root: Root | undefined;
@@ -62,20 +62,22 @@ const reply = async (input: RequestInfo | URL, init?: RequestInit): Promise<Resp
 };
 
 function open(url = ORIGIN + "/"): void {
-  win = new Window({ url });
-  Object.defineProperty(win.navigator, "language", { configurable: true, value: "en-US" });
-  const values = { window: win, document: win.document, navigator: win.navigator, sessionStorage: win.sessionStorage,
-    localStorage: win.localStorage, fetch: reply, IS_REACT_ACT_ENVIRONMENT: true };
-  for (const key of keys) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value: values[key] });
-  Object.defineProperty(win, "fetch", { configurable: true, writable: true, value: reply });
+  dom?.restore();
+  dom = installDom({
+    url,
+    navigatorLanguage: "en-US",
+    windowGlobals: ["sessionStorage"],
+    fetch: reply as typeof fetch,
+    mirrorWindowFetch: true,
+    createHost: true,
+  });
+  win = dom.window;
   resetApiAuthFetchForTests();
   configureApiTargets(standaloneApiTargets(""));
-  host = win.document.createElement("div") as unknown as HTMLElement;
-  win.document.body.append(host as never);
+  host = dom.host;
 }
 
 beforeEach(() => {
-  previous = Object.fromEntries(keys.map(key => [key, Reflect.get(globalThis, key)])) as typeof previous;
   paired = false;
   posts = [];
   receipt = RECEIPT;
@@ -83,11 +85,17 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  await act(async () => { root?.unmount(); });
-  root = undefined;
-  await win.happyDOM.close();
-  resetApiAuthFetchForTests();
-  for (const key of keys) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value: previous[key] });
+  try {
+    await dom?.unmount(root);
+  } finally {
+    try {
+      root = undefined;
+      resetApiAuthFetchForTests();
+    } finally {
+      await dom?.teardown();
+      dom = null;
+    }
+  }
 });
 
 async function settle(): Promise<void> {

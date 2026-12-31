@@ -101,7 +101,6 @@ describe("ocx-core-brain live WASM bridge wiring (D14)", () => {
     expect(diag.abiVersion).toBe(OCX_CORE_ABI_VERSION);
     expect(diag.wasmEnabled).toBe(true);
     expect(diag.fallbackReason).toBe("wasm_artifact_missing");
-    // Scalar diagnostics must never leak configured filesystem paths
     expect(JSON.stringify(diag)).not.toContain("/nonexistent/path");
   });
 

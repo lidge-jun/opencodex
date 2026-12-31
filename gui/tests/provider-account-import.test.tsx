@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, mock, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
@@ -8,8 +9,7 @@ import type { WorkspaceItem } from "../src/provider-workspace/catalog";
 import type { ProviderAuthHandlers } from "../src/components/provider-workspace/types";
 
 const CANARY = "canary-cockpit-refresh-token-do-not-render";
-const globals = ["document", "window", "navigator", "localStorage", "IS_REACT_ACT_ENVIRONMENT", "fetch"] as const;
-let previous: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness;
 let win: Window;
 let host: HTMLElement;
 let root: Root | null = null;
@@ -32,38 +32,27 @@ function handlers(): ProviderAuthHandlers {
 }
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)])) as typeof previous;
-  win = new Window({ url: "http://localhost/" });
-  Object.defineProperty(win.navigator, "language", { configurable: true, value: "en-US" });
+  dom = installDom({ navigatorLanguage: "en-US", saveGlobals: ["fetch"], createHost: true });
+  win = dom.window;
+  host = dom.host;
   fetchMock = mock(async () => new Response(JSON.stringify({
     totalCount: 1, importedCount: 1, updatedCount: 0, failedCount: 0, unsupportedCount: 0,
     results: [{ index: 0, status: "imported", code: "imported" }],
   })));
   retryAccounts = mock(async () => {});
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: win.document }, window: { configurable: true, value: win },
-    navigator: { configurable: true, value: win.navigator }, localStorage: { configurable: true, value: win.localStorage },
-    fetch: {
-      configurable: true,
-      value: async (url: RequestInfo | URL, init?: RequestInit) => {
-        // The native passthrough card reads its setting upon mount. Keep that read
-        // separate so the import assertions still count every other network call.
-        if (url === "/proxy/api/protocols" && (init?.method ?? "GET") === "GET") {
-          return Response.json({ settings: { rollout: { geminiNativeAntigravity: false } } });
-        }
-        return fetchMock(url, init);
-      },
-    },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  host = win.document.createElement("div") as unknown as HTMLElement;
-  win.document.body.appendChild(host as never);
+  dom.setFetch((async (url: RequestInfo | URL, init?: RequestInit) => {
+          // The native passthrough card reads its setting upon mount. Keep that read
+          // separate so the import assertions still count every other network call.
+          if (url === "/proxy/api/protocols" && (init?.method ?? "GET") === "GET") {
+            return Response.json({ settings: { rollout: { geminiNativeAntigravity: false } } });
+          }
+          return fetchMock(url, init);
+        }) as typeof fetch);
 });
 
 afterEach(async () => {
-  if (root) { const current = root; await act(async () => { current.unmount(); }); root = null; }
-  for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, value: previous[key] });
-  await win.happyDOM?.close?.();
+  await dom.teardown(root);
+  root = null;
 });
 
 async function mount() {

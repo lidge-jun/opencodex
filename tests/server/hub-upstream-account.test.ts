@@ -9,7 +9,7 @@ import type { CodexAuthContext } from "../../src/codex/auth-context";
 import { clearAccountQuota } from "../../src/codex/quota";
 import { clearAccountNeedsReauth, markAccountNeedsReauth } from "../../src/codex/account-runtime-state";
 import { clearCodexUpstreamHealth, clearThreadAccountMap } from "../../src/codex/routing";
-import { clearPoolRotationState } from "../../src/codex/pool-rotation";
+import { clearPoolRotationState } from "../../src/oauth/pool-kernel";
 import { linkRouteAllowed, UPSTREAM_ACCOUNT_PATH } from "../../src/link/routes";
 import { resolveDataPlaneAdmissionSecret, type DataPlaneAdmission } from "../../src/server/auth-cors";
 import {
@@ -84,7 +84,6 @@ async function read(secret: string, init: { path?: string; headers?: Record<stri
     headers: init.headers ?? { "x-opencodex-api-key": secret },
   }), config, config);
 }
-/** One delivered response: success unless a status is given. */
 function recordRelayedCodexQuota(admission: DataPlaneAdmission, serving: { kind: string; chatgptAccountId?: string; accessToken?: string }, headers: Headers, now?: number, status = 200): void {
   settleRelayedCodexQuota(admission, serving, new Response(null, { status, headers }), now);
 }

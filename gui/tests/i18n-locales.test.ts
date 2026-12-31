@@ -1,12 +1,14 @@
 import { describe, expect, test } from "bun:test";
+import { domainExportName, LOCALE_DOMAINS } from "../../scripts/lib/i18n-domains";
 import {
   DICTS,
   LOCALES,
   localeDisplayName,
   detectInitial,
-} from "../src/i18n/shared";
+} from "../src/i18n/translation-context";
 import { en } from "../src/i18n/en";
 import { formatUptime } from "../src/formatUptime";
+import { readLocaleModules } from "./helpers/locale-modules";
 import { statusCodeInfo } from "../src/status-codes";
 
 describe("i18n locale contracts", () => {
@@ -100,11 +102,15 @@ describe("i18n locale contracts", () => {
 
   test("locale source files contain no duplicate dictionary keys", async () => {
     const duplicates: string[] = [];
+    const englishKeys: string[] = [];
+    for (const domain of Object.keys(LOCALE_DOMAINS)) {
+      const module = await import(`../src/i18n/locales/en/${domain}.ts`);
+      englishKeys.push(...Object.keys(module[domainExportName(domain)]));
+    }
+    englishKeys.sort();
 
     for (const { code } of LOCALES) {
-      const text = await Bun.file(
-        new URL(`../src/i18n/${code}.ts`, import.meta.url),
-      ).text();
+      const text = await readLocaleModules(code);
 
       const keyRe = /^\s*"([^"]+)":/gm;
       const seen = new Set<string>();
@@ -118,6 +124,8 @@ describe("i18n locale contracts", () => {
           seen.add(key);
         }
       }
+
+      expect([...seen].sort(), code).toEqual(englishKeys);
     }
 
     expect(duplicates).toEqual([]);

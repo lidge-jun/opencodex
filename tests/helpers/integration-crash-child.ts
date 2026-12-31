@@ -37,6 +37,14 @@ export interface IntegrationCrashChildInput {
   step?: CrashStep;
   /** For "restore". */
   opId?: string;
+  /** For "restore" over a file that changed since. */
+  confirmDrift?: boolean;
+  /** What the client resolves its paths and settings from. Nothing of this machine by default. */
+  env?: Record<string, string>;
+  /** For a client with two files: which of the files it writes the step is about. The first one when omitted. */
+  file?: number;
+  /** This step fails instead, so the writes after it are the ones that put the files back. */
+  failing?: "ownership-written" | "row-written";
   /** Behave like a version that knows nothing of pending files. */
   older?: boolean;
 }
@@ -58,10 +66,17 @@ export function olderVersion(store: IntegrationStateStore): IntegrationStateStor
   return { ...store, listPendingOperations: () => [], beginPendingOperation: () => {}, endPendingOperation: () => {} };
 }
 
-function crashing(store: IntegrationStateStore, step: CrashStep): { store: IntegrationStateStore; io: IntegrationIO } {
+function crashing(
+  store: IntegrationStateStore, step: CrashStep, file = 1, failing?: IntegrationCrashChildInput["failing"],
+): { store: IntegrationStateStore; io: IntegrationIO } {
   const io = store.io();
+  let written = 0;
   const after = <Args extends unknown[]>(run: (...args: Args) => void, at: CrashStep) =>
-    (...args: Args): void => { run(...args); if (step === at) die(); };
+    (...args: Args): void => {
+      if (failing === at) throw new Error("no space");
+      run(...args);
+      if (step === at) die();
+    };
   return {
     store: {
       ...store,
@@ -74,6 +89,8 @@ function crashing(store: IntegrationStateStore, step: CrashStep): { store: Integ
     io: {
       ...io,
       writeText: (path, text, expected) => {
+        written += 1;
+        if (written !== file) return io.writeText(path, text, expected);
         if (step === "half-temp-file") {
           writeFileSync(`${path}.ocx.${process.pid}.1.tmp`, text.slice(0, Math.ceil(text.length / 2)), { mode: 0o600 });
           die();
@@ -84,10 +101,15 @@ function crashing(store: IntegrationStateStore, step: CrashStep): { store: Integ
         io.writeText(path, text, expected);
         if (step === "client-file-replaced") die();
       },
-      removeFile: after(io.removeFile, "client-file-replaced"),
+      removeFile: (path, expected) => {
+        written += 1;
+        io.removeFile(path, expected);
+        if (written === file && step === "client-file-replaced") die();
+      },
       putRecord: after(io.putRecord, "ownership-written"),
       dropRecord: after(io.dropRecord, "ownership-written"),
       appendJournal: entry => {
+        if (failing === "row-written") throw new Error("no space");
         if (step === "half-row") {
           const row = JSON.stringify(entry);
           appendFileSync(join(store.root, "journal.jsonl"), row.slice(0, Math.ceil(row.length / 2)), { mode: 0o600 });
@@ -105,15 +127,15 @@ if (import.meta.main) {
   const current = createIntegrationStateStore(input.storeRoot);
   const store = input.older ? olderVersion(current) : current;
   const write = {
-    clientId: input.clientId, models: [CRASH_MODEL], config: CRASH_CONFIG, port: CRASH_CONFIG.port!, env: {}, home: input.home,
-    ...(input.step === undefined ? { store } : crashing(store, input.step)),
+    clientId: input.clientId, models: [CRASH_MODEL], config: CRASH_CONFIG, port: CRASH_CONFIG.port!, env: input.env ?? {}, home: input.home,
+    ...(input.step === undefined ? { store } : crashing(store, input.step, input.file, input.failing)),
   };
   const outcome = await {
     apply: () => applyIntegrationCoordinated(write),
     refresh: () => refreshIntegrationCoordinated(write),
     overwrite: () => overwriteIntegrationCoordinated(write),
     disable: () => disableIntegrationCoordinated(write),
-    restore: () => restoreIntegrationCoordinated({ ...write, opId: input.opId! }),
+    restore: () => restoreIntegrationCoordinated({ ...write, opId: input.opId!, ...(input.confirmDrift ? { confirmDrift: true } : {}) }),
   }[input.operation]();
   console.log(JSON.stringify(outcome));
 }

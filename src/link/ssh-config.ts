@@ -11,12 +11,12 @@ import { isSshAlias } from "./ssh-argv";
  * so they are skipped. An `Include` inside a `Host` or `Match` block applies only under that
  * block's condition, so only top-level includes are followed.
  */
-export interface HostCandidate {
+interface HostCandidate {
   alias: string;
   source: "ssh_config";
 }
 
-export interface ParseHostCandidatesOptions {
+interface ParseHostCandidatesOptions {
   /** Contents of every file an `Include` pattern names, in order. */
   resolveInclude?: (pattern: string) => string[];
   /** Include nesting limit; OpenSSH uses 16. */
@@ -109,7 +109,7 @@ export function parseHostCandidates(text: string, options: ParseHostCandidatesOp
   return out;
 }
 
-export interface LoadHostCandidatesOptions {
+interface LoadHostCandidatesOptions {
   /** Home directory whose `.ssh/config` is read. Defaults to the user's home. */
   home?: string;
   readFile?: (path: string) => string;

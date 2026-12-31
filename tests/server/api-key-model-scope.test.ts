@@ -33,7 +33,6 @@ afterEach(() => {
   for (const home of homes.splice(0)) removeTreeWithRetry(home);
 });
 
-/** Load a hand-written config.json the way a startup would, and report the keys that survived. */
 function loadKeysFrom(apiKeys: unknown[]): string[] {
   const home = mkdtempSync(join(tmpdir(), "ocx-key-scope-"));
   homes.push(home);
@@ -88,7 +87,6 @@ describe("per-key model and provider scope", () => {
   test("a model entry matches bare or fully qualified, and folds case and spacing", () => {
     const scope = admissionModelScopeOf({ allowedModels: ["  ZAI-Discount/GLM-5.3-Flash  "] })!;
     expect(routeAllowedByScope(scope, { providerName: "zai-discount", modelId: "glm-5.3-flash" })).toBe(true);
-    // Pinned to that provider: the same model elsewhere is a different destination.
     expect(routeAllowedByScope(scope, { providerName: "openrouter", modelId: "glm-5.3-flash" })).toBe(false);
     const bare = admissionModelScopeOf({ allowedModels: ["glm-5.3-flash"] })!;
     expect(routeAllowedByScope(bare, { providerName: "openrouter", modelId: "glm-5.3-flash" })).toBe(true);
@@ -124,8 +122,6 @@ describe("per-key model and provider scope", () => {
     const error = new AdmissionModelDeniedError(clientFacingModelLabel("gldf-flash"), { providerName: "xai", modelId: "grok-4.6" });
     const body = admissionModelDeniedBody(error);
     expect(body.error.type).toBe(MODEL_NOT_ALLOWED_FOR_KEY);
-    // The client learns which of its own requests was refused. A key that may
-    // not reach xai has no business learning that its alias points there.
     expect(body.error.model).toBe("gldf-flash");
     expect(JSON.stringify(body)).not.toContain("grok-4.6");
     const response = admissionModelDeniedResponse(error);

@@ -1,9 +1,4 @@
-import { cn } from "@/lib/utils";
-
-/*
- * Shared v2 layout and interactive primitive classes used across Home, Route (Connect /
- * Setup / Combos), Subagents, and Command Palette surfaces.
- */
+import { cn } from "@/lib/class-names";
 
 /** Bare icon at rest, a soft plate on hover; sized from the small control token (28px). */
 export const iconButton = cn(

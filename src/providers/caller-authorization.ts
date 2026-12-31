@@ -13,16 +13,11 @@ export function providerConsumesCallerAuthorization(provider: OcxProviderConfig)
 }
 
 /**
- * Capture the caller's Direct credential for a canonical-route restore after an internal
- * rewrite. This restore is intentionally STRICTER than plain unchanged-route Direct
- * forwarding: only a bearer with a VALID ChatGPT-domain claim qualifies (a clean single
- * non-proxy JWT whose ChatGPT-specific account marker is well-formed and unambiguous, with
- * any explicit account header matching it). An opaque bearer, a foreign JWT carrying only a
- * generic organizations claim, and a ChatGPT-marked but malformed/conflicting token are all
- * rejected: after a shadow/thread rewrite a self-asserted header cannot distinguish a
- * caller-owned main credential from a foreign source-route token, so those cases stay
- * fail-closed. Claims are decoded locally as routing markers, not authenticity proof, and
- * unchanged-route Direct forwarding is governed by its own legacy rules.
+ * Capture the caller's Direct credential for a canonical-route restore after an internal rewrite. An
+ * opaque bearer, a foreign JWT carrying only a generic organizations claim, and a ChatGPT-marked but
+ * malformed/conflicting token are all rejected: after a shadow/thread rewrite a self-asserted header
+ * cannot distinguish a caller-owned main credential from a foreign source-route token, so those cases
+ * stay fail-closed.
  */
 export function captureCallerDirectAuth(incomingHeaders: Headers, config: OcxConfig): CallerDirectAuth | null {
   const raw = incomingHeaders.get("authorization")?.trim();

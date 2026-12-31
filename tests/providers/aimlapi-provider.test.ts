@@ -79,7 +79,6 @@ describe("AI/ML API provider", () => {
     expect(seeded).toMatchObject({ adapter: "openai-chat", baseUrl, defaultModel: "openai/gpt-6.2-sol", liveModels: true });
     expect(entry().models).toEqual([...SEEDS]);
     for (const model of SEEDS) expect(seeded.modelContextWindows?.[model]).toBeGreaterThanOrEqual(1_000_000);
-    // DeepSeek V4 Flash is the one text-only seed: an image goes to the vision sidecar first.
     expect(isModelVisionSidecarConsumer(seeded, "deepseek/deepseek-v4-flash")).toBe(true);
     expect(isModelVisionSidecarConsumer(seeded, "openai/gpt-5.6-terra")).toBe(false);
   });

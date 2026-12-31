@@ -1,40 +1,13 @@
-/**
- * Hard model denylist — the routing half.
- *
- * `src/config/schema/denied-models.ts` owns the shape; this module owns the matching
- * rule and the refusal. Keep it dependency-light: `src/router.ts` is on every request
- * path and must not pull in an optional subsystem (see AGENTS.md).
- *
- * Matching is against the RESOLVED destination, never the caller's selector. A model can
- * be reached through a raw `provider/model` string, a Codex-facing one-slash slug, a
- * provider alias, a combo, a policy candidate, a sub-agent fallback or a compaction
- * override; a list compared against the requested string would authorize one destination
- * and reach another.
- */
 import { slugEquals } from "../providers/slug-codec";
 import { markProxyError } from "./client-error-body";
 import type { RequestLogContext } from "../server/request-log";
 
-/** A resolved destination the denylist is evaluated against. */
-export interface DeniedModelRoute {
+interface DeniedModelRoute {
   readonly providerName: string;
   readonly modelId: string;
 }
 
-/**
- * Is this resolved destination denied?
- *
- * Three entry forms, each matched deliberately:
- * - `provider/model` and its encoded one-slash spelling match that exact destination
- *   (`slugEquals`, so a legacy raw value keeps working after the catalog moved to the
- *   encoded form);
- * - a bare entry matches a native slash-free model id on ANY provider, which is how a
- *   vendor slug that carries no provider segment on the wire is expressed.
- *
- * A bare entry never matches a routed `provider/model` destination by its model half:
- * `gemini-3.8-flash` must not silently deny `vertex/google/gemini-3.8-flash`, because the
- * operator named a different destination. Write the qualified selector for that.
- */
+/** Is this resolved destination denied? */
 export function isDeniedModel(
   deniedModels: readonly string[] | undefined,
   route: DeniedModelRoute,
@@ -42,7 +15,6 @@ export function isDeniedModel(
   return matchingDeniedModel(deniedModels, route) !== undefined;
 }
 
-/** One entry against one destination: the single home of the matching rule above. */
 function entryDenies(entry: unknown, route: DeniedModelRoute): boolean {
   if (typeof entry !== "string") return false;
   const value = entry.trim();
@@ -71,11 +43,8 @@ export function matchingDeniedModel(
 export class ModelDeniedError extends Error {
   /** What the client asked for, verbatim. */
   readonly requestedModel: string;
-  /** The resolved provider the request would have billed. */
   readonly deniedProvider: string;
-  /** The resolved model the request would have billed. */
   readonly deniedModel: string;
-  /** The configured `deniedModels` entry that matched. */
   readonly policyEntry: string;
 
   constructor(requestedModel: string, route: DeniedModelRoute, policyEntry: string) {
@@ -105,14 +74,7 @@ export function modelDeniedBody(error: ModelDeniedError): {
   };
 }
 
-/**
- * The refusal a denied request gets: 403.
- *
- * Not 404: the model may well exist upstream, and reporting "not found" would invite a
- * client to retry with a different spelling of the same denied destination — or to read
- * the refusal as its own credential problem. 403 states the truth: this proxy will not
- * route it.
- */
+/** The refusal a denied request gets: 403. */
 export function modelDeniedResponse(error: ModelDeniedError): Response {
   const response = new Response(JSON.stringify(modelDeniedBody(error)), {
     status: 403,
@@ -123,12 +85,6 @@ export function modelDeniedResponse(error: ModelDeniedError): Response {
   return markProxyError(response, "scope");
 }
 
-/**
- * Record a denylist refusal on the request log before the caller answers.
- *
- * Mirrors `projectAdmissionModelDeniedLog`: the client-facing label stays the selector the
- * client sent, while the resolved destination is available on the error for the server side.
- */
 export function projectModelDeniedLog(
   error: ModelDeniedError,
   logCtx: RequestLogContext,
@@ -140,13 +96,6 @@ export function projectModelDeniedLog(
   }, error.policyEntry);
 }
 
-/**
- * Throw when the resolved destination is denied.
- *
- * Call at the point a route becomes concrete, mirroring `assertRouteAllowedByScope`:
- * every path that produces or re-produces a route passes through it, so aliases, combos,
- * policy candidates and fallbacks are all covered by one check.
- */
 export function assertModelNotDenied(
   deniedModels: readonly string[] | undefined,
   requestedModel: string,

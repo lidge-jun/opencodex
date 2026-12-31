@@ -1,13 +1,3 @@
-/**
- * PATCH /api/providers field mask for OpenRouter provider routing.
- *
- * `openRouterRouting` replaces the provider-wide preference (`null` clears it). `modelOpenRouterRouting`
- * merges per model, the same way `modelThinkingDisplay` does: an entry replaces that model's
- * preference, a `null` entry removes it, and `null` for the whole map clears every model rule.
- * Only the shape is checked here. The merged row then goes through the provider validator, which
- * owns the destination rules (canonical OpenRouter URL, `openai-chat` adapter), so a client that
- * needs to move a legacy row onto Chat sends `adapter` in the same PATCH.
- */
 import type { OcxProviderConfig, OpenRouterProviderRouting } from "../../types";
 import { openRouterRoutingPreferenceError } from "../../providers/openrouter-routing";
 

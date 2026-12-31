@@ -171,8 +171,6 @@ describe("installLaunchd: repair must not be an outage (#4236 defect 1)", () => 
 
     installLaunchd({ launchctl, plistPath, probe: loadedCurrent().probe, sleepSync: () => {} });
 
-    // THE regression: no bootout, no bootstrap, no kickstart. Repairing a serving hub
-    // used to evict it unconditionally.
     expect(argv).toEqual([]);
     // And nothing was backed up, because nothing was overwritten.
     expect(existsSync(`${plistPath}.prev`)).toBe(false);
@@ -273,7 +271,6 @@ describe("installLaunchd: repair must not be an outage (#4236 defect 1)", () => 
     expect(existsSync(`${plistPath}.pending`)).toBe(true);
   });
 
-  // A read-only file only fails the write for a non-root POSIX user.
   test.skipIf(process.platform === "win32" || process.getuid?.() === 0)("a backup that cannot be written removes an older run's backup", () => {
     const plistPath = fixturePlist();
     const legacy = renderedPlist().replace(/\s*<key>ProcessType<\/key><string>Interactive<\/string>/, "");
@@ -474,13 +471,6 @@ describe("installLaunchd: repair must not be an outage (#4236 defect 1)", () => 
     expect(stateRemovals).toBe(0);
   });
 
-  /**
-   * Review finding 2. `buildPlist` bakes `process.env.PATH`, so the byte comparison above
-   * only holds for a repair run from the same shell that installed the service. From a tray
-   * helper, `ocx update`'s child or an ssh session the PATH line differs, every other byte
-   * is identical, and the healthy hub was evicted anyway — with its PATH rewritten to the
-   * narrower one.
-   */
   test("a plist that differs ONLY in the baked PATH is still a no-op, and keeps the installed PATH", () => {
     const plistPath = fixturePlist();
     const previousPath = process.env.PATH;
@@ -605,9 +595,6 @@ describe("installLaunchd: repair must not be an outage (#4236 defect 1)", () => 
     const bootstrap = argv.find(args => args[0] === "bootstrap");
     expect(bootstrap?.[1]).toMatch(/^gui\/\d+$/);
     expect(bootstrap?.[2]).toBe(plistPath);
-    // Review finding 4: the probe reports `user/<uid>` too, so the eviction covers it.
-    // Evicting gui alone left a user-domain registration of the same Label alive and then
-    // bootstrapped a SECOND one into gui — two KeepAlive jobs for one port.
     const bootouts = argv.filter(args => args[0] === "bootout").map(args => args[1] ?? "");
     expect(bootouts).toEqual(launchdEvictionTargets());
     expect(bootouts[0]).toMatch(/^gui\/\d+\/com\.opencodex\.proxy$/);
@@ -740,13 +727,6 @@ describe("installLaunchd: repair must not be an outage (#4236 defect 1)", () => 
     expect(verbs(argv).filter(v => v === "bootstrap")).toHaveLength(1);
   });
 
-  /**
-   * Review finding 3. `launchctl kickstart -k` restarts the definition launchd has CACHED;
-   * it does NOT re-read the plist. When only `EnvironmentVariables` changed, the exec line
-   * is identical, so the verification agrees, install state is written, repair reports
-   * success — and launchd keeps serving with the OLD environment. New bytes therefore have
-   * to go through the eviction, which is the only way to hand launchd a new definition.
-   */
   test("new bytes never trust kickstart: an env-only change still takes the eviction", () => {
     const plistPath = fixturePlist();
     const rendered = renderedPlist();
@@ -862,7 +842,6 @@ describe("installLaunchd: repair must not be an outage (#4236 defect 1)", () => 
     }
 
     const message = thrown instanceof Error ? thrown.message : String(thrown);
-    // The operator must be told the job is DOWN — the silent version of this is the outage.
     expect(message).toMatch(/evicted from gui\/\d+/);
     // And given the one command that recovered the real host, which `ocx` never printed.
     expect(message).toMatch(/launchctl bootstrap gui\/\d+ /);
@@ -872,15 +851,9 @@ describe("installLaunchd: repair must not be an outage (#4236 defect 1)", () => 
     // Rollback: the bytes that were serving are back on disk, and backed up next to it.
     expect(readFileSync(plistPath, "utf8")).toBe(previous);
     expect(readFileSync(`${plistPath}.prev`, "utf8")).toBe(previous);
-    // The third bootstrap is the rollback's own re-registration attempt.
     expect(verbs(argv).filter(v => v === "bootstrap")).toHaveLength(3);
   });
 
-  /**
-   * A job that comes back under a DIFFERENT command is running. Telling its operator
-   * "nothing is listening" sends them to fix the wrong thing — and the two-state
-   * `launchdJobMatchesPlist` this function used could not tell the two apart at all.
-   */
   test("a job that reloaded from a different command is reported as loaded, not as down", () => {
     const plistPath = fixturePlist();
     writeFileSync(plistPath, "<plist>previous</plist>\n", "utf8");
@@ -909,13 +882,6 @@ describe("installLaunchd: repair must not be an outage (#4236 defect 1)", () => 
     expect(verbs(argv).filter(v => v === "bootstrap")).toHaveLength(2);
   });
 
-  /**
-   * Review finding 1. `launchdJobMatchesPlist` reports `loaded: false` for EVERY non-zero
-   * `launchctl print` — EPERM from a non-Aqua ssh/cron context, an unspawnable launchctl, an
-   * undocumented status. Routed through that, a healthy serving hub failed the pre-check
-   * (evict), failed the verification the same way (evict again, roll back) and was finally
-   * declared "IS NOT RUNNING" while it was up. A probe that could not answer is not evidence.
-   */
   test("an unverifiable launchd state refuses to evict and changes nothing", () => {
     const plistPath = fixturePlist();
     const installedPlist = "<plist>the definition that is serving</plist>\n";
@@ -940,12 +906,10 @@ describe("installLaunchd: repair must not be an outage (#4236 defect 1)", () => 
     const message = thrown instanceof Error ? thrown.message : String(thrown);
     expect(message).toContain("could not be verified");
     expect(message).toContain("nothing was changed");
-    // Never the claim that made the outage undiagnosable.
     expect(message).not.toContain("IS NOT RUNNING");
     // Named so the operator can ask the question themselves, in both domains.
     expect(message).toMatch(/launchctl print gui\/\d+\/com\.opencodex\.proxy/);
     expect(message).toMatch(/launchctl print user\/\d+\/com\.opencodex\.proxy/);
-    // No launchctl verb ran, and the plist on disk is untouched.
     expect(argv).toEqual([]);
     expect(readFileSync(plistPath, "utf8")).toBe(installedPlist);
     expect(existsSync(`${plistPath}.prev`)).toBe(false);
@@ -1008,18 +972,6 @@ describe("installLaunchd: repair must not be an outage (#4236 defect 1)", () => 
   });
 });
 
-/**
- * The other half of the no-op (#4249).
- *
- * `ocx service restart` runs the repair path, so once `installLaunchd` learned to return
- * early on a healthy loaded-current job, `restart` of a healthy service restarted NOTHING —
- * and the operator documentation had to tell people to run
- * `launchctl kickstart -k gui/$(id -u)/com.opencodex.proxy` by hand. `repair` keeps the
- * no-op (repairing a healthy service must not be an outage); only `restart` kicks.
- *
- * `restartLaunchd` is injected in every case here. Its default is the real
- * `restartLaunchdJob`, which would kickstart the live hub on this machine.
- */
 describe("restart restarts, repair stays a no-op (#4249)", () => {
   const healthyDiag: ServiceDiagnostic = {
     supported: true,
@@ -1088,8 +1040,6 @@ describe("restart restarts, repair stays a no-op (#4249)", () => {
 
     await repairService(darwinDeps("repair", plistPath, launchctl, loadedCurrent().probe, restarts));
 
-    // A repair of a healthy hub is still zero launchctl calls — the #4236 property. Only the
-    // restart verb may cost the operator a process.
     expect(argv).toEqual([]);
     expect(restarts).toEqual([]);
   });
@@ -1411,9 +1361,6 @@ describe("the surfaces around the repair (#4236 defects 1f, 1h, 2)", () => {
     expect(branch).toContain("await repairService({ verb, supervisionLatch });");
     expect(branch).toContain("} catch (error) {");
     expect(branch).toContain('await reportServiceServing(verb === "restart" ? "restarted" : "repaired", { replacing, logMark }, repairError);');
-    // ONE outcome (#4914). The failure text has to reach the report, because printing it in
-    // the catch and then letting the report print its success line stated both outcomes for
-    // the same run — and the checkmark was the false half.
     expect(branch).not.toContain("console.error(`❌ Service ${verb} failed");
     expect(branch).toContain("process.exitCode = 1;");
     // The serving check must not be inside the try, or a throw would still skip it.
@@ -1431,16 +1378,10 @@ describe("the surfaces around the repair (#4236 defects 1f, 1h, 2)", () => {
     // Installing over a manager we could not query is the unsafe direction, so this probe
     // keeps failing closed on `unknown` even though `diagnoseService` does not.
     expect(ops).toContain('probe.state === "unknown"');
-    // Review finding 4: the probe answers for `user/<uid>` as well, so a gui-only eviction
-    // exited 3 in the wrong domain and installed new assets over a live job.
     expect(ops).toContain("for (const target of launchdEvictionTargets())");
     expect(ops).toContain("launchctlBootoutBenign(booted.status)");
   });
 
-  /**
-   * Review finding 1. The pre-check and the verification are the two places a two-state
-   * "loaded / not loaded" answer turned one unreadable `launchctl print` into an eviction.
-   */
   test("installLaunchd asks the tri-state probe, never launchdJobMatchesPlist", () => {
     const fn = slice(launchd, "export function installLaunchd(", "export function restartLaunchdJob(");
     expect(fn).toContain("probe?: typeof probeLaunchdLoadState;");
@@ -1455,7 +1396,6 @@ describe("the surfaces around the repair (#4236 defects 1f, 1h, 2)", () => {
   test("the no-op pre-check treats a PATH-only difference as identical (finding 2)", () => {
     const fn = slice(launchd, "export function installLaunchd(", "export function restartLaunchdJob(");
     expect(fn).toContain("reusePreviousPlistPathVariable(previousPlist, rendered)");
-    // Only against a job proven to run the exec line this install baked.
     expect(fn).toContain('verdict.state === "loaded-current"');
   });
 
@@ -1493,26 +1433,16 @@ describe("the surfaces around the repair (#4236 defects 1f, 1h, 2)", () => {
   test("stop and uninstall prefer bootout, in both domains, and keep unload only as a fallback (D)", () => {
     const stop = slice(launchd, "function stopLaunchd(", "function statusLaunchd(");
     expect(stop).toContain('run(["bootout"');
-    // Review finding 4: gui-only, a `user/<uid>` job made `ocx service stop` a silent no-op
-    // — `bootout gui/<uid>/<label>` exits 3 in a domain that never held it.
     expect(stop).toContain("for (const target of launchdEvictionTargets())");
     // The legacy verb survives for exactly one case: launchctl could not be spawned at
     // all (`status === null`), which is the only state a second attempt can improve.
     expect(stop).toContain("launchctl unload");
     expect(stop.indexOf('run(["bootout"')).toBeLessThan(stop.indexOf("launchctl unload"));
     const uninstall = launchd.slice(launchd.indexOf("function uninstallLaunchd("));
-    // Uninstall inherits both domains by routing through stopLaunchd.
     expect(uninstall).toContain("stopLaunchd(deps)");
     expect(uninstall).not.toContain("launchctl unload");
   });
 
-  /**
-   * Review nit 8, updated for the launchd pinning change. `stableLauncherEntry` remains
-   * the systemd resolver — "the recorded launcher wins over a fresh PATH walk" is a
-   * Linux-only contract now: launchd deliberately never resolves one, because a mutable
-   * PATH shim would inherit the service token and proxy environment. The behavioural
-   * halves live in `tests/service/service.test.ts`; this pins the split itself.
-   */
   test("the recorded-launcher preference is systemd-only — launchd resolves none (nit 8)", () => {
     const systemdInstall = slice(systemd, "function installSystemd()", "function startSystemd(");
     expect(systemdInstall).toContain("stableLauncherEntry()");
@@ -1522,18 +1452,6 @@ describe("the surfaces around the repair (#4236 defects 1f, 1h, 2)", () => {
   });
 });
 
-/**
- * One outcome per run — issue #4914.
- *
- * The reported Windows run printed `✅ opencodex service repaired and serving on port 10100`
- * to stdout and `❌ Service repair failed: Background service install failed with exit code
- * 199` to stderr for the same repair. The checkmark was the false half: the elevated
- * re-registration never completed, the recovery path restarted the definition that was
- * already there, and the registered task XML came out unchanged.
- *
- * These drive the real reporter, so they hold on every platform even though the reported
- * failure is Windows-only.
- */
 describe("service outcome reporting after a failed operation (#4914)", () => {
   async function capture(
     verb: "repaired" | "restarted",
@@ -1569,7 +1487,6 @@ describe("service outcome reporting after a failed operation (#4914)", () => {
     expect(result.out).toBe("");
     expect(result.err).not.toContain("✅");
     expect(result.err).not.toContain("repaired and serving");
-    // And it must still say the true things: what failed, and that something is answering.
     expect(result.err).toContain("Service repair did not complete");
     expect(result.err).toContain("exit code 199");
     expect(result.err).toContain("10100");
@@ -1608,19 +1525,6 @@ describe("service outcome reporting after a failed operation (#4914)", () => {
   });
 });
 
-/**
- * #8362. `launchctl bootout` is asynchronous, and so is a manual one an operator runs a
- * moment before the command. Once the label is unregistered, `launchctl print` answers 113
- * for the whole time the previous process is still exiting — which is why the job reads
- * `not loaded` — so the settle loop cannot see it: that loop waits for a REGISTRATION to
- * disappear and there is none left. `bootstrap` still fails with "Bootstrap failed: 5:
- * Input/output error" until the previous process is gone, and the old single retry landed
- * inside that same window. The reported symptom was exactly that: the first
- * `ocx service restart` or `repair` printed `installed, not loaded ... no proxy is
- * answering`, and a second run succeeded.
- *
- * Every case drives the injected seam; no real launchctl is reached.
- */
 describe("a manual bootout still tearing down is waited out (#8362)", () => {
   const diag: ServiceDiagnostic = {
     supported: true,

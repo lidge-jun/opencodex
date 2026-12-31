@@ -450,11 +450,11 @@ the [proxy upgrade, restart, and retry sequence](https://opencodex.me/guides/int
 then fully quit and reopen Aside after its profile files update successfully.
 
 ```bash
-ocx integration client status --client aside --json
-ocx integration client enable --client aside
-ocx integration client disable --client aside --profile 1
-ocx integration client history --client aside --profile 1
-ocx integration client restore --client aside --profile 1 --op <opId>
+ocx client profiles aside --json
+ocx client on aside
+ocx client off aside --profile 1
+ocx client history aside --profile 1
+ocx client restore --client aside --profile 1 --op <opId>
 ```
 
 Read `profiles[]` to find numeric profile IDs. No profile selector means a bulk toggle; an

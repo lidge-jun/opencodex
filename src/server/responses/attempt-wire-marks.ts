@@ -9,7 +9,6 @@ import type { AttemptWire } from "../../usage/attempt-wire";
 const wireByResponse = new WeakMap<Response, AttemptWire>();
 registerProviderResponseProvenance(wireByResponse);
 
-/** Merge what one layer measured into the record of the response it produced or passed on. */
 export function markAttemptWire(response: Response, fields: AttemptWire): void {
   const current = wireByResponse.get(response);
   if (current) Object.assign(current, fields);

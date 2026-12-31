@@ -18,11 +18,6 @@ export class FirstPartyPreviewRefusal extends Error {
   }
 }
 
-/**
- * Fetch the dry run for turning CLI first-party on. Throws FirstPartyPreviewRefusal for a coded
- * refusal and a plain Error for anything else (network, 5xx, malformed body); the caller then
- * releases the switch and never sends the PUT.
- */
 export async function fetchFirstPartyPreview(apiBase: string, enabled: boolean): Promise<FirstPartyPreview> {
   const response = await fetch(`${apiBase}/api/claude-code/first-party/preview?enabled=${enabled ? "true" : "false"}`);
   if (!response.ok) {

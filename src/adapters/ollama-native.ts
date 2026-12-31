@@ -138,12 +138,8 @@ function isFiniteNonNegativeInteger(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
-/**
- * Provider-owned call ids are carried into the client-visible Responses call_id field, so never
- * expose malformed or unbounded strings. A duplicate native id is treated like an unusable id:
- * Ollama is allowed to omit ids or repeat them across requests, while the OCX history contract
- * requires one stable, globally unique pairing key.
- */
+// Provider-owned call ids are carried into the client-visible Responses call_id field, so never expose
+// malformed or unbounded strings.
 function validNativeToolCallId(value: unknown): string | undefined {
   if (
     typeof value !== "string"
@@ -316,12 +312,6 @@ function assistantTextThinkingAndCalls(message: OcxAssistantMessage): {
   };
 }
 
-/**
- * Build native replay messages without mutating the parsed history. Keep tool results
- * beside their originating batch, deferring intervening conversation until settlement.
- * Reserve replayed call IDs for response translation and mark missing results explicitly.
- * @throws When call IDs are invalid or results are orphaned or mismatched.
- */
 function buildNativeMessages(
   parsed: OcxParsedRequest,
   reservedToolCallIds: Set<string>,
@@ -331,18 +321,13 @@ function buildNativeMessages(
     messages.push({ role: "system", content: system });
   }
 
-  // A request-boundary adapter is a fresh object in production. Reserve every id already
-  // present in the parsed history before the next provider response is translated, so a provider
-  // id reused on a later request cannot become a duplicate OCX call_id. The set is deliberately
-  // owned by this adapter/request lifecycle rather than process-global state.
+  // A request-boundary adapter is a fresh object in production.
   reservedToolCallIds.clear();
   let pending: PendingToolBatch | undefined;
   const issuedCalls = new Map<string, PendingToolCall>();
   let lateAttributionBytes = 0;
-  // Codex records mid-turn injections (a PostToolUse hook verdict, a context notice) between an
-  // assistant tool call and that call's own tool result. Native Ollama needs the call and its
-  // results adjacent, so those conversational messages wait here instead of closing the batch
-  // early. The openai-chat adapter defers them the same way; refusing the replay killed the turn.
+  // Codex records mid-turn injections (a PostToolUse hook verdict, a context notice) between an assistant
+  // tool call and that call's own tool result.
   let deferred: OllamaNativeMessage[] = [];
 
   /** Emit held conversation messages in their recorded arrival order after settlement. */
@@ -403,12 +388,7 @@ function buildNativeMessages(
         if (call.results.length === 0) pending.unresolvedCount--;
         call.results.push(message);
       } else {
-        // Reopening a settled batch would split a later call/result pair. Keep known late
-        // output explicitly attributed as conversation text instead of dropping it or
-        // fabricating another executable call. Unknown/mismatched identities still fail above.
-        // Generated attribution is not present in the inbound size estimate. Reserve its
-        // JSON wire bytes before joining strings, across all late outputs and all calls.
-        // Count the joined JSON string exactly, without constructing a measurement copy.
+        // Reopening a settled batch would split a later call/result pair.
         const attribution = ['[ocx] additional output for previously issued tool "',
           call.wireName, '" (', call.id, '):\n', message.isError ? "ERROR: " : ""];
         try {
@@ -428,10 +408,7 @@ function buildNativeMessages(
       continue;
     }
 
-    // Native Ollama requires the whole assistant tool-call turn followed by its tool results. A
-    // conversational message that arrives while the batch is still open is held aside instead of
-    // closing it, so the call keeps its results adjacent; it is released right after the batch
-    // flushes. A new assistant tool-call batch settles the preceding batch first.
+    // Native Ollama requires the whole assistant tool-call turn followed by its tool results.
     if (pending) {
       if (message.role === "user" || message.role === "developer") {
         const translated = message.role === "user"
@@ -564,13 +541,9 @@ function nativeThink(
   // The Responses parser leaves reasoning undefined when the caller made no reasoning decision.
   // Ollama distinguishes an omitted think field from think:false; preserve that distinction.
   if (requested === undefined) return undefined;
-  // An explicit `__omit__` wire mapping (issue #2356) is an intentional decision to send NO
-  // reasoning field. mapReasoningEffort() collapses the sentinel to `undefined`, and the
-  // `?? requested` fallback below would then re-emit the requested label — defeating the
-  // sentinel. Upstream consults only the BOUNDARY spelling (`ultra` → `max`) and states raw
-  // ultra must never influence the provider wire, so only wireMap[boundary] can authorize an
-  // omission. The explicit mapping is checked before the native `none`/noReasoning fallbacks so
-  // it stays authoritative over them.
+  // An explicit `__omit__` wire mapping is an intentional decision to send NO reasoning field.
+  // mapReasoningEffort() collapses the sentinel to `undefined`, and the `?? requested` fallback below
+  // would then re-emit the requested label — defeating the sentinel.
   const wireMap = reasoningEffortMapFor(provider, parsed.modelId);
   if (wireMap) {
     const boundary = requested === "ultra" ? "max" : requested;
@@ -589,15 +562,11 @@ function nativeThink(
     if (value === "enabled" || value === "adaptive" || value === "true") return true;
     if (value === "disabled" || value === "false") return false;
     if (NATIVE_THINK_VALUES.has(value)) return value;
-    // A new level the model lists goes out as written; Ollama takes level names here (#10031).
+    // A new level the model lists goes out as written; Ollama takes level names here.
     if (value === requested && isNewReasoningLevel(value)) return value;
     throw new Error(`ollama-native does not support reasoning level "${redactSecretString(value)}"`);
   }
-  // mapReasoningEffort() returned undefined. For an ordinary Codex label against a declared
-  // non-empty ladder this can ONLY be an authoritative post-clamp `__omit__` sentinel (the
-  // clamp resolved the requested effort onto a rung whose wire mapping is the sentinel) —
-  // honour it; never resurrect the raw requested label. Native boolean aliases have no
-  // mapping at all, so their raw passthrough stays isolated here.
+  // mapReasoningEffort() returned undefined.
   const supported = configuredReasoningEfforts(provider, parsed.modelId);
   const ordinaryLabel = requested === "minimal" || requested === "low" || requested === "medium"
     || requested === "high" || requested === "xhigh" || requested === "ultra"
@@ -617,12 +586,8 @@ function nativeFormat(
 ): "json" | Record<string, unknown> | undefined {
   const format = parsed.options.textFormat;
   if (!format) return undefined;
-  // Ollama's own documentation states "Ollama's Cloud currently does not support structured
-  // outputs" (docs/capabilities/structured-outputs.mdx). Cloud does not reject `format`: it
-  // returns 200 and ignores the constraint, so sending it would turn an output-shape contract
-  // into unconstrained prose the caller believes is schema-valid. Refuse the contract instead,
-  // the same call Kiro makes for a wire that cannot enforce it. Local and custom self-hosted
-  // Ollama keep the native `format` mapping, which their contract does honour.
+  // Ollama's own documentation states "Ollama's Cloud currently does not support structured outputs"
+  // (docs/capabilities/structured-outputs.mdx).
   if (endpointKind === "cloud") {
     throw new Error("ollama-native does not support structured output on Ollama Cloud");
   }
@@ -639,10 +604,8 @@ function usageFromNative(value: JsonRecord | undefined): OcxUsage | undefined {
   const input = isFiniteNonNegativeInteger(value.prompt_eval_count) ? value.prompt_eval_count : undefined;
   const output = isFiniteNonNegativeInteger(value.eval_count) ? value.eval_count : undefined;
   if (input === undefined && output === undefined) return undefined;
-  // Ollama reports prompt_eval_cached_count as the cached subset of prompt_eval_count (api/types.go;
-  // its CLI prints prompt_eval_count - cached as the uncached share), which is OCX's cache-read
-  // convention. Omitted means unknown, so no cache field is invented; a count that exceeds the
-  // prompt is not a subset and is ignored rather than clamped (#8101).
+  // Ollama reports prompt_eval_cached_count as the cached subset of prompt_eval_count (api/types.go; its
+  // CLI prints prompt_eval_count - cached as the uncached share), which is OCX's cache-read convention.
   const cached = input !== undefined && isFiniteNonNegativeInteger(value.prompt_eval_cached_count)
     && value.prompt_eval_cached_count <= input ? value.prompt_eval_cached_count : undefined;
   return {
@@ -829,10 +792,7 @@ function nativeEventsFromResponsePayload(
     terminalError: false,
     allowParallelToolCalls,
   };
-  // Same terminal contract as the NDJSON path — enforced BEFORE any actionable emission. The
-  // complete payload is already in memory and known invalid, so partial text and tool calls from
-  // it are suppressed along with the terminal: a truncated upstream reply must never be
-  // mistaken for a finished turn, and tool calls parsed out of one must never execute.
+  // Same terminal contract as the NDJSON path — enforced BEFORE any actionable emission.
   if (payload.done !== true) {
     state.terminalError = true;
     const reason = payload.done === undefined
@@ -1076,12 +1036,8 @@ async function* parseOllamaNativeStream(
     // After draining, the carry contains no newline. Only new text can complete a record.
     const lines = hasNewline ? buffer.split("\n") : [];
     if (hasNewline) buffer = lines.pop() ?? "";
-    // The safety bound applies to the genuinely retained residual — the incomplete NDJSON record
-    // still being assembled — and to each complete record below. It must never depend on the
-    // transport read size (one read may carry many valid records) nor transiently charge
-    // old + replacement together. On a ceiling violation the old reservation is left in place so
-    // the generator's finally releases exactly what is held.
-    // TextDecoder emits complete code points; fragment byte counts add without a surrogate fixup.
+    // The safety bound applies to the genuinely retained residual — the incomplete NDJSON record still
+    // being assembled — and to each complete record below.
     const residualBytes = hasNewline
       ? Buffer.byteLength(buffer, "utf8")
       : bufferBytes + Buffer.byteLength(text, "utf8");

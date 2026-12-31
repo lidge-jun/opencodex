@@ -1,26 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { applyProviderConfigHints, catalogHintsFromModelsApiItem } from "../../src/codex/catalog/provider-fetch";
-import { deriveEntry } from "../../src/codex/catalog/sync";
+import { applyProviderConfigHints, catalogHintsFromModelsApiItem } from "../../src/codex/catalog/model-hints";
+import { deriveEntry } from "../../src/codex/catalog/derive-entry";
 import { captureProviderGather } from "../../src/codex/catalog/gather-capture";
 import { getProviderRegistryEntry } from "../../src/providers/registry";
 import type { OcxProviderConfig } from "../../src/types";
 
-/**
- * Regression coverage for the Grok CLI subscription lane (cli-chat-proxy.grok.com).
- *
- * That lane's `/v1/models` reports the DEFAULT rung of a selectable context ladder in
- * `context_window` and the whole ladder in `context_windows`. PR #7701 reports that on 2026-10-24 all
- * four rows (grok-4.7, grok-4.7-build-fast, grok-4.6, grok-4.5) read:
- *
- *   `context_window: 256000, context_windows: [256000, 500000]`
- *
- * Reading only `context_window` published 256k for models the registry already carries at
- * 500k, and it could not be corrected from configuration: `clampObservedModelLimits` lets a
- * configured window LOWER the observed one and never raise it. Independent subscription-lane
- * overflow probes confirm a 500k ceiling for Grok 4.7 and build-fast in
- * devlog/_fin/260930_grok47_build_unify/010_probe-evidence.md. This is a catalog fixture,
- * not a fresh entitlement or successful long-input inference probe for every model/account.
- */
 
 const GROK_LANE_ITEM = {
   id: "grok-4.7",
@@ -55,8 +39,6 @@ describe("models-API context ladder", () => {
   });
 
   test("the ladder does not outrank a recognized capability or metadata field", () => {
-    // Precedence is unchanged for every field that already resolved a window: the ladder only
-    // fills the slot the default rung used to fill.
     expect(catalogHintsFromModelsApiItem("hub", {
       id: "hub-row",
       capabilities: { context_length: 922000 },

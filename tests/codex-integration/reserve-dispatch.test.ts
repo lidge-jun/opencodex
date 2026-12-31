@@ -18,7 +18,8 @@ import {
   CODEX_RESERVE_OPT_IN_REQUIRED_MESSAGE,
 } from "../../src/codex/loopback-target";
 import { clearUpstreamHostHealth, getUpstreamHostHealth, upstreamHostHealthKey } from "../../src/codex/upstream-host-health";
-import { providerFetch, fetchWithHeaderTimeout } from "../../src/server/responses/fetch-helpers";
+import { providerFetch } from "../../src/server/responses/provider-fetch";
+import { fetchWithHeaderTimeout } from "../../src/server/responses/header-timeout";
 import { handleResponses } from "../../src/server/responses/core";
 import { handleResponsesCompact } from "../../src/server/responses/compact";
 import { UpstreamRetryEvidenceError } from "../../src/lib/upstream-retry";
@@ -369,12 +370,6 @@ describe("Reserve dispatch-time permission", () => {
   });
 });
 
-/**
- * #4940. With the opt-in off every Reserve affordance is inert, so `gpt-reserve` used to forward as
- * an ordinary native model and come back as a bare upstream 429 naming neither the cause nor the
- * fix. These cases pin both halves: the one shape that is now refused, and the four neighbouring
- * shapes that must keep forwarding byte for byte.
- */
 describe("Reserve opt-in admission refusal", () => {
   const optInOff = (mutate: (cfg: OcxConfig) => void = () => {}): OcxConfig => {
     const cfg = config();
@@ -406,14 +401,10 @@ describe("Reserve opt-in admission refusal", () => {
 
   test("the predicate is the flag-only complement of eligibility and never overlaps it", () => {
     const loopback = { source: "loopback" } as const;
-    // Reserve asked for on an eligible ingress, with the opt-in as the single missing piece.
     expect(isCodexReserveOptInMissing({}, "gpt-reserve", loopback)).toBe(true);
     expect(isCodexReserveOptInMissing({ codexDesktopAuthless: false }, "gpt-reserve", loopback)).toBe(true);
-    // Setting the flag the message names is exactly what converts the refusal into eligibility,
-    // which is what makes naming that one setting an honest answer rather than a guess.
     expect(isCodexReserveOptInMissing({ codexDesktopAuthless: true }, "gpt-reserve", loopback)).toBe(false);
     expect(isCodexReserveRequestEligible({ codexDesktopAuthless: true }, loopback)).toBe(true);
-    // The other two ineligibility reasons are claimed by neither predicate, so they still forward.
     expect(isCodexReserveOptInMissing({ runtimeRole: "client" }, "gpt-reserve", loopback)).toBe(false);
     for (const source of ["dedicated", "bearer", "x-api-key"] satisfies Array<DataPlaneAdmission["source"]>) {
       expect(isCodexReserveOptInMissing({}, "gpt-reserve", { source })).toBe(false);

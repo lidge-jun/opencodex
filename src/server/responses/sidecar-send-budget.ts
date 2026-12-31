@@ -1,7 +1,7 @@
 import type { IncomingMeta, ProviderAdapter } from "../../adapters/base";
 import type { HandleResponsesOptions } from "./core-options";
 import type { ResponsesSendBudget } from "./request-send-budget";
-import type { ProviderFetchOptions } from "./fetch-helpers";
+import type { ProviderFetchOptions } from "./provider-fetch";
 import type { SingleUseDispatchPermit } from "../../lib/request-execution-budget";
 
 /** Hosted inference consumes the same child-owned booking as ordinary dispatch. */

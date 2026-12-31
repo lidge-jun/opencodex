@@ -1,4 +1,4 @@
-import type { TFn } from "../i18n/shared";
+import type { TFn } from "../i18n/translation-context";
 
 interface TokenUsageBreakdown {
   inputTokens: number;
@@ -10,7 +10,7 @@ interface TokenUsageBreakdown {
   reasoningOutputTokens?: number;
 }
 
-export interface TokenTitleEntry {
+interface TokenTitleEntry {
   provider: string;
   usageStatus?: string;
   usage?: TokenUsageBreakdown;

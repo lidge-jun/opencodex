@@ -55,7 +55,6 @@ afterEach(async () => {
 }, BACKGROUND_WORK_TEARDOWN_TIMEOUT_MS);
 
 const recovered = () => new Response(recoverySse(TASK), { headers: { "content-type": "text/event-stream" } });
-/** Records every outgoing request. `down` hosts answer 503. */
 function upstream(down: string[] = [], chatgpt: () => Response | Promise<Response> = recovered) {
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = input instanceof Request ? input.url : String(input);
@@ -120,7 +119,6 @@ describe("encrypted agent task across policy candidates", () => {
     const config = policy(["one/m", "two/m"], {}, { enabled: true, cacheEntries: 1 });
     // Both turns use one login. The cache is kept per token, and a new token would differ after a full second.
     const headers = codexHeaders(ACCOUNT);
-    // An earlier turn of the thread recovered the first task.
     expect((await post(config, "three/m", encryptedInput(), headers)).status).toBe(200);
     sent = [];
     const tail = encryptedInput({ ciphertext: SECOND_FERNET_TASK });
@@ -298,7 +296,6 @@ describe("a request's own task recovery", () => {
     const handle = open(encryptedInput(), owned(headers));
     expect((await next(handle, encryptedInput(), {}, { retries: 2, timeoutMs: 10 * 60_000 })).recovered).toBe(false);
     expect(chatgptSends()).toBe(1);
-    // A new candidate is refused by the same check before anything is sent.
     expect(await next(open(encryptedInput(), owned(headers)))).toEqual({ recovered: false, reason: "admission_denied" });
     expect(chatgptSends()).toBe(1);
   });

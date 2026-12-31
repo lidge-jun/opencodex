@@ -38,7 +38,7 @@ function inheritedAllow(key: string): boolean {
   }
 }
 
-export function acpDelegationOverride(key: string): boolean | undefined {
+function acpDelegationOverride(key: string): boolean | undefined {
   return process.env[key] === "0" ? false : inheritedAllow(key) ? true : undefined;
 }
 

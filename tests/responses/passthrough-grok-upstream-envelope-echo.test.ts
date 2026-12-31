@@ -163,8 +163,6 @@ describe("xAI Responses upstream tool-envelope echoes", () => {
     expect(events.find(event => event.type === "response.completed")?.response).toEqual(snapshot(text));
   });
 
-  // A marker inside a fenced code block is an example the model is showing, not an echo. Before
-  // the fence was tracked, this whole answer was cut after its second line.
   test("markers inside a fenced code block are kept and an echo after the fence is still removed", async () => {
     const kept = "Here is the markdown:\n```text\n[Tool Result]\nvalid code\n```\n~~~\n[tool_result]\n~~~\n";
     const raw = `${kept}[Tool Result]\nsecret\n`;
@@ -344,7 +342,6 @@ describe("ToolEnvelopeEchoFilter fenced code", () => {
 });
 
 describe("xAI echo filter arming", () => {
-  // A first turn has never seen a replayed envelope, so its text is delivered untouched.
   test("arms only for a replayed tool output or a stored-conversation continuation", () => {
     expect(responsesRequestMayReplayToolOutput({ input: "hi" })).toBe(false);
     expect(responsesRequestMayReplayToolOutput({ input: [{ type: "message", role: "user", content: "hi" }] })).toBe(false);
@@ -352,7 +349,6 @@ describe("xAI echo filter arming", () => {
       input: [{ type: "function_call", call_id: "c1", name: "exec", arguments: "{}" }, { type: "function_call_output", call_id: "c1", output: "ok" }],
     })).toBe(true);
     expect(responsesRequestMayReplayToolOutput({ input: [{ type: "custom_tool_call_output", call_id: "c1", output: "ok" }] })).toBe(true);
-    // A dangling call gets a synthetic output from the paired tool-result repair before it is sent.
     expect(responsesRequestMayReplayToolOutput({ input: [{ type: "function_call", call_id: "c1", name: "exec", arguments: "{}" }] })).toBe(true);
     expect(responsesRequestMayReplayToolOutput({ previous_response_id: "resp_1", input: "next" })).toBe(true);
     expect(responsesRequestMayReplayToolOutput(undefined)).toBe(false);

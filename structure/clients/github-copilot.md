@@ -44,6 +44,6 @@ as a foreign edit and refuses refresh and disable until the operator replaces or
 block. `ocx export --client github-copilot` asks the live `/api/client-config` route, like Qoder,
 Raycast and Factory Droid. Owned-catalog refresh in `ocx sync`, `/api/sync` and catalog refresh
 includes GitHub Copilot. The managed path templates live in `src/integrations/mutation-plan.ts`,
-and `tests/clients/copilot-cli-client.test.ts` covers the contract: the generated document,
+and tests/clients/copilot-cli-client.test.ts covers the contract: the generated document,
 relocated-home detection, apply and Undo, shared `ClientPathError` refusal, owned cleanup after
 the bind changes to require admission, and the unaddressable-id refusal.

@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { dispatchCommand, type CliDispatchDeps } from "../../src/cli/dispatch";
@@ -8,6 +8,7 @@ import { clientStartupRefusalMessage } from "../../src/client/state";
 import {
   SERVICE_REFUSAL_BACKOFF, isPacedStartRefusal, serviceRefusalDelayMs, waitBeforeServiceRefusalExit,
 } from "../../src/service/start-refusal-backoff";
+import { serviceRefusalStateFile, waitBeforeRefusedServiceExit } from "../../src/service/start-refusal-pacing.mjs";
 
 // A service start refused for ownership is restarted by its service manager within seconds; the refused
 // process paces that loop by waiting before it exits.
@@ -62,6 +63,19 @@ test("the wait is recorded, logged once, and still happens when the record canno
   writeFileSync(blocker, "");
   for (let i = 0; i < 2; i++) await waitBeforeServiceRefusalExit({ ...io, path: join(blocker, "service-start-refusals.json") });
   expect(slept.slice(-2)).toEqual([SERVICE_REFUSAL_BACKOFF.maxMs, SERVICE_REFUSAL_BACKOFF.maxMs]);
+});
+
+test("the Node launcher keeps the same record without the config module", async () => {
+  const root = scratch(), path = serviceRefusalStateFile(root), slept: number[] = [];
+  const io = { path, now: () => 1_000, sleep: async (ms: number) => { slept.push(ms); }, log: () => {} };
+  await waitBeforeRefusedServiceExit(io);
+  await waitBeforeServiceRefusalExit(io);
+  await waitBeforeRefusedServiceExit(io);
+  expect(slept).toEqual([5_000, 10_000, 20_000]);
+  expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ count: 3, lastAt: 1_000 });
+  expect(readdirSync(root)).toEqual(["service-start-refusals.json"]);
+  await waitBeforeRefusedServiceExit({ ...io, path: join(path, "service-start-refusals.json") });
+  expect(slept.at(-1)).toBe(SERVICE_REFUSAL_BACKOFF.maxMs);
 });
 
 test("every ownership and client-state start refusal is recognised, and nothing else", () => {

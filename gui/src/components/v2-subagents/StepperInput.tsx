@@ -1,6 +1,6 @@
 import type { InputHTMLAttributes, ReactNode } from "react";
 import { IconMinus, IconPlus } from "../../icons";
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/class-names";
 
 interface StepperInputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, "className"> {
   decrementLabel: string;
@@ -21,10 +21,6 @@ const stepButton = cn(
   "disabled:pointer-events-none disabled:opacity-35 [&_svg]:size-3.5",
 );
 
-/**
- * A number field with a minus and a plus on either side (React Bits settings forms), so a
- * value can be nudged without typing. The parent owns parsing and clamping.
- */
 export function StepperInput({
   decrementLabel, incrementLabel, onDecrement, onIncrement, stepDisabled, unit, className, inputClassName, ...input
 }: StepperInputProps) {

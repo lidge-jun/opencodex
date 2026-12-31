@@ -76,16 +76,11 @@ describe("guessExtFromMagic", () => {
   });
 
   test("unrecognized magic bytes throw (no silent 'png' fallback)", () => {
-    // Empty buffer and random bytes previously fell back to "png"; now they must throw.
     expect(() => guessExtFromMagic(new Uint8Array())).toThrow("unrecognized image format");
     expect(() => guessExtFromMagic(Buffer.from([0x00, 0x01, 0x02, 0x03]))).toThrow("unrecognized image format");
   });
 
   test("truncated PNG signature (first 4 bytes only) is rejected", () => {
-    // Regression for Wibias R4 finding 4: \x89PNG is only the first 4 bytes of the
-    // 8-byte PNG signature (89 50 4E 47 0D 0A 1A 0A). The old startsWith("\x89PNG")
-    // accepted malformed data with a truncated/fake signature. The full 8-byte
-    // signature must now be validated.
     const truncated = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x00, 0x00, 0x00]);
     expect(() => guessExtFromMagic(truncated)).toThrow("unrecognized image format");
     // First 4 bytes matching but followed by non-PNG data is also rejected.
@@ -202,7 +197,6 @@ describe("google adapter — inline image streaming", () => {
       { candidates: [{ finishReason: "STOP" }], usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1 } },
     ]);
     expect(events.some(e => e.type === "error" && /materialize/.test(e.message))).toBe(true);
-    // Stream still reaches a terminal done event.
     expect(events.some(e => e.type === "done")).toBe(true);
   });
 });

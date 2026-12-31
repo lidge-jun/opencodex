@@ -1,10 +1,10 @@
 import type { ReactNode } from "react";
-import type { TFn, TKey } from "../i18n/shared";
+import type { TFn, TKey } from "../i18n/translation-context";
 import { relativeTimeLabelsFromT, formatRelativeTime } from "../provider-workspace/usage";
 import { Select, Switch } from "../ui";
 import { IconExternal } from "../icons";
 import { Button } from "@/components/ui-v2/button";
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/class-names";
 import { desktopShellVersion, isDesktopShell, type HostOs } from "../lib/desktop-shell";
 import {
   bucketMinutesForWindow,
@@ -13,13 +13,7 @@ import {
   type CompanionSettings,
   type CompanionSettingsResponse,
   type groupCompanionModels,
-} from "./usage-companion-utils";
-
-/*
- * Presentational blocks of the Menu bar & widget tab. The panel owns loading and autosave;
- * these only lay the settings out as v2 cards: install status, the live preview, and the
- * settings grouped by what they change (menu bar, chart, popover).
- */
+} from "./companion-timeline";
 
 const MENU_METRICS = ["requests", "tokens", "cost", "quota", "none"] as const;
 const WINDOWS = [6, 24, 72, 168] as const;

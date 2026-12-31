@@ -1,18 +1,4 @@
-/**
- * Anthropic image normalization: resize/re-encode images to fit Anthropic's request
- * limits instead of dropping them (devlog/260714_image_normalization_pipeline/020).
- *
- * Age-tier pyramid: newest images keep near-full fidelity, older images become
- * progressively smaller JPEG thumbnails, so a whole session's screenshots stay visible
- * under the request byte budget. An aggregate demotion loop re-encodes the OLDEST
- * not-yet-terminal image one ladder position at a time until the total fits; only when
- * every image is terminal-floored does the guard's Rule 4 (textify) fire as backstop.
- *
- * Runs inside the anthropic adapter's buildRequest BEFORE enforceAnthropicImageLimits,
- * on freshly-built wire messages (in-place mutation is safe: messagesToAnthropicFormat
- * creates new arrays/blocks). Encoding uses Bun.Image (bun >= 1.3.14, probe-verified:
- * decodes JPEG/PNG/WebP/GIF/BMP/TIFF/HEIC/AVIF; corrupt input throws).
- */
+/** Anthropic image normalization: resize/re-encode images to fit Anthropic's request limits instead of dropping them. */
 
 import {
   cacheControlOf,
@@ -22,8 +8,8 @@ import {
   type ImageBlockRef,
 } from "./anthropic-image-guard";
 
-export type { TierSpec, NormalizeOptions, EncodeFn, ValidateFn } from "./anthropic-image-codec";
-export { TIER_SPECS, MAX_INPUT_BASE64_LENGTH, IMAGE_NORMALIZE_CONCURRENCY, MAX_INPUT_PIXELS } from "./anthropic-image-codec";
+export type { NormalizeOptions, EncodeFn } from "./anthropic-image-codec";
+export { TIER_SPECS, IMAGE_NORMALIZE_CONCURRENCY } from "./anthropic-image-codec";
 export { IMAGE_NORMALIZE_CACHE_MAX_BYTES } from "./anthropic-image-codec";
 export { getNormalizeStatsForTests, resetNormalizeStateForTests, setNormalizeCacheLimitsForTests } from "./anthropic-image-codec";
 export { anthropicImageNormalizeRetainedStoreSnapshot, evictOldestAnthropicImageNormalizeForBudget } from "./anthropic-image-codec";
@@ -93,11 +79,8 @@ function initialPosition(newestFirstIndex: number, bias: number): number {
 
 
 /**
- * Wire-neutral image handle (devlog/260714_image_normalization_pipeline/050): the core
- * algorithm below normalizes THROUGH this interface so non-Anthropic wire shapes (kiro
- * CodeWhisperer) reuse the exact same tier/cache/demotion machinery. `mediaType` is the
- * canonical lowercased MIME ("image/<format>") — cache identity and pass-through
- * decisions depend on it; wire-specific conversions live inside `replace`.
+ * Wire-neutral image handle: the core algorithm below normalizes THROUGH this interface so
+ * non-Anthropic wire shapes (kiro CodeWhisperer) reuse the exact same tier/cache/demotion machinery.
  */
 export interface NormalizeTarget {
   base64: string | null;
@@ -105,16 +88,13 @@ export interface NormalizeTarget {
   replace(data: string, mediaType: string): void;
   drop(note: string): void;
   /**
-   * True when `drop` leaves the original bytes on the wire instead of removing or
-   * textifying them (openai-chat, which has no downstream guard that could re-attach a
-   * dropped image). The core normally stops counting a dropped target, which is correct
-   * only when the bytes actually leave. Here they do not, so those bytes keep counting
-   * toward the budget and the demotion loop keeps shrinking the images it still can.
+   * True when `drop` leaves the original bytes on the wire instead of removing or textifying them
+   * (openai-chat, which has no downstream guard that could re-attach a dropped image).
    */
   retainsBytesOnDrop?: boolean;
 }
 
-export interface NormalizeTargetsOptions extends NormalizeOptions {
+interface NormalizeTargetsOptions extends NormalizeOptions {
   /** Total base64 budget across all targets. Default: TOTAL_IMAGE_BASE64_BUDGET. */
   budget?: number;
   /**
@@ -125,25 +105,13 @@ export interface NormalizeTargetsOptions extends NormalizeOptions {
   overflowAction?: "none" | "drop";
   /** Only the newest N images are processed (older ones skipped). Default: unlimited. */
   processLimit?: number;
-  /**
-   * Once the total exceeds `budget`, keep demoting until it is at or below this lower
-   * target (default: `budget`). Emitted positions are remembered per image, so a
-   * lower target leaves headroom that later appended images fill without
-   * re-encoding history (#7307, `anthropicStableImageHistory`).
-   */
+  /** Once the total exceeds `budget`, keep demoting until it is at or below this lower target (default: `budget`). */
   demotionTarget?: number;
-  /**
-   * Start a never-seen image at position 0 whatever its age rank, so only the byte budget shrinks
-   * history. The age tiers otherwise cut the seventh and older images to 1024px after a proxy restart,
-   * or when one turn adds more than six images, although the budget still has room (#7307).
-   */
+  /** Start a never-seen image at position 0 whatever its age rank, so only the byte budget shrinks history. */
   startAtFullSize?: boolean;
 }
 
-/**
- * Core normalization over wire-neutral targets (mutates via target callbacks).
- * Null-base64 targets (URL/file sources) pass through untouched.
- */
+/** Core normalization over wire-neutral targets (mutates via target callbacks). */
 export async function normalizeImageTargets(targets: NormalizeTarget[], options: NormalizeTargetsOptions = {}): Promise<void> {
   if (targets.length === 0) return;
   const encode = options.encode ?? bunImageEncode;
@@ -181,18 +149,6 @@ export async function normalizeImageTargets(targets: NormalizeTarget[], options:
   const entries: (Entry | null)[] = new Array(n).fill(null);
 
   // Bounded parallel first pass: a shared index queue with a small fixed worker pool.
-  // Unbounded Promise.all across up to `processLimit` (anthropic passes 100) large
-  // images would hold that many decoded bitmaps in flight at once — the limit bounds
-  // peak memory, not throughput (native encode parallelism lives below this layer).
-  // entries[] stays index-addressed, so completion order never affects output order
-  // or the sequential demotion loop below.
-  // #4532: snapshot every target's recorded emitted position BEFORE any worker
-  // starts. The read used to happen inside the worker loop, so a concurrent request
-  // (or this request's own earlier encodes) could fill the position store's
-  // entry-count cap and evict an entry between collection and processing — a later
-  // occurrence then fell back to an age-derived tier and busted the prompt prefix
-  // cache. Reading a fixed pre-pass snapshot keeps every occurrence on the position
-  // it had when this request started.
   const recordedPositions = targets.map(t =>
     !t.base64 ? undefined : recordedEmittedPosition(t.base64, t.mediaType.toLowerCase(), stablePositions));
   let nextIndex = 0;
@@ -227,22 +183,7 @@ export async function normalizeImageTargets(targets: NormalizeTarget[], options:
         continue;
       }
       const sourceMedia = target.mediaType.toLowerCase();
-      // #4532: pin the start position to the image's own identity. A never-seen
-      // image still gets the age-derived tier; a seen image resumes where it last
-      // EMITTED, so appending a newer image cannot re-encode history and bust
-      // Anthropic's prompt prefix cache. tierBias (413 retry) applies on top of
-      // either base and still clamps to TERMINAL_POS.
-      //
-      // Every read sees the pre-request snapshot taken above: nothing is written
-      // until the whole request settles (see the record loop at the end), and no
-      // mid-pass eviction can change what an occurrence sees. That is
-      // load-bearing, not incidental: an image can appear more than once in one
-      // history, and identity keying collapses those occurrences onto one entry.
-      // Writing during the pass let the OLDEST occurrence's tier win a race
-      // against the newest one and drag it down — 30 copies of a screenshot all
-      // landed on the oldest copy's tier instead of the age pyramid. Reading a
-      // fixed snapshot gives each occurrence its own age tier on a cold store,
-      // which is the pre-#4532 behaviour.
+      // #4532: pin the start position to the image's own identity.
       const recorded = recordedPositions[i];
       const pos = Math.min((recorded ?? (startAtFullSize ? 0 : initialPosition(newestFirstIndex, 0))) + Math.max(0, bias), TERMINAL_POS);
       const result = await process(b64, pos, sourceMedia);
@@ -255,9 +196,6 @@ export async function normalizeImageTargets(targets: NormalizeTarget[], options:
       }
       let size = b64.length;
       if (result.kind === "encoded") {
-        // Set the failure flag SYNCHRONOUSLY when the wire callback throws: other
-        // parked worker continuations may resume before our .catch() runs, and they
-        // must not pull new indices after a fatal error (C-gate round 1, blocker 1).
         try {
           target.replace(result.data, result.mediaType);
         } catch (err) {
@@ -314,18 +252,12 @@ export async function normalizeImageTargets(targets: NormalizeTarget[], options:
     entry.done = result.pos >= TERMINAL_POS;
   }
 
-  // #4532: commit the positions these images actually went out at, now that the
-  // first pass and the aggregate demotion loop have both settled. Written here
-  // rather than inline so every read above saw one consistent pre-request
-  // snapshot. `recordEmittedPosition` keeps the deeper of the stored and the new
-  // position, so a repeated image converges on the most-demoted tier it was ever
-  // emitted at and never moves back up.
+  // #4532: commit the positions these images actually went out at, now that the first pass and the
+  // aggregate demotion loop have both settled.
   for (const entry of entries) {
     if (entry) recordEmittedPosition(entry.sourceB64, entry.sourceMedia, entry.pos, stablePositions);
   }
 
-  // Terminal overflow (050 audit round 1, blocker 3): with no downstream guard, drop
-  // OLDEST targets until the sum fits.
   if (overflowAction === "drop") {
     for (let i = 0; i < entries.length && sum > budget; i++) {
       const e = entries[i];
@@ -342,13 +274,7 @@ export async function normalizeImageTargets(targets: NormalizeTarget[], options:
   }
 }
 
-/**
- * Normalize every base64 image in already-built Anthropic wire messages (mutates in
- * place). URL-source images pass through untouched. See module header for the contract.
- * `stableHistory` (provider opt-in `anthropicStableImageHistory`) demotes to
- * STABLE_IMAGE_DEMOTION_RATIO of the budget once the budget is exceeded, starts every new image at
- * full size and sends large PNG and JPEG images as WebP, so the budget is reached far later.
- */
+/** Normalize every base64 image in already-built Anthropic wire messages (mutates in place). */
 export async function normalizeAnthropicImages(
   messages: unknown[],
   options: NormalizeOptions & { stableHistory?: boolean } = {},

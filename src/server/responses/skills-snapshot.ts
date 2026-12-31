@@ -1,16 +1,3 @@
-/**
- * runtime skills catalog session snapshotting (#5569).
- *
- * Preserves the Anthropic/LLM prompt cache prefix across turns by freezing
- * incoming <skills_instructions> for the duration of a trustworthy session.
- * Gated by config `skills.catalog_refresh`: "per_session" (default) or "per_turn".
- *
- * Lifecycle & Bounds:
- * - 4 hours idle TTL (sliding on access)
- * - 1,000 maximum tracked sessions (LRU eviction)
- * - 512 KiB maximum per snapshotted skills block
- * - 8 MiB global retained byte bound across all sessions
- */
 import type { OcxConfig, SkillsCatalogRefresh } from "../../types/config";
 import { isApiAuthRequired, resolveContextPrincipal, type DataPlaneAdmission } from "../auth-cors";
 import {
@@ -75,11 +62,6 @@ function snapshotPrincipal(input: ResolveSkillsSessionScopeInput): string | null
   return isApiAuthRequired(input.config) ? undefined : null;
 }
 
-/**
- * Resolves a trustworthy cache key for skills catalog snapshotting.
- * Returns null if no specific, reliable thread/session identity is available,
- * or if the identity comes from a shared cohort fallback.
- */
 export function resolveSkillsSnapshotScopeKey(input: ResolveSkillsSessionScopeInput): string | null {
   if (input.promptCacheKeyIsSharedCohort === true) {
     return null;
@@ -118,13 +100,11 @@ export function resolveSkillsSnapshotScopeKey(input: ResolveSkillsSessionScopeIn
   return JSON.stringify(["skills_catalog_snapshot_v1", principal, standaloneId]);
 }
 
-/** One text slot that may carry a catalog: `instructions` or a developer/system text part. */
 interface CatalogSlot {
   text: string;
   write(next: string): void;
 }
 
-/** Every developer/system text slot, walked the same way the replacement writes. */
 function catalogSlots(body: Record<string, unknown>): CatalogSlot[] {
   const slots: CatalogSlot[] = [];
   if (typeof body.instructions === "string") {
@@ -186,19 +166,8 @@ function storeSnapshot(scopeKey: string, skillsBlock: string, now: number): void
   totalRetainedBytes += blockBytes;
 }
 
-/**
- * Reuses the session's snapshotted <skills_instructions> in developer/system content, preserving
- * the prompt cache prefix across turns. User and assistant messages and tool calls are never
- * modified.
- *
- * Only a body with exactly one catalog block across all of those slots takes part: with two or
- * more there is no way to tell which one the snapshot stands for, so the body passes through
- * untouched rather than rewriting every block to one catalog.
- *
- * A known snapshot is substituted at once, so parsing and the verbatim passthrough body both see
- * it. A new catalog is only stored through the returned commit, which the caller runs once the
- * request has passed parsing and admission, so a rejected first request pins nothing.
- */
+// Reuses the session's snapshotted <skills_instructions> in developer/system content, preserving the
+// prompt cache prefix across turns.
 export function snapshotSkillsCatalogInBody(
   body: unknown,
   scopeKey: string | null,

@@ -364,7 +364,6 @@ for (const client of ["hermes", "commandcode"] as const) {
         await withLinkApply(async () => {});
         const before = witness();
         setIntegrationMutationFlightTestHooks({ store, afterWriterStart: () => {
-          // The coordinator has captured config before this seam runs.
           provider.modelAliases = { "model-b": "pick" };
         } });
         const response = await api(`/api/client-integrations/${client}`, {

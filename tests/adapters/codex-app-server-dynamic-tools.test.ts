@@ -20,6 +20,7 @@ import { parseRequest } from "../../src/responses/parser";
 import { startServer } from "../../src/server";
 import { CodexToolDelivery } from "../../src/server/responses/codex-tool-delivery";
 import type { AdapterEvent, OcxConfig, OcxProviderConfig } from "../../src/types";
+import { writeFakeCli } from "../helpers/fake-cli";
 
 const provider = {
   adapter: "codex-app-server", baseUrl: "https://developers.openai.com/codex/app-server",
@@ -813,10 +814,8 @@ describe("codex-app-server dynamic tools", () => {
 
 test("keyed HTTP Responses deliver buffered and streamed calls and reap each real child after resume", async () => {
   const previous = [process.env.OPENCODEX_HOME, process.env.OPENCODEX_CODEX_APP_SERVER_BIN];
-  const bin = join(root, "codex.ts");
   const marker = join(root, "child.json");
-  writeFileSync(bin, `#!/usr/bin/env bun
-import { writeFileSync } from "node:fs";
+  const bin = writeFakeCli(join(root, "codex.ts"), `import { writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 writeFileSync(${JSON.stringify(marker)}, JSON.stringify({ pid: process.pid, cwd: process.cwd() }));
 const send = frame => console.log(JSON.stringify(frame));
@@ -841,7 +840,7 @@ createInterface({ input: process.stdin }).on("line", line => {
     send(${JSON.stringify(terminal())});
   }
 });
-`, { mode: 0o755 });
+`);
   process.env.OPENCODEX_HOME = configDir;
   process.env.OPENCODEX_CODEX_APP_SERVER_BIN = bin;
   const apiKey = "ocx_data_casresumefixture";

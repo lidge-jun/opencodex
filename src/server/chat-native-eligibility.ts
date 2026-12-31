@@ -15,7 +15,7 @@ function isRec(value: unknown): value is Rec {
 }
 
 /** Why the native Chat lane declines a route, as a protocol reason code. */
-export type NativeChatDeclineReason = Extract<
+type NativeChatDeclineReason = Extract<
   ProtocolReasonCode,
   | "cross-wire-ir"
   | "auth-mode-not-native"
@@ -28,11 +28,6 @@ export type NativeChatDeclineReason = Extract<
   | "compatibility-reject"
 >;
 
-/**
- * The first rule that keeps a Chat request off the native Chat lane, or `undefined` when the
- * route is eligible. The order is the order the checks always ran in, so the reason reported is
- * the one that actually decided.
- */
 export function nativeChatDeclineReason(
   route: RouteResult,
   rawBody: Rec,
@@ -68,12 +63,6 @@ export function nativeChatDeclineReason(
   // Gemini thought signatures (tool_calls[].extra_content) are Google's opaque state. Only Google's
   // own OpenAI-compatible endpoint reads them; for any other Chat vendor the bridge drops them.
   if (chatBodyCarriesGoogleOpaqueState(rawBody) && !isGoogleChatDestination(provider.baseUrl)) return "opaque-state-stripped";
-  // A standard Chat tool message accepts a string or text parts, not image_url, so
-  // normalizing a Pi/Anthropic tool image into image_url is not enough on its own —
-  // the part is still inside a tool message. The translated adapter already places
-  // tool-result images in a following user carrier after the complete paired batch
-  // (flushToolResultImages), so divert these requests there. Ordinary user images and
-  // text-only tool results keep the native fast path.
   if (chatBodyCarriesToolResultImage(rawBody)) return "tool-result-image";
   // Vision sidecar coverage (roadmap 180): a text-only routed model with an
   // image-bearing body must go through the Responses pipeline, whose plan
@@ -97,7 +86,6 @@ export function nativeChatDeclineReason(
   return undefined;
 }
 
-/** Whether an assistant turn in the Chat body echoes provider-opaque tool-call state. */
 function chatBodyCarriesGoogleOpaqueState(rawBody: Rec): boolean {
   if (!Array.isArray(rawBody.messages)) return false;
   return rawBody.messages.some(message => isRec(message) && Array.isArray(message.tool_calls)

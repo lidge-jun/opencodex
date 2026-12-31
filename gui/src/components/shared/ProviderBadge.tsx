@@ -1,13 +1,8 @@
 import type { CSSProperties } from "react";
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 import { formatProviderDisplayName, providerIconPaint, providerIconSrc } from "../../provider-icons";
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/class-names";
 
-/**
- * Self-contained 3-paint provider logo mark (`mask`, `plate`, `dark-plate`, `image`, plus
- * monogram fallback). Styled with inline properties and base CSS tokens so it works in
- * both v2 and classic-shared surfaces without cross-feature imports from ProviderRail.
- */
 export function ProviderMark({
   provider,
   size = 16,
@@ -97,10 +92,6 @@ export function ProviderMark({
   );
 }
 
-/**
- * Unified provider badge combining the canonical brand mark and formatted provider name.
- * Classic-safe and v2-compatible.
- */
 export function ProviderBadge({
   provider,
   label,

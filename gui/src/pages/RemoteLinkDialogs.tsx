@@ -1,7 +1,7 @@
 import type { ReactElement, RefObject } from "react";
 import type { BoundRefusal, LinkRowWire } from "../remote-link-api";
 import { Trans } from "../i18n/provider";
-import { type TKey, useT } from "../i18n/shared";
+import { type TKey, useT } from "../i18n/translation-context";
 import { Banner } from "../components/v2-startup/primitives";
 import { Button } from "@/components/ui-v2/button";
 
@@ -12,7 +12,7 @@ const REFUSAL_KEY: Record<BoundRefusal, TKey> = {
   expect_link_unsupported: "remoteLink.forceRemove.refusal.expect_link_unsupported",
 };
 
-export interface RemoteLinkDisconnectDialogProps {
+interface RemoteLinkDisconnectDialogProps {
   confirmRef: RefObject<HTMLDialogElement | null>;
   confirming: { row: LinkRowWire; force: boolean; refusal?: BoundRefusal | null } | null;
   purge: boolean;
@@ -37,10 +37,6 @@ export function RemoteLinkForceRemovedNotice({ removed, onDismiss }: { removed: 
       {removed.kind === "ephemeral"
         ? <span className="block"><Trans k="remoteLink.forceRemoved.ephemeral" cmd={`ocx link recover --link-id ${removed.id}`} vars={vars} /></span>
         : removed.kind === "unknown"
-          // Both installs' link-bound commands first: every released ocx-child parses detach's arguments strictly (since v2.100.0),
-          // so --expect-link never detaches a link it does not name, and a build older than the flag refuses it. The check and the
-          // plain disconnect after it only for an older full install: an older lightweight Child is left, since its status cannot
-          // show an interrupted attach of another link that a plain detach would restore and then remove.
           ? <>
             <span className="block"><Trans k="remoteLink.forceRemoved.unknownCheck" cmd={`ocx disconnect --expect-link ${removed.id}`} vars={vars} /></span>
             <span className="mt-1 block"><Trans k="remoteLink.forceRemoved.unknownLocate" cmd="command -v ocx-child" vars={vars} /></span>

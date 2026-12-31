@@ -1,11 +1,12 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import * as derivedRegistries from "../../src/config/derived-registries";
 import { handleManagementAPI } from "../../src/server/management-api";
 import type { ManagementPrincipal } from "../../src/server/management-auth";
 import type { ManagementRequestIngress } from "../../src/server/management/context";
-import { TELEMETRY_PREVIEW_HASH_PLACEHOLDER, readTelemetryInstallId, resetTelemetryInstallIdMemoForTests, telemetryIdPath } from "../../src/telemetry/install-id";
+import { TELEMETRY_PREVIEW_HASH_PLACEHOLDER, ensureTelemetryInstallId, readTelemetryInstallId, resetTelemetryInstallIdMemoForTests, telemetryIdPath } from "../../src/telemetry/install-id";
 import { buildTelemetryStatusSnapshot } from "../../src/telemetry/routes";
 import { latestCompletedUtcDay, readTelemetryState, recordPendingTelemetryDecision, runTelemetryTick } from "../../src/telemetry/scheduler";
 import type { OcxConfig } from "../../src/types";
@@ -238,8 +239,36 @@ describe("/api/telemetry management routes", () => {
     }
   });
 
+  test.each(["declined", "accepted", undefined])("a published decline follows the file when bookkeeping fails (%s on disk)", async onDisk => {
+    const consent = { decision: "accepted", decidedAt: "2026-11-08T10:00:00.000Z", noticeShownAt: "2026-11-08T10:00:00.000Z" } as const;
+    config.telemetry = { ...consent };
+    const path = join(home, "config.json");
+    writeFileSync(path, JSON.stringify(config, null, 2) + "\n", "utf8");
+    ensureTelemetryInstallId(home);
+    expect(existsSync(telemetryIdPath(home))).toBe(true);
+    const fault = spyOn(derivedRegistries, "refreshConfigDerivedRegistries").mockImplementationOnce(() => {
+      // Another process may save its own decision before this request reads the file again.
+      if (onDisk !== "declined") writeFileSync(path, JSON.stringify({ ...config, telemetry: onDisk && consent }), "utf8");
+      throw new Error("fixture bookkeeping failure");
+    });
+    try {
+      const res = await call("PUT", "/api/telemetry", {
+        body: { decision: "declined" },
+        principal: "gui-session",
+        ingress: { trustedLoopback: true, guiSessionIssuance: "loopback-bootstrap" },
+      });
+      expect(res.status).toBe(500);
+      expect(res.body).toMatchObject({ ok: false, published: true, bookkeepingError: { code: "config_bookkeeping_failed" } });
+      expect(JSON.stringify(res.body)).not.toContain("fixture");
+    } finally {
+      fault.mockRestore();
+    }
+    expect((JSON.parse(readFileSync(path, "utf8")) as OcxConfig).telemetry?.decision).toBe(onDisk as "declined" | undefined);
+    expect(config.telemetry?.decision).toBe(onDisk as "declined" | undefined);
+    expect(existsSync(telemetryIdPath(home))).toBe(false);
+  });
+
   test("PUT /api/telemetry on a fresh install holds the decision without creating config.json", async () => {
-    // A first-run popup can be answered before any config.json exists (fresh desktop install).
     unlinkSync(join(home, "config.json"));
     config = { port: 10100, defaultProvider: "openai", providers: {} } as unknown as OcxConfig;
     const declined = await call("PUT", "/api/telemetry", {

@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { providerFetch, sendWithConnectionPolicy, wantsFreshConnection } from "../../src/server/responses/fetch-helpers";
+import { providerFetch } from "../../src/server/responses/provider-fetch";
+import { sendWithConnectionPolicy } from "../../src/server/responses/http-send";
+import { wantsFreshConnection } from "../../src/server/responses/upstream-host";
 import type { OcxConfig, OcxProviderConfig } from "../../src/types";
 import { registerUpstreamRewriter, resetUpstreamRewritersForTests } from "../../src/plugins/upstream-hooks";
 import { markEgressTransparentExecutor } from "../../src/lib/provider-egress";

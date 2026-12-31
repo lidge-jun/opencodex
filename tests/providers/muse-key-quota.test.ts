@@ -1,10 +1,3 @@
-/**
- * On-demand Muse quota, read from the key endpoint.
- *
- * Until this unit the provider quota could only be OBSERVED mid-stream, so a dashboard
- * load could not refresh it without spending an inference turn. These tests cover the
- * probe that changes that, and the two rate limits that keep it from becoming a mint loop.
- */
 import { beforeEach, describe, expect, test } from "bun:test";
 import { fetchMuseKeyQuotaSnapshot, museKeyQuotaBackoffRemainingMs, resetMuseKeyQuotaBackoff } from "../../src/providers/muse-key-quota";
 import { getProviderRegistryEntry, mergeRegistryStaticHeaders } from "../../src/providers/registry";

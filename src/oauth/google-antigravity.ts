@@ -9,6 +9,7 @@
  * The client id/secret below are the public OAuth client identifiers embedded in the Antigravity
  * desktop client (overridable via env), not user secrets. Tokens/refresh are never logged.
  */
+import { oauthErrorCode, OAuthTokenEndpointError, reportRotatedToken, sendTokenRequest, type ReportRotatedToken } from "./credential-protocol/exchange";
 import { OAuthCallbackFlow, type OAuthCallbackFlowOptions } from "./callback-server";
 import { generatePKCE } from "./pkce";
 import { normalizeOAuthPlan } from "./plan";
@@ -76,15 +77,15 @@ function subjectFromToken(accessToken: string, idToken: string | undefined): str
 }
 
 async function postToken(body: Record<string, string>, signal?: AbortSignal): Promise<GoogleTokenPayload> {
-  const response = await fetch(TOKEN_ENDPOINT, {
+  const response = await sendTokenRequest(TOKEN_ENDPOINT, {
     method: "POST",
     headers: { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams(body).toString(),
     signal: requestSignal(signal),
   });
   if (!response.ok) {
-    // Status only — the body can carry grant/account details.
-    throw new Error(`Antigravity token request failed: ${response.status}`);
+    // Status and OAuth code only — the body can carry grant/account details.
+    throw new OAuthTokenEndpointError(response.status, await oauthErrorCode(response), `Antigravity token request failed: ${response.status}`);
   }
   return (await response.json()) as GoogleTokenPayload;
 }
@@ -165,8 +166,6 @@ async function onboardProject(accessToken: string, signal?: AbortSignal, tierId 
     const data = (await response.json().catch(() => { unparseable = true; return {}; })) as Record<string, unknown>;
     // Keep only the last poll, and only sanitized text. Parsing/admission below is unchanged.
     diagnostics?.observe("onboardUser", response.status, unparseable ? undefined : data);
-    // A JSON `null` used to end polling with a TypeError on `data.done`; end it explicitly instead,
-    // keeping the one-poll budget, so the caller still raises the recorded discovery error.
     if (data === null) return undefined;
     if (data.done === true) {
       return extractProjectId(data.response as Record<string, unknown> | undefined);
@@ -238,7 +237,6 @@ class AntigravityOAuthFlow extends OAuthCallbackFlow {
       code_challenge: pkce.challenge,
       code_challenge_method: "S256",
       access_type: "offline",
-      // select_account lets the user pick a DIFFERENT Google account when adding a second one.
       prompt: this.#forceAccountSelect ? "consent select_account" : "consent",
       state,
     });
@@ -275,7 +273,9 @@ export async function loginAntigravity(ctrl: OAuthController, opts?: { forceAcco
   return new AntigravityOAuthFlow(ctrl, opts).login();
 }
 
-export async function refreshAntigravityToken(refreshToken: string, signal?: AbortSignal): Promise<OAuthCredentials> {
+export async function refreshAntigravityToken(
+  refreshToken: string, signal?: AbortSignal, _credential?: OAuthCredentials, _accountId?: string, onRotated?: ReportRotatedToken,
+): Promise<OAuthCredentials> {
   if (!refreshToken) throw new Error("Antigravity credentials are expired and do not include a refresh token");
   const payload = await postToken({
     grant_type: "refresh_token",
@@ -283,22 +283,20 @@ export async function refreshAntigravityToken(refreshToken: string, signal?: Abo
     client_secret: CLIENT_SECRET,
     refresh_token: refreshToken,
   }, signal);
+  await reportRotatedToken(payload?.refresh_token, refreshToken, onRotated);
   const creds = credentialsFromPayload(payload, refreshToken);
   // Re-discover the project on refresh so a newly-onboarded account fills in projectId.
   const account = await discoverAntigravityAccount(creds.access, signal).catch(() => undefined);
   return account ? { ...creds, ...account } : creds;
 }
 
-/**
- * Refresh and derive import identity from Google's pinned userinfo endpoint. Imports may not
- * borrow the email written in a local file: that would let one valid token overwrite another
- * account's slot when a refresh response has no id_token.
- */
 export async function validateAntigravityImportCredential(
   refreshToken: string,
   signal?: AbortSignal,
 ): Promise<OAuthCredentials> {
-  const credential = await refreshAntigravityToken(refreshToken, signal);
+  const { exchangeDetachedLogin } = await import("./detached-exchange");
+  const credential = await exchangeDetachedLogin("google-antigravity", refreshToken, "import",
+    (refresh, attempt) => refreshAntigravityToken(refresh, attempt.signal, undefined, undefined, attempt.rotated), signal);
   const response = await fetch(USERINFO_ENDPOINT, {
     method: "GET",
     headers: { Accept: "application/json", Authorization: `Bearer ${credential.access}` },

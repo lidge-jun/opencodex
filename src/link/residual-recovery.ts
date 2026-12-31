@@ -11,7 +11,7 @@ export type ResidualChild = "plant" | "ephemeral" | "full" | "enrollment";
 
 const LINK_ID = /^lnk_[0-9a-f]{16}$/;
 
-export const RESIDUAL_NO_LINK = "This answer does not name the attempt's link id, so no step on the Child can be bound to it: leave the Child as it is.";
+const RESIDUAL_NO_LINK = "This answer does not name the attempt's link id, so no step on the Child can be bound to it: leave the Child as it is.";
 
 const OLDER_LIGHTWEIGHT = "An ocx-child older than that flag refuses it before it acts; then leave the Child as it is: its status cannot show an interrupted attach of another link, which a plain detach would restore and then remove.";
 

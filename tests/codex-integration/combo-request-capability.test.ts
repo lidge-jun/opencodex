@@ -83,9 +83,6 @@ describe("combo capabilityPolicy: request filtering", () => {
     expect((await comboCapabilityGate(noAudio, union, audioBody, router(noAudio))).unservable).toBe("audio");
   });
 
-  // A tool result's audio replays on every later turn, and the Messages wire has no audio block:
-  // the Anthropic adapter says the clip was not delivered instead (#10067). Audio the user
-  // attached directly is still refused there, so the gate has to tell the two apart by position.
   const toolAudioBody = (base64Length: number) => ({
     model: "combo/x",
     input: [
@@ -111,8 +108,6 @@ describe("combo capabilityPolicy: request filtering", () => {
   });
 
   test("a Messages member's context fit is judged on the audio marker, not the bytes", async () => {
-    // 1 MiB of base64 charges ~3k tokens as audio, a few as the marker. The window fits the
-    // marker plus the default output reserve but not the bytes.
     const messages: OcxProviderConfig = { adapter: "anthropic", baseUrl: "http://127.0.0.1:9", contextWindow: 3_000 };
     const cfg = config({ providers: { sub: messages, key: vision } });
     const gate = await comboCapabilityGate(cfg, union, toolAudioBody(1_048_576), router(cfg));
@@ -290,7 +285,6 @@ describe("combo capabilityPolicy: context window", () => {
     try {
       const gate = await comboCapabilityGate(unknownCfg, getCombo(unknownCfg, "u")!, longBody, router(unknownCfg));
       expect(gate.estimatedInputTokens).toBe(estimateComboInputTokens(longBody));
-      // 1 parse in comboCapabilityGate + 1 parse in the assertion helper above.
       expect(parseSpy).toHaveBeenCalledTimes(2);
     } finally {
       parseSpy.mockRestore();
@@ -308,11 +302,9 @@ describe("combo capabilityPolicy: context window", () => {
     });
     const parseSpy = spyOn(responsesParser, "parseRequest");
     try {
-      // Non-systemone (TypeSafe default, explicit jev, or decisionModel) returns undefined without parsing.
       expect(resolveJevEstimatedInputTokens(cfg, { capabilityPolicy: undefined }, {}, longBody)).toBeUndefined();
       expect(resolveJevEstimatedInputTokens(cfg, { capabilityPolicy: undefined, decisionProvider: "jev" }, {}, longBody)).toBeUndefined();
       expect(resolveJevEstimatedInputTokens(cfg, { capabilityPolicy: undefined, decisionProvider: "ollama-tev1", decisionModel: "small/s" }, {}, longBody)).toBeUndefined();
-      // Vercel /decisions returns undefined without parsing.
       expect(resolveJevEstimatedInputTokens(cfg, { capabilityPolicy: undefined, decisionProvider: "vercel-decider" }, {}, longBody)).toBeUndefined();
       expect(resolveJevEstimatedInputTokens(cfg, { capabilityPolicy: "union", decisionProvider: "vercel-decider" }, { estimatedInputTokens: 4_200 }, longBody)).toBeUndefined();
       // Union combo reuses capability.estimatedInputTokens directly (never re-parsing, even when undefined).
@@ -320,7 +312,6 @@ describe("combo capabilityPolicy: context window", () => {
       expect(resolveJevEstimatedInputTokens(cfg, { capabilityPolicy: "union", decisionProvider: "ollama-tev1" }, {}, longBody)).toBeUndefined();
       expect(parseSpy).toHaveBeenCalledTimes(0);
 
-      // Non-union combo targeting self-hosted System One estimates once from body.
       const estimated = resolveJevEstimatedInputTokens(cfg, { capabilityPolicy: undefined, decisionProvider: "ollama-tev1" }, {}, longBody);
       expect(estimated).toBeGreaterThan(1_000);
       expect(parseSpy).toHaveBeenCalledTimes(1);

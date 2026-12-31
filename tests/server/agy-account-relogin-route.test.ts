@@ -11,7 +11,7 @@ import { selectProfile } from "../../src/adapters/agy-acp/profiles";
 import { activeRelogin, reloginProfile } from "../../src/adapters/agy-acp/relogin";
 import { clearAgyUsageCacheForTests, type AgyUsageDeps } from "../../src/adapters/agy-acp/usage";
 import type { UnifiedAccountQuota } from "../../src/providers/quota-unified/types";
-import { handleAgyAccounts } from "../../src/server/management/agy-account-routes";
+import { handleAgyAccounts, loginTerminalArgv } from "../../src/server/management/agy-account-routes";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
 type Row = { name: string; quota: UnifiedAccountQuota; checking?: boolean; cooldownUntil?: number; relogin?: string };
@@ -25,9 +25,7 @@ let home = "", profiles = "";
 let identities: Record<string, string> = {};
 let opened: Array<{ name: string; ticket: string }> = [];
 let terminalFails = false;
-/** A Terminal that has not answered yet. */
 let opening: Promise<void> | undefined;
-/** The CLI answers no usage command before this settles. */
 let cliReady: Promise<void> = Promise.resolve();
 
 const tokenFile = (dir: string) => join(dir, "antigravity-cli", "antigravity-oauth-token");
@@ -76,7 +74,6 @@ async function call({ method, body, query = "", principal = "gui-session", provi
 }
 const relogin = (name: unknown, more: Request_ = {}) => call({ body: { action: "relogin", name }, ...more });
 const row = (answer: Answer, name: string) => answer.body.accounts.find(account => account.name === name)!;
-/** What the Terminal does with its reservation. */
 const finish = (at = opened.length - 1, token = "new") => reloginProfile(opened[at]!.name, async dir => { if (dir) signIn(dir, token); }, { config: home, root: profiles, reserved: opened[at]!.ticket });
 
 describe.skipIf(process.platform === "win32")("one-click re-login", () => {
@@ -145,6 +142,30 @@ describe.skipIf(process.platform === "win32")("one-click re-login", () => {
     expect(row(await call(), "work").relogin).toBe("running");
     await expect(reloginProfile("work", async () => { throw new Error("closed"); }, { config: home, root: profiles, reserved: opened[1]!.ticket })).rejects.toThrow("closed");
     expect(row(await call(), "work").relogin).toBe("failed");
+  });
+
+  test("a failed default sign-in invalidates the login without reporting success", async () => {
+    await relogin("default");
+    await expect(reloginProfile("default", async () => { throw new Error("closed"); },
+      { config: home, root: profiles, reserved: opened[0]!.ticket })).rejects.toThrow("closed");
+    expect(row(await call(), "default").relogin).toBe("failed");
+    expect(row(await call(), "default").relogin).toBe("failed");
+    await relogin("default");
+    await finish();
+    expect(row(await call(), "default").relogin).toBeUndefined();
+  });
+
+  test("Terminal explicitly inherits the proxy default storage choice even when unset", () => {
+    const previous = process.env.OPENCODEX_AGY_DEFAULT_FILE_STORAGE;
+    try {
+      delete process.env.OPENCODEX_AGY_DEFAULT_FILE_STORAGE;
+      expect(loginTerminalArgv("agy", "default", "ticket")).toContain("OPENCODEX_AGY_DEFAULT_FILE_STORAGE=0");
+      process.env.OPENCODEX_AGY_DEFAULT_FILE_STORAGE = "1";
+      expect(loginTerminalArgv("agy", "default", "ticket")).toContain("OPENCODEX_AGY_DEFAULT_FILE_STORAGE=1");
+    } finally {
+      if (previous === undefined) delete process.env.OPENCODEX_AGY_DEFAULT_FILE_STORAGE;
+      else process.env.OPENCODEX_AGY_DEFAULT_FILE_STORAGE = previous;
+    }
   });
 
   test("the default login can sign in again too", async () => {

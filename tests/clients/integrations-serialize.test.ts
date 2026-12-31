@@ -54,7 +54,6 @@ describe("renderYaml", () => {
   });
 
   test("quotes anything that is not an unambiguous single token", () => {
-    // `${...}` must survive verbatim: it is how the credential stays out of the file.
     expect(renderYaml({ k: "${VAR}" })).toBe('k: "${VAR}"\n');
     expect(renderYaml({ k: "yes" })).toBe('k: "yes"\n');
     expect(renderYaml({ k: "" })).toBe('k: ""\n');
@@ -76,12 +75,6 @@ describe("renderYaml", () => {
   });
 
   test("renders the values YAML actually allows", () => {
-    /*
-     * These renderers used to see only our own builder output, so anything
-     * richer threw. The integration writer feeds them the USER's whole parsed
-     * config, and a legitimate `null` threw straight out of the writer as a
-     * 500 on a file we had no business rejecting.
-     */
     expect(renderYaml({ k: null })).toBe("k: null\n");
     expect(renderYaml({ k: { nested: null } })).toBe("k:\n  nested: null\n");
   });
@@ -89,7 +82,6 @@ describe("renderYaml", () => {
   test("still refuses what YAML genuinely cannot represent", () => {
     expect(() => renderYaml({ k: Number.NaN })).toThrow(/YAML cannot represent the number/);
     expect(() => renderYaml({ a: 1 }, -1)).toThrow(/non-negative integer/);
-    // The message names the KIND, never the value — a config may hold secrets.
     expect(() => renderYaml({ k: () => 1 })).toThrow(/YAML cannot represent .*function/);
   });
 
@@ -132,7 +124,6 @@ describe("renderToml", () => {
   });
 
   test("still refuses what TOML cannot express inline", () => {
-    // TOML has no null; that is a real limit of the format, not of our renderer.
     expect(() => renderToml({ k: null })).toThrow(/TOML cannot represent/);
     expect(() => renderToml({ k: () => 1 })).toThrow(/TOML cannot represent .*function/);
   });
@@ -206,7 +197,6 @@ describe("serializeDocument", () => {
       expect(error).toBeInstanceOf(UnserializableValueError);
       expect((error as Error).message).toContain("nests deeper");
       expect((error as Error).message.length).toBeLessThan(500);
-      // The clamp keeps head and tail of the path, joined by an ellipsis.
       expect((error as Error).message).toMatch(/q\[0\].*….*\[0\]/);
     }
   });
@@ -222,6 +212,6 @@ describe("serializeDocument", () => {
   });
 
   test("media types are declared for every format", () => {
-    expect(Object.keys(FORMAT_MEDIA_TYPE).sort()).toEqual(["json", "json5", "toml", "yaml"]);
+    expect(Object.keys(FORMAT_MEDIA_TYPE).sort()).toEqual(["dotenv", "json", "json5", "toml", "yaml"]);
   });
 });

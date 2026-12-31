@@ -171,7 +171,6 @@ describe("custom layers", () => {
     const body = 'say "hi"\\there\nsecond line';
     const snap = readPromptLayers(paths);
     expect(writeCustomLayers([layer({ body })], snap.revision, paths).ok).toBe(true);
-    // Tab normalizes to four spaces; everything else survives verbatim.
     expect(readPromptLayers(paths).custom[0]!.body).toBe('say "hi"\\there\nsecond line');
     expect(read(paths.configPath)).toContain('\\"hi\\"');
   });
@@ -290,7 +289,6 @@ describe("transaction", () => {
       const after = read(paths.configPath)!;
       expect(after.startsWith(BOM)).toBe(true);
       expect(after.indexOf(BOM)).toBe(0);
-      // Exactly one: a second BOM mid-document is as unparseable as a displaced one.
       expect(after.split(BOM).length - 1).toBe(1);
       expect(after).toContain(MARKER);
       expect(() => Bun.TOML.parse(after)).not.toThrow();

@@ -1,55 +1,37 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
 import PlaintextV2ConsentModal from "../src/components/PlaintextV2ConsentModal";
 import { confirmsPlaintextV2Mode, subagentSurfaceModes } from "../src/subagent-surface";
-import { normalizeV2Status, type V2Status } from "../src/pages/models-shared";
+import { normalizeV2Status, type V2Status } from "../src/pages/model-options";
 
-const globals = ["document", "window", "navigator", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previousGlobals: Record<(typeof globals)[number], PropertyDescriptor | undefined>;
+let dom: DomHarness;
 let testWindow: Window;
 let container: HTMLElement;
 let root: Root | null = null;
 
 beforeEach(() => {
-  previousGlobals = Object.fromEntries(
-    globals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]),
-  ) as typeof previousGlobals;
-  testWindow = new Window({ url: "http://localhost/" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-  });
-  // happy-dom has no native modal dialog; the component only needs the call to be safe.
+  dom = installDom({ omit: ["localStorage"], createHost: true });
+  testWindow = dom.window;
+  container = dom.host;
   const dialogProto = (testWindow as unknown as { HTMLDialogElement?: { prototype: Record<string, unknown> } }).HTMLDialogElement?.prototype;
   if (dialogProto && typeof dialogProto.showModal !== "function") dialogProto.showModal = function showModal() { (this as { open?: boolean }).open = true; };
-  container = testWindow.document.createElement("div") as unknown as HTMLElement;
-  testWindow.document.body.appendChild(container as never);
   root = null;
 });
 
-afterEach(() => {
+afterEach(async () => {
   try {
-    if (root) act(() => root!.unmount());
+    await dom.teardown(root);
   } finally {
-    try {
-      testWindow.close();
-    } finally {
-      for (const key of globals) {
-        const descriptor = previousGlobals[key];
-        if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-        else delete (globalThis as Record<string, unknown>)[key];
-      }
-    }
+    root = null;
   }
 });
 
 function render(node: React.ReactElement): void {
-  root = createRoot(container);
+  root = dom.trackRoot(createRoot(container));
   act(() => root!.render(<LanguageProvider>{node}</LanguageProvider>));
 }
 

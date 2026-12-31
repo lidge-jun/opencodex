@@ -9,7 +9,7 @@ El selector de modelos Codex no conserva el orden de las declaraciones del prove
 
 ## La regla Codex se aplica
 
-El gestor de modelos de Codex ordena las entradas de catálogo visible por `priority` en orden ascendente. Descarta el orden de la matriz de catálogo, por lo que mover una entrada antes en una matriz JSON generada no la mueve antes en el selector. La implementación registra esta restricción directamente en `src/codex/catalog/sync.ts`.
+El gestor de modelos de Codex ordena las entradas de catálogo visible por `priority` en orden ascendente. Descarta el orden de la matriz de catálogo, por lo que mover una entrada antes en una matriz JSON generada no la mueve antes en el selector. La implementación registra esta restricción directamente en `src/codex/catalog/build-entries.ts`.
 
 Por lo tanto, opencodex controla la posición de los modelos destacados asignando prioridades más bajas, no confiando en la posición de la matriz. A menos que se indique lo contrario, las prioridades fijas y el ejemplo trabajado a continuación describen un catálogo sin selectores de cuenta Codex elegibles. Con `N` selectores elegibles, las prioridades presentadas usan `N` como un paso: una elección nativa desnuda en el rango configurado `i` se expande a filas de selectores en las prioridades `i * N + j`, donde `j` es la posición basada en cero del selector; una elección encaminada usa `i * N`; y una elección calificada por selector exacta usa `i * N + j` para su selector. Las filas enrutadas no seleccionadas se mueven fuera de esos grupos selectores. Codex todavía anuncia sólo las primeras 16 filas visibles.
 
@@ -17,9 +17,9 @@ Sin el pedido completo del seleccionador, las prioridades relevantes de no selec
 
 | Entrada de catálogo | Prioridad | Fuente |
 | --- | ---: | --- |
-| `subagentModels[i]` | `i` (`0` a través de `15`) | El mapa de rango destacado en `src/codex/catalog/sync.ts` |
+| `subagentModels[i]` | `i` (`0` a través de `15`) | El mapa de rango destacado en `src/codex/catalog/build-entries.ts` |
 | Otros modelos ruteados | `5`, o `16` con más de cinco modelos destacados | `routedNaturalPriority` en `src/codex/catalog/subagent-roster.ts` |
-| Modelos ruteados no destacados listados en `modelPickerOrder` | `1000 + i` | Rango de selector de solo visualización en `src/codex/catalog/sync.ts` |
+| Modelos ruteados no destacados listados en `modelPickerOrder` | `1000 + i` | Rango de selector de solo visualización en `src/codex/catalog/build-entries.ts` |
 | Identificadores GPT nativos sin una lista destacada | `sourcePriority` (valor de respaldo `9`) | Resolución compartida de la prioridad nativa de origen |
 | Modelos nativos no seleccionados mientras existe una lista destacada | `featured.length + 100 + sourcePriority` | Resolución compartida de la prioridad nativa de origen |
 
@@ -32,20 +32,20 @@ La API de gestión conserva las primeras 16 entradas de `subagentModels` (`MAX_S
 
 ## Cómo se ordenan los empates
 
-Todos los modelos ruteados ordinarios tienen prioridad `5`, por lo que necesitan un desempate. Antes de que se construyan las entradas del catálogo, `gatherRoutedModels()` ordena la lista de modelos enrutados por nombre del proveedor y luego por la identificación del modelo, ambos alfabéticamente (`src/codex/catalog/provider-fetch.ts`).
+Todos los modelos ruteados ordinarios tienen prioridad `5`, por lo que necesitan un desempate. Antes de que se construyan las entradas del catálogo, `gatherRoutedModels()` ordena la lista de modelos enrutados por nombre del proveedor y luego por la identificación del modelo, ambos alfabéticamente (`src/codex/catalog/routed-gather.ts`).
 
 Esto significa que ninguno de estos detalles de configuración cambia el orden final:
 
 - el orden de las claves de declaración en el objeto `providers`;
 - el orden de los id en la matriz `models` de un proveedor.
 
-`orderForSubagents()` luego usa una ordenación estable para mover las selecciones destacadas configuradas al frente en el mismo orden que `subagentModels`. Los modelos no destacados mantienen el orden relativo alfabético proveedor/identificador establecido anteriormente (`src/codex/catalog/sync.ts`). El rango destacado también se convierte en prioridades `0` a `15` cuando se construyen las entradas, por lo que el orden de prioridad de Codex conserva esa secuencia principal.
+`orderForSubagents()` luego usa una ordenación estable para mover las selecciones destacadas configuradas al frente en el mismo orden que `subagentModels`. Los modelos no destacados mantienen el orden relativo alfabético proveedor/identificador establecido anteriormente (`src/codex/catalog/build-entries.ts`). El rango destacado también se convierte en prioridades `0` a `15` cuando se construyen las entradas, por lo que el orden de prioridad de Codex conserva esa secuencia principal.
 
 <a id="visibility-is-separate-from-ordering"></a>
 
 ## La visibilidad está separada del orden
 
-`selectedModels` y `disabledModels` deciden qué modelos enrutados están expuestos; no están ordenando controles. `filterCatalogVisibleModels()` convierte ambas selecciones en `Set` búsquedas y filtra la lista recopilada sin usar las matrices como rangos (`src/codex/catalog/provider-fetch.ts`).
+`selectedModels` y `disabledModels` deciden qué modelos enrutados están expuestos; no están ordenando controles. `filterCatalogVisibleModels()` convierte ambas selecciones en `Set` búsquedas y filtra la lista recopilada sin usar las matrices como rangos (`src/codex/catalog/model-visibility.ts`).
 
 Como resultado, reordenar `selectedModels` o `disabledModels` no tiene ningún efecto sobre la posición del selector. Solo puede cambiar si se incluye un modelo.
 

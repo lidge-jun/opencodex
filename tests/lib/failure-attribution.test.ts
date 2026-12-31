@@ -72,7 +72,6 @@ describe("request failure attribution", () => {
       const cause = deriveRequestFailureCause(facts);
       if (cause !== undefined) expect(REQUEST_FAILURE_CAUSES).toContain(cause);
     }
-    // The generator is the oracle: an axis added above must actually widen the space.
     expect(seen).toBe(
       STATUSES.length * TERMINAL_STATUSES.length * CLOSE_REASONS.length * TRANSPORT_PHASES.length * 4,
     );
@@ -185,7 +184,6 @@ describe("request failure attribution", () => {
     // That argument is evidence; reconstructing the cause from 502 would lose it.
     expect(deriveRequestFailureCause({ status: 502, causeHint: "credential-rejected" }))
       .toBe("credential-rejected");
-    // A client cancel is a fact about the caller and still outranks the hint.
     expect(deriveRequestFailureCause({ status: 499, causeHint: "credential-rejected" }))
       .toBe("client-cancelled");
   });
@@ -196,7 +194,6 @@ describe("request failure attribution", () => {
       status: 400,
       recoveryKinds: ["opaque-blob-rejection", "reasoning-effort-downgrade"],
     })).toBe("parameter-rejected");
-    // A recovery for a different status never refines this one.
     expect(deriveRequestFailureCause({ status: 400, recoveryKinds: ["oauth-401"] }))
       .toBe("payload-rejected");
   });

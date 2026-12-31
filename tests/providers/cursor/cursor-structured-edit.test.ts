@@ -774,25 +774,34 @@ describe("translateStructuredEditCall", () => {
   });
 
   test("keeps unified-diff context lines on an Update File", () => {
-    expect(sanitizeCodexApplyPatch([
-      "diff --git a/a.txt b/a.txt",
-      "--- a/a.txt",
-      "+++ b/a.txt",
-      "@@ -1,3 +1,3 @@",
-      " keep",
-      "-old",
-      "+new",
-      " also",
-    ].join("\n"))).toBe([
-      "*** Begin Patch",
-      "*** Update File: a.txt",
-      "@@",
-      " keep",
-      "-old",
-      "+new",
-      " also",
-      "*** End Patch",
-    ].join("\n"));
+    const hunk = [" keep", "---", "--- a/b ratio", "+-- b/a ratio", "-old", "+++ b/new", " also"];
+    const patch = ["*** Begin Patch", "*** Update File: a.txt", "@@", ...hunk, "*** End Patch"].join("\n");
+    const unified = ["--- a/a.txt", "+++ b/a.txt", "@@ -1,5 +1,4 @@", ...hunk].join("\n");
+    expect(sanitizeCodexApplyPatch(patch)).toBe(patch);
+    expect(sanitizeCodexApplyPatch(unified)).toBe(patch);
+    expect(sanitizeCodexApplyPatch(`diff --git a/a.txt b/a.txt\n${unified}`)).toBe(patch);
+    expect(sanitizeCodexApplyPatch(patch.replace("@@", unified.slice(0, unified.indexOf("\n "))))).toBe(patch);
+  });
+
+  test("keeps --- a/ and +++ b/ edits inside counted unified hunks and Update File bodies", () => {
+    const body = [" keep", "--- a/old", "+++ b/new", " also"];
+    const expected = ["*** Begin Patch", "*** Update File: a.txt", "@@", ...body, "*** End Patch"].join("\n");
+    expect(sanitizeCodexApplyPatch(["--- a/a.txt", "+++ b/a.txt", "@@ -1,3 +1,3 @@", ...body].join("\n"))).toBe(expected);
+    expect(sanitizeCodexApplyPatch(["diff --git a/a.txt b/a.txt", "--- a/a.txt", "+++ b/a.txt", "@@ -1,3 +1,3 @@", ...body].join("\n"))).toBe(expected);
+    expect(sanitizeCodexApplyPatch(expected)).toBe(expected);
+    for (const pair of [["--- a/x", "+++ b/x"], ["--- a/x", "+++ /dev/null"]]) for (const more of [[], ["@@ -9 +9 @@", "-x", "+y"]]) {
+      expect(sanitizeCodexApplyPatch(["diff --git a/a.txt b/a.txt", "--- a/a.txt", "+++ b/a.txt", "@@ -1 +1 @@", ...pair, ...more].join("\n")))
+        .toBe(["*** Begin Patch", "*** Update File: a.txt", "@@", ...pair, ...more.map(line => line.replace(/^@@.*/, "@@")), "*** End Patch"].join("\n"));
+    }
+    expect(sanitizeCodexApplyPatch(["--- a/a.txt", "+++ b/a.txt", "@@ -1,1 +1,1 @@", "--- a/old", "+++ b/new", "--- a/b.txt", "+++ b/b.txt", "@@ -1 +1 @@", "-x", "+y"].join("\n")))
+      .toBe(["*** Begin Patch", "*** Update File: a.txt", "@@", "--- a/old", "+++ b/new", "*** Update File: b.txt", "@@", "-x", "+y", "*** End Patch"].join("\n"));
+    expect(sanitizeCodexApplyPatch(["--- a/a.txt", "+++ b/a.txt", "@@ -1,1 +1,1 @@", "--- a/old", "+++ b/new", "@@ -10,1 +10,1 @@", "-x", "+y"].join("\n")))
+      .toBe(["*** Begin Patch", "*** Update File: a.txt", "@@", "--- a/old", "+++ b/new", "@@", "-x", "+y", "*** End Patch"].join("\n"));
+    const adjacent = (hunk: string): string => ["-old", "--- a/x", "+++ /dev/null", hunk, "-tail"].join("\n");
+    expect(sanitizeCodexApplyPatch(`--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1 @@\n${adjacent("@@ -3 +1,0 @@")}`))
+      .toBe(`*** Begin Patch\n*** Update File: a.txt\n@@\n${adjacent("@@")}\n*** End Patch`);
+    expect(sanitizeCodexApplyPatch(["*** Begin Patch", "*** Delete File: gone.txt", "--- a/gone.txt", "+++ /dev/null", "*** End Patch"].join("\n")))
+      .toBe(["*** Begin Patch", "*** Delete File: gone.txt", "*** End Patch"].join("\n"));
   });
 
   test("does not invent an empty Update File for a mode-only git diff", () => {
@@ -866,29 +875,20 @@ describe("translateStructuredEditCall", () => {
   });
 
   test("splits two unified diffs that have no diff --git lines", () => {
-    expect(sanitizeCodexApplyPatch([
-      "--- a/a.txt",
-      "+++ b/a.txt",
-      "@@ -1 +1 @@",
-      "-old",
-      "+new",
-      "--- a/b.txt",
-      "+++ b/b.txt",
-      "@@ -1 +1 @@",
-      "-x",
-      "+y",
-    ].join("\n"))).toBe([
-      "*** Begin Patch",
-      "*** Update File: a.txt",
-      "@@",
-      "-old",
-      "+new",
-      "*** Update File: b.txt",
-      "@@",
-      "-x",
-      "+y",
-      "*** End Patch",
-    ].join("\n"));
+    const date = "\t2026-01-02 12:00:00.000000000 +0000";
+    const first = ["*** Update File: a.txt", "@@", " keep", "-old", "+new"];
+    for (const [names, hunk, body, op] of [
+      [["a/b.txt", "b/b.txt"], "-90 +90", ["-x", "+y"], ["*** Update File: b.txt", "@@", "-x", "+y"]],
+      [["a/b.txt", "b/c.txt"], "-1 +1", ["-x", "+y"], ["*** Update File: b.txt", "*** Move to: c.txt", "@@", "-x", "+y"]],
+      [["a/b.txt", "/dev/null"], "-1 +0,0", ["-x"], ["*** Delete File: b.txt"]],
+      [["/dev/null", "b/b.txt"], "-0,0 +1", ["+y"], ["*** Add File: b.txt", "+y"]],
+    ] as const) for (const counts of ["-1,2 +1,2", "-1,3 +1,3", "-1,3 +1,2", "-1,2 +1,1"]) for (const end of ["", date]) {
+      expect(sanitizeCodexApplyPatch([`--- a/a.txt${end}`, `+++ b/a.txt${end}`, `@@ ${counts} @@`, " keep", "-old", "+new",
+        `--- ${names[0]}${end}`, "", `+++ ${names[1]}${end}`, `@@ ${hunk} @@`, ...body].join("\n")))
+        .toBe(["*** Begin Patch", ...first, ...op, "*** End Patch"].join("\n"));
+    }
+    expect(sanitizeCodexApplyPatch(["--- a/a.txt", "+++ /dev/null", "@@ -1,2 +0,0 @@", "-old", "--- a/b.txt", "+++ b/c.txt", "@@ -9 +9 @@", "-x", "+y"].join("\n")))
+      .toBe(["*** Begin Patch", "*** Delete File: a.txt", "*** Update File: b.txt", "*** Move to: c.txt", "@@", "-x", "+y", "*** End Patch"].join("\n"));
   });
 
   test("strips markdown fences and leading/trailing prose from a Codex patch", () => {
@@ -1065,32 +1065,20 @@ describe("translateStructuredEditCall", () => {
   });
 
   test("prefixes unprefixed Add File body lines with +", () => {
-    expect(sanitizeCodexApplyPatch([
-      "*** Begin Patch",
-      "*** Add File: hello.txt",
-      "hello world",
-      "second line",
-      "*** End Patch",
-    ].join("\n"))).toBe([
-      "*** Begin Patch",
-      "*** Add File: hello.txt",
-      "+hello world",
-      "+second line",
-      "*** End Patch",
-    ].join("\n"));
+    expect(sanitizeCodexApplyPatch(["*** Begin Patch", "*** Add File: hello.txt", "---", "title: hello", "---", "*** End Patch"].join("\n")))
+      .toBe(["*** Begin Patch", "*** Add File: hello.txt", "+---", "+title: hello", "+---", "*** End Patch"].join("\n"));
+  });
+
+  test("keeps Add File lines starting with +++ b/ while stripping bogus git headers", () => {
+    const addPatch = ["*** Begin Patch", "*** Add File: notes.md", "+++ b/tree", "+next", "*** End Patch"].join("\n");
+    expect(sanitizeCodexApplyPatch(addPatch)).toBe(addPatch);
+    expect(sanitizeCodexApplyPatch(["*** Begin Patch", "*** Add File: notes.md", "--- /dev/null", "+++ b/notes.md", "@@ -0,0 +1,2 @@", "+++ b/tree", "+next", "*** End Patch"].join("\n"))).toBe(addPatch);
+    expect(sanitizeCodexApplyPatch(["--- /dev/null", "+++ b/notes.md", "@@ -0,0 +1,2 @@", "+++ b/tree", "+next"].join("\n"))).toBe(addPatch);
   });
 
   test("infers Add File from +++ b/ with only added lines and no --- a/", () => {
-    expect(sanitizeCodexApplyPatch([
-      "+++ b/hello.txt",
-      "@@ -0,0 +1 @@",
-      "+hello",
-    ].join("\n"))).toBe([
-      "*** Begin Patch",
-      "*** Add File: hello.txt",
-      "+hello",
-      "*** End Patch",
-    ].join("\n"));
+    expect(sanitizeCodexApplyPatch(["+++ b/hello.txt", "@@ -0,0 +1 @@", "+hello"].join("\n")))
+      .toBe(["*** Begin Patch", "*** Add File: hello.txt", "+hello", "*** End Patch"].join("\n"));
   });
 
   test("joins array old_string/new_string into a replacement", () => {
@@ -1428,11 +1416,6 @@ describe("cursor protobuf event translation", () => {
         new_string: encoder.encode(JSON.stringify("y")),
       },
     });
-    // The stateless branch carries no request state, so it has no record of whether WE
-    // advertised `edit_file` on this request. Converting on the name alone would rewrite a
-    // client or MCP tool of the same name into an apply_patch it never asked for (#1036
-    // review), so this path relays the call untouched. The live transport always seeds
-    // state, so real traffic still converts — see the stateful tests above.
     const events = mapSyntheticMcpExecToToolEvents(args, "fallback");
     expect(events[0]).toEqual({ type: "tool_call_start", id: "call_2", name: CURSOR_EDIT_FILE_TOOL });
     expect(JSON.stringify(events)).not.toContain("*** Begin Patch");
@@ -1516,8 +1499,6 @@ describe("cursor protobuf event translation", () => {
   });
 
   test("translates a non-identity wire-name mapping (Cursor display name -> Codex tool name) for multi_edit", () => {
-    // Cursor advertises the Responses tool as `mcp_opencodex-responses_multi_edit`; the adapter must
-    // map that display name back to the advertised `multi_edit` before translating (#399 pattern).
     const state = createCursorProtobufEventState({
       clientToolNames: [CURSOR_MULTI_EDIT_TOOL, "apply_patch"],
       syntheticStructuredEditToolNames: [CURSOR_MULTI_EDIT_TOOL],

@@ -2,17 +2,9 @@ import * as z from "zod/v4";
 import type { OcxConfig } from "../../types";
 import type { OcxRoutedCatalogDefaultsConfig } from "../../types/routed-catalog-defaults";
 
-/**
- * Operator defaults for routed Codex catalog rows (#6872), stored as top-level
- * `routedCatalogDefaults` in config.json.
- *
- * The allowlist is the owner's decision: the three `include_*_usage_instructions` prompt-block
- * flags plus `default_verbosity`. Nothing else is accepted, because the
- * neighbouring row fields (tool mode, search, truncation, auto review, identity) carry execution or
- * protocol contracts that an operator default must not be able to undo. Every field is optional;
- * an omitted field keeps today's derivation, and explicit `false` stays `false`.
- */
-export const ROUTED_CATALOG_VERBOSITIES = ["low", "medium", "high"] as const;
+// Operator defaults for routed Codex catalog rows, stored as top-level `routedCatalogDefaults` in
+// config.json.
+const ROUTED_CATALOG_VERBOSITIES = ["low", "medium", "high"] as const;
 
 export const routedCatalogDefaultsSchema = z.object({
   includeSkillsUsageInstructions: z.boolean().optional(),
@@ -27,7 +19,6 @@ export const ROUTED_CATALOG_DEFAULTS_SHAPE_HINT = "accepts only optional boolean
   + " includeAppsUsageInstructions and includePluginUsageInstructions, and an optional"
   + " defaultVerbosity of \"low\", \"medium\" or \"high\"";
 
-/** Write-boundary check; also drives the load-time and diagnostics warnings for a degraded block. */
 export function routedCatalogDefaultsConfigError(value: unknown): string | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const block = (value as Record<string, unknown>).routedCatalogDefaults;

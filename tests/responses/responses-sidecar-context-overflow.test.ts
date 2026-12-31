@@ -8,9 +8,6 @@ import { PROVIDER_INPUT_TOO_LARGE_MESSAGE, isSidecarContextOverflow } from "../.
 import type { OcxConfig } from "../../src/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
-// #7316: a provider refusing an oversized turn behind the web-search or image sidecar must end
-// the turn the way the main path does -- a terminal context_length_exceeded -- so Codex compacts
-// instead of resending the identical payload through its retry budget.
 
 let testDir = "";
 let previousOcxHome: string | undefined;
@@ -36,7 +33,6 @@ function upstream(respond: () => Response): { server: ReturnType<typeof Bun.serv
   return { server, hits: () => hits };
 }
 
-/** The issue's shape: a relay answers 413 with a plain-text body the formatter cannot read. */
 const plain413 = () => new Response("Request body exceeds the 8 MiB limit. should-not-reach-client", { status: 413 });
 const overflow400 = () => Response.json({ error: {
   message: "This model's maximum context length is 8192 tokens. should-not-reach-client",

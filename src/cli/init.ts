@@ -16,7 +16,7 @@ import { maybeShowTelemetryPrompt } from "./telemetry";
 import type { OcxConfig, OcxProviderConfig } from "../types";
 
 /** Parse a setup TCP port; only an empty answer selects the default. */
-export function parseInitPort(raw: string): number | null {
+function parseInitPort(raw: string): number | null {
   const text = raw.trim();
   if (!text) return 10100;
   const value = /^\d+$/.test(text) ? Number(text) : NaN;
@@ -72,7 +72,7 @@ function createPrompt(): { ask(question: string): Promise<string>; throwIfCancel
 }
 
 type InitKind = "forward" | "oauth" | "key" | "local";
-export interface InitProvider {
+interface InitProvider {
   id: string;
   label: string;
   adapter: string;
@@ -111,7 +111,7 @@ function printMenu(providers: InitProvider[]): void {
 const envKeyFor = (id: string) => `${id.toUpperCase().replace(/[^A-Z0-9]+/g, "_")}_API_KEY`;
 
 /** Post-init cleanup of `.pre-openai-tiers-v2.bak` with rollback preservation (issue #257). */
-export function cleanupOpenAiTierBackupAfterInit(configPath = getConfigPath()): void {
+function cleanupOpenAiTierBackupAfterInit(configPath = getConfigPath()): void {
   const backup = `${configPath}.pre-openai-tiers-v2.bak`;
   try {
     if (!existsSync(backup)) return;
@@ -176,7 +176,7 @@ export async function runInit(): Promise<void> {
           console.log("   Sign in on the proxy host by running: vibe");
           if (p.dashboardUrl) console.log(`   Setup: ${p.dashboardUrl}`);
         } else if (isCodexAppServer) {
-          console.log("   Create and sign in to an isolated named CODEX_HOME profile via /api/codex-app-server/accounts (`CODEX_HOME=<profile> codex login`).");
+          console.log("   After setup, add an account with the proxy running: ocx account codex-app-server add <name>");
           if (p.dashboardUrl) console.log(`   Setup: ${p.dashboardUrl}`);
         } else if (p.dashboardUrl) {
           console.log(`   🔑 Get your key: ${p.dashboardUrl}`);
@@ -272,6 +272,7 @@ export async function runInit(): Promise<void> {
     if (injectAnswer.trim().toLowerCase() !== "n") {
       console.log("Fetching available models from provider...");
       const result = await injectCodexConfig(port, config, {
+        explicitConnect: true,
         beforeClientWrite: () => prompt.throwIfCancelled(),
       }).catch(error => {
         // The injection/lock boundary may wrap the guard's cancellation error.

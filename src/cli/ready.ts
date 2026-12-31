@@ -18,9 +18,9 @@
 import { DEFAULT_PROBE_TIMEOUT_MS, findLiveProxy, probeReadiness } from "../server/proxy-liveness";
 
 /** Default --wait deadline (45s). */
-export const DEFAULT_READY_WAIT_TIMEOUT_SECONDS = 45;
+const DEFAULT_READY_WAIT_TIMEOUT_SECONDS = 45;
 /** Maximum allowed --wait deadline (300s). */
-export const MAX_READY_WAIT_TIMEOUT_SECONDS = 300;
+const MAX_READY_WAIT_TIMEOUT_SECONDS = 300;
 const POLL_INTERVAL_MS = 500;
 /**
  * Cap a remaining deadline budget to a positive per-call IO timeout. Stays
@@ -34,7 +34,7 @@ function capIoTimeout(remainingMs: number): number {
 }
 
 /** Fixed sanitized CLI status vocabulary. */
-export type CliReadinessStatus = "ready" | "pending" | "failed" | "unreachable";
+type CliReadinessStatus = "ready" | "pending" | "failed" | "unreachable";
 
 export interface ReadyArgs {
   json: boolean;
@@ -42,7 +42,7 @@ export interface ReadyArgs {
   timeoutSeconds: number;
 }
 
-export type ReadyParseResult =
+type ReadyParseResult =
   | { ok: true; args: ReadyArgs }
   | { ok: false; code: 64 };
 
@@ -91,20 +91,20 @@ export function parseReadyArgs(argv: string[]): ReadyParseResult {
   };
 }
 
-export interface ReadyLive {
+interface ReadyLive {
   pid: number | null;
   port: number;
   hostname?: string;
 }
 
-export interface ReadyProbe {
+interface ReadyProbe {
   ready: boolean;
   status: "ready" | "pending" | "failed" | null;
   pid: number | null;
   port: number | null;
 }
 
-export interface ReadyIo {
+interface ReadyIo {
   /**
    * Injected proxy discovery (defaults to the identity-checked findLiveProxy).
    * Receives the positive remaining deadline budget (ms) in the --wait path so

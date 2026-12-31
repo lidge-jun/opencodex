@@ -1,16 +1,7 @@
 /**
- * Keyless CC-Switch provider configuration importer (preview, selective apply, and journaled restore).
- *
- * Security & privacy boundary:
- * - Structural non-secret projection: projects values ONLY from an explicit allowlist of non-secret
- *   metadata fields (id, app_type, baseUrl, wire adapter, defaultModel); source bytes are scanned
- *   transiently while secret fields, free-text names, and TOML comments are skipped at the byte
- *   level (never decoded into strings, written, or logged) and transient buffers are zeroed in finally.
- * - Enforces a narrow URL path grammar and identifier/model syntax checks as defense in depth.
- * - Source files are opened read-only with O_NOFOLLOW | O_NONBLOCK, descriptor-verified, and
- *   refused if an active SQLite -wal/-journal sidecar is non-empty.
- * - Apply and restore run only while the proxy is stopped, under the service ownership lease and
- *   the shared config mutation lock, with a durable streaming journal for rollback.
+ * Keyless CC-Switch provider configuration importer (preview, selective apply, and journaled
+ * restore). Source files are opened read-only with O_NOFOLLOW | O_NONBLOCK, descriptor-verified, and
+ * refused if an active SQLite -wal/-journal sidecar is non-empty.
  */
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -53,7 +44,6 @@ import {
   METADATA_REFUSED_SENTINEL,
   URL_SYNTAX_REFUSED_SENTINEL,
   equalsAsciiBytes,
-  isAllowedMetadataBytes,
   isDisallowedMetadataValue,
   parseCodexTomlBytes,
   readSourceRows,
@@ -65,8 +55,6 @@ import {
   validateJsonPrimitiveBytes,
   validateUtf8AndJsonStringBounds,
   type CcSwitchInvalidReason,
-  type CodexTomlProjection,
-  type MetadataFieldKind,
   type RawExtractedRow,
 } from "./cc-switch-import-source";
 
@@ -74,17 +62,13 @@ export {
   CcSwitchImportError,
   METADATA_REFUSED_SENTINEL,
   URL_SYNTAX_REFUSED_SENTINEL,
-  isAllowedMetadataBytes,
   parseCodexTomlBytes,
   readSqliteRows,
   scanCcSwitchJsonBytes,
   setCcSwitchSourceOpenHookForTests,
-  type CcSwitchInvalidReason,
-  type CodexTomlProjection,
-  type MetadataFieldKind,
 };
 
-export interface CcSwitchCandidateProvider {
+interface CcSwitchCandidateProvider {
   name: string;
   sourceId: string;
   appType: string;
@@ -94,7 +78,7 @@ export interface CcSwitchCandidateProvider {
   allowPrivateNetwork?: boolean;
 }
 
-export interface CcSwitchImportPreviewOrApplyResult {
+interface CcSwitchImportPreviewOrApplyResult {
   mode: "preview" | "apply";
   discovered: number;
   eligible: number;
@@ -106,7 +90,7 @@ export interface CcSwitchImportPreviewOrApplyResult {
   providers: CcSwitchCandidateProvider[];
 }
 
-export interface CcSwitchImportRestoreResult {
+interface CcSwitchImportRestoreResult {
   mode: "restore";
   restored: number;
   restoredNames: string[];
@@ -115,7 +99,7 @@ export interface CcSwitchImportRestoreResult {
   retainedNames: string[];
 }
 
-export type CcSwitchImportResult = CcSwitchImportPreviewOrApplyResult | CcSwitchImportRestoreResult;
+type CcSwitchImportResult = CcSwitchImportPreviewOrApplyResult | CcSwitchImportRestoreResult;
 
 export const CC_SWITCH_IMPORT_JOURNAL_FILENAME = "cc-switch-provider-import-journal.json";
 const JOURNAL_SCHEMA_VERSION = 1;
@@ -154,7 +138,7 @@ function canonicalProviderJson(provider: OcxProviderConfig): string {
   return JSON.stringify(ordered);
 }
 
-export function canonicalProviderFingerprint(provider: OcxProviderConfig): string {
+function canonicalProviderFingerprint(provider: OcxProviderConfig): string {
   return createHash("sha256").update(canonicalProviderJson(provider), "utf8").digest("hex");
 }
 
@@ -406,7 +390,7 @@ function assertStopped(): void {
  * Read-only byte-level inspection of ~/.opencodex/auth.json to determine whether `name` has stored
  * OAuth accounts (or whether auth.json is unreadable/malformed) without decoding any OAuth tokens.
  */
-export function hasOrCannotVerifyOAuthAccounts(name: string): boolean {
+function hasOrCannotVerifyOAuthAccounts(name: string): boolean {
   const authPath = getAuthStorePath();
   const nameBytes = Buffer.from(name, "utf8");
   let fd: number | undefined;
@@ -586,10 +570,7 @@ export function hasOrCannotVerifyOAuthAccounts(name: string): boolean {
   }
 }
 
-/**
- * Exhaustive check that no setting in OcxConfig references the given provider name before
- * --restore deletes it. Runs inside the mutatePersistedConfig callback on every rebase attempt.
- */
+/** Exhaustive check that no setting in OcxConfig references the given provider name before --restore deletes it. */
 export function isProviderReferencedInConfig(config: OcxConfig, name: string): boolean {
   if (config.defaultProvider === name) return true;
   if (Object.keys(config.providers ?? {}).length <= 1) return true;

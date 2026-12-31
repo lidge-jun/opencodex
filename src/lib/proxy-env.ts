@@ -105,11 +105,6 @@ export function outboundProxyConfigured(
 // Captured before config/proxy-env applies runtime changes; Bun retains startup proxy env.
 export const startupOutboundProxyConfigured = outboundProxyConfigured();
 
-/**
- * The value when `raw` is a proxy URL Bun fetch can actually use, else null.
- * Bun rejects unparseable values and non-http(s) schemes (UnsupportedProxyProtocol),
- * so admitting them as "the proxy that applies" would only downgrade DNS pinning.
- */
 function usableHttpProxyUrl(raw: string | undefined): string | null {
   if (!raw) return null;
   try {
@@ -159,16 +154,8 @@ export function effectiveProxyFor(
   return usableHttpProxyUrl(env.ALL_PROXY?.trim() || env.all_proxy?.trim());
 }
 
-/**
- * The proxy a request can be explicitly bound to for fake-IP admission, or
- * null: a scheme-matched variable or a SOCKS5 `ALL_PROXY`. This is the
- * stricter documented gate for Mihomo IPv6 fake-IP answers — a non-SOCKS
- * `ALL_PROXY` does not count here even when `effectiveProxyFor` reports it,
- * because admission pins the transport to the returned value and the gate's
- * contract is stated in those terms. The scheme-matched value counts only as
- * a usable binding — a SOCKS or http(s) URL; anything else would admit a
- * fake-IP answer nothing can resolve.
- */
+// The proxy a request can be explicitly bound to for fake-IP admission, or null: a scheme-matched
+// variable or a SOCKS5 `ALL_PROXY`.
 export function schemeMatchedProxyFor(
   url: URL,
   env: ProxyEnvMap = process.env,
@@ -196,15 +183,7 @@ export function socks5ProxyFromEnv(env: ProxyEnvMap = process.env): string | und
   return candidates.find(value => typeof value === "string" && isSocks5ProxyUrl(value));
 }
 
-/**
- * A request-scoped proxy decision as the outbound transports express it.
- *
- * `false` is Bun's documented "connect directly": it overrides HTTP_PROXY, HTTPS_PROXY and
- * ALL_PROXY, and it overrides NO_PROXY too. Bun treats `undefined`, `null` and `""` alike as
- * "no option given" and falls back to the environment, so none of those can express direct
- * egress. Declared locally because the value travels through `RequestInit`, which does not
- * carry it in the ambient DOM types.
- */
+/** A request-scoped proxy decision as the outbound transports express it. */
 export type ProxyCapableRequestInit = RequestInit & { proxy?: string | false };
 
 /** A request named an HTTP(S) proxy for a destination the process `NO_PROXY` exempts. */
@@ -213,15 +192,7 @@ export class ExplicitProxyExemptedError extends Error {
   readonly code: string = "explicit_proxy_exempted";
 }
 
-/**
- * Bun's own `NO_PROXY` match, ported from `src/dotenv/no_proxy.rs` at the pinned `bun-v1.4.4`.
- *
- * Entries split on commas and whitespace. `*` matches everything. An entry containing `/` is a CIDR
- * block and matches only an IP-literal host inside it. Otherwise an optional `:port` must equal the
- * destination port numerically, a leading `*.` or `.` and one trailing `.` are dropped, an IP-literal
- * host matches only an equal address (compared canonically, so `::ffff:127.0.0.1` is `127.0.0.1`),
- * and a name matches itself and every subdomain, case-insensitively.
- */
+/** Bun's own `NO_PROXY` match, ported from `src/dotenv/no_proxy.rs` at the pinned `bun-v1.4.4`. */
 function bunNoProxyMatches(list: string, url: URL): boolean {
   const hostname = stripOneTrailingDot(stripIpv6Brackets(url.hostname));
   if (!hostname) return false;
@@ -316,17 +287,6 @@ function cidrContains(entry: string, slash: number, host: IpLiteral): boolean {
   return rem === 0 || ((network.bytes[whole]! ^ host.bytes[whole]!) >> (8 - rem)) === 0;
 }
 
-/**
- * Whether the process `NO_PROXY` or `no_proxy` exempts `url`, as broadly as Bun reads it.
- *
- * Bun's fetch and WebSocket connect directly to such a destination even when the request names a
- * proxy, as a string or as `{ url }`; only `proxy: false` outranks the environment. This guard
- * therefore has to match at least everything Bun matches (`bunNoProxyMatches`: whitespace separators,
- * subdomains, CIDR blocks, numeric ports, canonical addresses), and either spelling is enough. It also
- * accepts anything
- * `noProxyMatches` accepts, so it never answers narrower than the routing decisions elsewhere.
- * Over-matching only refuses a request; under-matching would send it around the proxy.
- */
 export function processNoProxyExempts(url: URL, env: ProxyEnvMap = process.env): boolean {
   // Bun reads `no_proxy`, else `NO_PROXY`; checking each on its own covers whichever it picks.
   return [env.NO_PROXY, env.no_proxy].some(value => typeof value === "string" && value.trim() !== ""
@@ -347,14 +307,6 @@ export function explicitProxyExemptedError(url: URL): ExplicitProxyExemptedError
   );
 }
 
-/**
- * Encode a string request body as UTF-8 bytes before invoking Bun's runtime fetch.
- *
- * Bun can reset a string upload before response headers arrive while identical bytes succeed.
- * Canonical Codex Responses/compact keeps its 1 MiB floor (handled by sendWithConnectionPolicy);
- * every other destination encodes any string body here, after provider transport wrappers have
- * inspected the serialized string and immediately before the runtime fetch call.
- */
 export function encodeNativeBunUploadBody(target: string, init: RequestInit | undefined): RequestInit | undefined {
   const body = init?.body;
   if (typeof body !== "string") return init;

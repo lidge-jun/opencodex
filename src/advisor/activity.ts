@@ -2,7 +2,7 @@ import type { OcxConfig } from "../types";
 import { sanitizeLogMetadataString } from "../lib/redact";
 
 export type AdvisorTrigger = "manual" | "preflight" | "repair_failure";
-export interface AdvisorActivity {
+interface AdvisorActivity {
   id: string;
   startedAt: number;
   trigger: AdvisorTrigger;

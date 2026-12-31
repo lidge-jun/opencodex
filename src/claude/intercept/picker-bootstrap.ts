@@ -1,18 +1,12 @@
-/**
- * Claude Desktop picker mode: narrowly rewrite the Code bootstrap catalog.
- * A failed or inapplicable transform leaves the upstream bytes untouched.
- */
 import { brotliDecompressSync, gunzipSync, inflateSync } from "node:zlib";
 import { PICKER_MAX_OUTPUT_BYTES, PickerRewriteBudget, pickerRowBytes } from "./picker-budget";
 
-/** One opencodex model offered in Desktop's Code-tab picker. */
 export interface PickerModelEntry {
   id: string;
   name: string;
   contextWindow?: number;
   /** Row description; Desktop entries never carry one, so their rows keep the stripped template. */
   description?: string;
-  /** The route an alias was minted for (CLI rows), so a later registry rebuild can be re-checked. */
   route?: string;
 }
 
@@ -30,12 +24,6 @@ export function isPickerBootstrapRequest(method: string, pathname: string): bool
   return method === "GET" && BOOTSTRAP_PATH.test(pathname);
 }
 
-/**
- * Recent Claude Desktop polls `GET /api/organizations/<org>/model_selector/<surface>` on focus / 10m
- * refresh to diff its cached `model_selector_config` (which carries the same top-level
- * `{ model_selector_config, model_selector_state }` JSON shape as `/bootstrap`). Only local Code
- * surfaces are matched; `ccr` and `cowork` relay untouched.
- */
 export function isPickerModelSelectorRequest(method: string, pathname: string): boolean {
   return method === "GET" && MODEL_SELECTOR_PATH.test(pathname);
 }
@@ -98,7 +86,6 @@ function planSurfaceInjection(
     && !entry.disabled && !entry.disabled_reason && entry.section !== "deprecated");
   if (!template) return `no_template(models=${entries.length})`;
   const existing = new Set(entries.map(record).map(entry => entry?.id));
-  // Strip by shallow projection before measuring or cloning retained metadata. Native rows stay intact.
   const retained = { ...template };
   for (const key of Object.keys(retained)) {
     if (stripped.includes(key) || /version/i.test(key)

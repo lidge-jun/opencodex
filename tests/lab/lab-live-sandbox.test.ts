@@ -3,12 +3,12 @@ import { mkdirSync} from "node:fs";
 import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import {
-  assertDestinationAddressSet, assertHostSniMatch, assertLeaseScope, buildRouteSubjectV1, classifyTransportError,
-  createCredentialLease, createLabDestination, createMockTransport, createSandboxResourceState, enforceSandboxLimits,
-  freezeRouteSubject, LabCredentialError, LabDestinationError, LabSandboxError, prepareLiveSandbox, readInstallationSalt,
-  rejectProxyEnvironment, TransportError,
-} from "../../src/lab";
+import { assertDestinationAddressSet, assertHostSniMatch, createLabDestination, LabDestinationError } from "../../src/lab/live/destination";
+import { assertLeaseScope, createCredentialLease, LabCredentialError } from "../../src/lab/live/credential-lease";
+import { buildRouteSubjectV1, freezeRouteSubject } from "../../src/lab/subject/route-subject";
+import { classifyTransportError, createMockTransport, TransportError } from "../../src/lab/live/transport";
+import { createSandboxResourceState, enforceSandboxLimits, LabSandboxError, prepareLiveSandbox, rejectProxyEnvironment } from "../../src/lab/live/sandbox";
+import { readInstallationSalt } from "../../src/lab/subject/installation-salt";
 import * as executionAuthority from "../../src/lib/lab-live-execution-authority";
 import { isTrustedLabRouteExecutor } from "../../src/lib/lab-live-execution-authority";
 import { createHostIssuedLabRouteExecutor } from "../../src/lib/lab-live-host";

@@ -87,7 +87,6 @@ describe("actual API quota persistence", () => {
   test("JEV subscription fallback and quota pacing round-trip independently and clear explicitly", async () => {
     expect((await put({ strategy: "jev", targets, jevSubscriptionFallback: true, jevQuotaPacing: true })).status).toBe(200);
     expect((await api("GET").then(response => response.json())).combos[0]).toMatchObject({ jevSubscriptionFallback: true, jevQuotaPacing: true });
-    // A dashboard-style save that omits both keeps the saved JEV controls.
     expect((await put({ strategy: "jev", targets, cooldownMs: 2500 })).status).toBe(200);
     expect(loadConfig().combos?.saved).toMatchObject({ jevSubscriptionFallback: true, jevQuotaPacing: true, cooldownMs: 2500 });
     expect((await put({ strategy: "jev", targets, jevSubscriptionFallback: false })).status).toBe(200);

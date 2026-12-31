@@ -45,18 +45,10 @@ function leaf(cache, isWindows) {
   return isWindows && name.length > 2 && DRIVE.test(name.slice(0, 2)) ? name.slice(2) : name;
 }
 
-/** @param {unknown} version */
 function validVersion(version) {
   return typeof version === "string" && version.length <= 64 && VERSION.test(version);
 }
 
-/**
- * @param {Record<string, string | undefined>} env
- * @param {string | null | undefined} runtimeVersion
- * @param {(...parts: string[]) => string} join
- * @param {NodeJS.Platform} [platform]
- * @returns {Record<string, string | undefined>}
- */
 export function scopeTranspilerCacheToRuntime(env, runtimeVersion, join, platform = process.platform) {
   const wanted = TRANSPILER_CACHE_ENV.toLowerCase();
   const names = platform === "win32"

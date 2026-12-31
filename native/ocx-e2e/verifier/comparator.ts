@@ -1,4 +1,5 @@
 import { isBrokenUpload } from "./types";
+import type { CompiledRules } from "../compare/allowlist";
 import { describeDifference, judge, type JudgedDifference, type LedgerInput } from "../compare/judge";
 import { bothSecrets, maskSecrets, withheld } from "../compare/secrets";
 import { normalizeTrace, secretsOf } from "./trace-view";
@@ -188,6 +189,12 @@ export function validateScenarioInvariants(trace: ScenarioTrace): string[] {
       `${sc}: upstream.activeResponses must be 0 after completion (external leak check), got ${trace.upstream.activeResponses}`,
     );
   }
+  const { remains } = trace;
+  for (const problem of remains?.shutdownProblems ?? []) errors.push(sc + ": the engine did not shut down cleanly: " + problem);
+  if (remains && remains.upstreamSockets !== null && remains.upstreamSockets !== spec.value.expect.after.openUpstreamSockets) {
+    errors.push(sc + ": openUpstreamSockets must be 0 after shutdown, got " + remains.upstreamSockets);
+  }
+  for (const problem of trace.failedChecks ?? []) errors.push(sc + ": a live check failed: " + problem);
   const expectedLogs = spec.requests.length;
   if (trace.management.logs.length !== expectedLogs || trace.management.logsTotal !== expectedLogs) {
     errors.push(`${sc}: expected ${expectedLogs} new /api/logs row(s), got logs.length=${trace.management.logs.length} logsTotal=${trace.management.logsTotal}`);
@@ -298,7 +305,7 @@ export function validateScenarioInvariants(trace: ScenarioTrace): string[] {
     if (check.done) assertTerminalFollowedByDone(errors, label, sse);
   }
   if (spec.checks.totals && !subset(trace.management.usageTotals, spec.checks.totals)) errors.push(sc + ": /api/usage settlement mismatch");
-  if (spec.checks.dashboard) errors.push(...validateDashboard(trace.dashboard, spec));
+  if (spec.checks.dashboard) errors.push(...validateDashboard(trace.dashboard, spec, trace.engine));
   return errors;
 }
 
@@ -312,13 +319,30 @@ export interface TraceComparison extends ComparisonResult {
   ledgerProblems: string[];
 }
 
+/** The TypeScript engine downloads the price list in the background, so this file depends on the network and on the time. */
+const BACKGROUND_FILES: ReadonlySet<string> = new Set(["ocx-home/price-catalog-cache.json"]);
+
+/**
+ * Two runs of one engine leave the same files behind. The two engines store their state in different files, so
+ * between them this says nothing.
+ */
+function homeFileProblems(a: ScenarioTrace, b: ScenarioTrace): string[] {
+  if (a.engine !== b.engine || (!a.remains && !b.remains)) return [];
+  if (!a.remains || !b.remains) return ["only one side recorded what the engine left behind"];
+  const [left, right] = [a, b].map(({ remains }) => new Set(remains!.homeFiles.filter((file) => !BACKGROUND_FILES.has(file)))) as [Set<string>, Set<string>];
+  return [
+    ...[...left].filter((file) => !right.has(file)).map((file) => "only A left the home file " + JSON.stringify(file)),
+    ...[...right].filter((file) => !left.has(file)).map((file) => "only B left the home file " + JSON.stringify(file)),
+  ];
+}
+
 /** Broken invariants and unusable recordings always fail. A ledger entry excuses only the exact difference it pins. */
-export function compareTraces(traceA: ScenarioTrace, traceB: ScenarioTrace, ledger?: LedgerInput): TraceComparison {
+export function compareTraces(traceA: ScenarioTrace, traceB: ScenarioTrace, ledger?: LedgerInput, rules?: CompiledRules): TraceComparison {
   const invariantErrorsA = validateScenarioInvariants(traceA);
   const invariantErrorsB = validateScenarioInvariants(traceB);
   const secrets = bothSecrets(secretsOf(traceA), secretsOf(traceB));
-  const normalizedA = normalizeTrace(traceA, secrets, traceB);
-  const normalizedB = normalizeTrace(traceB, secrets, traceA);
+  const normalizedA = normalizeTrace(traceA, secrets, traceB, rules);
+  const normalizedB = normalizeTrace(traceB, secrets, traceA, rules);
   if (normalizedA.leaks.length + normalizedB.leaks.length > 0) {
     const problems = withheld(normalizedA.leaks, normalizedB.leaks);
     return {
@@ -341,6 +365,7 @@ export function compareTraces(traceA: ScenarioTrace, traceB: ScenarioTrace, ledg
     ...invariantErrorsB.map((error) => "[invariant:B] " + error),
     ...normalizedA.problems.map((problem) => "[recording:A] " + problem),
     ...normalizedB.problems.map((problem) => "[recording:B] " + problem),
+    ...homeFileProblems(traceA, traceB).map((problem) => "[remains] " + problem),
     ...(traceA.scenario === traceB.scenario ? [] : ["scenario mismatch: A=" + traceA.scenario + " !== B=" + traceB.scenario]),
     ...ledgerProblems.map((problem) => "[ledger] " + problem),
   ];

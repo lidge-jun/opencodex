@@ -93,6 +93,30 @@ describe("selection by distance", () => {
   });
 });
 
+describe("headless CLI parity selection", () => {
+  const parity = "tests/cli/cli-headless-parity.test.ts";
+  const files = sources({
+    "gui/src/request-history-api.ts": 'export const endpoint = "/api/request-history";',
+    "gui/src/pages/Logs.tsx": 'import { endpoint } from "@/request-history-api"; export const url = endpoint;',
+    [parity]: 'sourceFiles(repoPath("gui", "src"));',
+  });
+
+  test("modifying an imported GUI source selects parity even with no budget", () => {
+    const plan = planAffectedTests(files, ["gui/src/request-history-api.ts"], new Map(), { directMs: 0, budgetMs: 0 });
+    expect(names(plan.selected)).toEqual([parity]);
+  });
+
+  test("deleting a file under gui/src selects parity even with no budget", () => {
+    const plan = planAffectedTests(files, ["gui/src/pages/removed.css"], new Map(), { directMs: 0, budgetMs: 0 });
+    expect(names(plan.selected)).toEqual([parity]);
+  });
+
+  test("changes outside gui/src do not force parity", () => {
+    const plan = planAffectedTests(files, ["gui/src-old/page.tsx", "gui/tests/page.test.ts", "src/router.ts"], new Map());
+    expect(names(plan.selected)).not.toContain(parity);
+  });
+});
+
 describe("files that no module imports", () => {
   const files = {
     "tests/a/reads.test.ts": 'readFileSync(repoPath("desktop", "src-tauri", "src", "exit_flow.rs"))',
@@ -120,6 +144,24 @@ describe("files that no module imports", () => {
       "tests/a/comment.test.ts": "/* src/target.ts */ const a = 1; // src/target.ts\n",
     }), ["src/target.ts"], new Map());
     expect(names(plan.selected)).toEqual(["tests/a/literal.test.ts"]);
+  });
+
+  test("ordinary and escape-bearing filenames both match after transpilation", () => {
+    // Two-segment path keeps rawPrefilterTokens strictly to ["exit_flow.rs"] so every
+    // escape-bearing fixture exercises POTENTIAL_LITERAL_ESCAPE rather than short-circuiting on a folder token.
+    const plan = planAffectedTests(sources({
+      "tests/a/ordinary.test.ts": 'read("scripts/exit_flow.rs");',
+      "tests/a/unicode-escape.test.ts": 'read("scripts/\\u0065xit_flow.rs");',
+      "tests/a/identity-escape.test.ts": 'read("scripts/exit_flo\\w.rs");',
+      "tests/a/line-continuation.test.ts": 'read("scripts/exit_\\\nflow.rs");',
+      "tests/a/unrelated.test.ts": 'const msg = "hello\\nworld\\t\\"ok\\"";',
+    }), ["scripts/exit_flow.rs"], new Map());
+    expect(names(plan.selected).sort()).toEqual([
+      "tests/a/identity-escape.test.ts",
+      "tests/a/line-continuation.test.ts",
+      "tests/a/ordinary.test.ts",
+      "tests/a/unicode-escape.test.ts",
+    ]);
   });
 
   test("a comment is not a dependency, and guard data reaches only its guards", () => {

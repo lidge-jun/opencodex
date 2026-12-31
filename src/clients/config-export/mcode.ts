@@ -1,8 +1,9 @@
 // MiniMax Code config export.
-import type { ExportContext, ManagedContribution } from "./contracts";
-import { normalizeExportModels, authoritativeContextWindow, singleFragment } from "./model-metadata";
+import type { ExportContext } from "./contracts";
+import { exportModelRecord } from "./model-metadata";
 import { sanitizeCodexReasoningEfforts } from "../../reasoning-effort";
 import { OPENCODE_PROVIDER_ID, LOOPBACK_API_KEY_PLACEHOLDER } from "./constants";
+import { providerExport } from "./provider-exports";
 
 
 export interface McodeProviderBlock {
@@ -29,31 +30,17 @@ export interface McodeGeneratedConfig {
   custom_provider: Record<string, McodeProviderBlock>;
 }
 
-/**
- * MiniMax Code's `provider add` command persists custom providers under
- * `custom_provider.<id>`. Its current model schema reads `limit.context` for
- * context accounting and `thinking.effortOptions` for the `/model` effort
- * control. Do not emit the removed `thinking.effort` / `defaultEffort` fields:
- * MCode 0.1.6 migrates those into options and keeps the selected effort in the
- * session. Do not emit `defaultModel` either: connecting a client must not
- * silently replace the user's current model selection.
- */
+/** MiniMax Code's `provider add` command persists custom providers under `custom_provider.<id>`. */
 export function buildMcodeClientConfig(ctx: ExportContext): McodeGeneratedConfig {
-  const models: Record<string, McodeModelEntry> = {};
-  for (const model of normalizeExportModels(ctx.models)) {
+  const models = exportModelRecord<McodeModelEntry>(ctx.models, (model, context) => {
     const entry: McodeModelEntry = {};
-    const context = authoritativeContextWindow(model.contextWindow);
     if (context !== undefined) entry.limit = { context };
-    // `none` is an internal Codex catalog sentinel, not an MCode effort. MCode
-    // forwards every option as `output_config.effort` while keeping adaptive
-    // thinking enabled, and the Anthropic ingress deliberately accepts only
-    // minimal..ultra. Advertising `none` would therefore create a selectable
-    // value that cannot disable reasoning and is not forwarded as an effort.
+    // `none` is an internal Codex catalog sentinel, not an MCode effort.
     const efforts = sanitizeCodexReasoningEfforts(model.reasoningEfforts)
       ?.filter(effort => effort !== "none");
     if (efforts && efforts.length > 0) entry.thinking = { effortOptions: efforts };
-    models[model.namespaced] = entry;
-  }
+    return entry;
+  });
   return {
     custom_provider: {
       [OPENCODE_PROVIDER_ID]: {
@@ -72,12 +59,5 @@ export function buildMcodeClientConfig(ctx: ExportContext): McodeGeneratedConfig
   };
 }
 
-export function summarizeMcode(document: unknown): { modelCount: number; modelsWithoutLimits: number } {
-  const models = Object.values((document as McodeGeneratedConfig | undefined)?.custom_provider?.[OPENCODE_PROVIDER_ID]?.models ?? {});
-  return { modelCount: models.length, modelsWithoutLimits: models.filter(model => !model.limit).length };
-}
-
-export function buildMcodeContribution(ctx: ExportContext): ManagedContribution {
-  const doc = buildMcodeClientConfig(ctx);
-  return singleFragment("mcode", ["custom_provider", OPENCODE_PROVIDER_ID], doc.custom_provider[OPENCODE_PROVIDER_ID]);
-}
+export const { summarize: summarizeMcode, buildContribution: buildMcodeContribution } =
+  providerExport("mcode", buildMcodeClientConfig);

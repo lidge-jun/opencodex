@@ -7,7 +7,7 @@ import { getAccountSet, replaceProviderAccountSet, saveCredential } from "../../
 import { oauthAccountLogLabel } from "../../../src/codex/account-label";
 import { clearAccountQuotaCache, setCachedProviderAccountQuotaForTests } from "../../../src/providers/quota";
 import { cachedKiroQuotaMetricRows } from "../../../src/providers/kiro-quota-metrics";
-import { sanitizeKiroQuota } from "../../../src/providers/kiro-account-state-disk";
+import { sanitizeKiroQuota } from "../../../src/providers/kiro-usage-state";
 import { createRequestMetricsOwner } from "../../../src/server/request-metrics";
 import { BACKGROUND_WORK_TEARDOWN_TIMEOUT_MS, removeTreeAfterBackgroundWork } from "../../helpers/remove-tree";
 

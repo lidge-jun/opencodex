@@ -1,11 +1,4 @@
-/**
- * Identity of a `Claude Code (SDK)` profile, on two axes that change independently:
- *
- * - The profile directory. A slug can be removed and created again, so the name and the path do not
- *   say whether two observations concern the same profile. The authority string does.
- * - The signed-in account. An operator can sign one profile into another account at any time, so
- *   quota and cooldown state is keyed by a hashed account key.
- */
+/** Identity of a `Claude Code (SDK)` profile, on two axes that change independently. */
 import { createHash } from "node:crypto";
 import { lstatSync } from "node:fs";
 
@@ -30,11 +23,7 @@ export function namedClaudeProfileAuthority(configDir: string, name: string, pro
   ]);
 }
 
-/**
- * Whether the directory this profile was resolved from is still the one at its path. False after a
- * removal, and after a removal followed by a new profile with the same name. The default sign-in
- * has no directory of its own to replace.
- */
+/** Whether the directory this profile was resolved from is still the one at its path. */
 export function isClaudeProfileCurrent(profile: ClaudeProfileInstance): boolean {
   if (profile.isDefault) return true;
   if (!profile.configDir) return false;

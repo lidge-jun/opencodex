@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useT, type TKey } from "../i18n/shared";
+import { useT, type TKey } from "../i18n/translation-context";
 import { IconAlert, IconInfo, IconX } from "../icons";
 import { Select } from "../ui";
 import { createBoundedFetch } from "../bounded-fetch";
-import { requireJson, useModalDialog, type ModelInfo } from "../pages/dashboard-shared";
+import { requireJson, useModalDialog, type ModelInfo } from "../pages/dashboard-settings";
 import { formatNamespacedModelId } from "../provider-icons";
 
 type Phase = "extract" | "consolidation";
@@ -12,10 +12,6 @@ type Settings = { extract?: PhaseSetting; consolidation?: PhaseSetting };
 
 const EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
 
-/**
- * Read the persisted phases. A phase without a model is "Off", so it is dropped rather than kept
- * as an empty row: that is also the shape the PUT sends back for it.
- */
 function readSettings(payload: { memoryModels?: unknown }): Settings {
   const value = payload.memoryModels;
   if (value == null) return {};
@@ -34,10 +30,6 @@ function readSettings(payload: { memoryModels?: unknown }): Settings {
   return out;
 }
 
-/**
- * One phase's PUT payload. A phase with no model is "Off", which the route reads as an absent
- * key, so it must stay out of the object rather than travel as an empty string.
- */
 function phasePayload(model: string, effort: string): PhaseSetting | undefined {
   return model ? { model, ...(effort ? { reasoningEffort: effort } : {}) } : undefined;
 }
@@ -189,7 +181,7 @@ function MemoryModelsControls({ apiBase, models }: { apiBase: string; models: Mo
       {row("consolidation", consolidationModel, consolidationEffort, setConsolidationModel, setConsolidationEffort)}
       <div className="spread" style={{ alignItems: "center", flexWrap: "wrap", gap: 8, marginTop: 12 }}>
         <div className="muted setting-hint" style={{ flex: "1 1 18rem", minWidth: 0 }}>{t("memoryModels.dataNotice")}</div>
-        <button type="button" className="btn btn-primary btn-sm" disabled={disabled || !dirty} onClick={() => { void save(); }}>
+        <button type="button" className="btn btn-primary btn-sm" style={{ marginLeft: "auto" }} disabled={disabled || !dirty} onClick={() => { void save(); }}>
           {busy ? t("common.saving") : t("common.save")}
         </button>
       </div>

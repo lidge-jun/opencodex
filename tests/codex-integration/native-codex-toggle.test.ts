@@ -193,13 +193,12 @@ describe("turning Codex off", () => {
     const response = await dispatch(serverConfig, "/api/native-integrations");
     const body = await response!.json() as { clients: { clientId: string; state: string; desiredEnabled: boolean }[] };
     expect(body.clients.find(client => client.clientId === "codex")).toMatchObject({
-      state: "current",
+      state: "stale",
       desiredEnabled: true,
     });
   });
 
   test("a failed native restore stays unsafe on the next status read", async () => {
-    // A directory where Codex's config file belongs makes the native restore fail.
     mkdirSync(join(codexHome, "config.toml"));
     const serverConfig = baseConfig();
     const disabled = await put(serverConfig, { enabled: false });
@@ -247,11 +246,6 @@ describe("turning Codex off", () => {
     expect(persistedCodexIntent()).toBe(false);
   });
 
-  /**
-   * THE PROXY STAYS UP. The user asked for this in exactly these terms: they may
-   * want everything except Codex routed. If turning Codex off stopped the proxy,
-   * every other client would lose its routing too.
-   */
   test("the management API keeps serving other routes afterwards", async () => {
     await put(baseConfig(), { enabled: false });
 
@@ -292,7 +286,6 @@ describe("turning Codex back on", () => {
 
     const result = await put(baseConfig(), { enabled: true });
     expect(result.status).toBe(200);
-    // Absence is ON, so an untouched config and a re-enabled one are identical.
     expect(persistedCodexIntent()).toBeUndefined();
   });
 });

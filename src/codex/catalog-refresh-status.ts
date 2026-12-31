@@ -2,7 +2,6 @@ import type { CatalogDisposition, CatalogFailureCause, CatalogNotice } from "./c
 
 const INVALID_CATALOG_DISPOSITION_FIELD = Symbol("invalid-catalog-disposition-field");
 
-/** Read an own data property without invoking prototype getters or accessors. */
 function ownDataProperty(value: object, key: PropertyKey): unknown {
   const descriptor = Object.getOwnPropertyDescriptor(value, key);
   return descriptor && "value" in descriptor
@@ -31,14 +30,7 @@ function normalizeCatalogNotices(value: unknown): CatalogNotice[] | null {
   return notices;
 }
 
-/**
- * Rebuild a catalog disposition from a strict set of own data properties.
- *
- * Management callbacks are internal today, but this response is a privacy
- * boundary. Avoid coercion, accessors, custom iterators, and `toJSON` hooks so a
- * malformed callback cannot smuggle private provider or account detail into a
- * management response.
- */
+/** Rebuild a catalog disposition from a strict set of own data properties. */
 export function normalizeCatalogDisposition(value: unknown): CatalogDisposition | null {
   if (value === null || typeof value !== "object") return null;
   try {
@@ -99,12 +91,11 @@ function normalizeCatalogFailureCause(value: unknown): CatalogFailureCause | und
   return { kind, ...(safeCode ? { code: safeCode } : {}) } as CatalogFailureCause;
 }
 
-/** Whether a persisted mutation still needs a successful catalog commit. */
 export function catalogRefreshIsPending(disposition: CatalogDisposition): boolean {
   return disposition.status !== "committed";
 }
 
-export interface CatalogAutoRefreshOutcome {
+interface CatalogAutoRefreshOutcome {
   readonly at: number;
   readonly disposition: CatalogDisposition;
   readonly changed: boolean;

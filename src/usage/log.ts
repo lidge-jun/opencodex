@@ -120,14 +120,7 @@ function ensureUsageLogDir(now: number): void {
   ensuredUsageLogDir = { path: dir, checkedAt: now };
 }
 
-/**
- * One owner hook, run after an append lands.
- *
- * A slot rather than a direct call, because the only consumer -- ledger retention -- reads this
- * module's revision helpers, and importing it back here would be a static cycle. The hook runs
- * INSIDE the synchronous append call stack on purpose: that is what makes "no in-process append
- * can interleave with a compaction" true rather than merely likely.
- */
+/** One owner hook, run after an append lands. */
 let afterUsageLedgerAppend: (() => void) | null = null;
 
 export function setUsageLedgerAppendHook(hook: (() => void) | null): void {
@@ -184,10 +177,7 @@ const MANAGEMENT_USAGE_MAX_READ_BYTES = 64 * 1024 * 1024;
 const RECENT_USAGE_MAX_READ_BYTES = 64 * 1024 * 1024;
 const MANAGEMENT_USAGE_READ_CHUNK_BYTES = 1024 * 1024;
 const MANAGEMENT_USAGE_MAX_ENTRIES_DEFAULT = 500_000;
-/**
- * Row cap for a management snapshot. Overridable only so tests can reach the cap without
- * building a half-million-row fixture; production always uses the default.
- */
+/** Row cap for a management snapshot. */
 let MANAGEMENT_USAGE_MAX_ENTRIES = MANAGEMENT_USAGE_MAX_ENTRIES_DEFAULT;
 
 export function setManagementUsageMaxEntriesForTests(value: number | null): void {
@@ -203,21 +193,12 @@ export interface ManagementUsageSnapshot {
   /** Digest of the covered prefix, used to detect an in-place rewrite before reuse. */
   prefixDigest: string;
   /**
-   * Byte offset where the RETAINED ROWS begin.
-   *
-   * Distinct from `truncatedPrefixBytes`, which is the API-visible "bytes skipped by the
-   * byte window" signal and must stay independent of entry-count truncation. When the
-   * entry cap drops rows, those bytes are not window truncation, but the retained rows do
-   * start later -- this field tracks that so the byte accounting stays exact.
+   * Byte offset where the RETAINED ROWS begin. Distinct from `truncatedPrefixBytes`, which is the
+   * API-visible "bytes skipped by the byte window" signal and must stay independent of entry-count
+   * truncation.
    */
   rowsBeginAtBytes: number;
-  /**
-   * Byte length of each returned row, in order, including its newline.
-   *
-   * Lets a later read trim rows that have fallen out of the bounded window without
-   * re-reading or re-parsing them, which is what keeps the returned set equal to the
-   * window the caller asked for.
-   */
+  /** Byte length of each returned row, in order, including its newline. */
   entryLengths: number[];
   /** Unparseable bytes after the last returned row; the next read folds them forward. */
   trailingSkippedBytes: number;
@@ -230,34 +211,13 @@ let managementUsageReadInflight: {
   abort: AbortController;
 } | null = null;
 
-/**
- * Append-tolerant snapshot of the last management read.
- *
- * The management reader parses a 64 MiB tail into ~53k objects, which costs roughly
- * 640 MB of transient RSS per cold call. The JS objects are collected promptly, but
- * the allocator does not return those pages, so every cold miss ratchets process RSS
- * upward and never comes back down (observed: 7.9 GiB RSS against a 130 MB JS heap).
- *
- * Reparsing an unchanged prefix is what makes that transient recur. `usage.jsonl` is
- * append-only under a stable identity, so when the file has only grown we keep the
- * previously parsed rows and parse just the appended bytes. This is retained state, so
- * it is registered with the app-owned memory budget and is evictable under pressure.
- */
+/** Append-tolerant snapshot of the last management read. */
 interface RetainedUsageSnapshot {
   identityKey: string;
   maxReadBytes: number;
   /** Absolute end offset in the file that `entries` already covers. */
   coveredThroughBytes: number;
-  /**
-   * Digest of the last bytes of the covered prefix, re-verified before extending.
-   *
-   * Identity (path/dev/ino/birthtime) intentionally ignores size and mtime so appends
-   * can share work, which also means an in-place rewrite that keeps the inode is
-   * invisible to it. A hand-edit or external compaction can therefore replace history
-   * under a stable identity without shrinking the file. Re-reading this trailing window
-   * catches that: if the bytes behind `coveredThroughBytes` changed, the retained rows
-   * no longer describe the file and must not be extended.
-   */
+  /** Digest of the last bytes of the covered prefix, re-verified before extending. */
   prefixDigest: string;
   /** Bytes of the file skipped ahead of the retained window. */
   truncatedPrefixBytes: number;
@@ -283,19 +243,10 @@ const RETAINED_USAGE_ENTRY_BYTES = 512;
 const RETAINED_USAGE_DIGEST_CHUNK_BYTES = 1024 * 1024;
 
 /**
- * Digest a byte range into `hash`; false when it cannot be read.
- *
- * Deliberately not sampled. A sampled digest covers a vanishing fraction of a large
- * prefix (32 KiB of 64 MiB is 0.05%), so an ordinary fixed-width in-place edit -- a
- * redaction script fixing one field, a compaction rewriting a middle region -- lands in
- * a gap by default and the stale rows are served.
- *
- * Hashing from byte 0 on every call is also wrong: that is O(file) per poll while the
- * read it protects is capped at maxReadBytes, so the ratio degrades as the ledger grows
- * and becomes SLOWER than a full read past roughly 1-2 GB. Only the retained REGION
- * (truncatedPrefixBytes..coveredThroughBytes) is hashed. It is never wider than the
- * window, and bytes below the retained start describe no retained row, so reading them
- * would prove nothing.
+ * Digest a byte range into `hash`; false when it cannot be read. A sampled digest covers a vanishing
+ * fraction of a large prefix (32 KiB of 64 MiB is 0.05%), so an ordinary fixed-width in-place edit --
+ * a redaction script fixing one field, a compaction rewriting a middle region -- lands in a gap by
+ * default and the stale rows are served.
  */
 function updateUsageDigest(hash: Hash, ledger: UsageLedgerFile, from: number, to: number): boolean {
   if (to <= from) return true;
@@ -314,12 +265,7 @@ function updateUsageDigest(hash: Hash, ledger: UsageLedgerFile, from: number, to
   return true;
 }
 
-/**
- * Digest of `from`..`to`; null when it cannot be read.
- *
- * The range is bound into the digest so a region cannot be confused with an equal-length
- * region at a different offset.
- */
+/** Digest of `from`..`to`; null when it cannot be read. */
 function usageRegionDigest(ledger: UsageLedgerFile, from: number, to: number): string | null {
   if (to <= from) return `${from}:${to}:empty`;
   const hash = createHash("sha256");
@@ -404,12 +350,10 @@ function persistedLedgerIdentityPlatform(platform?: NodeJS.Platform): NodeJS.Pla
 }
 
 /**
- * Whether a persisted SQLite projection's recorded ledger identity still names `live`.
- *
- * On macOS/APFS, volume device numbers (`st_dev`) are assigned dynamically at mount and can change
- * across reboots while the path, inode (`st_ino`), and creation timestamp (`birthtimeMs`) persist
- * (same mechanism as #7041). Same-boot live checks (`usageLogIdentityKey`, `usageLogRevisionKey`,
- * scanner fd-vs-path guards) keep strict `dev` equality.
+ * Whether a persisted SQLite projection's recorded ledger identity still names `live`. On macOS/APFS,
+ * volume device numbers (`st_dev`) are assigned dynamically at mount and can change across reboots
+ * while the path, inode (`st_ino`), and creation timestamp (`birthtimeMs`) persist (same mechanism as
+ * #7041).
  */
 export function persistedUsageLogIdentityMatches(
   persisted: Pick<UsageLogRevision, "path" | "dev" | "ino" | "birthtimeMs"> | null,
@@ -461,10 +405,9 @@ async function parseUsageTextCooperatively(text: string, signal: AbortSignal): P
   /** Bytes of rows removed by the entry cap, which move into the skipped prefix. */
   cappedPrefixBytes: number;
 }> {
-  // Split on "\n" only, so a CRLF line keeps its "\r" and its byte length stays exact.
-  // Splitting on /\r?\n/ consumes two bytes but leaves no way to tell that it did, which
-  // made the recorded lengths short by one byte per line on a CRLF ledger and failed the
-  // accounting self-check. JSON.parse tolerates the trailing "\r".
+  // Split on "\n" only, so a CRLF line keeps its "\r" and its byte length stays exact. Splitting on
+  // /\r?\n/ consumes two bytes but leaves no way to tell that it did, which made the recorded lengths
+  // short by one byte per line on a CRLF ledger and failed the accounting self-check.
   const lines = text.split("\n");
   usageReadCacheStats.parsedLines += lines.filter(line => line.trim()).length;
   const entries: PersistedUsageEntry[] = [];
@@ -472,12 +415,7 @@ async function parseUsageTextCooperatively(text: string, signal: AbortSignal): P
   // rows that fall out of the bounded window without re-reading the file.
   const entryLengths: number[] = [];
   const batchSize = 1_000;
-  // Bytes of lines that did not yield an entry (malformed JSON, missing requestId, a
-  // torn final write). They still occupy space in the file, so they are folded into the
-  // next accepted row's recorded length. Dropping them would make the recorded lengths
-  // sum to less than the real byte span, and the window trim -- which walks forward by
-  // summing those lengths -- would consume extra rows to reach the window start,
-  // silently hiding history and desynchronizing truncatedPrefixBytes.
+  // Bytes of lines that did not yield an entry (malformed JSON, missing requestId, a torn final write).
   let pendingSkippedBytes = 0;
   for (let offset = 0; offset < lines.length; offset += batchSize) {
     if (signal.aborted) throw signal.reason;
@@ -559,10 +497,7 @@ async function readUsageEntriesFullCooperatively(
     }
     const parsed = await parseUsageTextCooperatively(bytes.toString("utf-8"), signal);
     usageReadCacheStats.fullReads += 1;
-    // Rows removed by the entry cap start the retained rows later in the file. That is
-    // NOT byte-window truncation, so it must not move truncatedPrefixBytes -- the two
-    // signals are independent in the API. It is tracked separately for the byte
-    // accounting the incremental reader relies on.
+    // Rows removed by the entry cap start the retained rows later in the file.
     const rowsBeginAtBytes = truncatedPrefixBytes + parsed.cappedPrefixBytes;
     // Digest the exact prefix these rows describe, so a later incremental read can
     // prove the file was appended to rather than rewritten under the same inode.
@@ -584,14 +519,7 @@ async function readUsageEntriesFullCooperatively(
   }
 }
 
-/**
- * Parse only the bytes appended since the retained snapshot's covered offset.
- *
- * Returns null when the retained snapshot cannot be extended safely — a different
- * identity or read window, a file that shrank (replacement/truncation), or a covered
- * offset that no longer sits on a record boundary. Callers then fall back to a full
- * bounded read.
- */
+/** Parse only the bytes appended since the retained snapshot's covered offset. */
 async function readUsageEntriesIncrementally(
   path: string,
   signal: AbortSignal,
@@ -610,17 +538,6 @@ async function readUsageEntriesIncrementally(
     // window must re-anchor through the bounded full-tail reader instead of reading and
     // parsing every byte appended since the previous poll.
     if (size - retained.coveredThroughBytes > maxReadBytes) return null;
-    // Verify the retained REGION is unchanged before anything is reused. Identity keeps
-    // dev/ino/birthtime, and an append and an in-place rewrite both move mtime/ctime
-    // forward, so only the bytes themselves settle it.
-    //
-    // Only `truncatedPrefixBytes..coveredThroughBytes` is hashed: that is exactly the
-    // span the retained rows were parsed from, and after trimming it is never wider than
-    // maxReadBytes. Hashing from byte 0 instead would make every poll O(file) -- cheaper
-    // than a reparse on a 245 MB ledger but MORE expensive past roughly 1-2 GB, turning
-    // this optimization into a pessimization on exactly the growth curve an append-only
-    // ledger follows. Bytes before the retained start are not described by any retained
-    // row, so re-reading them proves nothing.
     const covered = usageRegionDigest(ledger, retained.rowsBeginAtBytes, retained.coveredThroughBytes);
     if (covered === null || covered !== retained.prefixDigest) return null;
     // Read and parse ONLY the appended bytes.
@@ -659,12 +576,7 @@ async function readUsageEntriesIncrementally(
         ? appended.trailingSkippedBytes
         : retained.trailingSkippedBytes + appended.trailingSkippedBytes;
     }
-    // Re-anchor the window in place. Rows that have fallen outside `size - maxReadBytes`
-    // are dropped using their recorded byte lengths, so the result is exactly the rows a
-    // fresh bounded read would load -- no superset, and truncatedPrefixBytes and
-    // snapshotWindow keep describing the read honestly. Refusing here instead would make
-    // this path dead code on any ledger past the window, which is precisely the case it
-    // exists for.
+    // Re-anchor the window in place.
     const windowStart = Math.max(0, size - maxReadBytes);
     let entries = retained.entries.concat(appendedEntries);
     // Skipped bytes trailing the retained rows sit BETWEEN them and the appended rows, so
@@ -686,10 +598,9 @@ async function readUsageEntriesIncrementally(
       windowTruncatedBytes += lengths[dropIndex]!;
       dropIndex += 1;
     }
-    // If every row is gone and a trailing unparseable remainder still sits before the
-    // window start, nothing is left to advance the offset with: the retained span would
-    // keep growing past maxReadBytes on each malformed-only append while the accounting
-    // still balanced. Re-anchor with a full read instead.
+    // If every row is gone and a trailing unparseable remainder still sits before the window start,
+    // nothing is left to advance the offset with: the retained span would keep growing past maxReadBytes
+    // on each malformed-only append while the accounting still balanced.
     if (rowsBeginAtBytes < windowStart) return null;
     if (dropIndex > 0) {
       entries = entries.slice(dropIndex);
@@ -697,15 +608,8 @@ async function readUsageEntriesIncrementally(
     }
     let entriesDropped = retained.entriesDropped + appendedDropped;
     if (entries.length > MANAGEMENT_USAGE_MAX_ENTRIES) {
-      // A cold read applies the entry cap to the whole window and reports byte
-      // truncation for the window boundary alone. An incremental read arrives at the cap
-      // by a different route and cannot reconstruct that ordering from retained state, so
-      // continuing here would report a truncatedPrefixBytes that disagrees with a fresh
-      // read of the same window. Re-anchor instead.
-      //
-      // This is reachable in production, not a theoretical branch: rows average ~118
-      // bytes on a real ledger, so 500,000 of them occupy ~56 MiB and fit inside the
-      // 64 MiB window. Both truncations can therefore apply at once.
+      // A cold read applies the entry cap to the whole window and reports byte truncation for the window
+      // boundary alone.
       return null;
     }
     // The recorded lengths plus the trailing remainder must account for every byte from
@@ -715,11 +619,7 @@ async function readUsageEntriesIncrementally(
     for (const length of lengths) accounted += length;
     if (rowsBeginAtBytes + accounted !== size) return null;
     usageReadCacheStats.tailReads += 1;
-    // Byte-window truncation is what the API reports, and it stays independent of
-    // entry-count truncation. A cold read reports the record boundary it actually landed
-    // on, which is where the rows begin MINUS whatever the entry cap removed -- the cap
-    // is not window truncation. When nothing was skipped by the window at all, a cold
-    // read reports 0.
+    // Byte-window truncation is what the API reports, and it stays independent of entry-count truncation.
     const truncatedPrefixBytes = windowTruncatedBytes;
     return {
       entries,
@@ -744,11 +644,8 @@ async function readUsageEntriesIncrementally(
 }
 
 /**
- * Management API reader: full parses yield between bounded batches and concurrent
- * callers share work when they observe the same ledger identity and byte window.
- * Appends keep that identity; replacements (inode/birthtime change) start a new flight.
- * The parsed tail is retained under the app-owned memory budget so an append reparses
- * only the appended bytes; the retained rows are evictable and are copied per caller.
+ * Management API reader: full parses yield between bounded batches and concurrent callers share work
+ * when they observe the same ledger identity and byte window.
  */
 export async function readUsageSnapshotForManagement(maxReadBytes = MANAGEMENT_USAGE_MAX_READ_BYTES): Promise<{
   entries: PersistedUsageEntry[];
@@ -862,16 +759,13 @@ function parseUsageLines(lines: string[]): PersistedUsageEntry[] {
       const parsed = normalizePersistedUsageRow(JSON.parse(line));
       if (parsed) entries.push(parsed);
     } catch {
-      /* skip partial / hand-edited lines */
+      // Skip partial or hand-edited JSONL lines.
     }
   }
   return entries;
 }
 
-/**
- * Read only the newest `limit` usage.jsonl rows without loading the whole append-only
- * file into memory. Used by request-log hydration on `ocx start`.
- */
+/** Read only the newest `limit` usage.jsonl rows without loading the whole append-only file into memory. */
 export function readRecentUsageEntries(limit: number, configDir?: string): PersistedUsageEntry[] {
   if (!Number.isFinite(limit) || limit <= 0) return [];
   const path = usageLogPath(configDir);

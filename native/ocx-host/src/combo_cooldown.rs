@@ -58,19 +58,6 @@ fn key(combo_id: &str, target: &ResolvedTarget) -> CooldownKey {
 }
 
 impl ComboCooldowns {
-    pub fn is_cooling(&self, combo_id: &str, target: &ResolvedTarget, now: Instant) -> bool {
-        let mut map = self.until.lock().unwrap_or_else(|e| e.into_inner());
-        let k = key(combo_id, target);
-        match map.get(&k) {
-            Some((until, _)) if *until > now => true,
-            Some(_) => {
-                map.remove(&k);
-                false
-            }
-            None => false,
-        }
-    }
-
     /// Cool one target after a pre-output failure.
     pub fn cool(
         &self,

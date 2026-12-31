@@ -30,7 +30,7 @@ native-alias combo whose member provider is disabled) bypasses `deriveEntry`. Co
 value onto such rows: a set description replaces the old one with the marker, a cleared one returns
 the generated combo text without it. Merges without config leave retained rows untouched.
 
-`tests/codex-integration/combo-description-catalog.test.ts` covers ordinary, bare and native
+tests/codex-integration/combo-description-catalog.test.ts covers ordinary, bare and native
 aliases, removal and shadow restoration, foreign and unknown-marker rows, template exclusion,
-auto-review, residue detection and byte-idempotent sync. `tests/routing/combo-description.test.ts`
+auto-review, residue detection and byte-idempotent sync. tests/routing/combo-description.test.ts
 covers validation, management API set/clear/omission/rename, CLI receipts and config salvage.

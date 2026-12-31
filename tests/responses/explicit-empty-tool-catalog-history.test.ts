@@ -77,7 +77,6 @@ function setup(lane: Lane, authMode: "key" | "forward" = "key"): OcxConfig {
         record(parsed);
         return { url: provider.baseUrl, method: "POST", headers: {}, body: "{}" };
       },
-      // Keep the real request pipeline, but never perform a physical network send.
       async fetchResponse() { return Response.json({ fixture: true }); },
       async *parseStream() { yield* replyEvents(); },
       async parseResponse() { return replyEvents(); },

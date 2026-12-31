@@ -4,11 +4,21 @@
 // Probe rows confer no update authority. Child rows retain only their own child.
 import { orchestratedChildReview } from "./update-review-orchestrated-child";
 import { orchestratedEntryReview } from "./update-review-orchestrated-entry";
+import { npmPrepareReview } from "./update-review-npm-prepare";
 import { rollbackReview } from "./update-review-rollback";
+import { selectorReview } from "./update-review-selector";
 import { signedSupplyReview } from "./update-review-signed-supply";
 
 const basePrimitiveAllowlist: readonly (readonly [string, string])[] = [
-  ["bin/ocx.mjs:runPackageManagerSelfUpdate:probeHomeDowngrade(probeSpawnSync, resolveBun({ allowInstall: false, allowMissing: true })?.path, join(here, \"..\", \"src\", \"update\", \"home-downgrade-probe-entry.ts\"), String(current), latest, updateHomeProbeEnvironment(process.env, { codexHome: process.env.CODEX_HOME ?? \"\", opencodexHome: configDir() }))", "read-only: bounded Home downgrade guard probe before a plain update stops or installs anything"],
+  ["src/update/state-snapshot.mjs:pruneSnapshots:rmSync", "retention cleanup removes only retired attempts and, under the update lease, attempts that never swapped"],
+  ["src/update/state-snapshot.mjs:pruneSnapshots:rmdirSync", "under the update lease, removes only an empty attempt directory; rmdir refuses any other"],
+  ["src/update/state-snapshot.mjs:createStateSnapshot:rmSync", "snapshot failure cleanup removes only the attempt directory it created, or the copies inside it"],
+  ["src/update/directory-identity.mjs:windowsIdentities:probeSpawnSync", "read-only: bounded FILE_ID_INFO query of two directories through the trusted system PowerShell"],
+  ["src/update/credential-drain.mjs:<module>:import { copyFileSync, existsSync, mkdtempSync, readdirSync, rmSync } from \"node:fs\";", "credential drain: copies its one program into its own new temporary directory and removes that directory"],
+  ["src/update/credential-drain.mjs:drainForDowngrade:mkdtempSync", "credential drain: creates its own temporary directory"],
+  ["src/update/credential-drain.mjs:drainForDowngrade:copyFileSync(DRAIN, program)", "credential drain: copies its one program into its own temporary directory"],
+  ["src/update/credential-drain.mjs:drainForDowngrade:rmSync(directory, { recursive: true, force: true })", "credential drain: removes its own temporary directory"],
+  ["bin/ocx.mjs:runPackageManagerSelfUpdate:probeHomeDowngrade(probeSpawnSync, resolveBun({ allowInstall: false, allowMissing: true })?.path, join(here, \"..\", \"src\", \"update\", \"home-downgrade-probe-entry.ts\"), from, to, updateHomeProbeEnvironment(process.env, { codexHome: process.env.CODEX_HOME ?? \"\", opencodexHome: configDir() }))", "read-only: bounded Home downgrade guard probe before a plain update stops or installs anything"],
   ["src/update/home-downgrade-probe-entry.ts:<module>:import.meta.main", "direct probe entry detection only"],
   ["src/update/update-failure-guidance.mjs:knownPackageSpec:PACKAGE_SPEC.exec", "read-only: RegExp.exec on a constant pattern splits a package name from its version; it starts no process"],
   ["src/update/config-preflight.ts:<module>:import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from \"node:fs\";", "read-only config preflight: open with O_RDONLY | O_NONBLOCK, inspect and read the fd, then close it"],
@@ -18,10 +28,10 @@ const basePrimitiveAllowlist: readonly (readonly [string, string])[] = [
   ["src/update/install-dir-access.mjs:probeInstallDirectoryWritable:openSync", "pre-mutation install-dir write probe default exclusive opener"],
   ["src/update/install-dir-access.mjs:probeInstallDirectoryWritable:closeSync", "pre-mutation install-dir write probe default descriptor closer"],
   ["src/update/install-dir-access.mjs:probeInstallDirectoryWritable:unlinkSync", "pre-mutation install-dir write probe default cleanup of its own exclusive temp file"],
-  ["bin/ocx.mjs:runPackageManagerSelfUpdate:probeSpawnSync(bun.path, [\"--no-env-file\", join(here, \"../src/update/orchestrated-identity-probe-entry.ts\"), \"__update-orchestrated-identity\"], { encoding: \"utf8\", timeout: 8000, maxBuffer: 8192, windowsHide: true, stdio: [\"ignore\", \"pipe\", \"ignore\"], env: { ...updateHomeProbeEnvironment(process.env, { codexHome: process.env.CODEX_HOME ?? \"\", opencodexHome: configDir() }), OCX_IDENTITY_CLI_ROOT: resolve(here, \"..\"), OCX_IDENTITY_INSTALLER: manager, OCX_IDENTITY_TARGET: child.version }, })","read-only: verify child identity before mutation"],
-  ["bin/ocx.mjs:<module>:probeSpawnSync(bun.path, [\"--no-env-file\", join(here, \"../src/update/orchestrated-identity-probe-entry.ts\"), process.argv[2]], { stdio: \"inherit\", timeout: 8000, windowsHide: true, env: { ...process.env, OCX_IDENTITY_CLI_ROOT: resolve(here, \"..\"), OCX_IDENTITY_INSTALLER: \"\", OCX_IDENTITY_TARGET: \"\" }, })","read-only: identity probe before launcher mutation"],
-  ["bin/ocx.mjs:<module>:probeSpawnSync(bun.path, [\"--no-env-file\", cliPath, \"update\", \"--plan\", \"--json\", ...(version ? [\"--version\", version] : tag ? [\"--tag\", tag] : []), ...(allowDowngrade ? [\"--allow-downgrade\"] : [])], { encoding: \"utf8\", maxBuffer: 65536, timeout: 60000, windowsHide: true, stdio: [\"ignore\", \"pipe\", 2], env: process.env })","read-only: orchestrated plan probe"],
-  ["bin/ocx.mjs:<module>:probeSpawnSync(bun.path, [\"--no-env-file\", join(here, \"../src/update/orchestrated-identity-probe-entry.ts\"), \"__update-orchestrated-identity\"], { encoding: \"utf8\", maxBuffer: 8192, timeout: 8000, windowsHide: true, stdio: [\"ignore\", \"pipe\", 2], env: { ...updateHomeProbeEnvironment(process.env, { codexHome: process.env.CODEX_HOME ?? \"\", opencodexHome: configDir() }), OCX_IDENTITY_CLI_ROOT: resolve(here, \"..\"), OCX_IDENTITY_INSTALLER: \"\", OCX_IDENTITY_TARGET: \"\" }, })","read-only: orchestrated identity probe"],
+  ["bin/ocx.mjs:runPackageManagerSelfUpdate:probeSpawnSync(bun.path, [...bunProbeFlags(), join(here, \"../src/update/orchestrated-identity-probe-entry.ts\"), \"__update-orchestrated-identity\"], { encoding: \"utf8\", timeout: 8000, maxBuffer: 8192, windowsHide: true, stdio: [\"ignore\", \"pipe\", \"ignore\"], ...probeOptions({ ...updateHomeProbeEnvironment(process.env, { codexHome: process.env.CODEX_HOME ?? \"\", opencodexHome: configDir() }), OCX_IDENTITY_CLI_ROOT: resolve(here, \"..\"), OCX_IDENTITY_INSTALLER: manager, OCX_IDENTITY_TARGET: child.version }), })","read-only: verify child identity before mutation"],
+  ["bin/ocx.mjs:<module>:probeSpawnSync(bun.path, [...bunProbeFlags(), join(here, \"../src/update/orchestrated-identity-probe-entry.ts\"), process.argv[2]], { stdio: \"inherit\", timeout: 8000, windowsHide: true, ...probeOptions({ ...process.env, OCX_IDENTITY_CLI_ROOT: resolve(here, \"..\"), OCX_IDENTITY_INSTALLER: \"\", OCX_IDENTITY_TARGET: \"\" }), })","read-only: identity probe before launcher mutation"],
+  ["bin/ocx.mjs:<module>:probeSpawnSync(bun.path, [...bunProbeFlags(), cliPath, \"update\", \"--plan\", \"--json\", ...(version ? [\"--version\", version] : tag ? [\"--tag\", tag] : []), ...(allowDowngrade ? [\"--allow-downgrade\"] : [])], { encoding: \"utf8\", maxBuffer: 65536, timeout: 60000, windowsHide: true, stdio: [\"ignore\", \"pipe\", 2], ...probeOptions() })","read-only: orchestrated plan probe"],
+  ["bin/ocx.mjs:<module>:probeSpawnSync(bun.path, [...bunProbeFlags(), join(here, \"../src/update/orchestrated-identity-probe-entry.ts\"), \"__update-orchestrated-identity\"], { encoding: \"utf8\", maxBuffer: 8192, timeout: 8000, windowsHide: true, stdio: [\"ignore\", \"pipe\", 2], ...probeOptions({ ...updateHomeProbeEnvironment(process.env, { codexHome: process.env.CODEX_HOME ?? \"\", opencodexHome: configDir() }), OCX_IDENTITY_CLI_ROOT: resolve(here, \"..\"), OCX_IDENTITY_INSTALLER: \"\", OCX_IDENTITY_TARGET: \"\" }), })","read-only: orchestrated identity probe"],
   ["bin/ocx.mjs:<module>:probeSpawnSync(invocation.file, invocation.args, { stdio: capture ? \"pipe\" : \"ignore\", encoding: \"utf8\", timeout: 20000, windowsHide: true, cwd, env: pnpmReadEnvironment(unprivilegedOwnershipMutationEnvironment(invocation.env ?? process.env)), ...invocation.options })","read-only: pnpm ownership query"],
   ["bin/ocx.mjs:<module>:spawn: probeSpawn","pre-mutation: orchestrator spawns an independently admitted update child"],
   ["src/update/index.ts:runPnpmCandidate:probeSpawn(invocation.file, invocation.args, { stdio: capture ? \"pipe\" : \"ignore\", encoding: \"utf8\", timeout: 20_000, windowsHide: true, cwd, env: pnpmReadEnvironment(unprivilegedOwnershipMutationEnvironment(owner ? pnpmOwnerEnvironment(owner, probeEnv) : probeEnv)), ...invocation.options, })","read-only: pass probe to pnpm ownership or registry inspection"],
@@ -35,7 +45,6 @@ const basePrimitiveAllowlist: readonly (readonly [string, string])[] = [
   ["src/update/posix-install-supervisor.mjs:<module>:import { spawn } from \"node:child_process\";","supervisor child: spawns only the installer its stdin caller names, with the invoking user's authority; reviewed caller runPosixInstallerSync launches this entry via guardedSpawnSync(authorizeMutation, 'package') at posix-install-supervisor.mjs:18"],
   ["src/update/posix-install-supervisor.mjs:<module>:import { readFileSync, renameSync, unlinkSync, writeFileSync } from \"node:fs\";","supervisor child: marker publication below; reviewed caller runPosixInstallerSync launches this entry via guardedSpawnSync(authorizeMutation, 'package') at posix-install-supervisor.mjs:18"],
   ["src/update/sync-update-mutex.mjs:<module>:import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, realpathSync } from \"node:fs\";","pre-mutation: admission home creation and read-only marker inspection"],
-  ["src/update/sync-update-mutex.ts:<module>:export * from \"./sync-update-mutex.mjs\";","pre-mutation: re-export admission mutex and read-only inspection"],
   ["src/update/test-home-guard.mjs:isTestHomeGuardArmed:globalThis.Bun","read-only: detect Bun test entry path"],
   ["src/update/posix-install-supervisor.mjs:publish:writeFileSync(temp, JSON.stringify(next), { flag: \"wx\", mode: 0o600 })","supervisor child: replaces only an existing marker in phase mutating with an integer pid (exclusive 0600 temp then rename); every reviewed caller passes join(configDir(), update-orchestrated.json)"],
   ["src/update/posix-install-supervisor.mjs:publish:renameSync(temp, path)","supervisor child: replaces only an existing marker in phase mutating with an integer pid; every reviewed caller passes join(configDir(), update-orchestrated.json)"],
@@ -76,7 +85,7 @@ const basePrimitiveAllowlist: readonly (readonly [string, string])[] = [
   ["src/update/transactional-install.mjs:bootRestoreProbe:rename = deps.rename", "injected boot-recovery rename forwarded only to guardedRenameSync"],
   ["src/update/transactional-install.mjs:npmUpdateTransaction:rename = deps.rename", "injected package rename forwarded only to guardedRenameSync"],
   [
-    "bin/ocx.mjs:readNodeUpdateHome:probeUpdateServiceHome(probeSpawnSync, bun.path, [\"--no-env-file\", join(dirname(launcherPath), \"..\", \"src\", \"update\", \"service-home-probe-entry.ts\")], { env })",
+    "bin/ocx.mjs:readNodeUpdateHome:probeUpdateServiceHome(probeSpawnSync, bun.path, [entry], { env, requireLegacy })",
     "bounded probe or ordinary launcher; no update control"
   ],
   [
@@ -92,15 +101,15 @@ const basePrimitiveAllowlist: readonly (readonly [string, string])[] = [
     "bounded probe or ordinary launcher; no update control"
   ],
   [
-    "bin/ocx.mjs:readServiceInstalledFromStatus:probeSpawnSync(process.execPath, [launcherPath, \"status\", \"--json\"], { encoding: \"utf8\", timeout: UPDATED_STATUS_PROBE_MS, windowsHide: true, })",
+    "src/update/launcher-service-flow.mjs:readServiceInstalledFromStatus:probeSpawnSync(process.execPath, [launcherPath, \"status\", \"--json\"], { encoding: \"utf8\", ...statusProbeOptions(launcherPath), timeout: UPDATED_STATUS_PROBE_MS, windowsHide: true, })",
     "bounded probe or ordinary launcher; no update control"
   ],
   [
-    "bin/ocx.mjs:refreshBackgroundServiceOrStartDirect:probeSpawnSync(process.execPath, [postUpdateLauncher, \"status\", \"--json\"], { encoding: \"utf8\", timeout: UPDATED_STATUS_PROBE_MS, windowsHide: true, })",
+    "src/update/launcher-service-flow.mjs:refreshBackgroundServiceOrStartDirect:probeSpawnSync(process.execPath, [postUpdateLauncher, \"status\", \"--json\"], { encoding: \"utf8\", ...statusProbeOptions(postUpdateLauncher), timeout: UPDATED_STATUS_PROBE_MS, windowsHide: true, })",
     "bounded probe or ordinary launcher; no update control"
   ],
   [
-    "bin/ocx.mjs:restoreCertifiedStoppedService:probeSpawnSync(process.execPath, [postUpdateLauncher, \"status\", \"--json\"], { encoding: \"utf8\", timeout: UPDATED_STATUS_PROBE_MS, windowsHide: true, })",
+    "bin/ocx.mjs:restoreCertifiedStoppedService:probeSpawnSync(process.execPath, [postUpdateLauncher, \"status\", \"--json\"], { encoding: \"utf8\", ...statusProbeOptions(postUpdateLauncher), timeout: UPDATED_STATUS_PROBE_MS, windowsHide: true, })",
     "bounded probe or ordinary launcher; no update control"
   ],
   [
@@ -200,7 +209,7 @@ const basePrimitiveAllowlist: readonly (readonly [string, string])[] = [
     "bounded probe or ordinary launcher; no update control"
   ],
   [
-    "src/update/npm-cache-preflight.mjs:runPreflightWorker:probeSpawn( options.execPath ?? process.execPath, workerArgs, { encoding: \"utf8\", timeout: options.timeoutMs ?? WORKER_TIMEOUT_MS, windowsHide: true, env: options.env ?? process.env, }, )",
+    "src/update/npm-cache-preflight.mjs:runPreflightWorker:probeSpawn( options.execPath ?? process.execPath, workerArgs, { encoding: \"utf8\", cwd: bun ? BUN_PROBE_CWD : undefined, timeout: options.timeoutMs ?? WORKER_TIMEOUT_MS, windowsHide: true, env: options.env ?? process.env, }, )",
     "bounded probe or ordinary launcher; no update control"
   ],
   [
@@ -208,7 +217,7 @@ const basePrimitiveAllowlist: readonly (readonly [string, string])[] = [
     "only this function's exact returned child / ordinary signal relay"
   ],
   [
-    "src/update/proxy-liveness-probe.mjs:probeProxyEndpoint:probeSpawnSync( process.execPath, [\"-e\", script, host, String(port), String(timeoutMs)], { encoding: \"utf8\", timeout: timeoutMs + 1500, windowsHide: true }, )",
+    "src/update/proxy-liveness-probe.mjs:probeProxyEndpoint:probeSpawnSync( process.execPath, [...(selfProbeUsesBun ? bunProbeFlags() : []), \"-e\", script, host, String(port), String(timeoutMs)], { cwd: selfProbeUsesBun ? BUN_PROBE_CWD : undefined, encoding: \"utf8\", timeout: timeoutMs + 1500, windowsHide: true }, )",
     "bounded probe or ordinary launcher; no update control"
   ],
   [
@@ -243,4 +252,4 @@ const basePrimitiveAllowlist: readonly (readonly [string, string])[] = [
   ["src/update/npm-install.mjs:runNpmInstall:process.stderr.write(chunk)","bounded helper protocol output; no successful update publication"],
   ["src/update/refresh-scheduler.ts:createRefreshScheduler:deps.write(tag, latest, deps.now())","version badge cache only; no runtime or install authority"]
 ];
-export const updatePrimitiveAllowlist: readonly (readonly [string, string])[] = [...basePrimitiveAllowlist, ...orchestratedEntryReview.primitive, ...orchestratedChildReview.primitive, ...signedSupplyReview.primitive, ...rollbackReview.primitive];
+export const updatePrimitiveAllowlist: readonly (readonly [string, string])[] = [...basePrimitiveAllowlist, ...orchestratedEntryReview.primitive, ...orchestratedChildReview.primitive, ...signedSupplyReview.primitive, ...rollbackReview.primitive, ...selectorReview.primitive, ...npmPrepareReview.primitive];

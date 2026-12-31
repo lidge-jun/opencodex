@@ -182,7 +182,7 @@ with `gui/src/telemetry-profile-api.ts`, and `docs-site/src/components/Telemetry
   `config.json`, `telemetry-state.json` or `telemetry-id.json`. Disconnecting (`DELETE /api/telemetry/profile`,
   `ocx telemetry profile disconnect`) is always permitted and never touches the telemetry decision.
 - **No linkage.** No file under `src/telemetry/profile/` imports `install-id`, `payload` or `sender` or names the install
-  id, install-day hash or batch id (`tests/usage/usage-telemetry-profile-sync.test.ts` scans for it). Profile calls go
+  id, install-day hash or batch id (tests/usage/usage-telemetry-profile-sync.test.ts scans for it). Profile calls go
   to `/v1/profiles*` with a bearer secret on their own timer.
 - **State.** `<OPENCODEX_HOME>/telemetry-profile.json` (atomic no-follow write, `0600`, recorded for uninstall) holds the
   handle, display name, avatar, secret, connect day, sent days and `pendingDelete`/`revoked`. An unreadable file
@@ -203,4 +203,4 @@ with `gui/src/telemetry-profile-api.ts`, and `docs-site/src/components/Telemetry
   described in `services/telemetry-collector/README.md`.
 - **Surfaces.** The Home card shows while telemetry is effective or a profile exists, hides when the route is refused
   (Remote Link Child), and renders user strings as text. The docs-site leaderboard validates a handle before
-  building any request and writes names with `textContent` only (`tests/ci-workflows/docs-telemetry-leaderboard.test.ts`).
+  building any request and writes names with `textContent` only (tests/ci-workflows/docs-telemetry-leaderboard.test.ts).

@@ -1,12 +1,3 @@
-/**
- * The Claude Code CLI picker's model source for the intercept listener's `cliCatalog` hook.
- *
- * Independent of Desktop picker mode: it needs only the intercept pair and CLI first-party intent.
- * Discovery runs lazily, on the first eligible catalog request, and the result is persisted so a
- * restart answers immediately. A cold start waits briefly for the Desktop 3P registry (the aliases
- * must decode before they are advertised) and for one discovery; past that bound the catalog relays
- * unchanged rather than holding the CLI's own request open.
- */
 import { join } from "node:path";
 import type { OcxConfig } from "../../types";
 import { desktop3pRegistrySize } from "../desktop-3p";
@@ -25,9 +16,7 @@ export interface CliCatalogProviderOptions {
   configDir: string;
   loadRoutes: () => Promise<PickerRouteInput>;
   desiredClients: () => ClaudeFirstPartyDesired;
-  /** Resolves once Desktop 3P aliases decode; defaults to the shared startup build. */
   ensureRegistry?: () => Promise<void>;
-  /** Whether the registry holds aliases; defaults to the installed Desktop 3P registry. */
   registryReady?: () => boolean;
   coldWaitMs?: number;
 }
@@ -51,7 +40,6 @@ export function createCliCatalogProvider(options: CliCatalogProviderOptions): (r
     return options.loadRoutes();
   }, join(claudeInterceptStateDir(options.configDir), CLI_PICKER_MODELS_FILE), buildCliPickerModels);
   const coldWaitMs = options.coldWaitMs ?? CLI_PICKER_COLD_WAIT_MS;
-  // Every wait in one request shares a single deadline, so the whole answer stays inside coldWaitMs.
   const bounded = async (work: () => Promise<unknown>, deadline: number): Promise<void> => {
     const remaining = deadline - Date.now();
     if (remaining <= 0) return;

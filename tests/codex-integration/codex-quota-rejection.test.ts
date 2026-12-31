@@ -518,7 +518,6 @@ describe("scoped quota exhaustion preserves unbound account rotation (#4546)", (
       resetCreditEligible: false,
       scopedExhaustionCode: code,
     });
-    // A reset credit reconciles a ChatGPT plan window; it cannot pay an organization's bill.
     expect(result).not.toHaveProperty("semanticCode");
   });
 
@@ -581,7 +580,6 @@ describe("scoped quota exhaustion preserves unbound account rotation (#4546)", (
       { status: 429 },
     )],
   ])("fails closed and still rotates on %s", async (_case, response) => {
-    // Only positive evidence may withhold a rotation: anything ambiguous keeps #584 behaviour.
     await expect(shouldRetryCodexPoolAccountQuota(response)).resolves.toBe(true);
   });
 

@@ -14,6 +14,9 @@ import { createTurnWorkspace } from "../../src/adapters/agy-acp/process";
 import { runWithRequestPeer } from "../../src/lib/request-peer-scope";
 import type { AdapterEvent, OcxParsedRequest, OcxTool } from "../../src/types";
 import { FakeChild, methods, parsed, provider, run, script, terminal, type Frame } from "../fixtures/agy-acp/harness";
+import { useAgyDefaultHome } from "../helpers/agy-default-home";
+
+useAgyDefaultHome();
 
 afterEach(() => clearKeptSessionsForTests());
 
@@ -146,7 +149,6 @@ describe("Planned idle-reclaim resume handling end-to-end", () => {
     const promptBlocks = resumeSpawnSent.find(f => f.method === "session/prompt")!.params.prompt as Array<{ type: string; text?: string }>;
     expect(promptBlocks[0]!.text).toContain(AGY_IDLE_RESUME_CLARIFICATION);
     expect(promptBlocks.map(b => b.text ?? "").join("")).toContain("follow-up after idle reclaim");
-    // False server-restart notice must be suppressed (no stray heartbeat emitted for it).
     expect(resumedEvents.filter(e => e.type === "heartbeat")).toHaveLength(0);
     expect(resumedEvents.at(-1)).toMatchObject({ type: "done" });
 
@@ -305,7 +307,6 @@ describe("Prompt-cache stability and Issue #9344 long-conversation verification"
     expect(stats[0]!.latestUserClipped).toBe(false);
     expect(stats[0]!.blocksDropped).toBeGreaterThan(0);
 
-    // Direct buildAcpPrompt matches exact budget invariant too.
     expect(buildAcpPrompt(longRequest, false)).toContain("TURN_2_SHORT_FOLLOWUP_QUESTION");
   });
 

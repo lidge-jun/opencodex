@@ -377,7 +377,6 @@ export async function consumeResetCredits(
   accountReceipt?: string,
 ): Promise<Response> {
   const operation = await withResetCreditAuth(getRuntimeConfig(config), accountId, async auth => {
-    // Check the exact bearer and workspace used below, before opening a ledger row or spending.
     if (accountReceipt !== undefined && accountReceipt !== codexBearerAccountKey(configuredAdminToken(), auth.chatgptAccountId, auth.accessToken)) {
       return jsonResponse({ error: "reset_credit_account_changed", code: "account_changed" }, 409);
     }
@@ -435,10 +434,6 @@ export async function consumeResetCredits(
       identity = { ...identity, operationId: opened.operationId };
       idempotencyKey = opened.operationId;
     } else {
-      // An unkeyed consume (older dashboards and scripts) carries no id to recover with. While a
-      // targeted redemption on this account is unsettled, a fresh id here could spend a second
-      // credit for what is really a retry, so it waits for that operation to settle. Two separate
-      // requests that race this check are two intended spends, as before.
       const pending = unresolvedTargetedResetCreditOperation(auth.chatgptAccountId);
       if (pending === "unresolved") {
         return jsonResponse({

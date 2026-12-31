@@ -90,7 +90,6 @@ function deferred() {
   return { promise, resolve };
 }
 
-// These seven scenarios carry source #6537; additional rows cover final040 H1-H4/R1.
 describe("Codex catalog self-heal (#6529)", () => {
   test("the baseline is immediate; unchanged stat does not read content again", async () => {
     const h = harness();
@@ -206,7 +205,6 @@ describe("Codex catalog self-heal (#6529)", () => {
       h.advance(CATALOG_HEAL_RECHECK_MS);
       await h.handle.tickForTests();
       expect(h.converges).toHaveLength(3);
-      // Pending retry is tested before the unchanged-signature/no-loss fast path.
       expect(h.reads()).toBe(reads);
     });
   }
@@ -740,7 +738,6 @@ describe("catalog path comparison", () => {
     const link = join(a, "link.json");
     symlinkSync("missing/../catalog.json", link, "file");
     if (process.platform === "win32") {
-      // The lexical ".." applies before the missing component is ever opened.
       expect(readFileSync(link, "utf8")).toBe(readFileSync(present, "utf8"));
       expect(realpathSync.native(link)).toBe(realpathSync.native(present));
       expect(compareCatalogHealPaths(link, present)).toBe("same");
@@ -801,7 +798,6 @@ describe("catalog path comparison", () => {
     expect(CATALOG_HEAL_MAX_PATH_READS).toBe(64);
     expect(reads).toBe(CATALOG_HEAL_MAX_LINKS * 4);
     expect(reads).toBeGreaterThan(CATALOG_HEAL_MAX_PATH_READS);
-    // This marker forces compareCatalogHealPaths' unknown branch, never lexical fallback.
     expect(observed).toEqual({ kind: "unavailable", hardlink: true });
   });
 

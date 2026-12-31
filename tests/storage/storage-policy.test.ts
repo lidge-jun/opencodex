@@ -22,13 +22,9 @@ import {
   selectReduceToBytes,
   selectPolicyPreview,
 } from "../../src/storage/policy";
-import {
-  listArchivedCandidates,
-  selectOldestPercent,
-  type ArchivedCandidate,
-  type CleanupResult,
-  type ExecuteCleanupOptions,
-} from "../../src/storage/cleanup";
+import { listArchivedCandidates, selectOldestPercent } from "../../src/storage/cleanup/preview";
+import type { ExecuteCleanupOptions } from "../../src/storage/cleanup/execute";
+import type { ArchivedCandidate, CleanupResult } from "../../src/storage/cleanup/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
 // seedHome() writes real files plus a sqlite fixture for every case it backs.
@@ -299,7 +295,6 @@ describe("selection helpers", () => {
       }),
       dir,
     );
-    // Need to free 200 → exactly two oldest (not percent-rounded to more)
     expect(preview.count).toBe(2);
     expect(preview.bytes).toBe(200);
     expect(preview.candidateRelPaths).toEqual([
@@ -675,7 +670,6 @@ describe("runStorageCleanupPolicy", () => {
       loadPolicy: () => stored[0]!,
       savePolicy: p => { stored[0] = p; },
       execute: (): CleanupResult => {
-        // Simulate a concurrent PUT while the job holds the start-of-run snapshot.
         stored[0] = policy({
           enabled: false,
           trigger: { archivedBytesOver: 999 },

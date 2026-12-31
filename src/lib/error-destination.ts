@@ -23,7 +23,6 @@ export function providerErrorDestinationLabel(id: string): ErrorDestinationLabel
   return mint("provider", typeof id === "string" && providerId.test(id) ? id : fallback);
 }
 export function errorDestinationText(label: ErrorDestinationLabel): string {
-  // Runtime validation also handles callers that supply a value without the branded type.
   const input: unknown = label;
   if (typeof input === "string") return origin(input);
   const owned = input !== null && typeof input === "object" ? labels.get(input) : undefined;

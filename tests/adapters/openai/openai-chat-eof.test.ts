@@ -11,9 +11,6 @@ const provider = { adapter: "openai-chat", baseUrl: "https://example.test/v1", a
 
 async function collect(gen: AsyncGenerator<AdapterEvent>): Promise<AdapterEvent[]> {
   const out: AdapterEvent[] = [];
-  // Heartbeats are invisible downstream: the bridge consumes them to re-arm its stall
-  // watchdog and emits nothing. Dropping them here keeps these assertions about the wire
-  // the client actually sees (#2156).
   for await (const e of gen) if (e.type !== "heartbeat") out.push(e);
   return out;
 }
@@ -28,21 +25,17 @@ describe("openai-chat stream EOF fail-closed", () => {
   });
 
   test("empty EOF without content still errors", async () => {
-    const response = new Response("");
-    const events = await collect(createOpenAIChatAdapter(provider).parseStream(response));
-    expect(events.at(-1)?.type).toBe("error");
-    expect(events.some(e => e.type === "done")).toBe(false);
+    for (const body of ["", ": ping\n\n: prefill\r\n\r\n"]) {
+      const events = await collect(createOpenAIChatAdapter(provider).parseStream(new Response(body)));
+      expect(events.map(event => event.type)).toEqual(["error"]);
+    }
   });
 
   test("clean [DONE] yields done", async () => {
-    const response = new Response([
-      'data: {"choices":[{"delta":{"content":"hi"}}]}\n\n',
-      "data: [DONE]\n\n",
-    ].join(""));
-    const events = await collect(createOpenAIChatAdapter(provider).parseStream(response));
-    const last = events[events.length - 1];
-    expect(last.type).toBe("done");
-    expect(events.some(e => e.type === "error")).toBe(false);
+    const response = new Response(': ping\n\n: prefill\r\n\r\ndata: {"choices":[{"delta":{"content":"hi"}}]}\n\ndata: [DONE]\n\n');
+    expect(await Array.fromAsync(createOpenAIChatAdapter(provider).parseStream(response))).toEqual([
+      { type: "heartbeat" }, { type: "heartbeat" }, { type: "text_delta", text: "hi" }, { type: "done", usage: undefined },
+    ]);
   });
 
   test("[DONE] carries finish_reason length as max_tokens", async () => {
@@ -371,10 +364,6 @@ describe("openai-chat unnamed tool calls fail closed (#1514)", () => {
     expect(errorMessage(events)).toContain("invalid tool calls");
   });
 
-  // The streamed tool-call shape is upstream JSON behind a TypeScript cast, so a truthy
-  // non-string name reaches the accumulator unvalidated. Before ingest validation it was
-  // stored and then thrown on at flush time as `call.name.trim is not a function` — an
-  // uncatchable-looking TypeError instead of the #1325 terminal error.
   test("a non-string function name terminates instead of throwing", async () => {
     const response = new Response([
       'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_x","function":{"name":123,"arguments":"{}"}}]}}]}\n\n',

@@ -1,22 +1,8 @@
 import { useSyncExternalStore } from "react";
 
-/*
- * Whether Home shows its Getting started card. The choice belongs to the screen a person
- * reads, so it lives in this browser profile's localStorage (the desktop app's window has its
- * own) rather than in proxy config. Hiding is reversible from the Set up hub.
- *
- * One snapshot serves every reader: a write notifies this window's subscribers directly
- * (the storage event only reaches other windows), and a localStorage event reconciles those.
- * When storage refuses a read or a write, the last choice made here still holds for this visit.
- */
-export const GETTING_STARTED_HIDDEN_KEY = "ocx-home-getting-started-hidden";
+const GETTING_STARTED_HIDDEN_KEY = "ocx-home-getting-started-hidden";
 
 const listeners = new Set<() => void>();
-/**
- * The last choice made in this window, scoped to the storage it was made against so a fresh
- * window starts from its own storage. `saved` is false when the write was refused, and then
- * this value outranks whatever storage still holds.
- */
 let local: { store: Storage | undefined; hidden: boolean; saved: boolean } | undefined;
 let watched: Window | undefined;
 
@@ -28,7 +14,7 @@ function currentStorage(): Storage | undefined {
   }
 }
 
-export function readGettingStartedHidden(): boolean {
+function readGettingStartedHidden(): boolean {
   const store = currentStorage();
   const mine = local && local.store === store ? local : undefined;
   if (mine && !mine.saved) return mine.hidden;
@@ -45,7 +31,7 @@ function notify(): void {
   for (const listener of listeners) listener();
 }
 
-export function setGettingStartedHidden(hidden: boolean): void {
+function setGettingStartedHidden(hidden: boolean): void {
   const store = currentStorage();
   try {
     if (!store) throw new Error("storage unavailable");

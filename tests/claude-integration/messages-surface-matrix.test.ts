@@ -16,7 +16,6 @@ import { resolveApiSurfaceSettings } from "../../src/protocols/settings";
 import type { RequestLogContext } from "../../src/server/request-log";
 import type { OcxConfig } from "../../src/types";
 
-/** The pre-PF-04 reader, quoted: absent or anything but literal false was open. */
 function oldBinaryOpen(config: OcxConfig): boolean {
   return config.claudeCode?.enabled !== false;
 }
@@ -74,7 +73,6 @@ describe("Messages surface upgrade/rollback matrix", () => {
     const resolved = resolveApiSurfaceSettings(row.config).messages;
     expect(resolved).toEqual({ enabled: row.newOpen, source: row.source as typeof resolved.source });
     expect(oldBinaryOpen(row.config)).toBe(row.oldOpen);
-    // count_tokens and /v1/messages never disagree, and both follow the resolver.
     expect(await newBinaryOpen(row.config)).toEqual({ messages: row.newOpen, countTokens: row.newOpen });
     // The dashboard metadata reports the same state, including to older dashboards.
     const endpoints = buildApiAccessEndpoints(row.config);
@@ -112,7 +110,6 @@ describe("states the settings PATCH produces keep the safe direction", () => {
     const oldBefore = oldBinaryOpen(config);
     expect(applyProtocolSettingsPatch(config, { messagesEnabled: true }).ok).toBe(true);
     expect(resolveApiSurfaceSettings(config).messages).toEqual({ enabled: true, source: "api-surfaces" });
-    // Opening writes only apiSurfaces: the old binary's reader is exactly as it was.
     expect(oldBinaryOpen(config)).toBe(oldBefore);
     expect(config.claudeCode).toEqual(start.claudeCode);
     expect(await newBinaryOpen(config)).toEqual({ messages: true, countTokens: true });

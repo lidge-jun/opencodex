@@ -1,28 +1,22 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import UltraFastTierSetting from "../src/components/UltraFastTierSetting";
 import type { CodexAccountPoolController } from "../src/hooks/useCodexAccountPool";
 import { LanguageProvider } from "../src/i18n/provider";
 
-const globals = ["document", "window", "navigator", "localStorage", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Record<string, unknown>, win: Window, root: Root, host: HTMLElement;
+let dom: DomHarness;
+let win: Window, root: Root, host: HTMLElement;
 const flush = async () => { await new Promise<void>(resolve => win.setTimeout(resolve, 0)); };
 const controller = { accounts: [], loadState: "ready", refreshFailed: false, load: async () => true } as unknown as CodexAccountPoolController;
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)]));
-  win = new Window({ url: "http://localhost/" });
-  Object.defineProperty(win.navigator, "language", { configurable: true, value: "en-US" });
-  for (const key of ["document", "window", "navigator", "localStorage"] as const) Object.defineProperty(globalThis, key, { configurable: true, value: key === "window" ? win : win[key] });
-  Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { configurable: true, value: true });
+  dom = installDom({ navigatorLanguage: "en-US", saveGlobals: ["fetch"] });
+  win = dom.window;
 });
-afterEach(async () => {
-  await act(async () => { root?.unmount(); });
-  await win.happyDOM.close();
-  for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, value: previous[key] });
-});
+afterEach(async () => { await dom.teardown(root); });
 
 async function mount(fetchMock: typeof fetch) {
   globalThis.fetch = fetchMock;

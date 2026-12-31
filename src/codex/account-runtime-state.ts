@@ -21,10 +21,6 @@ import { generationAlreadyReconciled, generationWriterIsStale } from "../lib/gen
  * as a login flow have no specific credential in hand, and their quarantine must not silently expire.
  */
 const reauthAccounts = new Map<string, number | undefined>();
-/**
- * Marks that repeat a terminal verdict of the credential store. Another process can lift that verdict
- * without a new generation, and the mark then ends with it.
- */
 const storedVerdictMarks = new Set<string>();
 /** What was known when a mark was set. A completed validation since then, in any process, ends the mark. */
 const markEvidence = new Map<string, AccountEvidence>();

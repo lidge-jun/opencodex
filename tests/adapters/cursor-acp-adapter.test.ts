@@ -632,7 +632,6 @@ describe("cursor-acp adapter end-to-end", () => {
         e => turn2Events.push(e),
       );
 
-      // spawnCount: 1 (--version) + 1 (ACP child) = 2; NO third spawn on turn 2!
       expect(h.record.spawnCount).toBe(2);
       const acpPrompts = h.record.framesBySpawn[1]!.filter(f => f.method === "session/prompt");
       expect(acpPrompts).toHaveLength(2);

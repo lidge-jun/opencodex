@@ -37,7 +37,8 @@ import {
 } from "./request-decompress";
 import { addFinalRequestLog, nextRequestLogId, type RequestLogContext } from "./request-log";
 import { linkAbortSignal } from "./responses/core-lifetime";
-import { disableResponsesRequestTimeout, fetchWithHeaderTimeout, providerFetch } from "./responses/fetch-helpers";
+import { disableResponsesRequestTimeout, fetchWithHeaderTimeout } from "./responses/header-timeout";
+import { providerFetch } from "./responses/provider-fetch";
 
 const EMBEDDING_RESPONSE_MAX_BYTES = 32 * 1024 * 1024;
 // Reserve a full response before dispatch, independent of the provider's Content-Length.
@@ -64,7 +65,7 @@ const UPSTREAM_ERROR = "The embedding provider returned an error.";
 const KEY_PAUSED = "The embedding provider key is paused.";
 const PROVIDER_BUSY = "The embedding provider is busy.";
 
-export interface EmbeddingsRouteDeps {
+interface EmbeddingsRouteDeps {
   req: Request;
   config: OcxConfig;
   policy: RequestPolicyView;
@@ -74,7 +75,6 @@ export interface EmbeddingsRouteDeps {
   requestMetricsLogContext: Partial<Pick<RequestLogContext, "requestMetricsRecorder">>;
 }
 
-/** OpenAI embeddings URL: chat trailing-slash trim, then /embeddings, with userinfo, query, and hash removed. */
 export function openaiEmbeddingsUrl(baseUrl: string): string {
   const parsed = new URL(baseUrl.trim());
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {

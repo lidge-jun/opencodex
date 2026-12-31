@@ -1,8 +1,4 @@
-/* ProviderOverviewDashboard — aggregate overview (Phase 010) */
-
 .pws-dashboard {
-  /* Muted labels here must clear WCAG 4.5:1 in both themes; the old `var(--fg-muted, #888)`
-     fallback only reached ~3.5:1 on white. Alias the design-system muted token instead. */
   --fg-muted: var(--muted);
   display: flex;
   flex-direction: column;
@@ -20,9 +16,6 @@
   gap: 12px;
 }
 
-/* Wraps rather than truncating: the refresh result is a full sentence in several
-   locales, and the header has to hold the title, that status, and two ghost buttons
-   without squeezing the title out. */
 .pws-dashboard-header-actions {
   display: flex;
   align-items: center;
@@ -49,7 +42,6 @@
   font-size: 0.82rem;
 }
 
-/* Summary cards */
 .pws-dashboard-summary {
   display: flex;
   gap: 10px;
@@ -83,7 +75,6 @@
   letter-spacing: 0.02em;
 }
 
-/* Rate Limits | Recently Used side-by-side (no vertical stack / scroll) */
 .pws-dashboard-columns {
   display: grid;
   grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
@@ -91,7 +82,6 @@
   align-items: start;
 }
 
-/* Sections (Rate Limits / Recently Used) */
 .pws-dashboard-section {
   display: flex;
   flex-direction: column;
@@ -124,7 +114,6 @@
   background: color-mix(in srgb, var(--yellow, #eab308) 8%, var(--bg-secondary, var(--bg)));
 }
 
-/* Clickable provider rows */
 .pws-dashboard-rows {
   display: flex;
   flex-direction: column;
@@ -133,7 +122,7 @@
 
 .pws-dashboard-row {
   display: grid;
-  grid-template-columns: 22px 1fr auto auto;
+  grid-template-columns: 22px minmax(0, 1fr) auto auto;
   align-items: center;
   gap: 8px;
   padding: 6px 6px;
@@ -197,7 +186,6 @@
   flex-shrink: 0;
 }
 
-/* QuotaBars inside the rate-limit rows */
 .pws-dashboard-row-bars {
   grid-column: 1 / -1;
   padding-left: 30px;
@@ -262,7 +250,6 @@
 }
 
 .pws-capacity-incomplete {
-  /* Semantic amber: WCAG AA on both themes (6.26:1 light, 9.65:1 dark). */
   color: var(--amber);
 }
 
@@ -321,17 +308,16 @@
   opacity: 0.35;
 }
 
-/* Narrow main pane / mobile: stack columns */
 @container provider-workspace (max-width: 920px) {
   .pws-dashboard-columns {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 14px;
   }
 }
 
 @media (max-width: 900px) {
   .pws-dashboard-columns {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 14px;
   }
 }

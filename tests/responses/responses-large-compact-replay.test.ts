@@ -2,7 +2,8 @@ import { afterAll, afterEach, beforeEach, describe, expect, spyOn, test } from "
 import { gunzipSync, gzipSync, zstdCompressSync, zstdDecompressSync } from "node:zlib";
 import { registerUpstreamRewriter, resetUpstreamRewritersForTests } from "../../src/plugins/upstream-hooks";
 import { readAttemptWire } from "../../src/server/responses/attempt-wire-marks";
-import { providerFetch, sendWithConnectionPolicy } from "../../src/server/responses/fetch-helpers";
+import { providerFetch } from "../../src/server/responses/provider-fetch";
+import { sendWithConnectionPolicy } from "../../src/server/responses/http-send";
 import {
   bindUpstreamRequestCompressionConfig,
   compressUpstreamRequestBody,
@@ -417,7 +418,6 @@ describe("canonical Codex >16 MiB off-event-loop compression (#10183)", () => {
     const body = "a".repeat(4096);
     const other = "b".repeat(4096);
 
-    // 1. Codec failure
     setUpstreamRequestCompressionForTests({
       maxBodyBytes: 2048,
       maxBackgroundBodyBytes: 16_384,
@@ -438,7 +438,6 @@ describe("canonical Codex >16 MiB off-event-loop compression (#10183)", () => {
     expect(new Headers(cap1.calls[0]!.init?.headers).has("content-encoding")).toBe(false);
     expect(syncCalls).toBe(0);
 
-    // 2. Non-shrinking output (output >= input size)
     setUpstreamRequestCompressionForTests({
       backgroundZstd: async raw => Buffer.alloc(Buffer.byteLength(raw, "utf8") + 64, 1),
     });
@@ -451,7 +450,6 @@ describe("canonical Codex >16 MiB off-event-loop compression (#10183)", () => {
     expect(new Headers(cap2.calls[0]!.init?.headers).has("content-encoding")).toBe(false);
     expect(syncCalls).toBe(0);
 
-    // 3. Body replaced by dispatchOverride
     setUpstreamRequestCompressionForTests({
       backgroundZstd: async raw => zstdCompressSync(Buffer.from(raw, "utf8")),
     });
@@ -468,7 +466,6 @@ describe("canonical Codex >16 MiB off-event-loop compression (#10183)", () => {
     expect(cap3.calls[0]!.init?.body).toBe(other);
     expect(syncCalls).toBe(0);
 
-    // 4. Timeout
     const gate = Promise.withResolvers<Uint8Array>();
     setUpstreamRequestCompressionForTests({
       gzipTimeoutMs: 30,

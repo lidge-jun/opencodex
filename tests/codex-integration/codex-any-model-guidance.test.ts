@@ -84,7 +84,6 @@ describe("any-model guidance text", () => {
   test("a rewritten catalog replaces the remembered ids", async () => {
     writeCatalog([{ slug: "acme/one", priority: 0 }]);
     expect(idsOf(await anyModelGuidance(parsed(V1_TOOLS), "x"))).toEqual(["acme/one"]);
-    // Same byte length, so only the modification time tells the two files apart.
     const path = writeCatalog([{ slug: "acme/two", priority: 0 }]);
     utimesSync(path, new Date(), new Date(Date.now() + 5_000));
     expect(idsOf(await anyModelGuidance(parsed(V1_TOOLS), "x"))).toEqual(["acme/two"]);

@@ -1,36 +1,10 @@
-/**
- * Declared inventory of every reachable management route.
- *
- * DECLARED, not harvested. A grep cannot see this surface: some routes are registered
- * through a regex, an `endsWith`, a `pathname.slice`, a prefix decode, a path constant, or a
- * negated `pathname !== "…"` guard, and two of those are live routes whose only textual
- * trace is the negated form. For `GET /api/storage` an equality scan finds solely the dead
- * shadowed copy in `logs-usage-routes.ts` and never the live one.
- *
- * This module is pure DATA and must stay that way. It is imported by
- * `src/server/management-api.ts`, which `tests/lab/core-lab-boundary.test.ts` protects: a user
- * with one provider and no Lab must execute no Lab code. Route paths are strings, so
- * declaring `/api/lab/status` here creates no module edge. Never import a handler, and
- * never import anything from `src/lab/`. The `module` field names the owning file as text
- * for exactly this reason.
- *
- * Reconciliation lives in `tests/server/management-route-registry.test.ts`, which resolves
- * `(method, path)` pairs from source and fails loudly on a route whose method it cannot
- * determine. Adding a route without declaring it here fails that test.
- */
+type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD";
 
-export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD";
-
-/**
- * Why a route has no CLI verb. Every value is a claim about the route that a reviewer
- * can check, not a way to quiet the parity test.
- */
-export type ExemptionReason =
+type ExemptionReason =
   /** Invalidates dashboard state; the CLI reads the underlying resource directly. */
   | "gui-invalidation"
   /** Requires a dashboard browser session. Includes the user-consent star boundary. */
   | "session-only"
-  /** Opens a browser view; data operations remain independently CLI-addressable. */
   | "browser-navigation"
   /** Always answers a fixed refusal, such as 405 or a retired workflow's 403; there is nothing to drive. */
   | "disabled"
@@ -44,10 +18,6 @@ export type ExemptionReason =
   | "scrape-target"
   /** Older clients use this alias; the current CLI drives its declared replacement. */
   | "compatibility-alias"
-  /**
-   * An interactive-only preview that lacks a supported terminal confirmation workflow.
-   * Named CLI preview/commit workflows are operational capabilities, not this exemption.
-   */
   | "interactive-preview"
   /** Unreachable in the live dispatch order; delete rather than expose. */
   | "dead"
@@ -63,18 +33,17 @@ export type ExemptionReason =
    */
   | "deferred-verb";
 
-export interface RouteExemption {
+interface RouteExemption {
   readonly reason: ExemptionReason;
   /** Free text; required, because an exemption nobody justified is how a gate erodes. */
   readonly why: string;
   /** Work-phase that owes the verb. Required for `deferred-verb`. */
   readonly owner?: string;
-  /** Tracked doc naming the route. Required for `deferred-verb`. */
   readonly ownerDoc?: string;
 }
 
 /** How a route is registered, for routes an equality scan cannot see. */
-export type NonLiteralMechanism =
+type NonLiteralMechanism =
   | "negated-guard"
   | "path-constant"
   | "prefix-decode"
@@ -88,13 +57,10 @@ export interface ManagementRoute {
   /** Owning source file, repo-relative without the `src/` prefix or `.ts` suffix. */
   readonly module: string;
   readonly mutates: boolean;
-  /** Set when the route is not recoverable from an equality scan of its own file. */
   readonly mechanism?: NonLiteralMechanism;
   readonly exempt?: RouteExemption;
 }
 
-
-/** Every reachable management route. */
 export const MANAGEMENT_ROUTES: readonly ManagementRoute[] = [
   // server/management-api
   { method: "GET", path: "/api/stop", module: "server/management-api", mutates: false },
@@ -144,31 +110,31 @@ export const MANAGEMENT_ROUTES: readonly ManagementRoute[] = [
   { method: "POST", path: "/api/native-main-profiles/stage/heartbeat", module: "codex/native-profile-api", mutates: true },
   { method: "POST", path: "/api/native-main-profiles/switch", module: "codex/native-profile-api", mutates: true },
   // server/management/agent-settings-routes
-  { method: "GET", path: "/api/claude-code", module: "server/management/agent-settings-routes", mutates: false },
+  { method: "GET", path: "/api/claude-code", module: "server/management/agent-claude-code-read-route", mutates: false },
   // server/management/claude-first-party-preview-routes (catch-up 010, G-002)
   { method: "GET", path: "/api/claude-code/first-party/preview", module: "server/management/claude-first-party-preview-routes", mutates: false, exempt: { reason: "interactive-preview", why: "Preview half of the dashboard's CLI first-party switch: the dashboard shows the settings.json keys and asks before the PUT. ocx claude config set --first-party has no confirmation step to attach it to." } },
   // server/management/connection-status-routes (catch-up 010, G-001)
   { method: "GET", path: "/api/connections", module: "server/management/connection-status-routes", mutates: false },
-  { method: "GET", path: "/api/claude-code/model-defaults", module: "server/management/agent-settings-routes", mutates: false },
-  { method: "POST", path: "/api/claude-code/model-defaults", module: "server/management/agent-settings-routes", mutates: true },
-  { method: "GET", path: "/api/claude-desktop", module: "server/management/agent-settings-routes", mutates: false },
-  { method: "GET", path: "/api/claude-desktop/status", module: "server/management/agent-settings-routes", mutates: false },
+  { method: "GET", path: "/api/claude-code/model-defaults", module: "server/management/agent-claude-code-routes", mutates: false },
+  { method: "POST", path: "/api/claude-code/model-defaults", module: "server/management/agent-claude-code-routes", mutates: true },
+  { method: "GET", path: "/api/claude-desktop", module: "server/management/agent-desktop-routes", mutates: false },
+  { method: "GET", path: "/api/claude-desktop/status", module: "server/management/agent-desktop-routes", mutates: false },
   { method: "GET", path: "/api/codex-auth/features/default-mode-request-user-input", module: "server/management/agent-feature-routes", mutates: false },
-  { method: "GET", path: "/api/effort-caps", module: "server/management/agent-settings-routes", mutates: false },
-  { method: "GET", path: "/api/grok", module: "server/management/agent-settings-routes", mutates: false },
-  { method: "GET", path: "/api/injection-model", module: "server/management/agent-settings-routes", mutates: false },
-  { method: "POST", path: "/api/injection-model/suggest", module: "server/management/agent-settings-routes", mutates: false },
-  { method: "GET", path: "/api/subagent-model-fallback", module: "server/management/agent-settings-routes", mutates: false },
+  { method: "GET", path: "/api/effort-caps", module: "server/management/agent-effort-routes", mutates: false },
+  { method: "GET", path: "/api/grok", module: "server/management/agent-grok-routes", mutates: false },
+  { method: "GET", path: "/api/injection-model", module: "server/management/agent-injection-routes", mutates: false },
+  { method: "POST", path: "/api/injection-model/suggest", module: "server/management/agent-injection-routes", mutates: false },
+  { method: "GET", path: "/api/subagent-model-fallback", module: "server/management/agent-subagent-routes", mutates: false },
   { method: "GET", path: "/api/v2", module: "server/management/agent-feature-routes", mutates: false },
-  { method: "POST", path: "/api/claude-desktop/apply", module: "server/management/agent-settings-routes", mutates: true },
-  { method: "POST", path: "/api/grok/apply", module: "server/management/agent-settings-routes", mutates: true },
+  { method: "POST", path: "/api/claude-desktop/apply", module: "server/management/agent-desktop-apply-route", mutates: true },
+  { method: "POST", path: "/api/grok/apply", module: "server/management/agent-grok-routes", mutates: true },
   { method: "GET", path: "/api/grok/reset-coupons", module: "server/management/grok-coupon-routes", mutates: false },
   { method: "POST", path: "/api/grok/reset-coupons/consume", module: "server/management/grok-coupon-routes", mutates: true, exempt: { reason: "session-only", why: "Spending a Grok reset coupon requires a human dashboard session (grok-coupon-routes.ts handleGrokCouponRoutes); the admin token is refused." } },
   { method: "GET", path: "/api/anthropic/reset-grants", module: "server/management/anthropic-reset-grant-routes", mutates: false },
   { method: "POST", path: "/api/anthropic/reset-grants/consume", module: "server/management/anthropic-reset-grant-routes", mutates: true, exempt: { reason: "session-only", why: "Spending a Claude reset grant requires the gui-session principal (anthropic-reset-grant-routes.ts handleConsume); the admin token is refused." } },
-  { method: "PUT", path: "/api/claude-code", module: "server/management/agent-settings-routes", mutates: true },
-  { method: "PUT", path: "/api/claude-desktop", module: "server/management/agent-settings-routes", mutates: true },
-  { method: "PUT", path: "/api/claude-desktop/first-party-bindings", module: "server/management/agent-settings-routes", mutates: true },
+  { method: "PUT", path: "/api/claude-code", module: "server/management/agent-claude-code-routes", mutates: true },
+  { method: "PUT", path: "/api/claude-desktop", module: "server/management/agent-desktop-routes", mutates: true },
+  { method: "PUT", path: "/api/claude-desktop/first-party-bindings", module: "server/management/agent-desktop-routes", mutates: true },
   // server/management/claude-intercept-routes
   { method: "POST", path: "/api/claude-intercept/start", module: "server/management/claude-intercept-routes", mutates: true },
 
@@ -194,10 +160,10 @@ export const MANAGEMENT_ROUTES: readonly ManagementRoute[] = [
   { method: "POST", path: "/api/codex/cli-update/apply", module: "server/management/codex-cli-update-routes", mutates: true, exempt: { reason: "session-only", why: "HTTP apply requires a current paired dashboard session on trusted loopback ingress, matching origin, CSRF and confirmed: true; the local CLI uses --yes independently." } },
   { method: "GET", path: "/api/codex/cli-update/jobs/{jobId}", module: "server/management/codex-cli-update-routes", mutates: false, mechanism: "regex", exempt: { reason: "local-transport", why: "The CLI status command reads the same protected job record directly and does not use job IDs as authorization." } },
   { method: "PUT", path: "/api/codex-auth/features/default-mode-request-user-input", module: "server/management/agent-feature-routes", mutates: true },
-  { method: "PUT", path: "/api/effort-caps", module: "server/management/agent-settings-routes", mutates: true },
-  { method: "PUT", path: "/api/grok/selection", module: "server/management/agent-settings-routes", mutates: true },
-  { method: "PUT", path: "/api/injection-model", module: "server/management/agent-settings-routes", mutates: true },
-  { method: "PUT", path: "/api/subagent-model-fallback", module: "server/management/agent-settings-routes", mutates: true },
+  { method: "PUT", path: "/api/effort-caps", module: "server/management/agent-effort-routes", mutates: true },
+  { method: "PUT", path: "/api/grok/selection", module: "server/management/agent-grok-routes", mutates: true },
+  { method: "PUT", path: "/api/injection-model", module: "server/management/agent-injection-routes", mutates: true },
+  { method: "PUT", path: "/api/subagent-model-fallback", module: "server/management/agent-subagent-routes", mutates: true },
   { method: "PUT", path: "/api/v2", module: "server/management/agent-feature-routes", mutates: true },
   // server/management/subagent-model-routes
   { method: "GET", path: "/api/subagent-models", module: "server/management/subagent-model-routes", mutates: false },
@@ -227,6 +193,7 @@ export const MANAGEMENT_ROUTES: readonly ManagementRoute[] = [
   { method: "GET", path: "/api/client-integrations/aside/profiles/{profileId}/journal", module: "server/management/aside-profile-routes", mutates: false, mechanism: "prefix-decode" },
   { method: "POST", path: "/api/client-integrations/aside/profiles/{profileId}/preview", module: "server/management/aside-profile-routes", mutates: false, mechanism: "prefix-decode" },
   { method: "DELETE", path: "/api/client-integrations/aside/profiles/{profileId}/journal", module: "server/management/aside-profile-routes", mutates: true, mechanism: "prefix-decode" },
+  { method: "POST", path: "/api/client-integrations/aside/profiles/{profileId}/recover", module: "server/management/aside-profile-routes", mutates: true, mechanism: "prefix-decode" },
   { method: "POST", path: "/api/client-integrations/aside/profiles/{profileId}/restore", module: "server/management/aside-profile-routes", mutates: true, mechanism: "prefix-decode" },
   // server/management/codex-prompt-routes
   { method: "GET", path: "/api/codex-prompt", module: "server/management/codex-prompt-routes", mutates: false },
@@ -239,9 +206,10 @@ export const MANAGEMENT_ROUTES: readonly ManagementRoute[] = [
   { method: "PUT", path: "/api/codex-prompt/custom", module: "server/management/codex-prompt-routes", mutates: true, exempt: { reason: "session-only", why: "Custom prompt write requires the gui-session principal (codex-prompt-routes.ts:298)." } },
   { method: "PUT", path: "/api/codex-prompt/toggle", module: "server/management/codex-prompt-routes", mutates: true, exempt: { reason: "session-only", why: "Prompt toggle requires the gui-session principal (codex-prompt-routes.ts:298)." } },
   // server/management/combo-routes
-  { method: "DELETE", path: "/api/combos", module: "server/management/combo-routes", mutates: true },
-  { method: "GET", path: "/api/combos", module: "server/management/combo-routes", mutates: false },
-  { method: "PUT", path: "/api/combos", module: "server/management/combo-routes", mutates: true },
+  { method: "DELETE", path: "/api/combos", module: "server/management/combo-delete-routes", mutates: true },
+  { method: "GET", path: "/api/combos", module: "server/management/combo-read-routes", mutates: false },
+  { method: "PUT", path: "/api/combos", module: "server/management/combo-write-routes", mechanism: "path-constant", mutates: true },
+  { method: "POST", path: "/api/combos/verify", module: "server/management/combo-verify-routes", mutates: true, exempt: { reason: "gui-only", why: "Settles dashboard writes whose outcome is unknown. A CLI write carries no fence, and the CLI reports its own result." } },
   // server/management/combo-suggestion-routes
   { method: "GET", path: "/api/combo-suggestions", module: "server/management/combo-suggestion-routes", mutates: false, exempt: { reason: "gui-only", why: "Combo suggestions exist only on the dashboard's Combos page; the CLI has no suggestion view to filter." } },
   { method: "PUT", path: "/api/combo-suggestions", module: "server/management/combo-suggestion-routes", mutates: true, exempt: { reason: "gui-only", why: "Combo suggestions exist only on the dashboard's Combos page; the CLI has no suggestion view to filter." } },
@@ -250,27 +218,27 @@ export const MANAGEMENT_ROUTES: readonly ManagementRoute[] = [
   { method: "GET", path: "/api/combos/decision-discovery", module: "server/management/decision-routes", mutates: false },
   { method: "POST", path: "/api/combos/decision-test", module: "server/management/decision-routes", mutates: true },
   // server/management/config-routes
-  { method: "GET", path: "/api/config", module: "server/management/config-routes", mutates: false },
-  { method: "GET", path: "/api/auto-review-settings", module: "server/management/config-routes", mutates: false },
-  { method: "GET", path: "/api/auto-review-settings/effective", module: "server/management/config-routes", mutates: false, exempt: { reason: "gui-only", why: "Feeds the dashboard's provider auto-review panel with each catalog row's resolved reviewer and its source; the CLI writes the same autoReviewModel and autoReviewModelOverrides fields through ocx config set or ocx provider apply." } },
-  { method: "GET", path: "/api/diagnostics/project-config", module: "server/management/config-routes", mutates: false },
-  { method: "GET", path: "/api/settings", module: "server/management/config-routes", mutates: false },
+  { method: "GET", path: "/api/config", module: "server/management/config-read-routes", mutates: false },
+  { method: "GET", path: "/api/auto-review-settings", module: "server/management/config-read-routes", mutates: false },
+  { method: "GET", path: "/api/auto-review-settings/effective", module: "server/management/config-read-routes", mutates: false, exempt: { reason: "gui-only", why: "Feeds the dashboard's provider auto-review panel with each catalog row's resolved reviewer and its source; the CLI writes the same autoReviewModel and autoReviewModelOverrides fields through ocx config set or ocx provider apply." } },
+  { method: "GET", path: "/api/diagnostics/project-config", module: "server/management/config-read-routes", mutates: false },
+  { method: "GET", path: "/api/settings", module: "server/management/config-read-routes", mutates: false },
   { method: "GET", path: "/api/native-reasoning-retention", module: "server/management/native-reasoning-retention-routes", mutates: false, exempt: { reason: "local-transport", why: "The CLI reads the same nativeReasoningRetention policy through ocx config get; no separate HTTP-specific settings verb is required." } },
   { method: "PUT", path: "/api/native-reasoning-retention", module: "server/management/native-reasoning-retention-routes", mutates: true, exempt: { reason: "deferred-verb", why: "A dedicated live CLI verb for this policy is deferred to native-reasoning-retention-live-cli; ocx config set/unset currently edits the same block on disk without live convergence.", owner: "native-reasoning-retention-live-cli", ownerDoc: "structure/transports/native-reasoning-retention.md" } },
-  { method: "GET", path: "/api/shadow-call-settings", module: "server/management/config-routes", mutates: false },
+  { method: "GET", path: "/api/shadow-call-settings", module: "server/management/config-read-routes", mutates: false },
   { method: "GET", path: "/api/sidecar-settings", module: "server/management/sidecar-settings-routes", mutates: false },
-  { method: "GET", path: "/api/startup-health", module: "server/management/config-routes", mutates: false },
-  { method: "GET", path: "/api/update/check", module: "server/management/config-routes", mutates: false },
-  { method: "GET", path: "/api/update/status", module: "server/management/config-routes", mutates: false },
-  { method: "GET", path: "/api/windows-tray", module: "server/management/config-routes", mutates: false },
-  { method: "POST", path: "/api/startup-action", module: "server/management/config-routes", mutates: true },
-  { method: "POST", path: "/api/sync", module: "server/management/config-routes", mutates: true },
-  { method: "POST", path: "/api/update/run", module: "server/management/config-routes", mutates: true },
-  { method: "POST", path: "/api/windows-tray", module: "server/management/config-routes", mutates: true, exempt: { reason: "local-transport", why: "ocx tray install, start, stop and uninstall run the same Windows tray actions in process and never fetch this route." } },
-  { method: "PUT", path: "/api/config", module: "server/management/config-routes", mutates: true, exempt: { reason: "disabled", why: "Returns 405 by design; provider changes go through POST /api/providers." } },
-  { method: "PUT", path: "/api/settings", module: "server/management/config-routes", mutates: true },
-  { method: "PUT", path: "/api/auto-review-settings", module: "server/management/config-routes", mutates: true },
-  { method: "PUT", path: "/api/shadow-call-settings", module: "server/management/config-routes", mutates: true },
+  { method: "GET", path: "/api/startup-health", module: "server/management/config-read-routes", mutates: false },
+  { method: "GET", path: "/api/update/check", module: "server/management/config-read-routes", mutates: false },
+  { method: "GET", path: "/api/update/status", module: "server/management/config-read-routes", mutates: false },
+  { method: "GET", path: "/api/windows-tray", module: "server/management/config-read-routes", mutates: false },
+  { method: "POST", path: "/api/startup-action", module: "server/management/config-action-routes", mutates: true },
+  { method: "POST", path: "/api/sync", module: "server/management/config-action-routes", mutates: true },
+  { method: "POST", path: "/api/update/run", module: "server/management/config-action-routes", mutates: true },
+  { method: "POST", path: "/api/windows-tray", module: "server/management/config-action-routes", mutates: true, exempt: { reason: "local-transport", why: "ocx tray install, start, stop and uninstall run the same Windows tray actions in process and never fetch this route." } },
+  { method: "PUT", path: "/api/config", module: "server/management/config-read-routes", mutates: true, exempt: { reason: "disabled", why: "Returns 405 by design; provider changes go through POST /api/providers." } },
+  { method: "PUT", path: "/api/settings", module: "server/management/config-settings-routes", mutates: true },
+  { method: "PUT", path: "/api/auto-review-settings", module: "server/management/config-mutation-settings-routes", mutates: true },
+  { method: "PUT", path: "/api/shadow-call-settings", module: "server/management/config-mutation-settings-routes", mutates: true },
   { method: "PUT", path: "/api/sidecar-settings", module: "server/management/sidecar-settings-routes", mutates: true },
   // server/management/integration-routes
   { method: "GET", path: "/api/client-integrations", module: "server/management/integration-routes", mutates: false },
@@ -278,6 +246,7 @@ export const MANAGEMENT_ROUTES: readonly ManagementRoute[] = [
   { method: "DELETE", path: "/api/client-integrations/journal", module: "server/management/integration-routes", mutates: true },
   { method: "POST", path: "/api/client-integrations/restore", module: "server/management/integration-routes", mutates: true },
   { method: "POST", path: "/api/client-integrations/preview", module: "server/management/integration-routes", mutates: false },
+  { method: "POST", path: "/api/client-integrations/recover", module: "server/management/integration-routes", mutates: true },
   { method: "POST", path: "/api/client-integrations/restore/preview", module: "server/management/integration-routes", mutates: false },
   { method: "POST", path: "/api/client-integrations/commandcode/restore", module: "server/management/integration-routes", mutates: true },
   { method: "POST", path: "/api/client-integrations/commandcode/restore/preview", module: "server/management/integration-routes", mutates: false },
@@ -336,24 +305,24 @@ export const MANAGEMENT_ROUTES: readonly ManagementRoute[] = [
   // server/management/metrics-routes
   { method: "GET", path: "/api/metrics", module: "server/management/metrics-routes", mutates: false, exempt: { reason: "scrape-target", why: "This machine scrape target exposes authenticated text exposition for monitoring systems; a CLI JSON verb would be a different contract." } },
   // server/management/model-routes
-  { method: "GET", path: "/api/aliases", module: "server/management/model-routes", mutates: false },
-  { method: "GET", path: "/api/catalog", module: "server/management/model-routes", mutates: false },
-  { method: "GET", path: "/api/client-config", module: "server/management/model-routes", mutates: false },
-  { method: "GET", path: "/api/custom-models", module: "server/management/model-routes", mutates: false },
-  { method: "GET", path: "/api/model-discovery", module: "server/management/model-routes", mutates: false },
-  { method: "GET", path: "/api/model-presets", module: "server/management/model-routes", mutates: false },
-  { method: "GET", path: "/api/models", module: "server/management/model-routes", mutates: false },
-  { method: "GET", path: "/api/selected-models", module: "server/management/model-routes", mutates: false },
-  { method: "POST", path: "/api/custom-models", module: "server/management/model-routes", mutates: true },
-  { method: "POST", path: "/api/model-discovery/acknowledge", module: "server/management/model-routes", mutates: true },
-  { method: "POST", path: "/api/model-discovery/refresh", module: "server/management/model-routes", mutates: true },
-  { method: "PUT", path: "/api/default-aliases", module: "server/management/model-routes", mutates: true },
-  { method: "PUT", path: "/api/disabled-models", module: "server/management/model-routes", mutates: true, exempt: { reason: "compatibility-alias", why: "Replaces the whole hidden-model list. The dashboard and ocx models enable and disable change named models through PUT /api/model-visibility instead." } },
-  { method: "PUT", path: "/api/model-discovery", module: "server/management/model-routes", mutates: true },
-  { method: "PUT", path: "/api/model-presets", module: "server/management/model-routes", mutates: true },
-  { method: "PUT", path: "/api/model-settings", module: "server/management/model-routes", mutates: true },
-  { method: "PUT", path: "/api/model-visibility", module: "server/management/model-routes", mutates: true },
-  { method: "PUT", path: "/api/selected-models", module: "server/management/model-routes", mutates: true },
+  { method: "GET", path: "/api/aliases", module: "server/management/model-alias-routes", mutates: false },
+  { method: "GET", path: "/api/catalog", module: "server/management/model-catalog-routes", mutates: false },
+  { method: "GET", path: "/api/client-config", module: "server/management/model-client-config-routes", mutates: false },
+  { method: "GET", path: "/api/custom-models", module: "server/management/model-client-config-routes", mutates: false },
+  { method: "GET", path: "/api/model-discovery", module: "server/management/model-discovery-routes", mutates: false },
+  { method: "GET", path: "/api/model-presets", module: "server/management/model-selection-routes", mutates: false },
+  { method: "GET", path: "/api/models", module: "server/management/model-catalog-routes", mutates: false },
+  { method: "GET", path: "/api/selected-models", module: "server/management/model-selection-routes", mutates: false },
+  { method: "POST", path: "/api/custom-models", module: "server/management/model-custom-routes", mutates: true },
+  { method: "POST", path: "/api/model-discovery/acknowledge", module: "server/management/model-discovery-routes", mutates: true },
+  { method: "POST", path: "/api/model-discovery/refresh", module: "server/management/model-discovery-routes", mutates: true },
+  { method: "PUT", path: "/api/default-aliases", module: "server/management/model-alias-routes", mutates: true },
+  { method: "PUT", path: "/api/disabled-models", module: "server/management/model-client-config-routes", mutates: true, exempt: { reason: "compatibility-alias", why: "Replaces the whole hidden-model list. The dashboard and ocx models enable and disable change named models through PUT /api/model-visibility instead." } },
+  { method: "PUT", path: "/api/model-discovery", module: "server/management/model-discovery-routes", mutates: true },
+  { method: "PUT", path: "/api/model-presets", module: "server/management/model-selection-routes", mutates: true },
+  { method: "PUT", path: "/api/model-settings", module: "server/management/model-settings-routes", mutates: true },
+  { method: "PUT", path: "/api/model-visibility", module: "server/management/model-client-config-routes", mutates: true },
+  { method: "PUT", path: "/api/selected-models", module: "server/management/model-selection-routes", mutates: true },
   // server/management/native-integration-routes
   { method: "GET", path: "/api/native-integrations", module: "server/management/native-integration-routes", mutates: false },
   { method: "PUT", path: "/api/native-integrations/claude", module: "server/management/native-integration-routes", mutates: true },
@@ -370,16 +339,16 @@ export const MANAGEMENT_ROUTES: readonly ManagementRoute[] = [
   // server/management/oauth-account-routes
   { method: "DELETE", path: "/api/keys", module: "server/management/provider-key-routes", mutates: true },
   { method: "DELETE", path: "/api/keys/rotate", module: "server/management/provider-key-routes", mutates: true },
-  { method: "DELETE", path: "/api/oauth/accounts", module: "server/management/oauth-account-routes", mutates: true },
+  { method: "DELETE", path: "/api/oauth/accounts", module: "server/management/oauth-account-mutation-routes", mutates: true },
   { method: "DELETE", path: "/api/providers/keys", module: "server/management/provider-key-routes", mutates: true },
-  { method: "GET", path: "/api/key-providers", module: "server/management/oauth-account-routes", mutates: false },
+  { method: "GET", path: "/api/key-providers", module: "server/management/oauth-account-read-routes", mutates: false },
   { method: "GET", path: "/api/keys", module: "server/management/provider-key-routes", mutates: false },
-  { method: "GET", path: "/api/oauth/accounts", module: "server/management/oauth-account-routes", mutates: false },
-  { method: "GET", path: "/api/accounts/events", module: "server/management/oauth-account-routes", mutates: false, exempt: { reason: "gui-invalidation", why: "Dashboard selection invalidation stream; CLI account commands read the authoritative account/key resources directly rather than subscribing to browser refresh notifications." } },
-  { method: "GET", path: "/api/pool/settings", module: "server/management/oauth-account-routes", mutates: false },
-  { method: "PUT", path: "/api/pool/settings", module: "server/management/oauth-account-routes", mutates: true },
-  { method: "GET", path: "/api/oauth/providers", module: "server/management/oauth-account-routes", mutates: false },
-  { method: "GET", path: "/api/oauth/status", module: "server/management/oauth-account-routes", mutates: false },
+  { method: "GET", path: "/api/oauth/accounts", module: "server/management/oauth-account-read-routes", mutates: false },
+  { method: "GET", path: "/api/accounts/events", module: "server/management/oauth-account-read-routes", mutates: false, exempt: { reason: "gui-invalidation", why: "Dashboard selection invalidation stream; CLI account commands read the authoritative account/key resources directly rather than subscribing to browser refresh notifications." } },
+  { method: "GET", path: "/api/pool/settings", module: "server/management/oauth-account-pool-routes", mutates: false },
+  { method: "PUT", path: "/api/pool/settings", module: "server/management/oauth-account-pool-routes", mutates: true },
+  { method: "GET", path: "/api/oauth/providers", module: "server/management/oauth-account-read-routes", mutates: false },
+  { method: "GET", path: "/api/oauth/status", module: "server/management/oauth-account-read-routes", mutates: false },
   { method: "GET", path: "/api/providers/keys", module: "server/management/provider-key-routes", mutates: false },
   { method: "GET", path: "/api/providers/keychain", module: "server/management/provider-key-routes", mutates: false },
   { method: "POST", path: "/api/providers/keychain", module: "server/management/provider-key-routes", mutates: true },
@@ -388,45 +357,45 @@ export const MANAGEMENT_ROUTES: readonly ManagementRoute[] = [
   { method: "POST", path: "/api/keys/reveal", module: "server/management/provider-key-routes", mutates: false, exempt: { reason: "session-only", why: "Stored-key reads require a current pairing or trusted Tailscale-identity session; automatic loopback sessions and admin tokens are refused." } },
   { method: "POST", path: "/api/keys/rotate", module: "server/management/provider-key-routes", mutates: true },
   { method: "POST", path: "/api/keys/rotate/commit", module: "server/management/provider-key-routes", mutates: true },
-  { method: "POST", path: "/api/oauth/accounts/clear-cooldown", module: "server/management/oauth-account-routes", mutates: true },
-  { method: "POST", path: "/api/oauth/accounts/import", module: "server/management/oauth-account-routes", mutates: true },
-  { method: "POST", path: "/api/oauth/accounts/probe", module: "server/management/oauth-account-routes", mutates: false },
-  { method: "POST", path: "/api/oauth/login", module: "server/management/oauth-account-routes", mutates: true },
-  { method: "POST", path: "/api/oauth/login/cancel", module: "server/management/oauth-account-routes", mutates: true },
-  { method: "POST", path: "/api/oauth/login/code", module: "server/management/oauth-account-routes", mutates: true },
-  { method: "POST", path: "/api/oauth/logout", module: "server/management/oauth-account-routes", mutates: true },
+  { method: "POST", path: "/api/oauth/accounts/clear-cooldown", module: "server/management/oauth-account-mutation-routes", mutates: true },
+  { method: "POST", path: "/api/oauth/accounts/import", module: "server/management/oauth-account-probe-routes", mutates: true },
+  { method: "POST", path: "/api/oauth/accounts/probe", module: "server/management/oauth-account-probe-routes", mutates: false },
+  { method: "POST", path: "/api/oauth/login", module: "server/management/oauth-account-login-routes", mutates: true },
+  { method: "POST", path: "/api/oauth/login/cancel", module: "server/management/oauth-account-login-routes", mutates: true },
+  { method: "POST", path: "/api/oauth/login/code", module: "server/management/oauth-account-login-routes", mutates: true },
+  { method: "POST", path: "/api/oauth/logout", module: "server/management/oauth-account-read-routes", mutates: true },
   { method: "POST", path: "/api/providers/keys", module: "server/management/provider-key-routes", mutates: true },
-  { method: "PUT", path: "/api/oauth/accounts/active", module: "server/management/oauth-account-routes", mutates: true },
-  { method: "PUT", path: "/api/oauth/accounts/affinity-reset", module: "server/management/oauth-account-routes", mutates: true },
-  { method: "PUT", path: "/api/oauth/accounts/alias", module: "server/management/oauth-account-routes", mutates: true },
-  { method: "PUT", path: "/api/oauth/accounts/pause", module: "server/management/oauth-account-routes", mutates: true },
-  { method: "PUT", path: "/api/oauth/accounts/auto-switch", module: "server/management/oauth-account-routes", mutates: true },
-  { method: "PUT", path: "/api/oauth/accounts/priority", module: "server/management/oauth-account-routes", mutates: true },
+  { method: "PUT", path: "/api/oauth/accounts/active", module: "server/management/oauth-account-mutation-routes", mutates: true },
+  { method: "PUT", path: "/api/oauth/accounts/affinity-reset", module: "server/management/oauth-account-mutation-routes", mutates: true },
+  { method: "PUT", path: "/api/oauth/accounts/alias", module: "server/management/oauth-account-mutation-routes", mutates: true },
+  { method: "PUT", path: "/api/oauth/accounts/pause", module: "server/management/oauth-account-mutation-routes", mutates: true },
+  { method: "PUT", path: "/api/oauth/accounts/auto-switch", module: "server/management/oauth-account-mutation-routes", mutates: true },
+  { method: "PUT", path: "/api/oauth/accounts/priority", module: "server/management/oauth-account-mutation-routes", mutates: true },
   { method: "PUT", path: "/api/providers/keys/active", module: "server/management/provider-key-routes", mutates: true },
   { method: "PUT", path: "/api/providers/keys/alias", module: "server/management/provider-key-routes", mutates: true },
   { method: "PUT", path: "/api/providers/keys/pause", module: "server/management/provider-key-routes", mutates: true },
   // server/management/provider-routes
   { method: "GET", path: "/api/antigravity-acp/accounts", module: "server/management/agy-account-routes", mutates: false },
   { method: "POST", path: "/api/antigravity-acp/accounts", module: "server/management/agy-account-routes", mutates: true, exempt: { reason: "local-transport", why: "ocx account agy add, login, use and remove run the same profile operations on this machine and never fetch this route." } },
-  { method: "GET", path: "/api/codex-app-server/accounts", module: "server/management/codex-app-server-routes", mutates: false, exempt: { reason: "deferred-verb", why: "Isolated Codex (App Server) profile listing with D18 labels and account/read email metadata is wired for management/UI consumers; dedicated CLI verbs land in a follow-up.", owner: "phase2-wire-foundations", ownerDoc: "structure/providers/codex-app-server.md" } },
-  { method: "POST", path: "/api/codex-app-server/accounts", module: "server/management/codex-app-server-routes", mutates: true, exempt: { reason: "deferred-verb", why: "Isolated Codex (App Server) profile add/use/label/remove with D8 SIWC no-rotation enforcement is wired for management/UI consumers; dedicated CLI verbs land in a follow-up.", owner: "phase2-wire-foundations", ownerDoc: "structure/providers/codex-app-server.md" } },
-  { method: "GET", path: "/api/codex-app-server/quota", module: "server/management/codex-app-server-routes", mutates: false, exempt: { reason: "deferred-verb", why: "0-turn Codex (App Server) account/read and account/rateLimits/read quota inspection is wired for management/UI consumers; dedicated CLI verbs land in a follow-up.", owner: "phase2-wire-foundations", ownerDoc: "structure/providers/codex-app-server.md" } },
-  { method: "GET", path: "/api/grok-acp/accounts", module: "server/management/grok-acp-routes", mutates: false, exempt: { reason: "deferred-verb", why: "Grok Build (ACP) multi-profile listing with D18 optional labels and cursor-acp migration metadata is wired for management/UI consumers; dedicated CLI verbs land in a follow-up.", owner: "phase2-wire-foundations", ownerDoc: "structure/providers/grok-acp.md" } },
-  { method: "POST", path: "/api/grok-acp/accounts", module: "server/management/grok-acp-routes", mutates: true, exempt: { reason: "deferred-verb", why: "Grok Build (ACP) isolated GROK_HOME profile add/use/label/remove is wired for management/UI consumers; dedicated CLI verbs land in a follow-up.", owner: "phase2-wire-foundations", ownerDoc: "structure/providers/grok-acp.md" } },
-  { method: "GET", path: "/api/grok-acp/quota", module: "server/management/grok-acp-routes", mutates: false, exempt: { reason: "deferred-verb", why: "0-turn Grok Build (ACP) grok usage --json quota inspection is wired for management/UI consumers; dedicated CLI verbs land in a follow-up.", owner: "phase2-wire-foundations", ownerDoc: "structure/providers/grok-acp.md" } },
-  { method: "GET", path: "/api/grok-legacy-oauth/login", module: "server/management/grok-legacy-oauth-routes", mutates: false, exempt: { reason: "deferred-verb", why: "xAI Grok (Legacy OAuth) RFC 8628 device-flow status endpoint mirrors /api/oauth/status for the standalone grok-legacy-oauth UI tab; ocx login grok-legacy-oauth already covers CLI login.", owner: "phase2-wire-foundations", ownerDoc: "structure/providers/grok-acp.md" } },
-  { method: "POST", path: "/api/grok-legacy-oauth/login", module: "server/management/grok-legacy-oauth-routes", mutates: true, exempt: { reason: "deferred-verb", why: "xAI Grok (Legacy OAuth) RFC 8628 device-flow start and cancel endpoint backs the standalone grok-legacy-oauth UI tab; ocx login grok-legacy-oauth already covers CLI login.", owner: "phase2-wire-foundations", ownerDoc: "structure/providers/grok-acp.md" } },
-  { method: "GET", path: "/api/grok-legacy-oauth/quota", module: "server/management/grok-legacy-oauth-routes", mutates: false, exempt: { reason: "deferred-verb", why: "0-turn xAI Grok (Legacy OAuth) cli-chat-proxy.grok.com billing credits quota inspection with Legacy Privacy Mode detection is wired for management/UI consumers; CLI quota verbs land in a follow-up.", owner: "phase2-wire-foundations", ownerDoc: "structure/providers/grok-acp.md" } },
+  { method: "GET", path: "/api/codex-app-server/accounts", module: "server/management/codex-app-server-routes", mutates: false },
+  { method: "POST", path: "/api/codex-app-server/accounts", module: "server/management/codex-app-server-routes", mutates: true },
+  { method: "GET", path: "/api/codex-app-server/quota", module: "server/management/codex-app-server-routes", mutates: false },
+  { method: "GET", path: "/api/grok-acp/accounts", module: "server/management/grok-acp-routes", mutates: false },
+  { method: "POST", path: "/api/grok-acp/accounts", module: "server/management/grok-acp-routes", mutates: true },
+  { method: "GET", path: "/api/grok-acp/quota", module: "server/management/grok-acp-routes", mutates: false },
+  { method: "GET", path: "/api/grok-legacy-oauth/login", module: "server/management/grok-legacy-oauth-routes", mutates: false },
+  { method: "POST", path: "/api/grok-legacy-oauth/login", module: "server/management/grok-legacy-oauth-routes", mutates: true },
+  { method: "GET", path: "/api/grok-legacy-oauth/quota", module: "server/management/grok-legacy-oauth-routes", mutates: false },
   // server/management/claude-cli-account-routes
-  { method: "GET", path: "/api/claude-cli/accounts", module: "server/management/claude-cli-account-routes", mutates: false, exempt: { reason: "deferred-verb", why: "Claude Code (SDK) multi-account profile listing, quota summary, and pool/delegation settings are exposed over authenticated local management HTTP. The consumer is an operator following the account pool section of docs-site/src/content/docs/guides/api-key-catalog.md; dedicated CLI verbs land in a follow-up.", owner: "claude-code-sdk", ownerDoc: "structure/providers/claude-cli-replay.md" } },
-  { method: "POST", path: "/api/claude-cli/accounts", module: "server/management/claude-cli-account-routes", mutates: true, exempt: { reason: "deferred-verb", why: "Claude Code (SDK) multi-account creation (with an optional label), selection, deletion, quota refresh, and settings updates are exposed over authenticated local management HTTP. The consumer is an operator following the account pool section of docs-site/src/content/docs/guides/api-key-catalog.md; dedicated CLI verbs land in a follow-up.", owner: "claude-code-sdk", ownerDoc: "structure/providers/claude-cli-replay.md" } },
-  { method: "DELETE", path: "/api/claude-cli/accounts", module: "server/management/claude-cli-account-routes", mutates: true, exempt: { reason: "deferred-verb", why: "Deleting an isolated Claude Code (SDK) CLAUDE_CONFIG_DIR profile is exposed over authenticated local management HTTP. The consumer is an operator following the account pool section of docs-site/src/content/docs/guides/api-key-catalog.md; dedicated CLI verbs land in a follow-up.", owner: "claude-code-sdk", ownerDoc: "structure/providers/claude-cli-replay.md" } },
-  { method: "PUT", path: "/api/claude-cli/accounts/settings", module: "server/management/claude-cli-account-routes", mutates: true, exempt: { reason: "deferred-verb", why: "Updating Claude Code (SDK) pool strategy, delegation opt-out mode, and auto-quota-probe settings is exposed over authenticated local management HTTP. The consumer is an operator following the account pool section of docs-site/src/content/docs/guides/api-key-catalog.md; dedicated CLI verbs land in a follow-up.", owner: "claude-code-sdk", ownerDoc: "structure/providers/claude-cli-replay.md" } },
-  { method: "POST", path: "/api/claude-cli/accounts/refresh-quota", module: "server/management/claude-cli-account-routes", mutates: true, exempt: { reason: "deferred-verb", why: "Triggering a 0-turn Claude Code (SDK) profile quota and identity probe is exposed over authenticated local management HTTP. The consumer is an operator following the account pool section of docs-site/src/content/docs/guides/api-key-catalog.md; dedicated CLI verbs land in a follow-up.", owner: "claude-code-sdk", ownerDoc: "structure/providers/claude-cli-replay.md" } },
-  { method: "DELETE", path: "/api/providers", module: "server/management/provider-routes", mutates: true },
-  { method: "GET", path: "/api/provider-context-caps", module: "server/management/provider-routes", mutates: false },
-  { method: "GET", path: "/api/provider-presets", module: "server/management/provider-routes", mutates: false },
-  { method: "GET", path: "/api/provider-quotas", module: "server/management/provider-routes", mutates: false },
+  { method: "GET", path: "/api/claude-cli/accounts", module: "server/management/claude-cli-account-routes", mutates: false },
+  { method: "POST", path: "/api/claude-cli/accounts", module: "server/management/claude-cli-account-routes", mutates: true },
+  { method: "DELETE", path: "/api/claude-cli/accounts", module: "server/management/claude-cli-account-routes", mutates: true },
+  { method: "PUT", path: "/api/claude-cli/accounts/settings", module: "server/management/claude-cli-account-routes", mutates: true },
+  { method: "POST", path: "/api/claude-cli/accounts/refresh-quota", module: "server/management/claude-cli-account-routes", mutates: true },
+  { method: "DELETE", path: "/api/providers", module: "server/management/provider-auxiliary-routes", mutates: true },
+  { method: "GET", path: "/api/provider-context-caps", module: "server/management/provider-context-routes", mutates: false },
+  { method: "GET", path: "/api/provider-presets", module: "server/management/provider-preset-routes", mutates: false },
+  { method: "GET", path: "/api/provider-quotas", module: "server/management/provider-read-routes", mutates: false },
   { method: "GET", path: "/api/quota-pool", module: "server/management/quota-pool-routes", mutates: false, exempt: { reason: "deferred-verb", why: "The ocx.quota-pool/1 read is a machine contract GOAT consumes over management and the link relay; the CLI shows the same caches through ocx provider quota and ocx account.", owner: "ocx-1 quota pool", ownerDoc: "structure/quota-pool.md" } },
   { method: "GET", path: "/api/unified-quotas", module: "server/management/unified-quota-routes", mutates: false },
   { method: "GET", path: "/api/fallback", module: "server/management/fallback-routes", mutates: false },
@@ -436,16 +405,16 @@ export const MANAGEMENT_ROUTES: readonly ManagementRoute[] = [
   { method: "POST", path: "/api/route-to/sync", module: "server/management/route-to-routes", mutates: true },
   { method: "PUT", path: "/api/fallback", module: "server/management/fallback-routes", mutates: true },
   { method: "GET", path: "/api/provider-request-pacing", module: "server/management/provider-key-pacing-routes", mutates: false },
-  { method: "GET", path: "/api/providers", module: "server/management/provider-routes", mutates: false },
-  { method: "GET", path: "/api/providers/daybreak-models", module: "server/management/provider-routes", mutates: false },
-  { method: "PATCH", path: "/api/providers", module: "server/management/provider-routes", mutates: true },
-  { method: "POST", path: "/api/providers", module: "server/management/provider-routes", mutates: true },
-  { method: "POST", path: "/api/providers/test-completion", module: "server/management/provider-routes", mutates: true },
-  { method: "GET", path: "/api/providers/openrouter-endpoints", module: "server/management/provider-routes", mutates: false, exempt: { reason: "gui-only", why: "Feeds the dashboard's OpenRouter routing picker with each endpoint's prices; the CLI writes the same openRouterRouting fields through ocx config set or ocx provider apply, and OpenRouter publishes the list itself at /api/v1/models/{id}/endpoints." } },
-  { method: "POST", path: "/api/providers/probe-capabilities", module: "server/management/provider-routes", mutates: true, exempt: { reason: "deferred-verb", why: "HTTP only: neither the dashboard nor a command calls it. The request body names the model, and a metered provider sends nothing until confirmMetered is true.", owner: "provider capability probe", ownerDoc: "structure/provider-completion-diagnostic.md" } },
-  { method: "POST", path: "/api/providers/test", module: "server/management/provider-routes", mutates: true },
-  { method: "PUT", path: "/api/providers", module: "server/management/provider-routes", mutates: true },
-  { method: "PUT", path: "/api/provider-context-caps", module: "server/management/provider-routes", mutates: true },
+  { method: "GET", path: "/api/providers", module: "server/management/provider-read-routes", mutates: false },
+  { method: "GET", path: "/api/providers/daybreak-models", module: "server/management/provider-read-routes", mutates: false },
+  { method: "PATCH", path: "/api/providers", module: "server/management/provider-write-routes", mutates: true, mechanism: "path-constant" },
+  { method: "POST", path: "/api/providers", module: "server/management/provider-write-routes", mutates: true, mechanism: "path-constant" },
+  { method: "POST", path: "/api/providers/test-completion", module: "server/management/provider-auxiliary-routes", mutates: true },
+  { method: "GET", path: "/api/providers/openrouter-endpoints", module: "server/management/provider-auxiliary-routes", mutates: false, exempt: { reason: "gui-only", why: "Feeds the dashboard's OpenRouter routing picker with each endpoint's prices; the CLI writes the same openRouterRouting fields through ocx config set or ocx provider apply, and OpenRouter publishes the list itself at /api/v1/models/{id}/endpoints." } },
+  { method: "POST", path: "/api/providers/probe-capabilities", module: "server/management/provider-auxiliary-routes", mutates: true, exempt: { reason: "deferred-verb", why: "HTTP only: neither the dashboard nor a command calls it. The request body names the model, and a metered provider sends nothing until confirmMetered is true.", owner: "provider capability probe", ownerDoc: "structure/provider-completion-diagnostic.md" } },
+  { method: "POST", path: "/api/providers/test", module: "server/management/provider-auxiliary-routes", mutates: true },
+  { method: "PUT", path: "/api/providers", module: "server/management/provider-write-routes", mutates: true, mechanism: "path-constant" },
+  { method: "PUT", path: "/api/provider-context-caps", module: "server/management/provider-context-routes", mutates: true },
   // server/management/quota-reset-routes
   { method: "GET", path: "/api/quota-resets", module: "server/management/quota-reset-routes", mutates: false, mechanism: "negated-guard" },
   // server/management/workflow-budget-routes
@@ -522,6 +491,7 @@ export const MANAGEMENT_ROUTES: readonly ManagementRoute[] = [
   { method: "GET", path: "/api/feature-safety", module: "server/management/feature-safety-routes", mutates: false },
   { method: "PUT", path: "/api/feature-safety", module: "server/management/feature-safety-routes", mutates: true, exempt: { reason: "local-transport", why: "ocx safety enable and disable edit feature-safety.json directly, so they also work while the proxy is stopped or not answering. The proxy reads the file again before each use." } },
   // server/management/system-routes
+  { method: "GET", path: "/api/system/capabilities", module: "server/management/system-routes", mutates: false },
   { method: "GET", path: "/api/system/health", module: "server/management/system-routes", mutates: false },
   { method: "GET", path: "/api/system/memory", module: "server/management/system-routes", mutates: false },
   { method: "GET", path: "/api/system/windows-replace-retries", module: "server/management/system-routes", mutates: false },
@@ -539,22 +509,22 @@ export const MANAGEMENT_ROUTES: readonly ManagementRoute[] = [
   { method: "GET", path: "/api/routing-analytics", module: "server/management/routing-analytics-routes", mutates: false, mechanism: "negated-guard" },
   { method: "GET", path: "/api/system/codex-app-server", module: "server/management/system-routes", mutates: false, mechanism: "path-constant" },
   { method: "POST", path: "/api/system/codex-restart", module: "server/management/system-routes", mutates: true, mechanism: "path-constant" },
-  { method: "POST", path: "/api/providers/reload", module: "server/management/provider-routes", mutates: true, mechanism: "path-constant", exempt: { reason: "capability-principal", why: "Gated on the local-provider-reload-capability principal (provider-routes.ts:467), not an operator action." } },
-  { method: "GET", path: "/api/client-integrations/hermes/profiles", module: "server/management/hermes-profile-routes", mutates: false, mechanism: "path-constant", exempt: { reason: "gui-only", why: "The dashboard discovers selectable Hermes profiles; the CLI intentionally has no Hermes profile selector." } },
+  { method: "POST", path: "/api/providers/reload", module: "server/management/provider-reload-routes", mutates: true, mechanism: "path-constant", exempt: { reason: "capability-principal", why: "Gated on the local-provider-reload-capability principal (provider-reload-routes.ts), not an operator action." } },
+  { method: "GET", path: "/api/client-integrations/hermes/profiles", module: "server/management/hermes-profile-routes", mutates: false, mechanism: "path-constant" },
   { method: "GET", path: "/api/client-integrations/{clientId}", module: "server/management/integration-routes", mutates: false, mechanism: "prefix-decode" },
   { method: "PUT", path: "/api/client-integrations/{clientId}", module: "server/management/integration-routes", mutates: true, mechanism: "prefix-decode" },
   { method: "GET", path: "/api/request-history/{id}", module: "server/management/request-history-routes", mutates: false, mechanism: "slice" },
   { method: "GET", path: "/api/request-history/{id}/route-decision", module: "server/management/request-history-routes", mutates: false, mechanism: "ends-with" },
-  { method: "PUT", path: "/api/providers/{provider}/alias", module: "server/management/model-routes", mutates: true, mechanism: "regex" },
-  { method: "PUT", path: "/api/providers/{provider}/model-aliases", module: "server/management/model-routes", mutates: true, mechanism: "regex" },
-  { method: "PUT", path: "/api/providers/{provider}/alias-template", module: "server/management/model-routes", mutates: true, mechanism: "regex" },
-  { method: "GET", path: "/api/providers/{provider}/model-costs", module: "server/management/model-routes", mutates: false, mechanism: "regex" },
-  { method: "PUT", path: "/api/providers/{provider}/model-costs", module: "server/management/model-routes", mutates: true, mechanism: "regex" },
-  { method: "PUT", path: "/api/providers/{provider}/price-multiplier", module: "server/management/model-routes", mutates: true, mechanism: "regex", exempt: { reason: "deferred-verb", why: "The relay price multiplier is dashboard-edited; a CLI verb is not built yet.", owner: "price-catalog", ownerDoc: "structure/pricing.md" } },
-  { method: "POST", path: "/api/pricing/refresh", module: "server/management/model-routes", mutates: true, exempt: { reason: "deferred-verb", why: "Forcing a public price-list refresh is a dashboard button; a CLI verb is not built yet.", owner: "price-catalog", ownerDoc: "structure/pricing.md" } },
-  { method: "PUT", path: "/api/providers/{provider}/model-display-names", module: "server/management/model-routes", mutates: true, mechanism: "regex" },
-  { method: "PUT", path: "/api/custom-models/{id}", module: "server/management/model-routes", mutates: true, mechanism: "regex" },
-  { method: "DELETE", path: "/api/custom-models/{id}", module: "server/management/model-routes", mutates: true, mechanism: "regex" },
+  { method: "PUT", path: "/api/providers/{provider}/alias", module: "server/management/model-alias-routes", mutates: true, mechanism: "regex" },
+  { method: "PUT", path: "/api/providers/{provider}/model-aliases", module: "server/management/model-alias-routes", mutates: true, mechanism: "regex" },
+  { method: "PUT", path: "/api/providers/{provider}/alias-template", module: "server/management/model-alias-routes", mutates: true, mechanism: "regex" },
+  { method: "GET", path: "/api/providers/{provider}/model-costs", module: "server/management/model-catalog-routes", mutates: false, mechanism: "regex" },
+  { method: "PUT", path: "/api/providers/{provider}/model-costs", module: "server/management/model-catalog-routes", mutates: true, mechanism: "regex" },
+  { method: "PUT", path: "/api/providers/{provider}/price-multiplier", module: "server/management/model-catalog-routes", mutates: true, mechanism: "regex", exempt: { reason: "deferred-verb", why: "The relay price multiplier is dashboard-edited; a CLI verb is not built yet.", owner: "price-catalog", ownerDoc: "structure/pricing.md" } },
+  { method: "POST", path: "/api/pricing/refresh", module: "server/management/model-catalog-routes", mutates: true, exempt: { reason: "deferred-verb", why: "Forcing a public price-list refresh is a dashboard button; a CLI verb is not built yet.", owner: "price-catalog", ownerDoc: "structure/pricing.md" } },
+  { method: "PUT", path: "/api/providers/{provider}/model-display-names", module: "server/management/model-catalog-routes", mutates: true, mechanism: "regex" },
+  { method: "PUT", path: "/api/custom-models/{id}", module: "server/management/model-custom-routes", mutates: true, mechanism: "regex" },
+  { method: "DELETE", path: "/api/custom-models/{id}", module: "server/management/model-custom-routes", mutates: true, mechanism: "regex" },
   { method: "GET", path: "/api/lab/subjects/{id}", module: "server/management/lab-routes", mutates: false, mechanism: "regex", exempt: { reason: "local-transport", why: "ocx lab reads the same rows from the local SQLite projection; src/cli/lab.ts imports ../lab/query directly and never fetches /api/lab." } },
   // server/management/session-inspector-routes
   { method: "GET", path: "/api/session-inspector/settings", module: "server/management/session-inspector-routes", mutates: false, exempt: { reason: "gui-only", why: "Session Inspector capture settings are driven interactively from the dashboard Session Manager tab." } },
@@ -568,9 +538,8 @@ export const MANAGEMENT_ROUTES: readonly ManagementRoute[] = [
   { method: "GET", path: "/api/lab/artifacts/{digest}", module: "server/management/lab-routes", mutates: false, mechanism: "regex", exempt: { reason: "local-transport", why: "ocx lab reads the same rows from the local SQLite projection; src/cli/lab.ts imports ../lab/query directly and never fetches /api/lab." } },
   { method: "POST", path: "/api/lab/automation/runs/{id}/cancel", module: "server/management/lab-automation-routes", mutates: true, mechanism: "regex", exempt: { reason: "deferred-verb", why: "Lab automation run cancellation has no CLI verb yet. A local SQLite read cannot drive it, so local-transport does not apply.", owner: "wp7", ownerDoc: "devlog/_plan/260828_ocx_agentic_control/060_phase_gui_parity.md" } },
   // server/management/vibe-acp-routes
-  // External consumer: loopback operator scripts using the API key catalog's Vibe profile and settings workflow.
-  { method: "GET", path: "/api/vibe-acp/accounts", module: "server/management/vibe-acp-routes", mutates: false, exempt: { reason: "deferred-verb", why: "Mistral Vibe (ACP) multi-profile pool listing has no dedicated CLI verb yet.", owner: "phase3-muse-vibe", ownerDoc: "structure/providers/mistral-vibe-acp.md" } },
-  { method: "POST", path: "/api/vibe-acp/accounts", module: "server/management/vibe-acp-routes", mutates: true, exempt: { reason: "deferred-verb", why: "Mistral Vibe (ACP) profile creation, selection, labeling, removal, and cooldown clearing have no dedicated CLI verb yet.", owner: "phase3-muse-vibe", ownerDoc: "structure/providers/mistral-vibe-acp.md" } },
-  { method: "GET", path: "/api/vibe-acp/settings", module: "server/management/vibe-acp-routes", mutates: false, exempt: { reason: "deferred-verb", why: "Mistral Vibe (ACP) D7 delegation and pool strategy settings have no dedicated CLI verb yet.", owner: "phase3-muse-vibe", ownerDoc: "structure/providers/mistral-vibe-acp.md" } },
-  { method: "PUT", path: "/api/vibe-acp/settings", module: "server/management/vibe-acp-routes", mutates: true, exempt: { reason: "deferred-verb", why: "Mistral Vibe (ACP) D7 delegation and pool strategy settings have no dedicated CLI verb yet.", owner: "phase3-muse-vibe", ownerDoc: "structure/providers/mistral-vibe-acp.md" } },
+  { method: "GET", path: "/api/vibe-acp/accounts", module: "server/management/vibe-acp-routes", mutates: false },
+  { method: "POST", path: "/api/vibe-acp/accounts", module: "server/management/vibe-acp-routes", mutates: true },
+  { method: "GET", path: "/api/vibe-acp/settings", module: "server/management/vibe-acp-routes", mutates: false },
+  { method: "PUT", path: "/api/vibe-acp/settings", module: "server/management/vibe-acp-routes", mutates: true },
 ];

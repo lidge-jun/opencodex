@@ -6,12 +6,13 @@
  * read or write pool A. Every case below names the provider each surface actually sent.
  */
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, createRef, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { Root } from "react-dom/client";
 import { en } from "../src/i18n/en";
 import { LanguageProvider } from "../src/i18n/provider";
-import { useT, type TFn } from "../src/i18n/shared";
+import { useT, type TFn } from "../src/i18n/translation-context";
 import ProviderAuthPanel from "../src/components/provider-workspace/ProviderAuthPanel";
 import ProviderDetails from "../src/components/provider-workspace/ProviderDetails";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -21,15 +22,14 @@ import type { WorkspaceItem } from "../src/provider-workspace/catalog";
 import { useProviderAccountPools, type Config as PoolHookConfig } from "../src/hooks/useProviderAccountPools";
 import { useProvidersOAuth } from "../src/pages/use-providers-oauth";
 import { useProvidersFetch } from "../src/pages/use-providers-fetch";
-import { buildAddModalAccountRows } from "../src/pages/providers-page-utils";
-import type { OAuthAccount, OAuthStatus, ProvidersConfig } from "../src/pages/providers-shared";
+import { buildAddModalAccountRows } from "../src/pages/provider-account-rows";
+import type { OAuthAccount, OAuthStatus, ProvidersConfig } from "../src/pages/provider-auth";
 import { oauthTosCopyKeys, oauthTosRisk } from "../src/oauth-tos-risk";
 
 type Recorded = { method: string; path: string; provider: string | null; body: Record<string, unknown> | null };
 type Call = unknown[];
 
-const globals = ["document", "window", "navigator", "localStorage", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previousGlobals: Record<(typeof globals)[number], PropertyDescriptor | undefined>;
+let dom: DomHarness;
 let win: Window;
 let root: Root | undefined;
 let host: HTMLElement;
@@ -37,38 +37,24 @@ let requests: Recorded[];
 let respond: (request: Recorded) => Promise<Response>;
 
 beforeEach(() => {
-  previousGlobals = Object.fromEntries(globals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)])) as typeof previousGlobals;
-  win = new Window({ url: "http://localhost/" });
-  Object.defineProperty(win.navigator, "language", { configurable: true, value: "en-US" });
+  dom = installDom({ navigatorLanguage: "en-US", saveGlobals: ["fetch"], createHost: true });
+  win = dom.window;
+  host = dom.host;
   requests = [];
   respond = async request => { throw new Error("unexpected " + request.method + " " + request.path); };
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: win.document }, window: { configurable: true, value: win },
-    navigator: { configurable: true, value: win.navigator }, localStorage: { configurable: true, value: win.localStorage },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true, writable: true },
-    fetch: { configurable: true, value: async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), "http://localhost");
-      const body = typeof init?.body === "string" ? JSON.parse(init.body) as Record<string, unknown> : null;
-      const provider = url.searchParams.get("provider") ?? (typeof body?.provider === "string" ? body.provider : null);
-      const request = { method: init?.method ?? "GET", path: url.pathname, provider, body };
-      requests.push(request);
-      return respond(request);
-    } },
-  });
-  host = win.document.createElement("div") as unknown as HTMLElement;
-  win.document.body.appendChild(host as never);
+  dom.setFetch((async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(String(input), "http://localhost");
+        const body = typeof init?.body === "string" ? JSON.parse(init.body) as Record<string, unknown> : null;
+        const provider = url.searchParams.get("provider") ?? (typeof body?.provider === "string" ? body.provider : null);
+        const request = { method: init?.method ?? "GET", path: url.pathname, provider, body };
+        requests.push(request);
+        return respond(request);
+      }) as typeof fetch);
 });
 
 afterEach(async () => {
-  try { if (root) await act(async () => { root!.unmount(); }); }
-  finally {
-    root = undefined; win.close();
-    for (const key of globals) {
-      const descriptor = previousGlobals[key];
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-      else Reflect.deleteProperty(globalThis, key);
-    }
-  }
+  await dom.teardown(root);
+  root = undefined;
 });
 
 async function render(element: ReactNode) {

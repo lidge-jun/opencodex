@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { readJsonOrThrow } from "../../fetch-json";
-import type { TFn } from "../../i18n/shared";
+import type { TFn } from "../../i18n/translation-context";
 import {
   CUSTOM_OPTION,
   fmtK,
@@ -9,7 +9,7 @@ import {
   reasoningLevelChoices,
   reasoningLevelLabel,
   type ModelRow,
-} from "../../pages/models-shared";
+} from "../../pages/model-options";
 import { formatProviderDisplayName } from "../../provider-icons";
 import { Notice, Select } from "../../ui";
 
@@ -17,7 +17,7 @@ export type CustomModelDialogTarget =
   | { mode: "add"; provider: string }
   | { mode: "edit"; model: ModelRow };
 
-export interface CustomModelDialogProps {
+interface CustomModelDialogProps {
   target: CustomModelDialogTarget;
   apiBase: string;
   models: readonly ModelRow[];
@@ -30,10 +30,6 @@ const CONTEXT_PRESET_VALUES = new Set([
   "", "100000", "128000", "200000", "256000", "352000", "500000", "1000000",
 ]);
 
-/**
- * Add or edit a custom model definition for a provider, including context window,
- * input modalities, reasoning effort ladder override, and default reasoning effort.
- */
 export function CustomModelDialog({
   target,
   apiBase,

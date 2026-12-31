@@ -1,17 +1,3 @@
-/**
- * Whether a settled Chat or Messages route may take the Antigravity direct lane.
- *
- * On that lane the ingress hands the Responses core a body that carries only the request
- * settings (model, stream, reasoning, limits, tool choice, tier) and decodes the conversation
- * straight from the client body into the IR at the parse seam (`src/protocols/codecs/chat-ir.ts`,
- * `messages-ir.ts`), so the Google adapter compiles from the caller's own messages. Everything
- * that is decided from those settings keeps its current owner in the core: routing, account
- * rotation, effort policy, usage and logging.
- *
- * PURE: reads the route, the body's structure and config. The ingresses and the protocol planner
- * (`src/protocols/plan-snapshot.ts`) both ask here, so a preview and the real send cannot
- * disagree about the lane.
- */
 import { withActiveMessagesTools } from "../claude/active-tools";
 import { chatBodyCarriesImage } from "../chat/image-parts";
 import { contentToText } from "../chat/inbound";
@@ -47,19 +33,11 @@ export function isAntigravityRoute(route: Pick<RouteResult, "providerName" | "pr
   return effectiveGoogleMode(route.providerName, route.provider) === "cloud-code-assist";
 }
 
-/**
- * A hosted web-search tool the bridge would hand to the web-search sidecar. The sidecar reads
- * the hosted tool from the parsed Responses body, which this lane does not build.
- */
 function declaresHostedWebSearch(body: Readonly<Rec>): boolean {
   return Array.isArray(body.tools)
     && body.tools.some(tool => isRec(tool) && (tool.type === "web_search" || tool.type === "web_search_preview"));
 }
 
-/**
- * The shadow-call intercept rewrites the model to another target (often a combo) before the
- * core parses the body, so the request would leave the route this lane was decided for.
- */
 function shadowInterceptMayApply(model: unknown, config: OcxConfig): boolean {
   const intercept = config.shadowCallIntercept;
   return intercept?.enabled === true && typeof intercept.model === "string" && intercept.model.length > 0
@@ -69,12 +47,6 @@ function shadowInterceptMayApply(model: unknown, config: OcxConfig): boolean {
 const SKILLS_CATALOG_MARKER = "<skills_instructions>";
 const GENERATED_IMAGE_LINK = "![Generated image](<";
 
-/**
- * Text the Responses core rewrites on the bridge body before parsing: a skills catalog in an
- * instruction (the per-session skills snapshot substitutes a stored block) and a generated-image
- * link in assistant history (hosted display paths are redacted to the artifact URL). The lane's
- * settings-only body has neither, so such a request keeps the bridge.
- */
 function carriesBridgeRewrittenText(body: Readonly<Rec>): boolean {
   if (!Array.isArray(body.messages)) return false;
   return body.messages.some(message => {
@@ -88,7 +60,7 @@ function carriesBridgeRewrittenText(body: Readonly<Rec>): boolean {
 }
 
 /** Request facts the body and config cannot carry, supplied by a caller that is about to send. */
-export interface AntigravityDirectRuntime {
+interface AntigravityDirectRuntime {
   /**
    * The cache diagnostic recorder is observing inbound bodies. It records the body the core
    * receives, which on the lane has no conversation, so the request keeps the bridge while it
@@ -97,20 +69,6 @@ export interface AntigravityDirectRuntime {
   cacheDiagnostics?: boolean;
 }
 
-/**
- * The first rule that keeps a Chat request off the Antigravity direct lane, or `undefined` when
- * the route is eligible.
- *
- * - the `protocols.rollout.antigravityDirect` switch is explicitly off (it defaults on);
- * - the final adapter is not Google in Cloud Code Assist mode;
- * - a combo or policy route owns multi-candidate execution in the Responses pipeline;
- * - a hosted web-search tool would engage the sidecar, which reads the Responses body;
- * - an image would reach a model the operator declared unable to read it (the vision sidecar
- *   rewrites images on the Responses body as well as the IR);
- * - the shadow-call intercept could move the request to another target before parsing.
- * - the core would rewrite conversation text on the bridge body (a skills catalog, a generated
- *   image link), or the cache diagnostic recorder is observing.
- */
 export function antigravityDirectDeclineReason(
   route: RouteShape,
   body: Readonly<Rec>,
@@ -178,19 +136,6 @@ function messagesCarryBridgeRewrittenText(body: Readonly<Rec>): boolean {
   });
 }
 
-/**
- * The first rule that keeps a Messages request off the Antigravity direct lane, or `undefined`
- * when the route is eligible. `model` is the resolved model the bridge body would carry, which is
- * what the shadow-call intercept matches.
- *
- * The route and config rules are the Chat ones. The body rules are the Messages spellings of the
- * same hazards: a hosted web-search tool (`web_search_*`) or forced WebSearch choice, an image
- * (in a user turn or a tool result) for a model the operator declared unable to read it, a
- * shadow-call intercept, a skills catalog in the system text or a generated-image link in
- * assistant history, or an observing cache diagnostic recorder. Blocked-skill elision, the
- * `stabilizePromptCache` relocation and the ocxr1 envelopes are reproduced by the decoder and
- * decline nothing.
- */
 export function antigravityMessagesDeclineReason(
   route: RouteShape,
   body: Readonly<Rec>,

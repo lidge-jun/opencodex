@@ -42,7 +42,7 @@ If a single compressed session exceeds the disk budget, the store drops raw copi
 ## Module ownership
 
 - `src/session-inspector/types.ts` — Shared DTOs for wire-ordered prompt blocks, cache cutoffs, prefix divergence, tree placement, and settings.
-- `src/session-inspector/parser.ts` — Decomposes Anthropic Messages (`tools → system → messages`), OpenAI Responses (`instructions → tools → input`), OpenAI Chat (`system → tools → messages`), and Google Gemini payloads into structured blocks with markdown heading anchors, tool call/result name resolution, and `cache_control` preservation.
+- `src/session-inspector/parser.ts` — Detects the format and assembles blocks with markdown heading anchors. `src/session-inspector/prompt-anthropic.ts` (`tools → system → messages`), `src/session-inspector/prompt-responses.ts` (`instructions → tools → input`), `src/session-inspector/prompt-chat.ts` (`system → tools → messages`) and `src/session-inspector/prompt-google.ts` preserve wire order, tool call/result names and `cache_control`. They use `src/session-inspector/prompt-drafts.ts`, `src/session-inspector/prompt-tools.ts` and `src/session-inspector/prompt-content.ts`. The OpenAI formats share `src/session-inspector/prompt-openai.ts`.
 - `src/session-inspector/analyzer.ts` — Content-only prefix comparison (ignoring moving `cache_control` markers), token-calibrated cache cutoff estimation, and tree placement. A resolved continuation overrides prefix similarity. Unresolved deltas start a disconnected path. Full prompts still use prefix and compaction heuristics.
 - `src/session-inspector/response-capture.ts` — Streaming SSE and non-streaming JSON response extractors across Anthropic Messages, OpenAI Responses, and OpenAI Chat Completions so every turn captures thinking, assistant text, tool calls, and upstream message/response IDs.
 - `src/session-inspector/thread-reconstruct.ts` — Normalizes volatile per-turn billing headers (`x-anthropic-billing-header`) and reconstructs full wire-ordered context for server-side thread/delta continuations (`thread.continue` / `previous_response_id`) with automatic repair for legacy stored sessions.
@@ -61,5 +61,5 @@ If a single compressed session exceeds the disk budget, the store drops raw copi
 
 ## Verification
 
-- Backend parser, divergence, cutoff, tree placement, persistence, and management API coverage: `tests/server/session-inspector.test.ts` and `tests/server/session-inspector-redaction.test.ts`.
-- GUI navigation and Session Manager rendering coverage: `gui/tests/sidebar-rows.test.ts` and `gui/tests/sessions-page.test.tsx`.
+- Backend parser, divergence, cutoff, tree placement, persistence, and management API coverage: tests/server/session-inspector.test.ts and tests/server/session-inspector-redaction.test.ts.
+- GUI navigation and Session Manager rendering coverage: gui/tests/sidebar-rows.test.ts and gui/tests/sessions-page.test.tsx.

@@ -1,29 +1,6 @@
-/**
- * Provider-neutral empty-exec-output normalization.
- *
- * A code-mode `exec` cell that never calls `text()`/`notify()` returns nothing: the last
- * expression value is NOT echoed automatically. The routed model reads a blank tool result,
- * concludes its earlier output was lost, and burns turns re-running the same call or restarting
- * the task from scratch. Naming that state explicitly is what breaks the loop.
- *
- * This module owns the shared detection so every adapter reports the same thing. Cursor keeps its
- * own wrapper (`normalizeCursorToolResultText`) for Computer Use precedence and isError policy;
- * Kiro consumes this helper directly.
- */
+/** Provider-neutral empty-exec-output normalization. */
 
-/**
- * Matches exec wrappers whose only payload is an empty-output marker.
- *
- * `Script failed` is deliberately NOT in this set. A failed cell with no captured output is still
- * a FAILURE, and the success guidance below ("not a blocked tool", "do not re-run") would erase the
- * only signal that anything went wrong — reachable through Responses history, where
- * `function_call_output` is parsed with `isError: false`. Cursor combines this set with
- * `isFailedEmptyExecWrapper` below for Computer Use, where a failed wrapper is separately marked
- * `isError`.
- *
- * `(?=(X))\1` pins each wildcard run to its maximal match — without it, adjacent `\n+`/`\s*`
- * runs can repartition a newline block combinatorially (the ReDoS shape this had before).
- */
+/** Matches exec wrappers whose only payload is an empty-output marker. */
 export const EMPTY_EXEC_OUTPUT_REGEX = /^(?:(?:Script completed|Command finished|Execution finished)(?=([^\n]*))\1(?=(\n+))\2)?(?:Wall time(?=([^\n]*))\3(?=(\n+))\4)?(?:Output:(?=(\s*))\5)?(?:<empty>)?(?=(\s*))\6$/;
 
 function skipFailedWrapperBlankSeparators(text: string, start: number): number {
@@ -57,22 +34,9 @@ function skipFailedWrapperLine(text: string, start: number): number {
 }
 
 /**
- * Wrapper for a cell that FAILED without emitting output: empty, but not a success.
- *
- * A single forward scan, replacing a regex whose `\n*` and `\s*` runs sat adjacent over the same
- * span and could be made to backtrack on a long whitespace run followed by one non-matching
- * character. Every loop here advances an index monotonically and the token checks are fixed-length,
- * so the work is bounded by the input length with no path that retries a prefix.
- *
- * Two boundaries are load-bearing and both were divergences in an earlier attempt at this rewrite:
- *
- * - Whitespace after `Output:` may precede the marker, so an INDENTED `<empty>` still classifies.
- *   Rejecting it would leave the wrapper unnormalized and the failure unexplained.
- * - Only whitespace may follow the marker, so a DUPLICATE `<empty>` still does not classify.
- *   Accepting it would erase a real payload as an empty failed wrapper — the damaging direction.
- *
- * Behaviour is otherwise identical to the regex; the CRLF separators above are the only
- * intentional change, verified against a 63-shape differential corpus.
+ * Wrapper for a cell that FAILED without emitting output: empty, but not a success. Behaviour is
+ * otherwise identical to the regex; the CRLF separators above are the only intentional change,
+ * verified against a 63-shape differential corpus.
  */
 export function isFailedEmptyExecWrapper(trimmed: string): boolean {
   if (!trimmed.startsWith("Script failed")) return false;
@@ -104,40 +68,17 @@ export const FAILED_EXEC_OUTPUT_MESSAGE =
 export const EMPTY_EXEC_OUTPUT_MESSAGE =
   "[empty output: the exec cell completed but emitted nothing. This is NOT lost context and NOT a blocked tool — in code mode call text(...) or notify(...) on any value you need to see (a bare await tools.exec_command(...) is not echoed automatically); in shell mode the command simply printed nothing. Do not re-run the same call expecting different output.]";
 
-/**
- * The SAME rule stated BEFORE the first call, for the code-mode tool-catalog nudge.
- *
- * `EMPTY_EXEC_OUTPUT_MESSAGE` above is a repair: it fires only after a model has already spent a
- * call and read a blank result. That recovers the turn but cannot prevent the wasted round trip,
- * and the model still has to guess whether its command failed or its output was merely dropped.
- * Stating the echo rule up front removes the failure instead of explaining it afterwards.
- *
- * Kept beside the recovery text on purpose: the two are one pair guarding one defect, and wording
- * that drifts apart is how a model gets told two different things about the same isolate.
- */
+/** The SAME rule stated BEFORE the first call, for the code-mode tool-catalog nudge. */
 export const CODE_MODE_RESULT_ECHO_SENTENCE =
   "Nothing in the isolate is echoed automatically: a bare trailing `await tools.<name>(...)` or final expression value is DISCARDED, and the cell reports empty output. Pass anything you need to read to `text(...)` (or `notify(...)`) in the same cell — for example `text(JSON.stringify(await tools.exec_command({cmd: 'ls'})))` — and treat an empty result as your own missing `text(...)` call rather than a failed command or lost context.";
 
-/**
- * Host rules a routed model most often breaks on its first code-mode edit or wait, stated BEFORE
- * the call. Wording tracks the Codex host (0.153.2), probed live on 2026-09-07: a non-string
- * argument to `apply_patch` throws "expects a string input"; a body whose first line is not the
- * bare marker (decorated `*** Begin Patch ***`, a code fence, prose) throws "The first line of the
- * patch must be '*** Begin Patch'" — surrounding newlines are tolerated; ES imports throw
- * "Unsupported import in exec"; a command that outlives `yield_time_ms` returns `session_id` for
- * `write_stdin` polling. xai/grok-4.6 hit the first two, abandoned apply_patch for heredoc writes,
- * blocked a turn in a shell sleep loop, and died once on an import. None of that is repairable in
- * the proxy (devlog/_plan/260905_apply_patch_envelope_gap/010 MODE B); it is a contract the proxy
- * had not stated.
- */
+/** Host rules a routed model most often breaks on its first code-mode edit or wait, stated BEFORE the call. */
 export const CODE_MODE_HOST_CONTRACT_SENTENCE =
   "Host contract for the nested helpers: `tools.apply_patch(patch)` takes exactly one string, never an object such as `{input: ...}`; the patch text opens with the bare marker line `*** Begin Patch` and closes with the bare marker line `*** End Patch`, written without a code fence, prose, or extra asterisks on those lines (blank lines or indentation around the markers are tolerated; a decorated or missing marker is rejected). The isolate has no `import`, `require`, or module loader; use the globals the exec tool description lists (for example `tools`, `text`, `notify`, `store`/`load`, `ALL_TOOLS`). For a command that may outlive `yield_time_ms`, let `tools.exec_command` return a `session_id` and poll it on later calls with `tools.write_stdin({session_id, chars: \"\"})` instead of blocking a shell in a sleep loop.";
 
 /**
- * Post-hoc half of the host contract: the four host strings a routed model reads inside a
- * non-error exec result, each paired with the rule it broke. Matched case-insensitively because
- * the host writes "Unsupported import in exec: <spec>" while Cursor's earlier marker was
- * lowercase; one table, one owner, so this text and the pre-call sentence cannot drift.
+ * Post-hoc half of the host contract: the four host strings a routed model reads inside a non-error
+ * exec result, each paired with the rule it broke.
  */
 export const CODE_MODE_HOST_FAILURE_GUIDANCE: ReadonlyArray<{ marker: string; guidance: string }> = [
   {
@@ -172,13 +113,7 @@ const CODEX_CODE_MODE_EXEC_ALIASES: ReadonlySet<string> = new Set(["exec", "mcp_
 
 /**
  * The code-mode `exec` tool by NAME — bare, or under Codex's own `opencodex-responses` display
- * namespace, matched exactly. The four host strings above originate only in that isolate, so flat
- * shell bridges (`exec_command`, `shell`, …) and every other namespace (`mcp__docker`,
- * `mcp__foreign-opencodex-responses`) are excluded: an unrelated server's output that quotes the
- * phrase must not receive Codex guidance. Narrower than `isCodexExecBridgeTool` on purpose; the
- * empty-output repair keeps the wider gate. Callers that KNOW the catalog shape (Kiro's
- * `codeModeExecName`, the Responses body gate) add that check on top; this predicate alone cannot
- * tell a structured tool named `exec` from the freeform one.
+ * namespace, matched exactly.
  */
 export function isCodexCodeModeExecResult(toolName?: string, toolNamespace?: string): boolean {
   if (!toolName) return false;
@@ -188,10 +123,8 @@ export function isCodexCodeModeExecResult(toolName?: string, toolNamespace?: str
 }
 
 /**
- * Append a one-line recovery hint when a code-mode exec result starts with a host error context
- * and carries a known diagnostic. Successful wrappers and unframed phrase quotations pass through.
- * Returns undefined when the tool/context/marker does not match or a recovery line is already
- * present (a replayed result must not grow a second one). Never touches error status.
+ * Append a one-line recovery hint when a code-mode exec result starts with a host error context and
+ * carries a known diagnostic.
  */
 export function annotateCodeModeHostFailure(
   text: string,
@@ -205,10 +138,7 @@ export function annotateCodeModeHostFailure(
   return hit ? `${text}\n${CODE_MODE_HOST_RECOVERY_PREFIX}${hit.guidance}]` : undefined;
 }
 
-/**
- * Codex exec / shell-bridge tool names (flat and MCP-prefixed display aliases). An empty result
- * here is almost always a code-mode cell that never called text()/notify().
- */
+/** Codex exec / shell-bridge tool names (flat and MCP-prefixed display aliases). */
 export function isCodexExecBridgeTool(toolName?: string, toolNamespace?: string): boolean {
   if (toolNamespace && toolNamespace.includes("opencodex-responses")) return true;
   if (!toolName) return false;
@@ -217,9 +147,8 @@ export function isCodexExecBridgeTool(toolName?: string, toolNamespace?: string)
     lower === "exec"
     || lower === "exec_command"
     || lower === "shell_command"
-    // Codex CLI/desktop native tool names: the multi-round "이전 출력이 비어 있어 처음부터"
-    // restart loop reproduced via codex exec because `shell` was not in this set
-    // (devlog 260826 gap-8 QA round 2).
+    // Codex CLI/desktop native tool names: the multi-round "이전 출력이 비어 있어 처음부터" restart loop reproduced
+    // via codex exec because `shell` was not in this set.
     || lower === "shell"
     || lower === "local_shell"
     || lower === "container.exec"
@@ -238,9 +167,8 @@ export function isEmptyExecToolResult(
 }
 
 /**
- * Returns the guidance text when this is an empty exec-bridge result, else `undefined` so the
- * caller keeps its own fallback. Undefined rather than the original text: an adapter must be able
- * to tell "not my case" from "normalized to the same string".
+ * Returns the guidance text when this is an empty exec-bridge result, else `undefined` so the caller
+ * keeps its own fallback.
  */
 export function normalizeEmptyExecToolResultText(
   text: string,

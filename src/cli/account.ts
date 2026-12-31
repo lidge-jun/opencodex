@@ -12,25 +12,16 @@ import { isThirtyDayOnlyCodexPlan } from "../codex/plan";
 import { hasNonEmptyOverageAfterLimit, resetAtToMs, type StoredAccountQuota } from "../codex/quota-types";
 import { explainCodexUseOutcome, reportCodexAccountTargetError, resolveCodexUseTarget } from "./account-target";
 import { providerCodexAccountMode } from "../providers/registry";
+import { remainingPercentFromUsed } from "../providers/quota-unified/types";
 import type { OcxConfig } from "../types";
 import {
-  cmdAddKey,
-  cmdAlias,
-  cmdAutoSwitch,
-  cmdClearCooldown,
-  cmdImport,
-  cmdPause,
-  cmdPauseExhausted,
-  cmdPriority,
-  cmdRefresh,
-  cmdRemove,
-  cmdRoutes,
+  cmdAddKey, cmdAlias, cmdAutoSwitch, cmdClearCooldown, cmdImport,
+  cmdPause, cmdPauseExhausted, cmdPriority, cmdRefresh, cmdRemove, cmdRoutes,
 } from "./account-extended";
 import { accountClassificationConfig, apiError, apiJson, cachedStatusQuota, classifyAccount, fetchRows, proxyUnreachable, resolveBaseUrl, type AccountDeps, type AccountRow, type AccountType, type ApiResult }
   from "./account-api";
 
-export { classifyAccount } from "./account-api";
-export type { AccountDeps, AccountRow, AccountType, ClassifyResult } from "./account-api";
+export type { AccountDeps } from "./account-api";
 type TargetProvenance = "live-oauth-list" | "config" | "codex";
 
 const MAIN_ALIAS = "main";
@@ -51,6 +42,11 @@ const REPLACEMENT_STYLE_OAUTH = new Set<string>();
 
 const ACCOUNT_USAGE = `Usage:
   ocx account agy [status|list] [--provider <id>] [--refresh] [--json] | add [name] | login <name|default> | use <name|default> | remove <name>
+  ocx account codex-app-server [list] | add <name> [--label <text>] | use <name> | label <name> <text|-> | remove <name> --yes | quota [name]   (each with [--json])
+  ocx account grok-acp [list] | add <name> [--label <text>] | use <name|default> | label <name|default> <text|-> | remove <name> --yes | quota [name|default]   (each with [--json])
+  ocx account grok-legacy-oauth [status] [--flow <flow-id>] | login [--id <account-id>] [--add-account on|off] [--no-wait] | cancel [--flow <flow-id>] | quota [--id <account-id>] [--no-monthly-fallback]   (each with [--json])
+  ocx account claude-cli [list] | add [name] [--label <text>] | use <name|default> | label <name|default> <text|-> | remove <name> --yes | refresh-quota [name|default] | settings [--strategy <name>] [--delegation-mode <mode>] [--auto-quota-probe on|off]   (each with [--json])
+  ocx account vibe-acp [list] | add [--label <text>] | use <name|default> | label <name|default> <text|-> | clear-cooldown <name|default> | remove <name> --yes | settings [--strategy <name>] [--pinned-profile <name|default|->] [--restrict-to-local-interactive on|off]   (each with [--json])
   ocx account list [provider] [--json] [--all] [--quota [--refresh]]
   ocx account history openai <pool-account-id> [--limit <1-200>] [--json]
   ocx account history openai --pool-windows [--json]
@@ -243,12 +239,14 @@ function quotaText(row: AccountRow): string {
   const parts: string[] = [];
   // Two spellings reach this DTO: the per-account provider probe reports `fiveHourPercent`,
   // while the Codex pool reports the same idea as `shortPercent`.
-  const short = quota.fiveHourPercent ?? quota.shortPercent;
-  if (typeof short === "number") parts.push(`5h ${short}%`);
-  if (typeof quota.weeklyPercent === "number") parts.push(`wk ${quota.weeklyPercent}%`);
+  const short = remainingPercentFromUsed(quota.fiveHourPercent ?? quota.shortPercent);
+  if (short !== null) parts.push(`5h ${short}% left`);
+  const weekly = remainingPercentFromUsed(quota.weeklyPercent);
+  if (weekly !== null) parts.push(`wk ${weekly}% left`);
   // Kiro bills a monthly allowance and reports no shorter window, so without this arm a
   // perfectly healthy Kiro account prints "-" and reads as broken.
-  if (typeof quota.monthlyPercent === "number") parts.push(`mo ${Math.round(quota.monthlyPercent)}%`);
+  const monthly = remainingPercentFromUsed(quota.monthlyPercent);
+  if (monthly !== null) parts.push(`mo ${monthly}% left`);
   // #8574: the stored weekly reading follows whichever of two live windows came last; say so.
   if (row.weeklyQuotaConflicts?.length) parts.push("(weekly windows conflict)");
   return parts.length > 0 ? parts.join(" ") : "-";
@@ -585,6 +583,11 @@ export async function cmdAccount(args: string[], deps: AccountDeps = {}): Promis
     if (sub === "add-key") return await cmdAddKey(rest, deps);
     if (sub === "import") return await cmdImport(rest, deps);
     if (sub === "agy") return await (await import("./account-agy")).cmdAgyAccount(rest, deps);
+    if (sub === "codex-app-server") return await (await import("./account-acp-profiles")).cmdCodexAppServerAccounts(rest, deps);
+    if (sub === "grok-acp") return await (await import("./account-acp-profiles")).cmdGrokAcpAccounts(rest, deps);
+    if (sub === "grok-legacy-oauth") return await (await import("./account-grok-legacy")).cmdGrokLegacyAccounts(rest, deps);
+    if (sub === "claude-cli") return await (await import("./account-claude-cli")).cmdClaudeCliAccounts(rest, deps);
+    if (sub === "vibe-acp") return await (await import("./account-vibe-acp")).cmdVibeAcpAccounts(rest, deps);
     if (sub === "import-orca") {
       const { cmdOrcaImport } = await import("./account-orca-import");
       return await cmdOrcaImport(rest);

@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "vagueFiles": [],
+  "wrapperReexports": [
+    "src/bridge.ts",
+    "src/codex/catalog.ts",
+    "src/service.ts",
+    "src/types.ts"
+  ]
+}

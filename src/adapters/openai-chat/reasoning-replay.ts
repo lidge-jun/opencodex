@@ -1,5 +1,5 @@
 import { modelInList, type OcxProviderConfig, type OcxReasoningReplayScopeRef } from "../../types";
-import { peekReasoningForCall } from "../../responses/reasoning-replay-cache";
+import { peekReasoningForCall, REASONING_REPLAY_MAX_TOTAL_BYTES } from "../../responses/reasoning-replay-cache";
 import { jsonStringPartsUtf8Bytes, jsonUtf8Bytes } from "../../lib/json-byte-size";
 import { isTranslatorBudgetExceededError, TranslatorBudgetExceededError } from "../../lib/translator-budget";
 import { isCanonicalMistralChat } from "../../providers/mistral-transport";
@@ -10,13 +10,13 @@ export const isChatRecord = (value: unknown): value is Rec =>
 
 const REASONING_CONTENT_FIELD_BYTES = Buffer.byteLength('"reasoning_content":', "utf8");
 
-export const isDeepSeekThinkingModel = (modelId: string): boolean =>
+const isDeepSeekThinkingModel = (modelId: string): boolean =>
   /(?:^|\/)deepseek-(?:v\d+(?:\.\d+)*-(?:flash|pro)|flash|pro)(?:$|[-_:])/i.test(modelId);
 
 export const isReflectionThinkingModel = (modelId: string): boolean =>
   /(?:^|\/)(?:reflection|stealth)(?:$|[-_:/.])/i.test(modelId);
 
-export const isThinkingModelFamily = (modelId: string): boolean =>
+const isThinkingModelFamily = (modelId: string): boolean =>
   isDeepSeekThinkingModel(modelId) || isReflectionThinkingModel(modelId);
 
 /** DeepSeek thinking tool replay is a model contract, independent of the gateway's name. */
@@ -41,12 +41,49 @@ interface ReplayMessagePlan {
   parts: string[];
 }
 
-export interface NativeChatReasoningReplayPlan {
+interface NativeChatReasoningReplayPlan {
   /** Net byte change in the final escaped JSON object representation; may be zero or negative. */
   readonly serializedBytes: number;
   /** Whether apply() rewrites any message, independent of the net byte change. */
   readonly hasChanges: boolean;
   apply(): unknown[];
+}
+
+export function createReasoningReplayBudget(
+  limit = REASONING_REPLAY_MAX_TOTAL_BYTES,
+  measure = jsonStringPartsUtf8Bytes,
+) {
+  let remaining = limit;
+  const sizes = new Map<string, number>();
+  function escapedBytes(text: string): number {
+    const known = sizes.get(text);
+    if (known !== undefined) return known;
+    let size: number;
+    try {
+      size = measure([text], remaining + 2) - 2;
+    } catch (error) {
+      if (!isTranslatorBudgetExceededError(error)) throw error;
+      size = Infinity;
+    }
+    sizes.set(text, size);
+    return size;
+  }
+  return {
+    take(candidates: Iterable<string | undefined>): string[] | undefined {
+      if (!remaining) return undefined;
+      const unique = new Set<string>();
+      for (const text of candidates) if (text) unique.add(text);
+      const parts = [...unique];
+      if (!parts.length) return undefined;
+      let bytes = (parts.length - 1) * 2; // Each joining newline costs two escaped bytes.
+      for (const text of parts) {
+        bytes += escapedBytes(text);
+        if (bytes > remaining) return undefined;
+      }
+      remaining -= bytes;
+      return parts;
+    },
+  };
 }
 
 /** Preflight escaped replay growth before allocating the copied messages or serialized body. */
@@ -59,12 +96,13 @@ export function planNativeChatReasoningReplay(
   maxSerializedBytes = Number.MAX_SAFE_INTEGER,
 ): NativeChatReasoningReplayPlan {
   const policy = chatReasoningReplayPolicy(provider, modelId);
-  // Canonical Mistral Chat rejects `reasoning_content` in history (HTTP 422), and the destination
-  // policy strips it before this plan is applied; replaying here would restore it (#8432).
+  // Canonical Mistral Chat rejects `reasoning_content` in history (HTTP 422), and the destination policy
+  // strips it before this plan is applied; replaying here would restore it.
   if (!policy.preserve || !Array.isArray(messages) || isCanonicalMistralChat(provider)
       || modelInList(provider.reasoningDetailsModels, modelId)) {
     return { serializedBytes: 0, hasChanges: false, apply: () => messages as unknown[] };
   }
+  const cachedReplayBudget = createReasoningReplayBudget();
   const plans: ReplayMessagePlan[] = [];
   let serializedBytes = 0;
   for (const message of messages) {
@@ -84,9 +122,7 @@ export function planNativeChatReasoningReplay(
         const text = peekReasoningForCall(tool.id, scope);
         if (text) cached.add(text);
       }
-      parts = cached.size > 0
-        ? [...cached]
-        : policy.placeholder ? [" "] : [];
+      parts = cachedReplayBudget.take(cached) ?? (policy.placeholder ? [" "] : []);
     }
     if (parts.length === 0) continue;
 
@@ -137,15 +173,4 @@ export function planNativeChatReasoningReplay(
       });
     },
   };
-}
-
-/** Repair missing native history without mutating caller bodies used by retries/combo siblings. */
-export function replayNativeChatReasoning(
-  messages: unknown,
-  provider: OcxProviderConfig,
-  modelId: string,
-  scope?: OcxReasoningReplayScopeRef,
-  hasTools = false,
-): unknown {
-  return planNativeChatReasoningReplay(messages, provider, modelId, scope, hasTools).apply();
 }

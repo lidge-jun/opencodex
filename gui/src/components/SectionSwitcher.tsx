@@ -7,21 +7,6 @@ export interface SectionSwitcherItem {
   label: string;
 }
 
-/**
- * Moves between the pages of one sidebar group (Usage & Logs, Remote Link).
- *
- * This is page navigation, so it is a named <nav> whose current entry carries
- * aria-current="page" - not a tablist, which would claim a tabpanel relationship and
- * nest a second tab strip above the pages' own. Every button stays in Tab order;
- * Left/Right/Home/End additionally move focus along the row.
- *
- * App renders it outside the page-keyed error boundary so it survives navigation
- * between members and the activated button keeps focus. When the item set shrinks
- * under a focused button (Remote Workspace going away), focus moves to a survivor
- * instead of falling to <body>. When it shrinks to one item, App hides the switcher
- * altogether; if focus was inside at that moment, `onFocusOrphaned` lets App put it
- * somewhere meaningful, since there is no surviving button left to receive it.
- */
 export function SectionSwitcher({ items, currentPage, onNavigate, ariaLabel, onFocusOrphaned }: {
   items: readonly SectionSwitcherItem[];
   currentPage: Page;
@@ -81,12 +66,6 @@ export function SectionSwitcher({ items, currentPage, onNavigate, ariaLabel, onF
       }}
       onBlur={event => {
         if (navRef.current?.contains(event.relatedTarget as Node | null)) return;
-        /*
-         * Focus left the switcher. If the button is still in the document this was a
-         * real move (Tab out, a click on the page), so forget it. A button React removed
-         * mid-commit is disconnected by then; keeping its memory is what lets the layout
-         * effect above, which runs in the same task, put focus on a survivor.
-         */
         const left = event.target as HTMLElement;
         window.setTimeout(() => { if (left.isConnected) focusedPage.current = null; }, 0);
       }}

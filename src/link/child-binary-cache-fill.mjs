@@ -45,7 +45,7 @@ import { detectInstallFromPath } from "../update/install-detection.mjs";
 
 /** Digests of the release's ocx-child builds, relative to the package root ("<sha256>  ocx-child-<triple>[.exe]"). */
 export const CHILD_RELEASE_DIGESTS_PATH = "native/ocx-child/SHA256SUMS";
-export const CHILD_RELEASE_REPOSITORY = "lidge-jun/opencodex";
+const CHILD_RELEASE_REPOSITORY = "lidge-jun/opencodex";
 /** The build file names child-binary-source.ts plants from (childArtifactFilename of every target). */
 export const CHILD_CACHE_ARTIFACT_FILES = Object.freeze([
   "ocx-child-darwin-arm64", "ocx-child-darwin-x64", "ocx-child-linux-x64", "ocx-child-linux-arm64", "ocx-child-windows-x64.exe",

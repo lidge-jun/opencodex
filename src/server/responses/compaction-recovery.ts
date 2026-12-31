@@ -80,8 +80,6 @@ function settlePhysicalSends(log: RequestLogContext, budget: RequestExecutionBud
   // prepaid booking explicitly; an adapter-owned leg already claimed it, making this a no-op.
   if (sent > 0) permit?.assumeCharge();
   else permit?.release();
-  // An external report may settle a prepaid booking without changing used. Its explicit
-  // receipt outranks the numeric delta, or the same source send would be charged twice.
   const unreported = Math.max(0, sent - Math.max(reported, Math.max(0, budget.used - beforeUsed)));
   if (unreported > 0 && !budget.spendEnforced) budget.used += unreported;
   return sent;
@@ -113,15 +111,8 @@ function resolvesToCombo(config: OcxConfig, selector: string): boolean {
   return !preservesPhysicalComboProvider(config) && resolveComboId(config, selector) !== null;
 }
 
-/**
- * How a shrink retry sizes its input beyond the shrink's own rules (reasoning never counts and
- * leaves only with its round). Local reasoning retention withholds every reasoning item and
- * retained frame on a routed v2 attempt, but only when some reasoning is readable
- * (`prepareCompactionRetention` keeps the body unchanged otherwise), so those items must stay in
- * place and do not count. Routed v1 removed them before its snapshot (compact.ts). An earlier
- * retained compaction envelope reaches the provider as its summary plus its reasoning frames, so
- * it counts at that size, without the frames retention withholds.
- */
+// How a shrink retry sizes its input beyond the shrink's own rules (reasoning never counts and
+// leaves only with its round).
 export function compactionShrinkSizing(
   config: OcxConfig, kind: "compaction-v1" | "compaction-v2", input: readonly unknown[],
 ): CompactionOverflowShrinkOptions {
@@ -156,10 +147,6 @@ async function bufferedJson(response: Response, signal: AbortSignal): Promise<{ 
   } catch { return { response: replacement }; }
 }
 
-/**
- * Opt-in recovery for routed compaction only. Native compact/ciphertext, stored continuations,
- * policy/combo routes and hosted tools retain their original failure. This owns no credentials.
- */
 export async function runWithCompactionRecovery(
   req: Request, config: OcxConfig, logCtx: RequestLogContext, options: Options, dispatch: Dispatch,
 ): Promise<Response> {
@@ -294,8 +281,6 @@ function runConfiguredCompactionRecovery(dispatch: Dispatch): Dispatch {
     response = failure.response;
     const code = token(adapterError?.code) ?? token(failure.upstreamCode);
     const errorType = token(adapterError?.errorType) ?? token(failure.upstreamType);
-    // Reset-only fetch legs report their physical receipt but historically leave used alone.
-    // Reconcile only a failed, eligible compaction; successful/disabled requests stay unchanged.
     const sourceSends = settleSourceSends();
     const evidence: CompactionRecoveryEvidence = {
       requestKind: options.compactionRecoveryKind ?? "compaction-v2", recoveryAttempts: 0,

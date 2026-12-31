@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { LOCALES } from "../src/i18n/shared";
+import { LOCALES } from "../src/i18n/translation-context";
 import {
   formatUnifiedQuotaCopy,
   UNIFIED_QUOTA_LOCALES,
@@ -36,8 +36,8 @@ describe("unified-quota-copy 12-locale parity", () => {
   });
 
   test("interpolates variables across locales", () => {
-    expect(formatUnifiedQuotaCopy("en", "usedPercent", { pct: 42 })).toBe("42% used");
-    expect(formatUnifiedQuotaCopy("ko", "remainingPercent", { pct: 58 })).toBe("58% 남음");
+    expect(formatUnifiedQuotaCopy("en", "weeklyShare", { pct: 42 })).toBe("Up to 42% of weekly limit");
+    expect(formatUnifiedQuotaCopy("ko", "resetsIn", { time: "5분" })).toBe("5분 후 초기화");
     expect(formatUnifiedQuotaCopy("ja", "liveCadence", { seconds: 15 })).toBe("自動更新 · 15秒ごと");
   });
 });
