@@ -593,8 +593,14 @@
 1	Combo prepaid fast repair settles once before signature recovery
 1	Command Code consumer return releases its retained record and cancels upstream
 2	Command Code disabled header budget %s keeps pending headers and parent cancellation
+1	Command Code keeps a finish of "other" with a provider reason as a completed turn
+1	Command Code keeps a missing tool result distinct from a broken answer across client protocols
 2	Command Code public header budget %s rejects pending headers and clears on success
 1	Command Code releases drained bytes before reading the next fragment
+6	Command Code reports a finish of %j as a failure and keeps its usage
+6	Command Code reports a stream that ends after %s without a finish event as truncated
+1	Command Code retains explicit replay vetoes on failed turns
+1	Command Code stops reading at the first terminal and releases the unread tail
 1	Copilot Desktop applies, refreshes and restores locally without a linked Home's route intent
 1	Cursor Fast listing keeps the advertised Fast identity
 1	D12 namespace requirement fails closed only when explicitly requested
@@ -4101,6 +4107,7 @@
 1	a provider clear removes peer rows for that provider, and a global clear removes every row
 1	a provider deletion from a newer disk snapshot survives an unrelated live save
 1	a provider deletion from a newer disk snapshot wins over a stale edit to that provider
+1	a provider failure inside a 200 stream says so in its text, and every other text stays
 1	a provider key added and removed through central config persistence ends at zero with a new generation
 1	a provider list in a new format does not hide the listener of a newer file
 1	a provider named like an Object.prototype member keeps its holds across a restart
@@ -11709,6 +11716,7 @@
 1	transient upstream 502 -> client 529 overloaded_error; retry fired; log keeps upstream 502
 1	transition policy preserves only stable foreign foreground authority
 1	translated Chat classifies failed Responses replay-refusal envelopes as upstream errors
+1	translated Chat does not invite a retry for a rejected request with generic text
 1	translated Chat keeps the specific replay-refusal code a failed Responses envelope carries
 1	translated Chat logs a replay refusal as a transport failure
 1	translated Chat route sends a comment while the Responses upstream is silent
