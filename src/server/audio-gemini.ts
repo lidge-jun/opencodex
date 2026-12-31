@@ -99,7 +99,10 @@ export function geminiTranscript(payload: unknown): { text: string; languages?: 
     const code = typeof reason === "string" && /^[A-Z_]{1,64}$/.test(reason) ? ` (${reason})` : "";
     return { error: `Gemini stopped before the transcript was complete${code}` };
   }
-  if (reason === undefined && candidate.content === undefined) return { error: "Audio upstream response is missing text" };
+  // Google leaves the reason out while the model is still generating.
+  if (reason === undefined) {
+    return { error: candidate.content === undefined ? "Audio upstream response is missing text" : "Gemini did not confirm that the transcript is complete" };
+  }
   const content = record(candidate.content);
   const segments: string[] = [];
   const codes = new Set<string>();

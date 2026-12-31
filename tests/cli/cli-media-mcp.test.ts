@@ -233,6 +233,8 @@ test("transcribe_audio needs no model from the caller and sends only real audio 
     },
   });
   proxyPort = proxy.port;
+  let leaks = 0;
+  const environmentProxy = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => { leaks++; return new Response(null, { status: 502 }); } });
   let client: Client | undefined;
   try {
     const save = (apiKeys: unknown[]) => writeFileSync(join(home, "config.json"), JSON.stringify({
@@ -251,6 +253,7 @@ test("transcribe_audio needs no model from the caller and sends only real audio 
     writeFileSync(photo, "\0\0\0\x18ftypheic");
     client = await connectStdioClient(home, proxy.port, ["gemini-transcribe-1", "gpt-4o-transcribe"], {
       OPENCODEX_API_AUTH_TOKEN: "token-the-proxy-does-not-know",
+      HTTP_PROXY: environmentProxy.url.origin, http_proxy: environmentProxy.url.origin, NO_PROXY: "", no_proxy: "",
     });
     expect((await client.listTools()).tools.map(tool => tool.name).sort()).toEqual(["list_media_models", "transcribe_audio"]);
     expect(client.getInstructions()).toContain("transcribe_audio");
@@ -272,9 +275,11 @@ test("transcribe_audio needs no model from the caller and sends only real audio 
     const refused = await call({ path: memo, model: "gpt-4o-transcribe", language: "ko" });
     expect(refused).toContain("HTTP 400. requires an enabled Google Gemini");
     expect(posts[1]!.fields).toEqual({ file: 12, model: "gpt-4o-transcribe", language: "ko" });
+    expect(leaks).toBe(0);
   } finally {
     await client?.close();
     await proxy.stop(true);
+    await environmentProxy.stop(true);
     removeTreeWithRetry(home);
   }
 }, 15000);

@@ -662,6 +662,7 @@ describe("gemini-transcribe-1", () => {
       [() => Response.json({ candidates: [], promptFeedback: { blockReason: "SAFETY" } }), "(SAFETY)"],
       [() => Response.json({}), "missing text"],
       [() => Response.json({ candidates: [] }), "missing text"],
+      [() => Response.json({ candidates: [{ content: { parts: [{ text: "first half" }] } }] }), "did not confirm"],
     ] as const) {
       respond = reply;
       const response = await ask();

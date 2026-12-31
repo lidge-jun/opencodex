@@ -64,7 +64,8 @@ export function registerTranscribeTool(server: McpServer, models: string[], deps
       failure = "No usable transcript received. Check the local proxy and usage before retrying. The request may have been billed.";
       response = await (deps.fetchImpl ?? fetch)(new URL("/v1/audio/transcriptions", target.origin), {
         method: "POST", body: form, headers: { "x-opencodex-api-key": key },
-        credentials: "omit", redirect: "error", signal,
+        // The key and the recording stay on this machine even when the environment names an HTTP proxy.
+        proxy: false, credentials: "omit", redirect: "error", signal,
       });
       const json = readBoundedDataJson(response, { maxBytes: 2 * 1024 * 1024, signal });
       if (!response.ok) {
