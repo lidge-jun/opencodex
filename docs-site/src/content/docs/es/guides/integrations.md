@@ -661,6 +661,8 @@ Artificial Analysis rechaza redirecciones HTTP, lee como máximo diez páginas y
 
 Cada propuesta muestra el modelo, el nivel, el esfuerzo de razonamiento, una razón de una línea y lo que lo movería hacia arriba o hacia abajo. Un papel que el modelo no podría dimensionar claramente se muestra como no dimensionado, con la razón, y no se puede aplicar. No se escribe nada hasta que presione Aplicar en una fila o Aplicar todo. La aplicación utiliza el mismo guardar como picking a mano. Cada rol de tamaño cuyo modelo elegido tiene una escalera de esfuerzo no vacía recibe una propuesta de esfuerzo, y Aplicar o `--apply` inserta o reemplaza su valor `model_reasoning_effort`. El esfuerzo se coloca en los propios niveles del modelo elegido: su más bajo, su predeterminado, uno por encima del predeterminado o su más alto. Una escalera vacía no da ninguna propuesta de esfuerzo (`proposedEffort: null`); Aplicar omite `effort` y deja cualquier pin de esfuerzo existente como estaba. Una propuesta nula nunca borra un alfiler.
 
+**Aplicar todo** cuenta los archivos de rol guardados. Si no se pudo actualizar `omo.jsonc` para un rol, el panel mantiene visible el aviso de ese rol aunque el siguiente se guarde correctamente.
+
 ```bash
 ocx agent roles suggest
 ocx agent roles suggest --model xai/grok-4.5 --apply

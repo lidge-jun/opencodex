@@ -509,7 +509,7 @@ It never creates the file and never writes one it would damage: a missing file r
 `absent`, a document that is not an object or whose `[codex]`, `[codex].agents`, or role entry is
 not an object, or a document with more than one leading BOM reports `invalid`. So does an edited member that is written
 twice, or one to be removed with a comment between its key and value. The management
-response carries that status and the dashboard shows it; the role TOML write described in
+response carries that status. The dashboard retains each role’s warning across a batch. The role TOML write described in
 [subagents](../subagents.md#per-role-model-pins) is not rolled back by a skipped mirror.
 The loader binds validation and reading to one file descriptor and rejects a path whose
 directory entry no longer identifies that opened regular file. Device and inode comparisons use

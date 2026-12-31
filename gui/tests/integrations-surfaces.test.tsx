@@ -199,6 +199,8 @@ beforeEach(() => {
       return failExtraSources ? json({ error: "nope" }, 500) : json({ present: false, models: [] });
     }
     if (url.endsWith("/api/codex-agent-roles")) return json(lazycodexRoles);
+    if (url.endsWith("/api/codex-agent-roles/auto-assign")) return stateResponse();
+    if (url.endsWith("/api/injection-model")) return json({ efforts: ["low", "high"] });
     if (url.endsWith("/api/subagent-models")) return json({ available: ["gpt-5.6-sol"] });
     if (method === "PUT") return putResponse(request);
     if (url.includes("/restore")) return json({ ok: true, clientId: "hermes", changed: true, state: "current", message: "restored" });
@@ -428,4 +430,41 @@ test("bulk stale plans require reconfirmation without repeating completed disabl
   expect(piPuts[1]?.body).toEqual({ enabled: false, operation: "disable", planFingerprint: `p1:${"9".repeat(32)}` });
   expect(container.querySelector("dialog")).toBeNull();
   expect(container.textContent).toContain("dsh");
+});
+
+test("Apply all keeps each role's omo.jsonc warning until its mirror succeeds", async () => {
+  const roles = ["alpha", "beta", "delta", "gamma"].map(role => ({ role, model: "old", effort: "high", omoJsoncModel: "old" }));
+  lazycodexRoles = { lazycodex: { detected: true }, roles, omoJsonc: { state: "present" } };
+  stateResponse = () => json({
+    sizingModel: "sizer",
+    proposals: roles.map(row => ({ ...row, status: "proposed", proposedModel: "new", proposedEffort: "low" })),
+  });
+  const outcomes = ["invalid", "write_failed", "skipped_comments", "written", "written"];
+  putResponse = request => {
+    const row = roles.find(r => request.url.endsWith("/" + r.role))!;
+    const status = outcomes.shift();
+    row.model = "new";
+    row.effort = "low";
+    if (status === "written") row.omoJsoncModel = "new";
+    return json({ batch: "batch-one", omoJsonc: { status } });
+  };
+  const [{ createRoot }, { LanguageProvider }, { default: RoleModels }] = await Promise.all([
+    import("react-dom/client"), import("../src/i18n/provider"), import("../src/pages/integrations/LazyCodexRoleModels"),
+  ]);
+  await act(async () => {
+    root = createRoot(container);
+    root.render(<LanguageProvider><RoleModels apiBase={apiBase} active /></LanguageProvider>);
+  });
+  await act(async () => { buttonByText("Auto-assign")!.click(); });
+  await act(async () => { buttonByText("Apply all")!.click(); });
+  const writes = () => requests.filter(request => request.method === "PUT");
+  expect(writes().map(request => request.url.split("/").pop())).toEqual(["alpha", "beta", "delta", "gamma"]);
+  expect(writes()[3]!.body).toEqual({ model: "new", effort: "low", batch: "batch-one" });
+  expect(container.textContent).toContain("[codex].agents.alpha");
+  expect(container.textContent).toContain("beta now runs on new · low, but omo.jsonc could not be written.");
+  await act(async () => { buttonByText("Retry omo.jsonc")!.click(); });
+  expect(writes().at(-1)!.url).toBe(apiBase + "/api/codex-agent-roles/beta");
+  expect(container.textContent).toContain("delta now runs on new · low, but omo.jsonc could not be written.");
+  expect(container.textContent).not.toContain("beta now runs on new · low, but omo.jsonc could not be written.");
+  expect(container.textContent).toContain("[codex].agents.alpha");
 });

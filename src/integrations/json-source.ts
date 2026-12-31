@@ -255,7 +255,7 @@ function putMember(source: JsonSource, path: readonly string[], value: unknown):
   while (container === undefined) container = objectAt(source, path.slice(0, depth -= 1));
   const key = path[depth]!;
   const nested = path.slice(depth + 1).reduceRight<unknown>((inner, name) => ({ [name]: inner }), value);
-  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  const eol = /\r\n|[\r\n]/.exec(text)?.[0] ?? "\n";
   const unit = indentUnit(source);
   const oneLine = !NEWLINE.test(text.slice(container.start, container.end));
   const existing = memberOf(container, key);

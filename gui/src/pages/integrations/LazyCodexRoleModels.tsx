@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useReducer, useRef, useState } from "react";
 import { invalidateClientResource, setClientResourceData } from "../../client-resource";
 import { InlineEmptyState, RetryNotice } from "../../components/shared/FeedbackBanner";
 import { buildModelSelectOptions } from "../../components/shared/model-picker-options";
@@ -16,7 +16,7 @@ interface RoleRow {
 }
 
 type OmoFileState = "absent" | "invalid" | "unreadable" | "present";
-type OmoWriteStatus = "written" | "unchanged" | "absent" | "invalid" | "write_failed";
+interface RoleResult { role: string; tone: "ok" | "warn" | "err"; text: string }
 
 interface RoleModels {
   detected: boolean;
@@ -27,11 +27,16 @@ interface RoleModels {
   reconcileSeq?: number;
 }
 
-const OMO_WRITE_NOTICE: Partial<Record<OmoWriteStatus, TKey>> = {
-  absent: "integrations.lazycodexRoles.omoAbsent",
-  invalid: "integrations.lazycodexRoles.omoInvalid",
-  write_failed: "integrations.lazycodexRoles.omoFailed",
-};
+function mirrorNotice(status: string | undefined): TKey | undefined {
+  if (!status || status === "written" || status === "unchanged") return;
+  if (status === "absent") return "integrations.lazycodexRoles.omoAbsent";
+  if (status === "invalid") return "integrations.lazycodexRoles.omoInvalid";
+  return "integrations.lazycodexRoles.omoFailed";
+}
+
+function recordRoleResult(previous: RoleResult[], next: RoleResult): RoleResult[] {
+  return [...previous.filter(item => item.role !== next.role && item.tone !== "ok"), next];
+}
 
 export default function LazyCodexRoleModels({ apiBase, active }: { apiBase: string; active: boolean }) {
   const t = useT();
@@ -42,7 +47,7 @@ export default function LazyCodexRoleModels({ apiBase, active }: { apiBase: stri
   const saveSeqRef = useRef(0);
   const [saveCounts, setSaveCounts] = useState<Record<string, number>>({});
   const [pendingReconcile, setPendingReconcile] = useState<Record<string, number>>({});
-  const [result, setResult] = useState<{ tone: "ok" | "warn" | "err"; text: string } | null>(null);
+  const [results, reportResult] = useReducer(recordRoleResult, []);
 
   const load = useCallback(async (signal: AbortSignal): Promise<RoleModels> => {
     const reconcileSeq = saveSeqRef.current;
@@ -95,7 +100,6 @@ export default function LazyCodexRoleModels({ apiBase, active }: { apiBase: stri
     const sent = effort === undefined ? mirrorRetries[role]?.sent : effort;
     if (model === undefined && sent === undefined) return null;
     setPending(role);
-    setResult(null);
     try {
       const response = await fetch(`${apiBase}/api/codex-agent-roles/${encodeURIComponent(role)}`, {
         method: "PUT",
@@ -106,7 +110,7 @@ export default function LazyCodexRoleModels({ apiBase, active }: { apiBase: stri
           ...(batch !== undefined ? { batch } : {}),
         }),
       });
-      const payload = await readJsonOrThrow<{ omoJsonc?: { status?: OmoWriteStatus }; batch?: string }>(
+      const payload = await readJsonOrThrow<{ omoJsonc?: { status?: string }; batch?: string }>(
         response,
         t("integrations.lazycodexRoles.saveFailed", { role }),
       );
@@ -141,12 +145,12 @@ export default function LazyCodexRoleModels({ apiBase, active }: { apiBase: stri
         latestData.current = next;
         setClientResourceData(resourceKey, next);
       }
-      const notice = omoStatus ? OMO_WRITE_NOTICE[omoStatus] : undefined;
+      const notice = mirrorNotice(omoStatus);
       const shownModel = confirmedModel ?? t("integrations.lazycodexRoles.none");
       const picked = shownEffort ? `${shownModel} · ${shownEffort}` : shownModel;
-      setResult(notice
-        ? { tone: "warn", text: t(notice, { role, model: picked }) }
-        : { tone: "ok", text: t("integrations.lazycodexRoles.saved", { role, model: picked }) });
+      reportResult(notice
+        ? { role, tone: "warn", text: t(notice, { role, model: picked }) }
+        : { role, tone: "ok", text: t("integrations.lazycodexRoles.saved", { role, model: picked }) });
       const mirrorFailed = omoStatus === "write_failed";
       const keepOnFailure = <T,>(current: Record<string, T>, value: T): Record<string, T> => {
         const { [role]: _previous, ...rest } = current;
@@ -159,7 +163,7 @@ export default function LazyCodexRoleModels({ apiBase, active }: { apiBase: stri
       resource.refresh();
       return { batch: payload?.batch };
     } catch {
-      setResult({ tone: "err", text: t("integrations.lazycodexRoles.saveFailed", { role }) });
+      reportResult({ role, tone: "err", text: t("integrations.lazycodexRoles.saveFailed", { role }) });
       return null;
     } finally {
       setPending(null);
@@ -194,7 +198,7 @@ export default function LazyCodexRoleModels({ apiBase, active }: { apiBase: stri
     <section id="lazycodex-role-models" className="lazycodex-role-models" aria-labelledby="lazycodex-role-models-title">
       <h4 id="lazycodex-role-models-title">{t("integrations.lazycodexRoles.title")}</h4>
       {data.omoJsonc?.state === "invalid" && <Notice tone="warn">{t("integrations.lazycodexRoles.omoInvalidState")}</Notice>}
-      {result && <Notice tone={result.tone}>{result.text}</Notice>}
+      {pending === null && results.map(item => <Notice key={item.role} tone={item.tone}>{item.text}</Notice>)}
       {data.roles.length === 0 ? (
         <InlineEmptyState variant="legacy-sub">{t("integrations.lazycodexRoles.empty")}</InlineEmptyState>
       ) : (
@@ -202,6 +206,7 @@ export default function LazyCodexRoleModels({ apiBase, active }: { apiBase: stri
         <LazyCodexRoleAutoAssign
           apiBase={apiBase}
           saveCounts={saveCounts}
+          hasWarning={role => results.some(item => item.role === role && item.tone !== "ok")}
           reconciling={reconciling}
           retryRefresh={() => resource.refresh()}
           roles={data.roles}

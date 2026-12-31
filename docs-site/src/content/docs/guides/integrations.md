@@ -1221,6 +1221,8 @@ The effort is placed on the chosen model's own levels: its lowest, its default, 
 default, or its highest. An empty ladder gives no effort proposal (`proposedEffort: null`);
 Apply omits `effort` and leaves any existing effort pin as it was. A null proposal never clears a pin.
 
+**Apply all** counts saved role files. If `omo.jsonc` could not be updated for a role, the dashboard keeps that role’s warning visible even after the next role saves successfully.
+
 ```bash
 ocx agent roles suggest
 ocx agent roles suggest --model xai/grok-4.5 --apply
