@@ -24,9 +24,8 @@ ajanınızın ne zaman devretmesi gerektiğine karar vermez.
 | **v2-plaintext** | V2 | Yeni oturumlar için V2 seçer ve genel zorlamayı kapalı tutarak uygun görevleri düz metin iletir. Giriş için `--acknowledge-plaintext-agent-messages` gerekir. |
 
 :::tip[Emin değil misiniz?]
-**v1** varsayılanıyla başlayın. Sağlayıcılar arası yetkilendirmenin öngörülebilir şekilde
-çalışması gerektiğinde **v1**'i seçin. Yalnızca her katalog girdisi genelinde
-daha yeni oturum modelini özellikle istediğinizde **v2**'ye zorlayın.
+Yeni kurulumlarda varsayılan mod **v1**'dir. Kaynak model ayarlarını izlemek için **base**,
+v2'yi varsayılan yapmak için **v2** seçin. Modele özel ayarlar önceliğini korur.
 :::
 
 ## Nasıl çalışır?

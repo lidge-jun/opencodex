@@ -28,7 +28,7 @@ En **v2**, la opción **Mantener ChatGPT en v1** (`keepNativeChatGptOnV1`) conse
 Use `ocx v2 model-mode <modelo> <v1|v2|v2-plaintext>` para elegir el modo de un modelo por su identificador del catálogo. La entrada tiene prioridad sobre el modo global y sobre **Mantener ChatGPT en v1**. También se aplica cuando el modelo actúa como subagente. `default` elimina solo esa entrada. Para activar `v2-plaintext` se requiere `--acknowledge-plaintext-agent-messages`. En modo base, si `multi_agent_v2` está activo, revise el efecto sobre los demás modelos antes de ejecutar `ocx v2 off` para poder asignar v1.
 
 :::tip[¿Tienes dudas?]
-Usa **v1**, el modo predeterminado. Elige **base** o **v2** solo si el modelo principal y el subagente están del mismo lado del límite de proveedores: en ambos modos, una tarea enviada desde un modelo nativo de ChatGPT a uno enrutado llega cifrada y falla. La opción híbrida de v2 descrita arriba evita ese cruce conservando los modelos nativos en v1. El dashboard pide confirmación antes de elegir base o v2 y enlaza a [Por qué v1 es el valor predeterminado](/es/guides/subagent-v1-default/).
+Empieza con **v1**, el modo predeterminado de las instalaciones nuevas. En v2, un agente principal nativo de ChatGPT puede enviar una tarea cifrada que el subagente enrutado no pueda leer. Antes de elegir **base** o **v2**, consulta [Por qué v1 es el valor predeterminado](/es/guides/subagent-v1-default/).
 :::
 
 <a id="model-switches-and-side-chat-compaction"></a>

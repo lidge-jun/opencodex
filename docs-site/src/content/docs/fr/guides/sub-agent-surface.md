@@ -27,8 +27,8 @@ chiffrent les corps `NEW_TASK` v2 ; les modèles routés ne peuvent pas les lire
 de v2, distinct du mode `v2-plaintext`. CLI : `ocx v2 mode v2` puis `ocx v2 keep-native-v1 on`.
 
 :::tip[Pas sûr ?]
-Commencez par **v1**, le mode par défaut d’une nouvelle installation, pour une délégation prévisible entre fournisseurs. Choisissez **base** pour suivre les paramètres en amont. Forcer **v2**
-uniquement lorsque vous souhaitez spécifiquement son modèle de session le plus récent dans chaque entrée de catalogue.
+Commencez par **v1**, le mode par défaut des nouvelles installations. Choisissez **base** pour suivre
+les réglages en amont ou **v2** pour utiliser v2 par défaut. Les réglages individuels restent prioritaires.
 :::
 
 ## Comment ça marche

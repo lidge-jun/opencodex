@@ -171,9 +171,9 @@ opencodex 會安全失敗，而不是轉發空或無法讀取的任務：
 ### CLI
 
 ```bash
-ocx v2 mode v1       # 強制所有模型使用 v1
-ocx v2 mode default  # 恢復上游固定值
-ocx v2 mode v2       # 強制所有模型使用 v2
+ocx v2 mode v1       # 將 v1 設為預設模式，保留個別模型設定
+ocx v2 mode default  # 未個別設定的模型恢復上游固定值
+ocx v2 mode v2       # 將 v2 設為預設模式，保留個別模型設定
 ocx v2 mode v2-plaintext --acknowledge-plaintext-agent-messages # 選用明文任務
 ocx v2 status        # 顯示目前模式和 Codex 功能開關
 ```
