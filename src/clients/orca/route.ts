@@ -1,4 +1,5 @@
-import { join } from "node:path";
+import { lstatSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
 
 export const routeVariable = "OCX_ORCA_ROUTE";
 export type OrcaMode = number | "direct";
@@ -11,9 +12,16 @@ export function routeMode(value: string | undefined): OrcaMode | undefined {
 
 // Resolve the npm distribution's native program independently of PATH. The launcher
 // never executes a command name or a path supplied by a dashboard request.
-export function nativeCodex(appData: string): string {
-  return join(appData, "npm", "node_modules", "@openai", "codex", "node_modules", "@openai",
-    "codex-win32-x64", "vendor", "x86_64-pc-windows-msvc", "bin", "codex.exe");
+export function nativeCodex(appData: string): string | undefined {
+  if (!isAbsolute(appData) || appData.includes(";")) return;
+  const scope = join(appData, "npm", "node_modules", "@openai");
+  const nested = join(scope, "codex", "node_modules", "@openai");
+  for (const root of [nested, scope]) {
+    const exe = join(root, "codex-win32-x64", "vendor", "x86_64-pc-windows-msvc", "bin", "codex.exe");
+    try {
+      if (lstatSync(exe, { throwIfNoEntry: false })?.isFile()) return exe;
+    } catch { return; }
+  }
 }
 
 export function orcaClient(line: string): "orca" | "orca_desktop" | undefined {

@@ -392,6 +392,9 @@ or the **Orca** card next to Codex. Finish any active work and quit Orca complet
 Choose the proxy setting and click **Launch Orca**. Changes take effect on the next
 launch from this button. Saving the setting leaves running sessions alone.
 
+If the dashboard cannot read the setting, select **Retry** on the card or tab.
+This checks the setting again without changing it or starting Orca.
+
 When you click **Launch Orca**, OpenCodex uses its own Bun runtime to build a private
 helper under `<OPENCODEX_HOME>/orca-launcher/`. Allow about 350 MB of free disk space
 while it replaces the previous build. The compiled standalone release keeps the
@@ -399,6 +402,12 @@ shared route.
 
 In Orca's usage menu select the **local** computer. Following a remote workspace
 shows that host's own usage, even when the local proxy switch is on.
+Orca and the dashboard refresh at different times. Refresh Codex usage in Orca
+before comparing the same quota window. Orca shows the percentage used.
+For example, 20% used corresponds to 80% left.
+
+If Orca was open during an OpenCodex update, finish any active work, quit Orca
+and use **Launch Orca** again to load the updated helper.
 
 - **On** routes Orca's built-in Codex chats through OpenCodex. The default account's
   usage panel shows fresh capacity-weighted GPT usage for matching weekly or five-hour
