@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { clearAccountQuota, setAccountQuotaFromParsed, settleQuotaPersistenceForTests } from "../../src/codex/quota";
+import { setWindowsHardeningForTests } from "../../src/config/atomic-write";
+import { heldHomeId } from "../../src/runtime/home-lease";
 import { saveConfig } from "../../src/config";
 import { flushConfigDirHardening, flushConfigDirHardeningForTests, hardenConfigDir } from "../../src/config/paths";
 import * as windowsAcl from "../../src/lib/windows-secret-acl";
@@ -170,6 +173,40 @@ test("server.stop(true) resolves promptly when no flight is in progress", async 
   const t0 = Date.now();
   await server.stop(true);
   expect(Date.now() - t0).toBeLessThan(2_000);
+
+  const owner = startServer(0);
+  const path = join(testDir, "codex-quota-cache.json");
+  const entered = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const harden = windowsAcl.hardenSecretPathAsync;
+  const spy = spyOn(windowsAcl, "hardenSecretPathAsync").mockImplementation(async (target, options) => {
+    if (target.startsWith(path + ".ocx.")) {
+      entered.resolve();
+      await resume.promise;
+    }
+    return harden(target, options);
+  });
+  setWindowsHardeningForTests(true);
+  try {
+    setAccountQuotaFromParsed("pool-a", { weeklyPercent: 37 });
+    await entered.promise;
+    process.env.OPENCODEX_HOME = mkdtempSync(join(testDir, "remapped-"));
+    const stopping = owner.stop(true);
+    expect(await Promise.race([stopping.then(() => "stopped"), Bun.sleep(100).then(() => "pending")])).toBe("pending");
+    expect(heldHomeId(testDir)).not.toBeNull();
+    resume.resolve();
+    await stopping;
+    expect(JSON.parse(readFileSync(path, "utf8")).quotas["pool-a"].weeklyPercent).toBe(37);
+    expect(heldHomeId(testDir)).toBeNull();
+  } finally {
+    resume.resolve();
+    await settleQuotaPersistenceForTests();
+    await owner.stop(true);
+    process.env.OPENCODEX_HOME = testDir;
+    spy.mockRestore();
+    setWindowsHardeningForTests(null);
+    clearAccountQuota();
+  }
 });
 
 test("a rejected native-lifecycle release still drains the ACL flight before stop() settles", async () => {

@@ -39,6 +39,12 @@ let persistTimer: ReturnType<typeof setTimeout> | null = null;
 let persistStartedAt: number | null = null;
 /** The chain of snapshot writes, one at a time; settles even when admission times out. */
 let persistWrite: Promise<void> = Promise.resolve();
+const pendingByHome = new Map<string, Promise<void>>();
+
+export async function drainQuotaPersistence(dir: string): Promise<void> {
+  while (pendingByHome.has(dir)) await pendingByHome.get(dir);
+}
+
 /** Counts fired callbacks: of the writes waiting behind a slow one, only the newest still runs. */
 let persistTurn = 0;
 /** Bumped by every clear so a save that still holds the cleared rows writes nothing. */
@@ -182,6 +188,11 @@ export function schedulePersistAccountQuotas(): void {
     }).catch(() => {
       // Best-effort persistence only.
     }));
+    const write = persistWrite;
+    pendingByHome.set(dir, write);
+    void write.then(() => {
+      if (pendingByHome.get(dir) === write) pendingByHome.delete(dir);
+    });
   }, delay);
 }
 
