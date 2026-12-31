@@ -106,7 +106,7 @@ changing this placeholder does not enable remote Pi export.
 window. When it does not, both fields are omitted for that model and Pi applies its own defaults;
 `ocx export` prints how many rows fell into that case.
 
-Output limits use the model’s known maximum from catalog or generated metadata. An unknown limit falls back to the provider’s `defaultMaxOutputTokens` (at most half the context window) when that is above `32000`, otherwise to `32000`. The output limit is always clamped to the context window, including known limits below `32000`.
+Output limits use the model’s known maximum from catalog or generated metadata. For an unknown limit, first cap the provider’s `defaultMaxOutputTokens` at half the context window (rounded down), then take the larger of that value and `32000`. The output limit is always clamped to the context window, including known limits below `32000`.
 
 `cost` is deliberately absent. It requires all four price fields and opencodex has no
 price data for routed models — emitting zeros would assert that every model is free.

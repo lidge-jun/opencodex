@@ -89,7 +89,7 @@ El `apiKey` exportado es el marcador no secreto `opencodex-loopback`. No se gene
 
 `contextWindow` y `maxTokens` solo se incluyen cuando el catálogo informa una ventana de contexto confirmada. Si no hay una, se omiten ambos y Pi aplica sus valores predeterminados; `ocx export` indica cuántas entradas están en ese caso.
 
-Los límites de salida usan el máximo conocido del modelo en el catálogo o los metadatos generados. Si ese límite se desconoce, se usa el `defaultMaxOutputTokens` del proveedor (como máximo, la mitad de la ventana de contexto) cuando supera `32000`; si no, `32000`. La salida siempre se limita a la ventana de contexto, incluso cuando los límites conocidos son inferiores a `32000`.
+Los límites de salida usan el máximo conocido del modelo en el catálogo o los metadatos generados. Si se desconoce el límite, primero se limita `defaultMaxOutputTokens` a la mitad de la ventana de contexto (redondeada hacia abajo) y luego se elige el mayor entre ese valor y `32000`. La salida siempre se limita a la ventana de contexto, incluso cuando los límites conocidos son inferiores a `32000`.
 
 El campo `cost` se omite porque requiere cuatro precios y opencodex no tiene esos datos para los modelos enrutados; emitir ceros afirmaría que todos son gratuitos.
 
