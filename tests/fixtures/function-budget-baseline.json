@@ -66,7 +66,7 @@
   "gui/src/desktop-compatibility-api.ts::parseCompatibilityRuntime": {"lines":39,"branches":46},
   "gui/src/hooks/useCodexAccountPool.ts::useCodexAccountPool": {"lines":603,"branches":11},
   "gui/src/hooks/useProviderAccountPools.ts::useProviderAccountPools": {"lines":954,"branches":9},
-  "gui/src/hooks/useProviderAccountPools.ts::useProviderAccountPools/pauseAccount": {"lines":89,"branches":64},
+  "gui/src/hooks/useProviderAccountPools.ts::useProviderAccountPools/pauseAccount": {"lines":89,"branches":56},
   "gui/src/pages/Advisor.tsx::AdvisorEditor": {"lines":293,"branches":24},
   "gui/src/pages/ApiKeys.tsx::ApiKeys": {"lines":490,"branches":47},
   "gui/src/pages/ClaudeCode.tsx::ClaudeCode": {"lines":340,"branches":42},
