@@ -714,7 +714,7 @@ async function handleChatCompletionsWithBudget(
           evidence: chatIrRouteEvidence(directConversation),
           decode: base => withDirectChatConversation(base, chatBody, directConversation!, { allowUserAudio: !!userAudioAdapter }),
           bridgeConversation: () => {
-            const bridge = chatToResponsesBody(chatBody);
+            const bridge = chatToResponsesBody(chatBody, { allowInlineAudio: !!userAudioAdapter });
             return {
               input: bridge.input,
               ...(bridge.instructions !== undefined ? { instructions: bridge.instructions } : {}),

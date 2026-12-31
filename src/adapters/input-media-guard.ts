@@ -1,4 +1,5 @@
 import type { ProviderAdapter } from "./base";
+import { resolveAntigravityEffortWireModel } from "../providers/antigravity-models";
 import { untranslatedInputMediaMessage, untranslatedResponsesInputMedia } from "../responses/input-media";
 import { unrepresentableDeclaration } from "./declaration-carrier";
 import { unrepresentableVideo } from "./video-input-carrier";
@@ -11,9 +12,13 @@ export class UnsupportedInputModalityError extends Error {
   override readonly name = "UnsupportedInputModalityError";
 }
 
-/** Gemini takes WAV and MP3 as inline_data. Claude on Antigravity gets an Anthropic message, which has no audio block. */
+/**
+ * Gemini takes WAV and MP3 as inline_data. Claude on Antigravity gets an Anthropic message, which
+ * has no audio block; its wire id decides, because a discovered picker id can leave `claude-` out.
+ */
 function googleCarriesUserAudio(provider: OcxProviderConfig | undefined, modelId: string): boolean {
-  return !(provider?.googleMode === "cloud-code-assist" && /^claude-/i.test(modelId));
+  return provider?.googleMode !== "cloud-code-assist"
+    || !/^claude-/i.test(resolveAntigravityEffortWireModel(modelId, undefined, provider.baseUrl).wireModelId);
 }
 
 /** The adapter of a settled route with a native input for user audio on a translated Chat turn. */
