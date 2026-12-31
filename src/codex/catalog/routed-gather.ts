@@ -44,6 +44,7 @@ import {
   keyedGatherBytesIdentity,
 } from "./gather-capture";
 import { fetchProviderModelsWithAuth, observedModelsAuthResolver, refreshingModelsAuthResolver } from "./provider-models";
+import { captureDiscoveryPublication } from "./discovery-session";
 import { appendComboModels } from "./combo-projection";
 import { replaceCustomModels } from "./custom-projection";
 
@@ -73,6 +74,7 @@ interface GatherInflightEntry {
   readonly authIdentity: string;
   /** The whole admitted provider graph, not a chosen subset. */
   readonly providerGraphIdentity: string;
+  readonly cacheGenerationChecks: readonly (() => boolean)[];
   readonly promise: Promise<GatherFlightResult>;
 }
 const gatherInflight = new Map<string, GatherInflightEntry[]>();
@@ -149,6 +151,7 @@ async function gatherRoutedModelsWithAuth(
     candidate.discoveryPolicyIdentity === capture.discoveryPolicyIdentity
     && candidate.authIdentity === capture.authIdentity
     && candidate.providerGraphIdentity === capture.providerGraphIdentity
+    && candidate.cacheGenerationChecks.every(isCurrent => isCurrent())
   ));
   if (!entry) {
     const lease = gatherGate.tryAcquire();
@@ -156,7 +159,8 @@ async function gatherRoutedModelsWithAuth(
     // Claim the slot synchronously before any await so same-key callers join this flight.
     // Distinct authorities retain separate entries even when their legacy bucket matches.
     let ownedEntry!: GatherInflightEntry;
-    const flight = gatherRoutedModelsUncached(config, capture, undefined, options).finally(() => {
+    const cacheGenerationChecks: Array<() => boolean> = [];
+    const flight = gatherRoutedModelsUncached(config, capture, undefined, options, cacheGenerationChecks).finally(() => {
       const current = gatherInflight.get(key);
       const index = current?.indexOf(ownedEntry) ?? -1;
       if (current && index >= 0) current.splice(index, 1);
@@ -167,6 +171,7 @@ async function gatherRoutedModelsWithAuth(
       discoveryPolicyIdentity: capture.discoveryPolicyIdentity,
       authIdentity: capture.authIdentity,
       providerGraphIdentity: capture.providerGraphIdentity,
+      cacheGenerationChecks,
       promise: flight,
     });
     bucket.push(ownedEntry);
@@ -216,9 +221,14 @@ async function gatherRoutedModelsUncached(
   capture: GatherFlightCapture,
   onlyProvider?: string,
   options?: GatherRoutedModelsOptions,
+  cacheGenerationChecks?: Array<() => boolean>,
 ): Promise<GatherFlightResult> {
-  // Combo speed resolves members through the router. A serving process has already loaded it,
-  // so this only yields in a process that has not, and before any flight-local state is read.
+  // Bind joining and publication to the same authority before loading the router can yield.
+  const discoveries = capture.providers.map(provider => {
+    const publication = captureDiscoveryPublication(provider);
+    cacheGenerationChecks?.push(publication.isCurrentCacheGeneration);
+    return { provider, publication };
+  });
   if (onlyProvider === undefined && !hasConcreteRouteResolver() && listComboIds(config).length > 0) {
     await loadConcreteRouteResolver();
   }
@@ -251,11 +261,12 @@ async function gatherRoutedModelsUncached(
     if (!comboSpeeds.has(key)) comboSpeeds.set(key, comboMemberSpeed(target, config, fastPolicyAuthorities, nativeUltraFastEnabled));
   }
   const providerResults = await Promise.all(
-    activeProviders.map(provider => fetchProviderModelsWithAuth(
+    discoveries.map(({ provider, publication }) => fetchProviderModelsWithAuth(
       provider,
       ttlMs,
       providerContextCap(config, provider.name),
       resolveAuth,
+      publication,
     )),
   );
   const lists = providerResults.map(result => result.models);
