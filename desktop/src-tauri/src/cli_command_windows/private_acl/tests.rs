@@ -58,6 +58,21 @@ fn read_only_entry_on_the_root_keeps_the_store_usable_and_out_of_its_files() {
     assert!(refusal.contains("gives read access to"), "{refusal}");
 }
 #[test]
+fn entry_a_file_inherits_from_the_root_is_refused_with_inheritance_disabled_first() {
+    let t = Temp::new();
+    let root = t.0.join("root");
+    std::fs::create_dir(&root).unwrap();
+    grant_users(&root, 0x1200a9);
+    let lock = root.join("cli.lock");
+    std::fs::write(&lock, b"").unwrap();
+    let refusal = Store::open(root, vec![]).err().unwrap();
+    let lock = lock.display();
+    let removal = format!(
+        "run: icacls \"{lock}\" /inheritance:d and then: icacls \"{lock}\" /remove:g *S-1-5-32-545"
+    );
+    assert!(refusal.ends_with(&removal), "{refusal}");
+}
+#[test]
 fn every_kind_of_write_access_is_refused_with_the_command_that_removes_it() {
     let t = Temp::new();
     let root = t.0.join("root");

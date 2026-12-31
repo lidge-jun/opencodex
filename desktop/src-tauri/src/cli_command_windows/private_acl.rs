@@ -181,12 +181,24 @@ fn account_name(sid: Ptr) -> Option<String> {
     })
 }
 /// Names the account whose entry blocks `path` and the icacls command that removes it.
-fn entry_refusal(path: &Path, sid: Ptr, problem: &str, removal: &str) -> Result<String> {
+/// icacls reports success but keeps an inherited entry, also when one call does both steps.
+fn entry_refusal(
+    path: &Path,
+    sid: Ptr,
+    inherited: bool,
+    problem: &str,
+    removal: &str,
+) -> Result<String> {
     let id = sid_text(sid)?;
     let account = account_name(sid).unwrap_or_else(|| id.clone());
     let path = path.display();
+    let inheritance = if inherited {
+        format!("icacls \"{path}\" /inheritance:d and then: ")
+    } else {
+        String::new()
+    };
     Ok(format!(
-        "{UNSAFE}: {path} {problem} {account}. To fix it, run: icacls \"{path}\" {removal} *{id}"
+        "{UNSAFE}: {path} {problem} {account}. To fix it, run: {inheritance}icacls \"{path}\" {removal} *{id}"
     ))
 }
 pub fn verify(path: &Path, root: bool) -> Result<()> {
@@ -267,6 +279,7 @@ pub fn verify(path: &Path, root: bool) -> Result<()> {
             return Err(UNSAFE.into());
         }
         let denies = header.kind == 1;
+        let inherited = header.flags & 0x10 != 0;
         let mask = unsafe { *ace.cast::<u8>().add(4).cast::<u32>() };
         let sid = unsafe { ace.cast::<u8>().add(8).cast::<c_void>() };
         if unsafe { IsValidSid(sid) } == 0 || unsafe { GetLengthSid(sid) } + 8 > header.size as u32
@@ -274,7 +287,13 @@ pub fn verify(path: &Path, root: bool) -> Result<()> {
             return Err(UNSAFE.into());
         }
         if denies {
-            return Err(entry_refusal(path, sid, "denies access to", "/remove:d")?);
+            return Err(entry_refusal(
+                path,
+                sid,
+                inherited,
+                "denies access to",
+                "/remove:d",
+            )?);
         }
         let is_user = unsafe { EqualSid(sid, user[0] as Ptr) } != 0;
         if !is_user
@@ -288,6 +307,7 @@ pub fn verify(path: &Path, root: bool) -> Result<()> {
                 return Err(entry_refusal(
                     path,
                     sid,
+                    inherited,
                     &format!("gives {access} access to"),
                     "/remove:g",
                 )?);
