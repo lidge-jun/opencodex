@@ -228,8 +228,9 @@ Storage policy flags in `src/cli/storage.ts` preserve omitted enable/settings an
 
 ## Bounded display selections and per-key quota
 
-The shared text renderer in `src/cli/observe.ts` adds `kind=alpha_search` only for the
-[standalone search marker](usage-client-attribution.md). The model and usage fields keep their existing meanings.
+The shared text renderer in `src/cli/observe.ts` shows `kind=alpha_search` for standalone searches
+and `kind=advisor` for internal Advisor consultations. It omits the label for missing or unknown
+[request kinds](usage-client-attribution.md). The model and usage fields keep their existing meanings.
 
 `src/cli/log-history.ts` pages `GET /api/request-history` and reads one canonical row by id. It is distinct from the recent `/api/logs` ring and from `ocx logs explain`. JSON is the management payload; JSONL emits entries and prints `nextCursor` on stderr when `hasMore` is true. Bounds reuse the usage timestamp parser. Invalid options fail before the request.
 
