@@ -50867,6 +50867,7 @@
 1	no target advertises verbosity, a verbosity default, or a service/speed tier
 # omo (Codex / LazyCodex) role restore points
 1	a TOML-only write never acquires ownership of an unchanged mirror, even on undo
+1	a comment in omo.jsonc survives a restore of its values
 1	a deleted middle point cannot be used, and an older restore still puts its role back
 1	a middle point restores the state between two saves
 1	a point an older release recorded leaves an omo.jsonc value opencodex did not write
@@ -50908,8 +50909,11 @@
 1	a bare codex key, which LazyCodex ignores, is neither read nor written
 1	a double BOM is invalid and the original file is left byte for byte
 1	a file with comments is reported and left byte for byte
+1	a key written twice is invalid and left byte for byte
 1	a missing file is reported absent and not created
+7	a save changes only its own values in a file with %s
 1	a single BOM is accepted and retained when writing
+1	an entry that loses its last key goes, unless a comment stands in it
 1	an explicit null [codex], agents, or role entry is invalid and left byte for byte
 1	an omitted model changes only reasoning and never adds a model
 1	an omitted model with nothing to set creates no entry and no [codex] block

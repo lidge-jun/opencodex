@@ -152,6 +152,10 @@ function endOfPrevious(text: string, position: number): number {
   return position;
 }
 
+function precedingLineComment({ text, comments }: JsonSource, position: number): Span | undefined {
+  return comments.find(({ start, end }) => start < position && position <= end && text.startsWith("//", start));
+}
+
 /** The white space a line begins with, when nothing else stands before "position" on it. Null otherwise. */
 function ownLineIndent(text: string, position: number): string | null {
   let start = position;
@@ -205,8 +209,7 @@ function removeMember(source: JsonSource, path: readonly string[]): string {
   const endsLine = NEWLINE.test(text[after] ?? "");
   const isLast = index === container.members.length - 1;
   // Whatever moves up behind a line comment would become part of it.
-  const afterLineComment = source.comments.some(comment => comment.end === before && text.startsWith("//", comment.start));
-  if (isLast && after === container.end - 1 && !afterLineComment) {
+  if (isLast && after === container.end - 1 && !precedingLineComment(source, before)) {
     spans.push({ start: before, end });
   } else if (ownLineIndent(text, member.keyStart) !== null) {
     if (endsLine) {
@@ -264,7 +267,8 @@ function putMember(source: JsonSource, path: readonly string[], value: unknown):
   }
   const name = JSON.stringify(key);
   const last = container.members[container.members.length - 1];
-  const contentEnd = endOfPrevious(text, container.end - 1);
+  const tail = endOfPrevious(text, container.end - 1);
+  const contentEnd = precedingLineComment(source, tail)?.end ?? tail;
   if (last === undefined) {
     const outer = lineIndent(text, container.start);
     const lead = `${eol}${outer}${unit}${name}: ${render(nested, outer + unit, unit, eol)}`;
