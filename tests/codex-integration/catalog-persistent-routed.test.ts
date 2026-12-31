@@ -54,4 +54,13 @@ test("a newer desktop bundle keeps opted-in Persistent when the configured CLI p
   }
   expect(project("0.173.0", desktop, "0.180.0-alpha.5.1")).toEqual({ persistent: true, future: true });
   expect(project("0.138.0", userDesktop, "0.177.0")).toEqual({ persistent: true, future: true });
+  expect(project("0.173.0", desktop, "0.177.0+mac-arm64")).toEqual({ persistent: true, future: true });
+  expect(project("0.173.0", desktop, "0.177.0-rc.1+mac-arm64")).toEqual({ persistent: false, future: true });
+  for (const effort of ["", " \t "]) {
+    const slug = "gpt-6.2-sol";
+    const levels = { models: [{ slug, supported_reasoning_levels: [{ effort }] }] };
+    const defaults = { models: [{ slug, default_reasoning_level: effort }] };
+    expect(supportedCodexReasoningEffortsFromObservedCatalog(levels, "0.173.0")).toBeNull();
+    expect(supportedCodexReasoningEffortsFromObservedCatalog(defaults, "0.177.0")).toBeNull();
+  }
 });

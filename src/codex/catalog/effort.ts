@@ -389,9 +389,9 @@ export function supportedCodexReasoningEffortsFromObservedCatalog(
     const levels = Array.isArray(model.supported_reasoning_levels) ? model.supported_reasoning_levels : [];
     for (const level of levels) {
       const effort = (level as { effort?: unknown })?.effort;
-      if (typeof effort === "string") efforts.add(effort);
+      if (typeof effort === "string" && effort.trim()) efforts.add(effort);
     }
-    if (typeof model.default_reasoning_level === "string") efforts.add(model.default_reasoning_level);
+    if (typeof model.default_reasoning_level === "string" && model.default_reasoning_level.trim()) efforts.add(model.default_reasoning_level);
   }
   if (!efforts.size) return null;
   if (codexVersionSupportsPersistent(version)) efforts.add("persistent");
@@ -547,7 +547,7 @@ function desktopSupportsPersistent(deps: BundledCatalogDeps): boolean {
       const json = deps.readFileSync ? deps.readFileSync(path, "utf8")
         : readBoundedRegularFileSync(path, MAX_PACKAGE_MANIFEST_BYTES).toString("utf8");
       const version = parseStrictSemver(JSON.parse(json)?.version);
-      return version !== null && codexVersionSupportsPersistent(version.raw);
+      return version !== null && codexVersionSupportsPersistent(version.raw.split("+", 1)[0]!);
     } catch {
       return false;
     }

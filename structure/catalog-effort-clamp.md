@@ -79,7 +79,8 @@ levels it cannot use (`src/client/catalog-adjustment.ts`). Installed-runtime rec
 See tests/clients/client-catalog-adjustment.test.ts.
 
 Codex 0.177.0 and newer understand the Persistent turn budget even when the bundled rows predate
-GPT-6.3 Astra. A nonempty observed ladder on those versions therefore accepts `persistent` for
+GPT-6.3 Astra. Blank level names and blank defaults provide no evidence of support.
+A nonempty observed ladder on those versions therefore accepts `persistent` for
 both sync and client compatibility checks. Accepting `persistent` in the supported set does not
 add `persistent` to arbitrary models; for older or unknown versions, a nonempty ladder that omits
 `persistent` makes a downloaded catalog using it incompatible, while an absent bundle or one
@@ -89,7 +90,8 @@ For the shared local catalog on macOS, retained sync and convergence also allow 
 when the observed CLI can parse custom names (0.138.0 or later), its ladder is nonempty and
 any system or user ChatGPT.app or Codex.app reports a bundled CLI version of at least 0.177.0
 in `Contents/Resources/codex-cli/codex-package.json`. A prerelease of 0.177.0 falls below that
-threshold. Missing or malformed manifests do not prevent checking the next app.
+threshold. Build metadata such as `+mac-arm64` does not affect version ordering.
+Missing or malformed manifests do not prevent checking the next app.
 Alternate `OPENCODEX_HOME` directories and injected CLI probes use only the CLI observation.
 The desktop hint changes neither runtime selection nor downloaded catalog checks. The observed
 CLI version alone governs all other level names.
