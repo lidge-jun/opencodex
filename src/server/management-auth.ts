@@ -80,8 +80,6 @@ import { authorizeDesktopSession, desktopSessionAuthorized } from "./gui-desktop
 import { HUB_RELAY_TOKEN_PREFIX } from "../remote/hub-management-relay";
 import { admitHubRelayRead } from "./hub-relay-auth";
 
-export type { GuiSessionBootstrap, GuiSessionRequestContext } from "./gui-session";
-
 const LOCAL_READ_REPLAY_LIMIT = 256;
 const consumedLocalReadCapabilities = new Map<string, number>();
 const admittedLocalReadRequests = new WeakSet<Request>();

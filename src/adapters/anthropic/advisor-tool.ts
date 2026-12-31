@@ -6,7 +6,7 @@ import type { AdapterRequest } from "../base";
 
 type Rec = Record<string, unknown>;
 
-export const ADVISOR_TOOL_BETA = "advisor-tool-2026-03-01";
+const ADVISOR_TOOL_BETA = "advisor-tool-2026-03-01";
 export const ADVISOR_SERVER_TOOL_NAME = "advisor";
 
 /** The serializer's admitted auth, before operator or plugin header rewrites. */
@@ -50,7 +50,7 @@ export function isAdvisorCallInput(input: unknown): input is Rec {
 }
 
 /** A streamed call's assembled `input_json_delta` fragments; none at all is the empty input. */
-export function advisorCallInputFromJson(json: string): Rec | undefined {
+function advisorCallInputFromJson(json: string): Rec | undefined {
   if (json.trim() === "") return {};
   try {
     const input = JSON.parse(json) as unknown;
@@ -94,7 +94,7 @@ export function advisorReplayBlock(block: Rec): Rec | undefined {
 }
 
 /** Whether a declared catalog or replay run names the Advisor. */
-export function hasAdvisorDeclaration(tools: readonly Rec[] | undefined): boolean {
+function hasAdvisorDeclaration(tools: readonly Rec[] | undefined): boolean {
   return tools?.some(tool => isAdvisorServerToolType(tool.type)) === true;
 }
 
@@ -140,7 +140,7 @@ export function withholdAdvisorServerTools(parsed: AdvisorServerToolState): bool
   return declared;
 }
 
-export interface AnthropicServerToolPlan {
+interface AnthropicServerToolPlan {
   /** Typed declarations this destination receives, in caller order. */
   declared: Rec[];
   /** Replayable runs this destination receives. */

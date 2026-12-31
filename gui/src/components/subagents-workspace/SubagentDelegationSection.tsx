@@ -1,11 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Select, Switch } from "../../ui";
 import { IconArrowDown, IconArrowUp, IconChevron, IconX } from "../../icons";
-import { useT, type TKey } from "../../i18n/shared";
+import { useT, type TKey } from "../../i18n/translation-context";
 import { formatNamespacedModelId } from "../../provider-icons";
 import { subagentSurfaceModes } from "../../subagent-surface";
 import { clampNumberDraft } from "../../clamp-draft";
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/class-names";
 import { Button } from "../ui-v2/button";
 import { iconButton, stepIndicator } from "../shared/classes";
 import { HelpTip } from "../shared/HelpDisclosure";
@@ -306,7 +306,7 @@ export default function SubagentDelegationSection({
                 { value: "", label: t("sub.fallbackAdd") },
                 ...availableModels.filter(modelName => !fallbackSet.has(modelName)).map(modelName => ({ value: modelName, label: modelName })),
               ]} onChange={value => { if (value && !fallbackSet.has(value)) onFallbackChange([...fallback, value]); }} disabled={fallbackBusy} />
-              <div className="ml-auto flex items-center gap-2 text-[13px] text-fg-muted">
+              <div className="flex flex-wrap items-center gap-2 text-[13px] text-fg-muted sm:ml-auto">
                 {/* A wrapping <label> would name the first labelable descendant, the decrement
                     button; tie the label to the input itself instead. */}
                 <label htmlFor="subagent-fallback-poll-ms">{pollLabel}</label>
@@ -324,7 +324,7 @@ export default function SubagentDelegationSection({
                   onIncrement={() => editPoll(clampNumberDraft(pollDraft.text, 1000, 5000, 600000))}
                 />
               </div>
-              <Button size="sm" variant="primary" onClick={onFallbackSave} disabled={fallbackBusy || !validPollMs}>{t("common.save")}</Button>
+              <Button size="sm" variant="primary" className="ml-auto sm:ml-0" onClick={onFallbackSave} disabled={fallbackBusy || !validPollMs}>{t("common.save")}</Button>
             </div>
             {!validPollMs && <div className="text-[12px] text-danger" role="alert">{t("sub.fallbackPollInvalid")}</div>}
           </div>

@@ -229,6 +229,8 @@ history; review the full-scope warning in the lifecycle reference before running
 
 Native Chat also uses `stallTimeoutSec` while waiting for upstream output, with the same local-vs-public default: an unset budget is disabled for a local upstream and 300 s for a public one, and `0` disables it everywhere. Nonempty text, reasoning, refusal, tool updates, and finish frames renew the allowance; keepalive comments, role-only frames, and usage alone do not. Waiting for a slow client to read pauses the allowance. A stall produces `upstream_stall_timeout`: an error frame for streaming clients, or HTTP 502 for non-streaming clients. Cancellation before a terminal result returns a cancellation error instead of a successful partial answer. Buffered Chat results accept both LF and CRLF SSE framing, including multiline data.
 
+When the OpenAI Chat adapter translates a stream to Responses, each upstream SSE comment resets the stall watchdog. This lets a provider send keepalives during long prompt processing. If the stream ends with only comments, the request still fails.
+
 ### Combo selection keepalive
 
 A streaming `POST /v1/responses` request to a combo can wait while the combo chooses a target:

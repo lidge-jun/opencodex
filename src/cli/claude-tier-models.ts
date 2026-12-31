@@ -86,7 +86,7 @@ function defaultsError(error: unknown): unknown {
   if (!(error instanceof RuntimeApiError) || !error.body || typeof error.body !== "object") return error;
   const { code, backupPath } = error.body as { code?: unknown; backupPath?: unknown };
   const message = code === "settings_changed" ? STALE_PREVIEW
-    : code === "settings_unavailable" ? "Claude's settings.json could not be read or updated safely. Check that it is a regular file with valid JSON, then preview again."
+    : code === "settings_unavailable" ? "Claude's settings.json could not be read or updated safely. Check that it is a regular UTF-8 file with valid JSON, then preview again."
     : code === "settings_recovery_required" ? `Apply stopped and automatic restore failed. Check the backup before retrying: ${String(backupPath ?? "path not reported")}`
     : undefined;
   return message ? new RuntimeApiError(message, error.status, error.body) : error;

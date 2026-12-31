@@ -12,7 +12,7 @@ import {
  */
 const LOCK_MAX_AGE_MS = 5 * 60_000;
 
-export interface DesktopRestartLockRecord {
+interface DesktopRestartLockRecord {
   ownerPid: number;
   createdAtMs: number;
   /** The owner's creation identity and scope (src/lib/process-holder.mjs); absent in older records. */
@@ -97,7 +97,7 @@ function writeRecord(path: string, record: DesktopRestartLockRecord): void {
   renameSync(staging, path);
 }
 
-export type DesktopRestartLockAcquisition =
+type DesktopRestartLockAcquisition =
   | { acquired: true; record: DesktopRestartLockRecord }
   | { acquired: false; heldBy: number; reason?: "identity_unavailable" };
 
@@ -232,6 +232,6 @@ export function releaseDesktopRestartLock(io: DesktopRestartLockIo = {}): void {
   }
 }
 
-export function defaultLockPath(): string {
+function defaultLockPath(): string {
   return join(getConfigDir(), "desktop-restart.lock");
 }

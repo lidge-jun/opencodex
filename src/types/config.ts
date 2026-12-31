@@ -11,8 +11,7 @@ import type { OcxComboSpeedTier } from "./combo-speed-tier";
 import type { OcxWebSearchSidecarConfig } from "./web-search-sidecar";
 import type { OcxApiKeyPolicy } from "./api-key-policy";
 import type { OcxAgyDelegationConfig } from "../agy-delegation/types";
-export type { AnthropicAccountPoolConfig, AnthropicModelRoute, OcxAccountPoolRotationStrategy, OcxAccountPoolQuotaWindow } from "./anthropic-account-pool";
-export type { OcxFallbackConfig, OcxFallbackDeviceConfig, OcxFallbackKind, OcxFallbackSwitches } from "./fallback";
+export type { AnthropicModelRoute, OcxAccountPoolRotationStrategy, OcxAccountPoolQuotaWindow } from "./anthropic-account-pool";
 export type { OcxClaudeCodeToolLoadingConfig } from "./claude-tool-loading";
 export type { OcxComboSpeedTier } from "./combo-speed-tier";
 export type { OcxWebSearchSidecarConfig } from "./web-search-sidecar";
@@ -131,7 +130,7 @@ export interface OcxApiKeyEntry extends OcxApiKeyPolicy {
   allowMeteredComboTargets?: boolean;
 }
 
-export interface OcxPendingApiKeyRotation {
+interface OcxPendingApiKeyRotation {
   id: string;
   key: string;
   createdAt: string;
@@ -199,7 +198,7 @@ export interface OcxRemoteGuiConfig {
 export type OcxConnectedClientId = import("../clients/client-ids").RouteClientId;
 
 /** Redaction policy for management and CLI projections. */
-export interface OcxPrivacyConfig {
+interface OcxPrivacyConfig {
   /** Mask stored account emails before they leave the proxy. */
   maskEmails?: boolean;
 }
@@ -988,7 +987,7 @@ export interface OcxAdvisorConfig {
  * thread affinity, stays visible on the account surface, and remains reachable by explicit account
  * selection.
  */
-export interface OcxCodexPoolConfig {
+interface OcxCodexPoolConfig {
   /** Prefer accounts not at their included usage limit before spending credits. Defaults off. */
   creditsLast?: boolean;
   /** Start idle Codex windows when the pool is initialized. */
@@ -1021,7 +1020,7 @@ export interface CodexLowQuotaProtectionConfig {
 }
 
 /** Quota-reset notification settings. */
-export interface OcxQuotaResetNotifyConfig {
+interface OcxQuotaResetNotifyConfig {
   /** Master switch. Default false — nothing detects, nothing polls, nothing fires. */
   enabled?: boolean;
   /** Which reset kinds to deliver. Default: both. */
@@ -1045,7 +1044,7 @@ export interface OcxQuotaResetNotifyConfig {
 }
 
 /** Periodic model-catalog auto-refresh settings. */
-export interface OcxCatalogAutoRefreshConfig {
+interface OcxCatalogAutoRefreshConfig {
   /** Master switch. Default true; false leaves the timer dormant with no upstream calls. */
   enabled?: boolean;
   /** Minutes between refresh ticks. */

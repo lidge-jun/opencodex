@@ -49,7 +49,7 @@ type OpenCustomCall = {
   freeformReader?: ProgressiveFreeformInputReader;
 };
 
-export class RoutedCustomToolProgressError extends Error {
+class RoutedCustomToolProgressError extends Error {
   constructor() {
     super("routed custom tool progress disagreed with authoritative completion");
     this.name = "RoutedCustomToolProgressError";

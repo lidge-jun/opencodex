@@ -3,20 +3,12 @@ import { randomUUID } from "node:crypto";
 import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import {
-  REMOTE_WORKSPACE_TOOL_NAMESPACE,
-  EncryptedRemoteWorkspaceExecutorEndpoint,
-  EncryptedRemoteWorkspaceTransport,
-  RemoteControlClientHandshake,
-  RemoteWorkspaceCoordinator,
-  RemoteWorkspaceExecutor,
-  acceptRemoteControlClientHello,
-  generateRemoteControlIdentityKeyPair,
-  remoteWorkspaceThreadStartParams,
-  startRemoteWorkspaceToolBridge,
-  type RemoteWorkspaceTransport,
-  type RemoteWorkspaceCommandRunner,
-} from "../../src/remote-control";
+import { REMOTE_WORKSPACE_TOOL_NAMESPACE } from "../../src/remote-control/workspace-tools";
+import { EncryptedRemoteWorkspaceExecutorEndpoint, EncryptedRemoteWorkspaceTransport } from "../../src/remote-control/workspace-rpc";
+import { RemoteControlClientHandshake, acceptRemoteControlClientHello, generateRemoteControlIdentityKeyPair } from "../../src/remote-control/crypto";
+import { RemoteWorkspaceCoordinator, remoteWorkspaceThreadStartParams, type RemoteWorkspaceTransport } from "../../src/remote-control/workspace-coordinator";
+import { RemoteWorkspaceExecutor, type RemoteWorkspaceCommandRunner } from "../../src/remote-control/workspace-executor";
+import { startRemoteWorkspaceToolBridge } from "../../src/remote-control/workspace-tool-bridge";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
 interface JsonMessage {

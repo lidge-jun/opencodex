@@ -1,8 +1,3 @@
-/**
- * Passthrough response header filtering.
- *
- * relay.ts re-exports these names. Callers keep importing them from relay.ts.
- */
 import { knownModelIdentity } from "../lib/model-identity";
 import { ESTIMATED_USAGE_HEADER } from "./responses/estimated-usage";
 
@@ -12,7 +7,7 @@ import { ESTIMATED_USAGE_HEADER } from "./responses/estimated-usage";
  * body makes the caller (Codex) double-decode / truncate → "stream error" on every gpt passthrough.
  * Drop encoding + hop-by-hop headers; relay everything else (content-type, etc.) verbatim.
  */
-export const CODEX_SAFETY_BUFFERING_HEADERS = [
+const CODEX_SAFETY_BUFFERING_HEADERS = [
   "x-codex-safety-buffering-enabled",
   "x-codex-safety-buffering-faster-model",
 ] as const;
@@ -51,7 +46,7 @@ export function codexSafetyBufferingFilterOptions(
 }
 
 /** Model ids a passthrough route knows, for the relayed model headers. */
-export interface PassthroughHeaderOptions extends CodexSafetyBufferingFilterOptions {
+interface PassthroughHeaderOptions extends CodexSafetyBufferingFilterOptions {
   knownModels?: readonly string[];
   provider?: string;
 }

@@ -1,10 +1,10 @@
 import { HugeiconsIcon } from "@hugeicons/react";
 import { Calendar03Icon } from "@hugeicons/core-free-icons";
 import type { ReactNode } from "react";
-import type { Locale, TFn } from "../../i18n/shared";
+import type { Locale, TFn } from "../../i18n/translation-context";
 import { IconChevron } from "../../icons";
 import { Button } from "@/components/ui-v2/button";
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/class-names";
 import type { UsageRangeError, UsageTimeWindow } from "../../usage-time-range";
 import type { Range } from "./usage-model";
 

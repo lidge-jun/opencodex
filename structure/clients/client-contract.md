@@ -60,6 +60,6 @@ refusals have one implementation.
 
 ## Verification
 
-`tests/cli/cli-client-command.test.ts` runs the dashboard's API functions and `ocx client` against one recorder and compares
+tests/cli/cli-client-command.test.ts runs the dashboard's API functions and `ocx client` against one recorder and compares
 requests and results. It also covers the exit codes, a Child, and recovery and Hermes profiles against the real routes.
-`tests/integrations/client-contract.test.ts` holds the rosters to the server's.
+tests/integrations/client-contract.test.ts holds the rosters to the server's.

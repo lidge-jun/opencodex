@@ -69,7 +69,7 @@ try {
   [Console]::WriteLine('present ' + [Convert]::ToBase64String($utf8.GetBytes($xml)))
 } catch { [Console]::WriteLine('unknown') }`;
 
-export interface WindowsStopCommandResult {
+interface WindowsStopCommandResult {
   status: number | null;
   /** Captured from the spawned process handle. Bun's child exit status can contain only the low byte. */
   windowsExitCode?: number;
@@ -78,7 +78,7 @@ export interface WindowsStopCommandResult {
   timedOut: boolean;
 }
 
-export interface WindowsStopCommandControl {
+interface WindowsStopCommandControl {
   remainingMs?: () => number;
   signal?: AbortSignal;
   /** Approval was dispatched; a cap cannot assume no mutation before the helper answers. */
@@ -311,7 +311,7 @@ export interface WindowsCheckedStopLiveOptions {
  * manager path uses (`windowsWinswServiceInfo` + `commandLineHasPathToken`). Unreadable is
  * unknown; a foreign executable is `nonexistent`, which keeps Part A from stopping it.
  */
-export function classifyWinswOwnership(
+function classifyWinswOwnership(
   qc: WindowsStopCommandResult | null,
   winswExe: string = winswExePath(),
 ): WinswStatus | "foreign" {
@@ -322,7 +322,7 @@ export function classifyWinswOwnership(
 }
 
 /** The identity-checked proxy child, or null. */
-export function windowsStopChildPid(): number | null {
+function windowsStopChildPid(): number | null {
   try {
     const pid = readPid();
     return pid !== null && verifyPidIdentity(pid) === pid ? pid : null;
@@ -484,12 +484,12 @@ export function windowsCheckedStopLiveDeps(options: WindowsCheckedStopLiveOption
   };
 }
 
-export type WindowsStopPortScan = (port: number, timeoutMs: number) => ListenPidScan | Promise<ListenPidScan>;
+type WindowsStopPortScan = (port: number, timeoutMs: number) => ListenPidScan | Promise<ListenPidScan>;
 
 const WINDOWS_STOP_SCAN_MAX_BUFFER = 4 * 1024 * 1024;
 
 /** The production listener scan: netstat -ano through execFile with the caller's timeout. */
-export function scanWindowsStopListenPids(port: number, timeoutMs: number): Promise<ListenPidScan> {
+function scanWindowsStopListenPids(port: number, timeoutMs: number): Promise<ListenPidScan> {
   const whole = wholeTimeoutMs(timeoutMs);
   if (whole === null) return Promise.resolve({ ok: false, error: "no positive timeout to sample with" });
   let netstat: string;

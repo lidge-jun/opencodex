@@ -11,7 +11,7 @@
 import { createHash, createHmac } from "node:crypto";
 import { isSshAlias } from "./ssh-argv";
 
-export type RouteTrustCheck = { ok: true; line: string } | { ok: false; code: "pin_mismatch" | "trust_file_unexpected" };
+type RouteTrustCheck = { ok: true; line: string } | { ok: false; code: "pin_mismatch" | "trust_file_unexpected" };
 
 const KEY_TYPE = /^[a-z0-9][a-z0-9@.-]{0,63}$/;
 const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
@@ -45,7 +45,7 @@ function meaningful(line: string): boolean {
  * or malformed hashed field fails the whole file; a well-formed hashed line for another name is
  * another host's line.
  */
-export function aliasTrustLine(text: string, alias: string): RouteTrustCheck {
+function aliasTrustLine(text: string, alias: string): RouteTrustCheck {
   const lines = text.split(/\r?\n/).filter(meaningful);
   for (const line of lines) {
     const [host, type, key] = line.trim().split(/\s+/);

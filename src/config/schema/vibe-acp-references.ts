@@ -1,14 +1,11 @@
 import {
-  agyAcpProviderFieldIssues, agyAcpUnattendedTargetIssues, localAcpComboIssues, localAcpUnattendedTargetIssues,
+  agyAcpUnattendedTargetIssues, localAcpComboIssues, localAcpUnattendedTargetIssues,
   type AgyAcpConfigIssue, type ConfigLike,
 } from "./agy-acp-references";
-import {
-  codexAppServerProviderFieldIssues,
-  codexAppServerUnattendedTargetIssues,
-} from "./codex-app-server-references";
+import { codexAppServerUnattendedTargetIssues } from "./codex-app-server-references";
 
-export const VIBE_ACP_PROVIDER_ID = "mistral-vibe-acp";
-export const VIBE_ACP_ADAPTER = "vibe-acp";
+const VIBE_ACP_PROVIDER_ID = "mistral-vibe-acp";
+const VIBE_ACP_ADAPTER = "vibe-acp";
 export const VIBE_ACP_SIGN_IN = "Mistral Vibe (ACP) uses Vibe's own sign-in: run `vibe` once on the proxy host. OpenCodex stores no API key for it.";
 
 const LABEL = "Mistral Vibe (ACP)";
@@ -57,10 +54,4 @@ export function vibeAcpConfigIssues(config: ConfigLike): AgyAcpConfigIssue[] {
 export function localAcpProvidersUnattendedTargetIssues(config: ConfigLike): AgyAcpConfigIssue[] {
   return agyAcpUnattendedTargetIssues(config)
     .concat(vibeAcpUnattendedTargetIssues(config), codexAppServerUnattendedTargetIssues(config));
-}
-
-/** Provider-field issues for local CLI/ACP providers. */
-export function localAcpProvidersFieldIssues(config: ConfigLike): AgyAcpConfigIssue[] {
-  return agyAcpProviderFieldIssues(config)
-    .concat(vibeAcpProviderFieldIssues(config), codexAppServerProviderFieldIssues(config));
 }

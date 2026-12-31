@@ -5,7 +5,7 @@ import { markDisplayOnlyQuota, type ProviderQuota, type ProviderQuotaWindow } fr
 import { remainingPercentFromUsed } from "../../providers/quota-unified/types";
 import type { CodexAppServerProfileAuthKind } from "./profiles";
 
-export type CodexAppServerUsageStatus = "ok" | "needs_login" | "unavailable";
+type CodexAppServerUsageStatus = "ok" | "needs_login" | "unavailable";
 
 export type CodexAppServerUsageFailureCode =
   | "needs_login"
@@ -16,14 +16,14 @@ export type CodexAppServerUsageFailureCode =
   | "protocol_error"
   | "unavailable";
 
-export interface CodexAppServerQuotaWindow {
+interface CodexAppServerQuotaWindow {
   readonly usedPercent: number;
   readonly remainingPercent: number;
   readonly resetAt?: number;
   readonly windowDurationMins?: number;
 }
 
-export interface CodexAppServerCredits {
+interface CodexAppServerCredits {
   readonly hasCredits: boolean;
   readonly unlimited: boolean;
   readonly balance?: number | null;
@@ -61,7 +61,7 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /** Parse one `RateLimitWindow` fail-closed: preserves 0%, rejects null/NaN/out-of-range percents. */
-export function parseRateLimitWindow(raw: unknown): CodexAppServerQuotaWindow | undefined {
+function parseRateLimitWindow(raw: unknown): CodexAppServerQuotaWindow | undefined {
   if (!isRecord(raw)) return undefined;
   const used = raw.usedPercent ?? raw.used_percent;
   if (typeof used !== "number" || !Number.isFinite(used) || used < 0 || used > 100) return undefined;

@@ -29,12 +29,12 @@ import { captureLinuxRuntime, captureMacRuntime, debSystemDeps, linuxProcessImag
 import { parseStrictSemver } from "../lib/strict-semver";
 import type { DesktopChannel } from "./channel";
 
-export const HEADLESS_USAGE = "Usage: ocx update --desktop [--check] [--json] [--tag <latest|preview>] [--version <version>]";
+const HEADLESS_USAGE = "Usage: ocx update --desktop [--check] [--json] [--tag <latest|preview>] [--version <version>]";
 /**
  * The deadline handed to the bound restart request. A connected client refuses to ask for a
  * restart it could not finish (and roll back) inside this window, so it must cover that budget.
  */
-export const RESTART_REQUEST_WINDOW_MS = CLIENT_RESTART_REQUEST_MIN_REMAINING_MS + 5_000;
+const RESTART_REQUEST_WINDOW_MS = CLIENT_RESTART_REQUEST_MIN_REMAINING_MS + 5_000;
 const SERVICE_RESTART_TIMEOUT_MS = 150_000;
 const VERSION_PROBE_TIMEOUT_MS = 20_000;
 

@@ -29,7 +29,7 @@ const DEFERRAL_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
  * as not current. A matching version suppresses for that whole version, but
  * only when the version is real — a "?" record must not stick forever.
  */
-export function isDeferralCurrent(record: string | null, version: string, now: number): boolean {
+function isDeferralCurrent(record: string | null, version: string, now: number): boolean {
   if (!record) return false;
   const m = /^(\S+)\s+(\S+)\s*$/.exec(record.trim());
   if (!m) return false;

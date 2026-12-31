@@ -6,7 +6,7 @@ import {
   type JevSessionPinConfig,
 } from "../../../src/combos/jev-session-pin-config";
 import { JEV_DECISION_ISSUE_LABEL_KEYS, jevDecisionServiceOptions } from "../combo-workspace-data";
-import { type TKey, useT } from "../i18n/shared";
+import { type TKey, useT } from "../i18n/translation-context";
 import {
   JEV_BACKEND_LABEL_KEYS,
   JEV_DECISION_TIMEOUT_DEFAULT_MS,

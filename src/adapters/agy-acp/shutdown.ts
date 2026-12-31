@@ -6,7 +6,7 @@
  */
 import { createChildShutdownHooks, createOwnedProcessShutdownRegistry, type OwnedProcessShutdownRegistry } from "../../runtime/owned-processes";
 
-export type AgyProcessRegistry = Pick<OwnedProcessShutdownRegistry, "track" | "killAll">;
+type AgyProcessRegistry = Pick<OwnedProcessShutdownRegistry, "track" | "killAll">;
 
 export function createAgyProcessRegistry(kill: (pid: number) => void): AgyProcessRegistry {
   return createOwnedProcessShutdownRegistry(kill);

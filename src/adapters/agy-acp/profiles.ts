@@ -1,9 +1,10 @@
-import { lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { createHash, randomUUID } from "node:crypto";
+import { lstatSync, readFileSync, readdirSync, renameSync, rmSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { withConfigMutationLockSync } from "../../config/mutation-lock";
 import { getConfigDir } from "../../config/paths";
+import { writePrivateFileAtomic } from "../acp-core/profiles";
 export { validProfileName } from "./profile-name";
 import { validProfileName } from "./profile-name";
 import { parseAgyVersion, versionAtLeast } from "./binary";
@@ -203,15 +204,7 @@ export function removeProfile(name: string, config: string, root: string): void 
 }
 
 function writeSelected(name: string, config: string): void {
-  mkdirSync(config, { recursive: true, mode: 0o700 });
-  const file = join(config, selectedFile);
-  const temporary = file + "." + randomUUID();
-  try {
-    writeFileSync(temporary, name + "\n", { mode: 0o600, flag: "wx" });
-    renameSync(temporary, file);
-  } finally {
-    rmSync(temporary, { force: true });
-  }
+  writePrivateFileAtomic(config, selectedFile, `${name}\n`);
 }
 
 /** Launch options of the selected account, for discovery. Turns choose their account in ./pool.ts. */

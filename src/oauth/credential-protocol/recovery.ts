@@ -127,6 +127,8 @@ function settleUnverified(record: CredentialRecord, stores: CredentialStores, ho
   if (!kept) retireCredentialGrant(record.baseGrant, null, home);
   const rows = stores.rows(record.issuer, credentialRecordStores(record));
   if (rows.some(row => row.grant === record.baseGrant) || inspect(record, rows).some(unsaved)) return "held";
+  // As for a checked token: an entry that cannot be read now may still wait for it.
+  if (stores.hides?.(record.issuer, record.baseGrant, record.targets)) return "held";
   deleteCredentialRecord(record.baseGrant, home);
   return "settled";
 }
@@ -209,8 +211,7 @@ export async function settleCredentialRecord(
       replaceCredentialRecord(wider, home);
       return late.some(mayWrite) ? await settleCredentialRecord(wider, stores, home) : "held";
     }
-    // Only a login that nothing proves to be the same account still has the token, and no login has the new one. The
-    // record is its only place, so it stays until that login is gone.
+    // Only a login that nothing proves to be the same account has the token, so its record stays until that login is gone.
     if (next !== null && !rows.some(row => row.grant === next) && !isCredentialGrantRetired(next, home)) return "held";
   }
   const behind = record.targets.filter(target => rows.some(row => standsBehind({ ...record, targets: [target] }, row)));
@@ -269,6 +270,7 @@ async function recoverOnce(stores: CredentialStores, home: string, issuer: strin
         const rows = stores.rows(listed.record.issuer, credentialRecordStores(listed.record)).filter(row => row.grant === grant
           || listed.record.targets.some(target => target.store === row.store && target.provider === row.provider && target.account === row.account));
         legacy = await stores.lockLegacy?.(listed.record.issuer, rows, grant, { waitMs: 0 });
+        legacy?.settle();
         const read = readCredentialRecord(grant, home);
         if (read.kind === "absent") continue;
         if (read.kind === "blocked") { summary.blocked += 1; continue; }

@@ -26,9 +26,7 @@ export function grokEffortFields(efforts: string[], configuredDefault?: string) 
  * when NO OpenAI-family type (`chat_completions`/`responses`/`openai_chat`/`openai_responses`)
  * is present. Keep at least one OpenAI-family entry; a unit test guards this.
  */
-export const OPENCODEX_MODEL_API_TYPES: readonly string[] = Object.freeze(["chat_completions", "responses", "anthropic_messages"]);
-
-export const OPENAI_FAMILY_API_TYPES: ReadonlySet<string> = new Set(["chat_completions", "responses", "openai_chat", "openai_responses"]);
+const OPENCODEX_MODEL_API_TYPES: readonly string[] = Object.freeze(["chat_completions", "responses", "anthropic_messages"]);
 
 const CURSOR_EFFORT_FAMILIES: ReadonlyArray<{ test: RegExp; ladder: readonly string[] }> = [
   { test: /^gpt-5[.-]6-(?:luna|sol|terra)$/u, ladder: ["low", "medium", "high", "xhigh"] },
@@ -52,7 +50,7 @@ export function cursorEffortFamily(modelId: string): string[] | null {
   return null;
 }
 
-export interface CursorEffortPrediction {
+interface CursorEffortPrediction {
   ladder: string[] | null;
   source: "bundle" | "static";
   /** Bundle family id when one matched (e.g. "anthropic-opus-5"); null otherwise. */
@@ -60,7 +58,7 @@ export interface CursorEffortPrediction {
   outputCap?: number;
 }
 
-export function normalizeCursorPickerId(modelId: string): string {
+function normalizeCursorPickerId(modelId: string): string {
   let id = modelId.trim().toLowerCase();
   const slash = id.lastIndexOf("/");
   if (slash !== -1) id = id.slice(slash + 1);
@@ -103,7 +101,7 @@ export function predictCursorEffort(
   return { ladder: gated, source: "static", family: null };
 }
 
-export interface ModelCapabilityInput {
+interface ModelCapabilityInput {
   supportsReasoning?: boolean;
   supportsThinkingToggle?: boolean;
   supportsReasoningEffort?: boolean;
@@ -115,7 +113,7 @@ export interface ModelCapabilityInput {
   inputModalities?: readonly string[];
 }
 
-export interface ModelCapabilityFields {
+interface ModelCapabilityFields {
   api_types: readonly string[];
   capabilities: {
     context_length?: number;

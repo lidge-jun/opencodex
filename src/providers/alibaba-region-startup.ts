@@ -4,7 +4,7 @@ import { backupConfigBeforeAlibabaRegionMigration } from "./alibaba-region-backu
 import { projectAlibabaRegionMigration } from "./alibaba-region-migration";
 import type { OcxConfig } from "../types";
 
-export interface AlibabaRegionStartupDeps {
+interface AlibabaRegionStartupDeps {
   project: typeof projectAlibabaRegionMigration;
   backup: () => void;
   save: (config: OcxConfig) => void;

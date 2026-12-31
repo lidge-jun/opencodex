@@ -1,4 +1,4 @@
-export interface ResponseSendReading {
+interface ResponseSendReading {
   inputTokens?: number;
   outputTokens?: number;
 }

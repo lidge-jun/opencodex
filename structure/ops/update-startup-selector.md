@@ -115,10 +115,10 @@ recognized. `ocx service repair` adds the call, because the rendered definition 
 
 ## Coverage
 
-`tests/update/update-selector.test.ts` covers each decision, a full disk and the lock.
-`tests/update/update-selector-landed.test.ts` kills the real updater at every write, sync and rename of a swap and of a
+tests/update/update-selector.test.ts covers each decision, a full disk and the lock.
+tests/update/update-selector-landed.test.ts kills the real updater at every write, sync and rename of a swap and of a
 rollback, lets the selector go on, and reads each record with the updater's own modules.
-`tests/service/service-startup-selector.test.ts` and `tests/windows/windows-wrapper-selector.test.ts` cover the three
+tests/service/service-startup-selector.test.ts and tests/windows/windows-wrapper-selector.test.ts cover the three
 service definitions and run their launch lines.
-`tests/update/update-selector-process.test.ts` runs a copy outside the repository under Node and Bun, kills it at every
+tests/update/update-selector-process.test.ts runs a copy outside the repository under Node and Bun, kills it at every
 write, sync and rename, and runs the generated shell line.

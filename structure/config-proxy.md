@@ -26,7 +26,7 @@ exclusive `--socks5-off`. The start owner persists only an explicitly requested
 change; the off flag refuses to erase a non-SOCKS proxy. Bare `host:port` values pass the
 same URL check as `socks5://` values before they are saved. Invalid-address errors
 never echo user-supplied credentials, and status messages redact proxy URLs.
-The parser regression cases live in `tests/cli/start-args.test.ts`.
+The parser regression cases live in tests/cli/start-args.test.ts.
 The config CLI masks credential-bearing `proxy` URLs in show, get, and mutation output:
 userinfo is stripped while host and port stay visible, `direct` and credential-less values
 print unchanged, and a non-URL value that is not `direct` is masked whole. `config export`
@@ -60,4 +60,4 @@ loopback, only addresses are appended, never an automatic bare `localhost` suffi
 Inherited SOCKS routes keep their existing uppercase bypass semantics and do
 not receive macOS exceptions. The diagnostic reports a category, never raw
 settings or credential-bearing URLs. Regression cases live in
-`tests/server/proxy-env-macos.test.ts`.
+tests/server/proxy-env-macos.test.ts.

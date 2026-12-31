@@ -1,4 +1,4 @@
-import { parseKiroDeviceView, type KiroDeviceView } from "./kiro-device-login-helpers";
+import { parseKiroDeviceView, type KiroDeviceView } from "./kiro-device-authorization";
 import { isApiTargetCaptureCurrent, targetFetch, type ApiTargetCapture } from "./api";
 
 export type KiroFinalOutcome = "added" | "ended" | "failed";

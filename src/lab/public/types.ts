@@ -98,7 +98,7 @@ export interface PublicPublisherV1 {
   publicKey: string;
 }
 
-export interface PublicBundleSignatureV1 {
+interface PublicBundleSignatureV1 {
   algorithm: "ed25519";
   signedDigest: string;
   signature: string;

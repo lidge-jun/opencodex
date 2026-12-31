@@ -957,7 +957,7 @@ describe("passive management reads (#6959)", () => {
   });
 
   test("discover no models, so a pending provider stays pending", async () => {
-    const { fetchAllModels } = await import("../../src/server/management/shared");
+    const { fetchAllModels } = await import("../../src/server/management/model-discovery");
     const { getConfigPath, loadConfig } = await import("../../src/config");
     const { runPassiveRead } = await import("../../src/lib/passive-read");
     const before = readFileSync(getConfigPath(), "utf8");

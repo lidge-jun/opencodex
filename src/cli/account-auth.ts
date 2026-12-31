@@ -171,7 +171,7 @@ export function writeLoginInstructions(lines: readonly string[]): void {
  * Extends the shared notice rather than repeating it: only the second line is specific to this
  * flow, and the first is the sentence every other login prints for the same failure.
  */
-export const BROWSER_LAUNCH_FAILED_HINT =
+const BROWSER_LAUNCH_FAILED_HINT =
   BROWSER_LAUNCH_FAILED_NOTICE
   + "\n   If nothing on this machine can reach http://localhost:1455, rerun with --device instead.";
 
@@ -192,7 +192,7 @@ const DEVICE_OPT_IN_PROVIDERS = new Set(["xai"]);
  * keeps the value readable in a pasted report and leaves the layout below intact, because a
  * newline inside a field is escaped rather than allowed to add a line.
  */
-export function formatKiroDeviceInstructions(start: { verificationUriComplete?: string; verificationUri?: string; userCode?: string; flowId?: string }): string {
+function formatKiroDeviceInstructions(start: { verificationUriComplete?: string; verificationUri?: string; userCode?: string; flowId?: string }): string {
   return [
     terminalSafeText(start.verificationUriComplete ?? start.verificationUri ?? ""),
     start.userCode ? `User code: ${terminalSafeText(start.userCode)}` : "",
@@ -570,5 +570,3 @@ export async function handleAccountAuthCommand(sub: string, argv: string[], deps
   if (!action) return null;
   return runAccountAction(sub, argv, action, runCliAction);
 }
-
-export const ACCOUNT_AUTH_USAGE = USAGE;

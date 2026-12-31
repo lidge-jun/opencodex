@@ -5,7 +5,6 @@ export const shell: Record<keyof typeof source, string> = {
   "hardLockBanner.short": "5 saat",
   "hardLockBanner.weekly": "Haftalık",
   "hardLockBanner.monthly": "Aylık",
-  "hardLockBanner.reading": "{window} %{percent} / sınır %{threshold}, {reset}",
   "hardLockBanner.reset": "{time} saatinde sıfırlanır",
   "hardLockBanner.unknownReset": "sıfırlanma zamanı bilinmiyor",
   "hardLockBanner.unlock": "Bu dönemi %100’e kadar kullan",

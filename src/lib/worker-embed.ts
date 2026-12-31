@@ -1,6 +1,6 @@
 import { WORKER_BUNDLES } from "../generated/worker-bundles.gen";
 
-export function spawnWorker(devUrl: string, key: string): Worker {
+export function spawnWorker(devUrl: string | (() => string), key: string): Worker {
   const src = WORKER_BUNDLES[key];
   if (src) {
     const blobUrl = URL.createObjectURL(new Blob([src], { type: "text/javascript" }));
@@ -16,5 +16,6 @@ export function spawnWorker(devUrl: string, key: string): Worker {
     worker.addEventListener("close", () => URL.revokeObjectURL(blobUrl));
     return worker;
   }
-  return new Worker(devUrl);
+  // A nested worker may have a Blob base URL, which cannot resolve a relative path.
+  return new Worker(typeof devUrl === "function" ? devUrl() : devUrl);
 }

@@ -206,7 +206,7 @@ function failureHoldDeadline(failure: { retryAfter?: string; resetAt?: readonly 
   return deadlines.length > 0 ? Math.min(Math.max(...deadlines), now + MAX_RECEIPT_HOLD_MS) : undefined;
 }
 
-export type JevSubscriptionFallbackPair = Pair;
+type JevSubscriptionFallbackPair = Pair;
 function anthropicAccountQuotaHold(
   routing: ReturnType<typeof anthropicRoutingFor>,
   accountId: string,

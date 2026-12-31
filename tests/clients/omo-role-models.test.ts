@@ -112,6 +112,16 @@ describe("omo role models", () => {
     expect(readOmoRoleModels(path)).toEqual({ state: "invalid" });
   });
 
+  test("a file that is not UTF-8 is invalid and left byte for byte", () => {
+    const path = file("");
+    // "한글" in the Korean code page.
+    const bytes = Buffer.concat([Buffer.from('{ "note": "'), Buffer.from([0xc7, 0xd1, 0xb1, 0xdb]), Buffer.from('", "[codex]": {} }\n')]);
+    writeFileSync(path, bytes);
+    expect(writeOmoRoleModel("explorer", "m", path)).toBe("invalid");
+    expect(readOmoRoleModels(path)).toEqual({ state: "invalid" });
+    expect(readFileSync(path).equals(bytes)).toBe(true);
+  });
+
   test("a single BOM is accepted and retained when writing", () => {
     const path = file('\ufeff{ "other": "keep", "[codex]": {} }\n');
     expect(writeOmoRoleModel("explorer", "m", path)).toBe("written");

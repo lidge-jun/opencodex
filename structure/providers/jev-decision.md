@@ -63,7 +63,7 @@ scopes the recursion rules, and a disabled, model-less or non-System-One row is 
 `src/server/management/decision-discovery.ts` (identifying candidate models including Apple Silicon `"laya"` models).
 Persisted decisions carry an optional `backend`, and the usage aggregate reports per-backend counts and latency with older rows as `unknown`.
 The bounded decision response selects SSE through the [internal media-type contract](../transports/inventory.md#internal-response-media-types), so valid header casing and parameters preserve the chosen route.
-`tests/server/server-jev-model-decision-e2e.test.ts` also verifies that other media types whose names or parameters contain the SSE token stay on the JSON path.
+tests/server/server-jev-model-decision-e2e.test.ts also verifies that other media types whose names or parameters contain the SSE token stay on the JSON path.
 
 `src/combos/jev.ts` extracts bounded user-task, previous-assistant, and latest-tool-output text plus
 the tool name and boolean signals; raw image data, tool arguments, encrypted reasoning, headers, and
@@ -120,8 +120,8 @@ invalid answers retain their existing gates. Each failed exchange also carries a
 for an unusable or missing row, `authorization` for a destination denial, `preparation` for a local question
 refusal or over-cap request, `answer` for an oversized, malformed or rejected remote answer, and `transport` for
 redirects, HTTP failures, timeouts, and network errors. Public decision gates are unchanged.
-`tests/routing/jev-service-exchange.test.ts` exercises this seam independently of route questions and pins the
-classification; `tests/routing/jev-typesafe-golden.test.ts` keeps the unchanged route bytes authoritative.
+tests/routing/jev-service-exchange.test.ts exercises this seam independently of route questions and pins the
+classification; tests/routing/jev-typesafe-golden.test.ts keeps the unchanged route bytes authoritative.
 Missing credentials or safe state, transport failures, and invalid answers fail open to the first eligible
 target; no response can escape the configured choice map.
 The direct TypeSafe and System One decision destinations are checked against the parent API key's resolved
@@ -133,8 +133,8 @@ Primary endpoint/model-contract evidence and verification:
 Verification date: 2026-10-25. The [official Vercel OpenAI-compatible Decisions reference](https://vercel.com/docs/ai-gateway/sdks-and-apis/openai-decisions)
 (checked 2026-10-25) specifies the `/v1/decisions` contract, string input, named array questions/answers, and the value/probability schema.
 The upstream API supports a choice range of 1..255; OpenCodex enforces a 2-choice minimum as local routing policy since routing requires
-at least two distinct targets. Continuous CI verification exercises hermetic local fixtures in `tests/routing/jev-decision.test.ts` and
-`tests/routing/jev-service-exchange.test.ts` (covering `/decisions` endpoint rewriting, context projection, 2..255 option bounds,
+at least two distinct targets. Continuous CI verification exercises hermetic local fixtures in tests/routing/jev-decision.test.ts and
+tests/routing/jev-service-exchange.test.ts (covering `/decisions` endpoint rewriting, context projection, 2..255 option bounds,
 array/object answers, and duplicate-probability refusal) without live vendor network calls.
 
 ## Loaded advisory quota
@@ -243,7 +243,7 @@ change or an Auto toggle restarts the owner if demand remains. Activation replay
 loads saved history only for Auto. Live windows need fresh publications. Evidence observed while inactive is not retained, so it starts
 accumulating at activation. With no retained main credential the native-main row is known-unusable, as
 before. A retained credential counts only for the root whose identity/credential observation claimed
-it; for any other root the row is unknown, and its writers stale, until the next owned observation. `tests/routing/jev-quota-core-boundary.test.ts` keeps the snapshot and activation
+it; for any other root the row is unknown, and its writers stale, until the next owned observation. tests/routing/jev-quota-core-boundary.test.ts keeps the snapshot and activation
 module off the static graph of the stores, router, lifecycle, Responses core and config.
 
 `src/providers/quota-decision-snapshot.ts` stores only bounded scalar windows and secret-free
@@ -314,9 +314,9 @@ Off payload bytes remain unchanged. Outbound quota omits ids/fingerprints; the o
 `quota` telemetry is only closed tier counts (total at most 64) and selected tier, normalized by
 `src/usage/jev-stats.ts`. It contains no windows, percentages, resets or account identity.
 Hard eligibility, veto, cooldown and serving-account selection remain separate and unchanged.
-Only the primary `anthropic` pool is published; `anthropic2` publishes no roster or windows, so its targets stay unknown (`tests/routing/jev-quota-anthropic2.test.ts`).
-Coverage: `tests/routing/jev-quota-signals.test.ts`, `jev-quota-config.test.ts` and
-`jev-quota-publication.test.ts`, `tests/routing/jev-quota-codex-reset.test.ts` and `tests/server/server-jev-model-quota-budget.test.ts`.
+Only the primary `anthropic` pool is published; `anthropic2` publishes no roster or windows, so its targets stay unknown (tests/routing/jev-quota-anthropic2.test.ts).
+Coverage: tests/routing/jev-quota-signals.test.ts, `jev-quota-config.test.ts` and
+`jev-quota-publication.test.ts`, tests/routing/jev-quota-codex-reset.test.ts and tests/server/server-jev-model-quota-budget.test.ts.
 
 The optional `targets[].modelProfile` note is validated at the Combo management input
 boundary to a non-empty string of at most 512 characters; tab, line feed and carriage
@@ -357,25 +357,25 @@ and its supported effort, recording that actual fallback. No remaining choice re
 without sending; the completed decision keeps its reported usage and zero model attempts. A previously
 applicable choice is marked invalid; existing failure gates remain. The selected pick retains the reservation through ordinary failover and
 conditional success settlement under the [Combo cooldown contract](../runtime.md#scoped-provider-quota-for-combo-selection).
-`tests/server/server-combo-cooldown-fallback.test.ts` covers an all-cooled JEV choice, its fallback and concurrent reservation invalidation.
+tests/server/server-combo-cooldown-fallback.test.ts covers an all-cooled JEV choice, its fallback and concurrent reservation invalidation.
 With `jevEffortMode: "decide"` (the default) the validated effort shapes the first Responses child or the separate opt-in native Chat body in
 `src/server/responses/core-combo-native.ts`; both remove caller `service_tier` and conflicting effort controls.
 Explicit null strips effort using a non-force path, even when the Combo has a forced default; the ordinary
 force-default invariant is unchanged. With the opt-in `"client"` the decision still owns target selection, but neither lane applies its effort: the
 ordinary Combo policy resolves effort (including a nested-only caller `reasoning.effort`) and applies any [per-target speed restrictions](../transports/responses-combo-boundaries.md#per-target-speed) to the caller's `service_tier`. The requested-effort label records no JEV transition.
-Provider pins, caps and wire normalization still run afterward in both modes. `tests/responses/jev-initial-effort-wire.test.ts` pins both modes on both lanes
-and `tests/routing/jev-quota-config.test.ts` pins that an update omitting `jevEffortMode` preserves it.
+Provider pins, caps and wire normalization still run afterward in both modes. tests/responses/jev-initial-effort-wire.test.ts pins both modes on both lanes
+and tests/routing/jev-quota-config.test.ts pins that an update omitting `jevEffortMode` preserves it.
 A `decide` JEV Combo advertises an empty reasoning effort ladder in the Codex catalog. In
 `client` mode, it advertises the ordinary Combo intersection. `deriveComboCatalogModel` in
 `src/codex/catalog/aggregation.ts` owns this projection, and
-`tests/codex-integration/codex-catalog-jev-effort.test.ts` checks the emitted rows.
+tests/codex-integration/codex-catalog-jev-effort.test.ts checks the emitted rows.
 A tool-loop continuation sends no decision request ([Combo tool-loop continuation](../transports/native-reasoning-retention.md#combo-tool-loop-continuation)), so under `decide` it keeps the turn's effort: `src/server/responses/combo-session-recall.ts` stores the applied effort beside the lane's completed target, and `core-combo.ts` reapplies it on both lanes while `jevChoiceEfforts` still offers it for that target. A target that completed by failover stores none, and `client` never stores or reads one, so both keep ordinary Combo policy. On Messages inbound a continuation that carries an effort takes the bridge, like the decided first request.
 > Decision record: [ADR-8041](../decisions/ADR-8041-jev-effort-mode.md)
 A retryable failure rebuilds later targets from the untouched request under ordinary Combo policy, without
 another JEV call. Request and attempt `requestedEffort` labels retain a differing applied JEV effort as
 `caller->forced`, followed by child transitions on either lane; null or unchanged effort keeps the existing label.
 `src/server/responses/combo-requested-effort.ts` owns this pure label calculation.
-`tests/responses/jev-initial-effort-wire.test.ts` captures both lanes across all three decision backends.
+tests/responses/jev-initial-effort-wire.test.ts captures both lanes across all three decision backends.
 Each target may carry an optional non-empty `reasoningEfforts` allowlist. Omission keeps the
 backward-compatible all-advertised behavior; a present list is intersected with current capabilities,
 and an empty intersection removes that target from the JEV choice map rather than broadening it.
@@ -451,8 +451,8 @@ Besides a classified failure response, a non-cancellation dispatch, preflight or
 committed stream that ends `failed` also forget the pin; `incomplete` is an answer and keeps it. Each forget stamps a
 per-session failure fence, so a request already in flight on that session cannot write the pin back.
 The store holds at most 512 pins with least-recently-written eviction. Coverage:
-`tests/routing/jev-session-pin.test.ts`, `tests/server/server-jev-session-pin.test.ts` and
-`tests/cli/cli-combo-session-pin.test.ts`.
+tests/routing/jev-session-pin.test.ts, tests/server/server-jev-session-pin.test.ts and
+tests/cli/cli-combo-session-pin.test.ts.
 
 JEV setup stays inside those existing shells. A configured `jev-decision` provider Overview exposes
 **Create JEV Auto**, which navigates to the registered `models/combos/jev-auto` action hash.
@@ -533,6 +533,6 @@ its credential. Recovery of a login, combo or settings write measures later save
 against a later read of the file, so an account or list entry that another process added in between survives.
 The commit of the config lock counts as bookkeeping too: `commitProviderPatch` reports a failure there as a published write.
 
-Coverage: `tests/routing/{combo-authoritative-read,combo-write-fence,jev-quota-activation,combo-vision-enrollment}.test.ts`,
-`tests/server/{management-published-write,combo-verify-admission}.test.ts` and
-`gui/tests/combo-save-{reconcile,durability}.test.tsx`.
+Coverage: tests/routing/{combo-authoritative-read,combo-write-fence,jev-quota-activation,combo-vision-enrollment}.test.ts,
+tests/server/{management-published-write,combo-verify-admission}.test.ts and
+gui/tests/combo-save-{reconcile,durability}.test.tsx.

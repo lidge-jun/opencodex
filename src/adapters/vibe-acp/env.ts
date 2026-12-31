@@ -25,7 +25,7 @@ const LOOPBACK_NO_PROXY = ["127.0.0.1", "localhost", "::1"] as const;
 const EGRESS_PROBE_URL = "https://api.mistral.ai";
 
 /** Built-in tool, approval, connector, and MCP lockdown env vars pinned on every Vibe ACP spawn (verified against mistral-vibe 3.2.9). */
-export const VIBE_ACP_LOCKDOWN_ENV: Readonly<Record<string, string>> = {
+const VIBE_ACP_LOCKDOWN_ENV: Readonly<Record<string, string>> = {
   VIBE_ENABLE_AUTO_APPROVE: "false",
   VIBE_DEFAULT_APPROVAL_POLICY: "ask",
   VIBE_DISABLED_TOOLS: '["*"]',
@@ -66,7 +66,7 @@ function noProxyList(...values: Array<string | string[] | undefined>): string | 
   return out.length ? out.join(",") : undefined;
 }
 
-export interface VibeAcpEnvOptions {
+interface VibeAcpEnvOptions {
   /** Private isolated profile directory for named multi-account profiles (`VIBE_HOME` + file/non-keyring store + XDG). */
   profileDir?: string;
 }

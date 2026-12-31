@@ -28,7 +28,7 @@ import { classifyUpstreamCondition } from "../lib/upstream-condition";
 import { CodexInstallationIdUnavailableError } from "../codex/installation-id";
 import { recordLocalFailureDetail, type FailureDetail } from "./request-log-failure-detail";
 import { rememberSessionInspectorIngress } from "../session-inspector/request-log-hook";
-import { FORWARD_HEADERS } from "../adapters/openai-responses";
+import { FORWARD_HEADERS } from "../adapters/openai-responses/passthrough";
 import { copyInternalSessionAffinityHeaders } from "../providers/command-code-session";
 import { resolveClaudeBridgePoolSession } from "./claude-bridge-pool-session";
 import {
@@ -255,32 +255,12 @@ async function readAnthropicBody(req: Request, budget: TranslatorBudget, maxByte
   }
 }
 
-/**
- * The passthrough accounting layer, shared with the managed native lane. It lives in
- * messages-shared.ts so that lane can take it without importing this module, and this
- * module without importing that lane. Re-exported here because this file was its only
- * home and callers still resolve it from this module.
- */
-import {
-  anthropicUsageToOcx,
-  estimateClaudeRequestTokens,
-  resolvePassthroughBodyGuard,
-  sanitizePassthroughToolCallIds,
-  tapAnthropicSseForLog,
-  type PassthroughBodyGuard,
-  type PassthroughCloseReason,
-} from "./messages-shared";
+import { estimateClaudeRequestTokens } from "./messages-token-estimate";
 
-export {
-  anthropicUsageToOcx,
-  estimateClaudeRequestTokens,
-  resolvePassthroughBodyGuard,
-  sanitizePassthroughToolCallIds,
-  tapAnthropicSseForLog,
-  type PassthroughBodyGuard,
-  type PassthroughCloseReason,
-  type PassthroughFinalizeMeta,
-} from "./messages-shared";
+export { anthropicUsageToOcx } from "./messages-sse-inspection";
+export { estimateClaudeRequestTokens } from "./messages-token-estimate";
+export { resolvePassthroughBodyGuard, tapAnthropicSseForLog, type PassthroughBodyGuard, type PassthroughCloseReason } from "./messages-sse-relay";
+export { sanitizePassthroughToolCallIds } from "./messages-request-normalization";
 
 
 export async function handleClaudeMessages(

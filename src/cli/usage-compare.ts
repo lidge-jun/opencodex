@@ -28,12 +28,12 @@ import {
   type RuntimeApiDeps,
 } from "./runtime-api";
 
-export const USAGE_COMPARE_USAGE = `Usage:
+const USAGE_COMPARE_USAGE = `Usage:
   ocx usage compare [--range <today|1d|7d|30d>] [--surface <all|codex|claude|grok>]
       [--provider <name>] [--model <id>] [--api-key-id <id>] [--json]`;
 
-export type CompareRange = "today" | "7d" | "30d";
-export type UsageCompareDeps = RuntimeApiDeps & Pick<LocalManagementReadDeps, "directFetch"> & {
+type CompareRange = "today" | "7d" | "30d";
+type UsageCompareDeps = RuntimeApiDeps & Pick<LocalManagementReadDeps, "directFetch"> & {
   now?: () => number;
   readRuntime?: typeof readRuntimePort;
 };
@@ -67,7 +67,7 @@ function parseCompareRange(raw: string): CompareRange {
 }
 
 /** Named range at `now`, then the same range evaluated one equal window earlier. */
-export function compareUsageWindows(range: CompareRange, now: number): {
+function compareUsageWindows(range: CompareRange, now: number): {
   current: UsageTimeWindow;
   previous: UsageTimeWindow;
   days: number;

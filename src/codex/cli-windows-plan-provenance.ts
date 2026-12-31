@@ -5,6 +5,7 @@ import { npmCodexCommandShim } from "./cli-installation-identity";
 import { MAX_NATIVE_BACKING_BYTES } from "./cli-installation-limits";
 import { deriveCodexCliInstallationInput } from "./cli-installation-targets";
 import type { CodexCliInstallProvenanceDeps, CodexCliInstallReport } from "./cli-install-provenance";
+import { heldDesktopSelection } from "./cli-update-windows-desktop";
 import { resolveCodexRuntime } from "./runtime";
 import { inspectWindowsInstallationFiles as inspectFiles, type WindowsInstallationFilesResult } from "./windows-installation-files";
 
@@ -29,12 +30,19 @@ async function withCanonicalExclusionRoots<R>(roots: readonly string[], run: () 
 import { openWindowsCliToolchainAuthority, WindowsCliToolchainCleanupError, WindowsToolchainRefusedError } from "./cli-update-job-store-windows";
 
 /** Private plan evidence. Explicit `attest` observations never enter this map. */
-interface WindowsPlanEvidence { readonly node: string; readonly npmCli: string; readonly arch: "x64" | "arm64";
+interface WindowsPlanEvidence { readonly desktopBinding?: string; readonly node: string; readonly npmCli: string; readonly arch: "x64" | "arm64";
   readonly prefix: string; readonly launcher: string; readonly backingRoot: string;
   readonly envPath: string | undefined; readonly envPathExt: string | undefined;
   readonly nodeEvidence: string; readonly npmEvidence: string; readonly exclusionRoots: readonly string[] }
 const evidence = new WeakMap<CodexCliInstallReport, WindowsPlanEvidence>();
 const toolchainDigests = new WeakMap<CodexCliInstallReport, string>();
+// Secondary, process-private comparison confined to the Windows post-install version probe.
+// The regular plan and commitment always bind every timestamp, including the native image's.
+const imageProofs = new WeakMap<CodexCliInstallReport, { identity: string; heldContent: string }>();
+export function windowsImageTransition(first: CodexCliInstallReport, next: CodexCliInstallReport) {
+  const a = imageProofs.get(first), b = imageProofs.get(next);
+  return a && b && a.heldContent === b.heldContent ? { before: a.identity, after: b.identity } : undefined;
+}
 type WindowsPlanRefusalGate = "selection" | "exclusion-roots" | "local-node" | "derivation"
   | "launcher-arch" | "excluded-layout" | "initial-observation" | "initial-content"
   | "backing-selection" | "final-observation" | "shim-content" | "manifest-identity"
@@ -61,7 +69,9 @@ function selectedWindowsOverride(candidate: string, env: NodeJS.ProcessEnv, conf
 export function windowsCodexCliSelectionMatches(report: CodexCliInstallReport, deps: CodexCliInstallProvenanceDeps): boolean {
   const captured = evidence.get(report), env = deps.env;
   return !!captured && !!env && deps.selectionAttested === true && env.PATH === captured.envPath
-    && env.PATHEXT === captured.envPathExt && selectedWindowsOverride(captured.launcher, env, deps.configDir);
+    && env.PATHEXT === captured.envPathExt && (captured.desktopBinding
+      ? heldDesktopSelection(deps)?.binding === captured.desktopBinding
+      : !deps.windowsDesktop && selectedWindowsOverride(captured.launcher, env, deps.configDir));
 }
 /** Metadata queries execute only while the observed Node/npm and ancestors deny replacement. */
 export async function withWindowsCodexCliPlanToolchain<R>(report: CodexCliInstallReport,
@@ -139,10 +149,9 @@ export async function inspectWindowsCodexCliPlanInstall(
     return fallback;
   };
   const env = deps.env ?? {};
-  const candidate = env.CODEX_CLI_PATH?.trim();
-  if (!deps.selectionAttested || !candidate || !/^[a-z]:[\\/]/i.test(candidate)
-    || win32.basename(candidate) !== "codex.cmd"
-    || (deps.selectedCommand != null && deps.selectedCommand !== candidate)) return refuse("selection");
+  const selection = windowsPlanSelection(deps, env);
+  if (!selection) return refuse("selection");
+  const { desktop, candidate } = selection;
   if (exclusionRoots.length) {
     const roots = Object.freeze([...exclusionRoots]);
     let reason: WindowsPlanRefusalReason | undefined;
@@ -169,6 +178,7 @@ export async function inspectWindowsCodexCliPlanInstall(
   if (derivation.kind !== "derived" || derivation.input.candidate !== candidate
     || derivation.input.npmPrefix !== prefix) return refuse("derivation", derivation.kind === "unavailable" ? derivation.reason : undefined);
   const node = derivation.input.node;
+  if (desktop && (node !== desktop.node || localNode.kind !== "refused")) return refuse("local-node");
   const npmCli = derivation.input.npmCli;
   const npmRoot = win32.dirname(win32.dirname(npmCli));
   const pathNode = !sameWindowsPath(node, localNodePath);
@@ -185,7 +195,7 @@ export async function inspectWindowsCodexCliPlanInstall(
   if (prefix === win32.parse(prefix).root || paths.some(excluded)) return refuse("excluded-layout");
   // Only already handle-observed files can pass the real resolver's existence
   // predicate. The explicit override wins before saved-state/shim/PATH candidates.
-  const selected = () => selectedWindowsOverride(candidate, env, deps.configDir);
+  const selected = () => desktop ? heldDesktopSelection(deps) === desktop : selectedWindowsOverride(candidate, env, deps.configDir);
   try {
     const first = await inspectWindowsInstallationFiles([
       { path: manifest, maxBytes: 256 * 1024 }, { path: npmManifest, maxBytes: 256 * 1024 },
@@ -244,18 +254,49 @@ export async function inspectWindowsCodexCliPlanInstall(
     const backing = json(files.get(backingManifest)!);
     if (!backing || "exports" in backing || ![pkg, "@openai/codex"].includes(String(backing.name))
       || ![main.version, `${main.version}-win32-${arch}`].includes(String(backing.version))) return refuse("backing-content");
-    const content = observe ? hash(JSON.stringify(["windows-npm-read-only-plan-v3", arch, prefix, candidate, node, npmCli,
-      ...final.files.map(file => [file.path, file.identity, file.digest])])) : null;
-    const report: CodexCliInstallReport = Object.freeze({ ...fallback, managed: true, selectionAttested: true,
-      provenance: "npm-global", reason: "managed_npm_global", packageVersion: main.version,
-      versionEvidence: Object.freeze({ kind: "package-manifest" }), installDigest: hash(prefix),
-      installContentDigest: content, shim: Object.freeze({ status: "not-tracked", backingKind: null }),
-      evidence: Object.freeze(["package_manifest", "package_manifest_digest",
-        ...(content ? ["install_content_digest" as const] : []), "global_npm_layout"] as const),
-    });
-    evidence.set(report, Object.freeze({ node, npmCli, arch, prefix, launcher: candidate,
-      envPath: selectedPath, envPathExt: selectedPathExt,
-      backingRoot: win32.dirname(backingManifest), nodeEvidence: id(files.get(node)!), npmEvidence: id(files.get(npmCli)!), exclusionRoots: Object.freeze([]) }));
-    return report;
+    return recordWindowsPlan({ fallback, observe, arch, prefix, candidate, node, npmCli, desktop, final,
+      version: main.version, native, files, selectedPath, selectedPathExt, backingManifest });
   } catch { return refuse("exception"); }
+}
+
+function windowsPlanSelection(deps: CodexCliInstallProvenanceDeps, env: NodeJS.ProcessEnv) {
+  const desktop = heldDesktopSelection(deps);
+  if (deps.windowsDesktop && !desktop) return null;
+  const candidate = desktop?.launcher ?? env.CODEX_CLI_PATH?.trim();
+  if (!deps.selectionAttested || !candidate || !/^[a-z]:[\\/]/i.test(candidate)
+    || win32.basename(candidate) !== (desktop ? "codex.opencodex-real.cmd" : "codex.cmd")
+    || (deps.selectedCommand != null && deps.selectedCommand !== candidate)) return null;
+  return { desktop, candidate };
+}
+
+function recordWindowsPlan(input: {
+  fallback: CodexCliInstallReport; observe: boolean; arch: "x64" | "arm64"; prefix: string;
+  candidate: string; node: string; npmCli: string; desktop: ReturnType<typeof heldDesktopSelection>;
+  final: Extract<WindowsInstallationFilesResult, { kind: "observed" }>; version: string; native: string;
+  files: Map<string, File>; selectedPath?: string; selectedPathExt?: string; backingManifest: string;
+}) {
+  const { fallback, observe, arch, prefix, candidate, node, npmCli, desktop, final,
+    version, native, files, selectedPath, selectedPathExt, backingManifest } = input;
+  const content = observe ? hash(JSON.stringify(["windows-npm-read-only-plan-v3", arch, prefix, candidate, node, npmCli,
+    ...(desktop ? [desktop.binding] : []),
+    ...final.files.map(file => [file.path, file.identity, file.digest])])) : null;
+  const report: CodexCliInstallReport = Object.freeze({ ...fallback, managed: true, selectionAttested: true,
+    provenance: "npm-global", reason: "managed_npm_global", packageVersion: version,
+    versionEvidence: Object.freeze({ kind: "package-manifest" }), installDigest: hash(prefix),
+    installContentDigest: content, shim: desktop ? Object.freeze({ status: "matched", backingKind: "backup" })
+      : Object.freeze({ status: "not-tracked", backingKind: null }),
+    evidence: Object.freeze(["package_manifest", "package_manifest_digest",
+      ...(content ? ["install_content_digest" as const] : []), "global_npm_layout"] as const),
+  });
+  if (observe && arch === "x64") {
+    const image = files.get(native)!;
+    imageProofs.set(report, { identity: JSON.stringify(image.identity),
+      heldContent: hash(JSON.stringify([arch, prefix, candidate, node, npmCli, desktop?.binding, ...final.files.map(file =>
+        [file.path, file === image ? { ...file.identity, changeTime: null } : file.identity, file.digest])])) });
+  }
+  evidence.set(report, Object.freeze({ node, npmCli, arch, prefix, launcher: candidate,
+    ...(desktop ? { desktopBinding: desktop.binding } : {}),
+    envPath: selectedPath, envPathExt: selectedPathExt,
+    backingRoot: win32.dirname(backingManifest), nodeEvidence: id(files.get(node)!), npmEvidence: id(files.get(npmCli)!), exclusionRoots: Object.freeze([]) }));
+  return report;
 }

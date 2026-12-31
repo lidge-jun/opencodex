@@ -40,16 +40,6 @@ const RETIRED_FLASH_TIERS: Record<string, string> = {
   "gemini-3-flash-agent": "high",
 };
 
-const ANTIGRAVITY_WIRE_MODELS = [
-  "gemini-3.7-flash-tiered",
-  "gemini-3.1-pro-low",
-  "gemini-pro-agent",
-  "gemini-3.1-flash-image",
-  "claude-sonnet-4-6",
-  "claude-opus-4-6-thinking",
-  "gpt-oss-120b-medium",
-];
-
 const ANTIGRAVITY_PICKER_MODEL_BY_WIRE_ID: Record<string, string> = {
   "claude-opus-5-5-low": CLAUDE_OPUS_55,
   "claude-opus-5-5-medium": CLAUDE_OPUS_55,

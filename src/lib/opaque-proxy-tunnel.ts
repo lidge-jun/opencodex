@@ -24,7 +24,7 @@ interface AttemptOptions {
   timeoutMs: number;
   maxHeaderBytes: number;
 }
-export class TunnelError extends Error {
+class TunnelError extends Error {
   override readonly name = 'TunnelError';
   readonly code: string;
   readonly status?: number;

@@ -1,6 +1,6 @@
 import { hasNonEmptyOverageAfterLimit, isTerminalShortWindow, resetAtToMs, type CodexSpendableCredits } from "../../../src/codex/quota-types";
 import { isModelQuotaWindow, isQuotaPercentExhausted } from "../quota/unified-model";
-import { isThirtyDayOnlyPlan, type QuotaWindowReading } from "../codex-quota-utils";
+import { isThirtyDayOnlyPlan, type QuotaWindowReading } from "../codex-quota-scoring";
 import { formatRemainingTime } from "../intl-formatters";
 
 type PoolWindow = "fiveHour" | "weekly";

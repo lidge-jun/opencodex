@@ -26,7 +26,6 @@
 
 import {
   adapterEofIncompleteFrame,
-  type CodexSafetyBufferingFilterOptions,
   createSseTerminalOutputBoundary,
   doneFrame,
   failedTailFrame,
@@ -34,6 +33,7 @@ import {
   refusalFailedTailFrame,
   upstreamErrorTailFrame,
 } from "./relay";
+import type { CodexSafetyBufferingFilterOptions } from "./relay-passthrough-headers";
 import {
   nextSseBlock,
   payloadRewriteAsBlockRewrite,
@@ -76,7 +76,7 @@ export type EagerRelayHooks = {
   onDone: () => void;
 };
 
-export type EagerRelayOptions = {
+type EagerRelayOptions = {
   /** Caller cancellation, independent of the turn/shutdown controller. */
   clientGoneSignal?: AbortSignal;
   /** Bounded client queue in bytes; producer pauses above it. Default 8 MiB. */

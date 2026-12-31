@@ -16,7 +16,7 @@ import {
   DESKTOP_RELEASE_PATH_PREFIX,
 } from "./trust";
 
-export type DesktopAcquireErrorCode =
+type DesktopAcquireErrorCode =
   | "url_refused"
   | "redirect_refused"
   | "too_many_redirects"
@@ -43,7 +43,7 @@ export interface AcquireResponse {
   cancel?: () => void;
 }
 
-export interface AcquireTransport {
+interface AcquireTransport {
   request(url: string, signal: AbortSignal): Promise<AcquireResponse>;
 }
 
@@ -52,7 +52,7 @@ export interface AcquireTimers {
   schedule(ms: number, fire: () => void): () => void;
 }
 
-export interface AcquireLimits {
+interface AcquireLimits {
   maxBytes: number;
   maxRedirects?: number;
   connectMs?: number;

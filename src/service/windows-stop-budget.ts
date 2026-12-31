@@ -42,7 +42,7 @@ export const WINDOWS_STOP_CAPS = {
 /** The <stoptimeout> of the generated WinSW definition. */
 export const DEFAULT_WINSW_STOP_TIMEOUT_MS = 20_000;
 /** shutdownTimeoutMs default the child exit row is computed from. */
-export const DEFAULT_SHUTDOWN_TIMEOUT_MS = 5_000;
+const DEFAULT_SHUTDOWN_TIMEOUT_MS = 5_000;
 /** Deadline of a caller that passes none (a terminal, a script, an older Desktop). */
 export const DEFAULT_WINDOWS_STOP_DEADLINE_MS = 60_000;
 // Deadline of the stop a package update runs before it replaces files, when that stop is given
@@ -64,12 +64,12 @@ export interface WindowsStopBudgetInput {
   partB?: boolean;
 }
 
-export interface WindowsStopBudgetRow {
+interface WindowsStopBudgetRow {
   step: "part-a" | "orphan-discovery" | "post-answer" | "child-exit" | "inherited-receipts" | "part-b" | "reserve";
   ms: number;
 }
 
-export interface WindowsStopBudget {
+interface WindowsStopBudget {
   rows: WindowsStopBudgetRow[];
   totalMs: number;
 }
@@ -77,7 +77,7 @@ export interface WindowsStopBudget {
 const C = WINDOWS_STOP_CAPS;
 
 /** Worst case of Part A still to come after its registration probe. */
-export function windowsPartAWorstCaseMs(input: Pick<WindowsStopBudgetInput, "managers" | "enumerationReused" | "winswStopTimeoutMs">): number {
+function windowsPartAWorstCaseMs(input: Pick<WindowsStopBudgetInput, "managers" | "enumerationReused" | "winswStopTimeoutMs">): number {
   const { scheduler, winsw, stray } = input.managers;
   const enumeration = input.enumerationReused ? 0 : C.enumeration;
   let ms = 0;

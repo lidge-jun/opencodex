@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { isApiTargetCaptureCurrent, targetFetch } from "../../api";
-import { useT, type TKey } from "../../i18n/shared";
+import { useT, type TKey } from "../../i18n/translation-context";
 import { Select } from "../../ui";
 import { useRenderTargetCapture } from "../../use-render-target-capture";
 import { encodeRoutedModelId } from "../../../../src/providers/slug-codec";

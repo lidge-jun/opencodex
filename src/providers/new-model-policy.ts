@@ -7,22 +7,22 @@ import {
 } from "./antigravity-effort-families";
 
 export const MODEL_REMOVAL_GRACE_FETCHES = 3;
-export const MAX_KNOWN_MODELS_PER_PROVIDER = 2_000;
+const MAX_KNOWN_MODELS_PER_PROVIDER = 2_000;
 /** Removed history has its own bound, so accumulated history can never stop a live roster from being tracked. */
-export const MAX_REMOVED_MODELS_PER_PROVIDER = 2_000;
-export const MAX_RECENT_ARRIVALS_PER_PROVIDER = 50;
+const MAX_REMOVED_MODELS_PER_PROVIDER = 2_000;
+const MAX_RECENT_ARRIVALS_PER_PROVIDER = 50;
 
-export type KnownModelBaseline = NonNullable<NonNullable<OcxConfig["modelDiscovery"]>["knownModels"]>[string];
+type KnownModelBaseline = NonNullable<NonNullable<OcxConfig["modelDiscovery"]>["knownModels"]>[string];
 /**
  * `on` keeps arrivals visible, `off` disables them, and `admit` appends them to a provider's custom
  * `selectedModels` so a curated picker gains new releases.
  */
-export type NewModelPolicy = "on" | "off" | "admit";
+type NewModelPolicy = "on" | "off" | "admit";
 
 /** Which side of the reconciliation is running. */
-export type NewModelPolicyMode = "converge" | "discovery";
+type NewModelPolicyMode = "converge" | "discovery";
 
-export interface NewModelPolicyResult {
+interface NewModelPolicyResult {
   newIds: string[];
   nextBaseline: KnownModelBaseline;
   slugsToDisable: string[];

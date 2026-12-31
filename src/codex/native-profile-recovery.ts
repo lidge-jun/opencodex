@@ -16,7 +16,7 @@ export type NativeProfileAuthObservation =
       digest: "unknown";
     };
 
-export type NativeProfileRecoveryDecision =
+type NativeProfileRecoveryDecision =
   | {
       action: "rollback-source";
       publishRuntimeTransition: false;

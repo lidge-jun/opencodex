@@ -1,6 +1,7 @@
-import type { ExportContext, ManagedContribution } from "./contracts";
+import type { ExportContext } from "./contracts";
 import { LOOPBACK_API_KEY_PLACEHOLDER, OPENCODE_PROVIDER_ID } from "./constants";
-import { authoritativeContextWindow, exportModelLabel, inputModalitiesForClient, normalizeExportModels } from "./model-metadata";
+import { exportModelLabel, inputModalitiesForClient, exportModelRecord } from "./model-metadata";
+import { providerExport } from "./provider-exports";
 
 /** Cline CLI/shared SDK schema at cline/cline cfe9cadab996 (2026-09-12). */
 export interface ClineModel {
@@ -11,12 +12,10 @@ export interface ClineModel {
 }
 
 export function buildClineClientConfig(ctx: ExportContext) {
-  const models: Record<string, ClineModel> = {};
-  for (const model of normalizeExportModels(ctx.models)) {
+  const models = exportModelRecord<ClineModel>(ctx.models, (model, contextWindow) => {
     const input = inputModalitiesForClient("pi", model.inputModalities);
-    if (input === null) continue;
-    const contextWindow = authoritativeContextWindow(model.contextWindow);
-    models[model.namespaced] = {
+    if (input === null) return undefined;
+    return {
       name: exportModelLabel(model),
       ...(contextWindow === undefined ? {} : { contextWindow }),
       ...(model.inputModalities?.length ? {
@@ -24,7 +23,7 @@ export function buildClineClientConfig(ctx: ExportContext) {
         supportsVision: input.includes("image"),
       } : {}),
     };
-  }
+  });
   const connection = { baseUrl: ctx.baseUrl, protocol: "openai-responses", client: "openai" } as const;
   return {
     settings: {
@@ -54,18 +53,5 @@ export function buildClineClientConfig(ctx: ExportContext) {
 
 export type ClineGeneratedConfig = ReturnType<typeof buildClineClientConfig>;
 
-export function summarizeCline(document: unknown) {
-  const models = Object.values((document as ClineGeneratedConfig | undefined)?.catalog?.providers?.[OPENCODE_PROVIDER_ID]?.models ?? {});
-  return { modelCount: models.length, modelsWithoutLimits: models.filter(model => model.contextWindow === undefined).length };
-}
-
-export function buildClineContribution(ctx: ExportContext): ManagedContribution {
-  const document = buildClineClientConfig(ctx);
-  return {
-    clientId: "cline",
-    fragments: [
-      { path: ["settings", "providers", OPENCODE_PROVIDER_ID], value: document.settings.providers[OPENCODE_PROVIDER_ID] },
-      { path: ["catalog", "providers", OPENCODE_PROVIDER_ID], value: document.catalog.providers[OPENCODE_PROVIDER_ID] },
-    ],
-  };
-}
+export const { summarize: summarizeCline, buildContribution: buildClineContribution } =
+  providerExport("cline", buildClineClientConfig);

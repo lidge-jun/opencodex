@@ -1,6 +1,6 @@
 // Adapted from cramt/m365-copilot-proxy (65905e8), copyright 2026 Alexandra Østermark. MIT; see LICENSE.
-import { buildSpecMap, currentFramingVariant, deriveFencedSpec, findToolFenceRanges, formatFencedToolDefinitions, parseFencedToolCalls, unwrapToolReplyFences, renderFencedCall, transcriptStyleForVariant, type FenceRange } from "./fenced";
-export interface ToolFunction {
+import { buildSpecMap, currentFramingVariant, deriveFencedSpec, formatFencedToolDefinitions, parseFencedToolCalls, unwrapToolReplyFences, renderFencedCall, transcriptStyleForVariant, type FenceRange } from "./fenced";
+interface ToolFunction {
     name: string;
     description?: string;
     parameters?: {
@@ -92,10 +92,10 @@ function cleanLooseText(text: string): string | null {
     out = out.replace(CONFIDENCE_REGEX, "").trim();
     return out.length ? out : null;
 }
-export function formatToolDefinitions(tools: ToolDef[], variantOverride?: string): string {
+function formatToolDefinitions(tools: ToolDef[], variantOverride?: string): string {
     return formatFencedToolDefinitions(tools, variantOverride);
 }
-export function formatToolChoiceInstruction(toolChoice: ToolChoice): string {
+function formatToolChoiceInstruction(toolChoice: ToolChoice): string {
     if (!toolChoice || toolChoice === "auto")
         return "";
     if (toolChoice === "none")
@@ -107,7 +107,7 @@ export function formatToolChoiceInstruction(toolChoice: ToolChoice): string {
     }
     return "";
 }
-export function getMessageContent(msg: Message): string {
+function getMessageContent(msg: Message): string {
     if (msg.content === null || msg.content === undefined)
         return "";
     if (typeof msg.content === "string")
@@ -206,20 +206,13 @@ export interface ParsedToolCall {
         arguments: string;
     };
 }
-export interface ParseResult {
+interface ParseResult {
     hasToolCalls: boolean;
     toolCalls: ParsedToolCall[];
     textContent: string | null;
 }
 const SELF_WRITTEN_RESULT = /<tool_(?:response|result)\b/i;
 const ANY_FENCE_OPEN = /```[A-Za-z0-9_.-]+[ \t]*\r?\n/;
-export function truncateAtFabricatedToolResponse(text: string, tools?: ToolDef[]): string {
-    const i = fabricatedToolResponseAt(text, tools);
-    return i < 0 ? text : text.slice(0, i).trimEnd();
-}
-export function fabricatedToolResponseAt(text: string, tools?: ToolDef[]): number {
-    return precedingToolCall(text, tools?.length ? buildSpecMap(tools) : null)?.index ?? -1;
-}
 type ToolSpecs = ReturnType<typeof buildSpecMap> | null;
 interface ToolInspection { result: ParseResult; firstFenceStart?: number; inline?: JsonEnvelope[]; documentRanges?: FenceRange[] }
 
@@ -245,13 +238,6 @@ export function parseToolAnswer(text: string, tools: ToolDef[]) {
     const accepted = prefix?.head ?? text;
     const inspection = prefix?.inspection ?? inspectToolCalls(accepted, specs);
     return { accepted, result: inspection.result, truncated: prefix !== undefined, document: proseDocument(inspection, accepted) };
-}
-export function isProseDocument(parsed: ParseResult, text?: string, tools?: ToolDef[]): boolean {
-    if (!parsed.hasToolCalls || parsed.toolCalls.length < 2)
-        return false;
-    const documentRanges = text !== undefined && tools?.length ? findToolFenceRanges(text, buildSpecMap(tools)) : undefined;
-    const inline = !documentRanges?.length && text !== undefined && parsed.toolCalls.length < 4 ? jsonToolEnvelopes(text, false) : undefined;
-    return proseDocument({ result: parsed, firstFenceStart: documentRanges?.[0]?.start, inline, documentRanges }, text);
 }
 function proseDocument({ result: parsed, firstFenceStart, inline, documentRanges }: ToolInspection, text?: string): boolean {
     if (parsed.toolCalls.length < 2) return false;

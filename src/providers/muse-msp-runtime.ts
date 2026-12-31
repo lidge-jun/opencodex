@@ -48,7 +48,7 @@ import {
 import type { ProviderQuota } from "./quota-types";
 
 export const MUSE_CLI_BIN_ENV = "OPENCODEX_MUSE_BIN";
-export const MUSE_CLI_COMMAND = "muse";
+const MUSE_CLI_COMMAND = "muse";
 export const MUSE_CLI_ACCOUNT_KEY = "muse-cli";
 
 const MUSE_LABEL = "Meta Muse (MSP)";
@@ -175,7 +175,7 @@ export function resolveMuseCliBinary(
   return candidates.find(isExecutableFile);
 }
 
-export function readMuseCliExecutable(binary: string): string | undefined {
+function readMuseCliExecutable(binary: string): string | undefined {
   try {
     const path = realpathSync(binary);
     if (!statSync(path).isFile()) return undefined;
@@ -186,7 +186,7 @@ export function readMuseCliExecutable(binary: string): string | undefined {
   }
 }
 
-export const museProcessRegistry = createAcpProcessRegistry();
+const museProcessRegistry = createAcpProcessRegistry();
 let museExitHookInstalled = false;
 
 function ensureMuseExitHook(): void {
@@ -197,13 +197,13 @@ function ensureMuseExitHook(): void {
   });
 }
 
-export interface StoredMuseMspObservation {
+interface StoredMuseMspObservation {
   accountKey: string;
   observedAtMs: number;
   quota: ProviderQuota;
 }
 
-export interface StoredMuseMspCliProbeState {
+interface StoredMuseMspCliProbeState {
   status: MuseMspProbeResult["status"];
   checkedAtMs: number;
   version?: string;
@@ -269,7 +269,7 @@ export function resetMuseMspUsageObservations(configDir?: string): void {
   }
 }
 
-export interface MuseMspProbeResult {
+interface MuseMspProbeResult {
   status: "ok" | "needs_login" | "not_eligible" | "unavailable" | "error";
   version?: string;
   schemaFingerprint?: string;
@@ -279,7 +279,7 @@ export interface MuseMspProbeResult {
   detail?: string;
 }
 
-export interface MuseMspProbeDeps {
+interface MuseMspProbeDeps {
   binary?: string;
   configDir?: string;
   provider?: Pick<OcxProviderConfig, "proxy" | "noProxy">;

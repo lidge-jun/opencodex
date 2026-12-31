@@ -9,7 +9,7 @@ import {
   clearBridgeSearchReplayCacheForTests,
   rememberBridgeSearchReplay,
 } from "../../src/responses/bridge-search-replay-cache";
-import { createResponsesPassthroughAdapter as createResponsesPassthroughAdapterProduction } from "../../src/adapters/openai-responses";
+import { createResponsesPassthroughAdapter as createResponsesPassthroughAdapterProduction } from "../../src/adapters/openai-responses/passthrough";
 import { withTestTranslatorBudget } from "../helpers/translator-budget";
 import type { OcxProviderConfig, OcxReasoningReplayScopeRef } from "../../src/types";
 

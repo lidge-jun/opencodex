@@ -109,7 +109,7 @@ export function isRootRealtimeWsBaseUrlLine(line: string): boolean {
   return rootAssignmentKey(line) === REALTIME_WS_BASE_URL_KEY;
 }
 
-export function tomlStringPattern(key: string): RegExp {
+function tomlStringPattern(key: string): RegExp {
   const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const keyToken = `(?:${escaped}|"${escaped}"|'${escaped}')`;
   // The quoted value is captured WITH its quotes so callers can decode it as TOML.

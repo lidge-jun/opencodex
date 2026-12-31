@@ -1,4 +1,4 @@
-import type { TFn } from "../i18n/shared";
+import type { TFn } from "../i18n/translation-context";
 
 /** The reasoning fields every request row and attempt carries. Raw values are never rewritten. */
 interface ReasoningLogFields {

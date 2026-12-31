@@ -18,11 +18,11 @@ retain their existing behavior.
 For a selected Claude CLI adapter, Responses request handling refuses instruction images and
 file-backed image references in messages, agent messages or tool results before vision preprocessing or helper
 dispatch. Other provider routes retain their own image handling; a usable image URL takes
-precedence over a file ID. `tests/providers/claude-cli-client-http.test.ts` covers this boundary.
+precedence over a file ID. tests/providers/claude-cli-client-http.test.ts covers this boundary.
 
-Mistral's registry entry in `data/providers/registry.v1.json` declares `zai-glm-5-3` native input as text-only, so registry enrichment enrolls that model in the enabled vision sidecar for existing configurations: the catalog advertises image attachments and request preprocessing sends GLM descriptions. Native Mistral vision models and explicit operator modalities retain precedence (`tests/vision/mistral-vision-sidecar.test.ts`).
+Mistral's registry entry in `data/providers/registry.v1.json` declares `zai-glm-5-3` native input as text-only, so registry enrichment enrolls that model in the enabled vision sidecar for existing configurations: the catalog advertises image attachments and request preprocessing sends GLM descriptions. Native Mistral vision models and explicit operator modalities retain precedence (tests/vision/mistral-vision-sidecar.test.ts).
 
-A registry entry can also declare `inputModalities` for the whole provider. It covers ids the per-model maps do not list, such as models from live discovery, and a per-model declaration still wins. AI Stupid Level declares text, so an image for one of its pinned models is described or stripped instead of being sent to the router (`tests/providers/aistupidlevel-provider.test.ts`).
+A registry entry can also declare `inputModalities` for the whole provider. It covers ids the per-model maps do not list, such as models from live discovery, and a per-model declaration still wins. AI Stupid Level declares text, so an image for one of its pinned models is described or stripped instead of being sent to the router (tests/providers/aistupidlevel-provider.test.ts).
 
 Final image/video client tool output follows the [explicit empty client-catalog boundary](../transports/responses-wire-shapes.md#declared-tool-membership-by-inbound-wire), after internal hosted operations and before client delivery or continuation state. Internal media execution retains its existing behavior.
 
@@ -113,7 +113,7 @@ claimed, and `src/images/loop.ts` answers each call with the configuration error
 accounting or network request. It never falls back to xAI. The submit and poll requests never follow
 a redirect, keep the 1 MiB response cap, and the finished-video download keeps its public-HTTPS or
 `data:` policy.
-`tests/videos/video-provider.test.ts` covers both halves.
+tests/videos/video-provider.test.ts covers both halves.
 
 ### Video wire
 
@@ -129,7 +129,7 @@ submit POST's address, private-network, cleartext, proxy and no-redirect rules a
 host. Upstream job ids `.` and `..` are refused because they survive percent-encoding and would
 collapse onto another path of the same host. Bridge arguments map to `seconds`, `size` and
 `input_reference.image_url`; last frames, keyframes and reference images are refused before any send.
-`tests/videos/video-openai-client.test.ts` and `tests/videos/video-openai-wire-bridge.test.ts` cover it.
+tests/videos/video-openai-client.test.ts and tests/videos/video-openai-wire-bridge.test.ts cover it.
 
 ## Public Videos
 
@@ -180,7 +180,7 @@ fixed media-type allowlist (anything else is `application/octet-stream`), `nosni
 200 MiB cap, and only the `video`, `thumbnail` and `spritesheet` variants. List, delete, remix, edit
 and extension are not served. Neither xAI nor OpenAI publishes a Responses-API video tool (xAI Responses
 has `image_generation` only; OpenAI shut its Videos API down on 2026-09-24), so there is no Responses
-video path. `tests/server/server-videos.test.ts` and `tests/server/video-handle.test.ts` cover it.
+video path. tests/server/server-videos.test.ts and tests/server/video-handle.test.ts cover it.
 
 ## Hosted Responses image display
 
@@ -292,8 +292,8 @@ a model list. A refusal is the same 403 the scope returns on the routed path, an
 scope reaches every destination as before. Forward candidates are filtered by that scope before any
 stored Pool credential is resolved, refreshed or leased, so a forbidden key never reaches account
 state; when no allowed destination remains, the 403 wins over the generic configuration 400.
-Coverage lives in `tests/server/api-key-scope-images.test.ts` and
-`tests/server/server-images-pool-admission.test.ts`.
+Coverage lives in tests/server/api-key-scope-images.test.ts and
+tests/server/server-images-pool-admission.test.ts.
 
 The API-key `openai-responses` path also adapts Codex's private standalone image tool to the public
 Responses tool surface. A complete `image_gen` namespace is lowered to safe

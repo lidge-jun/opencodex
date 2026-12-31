@@ -3,7 +3,7 @@ import type { DeliveryMode, Fidelity, Protocol, ProtocolHop } from "../../../../
 import type { ProtocolPlanV1 } from "../../../../src/protocols/dto";
 import { FEATURE_SOURCES, PROTOCOL_FEATURES, type ProtocolFeature } from "../../../../src/protocols/features";
 import type { ExternalModelRow, GatewayInboundProtocol } from "../../api-access-models";
-import { useT, type TKey } from "../../i18n/shared";
+import { useT, type TKey } from "../../i18n/translation-context";
 import { Select } from "../../ui";
 import { fetchProtocolPlan } from "../../protocol-api";
 import { openCompatibilityPair, openProviderSettings, protocolPairUpstream } from "../../protocol-deep-links";

@@ -1,4 +1,4 @@
-export const CODEX_CATALOG_REFRESH_PENDING_WARNING =
+const CODEX_CATALOG_REFRESH_PENDING_WARNING =
   "Warning: the account change was saved, but the Codex model catalog refresh is pending. Run 'ocx sync' to retry.";
 
 /** Read only the public completion flag from an account mutation response. */

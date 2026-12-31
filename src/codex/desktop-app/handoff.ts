@@ -43,14 +43,14 @@ const CALLER_POLL_MS = 100;
 /** A plan older than this is not ours to run. */
 const PLAN_MAX_AGE_MS = 5 * 60_000;
 
-export interface DesktopRestartHandoffPlan {
+interface DesktopRestartHandoffPlan {
   schemaVersion: 1;
   /** Pid the helper waits on before acting. */
   callerPid: number;
   createdAtMs: number;
 }
 
-export type HandoffStartOutcome =
+type HandoffStartOutcome =
   | { kind: "started"; helperPid: number; logPath: string }
   | { kind: "failed"; reason: "no_executable" | "plan_write_failed" | "spawn_failed" | "lock_transfer_failed" };
 
@@ -136,7 +136,7 @@ export function startDesktopRestartHandoff(io: HandoffIo = {}): HandoffStartOutc
 const defaultSpawnHelper = (command: string, args: readonly string[]): { pid?: number | undefined; unref(): void } =>
   spawn(command, [...args], { detached: true, stdio: "ignore", windowsHide: true });
 
-export type HandoffRunOutcome =
+type HandoffRunOutcome =
   | "restarted"
   | "caller_still_running"
   | "plan_unreadable"
@@ -161,7 +161,7 @@ function readPlan(path: string): DesktopRestartHandoffPlan | null {
 }
 
 /** True when the path is inside the opencodex home AND named like a plan this CLI writes. */
-export function isOwnPlanPath(planPath: string, io: HandoffIo = {}): boolean {
+function isOwnPlanPath(planPath: string, io: HandoffIo = {}): boolean {
   const home = io.homeDir ?? getConfigDir();
   let resolvedPlan: string;
   let resolvedHome: string;
@@ -198,7 +198,7 @@ function appendLog(io: HandoffIo, entry: Record<string, unknown>): void {
   }
 }
 
-export interface HandoffRunIo extends HandoffIo {
+interface HandoffRunIo extends HandoffIo {
   restart?: (allowHandoff: false) => { relaunch: "started" | "skipped"; reason?: string; stopped: number[]; surviving: number[] };
   readLockOwner?: () => number | null;
 }

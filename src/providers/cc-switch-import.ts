@@ -44,7 +44,6 @@ import {
   METADATA_REFUSED_SENTINEL,
   URL_SYNTAX_REFUSED_SENTINEL,
   equalsAsciiBytes,
-  isAllowedMetadataBytes,
   isDisallowedMetadataValue,
   parseCodexTomlBytes,
   readSourceRows,
@@ -56,8 +55,6 @@ import {
   validateJsonPrimitiveBytes,
   validateUtf8AndJsonStringBounds,
   type CcSwitchInvalidReason,
-  type CodexTomlProjection,
-  type MetadataFieldKind,
   type RawExtractedRow,
 } from "./cc-switch-import-source";
 
@@ -65,17 +62,13 @@ export {
   CcSwitchImportError,
   METADATA_REFUSED_SENTINEL,
   URL_SYNTAX_REFUSED_SENTINEL,
-  isAllowedMetadataBytes,
   parseCodexTomlBytes,
   readSqliteRows,
   scanCcSwitchJsonBytes,
   setCcSwitchSourceOpenHookForTests,
-  type CcSwitchInvalidReason,
-  type CodexTomlProjection,
-  type MetadataFieldKind,
 };
 
-export interface CcSwitchCandidateProvider {
+interface CcSwitchCandidateProvider {
   name: string;
   sourceId: string;
   appType: string;
@@ -85,7 +78,7 @@ export interface CcSwitchCandidateProvider {
   allowPrivateNetwork?: boolean;
 }
 
-export interface CcSwitchImportPreviewOrApplyResult {
+interface CcSwitchImportPreviewOrApplyResult {
   mode: "preview" | "apply";
   discovered: number;
   eligible: number;
@@ -97,7 +90,7 @@ export interface CcSwitchImportPreviewOrApplyResult {
   providers: CcSwitchCandidateProvider[];
 }
 
-export interface CcSwitchImportRestoreResult {
+interface CcSwitchImportRestoreResult {
   mode: "restore";
   restored: number;
   restoredNames: string[];
@@ -106,7 +99,7 @@ export interface CcSwitchImportRestoreResult {
   retainedNames: string[];
 }
 
-export type CcSwitchImportResult = CcSwitchImportPreviewOrApplyResult | CcSwitchImportRestoreResult;
+type CcSwitchImportResult = CcSwitchImportPreviewOrApplyResult | CcSwitchImportRestoreResult;
 
 export const CC_SWITCH_IMPORT_JOURNAL_FILENAME = "cc-switch-provider-import-journal.json";
 const JOURNAL_SCHEMA_VERSION = 1;
@@ -145,7 +138,7 @@ function canonicalProviderJson(provider: OcxProviderConfig): string {
   return JSON.stringify(ordered);
 }
 
-export function canonicalProviderFingerprint(provider: OcxProviderConfig): string {
+function canonicalProviderFingerprint(provider: OcxProviderConfig): string {
   return createHash("sha256").update(canonicalProviderJson(provider), "utf8").digest("hex");
 }
 
@@ -397,7 +390,7 @@ function assertStopped(): void {
  * Read-only byte-level inspection of ~/.opencodex/auth.json to determine whether `name` has stored
  * OAuth accounts (or whether auth.json is unreadable/malformed) without decoding any OAuth tokens.
  */
-export function hasOrCannotVerifyOAuthAccounts(name: string): boolean {
+function hasOrCannotVerifyOAuthAccounts(name: string): boolean {
   const authPath = getAuthStorePath();
   const nameBytes = Buffer.from(name, "utf8");
   let fd: number | undefined;

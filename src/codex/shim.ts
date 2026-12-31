@@ -74,7 +74,6 @@ export { isVersionManagerOwnedCodexPath } from "./shim-fingerprint";
 export { CODEX_SHIM_STATE_MAX_BYTES } from "./shim-state-file";
 export { setCodexShimProbeHookForTests, setCodexShimProbeShellForTests, setCodexShimProbeObservationMsForTests } from "./shim-probe";
 export type { CodexShimBackingForCommand } from "./shim-inspect";
-export type { CodexPathScanDeps } from "./shim-path-resolution";
 export { isWindowsInteropDir } from "./shim-path-resolution";
 export { isLocalAbsoluteInspectionPath, inspectCodexShimBackingForCommand } from "./shim-inspect";
 
@@ -82,7 +81,7 @@ import { isShim, diagnoseCodexShim } from "./shim-diagnostics";
 import { installUnixOverlay, autoRestoreUnixOverlay, uninstallUnixCodexShim, overlayPaths } from "./shim-overlay";
 export { diagnoseCodexShim, codexShimStatus, type CodexShimDiagnostic } from "./shim-diagnostics";
 
-export const CODEX_SHIM_REPLACEMENT_STABLE_MS = 100;
+const CODEX_SHIM_REPLACEMENT_STABLE_MS = 100;
 
 let lastShimDiscoveryError: string | null = null;
 /** Last human-readable reason discovery returned null (exposed for doctor/tests). */
@@ -233,34 +232,6 @@ function destroyedShimMessage(file: ShimFileState): string {
   return `${base} This Codex binary is owned by a version manager (mise/asdf/volta), so opencodex will not wrap it as a new original — the next upgrade would overwrite the shim and its backup again. Route through Codex instead with 'ocx start', and use 'ocx service install' for autostart.`;
 }
 
-let codexShimGuardedWriteHookForTests: (() => void) | null = null;
-let codexShimFreshWriteHookForTests: (() => void) | null = null;
-let codexShimRollbackRestoreHookForTests: ((target: ShimFileState) => void) | null = null;
-
-/** Narrow deterministic seam for guarded partial-write rollback tests. */
-export function setCodexShimGuardedWriteHookForTests(hook: (() => void) | null): void {
-  codexShimGuardedWriteHookForTests = hook;
-}
-
-/** Narrow deterministic seam for fresh-install partial-write rollback tests. */
-export function setCodexShimFreshWriteHookForTests(hook: (() => void) | null): void {
-  codexShimFreshWriteHookForTests = hook;
-}
-
-/**
- * @internal Test-only seam for the rollback restore race.
- *
- * The window this closes opens after `sourceOccupied` is sampled and closes when
- * the backup is republished, so no earlier hook can reach it: publishing from
- * the fresh-write hook makes `sourceOccupied` true and skips the restore
- * entirely.
- */
-export function setCodexShimRollbackRestoreHookForTests(
-  hook: ((target: ShimFileState) => void) | null,
-): void {
-  codexShimRollbackRestoreHookForTests = hook;
-}
-
 interface FreshShimInstallJournalEntry {
   target: ShimFileState;
   movedOriginalFingerprint?: ShimPathFingerprint;
@@ -318,7 +289,6 @@ function rollbackFreshShimInstall(journal: readonly FreshShimInstallJournalEntry
         } else {
           // No-replace: sourceOccupied was sampled earlier, so a concurrent
           // installer may have published a launcher at the original path since.
-          codexShimRollbackRestoreHookForTests?.(target);
           restoreWithoutReplacing(target.backupPath, target.originalPath);
         }
       }
@@ -543,11 +513,7 @@ function applyGuardedRefreshTransaction(
       entry.movedReplacementFingerprint = movedReplacement.fingerprint;
       entry.wrapperWriteStarted = true;
       const writtenInode = writeShim(operation.file.wrapperPath, operation.file.realPath ?? operation.file.backupPath, runtime);
-      // Claim our own partial write before the hook can fail (see fresh install).
-      entry.writtenWrapperFingerprint = ownedWrapperFingerprint(operation.file.wrapperPath, writtenInode);
-      codexShimGuardedWriteHookForTests?.();
-      // Re-check: unset means a concurrent writer owns the path now, so rollback
-      // must leave it alone.
+      // An unset fingerprint means a concurrent writer may own the path, so rollback must leave it alone.
       entry.writtenWrapperFingerprint = ownedWrapperFingerprint(operation.file.wrapperPath, writtenInode);
       if (!entry.writtenWrapperFingerprint && !writtenInode) {
         throw new Error("Codex shim guarded refresh could not fingerprint the generated wrapper");
@@ -925,7 +891,6 @@ function installCodexShimFromState(options: InstallCodexShimInternalOptions, exi
         entry.wrapperWriteStarted = true;
         const writtenInode = writeShim(target.wrapperPath, target.realPath ?? target.backupPath, runtime);
         entry.writtenWrapperInode = writtenInode;
-        codexShimFreshWriteHookForTests?.();
         if (process.platform !== "win32") {
           if (!writtenInode) throw new Error("Codex shim fresh install could not fingerprint the generated wrapper");
           entry.writtenWrapperFingerprint = ownedWrapperFingerprint(target.wrapperPath, writtenInode);

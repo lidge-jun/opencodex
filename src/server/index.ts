@@ -38,7 +38,7 @@ import { migrateStartupZaiResponses } from "./zai-responses-startup";
 import { reconcileOAuthProviders, startCredentialRecovery } from "../oauth";
 import { coolComboTargetForCommittedTerminal } from "../combos";
 import { withCatalogWriteSerialization } from "../codex/catalog-write-serialization";
-import { invalidateCodexModelsCacheWithPermit } from "../codex/catalog/sync";
+import { invalidateCodexModelsCacheWithPermit } from "../codex/catalog/retained-sync";
 import { currentServiceHomes, serviceStatePathsForOpenCodexHome } from "../service";
 import { codexSyncConfigured, shouldSyncCodexOnStart } from "../codex/desired-state";
 import { effectiveLoopbackListenerPort } from "../codex/loopback-target";
@@ -138,13 +138,12 @@ export {
 } from "./request-log";
 export {
   consumeForInspection,
-  codexSafetyBufferingFilterOptions,
   relaySseWithFailedTail,
   relaySseWithHeartbeat,
   relayWithAbort,
   responseWithDeferredRequestLog,
-  sanitizePassthroughHeaders,
 } from "./relay";
+export { codexSafetyBufferingFilterOptions, sanitizePassthroughHeaders } from "./relay-passthrough-headers";
 import {
   assertServerAuthConfig,
   corsHeaders,

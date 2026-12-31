@@ -233,18 +233,8 @@ describe("repo ratchets: metric detectors", () => {
     expect(counts["test-files-over-800"]).toBe(1);
     expect(counts["test-files-over-1000"]).toBe(1);
 
-    const longCommentProd = [
-      "// line 1",
-      "// line 2",
-      "// line 3",
-      "// line 4",
-      "// line 5",
-      "export const ok = true;",
-      "// short 1",
-      "// short 2",
-      "export const done = true;",
-      "",
-    ].join("\n");
+    const longCommentProd = "// line\n".repeat(5) + "export const ok = true;\n" +
+      "// short\n".repeat(2) + "export const done = true;\n";
     accumulateFileMetrics(counts, "src/commented.ts", longCommentProd);
     expect(counts["prod-comment-lines-total"]).toBe(7);
     expect(counts["prod-comment-blocks-over-4-lines"]).toBe(1);
@@ -253,22 +243,22 @@ describe("repo ratchets: metric detectors", () => {
 
 describe("repo ratchets: enforcement and downward-only updates", () => {
   test("fails when any metric rises above ceiling and never raises on update", () => {
-    const ceilings = emptyCounts();
-    ceilings["prod-as-any"] = 2;
-    ceilings["test-files-total"] = 10;
-
-    const regressed = { ...ceilings, "prod-as-any": 3, "test-files-total": 9 };
-    const verdict = evaluateRatchets(regressed, ceilings);
-    expect(verdict.failures).toEqual([
-      { name: "prod-as-any", current: 3, ceiling: 2, delta: 1 },
-    ]);
-    expect(verdict.improvements).toEqual([
-      { name: "test-files-total", current: 9, ceiling: 10, delta: -1 },
-    ]);
-
-    const updated = updateRatchets(regressed, { version: 1, ratchets: ceilings }, false);
-    expect(updated.ratchets["prod-as-any"]).toBe(2);
-    expect(updated.ratchets["test-files-total"]).toBe(9);
+    const totals = ["test-files-total", "test-lines-total", "prod-comment-lines-total", "repo-comment-lines-total"];
+    for (const name of RATCHET_NAMES) {
+      const advisory = totals.includes(name);
+      const ratchets = { ...emptyCounts(), [name]: 2 };
+      for (const delta of [1, -1]) {
+        const current = 2 + delta;
+        const counts = { ...ratchets, [name]: current };
+        const finding = [{ name, current, ceiling: 2, delta }];
+        const report = evaluateRatchets(counts, ratchets);
+        expect(report.failures).toEqual(!advisory && delta > 0 ? finding : []);
+        expect(report.advisories).toEqual(advisory ? finding : []);
+        expect(report.improvements).toEqual(!advisory && delta < 0 ? finding : []);
+        const updated = updateRatchets(counts, { version: 1, ratchets }, false);
+        expect(updated.ratchets[name]).toBe(advisory ? current : Math.min(2, current));
+      }
+    }
   });
 });
 

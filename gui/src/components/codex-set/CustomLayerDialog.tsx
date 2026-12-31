@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 import type { CustomLayerDto } from "../../pages/codex-set-prompt";
 import { lintPromptLayer } from "./prompt-lint";
 import {

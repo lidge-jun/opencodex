@@ -1,9 +1,9 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { isApiTargetCaptureCurrent, supportsVerifiedApiTarget, targetFetch, type ApiTargetCapture } from "../api";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { redeemResetCredit, type ResetCreditRequest, type ResetCreditResult } from "./codex-account-pool-handlers";
-import type { CodexAccountEntry } from "./codex-account-pool-types";
-import type { CodexResetCredit } from "./codex-account-pool-utils";
+import type { CodexAccountEntry } from "../hooks/useCodexAccountPool";
+import type { CodexResetCredit } from "./codex-reset-credits";
 import { CodexAccountResetModal } from "./codex-account-reset-modal";
 import { runCountOnlySpend } from "./codex-count-only-spend";
 import type { ResetSessionPairing } from "../reset-session-pairing";

@@ -5,7 +5,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
 import { loadLocaleCatalog } from "../src/i18n/loader";
-import { useI18n } from "../src/i18n/shared";
+import { useI18n } from "../src/i18n/translation-context";
 import { resolveAppHashChange } from "../src/app-routing";
 import { MarkdownBlockBody } from "../src/components/session-inspector/MarkdownBlockBody";
 import { sessionRows } from "../src/components/session-inspector/tree-layout";

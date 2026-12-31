@@ -289,7 +289,6 @@ export const combos: Record<keyof typeof source, string> = {
   "comboSuggest.tier.metered": "按量计费",
   "comboSuggest.draft.id": "组合 ID",
   "comboSuggest.draft.orderHint": "从上往下依次尝试：订阅在前，其次 Vertex 赠金，按量 API key 和中转站最后。保存前可以调整顺序或删掉某一家。",
-  "comboSuggest.draft.left": "剩 {percent}%",
   "comboSuggest.draft.strategy": "策略：故障转移。保存后可以在行里改。",
   "comboSuggest.allowPaid": "允许付费目标（保存时必选）。这些目标可能消耗付费额度或产生用量费用。",
   "comboSuggest.enablePaid": "运行 {command} 以允许付费目标。下次刷新组合时，建议将反映此更改。",

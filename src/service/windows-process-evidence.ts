@@ -47,7 +47,7 @@ export interface WindowsEvidenceCommand {
 
 export type WindowsEvidenceRunner = (command: WindowsEvidenceCommand) => Promise<string>;
 
-export interface WindowsEvidenceOptions {
+interface WindowsEvidenceOptions {
   timeoutMs: number;
   reportFailure?: boolean;
   run?: WindowsEvidenceRunner;

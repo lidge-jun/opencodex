@@ -53,7 +53,7 @@ export interface ModelCatalogEntry {
   isFamilyDefault?: boolean;
 }
 
-export interface DevinFamilyAxisValue {
+interface DevinFamilyAxisValue {
   order: number;
   name?: string;
 }

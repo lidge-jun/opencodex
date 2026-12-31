@@ -15,20 +15,8 @@ import type {
   OcxParsedRequest,
   OcxReasoningReplayScopeRef,
 } from "../../src/types";
-
-/**
- * Regression coverage for opencodex issue #950: OpenCode Go DeepSeek V4 Flash
- * intermittently drops `reasoning_content` on tool-call continuations and the
- * upstream rejects the request with HTTP 400 ("The `reasoning_content` in the
- * thinking mode must be passed back to the API").
- *
- * The invariant: for every assistant message that contains `tool_calls`, the
- * openai-chat adapter must serialize a non-empty `reasoning_content` when the
- * provider originally returned one for that turn.
- *
- * Each test exercises one transformation path that used to break the
- * invariant; all four were red against the pre-fix code.
- */
+import { createReasoningReplayBudget } from "../../src/adapters/openai-chat/reasoning-replay";
+import { jsonStringPartsUtf8Bytes } from "../../src/lib/json-byte-size";
 
 const MODEL = "opencode-go/deepseek-v4-flash";
 const REASONING = "I need to inspect files before answering.";
@@ -52,7 +40,7 @@ function replayScope(
   };
 }
 const REPLAY_SCOPE = replayScope("test-thread", {}, PRINCIPAL);
-const rememberReasoningForCall = (callId: string, text: string, scope = REPLAY_SCOPE): void =>
+const rememberReasoningForCall = (callId: string, text: string, scope = REPLAY_SCOPE) =>
   rememberReasoningForCallRaw(callId, text, scope);
 const peekReasoningForCall = (callId: string, scope = REPLAY_SCOPE): string | undefined =>
   peekReasoningForCallRaw(callId, scope);
@@ -118,14 +106,10 @@ function toolCallAssistant(messages: Array<Record<string, unknown>>): Record<str
   return messages.find(m => m.role === "assistant" && Array.isArray(m.tool_calls));
 }
 
-describe("issue #950 — tool-call reasoning replay invariant (openai-chat wire)", () => {
-  beforeEach(() => {
-    clearReasoningReplayCacheForTests();
-  });
-  afterEach(() => {
-    clearReasoningReplayCacheForTests();
-  });
+beforeEach(() => clearReasoningReplayCacheForTests());
+afterEach(() => clearReasoningReplayCacheForTests());
 
+describe("issue #950 — tool-call reasoning replay invariant (openai-chat wire)", () => {
   test("CONTROL: canonical full-history tool round keeps reasoning_content", () => {
     const { messages } = wireFor([userMessage(), reasoningItem(), functionCallItem(), functionCallOutputItem()]);
     const assistant = toolCallAssistant(messages);
@@ -192,6 +176,14 @@ describe("issue #950 — tool-call reasoning replay invariant (openai-chat wire)
     expect(first!["reasoning_content"]).toBe(REASONING);
     expect(retry).toBeDefined();
     expect(retry!["reasoning_content"]).toBe(REASONING);
+    const shared = "x".repeat(1024 * 1024);
+    const outputs = Array.from({ length: 8 }, (_, i) => {
+      rememberReasoningForCall("call_" + i, shared);
+      return { ...functionCallOutputItem(), call_id: "call_" + i };
+    });
+    const wire = wireFor([userMessage(), { ...functionCallItem(), call_id: "call_0" }, ...outputs], REPLAY_SCOPE);
+    const replay = wire.messages.filter(m => m.role === "assistant").map(m => m.reasoning_content);
+    expect(replay).toEqual([shared, shared, shared, shared, " ", " ", " ", " "]);
   });
 
   test("cross-request replay isolates threads and rejects an unscoped producer/consumer pair", () => {
@@ -224,10 +216,6 @@ describe("issue #950 — tool-call reasoning replay invariant (openai-chat wire)
   });
 
   test("GAP D (issue #1193): replay cache MISS on the main assistant path injects a placeholder", () => {
-    // The replay cache is bounded (64 entries / 256 KiB / 1 h TTL) and always
-    // misses on long sessions. DeepSeek thinking mode rejects ANY tool_call
-    // assistant message without reasoning_content (HTTP 400), so a cache miss
-    // must degrade to a minimal placeholder instead of a bare continuation.
     const { messages } = wireFor([
       userMessage(),
       { type: "compaction", encrypted_content: "ocx1:c3VtbWFyeQ==" },
@@ -240,37 +228,29 @@ describe("issue #950 — tool-call reasoning replay invariant (openai-chat wire)
   });
 
   test("GAP E (issue #1193): replay cache MISS on the orphan-repair path injects a placeholder", () => {
-    // Same invariant for the synthesized orphan tool_call: with nothing
-    // recorded under the call id, repair still must not emit a bare
-    // continuation a thinking-mode provider will 400 on.
     const { messages } = wireFor([userMessage(), functionCallOutputItem()]);
     const assistant = toolCallAssistant(messages);
     expect(assistant).toBeDefined();
     expect(assistant!["reasoning_content"]).toBe(" ");
   });
 
-  test("negative control: models outside preserveReasoningContentModels never get a placeholder", () => {
-    // The placeholder fallback is scoped to thinking-mode providers; other
-    // models keep the previous bare-continuation behavior. Use a custom
-    // provider so no registry preset seeds a preserve list.
+  function customOrphan(requiresReasoningPlaceholderModels?: string[]) {
     const parsed = parseRequest({ model: "custom-chat/plain-model", input: [userMessage(), functionCallOutputItem()], stream: true });
-    const config: OcxConfig = {
+    const route = routeModel({
       port: 10100,
       defaultProvider: "custom-chat",
-      providers: {
-        "custom-chat": {
-          adapter: "openai-chat",
-          baseUrl: "https://example.invalid/v1",
-          apiKey: "key",
-          models: ["plain-model"],
-        },
-      },
-    };
-    const route = routeModel(config, parsed.modelId);
+      providers: { "custom-chat": {
+        adapter: "openai-chat", baseUrl: "https://example.invalid/v1", apiKey: "key", models: ["plain-model"],
+        requiresReasoningPlaceholderModels,
+      } },
+    }, parsed.modelId);
     parsed.modelId = route.modelId;
     const req = createOpenAIChatAdapter(route.provider).buildRequest(parsed as OcxParsedRequest);
-    const { messages } = JSON.parse(req.body as string) as { messages: Array<Record<string, unknown>> };
-    const assistant = toolCallAssistant(messages);
+    return toolCallAssistant(JSON.parse(req.body as string).messages);
+  }
+
+  test("negative control: models outside preserveReasoningContentModels never get a placeholder", () => {
+    const assistant = customOrphan();
     expect(assistant).toBeDefined();
     expect(assistant!["reasoning_content"]).toBeUndefined();
   });
@@ -343,35 +323,12 @@ describe("issue #950 — tool-call reasoning replay invariant (openai-chat wire)
   });
 
   test("P2 guard: a requires-only custom model never gets a placeholder on the orphan path", () => {
-    const parsed = parseRequest({ model: "custom-chat/plain-model", input: [userMessage(), functionCallOutputItem()], stream: true });
-    const config: OcxConfig = {
-      port: 10100,
-      defaultProvider: "custom-chat",
-      providers: {
-        "custom-chat": {
-          adapter: "openai-chat",
-          baseUrl: "https://example.invalid/v1",
-          apiKey: "key",
-          models: ["plain-model"],
-          requiresReasoningPlaceholderModels: ["plain-model"],
-        },
-      },
-    };
-    const route = routeModel(config, parsed.modelId);
-    parsed.modelId = route.modelId;
-    const req = createOpenAIChatAdapter(route.provider).buildRequest(parsed as OcxParsedRequest);
-    const { messages } = JSON.parse(req.body as string) as { messages: Array<Record<string, unknown>> };
-    const assistant = toolCallAssistant(messages);
+    const assistant = customOrphan(["plain-model"]);
     expect(assistant).toBeDefined();
     expect(assistant!["reasoning_content"]).toBeUndefined();
   });
 
   test("documented non-bug: opaque encrypted-only reasoning degrades to the placeholder, not invented plaintext", () => {
-    // Native (non-ocxr1) encrypted reasoning has no readable text; the parser
-    // deliberately degrades instead of inventing replayable plaintext. On a
-    // thinking-mode provider the fallback now attaches the minimal placeholder
-    // (issue #1193) rather than replaying anything, so the continuation stays
-    // valid without fabricating reasoning text.
     const { messages } = wireFor([
       userMessage(),
       { type: "reasoning", id: "rs_1", encrypted_content: "some-opaque-blob" },
@@ -385,19 +342,16 @@ describe("issue #950 — tool-call reasoning replay invariant (openai-chat wire)
 });
 
 describe("issue #950 — reasoning replay cache bounds", () => {
-  beforeEach(() => {
-    clearReasoningReplayCacheForTests();
-  });
-  afterEach(() => {
-    clearReasoningReplayCacheForTests();
-  });
-
   test("recorded reasoning is readable under the same call id and does not leak across ids", () => {
     rememberReasoningForCall("call_a", "alpha reasoning");
     rememberReasoningForCall("call_b", "beta reasoning");
     expect(peekReasoningForCall("call_a")).toBe("alpha reasoning");
     expect(peekReasoningForCall("call_b")).toBe("beta reasoning");
     expect(peekReasoningForCall("call_c")).toBeUndefined();
+    rememberReasoningForCall("call_a", "\ud800");
+    rememberReasoningForCall("call_b", "\ufffd");
+    expect(peekReasoningForCall("call_a")).toBe("\ud800");
+    expect(peekReasoningForCall("call_b")).toBe("\ufffd");
   });
 
   test("conversation scopes isolate entries with the same call id", () => {
@@ -423,10 +377,14 @@ describe("issue #950 — reasoning replay cache bounds", () => {
     let clock = 1_000;
     clearReasoningReplayCacheForTests(() => clock);
     rememberReasoningForCall("call_ttl", "stale reasoning");
-    expect(peekReasoningForCall("call_ttl")).toBe("stale reasoning");
-    clock += 60 * 60 * 1000 + 1;
+    rememberReasoningForCall("idle", "idle");
+    for (let i = 1; i < 12; i++) {
+      clock += 30 * 60 * 1000;
+      expect(peekReasoningForCall("call_ttl")).toBe("stale reasoning");
+      if (i === 2) expect(peekReasoningForCall("idle")).toBeUndefined();
+    }
+    clock += 30 * 60 * 1000;
     expect(peekReasoningForCall("call_ttl")).toBeUndefined();
-    clearReasoningReplayCacheForTests();
   });
 
   test("expired entries are swept on the next remember without a peek", () => {
@@ -441,30 +399,55 @@ describe("issue #950 — reasoning replay cache bounds", () => {
   });
 
   test("older entries are evicted when the entry cap is exceeded", () => {
-    for (let i = 0; i < 70; i++) rememberReasoningForCall(`call_${i}`, `reasoning ${i}`);
-    const oldest = peekReasoningForCall("call_0");
-    // Exactly 70 - 64 = 6 entries must be evicted: call_5 is the last evicted
-    // entry and call_6 must survive — proving MAX_ENTRIES is 64, not larger.
-    expect(oldest).toBeUndefined();
-    expect(peekReasoningForCall("call_5")).toBeUndefined();
-    expect(peekReasoningForCall("call_6")).toBe("reasoning 6");
-    expect(peekReasoningForCall("call_63")).toBe("reasoning 63");
-    expect(peekReasoningForCall("call_69")).toBe("reasoning 69");
+    clearReasoningReplayCacheForTests(() => 1000);
+    const shared = "p".repeat(4 * 1024 * 1024);
+    for (let i = 0; i < 512; i++) rememberReasoningForCall(`call_${i}`, shared);
+    expect(peekReasoningForCall("call_0")).toBe(shared);
+    rememberReasoningForCall("call_512", shared);
+    expect(peekReasoningForCall("call_1")).toBeUndefined();
+    expect(peekReasoningForCall("call_0")).toBe(shared);
+    expect(peekReasoningForCall("call_512")).toBe(shared);
   });
 
-  test("oldest valid entries are evicted when their combined size exceeds 256 KiB", () => {
-    const chunk = "x".repeat(65 * 1024);
-    for (let i = 0; i < 4; i++) rememberReasoningForCall(`call_bytes_${i}`, chunk);
-    expect(peekReasoningForCall("call_bytes_0")).toBeUndefined();
-    expect(peekReasoningForCall("call_bytes_1")).toBe(chunk);
-    expect(peekReasoningForCall("call_bytes_3")).toBe(chunk);
+  test("shared aliases retain their byte charge until the last eviction at 4 MiB", () => {
+    const chunk = "é".repeat(1024 * 1024);
+    rememberReasoningForCall("first", chunk);
+    rememberReasoningForCall("alias", chunk);
+    rememberReasoningForCall("other", "x".repeat(2 * 1024 * 1024));
+    expect(peekReasoningForCall("first")).toBe(chunk);
+    rememberReasoningForCall("last", "y");
+    expect(peekReasoningForCall("alias")).toBeUndefined();
+    expect(peekReasoningForCall("other")).toBeUndefined();
+    expect(peekReasoningForCall("first")).toBe(chunk);
+    expect(peekReasoningForCall("last")).toBe("y");
+  });
+
+  test("escaped replay charges unique parts and skips repeated scans on rejected turns", () => {
+    let scans = 0;
+    const budget = createReasoningReplayBudget(7, (parts, limit) => {
+      scans++;
+      return jsonStringPartsUtf8Bytes(parts, limit);
+    });
+    expect(budget.take(["a", "\0"])).toBeUndefined();
+    expect(budget.take(["\0", "a"])).toBeUndefined();
+    expect(budget.take(["\0", "b"])).toBeUndefined();
+    expect(scans).toBe(2);
+    expect(budget.take(["a", "a", "\n"])).toEqual(["a", "\n"]);
+    expect(budget.take(["xy"])).toEqual(["xy"]);
+    expect(budget.take(["z"])).toBeUndefined();
   });
 
   test("empty and oversized entries are ignored", () => {
     rememberReasoningForCall("", "no id");
     rememberReasoningForCall("call_empty", "");
     expect(peekReasoningForCall("call_empty")).toBeUndefined();
-    const huge = "x".repeat(300 * 1024);
+    const key = "é".repeat(2048);
+    rememberReasoningForCall(key, "large id");
+    expect(peekReasoningForCall(key)).toBeUndefined();
+    const largeScope = replayScope(key, {}, PRINCIPAL);
+    rememberReasoningForCall("id", "large scope", largeScope);
+    expect(peekReasoningForCall("id", largeScope)).toBeUndefined();
+    const huge = "é".repeat(2 * 1024 * 1024 + 1);
     rememberReasoningForCall("call_huge", huge);
     expect(peekReasoningForCall("call_huge")).toBeUndefined();
   });

@@ -1,7 +1,7 @@
 import { useCallback } from "react";
 import { StatusPill, type StatusPillTone } from "../../components/shared/StatusPill";
 import { useDataSurface } from "../../data-surface";
-import { useT, type TKey } from "../../i18n/shared";
+import { useT, type TKey } from "../../i18n/translation-context";
 import { Notice } from "../../ui";
 import {
   loadConnections,
@@ -142,7 +142,7 @@ export default function ConnectionsPanel({ apiBase, active = true }: { apiBase: 
     <section className="connections-panel" aria-labelledby="connections-panel-title">
       <div className="connect-catalog-head">
         <h3 id="connections-panel-title">{t("connections.title")}</h3>
-        <button type="button" className="btn btn-ghost btn-sm" onClick={() => resource.refresh({ forceLoading: true })}>
+        <button type="button" className="btn btn-ghost btn-sm" style={{ marginLeft: "auto" }} onClick={() => resource.refresh({ forceLoading: true })}>
           {t("connections.refresh")}
         </button>
       </div>

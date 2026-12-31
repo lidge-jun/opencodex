@@ -8,7 +8,8 @@ import {
 } from "../../config";
 import { parseRequest } from "../../responses/parser";
 import { buildCompactV1Output, COMPACT_PROMPT, decodeCompactionSummary, extractCompactUserMessages } from "../../responses/compaction";
-import { FORWARD_HEADERS, sanitizeReasoningInputContent } from "../../adapters/openai-responses";
+import { FORWARD_HEADERS } from "../../adapters/openai-responses/passthrough";
+import { sanitizeReasoningInputContent } from "../../adapters/openai-responses/reasoning";
 import { expandPreviousResponseInput, previousResponseProviderState, rememberResponseState } from "../../responses/state";
 import { routeModel } from "../../router";
 import {
@@ -92,8 +93,8 @@ import {
   markNativePassthroughSseResponse,
   relaySseWithFailedTail,
   relayWithAbort,
-  sanitizePassthroughHeaders,
 } from "../relay";
+import { sanitizePassthroughHeaders } from "../relay-passthrough-headers";
 import { hasResponsesItemIdRepair, relaySseWithResponsesItemIdRepair } from "../responses-item-id-repair";
 import type { EffectiveSubagentRoster, SpawnAgentSurface } from "../../codex/catalog";
 

@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { createOpenAIChatAdapter } from "../../src/adapters/openai-chat";
 import { buildCatalogEntries, shouldExposeRoutedModel } from "../../src/codex/catalog";
 import { applyProviderConfigHints, catalogHintsFromModelsApiItem } from "../../src/codex/catalog/model-hints";
-import { deriveEntry } from "../../src/codex/catalog/sync";
+import { deriveEntry } from "../../src/codex/catalog/derive-entry";
 import { KEY_LOGIN_PROVIDERS } from "../../src/oauth/key-providers";
 import { enrichProviderFromRegistry } from "../../src/providers/derive";
 import { PROVIDER_REGISTRY } from "../../src/providers/registry";

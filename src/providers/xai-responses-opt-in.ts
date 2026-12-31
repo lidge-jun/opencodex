@@ -4,7 +4,7 @@ import { providerModelWireDefault } from "./registry";
 export const XAI_RESPONSES_OPT_IN_MODELS = ["grok-4.6", "grok-4.5"] as const;
 export const XAI_RESPONSES_DEFAULT_VERSION = 1;
 
-export type XaiResponsesOptInState = boolean | "mixed";
+type XaiResponsesOptInState = boolean | "mixed";
 
 /** Effective Responses-inbound wire; the legacy API field name remains compatible. */
 export function xaiResponsesOptInState(provider: OcxProviderConfig): XaiResponsesOptInState {

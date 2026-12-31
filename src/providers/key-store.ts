@@ -18,7 +18,6 @@ import {
 // kind classification) lives in ./api-key-resolve -- a leaf module that reasoning-metadata can also
 // import without pulling the ../config barrel into its cycle-sensitive graph.
 export {
-  KEYCHAIN_REFERENCE_PREFIX,
   PROVIDER_KEYCHAIN_SERVICE,
   isKeychainReference,
   probeProviderKeychain,
@@ -26,11 +25,7 @@ export {
   resolveProviderApiKey,
   setProviderKeychainEntryFactoryForTests,
 } from "./api-key-resolve";
-export type {
-  ProviderKeychainEntry,
-  ProviderKeychainEntryFactory,
-  ProviderKeyStoreKind,
-} from "./api-key-resolve";
+export type { ProviderKeychainEntry } from "./api-key-resolve";
 
 /** Shared with routing: a key-mode override is operator intent, not a credential probe. */
 export function providerUsesKeyAuthOverride(

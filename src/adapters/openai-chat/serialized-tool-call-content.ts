@@ -2,14 +2,12 @@ import type { TranslatorBudget } from "../../lib/translator-budget";
 import type { AdapterEvent } from "../../types";
 import { repairFreeformToolInput } from "../../responses/apply-patch-envelope";
 import { contextAfter, deferredContinuationBreak, splitAtPossibleSerializedToolCall, MAX_TAG_LENGTH, TAG_SUFFIX, type TextContext } from "./serialized-tool-call-markup";
-export { splitAtPossibleSerializedToolCall } from "./serialized-tool-call-markup";
-
 /** Streaming bounds (ingestStreaming only; buffered reconciliation already knows its structured calls). */
 const MAX_HELD_BYTES = 4 * 1024 * 1024;
 const MAX_TRAILING_CHARS = 8 * 1024;
 export const MAX_STANDALONE_CANDIDATES = 128;
 
-export interface SerializedToolCall {
+interface SerializedToolCall {
   name: string;
   body: string;
   start: number;
@@ -421,21 +419,6 @@ function duplicatedSerializedToolCallRanges(
   });
 }
 
-/** Removes eligible blocks only when both the function identity and freeform input match a dispatched call. */
-export function stripDuplicatedSerializedToolCalls(
-  text: string,
-  structuredCalls: readonly StructuredToolCallReference[],
-  context?: TextContext,
-): string {
-  let result = "";
-  let cursor = 0;
-  for (const range of duplicatedSerializedToolCallRanges(text, structuredCalls, context)) {
-    result += text.slice(cursor, range.start);
-    cursor = range.end;
-  }
-  return result + text.slice(cursor);
-}
-
 // The reduced arguments when the freeform body of the repeated block is written twice in the single
 // string "input" field, or undefined for any other shape.
 function doubledInputReduction(
@@ -460,7 +443,7 @@ function doubledInputReduction(
 }
 
 /** Removes a malformed argument prefix only when a bare block and the JSON suffix prove identical input. */
-export function repairArgumentsDuplicatedBesideSerializedCall(
+function repairArgumentsDuplicatedBesideSerializedCall(
   argumentsText: string,
   functionNames: ReadonlySet<string>,
   serializedText: string,
@@ -498,7 +481,7 @@ export function repairArgumentsDuplicatedBesideSerializedCall(
 }
 
 /** One structured call as the reconciler sees it, before its arguments meet the visible text. */
-export interface StructuredToolCallInput {
+interface StructuredToolCallInput {
   wireName: string;
   restoredName: string;
   argumentsText: string;

@@ -289,7 +289,7 @@ function putMember(source: JsonSource, path: readonly string[], value: unknown):
     + added + text.slice(contentEnd);
 }
 
-export interface JsonSourcePatch {
+interface JsonSourcePatch {
   text: string;
   /** Objects the merge would have removed. A comment in them keeps them, empty. */
   retained: string[][];

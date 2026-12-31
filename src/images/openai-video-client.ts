@@ -192,7 +192,7 @@ export async function submitOpenAiVideoJob(
 }
 
 /** Map an OpenAI Videos status onto the bridge's poll states; anything unknown keeps polling. */
-export function openAiVideoPollStatus(raw: unknown): XaiVideoPollResult["status"] {
+function openAiVideoPollStatus(raw: unknown): XaiVideoPollResult["status"] {
   const status = typeof raw === "string" ? raw.toLowerCase() : "";
   if (status === "completed" || status === "succeeded") return "done";
   if (status === "failed" || status === "cancelled" || status === "canceled") return "failed";

@@ -2,7 +2,7 @@ import {
   CANONICAL_JEV_DECISION_PROVIDER,
   isSystemOneEndpoint,
 } from "../../src/combos/jev-decision-contract";
-import type { TKey } from "./i18n/shared";
+import type { TKey } from "./i18n/translation-context";
 
 export {
   CANONICAL_JEV_DECISION_PROVIDER,

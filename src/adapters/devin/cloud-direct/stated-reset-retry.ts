@@ -10,7 +10,7 @@ export const STATED_RESET_MAX_REPLAYS = 2;
 /** Default cumulative wait allowance for one invocation (30 minutes). */
 export const STATED_RESET_MAX_WAIT_MS = 1_800_000;
 /** Absolute maximum cumulative allowance, including explicit overrides. */
-export const STATED_RESET_WAIT_CEILING_MS = 3_600_000;
+const STATED_RESET_WAIT_CEILING_MS = 3_600_000;
 
 function statedResetMaxWaitMs(defaultMs = STATED_RESET_MAX_WAIT_MS): number {
   const raw = process.env.OPENCODEX_DEVIN_STATED_RESET_WAIT_MS?.trim();

@@ -2,7 +2,8 @@ import { afterAll, afterEach, beforeEach, describe, expect, spyOn, test } from "
 import { gunzipSync, gzipSync, zstdCompressSync, zstdDecompressSync } from "node:zlib";
 import { registerUpstreamRewriter, resetUpstreamRewritersForTests } from "../../src/plugins/upstream-hooks";
 import { readAttemptWire } from "../../src/server/responses/attempt-wire-marks";
-import { providerFetch, sendWithConnectionPolicy } from "../../src/server/responses/fetch-helpers";
+import { providerFetch } from "../../src/server/responses/provider-fetch";
+import { sendWithConnectionPolicy } from "../../src/server/responses/http-send";
 import {
   bindUpstreamRequestCompressionConfig,
   compressUpstreamRequestBody,

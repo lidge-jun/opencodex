@@ -1,5 +1,5 @@
 import { describe, expect, spyOn, test } from "bun:test";
-import { createResponsesPassthroughAdapter } from "../../src/adapters/openai-responses";
+import { createResponsesPassthroughAdapter } from "../../src/adapters/openai-responses/passthrough";
 import { bridgeToResponsesSSE, buildResponseJSON } from "../../src/bridge";
 import { createTranslatorBudget, retainTranslatedEvent, retainTranslatedEventBatch, TranslatorBudgetExceededError, type TranslatorBudget } from "../../src/lib/translator-budget";
 import { releaseCompactionCiphertextLease } from "../../src/responses/compaction";

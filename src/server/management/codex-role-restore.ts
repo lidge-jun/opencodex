@@ -25,7 +25,7 @@ import { atomicWriteFileNoFollowUnclaimed } from "../../config/atomic-write";
 import { assertIntegrationWriteOwnership } from "../../integrations/config-io";
 import { fingerprint } from "../../integrations/ownership";
 
-export interface RoleRestoreRole {
+interface RoleRestoreRole {
   readonly role: string;
   readonly path: string;
   /** `missing`: the role file is gone, so there is nothing to put back. `blocked` stops the whole restore. */
@@ -51,7 +51,7 @@ export interface RoleRestorePlan {
   readonly fingerprint: string;
 }
 
-export type RoleRestoreOutcome =
+type RoleRestoreOutcome =
   | { readonly kind: "restored"; readonly plan: RoleRestorePlan; readonly batch: string | null }
   | { readonly kind: "stale" | "blocked"; readonly plan: RoleRestorePlan }
   | { readonly kind: "failed"; readonly rolledBack: boolean };

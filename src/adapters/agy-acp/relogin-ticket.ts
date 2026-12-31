@@ -10,7 +10,7 @@ import { observeRecordedHolder, ownerScope, samePidSpace, type RecordedHolder } 
 /** How long a process that cannot be inspected, for example after the host was renamed, still holds its label. */
 const UNKNOWN_HOLD_MS = 60 * 60_000;
 
-export interface ReloginTicket {
+interface ReloginTicket {
   id: string;
   /** The process that runs the sign-in. Absent while the Terminal is still opening. */
   holder?: RecordedHolder;

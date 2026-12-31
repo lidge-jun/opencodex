@@ -208,7 +208,7 @@ export function recordServingRuntime(
   }
 }
 
-export interface SyncRunResult {
+interface SyncRunResult {
   readonly status: number | null;
   readonly stdout: string;
   readonly stderr: string;
@@ -269,7 +269,7 @@ function trustedRecordedPath(path: string): boolean {
   }
 }
 
-export interface NewerServingRuntimeDeps {
+interface NewerServingRuntimeDeps {
   readonly dir?: string;
   readonly exists?: (path: string) => boolean;
   readonly run?: SyncRunner;
@@ -330,7 +330,7 @@ export function hasNewerRecordedServingRuntime(
     .some(record => record.command.every(part => exists(part) && trustedRecordedPath(part)));
 }
 
-export interface DeferToNewerRuntimeDeps extends NewerServingRuntimeDeps {
+interface DeferToNewerRuntimeDeps extends NewerServingRuntimeDeps {
   readonly runInherited?: (command: readonly string[], args: readonly string[]) => Promise<DelegatedExit>;
   readonly log?: (line: string) => void;
   /** Environment the service manager gave this child; decides its stay-out exit code. */
@@ -490,7 +490,7 @@ export function serviceClaimMatchesCurrentHomes(
       : compareServicePathToInstall(claim.homes.opencodexHome, current.opencodexHome) === "same");
 }
 
-export interface ServiceOwnershipGateDeps {
+interface ServiceOwnershipGateDeps {
   readonly current?: { codexHome: string; opencodexHome: string };
   readonly env?: NodeJS.ProcessEnv;
   /** Test seam for the read-only manager inspection of the current config dir. */

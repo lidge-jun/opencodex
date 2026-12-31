@@ -1,6 +1,6 @@
 import { PROVIDER_REGISTRY } from "./registry";
 
-export type SponsorTier = "main" | "standard";
+type SponsorTier = "main" | "standard";
 
 const SPONSOR_RANK: Record<SponsorTier, number> = { main: 0, standard: 1 };
 
@@ -19,7 +19,7 @@ export function pinSponsorRows<T>(
 }
 
 /** Registry sponsor tier by preset id; the registry field is the only thing that marks a sponsor. */
-export function registrySponsorTier(id: string): SponsorTier | undefined {
+function registrySponsorTier(id: string): SponsorTier | undefined {
   return PROVIDER_REGISTRY.find(entry => entry.id === id)?.sponsor?.tier;
 }
 

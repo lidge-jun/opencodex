@@ -40,7 +40,6 @@ export const PROVIDER_KINDS = Object.freeze([
 ] as const);
 
 export type TelemetryProviderKind = typeof PROVIDER_KINDS[number];
-export type ProviderKind = TelemetryProviderKind;
 
 export const MODEL_FAMILIES = Object.freeze([
   "gpt-6",
@@ -65,7 +64,6 @@ export const MODEL_FAMILIES = Object.freeze([
 ] as const);
 
 export type TelemetryModelFamily = typeof MODEL_FAMILIES[number];
-export type ModelFamily = TelemetryModelFamily;
 
 export const INSTALL_CHANNELS = Object.freeze([
   "npm-global",
@@ -80,15 +78,13 @@ export const INSTALL_CHANNELS = Object.freeze([
 ] as const);
 
 export type TelemetryInstallChannel = typeof INSTALL_CHANNELS[number];
-export type InstallChannel = TelemetryInstallChannel;
 
-export const RELEASE_CHANNELS = Object.freeze([
+const RELEASE_CHANNELS = Object.freeze([
   "latest",
   "preview",
 ] as const);
 
 export type TelemetryReleaseChannel = typeof RELEASE_CHANNELS[number];
-export type ReleaseChannel = TelemetryReleaseChannel;
 
 export const OS_VALUES = Object.freeze([
   "darwin",
@@ -113,8 +109,6 @@ export const REQUEST_OUTCOME_CLASSES = Object.freeze([
   "incomplete",
   "aborted",
 ] as const);
-export const TELEMETRY_OUTCOME_CLASSES = REQUEST_OUTCOME_CLASSES;
-export type TelemetryOutcomeClass = typeof REQUEST_OUTCOME_CLASSES[number];
 
 export const REQUEST_FAILURE_CAUSES = Object.freeze([
   "transport-unsent",
@@ -133,10 +127,9 @@ export const REQUEST_FAILURE_CAUSES = Object.freeze([
   "client-cancelled",
   "local-refusal",
 ] as const);
-export const TELEMETRY_FAILURE_CAUSES = REQUEST_FAILURE_CAUSES;
 export type TelemetryFailureCause = typeof REQUEST_FAILURE_CAUSES[number];
 
-export interface TelemetryEnvV1 {
+interface TelemetryEnvV1 {
   version: string;
   releaseChannel: TelemetryReleaseChannel;
   os: TelemetryOs;
