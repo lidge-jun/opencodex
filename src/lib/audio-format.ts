@@ -34,10 +34,13 @@ export async function geminiAudioType(file: Blob): Promise<string | undefined> {
     new Uint8Array(await file.slice(start, start + AUDIO_SIGNATURE_BYTES).arrayBuffer());
   const head = await signature(0);
   if (!ascii(head, 0, "ID3")) return geminiSignatureType(head);
-  // An ID3 tag can lead AAC or FLAC as well as MP3, so the bytes after it decide. Its size has 7 bits a byte.
-  const size = head.subarray(6, 10).reduce((total, byte) => total * 128 + (byte & 0x7f), 0);
+  // An ID3 tag can lead AAC or FLAC as well as MP3, so the bytes after it decide. Text can start with
+  // "ID3" too: a real tag has version 2 to 4, a size with 7 bits a byte, and something behind it.
+  const size = head.subarray(6, 10);
   const footer = (head[5]! & 0x10) === 0 ? 0 : 10;
-  return geminiSignatureType(await signature(10 + size + footer)) ?? "audio/mpeg";
+  const end = 10 + size.reduce((total, byte) => total * 128 + byte, 0) + footer;
+  if (![2, 3, 4].includes(head[3]!) || size.some(byte => byte > 0x7f) || end >= file.size) return undefined;
+  return geminiSignatureType(await signature(end)) ?? "audio/mpeg";
 }
 
 function geminiSignatureType(head: Uint8Array): string | undefined {

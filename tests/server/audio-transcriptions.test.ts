@@ -613,7 +613,7 @@ describe("gemini-transcribe-1", () => {
     const tagged = (...frame: number[]) => new Uint8Array([0x49, 0x44, 0x33, 4, 0, 0, 0, 0, 1, 2, ...new Array(130).fill(0), ...frame]);
     for (const [content, mimeType] of [
       [new Uint8Array([0xff, 0xf1, 0x50, 0x80]), "audio/aac"], [tagged(0xff, 0xf1, 0x50, 0x80), "audio/aac"],
-      [tagged(0xff, 0xfb, 0x90, 0x00), "audio/mpeg"], [tagged(), "audio/mpeg"],
+      [tagged(0xff, 0xfb, 0x90, 0x00), "audio/mpeg"], [tagged(0, 0), "audio/mpeg"],
     ] as const) {
       const text = await ask([["language", "ko"], ["response_format", "text"]], content);
       expect(await text.text()).toBe("plain text");
@@ -648,8 +648,10 @@ describe("gemini-transcribe-1", () => {
     saveConfig(geminiConfig());
     await refused(400, "takes keywords[] instead of prompt", await ask([["prompt", "terms"]]));
     await refused(400, "not both", await ask([["language", "ko"], ["languages[]", "en"]]));
-    for (const content of ["not audio at all", "\0\0\0\x18ftypheic", "\0\0\0\x1cftypavif"]) {
-      await refused(400, "takes WAV", await ask([], new TextEncoder().encode(content)));
+    const tag = "ID3\x04\0\0\0\0\0";
+    for (const content of ["not audio at all", "\0\0\0\x18ftypheic", "\0\0\0\x1cftypavif",
+      "ID3", "ID3 notes are private", `${tag}\x02\0\0`, `${tag}\x7fshort`, "ID3\x04\0\0\0\0\x80\0private"]) {
+      await refused(400, "takes WAV", await ask([], Buffer.from(content, "latin1")));
     }
     expect(captured).toHaveLength(0);
   });
