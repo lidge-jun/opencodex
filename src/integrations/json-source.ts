@@ -208,17 +208,17 @@ function removeMember(source: JsonSource, path: readonly string[]): string {
   const before = endOfPrevious(text, member.keyStart);
   const endsLine = NEWLINE.test(text[after] ?? "");
   const isLast = index === container.members.length - 1;
+  const lineComment = precedingLineComment(source, before);
   // Whatever moves up behind a line comment would become part of it.
-  if (isLast && after === container.end - 1 && !precedingLineComment(source, before)) {
+  if (isLast && after === container.end - 1 && !lineComment) {
     spans.push({ start: before, end });
   } else if (ownLineIndent(text, member.keyStart) !== null) {
     if (endsLine) {
-      // The line goes, with the line break before it. Empty lines above it stay, and so does white space behind the member:
-      // it stood behind the line above before the member was added (putMember).
+      // putMember moves trailing spaces to the new member, except when they belong to a line comment.
       let start = member.keyStart;
       while (!NEWLINE.test(text[start - 1]!)) start -= 1;
       start -= text.slice(start - 2, start) === "\r\n" ? 2 : 1;
-      spans.push({ start, end });
+      spans.push({ start, end: lineComment?.end === start ? after : end });
     } else spans.push({ start: member.keyStart, end: after });
   } else if (endsLine || isLast) {
     spans.push({ start: before, end });
