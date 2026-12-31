@@ -34,7 +34,8 @@ A later successful flush drains accepted rows only. It does not retry dropped
 rows or restore their totals after restart. Reduce incoming traffic while
 the writer catches up and reconcile any gap against independent records.
 The native ledger writes its own gap markers. Custom `spawn_with_sink`
-callbacks receive only caller records and should check `failures()` for drops.
+callbacks receive only caller records. The writer's `failures()` counter
+includes refused rows, write errors and expired flush waits.
 Their payloads use the queue's count and byte limits, including the allocated
 capacity of the ID and line. The 4 MiB replay limit applies only to native rows.
 A single record can exceed 16 MiB even when the queue is empty. Use
@@ -78,9 +79,11 @@ Preserve the live totals, reconcile any gaps and use a fresh state.
 
 Check for `usagePersistenceWarning: true` on `/api/logs` or `/api/usage` and
 check the host's diagnostics. The field is absent on a healthy snapshot.
-A warning can also indicate other write or replay problems. On
-startup the host warns conservatively near 112 MiB because a large row may
-already have been refused.
+A flush timeout warns until the writer finishes the rows covered by that
+wait. A later successful flush cannot clear a real write or replay failure.
+Only write failures and refusals count toward `usage_write_failures()`.
+On startup the host warns conservatively near 112 MiB because a large row
+may already have been refused.
 
 1. Stop incoming traffic and direct producers. Drain active turns and confirm
    `activeTurnCount` is zero on `/api/system/memory`. Save the live
@@ -89,10 +92,11 @@ already have been refused.
    and check `usage_write_failures()`. A true result means the queue drained,
    even if an append failed. Both HTTP endpoints always read from memory.
    Neither they nor the CLI report the flush result. Check diagnostics for
-   failures and timeouts and reconcile any unconfirmed writes. If the first
-   failed accounting row was last in the queue and its marker also fails,
-   the writer waits 25 ms and tries only the marker once more if the queue
-   stays empty. A later settlement can still record a pending gap. Persistent
+   failures and timeouts and reconcile any unconfirmed writes. An accounting
+   row must be the first loss, with no earlier gap, and the last queued row
+   to qualify for a marker retry. If its marker fails and the queue is empty,
+   the writer waits 25 ms and retries only the marker if the queue is still
+   empty. A later settlement can still record a pending gap. Persistent
    storage failure can prevent any warning on restart.
 3. Request normal shutdown. Confirm all writers have exited and released the
    home before rotating. A bounded shutdown can return while an admitted turn

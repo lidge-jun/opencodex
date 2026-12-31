@@ -132,7 +132,7 @@ fn retiring_a_writer_keeps_ownership_until_the_last_admitted_write() {
     let timeout = Duration::from_secs(2);
     assert_eq!(ready.recv_timeout(timeout).unwrap(), "first");
     assert!(!writer.flush_bounded(Duration::ZERO));
-    writer.set_home(None);
+    assert!(!writer.set_home(None));
     writer.enqueue_line("late".into(), "{}".into());
     assert_eq!(writer.failures(), 2);
     assert!(matches!(next.try_lock(), Err(fs::TryLockError::WouldBlock)));
@@ -143,6 +143,61 @@ fn retiring_a_writer_keeps_ownership_until_the_last_admitted_write() {
     assert!(writer.flush_bounded(timeout));
     next.try_lock().unwrap();
     drop(next);
+}
+
+#[test]
+fn flush_timeouts_follow_their_targets_and_only_write_loss_prevents_clean_reuse() {
+    for fail_second in [false, true] {
+        let ledger = TestLedger::new();
+        let path = ledger.path();
+        let timeout = Duration::from_secs(5);
+        let (started, ready) = mpsc::channel();
+        let (advance, resume) = mpsc::channel();
+        let mut state = HostState::new(HostConfig::default(), ledger.0.clone(), "test".into(), 0);
+        let writer = UsageLogWriter::spawn_with_sink(move |id, line| {
+            started.send(id.to_owned()).unwrap();
+            resume.recv_timeout(timeout).unwrap();
+            if fail_second && id == "second" {
+                return Err("write failed".into());
+            }
+            let mut file = crate::usage_store::open_usage_log(&path).unwrap();
+            writeln!(file, "{line}").unwrap();
+            Ok(())
+        });
+        Arc::get_mut(&mut state).unwrap().usage_writer = Arc::new(writer);
+        state.acquire_home_lock().unwrap();
+        let writer = &state.usage_writer;
+        state.record_request(super::tests::row("first"));
+        assert_eq!(ready.recv_timeout(timeout).unwrap(), "first");
+        assert!(!writer.flush_bounded(Duration::ZERO));
+        state.record_request(super::tests::row("second"));
+        assert!(!writer.flush_bounded(Duration::ZERO));
+        assert_eq!(writer.failures(), 2);
+        assert_eq!(state.usage_write_failures(), 0);
+        advance.send(()).unwrap();
+        assert_eq!(ready.recv_timeout(timeout).unwrap(), "second");
+        assert!(state.usage_persistence_warning());
+
+        state.record_request(super::tests::row("later"));
+        advance.send(()).unwrap();
+        assert_eq!(ready.recv_timeout(timeout).unwrap(), "later");
+        assert_eq!(state.usage_persistence_warning(), fail_second);
+        advance.send(()).unwrap();
+        assert!(writer.flush_bounded(timeout));
+        assert_eq!(state.usage_write_failures(), u64::from(fail_second));
+        assert_eq!(writer.failures(), 2 + u64::from(fail_second));
+        assert_eq!(state.usage_persistence_warning(), fail_second);
+        state.release_home_lock();
+        let reuse = state.acquire_home_lock();
+        if fail_second {
+            assert_eq!(reuse.unwrap_err().kind(), std::io::ErrorKind::InvalidInput);
+        } else {
+            reuse.unwrap();
+            assert!(!state.usage_persistence_warning());
+            state.release_home_lock();
+        }
+        assert_eq!(state.summarize_usage().requests, 3);
+    }
 }
 
 #[test]

@@ -153,6 +153,7 @@ struct UsageWriterQueue {
     pending_bytes: usize,
     enqueued_seq: u64,
     completed_seq: u64,
+    timed_out_through: u64,
     shutdown: bool,
     worker_exited: bool,
 }
@@ -173,6 +174,7 @@ struct UsageWriterShared {
     work_cv: Condvar,
     done_cv: Condvar,
     write_failures: AtomicU64,
+    flush_timeouts: AtomicU64,
 }
 
 impl UsageWriterShared {
@@ -287,6 +289,7 @@ impl UsageLogWriter {
             work_cv: Condvar::new(),
             done_cv: Condvar::new(),
             write_failures: AtomicU64::new(0),
+            flush_timeouts: AtomicU64::new(0),
         });
         let worker_shared = Arc::clone(&shared);
         let handle = match thread::Builder::new()
@@ -357,7 +360,7 @@ impl UsageLogWriter {
         q.retired = file.is_none();
         let previous = std::mem::replace(&mut q.home, file.map(Arc::new));
         let settled =
-            previous.is_some() && q.completed_seq == q.enqueued_seq && self.failures() == 0;
+            previous.is_some() && q.completed_seq == q.enqueued_seq && self.write_failures() == 0;
         drop(q);
         drop(previous);
         settled
@@ -422,8 +425,14 @@ impl UsageLogWriter {
         self.shared.write_failures.fetch_add(1, Ordering::Relaxed);
     }
 
-    pub fn failures(&self) -> u64 {
+    fn write_failures(&self) -> u64 {
         self.shared.write_failures.load(Ordering::Relaxed)
+    }
+
+    /// Includes expired flush waits, even when the writes later succeed.
+    pub fn failures(&self) -> u64 {
+        self.write_failures()
+            .saturating_add(self.shared.flush_timeouts.load(Ordering::Relaxed))
     }
 
     pub fn flush_bounded(&self, timeout: Duration) -> bool {
@@ -433,8 +442,9 @@ impl UsageLogWriter {
         while q.completed_seq < target && !q.worker_exited {
             let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
                 let unconfirmed = target.saturating_sub(q.completed_seq);
+                q.timed_out_through = q.timed_out_through.max(target);
+                self.shared.flush_timeouts.fetch_add(1, Ordering::Relaxed);
                 drop(q);
-                self.shared.write_failures.fetch_add(1, Ordering::Relaxed);
                 diagnostics::emit(format!(
                     "usage.jsonl flush timed out with {unconfirmed} unconfirmed entries"
                 ));
@@ -695,16 +705,17 @@ impl HostState {
     }
 
     pub fn usage_write_failures(&self) -> u64 {
-        self.usage_writer.failures()
+        self.usage_writer.write_failures()
     }
 
     pub fn usage_persistence_warning(&self) -> bool {
-        self.usage_write_failures() != 0
-            || self
-                .logs
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .persistence_warning
+        let stored = self
+            .logs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .persistence_warning;
+        let q = self.usage_writer.shared.queue();
+        stored || q.completed_seq < q.timed_out_through || self.usage_write_failures() != 0
     }
 
     pub fn port(&self) -> u16 {
