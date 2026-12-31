@@ -12,7 +12,7 @@ const VERCEL_AI_GATEWAY_ORIGIN = "https://ai-gateway.vercel.sh";
 const FIVE_HOURS_MS = 5 * 60 * 60 * 1000;
 const WINDOW_SHARE_OF_GRANT = 0.2;
 
-function isCanonicalVercelAiGatewayBaseUrl(baseUrl: string): boolean {
+export function isCanonicalVercelAiGatewayBaseUrl(baseUrl: string): boolean {
   const origin = baseUrl.trim().match(/^(.*)\/v1\/?$/)?.[1].toLowerCase();
   return origin === VERCEL_AI_GATEWAY_ORIGIN || origin === `${VERCEL_AI_GATEWAY_ORIGIN}:443`;
 }

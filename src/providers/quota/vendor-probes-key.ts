@@ -24,7 +24,7 @@ import {
   commandCodeClientHeaders,
 } from "../command-code-client";
 import { probeVolcenginePlanQuota } from "./volcengine";
-import { fetchVercelAiGatewayQuota } from "./vercel-ai-gateway";
+import { fetchVercelAiGatewayQuota, isCanonicalVercelAiGatewayBaseUrl } from "./vercel-ai-gateway";
 
 // A quota probe must use the provider's inference route so it neither reports a false healthy path nor leaks a key through another exit.
 async function quotaFetch(providerName: string, config: OcxProviderConfig, url: string, init: RequestInit): Promise<Response> {
@@ -1549,7 +1549,7 @@ export function keyQuotaReaderForProvider(name: string, provider: OcxProviderCon
   if (isCanonicalAbliterationBaseUrl(provider.baseUrl)) return fetchAbliterationQuota;
   // bf16.ai has no registry preset either; match strictly on the canonical api.bf16.ai origin.
   if (isCanonicalBf16BaseUrl(provider.baseUrl)) return fetchBf16Quota;
-  if (registryEntryForProviderDestination(provider)?.id === "vercel-ai-gateway") return fetchVercelAiGatewayQuota;
+  if (registryEntryForProviderDestination(provider)?.id === "vercel-ai-gateway" && isCanonicalVercelAiGatewayBaseUrl(provider.baseUrl)) return fetchVercelAiGatewayQuota;
   if (volcengineArkPlanForBaseUrl(provider.baseUrl) !== null) {
     return async (id, config) => {
       const outcome = await probeVolcenginePlanQuota(id, config);

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { routedCapacityFromReports } from "../../src/codex/desktop-compatibility/routed-capacity";
 import { saveConfig } from "../../src/config";
 import { clearKeyCooldowns, selectProactiveApiKey } from "../../src/providers/key-failover";
-import { clearProviderQuotaCache, fetchProviderApiKeyQuotas, fetchProviderQuotaReports } from "../../src/providers/quota";
+import { clearProviderQuotaCache, fetchProviderApiKeyQuotas, fetchProviderQuotaReports, providerApiKeyQuotaMode } from "../../src/providers/quota";
 import { heldProviderQuotaReports } from "../../src/providers/quota/report-cache";
 import { providerQuotaWindows } from "../../src/quota-pool/assemble";
 import { providerRoutingQuota } from "../../src/server/management/provider-routing-quota";
@@ -233,12 +233,15 @@ test("Vercel AI Gateway never sends the key to a lookalike or non-HTTPS host", a
   for (const url of [
     "https://ai-gateway.vercel.sh.attacker.example/v1", "http://ai-gateway.vercel.sh/v1", "https://ai-gateway.vercel.sh:444/v1",
     "https://ai-gateway.vercel.sh/V1", "https://ai-gateway.vercel.sh/v1?x=1", "https://ai-gateway.vercel.sh/v1#fragment",
-    withUser.href, "https://ai-gateway.vercel.sh/other/../v1",
+    withUser.href, "https://ai-gateway.vercel.sh/other/../v1", "https://ai-gateway.vercel.sh/v1//",
   ]) {
+    expect(providerApiKeyQuotaMode("gateway", config(url).providers["vercel-ai-gateway"]!)).toBe("unsupported");
     const result = await fetchProviderQuotaReports(config(url), true);
     expect(result.reports).toEqual([]);
   }
   expect(seen).toEqual([]);
-  expect((await fetchProviderQuotaReports(config("https://AI-Gateway.Vercel.SH:443/v1/"), true)).reports).toHaveLength(1);
+  const canonical = config("https://AI-Gateway.Vercel.SH:443/v1/");
+  expect(providerApiKeyQuotaMode("gateway", canonical.providers["vercel-ai-gateway"]!)).toBe("probe");
+  expect((await fetchProviderQuotaReports(canonical, true)).reports).toHaveLength(1);
   expect(seen).toEqual(["https://ai-gateway.vercel.sh/v1/credits"]);
 });
