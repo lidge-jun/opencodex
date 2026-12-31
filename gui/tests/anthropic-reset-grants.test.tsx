@@ -169,6 +169,24 @@ test("a pause preserves other grant reads and a resume ignores the pre-pause res
   await act(async () => { await harnessController!.refresh("acct-2"); });
   expect(harnessController!.entries["acct-2"]).toBeUndefined();
   expect(ids).toEqual(["acct-1", "acct-2", "acct-2"]);
+
+  const first = Promise.withResolvers<Response>(), rest = Promise.withResolvers<Response>();
+  const started: string[] = [];
+  globalThis.fetch = ((input: RequestInfo | URL) => {
+    started.push(new URL(String(input), "http://localhost").searchParams.get("accountId")!);
+    return started.length === 1 ? first.promise : rest.promise;
+  }) as typeof fetch;
+  await render(["acct-1", "b", "c", "d", "e"]);
+  expect(started).toEqual(["b", "c", "d"]);
+  await act(async () => {
+    first.resolve(new Response(null, { status: 502 }));
+    await Promise.resolve();
+    void harnessController!.refresh("acct-1");
+  });
+  const beforeDrain = started.slice();
+  await act(async () => { rest.resolve(new Response(null, { status: 502 })); });
+  expect(beforeDrain).toEqual(["b", "c", "d", "e"]);
+  expect(started).toEqual(["b", "c", "d", "e", "acct-1"]);
   await act(async () => { root.unmount(); });
 });
 

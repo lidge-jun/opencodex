@@ -210,8 +210,10 @@ export function useAnthropicResetGrants({ apiBase, provider = "anthropic", accou
     const queue = gate.current;
     if (queue.active >= MAX_READS_IN_FLIGHT) {
       await new Promise<void>(resolve => queue.waiting.push(resolve));
+      if (epoch.current !== rosterEpoch) return;
+    } else {
+      queue.active += 1;
     }
-    queue.active += 1;
     const current = () => epoch.current === rosterEpoch && tokens.current.get(accountId) === token;
     const bounded = createBoundedFetch(READ_TIMEOUT_MS);
     try {
@@ -232,8 +234,9 @@ export function useAnthropicResetGrants({ apiBase, provider = "anthropic", accou
       setEntry(accountId, { status: "error", reason: "upstream" });
     } finally {
       bounded.clear();
-      queue.active -= 1;
-      queue.waiting.shift()?.();
+      const next = queue.waiting.shift();
+      if (next) next();
+      else queue.active -= 1;
     }
   }, [apiBase, provider, setEntry]);
 
