@@ -84,7 +84,7 @@ function createMediaServer(models: string[], deps: DataClientDeps = {}) {
           "content-type": "application/json",
           [STRICT_IMAGE_MODEL_HEADER]: "1",
         },
-        credentials: "omit", redirect: "error", signal,
+        proxy: false, credentials: "omit", redirect: "error", signal,
         body: JSON.stringify({ ...input, n: 1 }),
       });
       if (!response.ok) return failed("Image relay returned HTTP " + response.status + ". Check the route before retrying.");

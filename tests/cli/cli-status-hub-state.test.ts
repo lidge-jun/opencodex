@@ -301,7 +301,7 @@ describe("ocx status end to end on a connected client", () => {
     const seen: Array<{ url: string; headers: Headers }> = [];
     const remote = await collectRemoteHubStatus(snapshot, {
       findChild: async () => ({ pid: 123, port: 10100, source: "runtime", role: "client", hostname: "127.0.0.1" }),
-      fetchImpl: (async (url, init) => { seen.push({ url: String(url), headers: new Headers(init?.headers) }); return Response.json(hubState()); }) as typeof fetch,
+      fetchImpl: (async (url, init) => { expect(init).toMatchObject({ proxy: false }); seen.push({ url: String(url), headers: new Headers(init?.headers) }); return Response.json(hubState()); }) as typeof fetch,
     });
     expect(remote.stateSource).toBe("hub"); expect(remote.providers.length).toBeGreaterThan(0);
     expect(seen).toHaveLength(1); expect(seen[0]!.url).toBe("http://127.0.0.1:10100/v1/hub-state");

@@ -6,6 +6,7 @@ import {
   type DataClientDeps, type SelectedDataTarget,
 } from "./access-data-client";
 import { AUDIO_BODY_MAX_BYTES, readAudioFile, audioTimeout, type AudioInputDeps } from "./access-audio-input";
+import { directIfLoopback } from "../lib/loopback-request";
 import { checkAudioLive, type AudioLiveDeps, type AudioLiveReport } from "./access-audio-live";
 
 const HTTP_TIMEOUT_MS = 130_000;
@@ -48,7 +49,7 @@ async function transcribe(file: File, model: string, context: { target: Selected
   try {
     response = await (deps.fetchImpl ?? fetch)(new URL("/v1/audio/transcriptions", context.target.origin), {
       method: "POST", body: form, headers: { "x-opencodex-api-key": context.key },
-      credentials: "omit", redirect: "error", signal: deadline.signal,
+      ...directIfLoopback(context.target.origin), credentials: "omit", redirect: "error", signal: deadline.signal,
     });
     deadline.signal.throwIfAborted();
     if (!response.ok) throw new Error("Audio request refused");
