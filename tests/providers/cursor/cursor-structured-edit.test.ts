@@ -636,25 +636,23 @@ describe("translateStructuredEditCall", () => {
   });
 
   test("infers Update File + Move to from a git rename", () => {
-    expect(sanitizeCodexApplyPatch([
-      "diff --git a/old.txt b/new.txt",
-      "similarity index 80%",
-      "rename from old.txt",
-      "rename to new.txt",
-      "--- a/old.txt",
-      "+++ b/new.txt",
-      "@@ -1 +1 @@",
-      "-old",
-      "+new",
-    ].join("\n"))).toBe([
-      "*** Begin Patch",
-      "*** Update File: old.txt",
-      "*** Move to: new.txt",
-      "@@",
-      "-old",
-      "+new",
-      "*** End Patch",
-    ].join("\n"));
+    const body = "@@ -1 +1 @@\n-old\n+new";
+    const rename = (diff: string, names: string, files: string) =>
+      [`diff --git ${diff}`, "similarity index 80%", names, files, body].join("\n");
+    expect(sanitizeCodexApplyPatch(rename("a/old.txt b/new.txt", "rename from old.txt\nrename to new.txt", "--- a/old.txt\n+++ b/new.txt")))
+      .toBe("*** Begin Patch\n*** Update File: old.txt\n*** Move to: new.txt\n@@\n-old\n+new\n*** End Patch");
+    const escaped = String.raw`caf\303\251.txt`, normalized = "caf/303/251.txt";
+    for (const source of [true, false]) {
+      const a = source ? normalized : "old.txt", b = source ? "new.txt" : normalized;
+      const diff = source ? `"a/${escaped}" b/${b}` : `a/${a} "b/${escaped}"`;
+      const names = `rename from ${a}\nrename to ${b}`, files = `--- a/${a}\n+++ b/${b}`;
+      const quotedNames = names.replace(normalized, `"${escaped}"`);
+      const quotedFiles = files.replace(source ? `a/${a}` : `b/${b}`, source ? `"a/${escaped}"` : `"b/${escaped}"`);
+      for (const patch of [
+        rename(diff, quotedNames, quotedFiles), rename(diff, names, files),
+        rename(`a/${a} b/${b}`, quotedNames, files), rename(`a/${a} b/${b}`, names, quotedFiles),
+      ]) expect(sanitizeCodexApplyPatch(patch)).toBe(patch);
+    }
   });
 
   test("splits a multi-file git diff into one Codex file operation per path", () => {

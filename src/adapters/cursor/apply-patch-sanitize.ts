@@ -353,7 +353,7 @@ function splitGitSections(lines: readonly string[], edits: readonly boolean[]): 
       section = { headers: new Map(), body: [] };
     }
     if (header) {
-      if (section.body.length || section.headers.has(header)) return undefined;
+      if (section.body.length || section.headers.has(header) || / "[^"]*\\/.test(line)) return undefined;
       if (header === "---" && section.headers.has("+++")) return undefined;
       section.headers.set(header, line);
     } else if ((line !== "---" || edits[index]) && isHunkBodyLine(line) && (line || inBody)) {
