@@ -4327,6 +4327,7 @@
 1	a relocated XDG_CONFIG_HOME is not credited: the HOME-based entry is outside its autostart path
 1	a remembered cap rename collision preserves both disabled selections
 1	a remembered timeout answers without looking up the account again
+1	a remote Hub keeps the proxy of the environment
 1	a remote forward refused by the peer fails the link as forward and keeps the finer cause
 1	a remote helper repeatedly offering the same lost port is bounded without respawning it
 1	a removal that Windows stops half way is finished by the next one, in the same folder
@@ -58445,6 +58446,8 @@
 1	a request for the state it already has works, and a real change is refused
 1	the Children's Aside default follows the file, never a policy only this server remembers
 1	what does not touch the config still works
+# requests to this machine ignore an inherited HTTP proxy
+14	%s
 # required tool contract
 1	a forced video_read selector is a mandatory tool choice
 1	tool_choice required stays enforced beside video_read and either video call satisfies it
