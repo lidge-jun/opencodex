@@ -1225,16 +1225,16 @@ describe("Advisor client MCP safety", () => {
     expect(JSON.parse(readFileSync(join(newDir, "settings.json"), "utf8")).mcpServers[ADVISOR_MCP_SERVER_NAME]).toBeDefined();
   });
   test("deselecting a client whose config cannot be parsed queues its recorded entry and reports it", () => {
-    const home = tempHome("ocx-advisor-deselect-malformed-");
-    const configDir = join(home, ".opencodex");
-    const dir = join(home, "commandcode");
-    const opts = { homeDir: home, configDir, env: { COMMANDCODE_CONFIG_DIR: dir } };
+    const opts = { homeDir: tempHome("ocx-advisor-deselect-malformed-") };
+    const mcpPath = join(opts.homeDir, ".commandcode", "mcp.json");
     expect(mountAdvisorMcpForClient("commandcode", opts).ok).toBe(true);
-    const mcpPath = join(dir, "mcp.json");
-    const valid = readFileSync(mcpPath, "utf8");
-    writeFileSync(mcpPath, "{ not json");
-    const sync = syncAdvisorMcpClients({ advisor: { enabled: false } }, opts);
-    expect(sync.errors.some(error => error.clientId === "commandcode" && error.message.includes("invalid JSON"))).toBe(true);
+    const valid = readFileSync(mcpPath);
+    for (const broken of [Buffer.from("{ not json"), Buffer.concat([Buffer.from('{"note":"\xff",', "latin1"), valid.subarray(1)])]) {
+      writeFileSync(mcpPath, broken);
+      const sync = syncAdvisorMcpClients({ advisor: { enabled: false } }, opts);
+      expect(sync.errors.some(error => error.clientId === "commandcode" && error.message.includes("invalid JSON"))).toBe(true);
+      expect(readFileSync(mcpPath)).toEqual(broken);
+    }
     writeFileSync(mcpPath, valid);
     expect(syncAdvisorMcpClients({ advisor: { enabled: false } }, opts).errors).toEqual([]);
     expect(JSON.parse(readFileSync(mcpPath, "utf8")).mcpServers[ADVISOR_MCP_SERVER_NAME]).toBeUndefined();
