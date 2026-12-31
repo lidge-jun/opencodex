@@ -28,3 +28,8 @@ export function providerSkipsInvalidModelRows(
 ): boolean {
   return provider.modelDiscovery?.skipInvalidRows === true;
 }
+
+export function discoveryProfileIdentity(discovery: OcxProviderConfig["modelDiscovery"]): string {
+  const profile = discovery?.profile ?? "standard";
+  return discovery?.skipInvalidRows === true ? profile + ":skip" : profile;
+}

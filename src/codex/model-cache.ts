@@ -1,4 +1,5 @@
 import type { ResolvedProviderModelDiscovery } from "../providers/model-discovery";
+import { discoveryProfileIdentity } from "../providers/model-discovery-config";
 import type { CatalogModel } from "./catalog";
 import type { GenerationContext } from "../lib/state-store-sweeper";
 import { enforceAppOwnedMemoryBudget, type RetainedStoreSnapshot } from "../lib/app-owned-memory";
@@ -220,8 +221,7 @@ export function getRoutingCached(
 /** Capture the cache generation before an asynchronous provider discovery starts. */
 export function captureModelCacheGeneration(provider: string, discovery?: ResolvedProviderModelDiscovery): string {
   if (discovery) {
-    const profile = discovery.profile ?? "standard";
-    const identity = discovery.skipInvalidRows ? profile + ":skip" : profile;
+    const identity = discoveryProfileIdentity(discovery);
     if ((discoveryProfiles.get(provider) ?? "standard") !== identity) {
       clearModelCache(provider);
       if (identity !== "standard") discoveryProfiles.set(provider, identity);
