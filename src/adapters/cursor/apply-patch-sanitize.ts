@@ -426,10 +426,24 @@ function plainHeaderName(section: readonly string[], mark: "-" | "+"): string | 
   return unquoteGitPath(line.slice(4).replace(DIFF_DATE, ""));
 }
 
+function findPlainFileHeader(section: readonly string[]): { minus: string; plus: string } | undefined {
+  for (let index = 0; index < section.length; index++) {
+    if (section[index]!.startsWith("@@")) break;
+    const header = parseFileHeader(section, index);
+    if (header && (!GIT_FILE_HEADER.test(header.minus) || !GIT_FILE_HEADER.test(header.plus))) return header;
+  }
+  return undefined;
+}
+
 /** Plain file names can leave a hunk without a known file, or with the file of a `diff --git` line it does not belong to. */
 function hasUnclaimedHunk(section: readonly string[]): boolean {
   const op = convertGitSection(section)?.[0];
   if (op === undefined) return cleanHunkLines(section).some(line => line === "@@" || line.startsWith("@@ "));
+  const plain = findPlainFileHeader(section);
+  if (plain) {
+    const removed = op.startsWith("*** Delete File:") ? plainHeaderName(section, "-") : undefined;
+    if (removed === undefined || op !== `*** Delete File: ${removed}`) return true;
+  }
   // The plain +++ line would become the first line of the added file.
   if (op.startsWith("*** Add File:")) return plainHeaderName(section, "+") !== undefined;
   const removed = op.startsWith("*** Delete File:") ? plainHeaderName(section, "-") : undefined;
