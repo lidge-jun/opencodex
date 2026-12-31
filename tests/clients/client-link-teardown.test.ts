@@ -50,7 +50,6 @@ test("teardown revokes the matching link once and returns tunnel state", async (
   expect(calls).toHaveLength(1);
   expect(calls[0]?.timeoutMs).toBe(30_000);
   expect(calls[0]?.argv).toContain("home.example.test");
-  // The revoke runs through the remote PATH prelude, never as a bare `ocx`.
   expect(calls[0]?.argv.at(-1)).toBe(quoteRemote(remoteOcxArgv(["link", "revoke", "--link-id", linkId])));
 });
 
@@ -261,8 +260,6 @@ test("connect --link over a standalone injection hands the Codex journal to the 
   expect(result.after).toEqual({ kind: "client", apiKeyId: "key-1" });
 });
 
-// Review round 4: a connect over a journal an earlier connection owns must say so, not report a
-// clean handover; the routing is restored on the next restart and a sync after it re-applies it.
 test("connect over an earlier connection's Codex journal warns with the recovery step", async () => {
   const result = await runJournalScenario("foreign-journal");
   expect(result.after).toEqual({ kind: "client", apiKeyId: "earlier-key" });

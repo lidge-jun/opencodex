@@ -1,26 +1,13 @@
-/**
- * Auto mode server review on routes that cannot carry it (#9527).
- *
- * Claude Code's Auto mode server review sends `dangerous-tool-use-2026-09-03` with a top-level
- * `safeguards` field, and expects `safeguard_results` back from a provider that performs the
- * review. OpenCodex forwards that pair only to first-party Anthropic (`beta-body-pairs.ts`). A
- * translated route, or a managed native route that may not carry it, sends neither, so no verdict
- * can arrive and the client reports `no_verdict` / `server_no_result`.
- *
- * This module only reports that fact. It never synthesizes a verdict, and a missing verdict stays
- * missing, so the client's own fallback (its built-in check, manual approval or refusal) decides.
- */
 import { DANGEROUS_TOOL_USE_BETA } from "../adapters/anthropic/beta-body-pairs";
 import { addProtocolEntryReason } from "../protocols/trace";
 
 /** Response header naming a route that will not return an Auto mode review verdict. */
-export const AUTO_MODE_REVIEW_HEADER = "x-opencodex-auto-mode-review";
-export const AUTO_MODE_REVIEW_UNAVAILABLE = "unavailable";
+const AUTO_MODE_REVIEW_HEADER = "x-opencodex-auto-mode-review";
+const AUTO_MODE_REVIEW_UNAVAILABLE = "unavailable";
 
 /** The lane that declined to forward the review, named in the one-time proxy log line. */
-export type AutoModeReviewLane = "translated" | "native";
+type AutoModeReviewLane = "translated" | "native";
 
-/** Whether the caller asked for Auto mode server review: the beta, or the `safeguards` field. */
 export function requestsAutoModeReview(betaHeader: string | null | undefined, body: unknown): boolean {
   if (body !== null && typeof body === "object" && !Array.isArray(body) && Object.hasOwn(body, "safeguards")) return true;
   return (betaHeader ?? "").split(",").some(beta => beta.trim().toLowerCase() === DANGEROUS_TOOL_USE_BETA);
@@ -48,7 +35,6 @@ export function reportAutoModeReviewUnavailable(
     + "set inferenceGatewayAutoModeServerChecks to false in the Claude Desktop gateway profile to use Claude Code's built-in check.");
 }
 
-/** Set the header on a request whose review was reported unavailable. Immutable headers are left alone. */
 export function withAutoModeReviewHeader(response: Response, logCtx: object): Response {
   if (!unavailable.has(logCtx)) return response;
   try {
@@ -57,8 +43,4 @@ export function withAutoModeReviewHeader(response: Response, logCtx: object): Re
     /* immutable headers: the trace reason and the proxy log still report it */
   }
   return response;
-}
-
-export function resetAutoModeReviewWarningsForTest(): void {
-  warnedLanes.clear();
 }

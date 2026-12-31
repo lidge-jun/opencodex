@@ -1,30 +1,16 @@
-/**
- * Default-open delegation policy for `Claude Code (SDK)` (`claude-cli`).
- *
- * Unlike `agy-acp` (which defaults to local interactive-only), `claude-cli` is **default-open**
- * across local, subagents, combos, Hub, and Child turns, with an explicit opt-out toggle in
- * settings (`delegationMode: "local-interactive-only"`) and 3-state OS environment semantics on
- * `OCX_CLAUDE_CLI_DELEGATION`:
- *   - `"0"`      -> restricts `claude-cli` to local interactive-only turns (overrides config)
- *   - inherited OS `"1"` (verified against native OS getenv so project `.env` cannot forge it)
- *                -> allows delegation everywhere (overrides config opt-out)
- *   - unset      -> defers to `readClaudeCliSettings().delegationMode` (default: `"open"`)
- *
- * Built-in tool/MCP/filesystem lockdown (`--tools ""`, `--strict-mcp-config`, `--setting-sources ""`)
- * remains unconditionally enforced in API mode regardless of delegation policy.
- */
+/** Default-open delegation policy for `Claude Code (SDK)` (`claude-cli`). */
 import { currentRequestIsLocal } from "../../lib/request-peer-scope";
 import { isThreadSpawnRequest, isThreadSpawnTurnMetadata } from "../../server/effort-policy";
 import { detectMemoryModelPhase } from "../../server/responses/memory-models";
 import { readClaudeCliSettings } from "./account-profiles";
 
-export const OCX_CLAUDE_CLI_DELEGATION_ENV = "OCX_CLAUDE_CLI_DELEGATION";
+const OCX_CLAUDE_CLI_DELEGATION_ENV = "OCX_CLAUDE_CLI_DELEGATION";
 export const CLAUDE_CLI_INTERACTIVE_ONLY = "claude_cli_interactive_only";
 export const CLAUDE_CLI_LOCAL_ONLY = "claude_cli_local_only";
 
-export type ClaudeDelegationEnvState = "allow" | "restrict" | "unset";
+type ClaudeDelegationEnvState = "allow" | "restrict" | "unset";
 
-export interface ClaudeCliPolicySignals {
+interface ClaudeCliPolicySignals {
   headers?: Headers;
   body?: unknown;
   inboundTransport?: "websocket";
@@ -52,15 +38,12 @@ const LOCAL_ONLY_MESSAGE =
 
 let envStateOverrideForTests: ClaudeDelegationEnvState | undefined;
 
-/** Test seam for 3-state env semantics; call with no argument to restore real env inspection. */
 export function setClaudeDelegationEnvStateForTests(state?: ClaudeDelegationEnvState): void {
   envStateOverrideForTests = state;
 }
 
-/**
- * Confirm `"1"` against the real OS environment (not Bun's `.env` auto-loader) so a project
- * `.env` file cannot forge `OCX_CLAUDE_CLI_DELEGATION=1` over an operator's config opt-out.
- */
+// Confirm `"1"` against the real OS environment (not Bun's `.env` auto-loader) so a project `.env` file
+// cannot forge `OCX_CLAUDE_CLI_DELEGATION=1` over an operator's config opt-out.
 function confirmInheritedOsEnvOne(key: string): boolean {
   try {
     const { dlopen, read } = require("bun:ffi") as typeof import("bun:ffi");
@@ -109,12 +92,7 @@ export function readClaudeDelegationEnvState(): ClaudeDelegationEnvState {
   return "unset";
 }
 
-/**
- * Whether `claude-cli` delegation is currently open (default: `true`).
- * - `OCX_CLAUDE_CLI_DELEGATION=0` -> `false`
- * - inherited OS `OCX_CLAUDE_CLI_DELEGATION=1` -> `true`
- * - unset -> defers to persisted `delegationMode` (default `"open"`)
- */
+/** Whether `claude-cli` delegation is currently open (default: `true`). */
 export function isClaudeCliDelegationOpen(configDir?: string): boolean {
   const envState = readClaudeDelegationEnvState();
   if (envState === "restrict") return false;
@@ -173,10 +151,7 @@ function isUnattendedTurn(signals: ClaudeCliPolicySignals): boolean {
   return false;
 }
 
-/**
- * Evaluate the delegation policy for one `claude-cli` turn.
- * Returns `undefined` when delegation is open (default) or the turn satisfies the opt-out restriction.
- */
+/** Evaluate the delegation policy for one `claude-cli` turn. */
 export function claudeCliPolicyRefusal(
   signals: ClaudeCliPolicySignals,
   options?: { configDir?: string },

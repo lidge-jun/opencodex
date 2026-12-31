@@ -209,7 +209,7 @@ describe("native main refresh refusal is scoped to the physical path and grant",
     expect(grants).toEqual(["fixture-grant-a"]);
   });
 
-  test("a caller abort before a deferred terminal response publishes no refusal or credential mutation", async () => {
+  test("a caller abort does not hide a terminal response, and changes no credential", async () => {
     const access = writeCredential();
     const before = readFileSync(join(home, "auth.json"), "utf8");
     const epoch = codexCredentialMutationEpoch();
@@ -225,12 +225,12 @@ describe("native main refresh refusal is scoped to the physical path and grant",
       controller.abort(reason);
       release.resolve(terminalResponse());
       expect(await outcome).toEqual({ error: reason });
-      expect(isMainAccountRefreshGrantRejected()).toBe(false);
+      // The token was sent and refused. Forgetting that would send it again.
+      expect(isMainAccountRefreshGrantRejected()).toBe(true);
       expect(isAccountNeedsReauth(MAIN_CODEX_ACCOUNT_ID)).toBe(false);
-      expect(isMainAccountCredentialUsable()).toBe(true);
       expect(readFileSync(join(home, "auth.json"), "utf8")).toBe(before);
       expect(codexCredentialMutationEpoch()).toBe(epoch);
-      await expect(getValidMainAccountToken()).resolves.toMatchObject({ accessToken: access });
+      await expect(getValidMainAccountToken()).rejects.toMatchObject({ reason: "reauth" });
       expect(grants).toEqual(["fixture-grant-a"]);
     } finally {
       release.resolve(terminalResponse());

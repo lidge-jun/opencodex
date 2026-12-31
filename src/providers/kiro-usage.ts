@@ -1,22 +1,11 @@
-/**
- * Kiro usage limits — the account-scoped quota read behind the Kiro pool.
- *
- * Kiro's generation traffic goes to `runtime.<region>.kiro.dev`, but the usage numbers
- * live behind a different subdomain and a different AWS JSON-RPC operation:
- * `AmazonCodeWhispererService.GetUsageLimits` on `management.<region>.kiro.dev`. The
- * operation is undocumented, so every field here is best-effort: a shape we do not
- * recognise resolves to `null` ("unknown"), never to a fabricated zero.
- *
- * This module also owns the small amount of state that quota percentages cannot express —
- * whether an account is actually out of allowance, and when its window rolls over — because
- * the pool needs those two answers to decide how long to cool a 429'd account.
- */
+/** Kiro usage limits — the account-scoped quota read behind the Kiro pool. */
 import { getValidAccessSnapshotForAccount } from "../oauth";
 import { resolveKiroRequestProfile } from "../oauth/kiro";
 import { credentialGeneration, getAccountSet } from "../oauth/store";
 import type { ProviderAccount } from "../oauth/types";
-import { hydrateKiroAccountState, kiroEvidenceIdentity, type KiroPersistedVerdict } from "./kiro-account-state-disk";
-import { accountCacheKey, accountQuotaCache } from "./quota/account-cache";
+import { hydrateKiroAccountState, kiroEvidenceIdentity } from "./kiro-account-state-disk";
+import { accountCacheKey, accountQuotaCache } from "./quota/quota-cache-store";
+import { kiroUsageState as usageState } from "./kiro-usage-state";
 import type { ProviderQuota, ProviderQuotaWindow } from "./quota-types";
 import {
   ACCOUNT_QUOTA_TTL_MS,
@@ -31,22 +20,14 @@ import {
 
 const AMZ_USAGE_TARGET = "AmazonCodeWhispererService.GetUsageLimits";
 
-/**
- * Regions are interpolated into a hostname, and two of the three candidates below are read
- * out of credential files this process did not write. An allowlist keeps a crafted region
- * from redirecting the request somewhere else entirely.
- */
+// Regions are interpolated into a hostname, and two of the three candidates below are read out of
+// credential files this process did not write.
 const REGION_PATTERN = /^[a-z0-9-]{1,32}$/;
 
-/**
- * Which usage bucket represents the plan allowance, in preference order.
- *
- * Selecting by position instead would mean an upstream reordering silently reweights the
- * pool against an unrelated resource, so an unrecognised list resolves to unknown.
- */
+/** Which usage bucket represents the plan allowance, in preference order. */
 const RESOURCE_PRIORITY = ["AGENTIC_REQUEST", "CREDIT"] as const;
 
-export interface KiroUsageContext {
+interface KiroUsageContext {
   /** Keys the usage-state row; always the stored account id, never the active account. */
   accountId: string;
   access: string;
@@ -65,30 +46,12 @@ export interface KiroUsageSnapshot {
   nextResetAt?: number;
 }
 
-interface KiroUsageStateEntry {
-  exhausted: boolean;
-  nextResetAt?: number;
-  observedAt: number;
-  identity: string;
-}
-
-/**
- * Exhaustion state, keyed exactly like the per-account quota cache in `quota.ts`.
- *
- * It is written only inside that cache's commit guard and cleared through the same
- * logout/reconcile paths, so a removed account cannot leave a verdict behind for whatever
- * account replaces it.
- */
-const usageState = new Map<string, KiroUsageStateEntry>();
-
 function safeRegion(value: string | undefined): string | undefined {
   return value && REGION_PATTERN.test(value) ? value : undefined;
 }
 
-/**
- * The profile ARN wins because an enterprise profile can live in a different region from
- * the SSO session that minted the token.
- */
+// The profile ARN wins because an enterprise profile can live in a different region from the SSO session
+// that minted the token.
 function usageRegion(ctx: KiroUsageContext): string {
   // The Builder ID service profile is Amazon's fixed us-east-1 ARN, not the account's own, so it
   // must not pin the region, as kiro-constants.ts requires for the runtime path.
@@ -107,7 +70,6 @@ export function kiroManagementHost(ctx: KiroUsageContext): string {
   return kiroUsageManagementUrl(usageRegion(ctx));
 }
 
-/** Credit balances are fractional; the integer fields round 695.17 down to 695. */
 function preciseNumber(row: Record<string, unknown>, precise: string, whole: string): number | undefined {
   return toFiniteNumber(row[precise]) ?? toFiniteNumber(row[whole]);
 }
@@ -122,12 +84,7 @@ function selectBreakdown(list: unknown): Record<string, unknown> | null {
   return null;
 }
 
-/**
- * Bonus pools granted on top of the plan (#9307), e.g. `FIRST_UPGRADE_TRIAL` credits.
- *
- * Only an ACTIVE pool that has not expired counts: a redeemed-but-expired grant can no longer
- * be spent, and counting it would keep a spent account in rotation.
- */
+/** Bonus pools granted on top of the plan, e.g. `FIRST_UPGRADE_TRIAL` credits. */
 function activeBonusCredits(list: unknown, now: number): { used: number; limit: number; expiresAt?: number } | null {
   if (!Array.isArray(list)) return null;
   let used = 0;
@@ -226,14 +183,7 @@ function parseKiroUsage(body: unknown): KiroUsageSnapshot | null {
   };
 }
 
-/**
- * Read one account's usage. Resolves `null` for any transport, status, or schema failure —
- * the caller renders that as "unavailable" and keeps whatever it knew before.
- *
- * `userInfo` in the response carries an email and a user id. Both are read past and
- * discarded here: nothing identifying an operator's person reaches the cache, the API, or
- * a log line.
- */
+/** Read one account's usage. */
 export async function fetchKiroUsageSnapshot(ctx: KiroUsageContext): Promise<KiroUsageSnapshot | null> {
   if (!ctx.profileArn) return null;
   const region = usageRegion(ctx);
@@ -270,19 +220,11 @@ export async function fetchKiroUsageSnapshot(ctx: KiroUsageContext): Promise<Kir
   }
 }
 
-/**
- * Assemble the probe context from ONE account-scoped snapshot.
- *
- * Reading the bearer and the routing metadata from a single snapshot is what keeps account
- * A's token from being sent with account B's profile ARN — the same pairing class of defect
- * #2841 fixed for Copilot origins.
- */
+/** Assemble the probe context from ONE account-scoped snapshot. */
 export async function kiroUsageContextForAccount(accountId: string): Promise<KiroUsageContext> {
   const snapshot = await getValidAccessSnapshotForAccount("kiro", accountId);
-  // Builder ID accounts never get an account-scoped ARN, and GetUsageLimits rejects a missing one
-  // with 400 "Invalid profileArn". Ask the same resolver the runtime path uses, so the usage probe
-  // sends exactly the ARN a generation request would. An account object is always passed, so the
-  // accountless env/local-import fallbacks never apply to a pooled account.
+  // Builder ID accounts never get an account-scoped ARN, and GetUsageLimits rejects a missing one with
+  // 400 "Invalid profileArn".
   const profile = resolveKiroRequestProfile({
     profileArn: snapshot.kiro?.profileArn,
     authType: snapshot.kiro?.authType,
@@ -311,30 +253,7 @@ export function commitKiroAccountUsageState(key: string, snapshot: KiroUsageSnap
   });
 }
 
-export function* kiroPersistableVerdicts(now = Date.now()): IterableIterator<[string, KiroPersistedVerdict]> {
-  const live = new Map(getAccountSet("kiro")?.accounts.map(account =>
-    [accountCacheKey("kiro", account.id), kiroEvidenceIdentity(account)]) ?? []);
-  for (const [key, entry] of usageState) {
-    if (live.get(key) !== entry.identity || entry.observedAt > now
-      || now - entry.observedAt >= ACCOUNT_QUOTA_TTL_MS
-      || (entry.nextResetAt !== undefined && entry.nextResetAt <= now)) continue;
-    yield [key, { exhausted: entry.exhausted, observedAt: entry.observedAt, identity: entry.identity,
-      ...(entry.nextResetAt !== undefined ? { resetAt: entry.nextResetAt } : {}) }];
-  }
-}
-
-export function hydrateKiroUsageVerdict(key: string, verdict: KiroPersistedVerdict, account: ProviderAccount): void {
-  if (usageState.has(key) || verdict.identity !== kiroEvidenceIdentity(account)) return;
-  usageState.set(key, { exhausted: verdict.exhausted, observedAt: verdict.observedAt,
-    identity: verdict.identity, ...(verdict.resetAt !== undefined ? { nextResetAt: verdict.resetAt } : {}) });
-}
-
-/**
- * Is this account known to be out of allowance right now?
- *
- * Returns `null` (unknown) rather than a stale `true`: an expired reading, or one whose
- * reset time has already passed, must degrade to "try it again", never to "keep it parked".
- */
+/** Is this account known to be out of allowance right now? */
 export function getKiroAccountExhaustion(
   key: string,
   account: ProviderAccount,
@@ -405,26 +324,4 @@ export function noteKiroServedSuccess(accountId: string, generation: string, obs
     return false;
   usageState.set(key, { ...old, exhausted: false, observedAt });
   return true;
-}
-
-/** Drop rows for one provider prefix, or all of them. Mirrors clearAccountQuotaCache. */
-export function clearKiroAccountUsageState(prefix?: string): void {
-  if (!prefix) {
-    usageState.clear();
-    return;
-  }
-  for (const key of [...usageState.keys()]) {
-    if (key.startsWith(prefix)) usageState.delete(key);
-  }
-}
-
-/** Drop rows whose account no longer exists. Mirrors reconcileProviderAccountQuotaRows. */
-export function reconcileKiroAccountUsageState(liveKeys: ReadonlySet<string>): number {
-  let removed = 0;
-  for (const key of [...usageState.keys()]) {
-    if (liveKeys.has(key)) continue;
-    usageState.delete(key);
-    removed += 1;
-  }
-  return removed;
 }

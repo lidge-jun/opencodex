@@ -280,7 +280,7 @@ asla gerçek bir kimlik bilgisi yazılmaz.
 geri kalanı her zamanki gibi geçerli olmaya devam eder. Başlatıcının yazdığı bloklar,
 dışa aktarımlarla aynı geçerli kanonik model meta verisinden (bilinen yetenekler ve
 akıl yürütme seçenekleri) kurulur; bilinmeyen değerler uydurulmaz, yalnızca çıkış sınırı
-bilinmiyorsa şemanın zorunlu 32000 yedeğine (sağlayıcının `defaultMaxOutputTokens` değeri daha büyükse ona; bağlama göre kırpılmış) düşer. Buradaki anahtar,
+bilinmiyorsa şemanın zorunlu 32000 yedeğine (sağlayıcının `defaultMaxOutputTokens` değeri daha büyükse bağlamın en fazla yarısına kadar artırılır) düşer. Buradaki anahtar,
 `opencode`'u doğrudan başlattığınızda önemlidir.
 
 ## Terminalden

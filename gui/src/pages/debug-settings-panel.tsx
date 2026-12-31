@@ -1,15 +1,11 @@
-import { useI18n } from "../i18n/shared";
+import { useI18n } from "../i18n/translation-context";
 import { Switch } from "../ui";
 import { card, cardHint, cardTitle, quietButton } from "../components/v2-logs/classes";
-import type { DebugSettings } from "./debug-shared";
-import { isDebugFlagEnabled } from "./debug-shared";
+import type { DebugSettings } from "./debug-streams";
+import { isDebugFlagEnabled } from "./debug-streams";
 
 const FLAGS = ["debug", "usage", "injection", "claude"] as const;
 
-/*
- * The four debug switches as one settings card: what the tab is for in one line, then a
- * switch row per stream. Turning a stream on is what fills the live tail below.
- */
 export function DebugSettingsPanel({
   debug,
   debugBusy,

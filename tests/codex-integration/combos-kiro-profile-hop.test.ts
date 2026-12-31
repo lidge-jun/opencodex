@@ -1,8 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { comboFailureDecision } from "../../src/combos/failover";
 
-// Moved byte for byte out of combos.test.ts ("combo failure policy and advancement"), which sits at
-// the 2000-line ratchet threshold.
 describe("combo failure policy: Kiro account-profile refusal", () => {
   test("only a Kiro target hops on its improperly-formed validator 400", () => {
     // A Kiro 400 that names its own validator rejection is account-scoped: after the account layer
@@ -13,7 +11,6 @@ describe("combo failure policy: Kiro account-profile refusal", () => {
     expect(comboFailureDecision(400, `Provider error 400: ${improper}`, kiro)).toBe("hop");
     expect(comboFailureDecision(400, JSON.stringify({ message: "Improperly formed request" }), kiro)).toBe("stop");
     expect(comboFailureDecision(400, "ValidationException: model not found", kiro)).toBe("stop");
-    // Tokens in unrelated fields, or a failed target that is not Kiro (or unknown), never hop.
     expect(comboFailureDecision(400, JSON.stringify({ metadata: "ValidationException", message: "Improperly formed request" }), kiro)).toBe("stop");
     expect(comboFailureDecision(400, JSON.stringify({ error: { message: "Kiro invalid request: ValidationException: Improperly formed request" } }), kiro)).toBe("hop");
     expect(comboFailureDecision(400, "Kiro invalid request: ValidationException: Improperly formed request", kiro)).toBe("hop");

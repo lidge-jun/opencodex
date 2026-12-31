@@ -3,16 +3,8 @@ import { randomUUID } from "node:crypto";
 import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import {
-  RemoteWorkspaceExecutor,
-  createLinuxRemoteWorkspaceCommandRunner,
-  createNativeRemoteWorkspaceCommandRunner,
-  createPlatformRemoteWorkspaceCommandRunner,
-  linuxRemoteWorkspaceCommandArgv,
-  linuxRemoteWorkspaceCommandRunnerAvailable,
-  nativeRemoteWorkspaceCommandRunnerAvailable,
-  pinRemoteWorkspaceNativeHelper,
-} from "../../src/remote-control";
+import { RemoteWorkspaceExecutor } from "../../src/remote-control/workspace-executor";
+import { createLinuxRemoteWorkspaceCommandRunner, createNativeRemoteWorkspaceCommandRunner, createPlatformRemoteWorkspaceCommandRunner, linuxRemoteWorkspaceCommandArgv, linuxRemoteWorkspaceCommandRunnerAvailable, nativeRemoteWorkspaceCommandRunnerAvailable, pinRemoteWorkspaceNativeHelper } from "../../src/remote-control/workspace-command-runner";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
 const roots: string[] = [];

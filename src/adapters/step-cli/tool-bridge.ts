@@ -2,30 +2,15 @@ import { buildCodingAgentToolCatalog, CodingAgentToolCatalogError } from "../cod
 import type { OcxParsedRequest } from "../../types";
 import { STEP_CLI_TOOL_SERVER } from "./constants";
 
-/**
- * Namespace StepCode registers this proxy's tools under.
- *
- * Re-exported from `constants.ts` so the emitted wire names, the model-id projection and the tool
- * bridge can never disagree about the prefix: two copies of "ocx" that drift apart would silently
- * turn every captured call into an unresolvable name.
- */
+/** Namespace StepCode registers this proxy's tools under. */
 export { STEP_CLI_TOOL_SERVER };
 
 /** One declared SDK tool, exactly the descriptor shape `query.start.options.sdkTools` accepts. */
-export interface StepSdkToolDescriptor {
+interface StepSdkToolDescriptor {
   readonly serverName: string;
   readonly toolName: string;
   readonly description: string;
   readonly inputSchema: Record<string, unknown>;
-}
-
-/** A tool call the client owns, recovered from a `${serverName}__${toolName}` wire name. */
-export interface StepCapturedToolCall {
-  /** Name the client originally declared, without the StepCode namespace prefix. */
-  readonly wireName: string;
-  /** Call id the client uses when it reports the result on the next request. */
-  readonly callId: string;
-  readonly input: Record<string, unknown>;
 }
 
 export class StepToolCatalogError extends Error {
@@ -35,14 +20,7 @@ export class StepToolCatalogError extends Error {
   }
 }
 
-/**
- * Project the client's tool catalog into StepCode's `sdkTools` option.
- *
- * The client's tool schemas travel inline, which is the whole reason this family needs no capture
- * MCP server: StepCode registers each descriptor as a real tool on the session and calls the peer
- * back over stdio. Limits, name validation and tool_choice filtering are reused from the shared
- * coding-agent catalog builder so a route cannot accept a catalog the sibling CLI routes reject.
- */
+/** Project the client's tool catalog into StepCode's `sdkTools` option. */
 export function buildStepSdkTools(
   parsed: OcxParsedRequest,
   serverName: string = STEP_CLI_TOOL_SERVER,
@@ -74,11 +52,9 @@ export function buildStepSdkTools(
 }
 
 /**
- * Recover the client's tool name from a StepCode tool name.
- *
- * Returns undefined for anything this proxy did not declare — a StepCode built-in, a host MCP tool,
- * or a malformed name. Callers must fail closed on undefined rather than forward the call, because a
- * name that round-trips to nothing is a call the client can never satisfy.
+ * Recover the client's tool name from a StepCode tool name. Callers must fail closed on undefined
+ * rather than forward the call, because a name that round-trips to nothing is a call the client can
+ * never satisfy.
  */
 export function resolveStepToolName(
   emittedName: string,

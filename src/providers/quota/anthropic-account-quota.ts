@@ -1,5 +1,6 @@
 import { loadConfig } from "../../config";
 import type { OcxConfig } from "../../types";
+import { getValidAccessTokenForAccount } from "../../oauth";
 import { getAccountSet } from "../../oauth/store";
 import { captureConfigGeneration, sweepExpiredOnWrite } from "../../lib/state-store-sweeper";
 import { configuredAnthropicInstance, type AnthropicInstanceId } from "../anthropic-instance";
@@ -16,10 +17,8 @@ import {
 } from "./account-cache";
 
 /**
- * Resolve renewal first: a flight always belongs to the credential actually dispatched.
- * `config` is the caller's live object. Currency re-reads that one object, never a fresh file
- * load, so memory/disk drift cannot refuse every probe; commit authority stays with the
- * captured writer generation.
+ * Resolve renewal first: a flight always belongs to the credential actually dispatched. `config` is
+ * the caller's live object.
  */
 export async function fetchAnthropicAccountQuota(
   instance: AnthropicInstanceId, accountId: string, force: boolean, config: OcxConfig = loadConfig(),
@@ -50,7 +49,7 @@ export async function fetchAnthropicAccountQuota(
     return { ...cached, quota: normalizeAnthropicQuota(cached.quota, Date.now()) };
   }
   let token: string;
-  try { token = await getTokenForAccountQuotaProbe(instance, accountId); }
+  try { token = await getTokenForAccountQuotaProbe(instance, accountId, getValidAccessTokenForAccount); }
   catch {
     // Missing, signed-out or unrefreshable credential: a reauthentication matter, never a quota fact.
     return { ...unavailable(), quotaFailure: "account_unavailable", quotaFailureIsCurrent: ownerCurrent };

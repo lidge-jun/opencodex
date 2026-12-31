@@ -26,7 +26,7 @@ export const DEB_OCX = "/usr/bin/ocx";
 export const DEB_DESKTOP = "/usr/bin/opencodex-desktop";
 const SUDO = "/usr/bin/sudo";
 const DPKG_QUERY = "/usr/bin/dpkg-query";
-export const DPKG_TIMEOUT_MS = 15 * 60_000;
+const DPKG_TIMEOUT_MS = 15 * 60_000;
 const TOOL_TIMEOUT_MS = 60_000;
 const PRIVILEGED_PATH = "/usr/sbin:/usr/bin:/sbin:/bin";
 const ROOT_STAGE = /^\/tmp\/ocx-desktop-update\.[A-Za-z0-9]{10}$/;
@@ -39,7 +39,7 @@ export interface DebDesktopInstall {
   installedVersion: string;
 }
 
-export interface DebControl { package: string | null; version: string | null; architecture: string | null }
+interface DebControl { package: string | null; version: string | null; architecture: string | null }
 
 /** `Package`, `Version` and `Architecture` from a .deb's `control.tar.gz`, read without running anything. */
 export function readDebControl(deb: Uint8Array): DebControl {

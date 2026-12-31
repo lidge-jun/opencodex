@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { readJsonOrThrow } from "../../fetch-json";
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 import { Notice } from "../../ui";
 import { EFFORT_LABEL, TIER_LABEL, type SizingEffortIntent, type SizingTier } from "./sizing-labels";
 

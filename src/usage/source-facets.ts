@@ -3,13 +3,7 @@ import { isLegacyCodexUsage, matchesUsageSource, snapshotConfiguredKeyIds, USAGE
   type UsageDeviceFilter, type UsageSourceClient, type UsageSourceFields, type UsageSourceFilter } from "./source-filter";
 import type { UsageTimeWindow } from "./time-range";
 
-/**
- * Fold request rows once. Only currently configured IDs get individual counters.
- *
- * `add` folds one ledger row and applies the window itself; `addGroup` folds `requests` rows that
- * share the same source fields and were already selected inside the window (the filter index
- * groups them), so both paths count with the same `matchesUsageSource` rules.
- */
+/** Fold request rows once. Only currently configured IDs get individual counters. */
 export function createSourceFacetAccumulator(filter: UsageSourceFilter, ids: readonly string[], window: UsageTimeWindow) {
   const configured = new Set(snapshotConfiguredKeyIds(ids));
   const apps = Object.fromEntries(USAGE_SOURCE_CLIENTS.map(client => [client, 0])) as Record<UsageSourceClient, number>;

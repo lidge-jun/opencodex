@@ -15,7 +15,7 @@ const NEIGHBOR_AGENT_TOOL_ALIASES: Record<(typeof NEIGHBOR_AGENT_TOOL_NAMES)[num
   Write: ["write", "write_file"],
 };
 
-export const CURSOR_GENERIC_TOOL_USE_USER_HINT = [
+const CURSOR_GENERIC_TOOL_USE_USER_HINT = [
   "For generic tool-use/count demos, satisfy the request with repeated Codex shell bridge calls (`shell_command` or `exec_command`) for harmless commands.",
   "`shell_command` / `exec_command` are the Codex Responses shell bridge exposed through Cursor's tool protocol; do not describe them as an external MCP server tool.",
   "Do not use `run_shell` unless this turn's tool catalog lists it.",
@@ -79,7 +79,7 @@ function activeTextMentionsGenericToolUseHint(text: string): boolean {
     || text.includes("generic tool-use/count demos");
 }
 
-export function shouldAppendCursorGenericToolUseHint(
+function shouldAppendCursorGenericToolUseHint(
   tools: readonly Pick<OcxTool, "namespace" | "name">[] | undefined,
   text: string,
 ): boolean {
@@ -98,7 +98,7 @@ export function appendCursorGenericToolUseHint(
   return `${text}${text.endsWith("\n") ? "\n" : "\n\n"}${cursorGenericToolUseHint(text)}`;
 }
 
-export function shouldUseNativeExecOnlyForGenericToolUse(
+function shouldUseNativeExecOnlyForGenericToolUse(
   tools: readonly Pick<OcxTool, "namespace" | "name">[] | undefined,
   text: string,
 ): boolean {
@@ -168,10 +168,7 @@ export function buildCursorToolGuidanceSystemNote(
   const shellBridgeNames = wireNames.filter(isCodexShellBridgeToolName);
   const hasBareExec = shellBridgeNames.length > 0;
   const codeMode = cursorRequestUsesCodeMode(tools, toolChoice);
-  // Code mode describes how the freeform exec tool works; it does not suppress the rest of the
-  // catalog. A turn can advertise freeform `exec` AND ordinary top-level tools at once, and
-  // telling the model those are "not separate top-level tools" would make it refuse tools that
-  // are right there in its catalog. Name the ones that stay callable instead.
+  // Code mode describes how the freeform exec tool works; it does not suppress the rest of the catalog.
   const codeModeOtherTopLevelNames = codeMode
     ? wireNames.filter(name => name !== CODEX_UNIFIED_EXEC_TOOL && !isCodexShellBridgeToolName(name))
     : [];

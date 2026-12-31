@@ -1,7 +1,3 @@
-/**
- * Antigravity ACP preparation limits: automatic code-mode catalogs over the bridge's tool cap,
- * actionable catalog errors, and inline images fitted to the ACP encoded byte caps (#9452).
- */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, renameSync, writeFileSync } from "node:fs";
 import * as fsPromises from "node:fs/promises";

@@ -25,7 +25,7 @@ const LEFTOVER_IMAGE_PATTERN = /^ocx\.exe\.\d+-\d+\.update-(?:old|new)$/i;
  * freshly written .exe to scan it, which can take several seconds under load): about six seconds in
  * all, then the lock is reported as it is.
  */
-export const IMAGE_RENAME_BACKOFF_MS: readonly number[] = [50, 100, 200, 400, 800, 1600, 3200];
+const IMAGE_RENAME_BACKOFF_MS: readonly number[] = [50, 100, 200, 400, 800, 1600, 3200];
 const TRANSIENT_LOCK_CODES = new Set(["EBUSY", "EPERM", "EACCES"]);
 
 /** Ask Windows to delete a still-mapped file at the next restart; best effort. */
@@ -39,7 +39,7 @@ function deleteAtReboot(path: string): void {
   } catch { /* the next run removes it instead */ }
 }
 
-export interface OwnImageOptions {
+interface OwnImageOptions {
   execPath?: string;
   pid?: number;
   now?: () => number;

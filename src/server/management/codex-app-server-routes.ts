@@ -1,14 +1,3 @@
-/**
- * Management API routes for the standalone `Codex (App Server)` (`codex-app-server`) provider.
- *
- * - `GET  /api/codex-app-server/accounts` — fast disk-only listing of isolated named profiles
- *   with D18 optional display labels and observed `account/read` email/planType metadata.
- * - `POST /api/codex-app-server/accounts` — create, select (`use`), label (D18), or remove
- *   isolated named profiles while strictly enforcing the D8 SIWC no-account-rotation guard.
- *   `add` also answers `created` with the sign-in command for the new profile.
- * - `GET  /api/codex-app-server/quota`    — 0-turn `account/read` + `account/rateLimits/read`
- *   probe for a single explicitly selected profile, persisting real email/planType metadata.
- */
 import {
   CODEX_APP_SERVER_SIWC_ROTATION_BLOCKED,
   ensureCodexAppServerProfile,
@@ -41,7 +30,7 @@ import { jsonResponse } from "../auth-cors";
 import { readManagementJsonBodyOr } from "./body";
 import type { ManagementContext } from "./context";
 
-export interface CodexAppServerRouteDeps {
+interface CodexAppServerRouteDeps {
   configDir?: string;
   profilesRoot?: string;
   resolveBinary?: () => string | undefined;
@@ -120,7 +109,7 @@ function parseSelectionTrigger(value: unknown): CodexAppServerSelectionTrigger |
   return "error_failover";
 }
 
-export async function handleCodexAppServerAccounts(
+async function handleCodexAppServerAccounts(
   ctx: ManagementContext,
   deps: CodexAppServerRouteDeps = {},
 ): Promise<Response> {
@@ -190,7 +179,6 @@ export async function handleCodexAppServerAccounts(
     let codexHome: string;
     try {
       if ("label" in rec && rec.label !== undefined) {
-        // Validate D18 label before creating the profile directory so invalid input leaves no orphan.
         normalizeOptionalProfileLabel(rec.label);
       }
       const existing = listCodexAppServerProfiles({ configDir, profilesRoot });
@@ -263,7 +251,7 @@ export async function handleCodexAppServerAccounts(
   return jsonResponse({ error: "invalid_request" }, 400);
 }
 
-export async function handleCodexAppServerQuota(
+async function handleCodexAppServerQuota(
   ctx: ManagementContext,
   deps: CodexAppServerRouteDeps = {},
 ): Promise<Response> {

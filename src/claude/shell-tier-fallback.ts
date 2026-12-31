@@ -1,23 +1,13 @@
 import { CLAUDE_CODE_TIER_FILLS } from "./tier-fills";
 
-/** One automatic tier slot: the shared value and the value an older Claude Code needs. */
 export interface OlderClaudeCodeTier {
   name: string;
   current: string;
   older: string;
 }
 
-/**
- * Shell lines that lower automatic tier models when this shell's own `claude` is provably older
- * than the version the shared values were chosen for (#10025).
- *
- * The file is sourced by every new interactive shell, so the block never starts Claude Code. It
- * runs only while a slot still holds the automatic value, then reads the version from the
- * launcher's link target, or from package.json for npm and Bun. Anything it cannot read (an alias,
- * a wrapper script, a version-manager shim) keeps the shared value. Written for bash, zsh and dash.
- * Command names are escaped because zsh global aliases expand anywhere in a sourced file, and only
- * the first 50 lines of package.json are read: published manifests have the version on line 3.
- */
+// Shell lines that lower automatic tier models when this shell's own `claude` is provably older than
+// the version the shared values were chosen for.
 export function olderClaudeCodeTierLines(tiers: readonly OlderClaudeCodeTier[], quote: (value: string) => string): string[] {
   if (tiers.length === 0) return [];
   const [major, minor, patch] = CLAUDE_CODE_TIER_FILLS.minClaudeCode.split(".");

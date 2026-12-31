@@ -91,11 +91,7 @@ function parseTrashManifest(raw: string): TrashManifest | null {
   }
 }
 
-/**
- * Validate a trash entry id as a single `.trash/<epoch>` segment under CODEX_HOME.
- * Returns the absolute stage directory, or null when the id is unsafe / missing.
- */
-export function resolveTrashStageDir(
+function resolveTrashStageDir(
   trashId: string,
   codexHome: string,
 ): { ok: true; stageDir: string; id: string } | { ok: false; error: RestoreErrorCode } {
@@ -225,11 +221,6 @@ function requiredThreadColumnNames(db: Database): string[] {
   return rows.filter(r => r.notnull === 1).map(r => r.name);
 }
 
-/**
- * Build a production-shaped thread row for schemas that predate full satellite snapshots.
- * Prefer `readThreadFieldsFromRollout` (canonical history/session_meta path); fall back to
- * the sparse manifest fields only when the live schema does not require model/source/message.
- */
 function reconstructThreadRowFromRollout(
   entry: CleanupManifestEntry,
   rolloutAbsPath: string,
@@ -401,10 +392,6 @@ export interface RestoreTestHooks {
   failPendingWriteBeforeRename?: boolean;
   /** Crash immediately after file moves (marker already durable). */
   failAfterFileMoves?: boolean;
-  /**
-   * After this many successful rollout moves in the current attempt, throw.
-   * Exercises mid-loop failure with some dests placed and others still staged.
-   */
   failAfterMoveCount?: number;
   /** Fail renaming the completed stage to a non-listable tombstone dir. */
   failStageTombstoneRename?: boolean;
@@ -415,10 +402,6 @@ export interface RestoreTestHooks {
    * reconcile, so cleanup can race an in-flight restore.
    */
   holdAfterFileMovesMs?: number;
-  /**
-   * Test-only: publish a ready file after rollout moves, then wait until the
-   * release file exists. This makes cross-thread race tests phase-driven.
-   */
   pauseAfterFileMoves?: { readyPath: string; releasePath: string };
 }
 
@@ -439,11 +422,6 @@ function failClosedSatelliteResume(
   return null;
 }
 
-/**
- * Successful restore finalization: rename the stage to a tombstone name that
- * `listTrashEntries` ignores, then delete the tombstone best-effort. A failed
- * rename leaves the original stage (and all evidence) intact for retry.
- */
 function finalizeRestoredStage(
   stageDir: string,
   codexHome: string,
@@ -869,7 +847,6 @@ export function restoreTrashEntry(
           throw new Error("test_fail_after_first_satellite");
         }
       }
-      // Close any locks acquired for DBs that had no pending work / backup rows.
       rollbackAllSatelliteLocks(locks);
       satelliteLocks = undefined;
     } catch (error) {

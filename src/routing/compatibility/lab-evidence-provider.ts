@@ -27,7 +27,7 @@ import type { CandidateCompatibilityEvidence } from "./types";
 import type { CoreEvidenceOptions, CompatibilityEvidenceProvider } from "./provider-slot";
 
 /** Lab-side seams, kept off the core options contract. */
-export interface LabCompatibilityProviderOptions extends CoreEvidenceOptions {
+interface LabCompatibilityProviderOptions extends CoreEvidenceOptions {
   resolveSubjects?: typeof resolvePolicyCompatibilitySubjects;
   loadEvidenceSnapshot?: typeof loadCompatibilityEvidenceSnapshot;
   loadCatalogSnapshot?: typeof loadCompatibilityCatalogSnapshot;
@@ -76,10 +76,7 @@ function attachCompatibilityEvidence(
   };
 }
 
-/**
- * Build compatibility evidence for every candidate of one profile.
- * Keyed `provider/model`; a candidate absent from the map has no compatibility evidence.
- */
+/** Build compatibility evidence for every candidate of one profile. */
 export const labCompatibilityEvidenceProvider: CompatibilityEvidenceProvider = (
   config: OcxConfig,
   profile: NormalizedRoutingProfile,

@@ -529,7 +529,6 @@ describe("request log metadata", () => {
       expect(inMemory).toBeDefined();
       expect(inMemory).not.toContain("\n");
       expect(inMemory!.length).toBeLessThanOrEqual(64);
-      // The two surfaces must agree: a divergence here is exactly the bug.
       expect(inMemory).toBe(persisted?.shadowCallRewrittenFrom);
     } finally {
       clearRequestLogsForTests();
@@ -863,12 +862,6 @@ describe("request log metadata", () => {
     expect(combined.map(entry => entry.requestId)).toEqual(["c"]);
   });
 
-  /**
-   * #2704: there was no `model` clause at all, so `?model=x` was accepted and silently
-   * ignored -- every row came back, and `ocx logs --model x` looked like it had filtered.
-   * The non-matching assertion is the one that matters: an unfiltered implementation passes
-   * the positive case for free.
-   */
   test("filters logs by model, including the attempt that actually served a failover", () => {
     const logs = [
       log({ requestId: "a", model: "gpt-test", provider: "openai" }),
@@ -888,17 +881,10 @@ describe("request log metadata", () => {
     // "c" matches on its second ATTEMPT, mirroring how `provider` already behaves: the request
     // was ultimately served by grok-4.6, so a grok-4.6 search has to find it.
     expect(filterRequestLogs(logs, new URLSearchParams("model=grok-4.6")).map(entry => entry.requestId)).toEqual(["b", "c"]);
-    // The assertion an unfiltered implementation cannot pass.
     expect(filterRequestLogs(logs, new URLSearchParams("model=absent-model"))).toEqual([]);
     expect(filterRequestLogs(logs, new URLSearchParams("model=grok-4.6&provider=xai")).map(entry => entry.requestId)).toEqual(["b", "c"]);
   });
 
-  /**
-   * #4057: the account label was already persisted on every row and every attempt, but nothing
-   * could select on it, so "which of my accounts served this?" could only be answered by
-   * grepping usage.jsonl. The non-matching assertion is the one that matters: an implementation
-   * that ignores `account` entirely passes the positive cases for free.
-   */
   test("filters logs by account label, including the attempt that actually served a failover", () => {
     const logs = [
       log({ requestId: "a", provider: "openai", accountLogLabel: "main" }),
@@ -919,9 +905,7 @@ describe("request log metadata", () => {
     // that account's history, which is exactly what quota debugging needs to see.
     expect(filterRequestLogs(logs, new URLSearchParams("account=main")).map(entry => entry.requestId)).toEqual(["a", "c"]);
     expect(filterRequestLogs(logs, new URLSearchParams("account=p3f9a1")).map(entry => entry.requestId)).toEqual(["b", "c"]);
-    // The assertion an unfiltered implementation cannot pass.
     expect(filterRequestLogs(logs, new URLSearchParams("account=p000000"))).toEqual([]);
-    // A row with no label is never swept into an account's history.
     expect(filterRequestLogs(logs, new URLSearchParams("account=xai"))).toEqual([]);
     expect(filterRequestLogs(logs, new URLSearchParams("account=main&provider=openai")).map(entry => entry.requestId)).toEqual(["a", "c"]);
   });
@@ -1558,8 +1542,6 @@ describe("request log metadata", () => {
     const text = await response.text();
     expect(text).toContain("\"input_tokens\":9");
     expect(entries).toHaveLength(1);
-    // The 240k estimate exceeds claude-sonnet-4.5's 200k window; a request the provider
-    // answered cannot have exceeded the window, so the estimate is capped (codex-router PR #140).
     expect(entries[0]).toMatchObject({
       usageStatus: "estimated",
       totalTokens: 200_004,
@@ -1598,13 +1580,6 @@ describe("request log metadata", () => {
   });
 
   test("deferred logging keeps the checkpoint when the bridge reports raw usage (production path)", async () => {
-    // Regression guard for the composition that shipped the bug. The test above exercises the
-    // OLD source of logged usage: re-parsing the bridged wire, where responsesUsage() folds
-    // contextTotalTokens into input_tokens/total_tokens. Production no longer does that —
-    // responses/core.ts wires bridgeToResponsesSSE's onUsage callback, stores the RAW adapter
-    // usage and sets usageFromBridge, which suppresses wire re-parsing. In that shape the
-    // cumulative figure exists ONLY as contextTotalTokens, so usage-log normalization has to
-    // carry the field or Kiro context growth vanishes from every persisted row.
     const entries: RequestLogEntry[] = [];
     let reportedRaw: OcxUsage | undefined;
     const logCtx: Partial<RequestLogContext> = {
@@ -1770,7 +1745,6 @@ describe("request log metadata", () => {
       usage: { inputTokens: 9, outputTokens: 64 },
       failureDetail: { code: "output_limit" },
     });
-    // A successful output-limit terminal is not an upstream failure.
     expect(entries[0].upstreamCondition).toBeUndefined();
     expect(entries[0]).not.toHaveProperty("errorCode");
   });
@@ -1861,7 +1835,6 @@ describe("request log restart hydrate", () => {
       closeReason: "terminal",
       upstreamError: "socket connection was closed unexpectedly",
     };
-    // Legacy upstream text is read once to classify the failure and never returned.
     expect(requestLogEntryFromPersistedUsage(persisted).upstreamError).toBeUndefined();
     expect(requestLogEntryFromPersistedUsage(persisted)).toEqual({
       requestId: "ocx-revive",
@@ -1932,7 +1905,6 @@ describe("request log restart hydrate", () => {
       shadowCallRewrittenFrom: "gpt-5.6-luna",
     });
 
-    // Idempotent: a second start in the same process must not duplicate.
     expect(hydrateRequestLogsFromDisk(() => persisted)).toBe(0);
     expect(getRequestLogEntries()).toHaveLength(2);
   });

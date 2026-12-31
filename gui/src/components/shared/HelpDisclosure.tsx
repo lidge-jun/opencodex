@@ -1,5 +1,5 @@
 import type { ReactNode, SVGProps } from "react";
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 import { Tooltip } from "../../ui";
 
 export function QuestionIcon(props: SVGProps<SVGSVGElement>) {
@@ -12,10 +12,7 @@ export function QuestionIcon(props: SVGProps<SVGSVGElement>) {
   );
 }
 
-/**
- * A focusable "?" trigger that shows a short explanation on hover or focus.
- * Keeps a 24px minimum target size (WCAG 2.2 SC 2.5.8) and high-contrast focus ring.
- */
+// Keeps a 24px minimum target size (WCAG 2.2 SC 2.5.8) and high-contrast focus ring.
 export function HelpTip({ label, children }: { label: string; children: ReactNode }) {
   const t = useT();
   return (

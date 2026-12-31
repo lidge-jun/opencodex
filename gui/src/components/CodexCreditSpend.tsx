@@ -1,15 +1,8 @@
 import { useId } from "react";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import type { CreditSpendSummary } from "../codex-credit-spend";
 import "../styles/codex-credits.css";
 
-/**
- * Spending ChatGPT credits after a usage limit is opt-in (#6334). Upstream keeps serving an account
- * that holds credits at 100% and draws the balance, so by default every account is switched out at
- * 100% and returns after its reset. The header carries one global switch beside the credits
- * display; each account's own switch lives in that card's "more" disclosure. The global switch is
- * derived from the accounts: off when none may spend, mixed when some may, on when all may.
- */
 export function CodexCreditSpendSwitch({ summary, busy, onToggleAll }: {
   summary: CreditSpendSummary;
   busy: boolean;

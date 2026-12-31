@@ -1,15 +1,4 @@
-/**
- * One compressed part of the usage ledger.
- *
- * A part holds a range of the ledger as independent zstd frames of about 256 KiB, each cut at a line
- * end, so one row can be read by decompressing one frame. After the frames come two zstd skippable
- * frames: a description of the part and a fixed-size footer that locates it. Decompressors ignore
- * both, so `zstd -dc` prints exactly the original lines. A part describes itself completely: the list
- * of parts can be rebuilt from the files alone.
- *
- * Reading fails closed. A frame has to pass its checksum and decompress to exactly its recorded
- * length; nothing shorter or longer is ever returned.
- */
+/** One compressed part of the usage ledger. Reading fails closed. */
 import { createHash } from "node:crypto";
 import { closeSync, fstatSync, openSync, readSync, writeSync } from "node:fs";
 import { constants, zstdCompressSync, zstdDecompressSync } from "node:zlib";
@@ -96,10 +85,7 @@ function nextFrame(read: LedgerRead, position: number, end: number): Buffer {
   }
 }
 
-/**
- * Write the range to a new file and flush it. The file is only a candidate: publish it after
- * `verifyLedgerPart` has read it back. `pause` runs between frames.
- */
+/** Write the range to a new file and flush it. */
 export async function writeLedgerPart(
   path: string, range: LedgerPartRange, read: LedgerRead, pause: (bytesDone: number) => Promise<void> = async () => {},
 ): Promise<{ originalBytes: number; storedBytes: number }> {
@@ -249,10 +235,7 @@ export function openLedgerPart(path: string, fd: number = openSync(path, "r")): 
   }
 }
 
-/**
- * Read a written part back and compare every byte with the original. Only a part that passed may
- * stand in for its original.
- */
+/** Read a written part back and compare every byte with the original. */
 export async function verifyLedgerPart(
   path: string, expected: LedgerPartRange, readOriginal: LedgerRead, pause: (bytesDone: number) => Promise<void> = async () => {},
 ): Promise<void> {

@@ -111,7 +111,7 @@ import {
   toolChoiceToGeminiToolConfig,
 } from "./google-messages";
 
-export function maxOutputTokensForGoogleModel(modelId: string): number | undefined {
+function maxOutputTokensForGoogleModel(modelId: string): number | undefined {
   const lower = modelId.toLowerCase().trim();
   if (lower.startsWith("gemini")) {
     // Pro tops out one token below the flash/other Gemini ceiling; both are documented values.
@@ -122,7 +122,7 @@ export function maxOutputTokensForGoogleModel(modelId: string): number | undefin
   return undefined;
 }
 
-export function clampGoogleMaxOutputTokens(
+function clampGoogleMaxOutputTokens(
   modelId: string,
   requestedTokens?: number,
 ): number | undefined {
@@ -133,11 +133,8 @@ export function clampGoogleMaxOutputTokens(
   return Math.min(requestedTokens, modelMax);
 }
 
-/**
- * Some Google direct deployments expose current Gemini Flash generations with a `-tiered`
- * wire suffix (`gemini-3.7-flash` -> `gemini-3.7-flash-tiered`). Keep the picker-visible id
- * stable and make the mapping configurable for deployments that still serve the bare id.
- */
+// Some Google direct deployments expose current Gemini Flash generations with a `-tiered` wire suffix
+// (`gemini-3.7-flash` -> `gemini-3.7-flash-tiered`).
 const GEMINI_DIRECT_WIRE_RENAMES: Record<string, string> = {
   "gemini-3.7-flash": "gemini-3.7-flash-tiered",
   "gemini-3.6-flash": "gemini-3.6-flash-tiered",
@@ -164,47 +161,21 @@ function resolveVertexApiKey(optKey?: string): string | undefined {
   return realKey || process.env.GOOGLE_CLOUD_API_KEY;
 }
 
-/** Prefer Codex's stable opaque thread key; retain the existing deterministic fallback for clients
- * that omit it. The replay store hashes this value and never retains the raw session identifier. */
+/** Prefer Codex's stable opaque thread key; retain the existing deterministic fallback for clients that omit it. */
 function vertexReplaySessionId(parsed: OcxParsedRequest): string {
   const threadId = parsed._clientThreadId?.trim();
   return threadId || antigravitySessionId(parsed);
 }
 
-/**
- * Stable tool-call id for the Gemini wire `functionCall.id` / `functionResponse.id` fields.
- *
- * Gemini treats these ids as optional and pairs a call with its response by id when present, so
- * emitting them is harmless for Gemini models. They are REQUIRED, however, for Claude-on-Antigravity:
- * the backend converts the Gemini-shaped request into Anthropic `messages`, mapping
- * `functionCall.id -> tool_use.id` and `functionResponse.id -> tool_result.tool_use_id`. With no id
- * the conversion fails upstream with `messages.N.content.M.tool_use.id: Field required` (HTTP 400).
- *
- * Anthropic's `tool_use.id` only accepts `[a-zA-Z0-9_-]`, so non-conforming characters are mapped to
- * `_`. To keep the mapping injective (so two distinct raw ids like `call:a` and `call/a` cannot
- * collide into one `tool_use.id` within a request), a short hash of the original raw id is appended
- * whenever any character had to be rewritten. The transform is deterministic, so a call id and its
- * matching result id — equal at the source, since Codex pairs them — still normalize identically and
- * the call/response pairing is preserved. Returns `undefined` for an empty id so the caller omits the
- * field entirely rather than inventing a non-matching one.
- */
+/** Stable tool-call id for the Gemini wire `functionCall.id` / `functionResponse.id` fields. */
 // Aliasing the stateless transform here would reintroduce the collision it cannot prevent:
 // a rewritten id can equal a distinct raw id that already conforms. Use a request-scoped
 // allocator, exactly as the Anthropic adapter does, so call/response pairing stays injective.
 
-/**
- * Inline image parts (Gemini `inline_data`) extracted from tool-result content. Only base64 data URLs
- * can be inlined; a remote URL has no mime type we can supply, so it is skipped here (the textual
- * result already carries an "[image]" marker via contentPartsToText).
- */
+/** Inline image parts (Gemini `inline_data`) extracted from tool-result content. */
 
-/**
- * Cap on the buffered non-streaming response body (100 MiB), matching
- * IMAGES_RESPONSE_MAX_BYTES in src/server/images.ts. Enforced by streaming the
- * body with a hard byte cap before JSON.parse — Content-Length alone is not
- * trusted (missing/lying headers must still reject oversized payloads).
- * Streaming SSE responses also cap each data frame before JSON.parse.
- */
+// Cap on the buffered non-streaming response body (100 MiB), matching IMAGES_RESPONSE_MAX_BYTES in
+// src/server/images.ts.
 const MAX_RESPONSE_BYTES = 100 * 1024 * 1024;
 const MAX_SSE_FRAME_BYTES = MAX_RESPONSE_BYTES;
 
@@ -221,11 +192,7 @@ function isImageCapableModel(modelId: string): boolean {
   return IMAGE_CAPABLE_MODELS.has(modelId);
 }
 
-/**
- * Model-visible markdown link for a materialized artifact. Uses the authenticated
- * opaque HTTP route so remote/container clients can fetch the image without host
- * filesystem paths leaking into the transcript.
- */
+/** Model-visible markdown link for a materialized artifact. */
 function artifactMarkdownUrl(filePath: string): string {
   return artifactHttpUrl(filePath).replace(/([()])/g, "\\$1");
 }
@@ -244,11 +211,6 @@ interface GoogleFunctionCall {
   args?: unknown;
 }
 
-/**
- * Read a Gemini/Antigravity thought signature from a response part. Antigravity can place it
- * either directly on the part (`thoughtSignature` / `thought_signature`) or inside the same
- * nested `extra_content.google.thought_signature` shape used on the Responses wire.
- */
 function googlePartThoughtSignature(part: GoogleResponsePart): string | undefined {
   const direct = part.thoughtSignature ?? part.thought_signature;
   if (typeof direct === "string" && direct.length > 0) return direct;
@@ -256,11 +218,7 @@ function googlePartThoughtSignature(part: GoogleResponsePart): string | undefine
   return typeof nested === "string" && nested.length > 0 ? nested : undefined;
 }
 
-/**
- * Carry a Gemini thought signature with the exact function-call part that produced it. Google
- * validates the signature against that specific part, so it must ride the individual tool call
- * rather than be re-matched by name/arguments later (issue #1735).
- */
+/** Carry a Gemini thought signature with the exact function-call part that produced it. */
 function googleToolCallMetadataFromPart(
   part: GoogleResponsePart,
   fallbackSignature?: string,
@@ -270,11 +228,7 @@ function googleToolCallMetadataFromPart(
   return { providerMetadata: { google: { thoughtSignature: signature } } };
 }
 
-/**
- * Google marks model-internal reasoning as a normal text-bearing part plus `thought: true`.
- * Keep that provider visibility bit authoritative here so the streaming and buffered parsers
- * cannot accidentally expose the same hidden reasoning through different event types.
- */
+/** Google marks model-internal reasoning as a normal text-bearing part plus `thought: true`. */
 function googlePartTextEvent(part: GoogleResponsePart, thoughtSummary = false): AdapterEvent | undefined {
   // A malformed scalar/object is not text and must not cross the AdapterEvent boundary. Dropping
   // only this optional field preserves the rest of the part without inventing assistant output by
@@ -316,12 +270,7 @@ function googleStructuralValueType(value: unknown): string {
   return Array.isArray(value) ? "array" : typeof value;
 }
 
-/**
- * Gemini delivers one complete functionCall per part, so a missing name cannot be repaired by a
- * later delta. Validate the whole parts array before observing signatures or emitting content: a
- * malformed call must terminate the claimed response rather than enter replay state or reach the
- * bridge as a nameless dispatch. Null remains an absence encoding, matching other optional fields.
- */
+/** Gemini delivers one complete functionCall per part, so a missing name cannot be repaired by a later delta. */
 function diagnoseGoogleFunctionCalls(
   parts: readonly GoogleResponsePart[],
 ): InvalidGoogleFunctionCallDiagnostic | undefined {
@@ -373,28 +322,17 @@ function invalidGoogleFunctionCallEvent(
   };
 }
 
-/**
- * A candidate's `content` is claimed model output inside a well-formed frame, so it is governed by
- * the #1332 nested-shape rule (fail closed) rather than #1240's root-frame padding rule (skip).
- *
- * Absence stays legal, and so does one encoding of it: an empty array is how a JSON writer with no
- * distinct empty-object form spells an empty `content`, and it already behaves as "no parts". A
- * NON-empty array is the opposite case — `content?.parts` silently reads `undefined` from it, so a
- * candidate shaped `content: [{ parts: [...] }]` dropped its own text and completed as an empty
- * turn.
- */
+// A candidate's `content` is claimed model output inside a well-formed frame, so it is governed by the
+// #1332 nested-shape rule (fail closed) rather than #1240's root-frame padding rule (skip).
 function diagnoseGoogleContent(content: unknown): InvalidGoogleShapeDiagnostic | undefined {
   if (content === undefined || content === null || isGoogleRecord(content)) return undefined;
   if (Array.isArray(content) && content.length === 0) return undefined;
   return { reason: "content_not_object", valueType: googleStructuralValueType(content) };
 }
 
-/**
- * `content.parts` sits one rung below the candidate guard added in #1332, and both parsers
- * consumed it unchecked: `for (const part of {})` throws `{} is not iterable`, and a `[null]`
- * element throws on `part.thoughtSignature`. A `parts` that is absent or `null` keeps its existing
- * skip — only a present, non-null container is validated.
- */
+// `content.parts` sits one rung below the candidate guard added in #1332, and both parsers consumed it
+// unchecked: `for (const part of {})` throws `{} is not iterable`, and a `[null]` element throws on
+// `part.thoughtSignature`.
 function diagnoseGoogleParts(parts: unknown): InvalidGoogleShapeDiagnostic | undefined {
   if (!Array.isArray(parts)) {
     return { reason: "parts_not_array", valueType: googleStructuralValueType(parts) };
@@ -450,21 +388,8 @@ export function createGoogleAdapter(provider: OcxProviderConfig): ProviderAdapte
   let lastInjectedCallIds: string[] = [];
   let lastReasoningReplayScope: OcxParsedRequest["_reasoningReplayScope"];
 
-  // Conservative batch invalidation: upstream Gemini/Antigravity errors (e.g.
-  // "Function call is missing a thought_signature in functionCall parts") do not specify which
-  // specific call_id was rejected. When a request containing replayed signatures is rejected,
-  // we evict all callIds injected in that turn (lastInjectedCallIds) from the durable store
-  // and clear the session replay cache, preventing poisoned-signature loops while allowing
-  // subsequent turns to re-accumulate valid signatures. Unrelated calls from other turns remain intact.
-  //
-  // Memory-cache clearing stays broad (any invalid-argument/signature error can poison the
-  // session replay cache), but durable-store eviction is intentionally narrower: it only runs
-  // when the error text explicitly mentions a signature, so a generic tool-schema
-  // INVALID_ARGUMENT does not destroy valid durable signatures.
-  //
-  // `httpStatus` is the real upstream status when the rejection arrived as an HTTP error. The
-  // normalized Vertex/Antigravity error text keeps only Google's message, not its status enum,
-  // so a 400 such as "bad model" would otherwise leave the poisoned session entry in place (#8054).
+  // Conservative batch invalidation: upstream Gemini/Antigravity errors (e.g. "Function call is missing a
+  // thought_signature in functionCall parts") do not specify which specific call_id was rejected.
   function handleSignatureRejection(errorMessage?: string, httpStatus?: number) {
     const replayModel = provider.googleMode === "cloud-code-assist" ? antigravityModel : vertexReplayModel;
     const replaySession = provider.googleMode === "cloud-code-assist" ? antigravitySession : vertexReplaySession;
@@ -480,11 +405,8 @@ export function createGoogleAdapter(provider: OcxProviderConfig): ProviderAdapte
       clearAntigravityReplay(replayModel, replaySession);
     }
     // The DURABLE store is not mode-scoped: signatures are remembered through
-    // rememberAndSerializeExtraContent and read back by lookupReplayThoughtSignature on every
-    // Google mode, including AI Studio. Gating eviction on CCA/Vertex therefore left AI Studio
-    // with rejected signatures cached forever, replaying them into every subsequent turn — the
-    // store poisons itself and the request keeps failing. Eviction follows the same scope the
-    // write does.
+    // rememberAndSerializeExtraContent and read back by lookupReplayThoughtSignature on every Google
+    // mode, including AI Studio.
     if (isSignatureError) {
       for (const callId of lastInjectedCallIds) {
         forgetThoughtSignatureForReplay(callId, lastReasoningReplayScope);
@@ -498,9 +420,6 @@ export function createGoogleAdapter(provider: OcxProviderConfig): ProviderAdapte
     name: "google",
 
     // Vertex + Antigravity get Kiro-style retry/timeout + classified, redacted errors.
-    // Direct AI-Studio uses the canonical server transport (fetchWithTransientRetry), which
-    // retries transient 5xx responses through providerFetch while preserving multi-key pool
-    // 429 rotation and raw error formatting.
     ...(provider.googleMode === "vertex" || provider.googleMode === "cloud-code-assist"
       ? {
           hostedIterationSendLimit: GOOGLE_HOSTED_ITERATION_SEND_LIMIT,
@@ -510,12 +429,9 @@ export function createGoogleAdapter(provider: OcxProviderConfig): ProviderAdapte
               ctx,
               { toolSchemaProfile, toolSchemaPolicy, rateLimitRetryMaxWaitMs },
             );
-            // A rejected replay usually arrives as a real HTTP 400, and the dispatcher reports a
-            // non-ok response without ever calling parseStream/parseResponse — the only other
-            // callers of clear-on-invalid. Without this, the bad signature stays cached and is
-            // replayed on every turn until the TTL expires (#8054). Read a clone so the body the
-            // dispatcher formats is untouched, and await it so the next turn cannot race ahead of
-            // the eviction. No resend here: payload rejection stays resend-is-futile.
+            // A rejected replay usually arrives as a real HTTP 400, and the dispatcher reports a non-ok
+            // response without ever calling parseStream/parseResponse — the only other callers of
+            // clear-on-invalid.
             if (res.status === 400) {
               handleSignatureRejection(await readDisplaySafeErrorPayloadText(res.clone(), ctx?.abortSignal), res.status);
             }
@@ -529,17 +445,14 @@ export function createGoogleAdapter(provider: OcxProviderConfig): ProviderAdapte
     /** Compile an admitted request into the selected Gemini endpoint, body and authentication. */
     async buildRequest(parsed: OcxParsedRequest, incoming?: IncomingMeta) {
       // Structured-output admission runs FIRST, before messagesToGeminiFormat writes
-      // lastInjectedCallIds/lastReasoningReplayScope: a refused request must not leave
-      // adapter-scoped replay state pointing at call ids that never went out. These
-      // refusals are local and precede any fetch, and carry no request content, schema
-      // body, URL or credential.
+      // lastInjectedCallIds/lastReasoningReplayScope: a refused request must not leave adapter-scoped
+      // replay state pointing at call ids that never went out. These refusals are local and precede any
+      // fetch, and carry no request content, schema body, URL or credential.
       const requestedTextFormat = parsed.options.textFormat;
       if (requestedTextFormat) {
         if (provider.googleMode === "cloud-code-assist" && !parsed.modelId.startsWith("gemini-")) {
-          // Not implemented by opencodex for non-Gemini models (including Claude)
-          // served through the Cloud Code Assist envelope. This is not a claim that
-          // the upstream cannot do it — silence would return unconstrained prose as success,
-          // which is the failure this refusal exists to prevent.
+          // Not implemented by opencodex for non-Gemini models (including Claude) served through the
+          // Cloud Code Assist envelope.
           throw new Error(
             "google cloud-code-assist structured output is not implemented by opencodex for non-Gemini models — "
             + "remove response_format or route this model through a direct provider",
@@ -608,13 +521,9 @@ export function createGoogleAdapter(provider: OcxProviderConfig): ProviderAdapte
       if (parsed.options.temperature !== undefined) generationConfig.temperature = parsed.options.temperature;
       if (parsed.options.topP !== undefined) generationConfig.topP = parsed.options.topP;
       if (parsed.options.stopSequences) generationConfig.stopSequences = parsed.options.stopSequences;
-      // Effort → thinkingLevel follows the configured ladder: any model advertising reasoning
-      // efforts (registry preset or user config) sends the mapped level, so a picker-selected
-      // effort actually reaches the wire (gemini-3.1-pro-preview ships a ladder). The original
-      // gemini-3.5/3.6-flash direct-mode slice stays hardcoded so unladdered configs keep their
-      // current behavior; Vertex participates only through an explicitly configured ladder (the
-      // seed google-vertex entry ships none). Image models are excluded — thinkingConfig would
-      // suppress the responseModalities fallback below. CCA maps effort on its envelope path.
+      // Effort → thinkingLevel follows the configured ladder: any model advertising reasoning efforts
+      // (registry preset or user config) sends the mapped level, so a picker-selected effort actually
+      // reaches the wire (gemini-3.1-pro-preview ships a ladder).
       const rawThinkingLevel = thinkingEligible
         ? mapReasoningEffort(provider, parsed.modelId, parsed.options.reasoning)
         : undefined;
@@ -634,14 +543,10 @@ export function createGoogleAdapter(provider: OcxProviderConfig): ProviderAdapte
       if (!generationConfig.thinkingConfig && isImageCapableModel(parsed.modelId)) {
         generationConfig.responseModalities = ["TEXT", "IMAGE"];
       }
-      // Structured output travels in generationConfig on generateContent itself.
-      // responseJsonSchema takes ordinary JSON Schema (lowercase types), which is what
-      // options.textFormat.schema already holds; responseSchema would require Gemini's
-      // uppercase typed Schema form, and the docs require omitting it when
-      // responseJsonSchema is used. The response type does not change — the model
-      // returns text containing the conforming JSON — so response parsing is untouched.
-      // The tool-parameter sanitizer is deliberately NOT applied: it narrows a schema
-      // to the function-declaration subset and would corrupt a valid output schema.
+      // Structured output travels in generationConfig on generateContent itself. responseJsonSchema takes
+      // ordinary JSON Schema (lowercase types), which is what options.textFormat.schema already holds;
+      // responseSchema would require Gemini's uppercase typed Schema form, and the docs require omitting
+      // it when responseJsonSchema is used.
       const textFormat = parsed.options.textFormat;
       if (textFormat) {
         generationConfig.responseMimeType = "application/json";
@@ -697,10 +602,7 @@ export function createGoogleAdapter(provider: OcxProviderConfig): ProviderAdapte
           body.generationConfig = gc;
         }
         // Reasoning continuity: Gemini models re-inject cached thoughtSignatures; Claude-on-Antigravity
-        // sanitizes signatures inline (no cache). Both guard against the upstream 400 on bad signatures.
-        // The real Antigravity client puts the session id ONLY at `request.sessionId` (camelCase,
-        // nested) — matching CLIProxyAPI `generateStableSessionID`. An extra top-level/snake_case
-        // spelling is a non-first-party key, so we send the single canonical location.
+        // sanitizes signatures inline (no cache).
         const draftRequest: Record<string, unknown> = { ...body, sessionId };
         // Claude-on-Antigravity forces VALIDATED function calling (the real client always sets it).
         if (/claude/i.test(wireModelId)) {
@@ -735,12 +637,7 @@ export function createGoogleAdapter(provider: OcxProviderConfig): ProviderAdapte
           // Vertex and AI Studio share one decision. A second check here would append a
           // duplicate nudge whenever signature sanitization reshapes the tail afterwards.
         }
-        // Opt-in structural description of the request that is about to leave (#5008).
-        //
-        // Passed as a BUILDER, not a value: the lazy form gates before invoking it, so a session
-        // with provider debug off never pays the walk, and it evaluates the projection inside its
-        // own try/catch, so a throw in here cannot turn a built request into a rejected one. The
-        // projection only reads `request`, so the bytes below are the same either way.
+        // Opt-in structural description of the request that is about to leave.
         debugProviderDiagnosticLazy("google", "antigravity-wire-shape", () => summarizeGoogleWireShape(request, {
           sessionAnchor: antigravitySessionAnchor(parsed),
           // Signed at translation time, from client history or the durable store. The
@@ -793,9 +690,8 @@ export function createGoogleAdapter(provider: OcxProviderConfig): ProviderAdapte
         const url = vertexInferenceUrl(vertexEndpoint, parsed.modelId, method, streamParam);
         vertexReplayModel = vertexReplayModelKey(vertexEndpoint, parsed.modelId);
         vertexReplaySession = vertexReplaySessionId(parsed);
-        // Compile names before replay so the cache matches the exact provider-visible
-        // functionCall identity. This is the same bounded TTL/LRU store used by CCA, with the
-        // transport prefix above preventing cross-backend signature reuse (#1254).
+        // Compile names before replay so the cache matches the exact provider-visible functionCall
+        // identity.
         if (Array.isArray((compiled.body as { contents?: unknown[] }).contents)) {
           applyAntigravityReplay(
             vertexReplayModel,
@@ -858,10 +754,8 @@ export function createGoogleAdapter(provider: OcxProviderConfig): ProviderAdapte
         yield { type: "error", message: "No response body" };
         return;
       }
-      // Streaming responses are processed incrementally (SSE chunks), so the full body
-      // is never buffered — no Content-Length pre-check is needed here. Per-image size
-      // protection is enforced on each chunk via MAX_ENCODED_BYTES_PER_IMAGE before
-      // materializeInlineImage is called (see the inline.data check below).
+      // Streaming responses are processed incrementally (SSE chunks), so the full body is never buffered
+      // — no Content-Length pre-check is needed here.
 
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
@@ -906,12 +800,8 @@ export function createGoogleAdapter(provider: OcxProviderConfig): ProviderAdapte
           yield { type: "error", message: "malformed upstream SSE data frame" };
           return "terminate";
         }
-        // `JSON.parse("null")` returns null rather than throwing, so the catch above cannot cover
-        // it and the `chunk.error` read below crashed the stream (see openai-chat.ts). Skip such a
-        // frame rather than terminating, for the reason given there: it is padding between real
-        // frames, not a broken stream. Deliberately returns BEFORE `sawAnyFrame`, so a stream made
-        // only of non-record frames still fails the terminal-signal check below instead of
-        // completing empty. An unparseable frame stays terminal.
+        // `JSON.parse("null")` returns null rather than throwing, so the catch above cannot cover it and
+        // the `chunk.error` read below crashed the stream (see openai-chat.ts).
         if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
           return "continue";
         }
@@ -925,7 +815,7 @@ export function createGoogleAdapter(provider: OcxProviderConfig): ProviderAdapte
           // Drop the cache entry and durable store entry for rejected calls so the next turn
           // starts clean instead of re-injecting a bad sig.
           handleSignatureRejection(err?.message);
-          // Only the closed RPC status class and finish reason ride along for the request log (#8446).
+          // Only the closed RPC status class and finish reason ride along for the request log.
           yield withProviderFailureFacts({ type: "error", message: err?.message ?? "upstream error" } as AdapterEvent,
             { type: err?.status, finishReason: lastFinishReason });
           return "terminate";
@@ -950,13 +840,9 @@ export function createGoogleAdapter(provider: OcxProviderConfig): ProviderAdapte
           sawTerminalSignal = true;
         }
         const rawCandidates = root.candidates;
-        // `null` is an absence encoding, not corruption, and terminating on it is the #1219
-        // failure mode one rung in: a `{"candidates":null}` frame arriving between a content
-        // delta and the finish chunk killed a turn whose answer had already fully arrived. An
-        // absent key and an empty array are already skipped here; `null` joins them. A non-null
-        // non-array container is still claimed structure the parser cannot read, and stays
-        // terminal.
-        // A prompt Google refused before generating arrives as promptFeedback with no candidates.
+        // `null` is an absence encoding, not corruption, and terminating on it is the #1219 failure mode
+        // one rung in: a `{"candidates":null}` frame arriving between a content delta and the finish
+        // chunk killed a turn whose answer had already fully arrived.
         const feedback = root.promptFeedback;
         if ((rawCandidates === undefined || rawCandidates === null || (Array.isArray(rawCandidates) && rawCandidates.length === 0))
           && isGoogleRecord(feedback) && typeof feedback.blockReason === "string" && feedback.blockReason) {
@@ -974,9 +860,7 @@ export function createGoogleAdapter(provider: OcxProviderConfig): ProviderAdapte
         if (rawCandidates.length === 0) return "continue";
         const rawCandidate = rawCandidates[0];
         if (!isGoogleRecord(rawCandidate)) {
-          // Unlike a root `data: null` keepalive, this is a claimed response candidate. Treat it
-          // as terminal protocol corruption so the turn cannot complete after silently losing
-          // a candidate or tool call (#1325).
+          // Unlike a root `data: null` keepalive, this is a claimed response candidate.
           yield invalidGoogleShapeEvent({
             reason: "candidate_not_object",
             valueType: googleStructuralValueType(rawCandidate),
@@ -993,8 +877,8 @@ export function createGoogleAdapter(provider: OcxProviderConfig): ProviderAdapte
           sawTerminalSignal = true;
         }
 
-        // One rung below the candidate guard above, same rule: this is claimed content, not
-        // padding, so it fails closed rather than being iterated or silently dropped (#1325).
+        // One rung below the candidate guard above, same rule: this is claimed content, not padding, so
+        // it fails closed rather than being iterated or silently dropped.
         const rawContent: unknown = candidate.content;
         const invalidContent = diagnoseGoogleContent(rawContent);
         if (invalidContent) {
@@ -1218,11 +1102,9 @@ export function createGoogleAdapter(provider: OcxProviderConfig): ProviderAdapte
       let rawBytes = 0;
       try {
         const parsedRaw: unknown = JSON.parse(rawText);
-        // `JSON.parse("null")` returns null instead of throwing, so the catch below cannot see it
-        // and the `raw.error` read crashed the turn — #1219 at the buffered body root, which #1240
-        // never reached because that audit swept SSE frame parsers only. There is no next frame to
-        // recover into here, so unlike a stream frame this fails closed, matching the
-        // unparseable-body branch just below and the buffered candidate guards added in #2232.
+        // `JSON.parse("null")` returns null instead of throwing, so the catch below cannot see it and the
+        // `raw.error` read crashed the turn at the buffered body root, which #1240 never reached because
+        // that audit swept SSE frame parsers only.
         if (!isGoogleRecord(parsedRaw)) {
           budget.releaseRetained(rawTextBytes, { kind: "retained_collectors" });
           const valueType = googleStructuralValueType(parsedRaw);
@@ -1261,9 +1143,6 @@ export function createGoogleAdapter(provider: OcxProviderConfig): ProviderAdapte
 
       const rawCandidates: unknown = json.candidates;
       // Parity with the streaming path, which has rejected a non-array `candidates` since #1332.
-      // Buffered accepted `"abc"` outright (`"abc".length` is 3, so the emptiness check below
-      // passed and `candidates[0]` was the character `"a"`), and reported `{}`/`5` as an absent
-      // candidate list rather than a malformed one.
       if (rawCandidates !== undefined && rawCandidates !== null && !Array.isArray(rawCandidates)) {
         return finish([invalidGoogleShapeEvent({
           reason: "candidates_not_array",
@@ -1365,10 +1244,9 @@ export function createGoogleAdapter(provider: OcxProviderConfig): ProviderAdapte
       }
 
       const usage = usageFromGemini(json.usageMetadata);
-      // Mirror the streaming path: a buffered turn cut off by the token limit or a content filter
-      // must carry its stop reason, or the bridge sees a clean `done` and reports the truncated
-      // turn as completed — and, on a compaction turn, installs the half-written summary as
-      // replacement history (#422).
+      // Mirror the streaming path: a buffered turn cut off by the token limit or a content filter must
+      // carry its stop reason, or the bridge sees a clean `done` and reports the truncated turn as
+      // completed — and, on a compaction turn, installs the half-written summary as replacement history.
       const finishReason = candidate.finishReason as string | undefined;
       const stopReason = googleStopReason(finishReason);
       events.push({

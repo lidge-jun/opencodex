@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { OAUTH_PROVIDERS, getValidAccessTokenForAccount } from "../../src/oauth";
 import { clearGenericFailoverHealth, rotateGenericOAuthAccountOn429 } from "../../src/oauth/generic-account-failover";
 import { getAccountSet, markAccountNeedsReauth, saveAccountCredential, saveCredential } from "../../src/oauth/store";
-import { refreshGenericAccountWithLock } from "../../src/oauth";
+import { refreshStoredAccount } from "../../src/oauth";
 import { readFileSync, writeFileSync } from "node:fs";
 const incarnationOf = (provider: string, id: string) => oauthLoginIncarnation(getAccountSet(provider)!.accounts.find(row => row.id === id));
 import {
@@ -272,16 +272,15 @@ test("a login replaced between the credential read and the refresh call does not
   const accountId = getAccountSet("kimi")!.activeAccountId!;
   const before = incarnationOf("kimi", accountId);
   const stored = getAccountSet("kimi")!.accounts[0]!.credential;
-  const def = { ...OAUTH_PROVIDERS.kimi!, refresh: async () => ({ access: "kimi-fresh", refresh: "rt-new", expires: Date.now() + 3_600_000 }) };
+  const def = { ...OAUTH_PROVIDERS.kimi!, refresh: async () => { replaceLogin(); return { access: "kimi-fresh", refresh: "rt-new", expires: Date.now() + 3_600_000 }; } };
   const authPath = joinPath(home, "auth.json");
-  // Another process logs in again after this refresh read its credential and before it dispatches.
+  // Another process logs in again after this refresh read its credential and before the answer.
   const replaceLogin = () => {
     const authStore = JSON.parse(readFileSync(authPath, "utf8"));
     authStore.kimi.accounts.find((row: { id: string }) => row.id === accountId).loginId = crypto.randomUUID();
     writeFileSync(authPath, JSON.stringify(authStore));
-    return true;
   };
-  await refreshGenericAccountWithLock("kimi", accountId, def, stored, { authorityCurrent: replaceLogin }).catch(() => undefined);
+  await refreshStoredAccount("kimi", accountId, def, stored).catch(() => undefined);
   const after = incarnationOf("kimi", accountId);
   expect(after).not.toBe(before);
   expect(lastOAuthRefreshOutcome("kimi", accountId, after)).toBeNull();

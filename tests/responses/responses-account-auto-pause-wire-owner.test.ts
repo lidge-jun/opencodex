@@ -16,7 +16,7 @@ import { resetProviderRequestPacingForTest } from "../../src/providers/request-p
 import { clearResponseStateForTests, flushResponseState } from "../../src/responses/state";
 import { handleChatCompletions } from "../../src/server/chat-completions";
 import { handleClaudeMessages } from "../../src/server/claude-messages";
-import { providerFetch } from "../../src/server/responses/fetch-helpers";
+import { providerFetch } from "../../src/server/responses/provider-fetch";
 import { bindUpstreamRequestCompressionConfig } from "../../src/server/responses/request-compression";
 import { gunzipSync } from "node:zlib";
 import { handleResponses } from "../../src/server/responses/core";

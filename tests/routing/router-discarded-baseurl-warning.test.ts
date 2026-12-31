@@ -48,7 +48,6 @@ test("warns when a pinned provider discards a configured baseUrl", () => {
 
   expect(warnings).toHaveLength(1);
   expect(warnings[0]).toContain(`provider "${PINNED_PROVIDER}"`);
-  // The configured side is named by origin only; its path is never logged.
   expect(warnings[0]).toContain("https://vertex-relay.example.test/…");
   expect(warnings[0]).not.toContain("/v1");
   // The effective side is a registry constant, so it is printed in full.
@@ -100,7 +99,6 @@ test("withholds an opaque high-entropy path credential with no recognizable pref
 
   expect(warnings).toHaveLength(1);
   expect(warnings[0]).not.toContain(opaque);
-  // The origin still names the mismatch, and the marker shows a path existed.
   expect(warnings[0]).toContain("https://opaque.example.test/…");
 });
 

@@ -198,7 +198,6 @@ describe("native-main shared and exclusive claims", () => {
       expect(lines).toHaveLength(1);
       expect(lines[0]).toMatch(/^\[codex\] native main claim unavailable: step=permissions error=Error code=ETIMEDOUT acl=\/grant:r stage=child_result exit=none timedOut=true aclMs=12 elapsedMs=\d+$/);
 
-      // A different cause is logged at once; a code outside the bounded alphabet is not echoed.
       await expect(withNativeMainSharedClaim(context, async () => "must-not-run", {
         hardenPath: async () => { throw Object.assign(new TypeError("private detail"), { code: context.codexHome }); },
       })).rejects.toMatchObject({ code: "NATIVE_MAIN_CLAIM_UNAVAILABLE" });

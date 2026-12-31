@@ -4,12 +4,12 @@ import {
   type ComboItem, type ComboTarget, type ProviderQuotaStates,
 } from "../combo-workspace-data";
 import { IconAlert, IconLock, IconRoute } from "../icons";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { Switch } from "../ui";
 import { TargetEditor } from "./combo-target-editor";
 import { StrategySeg } from "./combo-workspace-controls";
 import type { ModelOption, ProviderOption } from "./combo-workspace-types";
-import { comboTargetBilling, comboTargetProviderName } from "./combo-workspace-utils";
+import { comboTargetBilling, comboTargetProviderName } from "./combo-draft";
 import "./combo-routing.css";
 
 type StopReason = "incomplete" | "provider" | "consent" | "model";

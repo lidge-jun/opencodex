@@ -1,12 +1,4 @@
 import { isAnthropicInstanceId } from "../../src/providers/anthropic-instance-id";
-/**
- * One GUI client for the unified pool-settings contract.
- *
- * Before this, three fetchers spoke three shapes for the same two fields: the Codex threshold
- * write, the Codex strategy write with `accountPool`-prefixed response keys, and the Anthropic
- * pool read/write. `/api/pool/settings` answers identically for every kind, so the transport
- * collapses to this module and the components above keep their own presentation.
- */
 import {
   normalizeAccountPoolQuotaWindow,
   normalizeAccountPoolStickyLimit,
@@ -18,7 +10,7 @@ import {
 /** The Codex pool is addressed by its provider id like any other kind. */
 export const CODEX_POOL_PROVIDER = "openai";
 
-export type PoolSettingsFetch = (input: string, init?: RequestInit) => Promise<Response>;
+type PoolSettingsFetch = (input: string, init?: RequestInit) => Promise<Response>;
 
 export type PoolCircuitState = "closed" | "open" | "half-open";
 export type ApiKeyCacheAffinityMode = "auto" | "session" | "turn" | "off";
@@ -29,7 +21,7 @@ export interface AnthropicModelRouteSummary {
   fallback?: boolean;
 }
 
-export interface PoolSettings {
+interface PoolSettings {
   provider: string;
   kind: "codex" | "anthropic" | "generic" | "api-key";
   supported: string[];
@@ -140,15 +132,6 @@ function toDto(json: unknown, provider: string, fallback?: PoolSettingsWrite): P
   };
 }
 
-/**
- * Map GUI field names onto the wire, and ALWAYS send `provider`.
- *
- * This is not ceremony. The route ignores a field it does not know, so a body that still said
- * `threshold` would return 200 and write nothing -- and `putAutoSwitchThreshold` only inspects
- * `response.ok`, so every save would report success while changing no setting. Silent success
- * is worse than a visible failure, which is why the mapping lives here rather than at each
- * call site where one of three could forget it.
- */
 export function poolSettingsRequestBody(provider: string, fields: PoolSettingsWrite): Record<string, unknown> {
   return {
     provider,
@@ -195,11 +178,6 @@ export async function getPoolSettings(
   try {
     const response = await fetchImpl(`${apiBase}/api/pool/settings?provider=${encodeURIComponent(provider)}`, init);
     if (!response.ok) return null;
-    // No empty-body tolerance on the READ. `toDto` fills defaults, so `{}` would render as a
-    // disabled pool with default values and the panel would treat that as a loaded state --
-    // letting the next save overwrite the real configuration from fabricated input. A read
-    // with no parseable body is a failed read. The write below is the opposite case: there,
-    // an empty 2xx is a real success and the fallback is the settings just sent.
     return toDto(await response.json(), provider);
   } catch {
     return null;
@@ -246,14 +224,6 @@ export async function putPoolSettings(
   }
 }
 
-/**
- * Codex strategy/sticky write. A partial update can preserve the other field on an empty reply.
- *
- * It lives HERE rather than in `account-pool-strategy.ts` for a structural reason: that module
- * owns the value normalizers this one imports, so putting the transport there too would make the
- * two modules import each other. The first draft papered over that with a dynamic import and the
- * bundler called it out as ineffective, which was the cycle telling on itself.
- */
 export async function putCodexPoolStrategy(
   apiBase: string,
   body: { strategy?: AccountPoolStrategy; stickyLimit?: number },

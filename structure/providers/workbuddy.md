@@ -14,8 +14,8 @@ tokens and profile fields are absent from error messages.
 
 The shared OAuth store retains access/refresh tokens and private `workbuddy` metadata
 (`uid`, domain, optional enterprise id and refresh expiry). Personal and enterprise identities
-have distinct account slots. No desktop credential file is read or changed. Shared refresh locks
-serialize renewal and persist rotation; the default refresh policy is lazy-only. Request snapshots
+have distinct account slots. No desktop credential file is read or changed. The [credential refresh protocol](credential-refresh.md)
+serializes renewal and persists rotation; the default refresh policy is lazy-only. Request snapshots
 carry metadata from the same credential as the bearer, including the one-shot 401 refresh and
 generic account-rotation paths. Management account summaries do not expose that metadata.
 
@@ -59,21 +59,21 @@ summary or enterprise values keep their text (unquoted numbers are already round
 Any input outside those bounds, including subnormal numbers, omits the pair and leaves the
 numeric fields alone; numeric-only payloads stay valid. When present, the numeric fields are
 the nearest numbers to the exact text, and normalization rejects a balance whose pair is
-malformed, unbounded or encodes different numbers. The header quota bar rounds the
-unavailable share from the exact pair when present, so a share just below one half percent
-stays distinct from an exact tie; the pair never reaches routing or account eligibility. The shared provider quota panel shows the remaining credits, usage, group balances and
+malformed, unbounded or encodes different numbers. The header and account meters use the exact
+pair when present, checking the 99.5% exhaustion cutoff before flooring the unavailable
+share for the [remaining label](../unified-quota.md#remaining-quota). Routing and account eligibility ignore this balance. The shared provider quota panel shows the remaining credits, usage, group balances and
 optional expiry; the existing refresh and stale-state controls apply to it.
 
 ## Verification
 
-`tests/oauth/workbuddy-login.test.ts` covers login, identity, cancellation, refresh, response
-bounds and store normalization. `tests/adapters/workbuddy-adapter.test.ts` covers destination
+tests/oauth/workbuddy-login.test.ts covers login, identity, cancellation, refresh, response
+bounds and store normalization. tests/adapters/workbuddy-adapter.test.ts covers destination
 pinning, account headers, tool schemas/names, streaming and turn continuity.
-`tests/providers/workbuddy-provider.test.ts` exercises catalog account isolation,
+tests/providers/workbuddy-provider.test.ts exercises catalog account isolation,
 buffered and streamed Responses requests, and persisted one-shot 401 renewal with synthetic
-accounts. `tests/providers/workbuddy-quota.test.ts` covers balance parsing, expiry, failures,
+accounts. tests/providers/workbuddy-quota.test.ts covers balance parsing, expiry, failures,
 account isolation, refresh and the display-only routing boundary.
-`gui/tests/workbuddy-credits.test.tsx` covers the account/provider panels and malformed payloads.
+gui/tests/workbuddy-credits.test.tsx covers the account/provider panels and malformed payloads.
 These fixtures do not establish live account entitlement or vendor channel acceptance.
 
 Protocol reference: [Magpie WorkBuddy plugin](https://github.com/magpie-community/plugins/tree/e7f65641df820dfd715c0d2241f99f2092e4efb1/packages/workbuddy).

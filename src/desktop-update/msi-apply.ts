@@ -12,7 +12,7 @@ import { describeMsiOutcome, isInstalled, runMsiInstall, type InstallerSpawn, ty
 import { WINDOWS_MSI_TARGET } from "./targets";
 import type { InstallDirWriteProbeResult } from "../update/install-dir-access.mjs";
 
-export interface StagingArea {
+interface StagingArea {
   /** Create a private, operation-owned directory and return its path. */
   create(): string;
   write(path: string, bytes: Uint8Array): void;
@@ -50,7 +50,7 @@ export interface MsiApplierDeps {
   writableDir?: (dir: string) => InstallDirWriteProbeResult;
 }
 
-export const INSTALLER_TIMEOUT_MS = 15 * 60_000;
+const INSTALLER_TIMEOUT_MS = 15 * 60_000;
 
 function isDeniedWrite(code: string | undefined): boolean {
   return code === "EACCES" || code === "EPERM";

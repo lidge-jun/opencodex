@@ -107,7 +107,6 @@ describe("mistral-vibe-acp beside the Mistral API provider", () => {
         const text = await (await post(turn("mistral-vibe-acp/vibe"))).text();
         expect(text, scenario).toContain(code);
         expect(text, scenario).not.toContain("api answer");
-        // The agent's own error text never reaches the client.
         expect(text, scenario).not.toContain("sk-nevershow");
         expect(text, scenario).not.toContain("Usage limit reached for your Vibe plan");
       }
@@ -132,7 +131,6 @@ describe("mistral-vibe-acp beside the Mistral API provider", () => {
       const missing = await (await post(turn("mistral-vibe-acp/vibe"))).text();
       expect(missing).toContain("vibe_acp_unavailable");
 
-      // Nothing above reached the Mistral API.
       expect(apiRequests).toEqual([]);
 
       // A separate conversation on the API provider still works, with neither provider changed.

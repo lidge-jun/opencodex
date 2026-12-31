@@ -1,4 +1,3 @@
-/** Endpoint protocol, guard rules and the less common ways in which a parked turn ends. */
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { EventEmitter } from "node:events";
 import { request as httpRequest } from "node:http";

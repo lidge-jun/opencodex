@@ -336,7 +336,6 @@ describe("optional native compatibility runtime", () => {
       complete();
       const outcome = await launching;
       expect("value" in outcome && outcome.value.status === "started").toBe(false);
-      // The launch itself fenced the runtime: no further Stop is needed to close the connection.
       expect(io.runtime.status().phase).toBe("off");
       expect(invalidate).toHaveBeenCalled();
       expect(readDesktopCompatibilityLaunch()).toBeNull();
@@ -695,7 +694,6 @@ describe("compatibility trials consume their exhausted observation", () => {
         else { now += 180000; expect(await activation.expireIfNeeded()).toBe(true); }
         expect(activation.snapshot().mode).toBe("observe");
         expect(activation.recordOutput("account", oldGeneration)).toBe(false);
-        // Still inside the old observation's five-minute TTL: consent is not enough.
         expect(await activation.activate(consent)).toMatchObject({ accepted: false, reason: "no-fresh-eligible-exhaustion" });
         expect(activation.observe("another-account", "exhausted")).toBe(false);
         expect((await activation.activate(consent)).accepted).toBe(false);

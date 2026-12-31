@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { useT, type TKey } from "../i18n/shared";
+import { useT, type TKey } from "../i18n/translation-context";
 import type { FirstPartyPreview } from "./claude-first-party-preview";
 
 const CHANGE_KEYS: Record<FirstPartyPreview["changes"][number]["change"], TKey> = {
@@ -8,11 +8,6 @@ const CHANGE_KEYS: Record<FirstPartyPreview["changes"][number]["change"], TKey> 
   remove: "connections.change.remove",
 };
 
-/**
- * The confirmation step before the CLI first-party switch writes settings.json (catch-up 010,
- * G-002): the keys and change kinds the server's dry run reported, never their values. A modal
- * `<dialog>` like ConsequenceDialog, so the page behind it is inert while it is open.
- */
 export default function FirstPartyPreviewDialog({
   preview,
   onAnswer,

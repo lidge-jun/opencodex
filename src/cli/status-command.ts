@@ -1,4 +1,5 @@
 import { terminalSafeText } from "../lib/terminal-safe-text";
+import { codexRecoveryReason } from "../codex/change-record";
 import { join } from "node:path";
 import { findGuiDist } from "../server/gui-static";
 import { inspectGuiBundleFreshness, staleGuiBundleLines } from "../server/gui-freshness";
@@ -128,6 +129,8 @@ export async function runStatusCommand(argv: string[]): Promise<void> {
   // cannot read a finding about its own Codex home as something the hub reported.
   missingCodexCatalogLines(detectMissingCodexCatalogPath())
     .forEach((line, index) => console.log(`   ${line}${index === 0 ? local : ""}`));
+  const recovery = codexRecoveryReason();
+  if (recovery) console.log(`   ⚠️  Codex is recovering${local}: ${recovery}`);
   if (status.json.startup.routingKind === "native") {
     let retainedProviderTable = false;
     try {

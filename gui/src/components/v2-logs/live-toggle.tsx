@@ -1,10 +1,5 @@
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/class-names";
 
-/*
- * A quiet switch for a polling surface (Logs auto-refresh, Debug follow). It stays a real
- * checkbox inside its label, so the click target, the accessible name and form semantics are
- * the native ones; only the box is drawn as a small track in the inverse primary.
- */
 export function LiveToggle({ checked, onChange, label, title, className }: {
   checked: boolean;
   onChange: (checked: boolean) => void;

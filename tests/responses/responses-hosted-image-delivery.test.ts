@@ -70,7 +70,6 @@ test('remote compaction removes generated artifact paths before the upstream req
   try {
     const displayedText = JSON.parse(rewrite.json(JSON.stringify({ output: [item] }))).output[0].content[0].text;
     const path = displayedText.match(/<([^>]+)>/)[1];
-    // Keep every allowed endpoint synthetic; unexpected calls fail without a transport fallback.
     const fixtureFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = input instanceof Request ? input.url : String(input);
       if (url === 'https://api.openai.com/v1/models' && init?.method === 'GET') {

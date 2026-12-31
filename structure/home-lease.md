@@ -55,14 +55,12 @@ the holder can read `home-lease.sqlite`. It is raised first, so a crash in betwe
 never reuses one. A start that cannot raise it fails and gives the lock back. SQLite's `SQLITE_NOTADB` result preserves legacy startup, OAuth saves and spend compaction beside
 a damaged database. Other nonbusy open and read failures on a lock-capable home refuse the write
 with `HOME_LEASE_UNAVAILABLE`. Codex and the generic, xAI and Anthropic OAuth refresh paths
-check the original home and epoch and probe fresh write authority before exchanging a grant.
-Anthropic does this before recording the dispatch intent. A refusal stops the exchange.
+check the original home and epoch and probe fresh write authority before exchanging a grant. A refusal stops the exchange.
 The probe holds no lock over network I/O, so publication checks the fence again. If upstream
-has already rotated the grant when the fence refuses publication, the caller sees the refusal.
-The refresh retains the successor in memory and holds the grant lock while retrying the
-generation-checked save with backoff. A
-changed home, lease epoch or credential generation ends that attempt. The [account store](providers/openai-accounts.md)
-defines refresh settlement and the limits of in-memory recovery. Every engine raises both the fence and its own record.
+has already rotated the grant when the fence refuses publication, the successor is in its
+[recovery record](providers/credential-refresh.md#home-lease). The refresh keeps its locks and repeats the
+generation-checked save with backoff. A changed home or lease epoch ends that attempt, and the record stays for the
+process that owns the home. Every engine raises both the fence and its own record.
 
 Authoritative writes check the epoch right before they commit. A higher fence, or a descriptor that names
 another process with a higher epoch, refuses the write, and the process stays refused until it restarts.
@@ -72,8 +70,8 @@ another process with a higher epoch, refuses the write, and the process stays re
 - `src/codex/account-store.ts` checks before the rename that publishes `codex-accounts.json`. A rotated token
   that waits for a busy config lock stops waiting once the home was taken over.
 - `src/oauth/store.ts` checks before the write and again before the rename that publishes `auth.json`.
-  A fence refusal after OAuth rotation ends the caller's wait. The [refresh owner](providers/generic-account-pool.md)
-  retains the successor in memory and retries the guarded save without another token exchange.
+  After OAuth rotation a refused save is repeated without another token exchange, and the successor waits in its
+  [recovery record](providers/credential-refresh.md#home-lease).
 - `src/lib/spend-ledger-owner.ts` checks on every access to the spend journal, its salt and the affinity store, and again before the rename that ends a journal compaction.
 
 A takeover commits its epoch to `config-mutation.sqlite`, so it waits for a config transaction that is
@@ -135,9 +133,9 @@ An unreadable registry, a failed sweep or a failed registration suspends launche
 With the opt-out set, recovery neither checks the recorded children nor suspends launches for them, except
 that a tunnel still cannot start while a record with its key is not proved to have exited.
 
-`tests/lib/owned-processes.test.ts` exercises crash recovery and refusal with real processes.
+tests/lib/owned-processes.test.ts exercises crash recovery and refusal with real processes.
 Windows ends children that are not detached together with a killed server, so there the test adds detached ones.
-`tests/lib/owned-processes-recovery.test.ts` covers exits that are observed late or as unknown.
+tests/lib/owned-processes-recovery.test.ts covers exits that are observed late or as unknown.
 
 ### Windows batch launchers
 
@@ -158,8 +156,8 @@ everything else by its unchanged path, so a multi-call launcher keeps its `argv[
   npm 6 or older behind another launcher.
 - `ComSpec` comes from the scoped environment of the child in any casing, and otherwise is the cmd.exe in System32.
 
-`tests/windows/windows-acp-cmd-shim.test.ts` and `tests/windows/win-exec.test.ts` run real shims on Windows.
-`tests/adapters/acp-launcher-name.test.ts` covers the symlinked launcher elsewhere.
+tests/windows/windows-acp-cmd-shim.test.ts and tests/windows/win-exec.test.ts run real shims on Windows.
+tests/adapters/acp-launcher-name.test.ts covers the symlinked launcher elsewhere.
 
 ### Retiring records after a PID namespace change
 
@@ -196,7 +194,7 @@ It leaves the epoch, the `holder` record,
 Claiming the home costs three synced commits, about 0.2
 seconds on a hosted Windows runner. A mutation started inside a check is refused. Loading the config is allowed
 and can save its backup of a damaged file, which takes no lease anywhere.
-`tests/lib/home-lease-check.test.ts` covers it.
+tests/lib/home-lease-check.test.ts covers it.
 
 `BEGIN IMMEDIATE` still admits readers and an owner's `BEGIN EXCLUSIVE` does not. A command that finds the lock
 busy therefore tries to read `home-lease.sqlite` before it trusts `home-lease.json`. Unless that read is refused as
@@ -241,4 +239,4 @@ A filesystem that reports a held lock for every attempt cannot be told apart fro
 One that grants every lock without excluding anyone is noticed only when the previous holder is still
 running on the same machine.
 
-`tests/lib/home-lease.test.ts` and `tests/cli/cli-start-home-lease.test.ts` cover this document.
+tests/lib/home-lease.test.ts and tests/cli/cli-start-home-lease.test.ts cover this document.

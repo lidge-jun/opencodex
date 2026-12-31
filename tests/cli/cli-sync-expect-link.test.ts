@@ -232,8 +232,6 @@ describe("ocx sync --expect-link / --expect-hub-key", () => {
       restart.mockRestore(); connected.mockRestore(); shim.mockRestore(); log.mockRestore(); error.mockRestore();
     }
   });
-  // Review round 2: a sync whose Codex journal handover failed must not report a clean success,
-  // because a later supervised restart would restore native routing again.
   test("a sync whose journal handover failed exits 1 and says to sync again", async () => {
     writeClient({ transport: "hub" });
     const current = readClientConnectionState();
@@ -432,7 +430,6 @@ describe("ocx sync --expect-link / --expect-hub-key", () => {
     expect(readFileSync(DEFAULT_CATALOG_PATH, "utf8")).toBe(SENTINEL_CATALOG);
     release();
     expect(await settled).toContain("hub is not ready");
-    // The connect rolled back and released the lock; the same command now reads the real state.
     expect(readFileSync(join(root, "config.json"), "utf8")).toBe(configBefore);
     const after = await runSync(["sync", "--expect-link", LINK_ID]);
     expect(after.code).toBe(5);
@@ -570,7 +567,6 @@ test("the machine sync route does not return the saved connection", async () => 
   expect(await response?.json()).toEqual({ success: true, catalogWritten: true, cacheSynced: true, injected: false, stale: false });
 });
 
-// Review round 3: the machine API must not call a sync complete when its journal handover failed.
 test("the machine sync route reports a failed journal handover as not complete", async () => {
   const connection = clientBlock({ transport: "hub" }) as unknown as OcxClientConnectionConfig;
   const response = await handleMachineApi(
@@ -595,7 +591,6 @@ describe("ocx disconnect --expect-link (a Home's revoke)", () => {
     const owner = { serverUrl: value.serverUrl, apiKeyId: value.apiKeyId, connectedAt: value.connectedAt };
     expect(classifyDisconnectLinkExpectation(connected, { kind: "absent" }, LINK_ID)).toBeNull();
     expect(classifyDisconnectLinkExpectation(connected, { kind: "absent" }, OTHER_LINK_ID)).toBe("other_link");
-    // The receipt belongs to this connection, still connected to the expected link: resume it.
     expect(classifyDisconnectLinkExpectation(connected, { kind: "valid", value: { phase: "prepared", owner } }, LINK_ID)).toBeNull();
     // Not for another link, another owner, an unreadable receipt, or a machine no longer connected.
     expect(classifyDisconnectLinkExpectation(connected, { kind: "valid", value: { phase: "prepared", owner } }, OTHER_LINK_ID)).toBe("disconnect_pending");

@@ -91,12 +91,6 @@ describe("describeImageRouted unit", () => {
     }
   });
 
-  /**
-   * The self-fetch is a local client too (#4236): on a hub bound to a tailnet address the only
-   * credential-free socket is the unauthenticated loopback listener, which now admits the chat
-   * wire this helper speaks — and with no listener the destination is the bind address, because
-   * nothing answers on loopback at all. One destination per topology.
-   */
   test("the self-fetch base URL follows the unauthenticated loopback listener", () => {
     expect(routedDescribeBaseUrl({
       port: 10100,
@@ -365,10 +359,8 @@ describe("chat-surface recursion fence (full path)", () => {
         }),
       });
       expect(res.status).toBe(200);
-      // The describer ran exactly once, through the loopback chat surface.
       expect(describerBodies.length).toBe(1);
       expect(describerBodies[0]).toContain("image_url");
-      // The main call got the CAPTION text, not the raw image bytes.
       expect(mainBodies.length).toBe(1);
       expect(mainBodies[0]).toContain("described by a vision model");
       expect(mainBodies[0]).toContain(CAPTION.slice(0, 20));

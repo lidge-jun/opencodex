@@ -21,7 +21,6 @@ describe("formatClientRetryAfter", () => {
     expect(formatClientRetryAfter("172800", now)).toBe("172800");
     expect(formatClientRetryAfter("691200", now)).toBe("691200");
     expect(formatClientRetryAfter("691201", now)).toBe("691200");
-    // An all-digit value of credential length is a valid delay, but its bytes are never echoed.
     expect(formatClientRetryAfter("73915028461739205817", now)).toBe("691200");
     expect(formatClientRetryAfter(1e30, now)).toBe("691200");
   });

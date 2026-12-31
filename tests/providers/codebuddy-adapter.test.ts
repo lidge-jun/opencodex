@@ -91,7 +91,6 @@ describe("codebuddy child environment is region-scoped and never global", () => 
     try {
       const env = buildChildEnv(CODEBUDDY_GLOBAL_PROFILE, "k");
       expect(env.CODEBUDDY_INTERNET_ENVIRONMENT).toBe("public");
-      // The parent CODEBUDDY_* is never inherited: only the profile-set keys are present.
       expect(Object.keys(env).filter(k => k.startsWith("CODEBUDDY_")).sort()).toEqual([
         "CODEBUDDY_API_KEY", "CODEBUDDY_CODE_DISABLE_BACKGROUND_TASKS", "CODEBUDDY_INTERNET_ENVIRONMENT",
       ]);
@@ -807,7 +806,6 @@ describe("codebuddy runTurn streams a headless turn", () => {
       errorType: "upstream_error",
     });
     expect((events[0] as { message: string }).message).toContain("exited with non-zero exit code 1");
-    // Under no circumstance should a synthetic done be emitted!
     expect(events.some(e => e.type === "done")).toBe(false);
   });
 

@@ -1,18 +1,14 @@
-/**
- * Wire type for the read-only Cursor status the server projects at
- * GET /api/native-integrations/cursor (src/server/management/cursor-integration-routes.ts).
- */
 import { cursorInstallerRequest, cursorRequest } from "../../../../src/integrations/client-contract";
 import type { UnifiedIntegrationState } from "../../../../src/integrations/unified-state";
 import { readJsonIfOk } from "../../fetch-json";
 import { sendClientRequest } from "./client-request";
 
-export interface CursorSeen {
+interface CursorSeen {
   at: number;
   userAgent: string;
 }
 
-export interface CursorModelExpectation {
+interface CursorModelExpectation {
   id: string;
   reasoning: string[] | null;
   family: string | null;
@@ -54,11 +50,6 @@ export interface CursorLocalInstaller {
   reason: string | null;
 }
 
-/**
- * Asks the hub to look the installer up. This is a remote request on the hub's side, so the page
- * only calls it from an explicit button, never on load or on the status poll. A failed read,
- * including a hub that predates the route, is null and renders as "could not be resolved".
- */
 export async function loadCursorLocalInstaller(apiBase: string, signal?: AbortSignal): Promise<CursorLocalInstaller | null> {
   try {
     const response = await sendClientRequest(apiBase, cursorInstallerRequest(), signal);

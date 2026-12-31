@@ -134,13 +134,6 @@ function rewriteIntegralTimestamp(payload: string, field: string, value: number,
   }
 }
 
-/**
- * Hide unsupported stream control frames from Grok's strict Responses decoder.
- *
- * The inspection branch still sees these frames before this client-facing
- * rewrite, so quota accounting and response metadata remain available to the
- * proxy. Keep the exclusions explicit so other Responses events pass through.
- */
 export function createGrokResponsesControlFrameBlockRewrite(): SseBlockRewrite {
   return (block) => {
     let eventName = "";
@@ -171,7 +164,6 @@ export function createGrokResponsesControlFrameBlockRewrite(): SseBlockRewrite {
   };
 }
 
-/** Normalize safe integer response timestamps for Grok's strict Responses decoder. */
 export function createGrokResponsesTimestampBlockRewrite(): SseBlockRewrite {
   return (block) => {
     const payload = sseDataPayload(block);

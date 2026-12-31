@@ -1,20 +1,3 @@
-/**
- * Anthropic-flavor /v1/models entries in the official ModelInfo shape
- * (anthropic-sdk-typescript@9e46760 src/resources/models.ts — devlog 131).
- *
- * Why full ModelInfo: Claude Desktop 3P discovery is the only channel that can
- * carry per-model capabilities (effort ladder / thinking types); the static
- * inferenceModels schema has no capability fields. Claude Code CLI 2.1.207 strips
- * unknown fields, so the richer shape is backward-safe (audit 133 R1#4).
- *
- * Honesty rules (audit 133 R2#1/R2#2/R3#2/R4#1):
- *  - native ladders start from the injected catalog but advertise ONLY rungs that
- *    survive nativeEffortClamp as identity (`(clamp(r) ?? r) === r`), ultra excluded;
- *  - routed ladders use the adapter-reported CatalogModel.reasoningEfforts only —
- *    no ladder means effort.supported:false, never a guess;
- *  - created_at is a fixed constant; max_input_tokens is authoritative-or-null;
- *    max_tokens is always null (no authoritative output limit exists proxy-side).
- */
 import { orderForModelPicker, catalogModelEfforts, nativeEffortClamp, nativeOpenAiContextWindow, nativeOpenAiMaxInputTokens, type CatalogModel, type NativeContextLimitsInput } from "../codex/catalog";
 import { claudeCodeAlias, claudeCodeNativeAlias } from "./alias";
 import { cursorFastIdFor } from "../adapters/cursor/catalog";
@@ -92,7 +75,7 @@ export function nativeEffectiveLadder(slug: string): string[] {
   return ladder.filter(r => r !== "ultra" && (nativeEffortClamp(slug, r) ?? r) === r);
 }
 
-export interface AnthropicModelInfo {
+interface AnthropicModelInfo {
   id: string;
   display_name: string;
   type: "model";
@@ -143,9 +126,8 @@ export function configuredRoutedDisplayName(config: Pick<OcxConfig, "providers" 
  * `claude-fable-5-p<code>` ids (legacy no-profile callers use hash aliases). Both families
  * decode in resolveInboundModel regardless of the style served here.
  */
-export type AnthropicIdStyle = "desktop3p" | "readable";
+type AnthropicIdStyle = "desktop3p" | "readable";
 
-/** Build discovery rows; a Desktop resolver can return undefined to withhold an unbound ID. */
 export function buildAnthropicModelInfos(
   nativeSlugs: readonly string[],
   routedModels: readonly CatalogModel[],
@@ -165,10 +147,6 @@ export function buildAnthropicModelInfos(
 ): AnthropicModelInfo[] {
   const out: AnthropicModelInfo[] = [];
   const seen = new Set<string>();
-  // Every id the loops below will really emit, computed BEFORE either runs. `seen` alone is
-  // not enough: it grows as they run, so whether a synthetic id collided with a real one
-  // would depend on iteration order. With both `foo` and a real `foo--fast` in the roster,
-  // the synthetic id for `foo` IS the real model's id, and whichever ran first would win it.
   const realDiscoveryIds = new Set<string>([
     ...nativeSlugs.map(slug => (
       idStyle === "readable" ? claudeCodeNativeAlias(slug) : aliasForRoute("native", slug)
@@ -185,14 +163,9 @@ export function buildAnthropicModelInfos(
         : aliasForRoute(m.provider, m.id);
     }),
   ].filter((id): id is string => typeof id === "string" && id.length > 0));
-  // [1m] picker variant (devlog 260712 B1; widened in devlog/_plan/261009_claude_1m_default/020):
-  // Claude Code accounts exactly 1M for ids carrying the marker (2.1.207 binary: /\[1m\]/i -> 1e6,
-  // compaction preserved). A discovery client may lack CLAUDE_CODE_AUTO_COMPACT_WINDOW, so the
-  // rule is the fixed unpaired one (long-context.ts), not the configurable launch compact window:
-  // a custom 350k window must not re-admit a 372k route (#854). The server's auto mode only turns
-  // widening off (autoContext: false / maxContextTokens), falling back to >= 1M. Base and Fast
-  // rows stay unmarked: this list is a choice list. Guards (audit R1#11): same dedupe set, never
-  // double-suffix.
+  // A discovery client may lack CLAUDE_CODE_AUTO_COMPACT_WINDOW, so the rule is the fixed unpaired
+  // one (long-context.ts), not the configurable launch compact window: a custom 350k window must not
+  // re-admit a 372k route.
   const variantMode = auto.enabled ? UNPAIRED_AUTO_CONTEXT : AUTO_CONTEXT_OFF;
   const push1mVariant = (
     base: AnthropicModelInfo,
@@ -208,24 +181,13 @@ export function buildAnthropicModelInfos(
     const id = selectorId ?? `${base.id}[1m]`;
     if (seen.has(id)) return;
     seen.add(id);
-    // The marker fixes Claude Code's accounting at 1e6, but a model may accept less input
-    // than that — a routed GPT-5.6 row runs a 1,050,000 window while refusing past 922,000
-    // (measured — see devlog/_plan/260817_native_gpt56_1m_context/001_measurement_evidence.md).
-    // Advertising the flat 1e6 there would invite mid-session context_length_exceeded, so the
-    // variant reports whichever of the two is smaller.
-    // A long window under 1M must not be advertised as 1e6 input either.
     const ceiling = typeof maxInputTokens === "number" && maxInputTokens > 0 ? maxInputTokens : contextWindow;
     const advertised = typeof ceiling === "number" && ceiling > 0 ? Math.min(ONE_MILLION, ceiling) : ONE_MILLION;
     out.push({ ...base, id, display_name: `${base.display_name} · 1M`, max_input_tokens: advertised });
   };
-  /**
-   * Publish a Fast sibling beside a row, following `push1mVariant` rather than the
-   * `fastMode` rewrite below: `fastMode` is a global switch with no per-request choice, so
-   * it REPLACES the listed id, while a selector has to leave the default pickable beside it.
-   *
-   * Because it only ADDS a row, it is safe for the Desktop 3P hashed style too — the
-   * exclusion `fastMode` needs exists because rewriting a hash strands a saved selection.
-   */
+  // Publish a Fast sibling beside a row, following `push1mVariant` rather than the `fastMode`
+  // rewrite below: `fastMode` is a global switch with no per-request choice, so it REPLACES the
+  // listed id, while a selector has to leave the default pickable beside it.
   const pushFastVariant = (base: AnthropicModelInfo) => {
     const id = `${base.id}--fast`;
     // A real model always wins its own id, whatever the iteration order.
@@ -272,8 +234,6 @@ export function buildAnthropicModelInfos(
       const fast = pushFastVariant(info);
       if (fast) push1mVariant(fast, nativeWindow, nativeMaxInput);
     }
-    // Readable only: the Claude ingress decodes the marker on readable ids, while a Desktop 3P
-    // hash is registered per id and has no Persistent sibling to resolve.
     if (idStyle === "readable" && nativeModelSupportsPersistent(slug) && (nativePersistentEligible?.(slug) ?? true)) {
       const persistent = pushPersistentVariant(info);
       if (persistent) push1mVariant(persistent, nativeWindow, nativeMaxInput);

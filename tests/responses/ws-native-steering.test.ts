@@ -121,7 +121,6 @@ afterEach(async () => {
     }
     Socket.all = [];
     try { runOptionalShutdownHooks(); } catch (error) { note(error); }
-    // The release itself can throw, and it used to take the global restore down with it.
     try { releaseSpendHome?.(); } catch (error) { note(error); } finally { releaseSpendHome = undefined; }
   } finally {
     globalThis.WebSocket = realSocket;
@@ -789,8 +788,6 @@ test("superseding an active turn with warmup clears its steering owner immediate
 });
 
 test.each(["output", "steer", "continuation"] as const)("large %s arrays stay ordered below the replay byte limit", (source) => {
-  // 750,000 small, valid messages exceed the runtime argument-count limit while
-  // remaining within the unchanged 32 MiB history budget.
   const items = Array.from({ length: 750_000 }, (_, i) => ({
     role: source === "output" ? "assistant" : "user", content: String(i),
   }));

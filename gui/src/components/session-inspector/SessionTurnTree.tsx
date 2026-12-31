@@ -1,7 +1,7 @@
 import { useMemo } from "react";
-import { useI18n } from "../../i18n/shared";
+import { useI18n } from "../../i18n/translation-context";
 import { formatTokens } from "../../format-tokens";
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/class-names";
 import type { CapturedTurnSummary, SessionSummary } from "./api";
 import {
   buildTreeConnectorPath,

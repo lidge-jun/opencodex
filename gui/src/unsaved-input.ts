@@ -1,11 +1,3 @@
-/**
- * Could an automatic reload throw away something the user entered?
- *
- * Drafts live in the state of many components, so this does not ask each of them. Any use of a
- * control on a page, or in a dialog, counts as unsaved until that page or dialog is gone, because
- * its draft is gone with it. A control that saved at once is counted as well. The only cost is that
- * the page waits for the user to refresh it.
- */
 const CONTROL = "button,input,textarea,select,[contenteditable],[draggable=\"true\"],"
   + "[role=\"switch\"],[role=\"checkbox\"],[role=\"radio\"],[role=\"option\"],[role=\"slider\"],[role=\"spinbutton\"],"
   + "[role=\"textbox\"],[role=\"combobox\"],[role^=\"menuitem\"]";

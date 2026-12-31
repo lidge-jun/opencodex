@@ -1,10 +1,4 @@
-/**
- * Ingest of canonical `usage.jsonl` rows into a request-history index file.
- *
- * Shared by the serving thread (tails, small rebuilds) and the rebuild worker
- * (large rebuilds, #6990), so both produce identical rows and meta. This
- * module imports no config or indexer state; the worker loads it on its own.
- */
+/** Ingest of canonical `usage.jsonl` rows into a request-history index file. */
 
 import type { Database } from "bun:sqlite";
 import {
@@ -95,13 +89,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
 const numberOrNull = (value: unknown): number | null => typeof value === "number" ? value : null;
 
-/**
- * Attempt facts health scoring needs, so it never opens the ledger at routing time.
- *
- * Only physical sends are evidence: an attempt answered locally or refused before it left the
- * proxy says nothing about the target, and the row's terminal facts belong to its last send.
- * Attempts are listed only when the row made more than one; otherwise the row is the sample.
- */
+/** Attempt facts health scoring needs, so it never opens the ledger at routing time. */
 function attemptFacts(entry: PersistedUsageEntry): {
   sentUpstream: boolean;
   attempts: Array<{ ordinal: number; record: Record<string, unknown>; sent: boolean; finalSend: boolean }>;
@@ -159,7 +147,7 @@ function parsedEntryFromLine(line: string): PersistedUsageEntry | null {
   return null;
 }
 
-export interface IngestOptions {
+interface IngestOptions {
   /** Ledger file the caller recorded; a different file at the path makes the ingest stale. */
   expected?: Pick<UsageLogRevision, "dev" | "ino">;
   /**

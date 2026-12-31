@@ -1,31 +1,12 @@
 /**
- * The installed-artifact gate (D9 part two, R3).
+ * Installed-artifact gate: installs a real desktop artifact against a staged npm runtime
+ * and verifies takeover ownership, sidecar identity, close/quit gestures, relaunch consent,
+ * graceful tray-Quit draining, and (on Linux) AppImage/deb update elevation behavior.
  *
- * Installs the REAL desktop artifact on the host platform, launches it against a staged
- * npm runtime, and drives the ownership contract from devlog plan 260921
- * (080_decisions_round2.md): the staged runtime on a non-default port is drained with
- * its registration preserved, the desktop install id becomes the owner with exactly one
- * consent-generation increment, healthz on the preserved home and port reports the
- * bundled sidecar as a child of the app process, close and the OS quit gesture leave
- * both pids alive with the window reopenable, a full quit and relaunch restore
- * ownership without re-asking consent, and tray Quit lets an in-flight request finish
- * before both pids end. On Linux both update paths are exercised (R3): an AppImage
- * updates in place without elevation to the exact target bytes, and a deb install asks
- * for authorization only after Install is chosen, never retries a cancelled prompt with
- * another elevation mechanism, preserves the old version on cancel, and installs the
- * new version on accept.
- *
- * Safety shape, per the external re-audit (110_reaudit.md):
- * - preflight-isolation runs BEFORE any mutation. A run that refuses because it found
- *   an existing app, service registration or default-home state makes ZERO mutating
- *   calls, cleanup included — cleanup only ever touches resources this run acquired.
- * - GUI automation comes from operator-installed hook FILES under --hooks-dir, never
- *   from dispatch-provided command text.
- * - version inputs are strict semver; the npm package name is derived from this
- *   repository's own package.json, never accepted as an argument.
- *
- * Every side effect goes through GateDeps so tests can prove call discipline (see the
- * refusal test in tests/ci-workflows/installed-gate-drivers.test.ts).
+ * Safety invariants:
+ * - `preflight-isolation` runs before any mutation; refusal performs zero mutating calls.
+ * - GUI automation uses pre-installed hook files under `--hooks-dir`, never raw commands.
+ * - Versions are strict semver; the npm package name comes from this repo's `package.json`.
  */
 
 import { createHash } from "node:crypto";
@@ -111,18 +92,9 @@ export interface GateDeps {
 /** Hook names are file names inside --hooks-dir, nothing more. */
 const HOOK_NAME = /^[a-z0-9][a-z0-9._-]*$/i;
 
-/**
- * Version inputs become npm dist-tags and artifact URLs. Strict semver shape is the
- * whole grammar they are allowed to carry — anything else (an npm alias like
- * npm:other@latest, a flag fragment) is rejected before it can reach npm or a shell.
- */
+/** Strict semver shape; prevents npm alias payloads or flag fragments. */
 const SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 
-/**
- * Numeric-triple semver order. A prerelease suffix sorts before the bare release of the
- * same triple; two suffixed versions compare lexically. The gate only needs "strictly
- * older" answers for well-formed inputs, which parseGateArguments guarantees.
- */
 export function compareSemver(a: string, b: string): number {
   const parse = (v: string) => {
     const [triple, suffix] = v.split("-", 2);
@@ -164,8 +136,6 @@ export function parseGateArguments(argv: string[]): { options?: GateOptions; err
   if (!expectedFormat[platform].includes(format as GateFormat)) {
     return { error: `--format ${format} is not a ${platform} artifact format` };
   }
-  // R3: a Linux gate that cannot see one of the two promised update paths is not a gate,
-  // so the older artifact and its version are required, exactly like every other input.
   if (platform === "linux" && !value("older-artifact")) {
     return { error: "--older-artifact is required on linux: both update paths are in scope" };
   }
@@ -247,12 +217,7 @@ export interface OwnershipObservation {
   raw: unknown;
 }
 
-/**
- * Reads the durable ownership fields from service-state.json using lane C's schema:
- * the record root carries an \`ownership\` object with the desktop install id and the
- * consent generation. Any other shape is no observation, and the phase fails naming
- * the file it read — the gate does not guess at schemas.
- */
+/** Reads durable ownership fields from `service-state.json` without guessing unknown shapes. */
 export function observeOwnership(state: unknown): OwnershipObservation {
   if (typeof state !== "object" || state === null) return { raw: state };
   const ownership = (state as Record<string, unknown>).ownership;
@@ -444,7 +409,45 @@ export function defaultGateDeps(): GateDeps {
   };
 }
 
-export async function runGate(options: GateOptions, deps: GateDeps = defaultGateDeps()): Promise<GateReport> {
+interface GateContext {
+  options: GateOptions;
+  deps: GateDeps;
+  adapter: PlatformAdapter;
+  workDir: string;
+  home: string;
+  codexHome: string;
+  npmPrefix: string;
+  port: number;
+  launcher: string;
+  report: GateReport;
+  spawned: SpawnedProcess[];
+  acquired: { service: boolean; artifact: boolean };
+  stopVerification: boolean;
+  npmPid?: number;
+  appPid?: number;
+  appBinary?: string;
+  packageName?: string;
+  takeoverOwnerId?: string;
+  takeoverGeneration?: number;
+  takeoverRuntimePid?: number;
+  installScope?: string;
+  mock?: MockProvider;
+  isolatedEnv(): Record<string, string | undefined>;
+  run(spec: CommandSpec): Promise<ProcessEvidence>;
+  record(phase: string, ok: boolean, detail: string, evidence?: Record<string, unknown>): void;
+  listPids(spec: CommandSpec): Promise<number[]>;
+  healthz(): Promise<Healthz | null>;
+  waitFor(predicate: () => Promise<boolean>, timeoutMs: number, everyMs?: number): Promise<boolean>;
+  runHook(name: string | undefined, fallback: () => CommandSpec | null): Promise<{ ok: boolean; via: string }>;
+  windowVisible(): Promise<boolean>;
+}
+
+function createGateContext(options: GateOptions, deps: GateDeps): GateContext {
+  const workDir = options.workDir;
+  const home = join(workDir, "preserved-home");
+  const codexHome = join(workDir, "codex-home");
+  const npmPrefix = join(workDir, "npm-prefix");
+  const port = NON_DEFAULT_PORT;
   const report: GateReport = {
     platform: options.platform,
     format: options.format,
@@ -452,536 +455,549 @@ export async function runGate(options: GateOptions, deps: GateDeps = defaultGate
     startedAt: new Date().toISOString(),
     phases: [],
   };
-  const workDir = options.workDir;
-  const home = join(workDir, "preserved-home");
-  const codexHome = join(workDir, "codex-home");
-  const npmPrefix = join(workDir, "npm-prefix");
-  const port = NON_DEFAULT_PORT;
   const isolatedEnv = (): Record<string, string | undefined> => ({
     ...process.env,
     OPENCODEX_HOME: home,
     CODEX_HOME: codexHome,
   });
-  // Every command the gate drives runs under the staged homes — a probe or a service
-  // invocation must never read the runner account's real opencodex or codex home.
   const run = (spec: CommandSpec): Promise<ProcessEvidence> => deps.run(spec, isolatedEnv());
-  const adapter: PlatformAdapter = (options.platform === "macos" ? macosAdapter : options.platform === "windows" ? windowsAdapter : linuxAdapter)(
-    { run, mkdir: path => deps.makeDir(path), fileExists: path => deps.fileExists(path), homeDir: () => deps.homeDir() },
-  );
-  const launcher = adapter.npmLauncher(npmPrefix);
-  const spawned: SpawnedProcess[] = [];
-  let npmPid: number | undefined;
-  let appPid: number | undefined;
-  let appBinary: string | undefined;
-  let packageName: string | undefined;
-  let takeoverOwnerId: string | undefined;
-  let takeoverGeneration: number | undefined;
-  let takeoverRuntimePid: number | undefined;
-  let installScope: string | undefined;
-  let mock: MockProvider | undefined;
-  let stopVerification = false;
-
-  const record = (phase: string, ok: boolean, detail: string, evidence: Record<string, unknown> = {}) => {
-    report.phases.push({ phase, status: ok ? "pass" : "fail", detail, evidence });
-    if (!ok) stopVerification = true;
-  };
-
-  const listPids = async (spec: CommandSpec): Promise<number[]> => {
-    const result = await run(spec);
-    if (!result.ok) return [];
-    return parsePidList(result.stdout);
-  };
-
-  const healthz = async (): Promise<Healthz | null> => {
-    try {
-      const response = await deps.fetchJson(`http://127.0.0.1:${port}/healthz`, { timeoutMs: 4000 });
-      if (!response.ok) return null;
-      const body = response.body as Record<string, unknown>;
-      if (body?.status !== "ok") return null;
-      return {
-        status: "ok",
-        version: typeof body.version === "string" ? body.version : undefined,
-        pid: typeof body.pid === "number" ? body.pid : undefined,
-        role: typeof body.role === "string" ? body.role : undefined,
-      };
-    } catch {
-      return null;
-    }
-  };
-
-  const waitFor = async (predicate: () => Promise<boolean>, timeoutMs: number, everyMs = 500): Promise<boolean> => {
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-      if (await predicate()) return true;
-      await deps.sleep(everyMs);
-    }
-    return await predicate();
-  };
-
-  /**
-   * A registration is present when any manager probe exits zero OR any on-disk
-   * registration file exists — unloaded launchd jobs, disabled systemd units and the
-   * WinSW native service all leave traces a single manager query would miss.
-   */
-  /** Resources THIS invocation placed on the machine; cleanup touches nothing else. */
-  const acquired = { service: false, artifact: false };
-
+  const adapterFactory =
+    options.platform === "macos" ? macosAdapter
+    : options.platform === "windows" ? windowsAdapter
+    : linuxAdapter;
+  const adapter = adapterFactory({
+    run,
+    mkdir: path => deps.makeDir(path),
+    fileExists: path => deps.fileExists(path),
+    homeDir: () => deps.homeDir(),
+  });
   const resolveHook = (name?: string): string | undefined =>
     name && options.hooksDir ? join(options.hooksDir, name) : undefined;
 
-  /** A pre-installed hook file runs directly, never through a shell. */
-  const runHook = async (name: string | undefined, fallback: () => CommandSpec | null): Promise<{ ok: boolean; via: string }> => {
-    const hook = resolveHook(name);
-    if (hook) {
-      if (!deps.fileExists(hook)) return { ok: false, via: `missing hook ${hook}` };
-      return { ok: (await run({ file: hook, args: [] })).ok, via: hook };
-    }
-    const spec = fallback();
-    if (!spec) return { ok: false, via: "no hook and no platform default" };
-    return { ok: (await run(spec)).ok, via: spec.file };
+  const ctx: GateContext = {
+    options,
+    deps,
+    adapter,
+    workDir,
+    home,
+    codexHome,
+    npmPrefix,
+    port,
+    launcher: adapter.npmLauncher(npmPrefix),
+    report,
+    spawned: [],
+    acquired: { service: false, artifact: false },
+    stopVerification: false,
+    isolatedEnv,
+    run,
+    record(phase, ok, detail, evidence = {}) {
+      report.phases.push({ phase, status: ok ? "pass" : "fail", detail, evidence });
+      if (!ok) ctx.stopVerification = true;
+    },
+    async listPids(spec) {
+      const result = await run(spec);
+      return result.ok ? parsePidList(result.stdout) : [];
+    },
+    async healthz() {
+      try {
+        const response = await deps.fetchJson(`http://127.0.0.1:${port}/healthz`, { timeoutMs: 4000 });
+        if (!response.ok) return null;
+        const body = response.body as Record<string, unknown>;
+        if (body?.status !== "ok") return null;
+        return {
+          status: "ok",
+          version: typeof body.version === "string" ? body.version : undefined,
+          pid: typeof body.pid === "number" ? body.pid : undefined,
+          role: typeof body.role === "string" ? body.role : undefined,
+        };
+      } catch {
+        return null;
+      }
+    },
+    async waitFor(predicate, timeoutMs, everyMs = 500) {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        if (await predicate()) return true;
+        await deps.sleep(everyMs);
+      }
+      return await predicate();
+    },
+    async runHook(name, fallback) {
+      const hook = resolveHook(name);
+      if (hook) {
+        if (!deps.fileExists(hook)) return { ok: false, via: `missing hook ${hook}` };
+        return { ok: (await run({ file: hook, args: [] })).ok, via: hook };
+      }
+      const spec = fallback();
+      if (!spec) return { ok: false, via: "no hook and no platform default" };
+      return { ok: (await run(spec)).ok, via: spec.file };
+    },
+    async windowVisible() {
+      const probe = await run(adapter.windowVisible());
+      const firstLine = probe.stdout.trim().split(/\r?\n/)[0] ?? "";
+      return probe.ok && (firstLine === "" || Number(firstLine) > 0);
+    },
   };
+  return ctx;
+}
 
-  const windowVisible = async (): Promise<boolean> => {
-    const probe = await run(adapter.windowVisible());
-    // macOS prints a window count, Linux prints one window id per line, Windows
-    // prints nothing and answers through the exit code.
-    const firstLine = probe.stdout.trim().split(/\r?\n/)[0] ?? "";
-    return probe.ok && (firstLine === "" || Number(firstLine) > 0);
-  };
+async function runPreflightAndReadiness(ctx: GateContext): Promise<void> {
+  // Refuse to touch any machine with existing opencodex state before creating directories or mutating.
+  const { options, deps, adapter } = ctx;
+  const registration = await adapter.registrationState();
+  const defaultState = join(deps.homeDir(), ".opencodex", "service-state.json");
+  const defaultStatePresent = deps.fileExists(defaultState);
+  const runningApp = await ctx.listPids(adapter.appNameProbe());
+  let dormantInstall = false;
+  if (options.format === "deb") {
+    const nameProbe = await ctx.run({ file: "dpkg-deb", args: ["-f", options.artifact, "Package"] });
+    if (nameProbe.ok && nameProbe.stdout.trim()) {
+      const installed = adapter.existingInstallation("deb", nameProbe.stdout.trim());
+      dormantInstall = installed !== null && (await ctx.run(installed)).ok;
+    }
+  } else {
+    const installed = adapter.existingInstallation(options.format);
+    dormantInstall = installed !== null && (await ctx.run(installed)).ok;
+  }
+  const isolated = registration === "absent" && !defaultStatePresent && runningApp.length === 0 && !dormantInstall;
+  ctx.record(
+    "preflight-isolation",
+    isolated,
+    isolated
+      ? "no existing registration, default-home state or running app"
+      : "this runner already carries opencodex state; the gate would overwrite or remove it — refusing to run",
+    { registration, defaultStatePresent, runningApp, dormantInstall },
+  );
+  if (ctx.stopVerification) return;
+
+  deps.makeDir(ctx.home);
+  deps.makeDir(ctx.codexHome);
+  const dependencies = [...adapter.dependencies(), "npm"];
+  const missing: string[] = [];
+  for (const dependency of dependencies) {
+    const probe = process.platform === "win32"
+      ? await ctx.run({ file: "where.exe", args: [dependency] })
+      : await ctx.run({ file: "sh", args: ["-c", `command -v ${dependency}`] });
+    if (!probe.ok) missing.push(dependency);
+  }
+  ctx.record(
+    "runner-readiness",
+    missing.length === 0,
+    missing.length === 0 ? `${dependencies.length} external commands resolve` : `missing: ${missing.join(", ")}`,
+    { missing },
+  );
+}
+
+async function runStageNpmRuntime(ctx: GateContext): Promise<void> {
+  if (ctx.stopVerification) return;
+  const { options, deps, adapter } = ctx;
+  const staging: Record<string, unknown> = {};
+  const ownPackageName = readOwnPackageName(deps.readTextFile(join(import.meta.dir, "..", "..", "package.json")));
+  if (!ownPackageName) {
+    ctx.record("stage-npm-runtime", false, "could not read this repository's npm package name", staging);
+    return;
+  }
+  const spec = npmPackageSpec(ownPackageName, options.fromVersion ?? options.toVersion);
+  staging.npmPackage = spec;
+  const install = await ctx.run({ file: "npm", args: ["install", "--prefix", ctx.npmPrefix, spec] });
+  staging.npmInstallExit = install.exitCode;
+  ctx.mock = deps.serveMockProvider();
+  deps.writeTextFile(
+    join(ctx.home, "config.json"),
+    JSON.stringify(
+      {
+        port: ctx.port,
+        defaultProvider: "gate-mock",
+        providers: {
+          "gate-mock": {
+            adapter: "openai-chat",
+            baseUrl: `http://127.0.0.1:${ctx.mock.port}/v1`,
+            apiKey: "gate-mock-key",
+          },
+        },
+      },
+      null,
+      2,
+    ) + "\n",
+  );
+  let ok = install.ok;
+  if (ok) {
+    const registered = await ctx.run(adapter.serviceInstall(ctx.launcher));
+    staging.serviceInstallExit = registered.exitCode;
+    ok = registered.ok;
+    ctx.acquired.service = (await adapter.registrationState()) === "present";
+  }
+  if (ok) ok = await ctx.waitFor(() => ctx.healthz().then(Boolean), 60_000);
+  const before = await ctx.healthz();
+  ctx.npmPid = before?.pid;
+  const present = (await adapter.registrationState()) === "present";
+  staging.npmRuntime = before;
+  staging.registrationPresent = present;
+  ok = ok && present && typeof ctx.npmPid === "number";
+  ctx.record(
+    "stage-npm-runtime",
+    ok,
+    ok ? `managed npm runtime pid ${ctx.npmPid} on port ${ctx.port}; registration present` : "staging failed; see evidence",
+    staging,
+  );
+}
+
+async function runInstallArtifact(ctx: GateContext): Promise<void> {
+  if (ctx.stopVerification) return;
+  try {
+    const installResult = await ctx.adapter.installArtifact(ctx.options.artifact, ctx.workDir, ctx.options.format);
+    ctx.appBinary = installResult.appBinary;
+    ctx.packageName = installResult.packageName;
+    ctx.installScope = installResult.scope;
+    ctx.acquired.artifact = true;
+    ctx.record("install-artifact", Boolean(ctx.appBinary), `installed ${basename(ctx.options.artifact)} -> ${ctx.appBinary}`, installResult.evidence);
+  } catch (error) {
+    ctx.acquired.artifact = true;
+    ctx.record("install-artifact", false, String(error));
+  }
+}
+
+async function runTakeoverAndIdentity(ctx: GateContext, ownershipBefore: OwnershipObservation): Promise<void> {
+  const { options, deps, adapter } = ctx;
+  if (!ctx.stopVerification && ctx.appBinary) {
+    const launched = deps.spawnLogged(ctx.appBinary, join(ctx.workDir, "app.log"), join(ctx.workDir, "app.err.log"), ctx.isolatedEnv());
+    ctx.spawned.push(launched);
+    ctx.appPid = launched.pid;
+    if (options.consentHook) await ctx.runHook(options.consentHook, () => null);
+    const taken = await ctx.waitFor(async () => {
+      const now = await ctx.healthz();
+      return now !== null && typeof now.pid === "number" && now.pid !== ctx.npmPid;
+    }, options.takeoverTimeoutMs);
+    const after = await ctx.healthz();
+    const npmDrained = !deps.pidAlive(ctx.npmPid);
+    const registration = (await adapter.registrationState()) === "present";
+    const ownershipAfter = observeOwnership(deps.readJsonFile(join(ctx.home, "service-state.json")));
+    const ownership = evaluateOwnership(ownershipBefore, ownershipAfter);
+    if (ownership.ok) {
+      ctx.takeoverOwnerId = ownershipAfter.ownerInstallId;
+      ctx.takeoverGeneration = ownershipAfter.consentGeneration;
+      ctx.takeoverRuntimePid = after?.pid;
+    }
+    const ok = taken && npmDrained && registration && ownership.ok;
+    ctx.record("launch-and-take-over", ok, [ownership.detail, `npm pid drained: ${npmDrained}`, `registration present: ${registration}`].join("; "), {
+      before: ownershipBefore.raw,
+      after: ownershipAfter.raw,
+      healthzAfter: after,
+    });
+  }
+
+  if (ctx.stopVerification) return;
+  const now = await ctx.healthz();
+  const children = ctx.appPid !== undefined ? await ctx.listPids(adapter.childPids(ctx.appPid)) : [];
+  const portRecord = deps.readJsonFile(join(ctx.home, "runtime-port.json")) as { port?: number; pid?: number } | undefined;
+  const ok =
+    now?.pid !== undefined &&
+    children.includes(now.pid) &&
+    portRecord?.port === ctx.port &&
+    portRecord?.pid === now.pid &&
+    now.version === options.toVersion;
+  ctx.record(
+    "runtime-identity",
+    ok,
+    ok
+      ? `healthz pid ${now?.pid} v${now?.version} is a child of app pid ${ctx.appPid} on preserved port ${ctx.port}`
+      : "the answering runtime is not the bundled sidecar of the launched app on the preserved home",
+    { healthz: now, appPid: ctx.appPid, sidecarCandidates: children, runtimePortRecord: portRecord },
+  );
+}
+
+async function runWindowGesture(ctx: GateContext, phase: string, spec: CommandSpec): Promise<void> {
+  if (ctx.stopVerification) return;
+  const before = await ctx.healthz();
+  const gestureResult = await ctx.run(spec);
+  const windowHidden = await ctx.waitFor(async () => !(await ctx.windowVisible()), 10_000);
+  const after = await ctx.healthz();
+  const runtimeAlive = before?.pid !== undefined && before.pid === after?.pid;
+  const appAlive = ctx.deps.pidAlive(ctx.appPid);
+  const reopen = await ctx.runHook(ctx.options.trayClickHook, () => ctx.adapter.trayClick());
+  const visible = await ctx.waitFor(() => ctx.windowVisible(), 15_000);
+  const ok = gestureResult.ok && windowHidden && runtimeAlive && appAlive && reopen.ok && visible;
+  ctx.record(
+    phase,
+    ok,
+    `gesture exit ${gestureResult.exitCode}; window hidden: ${windowHidden}; runtime pid ${after?.pid} alive: ${runtimeAlive}; app pid ${ctx.appPid} alive: ${appAlive}; window reopened via ${reopen.via}: ${visible}`,
+    { before, after },
+  );
+}
+
+async function runRelaunchConsent(ctx: GateContext): Promise<void> {
+  if (ctx.stopVerification || !ctx.appBinary) return;
+  const { options, deps, adapter } = ctx;
+  const quit = await ctx.runHook(options.trayQuitHook, () => adapter.trayQuit());
+  const previousAppPid = ctx.appPid;
+  const ended = await ctx.waitFor(async () =>
+    !deps.pidAlive(previousAppPid)
+    && !deps.pidAlive(ctx.takeoverRuntimePid)
+    && (ctx.installScope === undefined || (await ctx.listPids(adapter.appProcessProbe(ctx.installScope))).length === 0),
+  30_000);
+  let ownershipRestored = false;
+  let relaunchHealth: Healthz | null = null;
+  if (ended) {
+    const relaunched = deps.spawnLogged(ctx.appBinary, join(ctx.workDir, "relaunch.log"), join(ctx.workDir, "relaunch.err.log"), ctx.isolatedEnv());
+    ctx.spawned.push(relaunched);
+    ctx.appPid = relaunched.pid;
+    const up = await ctx.waitFor(() => ctx.healthz().then(Boolean), 60_000);
+    relaunchHealth = await ctx.healthz();
+    const ownership = observeOwnership(deps.readJsonFile(join(ctx.home, "service-state.json")));
+    ownershipRestored = up
+      && ownership.ownerInstallId !== undefined
+      && ownership.ownerInstallId === ctx.takeoverOwnerId
+      && ownership.consentGeneration !== undefined
+      && ownership.consentGeneration === ctx.takeoverGeneration;
+  }
+  const ok = quit.ok && ended && ownershipRestored;
+  ctx.record(
+    "relaunch-consent",
+    ok,
+    ok
+      ? `full quit and cold relaunch restored owner ${ctx.takeoverOwnerId} without re-asking consent`
+      : "ownership was not restored after a cold relaunch, or consent was asked again",
+    { quitVia: quit.via, ended, ownerAfterRelaunch: relaunchHealth, takeoverOwnerId: ctx.takeoverOwnerId },
+  );
+}
+
+async function runTrayQuitDrain(ctx: GateContext): Promise<void> {
+  if (ctx.stopVerification) return;
+  const before = await ctx.healthz();
+  const request = ctx.deps.fetchJson(`http://127.0.0.1:${ctx.port}/v1/chat/completions`, {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: "Bearer gate-mock-key" },
+    body: JSON.stringify({ model: "gate-mock/gate-model", messages: [{ role: "user", content: "hold" }] }),
+    timeoutMs: 90_000,
+  }).then(response => response.status);
+  const inFlight = await Promise.race([
+    ctx.mock!.reached.then(() => true),
+    ctx.deps.sleep(15_000).then(() => false),
+  ]);
+  const quit = await ctx.runHook(ctx.options.trayQuitHook, () => ctx.adapter.trayQuit());
+  await ctx.deps.sleep(2000);
+  ctx.mock?.release();
+  let requestStatus: number | null = null;
+  try {
+    requestStatus = await request;
+  } catch {
+    requestStatus = null;
+  }
+  const drained = requestStatus === 200;
+  const bothEnded = await ctx.waitFor(
+    async () => !ctx.deps.pidAlive(before?.pid) && (ctx.installScope === undefined || (await ctx.listPids(ctx.adapter.appProcessProbe(ctx.installScope))).length === 0),
+    30_000,
+  );
+  const ok = inFlight && quit.ok && drained && bothEnded;
+  ctx.record(
+    "tray-quit-drains",
+    ok,
+    `request in flight at Quit: ${inFlight}; tray Quit driven via ${quit.via}; request finished with ${requestStatus}; both pids ended: ${bothEnded}`,
+    { runtimePid: before?.pid, requestStatus },
+  );
+}
+
+interface UpdateCheckResult {
+  oldHealthy: boolean;
+  check: { ok: boolean; via: string };
+  install: { ok: boolean; via: string };
+  installStart: number;
+  elevationDuringCheck: number[];
+  sightingsAfter(timestamp: number): number[];
+}
+
+async function verifyAppImageUpdate(
+  ctx: GateContext,
+  olderBinary: string,
+  preDigest: string | null,
+  targetDigest: string | null,
+  state: UpdateCheckResult,
+): Promise<void> {
+  await ctx.waitFor(async () => ctx.deps.digestFile(olderBinary) === targetDigest, 120_000);
+  const postDigest = ctx.deps.digestFile(olderBinary);
+  const anyElevation = state.sightingsAfter(0);
+  const ok = state.oldHealthy && state.check.ok && state.install.ok
+    && state.elevationDuringCheck.length === 0 && anyElevation.length === 0
+    && preDigest !== null && targetDigest !== null && preDigest !== targetDigest
+    && postDigest !== null && postDigest === targetDigest;
+  ctx.record(
+    "update-verify",
+    ok,
+    `AppImage updated in place to the exact target artifact (digest match: ${postDigest === targetDigest}); no elevation anywhere (${anyElevation.length} sighted); path kept`,
+    { preDigest, postDigest, targetDigest, elevation: anyElevation },
+  );
+}
+
+async function verifyDebUpdate(ctx: GateContext, preVersionText: string, state: UpdateCheckResult): Promise<void> {
+  const { options, deps, adapter } = ctx;
+  // Cancel path: dismiss sighted elevation pids, confirm no fallback retry, verify version unchanged.
+  const prompted = await ctx.waitFor(async () => state.sightingsAfter(state.installStart).length > 0, 90_000);
+  const elevation = state.sightingsAfter(state.installStart);
+  const cancel = adapter.cancelElevation(elevation);
+  let cancelOk = elevation.length === 0;
+  if (cancel && elevation.length > 0) {
+    cancelOk = (await ctx.run(cancel)).ok;
+    cancelOk &&= await ctx.waitFor(async () => elevation.every(pid => !deps.pidAlive(pid)), 10_000);
+  }
+  const cancelDoneAt = Date.now();
+  await deps.sleep(10_000);
+  const retriedElevation = state.sightingsAfter(cancelDoneAt);
+  const settledVersion = adapter.installedVersion(options.format, ctx.packageName);
+  const settledVersionOutput = settledVersion ? await ctx.run(settledVersion) : null;
+  const settledVersionText = settledVersionOutput?.ok ? settledVersionOutput.stdout.trim() : "";
+  const cancelPreserved = preVersionText !== "" && preVersionText === options.fromVersion && settledVersionText === preVersionText;
+  const cancelOkAll = state.oldHealthy && state.check.ok && state.install.ok
+    && state.elevationDuringCheck.length === 0 && prompted
+    && cancelOk && retriedElevation.length === 0 && cancelPreserved;
+
+  let acceptOk = false;
+  let acceptEvidence: Record<string, unknown> = { skipped: "no --elevate-accept-hook" };
+  if (options.elevateAcceptHook && cancelOkAll) {
+    const acceptStart = Date.now();
+    const installAgain = await ctx.runHook(options.trayInstallHook, () => adapter.trayInstall());
+    const promptedAgain = await ctx.waitFor(async () => state.sightingsAfter(acceptStart).length > 0, 90_000);
+    let hookOk = false;
+    if (promptedAgain) {
+      hookOk = (await ctx.runHook(options.elevateAcceptHook, () => null)).ok;
+    }
+    const accepted = await ctx.waitFor(async () => {
+      const probe = adapter.installedVersion(options.format, ctx.packageName);
+      if (!probe) return false;
+      const result = await ctx.run(probe);
+      return result.ok && result.stdout.trim() === options.toVersion;
+    }, 120_000);
+    acceptOk = installAgain.ok && promptedAgain && hookOk && accepted;
+    acceptEvidence = { installAgain: installAgain.ok, promptedAgain, hookOk, accepted };
+  } else if (options.elevateAcceptHook) {
+    acceptEvidence = { skipped: "cancel path failed; accept not attempted" };
+  }
+  const ok = cancelOkAll && acceptOk;
+  ctx.record(
+    "update-verify",
+    ok,
+    `deb cancel path preserved ${settledVersionText} with no elevation retry (${retriedElevation.length}); accept path reached ${options.toVersion}: ${acceptOk}`,
+    { preVersion: preVersionText, postCancelVersion: settledVersionText, cancelOk, prompted, retriedElevation, accept: acceptEvidence },
+  );
+}
+
+async function runLinuxUpdateVerify(ctx: GateContext): Promise<void> {
+  const { options, deps, adapter } = ctx;
+  if (ctx.stopVerification || options.platform !== "linux" || !options.olderArtifact || !options.fromVersion) return;
+
+  for (const spec of adapter.uninstall(options.artifact, ctx.workDir, options.format, ctx.packageName)) {
+    await ctx.run(spec);
+  }
+  const older = await adapter.installArtifact(options.olderArtifact, ctx.workDir, options.format);
+  ctx.packageName = older.packageName;
+  ctx.installScope = older.scope;
+  const oldApp = deps.spawnLogged(older.appBinary, join(ctx.workDir, "older-app.log"), join(ctx.workDir, "older-app.err.log"), ctx.isolatedEnv());
+  ctx.spawned.push(oldApp);
+  ctx.appPid = oldApp.pid;
+  const oldHealthy = await ctx.waitFor(() => ctx.healthz().then(Boolean), 60_000);
+  const preVersion = adapter.installedVersion(options.format, ctx.packageName);
+  const preVersionOutput = preVersion ? await ctx.run(preVersion) : null;
+  const preVersionText = preVersionOutput?.ok ? preVersionOutput.stdout.trim() : "";
+  const preDigest = options.format === "appimage" ? deps.digestFile(older.appBinary) : null;
+  const targetDigest = options.format === "appimage" ? deps.digestFile(options.artifact) : null;
+
+  const sightings: Array<{ pid: number; at: number }> = [];
+  const elevationProbe = adapter.elevationProbe();
+  let monitoring = true;
+  const monitorTask = (async () => {
+    while (monitoring && elevationProbe) {
+      for (const pid of await ctx.listPids(elevationProbe)) sightings.push({ pid, at: Date.now() });
+      await deps.sleep(ELEVATION_POLL_MS);
+    }
+  })();
+  const sightingsAfter = (timestamp: number): number[] =>
+    [...new Set(sightings.filter(sighting => sighting.at >= timestamp).map(sighting => sighting.pid))];
 
   try {
-    // ---- preflight-isolation: refuse to touch a machine with real opencodex state.
-    // This phase completes BEFORE anything mutating; a refusal skips every later phase,
-    // and the cleanup below touches only resources recorded in `acquired`/`spawned`.
-    // Registration absence must be PROVEN: an unreadable manager probe is "unknown",
-    // and unknown refuses the run exactly like present does.
-    const registration = await adapter.registrationState();
-    const defaultState = join(deps.homeDir(), ".opencodex", "service-state.json");
-    const defaultStatePresent = deps.fileExists(defaultState);
-    const runningApp = await listPids(adapter.appNameProbe());
-    // A dormant install counts too: the gate would overwrite it, and cleanup could
-    // then remove something this run never installed. For deb the package name is read
-    // from the artifact (read-only) before probing dpkg.
-    let dormantInstall = false;
-    if (options.format === "deb") {
-      const nameProbe = await run({ file: "dpkg-deb", args: ["-f", options.artifact, "Package"] });
-      if (nameProbe.ok && nameProbe.stdout.trim()) {
-        const installed = adapter.existingInstallation("deb", nameProbe.stdout.trim());
-        dormantInstall = installed !== null && (await run(installed)).ok;
-      }
+    let check = { ok: false, via: "skipped: old app never became healthy" };
+    let install = { ok: false, via: "skipped: old app never became healthy" };
+    let installStart = Number.POSITIVE_INFINITY;
+    if (oldHealthy) {
+      check = await ctx.runHook(options.trayCheckHook, () => adapter.trayCheck());
+      installStart = Date.now();
+      install = await ctx.runHook(options.trayInstallHook, () => adapter.trayInstall());
+    }
+    const elevationDuringCheck = [...new Set(
+      sightings.filter(sighting => sighting.at < installStart).map(sighting => sighting.pid),
+    )];
+    const state: UpdateCheckResult = { oldHealthy, check, install, installStart, elevationDuringCheck, sightingsAfter };
+    if (options.format === "appimage") {
+      await verifyAppImageUpdate(ctx, older.appBinary, preDigest, targetDigest, state);
     } else {
-      const installed = adapter.existingInstallation(options.format);
-      dormantInstall = installed !== null && (await run(installed)).ok;
+      await verifyDebUpdate(ctx, preVersionText, state);
     }
-    const isolated = registration === "absent" && !defaultStatePresent && runningApp.length === 0 && !dormantInstall;
-    record(
-      "preflight-isolation",
-      isolated,
-      isolated
-        ? "no existing registration, default-home state or running app"
-        : "this runner already carries opencodex state; the gate would overwrite or remove it — refusing to run",
-      { registration, defaultStatePresent, runningApp, dormantInstall },
-    );
-
-    if (!stopVerification) {
-      deps.makeDir(home);
-      deps.makeDir(codexHome);
-      // ---- runner-readiness: every external command the adapter needs must resolve
-      // before an artifact is installed.
-      const dependencies = [...adapter.dependencies(), "npm"];
-      const missing: string[] = [];
-      for (const dependency of dependencies) {
-        const probe = process.platform === "win32"
-          ? await run({ file: "where.exe", args: [dependency] })
-          : await run({ file: "sh", args: ["-c", `command -v ${dependency}`] });
-        if (!probe.ok) missing.push(dependency);
-      }
-      record("runner-readiness", missing.length === 0,
-        missing.length === 0 ? `${dependencies.length} external commands resolve` : `missing: ${missing.join(", ")}`,
-        { missing });
-    }
-
-    if (!stopVerification) {
-      // ---- stage-npm-runtime: register FIRST so the recorded pid is the managed one.
-      // The package name comes from this repository's own package.json; only the
-      // semver-validated version is operator input.
-      const staging: Record<string, unknown> = {};
-      const packageName_ = readOwnPackageName(deps.readTextFile(join(import.meta.dir, "..", "..", "package.json")));
-      if (!packageName_) {
-        record("stage-npm-runtime", false, "could not read this repository's npm package name", staging);
-      } else {
-        const spec = npmPackageSpec(packageName_, options.fromVersion ?? options.toVersion);
-        staging.npmPackage = spec;
-        const install = await run({ file: "npm", args: ["install", "--prefix", npmPrefix, spec] });
-        staging.npmInstallExit = install.exitCode;
-        mock = deps.serveMockProvider();
-        deps.writeTextFile(
-          join(home, "config.json"),
-          JSON.stringify(
-            {
-              port,
-              defaultProvider: "gate-mock",
-              providers: {
-                "gate-mock": {
-                  adapter: "openai-chat",
-                  baseUrl: `http://127.0.0.1:${mock.port}/v1`,
-                  apiKey: "gate-mock-key",
-                },
-              },
-            },
-            null,
-            2,
-          ) + "\n",
-        );
-        let ok = install.ok;
-        if (ok) {
-          const registered = await run(adapter.serviceInstall(launcher));
-          staging.serviceInstallExit = registered.exitCode;
-          ok = registered.ok;
-          // A nonzero exit can still leave a registration behind; if anything is
-          // registered now, this run owns removing it.
-          acquired.service = (await adapter.registrationState()) === "present";
-        }
-        if (ok) ok = await waitFor(() => healthz().then(Boolean), 60_000);
-        const before = await healthz();
-        npmPid = before?.pid;
-        const present = (await adapter.registrationState()) === "present";
-        staging.npmRuntime = before;
-        staging.registrationPresent = present;
-        ok = ok && present && typeof npmPid === "number";
-        record(
-          "stage-npm-runtime",
-          ok,
-          ok ? `managed npm runtime pid ${npmPid} on port ${port}; registration present` : "staging failed; see evidence",
-          staging,
-        );
-      }
-    }
-
-    const ownershipBefore = observeOwnership(deps.readJsonFile(join(home, "service-state.json")));
-
-    if (!stopVerification) {
-      // ---- install-artifact: the real artifact, installed like a user would.
-      try {
-        const installResult = await adapter.installArtifact(options.artifact, workDir, options.format);
-        appBinary = installResult.appBinary;
-        packageName = installResult.packageName;
-        installScope = installResult.scope;
-        acquired.artifact = true;
-        record("install-artifact", Boolean(appBinary), `installed ${basename(options.artifact)} -> ${appBinary}`, installResult.evidence);
-      } catch (error) {
-        // A partial install is still an acquisition: mark it so cleanup rolls it back.
-        acquired.artifact = true;
-        record("install-artifact", false, String(error));
-      }
-    }
-
-    if (!stopVerification && appBinary) {
-      // ---- launch-and-take-over: consent once, drain the npm runtime, keep the registration.
-      const launched = deps.spawnLogged(appBinary, join(workDir, "app.log"), join(workDir, "app.err.log"), isolatedEnv());
-      spawned.push(launched);
-      appPid = launched.pid;
-      if (options.consentHook) await runHook(options.consentHook, () => null);
-      const taken = await waitFor(async () => {
-        const now = await healthz();
-        return now !== null && typeof now.pid === "number" && now.pid !== npmPid;
-      }, options.takeoverTimeoutMs);
-      const after = await healthz();
-      const npmDrained = !deps.pidAlive(npmPid);
-      const registration = (await adapter.registrationState()) === "present";
-      const ownershipAfter = observeOwnership(deps.readJsonFile(join(home, "service-state.json")));
-      const ownership = evaluateOwnership(ownershipBefore, ownershipAfter);
-      if (ownership.ok) {
-        takeoverOwnerId = ownershipAfter.ownerInstallId;
-        takeoverGeneration = ownershipAfter.consentGeneration;
-        takeoverRuntimePid = after?.pid;
-      }
-      const ok = taken && npmDrained && registration && ownership.ok;
-      record("launch-and-take-over", ok, [ownership.detail, `npm pid drained: ${npmDrained}`, `registration present: ${registration}`].join("; "), {
-        before: ownershipBefore.raw,
-        after: ownershipAfter.raw,
-        healthzAfter: after,
-      });
-    }
-
-    if (!stopVerification) {
-      // ---- runtime-identity: healthz on the preserved home+port is the bundled sidecar,
-      // a child of THIS launched app, reporting THIS release's version.
-      const now = await healthz();
-      const children = appPid !== undefined ? await listPids(adapter.childPids(appPid)) : [];
-      const portRecord = deps.readJsonFile(join(home, "runtime-port.json")) as { port?: number; pid?: number } | undefined;
-      const ok =
-        now?.pid !== undefined &&
-        children.includes(now.pid) &&
-        portRecord?.port === port &&
-        portRecord?.pid === now.pid &&
-        now.version === options.toVersion;
-      record("runtime-identity", ok, ok
-        ? `healthz pid ${now?.pid} v${now?.version} is a child of app pid ${appPid} on preserved port ${port}`
-        : "the answering runtime is not the bundled sidecar of the launched app on the preserved home",
-        { healthz: now, appPid, sidecarCandidates: children, runtimePortRecord: portRecord });
-    }
-
-    const gesture = async (phase: string, spec: CommandSpec) => {
-      if (stopVerification) return;
-      const before = await healthz();
-      const gestureResult = await run(spec);
-      // The gesture must actually hide the window; a no-op command exit is not the
-      // contract.
-      const windowHidden = await waitFor(async () => !(await windowVisible()), 10_000);
-      const after = await healthz();
-      const runtimeAlive = before?.pid !== undefined && before.pid === after?.pid;
-      const appAlive = deps.pidAlive(appPid);
-      const reopen = await runHook(options.trayClickHook, () => adapter.trayClick());
-      const visible = await waitFor(windowVisible, 15_000);
-      const ok = gestureResult.ok && windowHidden && runtimeAlive && appAlive && reopen.ok && visible;
-      record(phase, ok,
-        `gesture exit ${gestureResult.exitCode}; window hidden: ${windowHidden}; runtime pid ${after?.pid} alive: ${runtimeAlive}; app pid ${appPid} alive: ${appAlive}; window reopened via ${reopen.via}: ${visible}`,
-        { before, after });
-    };
-
-    await gesture("close-gesture", adapter.closeGesture());
-    await gesture("quit-gesture", adapter.quitGesture());
-
-    if (!stopVerification && appBinary) {
-      // ---- relaunch-consent: a FULL quit (tray Quit drains and ends both pids), then a
-      // cold relaunch must restore ownership WITHOUT asking again — the same install id,
-      // the same consent generation. Watching a single-instance duplicate exit is not
-      // this contract.
-      const quit = await runHook(options.trayQuitHook, () => adapter.trayQuit());
-      // Both pids — the app AND the runtime it owned at takeover — must actually end
-      // before the relaunch means anything.
-      const previousAppPid = appPid;
-      const ended = await waitFor(async () =>
-        !deps.pidAlive(previousAppPid)
-        && !deps.pidAlive(takeoverRuntimePid)
-        && (installScope === undefined || (await listPids(adapter.appProcessProbe(installScope))).length === 0),
-      30_000);
-      let ownershipRestored = false;
-      let relaunchHealth: Healthz | null = null;
-      if (ended) {
-        const relaunched = deps.spawnLogged(appBinary, join(workDir, "relaunch.log"), join(workDir, "relaunch.err.log"), isolatedEnv());
-        spawned.push(relaunched);
-        appPid = relaunched.pid;
-        const up = await waitFor(() => healthz().then(Boolean), 60_000);
-        relaunchHealth = await healthz();
-        const ownership = observeOwnership(deps.readJsonFile(join(home, "service-state.json")));
-        ownershipRestored = up
-          && ownership.ownerInstallId !== undefined
-          && ownership.ownerInstallId === takeoverOwnerId;
-        // A re-asked consent would move the generation; identical generation is the
-        // proof that nothing was asked.
-        ownershipRestored &&= ownership.consentGeneration !== undefined && ownership.consentGeneration === takeoverGeneration;
-      }
-      const ok = quit.ok && ended && ownershipRestored;
-      record("relaunch-consent", ok, ok
-        ? `full quit and cold relaunch restored owner ${takeoverOwnerId} without re-asking consent`
-        : "ownership was not restored after a cold relaunch, or consent was asked again",
-        { quitVia: quit.via, ended, ownerAfterRelaunch: relaunchHealth, takeoverOwnerId });
-    }
-
-    if (!stopVerification) {
-      // ---- tray-quit-drains: the request must be verifiably in flight when Quit fires.
-      const before = await healthz();
-      const request = deps.fetchJson(`http://127.0.0.1:${port}/v1/chat/completions`, {
-        method: "POST",
-        headers: { "content-type": "application/json", authorization: "Bearer gate-mock-key" },
-        body: JSON.stringify({ model: "gate-mock/gate-model", messages: [{ role: "user", content: "hold" }] }),
-        timeoutMs: 90_000,
-      }).then(response => response.status);
-      const inFlight = await Promise.race([
-        mock!.reached.then(() => true),
-        deps.sleep(15_000).then(() => false),
-      ]);
-      const quit = await runHook(options.trayQuitHook, () => adapter.trayQuit());
-      await deps.sleep(2000);
-      mock?.release();
-      let requestStatus: number | null = null;
-      try {
-        requestStatus = await request;
-      } catch {
-        requestStatus = null;
-      }
-      const drained = requestStatus === 200;
-      const bothEnded = await waitFor(async () => !deps.pidAlive(before?.pid) && (installScope === undefined || (await listPids(adapter.appProcessProbe(installScope))).length === 0), 30_000);
-      const ok = inFlight && quit.ok && drained && bothEnded;
-      record("tray-quit-drains", ok,
-        `request in flight at Quit: ${inFlight}; tray Quit driven via ${quit.via}; request finished with ${requestStatus}; both pids ended: ${bothEnded}`,
-        { runtimePid: before?.pid, requestStatus });
-    }
-
-    if (!stopVerification && options.platform === "linux" && options.olderArtifact && options.fromVersion) {
-      // ---- update-verify (R3): both Linux formats update through their own path, on
-      // both authorization outcomes. A failed prerequisite stops the phase BEFORE the
-      // next mutation, never after it.
-      for (const spec of adapter.uninstall(options.artifact, workDir, options.format, packageName)) {
-        await run(spec);
-      }
-      const older = await adapter.installArtifact(options.olderArtifact, workDir, options.format);
-      packageName = older.packageName;
-      installScope = older.scope;
-      const oldApp = deps.spawnLogged(older.appBinary, join(workDir, "older-app.log"), join(workDir, "older-app.err.log"), isolatedEnv());
-      spawned.push(oldApp);
-      appPid = oldApp.pid;
-      const oldHealthy = await waitFor(() => healthz().then(Boolean), 60_000);
-      const preVersion = adapter.installedVersion(options.format, packageName);
-      const preVersionOutput = preVersion ? await run(preVersion) : null;
-      const preVersionText = preVersionOutput?.ok ? preVersionOutput.stdout.trim() : "";
-      const preDigest = options.format === "appimage" ? deps.digestFile(older.appBinary) : null;
-      const targetDigest = options.format === "appimage" ? deps.digestFile(options.artifact) : null;
-
-      // One continuous monitor across the whole update operation: a fixed window can
-      // close before download and signature verification reach the elevation step.
-      // Sightings are attributed by the timestamp of each driver action.
-      const sightings: Array<{ pid: number; at: number }> = [];
-      const elevationProbe = adapter.elevationProbe();
-      let monitoring = true;
-      const monitorTask = (async () => {
-        while (monitoring && elevationProbe) {
-          for (const pid of await listPids(elevationProbe)) sightings.push({ pid, at: Date.now() });
-          await deps.sleep(ELEVATION_POLL_MS);
-        }
-      })();
-      const stopMonitor = async () => { monitoring = false; await monitorTask; };
-      const sightingsAfter = (timestamp: number): number[] =>
-        [...new Set(sightings.filter(sighting => sighting.at >= timestamp).map(sighting => sighting.pid))];
-
-      try {
-        let check = { ok: false, via: "skipped: old app never became healthy" };
-        let install = { ok: false, via: "skipped: old app never became healthy" };
-        let installStart = Number.POSITIVE_INFINITY;
-        if (oldHealthy) {
-          check = await runHook(options.trayCheckHook, () => adapter.trayCheck());
-          installStart = Date.now();
-          install = await runHook(options.trayInstallHook, () => adapter.trayInstall());
-        }
-        const elevationDuringCheck = [...new Set(
-          sightings.filter(sighting => sighting.at < installStart).map(sighting => sighting.pid),
-        )];
-
-        if (options.format === "appimage") {
-          // The installed file must become byte-identical to the target artifact — a
-          // changed digest alone would pass for an update to the wrong version, and a
-          // missing pre/target digest would make the transition vacuous.
-          await waitFor(async () => deps.digestFile(older.appBinary) === targetDigest, 120_000);
-          const postDigest = deps.digestFile(older.appBinary);
-          const anyElevation = sightingsAfter(0);
-          const ok = oldHealthy && check.ok && install.ok
-            && elevationDuringCheck.length === 0 && anyElevation.length === 0
-            && preDigest !== null && targetDigest !== null && preDigest !== targetDigest
-            && postDigest !== null && postDigest === targetDigest;
-          record("update-verify", ok,
-            `AppImage updated in place to the exact target artifact (digest match: ${postDigest === targetDigest}); no elevation anywhere (${anyElevation.length} sighted); path kept`,
-            { preDigest, postDigest, targetDigest, elevation: anyElevation });
-        } else {
-          // Cancel path: wait for the prompt, dismiss exactly the sighted pids, prove
-          // they exited, then prove NO elevation mechanism retries (the pinned plugin
-          // otherwise falls back pkexec -> zenity/kdialog -> sudo), and the version
-          // never moved.
-          const prompted = await waitFor(async () => sightingsAfter(installStart).length > 0, 90_000);
-          const elevation = sightingsAfter(installStart);
-          const cancel = adapter.cancelElevation(elevation);
-          let cancelOk = elevation.length === 0;
-          if (cancel && elevation.length > 0) {
-            cancelOk = (await run(cancel)).ok;
-            cancelOk &&= await waitFor(async () => elevation.every(pid => !deps.pidAlive(pid)), 10_000);
-          }
-          const cancelDoneAt = Date.now();
-          await deps.sleep(10_000);
-          const retriedElevation = sightingsAfter(cancelDoneAt);
-          const settledVersion = adapter.installedVersion(options.format, packageName);
-          const settledVersionOutput = settledVersion ? await run(settledVersion) : null;
-          const settledVersionText = settledVersionOutput?.ok ? settledVersionOutput.stdout.trim() : "";
-          const cancelPreserved = preVersionText !== "" && preVersionText === options.fromVersion && settledVersionText === preVersionText;
-          const cancelOkAll = oldHealthy && check.ok && install.ok
-            && elevationDuringCheck.length === 0 && prompted
-            && cancelOk && retriedElevation.length === 0 && cancelPreserved;
-
-          // Accept path: only after the cancel path held. Drive Install again, answer
-          // through the operator hook, and require the package to reach the target.
-          let acceptOk = false;
-          let acceptEvidence: Record<string, unknown> = { skipped: "no --elevate-accept-hook" };
-          if (options.elevateAcceptHook && cancelOkAll) {
-            const acceptStart = Date.now();
-            const installAgain = await runHook(options.trayInstallHook, () => adapter.trayInstall());
-            const promptedAgain = await waitFor(async () => sightingsAfter(acceptStart).length > 0, 90_000);
-            let hookOk = false;
-            if (promptedAgain) {
-              hookOk = (await runHook(options.elevateAcceptHook, () => null)).ok;
-            }
-            const accepted = await waitFor(async () => {
-              const probe = adapter.installedVersion(options.format, packageName);
-              if (!probe) return false;
-              const result = await run(probe);
-              return result.ok && result.stdout.trim() === options.toVersion;
-            }, 120_000);
-            acceptOk = installAgain.ok && promptedAgain && hookOk && accepted;
-            acceptEvidence = { installAgain: installAgain.ok, promptedAgain, hookOk, accepted };
-          } else if (options.elevateAcceptHook) {
-            acceptEvidence = { skipped: "cancel path failed; accept not attempted" };
-          }
-          const ok = cancelOkAll && acceptOk;
-          record("update-verify", ok,
-            `deb cancel path preserved ${settledVersionText} with no elevation retry (${retriedElevation.length}); accept path reached ${options.toVersion}: ${acceptOk}`,
-            { preVersion: preVersionText, postCancelVersion: settledVersionText, cancelOk, prompted, retriedElevation, accept: acceptEvidence });
-        }
-      } finally {
-        await stopMonitor();
-      }
-    }
-  } catch (error) {
-    // A thrown exception is a fatal phase of its own: without this, a crash between
-    // phases could leave a report whose recorded phases all pass.
-    record("fatal-error", false, String(error));
   } finally {
-    // ---- cleanup: rolls back ONLY what this invocation acquired. A preflight refusal
-    // means nothing here runs against machine state: the gate must never destroy an
-    // existing installation it detected. Every rollback step runs; a failure fails the
-    // phase but never stops the remaining steps.
-    const cleanupEvidence: Record<string, unknown> = {};
-    let cleanupOk = true;
-    const fail = (key: string, error: unknown) => {
-      cleanupOk = false;
-      cleanupEvidence[key] = String(error);
-    };
-    for (const child of spawned) {
-      try { child.kill(); } catch (error) { fail(`spawned-${child.pid}`, error); }
-    }
-    // Processes the gate no longer owns: an AppImage update restarts detached from the
-    // original spawn handle. Only swept when this run launched an app at all.
-    if (appPid !== undefined && installScope !== undefined) {
-      for (const pid of await listPids(adapter.appProcessProbe(installScope))) {
-        try { deps.killProcess(pid); } catch (error) { fail(`app-${pid}`, error); }
-      }
-    }
-    if (deps.pidAlive(npmPid)) {
-      try { deps.killProcess(npmPid!); } catch (error) { fail("npm-runtime", error); }
-    }
-    if (acquired.service) {
-      try {
-        const result = await run(adapter.serviceUninstall(launcher));
-        if (!result.ok) fail("service-uninstall", result.stderr.trim() || `exit ${result.exitCode}`);
-      } catch (error) { fail("service-uninstall", error); }
-    }
-    if (acquired.artifact) {
-      for (const spec of adapter.uninstall(options.artifact, workDir, options.format, packageName)) {
-        try {
-          const result = await run(spec);
-          if (!result.ok) fail(`uninstall:${spec.args[1] ?? spec.file}`, result.stderr.trim() || `exit ${result.exitCode}`);
-        } catch (error) { fail("uninstall", error); }
-      }
-    }
-    mock?.stop();
-    record("cleanup", cleanupOk, cleanupOk ? "everything the gate installed was rolled back" : "a rollback step failed; see evidence", cleanupEvidence);
-    report.finishedAt = new Date().toISOString();
-    // Green means every phase ran AND passed — a report missing phases (a crash, an
-    // early refusal) is not green even if everything recorded passed.
-    const expectedPhases = describeGatePhases(options);
-    const covered = expectedPhases.every(name => report.phases.some(phase => phase.phase === name));
-    report.ok = report.phases.every(phase => phase.status === "pass") && covered;
-    deps.writeTextFile(options.reportPath, `${JSON.stringify(report, null, 2)}\n`);
+    monitoring = false;
+    await monitorTask;
   }
-  return report;
+}
+
+async function runGateCleanup(ctx: GateContext): Promise<void> {
+  // Roll back only resources acquired by this invocation; a preflight refusal touches nothing.
+  const { options, deps, adapter, report } = ctx;
+  const cleanupEvidence: Record<string, unknown> = {};
+  let cleanupOk = true;
+  const fail = (key: string, error: unknown) => {
+    cleanupOk = false;
+    cleanupEvidence[key] = String(error);
+  };
+  for (const child of ctx.spawned) {
+    try { child.kill(); } catch (error) { fail(`spawned-${child.pid}`, error); }
+  }
+  if (ctx.appPid !== undefined && ctx.installScope !== undefined) {
+    for (const pid of await ctx.listPids(adapter.appProcessProbe(ctx.installScope))) {
+      try { deps.killProcess(pid); } catch (error) { fail(`app-${pid}`, error); }
+    }
+  }
+  if (deps.pidAlive(ctx.npmPid)) {
+    try { deps.killProcess(ctx.npmPid!); } catch (error) { fail("npm-runtime", error); }
+  }
+  if (ctx.acquired.service) {
+    try {
+      const result = await ctx.run(adapter.serviceUninstall(ctx.launcher));
+      if (!result.ok) fail("service-uninstall", result.stderr.trim() || `exit ${result.exitCode}`);
+    } catch (error) { fail("service-uninstall", error); }
+  }
+  if (ctx.acquired.artifact) {
+    for (const spec of adapter.uninstall(options.artifact, ctx.workDir, options.format, ctx.packageName)) {
+      try {
+        const result = await ctx.run(spec);
+        if (!result.ok) fail(`uninstall:${spec.args[1] ?? spec.file}`, result.stderr.trim() || `exit ${result.exitCode}`);
+      } catch (error) { fail("uninstall", error); }
+    }
+  }
+  ctx.mock?.stop();
+  ctx.record("cleanup", cleanupOk, cleanupOk ? "everything the gate installed was rolled back" : "a rollback step failed; see evidence", cleanupEvidence);
+  report.finishedAt = new Date().toISOString();
+  const expectedPhases = describeGatePhases(options);
+  const covered = expectedPhases.every(name => report.phases.some(phase => phase.phase === name));
+  report.ok = report.phases.every(phase => phase.status === "pass") && covered;
+  deps.writeTextFile(options.reportPath, `${JSON.stringify(report, null, 2)}\n`);
+}
+
+export async function runGate(options: GateOptions, deps: GateDeps = defaultGateDeps()): Promise<GateReport> {
+  const ctx = createGateContext(options, deps);
+  try {
+    await runPreflightAndReadiness(ctx);
+    await runStageNpmRuntime(ctx);
+    const ownershipBefore = observeOwnership(deps.readJsonFile(join(ctx.home, "service-state.json")));
+    await runInstallArtifact(ctx);
+    await runTakeoverAndIdentity(ctx, ownershipBefore);
+    await runWindowGesture(ctx, "close-gesture", ctx.adapter.closeGesture());
+    await runWindowGesture(ctx, "quit-gesture", ctx.adapter.quitGesture());
+    await runRelaunchConsent(ctx);
+    await runTrayQuitDrain(ctx);
+    await runLinuxUpdateVerify(ctx);
+  } catch (error) {
+    ctx.record("fatal-error", false, String(error));
+  } finally {
+    await runGateCleanup(ctx);
+  }
+  return ctx.report;
 }
 
 if (import.meta.main) {

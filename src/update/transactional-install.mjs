@@ -1040,6 +1040,8 @@ export function bootRestoreProbe(packageDir, deps = {}) {
   if (swap.snapshot && !(deps.mayReturn ?? previousPackageMayReturn)(swap.snapshot)) {
     return { ...retained, unreadable: backup, reason: "your settings may already be in a format that only the new version reads, so the previous version was not put back. Install the new version again" };
   }
+  const refused = deps.beforeRestore?.(backup, installedPackageVersion(backup), swap.installed);
+  if (refused) return { action: "failed", error: refused };
   // Move the broken tree aside: if another process restored the package meanwhile, the second rename fails and
   // the tree goes back unharmed. It is never deleted, because file times cannot rule out that somebody prepared
   // it by hand before the update and moved it here later.

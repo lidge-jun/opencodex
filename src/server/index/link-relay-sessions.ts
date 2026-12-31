@@ -18,7 +18,6 @@ import { linkRelayWaitObserver } from "./link-websocket-limits";
 
 const RELAY_ERROR_BODY_LIMIT = 4_096;
 
-/** Inspect small JSON 503s only as their bytes are relayed, without reading ahead or delaying headers. */
 function observeRelayError(response: Response) {
   if (response.status !== 503 || !/^application\/json(?:\s*;|$)/i.test(response.headers.get("content-type") ?? "")) return;
   let bytes: Uint8Array | undefined = new Uint8Array(RELAY_ERROR_BODY_LIMIT);
@@ -41,7 +40,6 @@ function observeRelayError(response: Response) {
   };
 }
 
-/** A 200 `GET /v1/catalog` whose body the Child read to the end (wp2 catalog freshness). */
 export interface LinkCatalogServed { linkId: string | null; keyId: string | null; etag: string }
 
 interface Session {
@@ -64,7 +62,6 @@ export interface LinkRelaySessionOptions {
   peers?: LinkPeerObservations;
   /** Where a verified challenge records the ACP quota its ocx-child advertised; display only. */
   acpQuotas?: Pick<ChildAcpQuotaBook, "record">;
-  /** The current tunnel connection of a Home-initiated link, announced with each proof. */
   connectionGeneration?: (linkId: string) => string | undefined;
   /** Per-link model-traffic book owned by the listener lifecycle (D5); survives rebinds. */
   activity?: LinkActivity;
@@ -74,14 +71,7 @@ export interface LinkRelaySessionOptions {
    * bytes served, the same value as `catalogEtag(body)`. Cancel, abort, a read error and HEAD report nothing.
    */
   catalogServed?: (served: LinkCatalogServed) => void;
-  /**
-   * The Responses WebSocket over the link (link-websocket.ts). Called only for a request with an
-   * Upgrade header on a session this book has just consumed and verified; it owns the session's
-   * lease when it handles the request. Absent, or answering handled: false, the request keeps
-   * today's path.
-   */
   upgrade?: (req: Request, server: Server<unknown>, grant: LinkSessionGrant) => LinkUpgradeOutcome;
-  /** Whether verified answers advertise the link WebSocket; the header pair is sent only while on. */
   websocketAdvertised?: () => boolean;
   /**
    * A relayed POST /v1/responses on a verified session, before dispatch: it may return results a
@@ -103,7 +93,6 @@ export interface LinkRelaySessionOptions {
   homeFeatures?: () => readonly string[];
 }
 
-/** One book per bound listener. A pending proof reserves the bind before the data request arrives. */
 export function createLinkRelaySessions(options: LinkRelaySessionOptions) {
   const sessions = new Map<string, Session>();
   const drains = new Set<() => void>();

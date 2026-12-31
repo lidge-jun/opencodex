@@ -9,7 +9,7 @@ import {
 import type { RuntimeApiDeps } from "./runtime-api";
 import { HUB_DISABLE_USAGE, hubDisableRestartHint, runHubDisable, type HubDisableDeps } from "./hub-disable";
 
-export const HUB_USAGE =
+const HUB_USAGE =
   "ocx hub invite [--json] [--data-url <origin>] [--management-url <origin>] [--clients codex,claude]\n  " + HUB_DISABLE_USAGE;
 
 const PAIRING_WARNING = "Pairing codes are secret, single-use, and expire quickly. Do not save them.";
@@ -24,7 +24,7 @@ const PAIRING_WARNING = "Pairing codes are secret, single-use, and expire quickl
  */
 const DEFAULT_CLIENT_BROWSER_ORIGIN = "http://localhost:10100";
 
-export interface HubCommandDeps extends RuntimeApiDeps, HubDisableDeps {
+interface HubCommandDeps extends RuntimeApiDeps, HubDisableDeps {
   loadConfig: () => OcxConfig;
   findLiveProxy?: () => Promise<LiveProxy | null>;
   requestPairingGrant?: (
@@ -36,14 +36,14 @@ export interface HubCommandDeps extends RuntimeApiDeps, HubDisableDeps {
   restartHint?: () => string;
 }
 
-export interface HubInviteOptions {
+interface HubInviteOptions {
   json: boolean;
   dataUrl?: string;
   managementUrl?: string;
   clients?: string;
 }
 
-export interface HubInvitePayload {
+interface HubInvitePayload {
   code: string;
   expiresAt: string;
   dataUrl: string;
@@ -61,7 +61,7 @@ function isLoopbackOrigin(origin: string): boolean {
 }
 
 /** Loopback or HTTPS, the rule `consumeGuiPairingGrant` enforces on the hub side. */
-export function pairingOriginUsable(origin: string): boolean {
+function pairingOriginUsable(origin: string): boolean {
   try {
     return new URL(origin).protocol === "https:" || isLoopbackOrigin(origin);
   } catch {
@@ -69,7 +69,7 @@ export function pairingOriginUsable(origin: string): boolean {
   }
 }
 
-export function parseHubInviteArgs(args: string[]): HubInviteOptions | null {
+function parseHubInviteArgs(args: string[]): HubInviteOptions | null {
   const options: HubInviteOptions = { json: false };
   for (let index = 0; index < args.length; index++) {
     const arg = args[index]!;
@@ -90,7 +90,7 @@ export function parseHubInviteArgs(args: string[]): HubInviteOptions | null {
   return options;
 }
 
-export function parseInviteClients(raw: string | undefined): OcxConnectedClientId[] | null {
+function parseInviteClients(raw: string | undefined): OcxConnectedClientId[] | null {
   if (raw === undefined) return [];
   const values = raw.split(",").map(value => value.trim()).filter(Boolean);
   if (values.length < 1 || values.some(value => value !== "codex" && value !== "claude")) return null;
@@ -106,7 +106,7 @@ export function parseInviteClients(raw: string | undefined): OcxConnectedClientI
  * allow-list names no loopback origin cannot pair a remote `ocx connect` at all, and saying so
  * here is better than minting a code the exchange will reject.
  */
-export function selectInviteBrowserOrigin(config: OcxConfig): string | null {
+function selectInviteBrowserOrigin(config: OcxConfig): string | null {
   const allowed = [
     canonicalGuiBrowserOrigin(config.hub?.managementPublicOrigin ?? ""),
     ...(config.corsAllowOrigins ?? []).map(value => canonicalGuiBrowserOrigin(value)),
@@ -116,7 +116,7 @@ export function selectInviteBrowserOrigin(config: OcxConfig): string | null {
 }
 
 /** `http://<bind address>:<port>` — right for a plain tailnet/LAN bind with no TLS frontend. */
-export function derivedHubDataOrigin(hostname: string | undefined, port: number): string {
+function derivedHubDataOrigin(hostname: string | undefined, port: number): string {
   const host = probeHostname(hostname);
   return `http://${host === "127.0.0.1" ? "localhost" : host}:${port}`;
 }
@@ -130,7 +130,7 @@ export function derivedHubDataOrigin(hostname: string | undefined, port: number)
  * parent first, the way `guides/remote-hub.md` does, and only when it is actually missing, so
  * the operator can paste the lines verbatim either way.
  */
-export function configSetHubLines(
+function configSetHubLines(
   config: Pick<OcxConfig, "hub">,
   field: "managementPublicOrigin" | "dataPublicOrigin",
   example: string,
@@ -146,7 +146,7 @@ export function configSetHubLines(
  * literal tells an operator with an existing allow-list to delete it. The already-configured
  * entries are known here, so the suggested value carries them.
  */
-export function appendCorsAllowOriginsCommand(
+function appendCorsAllowOriginsCommand(
   config: Pick<OcxConfig, "corsAllowOrigins">,
   origin: string,
 ): string {
@@ -155,7 +155,7 @@ export function appendCorsAllowOriginsCommand(
   return `ocx config set corsAllowOrigins '${JSON.stringify(next)}'`;
 }
 
-export type HubDataOriginResolution =
+type HubDataOriginResolution =
   | { kind: "usable"; dataUrl: string; source: "flag" | "config" | "derived" }
   /** The bind address can only be spelled as loopback, so there is nothing to advertise. */
   | { kind: "loopback-derived"; dataUrl: string; bindHostname: string };
@@ -173,7 +173,7 @@ export type HubDataOriginResolution =
  * An explicit `--data-url` or `hub.dataPublicOrigin` is never second-guessed — a loopback data
  * origin is legitimate when the "other machine" is reached through an SSH tunnel.
  */
-export function resolveHubDataOrigin(
+function resolveHubDataOrigin(
   override: string | null,
   configured: string | undefined,
   bindHostname: string | undefined,
@@ -205,7 +205,7 @@ function bindAddressPhrase(bindHostname: string): string {
  * Always stating the bound origin, and naming the port the client needs when it differs, is the
  * difference between a fixable failure and a mystery.
  */
-export function inviteBoundOriginNotes(
+function inviteBoundOriginNotes(
   browserOrigin: string,
   config: Pick<OcxConfig, "corsAllowOrigins">,
 ): string[] {
@@ -225,7 +225,7 @@ export function inviteBoundOriginNotes(
   return notes;
 }
 
-export function hubInviteCommand(
+function hubInviteCommand(
   code: string,
   dataUrl: string,
   managementUrl: string,

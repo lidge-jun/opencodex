@@ -3,20 +3,10 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  RemoteWorkspaceExecutor,
-  RemoteWorkspaceExecutorAgentConnection,
-  RemoteWorkspaceHubAgentConnection,
-  RemoteControlClientHandshake,
-  generateRemoteControlIdentityKeyPair,
-  parseRemoteWorkspaceAgentMessage,
-  parseRemoteWorkspaceHubMessage,
-  REMOTE_WORKSPACE_AGENT_PROTOCOL_VERSION,
-  serializeRemoteWorkspaceAgentMessage,
-  serializeRemoteWorkspaceHubMessage,
-  type RemoteWorkspaceControlSocket,
-  type RemoteWorkspaceCommandRunner,
-} from "../../src/remote-control";
+import { RemoteWorkspaceExecutor, type RemoteWorkspaceCommandRunner } from "../../src/remote-control/workspace-executor";
+import { RemoteWorkspaceExecutorAgentConnection, RemoteWorkspaceHubAgentConnection, type RemoteWorkspaceControlSocket } from "../../src/remote-control/workspace-agent-connection";
+import { RemoteControlClientHandshake, generateRemoteControlIdentityKeyPair } from "../../src/remote-control/crypto";
+import { parseRemoteWorkspaceAgentMessage, parseRemoteWorkspaceHubMessage, REMOTE_WORKSPACE_AGENT_PROTOCOL_VERSION, serializeRemoteWorkspaceAgentMessage, serializeRemoteWorkspaceHubMessage } from "../../src/remote-control/workspace-agent-protocol";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
 const roots: string[] = [];

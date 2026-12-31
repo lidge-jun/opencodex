@@ -1,11 +1,4 @@
-/**
- * Native `turn/start` input for `codex app-server`.
- *
- * The app-server takes a chronological `UserInput[]`: text, inline images and inline audio. This module
- * turns a parsed request into that list plus the turn options the protocol names, and refuses
- * anything the protocol cannot hold. Every refusal is raised before a child process is started and
- * uses fixed wording, so no path, URL or payload reaches an error body.
- */
+/** Native `turn/start` input for `codex app-server`. */
 import type { OcxContentPart, OcxMessage, OcxParsedRequest } from "../../types";
 import {
   MAX_APP_SERVER_FRAME_BYTES,
@@ -22,21 +15,20 @@ import {
   MAX_CODEX_IMAGES, MAX_CODEX_TOTAL_MEDIA_BYTES, type NativeMedia,
 } from "./media";
 export {
-  CodexAppServerInputError, MAX_CODEX_AUDIO_BYTES, MAX_CODEX_IMAGE_BYTES, MAX_CODEX_IMAGES,
-  MAX_CODEX_TOTAL_MEDIA_BYTES, type CodexInputRefusalCode,
+  CodexAppServerInputError, MAX_CODEX_AUDIO_BYTES, MAX_CODEX_IMAGE_BYTES,
 } from "./media";
 
 type Segment = string | NativeMedia;
 
 /** UTF-8 text budget of one turn. History beyond it is dropped oldest first. */
-export const MAX_CODEX_PROMPT_BYTES = 180_000;
+const MAX_CODEX_PROMPT_BYTES = 180_000;
 
 /**
  * The thread id is assigned after the child starts, so the pre-spawn check measures the frame with
  * a placeholder this long and keeps a margin. The exact frame is measured again before it is written.
  */
 export const CODEX_THREAD_ID_PLACEHOLDER_BYTES = 512;
-export const CODEX_FRAME_SAFETY_MARGIN_BYTES = 64 * 1024;
+const CODEX_FRAME_SAFETY_MARGIN_BYTES = 64 * 1024;
 export const MAX_CODEX_PRE_SPAWN_FRAME_BYTES = MAX_APP_SERVER_FRAME_BYTES - CODEX_FRAME_SAFETY_MARGIN_BYTES;
 
 export interface CodexTurnPlan {
@@ -116,11 +108,7 @@ function truncateSegments(segments: readonly Segment[], maxBytes: number): Segme
   });
 }
 
-/**
- * Pick the messages that fit the text budget. The latest user message is charged first, so its text
- * and media always survive, then whatever follows it, then older history from the newest back.
- * History is dropped as whole messages.
- */
+/** Pick the messages that fit the text budget. */
 function retainMessages(rendered: readonly Segment[][], roles: readonly OcxMessage["role"][], maxTextBytes: number): Segment[][] {
   const newest = rendered.length - 1;
   const lastUser = roles.lastIndexOf("user");
@@ -200,11 +188,7 @@ function turnOptions(options: OcxParsedRequest["options"]): CodexTurnOptions {
 
 /**
  * The CLI accepts media a model cannot read and then replaces it with a text note, so the turn is
- * checked against `model/list` first. `modalities` is `undefined` for a model the whole list omits.
- *
- * - Listed: image and audio each have to be in the entry's `inputModalities`.
- * - Unlisted: audio is refused and images are allowed. codex-cli 0.180.0 omits several models this
- *   provider offers, `gpt-5.4` among them, still sends their images upstream, and drops their audio.
+ * checked against `model/list` first.
  */
 export function modelMediaRefusal(plan: CodexTurnPlan, modalities: readonly string[] | undefined): string | undefined {
   for (const kind of plan.mediaKinds) {

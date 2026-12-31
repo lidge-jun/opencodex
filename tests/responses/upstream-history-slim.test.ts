@@ -132,7 +132,6 @@ describe("slimCodexHistoryJson", () => {
 
 describe("slimOutboundCodexHistory", () => {
   test("budgets a fragmented older tool output against the whole item", () => {
-    // Eight 20 KiB parts: no single field crosses 32 KiB, but the item is ~160 KiB.
     const parts = Array.from({ length: 8 }, (_, index) => ({ type: "input_text", text: String(index).padEnd(20 * 1024, "x") }));
     const body = JSON.stringify({
       input: [user("run"), { type: "custom_tool_call_output", call_id: "call_parts", output: parts }, user("next")],

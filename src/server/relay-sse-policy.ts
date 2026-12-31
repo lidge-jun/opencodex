@@ -175,13 +175,8 @@ export function policyFailurePayload(policyError: { message: string; type?: stri
   });
 }
 
-export function terminalStatusFromSsePayload(payload: string): ResponsesTerminalStatus | null {
-  if (payload === "[DONE]") return null;
-  return terminalStatusFromParsed(parseSsePayload(payload));
-}
-
 /** True when a native Responses SSE payload carries the FIRST kind of non-empty model output. */
-export function isFirstOutputSsePayload(payload: string | null): boolean {
+function isFirstOutputSsePayload(payload: string | null): boolean {
   if (!payload || payload === "[DONE]") return false;
   try {
     return firstOutputFromParsed(JSON.parse(payload));
@@ -190,7 +185,7 @@ export function isFirstOutputSsePayload(payload: string | null): boolean {
   }
 }
 
-export function firstOutputFromParsed(parsed: unknown): boolean {
+function firstOutputFromParsed(parsed: unknown): boolean {
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return false;
   const event = parsed as { type?: unknown; delta?: unknown };
   return (event.type === "response.output_text.delta"
@@ -240,11 +235,6 @@ export function terminalStatusFromParsed(parsed: unknown, typedBareSeen = false)
   }
 }
 
-/**
- * One stream's terminal classifier. It reduces bare evidence in order, so an untyped policy
- * envelope ends the turn only when it is the winning verdict, exactly as the client boundary,
- * the request row and the account inspector decide it.
- */
 export function createTerminalStatusTracker(): (parsed: unknown) => ResponsesTerminalStatus | null {
   let evidence: BareUpstreamEvidence | undefined;
   return parsed => {

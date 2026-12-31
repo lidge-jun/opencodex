@@ -152,16 +152,14 @@ registry 條目是一項被維護的承諾：opencodex 會把使用者的 API ke
   應出示其路由授權。使用者把內建 preset 視為一條受維護的路線，而不是未經驗證的轉售商。
 - **具名的維護負責人。** 說明 base URL、認證或目錄契約變更時由誰更新該 preset，以及故障如何
   回報。
-- **可引用的驗證日期。** 記錄一手來源與檢查日期，方式與 `src/providers/free-directory.ts` 中的
-  `lastVerified` 相同。未經驗證的列卻加上了日期，等於宣稱一份誰都沒產生的 provenance。
+- **可引用的驗證日期。** 記錄一手來源與檢查日期。未經驗證卻加上日期，等於宣稱一份誰都沒產生的
+  provenance。
 
 歡迎貢獻者新增自己的服務，目前多個 preset 就是這樣來的。請在 pull request 描述中揭露關聯，讓
 reviewer 可以衡量；有關聯不代表會被拒絕，也不會降低證據門檻。
 
-當證據不完整時，誠實的歸屬是 `src/providers/free-directory.ts` 的 reference row，而不是
-canonical registry。Directory row 帶有明確的 `verification` 等級（`official`、`primary`、
-`unverified`）且是惰性的：使用者仍可透過自訂 OpenAI-compatible flow 使用該服務，而 opencodex
-不會宣傳一個無法背書的 preset。證據齊全後再把該 row 提升到 registry。
+當證據不完整時，在證據齊全前請勿加入 canonical registry：使用者仍可透過自訂 OpenAI-compatible
+flow 使用該服務，而 opencodex 不會宣傳一個無法背書的 preset。
 
 ## 新增 adapter
 

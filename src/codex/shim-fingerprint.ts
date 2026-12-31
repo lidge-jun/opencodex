@@ -14,7 +14,7 @@ import {
 } from "node:fs";
 import { posix, win32 } from "node:path";
 import { sameFileIdentity, statTimeMs, type FileIdentity } from "../lib/file-identity";
-import { isCurrentWindowsShimText, SHIM_MARKER, UNIX_SHIM_REVISION_MARKER } from "./shim-templates";
+import { isCurrentWindowsShimText, SHIM_MARKER, UNIX_SHIM_REVISION_MARKER, WINDOWS_SHIM_REVISION_MARKER, windowsCmdLaunch } from "./shim-templates";
 import type { ShimFileState } from "./shim-state-file";
 
 const CODEX_SHIM_PROBE_BYTES = 16 * 1024;
@@ -34,15 +34,32 @@ interface ShimPathFingerprint {
 interface StableShimPathProbe {
   fingerprint: ShimPathFingerprint;
   prefix: string;
+  cmdTail?: string;
 }
 
-function readShimProbePrefix(path: string): string {
+function readShimSample(path: string, size: number): Pick<StableShimPathProbe, "prefix" | "cmdTail"> {
   const fd = openSync(path, process.platform === "win32" ? "r" : constants.O_RDONLY | constants.O_NONBLOCK);
   try {
     if (process.platform !== "win32" && !fstatSync(fd).isFile()) throw new Error("Shim probe entry is not a regular file");
-    const buffer = Buffer.allocUnsafe(CODEX_SHIM_PROBE_BYTES);
-    const bytesRead = readSync(fd, buffer, 0, buffer.length, 0);
-    return buffer.toString("utf8", 0, bytesRead);
+    const buffer = Buffer.allocUnsafe(Math.min(size, CODEX_SHIM_PROBE_BYTES));
+    function readAt(start: number, length: number): string {
+      for (let offset = 0; offset < length;) {
+        const n = readSync(fd, buffer, offset, length - offset, start + offset);
+        if (n === 0) throw new Error("Shim probe ended early");
+        offset += n;
+      }
+      return buffer.toString("utf8", 0, length);
+    }
+    const prefix = readAt(0, buffer.length);
+    // Long path assignments can push the entire launch block past the header. Only an
+    // identified CMD wrapper needs a second sample. Keep it separate from the prefix.
+    if (size > buffer.length && /^\uFEFF?@echo off\r?\n/.test(prefix)
+        && prefix.includes(SHIM_MARKER) && prefix.includes(WINDOWS_SHIM_REVISION_MARKER)) {
+      const cmdTail = readAt(size - 512, 512);
+      if (!cmdTail.includes(" ensure >nul 2>nul") || !windowsCmdLaunch(cmdTail)) throw new Error("Unknown CMD wrapper ending");
+      return { prefix, cmdTail };
+    }
+    return { prefix };
   } finally {
     closeSync(fd);
   }
@@ -97,9 +114,9 @@ function stableShimPathProbe(path: string): StableShimPathProbe | null {
   if (!before) return null;
   const targetBefore = before.kind === "symlink" ? statFingerprint(path, true) : undefined;
   if (before.kind === "symlink" && !targetBefore) return null;
-  let prefix: string;
+  let sample: ReturnType<typeof readShimSample>;
   try {
-    prefix = readShimProbePrefix(path);
+    sample = readShimSample(path, targetBefore?.size ?? before.size);
   } catch {
     return null;
   }
@@ -114,11 +131,11 @@ function stableShimPathProbe(path: string): StableShimPathProbe | null {
     ...(targetBefore ? { target: targetBefore } : {}),
   };
   const contentSize = fingerprint.target?.size ?? fingerprint.size;
-  return contentSize > 0 ? { fingerprint, prefix } : null;
+  return contentSize > 0 ? { fingerprint, ...sample } : null;
 }
 
 function sameStableShimPathProbe(left: StableShimPathProbe, right: StableShimPathProbe): boolean {
-  return left.prefix === right.prefix && sameFingerprint(left.fingerprint, right.fingerprint);
+  return left.prefix === right.prefix && left.cmdTail === right.cmdTail && sameFingerprint(left.fingerprint, right.fingerprint);
 }
 
 /**
@@ -181,7 +198,8 @@ function restoreWithoutReplacing(from: string, to: string, guard?: () => void): 
 }
 
 function isHealthyShimProbe(probe: StableShimPathProbe, platform: NodeJS.Platform): boolean {
-  if (probe.prefix.length < 180 || !probe.prefix.includes(SHIM_MARKER) || !probe.prefix.includes("ensure")) return false;
+  if (probe.prefix.length < 180 || !probe.prefix.includes(SHIM_MARKER)) return false;
+  if (!probe.prefix.includes("ensure") && !(platform === "win32" && probe.cmdTail?.includes(" ensure >nul 2>nul"))) return false;
   const mode = probe.fingerprint.target?.mode ?? probe.fingerprint.mode;
   return platform === "win32" || (mode & 0o111) !== 0;
 }
@@ -190,9 +208,8 @@ function isCurrentUnixShimProbe(probe: StableShimPathProbe): boolean {
   return probe.prefix.includes(UNIX_SHIM_REVISION_MARKER);
 }
 
-/** A Windows wrapper is current when it carries its flavor's revision (CMD/PowerShell, or Git-Bash's Unix one). */
 function isCurrentWindowsShimProbe(probe: StableShimPathProbe): boolean {
-  return isCurrentWindowsShimText(probe.prefix);
+  return isCurrentWindowsShimText(probe.prefix, probe.cmdTail);
 }
 
 function isCurrentShimProbe(probe: StableShimPathProbe, platform: NodeJS.Platform): boolean {
@@ -208,19 +225,7 @@ function hasUsableBackingPath(file: ShimFileState): boolean {
     });
 }
 
-/**
- * True when a Codex binary lives inside a version manager's install tree.
- *
- * These trees are rewritten in place on upgrade, which destroys both the shim
- * and the sibling .opencodex-real backup it restores from (#2412). The tempting
- * repair — adopt the newly installed binary as a fresh original — is wrong
- * twice: it records a provenance that never happened, and the next upgrade wipes
- * it again, so the repair silently un-repairs on the version manager's schedule.
- *
- * Scope is the three managers named in the report. nvm/fnm/npm-prefix are
- * deliberately excluded: a false positive here refuses a restore that would
- * otherwise be correct.
- */
+/** True when a Codex binary lives inside a version manager's install tree. */
 export function isVersionManagerOwnedCodexPath(
   path: string,
   platform: NodeJS.Platform = process.platform,

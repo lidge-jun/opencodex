@@ -396,7 +396,6 @@ describe("Issue #9674: stale pending-teardown receipt deduplication and fail-clo
       [nPlain1, nPlain2, nGuessed, nHandover, nLinkFence, nLinkDigest],
       makeReceipt({ nonce: "ffffffffffffffffffffffffffffffff", endpointSource: "guessed" }),
     );
-    // A guessed current receipt must NOT supersede nPlain2; only nPlain1 is superseded by nPlain2.
     expect(selected.redundant).toEqual([{ nonce: nPlain1, keeperNonce: nPlain2 }]);
 
     const pruned = pruneRedundantStopReceipts(

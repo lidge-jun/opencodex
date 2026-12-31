@@ -32,7 +32,6 @@ const GUARD_ENV = "OCX_TEST_HOME_GUARD";
  * loads, so the true home is only knowable from this hand-off.
  */
 const REAL_HOME_ENV = "OCX_REAL_HOME";
-/** Set by `scripts/test.ts` to the developer's own Claude config directory before it sandboxes one. */
 const REAL_CLAUDE_CONFIG_DIR_ENV = "OCX_REAL_CLAUDE_CONFIG_DIR";
 
 /**
@@ -65,16 +64,6 @@ function canonicalize(path: string): string {
 const REAL_HOME = process.env[REAL_HOME_ENV]?.trim() || homedir();
 const PROTECTED_HOME = canonicalize(join(REAL_HOME, ".opencodex"));
 const PROTECTED_CODEX_HOME = canonicalize(join(REAL_HOME, ".codex"));
-/**
- * The developer's Claude config directory: the default `<real home>/.claude`, plus their own
- * `CLAUDE_CONFIG_DIR` when they set one. `scripts/test.ts` hands the original over as
- * `OCX_REAL_CLAUDE_CONFIG_DIR` because its child already starts with a sandboxed
- * `CLAUDE_CONFIG_DIR`; a bare run imports this module before the preload rewrites the
- * environment, so `CLAUDE_CONFIG_DIR` still holds the developer's value here.
- *
- * Claude agent sync prunes generated `agents/ocx-*.md`, and a bare `bun test` once did that
- * to a live directory: Bun's `os.homedir()` ignores a HOME rewritten after startup (#6775).
- */
 const REAL_CLAUDE_CONFIG_DIRS = [...new Set([
   join(REAL_HOME, ".claude"),
   process.env[REAL_CLAUDE_CONFIG_DIR_ENV]?.trim() || process.env.CLAUDE_CONFIG_DIR?.trim() || join(REAL_HOME, ".claude"),
@@ -110,43 +99,14 @@ export function protectedClaudeConfigDirsForTests(): readonly string[] {
   return PROTECTED_CLAUDE_TREES.map(tree => tree.path);
 }
 
-/**
- * The file names Bun's test runner discovers: `.test`, `_test`, `.spec` or `_spec` before a
- * JS/TS extension. Under `bun test`, `Bun.main` names the test file being evaluated, in the
- * main runner and in `--parallel` workers alike. Every production entrypoint — the CLI, the
- * service daemon, the compiled sidecar (`/$bunfs/...`), a release script — has a different name.
- */
 const BUN_TEST_FILE = /[._](?:test|spec)\.[cm]?[jt]sx?$/i;
 
-/**
- * Whether this process runs a Bun test file as its entry module.
- *
- * This exists for the run that never loads `tests/preload.ts`. Bun resolves `bunfig.toml` from
- * the CURRENT WORKING DIRECTORY, so `cd /tmp && bun test <repo>/tests/x.test.ts` skips the
- * preload: HOME stays real, OPENCODEX_HOME stays unset, and before this check the guard stayed
- * down, so an OAuth save landed in the developer's real `~/.opencodex/auth.json` (#7407).
- * Bun exposes no runner flag, and NODE_ENV=test is both settable by users and overridable by the
- * runner's caller, so the entry file's name is the one signal that production never carries.
- *
- * A file passed by explicit path under a non-test name (`bun test ./scratch.ts`) is not
- * recognised; every repository suite is a `*.test.ts`, the only name `tests/test-layout.test.ts` admits.
- *
- * The converse also holds: `bun run ./something.test.ts` arms, because nothing distinguishes it
- * from the runner. That is accepted. Requiring NODE_ENV=test as well would exempt every developer
- * whose shell exports another NODE_ENV (`bun test` keeps an existing value), reopening #7407;
- * the cost of the false positive is a refused real-home write from a script named like a test.
- */
 export function isBunTestFileProcess(): boolean {
   const main = (globalThis as { Bun?: { main?: unknown } }).Bun?.main;
   const entry = typeof main === "string" ? main : process.argv[1];
   return typeof entry === "string" && BUN_TEST_FILE.test(basename(entry));
 }
 
-/**
- * Armed when the preload (or a harness) set OCX_TEST_HOME_GUARD=1, or when this process runs a
- * Bun test file and nobody set the flag. An explicit OCX_TEST_HOME_GUARD=0 is how a test case
- * exercises the production branch of a guarded call, so it disarms even inside a test file.
- */
 export function isTestHomeGuardArmed(): boolean {
   const flag = process.env[GUARD_ENV];
   if (flag === "1") return true;
@@ -154,14 +114,9 @@ export function isTestHomeGuardArmed(): boolean {
   return isBunTestFileProcess();
 }
 
-/**
- * A test process that armed through its entry file publishes the flag, so the CLI and helper
- * processes it spawns — whose own entry is not a test file — inherit the arming instead of
- * writing the real home they also inherited. Runs at import, which in such a run happens before
- * any test body. A production process never matches, so it never reaches the assignment. Any value
- * but the explicit "0" opt-out is normalised, because an empty or stray value arms this process by
- * name but would leave a non-test child, which cannot match by name, disarmed.
- */
+// A test process that armed through its entry file publishes the flag, so the CLI and helper
+// processes it spawns — whose own entry is not a test file — inherit the arming instead of writing
+// the real home they also inherited.
 if (process.env[GUARD_ENV] !== "0" && process.env[GUARD_ENV] !== "1" && isBunTestFileProcess()) {
   process.env[GUARD_ENV] = "1";
 }
@@ -304,15 +259,7 @@ function isSameOrInsideIgnoringPlatformCase(root: string, candidate: string): bo
   return rel !== "" && !isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`);
 }
 
-/**
- * The trees a removal must never reach, and the reason each one is named.
- *
- * The writer guard above cannot help here. `rmSync` is plain `node:fs`: it calls no writer of
- * ours, so no assertion of ours runs, and by the time anything could observe the damage the
- * directory is already gone. On 2026-09-15 that is exactly what happened — a test resolved the
- * process-global config directory and removed it, taking every OAuth login, the Codex account
- * store, the service tokens and a 372MB usage ledger with it.
- */
+/** The trees a removal must never reach, and the reason each one is named. */
 const PROTECTED_TREES: ReadonlyArray<{ path: string; lexical: string; label: string }> = [
   { path: PROTECTED_HOME, lexical: resolve(join(REAL_HOME, ".opencodex")), label: "the real OpenCodex home" },
   { path: PROTECTED_CODEX_HOME, lexical: resolve(join(REAL_HOME, ".codex")), label: "the real Codex home" },
@@ -331,13 +278,6 @@ export function protectedRemovalTreesForTests(): readonly string[] {
   return [PROTECTED_REAL_HOME, ...PROTECTED_TREES.map(tree => tree.path)];
 }
 
-/**
- * Whether `child` sits strictly below `parent`, both already canonicalized.
- *
- * Containment is decided per path component, with case folded where the filesystem folds it.
- * A prefix test on the relative path called a direct child named `..backup` "outside", so the
- * removal guard let it through (#7853).
- */
 function isInside(parent: string, child: string): boolean {
   return !samePathIgnoringPlatformCase(parent, child) && isSameOrInsideIgnoringPlatformCase(parent, child);
 }
@@ -378,17 +318,8 @@ function checkoutRoots(): readonly string[] {
   return checkoutRootSpellings;
 }
 
-/**
- * Whether `candidate` is repository content of a checkout that itself lives inside `protectedPath`.
- *
- * A Codex-app worktree is a checkout under `~/.codex/worktrees/`, and forty suites keep their
- * fixture directory beside the test file. Refusing every path inside `~/.codex` refused those
- * suites' own cleanup, 863 failures in one run, although nothing there is Codex state. The lift
- * is deliberately narrow: it applies to one tree, only when a checkout spelling is strictly
- * inside that tree and the candidate is strictly inside that checkout. The checkout root itself,
- * its ancestors and every sibling stay refused, and a checkout that merely CONTAINS a protected
- * tree (one at `$HOME`, or the virtual root of a compiled build) never qualifies.
- */
+// The lift is deliberately narrow: it applies to one tree, only when a checkout spelling is strictly
+// inside that tree and the candidate is strictly inside that checkout.
 function isOwnCheckoutContent(protectedPath: string, candidate: string): boolean {
   return checkoutRoots().some(root => isInsidePreservingCase(protectedPath, root) && isInsidePreservingCase(root, candidate));
 }
@@ -442,17 +373,7 @@ export function protectedRemovalReason(target: string): string | null {
   return null;
 }
 
-/**
- * Throw before a removal that would reach a protected tree.
- *
- * Deliberately NOT gated on {@link isTestHomeGuardArmed}. `tests/preload.ts` is loaded from the
- * `bunfig.toml` Bun finds in the CURRENT WORKING DIRECTORY, so a run started outside the
- * repository leaves OPENCODEX_HOME unset and resolves the developer's real home. Such a run now
- * arms through its test-file entry, but a helper launched as a plain script does not, and the
- * incident was exactly this unsandboxed shape, so the refusal has to hold without arming.
- * Nothing in production calls this; the callers are test helpers, where the only cost of an
- * unconditional check is a path comparison.
- */
+/** Throw before a removal that would reach a protected tree. */
 export function assertRemovalOutsideProtectedTrees(target: string): void {
   const reason = protectedRemovalReason(target);
   if (reason === null) return;

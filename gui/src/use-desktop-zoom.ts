@@ -13,20 +13,6 @@ import {
   type ZoomAction,
 } from "./lib/desktop-zoom";
 
-/**
- * Owns the desktop window's page zoom: the remembered level, the keyboard and Ctrl + wheel
- * gestures, and the sidebar control. Inert outside the shell. The level is applied on mount as
- * well as on every change, so a restart or a page navigation never leaves the webview at a
- * level the dashboard does not know about.
- *
- * The shell may inject Tauri's own zoom polyfill, and the dashboard cannot know which shell
- * version is hosting it: the runtime serves the dashboard while the installed app is the shell,
- * and a declined takeover or a pending service restart leaves the two on different versions. The
- * polyfill listens on `window` in the bubble phase, so these listeners run in the capture phase
- * and stop the event. A dashboard that handles zoom is then the only writer under any shell, and
- * a dashboard that does not (an older runtime) never gets here, so the polyfill keeps working
- * there. Nothing has to be negotiated between the two.
- */
 export function useDesktopZoom(
   { managed }: { managed: boolean },
 ): { zoom: number; percent: number; canZoomIn: boolean; canZoomOut: boolean; step: (action: ZoomAction) => void } {

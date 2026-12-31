@@ -331,7 +331,6 @@ std::thread::park(); }`;
 import { runDesktopColdStart, productionDesktopColdStartDeps } from ${JSON.stringify(repoPath("src", "cli", "ensure-desktop-cold-start.ts"))};
 const evidence = await inspectDesktopRecovery(); const result = await runDesktopColdStart({ ...productionDesktopColdStartDeps(async () => ({ fixture: true })), desktopRecovery: async () => evidence, info: () => {} });
 console.log(JSON.stringify({ evidence, result }));`);
-  // The preload sandboxes HOME; rustup must still find the installed toolchain (#7884).
   const rustc = rustToolchainEnv("rustc");
   if (!rustc.bin) throw new Error(`no rustc available to build the native recovery fixture\ntoolchain: ${rustc.describe()}`);
   // Hosted runs killed rustc at 30s while other heads passed. Keep a bounded

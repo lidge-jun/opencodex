@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createKiroAdapter as createKiroAdapterProduction } from "../../../src/adapters/kiro";
+import { createKiroAdapter as createKiroAdapterProduction } from "../../../src/adapters/kiro/adapter";
 import { resetKiroThrottleStateForTests } from "../../../src/adapters/kiro-retry";
 import { clearDebugSetting, getDebugSettings, setDebugSettings } from "../../../src/lib/debug-settings";
 import { encodeMessage } from "../../../src/lib/eventstream-decoder";

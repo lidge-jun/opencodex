@@ -1,7 +1,3 @@
-// State-machine tests for per-message effort history (#6895), ported from rkb32's offline slice
-// (gist 69ee9faf767de6aae0369244aaa0d654, effort-history.test.js). Items are test shorthand
-// ({kind}) unless a case says otherwise; tests/responses/responses-effort-history-fixtures.test.ts drives
-// the same module with real adapter bodies and bridge output.
 import { createHash } from "node:crypto";
 import { test } from "bun:test";
 import assert from "node:assert/strict";
@@ -23,7 +19,6 @@ const developer = (text) => ({ kind: "developer", text });
 const cfg = { kind: "configuration_update", effort: "high" };
 const ON = { enabled: true, activated: true, compactionMarkerIdentified: true };
 
-// Turn 1 of a chat: new history, committed. Returns the transcript as the client now holds it.
 function startChat(store, { effort = "low", P = 100, opts = ON, text = "fix the bug" } = {}) {
   const req = { ...base, effort, parent: [], suffix: [user(text)] };
   const d = decide(store, req, opts);
@@ -34,7 +29,6 @@ function startChat(store, { effort = "low", P = 100, opts = ON, text = "fix the 
   return [user(text), ...out];
 }
 
-// One later turn on a matched chat: decide, then commit with a cache read at least P.
 function nextTurn(store, transcript, { effort = "low", suffix, cacheRead = 100, P = 100, reply = "r" }) {
   const d = decide(store, { ...base, effort, parent: transcript, suffix }, ON);
   assert.equal(d.action, "send", `expected send, got ${d.reason}`);
@@ -529,7 +523,6 @@ test("the matched decision returns the change-point insertion the adapter needs"
   const t = startChat(store, { effort: "low" });
   const d = decide(store, { ...base, effort: "high", parent: t, suffix: [user("next")] }, ON);
   assert.equal(d.insert.effort, "high");
-  // No leading tool results: the change point sits at the parent prefix itself.
   assert.equal(d.insert.at, t.length);
 });
 
@@ -704,7 +697,6 @@ test("second request on the same slot is off and deletes it; the older commit is
   assert.equal(res.reason, "pending-missing");
 });
 
-// Output whose canonical size is exactly n bytes (the commit's measure).
 const sized = (n) => {
   const overhead = Buffer.byteLength(JSON.stringify([{ kind: "assistant", text: "" }]));
   return [asst("x".repeat(n - overhead))];
@@ -758,11 +750,9 @@ test("cross-chat: chat B's identical first turn starts; chat A's retry is still 
 
 test("eviction by last use: the least recently used entry goes, not the first inserted", () => {
   const store = createStore();
-  // First inserted, but used most recently.
   const a = decide(store, { ...base, chatLineage: "chat-A", effort: "low", parent: [], suffix: [user("a")] }, { ...ON, now: 5000 });
   commit(store, a.pendingToken, { messageStop: true, cacheRead: 0, P: 100, outputItems: [asst("a")], generation: "g1" }, 5000);
   const oldestKey = [...store.entries.keys()][0];
-  // Second inserted, least recently used.
   const b = decide(store, { ...base, chatLineage: "chat-B", effort: "low", parent: [], suffix: [user("b")] }, { ...ON, now: 0 });
   commit(store, b.pendingToken, { messageStop: true, cacheRead: 0, P: 100, outputItems: [asst("b")], generation: "g1" }, 0);
   for (let i = 2; i < MAX_ENTRIES; i++) {
@@ -788,9 +778,6 @@ test("Claude 5.6 models are in scope and keep a change point instead of rewritin
 });
 
 test("Mythos: a model ID that merely contains mythos is treated as Mythos (fails closed)", () => {
-  // Real wire IDs seen in opencodex at d11f06711c: "claude-mythos-preview" (benchmarks data) and the
-  // family pattern (?:claude-)?mythos(?:-|$) (tests/clients/desktop-3p.test.ts L485).
-  // "claude-mythos-preview" is not one of the six in-scope models, so it is off before the Mythos rule.
   assert.equal(decide(createStore(), { ...base, scope: { ...scope, model: "claude-mythos-preview" }, effort: "low", parent: [], suffix: [user("fix")] }, ON).reason, "out-of-scope-model");
   for (const model of ["mythos-5-1", "claude-mythos-5-1"]) {
     const store = createStore();
@@ -811,7 +798,6 @@ test("generation: a change between admission and commit is refused even when the
   assert.equal(res.reason, "generation-changed");
 });
 
-// --- Review round 5 (2026-10-25) ---
 import { effectiveLimit } from "../../src/responses/effort-history";
 
 test("effective limit follows the section 6 derivation at each effort level (no explicit cap)", () => {
@@ -927,11 +913,9 @@ test("effort none or absent: off, never a change point", () => {
     const d = decide(store, { ...base, effort, parent: transcript, suffix: [user("next")] }, ON);
     assert.equal(d.reason, "no-effort-level");
   }
-  // Section 9: an off request that reaches the parent deletes it.
   assert.equal(store.entries.size, 0);
 });
 
-// Review round 12: crash, fail-open and scope fixes.
 test("malformed tokens and results never throw; they fail closed", () => {
   const store = createStore();
   for (const token of [undefined, null, 42, {}, "no-colon"]) {
@@ -1009,7 +993,6 @@ test("internal errors (deep nesting) fail closed instead of throwing", () => {
   assert.equal(d.action, "off");
 });
 
-// Review round 13.
 test("an orphan tool call (no output in the request) is off, never matched", () => {
   const store = createStore();
   const t = startChat(store, { effort: "low" });
@@ -1073,7 +1056,6 @@ test("round 14: WebSocket restart: a New frame on a non-empty parent with an emp
   assert.equal(d.reason, "no-history");
 });
 
-// Production adds the Anthropic message index each change point is sent at (#6895 seam).
 test("an effort change with no wire index for its effort message is off, and the parent is deleted", () => {
   const store = createStore();
   const transcript = startChat(store);
@@ -1096,8 +1078,6 @@ test("the same effort needs no wire index, and a committed change point keeps it
 });
 
 
-// Live Codex 0.167 traffic (2026-11-16): the first turn is [developer, developer, user(environment
-// context), user(prompt)] and the metadata spells the value in lowercase.
 test("Codex's lowercase history_initialization is the receipt value", () => {
   assert.equal(lineageFromMetadata(JSON.stringify({ history_initialization: "new" })), true);
   assert.equal(lineageFromMetadata(JSON.stringify({ history_initialization: "cold_resume" })), false);
@@ -1119,8 +1099,6 @@ test("a first turn with an assistant or tool item is never new, however many use
   assert.equal(store.pending.size, 0);
 });
 
-// #8787 review (PRRT_kwDOS-0Gi863yAtb, PRRT_kwDOS-0Gi863yHP1): a pending slot's own bytes count at
-// admission, and the slot keeps digests of the lineage, scope and thinking field, never the raw values.
 function storeBytes(store) {
   let total = 0;
   for (const e of store.entries.values()) total += e.bytes;
@@ -1148,8 +1126,6 @@ test("bounds: a pending admission larger than the store total is refused and not
   assert.ok(storeBytes(store) <= MAX_TOTAL_BYTES, `total ${storeBytes(store)}`);
 });
 
-// #8845 review (PRRT_kwDOS-0Gi864A9SR): the entry-count limit must not evict before the byte check
-// refuses, or a refused admission costs an unrelated chat its history.
 test("bounds: a refused oversized admission at the entry-count limit evicts no history", () => {
   const store = createStore();
   for (let i = 0; i < MAX_ENTRIES; i++) {

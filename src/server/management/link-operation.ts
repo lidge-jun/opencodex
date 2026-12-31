@@ -35,7 +35,7 @@ function residualKind(op: LinkOperation): "plant" | "enrollment" | undefined {
   return hasEffect(op, "plant", "intent") ? "plant" : "enrollment";
 }
 
-export interface OperationRequest { id: string; digest: string }
+interface OperationRequest { id: string; digest: string }
 
 export function journalPathFor(ctx: ManagementContext): string {
   return ctx.deps.linkOperationsPath?.() ?? operationsJournalPath();
@@ -116,7 +116,6 @@ export async function underAliasLock(ctx: ManagementContext, alias: string, requ
   try { return await withAliasLock(alias, { ...ctx.deps.linkAliasLock, signal: ctx.req.signal }, action); } catch (error) {
     if (error instanceof AliasLockError) {
       if (error.code === "link_alias_lock_busy") return fail("link_operation_in_progress", "Another enrollment or revoke of this alias is running; try again when it ends.", 409);
-      // The client went away while waiting: nothing ran, and nobody is left to read a longer answer.
       if (error.code === "link_alias_lock_aborted") return fail("link_operation_in_progress", "The request ended while it waited for this alias; nothing was changed.", 409);
       return fail("link_alias_lock_failed", "The alias lock could not be taken.", 500);
     }
@@ -161,7 +160,7 @@ export function journalOpenFailure(error: unknown): Response {
   return Response.json({ error: { code: "operation_journal_full", message }, bound: error.bound }, { status: 409, headers: { "cache-control": "no-store" } });
 }
 
-export function replayResponse(op: LinkOperation): Response {
+function replayResponse(op: LinkOperation): Response {
   if (op.state === "committed") {
     return Response.json(op.kind === "enroll" ? { linkId: op.reserved!.linkId, ...outcomeBody(op), ...(hasEffect(op, "plant", "done") ? { planted: true } : {}) }
       : { linkId: op.linkId, ...outcomeBody(op), ...(op.receipt ? { purged: true } : {}) }, { status: op.kind === "enroll" ? 202 : 200 });
@@ -176,11 +175,6 @@ export function replayResponse(op: LinkOperation): Response {
   }, { status: error.status, headers: { "cache-control": "no-store" } });
 }
 
-/**
- * A repeat: the same id with the same digest reads its outcome; another digest or kind is refused. An entry
- * still open here belongs to a process that died (this caller holds the alias lock), so it is recovered first.
- * null when there is no entry.
- */
 export async function replayOperation(ctx: ManagementContext, state: LinkRouteState, request: OperationRequest, kind: LinkOperation["kind"]): Promise<Response | null> {
   let op: LinkOperation | undefined;
   try { op = findOperation(readOperationsJournal(journalPathFor(ctx)), request.id); } catch {
@@ -261,7 +255,6 @@ export interface ForceTakeover {
    * drops the owner's live mark with the tunnel hold.
    */
   readonly journal: RevokeJournal;
-  /** Whether the force's removal reached the tunnel (its first intent). */
   readonly began: boolean;
   /** Drop the live mark and settle the owner unknown and unresolved: it is never credited with the force's removal. */
   settle(): void;
@@ -336,7 +329,7 @@ export function fenceRetirementOwnerForForce(ctx: ManagementContext, receipt: Li
  * The check and the write run in one journal section, so a concurrent resolve cannot leave a committed entry that
  * still carries resolvedAt (which the journal refuses to parse).
  */
-export function settleRevokeAfterRetirement(ctx: ManagementContext, operationId: string): void {
+function settleRevokeAfterRetirement(ctx: ManagementContext, operationId: string): void {
   updateJournalPinned(journalPathFor(ctx), nowOf(ctx), journal => {
     const current = findOperation(journal, operationId);
     // failed_clean too: a write failure right after the receipt claim can leave the owner recorded clean (#8416).
@@ -430,7 +423,6 @@ export interface EnrollJournal {
   intent(effect: EnrollEffect): void;
   done(effect: EnrollEffect): void;
   port(tunnelPort: number): void;
-  /** Record the outcome of the live response and add operationId and outcome to it. */
   finish(response: Response): Promise<Response>;
 }
 
@@ -459,7 +451,6 @@ export function recordFullChildResidual(ctx: ManagementContext, link: LinkRecord
   }
 }
 
-/** Write the open entry with its reserved identities; any write failure throws before an effect runs. */
 export function openEnrollJournal(ctx: ManagementContext, request: OperationRequest, alias: string, route: { explicitRoute?: ExplicitRoute; exclusive?: true }): EnrollJournal {
   const path = journalPathFor(ctx), reservedLinkId = newLinkId(), reservedKeyId = randomUUID();
   updateJournalPinned(path, nowOf(ctx), journal => {
@@ -531,7 +522,6 @@ export interface RevokeJournal {
    * the link must not be removed on evidence that a crash would lose.
    */
   done(effect: RevokeEffect, receipt?: { purged: true; linkId: string }): void;
-  /** Runs after the post-commit cleanup and before the retirement receipt is cleared; a throw keeps the receipt. */
   beforeReceiptCleared?(): void;
   /**
    * A resumed retirement (#8416): an earlier cleanup attempt may already have reached the Child, so a failed cleanup never
@@ -596,7 +586,6 @@ export function openRevokeJournal(ctx: ManagementContext, request: OperationRequ
   }
 }
 
-/** GET /api/link/operations[/{id}] and POST /api/link/operations/{id}/resolve (structure/remote-link.md, "Operation journal"). */
 export function handleLinkOperationRoutes(ctx: ManagementContext): Response | null {
   const { url, req } = ctx;
   const read = () => readOperationsJournal(journalPathFor(ctx));

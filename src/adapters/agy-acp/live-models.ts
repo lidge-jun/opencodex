@@ -1,5 +1,6 @@
 import { getConfigDir } from "../../config/paths";
 import type { OcxProviderConfig } from "../../types";
+import { createRawLinePump, writeJsonRpcFrame } from "../acp-core/turn-io";
 import { agyAcpNetworkEnv, agyAcpProbeEnv } from "./env";
 import { ACP_AUTH_REQUIRED, classifyFrame, initializeFrame, methodNotFoundFrame, permissionCancelledFrame, sessionNewFrame, setConfigOptionFrame } from "./acp";
 import { AGY_ACP_MIN_VERSION, probeAgyVersion, readAgyExecutable, resolveAgyBinary, type AgyVersionProbe } from "./binary";
@@ -9,11 +10,11 @@ import { agyCatalogSelection, launchForProfile } from "./profiles";
 import { runAgyCommand } from "./usage";
 
 type DiscoveredModel = { id: string; agyThoughtLevels: AgyThoughtLevels };
-export type AgyDiscoveryResult =
+type AgyDiscoveryResult =
   | { ok: true; models: DiscoveredModel[] }
   | { ok: false; reason: "provider" | "network" | "invalid_response"; error: string };
-export type AgyDiscoveryProviderEgress = Pick<OcxProviderConfig, "proxy" | "noProxy">;
-export interface AgyDiscoveryDeps {
+type AgyDiscoveryProviderEgress = Pick<OcxProviderConfig, "proxy" | "noProxy">;
+interface AgyDiscoveryDeps {
   resolveBinary?: () => string | undefined;
   probeVersion?: (binary: string, env: Record<string, string>, cwd: string) => Promise<AgyVersionProbe>;
   spawn?: AgyAcpSpawn;
@@ -45,180 +46,188 @@ export function catalogIds(options: unknown): string[] {
   return [...ids];
 }
 
-export const MAX_CATALOG_MODEL_PROBES = 64;
+const MAX_CATALOG_MODEL_PROBES = 64;
 type CatalogTimings = { stepMs: number; loopMs: number; outerMs: number; cleanupMs: number };
 // Reserve five seconds of the 60-second discovery cap for process-tree reaping.
 const defaultTimings: CatalogTimings = { stepMs: 10_000, loopMs: 45_000, outerMs: 55_000, cleanupMs: 2_000 };
 
+interface CatalogProbeCtx {
+  child: AgyAcpChild;
+  cwd: string;
+  timings: CatalogTimings;
+  expected: number;
+  sessionId: string;
+  ids: string[];
+  state?: AcpConfigOption[];
+  pendingId: string;
+  waitingUpdate: boolean;
+  sawFrame: boolean;
+  done: boolean;
+  finishing: boolean;
+  deleteSupported: boolean;
+  stepTimer?: ReturnType<typeof setTimeout>;
+  loopTimer?: ReturnType<typeof setTimeout>;
+  cleanupTimer?: ReturnType<typeof setTimeout>;
+  timer?: ReturnType<typeof setTimeout>;
+  nextIndex: number;
+  finalResult?: AgyDiscoveryResult;
+  confirmed: Map<string, AgyThoughtLevels>;
+  skipped: Set<string>;
+  resolve: (result: AgyDiscoveryResult) => void;
+}
+
+const INVALID_CATALOG_RESULT: AgyDiscoveryResult = {
+  ok: false, reason: "invalid_response", error: "Antigravity ACP returned an invalid model catalog.",
+};
+
+function settleCatalog(ctx: CatalogProbeCtx): void {
+  if (ctx.done) return;
+  ctx.done = true;
+  clearTimeout(ctx.timer); clearTimeout(ctx.stepTimer); clearTimeout(ctx.loopTimer); clearTimeout(ctx.cleanupTimer);
+  ctx.resolve(ctx.finalResult!);
+}
+
+function finishCatalog(ctx: CatalogProbeCtx, result: AgyDiscoveryResult): void {
+  if (ctx.done || ctx.finishing) return;
+  ctx.finishing = true;
+  ctx.finalResult = result;
+  clearTimeout(ctx.stepTimer); clearTimeout(ctx.loopTimer);
+  if (!ctx.sessionId || !ctx.deleteSupported) return settleCatalog(ctx);
+  ctx.cleanupTimer = setTimeout(() => settleCatalog(ctx), ctx.timings.cleanupMs);
+  writeJsonRpcFrame(ctx.child, { jsonrpc: "2.0", id: ++ctx.expected, method: "session/delete", params: { sessionId: ctx.sessionId } });
+}
+
+function snapshotCatalog(ctx: CatalogProbeCtx): AgyDiscoveryResult {
+  // Zero verified models stays a failure so a slow or broken CLI never replaces a good catalog with an empty one.
+  const models = ctx.ids.filter(id => ctx.confirmed.has(id)).map(id => ({ id, agyThoughtLevels: ctx.confirmed.get(id)! }));
+  return models.length ? { ok: true, models } : INVALID_CATALOG_RESULT;
+}
+
+function advanceCatalogProbe(ctx: CatalogProbeCtx, verified = false): void {
+  clearTimeout(ctx.stepTimer);
+  if (verified && ctx.pendingId && ctx.state) ctx.confirmed.set(ctx.pendingId, readThoughtLevels(ctx.state));
+  else if (ctx.pendingId) ctx.skipped.add(ctx.pendingId);
+  ctx.pendingId = "";
+  while (ctx.nextIndex < ctx.ids.length && ctx.confirmed.has(ctx.ids[ctx.nextIndex]!)) ctx.nextIndex++;
+  const next = ctx.ids[ctx.nextIndex++];
+  if (!next) return finishCatalog(ctx, snapshotCatalog(ctx));
+  const proof = ctx.state && proveModel(ctx.state, "initial", next);
+  if (!proof?.ok || !proof.target) return advanceCatalogProbe(ctx);
+  ctx.pendingId = next;
+  ctx.waitingUpdate = false;
+  ctx.stepTimer = setTimeout(() => advanceCatalogProbe(ctx), ctx.timings.stepMs);
+  writeJsonRpcFrame(ctx.child, setConfigOptionFrame(++ctx.expected, ctx.sessionId, proof.selector.id, proof.target.value));
+}
+
+function handleCatalogFrame(ctx: CatalogProbeCtx, raw: unknown): void {
+  ctx.sawFrame = true;
+  const frame = classifyFrame(raw);
+  if (frame.kind === "invalid") return finishCatalog(ctx, INVALID_CATALOG_RESULT);
+  if (ctx.finishing) {
+    if (frame.kind === "response" && frame.id === ctx.expected) settleCatalog(ctx);
+    return;
+  }
+  if (frame.kind === "notification") {
+    const p = frame.params as { sessionId?: unknown; update?: { sessionUpdate?: unknown; configOptions?: unknown } } | undefined;
+    if (frame.method === "session/update" && ctx.sessionId && p?.sessionId === ctx.sessionId && p.update?.sessionUpdate === "config_option_update") {
+      ctx.state = parseConfigOptions(p.update.configOptions);
+      if (!ctx.state) return finishCatalog(ctx, INVALID_CATALOG_RESULT);
+      if (ctx.waitingUpdate) {
+        if (proveModel(ctx.state, "selected", ctx.pendingId).ok) advanceCatalogProbe(ctx, true);
+        // Late update for a skipped model says nothing about the pending one; keep waiting within stepMs.
+        else if (![...ctx.skipped].some(id => proveModel(ctx.state!, "selected", id).ok)) advanceCatalogProbe(ctx);
+      }
+    }
+    return;
+  }
+  if (frame.kind === "request") {
+    writeJsonRpcFrame(ctx.child, frame.method === "session/request_permission" ? permissionCancelledFrame(frame.id) : methodNotFoundFrame(frame.id));
+    return;
+  }
+  if (frame.id !== ctx.expected) {
+    if (typeof frame.id === "number" && frame.id > 2 && frame.id < ctx.expected) return;
+    return finishCatalog(ctx, INVALID_CATALOG_RESULT);
+  }
+  if (frame.error) {
+    if (ctx.expected > 2) return advanceCatalogProbe(ctx);
+    return finishCatalog(ctx, {
+      ok: false, reason: "provider",
+      error: (frame.error.code === ACP_AUTH_REQUIRED || frame.error.signInRequired) ? "Sign in first with `agy acp --login`." : "Antigravity ACP refused model discovery.",
+    });
+  }
+  handleCatalogResult(ctx, frame.result);
+}
+
+function handleCatalogResult(ctx: CatalogProbeCtx, raw: unknown): void {
+  const result = raw as { protocolVersion?: unknown; configOptions?: unknown; sessionId?: unknown; agentCapabilities?: { sessionCapabilities?: { delete?: unknown } } } | null;
+  if (ctx.expected === 1) {
+    if (result?.protocolVersion !== 1) return finishCatalog(ctx, INVALID_CATALOG_RESULT);
+    if (result.agentCapabilities?.sessionCapabilities?.delete === false) ctx.deleteSupported = false;
+    writeJsonRpcFrame(ctx.child, sessionNewFrame(++ctx.expected, ctx.cwd));
+    return;
+  }
+  if (ctx.expected === 2) {
+    if (typeof result?.sessionId !== "string" || !result.sessionId) return finishCatalog(ctx, INVALID_CATALOG_RESULT);
+    ctx.sessionId = result.sessionId;
+    ctx.state = parseConfigOptions(result.configOptions);
+    const available = catalogIds(result.configOptions);
+    if (!ctx.state || !available.length) return finishCatalog(ctx, INVALID_CATALOG_RESULT);
+    const current = available.find(id => proveModel(ctx.state!, "selected", id).ok);
+    ctx.ids = available.slice(0, MAX_CATALOG_MODEL_PROBES);
+    if (current && !ctx.ids.includes(current)) ctx.ids[ctx.ids.length - 1] = current;
+    ctx.pendingId = current ?? "";
+    ctx.loopTimer = setTimeout(() => finishCatalog(ctx, snapshotCatalog(ctx)), ctx.timings.loopMs);
+    advanceCatalogProbe(ctx, true);
+    return;
+  }
+  if (result?.configOptions !== undefined) {
+    ctx.state = parseConfigOptions(result.configOptions);
+    if (!ctx.state) return finishCatalog(ctx, INVALID_CATALOG_RESULT);
+  }
+  if (!ctx.state || !proveModel(ctx.state, "selected", ctx.pendingId).ok) {
+    if (result?.configOptions !== undefined) return advanceCatalogProbe(ctx);
+    ctx.waitingUpdate = true;
+    return;
+  }
+  advanceCatalogProbe(ctx, true);
+}
+
 /** Publish only verified selections; failed or unfinished probes are omitted. */
 export function readAgyCatalog(child: AgyAcpChild, cwd: string, timings: CatalogTimings = defaultTimings): Promise<AgyDiscoveryResult> {
   return new Promise(resolve => {
-    let expected = 1;
-    let sessionId = "";
-    let ids: string[] = [];
-    let state: AcpConfigOption[] | undefined;
-    let pendingId = "";
-    let waitingUpdate = false;
-    let sawFrame = false;
-    let buffer = "";
-    let bytes = 0;
-    let done = false;
-    let finishing = false;
-    let deleteSupported = true;
-    let stepTimer: ReturnType<typeof setTimeout> | undefined;
-    let loopTimer: ReturnType<typeof setTimeout> | undefined;
-    let cleanupTimer: ReturnType<typeof setTimeout> | undefined;
-    let nextIndex = 0;
-    let finalResult: AgyDiscoveryResult | undefined;
-    const confirmed = new Map<string, AgyThoughtLevels>();
-
-    const send = (frame: object) => child.stdin?.write(JSON.stringify(frame) + "\n");
-    const settle = () => {
-      if (done) return;
-      done = true;
-      clearTimeout(timer); clearTimeout(stepTimer); clearTimeout(loopTimer); clearTimeout(cleanupTimer);
-      resolve(finalResult!);
+    const ctx: CatalogProbeCtx = {
+      child, cwd, timings, expected: 1, sessionId: "", ids: [], pendingId: "", waitingUpdate: false,
+      sawFrame: false, done: false, finishing: false, deleteSupported: true, nextIndex: 0,
+      confirmed: new Map(), skipped: new Set(), resolve,
     };
-    const finish = (result: AgyDiscoveryResult) => {
-      if (done || finishing) return;
-      finishing = true;
-      finalResult = result;
-      clearTimeout(stepTimer); clearTimeout(loopTimer);
-      if (!sessionId || !deleteSupported) return settle();
-      cleanupTimer = setTimeout(settle, timings.cleanupMs);
-      send({ jsonrpc: "2.0", id: ++expected, method: "session/delete", params: { sessionId } });
-    };
-    const invalid = () => finish({ ok: false, reason: "invalid_response", error: "Antigravity ACP returned an invalid model catalog." });
-    const timer = setTimeout(() => {
-      if (finishing) return settle();
-      finish({ ok: false, reason: "network", error: "Antigravity ACP model discovery timed out." });
-      settle();
+    const invalid = () => finishCatalog(ctx, INVALID_CATALOG_RESULT);
+    ctx.timer = setTimeout(() => {
+      if (ctx.finishing) return settleCatalog(ctx);
+      finishCatalog(ctx, { ok: false, reason: "network", error: "Antigravity ACP model discovery timed out." });
+      settleCatalog(ctx);
     }, timings.outerMs);
-    // Zero verified models stays a failure so a slow or broken CLI never replaces a good catalog with an empty one.
-    const snapshot = (): AgyDiscoveryResult => {
-      const models = ids.filter(id => confirmed.has(id)).map(id => ({ id, agyThoughtLevels: confirmed.get(id)! }));
-      return models.length ? { ok: true, models } : { ok: false, reason: "invalid_response", error: "Antigravity ACP returned an invalid model catalog." };
-    };
-    /** Models whose switch failed or timed out: a later update selecting one of them is a late answer. */
-    const skipped = new Set<string>();
-    const advance = (verified = false) => {
-      clearTimeout(stepTimer);
-      if (verified && pendingId && state) confirmed.set(pendingId, readThoughtLevels(state));
-      else if (pendingId) skipped.add(pendingId);
-      pendingId = "";
-      while (nextIndex < ids.length && confirmed.has(ids[nextIndex]!)) nextIndex++;
-      const next = ids[nextIndex++];
-      if (!next) return finish(snapshot());
-      const proof = state && proveModel(state, "initial", next);
-      if (!proof?.ok || !proof.target) return advance();
-      pendingId = next;
-      waitingUpdate = false;
-      stepTimer = setTimeout(() => advance(), timings.stepMs);
-      send(setConfigOptionFrame(++expected, sessionId, proof.selector.id, proof.target.value));
-    };
-    const onLine = (rawLine: string) => {
-      const line = rawLine.trim();
-      if (!line || done) return;
-      let raw: unknown;
-      try { raw = JSON.parse(line); } catch {
-        if (sawFrame || line.startsWith("{")) invalid();
-        return;
-      }
-      sawFrame = true;
-      try {
-        const frame = classifyFrame(raw);
-        if (frame.kind === "invalid") return invalid();
-        if (finishing) {
-          if (frame.kind === "response" && frame.id === expected) settle();
-          return;
-        }
-        if (frame.kind === "notification") {
-          const p = frame.params as { sessionId?: unknown; update?: { sessionUpdate?: unknown; configOptions?: unknown } } | undefined;
-          if (frame.method === "session/update" && sessionId && p?.sessionId === sessionId && p.update?.sessionUpdate === "config_option_update") {
-            state = parseConfigOptions(p.update.configOptions);
-            if (!state) return invalid();
-            if (waitingUpdate) {
-              if (proveModel(state, "selected", pendingId).ok) advance(true);
-              // A late update for a skipped model says nothing about the pending one: keep waiting,
-              // bounded by the step timer. Any other unproven selection skips the pending model.
-              else if (![...skipped].some(id => proveModel(state!, "selected", id).ok)) advance();
-            }
-          }
-          return;
-        }
-        if (frame.kind === "request") {
-          send(frame.method === "session/request_permission" ? permissionCancelledFrame(frame.id) : methodNotFoundFrame(frame.id));
-          return;
-        }
-        if (frame.id !== expected) { if (typeof frame.id === "number" && frame.id > 2 && frame.id < expected) return; return invalid(); }
-        if (frame.error) {
-          if (expected > 2) return advance();
-          return finish({
-            ok: false,
-            reason: "provider",
-            error: (frame.error.code === ACP_AUTH_REQUIRED || frame.error.signInRequired) ? "Sign in first with `agy acp --login`." : "Antigravity ACP refused model discovery.",
-          });
-        }
-        const result = frame.result as { protocolVersion?: unknown; configOptions?: unknown; sessionId?: unknown; agentCapabilities?: { sessionCapabilities?: { delete?: unknown } } } | null;
-        if (expected === 1) {
-          if (result?.protocolVersion !== 1) return invalid();
-          const capability = result.agentCapabilities?.sessionCapabilities?.delete;
-          if (capability === false) deleteSupported = false;
-          send(sessionNewFrame(++expected, cwd));
-          return;
-        }
-        if (expected === 2) {
-          if (typeof result?.sessionId !== "string" || !result.sessionId) return invalid();
-          sessionId = result.sessionId;
-          state = parseConfigOptions(result.configOptions);
-          const available = catalogIds(result.configOptions);
-          if (!state || !available.length) return invalid();
-          const current = available.find(id => proveModel(state!, "selected", id).ok);
-          ids = available.slice(0, MAX_CATALOG_MODEL_PROBES);
-          if (current && !ids.includes(current)) ids[ids.length - 1] = current;
-          pendingId = current ?? "";
-          loopTimer = setTimeout(() => finish(snapshot()), timings.loopMs);
-          advance(true);
-          return;
-        }
-        if (result?.configOptions !== undefined) {
-          state = parseConfigOptions(result.configOptions);
-          if (!state) return invalid();
-        }
-        if (!state || !proveModel(state, "selected", pendingId).ok) {
-          if (result?.configOptions !== undefined) return advance();
-          waitingUpdate = true;
-          return;
-        }
-        advance(true);
-      } catch { invalid(); }
-    };
-    const onEnd = () => {
-      if (finishing) return settle();
-      if (buffer) { const tail = buffer; buffer = ""; onLine(tail); }
-      finish(sawFrame
+
+    const pump = createRawLinePump({
+      maxLineBytes: 512 * 1024, maxTotalBytes: 512 * 1024,
+      isSettled: () => ctx.done,
+      onFrame: raw => handleCatalogFrame(ctx, raw),
+      onMalformedLine: invalid,
+      onLineLimit: invalid,
+      onTotalLimit: invalid,
+    });
+    child.once("error", () => finishCatalog(ctx, { ok: false, reason: "provider", error: "Failed to start `agy acp`." }));
+    child.once("close", () => {
+      if (ctx.finishing) return settleCatalog(ctx);
+      pump.flushTail();
+      finishCatalog(ctx, ctx.sawFrame
         ? { ok: false, reason: "invalid_response", error: "`agy acp` closed during model discovery." }
         : { ok: false, reason: "provider", error: "`agy acp` exited before answering." });
-    };
-
-    child.once("error", () => finish({ ok: false, reason: "provider", error: "Failed to start `agy acp`." }));
-    child.once("close", onEnd);
-    child.stderr?.resume();
-    child.stdin?.on("error", () => finish({ ok: false, reason: "provider", error: "`agy acp` closed stdin." }));
-    child.stdout?.setEncoding("utf8");
-    child.stdout?.on("data", (chunk: string) => {
-      if (done) return;
-      bytes += Buffer.byteLength(chunk);
-      if (bytes > 512 * 1024) return invalid();
-      buffer += chunk;
-      let end: number;
-      while (!done && (end = buffer.indexOf("\n")) >= 0) {
-        const line = buffer.slice(0, end);
-        buffer = buffer.slice(end + 1);
-        onLine(line);
-      }
     });
-    send(initializeFrame(1, "1"));
+    child.stderr?.resume();
+    child.stdin?.on("error", () => finishCatalog(ctx, { ok: false, reason: "provider", error: "`agy acp` closed stdin." }));
+    child.stdout?.setEncoding("utf8");
+    child.stdout?.on("data", (chunk: string) => pump.push(chunk));
+    writeJsonRpcFrame(child, initializeFrame(1, "1"));
   });
 }
 

@@ -1,19 +1,5 @@
-/**
- * Upstream call ids created through the native voice call-create path (`handleLive`).
- *
- * A sideband join names only a call id, and two kinds of call reach the same join routes. A call
- * this process created was negotiated under the account the Pool selected, and its join must stay
- * on that account (openai/codex #35830; thread affinity carries it). A call the client created
- * itself — ChatGPT voice handing a call to a Codex thread, or Codex Desktop when its renderer owns
- * the call — belongs to the caller's own ChatGPT login and arrives as a V3 `existingCall` join with
- * no create on this proxy. Membership here is what tells the two apart.
- *
- * Ids only: no account, credential, model, or caller is stored. Process-local and bounded, so a
- * restart, the TTL, or eviction past capacity turns a created call into an unknown one; a later
- * rejoin is then authenticated as the caller (see `resolveLiveRelay`).
- */
-export const NATIVE_LIVE_CALL_TTL_MS = 6 * 60 * 60_000;
-export const MAX_NATIVE_LIVE_CALLS = 1024;
+const NATIVE_LIVE_CALL_TTL_MS = 6 * 60 * 60_000;
+const MAX_NATIVE_LIVE_CALLS = 1024;
 const MAX_LOCATION_LENGTH = 4096;
 const MAX_CALL_ID_LENGTH = 128;
 const RTC_CALL_ID_RE = /^rtc_[A-Za-z0-9_-]+$/;
@@ -50,7 +36,6 @@ export class NativeLiveCalls {
     private readonly capacity: number = MAX_NATIVE_LIVE_CALLS,
   ) {}
 
-  /** Record the call a successful create's Location names; returns the id, or null when none. */
   record(location: string | null | undefined): string | null {
     const id = liveCallIdFromLocation(location);
     if (!id) return null;

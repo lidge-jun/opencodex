@@ -485,10 +485,6 @@ describe("Anthropic account pool strategy management API", () => {
     }
   });
   test("the inert marker describes strategy/threshold only, never enabled", async () => {
-    // `inert: true` used to read as "the whole DTO changes nothing". That stopped being true
-    // when reactive and proactive activation were split: `enabled: false` still refuses the
-    // pre-dispatch account preference, it just can no longer refuse 429 rotation. A dashboard
-    // reading `inert` as covering `enabled` would render a live control as decorative.
     const source = await Bun.file("src/oauth/pool-settings-capability.ts").text();
     const start = source.indexOf("autoSwitchThreshold: number | null;");
     // Anchored on the CURRENT literal. When this type read `inert: true;` and the field became
@@ -914,9 +910,6 @@ describe("unified pool-settings contract (#695 wp5c)", () => {
         const res = await fetch(new URL(`/api/pool/settings?provider=${provider}`, server.url));
         expect(res.status).toBe(200);
         const dto = await res.json() as Record<string, unknown>;
-        // Valid and absent routes keep the fixed key set; routesError appears only for malformed stored rules.
-        // An unsupported field is a declared null, not an absence,
-        // which is the whole difference between a consolidation and a fourth contract.
         expect(Object.keys(dto).sort()).toEqual([
           "accountCircuitStates", "autoSwitchThreshold", "cacheAffinity", "circuitState", "enabled", "enabledEffective",
           "inert", "kind", "maxConcurrentPerAccount", "nativeMessages", "provider", "quotaWindow", "routes", "stickyLimit",
@@ -929,7 +922,6 @@ describe("unified pool-settings contract (#695 wp5c)", () => {
         if (kind !== "anthropic") expect(dto.quotaWindow).toBeNull();
         if (kind !== "api-key") expect(dto.cacheAffinity).toBeNull();
       }
-      // Unknown providers have no pool and are refused rather than answered with nulls.
       expect((await fetch(new URL("/api/pool/settings?provider=unknown-provider", server.url))).status).toBe(400);
     } finally {
       await server.stop(true);
@@ -941,7 +933,6 @@ describe("unified pool-settings contract (#695 wp5c)", () => {
       (await (await fetch(new URL(`/api/pool/settings?provider=${provider}`, server.url))).json() as Record<string, unknown>).inert;
     let server = startServer(0);
     try {
-      // Kernel defaults to active: generic strategies run immediately unless pool.kernel is explicitly false.
       expect(await read(server, "google-antigravity")).toBe(false);
       expect(await read(server, "openai")).toBe(false);
       expect(await read(server, "anthropic")).toBe(false);
@@ -964,7 +955,6 @@ describe("unified pool-settings contract (#695 wp5c)", () => {
     saveConfig(config);
     server = startServer(0);
     try {
-      // Explicit false disables generic pool strategies and reports inert: true on reads and writes.
       expect(await read(server, "google-antigravity")).toBe(true);
       const put = await fetch(new URL("/api/pool/settings", server.url), { method: "PUT", headers: { "content-type": "application/json" },
         body: JSON.stringify({ provider: "google-antigravity", strategy: "round-robin" }) });
@@ -982,8 +972,6 @@ describe("unified pool-settings contract (#695 wp5c)", () => {
     const server = startServer(0);
     try {
       const dto = await (await fetch(new URL("/api/pool/settings?provider=google-antigravity", server.url))).json() as Record<string, unknown>;
-      // The defect this field closes: `enabled: null` means "nothing stored here", which alone
-      // cannot distinguish a disabled pool from one inheriting a global true.
       expect(dto.enabled).toBeNull();
       expect(dto.enabledEffective).toBe(true);
     } finally {
@@ -1029,8 +1017,6 @@ describe("unified pool-settings contract (#695 wp5c)", () => {
         });
         return { status: res.status, body: await res.json() as Record<string, unknown> };
       };
-      // Consolidating the contract does not consolidate the persistence: each kind still lands
-      // in its own place.
       expect((await put({ provider: "openai", strategy: "round-robin", stickyLimit: 5 })).body).toMatchObject({ strategy: "round-robin", stickyLimit: 5 });
       expect((await put({ provider: "anthropic", strategy: "fill-first", quotaWindow: "weekly" })).body).toMatchObject({ strategy: "fill-first", quotaWindow: "weekly" });
       expect((await put({ provider: "google-antigravity", strategy: "round-robin", enabled: true })).body).toMatchObject({ strategy: "round-robin", enabled: true, enabledEffective: true });

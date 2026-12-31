@@ -4,24 +4,9 @@ import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, r
 import { gunzipSync, gzipSync } from "node:zlib";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  attachSessionTurnResponse,
-  captureSessionTurn,
-  clearCapturedSessions,
-  computeCacheCutoff,
-  computePrefixDivergence,
-  deleteCapturedSession,
-  finalizeSessionTurn,
-  getCapturedSessionDetail,
-  getCapturedSessionTurn,
-  getSessionInspectorSettingsState,
-  isSessionInspectorEnabled,
-  listCapturedSessions,
-  parsePromptPayload,
-  placeTurnInTree,
-  resetSessionInspectorForTests,
-  updateSessionInspectorSettings,
-} from "../../src/session-inspector";
+import { attachSessionTurnResponse, captureSessionTurn, clearCapturedSessions, deleteCapturedSession, finalizeSessionTurn, getCapturedSessionDetail, getCapturedSessionTurn, getSessionInspectorSettingsState, isSessionInspectorEnabled, listCapturedSessions, resetSessionInspectorForTests, updateSessionInspectorSettings } from "../../src/session-inspector/store";
+import { computeCacheCutoff, computePrefixDivergence, placeTurnInTree } from "../../src/session-inspector/analyzer";
+import { parsePromptPayload } from "../../src/session-inspector/parser";
 import {
   getSessionInspectorMemoryUsageForTests,
   setSessionInspectorDirHardenerForTests,
@@ -124,7 +109,6 @@ describe("Session Inspector parser", () => {
     const parsed = parsePromptPayload(body, { wireFormatHint: "anthropic" });
     expect(parsed.wireFormat).toBe("anthropic");
     expect(parsed.automaticCacheControl).toEqual({ type: "ephemeral", ttl: "5m" });
-    // Exact order: tools (0) -> system (1) -> user (2) -> thinking (3) -> tool-call (4) -> tool-result (5)
     expect(parsed.blocks.map(b => b.kind)).toEqual([
       "tool-definitions",
       "system",
@@ -141,7 +125,6 @@ describe("Session Inspector parser", () => {
       "Environment",
       "<agents_md>",
     ]);
-    // Tool result resolves its tool name from the prior tool_use block!
     expect(parsed.blocks[5]!.toolName).toBe("read_file");
     expect(parsed.blocks[5]!.label).toBe("Tool Result: read_file");
     expect(parsed.breakpointBlockIndices).toEqual([0, 1, 5]);
@@ -181,7 +164,6 @@ describe("Session Inspector divergence, cache cutoff, and tree placement", () =>
       messages: [{ role: "user", content: [{ type: "text", text: "Hi", cache_control: { type: "ephemeral" } }] }],
     }, { wireFormatHint: "anthropic" });
 
-    // Turn 2 moves cache_control from message 0 to message 2 (normal Anthropic caching!)
     const turn2 = parsePromptPayload({
       model: "claude-sonnet-4-6",
       tools: [{ name: "read", description: "Read file" }],
@@ -199,7 +181,6 @@ describe("Session Inspector divergence, cache cutoff, and tree placement", () =>
     );
     expect(div2.status).toBe("append-only");
 
-    // Turn 3 mutates a tool definition -> must flag tools-changed with exact tool name!
     const turn3 = parsePromptPayload({
       model: "claude-sonnet-4-6",
       tools: [{ name: "read", description: "Read file (updated description)" }],
@@ -335,7 +316,6 @@ describe("Session Inspector store, persistence, redaction, and management API", 
     expect(detail?.selectedTurn?.blocks[1]?.text).not.toContain("testfixture12345678901234567890");
     expect(getCapturedSessionTurn("conv-alpha", "req-1")?.status).toBe(200);
 
-    // Verify management GET/DELETE/POST routes
     const listRes = await handleSessionInspectorRoutes(makeCtx("GET", "/api/session-inspector/sessions"));
     expect(listRes?.status).toBe(200);
     const listJson = await listRes!.json() as { sessions: unknown[] };
@@ -357,7 +337,6 @@ describe("Session Inspector store, persistence, redaction, and management API", 
   test("captures final model response (thinking, assistant text, tool calls) across SSE and JSON protocols", async () => {
     updateSessionInspectorSettings({ enabled: true, persistToDisk: true });
 
-    // 1. OpenAI Responses SSE (streaming final turn with reasoning + tool call + assistant answer)
     const logCtx: SessionInspectorLogContext = {
       provider: "openai",
       model: "gpt-5.4",
@@ -404,7 +383,6 @@ describe("Session Inspector store, persistence, redaction, and management API", 
     expect(detail?.selectedTurn?.responseBlocks?.[2]?.kind).toBe("assistant");
     expect(detail?.selectedTurn?.responseBlocks?.[2]?.text).toContain("Ping succeeded in 12ms.");
 
-    // 2. Anthropic SSE accumulator (thinking + tool_use + text)
     const antAcc = new SseResponseAccumulator("anthropic");
     antAcc.push(`data: ${JSON.stringify({ type: "content_block_start", index: 0, content_block: { type: "thinking", thinking: "" } })}\n\n`);
     antAcc.push(`data: ${JSON.stringify({ type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking: "Step 1" } })}\n\n`);
@@ -417,7 +395,6 @@ describe("Session Inspector store, persistence, redaction, and management API", 
     expect(antBlocks[1]?.toolName).toBe("read_file");
     expect(antBlocks[2]?.text).toBe("Done.");
 
-    // 3. OpenAI Chat JSON extractor
     const chatBlocks = parseResponseJsonToBlocks({
       choices: [{
         message: {
@@ -527,7 +504,6 @@ describe("Session Inspector store, persistence, redaction, and management API", 
     expect(turn1?.blocks[1]?.text).toBe(bigSystem);
     expect(turn1?.blocks[1]?.headings?.length).toBeGreaterThanOrEqual(3);
     expect(turn1?.blocks[1]?.headings?.[0]?.id).toBe(`${turn1?.blocks[1]?.id}-h-0`);
-    // Older turns drop rawBodyJson while keeping full structured blocks; latest 3 turns keep rawBodyJson.
     expect(turn1?.rawBodyJson).toBeUndefined();
     expect(turn10?.rawBodyJson).toBeDefined();
     expect(turn10?.blocks[1]?.text).toBe(bigSystem);
@@ -592,7 +568,6 @@ describe("Session Inspector store, persistence, redaction, and management API", 
     const turn5 = getCapturedSessionTurn("legacy-conv-1", "legacy-turn-5");
     expect(turn5?.inFlight).toBe(false);
     expect(turn5?.blocks[1]?.text).toBe("Legacy user message");
-    // Turn 1 rawBodyJson trimmed on migration, turn 5 preserved
     expect(getCapturedSessionTurn("legacy-conv-1", "legacy-turn-1")?.rawBodyJson).toBeUndefined();
     expect(turn5?.rawBodyJson).toBeDefined();
   });
@@ -634,7 +609,6 @@ describe("Session Inspector store, persistence, redaction, and management API", 
       "user-agent": "claude-cli/2.1.335 (external, claude-desktop)",
     };
 
-    // Turn 1: full thread creation (with billing header + real system + tools + user message)
     const logCtx1: SessionInspectorLogContext = {
       provider: "anthropic-native",
       model: "claude-opus-5-5",
@@ -679,7 +653,6 @@ describe("Session Inspector store, persistence, redaction, and management API", 
     );
     await resp1.text();
 
-    // Turn 2: headerless delta continuation (NO conversationId, NO tools, ONLY new cch billing header + tool_result + user reminder)
     const logCtx2: SessionInspectorLogContext = {
       provider: "anthropic-native",
       model: "claude-opus-5-5",
@@ -717,12 +690,10 @@ describe("Session Inspector store, persistence, redaction, and management API", 
     expect(turn2).toBeDefined();
     expect(turn2!.continuation?.mode).toBe("anthropic-thread");
     expect(turn2!.continuation?.previousResponseId).toBe("msg_cc_turn1");
-    // Must stay on main trunk with append-only (NO false system-changed / tools-changed break!)
     expect(turn2!.divergence.status).toBe("append-only");
     expect(turn2!.tree.branchId).toBe("main");
     expect(turn2!.tree.branchDepth).toBe(0);
 
-    // Full reconstructed wire order: tools -> Billing Header -> System #1 -> System #2 -> User -> Thinking -> Tool Call -> Tool Result -> User
     expect(turn2!.blocks.map(b => b.kind)).toEqual([
       "tool-definitions",
       "system",
@@ -741,7 +712,6 @@ describe("Session Inspector store, persistence, redaction, and management API", 
     expect(turn2!.blocks[2]!.label).toBe("System #1");
     expect(turn2!.blocks[2]!.inheritedFromThread).toBe(true);
     expect(turn2!.blocks[3]!.label).toBe("System #2");
-    // Tool result resolves real tool name from Turn 1's captured responseBlocks!
     expect(turn2!.blocks[7]!.toolName).toBe("mcp__ptc__run_code");
     expect(turn2!.blocks[7]!.label).toBe("Tool Result: mcp__ptc__run_code");
     expect(turn2!.blocks[7]!.inheritedFromThread).toBeUndefined();
@@ -750,7 +720,6 @@ describe("Session Inspector store, persistence, redaction, and management API", 
   test("reconstructs OpenAI Responses previous_response_id continuations and repairs legacy delta sessions on load", async () => {
     updateSessionInspectorSettings({ enabled: true, persistToDisk: true });
 
-    // OpenAI Responses previous_response_id test
     const ctx1: SessionInspectorLogContext = { provider: "openai", model: "gpt-5.4", client: "codex" };
     recordSessionInspectorPayload(ctx1, {
       wireFormatHint: "openai-responses",
@@ -786,7 +755,6 @@ describe("Session Inspector store, persistence, redaction, and management API", 
     const detail = getCapturedSessionDetail(list[0]!.id);
     expect(detail?.turns.length).toBe(2);
     expect(detail?.selectedTurn?.continuation?.mode).toBe("openai-previous-response");
-    // Responses chains input/output items. Top-level instructions and tools belong to that request.
     expect(detail?.selectedTurn?.blocks.map(b => b.kind)).toEqual(["user", "assistant", "user"]);
     expect(detail?.selectedTurn?.divergence.reason).toBe("system-changed");
 
@@ -988,7 +956,6 @@ describe("Session Inspector store, persistence, redaction, and management API", 
     expect(parentDetail?.selectedTurn?.blocks[0]?.label).toBe("Additional Tools (1)");
     expect(parentDetail?.selectedTurn?.divergence.status).toBe("append-only");
 
-    // Exceed maxTurnsPerSession (10) and verify turnNumber stays strictly monotonic (#11, #12, #13 — never stuck!)
     for (let i = 3; i <= 13; i++) {
       captureSessionTurn({
         requestId: `codex-p${i}`,

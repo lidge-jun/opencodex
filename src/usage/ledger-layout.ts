@@ -1,19 +1,4 @@
-/**
- * Where the pieces of a split usage ledger are.
- *
- * The newest rows are always in `usage.jsonl`. Older ones may be in `usage-segments/`, as a renamed
- * plain file that waits for compression (`.pending.jsonl`) or as compressed parts (`.jsonl.zst`).
- * File names alone say which range of the ledger each file covers and which ledger it belongs to, so
- * no list has to be trusted. The manifest adds the one thing the names cannot show: that the first or the
- * last piece is gone. It carries a checksum, because parts before its start count as dropped and are
- * deleted. A lost or damaged manifest only loses that check. While a pending file exists it is the
- * original for its whole range, and parts inside that range are ignored.
- *
- * A renamed file is followed by `USAGE_LEDGER_GAP_BYTES` that belong to it. An append that had already
- * opened the file when it was renamed still lands there. Such late rows sit before rows an index may
- * already have passed, so their number is part of the ledger identity: it changes, and every index is
- * rebuilt once instead of missing them.
- */
+/** Where the pieces of a split usage ledger are. */
 import { createHash } from "node:crypto";
 import { closeSync, fstatSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -103,10 +88,7 @@ export interface LedgerManifest {
   restored?: RestoredHead;
 }
 
-/**
- * Recognizes the restored file by its size and first bytes. Those are the oldest rows, which the
- * usage.jsonl it replaces does not have. A file id would not survive a copy of the home.
- */
+/** Recognizes the restored file by its size and first bytes. */
 export interface RestoredHead {
   bytes: number;
   headSha256: string;
@@ -194,10 +176,8 @@ export function openLedgerPiece(piece: LedgerPiece, original: LedgerIdentity, fd
   throw new UsageLedgerIncompleteError(`${piece.path} ${wrong}`);
 }
 
-/**
- * Whether usage.jsonl looks like a restored file: it starts with the rows of the oldest piece and is long
- * enough for the rows of all of them. A range can end with a gap, which no restored file holds.
- */
+// Whether usage.jsonl looks like a restored file: it starts with the rows of the oldest piece and is long
+// enough for the rows of all of them.
 function holdsPieces(ledgerPath: string, pieces: readonly LedgerPiece[], original: LedgerIdentity): boolean {
   const piece = pieces[0];
   if (!piece) return false;
@@ -261,10 +241,7 @@ export function lateLedgerBytes(end: number, nextStart: number): number {
   return Math.max(0, end - (nextStart - USAGE_LEDGER_GAP_BYTES));
 }
 
-/**
- * The pieces before `usage.jsonl`, or null when the ledger is that one file. `allowOverflow` is for the
- * restore, which reads whole files and not offsets.
- */
+/** The pieces before `usage.jsonl`, or null when the ledger is that one file. */
 export function readLedgerLayout(ledgerPath: string, { allowOverflow = false }: { allowOverflow?: boolean } = {}): LedgerLayout | null {
   const dir = usageSegmentsDir(ledgerPath);
   let listing: string[];

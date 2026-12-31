@@ -1,20 +1,3 @@
-/**
- * Opt-in length guidance for Claude Code's `/compact` on translated routes (#9691).
- *
- * Claude Code asks the model for a nine-section handoff summary in the last user message of a
- * compact request. Routed to a non-Claude model that request carries no length target, and a
- * long session can produce a summary that takes many minutes to generate. With
- * `claudeCode.compactGuidance: true` a translated compact request gets one short paragraph that
- * asks for a concise summary and defers to any length or detail the user gave with
- * `/compact <instructions>`. Nothing is truncated, and native Anthropic passthrough never sees it.
- *
- * Recognition is structural: the whole final user text must open with Claude Code's text-only
- * compact preamble, list all nine numbered summary sections in order, and close with its tool
- * reminder. A prompt that only quotes part of the template is left alone. A verbatim copy of the
- * complete template sent as the final user message cannot be told apart from a real compact and
- * is treated as one.
- */
-
 import type { OcxClaudeCodeConfig } from "../types";
 
 type Rec = Record<string, unknown>;
@@ -37,7 +20,7 @@ const COMPACT_CLOSING = "REMINDER: Do NOT call any tools.";
 const USER_INSTRUCTIONS_LABEL = "\nAdditional Instructions:";
 
 /** The paragraph added to a recognized compact prompt; fixed text with no conversation content. */
-export const CLAUDE_COMPACT_GUIDANCE = "Summary length: keep the whole summary concise, about 3,000 to 5,000 tokens."
+const CLAUDE_COMPACT_GUIDANCE = "Summary length: keep the whole summary concise, about 3,000 to 5,000 tokens."
   + " Use short bullet points. Keep file paths, identifiers, commands, error messages and the user's explicit"
   + " instructions exact, but summarize long tool output and code instead of copying it, and leave out"
   + " superseded attempts. Never drop pending tasks, the current work or the next step to save space."
@@ -63,11 +46,6 @@ function guidanceInsertAt(text: string): number | undefined {
   return labelLine ? user + 1 : closing + 1;
 }
 
-/** True when `text` is a complete Claude Code compact prompt. */
-export function isClaudeCodeCompactPrompt(text: string): boolean {
-  return guidanceInsertAt(text) !== undefined;
-}
-
 function withGuidance(text: string): string | undefined {
   const at = guidanceInsertAt(text);
   if (at === undefined) return undefined;
@@ -88,4 +66,3 @@ export function claudeCompactGuidanceText(
   return isRec(block) && block.type === "text" && typeof block.text === "string"
     ? withGuidance(block.text) : undefined;
 }
-

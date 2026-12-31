@@ -1,10 +1,4 @@
-/**
- * Pure JSON-RPC JSONL framing and event mapping for `codex app-server` over stdio.
- *
- * Official `codex app-server` JSONL messages omit `"jsonrpc": "2.0"` on the wire (while also
- * tolerating standard JSON-RPC 2.0 envelopes), so framing accepts both omitted `jsonrpc` and
- * `"2.0"`, and matches request IDs strictly by type + value (`2` !== `"2"`).
- */
+/** Pure JSON-RPC JSONL framing and event mapping for `codex app-server` over stdio. */
 import type { AdapterEvent, OcxUsage } from "../../types";
 
 /** Hard ceiling on a single buffered stdout line (8 MiB). */
@@ -27,7 +21,7 @@ export interface RpcErrorObject {
   data?: unknown;
 }
 
-export type ClassifiedRpcFrame =
+type ClassifiedRpcFrame =
   | { kind: "response"; id: RpcId; result?: unknown; error?: RpcErrorObject }
   | { kind: "request"; id: RpcId; method: string; params: unknown }
   | { kind: "notification"; method: string; params: unknown }
@@ -101,10 +95,7 @@ export function modelListRequest(id: RpcId, cursor?: string): Record<string, unk
   return { id, method: "model/list", params: { includeHidden: true, ...(cursor ? { cursor } : {}) } };
 }
 
-/**
- * One `model/list` page whose every row names a model and whose cursor is usable, or `undefined`. A
- * page that fails this cannot show that a model is absent.
- */
+/** One `model/list` page whose every row names a model and whose cursor is usable, or `undefined`. */
 export function parseModelListPage(result: unknown): { nextCursor?: string } | undefined {
   if (!isRecord(result) || !Array.isArray(result.data)) return undefined;
   const named = (value: unknown): boolean => typeof value === "string" && value.length > 0;
@@ -113,10 +104,7 @@ export function parseModelListPage(result: unknown): { nextCursor?: string } | u
   return named(result.nextCursor) ? { nextCursor: result.nextCursor as string } : undefined;
 }
 
-/**
- * Input modalities one `model/list` page declares for a model, or `undefined` when the page has no
- * such entry. An entry that declares none is listed and accepts no media.
- */
+/** Input modalities one `model/list` page declares for a model, or `undefined` when the page has no such entry. */
 export function extractModelInputModalities(modelListResult: unknown, modelId: string): string[] | undefined {
   if (!isRecord(modelListResult) || !Array.isArray(modelListResult.data)) return undefined;
   const entry = modelListResult.data.find(row => isRecord(row)
@@ -130,12 +118,6 @@ export function extractModelInputModalities(modelListResult: unknown, modelId: s
 /**
  * Base lockdown config overrides passed to `thread/start` (and matching launch `-c` flags) so a
  * headless proxy turn exposes zero local shell/exec/image/agent/web/plugin tools.
- *
- * Note: `mcp_servers` is intentionally NOT set to `{}` here because an empty table fails to clear
- * `[mcp_servers.<name>]` entries from `config.toml` and cancels per-server `enabled: false`
- * overrides. Instead, `threadStartRequest` disables each server discovered via `config/read`
- * explicitly (`mcp_servers[name] = { enabled: false }`) and disables every skill discovered via
- * `skills/list` explicitly (`skills.config = [{ path, enabled: false }]`).
  */
 export const CODEX_APP_SERVER_LOCKDOWN_CONFIG: Readonly<Record<string, unknown>> = {
   web_search: "disabled",
@@ -344,10 +326,7 @@ export function mapNotificationToAdapterEvent(
   return undefined;
 }
 
-/**
- * The full text of a completed assistant message, for a server that sent no deltas for it.
- * Commentary is progress text and never stands in for the answer.
- */
+/** The full text of a completed assistant message, for a server that sent no deltas for it. */
 export function parseCompletedAgentMessage(
   params: unknown,
   threadId: string,

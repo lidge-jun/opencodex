@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Transform } from "node:stream";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
-import { prepareOrcaHelper } from "../../src/clients/orca/helper";
+import { prepareOrcaHelper } from "../../src/clients/orca/launcher-build";
 import { desktopEnvironment, orcaLauncher } from "../../src/clients/orca/launcher";
 import { codexCapacity, projectUsage, rpcLines, usageReader } from "../../src/clients/orca/protocol";
 import { orcaClient, routeArgs, routeMode } from "../../src/clients/orca/route";

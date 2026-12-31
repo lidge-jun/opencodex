@@ -1,5 +1,5 @@
 import { useRef } from "react";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { clampNumberDraft } from "../clamp-draft";
 import type { AccountPoolStrategy } from "../account-pool-strategy";
 import { NumberStepper } from "./NumberStepper";
@@ -34,7 +34,7 @@ const AUTO_SWITCH_DESCRIPTION_KEYS = {
   },
 } as const;
 
-export interface CodexAutoSwitchSettingProps {
+interface CodexAutoSwitchSettingProps {
   threshold: number;
   draft: string;
   strategy?: AccountPoolStrategy;

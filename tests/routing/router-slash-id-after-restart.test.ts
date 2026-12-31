@@ -9,7 +9,7 @@ import { getConfigPath, loadConfig } from "../../src/config";
 import { coldRosterIds, knownModelIdsForProvider, routeModel } from "../../src/router";
 import { parseSyntheticRowId } from "../../src/server/fast-row";
 import { PROVIDER_REGISTRY } from "../../src/providers/registry";
-import { fetchAllModels } from "../../src/server/management/shared";
+import { fetchAllModels } from "../../src/server/management/model-discovery";
 import type { OcxConfig, OcxProviderConfig } from "../../src/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
@@ -174,7 +174,6 @@ describe("remembered ids are only a last resort for decoding", () => {
       const route = routeModel(next, `${PROVIDER}/${ENCODED}`);
       return [route.provider.baseUrl, route.provider.apiKey, route.modelId];
     };
-    // The new key may not offer this model, and then the provider refuses the request.
     expect(sent()).toEqual([URL_A, "fixture-key-2", NEW_ID]);
     expect(routed(next, "never-listed")).toBe("never-listed");
     live(ENCODED);

@@ -7,7 +7,6 @@ import {
   isCyberPolicyCode,
   isTerminalRefusalCode,
   recognizedUpstreamError,
-  responsesCompletionError,
 } from "../lib/errors";
 import { redactSecretString } from "../lib/redact";
 import { isTranslatorBudgetExceededError } from "../lib/translator-budget";
@@ -68,10 +67,6 @@ import {
   createTerminalStatusTracker,
 } from "./relay-sse-policy";
 export {
-  terminalStatusFromSsePayload,
-  isFirstOutputSsePayload,
-  firstOutputFromParsed,
-  terminalStatusFromParsed,
   createTerminalStatusTracker,
 } from "./relay-sse-policy";
 
@@ -117,7 +112,7 @@ const FAILED_TAIL_FALLBACK_PAYLOAD = JSON.stringify({
   },
 });
 
-export type InspectionCounters = {
+type InspectionCounters = {
   frameBufferHighWaterBytes: number;
   completedItemsMaxCount: number;
   frameCapOverflows: number;
@@ -211,16 +206,7 @@ export function failedTailFrame(encoder: TextEncoder, err: unknown, maskCredenti
   return encoder.encode(`\n\nevent: response.failed\ndata: ${payload}\n\n${DONE_SSE_FRAME_TEXT}`);
 }
 
-/**
- * Close a turn the upstream ended without a Responses terminal.
- *
- * `refusalCode` carries the upstream's own verdict when it gave one. Codex
- * classifies this terminal by `error.code` alone and retries everything outside
- * its fatal set (codex-rs/codex-api/src/sse/responses.rs:423-450), so stamping
- * `upstream_server_error` on a refusal delivered it as a retryable disconnect
- * and drove the reconnect loop in #5176. Without a refusal code the terminal
- * carries only recognized client-refusal/rate-limit/overload classes; unknown codes stay generic.
- */
+/** Close a turn the upstream ended without a Responses terminal. */
 export function upstreamErrorTailFrame(
   encoder: TextEncoder,
   message: string,
@@ -287,15 +273,7 @@ function upstreamErrorFailedPayload(
   });
 }
 
-/**
- * Terminal for a read that failed after the upstream had already refused.
- *
- * Framed exactly like {@link failedTailFrame} — leading blank line to close a
- * partial block, then the sentinel — but carrying the refusal instead of the
- * generic reset. The refusal is the real outcome of the turn and the socket
- * teardown that followed it is not, so reporting `upstream_reset` here would
- * restart a turn the upstream has already ended (#5176).
- */
+/** Terminal for a read that failed after the upstream had already refused. */
 export function refusalFailedTailFrame(
   encoder: TextEncoder,
   message: string,
@@ -313,7 +291,7 @@ export function refusalFailedTailFrame(
   );
 }
 
-export type SseTerminalOutputBoundary = {
+type SseTerminalOutputBoundary = {
   feed(chunk: Uint8Array): Uint8Array;
   finish(): Uint8Array;
   terminalSeen(): boolean;
@@ -343,7 +321,7 @@ export class SseAggregateLimitError extends Error {
   }
 }
 
-export type SseTerminalOutputBoundaryOptions = CodexSafetyBufferingFilterOptions & {
+type SseTerminalOutputBoundaryOptions = CodexSafetyBufferingFilterOptions & {
   /** Optional raw bytes admitted before the first terminal; omitted keeps streaming behavior. */
   maxInputBytes?: number;
   /** Optional client-facing bytes emitted through the first terminal. */
@@ -507,10 +485,6 @@ export function createSseTerminalOutputBoundary(
     feed(chunk) {
       if (disposed || terminal) return EMPTY_BYTES;
       if (maxInputBytes === undefined) return processFrames(framer.feed(chunk));
-      // A fetch implementation may hand us one multi-megabyte chunk containing thousands of
-      // complete frames. Slice BEFORE framing so neither the frame array nor the final join can be
-      // allocated past the explicit transcript budget. Once a valid terminal appears, trailing
-      // bytes in the same network chunk retain the ordinary terminal-authoritative behavior.
       const slices: Uint8Array[] = [];
       for (let offset = 0; offset < chunk.byteLength && !terminal;) {
         const remaining = maxInputBytes - inputBytes;
@@ -556,14 +530,9 @@ export function createSseTerminalOutputBoundary(
   };
 }
 
-/**
- * Relay a passthrough SSE body like relayWithAbort, but convert a MID-STREAM failure (upstream
- * reset after headers) into a clean terminal: any partial block is closed off, then a synthetic
- * `response.failed` event and `data: [DONE]` are emitted and the stream closes. Without this the
- * client sees a raw socket teardown with no terminal SSE event. Deliberately NOT a resend: the
- * upstream already committed the request (duplicate-completion risk — same policy as cursor's
- * committed=non-replayable transport retry).
- */
+// Relay a passthrough SSE body like relayWithAbort, but convert a MID-STREAM failure (upstream reset
+// after headers) into a clean terminal: any partial block is closed off, then a synthetic
+// `response.failed` event and `data: [DONE]` are emitted and the stream closes.
 export function relaySseWithFailedTail(
   body: ReadableStream<Uint8Array>,
   upstream: AbortController,
@@ -678,30 +647,6 @@ export function relaySseWithFailedTail(
       reader.cancel(reason).catch(() => {});
     },
   }, pacedQueuingStrategy(body)));
-}
-
-export { nextSseBlock, sseDataPayload } from "./sse-payload-rewrite";
-
-/** Extract the response object from a `response.completed` SSE payload, or null. */
-export function completedResponseFromSsePayload(payload: string): { id?: unknown; output?: unknown; status?: unknown } | null {
-  if (payload === "[DONE]") return null;
-  try {
-    const json = JSON.parse(payload) as { type?: unknown; response?: unknown };
-    return completedResponseFromParsedEvent(json);
-  } catch {
-    return null;
-  }
-}
-
-/** Extract the response object from an already-parsed `response.completed` event, or null. */
-export function completedResponseFromParsedEvent(
-  json: unknown,
-): { id?: unknown; output?: unknown; status?: unknown } | null {
-  if (!json || typeof json !== "object" || Array.isArray(json)
-    || (json as { type?: unknown }).type !== "response.completed" || responsesCompletionError(json) != null) return null;
-  const response = (json as { response?: unknown }).response;
-  if (!response || typeof response !== "object" || Array.isArray(response)) return null;
-  return response as { id?: unknown; output?: unknown; status?: unknown };
 }
 
 export function trackSseForRequestLog(
@@ -861,7 +806,6 @@ export function markNativePassthroughSseResponse(response: Response): Response {
   return response;
 }
 
-/** Mark bounded JSON whose request-log metadata was already derived from its source events. */
 export function markPreinspectedJsonResponse(response: Response): Response {
   preinspectedJsonResponses.add(response);
   return response;
@@ -955,10 +899,6 @@ export function relaySseWithHeartbeat(
   });
 }
 
-/**
- * Background-consume an SSE stream purely for terminal-outcome inspection (quota tracking).
- * Does not produce output; safe to ignore errors (the client-facing stream is separate).
- */
 export type SseInspector = {
   /** Feed one upstream chunk through the SSE scanning state machine. */
   feed(chunk: Uint8Array): void;
@@ -1002,15 +942,7 @@ export type SseInspectorHandlers = {
   onParsedPayload?: (payload: unknown) => void;
   /** Opt-in access to the original bounded frame before payload classification. */
   onFrame?: (frame: string) => void;
-  /**
-   * A complete data payload that did not parse as a JSON event, `[DONE]` included.
-   *
-   * An inspector that only hears about parsed events cannot tell "nothing has been emitted"
-   * from "something was emitted that I could not read", and a replay decision needs that
-   * difference: an unreadable payload is a payload the caller may already have seen.
-   * The payload lets bounded collectors distinguish the valid `[DONE]` sentinel from malformed
-   * JSON without adding a second SSE parser; existing observers may ignore the argument.
-   */
+  /** A complete data payload that did not parse as a JSON event, `[DONE]` included. */
   onOpaquePayload?: (payload: string | null) => void;
   onFirstOutput?: () => void;
   /**
@@ -1030,21 +962,6 @@ function outputBearingSseEvent(event: { type?: unknown; output_index?: unknown }
     .test(event.type);
 }
 
-/**
- * Per-chunk SSE inspection state machine shared by consumeForInspection,
- * consumeForResponseLogMetadata, and the eager bounded relay (relay-eager.ts).
- *
- * Extraction-fidelity invariants (devlog/_plan/260723_win_mem_safestream/020):
- * - logCtx SSE inspection is gated on !reported; in the metadata configuration
- *   (no onTerminal) `reported` stays permanently false, which reproduces the
- *   metadata consumer's unconditional inspection through the same gate.
- * - finish() skips the trailing-buffer scan once reported, while per-block
- *   onCompletedResponse continues firing after reported — an intentional
- *   asymmetry inherited from consumeForInspection.
- * - logCtx.transportPhase/terminalSource are mutated BEFORE onTerminal fires.
- * - Synthetic terminals (incomplete / failed-502) are the CALLER's decision:
- *   the caller owns `cancelled` state and reads `reported()` to decide.
- */
 export function createSseInspector(handlers: SseInspectorHandlers): SseInspector {
   let decoder: TextDecoder | null = new TextDecoder();
   let reported = false;
@@ -1417,7 +1334,7 @@ export function createSseInspector(handlers: SseInspectorHandlers): SseInspector
   };
 }
 
-export type InspectionDrainBounds = { ms: number; bytes: number };
+type InspectionDrainBounds = { ms: number; bytes: number };
 
 export type InspectionConsumerOptions = {
   clientGoneSignal?: AbortSignal;
@@ -1516,7 +1433,6 @@ function startBoundedInspectionPump(options: InspectionPumpOptions): void {
         if (cancelled) break;
         if (clientGoneSignal?.aborted) markClientGone();
         if (drainStopped) {
-          // stopDrain() cancelled the reader; the settled read is the wake-up.
           clientGoneWithoutTerminal = !inspector.terminalSeen();
           boundEndedDrain = clientGoneWithoutTerminal;
           break;
@@ -1638,8 +1554,6 @@ export function consumeForInspection(
           if (logCtx.activeAttempt && !verdict?.refusalCode && verdict?.httpStatus === undefined) logCtx.activeAttempt.streamAborted = true;
         }
         const verdict = bareEvidence?.verdict;
-        // The request log already reduced the same evidence into terminalHttpStatus. Falling back
-        // to the verdict keeps the two readers aligned when one has not observed the frame yet.
         onTerminal("failed", verdict?.httpStatus !== undefined
           ? (logCtx?.terminalHttpStatus ?? verdict.httpStatus) : 502);
       }
@@ -1675,7 +1589,7 @@ export function consumeForResponseLogMetadata(
  * body makes the caller (Codex) double-decode / truncate → "stream error" on every gpt passthrough.
  * Drop encoding + hop-by-hop headers; relay everything else (content-type, etc.) verbatim.
  */
-export const CODEX_SAFETY_BUFFERING_HEADERS = [
+const CODEX_SAFETY_BUFFERING_HEADERS = [
   "x-codex-safety-buffering-enabled",
   "x-codex-safety-buffering-faster-model",
 ] as const;
@@ -1707,7 +1621,6 @@ export interface CodexSafetyBufferingFilterOptions {
   dropCodexSafetyBuffering?: boolean;
 }
 
-/** Resolve the passthrough header policy from the loaded config (absent means "forward everything"). */
 export function codexSafetyBufferingFilterOptions(
   config: { dropCodexSafetyBuffering?: boolean },
 ): CodexSafetyBufferingFilterOptions {
@@ -1715,7 +1628,7 @@ export function codexSafetyBufferingFilterOptions(
 }
 
 /** Model ids a passthrough route knows, for the relayed model headers. */
-export interface PassthroughHeaderOptions extends CodexSafetyBufferingFilterOptions {
+interface PassthroughHeaderOptions extends CodexSafetyBufferingFilterOptions {
   knownModels?: readonly string[];
   provider?: string;
 }

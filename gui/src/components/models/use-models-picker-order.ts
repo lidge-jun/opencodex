@@ -3,7 +3,7 @@ import { createBoundedFetch, type BoundedFetch } from "../../bounded-fetch";
 import { setClientResourceData } from "../../client-resource";
 import { useDataSurface } from "../../data-surface";
 import { readJsonOrThrow } from "../../fetch-json";
-import type { TFn } from "../../i18n/shared";
+import type { TFn } from "../../i18n/translation-context";
 import {
   isModelPickerUsage,
   isPickerOrderSaved,
@@ -15,10 +15,10 @@ import {
   type PickerOrderSaved,
   type PickerOrderSettings,
 } from "../../model-picker-order";
-import type { ModelRow } from "../../pages/models-shared";
+import type { ModelRow } from "../../pages/model-options";
 import { readSessionListCache, writeSessionListCache } from "../../session-list-cache";
 
-export interface UseModelsPickerOrderOptions {
+interface UseModelsPickerOrderOptions {
   apiBase: string;
   cacheKey: string;
   catalogActive: boolean;
@@ -33,13 +33,6 @@ interface FlightState {
   flight: BoundedFetch | null;
 }
 
-/**
- * Owns `/api/subagent-models` picker-order reads, per-visit mode draft, and single-flight PUT saves.
- *
- * Every transition of `apiBase` or `catalogActive` starts a new monotonic `visitId`, ensuring
- * neither an aborted in-flight `busy` state nor an unsaved mode draft survives a tab round-trip
- * or API-target switch.
- */
 export function useModelsPickerOrder({
   apiBase,
   cacheKey,

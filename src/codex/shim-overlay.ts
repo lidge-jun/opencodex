@@ -153,7 +153,6 @@ function revalidateOverlay(state: OverlayState, saved: Snapshot | null, wrapper:
     throw new Error("Private Codex installation changed during inspection; preserving artifacts");
   }
 }
-/** Validate the whole installation before endorsing either execution or activation. */
 function inspectOverlay(state: OverlayState): {
   wrapper: Snapshot | null; environmentPresent: boolean; complete: boolean; revalidate: () => void;
 } {

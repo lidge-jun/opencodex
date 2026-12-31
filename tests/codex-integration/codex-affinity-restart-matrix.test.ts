@@ -43,7 +43,6 @@ test("fresh and existing owned homes list and remove all affinity paths", () => 
   expect(initializeConfigOwnership(home)).toBe(true);
   let manifest = JSON.parse(readFileSync(join(home, ".opencodex-uninstall.json"), "utf8"));
   for (const name of names) expect(manifest.paths).toContain(name);
-  // Simulate an older owned home that predates these paths.
   manifest.paths = manifest.paths.filter((path: string) => !names.includes(path));
   writeFileSync(join(home, ".opencodex-uninstall.json"), JSON.stringify(manifest));
   matrix(home, "probe");
@@ -112,7 +111,6 @@ test("a hard link added to the open database stops every later write", () => inH
   const file = join(home, names[0]!);
   expect(matrix(home, "late-hard-link")).toEqual({ planted: true });
   const db = new Database(file, { readonly: true });
-  // Neither the bind to b nor the clean release reached the twice-linked file.
   expect(db.query("SELECT DISTINCT account_id FROM threads").all()).toEqual([{ account_id: "a" }]);
   expect(db.query("SELECT value FROM meta WHERE name='clean'").get()).toEqual({ value: 0 });
   db.close();

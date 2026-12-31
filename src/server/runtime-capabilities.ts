@@ -10,7 +10,7 @@ import { STATE_STORE_FORMATS } from "../state/formats";
 import { STATE_MANIFEST_SCHEMA } from "../state/manifest";
 import { parseUpdateContract, UPDATE_CONTRACT_FILENAME } from "../update/state-compatibility.mjs";
 
-export function readRuntimeBuildSha(root: string, version: string): string | null {
+function readRuntimeBuildSha(root: string, version: string): string | null {
   try {
     const bytes = readBoundedRegularFileSync(join(root, UPDATE_CONTRACT_FILENAME), 1024 * 1024);
     const parsed = parseUpdateContract(bytes.toString("utf8"), version);

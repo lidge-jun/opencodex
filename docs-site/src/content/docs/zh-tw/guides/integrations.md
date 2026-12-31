@@ -158,7 +158,7 @@ TOML 日期與時間值也會阻止自動重寫：合併步驟會將這些帶有
 
 **Kimi Code 無法持有環境變數參考，** 所以它的設定攜帶的是 `opencodex-loopback` 佔位符而非金鑰。絕不會有任何真實憑證被寫入任何客戶端設定。
 
-**對 `ocx opencode` 而言，launcher 的 provider 區塊勝出。** 那個 launcher 透過 `OPENCODE_CONFIG_CONTENT` 注入 `provider.opencodex`，比磁碟上相同的條目優先——你其餘的 opencode 設定仍照常套用。launcher 寫入的區塊與匯出使用相同的生效規範模型中繼資料（已知能力與推論選項），未知值不會被捏造；僅輸出上限在未知時使用 schema 必需的 32000 後備值（供應商的 `defaultMaxOutputTokens` 更大時使用該值；按 context 截斷）。當你直接啟動 `opencode` 時，這裡的開關才是關鍵。
+**對 `ocx opencode` 而言，launcher 的 provider 區塊勝出。** 那個 launcher 透過 `OPENCODE_CONFIG_CONTENT` 注入 `provider.opencodex`，比磁碟上相同的條目優先——你其餘的 opencode 設定仍照常套用。launcher 寫入的區塊與匯出使用相同的生效規範模型中繼資料（已知能力與推論選項），未知值不會被捏造；僅輸出上限在未知時使用 schema 必需的 32000 後備值（供應商的 `defaultMaxOutputTokens` 更大時可提高到 context 視窗的一半，最終值不超過 context 視窗）。當你直接啟動 `opencode` 時，這裡的開關才是關鍵。
 
 ## 從終端機
 

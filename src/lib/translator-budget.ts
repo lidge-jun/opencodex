@@ -76,11 +76,6 @@ export interface TranslatorBudget {
 
 const retainedEventOwnership = new WeakMap<object, { budget: TranslatorBudget; bytes: number }>();
 
-/**
- * Charge one event appended to an incrementally materialized adapter-event batch.
- * The newest event owns the closing array bracket; moving that byte from the old
- * tail keeps in-order release accounting equal to the still-retained JSON array.
- */
 export function retainTranslatedEvent<T extends object>(
   event: T,
   budget: TranslatorBudget,
@@ -110,11 +105,6 @@ export function retainTranslatedEvent<T extends object>(
   retainedEventOwnership.set(event, { budget, bytes: serializedBytes + 2 });
 }
 
-/**
- * Charge a materialized adapter-event batch and attach its lease to the events themselves.
- * A copied event array (for example terminal-guard collection) preserves the event objects, so
- * the response builder can consume each source lease immediately after its replacement lands.
- */
 export function retainTranslatedEventBatch<T extends object>(events: T[], budget: TranslatorBudget): void {
   if (events.length === 0) return;
   // Preserve atomic batch admission without retaining serialized strings or joining a second copy.
@@ -375,7 +365,6 @@ export function translatorAggregateCurrentBytesForTests(): number {
   return aggregateCurrentBytes;
 }
 
-/** Clears process-wide translator diagnostics and disposes leaked test budgets. */
 export function resetTranslatorAggregateForTests(): void {
   for (const budget of liveBudgets) budget.dispose();
   aggregateCurrentBytes = 0;

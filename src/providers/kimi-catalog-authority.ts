@@ -16,7 +16,7 @@ export function isKimiCodingCatalogProvider(name: string, baseUrl: string): bool
   }
 }
 
-export interface KimiCatalogAuthorityInput {
+interface KimiCatalogAuthorityInput {
   readonly providerName: string;
   readonly adapter: string;
   readonly baseUrl: string;

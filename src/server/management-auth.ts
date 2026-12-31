@@ -80,8 +80,6 @@ import { authorizeDesktopSession, desktopSessionAuthorized } from "./gui-desktop
 import { HUB_RELAY_TOKEN_PREFIX } from "../remote/hub-management-relay";
 import { admitHubRelayRead } from "./hub-relay-auth";
 
-export type { GuiSessionBootstrap, GuiSessionRequestContext } from "./gui-session";
-
 const LOCAL_READ_REPLAY_LIMIT = 256;
 const consumedLocalReadCapabilities = new Map<string, number>();
 const admittedLocalReadRequests = new WeakSet<Request>();
@@ -269,7 +267,6 @@ export function issueGuiSession(
   return resumeGuiDevice(req, config, state, context?.now) ?? issueGuiSessionFromState(req, config, state, context);
 }
 
-/** Returns the recorded issuance for the session that authorized this request. */
 export function managementSessionIssuance(
   req: Request,
   state: ManagementAuthState,

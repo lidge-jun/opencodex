@@ -34,7 +34,8 @@ describe("redactSecretString", () => {
       fold.mockRestore();
     }
     const view = foldForMatching("ASCII offsets");
-    expect(view.map).toBe(view.map);
+    const firstMap = view.map;
+    expect(view.map).toBe(firstMap);
     expect(view.map).toEqual(Array.from({ length: 14 }, (_, i) => i));
   });
 
@@ -120,9 +121,6 @@ describe("redactSecretString", () => {
   });
 
   test("masks colon-labelled credentials echoed back by an upstream error", () => {
-    // #1020 review: upstream 4xx bodies quote the offending header at us. The
-    // `=` rules never fire for `header: value`, so a custom credential used to
-    // survive into the client-visible error text.
     const input = [
       "x-api-key: customcredential123456",
       "X-Goog-Api-Key: another-live-credential",
@@ -140,7 +138,6 @@ describe("redactSecretString", () => {
   });
 
   test("leaves non-credential colon labels readable", () => {
-    // The colon rule must not swallow ordinary diagnostics.
     expect(redactSecretString("model: gpt-5.5\nstatus: 429\nrequest: ocx-abc123"))
       .toBe("model: gpt-5.5\nstatus: 429\nrequest: ocx-abc123");
   });
@@ -166,14 +163,6 @@ describe("redactSecretString", () => {
   });
 
   test("a Bearer-prefixed value cannot smuggle a credential past the header rule", () => {
-    // Re-review history: the colon rule first EXEMPTED `Bearer` and left it to
-    // a separate rule, so anything that rule could not parse escaped both — a
-    // quoted value, one containing punctuation, or one under the length floor.
-    // The scheme is now handled in the same pass, so the token after it is
-    // always consumed whatever its shape.
-    // The Bearer carve-out is also scoped to headers where a scheme is
-    // meaningful; on x-api-key the word buys nothing and the value is masked
-    // whole, which closed `x-api-key: Bearer first <secret>`.
     expect(redactSecretString('x-api-key: Bearer "smuggledcredential123456"'))
       .toBe(`x-api-key: ${REDACTED_SECRET}`);
     expect(redactSecretString("Authorization: Bearer custom:credential123456"))
@@ -411,7 +400,6 @@ describe("redactSecretString", () => {
       .toBe("<authorizationStatus>denied</authorizationStatus>");
     expect(redactSecretString("<token-count>42</token-count>"))
       .toBe("<token-count>42</token-count>");
-    // A prefixed attribute does not identify a credential either.
     expect(redactSecretString('<field data-name="authorization">public-status</field>'))
       .toBe('<field data-name="authorization">public-status</field>');
   });
@@ -521,15 +509,11 @@ describe("redactSecretString", () => {
   test("a quoted form value is masked too", () => {
     expect(redactSecretString('authorization="Basic%20dXNlcjpwYXNz"&model=gpt-5.5'))
       .toBe(`authorization=${REDACTED_SECRET}&model=gpt-5.5`);
-    // A decoy quoted value does not end it early either.
     expect(redactSecretString('authorization="decoy"credential-suffix-123456&model=gpt-5.5'))
       .toBe(`authorization=${REDACTED_SECRET}&model=gpt-5.5`);
   });
 
   test("serialization escapes are aliases for the label, not a disguise", () => {
-    // A JSON `\u0069`, a percent-encoded `%69`, and an XML `&#105;` all spell
-    // the credential name to whatever parses the body, while spelling
-    // something else to a literal matcher. The matching view decodes them.
     for (const input of [
       '{"author\\u0069zation":"opaquecredential123456"}',
       "author%69zation=opaquecredential123456&model=gpt-5.5",
@@ -622,7 +606,6 @@ describe("redactSecretString", () => {
   });
 
   test("masks each credential line independently without eating the next", () => {
-    // End-of-line, not end-of-string: a multi-line error body must not collapse.
     expect(redactSecretString("x-api-key: one-secret\nmodel: gpt-5.5\ncookie: two=secret"))
       .toBe(`x-api-key: ${REDACTED_SECRET}\nmodel: gpt-5.5\ncookie: ${REDACTED_SECRET}`);
   });

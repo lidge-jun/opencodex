@@ -19,7 +19,6 @@ const FIELDS = new Set(["file", "model", "prompt", "language", "response_format"
 /** Repeated multipart arrays, as OpenAI's create-transcription reference spells them. */
 const LIST_FIELDS = new Set(["keywords[]", "languages[]"]);
 const LIST_MAX_ITEMS = 100;
-/** OpenAI's recommended file model; it takes keywords[] and languages[] instead of language. */
 const LIST_MODEL = "gpt-transcribe";
 const MODELS = new Set([TRANSCRIPTION_MODEL, "gpt-4o-mini-transcribe", "whisper-1", LIST_MODEL]);
 const LANGUAGE_CODE = /^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})?$/;

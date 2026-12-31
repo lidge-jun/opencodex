@@ -325,7 +325,6 @@ describe("apply", () => {
       ["providers", "opencodex"],
     ]);
 
-    // Disabling has to take both fragments with it, including the container we created.
     expect(disableIntegration(request).ok).toBe(true);
     const after = JSON.parse(readFileSync(configPath, "utf8")) as Record<string, unknown>;
     expect(after.provider).toBeUndefined();
@@ -363,7 +362,6 @@ describe("apply", () => {
     const result = applyIntegration(input());
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.reason).toBe("conflict");
-    // The user's edit is still there.
     expect(readFileSync(configPath, "utf8")).toContain("api_mode: user_edited");
   });
 
@@ -372,8 +370,6 @@ describe("apply", () => {
 
     expect(applyIntegration(input({ clientId: "pi" })).ok).toBe(true);
 
-    // The user adds an unrelated sibling — the routine edit that used to
-    // dead-end the integration in `conflict` with no recovery path.
     const doc = JSON.parse(readFileSync(configPath, "utf8")) as Record<string, unknown>;
     (doc.providers as Record<string, unknown>).mine = { baseUrl: "http://user.invalid/v1" };
     writeFileSync(configPath, `${JSON.stringify(doc, null, 4)}\n`);
@@ -542,8 +538,6 @@ describe("apply", () => {
       expect(remote.providers.opencodex.headers).toEqual({ "x-opencodex-api-key": "{env:OPENCODEX_OPENCODE_API_KEY}" });
       expect(disableIntegration(authenticated).ok).toBe(true);
 
-      // A default loopback bind does not require admission (`shouldInjectApiAuthHeader` is false), so
-      // OpenCode gets the non-secret placeholder instead of an unset reference it refuses (#9293).
       expect(applyIntegration(input({ clientId: "opencode" })).ok).toBe(true);
       const loopback = read(authenticatedPath);
       expect(loopback.provider.opencodex.options.apiKey).toBe("opencodex-loopback");
@@ -802,7 +796,6 @@ describe("apply", () => {
     const result = applyIntegration(input({ clientId: "pi" }));
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.reason).toBe("unsafe");
-    // Byte-for-byte untouched: both members survive on disk.
     expect(readFileSync(configPath, "utf8")).toBe(drifted);
   });
 
@@ -1576,7 +1569,6 @@ describe("nothing leaks", () => {
       expect(result.reason).toBe("write_failed");
       expect(result.message).toContain("rolled back");
     }
-    // The file is back to what it was; no half-applied state survives.
     expect(readFileSync(configPath, "utf8")).toBe(original);
     expect(store.listOperations("gajae")).toHaveLength(0);
   });
@@ -1691,12 +1683,6 @@ describe("nothing leaks", () => {
 });
 
 describe("overwriting a conflict on purpose", () => {
-  /*
-   * Conflict was a dead end. The writer refused unconditionally, the GUI locked
-   * the switch, and the only way forward was editing the file by hand -- the
-   * thing a dashboard exists to avoid. These prove the escape hatch is real AND
-   * that it stays narrow: it waives the conflict refusal and nothing else.
-   */
 
   test("replaces a block we did not write, and the original is restorable", () => {
     const configPath = installHermes();
@@ -1748,12 +1734,6 @@ describe("overwriting a conflict on purpose", () => {
     const after = readFileSync(configPath, "utf8");
     expect(after).not.toContain("api_mode: user_edited");
     expect(after).toContain("api_mode: chat_completions");
-    /*
-     * A foreign-edit force drops what the PREVIOUS record owned before merging,
-     * the same way a stale refresh does. Without that, a path the old record
-     * covered and the new one does not would be stranded, unremovable by any
-     * later disable -- so disable has to return the file to a clean absence.
-     */
     expect(disableIntegration(input()).ok).toBe(true);
     expect(readFileSync(configPath, "utf8")).not.toContain("opencodex");
   });

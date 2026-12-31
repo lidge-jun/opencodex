@@ -1,9 +1,3 @@
-/**
- * Gemini CLI keeps the connection in two files, so a process can also die between them.
- *
- * As in integration-crash-recovery.test.ts, a restart may find the change complete or absent and nothing in between.
- * What a person changed in the meantime stays, and nothing of theirs is claimed.
- */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -279,7 +273,6 @@ describe("files edited between the crash and the restart", () => {
     expect(JSON.stringify(unsettled)).toContain("GOOGLE_GEMINI_BASE_URL");
     expect(JSON.stringify(unsettled)).not.toContain("GEMINI_API_KEY");
     expect(scene.observe()).toMatchObject({ files: { ...THEIRS, env: edited }, state: "recovering", owned: [] });
-    // Connecting or disconnecting does not decide it either.
     expect((await disableIntegrationCoordinated(scene.input)).ok).toBe(false);
     expect(scene.files().env).toBe(edited);
     // What the message asks for.

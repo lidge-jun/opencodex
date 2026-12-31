@@ -1,14 +1,5 @@
 import { homedir } from "node:os";
 
-/**
- * Path segments a management response may show as they are. Everything else is `…`.
- *
- * The Connections view has to name files (the acceptance asks for the owning file), but any
- * segment the operator chose — a user name, an account id, a per-account directory, a token
- * someone used as a folder name — can identify them. Policy: the user's home prefix becomes
- * `~`, a drive letter stays, and only the fixed directory and file names OpenCodex, Codex and
- * Claude use are shown; consecutive masked segments collapse into one `…`.
- */
 const SHOWN_SEGMENTS = new Set([
   "~", ".claude", ".codex", ".opencodex", ".config", "opencodex",
   "settings.json", "config.toml", "opencodex.config.toml", "opencodex-journal.json", "service-state.json",

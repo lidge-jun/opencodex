@@ -13,7 +13,6 @@ import {
   type ProviderQuotaProbeResult,
   type ProviderQuotaReport,
 } from "./report-cache";
-import { getTokenForAccountQuotaProbe } from "./account-cache";
 import type { AccountQuotaMode, ProviderQuota, ProviderQuotaCreditsUsd, ProviderQuotaWindow } from "../quota-types";
 import { markDisplayOnlyQuota } from "../quota-types";
 import type { OcxProviderConfig } from "../../types";
@@ -35,12 +34,8 @@ async function quotaFetch(providerName: string, config: OcxProviderConfig, url: 
 }
 
 const KIMI_CODE_BASE_URL = "https://api.kimi.com/coding/v1";
-/**
- * Kimi's regional (kimi.ai) Coding API. Its `/usages` answers a Coding Plan API key the same way
- * the kimi.com origin does (#8332). Only key auth may use it: the probe then calls the origin that
- * already receives this key for inference, so it adds no credential destination. OAuth tokens
- * stay on the kimi.com origin they were issued for.
- */
+// Kimi's regional (kimi.ai) Coding API. Only key auth may use it: the probe then calls the origin that
+// already receives this key for inference, so it adds no credential destination.
 const KIMI_CODE_REGIONAL_BASE_URL = "https://api.kimi.ai/coding/v1";
 const A6API_BASE_URL = "https://api.a6api.com";
 const OPENCODE_GO_BASE_URL = "https://opencode.ai/zen/go/v1";
@@ -94,15 +89,7 @@ function isCanonicalMistralBaseUrl(baseUrl: string): boolean {
 const MISTRAL_PLAN_NAMES = new Set(["FREE", "INDIVIDUAL", "EDU", "TEAM"]);
 const MISTRAL_BUDGETS = [["api_budget", "API budget"], ["vibe_budget", "Vibe budget"]] as const;
 
-/**
- * Mistral Studio/Vibe budgets (#8290).
- *
- * Display-only: the result never carries routing evidence, so neither key ranking nor the
- * passive quota pool may spend or order a key from it. The destination is fixed and canonical,
- * the request rides the provider's own egress, redirects are refused, and the body is bounded
- * by readQuotaJson. A denial (401/403 and other non-retryable client statuses) is terminal and
- * suppresses the previous row; transport trouble, 408, 429 and 5xx are transient and keep it.
- */
+/** Mistral Studio/Vibe budgets. */
 async function fetchMistralQuota(provider: string, config: OcxProviderConfig): Promise<ProviderQuotaProbeResult> {
   if (!isCanonicalMistralBaseUrl(config.baseUrl)) return null;
   const apiKey = resolveProviderApiKey(config.apiKey)?.trim();
@@ -379,13 +366,7 @@ async function fetchOpenCodeGoQuota(provider: string, config: OcxProviderConfig)
   return keyReport(provider, "opencode-go:usage", quota, config, apiKey, quota);
 }
 
-/**
- * OpenRouter `GET /api/v1/key` — the key's own credit balance and optional
- * per-key spending cap. `limit` is the configured cap (absent = uncapped);
- * `usage` is lifetime spend; `limit_remaining` is what is left of the cap.
- * When no cap is set there is no hard limit to meter against, so no bar is
- * produced — the provider falls back to its documented reference.
- */
+/** OpenRouter `GET /api/v1/key` — the key's own credit balance and optional per-key spending cap. */
 async function fetchOpenRouterQuota(provider: string, config: OcxProviderConfig): Promise<ProviderQuotaProbeResult> {
   // Never send a configured API key to a lookalike host or through a redirect.
   if (!isCanonicalOpenRouterBaseUrl(config.baseUrl)) return null;
@@ -429,16 +410,7 @@ async function fetchOpenRouterQuota(provider: string, config: OcxProviderConfig)
   return keyReport(provider, "openrouter:key-info", quota, config, apiKey, quota);
 }
 
-/**
- * DeepSeek `GET /user/balance` — the account's granted + topped-up credit
- * balance. The payload places `total_balance` / `granted_balance` inside
- * entries of `balance_infos` (one row per currency); every positive-balance
- * currency wallet is reported (ordered USD, CNY, then others), falling back
- * to the highest-priority row when all valid wallets are zero.
- * `granted_balance` is a CURRENT balance component, not the original grant
- * ceiling, so no consumed percentage is fabricated — each wallet is reported
- * as a balance-only window.
- */
+/** DeepSeek `GET /user/balance` — the account's granted + topped-up credit balance. */
 async function fetchDeepSeekQuota(provider: string, config: OcxProviderConfig): Promise<ProviderQuotaProbeResult> {
   if (!isCanonicalDeepSeekBaseUrl(config.baseUrl)) return null;
   const apiKey = resolveProviderApiKey(config.apiKey)?.trim();
@@ -501,12 +473,8 @@ async function fetchDeepSeekQuota(provider: string, config: OcxProviderConfig): 
   });
 }
 
-/**
- * ClinePass `GET /api/v1/users/me/plan/usage-limits` — the subscription's
- * rolling five-hour, weekly, and monthly utilization, matching the existing
- * ProviderQuota windows directly. The endpoint 404s (or returns a null plan)
- * for accounts without an active ClinePass, which is a no-report, not an error.
- */
+// ClinePass `GET /api/v1/users/me/plan/usage-limits` — the subscription's rolling five-hour, weekly, and
+// monthly utilization, matching the existing ProviderQuota windows directly.
 async function fetchClineQuota(provider: string, config: OcxProviderConfig): Promise<ProviderQuotaProbeResult> {
   if (!isCanonicalClineBaseUrl(config.baseUrl)) return null;
   const apiKey = resolveProviderApiKey(config.apiKey)?.trim();
@@ -553,18 +521,8 @@ async function fetchClineQuota(provider: string, config: OcxProviderConfig): Pro
   return windows > 0 ? keyReport(provider, "cline:plan-usage-limits", quota, config, apiKey, quota) : null;
 }
 
-/**
- * Ollama Cloud quota. `GET https://ollama.com/api/balance` is the live source: it
- * returns the included (plan) balance plus purchased credits. Legacy plans report
- * rolling 5-hour `included.session.remaining_percent` and 7-day
- * `included.weekly.remaining_percent` (remaining shares, so used = 100 - remaining);
- * credit plans report `included.balance_usd`/`included.allowance_usd` over a
- * `period`.
- *
- * `GET https://ollama.com/api/usage` used to carry `limits.{session,weekly,monthly}.usage`
- * as normalized fractions but now returns only a request-count timeseries, so it is
- * kept as a fallback for older deployments.
- */
+// Ollama Cloud quota. `GET https://ollama.com/api/balance` is the live source: it returns the included
+// (plan) balance plus purchased credits.
 function parseOllamaUsedPercent(row: Record<string, unknown>): number | undefined {
   if (row.remaining_percent !== undefined) {
     const remaining = toFiniteNumber(row.remaining_percent);
@@ -673,11 +631,7 @@ export function parseOllamaCloudQuota(body: Record<string, unknown> | null): Pro
   return windows > 0 ? quota : null;
 }
 
-/**
- * Routing projection for an `/api/balance` report. `creditsUsd` covers the included
- * allowance only, so it may veto routing only when purchased credit is known to be empty;
- * otherwise an exhausted allowance would block an account that still has paid balance.
- */
+/** Routing projection for an `/api/balance` report. */
 function ollamaBalanceInferenceQuota(quota: ProviderQuota, body: Record<string, unknown> | null): ProviderQuota {
   if (!quota.creditsUsd) return quota;
   const purchased = toFiniteNumber(asRecord(body?.purchased)?.balance_usd);
@@ -735,24 +689,9 @@ async function fetchOllamaCloudQuota(provider: string, config: OcxProviderConfig
 }
 
 /**
- * Z.AI GLM Coding Plan `GET /api/monitor/usage/quota/limit` — the coding-plan
- * limits arrive as a `limits` array of `TOKENS_LIMIT` (newer plans call the
- * same rows `CREDIT_LIMIT`) and `TIME_LIMIT` rows. `TOKENS_LIMIT`/`CREDIT_LIMIT`
- * rows carry the window length as `unit`/`number`: unit 3 is hours (number 5 →
- * the rolling five-hour window), unit 6 is weeks (number 1 → the weekly
- * window). Every row's `percentage` is the consumed share (falling
- * back to `currentValue`/`usage` when absent) and `nextResetTime` (unix ms)
- * the window reset.
- *
- * `TIME_LIMIT` rows are deliberately ignored (issue #1168). They are the shared
- * monthly MCP *call* allowance for Web Search / Web Reader / Zread — not a
- * model-token budget — and `ProviderQuota.monthlyPercent` is consumed as a
- * model-capacity signal: `headroomOf()` in `src/oauth/account-quota-rank.ts`
- * takes the MAX across every window, so a user who spent their MCP search
- * allowance would be ranked as having no model capacity left, and the dashboard
- * would draw a full monthly bar for a plan whose model tokens are untouched.
- * A payload carrying only `TIME_LIMIT` rows therefore reports no quota at all,
- * which is the honest answer rather than a fabricated one.
+ * Z.AI GLM Coding Plan `GET /api/monitor/usage/quota/limit` — the coding-plan limits arrive as a
+ * `limits` array of `TOKENS_LIMIT` (newer plans call the same rows `CREDIT_LIMIT`) and `TIME_LIMIT`
+ * rows.
  */
 export function parseZaiQuotaLimits(data: Record<string, unknown> | null): ProviderQuota | null {
   const limits = Array.isArray(data?.limits) ? data.limits as unknown[] : null;
@@ -790,11 +729,8 @@ export function parseZaiQuotaLimits(data: Record<string, unknown> | null): Provi
   return windows > 0 ? quota : null;
 }
 
-/**
- * Legacy Z.AI payload shape: percent fields with window identifiers directly on
- * the data object (optionally nested under `quota`). Kept as a fallback so
- * older responses keep rendering when the `limits` array is absent.
- */
+// Legacy Z.AI payload shape: percent fields with window identifiers directly on the data object
+// (optionally nested under `quota`).
 function parseZaiQuotaLegacyFields(data: Record<string, unknown> | null): ProviderQuota | null {
   if (!data) return null;
   const quota: ProviderQuota = { updatedAt: Date.now() };
@@ -823,19 +759,7 @@ function parseZaiQuotaLegacyFields(data: Record<string, unknown> | null): Provid
   return windows > 0 ? quota : null;
 }
 
-/**
- * Fetches the Z.AI GLM Coding Plan quota — on whichever region the provider
- * points at (api.z.ai or open.bigmodel.cn). The `limits` array shape is
- * preferred; older field-name payloads fall back to the legacy parser.
- *
- * Authentication differs by host (issue #1168). `api.z.ai` takes the API key as
- * a Bearer token per Z.AI's API reference; `open.bigmodel.cn` expects the key
- * directly in `Authorization` with no scheme prefix and answers a Bearer header
- * with an auth error, which is why BigModel Coding Plan quota never rendered.
- * The host is already canonicalized by `isCanonicalZaiBaseUrl` above and
- * `redirect: "error"` stays set, so the bare key cannot travel to a lookalike
- * host or follow a redirect off-origin.
- */
+/** Fetches the Z.AI GLM Coding Plan quota — on whichever region the provider points at (api.z.ai or open.bigmodel.cn). */
 async function fetchZaiQuota(provider: string, config: OcxProviderConfig): Promise<ProviderQuotaProbeResult> {
   const monitorHost = zaiQuotaMonitorHost(config.baseUrl);
   if (!monitorHost) return null;
@@ -875,11 +799,7 @@ async function fetchZaiQuota(provider: string, config: OcxProviderConfig): Promi
   return keyReport(provider, "zai:quota-limit", legacy, config, apiKey, inferenceQuota);
 }
 
-/**
- * MiniMax Coding Plan `GET /v1/api/openplatform/coding_plan/remains` reports
- * remaining percentages per model/window. Only the `general` model is the
- * Coding Plan quota; video remains are unrelated. Region selects the host.
- */
+/** MiniMax Coding Plan `GET /v1/api/openplatform/coding_plan/remains` reports remaining percentages per model/window. */
 async function fetchMinimaxQuota(provider: string, config: OcxProviderConfig): Promise<ProviderQuotaProbeResult> {
   if (!isCanonicalMinimaxBaseUrl(config.baseUrl)) return null;
   const apiKey = resolveProviderApiKey(config.apiKey)?.trim();
@@ -928,11 +848,7 @@ async function fetchMinimaxQuota(provider: string, config: OcxProviderConfig): P
   });
 }
 
-/**
- * Moonshot/Kimi `GET /v1/users/me/balance` — the account's available balance
- * (voucher + cash). Renders a single balance window against the sum of
- * voucher + cash when positive (there is no per-window rate limit to meter).
- */
+/** Moonshot/Kimi `GET /v1/users/me/balance` — the account's available balance (voucher + cash). */
 async function fetchMoonshotQuota(provider: string, config: OcxProviderConfig): Promise<ProviderQuotaProbeResult> {
   if (!isCanonicalMoonshotBaseUrl(config.baseUrl)) return null;
   const apiKey = resolveProviderApiKey(config.apiKey)?.trim();
@@ -955,12 +871,8 @@ async function fetchMoonshotQuota(provider: string, config: OcxProviderConfig): 
   const voucher = toFiniteNumber(data.voucher_balance);
   const cash = toFiniteNumber(data.cash_balance);
   if (available === undefined || available < 0) return null;
-  // Moonshot exposes no per-window quota ceiling, only a balance — report it
-  // as a balance-only window (percent 0) rather than a fabricated utilization.
-  // Currency is host-scoped: China platform (api.moonshot.cn) bills in CNY;
-  // the international platform (api.moonshot.ai) bills in USD. Do not force
-  // either side into the other unit — the number is correct, only the unit
-  // must match the host.
+  // Moonshot exposes no per-window quota ceiling, only a balance — report it as a balance-only window
+  // (percent 0) rather than a fabricated utilization.
   const isChinaHost = host.startsWith("https://api.moonshot.cn");
   const money = (n: number) => isChinaHost ? `¥${n.toFixed(2)}` : `$${n.toFixed(2)}`;
   const unit = isChinaHost ? "CNY" : "USD";
@@ -973,10 +885,7 @@ async function fetchMoonshotQuota(provider: string, config: OcxProviderConfig): 
   });
 }
 
-/**
- * Venice `GET /api/v1/billing/balance` — DIEM (native credits) or USD balance.
- * Shows the remaining balance; epoch allocation progress when present.
- */
+/** Venice `GET /api/v1/billing/balance` — DIEM (native credits) or USD balance. */
 function veniceBalanceWindows(data: Record<string, unknown>): Array<{ label: string; percent: number }> | null {
   const balances = asRecord(data.balances);
   const diemBalance =
@@ -1006,10 +915,7 @@ function veniceBalanceWindows(data: Record<string, unknown>): Array<{ label: str
   return windows;
 }
 
-/**
- * Venice `GET /billing/balance` (Admin key) with fallback to
- * `GET /api_keys/rate_limits` (Inference or Admin key).
- */
+/** Venice `GET /billing/balance` (Admin key) with fallback to `GET /api_keys/rate_limits` (Inference or Admin key). */
 async function fetchVeniceQuota(provider: string, config: OcxProviderConfig): Promise<ProviderQuotaProbeResult> {
   if (!isCanonicalVeniceBaseUrl(config.baseUrl)) return null;
   const apiKey = resolveProviderApiKey(config.apiKey)?.trim();
@@ -1064,15 +970,8 @@ function syntheticCounterWindow(label: string, value: unknown): ProviderQuotaWin
   return { label, percent: Math.min(100, (100 * requests) / limit), ...(resetAt !== undefined ? { resetAt } : {}) };
 }
 
-/**
- * Synthetic `GET /v2/quotas` — the known quota lanes (rolling 5-hour,
- * weekly token, search-hourly) mapped onto the quota windows.
- *
- * A newer body (#10126) reports `subscription` and `search.hourly` as counters and the weekly
- * plan limit as `planWeeklyLimit.percentRemaining`. How long a subscription window lasts is not
- * stated, so it keeps its own label. The weekly limit refills in steps: `nextRegenAt` is the next
- * step, not a reset, and is not reported as one.
- */
+// Synthetic `GET /v2/quotas` — the known quota lanes (rolling 5-hour, weekly token, search-hourly) mapped
+// onto the quota windows.
 async function fetchSyntheticQuota(provider: string, config: OcxProviderConfig): Promise<ProviderQuotaProbeResult> {
   if (!isCanonicalSyntheticBaseUrl(config.baseUrl)) return null;
   const apiKey = resolveProviderApiKey(config.apiKey)?.trim();
@@ -1128,11 +1027,8 @@ async function fetchSyntheticQuota(provider: string, config: OcxProviderConfig):
     : null;
 }
 
-/**
- * DeepInfra `GET /payment/checklist?compute_owed=true` — prepaid balance,
- * recent spend, spending limit, and suspension state. Renders a balance
- * window (prepaid funds are a negative `stripe_balance` → positive available).
- */
+// DeepInfra `GET /payment/checklist?compute_owed=true` — prepaid balance, recent spend, spending limit,
+// and suspension state.
 async function fetchDeepInfraQuota(provider: string, config: OcxProviderConfig): Promise<ProviderQuotaProbeResult> {
   if (!isCanonicalDeepInfraBaseUrl(config.baseUrl)) return null;
   const apiKey = resolveProviderApiKey(config.apiKey)?.trim();
@@ -1171,10 +1067,7 @@ async function fetchDeepInfraQuota(provider: string, config: OcxProviderConfig):
   });
 }
 
-/**
- * Neuralwatt `GET /v1/quota` — subscription kWh usage (primary window) and
- * prepaid USD credit balance (secondary).
- */
+/** Neuralwatt `GET /v1/quota` — subscription kWh usage (primary window) and prepaid USD credit balance (secondary). */
 async function fetchNeuralwattQuota(provider: string, config: OcxProviderConfig): Promise<ProviderQuotaProbeResult> {
   if (!isCanonicalNeuralwattBaseUrl(config.baseUrl)) return null;
   const apiKey = resolveProviderApiKey(config.apiKey)?.trim();
@@ -1220,13 +1113,7 @@ async function fetchNeuralwattQuota(provider: string, config: OcxProviderConfig)
   return windows > 0 ? report(provider, "neuralwatt:quota", quota) : null;
 }
 
-/**
- * Abliteration `GET /v1/credits` body: `{ data: { total_credits, total_usage } }`, both in USD.
- * `total_credits` is everything granted or purchased and `total_usage` is finalized spend, so the
- * balance is their difference. A well-formed reply with zero total credits is authoritative: it has
- * no ceiling to meter against, so it clears any previous row instead of fabricating a bar. A
- * malformed reply returns null and leaves the last-good row in place.
- */
+/** Abliteration `GET /v1/credits` body: `{ data: { total_credits, total_usage } }`, both in USD. */
 export function parseAbliterationCredits(
   body: Record<string, unknown> | null,
 ): ProviderQuota | typeof AUTHORITATIVE_EMPTY_QUOTA | null {
@@ -1243,11 +1130,7 @@ export function parseAbliterationCredits(
   };
 }
 
-/**
- * Abliteration `GET /v1/credits` — the organization credit balance for the active project key.
- * The balance funds every inference request on this key, so display and routing scope agree.
- * `503 credit_balance_unavailable`, 408 and 429 are transient and keep the last-good row.
- */
+/** Abliteration `GET /v1/credits` — the organization credit balance for the active project key. */
 async function fetchAbliterationQuota(provider: string, config: OcxProviderConfig): Promise<ProviderQuotaProbeResult> {
   // Never send a configured API key to a lookalike host or through a redirect.
   if (!isCanonicalAbliterationBaseUrl(config.baseUrl)) return null;
@@ -1273,7 +1156,6 @@ async function fetchAbliterationQuota(provider: string, config: OcxProviderConfi
 /**
  * Parse bf16.ai `GET /v1/me` body: `{ balance: { available_usd }, concurrency?: { in_use, limit } }`.
  * Returns display-only custom windows for the USD balance and optional live concurrency usage.
- * A malformed reply returns null so the caller preserves the last-good row.
  */
 export function parseBf16AccountMe(
   body: Record<string, unknown> | null,
@@ -1297,10 +1179,7 @@ export function parseBf16AccountMe(
   return windows;
 }
 
-/**
- * bf16.ai `GET /v1/me` — prepaid USD balance and active concurrency window for the configured key.
- * Non-retryable 4xx (except 408/429) clears the last-good row; transient failures keep it.
- */
+/** bf16.ai `GET /v1/me` — prepaid USD balance and active concurrency window for the configured key. */
 async function fetchBf16Quota(provider: string, config: OcxProviderConfig): Promise<ProviderQuotaProbeResult> {
   // Never send a configured API key to a lookalike host or through a redirect.
   if (!isCanonicalBf16BaseUrl(config.baseUrl)) return null;
@@ -1344,11 +1223,9 @@ export function isCanonicalKimiCodeBaseUrl(baseUrl: string): boolean {
   return normalizedBaseUrl(baseUrl) === KIMI_CODE_BASE_URL;
 }
 
-/**
- * The Kimi Coding origin whose `/usages` a quota probe may call with this provider's bearer, or
- * null. It is always the configured inference origin, matched exactly against Kimi's own origins,
- * so a user-edited or lookalike host never receives the credential.
- */
+// The Kimi Coding origin whose `/usages` a quota probe may call with this provider's bearer, or null. It
+// is always the configured inference origin, matched exactly against Kimi's own origins, so a user-edited
+// or lookalike host never receives the credential.
 function kimiCodeQuotaBaseUrl(config: Pick<OcxProviderConfig, "baseUrl" | "authMode">): string | null {
   const normalized = normalizedBaseUrl(config.baseUrl);
   if (normalized === KIMI_CODE_BASE_URL) return normalized;
@@ -1362,10 +1239,8 @@ export function isCanonicalCommandCodeBaseUrl(baseUrl: string): boolean {
   return normalized === COMMAND_CODE_BASE_URL || normalized === `${COMMAND_CODE_BASE_URL}/provider/v1`;
 }
 
-/**
- * Pick the envelope carrying the legacy windows (weekly, 5h, total credits). The monthly
- * `usages` container is located separately, so its presence never hides a nested window.
- */
+// Pick the envelope carrying the legacy windows (weekly, 5h, total credits). The monthly `usages`
+// container is located separately, so its presence never hides a nested window.
 function kimiLegacyWindowBody(root: Record<string, unknown>): Record<string, unknown> {
   const nested = asRecord(root.data);
   if (!nested) return root;
@@ -1385,13 +1260,7 @@ function kimiLimitLabel(item: Record<string, unknown>, detail: Record<string, un
 /** Highest percentage a window with a positive remainder may report; 100 means exhausted. */
 const KIMI_BELOW_EXHAUSTED_PERCENT = 99.999;
 
-/**
- * Counter-derived percentage, or undefined when the counters cannot be trusted. Any
- * exhaustion signal (used at or past the limit, or remaining at or below zero) wins first,
- * even beside an impossible companion counter: dropping it would let an over-quota account
- * look available. Otherwise a negative used or a remaining above the limit is impossible.
- * A positive remainder never rounds up to exhaustion.
- */
+/** Counter-derived percentage, or undefined when the counters cannot be trusted. */
 function kimiCounterPercent(row: Record<string, unknown>): number | undefined {
   const limit = toFiniteNumber(row.limit);
   if (limit === undefined || limit <= 0) return undefined;
@@ -1490,21 +1359,6 @@ function parseKimiQuotaPayload(value: unknown): ProviderQuota | null {
   return hasQuotaRows(quota) ? quota : null;
 }
 
-async function resolveKimiQuotaBearer(config: OcxProviderConfig, accountId?: string): Promise<string | null> {
-  if (config.authMode === "oauth") {
-    try {
-      return accountId ? await getTokenForAccountQuotaProbe("kimi", accountId) : null;
-    } catch {
-      return null;
-    }
-  }
-  // ACTIVE key only: silently walking apiKeyPool when the primary env reference is
-  // unresolved would render a quota bar for a DIFFERENT account than the one routing
-  // requests — a wrong meter is worse than no meter.
-  const primary = resolveProviderApiKey(config.apiKey)?.trim();
-  return primary || null;
-}
-
 export async function fetchKimiQuota(provider: string, config: OcxProviderConfig, accessToken: string): Promise<ProviderQuotaReport | null> {
   // Never release credentials to a user-edited or lookalike provider host.
   const baseUrl = kimiCodeQuotaBaseUrl(config);
@@ -1520,10 +1374,8 @@ export async function fetchKimiQuota(provider: string, config: OcxProviderConfig
   return quota ? keyReport(provider, "kimi:usages", quota, config, accessToken, quota) : null;
 }
 
-/**
- * Command Code rolling window: `{ cap, used, resetAt }` off /v1/billing/credits,
- * normalized to a percent with an optional reset timestamp.
- */
+// Command Code rolling window: `{ cap, used, resetAt }` off /v1/billing/credits, normalized to a percent
+// with an optional reset timestamp.
 function parseCommandCodeWindow(value: unknown): { percent: number; resetAt?: number } | null {
   const row = asRecord(value);
   if (!row) return null;
@@ -1556,11 +1408,7 @@ async function fetchCommandCodeJson(
   }
 }
 
-/**
- * Soft-fail period spend (used) against the remaining credit pools → creditsUsd.
- * Period scoping: `since=<currentPeriodStart>` keeps spend aligned with the
- * pools' billing cycle, and `currentPeriodEnd` becomes expiresAt.
- */
+/** Soft-fail period spend (used) against the remaining credit pools → creditsUsd. */
 async function fetchCommandCodeSpend(
   provider: string,
   config: OcxProviderConfig,
@@ -1603,20 +1451,6 @@ async function fetchCommandCodeSpend(
         percent,
         ...(expiresAt !== undefined && purchased <= 0 ? { expiresAt } : {}),
       };
-}
-
-/** OAuth access token or ACTIVE Provider-API key for the Command Code quota probe. */
-async function resolveCommandCodeQuotaBearer(config: OcxProviderConfig, accountId?: string): Promise<string | null> {
-  if (config.authMode === "oauth") {
-    try {
-      return accountId ? await getTokenForAccountQuotaProbe("command-code", accountId) : null;
-    } catch {
-      return null;
-    }
-  }
-  // ACTIVE key only: a quota bar for a different account than the one routing
-  // requests is a wrong meter, not a helpful one.
-  return resolveProviderApiKey(config.apiKey)?.trim() || null;
 }
 
 /**
@@ -1667,6 +1501,10 @@ export async function fetchCommandCodeQuota(provider: string, config: OcxProvide
   return keyReport(provider, "command-code:credits", quota, config, bearer, quota);
 }
 
+async function resolveKeyQuotaBearer(config: OcxProviderConfig): Promise<string | null> {
+  // Only the active key can represent the account used for routing.
+  return config.authMode === "oauth" ? null : resolveProviderApiKey(config.apiKey)?.trim() || null;
+}
 
 type KeyQuotaReader = (name: string, provider: OcxProviderConfig) => Promise<ProviderQuotaProbeResult>;
 
@@ -1675,7 +1513,7 @@ export function keyQuotaReaderForProvider(name: string, provider: OcxProviderCon
   if (provider.disabled === true || (provider.authMode ?? "key") !== "key") return null;
   if (kimiCodeQuotaBaseUrl(provider)) {
     return async (id, config) => {
-      const bearer = await resolveKimiQuotaBearer(config);
+      const bearer = await resolveKeyQuotaBearer(config);
       return bearer ? fetchKimiQuota(id, config, bearer) : null;
     };
   }
@@ -1683,7 +1521,7 @@ export function keyQuotaReaderForProvider(name: string, provider: OcxProviderCon
   // name (e.g. a second Command Code account) still probes, and a lookalike host dispatches nothing.
   if (isCanonicalCommandCodeBaseUrl(provider.baseUrl)) {
     return async (id, config) => {
-      const bearer = await resolveCommandCodeQuotaBearer(config);
+      const bearer = await resolveKeyQuotaBearer(config);
       return bearer ? fetchCommandCodeQuota(id, config, bearer) : null;
     };
   }
@@ -1696,10 +1534,8 @@ export function keyQuotaReaderForProvider(name: string, provider: OcxProviderCon
   if (isCanonicalMistralBaseUrl(provider.baseUrl)) return fetchMistralQuota;
   if (name === "cline-pass" && isCanonicalClineBaseUrl(provider.baseUrl)) return fetchClineQuota;
   if (isCanonicalOllamaCloudBaseUrl(provider.baseUrl ?? getProviderRegistryEntry(name)?.baseUrl)) return fetchOllamaCloudQuota;
-  // #4201: the Responses preset is the same domestic GLM Coding Plan subscription on the OpenAI
-  // Responses wire, so it reads the same monitor endpoint. Eligibility stays a name list AND the
-  // canonical-URL guard: the guard is what keeps BigModel's bare-key Authorization from reaching a
-  // lookalike host, so a same-named custom destination still dispatches nothing.
+  // #4201: the Responses preset is the same domestic GLM Coding Plan subscription on the OpenAI Responses
+  // wire, so it reads the same monitor endpoint.
   if (["zai", "glm", "glm-cn", "zhipu-bigmodel-coding", "zhipu-bigmodel-responses"].includes(name) && isCanonicalZaiBaseUrl(provider.baseUrl)) return fetchZaiQuota;
   if (["minimax", "minimax-cn"].includes(name) && isCanonicalMinimaxBaseUrl(provider.baseUrl)) return fetchMinimaxQuota;
   if (name === "moonshot" && isCanonicalMoonshotBaseUrl(provider.baseUrl)) return fetchMoonshotQuota;

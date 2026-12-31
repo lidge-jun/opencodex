@@ -10,7 +10,6 @@ export interface DesktopStartupDiagnostic {
   /** Durable desktop claim; failed supervision does not release ownership. */
   owned: boolean;
   loginEnabled: boolean;
-  /** Whether login registration was verified for the supervising app. */
   loginState?: "enabled" | "disabled" | "unknown";
   /** Verified enabled macOS registration; absence means registration is not credited. */
   loginRegistration?: "loaded" | "registered-not-loaded";
@@ -154,11 +153,6 @@ const SERVICE_MANAGEMENT = "com.apple.xpc.ServiceManagement";
 
 type DesktopLoginFacts = Pick<DesktopStartupDiagnostic, "loginEnabled" | "loginRegistration" | "loginState">;
 
-/**
- * Start at Login credit for one Desktop app copy. The tray's Start at Login item ports this
- * judgment (desktop/src-tauri/src/login_registration.rs); both run the cases in
- * tests/fixtures/desktop-login-registration-cases.json. Throws when evidence is unreadable.
- */
 export function macLoginFactsFor(app: string, deps: DesktopStartupDeps): DesktopLoginFacts {
   const login = macLoginRegistration(deps);
   return login !== null && login.app === app
@@ -173,11 +167,9 @@ function diagnoseSupervisedStartup(deps: DesktopStartupDeps, ownerRevision: numb
   try { login = loginFor(evidence.app); }
   catch { /* Login failure revokes restart viability, not the observed live supervisor. */ }
   if ((deps.ownership ?? resolveServiceOwnership)().kind !== "none") return undefined;
-  // Login probes can outlive the runtime or its parent; only the same live chain gets credit.
   const final = inspectDesktopSupervision({ ...deps, targetPid: evidence.runtimePid });
   if (final.kind !== "desktop" || final.runtimePid !== evidence.runtimePid
     || final.supervisorPid !== evidence.supervisorPid || final.app !== evidence.app) return undefined;
-  // A new claim or revision during the last process probe invalidates the unowned projection.
   const finalOwner = (deps.ownership ?? resolveServiceOwnership)();
   if (finalOwner.kind !== "none" || finalOwner.revision !== ownerRevision) return undefined;
   const { supervisorPid, runtimePid, app } = evidence;

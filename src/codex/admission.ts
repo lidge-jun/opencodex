@@ -1,23 +1,3 @@
-/**
- * The `AdmissionSnapshot` producer.
- *
- * `AdmissionSnapshot` existed as a TYPE for the whole unit while nothing built
- * one, which meant the write lock's API could only ever be exercised by a
- * fabricated object — the reason WP11 was merged into WP12 rather than shipped
- * as a mechanism with no consumer.
- *
- * What this is FOR: one decision uses one set of bytes. Everything the lock
- * compares is captured here, once, before any artifact is created; the lock then
- * re-reads it while holding N and refuses if the authority moved underneath.
- * Passing the config around instead would let two reads of a changing file
- * disagree inside one operation, which is the interruption hazard this unit
- * exists to close.
- *
- * READS ONLY. Nothing here creates a directory, a database, or a marker: an
- * admission that manufactures the state it is admitting cannot refuse.
- *
- * Design record: devlog/_fin/260804_codex_write_substrate/040_ownership_convergence.md.
- */
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -44,15 +24,7 @@ export type CodexAdmission =
       readonly message: string;
     };
 
-/**
- * Seams, not conveniences.
- *
- * The ownership probe shells out to the platform service manager, and a test
- * that reached the real one would be asserting against whatever the developer's
- * machine happens to have installed. Injecting it is also what lets a test
- * observe the EXACT argv the production probe emits, which is the only way to
- * hold down "this never starts or stops anything".
- */
+/** Seams, not conveniences. */
 export interface AdmissionDeps {
   readonly inspectOwnership?: typeof inspectNativeCodexOwnership;
 }
@@ -68,16 +40,7 @@ function contentIdentity(path: string): string {
   }
 }
 
-/**
- * Capture everything one Codex write decision depends on.
- *
- * Refuses rather than guessing: a missing or malformed config, a coordinator
- * that cannot report a generation, a service installed from another home, and an
- * external `model_provider` each end the operation before it starts. The last
- * two are separate authorities on purpose — "someone else's service owns this
- * home" and "the user pointed Codex somewhere else" need different messages
- * because they need different actions.
- */
+/** Capture everything one Codex write decision depends on. */
 export function admitCodexWrite(deps: AdmissionDeps = {}): CodexAdmission {
   const persisted = readConfigAdmissionSnapshot();
   const diagnostics = persisted.diagnostics;
@@ -101,14 +64,6 @@ export function admitCodexWrite(deps: AdmissionDeps = {}): CodexAdmission {
     };
   }
 
-  /*
-   * OBSERVE, not read.
-   *
-   * `readConfigGeneration` opens the coordinator with `create: true`, so merely
-   * admitting would produce a `config-mutation.sqlite` in a home that had none —
-   * caught by the "creates nothing" test, which is what that test is for. Only a
-   * cooperating config WRITE may create and initialize the singleton.
-   */
   const observed = observeConfigGeneration();
   if (observed.kind === "unavailable") {
     return {
@@ -123,12 +78,6 @@ export function admitCodexWrite(deps: AdmissionDeps = {}): CodexAdmission {
     ? { present: false, value: 0 }
     : { present: true, value: observed.generation.value };
 
-  /*
-   * Tri-state, and NOT `assertNativeTeardownOwned` — that one fails open, so a
-   * corrupt state file would arrive here as `owned`. Unattended writes refuse on
-   * both `foreign` and `unknown`: the first is someone else's home, the second
-   * is a question that could not be answered, and neither is permission.
-   */
   const ownership = (deps.inspectOwnership ?? inspectNativeCodexOwnership)();
   if (ownership.ownership !== "owned") {
     return {
@@ -144,9 +93,6 @@ export function admitCodexWrite(deps: AdmissionDeps = {}): CodexAdmission {
   const codexConfigPath = join(codexHome, "config.toml");
   let external: string | null = null;
   try {
-    // Resolved at call time, not at module load: CODEX_CONFIG_PATH is a const
-    // fixed when the module was first imported, so it does not follow a
-    // CODEX_HOME that changed afterwards.
     external = externalCodexModelProvider(readFileSync(codexConfigPath, "utf-8"));
   } catch {
     // No Codex config yet is not an external owner; it is simply nothing to read.
@@ -204,20 +150,7 @@ export function admitCodexWrite(deps: AdmissionDeps = {}): CodexAdmission {
   return { kind: "admitted", snapshot: { ...snapshot, authoritySnapshotId: hashAuthority(snapshot) } };
 }
 
-/**
- * Collapse the generation to one authority token.
- *
- * An absent database and a present zero are the SAME authority — both mean no
- * cooperating write has committed — and they must hash alike, because the lock
- * compares this ID byte-for-byte. They cannot be observed alike: before the lock
- * only absence is visible, and inside it only the present zero is, since the
- * transaction that creates the row has not committed while a separate connection
- * looks. Without this they would never match and every first write would refuse.
- *
- * Canonicalizing inside the hash rather than beside it, in a comparator: a
- * comparator that treats one field specially has to be rewritten at every future
- * comparison site, and the site that gets forgotten is the one that matters.
- */
+/** Collapse the generation to one authority token. */
 function generationAuthority(generation: AdmissionSnapshot["generation"]): string {
   const { present, value } = generation;
   if (!Number.isSafeInteger(value) || value < 0) {
@@ -228,13 +161,6 @@ function generationAuthority(generation: AdmissionSnapshot["generation"]): strin
   return present && value > 0 ? `gen:${value}` : "gen:0";
 }
 
-/**
- * Digest every authority field, in a fixed order.
- *
- * The lock compares THIS and nothing else, so a field left out of the hash is a
- * field that can change under the lock without anyone noticing. Adding one to
- * the snapshot means adding it here.
- */
 export function hashAuthority(snapshot: AdmissionSnapshot): string {
   return createHash("sha256")
     .update(JSON.stringify([

@@ -1,8 +1,3 @@
-/**
- * Which build answers at an address, read from the capability document or the health routes.
- * Used by the version guard (runtime-compatibility.ts) and by the recovery of missing files
- * (lib/chunk-recovery.ts), which runs before the dashboard itself has loaded.
- */
 import { EXPECTED_BUILD, negotiateRuntimeCapabilities } from "../../src/protocols/runtime-capabilities";
 import { discardResponseBody } from "./bounded-fetch";
 
@@ -72,17 +67,8 @@ async function readOptionalHealthBuild(url: string, signal: AbortSignal, request
   }
 }
 
-/**
- * "management" reads the authenticated capability document and falls back to the health routes.
- * "health" reads only /healthz, for the machine listener of a connected Child, which serves no other
- * /api route.
- */
 export type RuntimeSource = "management" | "health";
 
-/**
- * Null: the server answered, but did not say which build it is. Throws when it did not answer.
- * The default request is the dashboard's own fetch, which renews an expired session.
- */
 export async function readServerRuntime(
   base: string, source: RuntimeSource, signal: AbortSignal, request: ServerRequest = (url, init) => fetch(url, init),
 ): Promise<ServerRuntime | null> {

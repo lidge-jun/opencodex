@@ -1,9 +1,8 @@
 /**
- * Shared scoped child-process environment and egress helper for ACP adapters.
- *
- * Starts from `baseScopedEnv()`, scrubs unrelated provider/host credentials, forces `NO_COLOR=1`
- * and workspace-local temp directories, pins profile-isolation variables last so extra env cannot
- * hijack profile boundaries, and applies provider `proxy`/`noProxy` egress + CA trust stores.
+ * Shared scoped child-process environment and egress helper for ACP adapters. Starts from
+ * `baseScopedEnv()`, scrubs unrelated provider/host credentials, forces `NO_COLOR=1` and
+ * workspace-local temp directories, pins profile-isolation variables last so extra env cannot hijack
+ * profile boundaries, and applies provider `proxy`/`noProxy` egress + CA trust stores.
  */
 import { statSync } from "node:fs";
 import { isAbsolute } from "node:path";
@@ -77,23 +76,29 @@ export const defaultAcpCaProbe: AcpCaProbe = {
   },
 };
 
-export function isScrubbedAcpEnvKey(
+function isScrubbedAcpEnvKey(
   key: string,
   allowedKeys: ReadonlySet<string> = new Set(),
   extraDeniedPatterns: readonly RegExp[] = [],
+  exemptPatterns: readonly RegExp[] = [],
 ): boolean {
   if (allowedKeys.has(key)) return false;
-  return DEFAULT_SCRUBBED_CREDENTIAL_PATTERNS.some(pattern => pattern.test(key))
-    || extraDeniedPatterns.some(pattern => pattern.test(key));
+  if (extraDeniedPatterns.some(pattern => pattern.test(key))) return true;
+  if (exemptPatterns.some(pattern => pattern.test(key))) return false;
+  return DEFAULT_SCRUBBED_CREDENTIAL_PATTERNS.some(pattern => pattern.test(key));
 }
 
-export interface ScopedAcpEnvOptions {
+interface ScopedAcpEnvOptions {
   workspace: Pick<AcpTurnWorkspace, "tmp">;
   hostEnv?: NodeJS.ProcessEnv;
   /** Keys allowed to pass through from `hostEnv` or `extraEnv` despite default scrubbing. */
   allowedCredentialKeys?: readonly string[];
   /** Additional provider-specific keys to strip even if present in `baseScopedEnv()`. */
   deniedKeys?: readonly string[];
+  /** Additional regexes scrubbed from base/extra env (e.g. `/^GOAT_/i`). */
+  extraDeniedPatterns?: readonly RegExp[];
+  /** Narrow provider-owned prefix patterns exempt from default scrubbing in base/extra env (never auto-pulled from `hostEnv`). */
+  exemptPatterns?: readonly RegExp[];
   extraEnv?: Record<string, string>;
   /** Pinned last so host/extra env can never redirect profile isolation or disable auto-update. */
   pinnedEnv?: Record<string, string>;
@@ -104,11 +109,15 @@ export function buildScopedAcpEnv(options: ScopedAcpEnvOptions): Record<string, 
   const hostEnv = options.hostEnv ?? process.env;
   const allowed = new Set(options.allowedCredentialKeys ?? []);
   const denied = new Set(options.deniedKeys ?? []);
+  const extraDenied = options.extraDeniedPatterns ?? [];
+  const exempt = options.exemptPatterns ?? [];
   const env: Record<string, string> = {};
 
+  const isBlocked = (key: string): boolean =>
+    denied.has(key) || isScrubbedAcpEnvKey(key, allowed, extraDenied, exempt);
+
   for (const [key, value] of Object.entries(baseScopedEnv())) {
-    if (denied.has(key) || isScrubbedAcpEnvKey(key, allowed)) continue;
-    env[key] = value;
+    if (!isBlocked(key)) env[key] = value;
   }
 
   for (const key of allowed) {
@@ -119,8 +128,7 @@ export function buildScopedAcpEnv(options: ScopedAcpEnvOptions): Record<string, 
 
   if (options.extraEnv) {
     for (const [key, value] of Object.entries(options.extraEnv)) {
-      if (denied.has(key) || isScrubbedAcpEnvKey(key, allowed)) continue;
-      env[key] = value;
+      if (!isBlocked(key)) env[key] = value;
     }
   }
 
@@ -160,7 +168,7 @@ function mergeNoProxy(existing: string | undefined, extra: readonly string[], in
   return out.length ? out.join(",") : undefined;
 }
 
-export interface AcpNetworkEgressOptions {
+interface AcpNetworkEgressOptions {
   providerName: string;
   targetUrl: string;
   provider?: Pick<OcxProviderConfig, "proxy" | "noProxy">;
@@ -169,28 +177,31 @@ export interface AcpNetworkEgressOptions {
   caProbe?: AcpCaProbe;
 }
 
-/**
- * Apply CA trust-store variables and validated provider `proxy`/`noProxy` egress rules to a
- * scoped ACP environment. Throws {@link InvalidProviderEgressError} on malformed proxy config.
- */
+function applyCaTrustVars(
+  env: Record<string, string>,
+  hostEnv: NodeJS.ProcessEnv,
+  extraCaCertKeys: readonly string[] | undefined,
+  caProbe: AcpCaProbe,
+): void {
+  for (const key of [...DEFAULT_CA_CERT_KEYS, ...(extraCaCertKeys ?? [])]) {
+    const value = hostEnv[key]?.trim();
+    if (value) env[key] = value;
+  }
+  if (caProbe.platform === "linux" && !env.SSL_CERT_FILE && !env.SSL_CERT_DIR) {
+    const candidates = [hostEnv.NIX_SSL_CERT_FILE?.trim(), ...SYSTEM_CA_FILES];
+    const cert = candidates.find(path => path && isAbsolute(path) && caProbe.isFile(path));
+    if (cert) env.SSL_CERT_FILE = cert;
+  }
+}
+
+/** Apply CA trust-store variables and validated provider `proxy`/`noProxy` egress rules to a scoped ACP environment. */
 export function applyAcpNetworkEgress(
   baseEnv: Record<string, string>,
   options: AcpNetworkEgressOptions,
 ): Record<string, string> {
   const env = { ...baseEnv };
   const hostEnv = options.hostEnv ?? process.env;
-  const caProbe = options.caProbe ?? defaultAcpCaProbe;
-
-  for (const key of [...DEFAULT_CA_CERT_KEYS, ...(options.extraCaCertKeys ?? [])]) {
-    const value = hostEnv[key]?.trim();
-    if (value) env[key] = value;
-  }
-
-  if (caProbe.platform === "linux" && !env.SSL_CERT_FILE && !env.SSL_CERT_DIR) {
-    const candidates = [hostEnv.NIX_SSL_CERT_FILE?.trim(), ...SYSTEM_CA_FILES];
-    const cert = candidates.find(path => path && isAbsolute(path) && caProbe.isFile(path));
-    if (cert) env.SSL_CERT_FILE = cert;
-  }
+  applyCaTrustVars(env, hostEnv, options.extraCaCertKeys, options.caProbe ?? defaultAcpCaProbe);
 
   const route = resolveProviderEgress({
     providerName: options.providerName,
@@ -205,7 +216,6 @@ export function applyAcpNetworkEgress(
     });
   }
   const providerNoProxy = parseNoProxyEntries(options.provider?.noProxy);
-
   if (route.kind === "direct") return env;
 
   if (route.kind === "proxy") {

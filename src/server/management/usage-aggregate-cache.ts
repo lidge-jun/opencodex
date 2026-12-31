@@ -98,10 +98,6 @@ export interface UsageAggregateResult {
   overlayVersion: number;
   timeZone: string;
   update: "unchanged" | "append" | "rebuild";
-  /**
-   * Present on filtered results: how many ledger rows the derived candidate index read to
-   * answer this filter, against the whole ledger. A full scan reports the same number twice.
-   */
   filterIndex?: UsageFilterQueryStats;
 }
 
@@ -133,8 +129,6 @@ const SAVE_EVERY_BYTES = 4 * 1024 * 1024;
 // A filtered read can lose a race with a concurrent index rebuild and a ledger replacement in
 // the same call, so it gets one more attempt than a plain scan rebuild.
 const MAX_FILTER_INDEX_ATTEMPTS = 3;
-// Selected rows are folded in bounded batches, so a filter that matches most of a large ledger
-// costs the same peak memory as the streaming scan it replaces.
 export const MAX_RETAINED_FILTERED_AGGREGATES = 32;
 
 let retainedAggregate: RetainedBaseAggregate | null = null;
@@ -194,8 +188,6 @@ function resultFrom(
 
 function publishRetainedAggregate(state: RetainedBaseAggregate, update: UsageAggregateResult["update"]): UsageAggregateResult {
   retainedAggregate = state;
-  // The budget may evict the state immediately. The request that built it still
-  // owns the returned accumulator and can finish this response safely.
   enforceAppOwnedMemoryBudget();
   saveTotalsWhenDue(state);
   return resultFrom(state, update);
@@ -243,7 +235,6 @@ function restoreSavedTotals(): RetainedBaseAggregate | null {
   };
 }
 
-/** Whether every price these totals used is still the one a scan would find now. */
 function pricesHold(totals: Pick<RetainedBaseAggregate, "accumulator" | "priceConfig">): boolean {
   return totals.priceConfig === usagePriceConfigDigest() && usagePriceAnswersHold(totals.accumulator.priceAnswers);
 }
@@ -677,10 +668,6 @@ async function readCandidates(
     : readUsageFilterCandidates(query);
 }
 
-/**
- * Folds every candidate page into the accumulator, yielding between pages and re-reading rows
- * against the snapshot identity; closes the reader when done.
- */
 async function accumulateCandidates(
   accumulator: UsageSummaryAccumulator,
   read: UsageFilterCandidateRead,
@@ -754,7 +741,6 @@ async function foldLedgerSuffix(
       processedThroughDigest: from.digest,
     };
   }
-  // Every keyed read over one projection snapshot folds the same suffix; they share one pass.
   return scanUsageLedgerShared(entry => accumulator.add(entry), {
     startAtBytes: from.bytes,
     expectedIdentityKey: from.identityKey,
@@ -956,10 +942,6 @@ async function appendFilteredAggregateStreaming(
   throw new Error("filtered usage aggregate append did not settle");
 }
 
-/**
- * Serves the filtered report from the retained aggregate, appending new candidates or rebuilding
- * as needed; a candidate-page failure clears the retained state and retries the streaming scan.
- */
 async function refreshFilteredAggregate(
   key: string,
   filter: NormalizedUsageFilter,

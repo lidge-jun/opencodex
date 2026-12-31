@@ -1,6 +1,6 @@
 # Docs And Release
 
-The activation scheduling contract is covered by `tests/codex-integration/codex-quota-auto-refresh.test.ts`, including restart recovery and bounded retries. See the [quota activation contract](../providers/openai-tiers.md#public-provider-contract). `.github/workflows/catalog-async-contracts.yml` runs portable Rust-owned Bun catalog contracts on Linux, macOS and Windows for changes to the modules they load, their direct imports, the fixture or dependencies on pull requests, or by manual dispatch. It has read-only permissions and no release effect.
+The activation scheduling contract is covered by tests/codex-integration/codex-quota-auto-refresh.test.ts, including restart recovery and bounded retries. See the [quota activation contract](../providers/openai-tiers.md#public-provider-contract). `.github/workflows/catalog-async-contracts.yml` runs portable Rust-owned Bun catalog contracts on Linux, macOS and Windows for changes to the modules they load, their direct imports, the fixture or dependencies on pull requests, or by manual dispatch. It has read-only permissions and no release effect.
 
 Automatic package-tree restart holds a releasable data-plane drain until its scheduled
 service-home check succeeds. A veto releases that fence; a committed shutdown uses the
@@ -18,7 +18,7 @@ Native steering follows [the shared WebSocket contract](../transports/streaming-
 
 Catalog HTTP acquisition follows the [proxy-routing contract](../catalog.md#remote-catalog-http-proxy-routing).
 
-Refresh-lock validation covers fresh unreadable locks, descriptor-matched release, path-probe failures preserving callback outcomes, and confirmed-owner unlink error handling in `tests/codex-integration/codex-account-store.test.ts`; the [catalog contract](../catalog.md#accounts-namespaces-and-pool-rotation) explicitly does not promise atomic compare-and-delete. Cooperating lock metadata changes serialize through the existing SQLite mutation transaction; release keeps the descriptor open through identity comparison and any unlink, then closes it. Failed metadata writes remove only a matching owned path after successful coordination; unknown identity, failed probes or unavailable coordination retain the path for stale recovery. Async refresh work holds no metadata transaction. Commit contention after a token exchange is covered in `tests/codex-integration/codex-account-store-commit-contention.test.ts`, including a lock held by another process, joined accounts, late commits and shutdown.
+Validation of a credential change runs the tests named in the [credential refresh protocol](../providers/credential-refresh.md), with tests/codex-integration/codex-account-store-commit-contention.test.ts for a save that waits for the config lock.
 
 The CLI documents explicit Windows x64 installation observation separately from updates; observation never grants installation authority. See the [read-only observation contract](../runtime.md#explicit-codex-cli-installation-observation).
 
@@ -26,13 +26,13 @@ The configuration-only [plaintext V2 contract](../subagents.md#plaintext-v2-agen
 
 Shared parsing and streaming follow the [request-copy](../transports/byte-accounting.md#request-copy-accounting) and [stream-buffer accounting](../transports/byte-accounting.md#stream-buffer-accounting) contracts.
 
-Human-readable connect and sync-refresh diagnostics follow the [terminal rendering contract](../runtime.md#cli-readiness-diagnostics), with regression coverage for both paths in `tests/cli/cli-connect-readiness.test.ts`.
+Human-readable connect and sync-refresh diagnostics follow the [terminal rendering contract](../runtime.md#cli-readiness-diagnostics), with regression coverage for both paths in tests/cli/cli-connect-readiness.test.ts.
 
-`tests/cli/cli-config-default-show.test.ts` covers optional-show parsing, offline display and explicit-action preservation; `tests/cli/cli-config-show-client.test.ts` covers the separate read-only config annotation path:
+tests/cli/cli-config-default-show.test.ts covers optional-show parsing, offline display and explicit-action preservation; tests/cli/cli-config-show-client.test.ts covers the separate read-only config annotation path:
 `src/cli/config-command.ts` derives token ownership without importing the connect command or
 triggering catalog, lifecycle, or ACL-hardening work.
 
-The CLI default dashboard address follows the [management ingress bind](../runtime.md#hub-management-dashboard-address), covered by `tests/cli/cli-dispatch.test.ts`.
+The CLI default dashboard address follows the [management ingress bind](../runtime.md#hub-management-dashboard-address), covered by tests/cli/cli-dispatch.test.ts.
 
 Native main reauthentication follows the [CLI JSON output contract](../runtime.md#native-main-reauth-json-output).
 
@@ -74,7 +74,7 @@ served at the site root, with Spanish under `/es`, French under `/fr`, Korean un
 Internal links are checked in two places. `docs-site/src/integrations/internal-links.mjs` runs inside the
 Astro build, so the CI `docs` job and Deploy Docs both refuse a site whose generated HTML carries an
 internal href or src naming a file the build did not produce, or a fragment the target page lacks. It sees
-only generated HTML: client-rendered links and other hosts are outside it. `tests/ci-workflows/docs-link-targets.test.ts`
+only generated HTML: client-rendered links and other hosts are outside it. tests/ci-workflows/docs-link-targets.test.ts
 checks the docs URLs hard-coded in README files, `src/`, `gui/src/`, `skills/` and issue templates against the
 content tree, without fragments, and only on pull requests that start the Bun suite.
 
@@ -83,7 +83,7 @@ Server-configuration credential rows in English and every locale copy distinguis
 Proxy-format, adapter, and provider documentation distinguishes server-level SOCKS5 configured outbound fetch from scheme-specific HTTP(S) routing, and every locale copy carrying that claim stays aligned. The public pages own the runtime detail rather than duplicating it here.
 
 Manual navigation is defined in `docs-site/astro.config.mjs`. When adding a public page, update the
-sidebar and either add localized copies or intentionally accept Starlight fallback behavior. Use slugs for local pages, including Platform Support and OS Keychain, so navigation preserves the selected locale. `tests/ci-workflows/docs-contracts.test.ts` guards canonical docs contracts, literal provider-key references, protected remote examples, foreground quickstart alternatives, separate-terminal and Bash/stdin pairing recipes, Pi reasoning metadata, and the data/management credential and admission-header distinctions across shipped locale copies; `bun run check:i18n` (`tests/ci-workflows/check-i18n.test.ts`) enforces unified all-UI and 12-locale catalog parity, the locale module layout, untranslated-prose detection, and the hardcoded-UI AST ratchet. `tests/ci-workflows/docs-remote-hub-claims.test.ts` validates Docker initialization against the image seed and configuration schema; `tests/ci-workflows/docs-bun-source-requirement.test.ts` checks current bundle claims against the package pin.
+sidebar and either add localized copies or intentionally accept Starlight fallback behavior. Use slugs for local pages, including Platform Support and OS Keychain, so navigation preserves the selected locale. tests/ci-workflows/docs-contracts.test.ts guards canonical docs contracts, literal provider-key references, protected remote examples, foreground quickstart alternatives, separate-terminal and Bash/stdin pairing recipes, Pi reasoning metadata, and the data/management credential and admission-header distinctions across shipped locale copies; `bun run check:i18n` (tests/ci-workflows/check-i18n.test.ts) enforces unified all-UI and 12-locale catalog parity, the locale module layout, untranslated-prose detection, and the hardcoded-UI AST ratchet. tests/ci-workflows/docs-remote-hub-claims.test.ts validates Docker initialization against the image seed and configuration schema; tests/ci-workflows/docs-bun-source-requirement.test.ts checks current bundle claims against the package pin.
 
 Provider preset totals are recounted from the current registry when a preset lands. The
 documented split is 132 total: 107 key-based, 19 OAuth, five local, and one default
@@ -93,7 +93,7 @@ quickstart carry the same counts. Section 3 of the provider guide lives on its o
 That recount is no longer a manual obligation. These numbers are repeated across the guides and
 quickstarts and drifted once already — the English guide reached 95 while every translation and every
 quickstart, the English one included, still said 94. Both numbers read as plausible, so nothing
-caught it. `tests/ci-workflows/docs-provider-preset-counts.test.ts` now derives the total and the
+caught it. tests/ci-workflows/docs-provider-preset-counts.test.ts now derives the total and the
 key-based split from `PROVIDER_REGISTRY` and asserts them against each page, so the next preset
 fails every locale at once instead of drifting. Each page is located by a locale-specific phrase
 rather than by its number, so rewording a sentence fails the check and asks to be re-anchored.
@@ -102,7 +102,7 @@ The fixed-host discovery limits are the same shape one layer down, and this docu
 assert their parity in prose: it claimed the guides carried the same limits, across sixteen-plus
 files, verified by nobody. That claim was false when it was written — the Korean guide had no
 Featherless section at all, so it documented twelve of the thirteen limited presets.
-`tests/ci-workflows/docs-provider-discovery-limits.test.ts` replaces the claim with the check:
+tests/ci-workflows/docs-provider-discovery-limits.test.ts replaces the claim with the check:
 each section's byte and row ceilings are read from that preset's `modelDiscovery` and asserted
 against every shipped guide, and a grouped section must first agree in the registry before one
 sentence may describe both presets. Sections are located by brand name and the presence of a
@@ -116,7 +116,7 @@ Native retirement keeps active model/quota instructions aligned across locales w
 sharing a model-name fragment remain distinct from current Codex-native support.
 
 The Remote Hub guide distinguishes selected-runtime readiness from general runtime diagnostics;
-`tests/cli/cli-connect-readiness.test.ts` exercises that boundary and general status's single discovery pass with isolated executable fixtures.
+tests/cli/cli-connect-readiness.test.ts exercises that boundary and general status's single discovery pass with isolated executable fixtures.
 
 The OrcaRouter login section (on the API-key catalog page in English and Spanish, in the provider guide elsewhere) follows
 the [bounded ingestion contract](../transports/inventory.md#bounded-response-ingestion-and-orcarouter-login):
@@ -218,33 +218,33 @@ cannot supply a write-job PR number. If no unique local current-head candidate r
 
 | Workflow | Trigger | Purpose |
 | --- | --- | --- |
-| `.github/workflows/ci.yml` | Pull requests and manual dispatch | Scoped Ubuntu checks on PRs, plus the full Linux suite, the Windows release set or the macOS suite by label; release evidence via manual `lane=all` on `dev`. The aggregate validates the requested job graph. `windows-full.yml` runs the complete Windows suite by manual dispatch from `dev`, without blocking a release, and `windows-files.yml` runs named test files there for a branch. |
+| `.github/workflows/ci.yml` | Pull requests and manual dispatch | 3-stage CI: fast Stage 1 PRs, Stage 2 `ci:train`/`ci:full`/`ci:windows`/`ci:macos` with PR slice reuse (`ci:no-reuse` opt-out), and Stage 3 fresh `lane=all` release evidence on `dev` (zero reuse). `windows-full.yml` and `windows-files.yml` stay manual diagnostics. |
 | `.github/workflows/update-compatibility.yml` | Pull requests into `dev` and manual dispatch from `dev` | Read-only [update compatibility matrix](cross-platform-ci.md#update-compatibility) and per-row receipts. |
 | `.github/workflows/dev-version-bump.yml` | Manual dispatch | Legacy pre-move and repair tool; it is not part of the new release path. |
 | `.github/workflows/release.yml` | Manual dispatch from `dev` | Resolves qualifying source evidence, stamps build checkouts and reconciles publication history; publication is held pending the remaining cutover gates, and an attested resume recovers a run that already published npm. |
 | `.github/workflows/deploy-docs.yml` | Manual dispatch from `dev` | Builds a published stable release at its resolved commit and deploys to Pages; the PR build gate is `docs-site-build`. |
 | `.github/workflows/service-lifecycle.yml` | Filtered pull requests and manual dispatch | Linux, macOS and Windows service checks; manual dispatch validates an exact `dev` ancestor source SHA. |
 | `.github/workflows/catalog-async-contracts.yml` | Filtered pull requests and manual dispatch | Read-only catalog contracts; PRs run Ubuntu and manual dispatch from `dev` runs all three platforms. |
-| `.github/workflows/pr-gates.yml` | `pull_request_target` (opened, reopened, edited, labeled, unlabeled, ready_for_review, synchronize, closed) plus default-branch `status` events | One run per PR event (#7654). `enforce` calls `enforce-pr-target.yml`, `ci-labels` calls `pr-ci-labels.yml` and `stop-ci` calls `pr-close-cancel.yml`, all as local `./` reusable workflows, which load from the same default-branch commit as the caller. `permissions: {}` at the top and per-job ceilings equal to each callee's requests; each callee keeps its concurrency group on its own job, so a skipped job never enters one. `tests/ci-workflows/pr-gates-workflow.test.ts` pins the shape. `ci-labels` runs only when `ci:full`, `ci:windows` or `ci:macos` changes and runs the CI run again if that had read the labels before (`.github/scripts/pr-ci-labels.cjs`). `stop-ci` runs only on `closed` and cancels the unfinished CI runs of that pull request (`.github/scripts/pr-close-cancel.cjs`). Both hold `actions: write`, which the gate does not have, check out only default-branch code, and never start a fork run that waits for approval. |
-| `.github/workflows/enforce-pr-target.yml` | `workflow_call` from `pr-gates.yml` (every subscribed `pull_request_target` action but `closed`, and `status` events, of which `resolve-pr` keeps only successful `CodeRabbit` ones) | One job, `enforce-target`, with three steps that each report their own failure: the type label (`.github/scripts/pr-labeler.cjs`), the deterministic hygiene checks (`.github/scripts/pr-hygiene-gate.cjs`) and the gate. Every pull request event runs all three, because GitHub drops a waiting run of the concurrency group when a newer one arrives. A CodeRabbit status runs only the gate. The job's token is the union of the three: `contents`, `issues` and `pull-requests` write. The gate rejects pull requests whose base is not `dev` (stacked children excepted), rejects empty or malformed descriptions, requires a GUI screenshot when the title/body mentions `gui` (immediately waivable with the maintainer-controlled `gui-screenshot-waived` label; legacy maintainer comments remain compatibility evidence on later PR events), keeps contributor PRs in draft until a four-box readiness checklist is complete, verifies the CI / latest-dev / Codex+CodeRabbit-findings claims (review threads plus current-head CodeRabbit review-body findings outside the diff range), and adds a `review-ready` status label at the ready moment. CodeRabbit status SHAs must resolve to exactly one open current-head PR before writes. Stacked child PRs targeting another open PR's head skip the wrong-base gate. Head-specific exception labels (`test-exception-approved`, `suppression-approved`, `generated-change-approved`, `dependency-change-approved`, `attribution-approved`) count only while the head and head-rewrite count that the hygiene step last recorded in its comment section are unchanged; both steps read that record and only the hygiene step writes it or removes the labels. |
+| `.github/workflows/pr-gates.yml` | `pull_request_target` (opened, reopened, edited, labeled, unlabeled, ready_for_review, synchronize, closed) plus default-branch `status` events | The read-only bloat review runs trusted default-branch scripts on open, reopen, synchronize and ready events. It checks the diff and base tree for test growth, sibling files, net code growth and comment noise. Warnings do not block readiness. `enforce` calls `enforce-pr-target.yml`, `ci-labels` calls `pr-ci-labels.yml` and `stop-ci` calls `pr-close-cancel.yml`, all as local `./` reusable workflows, which load from the same default-branch commit as the caller. `permissions: {}` at the top and per-job ceilings equal to each callee's requests; each callee keeps its concurrency group on its own job, so a skipped job never enters one. tests/ci-workflows/pr-gates-workflow.test.ts pins the shape. `ci-labels` runs only when `ci:full`, `ci:train`, `ci:windows`, `ci:macos` or `ci:no-reuse` changes and runs the CI run again if that had read the labels before (`.github/scripts/pr-ci-labels.cjs`). `stop-ci` runs only on `closed` and cancels the unfinished CI runs of that pull request (`.github/scripts/pr-close-cancel.cjs`). Both hold `actions: write`, which the gate does not have, check out only default-branch code, and never start a fork run that waits for approval. |
+| `.github/workflows/enforce-pr-target.yml` | `workflow_call` from `pr-gates.yml` (every subscribed `pull_request_target` action but `closed`, and `status` events, of which `resolve-pr` keeps only successful `CodeRabbit` ones) | One job, `enforce-target`, with three steps that each report their own failure: the type label (`.github/scripts/pr-labeler.cjs`), the deterministic hygiene checks (`.github/scripts/pr-hygiene-gate.cjs`) and the gate. Every pull request event runs all three, because GitHub drops a waiting run of the concurrency group when a newer one arrives. A CodeRabbit status runs only the gate. The job's token is the union of the three: `contents`, `issues` and `pull-requests` write. The gate rejects pull requests whose base is not `dev` (stacked children excepted), rejects empty or malformed descriptions, requires a GUI screenshot when the title/body mentions `gui` (immediately waivable with the maintainer-controlled `gui-screenshot-waived` label; legacy maintainer comments remain compatibility evidence on later PR events), keeps contributor PRs in draft until a four-box readiness checklist is complete, verifies the CI / latest-dev / Codex+CodeRabbit-findings claims (review threads plus current-head CodeRabbit review-body findings outside the diff range), and adds a `review-ready` status label at the ready moment. CodeRabbit status SHAs must resolve to exactly one open current-head PR before writes. Stacked child PRs targeting another open PR's head skip the wrong-base gate. Head-specific exception labels (`debloat`, `refactor-only`, `test-exception-approved`, `suppression-approved`, `generated-change-approved`, `dependency-change-approved`, `attribution-approved`) count only while the head and head-rewrite count that the hygiene step last recorded in its comment section are unchanged; both steps read that record and only the hygiene step writes it or removes the labels. |
 | `.github/workflows/enforce-issue-quality.yml` | `issues` (opened, edited, reopened), `issue_comment` (created, edited), or manual dispatch with an issue number | Issue-template compliance gate. |
 | `.github/workflows/issue-quality-tests.yml` | `pull_request` filtered on the issue/PR automation scripts, templates, and their workflows | Tests the issue and PR automation scripts themselves, so the gates cannot rot silently. |
 | `.github/workflows/issue-triage.yml` | `issues` (opened) | Duplicate detection and triage labeling for new issues. |
-| `.github/workflows/react-doctor.yml` | `pull_request` (opened, synchronize, reopened, ready_for_review) touching `gui/**` or the workflow | React-focused static review. Findings fail the job; write-scoped outputs stay disabled, a contract pinned by `tests/ci-workflows/ci-workflows.test.ts`. |
+| `.github/workflows/react-doctor.yml` | `pull_request` (opened, synchronize, reopened, ready_for_review) touching `gui/**` or the workflow | React-focused static review. Findings fail the job; write-scoped outputs stay disabled, a contract pinned by tests/ci-workflows/ci-workflows.test.ts. |
 | `.github/workflows/stale-needs-info.yml` | `schedule` only (daily 06:15 UTC); deliberately no manual dispatch | Closes issues left in needs-info past the grace period. Manual dispatch is omitted so a branch-selected run cannot execute that branch's body with issue write scope. |
 
 `pull_request_target`, `issues`, and `schedule` workflows load from the repository default branch, which is `dev`.
-PR hygiene requires a complete file list for the current head and independently checks [parity oracle protection](cross-platform-ci.md) when the Rust workflow changes.
+Pure production deletions need no new regression test. A net production reduction with a current `debloat` or `refactor-only` approval also qualifies. PR hygiene requires a complete file list for the current head and independently checks [parity oracle protection](cross-platform-ci.md) when the Rust workflow changes.
+
+`bun run check:test-roster --base <ref>` compares live test sources and rejects more than 25 net cases or three new test files. Local callers can give `--allow-test-growth` a reason. CI always applies the limits. To record all unmatched deletions in `scripts/arch/test-roster-removals/`, use `--consolidate <category> --reason <text>` with `consolidated`, `oracle-replaced`, `slop-pruned` or `duplicate-removed`.
+The separate `bun run check:baseline-tamper` compares JSON allowances with `HEAD^1` or the fetched PR base in shallow checkouts. Only initial creation accepts `--allow-new-baseline`.
 
 CI setup uses the [Bun runtime and test-runner pins](../runtime.md#bun-runtime-and-test-runner): test jobs (including development-version validation) choose `test-runner`, while release packaging, desktop/widget compilation and runtime smokes keep the default `runtime` role. Local layout verification resolves that test pin, and `gui/package.json` runs `scripts/test-with-pinned-bun.ts` to preserve its working directory, configuration and arguments on the same pin. The wrapper forwards SIGINT, SIGTERM and SIGHUP, waits for child exit and preserves interruption status (130, 143 or 129).
 
-`scripts/test.ts` owns `SERIAL_FULL_SUITE_FILES`, the shared process-isolation roster. Local
-full-suite runs, both macOS paths, and `scripts/ci/run-bun-test-batches.sh` execute those files
+`scripts/test.ts` owns `SERIAL_FULL_SUITE_FILES`, the shared process-isolation roster. Local full-suite runs, both macOS paths, and `scripts/ci/run-bun-test-batches.sh` execute those files
 alone with fresh process homes, including launchd repair and standalone home/lease cases. Hosted batches assign shard membership by the per-file durations
-in `scripts/ci/test-durations.tsv` (Windows: `scripts/ci/test-durations.windows.tsv`; sorted round-robin when nothing is recorded), run each shard's
-files in sorted order and split only process boundaries; every selected file still runs once.
-Ordinary macOS shards select 1/4, 2/4, 3/4 and 4/4 from the full file list; macOS control (dispatched only as `lane=macos-control`) selects 1/1. Both
-execute sequential batches of at most 12 files with one worker.
+in `scripts/ci/test-durations.tsv` (Windows: `scripts/ci/test-durations.windows.tsv`; sorted round-robin when nothing is recorded), run each shard's files in sorted order and split only process boundaries. Every selected file still runs once.
+Ordinary macOS shards select 1/4, 2/4, 3/4 and 4/4 from the full file list; macOS control (dispatched only as `lane=macos-control`) selects 1/1. Both execute sequential batches of at most 12 files with one worker.
 Storage-policy and API-usage families run as singletons, as do manifest-declared files.
 This preserves full test membership but does not claim cross-batch shared-process coverage.
 Every primary assertion failure, timeout or crash fails the run; diagnostic singleton
@@ -284,7 +284,7 @@ and link public workflows from `docs-site/`.
 Pull-request screenshot evidence stays out of the `dev` tree by rule. Authors attach images through
 the description editor or commit them to the orphan `pr-assets` branch and link them by commit SHA;
 a "Protect pr-assets" ruleset blocks deletion and force-push there so pinned links stay valid. No
-workflow's `push` trigger matches that branch. `tests/ci-workflows/repo-hygiene.test.ts` enforces
+workflow's `push` trigger matches that branch. tests/ci-workflows/repo-hygiene.test.ts enforces
 only the retired paths: `docs/`, the three old evidence folders and five loose `assets/` images. An
 image committed anywhere else is caught by review, not by a gate.
 
@@ -313,7 +313,7 @@ exists so the repository-shape source of truth does not omit the shape of its ow
   `devlog/_chase/` (the reference clones themselves are gitignored).
 - The runtime does not consume `devlog/`, so a contributor who ignores it still builds and runs.
   Repository checks do read it deliberately: `privacy:scan` scans it, and
-  `tests/ci-workflows/repo-hygiene.test.ts` enforces the mechanical guards — no tracked `160000` gitlink anywhere,
+  tests/ci-workflows/repo-hygiene.test.ts enforces the mechanical guards — no tracked `160000` gitlink anywhere,
   devlog Markdown tracked as ordinary blobs, no `.gitmodules`, and no open plan carrying an unresolved
   security verdict on a security-boundary topic. Some unit-scoped release gate scripts resolve their
   evidence directory from `devlog/_plan` or `_fin` as well.
@@ -423,7 +423,7 @@ publishes SHA-256 sidecars for the attach job. The compiler receives the bundled
 `@napi-rs/keyring` native addon under `keyring/`; the macOS release installs both optional Darwin
 packages so its separate arm64 and x64 builds cannot silently reuse the hosted runner's architecture. Desktop preparation
 copies those same pinned assets into Tauri resources. The loader and packaged-app proof are owned by the [desktop keyring contract](../desktop-shell.md#packaged-native-keyring-binding).
-`src/lib/standalone.ts` recognizes Bun's file-URL virtual roots after one URL decode, including Windows `%7EBUN`, and resolves runtime assets beside the real executable. Invalid/non-file URLs and double-encoded markers remain source paths; `tests/lib/standalone.test.ts` and `tests/service/standalone-service.test.ts` cover this distinction.
+`src/lib/standalone.ts` recognizes Bun's file-URL virtual roots after one URL decode, including Windows `%7EBUN`, and resolves runtime assets beside the real executable. Invalid/non-file URLs and double-encoded markers remain source paths; tests/lib/standalone.test.ts and tests/service/standalone-service.test.ts cover this distinction.
 
 The old `dev-version-bump.yml` pre-move is a legacy manual tool and is not required by the new
 source-selection path. The release workflow remains subject to the unresolved cutover gates above. The npm package also carries a [native set](../ocx-wasm-bridge.md#release-steps) that `verify-release` checks.

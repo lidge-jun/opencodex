@@ -13,12 +13,12 @@ import type { OcxClaudeRemoteHostConfig } from "../types";
 
 const REMOTE_SSH_HOST_PATTERN = /^[A-Za-z0-9_][A-Za-z0-9._@%+:\[\]-]{0,252}$/;
 
-export const DEFAULT_TUNNEL_BASE_BACKOFF_MS = 1_000;
-export const DEFAULT_TUNNEL_MAX_BACKOFF_MS = 30_000;
-export const DEFAULT_TUNNEL_STABLE_AFTER_MS = 1_500;
-export const DEFAULT_TUNNEL_STOP_GRACE_MS = 3_000;
+const DEFAULT_TUNNEL_BASE_BACKOFF_MS = 1_000;
+const DEFAULT_TUNNEL_MAX_BACKOFF_MS = 30_000;
+const DEFAULT_TUNNEL_STABLE_AFTER_MS = 1_500;
+const DEFAULT_TUNNEL_STOP_GRACE_MS = 3_000;
 
-export class ClaudeRemoteSshArgumentError extends Error {
+class ClaudeRemoteSshArgumentError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "ClaudeRemoteSshArgumentError";
@@ -44,13 +44,12 @@ export function assertValidTunnelPort(port: number, label: string): number {
   return port;
 }
 
-export interface BuildRemoteTunnelArgvOptions {
+interface BuildRemoteTunnelArgvOptions {
   host: string;
   remotePort: number;
   localProxyPort: number;
 }
 
-/** Build the pure argv vector for `ssh -N -R 127.0.0.1:<remotePort>:127.0.0.1:<localProxyPort>`. */
 export function buildClaudeRemoteTunnelArgv(options: BuildRemoteTunnelArgvOptions): string[] {
   const host = assertValidRemoteSshHost(options.host);
   const remotePort = assertValidTunnelPort(options.remotePort, "remotePort");
@@ -90,7 +89,7 @@ export interface TunnelChildProcess {
   onExit(cb: (code: number | null, signal: NodeJS.Signals | null, stderr?: string) => void): void;
 }
 
-export type TunnelSpawnImpl = (argv: readonly string[]) => TunnelChildProcess;
+type TunnelSpawnImpl = (argv: readonly string[]) => TunnelChildProcess;
 
 function defaultTunnelSpawn(argv: readonly string[], host: string): TunnelChildProcess {
   const [command, ...args] = argv;
@@ -120,7 +119,7 @@ function defaultTunnelSpawn(argv: readonly string[], host: string): TunnelChildP
   };
 }
 
-export type RemoteTunnelState = "starting" | "connected" | "reconnecting" | "stopped" | "failed";
+type RemoteTunnelState = "starting" | "connected" | "reconnecting" | "stopped" | "failed";
 
 export interface ClaudeRemoteTunnelStatus {
   host: string;
@@ -134,7 +133,7 @@ export interface ClaudeRemoteTunnelStatus {
   nextRetryAt: string | null;
 }
 
-export interface ClaudeRemoteTunnelSupervisorOptions {
+interface ClaudeRemoteTunnelSupervisorOptions {
   spawnImpl?: TunnelSpawnImpl;
   baseBackoffMs?: number;
   maxBackoffMs?: number;
@@ -307,7 +306,6 @@ export function createClaudeRemoteTunnelSupervisor(
         if (!isValidRemoteSshHost(item.host)) continue;
         desired.set(item.host, item);
       }
-      // Stop removed or changed entries.
       for (const [host, existing] of [...entries.entries()]) {
         const next = desired.get(host);
         if (!next || next.remotePort !== existing.remotePort || existing.localProxyPort !== localProxyPort) {
@@ -315,7 +313,6 @@ export function createClaudeRemoteTunnelSupervisor(
           void stopEntry(existing);
         }
       }
-      // Start new entries.
       for (const [host, spec] of desired.entries()) {
         if (entries.has(host)) continue;
         const entry: ManagedTunnelEntry = {

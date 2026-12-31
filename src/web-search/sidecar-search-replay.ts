@@ -24,7 +24,7 @@ import type { OcxMessage, OcxParsedRequest, OcxReasoningReplayScopeRef } from ".
 import { peekBridgeSearchReplay, rememberBridgeSearchReplay } from "../responses/bridge-search-replay-cache";
 import { isReplayedSearchResult, WEB_SEARCH_TOOL_NAME } from "./synthetic-tool";
 
-export function sidecarSearchReplayScope(scope: OcxReasoningReplayScopeRef | undefined): string | undefined {
+function sidecarSearchReplayScope(scope: OcxReasoningReplayScopeRef | undefined): string | undefined {
   if (!scope?.clientThreadId) return undefined;
   if (scope.clientPrincipalId) return JSON.stringify(["web-search-sidecar", scope.clientPrincipalId, scope.clientThreadId]);
   if (scope.keylessLoopback === true) return JSON.stringify(["web-search-sidecar", null, scope.clientThreadId]);

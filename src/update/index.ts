@@ -23,6 +23,8 @@ import { withUpdateOwnershipLease, readUpdateRuntimeTarget } from "./ownership-t
 import { createUpdateServiceHomePolicy, parseUpdateWorkerHome, UPDATE_PACKAGE_ONLY_EXIT_CODE } from "./service-home-policy.mjs";
 import { npmInvocation } from "./npm-invocation.mjs";
 import { mayLowerVersion } from "./plain-downgrade-guard.mjs";
+import { drainForDowngrade } from "./credential-drain.mjs";
+import { resolveCodexHomeDir } from "../codex/home";
 import { probeInstallDirectoryWritable } from "./install-dir-access.mjs";
 import { detectWindowsPathShadowing } from "./windows-path-shadow.mjs";
 import { pnpmInvocation, pnpmInvocationForPath, resolvePnpmCommands } from "./pnpm-invocation.mjs";
@@ -1089,7 +1091,11 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
       ?? (replacementLiveness === "live"
         ? "⚠️  Update stopped because a proxy became live after the stop decision; rerun from the beginning."
         : "⚠️  Update stopped because runtime ownership or liveness changed after the stop decision; rerun from the beginning.");
-  } else {
+  } else if (mayLowerVersion(current, latest)) {
+    const undrained = drainForDowngrade({ home: getConfigDir(), codexHome: resolveCodexHomeDir(), bun: () => process.execPath });
+    if (undrained) replacementRefusal = `⚠️  ${undrained}`;
+  }
+  if (!replacementRefusal) {
   console.log(`Updating${latest ? ` to v${latest}` : ""}…\n$ ${bin} ${cmdArgs.join(" ")}`);
 
   // Every post-update action below receives the verified active launcher.

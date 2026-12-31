@@ -46,7 +46,7 @@ export class RetiredSessions {
   }
 }
 
-export const retiredAgySessions = new RetiredSessions();
+const retiredAgySessions = new RetiredSessions();
 
 export function retireAgySession(sessionId: string): void {
   retiredAgySessions.retire(sessionId);
@@ -60,7 +60,7 @@ export function clearRetiredSessionsForTests(): void {
   retiredAgySessions.clear();
 }
 
-export type AgyMidTurnFailureKind =
+type AgyMidTurnFailureKind =
   | "overloaded"
   | "transient_transport_drop"
   | "quota_exhausted"
@@ -76,7 +76,7 @@ export interface AgyRecoveryPlan {
   resetAt?: string;
 }
 
-export type AgyStderrDirective = "ignore" | "fail" | "fail_and_retire";
+type AgyStderrDirective = "ignore" | "fail" | "fail_and_retire";
 
 const SIGNATURE_MARKERS = [
   "thought_signature",
@@ -103,10 +103,8 @@ const SIGNATURE_FAILURE_CONTEXT = [
   "verification",
 ] as const;
 
-/**
- * Tighter failure-context phrases for stderr lines, where generic log-level prefixes
- * (`ERROR:`, `failed`) must not retire a healthy session merely for mentioning a signature field.
- */
+// Tighter failure-context phrases for stderr lines, where generic log-level prefixes (`ERROR:`, `failed`)
+// must not retire a healthy session merely for mentioning a signature field.
 const STDERR_SIGNATURE_CORRUPTION_CONTEXT = [
   "invalid",
   "corrupt",
@@ -473,11 +471,7 @@ export function isCorruptedThinkingSignatureText(text: string): boolean {
   return isCorruptedThinkingSignature(boundedSlice(text, MAX_SCAN_BYTES).toLowerCase(), true);
 }
 
-/**
- * Classify a single `agy acp` stderr line into an actionable recovery directive.
- * Only error/fatal lines can fail a live process; quota lines are intentionally ignored
- * on stderr so `session/prompt` settles them cleanly as HTTP 429.
- */
+/** Classify a single `agy acp` stderr line into an actionable recovery directive. */
 export function classifyAgyStderrLine(line: string): AgyStderrDirective {
   const bounded = boundedSlice(line, MAX_SCAN_BYTES);
   if (!bounded.trim() || !isErrorSeverityStderrLine(bounded)) return "ignore";

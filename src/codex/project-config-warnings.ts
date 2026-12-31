@@ -53,7 +53,7 @@ function resolveCodexConfigPath(): string {
   return join(home, "config.toml");
 }
 
-export type ProjectCodexConfigIssueCode = "model_providers_table" | "profile_selector" | "model_provider_root"
+type ProjectCodexConfigIssueCode = "model_providers_table" | "profile_selector" | "model_provider_root"
   | "global_config_unreadable";
 
 export interface ProjectCodexConfigWarning {
@@ -115,14 +115,6 @@ function multilineCloseIndex(
   return index;
 }
 
-/**
- * Find a multiline TOML string that starts outside a comment or single-line string.
- *
- * This parser intentionally understands only the root/table subset needed by Codex
- * diagnostics. It still has to skip multiline string bodies lexically: prose in
- * `developer_instructions` can contain key-shaped examples or `[table]` snippets, and
- * treating those examples as configuration changes the diagnostic's meaning.
- */
 function multilineStateAfterLine(
   line: string,
   active: TomlMultilineDelimiter | null,
@@ -202,8 +194,6 @@ export function parseTomlDocument(content: string): TomlDocument {
       current = section;
       continue;
     }
-    // A single-line inline table without nesting (the provider table's capabilities line) is one value;
-    // quoted keys and strings inside it, including ones holding '#', stay part of the value.
     const kv = line.match(/^\s*([A-Za-z0-9_.-]+)\s*=\s*("(?:\\.|[^"\\])*"|'[^']*'|\{(?:[^{}#"']|"(?:\\.|[^"\\])*"|'[^']*')*\}|[^\s#]+)\s*(?:#.*)?$/);
     if (kv) current[kv[1]!] = parseTomlString(kv[2]!);
   }
@@ -236,13 +226,12 @@ function isProxyCompatibleProvider(provider: string): boolean {
   return provider === "opencodex" || provider === "openai";
 }
 
-export interface EffectiveProjectModelRouting {
+interface EffectiveProjectModelRouting {
   provider: string | null;
   profileName: string | null;
   via: "profile" | "root" | null;
 }
 
-/** Resolve the provider Codex would actually use from a project .codex/config.toml. */
 export function resolveEffectiveProjectModelProvider(content: string): EffectiveProjectModelRouting {
   const { root, sections } = parseTomlDocument(content);
   const rootProfile = root.profile ?? null;
@@ -343,21 +332,6 @@ export function analyzeProjectCodexConfig(content: string, configPath: string): 
       `Project Codex config sets model_provider = "${provider}" (${rel}). `
       + "Use global ~/.codex/config.toml for OpenCodex routing instead of a project-local provider override.",
   }];
-}
-
-/** profile/model_provider that selects an already-flagged [model_providers.X] table is one bypass, not two. */
-export function dedupeRelatedProjectCodexWarnings(
-  warnings: ProjectCodexConfigWarning[],
-): ProjectCodexConfigWarning[] {
-  const providerTables = new Set(
-    warnings.filter(w => w.code === "model_providers_table").map(w => w.detail),
-  );
-  if (providerTables.size === 0) return warnings;
-  return warnings.filter(w => {
-    if (w.code === "profile_selector" && providerTables.has(w.detail)) return false;
-    if (w.code === "model_provider_root" && providerTables.has(w.detail)) return false;
-    return true;
-  });
 }
 
 /**
@@ -502,7 +476,7 @@ export function getCachedProjectConfigDiagnostics(): {
   return { warnings, grouped: groupProjectCodexConfigWarningsByPath(warnings) };
 }
 
-export function summarizeProjectCodexIssue(warning: ProjectCodexConfigWarning): string {
+function summarizeProjectCodexIssue(warning: ProjectCodexConfigWarning): string {
   switch (warning.code) {
     case "model_providers_table":
       return `[model_providers.${warning.detail}]`;
@@ -529,7 +503,7 @@ export function explainProjectConfigBypass(warnings: ProjectCodexConfigWarning[]
   return `Overrides OpenCodex — Codex uses ${via} for this repo instead of the proxy (~/.codex/config.toml).`;
 }
 
-export interface ProjectCodexConfigWarningGroup {
+interface ProjectCodexConfigWarningGroup {
   path: string;
   issues: string[];
   bypass: string;
@@ -577,7 +551,7 @@ export function formatProjectCodexConfigWarningsForDoctor(warnings: ProjectCodex
   return lines;
 }
 
-export function formatProjectCodexConfigWarningsForConsole(warnings: ProjectCodexConfigWarning[]): string[] {
+function formatProjectCodexConfigWarningsForConsole(warnings: ProjectCodexConfigWarning[]): string[] {
   const grouped = groupProjectCodexConfigWarningsByPath(warnings);
   if (grouped.length === 0) return [];
   const lines = ["⚠️  Project Codex config bypasses OpenCodex:"];

@@ -33,17 +33,8 @@ export const FUNCTION_OUTPUT_TYPES = new Set(["function_call_output", "custom_to
 // path, so a cross-identity replay of those parts produces ENCRYPTED_FUNCTION_OUTPUT_REJECTION.
 export const AGENT_MESSAGE_TYPE = "agent_message";
 
-
-/**
- * Whether the adapter serving this send speaks the Responses wire, as the adapter registry
- * declares it.
- *
- * Recovery used to compare the adapter name with `"openai-responses"`. Azure OpenAI wraps the same
- * passthrough under its own name, so an `invalid_encrypted_content` after moving a conversation
- * onto Azure never recovered (#5583). The registry already records that relationship as
- * `contractParent: "openai-responses"`, so reading the resolved wire covers Azure and any later
- * wrapper of the same contract by construction, while every translated wire stays excluded.
- */
+// Whether the adapter serving this send speaks the Responses wire, as the adapter registry declares
+// it.
 export function adapterSpeaksResponsesWire(adapterName: string): boolean {
   return resolvedAdapterWire(adapterName) === "openai-responses";
 }
@@ -93,15 +84,8 @@ export async function refusedReasoningEffortDowngrade(
     : planReasoningEffortDowngrade({ ...plan, rejectionText });
 }
 
-/**
- * The passthrough rebuild serializes `_rawBody`, so a downgraded rung has to be written there as
- * well or the replay resends the refused effort.
- *
- * Only shapes that already carry the control are rewritten. An absent `reasoning`, or one the
- * caller sent as a string or `null`, is left exactly as it was: inventing `{ effort }` here would
- * add a reasoning control to a body that never asked for one, and overriding a string would
- * replace whatever that wire meant by it. `reasoning_effort` is kept in step only when present.
- */
+// The passthrough rebuild serializes `_rawBody`, so a downgraded rung has to be written there as
+// well or the replay resends the refused effort.
 export function withRawBodyReasoningEffort(rawBody: unknown, effort: string): unknown {
   if (!isPlainObject(rawBody)) return rawBody;
   const next: Record<string, unknown> = { ...rawBody };
@@ -166,14 +150,6 @@ export function isEncryptedFunctionOutputRejection(bodyText: string): boolean {
   }
 }
 
-
-/**
- * #4469: reasoning encrypted_content is minted per caller identity, so replaying it under a
- * different caller is rejected with "reasoning `encrypted_content` was not issued to this
- * caller". Substring checks tolerate the optional backticks and a leading or trailing
- * sentence, while the "was not issued to this caller" anchor plus an encrypted-content or
- * reasoning subject keep unrelated invalid_request_error prose from gaining a hidden resend.
- */
 export function isReasoningBlobCallerMismatchMessage(message: string): boolean {
   if (!message.includes("was not issued to this caller")) return false;
   return message.includes("encrypted_content") || message.includes("reasoning");
@@ -233,20 +209,8 @@ function isLiteLlmEnvelopeMessage(message: string): boolean {
   return message.startsWith(LITELLM_WRAPPER_PREFIX) && message.includes(LITELLM_WRAPPER_MARKER);
 }
 
-
-/**
- * An OpenAI-compatible gateway relaying the one authoritative ciphertext rejection inside its
- * own error string.
- *
- * Deliberately narrower than {@link isSelfIdentifiedOpaqueBlobRejection}. The embedded payload is
- * matched against exactly one identity -- `invalid_request_error` carrying
- * `invalid_encrypted_content` -- and the generic classifier is NOT re-run against it. Re-running
- * it would let every other opaque identity arrive through the wrapper as well: the code-less
- * unverifiable-ciphertext wording, the #4469 caller mismatch, and the two xAI decoder strings.
- * Each of those was admitted on evidence from a specific upstream about how that upstream words
- * its own rejection, and a gateway in between is not that evidence. Only the coded identity is
- * unambiguous enough to survive relaying.
- */
+// An OpenAI-compatible gateway relaying the one authoritative ciphertext rejection inside its own
+// error string.
 export function isLiteLlmWrappedCiphertextRejection(payload: unknown): boolean {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) return false;
   const outer = (payload as { error?: unknown }).error;
@@ -296,13 +260,6 @@ function stripSingleTrailingRelayTag(message: string): string {
   return message.slice(0, end);
 }
 
-
-/**
- * Official OpenAI / ChatGPT code-less verification rejections for foreign opaque items (`rs_…`
- * or `cmp_…`). Matches only the two exact verification failure reasons, optionally followed by a
- * single bounded trailing relay annotation (for example ` [hub-]`, #9847), while keeping unrelated
- * verification errors (for example expired signatures) closed.
- */
 function isEncryptedContentVerificationRejectionMessage(message: unknown): boolean {
   if (typeof message !== "string" || !message.startsWith("The encrypted content ")) return false;
   const normalized = stripSingleTrailingRelayTag(message);
@@ -388,10 +345,6 @@ export function retainedReasoningStreamCandidate(parsed: OcxParsedRequest, outbo
     && outboundResponsesBodyCarriesOpaqueBlob(outboundBody);
 }
 
-/**
- * Whether a stream-prelude payload is a self-identified refusal of retained ciphertext. A match marks
- * the projected failure as the 4xx it is, so the shared single-shot trigger accepts it.
- */
 export function retainedReasoningStreamRejection(
   payload: unknown,
   parsed: OcxParsedRequest,
@@ -408,17 +361,7 @@ export function retainedReasoningStreamRejection(
   return true;
 }
 
-
-/**
- * Whether an upstream Responses 4xx or explicitly identified 502 rejected opaque replay state.
- *
- * The outbound-body check is intentional: the inbound transcript may contain a proxy envelope or
- * compaction blob that the adapter already lowered, in which case a replay would be byte-identical.
- * OpenAI usually exposes a dedicated nested code; ChatGPT also emits one exact code-less
- * unverifiable-ciphertext message, and #4469 added the anchored caller-mismatch wording for
- * reasoning blobs minted under a different caller. xAI's code is generic, so its two concrete
- * decoder error identities are also required. Unrelated error prose must never gain a hidden resend.
- */
+/** Whether an upstream Responses 4xx or explicitly identified 502 rejected opaque replay state. */
 export function shouldAttemptOpaqueBlobRecovery(args: {
   status: number;
   adapterName: string;
@@ -465,15 +408,9 @@ export async function reasoningEffortRejectionText(
   }
 }
 
-
-/**
- * Whether an Anthropic response refused the fast lane of a request that actually sent it.
- *
- * "Actually sent" is read from the adapter's own tier record for that exact request, never from
- * the route: a request built without `speed` can be refused for other reasons and must not be
- * downgraded. The body is read from a clone, so a refusal that is not recovered (or whose resend
- * is not admitted) still reaches the caller intact.
- */
+// "Actually sent" is read from the adapter's own tier record for that exact request, never from the
+// route: a request built without `speed` can be refused for other reasons and must not be
+// downgraded.
 export async function anthropicFastRefused(
   response: Response,
   sentRequest: AdapterRequest | undefined,

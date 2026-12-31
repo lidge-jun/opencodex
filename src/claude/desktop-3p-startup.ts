@@ -1,12 +1,3 @@
-/**
- * One build of the Desktop 3P alias registry from the startup discovery inputs.
- *
- * Startup builds the registry asynchronously so a slow provider cannot hold the proxy closed. A
- * consumer that needs decodable aliases before that build finishes — the Claude Code CLI picker,
- * whose catalog the CLI then caches for an hour — awaits the same in-flight build instead of
- * starting a second one, or starts it when none ran. Inputs match `/v1/models` (entitlement-admitted
- * native slugs plus catalog-visible routes), so both paths install the same registry.
- */
 import type { CatalogModel } from "../codex/catalog";
 import type { CodexModelEntitlementSnapshot } from "../codex/model-entitlements";
 import type { OcxClaudeCodeConfig, OcxConfig } from "../types";
@@ -82,7 +73,6 @@ export function missingDesktopProfileRoutes(config: OcxConfig): string[] {
   return missing;
 }
 
-/** Build and install the registry; concurrent callers share one build. Resolves false on failure. */
 export function initDesktop3pRegistry(
   config: OcxConfig,
   now: () => number = Date.now,

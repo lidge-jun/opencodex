@@ -1,12 +1,3 @@
-/**
- * Client for the protocol routes (`GET /api/protocols`, `GET /api/protocols?provider=<name>`,
- * `POST /api/protocols/plan`, `PATCH /api/protocols/settings`).
- *
- * The dashboard never computes a plan itself; it asks the server and validates the answer
- * with the shared leaf validator, so a record from an older or newer server is refused rather
- * than half-rendered. An older server that does not have the routes answers 404, which turns
- * the preview off quietly instead of showing an error.
- */
 import { isProtocol, type Protocol } from "../../src/protocols/contract";
 import {
   isProtocolPlanV1,
@@ -16,19 +7,19 @@ import {
 } from "../../src/protocols/dto";
 import { isProtocolFeature, type ProtocolFeature } from "../../src/protocols/features";
 
-export interface ProtocolPlanQuery {
+interface ProtocolPlanQuery {
   model: string;
   inbound: Protocol;
   features: readonly ProtocolFeature[];
 }
 
-export interface ProtocolInfo {
+interface ProtocolInfo {
   policyRevision: string;
   features: ProtocolFeature[];
   surfaces: Record<Protocol, { enabled: boolean }>;
 }
 
-export type ProtocolPlanResult =
+type ProtocolPlanResult =
   | { kind: "plan"; plan: ProtocolPlanV1 }
   /** The server predates the preview routes. */
   | { kind: "unavailable" }
@@ -75,7 +66,7 @@ export function parseProtocolInfo(value: unknown): ProtocolInfo | null {
 }
 
 /** `null` when the server has no protocol routes; throws on any other failure. */
-export async function fetchProtocolInfo(apiBase: string, signal?: AbortSignal): Promise<ProtocolInfo | null> {
+async function fetchProtocolInfo(apiBase: string, signal?: AbortSignal): Promise<ProtocolInfo | null> {
   const res = await fetch(`${apiBase}/api/protocols`, { signal });
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -84,10 +75,6 @@ export async function fetchProtocolInfo(apiBase: string, signal?: AbortSignal): 
   return info;
 }
 
-/**
- * Preview one request path. The current policy revision is read first so a cached plan is
- * reused only while the policy that produced it is still the active one.
- */
 export async function fetchProtocolPlan(
   apiBase: string,
   query: ProtocolPlanQuery,
@@ -117,21 +104,17 @@ export async function fetchProtocolPlan(
   }
 }
 
-export interface ProtocolSettingsPatchBody {
+interface ProtocolSettingsPatchBody {
   messagesEnabled?: boolean;
   geminiEnabled?: boolean;
 }
 
-export type ProtocolSettingsPatchResult =
+type ProtocolSettingsPatchResult =
   | { kind: "ok"; info: ProtocolInfo }
   /** The server predates the settings route. */
   | { kind: "unavailable" }
   | { kind: "error"; code?: string };
 
-/**
- * Change protocol settings on the target `apiBase` names (this machine or the shared hub). The
- * server answers with the fresh `GET /api/protocols` shape, validated like any other read.
- */
 export async function patchProtocolSettings(
   apiBase: string,
   body: ProtocolSettingsPatchBody,
@@ -158,18 +141,12 @@ export async function patchProtocolSettings(
   }
 }
 
-export type ProtocolProviderSummaryResult =
+type ProtocolProviderSummaryResult =
   | { kind: "summary"; summary: ProtocolProviderSummaryV1 }
   /** The server predates the provider block, or no longer has this provider. */
   | { kind: "unavailable" }
   | { kind: "error" };
 
-/**
- * The upstream wire one provider receives, from `GET /api/protocols?provider=<name>`. A 404
- * (older server without the routes, or a provider removed meanwhile) and a 200 without a
- * `provider` block (a server that ignores the parameter) both read as unavailable, so the
- * panel hides instead of guessing.
- */
 export async function fetchProtocolProviderSummary(
   apiBase: string,
   provider: string,

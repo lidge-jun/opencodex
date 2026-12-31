@@ -34,7 +34,7 @@ export type CodexReservedOperationId = string & {
   readonly [CODEX_RESERVED_OPERATION_ID_BRAND]: true;
 };
 
-export const CODEX_RESET_CREDIT_OPERATION_ID_PATTERN =
+const CODEX_RESET_CREDIT_OPERATION_ID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 export function isCodexResetCreditOperationId(value: unknown): value is string {
@@ -49,7 +49,7 @@ export function isResetCreditAccountReceipt(value: unknown): value is string {
  * Upstream reset-credit `id`, which upstream defines as opaque. The bound only keeps an empty,
  * whitespace-bearing or unbounded value from being displayed, persisted or forwarded as `credit_id`.
  */
-export const CODEX_RESET_CREDIT_ID_PATTERN = /^[\x21-\x7e]{1,256}$/;
+const CODEX_RESET_CREDIT_ID_PATTERN = /^[\x21-\x7e]{1,256}$/;
 
 export function isCodexResetCreditId(value: unknown): value is string {
   return typeof value === "string" && CODEX_RESET_CREDIT_ID_PATTERN.test(value);
@@ -65,7 +65,7 @@ export type CodexResetCreditRecoveryAuthorization = Readonly<{
   rejection: CodexPreStreamRejection;
 }>;
 
-export type CodexResetCreditDispatchOutcome =
+type CodexResetCreditDispatchOutcome =
   | Readonly<{ kind: "refresh-required"; code: "reset" | "already_redeemed" }>
   | Readonly<{ kind: "stopped"; code: "nothing_to_reset" | "no_credit" }>
   | Readonly<{
@@ -74,7 +74,7 @@ export type CodexResetCreditDispatchOutcome =
     operationId: string;
   }>;
 
-export type CodexResetCreditRecoveryResult =
+type CodexResetCreditRecoveryResult =
   | CodexResetCreditDispatchOutcome
   | Readonly<{
     kind: "not-dispatched";
@@ -101,18 +101,13 @@ export interface CodexResetCreditLogicalTurn {
   readonly operationId: string;
 }
 
-export type CodexResetCreditRecoveryCapacity = Readonly<{
+type CodexResetCreditRecoveryCapacity = Readonly<{
   /** Outstanding adapter executions, including timed-out work that has not settled. */
   activeFlights: number;
   trackedAccounts: number;
 }>;
 
 export type CodexResetCreditRecoveryDependencies = {
-  /**
-   * Stable process-wide identity for one adapter contract. Coordinators may
-   * share a generation flight only when this identity and every executable
-   * dependency are identical.
-   */
   coordinationScope: object;
   /** Revalidates both the supplied generations and current credit availability. */
   revalidate: (
@@ -136,7 +131,6 @@ export type CodexResetCreditRecoveryDependencies = {
   operationTimeoutMs?: number;
   /** Bounded consume transport attempts using the same operationId. Defaults to 2. */
   maxConsumeAttempts?: number;
-  /** Count-only operational signal; account and operation identifiers are omitted. */
   onCapacitySaturated?: (capacity: CodexResetCreditRecoveryCapacity) => void;
 };
 
@@ -428,27 +422,8 @@ function isDispatchOutcome(
     || result.kind === "ambiguous";
 }
 
-/**
- * Proves reset-credit trigger, single-flight, idempotency, cancellation, and
- * one-per-turn invariants without owning account selection, HTTP, or replay.
- *
- * Flight and terminal-generation registries are process-shared so independent
- * request handlers cannot bypass the account/generation fence. This foundation
- * is intentionally process-local; durable crash recovery belongs to the future
- * HTTP adapter that persists and reuses the same operation identity. A future
- * adapter for the main sentinel must advance or invalidate credentialGeneration
- * whenever the physical ChatGPT identity changes.
- *
- * Terminal fences intentionally remain for the process lifetime. Time- or
- * LRU-based eviction could re-authorize an uncertain irreversible consume. A
- * runtime adapter must replace this bounded map with a durable generation-aware
- * ledger before supporting more accounts; only an authoritative idempotency and
- * replay-window contract may define safe retirement. Timed-out adapter work is
- * retired from the public flight registry so its waiters settle, but remains in
- * the orphan registry until the adapter settles. It still counts toward both
- * MAX_TRACKED_RECOVERY_FLIGHTS and MAX_TRACKED_RECOVERY_ACCOUNTS, so an
- * abort-ignoring adapter withholds admission instead of allowing unbounded work.
- */
+// Proves reset-credit trigger, single-flight, idempotency, cancellation, and one-per-turn invariants
+// without owning account selection, HTTP, or replay.
 export class CodexResetCreditRecoveryCoordinator {
   private static readonly activeFlights = new Map<string, RecoveryFlight>();
   /** Public flight promises that still participate in admission capacity. */
@@ -793,8 +768,6 @@ export class CodexResetCreditRecoveryCoordinator {
     };
     CodexResetCreditRecoveryCoordinator.allFlights.add(flight);
 
-    // Start on the next microtask so the creating caller joins before
-    // revalidation can observe the active-waiter count.
     flight.promise = Promise.resolve()
       .then(() => this.runFlightWithDeadline(flight))
       .catch(() => (

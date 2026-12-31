@@ -5,35 +5,10 @@ import { isNonReplayableUpstreamCode, isReplayRefusalCode, replayRefusalEvent } 
 import { sumCreditReadings } from "../../usage/credit-billing";
 import { sumProviderCosts, withIncompleteCharges } from "../../usage/provider-cost";
 
-/**
- * Empty-completion guard for Responses turns (port of codex-router's
- * empty-completion-guard + single retry, PR #145).
- *
- * Failure mode: the upstream answers 200 and completes the turn but never
- * produced output text or a tool call (a reasoning-only stream that ends with
- * nothing is the canonical shape). The client has no code path for "the model
- * said nothing", so it silently records the turn as done — the "random stop"
- * nobody can explain. The guard holds pre-content events (reasoning deltas
- * are deliberately NOT content), and when a terminal event arrives with no
- * content it suppresses the terminal and retries the IDENTICAL turn once
- * (same request bytes, same headers). If the retry is also empty — or fails
- * upstream — the client sees a stated failure instead of a second silent
- * success.
- *
- * The retry is explicitly enabled by top-level config. The environment switch
- * is a disable-only emergency override: OCX_EMPTY_COMPLETION_RETRY=0 restores
- * the previous relay behavior without editing the persisted config.
- */
+/** Empty-completion guard for Responses turns. */
 export const EMPTY_COMPLETION_RETRY_ENV = "OCX_EMPTY_COMPLETION_RETRY";
 
-/**
- * The observability notice for a turn that ended empty with the retry guard off.
- *
- * Both labels are caller-supplied: the request names its provider and model. Interpolated raw,
- * a model name carrying newlines or terminal escapes writes additional lines into whatever
- * reads this warning, so a caller could forge log records it never produced. Both are reduced
- * to bounded single-line metadata first.
- */
+/** The observability notice for a turn that ended empty with the retry guard off. */
 export function emptyCompletionNotice(providerName: unknown, modelId: unknown): string {
   const provider = sanitizeLogMetadataString(providerName) ?? "unknown";
   const model = sanitizeLogMetadataString(modelId) ?? "unknown";
@@ -55,19 +30,7 @@ export function emptyCompletionRetryEnabled(
 /** Surfaced when the single retry was also empty or failed upstream. */
 export const EMPTY_COMPLETION_RETRY_FAILED_CODE = "empty_completion_retry_failed";
 
-/**
- * Observe an event stream for the empty-completion shape WITHOUT changing it (#2472).
- *
- * The guard above is opt-in, so with the default configuration a turn that completes with no
- * output text and no tool call passes through untouched and the client records a silent
- * success. That is the reported symptom: an empty result nobody can explain, with no trace
- * that the proxy saw anything unusual.
- *
- * This is deliberately a passthrough observer, not a second guard. Retrying by default would
- * re-send a turn that may have already had billable side effects; the honest default is to
- * leave the stream alone and make the occurrence visible, so a user can correlate it and
- * decide whether to enable the retry.
- */
+/** Observe an event stream for the empty-completion shape WITHOUT changing it. */
 export async function* observeEmptyCompletion(
   events: AsyncIterable<AdapterEvent>,
   onEmptyTurn: () => void,
@@ -155,11 +118,6 @@ export function emptyCompletionRetryFailedEvent(
   };
 }
 
-/**
- * Sum two usage snapshots. Same semantics as terminal-guard's mergeUsage and
- * request-log's aggregateAttemptUsage: token totals add across the attempts;
- * `estimated` wins when either attempt only estimated.
- */
 export function mergeUsage(
   first: OcxUsage | undefined,
   second: OcxUsage | undefined,
@@ -213,35 +171,17 @@ export interface EmptyCompletionGuardOptions {
    * Receives no arguments — the request must not be modified between attempts.
    */
   continuation: () => AsyncIterable<AdapterEvent> | Promise<AsyncIterable<AdapterEvent>>;
-  /**
-   * Physical sends made by this request's continuations so far. A lazy continuation can be
-   * refused before it sends, and then it owes no charge reading. Without this callback, every
-   * continuation that was created counts as sent.
-   */
   continuationSends?: () => number;
   /** Preserve locally classified retry failures whose precise status must reach the caller. */
   preserveRetryError?: (event: AdapterEvent) => boolean;
   /** An upstream transport veto overrides the configured retry allowance. */
   replayAllowed?: boolean;
-  /** An explicit client veto is separate from the proxy declining another send. */
   clientReplayVeto?: boolean;
   /** How many times an empty completion is retried; default 1 (the router's single retry). */
   maxRetries?: number;
 }
 
-/**
- * Watch an adapter event stream for the empty-completion failure mode. Events
- * are held until the turn produces content or ends: reasoning and other
- * pre-content events stay buffered (released in order on first content), the
- * terminal is withheld, and an empty terminal or pre-output EOF triggers one
- * identical-turn retry through `continuation`. Usage is merged across attempts
- * so the bridge and request log meter the whole turn, not just the attempt that
- * succeeded.
- *
- * Heartbeats always pass through untouched: they feed the bridge's stall
- * watchdog, so holding them behind the content gate would trip false
- * upstream_stall_timeout failures on slow reasoning-only turns.
- */
+/** Watch an adapter event stream for the empty-completion failure mode. */
 export async function* guardEmptyCompletionEventStream(
   options: EmptyCompletionGuardOptions,
 ): AsyncGenerator<AdapterEvent> {
@@ -264,7 +204,6 @@ export async function* guardEmptyCompletionEventStream(
     sendsBeforeLeg = options.continuationSends?.() ?? 0;
     return options.continuation();
   };
-  /** Whether the current leg is a continuation that reached the provider. */
   const continuationSent = (): boolean => retries > 0
     && (options.continuationSends === undefined || options.continuationSends() > sendsBeforeLeg);
 

@@ -1,10 +1,3 @@
-/**
- * Binds the adapter's response observer to the request log.
- *
- * The observer reports the inference provider a gateway such as OpenRouter names in its response.
- * Binding happens once per physical send, so a retry that lands on another endpoint replaces the
- * previous value and every attempt row keeps the provider that answered that send.
- */
 import type { AdapterTierMetadata } from "../providers/fastwire";
 import type { PersistedUsageAttempt } from "../usage/log";
 import { inferenceProviderField, type InferenceProviderFields } from "../usage/inference-provider";
@@ -12,7 +5,6 @@ import type { RequestLogContext } from "./request-log";
 
 export { inferenceProviderField, type InferenceProviderFields };
 
-/** The observer whose sends currently own each request context's provider fields. */
 const activeObserver = new WeakMap<RequestLogContext, AdapterTierMetadata | undefined>();
 
 /**

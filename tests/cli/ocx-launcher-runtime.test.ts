@@ -500,7 +500,6 @@ describe("validated PATH Bun policy", () => {
     expect(pathProbeFixture("linux", "2.1.0").find({ PATH: "/bin" }, "2.0.9")?.version).toBe("2.1.0");
   });
 
-  // Pin 1.5.0 is the shipped security floor: below-pin patch releases are refused.
   test.each(["1.4.0", "1.4.1", "1.4.2", "1.4.3", "1.4.4", "1.4.4+build.1"])("pin 1.5.0 rejects below-floor %s", version => {
     expect(pathProbeFixture("linux", version).find({ PATH: "/trusted/bin" }, "1.5.0")).toBeNull();
   });

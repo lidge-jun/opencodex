@@ -25,7 +25,7 @@ export type LocalProviderReloadResult =
   | { kind: "reloaded" }
   | { kind: "unavailable"; reason: "invalid-name" | "unattested-target" | "runtime-mismatch" | "attestation" | "capability" | "transport" | "rejected" };
 
-export interface LocalProviderReloadDeps {
+interface LocalProviderReloadDeps {
   fetchImpl?: typeof fetch;
   readRuntime?: (pid: number) => RuntimePortState | null;
   createNonce?: () => string;
@@ -35,13 +35,6 @@ export interface LocalProviderReloadDeps {
 
 const LOCAL_PROVIDER_RELOAD_TIMEOUT_MS = 10_000;
 
-/**
- * Ask the exact runtime proxy to reload one already-persisted provider.
- *
- * No provider object, API key, OAuth token, custom header, or reusable management
- * credential crosses the socket. The request is bodyless and its one-shot capability
- * binds the provider name to the attested process, method, path, PID, port, and expiry.
- */
 export async function requestBoundLocalProviderReload(
   target: LiveProxy,
   name: string,

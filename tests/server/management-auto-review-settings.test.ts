@@ -9,11 +9,6 @@ import { catalogConvergenceFactory } from "../helpers/catalog-convergence";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import type { OcxConfig } from "../../src/types";
 
-/**
- * The Models settings panel needs a settable reviewer without hand-editing config.json. The
- * endpoint writes the global block, degrades nothing, and rejects a malformed selector before it
- * can reach the catalog stamper.
- */
 function config(): OcxConfig {
   return { port: 10100, defaultProvider: "openai", providers: {} };
 }
@@ -84,8 +79,6 @@ describe("auto-review-settings API", () => {
     expect(res.status).toBe(200);
     const body = await res.json() as { ok: boolean; enabled: boolean; model: string; catalogRefresh: { status: string } };
     expect([body.ok, body.enabled, body.model]).toEqual([true, true, "9router/ocg-muse-spark-1.3-contributor"]);
-    // The reviewer stamps live in the catalog, so the write converges it and reports the
-    // disposition instead of claiming an update the catalog never adopted.
     expect(body.catalogRefresh.status).toBe("committed");
     expect(target.autoReviewOverride).toEqual({ enabled: true, model: "9router/ocg-muse-spark-1.3-contributor" });
     const persisted = JSON.parse(readFileSync(join(home!, "config.json"), "utf8")) as OcxConfig;
@@ -148,8 +141,6 @@ describe("auto-review-settings API", () => {
       target.configRebaseProvenance = { version: 1, deletedTopLevelKeys: ["customModels"] };
       throw new Error("disk full");
     })).rejects.toThrow("disk full");
-    // The block is mutated in place for live readers; a failed save must not leave a value the
-    // request was told did not persist, or the next catalog sync adopts it anyway.
     expect(target.autoReviewOverride).toEqual(confirmed);
     expect(target.configRebaseProvenance).toEqual(confirmedProvenance);
 

@@ -49,7 +49,6 @@ describe("AgentRouter openai-chat compatibility", () => {
         createOpenAIChatAdapter(gated).buildRequest(toolBearing("picky-model")).body,
       ) as Record<string, unknown>;
       expect(withTools.reasoning_effort).toBeUndefined();
-      // The tools themselves must still be sent — this is an effort opt-out, not a tool opt-out.
       expect(Array.isArray(withTools.tools)).toBe(true);
 
       const withoutTools = JSON.parse(
@@ -649,7 +648,6 @@ describe("unicode property-escape pattern stripping", () => {
       tools: Array<{ function: { parameters: { patternProperties: Record<string, unknown>; minProperties: number } } }>;
     };
     const wire = body.tools[0].function.parameters;
-    // Retaining the matcher also preserves its value constraint and evaluation annotation.
     expect(Object.keys(wire.patternProperties).sort()).toEqual(["^\\p{L}+$", "^x-"].sort());
     expect(wire.minProperties).toBe(1);
   });
@@ -1003,9 +1001,6 @@ describe("openai-chat stream response hardening", () => {
     expect(lines).not.toContain('"tool_call_function_name_invalid"');
   });
 
-  // Some OpenAI-compatible streamers repeat an already-sent field as a non-string placeholder
-  // instead of null. Before #2155 that killed the whole turn with a 502 even though the value
-  // being repeated was already held in canonical form, so the tool never ran.
   test("a non-string repeat is padding once that field has string provenance (#2155)", async () => {
     const adapter = createOpenAIChatAdapter(provider());
     const response = new Response([
@@ -1415,9 +1410,6 @@ describe("openai-chat response_format emission", () => {
     });
   });
 
-  // The native Chat ingress reads the same provider option and must draw the same
-  // boundary. It used to match through modelInList, so a `<listed>:<tag>` sibling
-  // lost response_format on this wire while keeping it on Responses.
   describe("native chat passthrough draws the same exact boundary", () => {
     const passthrough = (modelId: string, noStructuredOutputModels: string[]) =>
       JSON.parse(buildOpenAIChatPassthroughRequest(
@@ -1496,14 +1488,6 @@ describe("openai-chat response_format emission", () => {
     });
   });
 
-// Tool-call deltas are BUFFERED until a terminal signal, so this adapter can consume upstream
-// frames for a long time while yielding nothing downstream. The Responses bridge arms its
-// stall watchdog on ADAPTER activity, not socket activity, so a model streaming a large
-// argument payload was indistinguishable from a hung upstream.
-//
-// Found while investigating #2156 but deliberately NOT claimed as its fix: a stall abort
-// emits `response.incomplete` with `upstream_stall_timeout`, while that report shows the
-// adapter's own EOF error with tool calls still pending. This pins the mechanism only.
 test("tool-call deltas emit heartbeats so a long buffering phase is not read as a stall", async () => {
   const adapter = createOpenAIChatAdapter(provider());
   const frames = ['data: ' + JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, id: "call_a", function: { name: "shell", arguments: "" } }] } }] }) + '\n\n'];
@@ -1516,7 +1500,6 @@ test("tool-call deltas emit heartbeats so a long buffering phase is not read as 
   const raw: AdapterEvent[] = [];
   for await (const event of adapter.parseStream(new Response(frames.join("")))) raw.push(event);
 
-  // One per consumed tool-call delta: the watchdog sees activity for the whole phase.
   expect(raw.filter(e => e.type === "heartbeat").length).toBeGreaterThanOrEqual(12);
   // And the client-visible wire is unchanged -- a heartbeat is consumed by the bridge.
   const visible = raw.filter(e => e.type !== "heartbeat");

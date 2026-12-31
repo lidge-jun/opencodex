@@ -30,7 +30,6 @@ import { refreshConfigDerivedRegistries } from "../../src/config/derived-registr
 import type { OcxConfig } from "../../src/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
-/** A model this release has no static row for, shaped like the rows openai/codex ships today. */
 const FUTURE = "gpt-6.4-sol";
 
 function shippedRow(slug: string, extra: Record<string, unknown> = {}): Record<string, unknown> {
@@ -98,7 +97,6 @@ describe("native effort clamp for a model without a pinned row", () => {
     ], "0.200.0");
     expect(nativeEffortClamp(FUTURE, "max")).toBeNull();
     expect(nativeEffortClamp(FUTURE, "ultra")).toBe("max");
-    // The row wins over the family rule below.
     expect(nativeEffortClamp("gpt-6.4-mini", "max")).toBe("high");
   });
 
@@ -121,8 +119,6 @@ describe("native effort clamp for a model without a pinned row", () => {
 });
 
 describe("Codex rows that carry only model_messages.instructions_template", () => {
-  // openai/codex dropped top-level base_instructions from models.json, and its models_cache.json
-  // writer omits both that field and a comp_hash of None.
   const cached = (extra: Record<string, unknown> = {}) => {
     const row = shippedRow(FUTURE, { shell_type: "unified_exec", ...extra });
     delete row.base_instructions;

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { jcsStringify } from "../digest";
 import type { LabAutomationLayer } from "./types";
 
-export interface RunKeyInput {
+interface RunKeyInput {
   evidenceLayer: LabAutomationLayer;
   subjectId: string;
   suiteId: string;
@@ -37,8 +37,4 @@ export function protocolExecutionContractDigest(): string {
 
 export function liveExecutionContractDigest(): string {
   return createHash("sha256").update(jcsStringify({ contract: "cl-03-live-trusted-route-v1" })).digest("hex");
-}
-
-export function fabricExecutionContractDigest(): string {
-  return createHash("sha256").update(jcsStringify({ contract: "cl-07-fabric-trusted-route-v1" })).digest("hex");
 }

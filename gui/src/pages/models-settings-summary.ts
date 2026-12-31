@@ -1,12 +1,7 @@
-/**
- * State behind the Models settings panel: its persisted open flag and the summary line
- * that names every folded control. Kept apart from the component file so Fast Refresh
- * sees a components-only module there.
- */
-import type { TFn, TKey } from "../i18n/shared";
+import type { TFn, TKey } from "../i18n/translation-context";
 import type { StorageLike } from "./collapse-store";
 import type { SubagentSurfaceMode } from "../subagent-surface";
-import { fmtK } from "./models-shared";
+import { fmtK } from "./model-options";
 
 export const SETTINGS_OPEN_KEY = "ocx.models.settingsOpen.v1";
 
@@ -37,7 +32,7 @@ export function writeSettingsOpen(open: boolean, storage?: StorageLike): void {
   }
 }
 
-export interface ModelsSettingsState {
+interface ModelsSettingsState {
   multiAgentMode?: SubagentSurfaceMode;
   /** Configured sub-agent limit as a logical child count; null/undefined means the runtime default. */
   v2Threads?: number | null;
@@ -63,11 +58,6 @@ const PICKER_MODE_KEYS: Record<string, TKey> = {
   custom: "models.pickerOrder.custom",
 };
 
-/**
- * Ordered by how much each control changes request behaviour. The four core controls
- * always appear; the rest appear only when they differ from their default, so the line
- * stays short while nothing that changes behaviour is hidden by the fold.
- */
 export function modelsSettingsSummary(t: TFn, state: ModelsSettingsState): SettingsSummaryItem[] {
   const off = t("models.settingsPanel.off");
   const items: SettingsSummaryItem[] = [];

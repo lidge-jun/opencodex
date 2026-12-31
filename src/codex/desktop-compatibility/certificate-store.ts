@@ -13,13 +13,13 @@ const VALIDITY_DAYS = 30;
 const DAY = 86_400_000;
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 
-export class DesktopAuthorityError extends Error {
+class DesktopAuthorityError extends Error {
   constructor(readonly code: "unsafe_path" | "unreadable" | "expired" | "renewal_required" | "protection_failed" | "fingerprint_changed") {
     super(`desktop_compatibility_authority_${code}`); this.name = "DesktopAuthorityError";
   }
 }
 
-export interface DesktopAuthorityStoreOptions {
+interface DesktopAuthorityStoreOptions {
   /** Explicit feature-owned directory; never an OS trust store or existing Claude CA. */
   directory: string;
   now?: () => number;
@@ -185,7 +185,6 @@ async function publishAuthority(options: DesktopAuthorityStoreOptions, expectedF
         if (readFileSync(path, "utf8") !== original) throw new DesktopAuthorityError("fingerprint_changed");
       } else if (pathPresent(path)) throw new DesktopAuthorityError("unsafe_path");
       renameSync(temporary, path); created = false;
-      // Read back the actual persisted pair before reporting a successful setup.
       const persisted = await readAuthority(path, protection, now);
       return { ...persisted, reused: false };
     } finally { if (created) unlinkSync(temporary); }

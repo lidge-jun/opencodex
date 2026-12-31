@@ -61,10 +61,6 @@ export interface ClaudeCodeState {
   autoCompactWindow: number | null;
   /** "1m" is the default; "200k" opts Claude surfaces out of automatic 1M (devlog 261009 030). */
   contextAccounting: "1m" | "200k";
-  /**
-   * Accounting the server used when it built `effectiveModelEnv`. A draft can change
-   * `contextAccounting` before the next GET; the manual snippet must not mix the two.
-   */
   servedContextAccounting?: "1m" | "200k";
   /** Fable slot from the same read as `effectiveModelEnv`, empty when unconfigured. */
   servedFableModel?: string;
@@ -86,15 +82,7 @@ export interface ClaudeCodeState {
   port: number;
 }
 
-/** Compact auto-summarize window labels (350k / 1M). Uses Intl for the million suffix. */
-/**
- * Mirror of AUTO_COMPACT_WINDOW_DEFAULT in src/claude/context-windows.ts.
- *
- * The GUI cannot import from src/, so this is a hand-kept copy. It exists as a named
- * constant rather than a literal because the previous default lived inline in a ladder, a
- * comment, a manual-env fallback, and nine translated labels — and a default change left
- * every one of them saying 350k while the runtime injected something else.
- */
+// Hand-synced with AUTO_COMPACT_WINDOW_DEFAULT in src/claude/context-windows.ts (GUI cannot import src/).
 export const AUTO_COMPACT_WINDOW_DEFAULT = 829_800;
 
 export function formatCompactWindow(value: number, locale = "en"): string {
@@ -115,10 +103,6 @@ export function formatCompactWindow(value: number, locale = "en"): string {
   return `${Math.round(value / 1_000)}k`;
 }
 
-/**
- * The stored policy as the page edits it. A state cached by an older proxy, or read from one,
- * has no field and is the "1m" default; anything but "200k" reads the same way.
- */
 export function normalizeContextAccounting(value: unknown): "1m" | "200k" {
   return value === "200k" ? "200k" : "1m";
 }

@@ -24,7 +24,7 @@ export type SecretRepairOutcome =
   | "unknown-state"
   | "failed";
 
-export interface SecretRepairOptions {
+interface SecretRepairOptions {
   /**
    * The file was just refused with EPERM or EACCES. A host without a native permission read cannot
    * see the owner and needs this fact as well as an empty list before it tries the repair.
@@ -66,7 +66,6 @@ function failure(read: WindowsPermissionRead | undefined, options: SecretRepairO
     && read.ownerSid?.toUpperCase() === ADMINISTRATORS_SID ? "administrators-owner" : "failed";
 }
 
-/** Finding the damage and waiting for earlier steps take time, so everything is checked again before the first command. */
 function repairSteps(path: string, before: BigIntStats, options: SecretRepairOptions) {
   let refused: SecretRepairOutcome | undefined;
   const harden: HardenOptions = {
@@ -86,14 +85,7 @@ function finished(path: string, before: BigIntStats): SecretRepairOutcome {
   return typeof after !== "string" && sameFileIdentity(before, after) ? "repaired" : "failed";
 }
 
-/**
- * Give the current user access again to a private file that has lost the user's permission entry.
- *
- * Without it the owner can neither open nor delete the file, but may still set its
- * permissions, so this needs no administrator rights. It runs the normal permission steps with
- * their check and nothing else: it never changes the owner, reads or writes content, or deletes.
- * Call it only for files OpenCodex writes itself.
- */
+/** Give the current user access again to a private file that has lost the user's permission entry. */
 export function repairOwnedSecretPathSync(path: string, options: SecretRepairOptions = {}): SecretRepairOutcome {
   if (!windowsSecretAclApplies()) return "not-windows";
   const before = inspect(path);
@@ -167,7 +159,6 @@ export async function openWithSecretRepair<T>(
   }
 }
 
-/** Synchronous counterpart of openWithSecretRepair. */
 export function openWithSecretRepairSync<T>(path: string, open: () => T): T {
   try { return open(); }
   catch (error) {

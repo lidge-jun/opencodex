@@ -1,17 +1,10 @@
-/**
- * Single-flight gate for CODEX_HOME storage mutations (cleanup, restore, policy).
- *
- * Manual cleanup, trash restore, and (Phase 3) policy-driven cleanup share one
- * in-flight slot per resolved CODEX_HOME. A second caller receives
- * `storage_mutation_busy` immediately — no per-operation queues.
- */
 import { resolve } from "node:path";
 import { resolveCodexHomeDir } from "../codex/home";
 import { createAdmissionGate, type AdmissionLease, type AdmissionMetrics } from "../lib/admission";
 
-export type StorageMutationKind = "cleanup" | "restore" | "policy";
+type StorageMutationKind = "cleanup" | "restore" | "policy";
 
-export type StorageMutationBusyError = "storage_mutation_busy";
+type StorageMutationBusyError = "storage_mutation_busy";
 
 export interface StorageMutationCoordinatorTestHooks {
   /** Block after acquiring the slot, before mutation work (race tests). */
@@ -47,7 +40,6 @@ export function storageMutationEpoch(): number {
   return mutationEpoch;
 }
 
-/** Record a CODEX_HOME mutation that does not go through a coordinator slot. */
 export function noteStorageMutationCompleted(): void {
   mutationEpoch += 1;
 }
@@ -125,27 +117,6 @@ async function applyCoordinatorBlock(kind: StorageMutationKind): Promise<void> {
   const blockMs = testHooks?.blockMs;
   if (typeof blockMs === "number" && Number.isFinite(blockMs) && blockMs > 0) {
     await Bun.sleep(Math.floor(blockMs));
-  }
-}
-
-/**
- * Phase 3 policy worker integration — wrap policy-driven cleanup FS/DB work.
- * Returns `{ ok: false, error: 'storage_mutation_busy' }` when another mutation
- * holds the CODEX_HOME slot.
- */
-export async function runPolicyStorageMutation<T>(
-  codexHome: string | undefined,
-  work: () => T | Promise<T>,
-): Promise<T | { ok: false; error: StorageMutationBusyError }> {
-  const gate = tryBeginStorageMutation("policy", codexHome);
-  if (!gate.acquired) {
-    return { ok: false, error: "storage_mutation_busy" };
-  }
-  try {
-    await applyCoordinatorBlock("policy");
-    return await work();
-  } finally {
-    gate.lease.release();
   }
 }
 

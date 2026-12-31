@@ -35,13 +35,13 @@ import {
 const IMMUTABLE_READONLY_FLAGS =
   sqliteConstants.SQLITE_OPEN_READONLY | sqliteConstants.SQLITE_OPEN_URI;
 
-export type FileIdentity = NodeIdentity & Pick<Stats, "size" | "mtimeMs" | "ctimeMs">;
+type FileIdentity = NodeIdentity & Pick<Stats, "size" | "mtimeMs" | "ctimeMs">;
 
 function milliseconds(ns: bigint): number {
   return Number(ns / 1_000_000_000n) * 1000 + Number(ns % 1_000_000_000n) / 1e6;
 }
 
-export interface CodexCoordinatorDiagnosticEvidence {
+interface CodexCoordinatorDiagnosticEvidence {
   sizeBytes: number;
   schemaVersion: number;
   tables: readonly string[];
@@ -61,7 +61,7 @@ export type CodexCoordinatorDiagnostic =
   | { kind: "unsafe"; path: string | null; reason: string }
   | { kind: "unreadable"; path: string; reason: string; evidence?: CodexCoordinatorDiagnosticEvidence };
 
-export type CodexCoordinatorRecoveryResult =
+type CodexCoordinatorRecoveryResult =
   | { ok: true; backupPath: string }
   | { ok: false; reason: string };
 
@@ -239,7 +239,12 @@ export function inspectCodexCoordinator(): CodexCoordinatorDiagnostic {
   return inspectCodexCoordinatorPath(resolved.path);
 }
 
-/** Inspect one already-resolved coordinator path without creating SQLite state. */
+export function codexCoordinatorHasNoRow(): boolean {
+  const found = inspectCodexCoordinator();
+  if (["zero-byte", "unversioned-empty", "rowless"].includes(found.kind)) return true;
+  return found.kind === "unsafe" && found.path !== null && lstatSync(found.path, { throwIfNoEntry: false })?.size === 0;
+}
+
 export function inspectCodexCoordinatorPath(path: string): CodexCoordinatorDiagnostic {
   const target = inspectTarget(path);
   if (target.kind === "absent") return { kind: "absent", path };

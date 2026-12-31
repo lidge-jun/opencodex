@@ -169,7 +169,7 @@ Expiry releases the live process while keeping the session for a cold resume.
 On Linux, `src/adapters/agy-acp/descendants.ts` also checks descendants during group teardown of a model turn.
 It binds helpers outside the original group by pidfd while it can verify the entire chain to the proxy.
 Unconfirmed cleanup of an observed helper retains the workspace. This cannot discover an orphan already
-reparented before observation. The real-process test `tests/e2e-style/parity-pool-d12.test.ts` checks the
+reparented before observation. The real-process test tests/e2e-style/parity-pool-d12.test.ts checks the
 supervisor's independent subreaper report, including any cleanup the supervisor had to perform.
 
 `GET /api/antigravity-acp/accounts` adds `strategy`, the accounts in `current` use and each account's `cooldownUntil`.
@@ -232,9 +232,9 @@ A nickname is optional when an account is added. `nextProfileName` in `src/adapt
 `account-N` from 2, and the route holds a generated name for ten minutes so two open sign-ins cannot claim the same one. A card
 shows `accountLabel` (the email reported by `agy login --status`, following `privacy.maskEmails`) first with its optional `planLabel` badge, falling back to the nickname when unavailable; OpenCodex never reads the CLI's token files.
 
-Tests: `gui/tests/agy-accounts-panel.test.tsx`, `gui/tests/acp-account-relogin.test.tsx`, `tests/adapters/agy-acp-relogin.test.ts`,
-`tests/server/agy-account-relogin-route.test.ts`, `tests/providers/provider-account-pool-selector.test.ts` with `tests/fixtures/acp-parity/account-pool-cases.json`,
-`tests/adapters/agy-acp-account-pool.test.ts`, `tests/adapters/agy-acp-usage.test.ts` with `tests/fixtures/acp-parity/agy-usage-cases.json`,
-`tests/providers/provider-agy-acp-quota.test.ts`, `tests/adapters/agy-acp-policy.test.ts`, `tests/config/agy-acp-config.test.ts`,
-`tests/routing/agy-acp-routing-policy.test.ts`, `tests/server/agy-account-quota-route.test.ts`,
-`tests/server/server-agy-acp.test.ts` and `tests/server/server-agy-acp-delegation.test.ts`.
+Tests: gui/tests/agy-accounts-panel.test.tsx, gui/tests/acp-account-relogin.test.tsx, tests/adapters/agy-acp-relogin.test.ts,
+tests/server/agy-account-relogin-route.test.ts, tests/providers/provider-account-pool-selector.test.ts with `tests/fixtures/acp-parity/account-pool-cases.json`,
+tests/adapters/agy-acp-account-pool.test.ts, tests/adapters/agy-acp-usage.test.ts with `tests/fixtures/acp-parity/agy-usage-cases.json`,
+tests/providers/provider-agy-acp-quota.test.ts, tests/adapters/agy-acp-policy.test.ts, tests/config/agy-acp-config.test.ts,
+tests/routing/agy-acp-routing-policy.test.ts, tests/server/agy-account-quota-route.test.ts,
+tests/server/server-agy-acp.test.ts and tests/server/server-agy-acp-delegation.test.ts.

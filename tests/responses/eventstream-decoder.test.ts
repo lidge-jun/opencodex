@@ -119,7 +119,6 @@ describe("eventstream-decoder", () => {
 	});
 
 	test("crc32 matches a known vector (zlib of 'hello')", () => {
-		// zlib.crc32("hello") = 0x3610a686
 		expect(crc32(enc.encode("hello")) >>> 0).toBe(0x3610a686);
 	});
 
@@ -155,7 +154,6 @@ describe("eventstream-decoder", () => {
 	});
 
 	test("encoder and offset-view decoder agree with an independent wire fixture", () => {
-		// Big-endian AWS eventstream frame; both CRCs were generated with Python zlib.
 		const frame = Buffer.from("0000001b000000069b71dccf01780700017968656c6c6f7b877b7b", "hex");
 		expect(encodeMessage({ x: "y" }, enc.encode("hello"))).toEqual(new Uint8Array(frame));
 		const padded = Buffer.concat([Buffer.from([0xff, 0xff]), frame, Buffer.from([0xff])]);

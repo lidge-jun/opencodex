@@ -1,26 +1,3 @@
-/**
- * Meta Muse Code device-authorization login.
- *
- * `./meta-muse` imports the credential the vendor's CLI already minted. This module
- * produces one: Meta's OIDC device grant, then the subscription key mint that turns the
- * resulting account token into the `LLM|` Model API key our request path sends as a
- * bearer.
- *
- * Protocol source: devlog/_fin/260912_muse_device_oauth/001_reference_measurements.md.
- * It is second-party, not vendor documentation, so every response is parsed defensively
- * and every failure names a kind instead of throwing a bare string.
- *
- * Two properties are load-bearing and easy to lose in a later edit:
- *
- * 1. NO RESPONSE BODY REACHES AN ERROR MESSAGE. These endpoints can echo request
- *    material, the mint response literally contains the API key, and these messages reach
- *    CLI output, the dashboard and issue reports. Status codes only — the same discipline
- *    as `deviceError` in ./chatgpt-device.
- * 2. THE ACCOUNT TOKEN IS NOT A BEARER FOR THE MODEL API. Measured 2026-09-03: it 401s
- *    with `invalid_api_key` while the sibling key returns 200
- *    (devlog/_fin/260903_muse_spark_plan_oauth/003 §B). It exists here only to mint and
- *    to read subscription usage.
- */
 import type { OAuthController, OAuthCredentials } from "./types";
 import { sanitizeApiKeyValue } from "../providers/api-keys";
 import { BOUNDED_BODY_MAX_BYTES, readBoundedResponseBytes } from "../lib/bounded-body";
@@ -206,7 +183,6 @@ async function readMuseJson(
   }
 }
 
-/** Step 1: ask Meta for a user code. */
 export async function requestMuseDeviceAuthorization(
   deps: MuseDeviceDeps = {},
   signal?: AbortSignal,
@@ -274,10 +250,6 @@ export async function pollMuseDeviceToken(
   let intervalMs = authorization.intervalMs;
   while (true) {
     if (signal?.aborted) throw cancelled();
-    // [W4] Poll FIRST, then decide whether there is time to sleep again. The previous
-    // shape checked the deadline at the top, so a sleep ending exactly at the deadline
-    // skipped the final poll and discarded an approval the user had already completed
-    // inside that window.
     const request = requestSignal(signal);
     const response = await (deps.fetchImpl ?? fetch)(DEVICE_TOKEN_URL, {
       method: "POST",
@@ -346,13 +318,7 @@ export async function pollMuseDeviceToken(
   }
 }
 
-/**
- * Step 3: mint the subscription key.
- *
- * `onboard` is sent only during an interactive login. Meta's key endpoint is rate-limited
- * and returns the SAME key for an account, so any caller that already holds one must not
- * come back here (`020` enforces that on refresh; `030` reuses this function read-only).
- */
+/** Mint the subscription key. */
 export async function mintMuseApiKey(
   accountAccessToken: string,
   options: { onboard?: boolean } = {},
@@ -414,13 +380,6 @@ export async function mintMuseApiKey(
   };
 }
 
-/**
- * Turn a mint payload into the error it deserves, or return the validated key.
- *
- * Four distinct outcomes the reference collapses into fewer: an inactive subscription is
- * not a missing key, a payment requirement is not an auth failure, and a key that fails
- * the `LLM|` grammar is not a server error.
- */
 export function museApiKeyFromPayload(payload: MuseKeyPayload): string {
   if (payload.isSubsActive === false) {
     throw new MuseDeviceLoginError(
@@ -451,7 +410,6 @@ export function museApiKeyFromPayload(payload: MuseKeyPayload): string {
   return apiKey;
 }
 
-/** Run the whole grant. */
 export async function loginMetaMuseDevice(
   ctrl: OAuthController = {},
   deps: MuseDeviceDeps = {},
@@ -476,12 +434,6 @@ export async function loginMetaMuseDevice(
       : "Meta reports this account needs a subscription or payment method; treat every call as billable.");
   }
   const email = payload.userEmail;
-  // [W2] email FIRST, user_id only as a fallback. The store keys a slot on
-  // `accountId ?? email` (src/oauth/store.ts:744,752), and this provider import path has
-  // always supplied email alone, so promoting user_id to accountId here would make a
-  // device login MISS the row an imported login already created and hand one human two
-  // accounts. user_id is still retained, in muse.userId, where it identifies the account
-  // for the quota probe without participating in slot identity.
   if (!email && !payload.userId) {
     throw new MuseDeviceLoginError(
       "missing-identity",

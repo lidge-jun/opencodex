@@ -1,18 +1,9 @@
-/**
- * Creating the ownership record that lets `ocx uninstall` remove a config home.
- *
- * A home can only be claimed while it is empty, so a command has to claim a new home before it
- * creates anything there, its own locks included. Plain ESM because the npm launcher takes the first
- * lock of `ocx sync` under Node, before Bun runs. src/lib/config-ownership.ts owns everything else
- * about the record.
- */
 import { randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, readdirSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 export const CONFIG_OWNER_FILE = ".opencodex-owner.json";
 export const CONFIG_UNINSTALL_MANIFEST = ".opencodex-uninstall.json";
-/** @type {readonly string[]} */
 export const INITIAL_OWNED_PATHS = [
   ".star-prompted",
   "artifacts",
@@ -77,7 +68,6 @@ export const INITIAL_OWNED_PATHS = [
   "winsw",
 ];
 
-/** Create the record in an empty real directory; null when it holds anything or is a link. */
 export function createOwnership(configDir) {
   const rootStat = lstatSync(configDir);
   if (!rootStat.isDirectory() || rootStat.isSymbolicLink() || readdirSync(configDir).length !== 0) return null;
@@ -109,12 +99,6 @@ export function createOwnership(configDir) {
   return { owner, manifest };
 }
 
-/**
- * Claim `configDir` if it is absent or empty, before a command takes a lock in it. A home that holds
- * anything is left as it is. Another process creating the same home first is the expected race and
- * its record stands. Any other failure is left to the caller's next step, which writes to the same
- * directory and reports it.
- */
 export function claimEmptyHome(configDir) {
   try {
     mkdirSync(configDir, { recursive: true, mode: 0o700 });

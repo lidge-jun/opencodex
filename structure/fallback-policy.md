@@ -199,7 +199,7 @@ For a hard-lock profile rewrite, `src/server/responses/request-prepare.ts` check
 ranked destination against the original OpenAI model with `trigger: hard_lock`. An allowed declared
 provider hop does not admit a selected model hop when model fallback is off. The guard records an allowed
 selection when it is accepted; later authentication or preparation can still refuse it.
-`tests/codex-integration/main-account-hard-lock-profile-dispatch.test.ts` covers refusal and allowed
+tests/codex-integration/main-account-hard-lock-profile-dispatch.test.ts covers refusal and allowed
 dispatch with a synthetic caller-owned credential and a fetch stub.
 
 ## Refusal contract
@@ -212,7 +212,7 @@ selectors.
 ## Hub down
 
 A Remote Link Child and a Hub client run the relay-only client runtime (`src/client/runtime.ts`), which
-has no provider dispatch; `tests/clients/client-home-unreachable.test.ts` proves there is no load-time
+has no provider dispatch; tests/clients/client-home-unreachable.test.ts proves there is no load-time
 path from it to Responses dispatch, the router or adapter resolution. When the Home cannot be reached,
 the Child's data relay (`src/client/link-relay.ts`) answers a retryable 503 and the Hub client's
 management relay (`src/client/hub-relay.ts`) a 502; both bodies keep their legacy `error` string and add
@@ -250,13 +250,13 @@ the one scoped write.
 - Dashboard: `gui/src/components/FallbackPanel.tsx` on the Dashboard overview (switches, overrides, last hop) and on
   Remote Link (per-device local fallback and chains, read-only on a Child).
 
-Coverage: `tests/routing/fallback-policy.test.ts` (precedence matrix, degrade, device identity, contract,
-privacy), `tests/responses/responses-combo-fallback-off.test.ts`, `tests/routing/routing-policy-fallback-off.test.ts`,
-`tests/routing/subagent-model-fallback-off.test.ts`, `tests/codex-integration/main-account-hard-lock-fallback-off.test.ts`,
-`tests/server/fallback-routes.test.ts`, `tests/clients/client-home-unreachable.test.ts`, `tests/cli/cli-fallback.test.ts`
-and `gui/tests/fallback-panel.test.tsx`.
+Coverage: tests/routing/fallback-policy.test.ts (precedence matrix, degrade, device identity, contract,
+privacy), tests/responses/responses-combo-fallback-off.test.ts, tests/routing/routing-policy-fallback-off.test.ts,
+tests/routing/subagent-model-fallback-off.test.ts, tests/codex-integration/main-account-hard-lock-fallback-off.test.ts,
+tests/server/fallback-routes.test.ts, tests/clients/client-home-unreachable.test.ts, tests/cli/cli-fallback.test.ts
+and gui/tests/fallback-panel.test.tsx.
 
-Combo target cooldowns persist across restarts: `src/combos/cooldown-store.ts` backs the map in `src/combos/failover.ts` with `<config dir>/combo-cooldowns.json`, storing absolute expiry epochs (expired or corrupt rows dropped on load, loaded rows get fresh revisions). Writes are debounced, re-read the file under the config mutation lock and overlay only keys this process set, keeping the later expiry; expiry checks, sweeps and the probe lift are memory-only drops, and only `clearComboTargetCooldowns` writes deletes (clearing all is a global reset). A combo-wide clear records its exact null-delimited prefix, removing matching rows from the fresh locked read even when a peer added them after this process loaded. Explicit key and prefix clears exclude old disk rows before dirty values are overlaid, so clearing then re-cooling the same target keeps the new cooldown rather than resurrecting the old hold. Pending clears survive failed writes and are forgotten only after a successful flush. A busy lock retries with bounded backoff and shutdown flushes with bounded attempts. Coverage: `tests/routing/combo-cooldown-persistence.test.ts`.
+Combo target cooldowns persist across restarts: `src/combos/cooldown-store.ts` backs the map in `src/combos/failover.ts` with `<config dir>/combo-cooldowns.json`, storing absolute expiry epochs (expired or corrupt rows dropped on load, loaded rows get fresh revisions). Writes are debounced, re-read the file under the config mutation lock and overlay only keys this process set, keeping the later expiry; expiry checks, sweeps and the probe lift are memory-only drops, and only `clearComboTargetCooldowns` writes deletes (clearing all is a global reset). A combo-wide clear records its exact null-delimited prefix, removing matching rows from the fresh locked read even when a peer added them after this process loaded. Explicit key and prefix clears exclude old disk rows before dirty values are overlaid, so clearing then re-cooling the same target keeps the new cooldown rather than resurrecting the old hold. Pending clears survive failed writes and are forgotten only after a successful flush. A busy lock retries with bounded backoff and shutdown flushes with bounded attempts. Coverage: tests/routing/combo-cooldown-persistence.test.ts.
 
 The opt-in [all-cooled Combo recovery](runtime.md#scoped-provider-quota-for-combo-selection) can reserve saved combo cooldowns in `src/combos/resolve.ts`; only that request bypasses its reserved writes until a successful dispatch conditionally clears its unchanged target, with throwing predicates treated as ineligible during recovery preparation and available siblings preferred without probing cooled targets. Route-level picks and in-flight retry-after-cooldown selections disable reprobes. Recovery does not authorize a fallback hop or bypass the configured fallback policy.
 
@@ -271,7 +271,7 @@ counts a sticky success and clears any matching reprobe cooldown only on success
 
 ## Concurrent request limit 403/429 classification
 
-`src/routing/concurrent-limit.ts` (`isConcurrentRequestLimit`) distinguishes transient in-flight concurrency caps returned as HTTP 403 or 429 (such as Kimi Code's 403 `access_terminated_error` "concurrent request limit") from authorization refusals and quota/billing exhaustion. URLs are stripped before matching, and billing/credit words, explicit reset dates, and longer plan windows (daily/weekly/monthly/billing-cycle) stay non-transient whenever present within the bounded inspected refusal text (the 4 KiB prefix on key-pool rotation). `fallbackTriggerForStatus` in `src/routing/fallback-policy.ts` classifies matching 403 bodies as `rate_limited` (wired through `src/server/responses/policy-fallback.ts` and `src/server/responses/core-combo.ts`), and `src/providers/key-failover.ts` uses the short transient `CONCURRENT_LIMIT_COOLDOWN_MS` (5 s) without marking keys quota-spent across `adapter-dispatch.ts`, `passthrough-key-rotation.ts`, `chat-native.ts`, and `messages-native.ts`. Coverage: `tests/routing/concurrent-limit-classification.test.ts`, `tests/server/concurrent-limit-dispatch.test.ts`.
+`src/routing/concurrent-limit.ts` (`isConcurrentRequestLimit`) distinguishes transient in-flight concurrency caps returned as HTTP 403 or 429 (such as Kimi Code's 403 `access_terminated_error` "concurrent request limit") from authorization refusals and quota/billing exhaustion. URLs are stripped before matching, and billing/credit words, explicit reset dates, and longer plan windows (daily/weekly/monthly/billing-cycle) stay non-transient whenever present within the bounded inspected refusal text (the 4 KiB prefix on key-pool rotation). `fallbackTriggerForStatus` in `src/routing/fallback-policy.ts` classifies matching 403 bodies as `rate_limited` (wired through `src/server/responses/policy-fallback.ts` and `src/server/responses/core-combo.ts`), and `src/providers/key-failover.ts` uses the short transient `CONCURRENT_LIMIT_COOLDOWN_MS` (5 s) without marking keys quota-spent across `adapter-dispatch.ts`, `passthrough-key-rotation.ts`, `chat-native.ts`, and `messages-native.ts`. Coverage: tests/routing/concurrent-limit-classification.test.ts, tests/server/concurrent-limit-dispatch.test.ts.
 
 ## Codex pool health aggregation
 
@@ -282,4 +282,4 @@ its cooldown or soft-avoid state is returned directly). When aggregating across 
 pool is hard-cooled only when every live account is in cooldown, and degrades to `softAvoidUntilMs`
 only when every distinct live account is unavailable (in cooldown or soft-avoided) with at least one
 soft-avoided account; an account holding both a live cooldown and a live soft-avoid counts once so
-healthy peers keep the pool unpenalized. Coverage: `tests/server/health-scoring.test.ts`.
+healthy peers keep the pool unpenalized. Coverage: tests/server/health-scoring.test.ts.

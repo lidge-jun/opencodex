@@ -1,17 +1,8 @@
-/**
- * Agent Client Protocol (v1) framing for Mistral Vibe's `vibe-acp`.
- *
- * Delegates JSON-RPC 2.0 frame construction, classification, and bounded NDJSON decoding to
- * `src/adapters/acp-core/framing.ts`, keeping Vibe-specific prompt projection, error classification,
- * safe CLI identity extraction, and strict built-in tool/shell lockdown:
- * - `initialize` advertises `clientCapabilities: {}` (no fs/terminal delegation).
- * - `session/new` passes `mcpServers: []`.
- * - Every `session/request_permission` is answered `cancelled`; unknown agent requests get `-32601`.
- */
+/** Agent Client Protocol (v1) framing for Mistral Vibe's `vibe-acp`. */
+import { debugProviderDiagnostic } from "../../lib/debug";
 import type { AdapterEvent, OcxContentPart, OcxMessage, OcxParsedRequest } from "../../types";
 import {
   ACP_AUTH_REQUIRED,
-  ACP_METHOD_NOT_FOUND,
   MAX_ACP_LINE_BYTES,
   MAX_ACP_PROMPT_BYTES,
   MAX_ACP_TOTAL_BYTES,
@@ -22,7 +13,6 @@ import {
   buildSessionCancelFrame,
   buildSessionNewFrame,
   buildSessionPromptFrame,
-  classifyAcpFrame,
   type ClassifiedAcpFrame,
   type JsonRpcFrame,
   type JsonRpcId,
@@ -30,13 +20,14 @@ import {
 import { sanitizeVibeIdentity } from "./profiles";
 
 export {
-  ACP_AUTH_REQUIRED,
-  ACP_METHOD_NOT_FOUND,
   MAX_ACP_LINE_BYTES,
   MAX_ACP_PROMPT_BYTES,
   MAX_ACP_TOTAL_BYTES,
   NdjsonLineDecoder,
-  classifyAcpFrame as classifyFrame,
+  buildMethodNotFoundFrame as methodNotFoundFrame,
+  buildPermissionCancelledFrame as permissionCancelledFrame,
+  buildSessionCancelFrame as sessionCancelFrame,
+  buildSessionPromptFrame as sessionPromptFrame,
 };
 export type { ClassifiedAcpFrame as ClassifiedFrame, JsonRpcId };
 
@@ -46,22 +37,6 @@ export function initializeFrame(id: JsonRpcId, clientVersion: string): JsonRpcFr
 
 export function sessionNewFrame(id: JsonRpcId, cwd: string): JsonRpcFrame {
   return buildSessionNewFrame(id, cwd, { mcpServers: [] });
-}
-
-export function sessionPromptFrame(id: JsonRpcId, sessionId: string, text: string): JsonRpcFrame {
-  return buildSessionPromptFrame(id, sessionId, text);
-}
-
-export function sessionCancelFrame(sessionId: string): JsonRpcFrame {
-  return buildSessionCancelFrame(sessionId);
-}
-
-export function permissionCancelledFrame(id: JsonRpcId): JsonRpcFrame {
-  return buildPermissionCancelledFrame(id);
-}
-
-export function methodNotFoundFrame(id: JsonRpcId): JsonRpcFrame {
-  return buildMethodNotFoundFrame(id);
 }
 
 /** The client event for one session/update of this session, or undefined for updates the turn ignores. */
@@ -78,11 +53,7 @@ export function sessionUpdateEvent(params: unknown, sessionId: string): AdapterE
   return undefined;
 }
 
-/**
- * True when a `session/update` notification signals agent tool execution (`tool_call` or
- * `tool_call_update`). Once observed, D12 forbids same-turn failover so a turn is never replayed
- * after a tool has run.
- */
+/** True when a `session/update` notification signals agent tool execution (`tool_call` or `tool_call_update`). */
 export function isVibeToolActivityUpdate(params: unknown, sessionId: string): boolean {
   if (!params || typeof params !== "object") return false;
   const { sessionId: target, update } = params as { sessionId?: unknown; update?: unknown };
@@ -93,14 +64,14 @@ export function isVibeToolActivityUpdate(params: unknown, sessionId: string): bo
 
 export const VIBE_RETRYING_NOTIFICATION_METHOD = "_session/retrying";
 
-export type VibeRetryingCategory =
+type VibeRetryingCategory =
   | "rate_limited"
   | "server_error"
   | "timed_out"
   | "connection"
   | "unknown";
 
-export interface VibeRetryingNotification {
+interface VibeRetryingNotification {
   sessionId: string;
   category: VibeRetryingCategory;
   detail: string;
@@ -119,10 +90,7 @@ function normalizeVibeRetryingCategory(value: unknown): VibeRetryingCategory {
   return "unknown";
 }
 
-/**
- * Parse Mistral Vibe v2.25.5+ `_session/retrying` ACP extension notifications.
- * Returns `undefined` when the notification targets another session or is malformed.
- */
+/** Parse Mistral Vibe v2.25.5+ `_session/retrying` ACP extension notifications. */
 export function parseVibeRetryingNotification(
   params: unknown,
   sessionId: string,
@@ -136,9 +104,9 @@ export function parseVibeRetryingNotification(
 }
 
 /** Mistral Vibe JSON-RPC error code for usage/budget exhaustion. */
-export const VIBE_ACP_ALLOWANCE_ERROR_CODE = -31001;
+const VIBE_ACP_ALLOWANCE_ERROR_CODE = -31001;
 
-export type VibeFailureKind = "auth_required" | "allowance_exhausted" | "protocol";
+type VibeFailureKind = "auth_required" | "allowance_exhausted" | "protocol";
 
 const AUTH_SHAPE = /\b(?:auth(?:entication|orization)?[ _-]?required|not (?:signed|logged) in|sign[ -]?in|log[ -]?in required|unauthori[sz]ed|invalid api key|api key (?:missing|not set)|401)\b/i;
 const ALLOWANCE_SHAPE = /\b(?:quota|allowance|usage limit|rate[ -]?limit(?:ed)?|too many requests|insufficient (?:credits?|balance|funds)|out of credits?|budget (?:exceeded|exhausted)|limit (?:reached|exceeded)|429|payment required|402)\b/i;
@@ -168,20 +136,11 @@ export function extractVibeIdentity(result: unknown): string | undefined {
   const root = asRecord(result);
   if (!root) return undefined;
   const candidates: unknown[] = [
-    root.email,
-    root.accountEmail,
-    root.account,
-    root.user,
-    asRecord(root.account)?.email,
-    asRecord(root.account)?.name,
-    asRecord(root.account)?.handle,
-    asRecord(root.user)?.email,
-    asRecord(root.user)?.name,
-    asRecord(root._meta)?.email,
-    asRecord(root._meta)?.account,
-    asRecord(asRecord(root._meta)?.account)?.email,
-    asRecord(root.agentInfo)?.account,
-    asRecord(root.agentInfo)?.email,
+    root.email, root.accountEmail, root.account, root.user,
+    asRecord(root.account)?.email, asRecord(root.account)?.name, asRecord(root.account)?.handle,
+    asRecord(root.user)?.email, asRecord(root.user)?.name,
+    asRecord(root._meta)?.email, asRecord(root._meta)?.account, asRecord(asRecord(root._meta)?.account)?.email,
+    asRecord(root.agentInfo)?.account, asRecord(root.agentInfo)?.email,
   ];
   for (const candidate of candidates) {
     const sanitized = sanitizeVibeIdentity(candidate);
@@ -190,9 +149,7 @@ export function extractVibeIdentity(result: unknown): string | undefined {
   return undefined;
 }
 
-/**
- * Extract an optional future reset timestamp (ms) or retry delay (ms) from structured 429 error data.
- */
+/** Extract an optional future reset timestamp (ms) or retry delay (ms) from structured 429 error data. */
 export function extractVibe429ResetAtMs(
   error: { data?: unknown; message?: unknown } | undefined,
   now = Date.now(),
@@ -229,13 +186,13 @@ export function extractVibe429ResetAtMs(
 function partsText(content: string | OcxContentPart[] | undefined): string {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return "";
-  return content.map(part => part.type === "text" ? part.text : `[${part.type} omitted]`).join("");
+  return content.map(part => (part.type === "text" ? part.text : `[${part.type} omitted]`)).join("");
 }
 
 function messageText(message: OcxMessage): string {
   if (message.role === "assistant") {
-    return message.content.map(part => part.type === "text" ? part.text
-      : part.type === "toolCall" ? `[tool call ${part.name} ${JSON.stringify(part.arguments)}]` : "").filter(Boolean).join("\n");
+    return message.content.map(part => (part.type === "text" ? part.text
+      : part.type === "toolCall" ? `[tool call ${part.name} ${JSON.stringify(part.arguments)}]` : "")).filter(Boolean).join("\n");
   }
   if (message.role === "toolResult") return `[tool result ${message.toolName}${message.isError ? " (error)" : ""}]\n${partsText(message.content)}`;
   return partsText(message.content);
@@ -252,11 +209,7 @@ function tailBytes(text: string, maxBytes: number): string {
   return buffer.toString("utf8").replace(/^\uFFFD+/, "");
 }
 
-/**
- * One text prompt for a fresh session: system instructions, then the conversation oldest first.
- * When the whole conversation does not fit, the oldest messages go first; the latest user message
- * is always kept, trimmed from its start only if it alone exceeds the budget.
- */
+/** One text prompt for a fresh session: system instructions, then the conversation oldest first. */
 export function buildVibePrompt(parsed: OcxParsedRequest, maxBytes = MAX_ACP_PROMPT_BYTES): string {
   const system = (parsed.context.systemPrompt ?? []).filter(Boolean).join("\n\n");
   const header = system ? `System instructions:\n${system}\n\n` : "";
@@ -278,4 +231,33 @@ export function buildVibePrompt(parsed: OcxParsedRequest, maxBytes = MAX_ACP_PRO
     used += size;
   }
   return tailBytes(header, headerBudget) + kept.join("\n\n");
+}
+
+/** Identity URL only: the transport is stdio and this URL is never fetched. */
+export const VIBE_ACP_IDENTITY_URL = "https://docs.mistral.ai/vibe/code/use-vibe-in-other-ides";
+
+type VibeErrorEvent = Extract<AdapterEvent, { type: "error" }>;
+export type VibeAcpFailureCode =
+  | "vibe_acp_unavailable" | "vibe_acp_auth_required" | "vibe_acp_allowance_exhausted"
+  | "vibe_acp_protocol" | "vibe_acp_refused" | "vibe_acp_turn_limit" | "vibe_acp_timeout" | "vibe_acp_invalid_proxy";
+
+const VIBE_FAILURE_MESSAGES: Record<VibeAcpFailureCode, string> = {
+  vibe_acp_unavailable: "Mistral Vibe (vibe-acp) could not be started.",
+  vibe_acp_auth_required: "Mistral Vibe is not signed in. Run `vibe` on the proxy host to sign in, then retry.",
+  vibe_acp_allowance_exhausted: "Mistral Vibe reported that its usage allowance is exhausted. OpenCodex does not retry this turn with a Mistral API key; select the Mistral API provider for a separate conversation if you want API billing.",
+  vibe_acp_protocol: "Mistral Vibe (ACP) ended the turn without a valid ACP answer.",
+  vibe_acp_refused: "Mistral Vibe declined to answer this turn.",
+  vibe_acp_turn_limit: "Mistral Vibe stopped at its turn request limit before finishing.",
+  vibe_acp_timeout: "Mistral Vibe did not finish the turn in time.",
+  vibe_acp_invalid_proxy: "The Mistral Vibe (ACP) provider proxy configuration is invalid.",
+};
+
+export function vibeAcpFailure(code: VibeAcpFailureCode, detail?: string): VibeErrorEvent {
+  debugProviderDiagnostic("vibe-acp", "failure", { code });
+  const message = detail ? `${VIBE_FAILURE_MESSAGES[code]} (${detail})` : VIBE_FAILURE_MESSAGES[code];
+  if (code === "vibe_acp_auth_required") return { type: "error", status: 401, errorType: "authentication_error", code, message, retryable: false };
+  if (code === "vibe_acp_allowance_exhausted") return { type: "error", status: 429, errorType: "rate_limit_error", code, message, retryable: false };
+  if (code === "vibe_acp_refused" || code === "vibe_acp_invalid_proxy") return { type: "error", status: 400, errorType: "invalid_request_error", code, message, retryable: false };
+  const status = code === "vibe_acp_unavailable" ? 503 : 502;
+  return { type: "error", status, errorType: status === 503 ? "api_error" : "upstream_error", code, message, retryable: false };
 }

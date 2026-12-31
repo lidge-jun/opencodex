@@ -13,7 +13,7 @@ import { removeTreeAfterBackgroundWork } from "../helpers/remove-tree";
 import { saveCodexAccountCredential } from "../../src/codex/account-store";
 import { clearAccountQuota, setAccountQuotaFromParsed } from "../../src/codex/quota";
 import { clearCodexUpstreamHealth, clearThreadAccountMap } from "../../src/codex/routing";
-import { clearPoolRotationState } from "../../src/codex/pool-rotation";
+import { clearPoolRotationState } from "../../src/oauth/pool-kernel";
 import { clearPoolRecoveryState } from "../../src/routing/probe-lease";
 import { resetCodexAccountEgressConfigForTests } from "../../src/codex/account-egress-runtime";
 import { clearCachedProviderQuotas } from "../../src/providers/quota-routing-cache";
@@ -152,7 +152,6 @@ describe("JEV subscription fallback wire contract", () => {
     expect(decisionBody).not.toContain("forecast");
     expect(decisionBody).not.toContain("quota");
 
-    // The next reset makes the subscription eligible again.
     clearAccountQuota("sub");
     expect((await post(cfg)).status).toBe(200);
     expect(offered.at(-1)).toEqual([SUBSCRIPTION]);
@@ -249,7 +248,6 @@ describe("JEV subscription fallback wire contract", () => {
     ];
     reconcileJevQuotaActivation(cfg);
 
-    // Healthy namespace subscription target is offered and serves directly.
     expect((await post(cfg)).status).toBe(200);
     expect(offered.at(-1)).toEqual([nsTarget]);
     expect(sent.at(-1)!.kind).toBe("subscription");

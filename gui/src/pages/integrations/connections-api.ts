@@ -1,7 +1,7 @@
 import { readJsonIfOk } from "../../fetch-json";
 
 /** Kept in step with src/integrations/connection-view.ts (GET /api/connections). */
-export type ConnectionClient = "codex" | "claude-code" | "claude-desktop";
+type ConnectionClient = "codex" | "claude-code" | "claude-desktop";
 export type ConnectionDesired = "proxy" | "native" | "remote-home" | "unset";
 export type ConnectionObserved = "proxy" | "native" | "remote-home" | "foreign" | "missing" | "unknown";
 export type ConnectionOwner = "opencodex" | "external" | "hub" | "none" | "unknown";

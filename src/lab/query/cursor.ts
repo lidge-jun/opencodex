@@ -1,7 +1,7 @@
 import { LAB_QUERY_CURSOR_VERSION, LAB_QUERY_MAX_CURSOR_BYTES } from "./constants";
 import { InvalidCursorError } from "./errors";
 
-export type VerdictCursorPayload = {
+type VerdictCursorPayload = {
   v: typeof LAB_QUERY_CURSOR_VERSION;
   k: "verdicts";
   a: number;
@@ -9,7 +9,7 @@ export type VerdictCursorPayload = {
   f: string;
 };
 
-export type ObservationCursorPayload = {
+type ObservationCursorPayload = {
   v: typeof LAB_QUERY_CURSOR_VERSION;
   k: "observations";
   c: number;
@@ -17,7 +17,7 @@ export type ObservationCursorPayload = {
   f: string;
 };
 
-export type EventCursorPayload = {
+type EventCursorPayload = {
   v: typeof LAB_QUERY_CURSOR_VERSION;
   k: "events";
   r: number;
@@ -25,21 +25,21 @@ export type EventCursorPayload = {
   f: string;
 };
 
-export type SubjectCursorPayload = {
+type SubjectCursorPayload = {
   v: typeof LAB_QUERY_CURSOR_VERSION;
   k: "subjects";
   s: string;
   f: string;
 };
 
-export type ArtifactCursorPayload = {
+type ArtifactCursorPayload = {
   v: typeof LAB_QUERY_CURSOR_VERSION;
   k: "artifacts";
   d: string;
   f: string;
 };
 
-export type LabCursorPayload =
+type LabCursorPayload =
   | VerdictCursorPayload
   | ObservationCursorPayload
   | EventCursorPayload
@@ -105,10 +105,6 @@ export function assertCursorFilters(
   const expected = stableFilterKey(filters);
   const actual = (cursor as { f: string }).f;
   if (actual !== expected) throw new InvalidCursorError();
-}
-
-export function filterKeyFor(filters: Record<string, unknown>): string {
-  return stableFilterKey(filters);
 }
 
 export function verdictCursor(asOf: number, projectionKey: string, filters: Record<string, unknown>): VerdictCursorPayload {

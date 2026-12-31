@@ -152,7 +152,6 @@ describe("codex ws committed-stream liveness", () => {
     // The path dies without a close.
     ws.answersPings = false;
     await advance(1);
-    // One unanswered ping is not a verdict.
     expect(outcome()).toBeUndefined();
     await advance(2);
     const settled = outcome();
@@ -206,7 +205,6 @@ describe("codex ws committed-stream liveness", () => {
   test("a peer that has never answered a ping keeps the committed stream exactly as before", async () => {
     const { ws, advance, outcome } = await committedExchange(false);
     await advance(20);
-    // No pong ever came back, so silence proves nothing.
     expect(outcome()).toBeUndefined();
     expect(ws.closed).toBe(false);
     ws.frame(COMPLETED);
@@ -217,7 +215,6 @@ describe("codex ws committed-stream liveness", () => {
   });
 
   test("a path that dies while the pre-output hold keeps the 200 back is still caught after the commit", async () => {
-    // The path dies seconds after the send, before a 10 s hold commits.
     const { ws, advance, outcome } = await committedExchange(true, { holdMs: 10_000, diesInPreamble: true });
     await advance(1);
     expect(outcome()).toBeUndefined();

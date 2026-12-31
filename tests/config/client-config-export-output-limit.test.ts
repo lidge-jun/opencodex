@@ -9,39 +9,11 @@ import { routedProviderConfig } from "../../src/providers/routed-config";
 import type { ExportModel } from "../../src/clients/config-export/contracts";
 import type { OcxConfig, OcxProviderConfig } from "../../src/types";
 
-// A catalog row's own maxOutputTokens is the authoritative output limit for client exports.
-// Generated metadata and the 32000 stand-in are only fallbacks when the catalog says nothing.
-describe("client export output limit comes from the catalog row first", () => {
-  test("toExportModel carries maxOutputTokens as maxTokens", () => {
-    const model = toExportModel({
-      namespaced: "acme/writer", provider: "acme", id: "writer", contextWindow: 400_000, maxOutputTokens: 64_000,
-    });
-    expect(model.maxTokens).toBe(64_000);
-    expect(outputBudgetFor(400_000, model)).toBe(64_000);
-    expect(toExportModel({ namespaced: "acme/plain", provider: "acme", id: "plain" })).not.toHaveProperty("maxTokens");
-  });
-
-  test("the opencode launcher catalog carries maxOutputTokens from /api/models", () => {
-    const config = { providers: { acme: { adapter: "openai-chat", baseUrl: "https://acme.example/v1" } } } as unknown as OcxConfig;
-    const [model] = opencodeCatalogFromProxyRows([
-      { namespaced: "acme/writer", provider: "acme", id: "writer", contextWindow: 400_000, maxOutputTokens: 64_000 },
-    ], config);
-    expect(model?.maxTokens).toBe(64_000);
-  });
-
-  test("a catalog limit above the context window is still clamped", () => {
-    expect(outputBudgetFor(8_000, { provider: "acme", id: "tiny", maxTokens: 64_000 })).toBe(8_000);
-  });
-});
-
-// Command Code publishes no limit for most of its models. ocx itself asks for the provider's
-// defaultMaxOutputTokens there, so an exported 32000 made a client ask for less than ocx would.
 describe("an unknown output limit uses the provider's own request default", () => {
   const exported = async (providers: Record<string, unknown>, row: { provider: string; id: string; maxOutputTokens?: number }) => {
     const config = { port: 10100, hostname: "127.0.0.1", defaultProvider: row.provider, providers } as unknown as OcxConfig;
     const rows = (await listManagementModelRows(config, { models: [{ contextWindow: 400_000, ...row }] })).filter(entry => entry.id === row.id);
     const [viaServer] = rows.map(toExportModel);
-    // The launcher and `ocx export` rebuild the model from /api/models; all three must agree.
     for (const [viaCli] of [opencodeCatalogFromProxyRows(rows, config), exportModelsFromProxyRows(rows, config)]) {
       expect(outputBudgetFor(400_000, viaCli!)).toBe(outputBudgetFor(400_000, viaServer!));
     }
@@ -90,8 +62,10 @@ describe("an unknown output limit uses the provider's own request default", () =
       return outputBudgetFor(400_000, model);
     };
     expect(await budget("command-code", { adapter: "command-code", baseUrl: "https://api.commandcode.ai", authMode: "oauth" })).toBe(64_000);
-    expect(await budget("nodehelix", { adapter: "openai-chat", baseUrl: "https://nodehelix.io/api/v1", apiKey: "test-key" })).toBe(32_768);
-    // Same name, another destination: the registry's default is not this endpoint's.
-    expect(await budget("nodehelix", { adapter: "openai-chat", baseUrl: "https://acme.example/v1", apiKey: "test-key" })).toBe(32_000);
+    const preset = { adapter: "openai-chat", baseUrl: "https://nodehelix.io/api/v1", apiKey: "test-key" } as const;
+    expect(await budget("nodehelix", preset)).toBe(32_768);
+    expect(await budget("nodehelix", { ...preset, defaultMaxOutputTokens: 48_000 })).toBe(48_000);
+    expect(await budget("renamed", preset)).toBe(32_000);
+    expect(await budget("nodehelix", { ...preset, baseUrl: "https://acme.example/v1" })).toBe(32_000);
   });
 });

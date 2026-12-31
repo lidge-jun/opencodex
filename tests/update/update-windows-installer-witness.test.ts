@@ -6,7 +6,7 @@ import { join, posix, win32 } from "node:path";
 import { PassThrough, Writable } from "node:stream";
 import { spawnSync, type ChildProcess } from "node:child_process";
 import { repoPath } from "../helpers/repo-root";
-import { inspectUpdateMarker, staleUpdateMarkerHint } from "../../src/update/sync-update-mutex";
+import { inspectUpdateMarker, staleUpdateMarkerHint } from "../../src/update/sync-update-mutex.mjs";
 import { createOrchestratedChildSession } from "../../src/update/orchestrated-session.mjs";
 import { publishWindowsInstallerPid } from "../../src/update/windows-installer-marker.mjs";
 import { runNpmInstall, setWindowsInstallerSupervisorForTests } from "../../src/update/npm-install.mjs";

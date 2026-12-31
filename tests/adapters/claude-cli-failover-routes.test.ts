@@ -574,7 +574,6 @@ describe("multi-account selection strategies & zero-output same-turn failover", 
     const observed = getClaudeSessionProfileName(owner);
     expect(observed).toBe("account-2");
 
-    // Simulate a newer stateless turn succeeding on account-3
     keepClaudeFallbackHistory(
       owner,
       { fingerprint: fpNew, expectedHashes: [hashCanonicalClaudeMessage(msg)] },
@@ -753,7 +752,6 @@ describe("multi-account selection strategies & zero-output same-turn failover", 
       { model: "claude-opus-5-6", dir: dir3 },
     ]);
 
-    // Account 2 is cooled ONLY for Opus, NEVER for Sonnet!
     expect(isClaudeProfileCooledDown("account-2", now, profileStatePath, "claude-opus-5-6")).toBe(true);
     expect(isClaudeProfileCooledDown("account-2", now, profileStatePath, "claude-sonnet-5")).toBe(false);
   });

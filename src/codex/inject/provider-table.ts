@@ -93,12 +93,19 @@ export function hasOcxProviderTable(content: string): boolean {
   return providerLines(content).owned.size > 0;
 }
 
+/** A provider table without our marker line. After an interrupted restore nothing proves who wrote it. */
+export function hasUnmarkedOcxProviderTable(content: string): boolean {
+  const { lines, owned } = providerLines(content);
+  if (owned.size === 0) return false;
+  const first = lines[Math.min(...owned)]!.text.trim();
+  return first !== OCX_SECTION_MARKER && first !== OCX_ROUTING_MARKER_LINE;
+}
+
 /** Preserve value bytes, including multiline newlines and separated child tables. */
 export function extractOcxProviderTableBlock(content: string): string | null {
   return captureProviderTable(content)?.text ?? null;
 }
 
-/** Parse just the provider, without decoding unrelated user settings or oversized integers. */
 export function matchesDesktopAuth(content: string, authless: boolean): boolean {
   const provider = captureProviderTable(content)?.value;
   return provider?.requires_openai_auth === !authless;

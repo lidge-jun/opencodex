@@ -1,6 +1,6 @@
 /** RFC 6901 JSON Pointer resolution for assertion selectors. */
 
-export type PointerResult =
+type PointerResult =
   | { ok: true; value: unknown }
   | { ok: false; reason: "selector_missing" | "selector_type_mismatch" };
 

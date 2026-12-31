@@ -1,12 +1,12 @@
 import { Fragment, type ReactNode } from "react";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { CommandLineIcon, ComputerSettingsIcon, LaptopIcon, ServerStack01Icon } from "@hugeicons/core-free-icons";
-import { useI18n, type TKey } from "../i18n/shared";
+import { useI18n, type TKey } from "../i18n/translation-context";
 import { confirmAction } from "../action-dialogs";
 import { desktopBadgeKey, desktopManagesStartup, desktopSupervisionFailed, startupPresentation, startupRiskDetailKey } from "../startup-health-ui";
 import { IconAlert, IconCheck, IconChevron, IconInfo, IconTerminal } from "../icons";
 import { Button } from "@/components/ui-v2/button";
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/class-names";
 import { OptionCard } from "../components/v2-startup/option-card";
 import { Banner, CommandRow, HelpButton, HelpRegion, IconTile, StateBadge, type Tone } from "../components/v2-startup/primitives";
 import { useHelp } from "../components/v2-startup/use-help";
@@ -14,19 +14,12 @@ import type {
   StartupHealthData,
   StartupInstallAction,
   TrayStatusData,
-} from "./startup-shared";
+} from "./startup-status";
 import {
   PROTECTION_KEYS,
   STATUS_KEYS,
   SUMMARY_KEYS,
-} from "./startup-shared";
-
-/*
- * The Startup page answers one question at a glance: will Codex still work after a reboot?
- * The status hero says yes or no, the protection options sit under it as cards that each carry
- * their state and the one action they need, and the copyable commands close the page as the
- * fallback. Long explanations stay one "?" away.
- */
+} from "./startup-status";
 
 const hugeIcon = (icon: typeof ServerStack01Icon) => <HugeiconsIcon icon={icon} size={18} strokeWidth={1.8} aria-hidden="true" />;
 
@@ -208,11 +201,6 @@ export function StartupTrayCard({
 }) {
   const { t } = useI18n();
 
-  /**
-   * Uninstalling removes the tray helper, so it asks first. Written as a named async
-   * function rather than a promise chain inside the handler: a floating `.then` in a JSX
-   * handler has no rejection path, which is what `no-floating-then-in-jsx-handler` catches.
-   */
   const requestTrayUninstall = async () => {
     if (await confirmAction({ message: t("startup.tray.uninstall"), tone: "danger" })) {
       onTrayAction("uninstall");
@@ -259,10 +247,6 @@ export function StartupRecoverySection({
   const { t } = useI18n();
   const desktopManages = desktopManagesStartup(data);
 
-  // An already-registered service is refreshed in place. `install` re-registers, which
-  // needs elevation on Windows and can switch a WinSW backend to Task Scheduler, so
-  // handing that command to someone who already has a service costs them a UAC prompt
-  // they do not need. A conflict still needs uninstall-then-install.
   const serviceCommand = data.serviceInstalled && !data.serviceConflict
     ? data.commands.repairService
     : data.commands.installService;

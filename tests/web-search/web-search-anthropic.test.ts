@@ -254,7 +254,6 @@ describe("web-search anthropic backend resolution", () => {
 
   test("planWebSearch FAILS CLOSED when anthropic is explicitly configured but no credential is usable", () => {
     const cfg = config({ webSearchSidecar: { backend: "anthropic" } });
-    // No usable anthropic credential → must return no plan (never silently borrow ChatGPT creds).
     expect(planWebSearch(cfg, parsedWithWebSearch(), false, routedProvider, "model")).toBeUndefined();
   });
 });

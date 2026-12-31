@@ -14,7 +14,7 @@ type JsonObject = Record<string, unknown>;
 const GOOGLE_TOOL_NAME = /^[A-Za-z_][A-Za-z0-9_-]{0,63}$/;
 const GOOGLE_THINKING_LEVELS = new Set(["minimal", "low", "medium", "high", "xhigh"]);
 
-export class GoogleToolSchemaPolicyError extends Error {
+class GoogleToolSchemaPolicyError extends Error {
   readonly phase = "initial" as const;
   readonly endpointClass: GoogleToolSchemaProfile["endpointClass"];
   readonly categories: GoogleToolSchemaLossReport["categories"];
@@ -213,10 +213,7 @@ function compileToolConfig(value: unknown, toWireName: (name: string) => string)
   return Object.keys(out).length > 0 ? { functionCallingConfig: out } : undefined;
 }
 
-/**
- * Final trust boundary for every Google-family request. The adapter may build a convenient
- * Gemini-shaped object; only this compiler is allowed to decide what reaches the wire.
- */
+/** Final trust boundary for every Google-family request. */
 export function compileGoogleWireBody(
   input: unknown,
   profile: GoogleToolSchemaProfile = { endpointClass: "ai-studio" },
@@ -256,22 +253,17 @@ function functionDeclarations(root: JsonObject): JsonObject[] {
   });
 }
 
-/**
- * Upstream INVALID_ARGUMENT text blaming a tool or function declaration schema.
- *
- * Shared with the diagnostic error classifier so the repair path and the description of why a
- * request was rejected cannot drift into disagreeing about the same payload.
- */
-export function isGoogleToolSchemaErrorText(errorPayload: string): boolean {
+/** Upstream INVALID_ARGUMENT text blaming a tool or function declaration schema. */
+function isGoogleToolSchemaErrorText(errorPayload: string): boolean {
   return /(?:input[_ ]schema|json schema|function[_ ]declarations?|x-mcp-header)/i.test(errorPayload);
 }
 
 /** Upstream INVALID_ARGUMENT text blaming the thinking configuration. */
-export function isGoogleThinkingConfigErrorText(errorPayload: string): boolean {
+function isGoogleThinkingConfigErrorText(errorPayload: string): boolean {
   return /thinking[_ ]?(?:config|level)/i.test(errorPayload);
 }
 
-export interface GoogleInvalidRequestRepair {
+interface GoogleInvalidRequestRepair {
   body: string;
   toolSchemaLoss?: GoogleToolSchemaLossReport;
   toolSchemaDeclarationCount?: number;
@@ -326,9 +318,4 @@ export function repairGoogleInvalidRequestBodyWithReport(
     body: JSON.stringify(parsed),
     ...(toolSchemaLoss ? { toolSchemaLoss, toolSchemaDeclarationCount } : {}),
   } : undefined;
-}
-
-/** Compatibility facade for callers that need only the changed body. */
-export function repairGoogleInvalidRequestBody(body: string, errorPayload: string): string | undefined {
-  return repairGoogleInvalidRequestBodyWithReport(body, errorPayload)?.body;
 }

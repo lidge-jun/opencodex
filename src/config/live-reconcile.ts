@@ -34,16 +34,7 @@ import { applyClaudeTierEdits, type ClaudeTierEdits } from "../claude/tier-model
 import { withLaterClaudeCodeFields } from "./claude-code-later-fields";
 import { captureLiveTopologyBaseline, LIVE_TOPOLOGY_KEYS, projectLiveTopology, withLiveTopologyBaseline } from "./live-topology";
 
-// ---------------------------------------------------------------------------
 // Hand-edit protection for the `claudeCode` subtree (devlog 260726_claude_auth_auto/040 H1).
-//
-// `saveConfig` serializes the WHOLE config object, so ANY service-time save — a model
-// visibility toggle, a 429 key rotation on the request path — rewrites `claudeCode`
-// from whatever the long-lived server config happens to hold. A user who hand-edits
-// `config.json` while the proxy runs then watches their edit vanish for no visible
-// reason (issue #488). Enumerating `claudeCode` mutators cannot fix that; the guard has
-// to live in ONE save wrapper that every live-config writer goes through.
-// ---------------------------------------------------------------------------
 
 /**
  * Baseline keyed on the CONFIG INSTANCE, never a module global: a second `loadConfig()`
@@ -51,11 +42,6 @@ import { captureLiveTopologyBaseline, LIVE_TOPOLOGY_KEYS, projectLiveTopology, w
  * against, or a later stale save would masquerade as "our own change".
  */
 const claudeCodeBaseline = new WeakMap<OcxConfig, unknown>();
-/**
- * Full live-config baseline used to rebase unrelated cooperating writes. The
- * Claude subtree and the bound listener fields remain on their dedicated
- * reconciliation paths below.
- */
 const liveConfigBaseline = new WeakMap<OcxConfig, OcxConfig>();
 
 // The legacy submission opt-in and the read-only key are alternatives. Treat them as
@@ -215,10 +201,6 @@ export function adoptPersistedCompactionRecovery(config: OcxConfig, persisted: O
   }
 }
 
-/**
- * Adopt stored combos into the live config and its rebase baseline together. Changing only the
- * live rows would make a later save treat them as pending live edits and overwrite a newer disk edit.
- */
 export function adoptPersistedCombos(
   config: OcxConfig,
   persisted: Readonly<Record<string, NonNullable<OcxConfig["combos"]>[string]>>,
@@ -329,10 +311,6 @@ export function adoptPublishedConfigSnapshot(config: OcxConfig, persisted: OcxCo
   refreshConfigDerivedRegistries(withPreservedDiskOnlyProviders(config));
 }
 
-/**
- * Measure later changes against what a save wrote when it reached the file but not its own bookkeeping. This comes before
- * any new read of the file: with that read as the baseline, an edit that somebody else made since looks like a deletion here.
- */
 export function adoptPublishedBaseline(config: OcxConfig, error: ConfigWritePublishedError): void {
   try {
     const written = publishedConfigOf(error);
@@ -371,14 +349,7 @@ type PersistedServerBinding = Pick<OcxConfig, "port" | "hostname">;
 
 const persistedLiveServerBinding = new WeakMap<OcxConfig, PersistedServerBinding>();
 
-/**
- * Config instances nobody holds long-term — the catalog auto-refresh tick's
- * per-tick `loadConfig()` snapshot. A detached snapshot cannot express a
- * deliberate deletion and owns no live listener socket, so the live policy's
- * `hostname`/`port` and disk-only-key skips would only discard concurrent hand
- * edits wholesale. Keyed on the instance so the mode cannot leak into the
- * long-lived server config.
- */
+/** Keyed on the instance so the mode cannot leak into the long-lived server config. */
 const detachedConfigSnapshots = new WeakSet<OcxConfig>();
 
 /** What the live config was when it last matched the file: the state an unsaved edit is measured against. */
@@ -390,11 +361,6 @@ export function liveConfigSavedState(config: OcxConfig): Record<string, unknown>
   return state;
 }
 
-/**
- * Arm the baseline for a long-lived config. MANDATORY at `startServer`, not lazy on
- * first save — arming lazily would lose exactly the hand edit made before that first
- * save, which is the case the guard exists for.
- */
 export function armClaudeCodeBaseline(config: OcxConfig): void {
   liveConfigBaseline.set(config, structuredClone(config));
   claudeCodeBaseline.set(config, structuredClone(config.claudeCode));
@@ -412,12 +378,6 @@ export function armDetachedConfigBaseline(config: OcxConfig): void {
   detachedConfigSnapshots.add(config);
 }
 
-/**
- * Adopt one schema-validated provider that was read from the authoritative disk
- * config into a long-lived server config without rebasing any unrelated field.
- * Updating the matching baseline row keeps a later guarded save from treating the
- * adopted provider as an unsaved live edit that should defeat a newer disk change.
- */
 export function adoptPersistedProviderIntoLiveConfig(
   config: OcxConfig,
   name: string,
@@ -450,21 +410,7 @@ export function claudeCodeBaselineArmed(config: OcxConfig): boolean {
   return claudeCodeBaseline.has(config);
 }
 
-/**
- * Adopt a field-scoped Claude Code write into a long-lived config snapshot.
- *
- * Scoped writers commit against the current file rather than serializing the
- * whole snapshot. Mirror that committed subtree and rebase the hand-edit guard
- * together so a later unrelated save does not mistake the scoped write for an
- * outstanding in-memory mutation.
- *
- * The live subtree may already hold pending mutations a concurrent request
- * assigned but has not saved yet — the Claude settings PUT yields between
- * assigning `config.claudeCode` and saving. Adopt through the same three-way
- * reconcile guarded saves use, so pending live leaves survive, disjoint
- * committed changes merge in, and only the baseline moves wholesale to the
- * committed subtree.
- */
+/** Adopt a field-scoped Claude Code write into a long-lived config snapshot. */
 export function adoptPersistedClaudeCode(
   config: OcxConfig,
   persistedClaudeCode: OcxConfig["claudeCode"],
@@ -725,12 +671,6 @@ function reconcileConfigValue(
   return live;
 }
 
-/**
- * Reconcile an async OAuth disk commit into the shared live config without erasing
- * management mutations that have not saved yet. The baseline is a normalized disk
- * snapshot from immediately before login; disjoint object edits merge recursively,
- * while same-leaf conflicts prefer live state.
- */
 export function reconcileLiveConfigFromDisk(config: OcxConfig, persistedBaseline: OcxConfig): void {
   const diagnostics = readConfigDiagnostics();
   if (diagnostics.source === "fallback") {
@@ -777,10 +717,6 @@ export function reconcileLiveConfigFromDisk(config: OcxConfig, persistedBaseline
   refreshConfigDerivedRegistries(config);
 }
 
-/**
- * Read only schema-valid binding fields from the literal file. Missing fields mean
- * their schema defaults; malformed fields keep the last known persisted value.
- */
 function readPersistedServerBinding(
   raw: Record<string, unknown>,
   baseline: PersistedServerBinding,
@@ -812,10 +748,6 @@ function revertLiveEdit(config: OcxConfig, baseline: Record<string, unknown>, pa
   else (parent as Record<string, unknown>)[key] = before;
 }
 
-/**
- * Where live and file agree, also on a value neither has, that is the common ancestor of every later
- * change. An older baseline would make an adopted value look like an edit, or a missing one like a deletion.
- */
 function advanceAgreedBaseline(baseline: Record<string, unknown>, live: Record<string, unknown>, disk: Record<string, unknown>, skipped?: ReadonlySet<string>): void {
   const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
   const own = (value: Record<string, unknown>, key: string): unknown => Object.hasOwn(value, key) ? value[key] : undefined;
@@ -838,10 +770,6 @@ function advanceAgreedBaseline(baseline: Record<string, unknown>, live: Record<s
   }
 }
 
-/**
- * Call right after a live config took over what a scoped write committed. Without it, the next live
- * save would take the adopted value for a pending edit, and an absent one for a deletion.
- */
 export function rebaseAdoptedKeys(config: OcxConfig, keys: readonly (keyof OcxConfig)[]): void {
   const baseline = liveConfigBaseline.get(config) as Record<string, unknown> | undefined;
   if (!baseline) return;
@@ -878,29 +806,8 @@ export function rebaseAdoptedProvider(config: OcxConfig, name: string, field?: k
   else delete baseline.providers[name];
 }
 
-/**
- * The save entry point for every writer holding a LIVE server config, and for a
- * detached snapshot armed through {@link armDetachedConfigBaseline}. The live
- * policy keeps `hostname`/`port` and disk-only keys out of the merge; a detached
- * snapshot has neither hazard, so it rebases every field against its arming
- * baseline instead.
- *
- * Conflict policy, chosen deliberately:
- * - disk changed, we did not → their hand edit wins;
- * - disk changed AND we changed → disjoint fields are merged, while a same-leaf
- *   conflict keeps the live value;
- * - a provider or custom-model row deleted on disk stays deleted even if stale
- *   live state edited that same row;
- * - file missing/unreadable → save what we have, no throw.
- *
- * Custom-model rows are merged by their stable `id`, and `disabledModels` by
- * member, preserving independent edits and deletions across stale whole-config
- * saves.
- *
- * `claudeTierEdits` are the tiers of `claudeCode.tierModels` this save is about. They are applied to
- * the tiers on disk under the lock, so every other tier keeps its disk value. `null` clears every tier,
- * also one that only a later build knows.
- */
+// The save entry point for every writer holding a LIVE server config, and for a detached snapshot
+// armed through `armDetachedConfigBaseline`.
 export function saveConfigPreservingClaudeCode(
   config: OcxConfig, claudeTierEdits?: ClaudeTierEdits | null, applyRebasedPoolEdit?: () => void,
 ): void {
@@ -929,8 +836,6 @@ export function saveConfigPreservingClaudeCode(
   const save = () => withConfigMutationLockSync(() => {
     const childDeletions = prepareConfigObjectChildDeletionRebase(config);
     const bindingBaseline = persistedLiveServerBinding.get(config);
-    // One authoritative pre-write read feeds both the live-config reconciliation and
-    // custom-model deletion migration. A second read could observe different bytes.
     const onDisk = readRawConfigJson(true);
     // Before the merge, which drops what the file no longer holds in readable form. A value equal to the
     // baseline is untouched, as in the merge itself.

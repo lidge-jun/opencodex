@@ -397,8 +397,6 @@ test("persisted Anthropic quota projects cleanly on downgrade and stays revision
     rows?: Record<string, ProviderQuota>;
     anthropicCredentialKeys?: Record<string, string>;
   };
-  // The parent reader (25463d7f80) checks the v1 row and passes all its fields through
-  // Anthropic hydration to the account DTO. This fixture holds only live plan meters.
   const row = snapshot.version === 1 && snapshot.rows && typeof snapshot.rows === "object"
     ? snapshot.rows[key] : undefined;
   const now = Date.now();
@@ -729,7 +727,6 @@ describe("Anthropic quota namespace isolation", () => {
       const foreignGeneration = recovery.anthropicCooldownRecoveryFor(other).anthropicCooldownGeneration(id);
       const foreignClaim = f.routing.anthropicRoutingFor(other).captureAnthropicCooldownRecovery(id)!;
       const ownClaim = f.routing.anthropicRoutingFor(instance).captureAnthropicCooldownRecovery(id)!;
-      // Only instance differs: a numeric coincidence must not confer claim ownership.
       expect(f.routing.anthropicRoutingFor(instance).settleAnthropicCooldownRecovery({ ...ownClaim, instance: other },
         { fiveHourPercent: 10, updatedAt: Date.now() })).toBe("superseded");
       expect(f.routing.anthropicRoutingFor(instance).settleAnthropicCooldownRecovery(foreignClaim,

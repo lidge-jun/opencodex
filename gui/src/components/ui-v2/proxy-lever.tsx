@@ -1,5 +1,5 @@
 import { useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/class-names";
 
 interface ProxyLeverProps {
   /** Action at the middle notch, e.g. "Reload Codex models". */
@@ -40,14 +40,6 @@ const THROW: Record<Zone, string> = {
 export type LeverPreview = "hover" | Zone | null;
 const zoneOf = (pos: number): Zone => (pos >= STOP ? "stop" : pos >= RESTART ? "restart" : "rest");
 
-/*
- * The proxy row's one control: a slot lever with three stops, like a generator's main switch.
- * Pull it to the middle notch and let go to reload Codex models (it springs back up when the
- * reload settles); pull it all the way down to stop the proxy, which still asks to confirm.
- * A short pull springs back and does nothing. A click or Enter/Space is the middle notch, the
- * harmless one; End (or a full drag) is the stop. While dragging, the handle takes the colour of
- * the action it will fire on release.
- */
 export function ProxyLever({ restartLabel, stopLabel, hint, restarting, settled = false, stopping, onRestart, onStop, onPreview }: ProxyLeverProps) {
   const [pulled, setPulled] = useState(false);
   const [drag, setDrag] = useState<number | null>(null);

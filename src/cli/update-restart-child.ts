@@ -9,7 +9,7 @@ import { assertUpdateRestartConfiguration, assertUpdateRestartHome, type UpdateR
 
 export const UPDATE_RESTART_CHILD_ENV = "OCX_UPDATE_RESTART_CHILD";
 export interface UpdateRestartChildMarker { home: UpdateRestartHome; version: string; port: number; hostname: string; deadlineAt: number }
-export interface UpdateRestartChildGuard { check(port?: number, hostname?: string): void; complete(): void }
+interface UpdateRestartChildGuard { check(port?: number, hostname?: string): void; complete(): void }
 
 function safeBindHost(host: string): boolean {
   if (!host || host.length > 255 || host !== host.trim()) return false;
@@ -41,7 +41,7 @@ export function parseUpdateRestartMarker(raw: string): UpdateRestartChildMarker 
   return value;
 }
 
-export interface UpdateRestartChildIo {
+interface UpdateRestartChildIo {
   env?: NodeJS.ProcessEnv;
   now?: () => number;
   version?: () => string;

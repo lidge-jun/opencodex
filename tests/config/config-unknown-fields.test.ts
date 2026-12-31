@@ -301,7 +301,6 @@ describe("round trip", () => {
       // The unknown key could restrict the route, so the account reads as having no usable one.
       expect(Object.keys(config.codexAccounts[0].egress)).toEqual(["unreadable"]);
       expect(readConfigDiagnostics()).toMatchObject({ source: "file", error: null });
-      // A write that carries an unknown field itself is still refused as a typo.
       expect(validateConfigCandidate({ ...getDefaultConfig(), metricsExport: { enabled: true, typo: 1 } }).ok).toBe(false);
     } finally { warn.mockRestore(); }
   });

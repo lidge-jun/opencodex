@@ -12,10 +12,7 @@ export function isDeepseekArtifactTarget(provider: OcxProviderConfig, name: stri
 const NAME_BAGS = new Set(["properties", "$defs", "definitions", "patternProperties", "dependentSchemas"]);
 const SCHEMA_CHILDREN = new Set(["items", "additionalProperties", "additionalItems", "allOf", "oneOf", "not", "if", "then", "else", "contains", "propertyNames", "prefixItems", "unevaluatedItems", "unevaluatedProperties"]);
 
-/** DeepSeek rejects Artifact regex/union constraints. Relax them only on this built-in tool.
- * Walk schema positions, preserving property names and literal defaults/examples verbatim.
- * An explicit stack avoids recursion on caller-controlled schema nesting.
- */
+/** DeepSeek rejects Artifact regex/union constraints. */
 export function relaxDeepseekArtifactSchema(schema: unknown): unknown {
   let result: unknown;
   const pending: Array<{ value: unknown; names?: boolean; assign: (value: unknown) => void }> = [

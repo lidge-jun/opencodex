@@ -2,7 +2,7 @@ import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useSta
 import { createBoundedFetch, type BoundedFetch } from "../bounded-fetch";
 import { readJsonOrThrow } from "../fetch-json";
 import { IconArrowDown, IconArrowUp, IconGrip } from "../icons";
-import { useT, type TKey } from "../i18n/shared";
+import { useT, type TKey } from "../i18n/translation-context";
 import {
   customPickerRows, isPickerOrderSaved, isPickerOrderSettings, movePickerBefore,
   pickerSnapshotSignature, stepPickerOrder, type PickerModelIdentity, type PickerOrderSaved,

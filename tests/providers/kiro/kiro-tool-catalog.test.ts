@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createKiroAdapter } from "../../../src/adapters/kiro";
+import { createKiroAdapter } from "../../../src/adapters/kiro/adapter";
 import { convertKiroToolContext, KIRO_TOOL_BUDGET_ENV, KIRO_TOOL_DESCRIPTION_LIMIT_ENV, MAX_KIRO_TOOL_CATALOG_BYTES, MAX_KIRO_TOOL_COUNT } from "../../../src/adapters/kiro-tools";
 import type { OcxParsedRequest, OcxProviderConfig } from "../../../src/types";
 import { removeTreeWithRetry } from "../../helpers/remove-tree";
@@ -199,14 +199,11 @@ describe("kiro tool-catalog nudge and the Anthropic Messages surface", () => {
 
     expect(content).not.toContain("Tool contract:");
     expect(content).toContain("call codex_kiro_final_answer exactly once");
-    // The Codex surface still carries it for that same model.
     expect(await currentContent(false, "deepseek-3.2")).toContain("Tool contract:");
   });
 });
 
 describe("kiro tool schemas by model family", () => {
-  // PR #8451 reports individual opus-4.5 keyword probes and names pattern and maximum
-  // in a constrained-tool probe for the two 5.5 models. Other keys remain stripped.
   const constrained = {
     $schema: "http://json-schema.org/draft-07/schema#",
     type: "object",

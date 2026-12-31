@@ -1,27 +1,8 @@
-/**
- * The context size an Antigravity turn reports to the client never undercounts the client's own
- * transcript.
- *
- * Codex decides when to compact from the usage each turn reports. An Antigravity session keeps
- * its own copy of the conversation: a resumed turn sends agy only the new messages, a full replay
- * is clipped to MAX_ACP_PROMPT_BYTES (./acp.ts), and agy reports the size of that session. The
- * transcript Codex holds keeps every tool output at full length and is replayed whole to the next
- * model the thread is switched to, so it can be several times larger than what agy reports. A
- * thread could show 8% of its window used while holding a 1.1M-token history, never compact, and
- * fail on the first turn after a switch to Claude (`prompt is too long`).
- *
- * Only the absolute checkpoint changes (OcxUsage.contextTotalTokens, which the Responses bridge
- * reports as the context in use). `inputTokens` and the cache counters stay agy's own figures, so
- * usage logs, cost and quota accounting are unchanged.
- */
+/** The context size an Antigravity turn reports to the client never undercounts the client's own transcript. */
 import { estimateInputTokens } from "../../server/responses/input-admission";
 import type { AdapterEvent, OcxParsedRequest, OcxProviderConfig, OcxUsage } from "../../types";
 
-/**
- * Estimated tokens of the whole client request: system text, history, tool results and tool
- * schemas. A request the estimator cannot walk (a pathologically nested tool argument) reports 0
- * and keeps agy's figure; the turn's own prompt serialization owns that failure.
- */
+/** Estimated tokens of the whole client request: system text, history, tool results and tool schemas. */
 export function clientTranscriptTokens(parsed: OcxParsedRequest, provider?: OcxProviderConfig): number {
   try {
     return estimateInputTokens(parsed, parsed.modelId, provider);
@@ -37,10 +18,7 @@ export function withClientTranscriptFloor(usage: OcxUsage, transcriptTokens: num
   return Number.isSafeInteger(floor) && floor > reported ? { ...usage, contextTotalTokens: floor } : usage;
 }
 
-/**
- * Apply the floor to every terminal usage the turn emits; other events pass through unchanged.
- * The transcript is measured once, on the first usage, so a turn that fails earlier pays nothing.
- */
+/** Apply the floor to every terminal usage the turn emits; other events pass through unchanged. */
 export function floorTranscriptUsage(
   emit: (event: AdapterEvent) => void,
   transcriptTokens: number | (() => number),

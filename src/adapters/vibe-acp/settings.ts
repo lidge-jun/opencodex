@@ -1,24 +1,13 @@
-/**
- * Persisted settings and D7 delegation resolution for Mistral Vibe (ACP).
- *
- * D7 Default-Open Delegation + Opt-Out:
- * - `OCX_VIBE_ACP_DELEGATION=0` forces local-interactive-only restriction (overrides config).
- * - `OCX_VIBE_ACP_DELEGATION=1` forces delegation open (overrides config).
- * - Unset (or any other value) defers to persisted `restrictToLocalInteractive` (default `false`,
- *   i.e., open across local, subagents, combos, Hub, and Child).
- *
- * Pool settings default to `sticky-cache` (matching the unified multi-account pool contract).
- */
-import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+/** Persisted settings and D7 delegation resolution for Mistral Vibe (ACP). */
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { withConfigMutationLockSync } from "../../config/mutation-lock";
 import { getConfigDir } from "../../config/paths";
 import { DEFAULT_ACCOUNT_POOL_STRATEGY, isAccountPoolStrategy, type AccountPoolStrategy } from "../../providers/account-pool/selector";
 import { VIBE_ACP_DELEGATION } from "../agy-acp/delegation";
-import { validAcpProfileName } from "../acp-core/profiles";
+import { validAcpProfileName, writePrivateFileAtomic } from "../acp-core/profiles";
 
-export const VIBE_ACP_DELEGATION_ENV = "OCX_VIBE_ACP_DELEGATION";
+const VIBE_ACP_DELEGATION_ENV = "OCX_VIBE_ACP_DELEGATION";
 export const VIBE_ACP_SETTINGS_FILE = "vibe-acp-settings.json";
 
 export interface VibeAcpSettings {
@@ -27,7 +16,7 @@ export interface VibeAcpSettings {
   pinnedProfile?: string;
 }
 
-export const DEFAULT_VIBE_ACP_SETTINGS: Readonly<VibeAcpSettings> = {
+const DEFAULT_VIBE_ACP_SETTINGS: Readonly<VibeAcpSettings> = {
   restrictToLocalInteractive: false,
   poolStrategy: DEFAULT_ACCOUNT_POOL_STRATEGY,
 };
@@ -78,20 +67,12 @@ export function writeVibeAcpSettings(
           ? (isValidVibePinnedProfile(patch.pinnedProfile) ? { pinnedProfile: patch.pinnedProfile } : {})
           : (current.pinnedProfile ? { pinnedProfile: current.pinnedProfile } : {})),
     };
-    mkdirSync(configDir, { recursive: true, mode: 0o700 });
-    const file = join(configDir, VIBE_ACP_SETTINGS_FILE);
-    const temp = `${file}.${randomUUID()}`;
-    try {
-      writeFileSync(temp, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600, flag: "wx" });
-      renameSync(temp, file);
-    } finally {
-      rmSync(temp, { force: true });
-    }
+    writePrivateFileAtomic(configDir, VIBE_ACP_SETTINGS_FILE, `${JSON.stringify(next, null, 2)}\n`);
     return next;
   }, configDir);
 }
 
-export interface VibeDelegationResolution {
+interface VibeDelegationResolution {
   restricted: boolean;
   source: "env-restrict" | "env-allow" | "config";
   envValue?: string;

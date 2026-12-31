@@ -1,10 +1,12 @@
+import { refreshRecordState, writeOlderRefreshIntent } from "../helpers/credential-records";
+import { refreshAccessToken } from "../helpers/refresh-stored-account";
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig, saveConfig } from "../../src/config";
 import type { AnthropicInstanceId } from "../../src/providers/anthropic-instance-id";
-import { getValidAccessTokenForAccount, OAUTH_PROVIDERS, OAuthAccountPausedError, OAuthLoginRequiredError, OAuthTokenRefreshStaleError, refreshAnthropicAccountWithLock } from "../../src/oauth";
+import { getValidAccessTokenForAccount, OAUTH_PROVIDERS, OAuthAccountPausedError, OAuthLoginRequiredError } from "../../src/oauth";
 import { AnthropicTokenError } from "../../src/oauth/anthropic";
 import { captureAnthropicCredentialOwner, captureAnthropicCredentialOwnerForInstance, newerClaudeCredentialForInstance } from "../../src/oauth/anthropic-continuity";
 import { bindAnthropicIdentity } from "../../src/oauth/anthropic-identity";
@@ -14,8 +16,7 @@ import { __resetGuardianState, guardianSweep } from "../../src/oauth/token-guard
 import {
   credentialGeneration, getAccountCredential, getAccountSet, getAuthRefreshIntentLockPath, getAuthRefreshIntentPath,
   mergeAccountCredential, readOAuthRefreshIntent, removeAccount, saveAccountCredential, saveCredential, setAccountPaused, setAnthropicAccountThreshold,
-  setAnthropicAccountThresholdForInstance, writeOAuthRefreshIntent,
-} from "../../src/oauth/store";
+  setAnthropicAccountThresholdForInstance, } from "../../src/oauth/store";
 import { subscribeOAuthAccountRoutingPolicyChanges } from "../../src/lib/account-selection-events";
 import type { OAuthCredentials } from "../../src/oauth/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
@@ -83,8 +84,7 @@ test("equal A1/B1 account IDs refresh concurrently with separate intents/locks a
   const sent: string[] = [];
   const refreshFor = (instance: AnthropicInstanceId) => async (refresh: string) => {
     sent.push(refresh);
-    expect(readOAuthRefreshIntent(instance, id)).toMatchObject({ provider: instance, accountId: id,
-      generation: credentialGeneration(credential(instance)) });
+    expect(refreshRecordState(instance, refresh)).toBe("dispatched");
     if (sent.length === 2) entered.resolve();
     await release.promise;
     return credential(instance, true);
@@ -110,7 +110,7 @@ test("equal A1/B1 account IDs refresh concurrently with separate intents/locks a
     expect(bRefresh).toHaveBeenCalledTimes(1);
     for (const instance of ["anthropic", "anthropic2"] as const) {
       expect(getAccountCredential(instance, id)).toEqual(credential(instance, true));
-      expect(readOAuthRefreshIntent(instance, id)).toBeUndefined();
+      expect(refreshRecordState(instance, credential(instance).refresh)).toBe("absent");
     }
   } finally { release.resolve(); await Promise.allSettled([first, second]); aRefresh.mockRestore(); bRefresh.mockRestore(); }
 });
@@ -147,7 +147,7 @@ for (const instance of ["anthropic", "anthropic2"] as const) {
       const id = await seedBoth();
       const other = instance === "anthropic" ? "anthropic2" : "anthropic";
       const otherBefore = structuredClone(getAccountSet(other));
-      const otherIntent = writeOAuthRefreshIntent(other, id, credentialGeneration(getAccountCredential(other, id)!));
+      const otherIntent = writeOlderRefreshIntent(other, id, credentialGeneration(getAccountCredential(other, id)!));
       const stored = getAccountCredential(instance, id)!;
       const loginId = getAccountSet(instance)!.accounts[0]!.loginId;
       const fresh = credential(instance, true);
@@ -169,8 +169,7 @@ for (const instance of ["anthropic", "anthropic2"] as const) {
           pending.then(() => { throw new Error("Refresh settled before the token response barrier"); }),
         ]);
         expect(sent).toEqual([stored.refresh]);
-        expect(readOAuthRefreshIntent(instance, id)).toMatchObject({ provider: instance, accountId: id,
-          generation: credentialGeneration(stored) });
+        expect(refreshRecordState(instance, stored.refresh)).toBe("dispatched");
         if (change === "paused") {
           expect((await setAccountPaused(instance, id, true)).status).toBe("updated");
         } else if (change === "removed") {
@@ -191,14 +190,17 @@ for (const instance of ["anthropic", "anthropic2"] as const) {
           expect(getAccountCredential(instance, id)).toEqual(fresh);
           expect(getAccountSet(instance)!.accounts[0]!).toMatchObject({ paused: true });
           expect(getAccountSet(instance)!.accounts[0]!.needsReauth).toBeUndefined();
-          expect(readOAuthRefreshIntent(instance, id)).toBeUndefined();
+          expect(refreshRecordState(instance, stored.refresh)).toBe("absent");
         } else if (change === "removed") {
           await expect(pending).rejects.toThrow();
           expect(getAccountCredential(instance, id)).toBeNull();
           expect(getAccountSet(instance)).toEqual(changedBefore);
         } else if (change === "replaced") {
-          await expect(pending).rejects.toBeInstanceOf(OAuthTokenRefreshStaleError);
-          expect(getAccountSet(instance)).toEqual(changedBefore);
+          // The new login brought the token that was just used up. The answer holds its only valid successor.
+          await expect(pending).resolves.toBe(fresh.access);
+          expect(getAccountSet(instance)!.accounts[0]!.loginId).toBe(changedBefore!.accounts[0]!.loginId);
+          expect(getAccountCredential(instance, id)!.refresh).toBe(fresh.refresh);
+          expect(refreshRecordState(instance, stored.refresh)).toBe("absent");
         } else {
           if (change === "reauthenticated-before-terminal-error") {
             await expect(pending).rejects.toBeInstanceOf(OAuthLoginRequiredError);
@@ -208,7 +210,7 @@ for (const instance of ["anthropic", "anthropic2"] as const) {
           expect(getAccountSet(instance)).toEqual(changedBefore);
           expect(getAccountCredential(instance, id)).toEqual(reauthenticated);
           expect(getAccountSet(instance)!.accounts[0]!.needsReauth).toBeUndefined();
-          expect(readOAuthRefreshIntent(instance, id)).toBeUndefined();
+          expect(refreshRecordState(instance, stored.refresh)).toBe("absent");
         }
         expect(refresh).toHaveBeenCalledTimes(1);
         expect(getAccountSet(other)).toEqual(otherBefore);
@@ -234,36 +236,35 @@ for (const instance of ["anthropic", "anthropic2"] as const) {
     expect(result.anthropicIdentity?.accountUuid).toBe(`synthetic-${instance}-uuid`);
   });
 
-  test(`${instance}: definitive rejection clears only its intent and permits a later refresh`, async () => {
+  test(`${instance}: an explicit 429 leaves no record and permits a later refresh`, async () => {
     const id = await seedBoth();
     const other = instance === "anthropic" ? "anthropic2" : "anthropic";
     const otherBefore = getAccountSet(other);
     const stored = getAccountCredential(instance, id)!;
-    const otherIntent = writeOAuthRefreshIntent(other, id, credentialGeneration(getAccountCredential(other, id)!));
-    const rejected = { ...OAUTH_PROVIDERS[instance]!, refresh: async () => { throw new AnthropicTokenError("synthetic rejection", 503, undefined); } };
-    await expect(refreshAnthropicAccountWithLock(instance, id, rejected, stored)).rejects.toThrow("synthetic rejection");
-    expect(readOAuthRefreshIntent(instance, id)).toBeUndefined();
+    const otherIntent = writeOlderRefreshIntent(other, id, credentialGeneration(getAccountCredential(other, id)!));
+    const rejected = { ...OAUTH_PROVIDERS[instance]!, refresh: async () => { throw new AnthropicTokenError("synthetic rejection", 429, undefined); } };
+    await expect(refreshAccessToken(instance, id, rejected, stored)).rejects.toThrow("synthetic rejection");
+    expect(refreshRecordState(instance, stored.refresh)).toBe("absent");
     expect(readOAuthRefreshIntent(other, id)).toEqual(otherIntent);
     expect(getAccountSet(other)).toEqual(otherBefore);
     expect(getAccountCredential(instance, id)).toEqual(stored);
     expect(getAccountSet(instance)!.accounts[0]!.needsReauth).toBeUndefined();
-    await expect(refreshAnthropicAccountWithLock(instance, id, {
+    await expect(refreshAccessToken(instance, id, {
       ...OAUTH_PROVIDERS[instance]!, refresh: async () => credential(instance, true),
     }, stored)).resolves.toBe(credential(instance, true).access);
     expect(getAccountSet(other)).toEqual(otherBefore);
   });
 
-  test(`${instance}: unknown token outcome retains a scoped intent and refuses replay`, async () => {
+  test(`${instance}: unknown token outcome keeps its record and refuses replay`, async () => {
     const id = await seedBoth();
     const stored = getAccountCredential(instance, id)!;
     let sends = 0;
     const definition = { ...OAUTH_PROVIDERS[instance]!, refresh: async () => { sends++; throw new Error("synthetic transport failure"); } };
-    await expect(refreshAnthropicAccountWithLock(instance, id, definition, stored)).rejects.toThrow("synthetic transport failure");
-    const intent = readOAuthRefreshIntent(instance, id);
-    expect(intent?.provider).toBe(instance);
-    await expect(refreshAnthropicAccountWithLock(instance, id, definition, stored)).rejects.toBeInstanceOf(OAuthLoginRequiredError);
+    await expect(refreshAccessToken(instance, id, definition, stored)).rejects.toThrow("synthetic transport failure");
+    expect(refreshRecordState(instance, stored.refresh)).toBe("dispatched");
+    await expect(refreshAccessToken(instance, id, definition, stored)).rejects.toBeInstanceOf(OAuthLoginRequiredError);
     expect(sends).toBe(1);
-    expect(readOAuthRefreshIntent(instance, id)).toEqual(intent);
+    expect(refreshRecordState(instance, stored.refresh)).toBe("unknown");
     expect(getAccountCredential(instance, id)).toEqual(stored);
   });
 }

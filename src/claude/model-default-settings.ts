@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { atomicWriteFileNoFollow } from "../config/atomic-write";
+import { editableText } from "../lib/editable-text";
 import { hardenSecretDir, hardenSecretPath } from "../lib/windows-secret-acl";
 import { assertNotRealClaudeConfigUnderTest } from "../lib/test-home-guard";
 import { claudeConfigDir } from "./auth-detect";
@@ -16,7 +17,7 @@ function readSettings(path: string): { raw: string; exists: boolean; doc: Record
   try {
     const stat = lstatSync(path);
     if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 1024 * 1024) throw new Error("settings_unreadable");
-    raw = readFileSync(path, "utf8");
+    raw = editableText(readFileSync(path), path);
     exists = true;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw new Error("settings_unreadable");
@@ -37,7 +38,7 @@ function snapshotFingerprint(current: ReturnType<typeof readSettings>, models: C
 }
 
 /** Test seams for edits at publication boundaries; never configured through the API. */
-export interface ModelDefaultWriteHooks {
+interface ModelDefaultWriteHooks {
   beforeCapture?: () => void;
   beforePublish?: () => void;
 }

@@ -4,7 +4,6 @@ import { explicitStallTimeoutMs } from "../../src/stall-timeout";
 import type { OcxConfig } from "../../src/types";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 
-// #8206: native Responses SSE honors stallTimeoutSec only when the operator set it explicitly.
 const originalFetch = globalThis.fetch;
 let release: (() => void) | undefined;
 afterEach(() => { globalThis.fetch = originalFetch; release?.(); release = undefined; });
@@ -90,7 +89,6 @@ test("only the explicit-budget guard is reported as a stall; other inactivity ke
   const unset = JSON.parse(buildFailedTailPayload(new ResponseBodyInactivityError(300_000))).response.error;
   expect(unset.code).toBe("upstream_reset");
   expect(unset.message).toBe("Upstream stream terminated unexpectedly: Upstream response body stalled for 300000ms");
-  // The explicit guard's own error is the stall terminal.
   const silent = new Response(new ReadableStream<Uint8Array>({ start() {} }));
   const reader = guardResponseBodyInactivity(silent, undefined, 1, { explicitBudget: true }).response.body!.getReader();
   const error = await reader.read().then(() => undefined, (reason: unknown) => reason);

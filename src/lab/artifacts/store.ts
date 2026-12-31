@@ -22,10 +22,7 @@ import {
 } from "./secure-fs";
 import { redactForArtifact, sanitizeDiagnostic } from "./sanitize";
 
-export { ArtifactFsError, openTrustedArtifactDir };
-export type { TrustedArtifactDir };
-
-export interface PutArtifactInput {
+interface PutArtifactInput {
   artifactClass: ArtifactClass;
   /** Pre-redaction payload; sanitizer runs before hash/write. */
   payload: Uint8Array | string | unknown;
@@ -35,7 +32,7 @@ export interface PutArtifactInput {
   expectedDigest?: string;
 }
 
-export interface ArtifactReadOptions {
+interface ArtifactReadOptions {
   expectedByteCount?: number;
   artifactClass?: ArtifactClass;
 }
@@ -270,19 +267,7 @@ function defaultRedactionPolicy(artifactClass: ArtifactClass): string {
   }
 }
 
-export function putClaimSourceManifest(
-  store: ArtifactStore,
-  manifest: ClaimSourceManifestV1,
-): ArtifactRefV1 {
-  const { manifest: validated, digest } = validateClaimSourceManifest(manifest);
-  return store.put({
-    artifactClass: "claim_source_manifest",
-    payload: validated,
-    expectedDigest: digest,
-  });
-}
-
-export type LoadClaimSourceManifestResult =
+type LoadClaimSourceManifestResult =
   | { ok: true; manifest: ClaimSourceManifestV1; corruption?: undefined }
   | { ok: false; manifest: ClaimSourceManifestV1 | null; corruption: string };
 

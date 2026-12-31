@@ -30,7 +30,6 @@ interface CodexModelListInput {
   roster?: { snapshot: CodexModelEntitlementSnapshot; accountTargets: ReadonlyMap<string, string> };
 }
 
-/** Read-only Codex-shaped discovery; publication and backup creation belong to sync. */
 export function buildCodexModelList({
   config, nativeSlugs, availableAccountNativeSlugs, accountNativeSlugs,
   accountNativeSlugsBySelector, goOrdered, exactComboSlugs, accountSelectors,

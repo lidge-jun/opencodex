@@ -68,6 +68,20 @@ describe("Cline journaled pair", () => {
     expect(readFileSync(catalog, "utf8")).toBe(originalCatalog);
   });
 
+  test("a file in another encoding is left alone and named", () => {
+    for (const connected of [false, true]) for (const path of [settings, catalog]) {
+      seed();
+      if (connected) expect(overwriteIntegration(input).ok).toBe(true);
+      // "원본" as a Korean Windows editor saves it. Decoded as UTF-8, it could not be written back.
+      const bytes = Buffer.from(readFileSync(path, "latin1").replace("mine", "\xbf\xf8\xba\xbb"), "latin1");
+      writeFileSync(path, bytes);
+      for (const change of [applyIntegration, overwriteIntegration, disableIntegration]) {
+        expect(change({ ...input, port: 10200 })).toMatchObject({ ok: false, message: expect.stringContaining(`${path} is not UTF-8 text`) });
+      }
+      expect(readFileSync(path).equals(bytes)).toBe(true);
+    }
+  });
+
   test("restore preserves initially absent members, including both absent", () => {
     for (const partial of [false, true]) {
       if (partial) writeFileSync(settings, originalSettings);
@@ -251,6 +265,10 @@ describe("Cline journaled pair", () => {
     writeFileSync(catalog, foreign);
     expect(applyIntegration(input).ok).toBe(false);
     expect(readFileSync(catalog, "utf8")).toBe(foreign);
+    const bytes = Buffer.from('{"version":1,"providers":{"\xbf\xf8\xba\xbb":{}}}', "latin1");
+    writeFileSync(catalog, bytes);
+    expect(applyIntegration(input)).toMatchObject({ ok: false, message: expect.stringContaining(`${catalog} is not UTF-8 text`) });
+    expect(readFileSync(catalog).equals(bytes)).toBe(true);
     expect(existsSync(clinePendingPath(input.store!, settings))).toBe(true);
   });
 

@@ -3,16 +3,12 @@ import { existsSync } from "node:fs";
 import {
   findExecutableOnPath,
 } from "../../src/remote-control/workspace-executable";
-import {
-  remoteWorkspaceProcessInvocation,
-  remoteWorkspaceThreadStartParams,
-  linuxRemoteWorkspaceCommandRunnerAvailable,
-  remoteWorkspaceCapabilitiesForCommandRunner,
-  runRemoteWorkspaceCleanupSteps,
-  stopRemoteWorkspaceProcess,
-  truncateRemoteWorkspaceUtf8,
-  validateRemoteWorkspaceRelativePath,
-} from "../../src/remote-control";
+import { remoteWorkspaceProcessInvocation, runRemoteWorkspaceCleanupSteps, stopRemoteWorkspaceProcess } from "../../src/remote-control/workspace-process";
+import { remoteWorkspaceThreadStartParams } from "../../src/remote-control/workspace-coordinator";
+import { linuxRemoteWorkspaceCommandRunnerAvailable } from "../../src/remote-control/workspace-command-runner";
+import { remoteWorkspaceCapabilitiesForCommandRunner } from "../../src/remote-control/workspace-device";
+import { truncateRemoteWorkspaceUtf8 } from "../../src/remote-control/workspace-utf8";
+import { validateRemoteWorkspaceRelativePath } from "../../src/remote-control/workspace-executor";
 
 describe("Remote Workspace cross-platform boundaries", () => {
   test("resolves Windows PATH and PATHEXT with Windows grammar on every test host", () => {

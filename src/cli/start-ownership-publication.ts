@@ -1,4 +1,4 @@
-export interface StartOwnershipLease {
+interface StartOwnershipLease {
   release(): void;
 }
 
@@ -9,7 +9,7 @@ export class StartOwnershipRollbackUncertainError extends AggregateError {
   }
 }
 
-export interface StartOwnershipPublicationDeps<TBound> {
+interface StartOwnershipPublicationDeps<TBound> {
   acquireLease(): StartOwnershipLease;
   bind(): Promise<TBound>;
   writePid(bound: TBound): void;

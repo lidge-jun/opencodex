@@ -1,34 +1,22 @@
-/**
- * Cursor ACP extension requests and notifications (`cursor/update_todos`, `cursor/ask_question`,
- * `cursor/create_plan`, and fallback `cursor/*`). Mirrors GOAT2 `goat2-engine-cursor/src/ext.rs`.
- *
- * In headless OpenCodex proxy turns there is no interactive user attached to the child process, so
- * extension requests are parsed cleanly and answered immediately without hanging the JSON-RPC loop:
- * - `cursor/update_todos` merges per-session todos and answers `{}`.
- * - `cursor/ask_question` parses questions and answers `{ outcome: { outcome: "cancelled" } }` (and
- *   exposes `buildCursorAskQuestionAnswer` for structured answering parity).
- * - `cursor/create_plan` extracts plan markdown and answers `{ outcome: { outcome: "cancelled" } }`
- *   (and exposes `buildCursorCreatePlanAnswer` for accept/reject parity).
- * - Any other `cursor/*` extension request (e.g. `cursor/task`) answers `{}`.
- */
+/** Mirrors GOAT2 `goat2-engine-cursor/src/ext.rs`. */
 
 const MAX_TODOS = 200;
 const MAX_TODO_SESSIONS = 64;
 const MAX_TOOL_SESSIONS = 1024;
 
-export interface CursorTodoEntry {
+interface CursorTodoEntry {
   content: string;
   status: "pending" | "in_progress" | "completed";
   priority: "low" | "medium" | "high";
 }
 
-export interface CursorQuestionOption {
+interface CursorQuestionOption {
   id: string;
   label: string;
   description: string;
 }
 
-export interface CursorQuestion {
+interface CursorQuestion {
   id: string;
   prompt: string;
   options: CursorQuestionOption[];
@@ -47,10 +35,6 @@ function firstText(record: Record<string, unknown>, keys: readonly string[]): st
   return undefined;
 }
 
-/**
- * Parse one Cursor todo item into a normalized plan entry.
- * Returns `"cancel"` for cancelled todos (removes existing entry), `undefined` for malformed items.
- */
 function parseTodoEntry(raw: unknown): CursorTodoEntry | "cancel" | undefined {
   const content = typeof raw === "string"
     ? raw
@@ -141,7 +125,6 @@ export class CursorTodoTracker {
   }
 }
 
-/** Parse `cursor/ask_question` params into normalized questions. */
 export function parseCursorQuestions(params: unknown): CursorQuestion[] {
   const source = isPlainObject(params) && Array.isArray(params.questions)
     ? params.questions
@@ -208,13 +191,12 @@ export function buildCursorAskQuestionAnswer(
   return { outcome: { outcome: "answered", answers: result } };
 }
 
-/** Build Cursor's `cursor/create_plan` outcome envelope. */
 export function buildCursorCreatePlanAnswer(choice?: "accept" | "reject"): Record<string, unknown> {
   const outcome = choice === "accept" ? "accepted" : choice === "reject" ? "rejected" : "cancelled";
   return { outcome: { outcome } };
 }
 
-export type CursorExtRequestOutcome =
+type CursorExtRequestOutcome =
   | { handled: true; response: Record<string, unknown>; todos?: { sessionId?: string; entries: CursorTodoEntry[] } }
   | { handled: false };
 

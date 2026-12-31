@@ -3,7 +3,7 @@ import { mkdtempSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createOpenAIChatAdapter } from "../../src/adapters/openai-chat";
-import { providerFetch } from "../../src/server/responses/fetch-helpers";
+import { providerFetch } from "../../src/server/responses/provider-fetch";
 import {
   getConfigPath,
   loadConfig,
@@ -216,7 +216,6 @@ describe("rotateKeyOn429", () => {
     expect(rotateKeyOn429(config, "p", null, now)?.apiKey).toBe("key-beta-444555666777");
     // beta 429s too: gamma is next
     expect(rotateKeyOn429(config, "p", null, now)?.apiKey).toBe("key-gamma-888999000111");
-    // gamma 429s: alpha/beta still cooling -> null (all exhausted)
     expect(rotateKeyOn429(config, "p", null, now)).toBeNull();
     // after alpha's cooldown expires the pool recovers
     expect(rotateKeyOn429(config, "p", null, now + 61_000)?.apiKey).toBe("key-alpha-000111222333");
@@ -263,7 +262,6 @@ describe("rotateKeyOn429", () => {
     expect(second?.apiKey).toBe("key-beta-444555666777");
     expect(getKeyCooldownUntil("p", "k2", now)).toBeNull(); // beta never cooled
     expect(getKeyCooldownUntil("p", "k1", now)).not.toBeNull();
-    // A REAL beta failure afterwards still rotates to gamma.
     expect(rotateKeyOn429(config, "p", null, now, "key-beta-444555666777")?.apiKey).toBe("key-gamma-888999000111");
   });
 
@@ -397,7 +395,6 @@ describe("rotateProviderTransportOn429", () => {
     expect(rotated?.parallelToolCalls).toBeUndefined();
     expect(rotated?.modelContextWindows).toBeUndefined();
     expect(rotated?.noTemperatureModels).toBeUndefined();
-    // The pool swap still lands in the persisted config.
     expect(config.providers.p.apiKey).toBe("key-beta-444555666777");
     expect(config.providers.p.promptCacheKey).toBeUndefined();
   });
@@ -471,7 +468,6 @@ describe("rotateKeyOn401", () => {
     const now = 1_000_000;
     rotateKeyOn401(config, "p", now);
     rotateKeyOn401(config, "p", now);
-    // alpha and beta are both rejected; gamma is the only candidate left.
     expect(rotateKeyOn401(config, "p", now)?.apiKey ?? config.providers.p.apiKey).toBe("key-gamma-888999000111");
     // 61s later a 429 cooldown would have expired, but a 401 hold has not.
     expect(getKeyCooldownUntil("p", "k1", now + 61_000)).toBe(now + 10 * 60_000);
@@ -597,8 +593,6 @@ describe("rotateKeyOn401", () => {
       forgetApiKeyRotationCursor("p");
       rotateKeyOn429(config, "p", null, now, attemptedKey);
       expect(setActiveProviderApiKey(config, "p", "active-copy")).toBe(true);
-      // Simulate a request holding its older in-memory snapshot while the transaction
-      // re-reads the healthy manual selection from persisted config.
       config.providers.p.apiKey = attemptedKey;
 
       expect(selectProactiveApiKey(config, "p", now)).toBeNull();
@@ -656,7 +650,6 @@ describe("rotateKeyOn401", () => {
         expect(transport).not.toBeNull();
         // The route gets the RESOLVED credential.
         expect(transport?.apiKey).toBe("resolved-warm-key");
-        // Explicit runtime transport state survives the rebuild, exactly as it does on 429.
         expect(transport?.fetch).toBe(sentinelFetch);
         // And the persisted row still holds the reference, which is what made the wholesale
         // assignment wrong in the first place.
@@ -736,20 +729,9 @@ describe("rotateKeyOn401", () => {
 
     test("with nothing measured the first eligible key is taken", () => {
       const config = cooledFirstKey("quota");
-      // A provider with no per-key quota reader must land on exactly today's behaviour.
       expect(selectProactiveApiKey(config, "p", now)?.apiKey).toBe("key-beta-444555666777");
     });
 
-    /**
-     * A SUCCESSFUL row expires too. Nothing on the selection path probes or sweeps, so once a
-     * dashboard or CLI read populated the cache, a ten-minute-old measurement could keep
-     * outranking a key with no evidence until some unrelated write swept it.
-     *
-     * gamma is the roomier key, so a cache that still counts as evidence picks gamma. Expired,
-     * neither row is evidence and the roster order decides -- beta, the same answer the
-     * nothing-measured case above gets. Red control: drop the two freshness checks in
-     * `cachedApiKeyQuota` and this returns gamma.
-     */
     test("a successful row past its TTL is not evidence either", () => {
       const config = cooledFirstKey("quota");
       seedQuota(config, "k2", "key-beta-444555666777", 90);

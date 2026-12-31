@@ -10,7 +10,7 @@ import { discardPreparedNpmUpdate, prepareNpmUpdate, type PreparedNpmUpdate } fr
 import { fingerprintTree, nodeSatisfies } from "../../src/update/npm-stage-checks.mjs";
 import { recoveryMarkerPath } from "../../src/update/transactional-install.mjs";
 import { journaledNpmUpdateAsync } from "../helpers/journaled-npm-update";
-import { PKG, replaceLivePackage, stagedPackageIn, updateFixture, versionOf, writePackageTree, type UpdateFixture } from "../helpers/npm-prepare-fixture";
+import { PKG, replaceLivePackage, stagedPackageIn, transactionPackageIn, updateFixture, versionOf, writePackageTree, type UpdateFixture } from "../helpers/npm-prepare-fixture";
 
 let fixture: UpdateFixture;
 let events: string[];
@@ -51,7 +51,6 @@ describe("through the real transaction", () => {
     const result = await activate(transaction());
     expect(result).toMatchObject({ ok: true, version: "2.0.0", swap: { ok: true, phase: "done" } });
     expect(versionOf(fixture.packageDir)).toBe("2.0.0");
-    expect(fixture.npm.count("fetch")).toBe(1);
     expect(fixture.npm.count("install")).toBe(1);
     expect(kept()).toEqual([".ocx-lkg-1.0.0"]);
     expect(versionOf(join(fixture.scopeDir, ".ocx-lkg-1.0.0"))).toBe("1.0.0");
@@ -228,7 +227,7 @@ describe("through the real transaction", () => {
     }), 1);
     expect(result).toMatchObject({ ok: true, version: "2.0.0", reprepared: 1, runtime: "stopped" });
     expect(events).toEqual(["stop", "resume after live-changed", "stop"]);
-    expect(fixture.npm.count("fetch")).toBe(2);
+    expect(fixture.npm.count("install")).toBe(2);
     expect(versionOf(fixture.packageDir)).toBe("2.0.0");
     expect(fixture.stages()).toEqual([]);
   });
@@ -241,7 +240,7 @@ describe("through the real transaction", () => {
       throw new Error("lost");
     });
     expect(lost).toMatchObject({ ok: false, phase: "swap", live: "unknown", stagesRetained: [prefix] });
-    expect(versionOf(stagedPackageIn(prefix))).toBe("2.0.0");
+    expect([versionOf(transactionPackageIn(prefix)), fixture.log.find(line => line.endsWith(basename(prefix)))]).toEqual(["2.0.0", expect.stringContaining("Keep it until ocx start works again")]);
   });
 
   test.skipIf(process.platform === "win32" || process.getuid?.() === 0)("a folder that cannot be read after the swap still gives a full result", async () => {
@@ -335,8 +334,8 @@ describe("what counts as a change", () => {
     mkdirSync(outside);
     fixture.npm.after = (args, step) => {
       if (step.name !== "install") return;
-      const root = args[args.indexOf("--prefix") + 1]!;
-      const modules = join(root, ...(process.platform === "win32" ? [] : ["lib"]), "node_modules", PKG, "node_modules");
+      const root = step.cwd ?? args[args.indexOf("--prefix") + 1]!;
+      const modules = join(stagedPackageIn(root), "node_modules");
       symlinkSync(outside, join(modules, "linked"), "junction");
     };
     const result = await prepareNpmUpdate(fixture.options());
@@ -350,7 +349,7 @@ describe("a package that is not a real folder where it seems to be", () => {
   test.each(["the package", "its scope"])("is refused when %s is a link inside the stage", async which => {
     fixture.npm.after = (args, step) => {
       if (step.name !== "install") return;
-      const root = args[args.indexOf("--prefix") + 1]!, staged = stagedPackageIn(root);
+      const root = step.cwd ?? args[args.indexOf("--prefix") + 1]!, staged = stagedPackageIn(root);
       const linked = which === "the package" ? staged : dirname(staged);
       renameSync(linked, join(root, "real"));
       symlinkSync(join(root, "real"), linked, "junction");

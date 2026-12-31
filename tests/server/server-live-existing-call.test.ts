@@ -180,7 +180,6 @@ test("every join form for a call this proxy did not create carries the caller's 
     expect(resolved.headers["session-id"]).toBe("sess_existing");
     expect(resolved.headers["thread-id"]).toBe("thread_existing");
     expect(resolved.upstreamWsUrl).toContain("callId" in target ? target.callId : "");
-    // Nothing about a Pool account was consulted, so nothing may be recorded against one.
     expect(resolved.recordOutcome).toBeUndefined();
   }
 });

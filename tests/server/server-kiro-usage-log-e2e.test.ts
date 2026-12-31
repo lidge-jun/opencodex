@@ -23,10 +23,6 @@ import type { OcxConfig } from "../../src/types";
 import { installIsolatedCodexHome, type IsolatedCodexHome } from "../helpers/isolated-codex-home";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
-// What Kiro itself reports for one turn, and what the usage ledger must record for it whichever
-// client wire asked: reported counts, credits, no estimate. The prompt below is long enough that
-// the adapter's own input estimate is far above these counts, so a row that fell back to the
-// estimate cannot pass for a reported one.
 const CREDITS = 0.04582331509121062;
 const TOKENS = { uncachedInputTokens: 1000, cacheReadInputTokens: 400, cacheWriteInputTokens: 100, outputTokens: 50, totalTokens: 1550 };
 const REPORTED = {
@@ -87,7 +83,6 @@ function kiroMeters(withTokenUsage: boolean): Uint8Array[] {
   ];
 }
 
-/** With tools declared, Kiro answers in two legs: progress prose, then the private completion call. */
 function kiroTwoLegTurn(secondLegTokenUsage: boolean, firstLegTokenUsage = true): Uint8Array[][] {
   const input = JSON.stringify({ answer: "The layout is flat." });
   const toolUse = (extra: Record<string, unknown>) =>

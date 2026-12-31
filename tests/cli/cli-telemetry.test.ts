@@ -293,7 +293,6 @@ describe("ocx telemetry CLI and interactive prompt", () => {
       await maybeShowTelemetryPrompt();
       expect(observedDefaultYes).toBe(true);
       expect(printedBeforeConfirm).toBe(TELEMETRY_CLI_DISCLOSURE_LINES.join("\n"));
-      // D5: Pin required elements of the disclosure text:
       expect(printedBeforeConfirm).toContain("telemetry.opencodex.me");
       expect(printedBeforeConfirm).toContain("Never sent: prompts, model outputs");
       expect(printedBeforeConfirm).toContain("opencodex.me/dashboard");
@@ -326,7 +325,6 @@ describe("ocx telemetry CLI and interactive prompt", () => {
         decision: "declined",
       });
 
-      // The first config is created later (init, OAuth login, dashboard); the decline still holds.
       expect(initializePersistedConfigIfMissing(getDefaultConfig())).toBe("created");
       expect(readConfigDiagnostics().config.telemetry?.decision).toBeUndefined();
       expect((await buildTelemetryStatusSnapshot(readConfigDiagnostics().config, { env: {}, configDir: home })).effective).toBe(false);
@@ -343,7 +341,6 @@ describe("ocx telemetry CLI and interactive prompt", () => {
       expect(tick.sent).toBe(false);
       expect(fetchCalls).toBe(0);
 
-      // A decision written into the config later wins and clears the pending one.
       expect(await handleTelemetryCommand(["disable", "--json"])).toBe(0);
       expect(readConfigDiagnostics().config.telemetry?.decision).toBe("declined");
     } finally {

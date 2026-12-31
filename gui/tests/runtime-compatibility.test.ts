@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { MANAGEMENT_ROUTES } from "../../src/server/management/route-registry";
 import { configureApiTargets, fetchDesktopSession, installApiAuthFetch, installApiSessionFromHtml, logoutApiSession, resetApiAuthFetchForTests } from "../src/api";
 import { standaloneApiTargets, type ApiTargets } from "../src/api-targets";
@@ -13,16 +14,12 @@ import type { ServerContract } from "../src/server-build";
 import legacy from "./fixtures/management-writes-v2.100.38.json";
 import { answerVersionCheck, createFakeProxy, N, N_MINUS_1, N_PLUS_1, SHA_A, SHA_B, type FakeBuild } from "./helpers/runtime-server";
 
-const globals = ["document", "window", "navigator", "localStorage", "sessionStorage", "fetch", "__APP_VERSION__", "__APP_BUILD_SHA__"] as const;
-let previous: Map<string, PropertyDescriptor | undefined>;
+let dom: DomHarness;
 let win: Window;
 
 beforeEach(() => {
-  previous = new Map(globals.map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
-  win = new Window({ url: "http://localhost/" });
-  for (const name of ["document", "window", "navigator", "localStorage", "sessionStorage"] as const) {
-    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value: name === "window" ? win : win[name] });
-  }
+  dom = installDom({ windowGlobals: ["sessionStorage"], reactActEnvironment: false, saveGlobals: ["fetch", "__APP_VERSION__", "__APP_BUILD_SHA__"] });
+  win = dom.window;
   loadDashboard({ version: N });
   resetRuntimeCompatibilityForTests();
 });
@@ -30,11 +27,7 @@ beforeEach(() => {
 afterEach(() => {
   resetApiAuthFetchForTests();
   resetRuntimeCompatibilityForTests();
-  for (const [name, descriptor] of previous) {
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else Reflect.deleteProperty(globalThis, name);
-  }
-  win.close();
+  dom.restore();
 });
 
 function loadDashboard({ version, buildSha = null }: { version: string; buildSha?: string | null }): void {

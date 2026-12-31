@@ -1,23 +1,13 @@
-/**
- * Scoped child-process environment for `Grok Build (ACP)` (`grok`).
- *
- * Built on `acp-core/env.ts`:
- * - Scrubs unrelated provider credentials (`OPENAI_*`, `ANTHROPIC_*`, `CURSOR_*`, `GEMINI_*`,
- *   `OPENCODEX_*`, `OCX_*`, etc.) AND drops host `XAI_API_KEY` so a stray shell API key can never
- *   silently bill the xAI API instead of the signed-in Grok Build account.
- * - Pins `GROK_HOME` last when a named profile directory is active so extra env cannot escape
- *   profile isolation.
- * - Validates optional provider `proxy` / `noProxy` egress through `applyAcpNetworkEgress`.
- */
+/** Scoped child-process environment for `Grok Build (ACP)` (`grok`). */
 import type { OcxProviderConfig } from "../../types";
-import { applyAcpNetworkEgress, buildScopedAcpEnv, InvalidProviderEgressError, type AcpCaProbe } from "../acp-core/env";
+import { applyAcpNetworkEgress, buildScopedAcpEnv, type AcpCaProbe } from "../acp-core/env";
 import type { AcpTurnWorkspace } from "../acp-core/process";
 import { GROK_ACP_PROVIDER_ID } from "./metadata";
 
-export const GROK_HOME_ENV = "GROK_HOME";
+const GROK_HOME_ENV = "GROK_HOME";
 const GROK_EGRESS_TARGET_URL = "https://cli-chat-proxy.grok.com";
 
-export interface GrokEnvOptions {
+interface GrokEnvOptions {
   hostEnv?: NodeJS.ProcessEnv;
   /** Isolated named-profile `GROK_HOME` directory (pinned last when set). */
   profileDir?: string;
@@ -46,10 +36,7 @@ export function grokAcpProbeEnv(
   });
 }
 
-/**
- * Networked scoped environment for `grok agent --no-leader stdio` turns and `grok usage --json`.
- * Throws {@link InvalidProviderEgressError} if `provider.proxy` or `provider.noProxy` is malformed.
- */
+/** Networked scoped environment for `grok agent --no-leader stdio` turns and `grok usage --json`. */
 export function grokAcpNetworkEnv(
   workspace: Pick<AcpTurnWorkspace, "tmp">,
   provider?: Pick<OcxProviderConfig, "proxy" | "noProxy">,
@@ -65,5 +52,3 @@ export function grokAcpNetworkEnv(
     caProbe,
   });
 }
-
-export { InvalidProviderEgressError };

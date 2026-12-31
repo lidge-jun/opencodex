@@ -1,7 +1,7 @@
 import { clearableDeadline, registerResponseHeaderPause } from "../lib/abort";
 import { inheritAdapterSupportExecutor } from "../lib/executor-physical-send-receipt";
 import { sendTrackingRequestSlot } from "../providers/request-pacing";
-import type { ProviderFetch } from "../server/responses/fetch-helpers";
+import type { ProviderFetch } from "../server/responses/provider-fetch";
 
 /** One iteration's cumulative header budget; pacing and bounded post-header body inspection pause its clock. */
 export function pacingHeaderDeadline(timeoutMs: number, parent: AbortSignal) {

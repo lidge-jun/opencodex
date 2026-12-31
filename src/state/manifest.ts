@@ -1,17 +1,3 @@
-/**
- * `state-manifest.json`: which on-disk formats this OpenCodex home was last written with.
- *
- * The file sits beside `config.json` and copies the store table in `formats.ts`, so another build can
- * learn what is on disk without opening a store. Nothing is written into a store itself; the
- * affinity database, for one, accepts only its exact table list.
- *
- * - A missing manifest means a home last used by a build that predates it.
- * - A corrupt one is rebuilt from the table, keeping the parts that are still readable. No store file
- *   is touched.
- * - A store this build does not know is copied through unchanged and is never a reason to refuse.
- * - A write that would lower a recorded format is refused and leaves the file as it is, unless the
- *   caller is an export that converted the store and says so.
- */
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -56,7 +42,6 @@ export interface StateManifestWriteOptions {
   version: string;
   configDir?: string;
   stores?: readonly StateStoreFormat[];
-  /** Set only by an export that has already converted the stores it lowers. */
   allowExportDowngrade?: boolean;
   hooks?: Omit<AtomicWriteHooks, "syncBeforeRename">;
 }
@@ -156,7 +141,6 @@ export function recordStateManifestAtStartup(
     }
     return result;
   } catch (error) {
-    // The code only: a message can carry the home path, which can name the user.
     const code = (error as NodeJS.ErrnoException | undefined)?.code;
     warn(`⚠️  Could not update ${STATE_MANIFEST_FILENAME}${typeof code === "string" ? ` (${code})` : ""}. The server continues without it.`);
     return null;

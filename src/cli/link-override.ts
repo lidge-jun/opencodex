@@ -15,7 +15,7 @@ export const LINK_OVERRIDE_USAGE = [
 
 const LINK_ID = /^lnk_[0-9a-f]{16}$/;
 
-export interface LinkOverridePayload {
+interface LinkOverridePayload {
   linkId: string;
   overrides: { codexDesktopAuthless: boolean };
   codexRouting: { mode: "authless" | "default"; digest: string };
@@ -25,7 +25,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> => !!value &
 const exactKeys = (value: Record<string, unknown>, keys: readonly string[]): boolean =>
   Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
 
-export function validateLinkOverride(value: unknown, linkId: string, authless: boolean): LinkOverridePayload {
+function validateLinkOverride(value: unknown, linkId: string, authless: boolean): LinkOverridePayload {
   const invalid = () => new Error("invalid link API response: override");
   if (!isRecord(value) || !exactKeys(value, ["linkId", "overrides", "codexRouting"]) || value.linkId !== linkId) throw invalid();
   const { overrides, codexRouting } = value;
@@ -53,4 +53,3 @@ export async function runLinkOverride(args: string[], deps: LinkCliDeps, linkReq
     "The Child applies it at its next sync (ocx-child sync on that machine, or ocx link sync for an SSH-planted Child); a running Codex picks it up when it restarts.",
   ]);
 }
-

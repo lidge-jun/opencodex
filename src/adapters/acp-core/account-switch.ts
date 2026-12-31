@@ -1,10 +1,4 @@
-/**
- * Account rules for one client request to an ACP adapter.
- *
- * A turn may move to another account after a 429 or quota refusal only while the client has received
- * nothing for the current request. Otherwise the reply would be stitched together from two sessions.
- * While tool calls wait for their results, the account cannot change at all.
- */
+/** Account rules for one client request to an ACP adapter. */
 import { featureDisabled } from "../../features/kill-switches";
 import type { AdapterEvent } from "../../types";
 
@@ -38,10 +32,7 @@ const isOutput = (event: AdapterEvent): boolean =>
 
 export function createAcpAccountSwitchGuard(options: {
   emit: (event: AdapterEvent) => void;
-  /**
-   * An object that lives as long as the client request, such as its send budget. Guards that share it
-   * hold the request on the account that produced output, for requests that run the adapter more than once.
-   */
+  /** An object that lives as long as the client request, such as its send budget. */
   request?: object;
 }): AcpAccountSwitchGuard {
   const requestKey = options.request ?? {};
