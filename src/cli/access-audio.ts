@@ -1,5 +1,6 @@
 /** Explicit-key audio consumers. No management headers, model controls, or credential fallback. */
 import { signalWithTimeout } from "../lib/abort";
+import { TRANSCRIPTION_MODELS } from "../lib/transcription-models";
 import { CliUsageError, printData, takeFlag, takeOptionWithSyntax } from "./runtime-api";
 import {
   readBoundedDataJson, redactSelectedKey, withDataCommandSignals, withSelectedDataKey,
@@ -11,7 +12,6 @@ import { checkAudioLive, type AudioLiveDeps, type AudioLiveReport } from "./acce
 const HTTP_TIMEOUT_MS = 130_000;
 const RESPONSE_MAX_BYTES = 2 * 1024 * 1024;
 const MODEL_MAX_BYTES = 16 * 1024;
-const TRANSCRIPTION_MODELS = new Set(["gpt-4o-transcribe", "gpt-4o-mini-transcribe", "whisper-1"]);
 const USAGE = "Usage: ocx access audio transcribe FILE --model ID --api-key-stdin [--json]\n       ocx access audio live-check --model ID --api-key-stdin [--json]";
 interface AccessAudioDeps extends DataClientDeps, AudioInputDeps, AudioLiveDeps {
   audioHttpTimeoutMs?: number;

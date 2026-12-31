@@ -209,6 +209,70 @@ test("stdio media tools use one attested local relay POST, validate images, and 
   }
 }, 15000);
 
+test("transcribe_audio needs no model from the caller and sends only real audio with a configured key", async () => {
+  const home = mkdtempSync(join(tmpdir(), "ocx-media-audio-"));
+  const attestationSecret = createLocalAttestationSecret();
+  const posts: Array<{ key: string | null; authorization: string | null; fields: Record<string, unknown> }> = [];
+  let proxyPort = 0;
+  const proxy = Bun.serve({
+    hostname: "127.0.0.1", port: 0,
+    async fetch(req) {
+      if (new URL(req.url).pathname === "/healthz") {
+        const challenge = req.headers.get(LOCAL_ATTESTATION_CHALLENGE_HEADER);
+        const proof = challenge && createLocalAttestationProof(attestationSecret, challenge, process.pid, proxyPort);
+        return Response.json({ service: "opencodex", status: "ok", pid: process.pid }, { headers: proof ? { [LOCAL_ATTESTATION_PROOF_HEADER]: proof } : {} });
+      }
+      const form = await req.formData();
+      posts.push({
+        key: req.headers.get("x-opencodex-api-key"), authorization: req.headers.get("authorization"),
+        fields: Object.fromEntries([...form].map(([name, value]) => [name, value instanceof File ? value.size : value])),
+      });
+      return posts.length === 1
+        ? Response.json({ text: "hello from the recording" })
+        : Response.json({ error: { message: "requires an enabled Google Gemini API-key provider" } }, { status: 400 });
+    },
+  });
+  proxyPort = proxy.port;
+  let client: Client | undefined;
+  try {
+    const save = (apiKeys: unknown[]) => writeFileSync(join(home, "config.json"), JSON.stringify({
+      port: proxy.port, defaultProvider: "demo", apiKeys,
+      providers: { demo: { adapter: "openai-responses", baseUrl: "https://example.invalid/v1", authMode: "key" } },
+    }));
+    save([]);
+    writeRuntimeRecord(home, proxy.port, attestationSecret);
+    const audio = join(home, "meeting.wav");
+    const notes = join(home, "notes.wav");
+    writeFileSync(audio, Buffer.from("RIFF\0\0\0\0WAVEfmt ", "latin1"));
+    writeFileSync(notes, "private notes, not audio");
+    client = await connectStdioClient(home, proxy.port, ["gemini-transcribe-1", "gpt-4o-transcribe"]);
+    expect((await client.listTools()).tools.map(tool => tool.name).sort()).toEqual(["list_media_models", "transcribe_audio"]);
+    expect(client.getInstructions()).toContain("transcribe_audio");
+    const call = async (args: Record<string, unknown>) => JSON.stringify(await client!.callTool({ name: "transcribe_audio", arguments: args }));
+
+    expect(await call({ path: audio })).toContain("ocx access key create");
+    save([{ id: "media", name: "media", key: "ocx_data_media_test_client", createdAt: "2026-12-31T00:00:00Z" }]);
+    expect(await call({ path: "meeting.wav" })).toContain("absolute path");
+    expect(await call({ path: notes })).toContain("Nothing was sent");
+    expect(await call({ path: join(home, "missing.wav") })).toContain("Nothing was sent");
+    expect(await call({ path: audio, model: "gpt-4o-transcribe", keywords: ["AC-42"] })).toContain("does not take keywords");
+    expect(posts).toHaveLength(0);
+
+    expect(await call({ path: audio, language: "ko", keywords: ["AC-42"] })).toContain("hello from the recording");
+    expect(posts).toEqual([{
+      key: "ocx_data_media_test_client", authorization: null,
+      fields: { file: 16, model: "gemini-transcribe-1", "languages[]": "ko", "keywords[]": "AC-42" },
+    }]);
+    const refused = await call({ path: audio, model: "gpt-4o-transcribe", language: "ko" });
+    expect(refused).toContain("HTTP 400. requires an enabled Google Gemini");
+    expect(posts[1]!.fields).toEqual({ file: 16, model: "gpt-4o-transcribe", language: "ko" });
+  } finally {
+    await client?.close();
+    await proxy.stop(true);
+    removeTreeWithRetry(home);
+  }
+}, 15000);
+
 test("real proxy route selection enforces model allowlist across custom keyed, xAI bridge, and CCA fallback routes", async () => {
   const previousHome = process.env.OPENCODEX_HOME;
   const previousApiToken = process.env.OPENCODEX_API_AUTH_TOKEN;

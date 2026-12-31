@@ -2,7 +2,8 @@ import type { OcxConfig } from "../../types";
 import { isWildcardHostname } from "../../codex/loopback-target";
 import { localCredentialDestinationHostname, localInferenceDestination } from "../../lib/local-destinations";
 import { isCanonicalOpenAiForwardProvider, OPENAI_API_PROVIDER_ID, OPENAI_CODEX_PROVIDER_ID } from "../../providers/openai-tiers-destination";
-import { LIVE_AUDIO_MODEL, TRANSCRIPTION_MODEL } from "../audio-upstream";
+import { TRANSCRIPTION_MODEL } from "../../lib/transcription-models";
+import { LIVE_AUDIO_MODEL } from "../audio-upstream";
 import { resolveApiSurfaceSettings, resolveGeminiApiSurface, type ApiSurfaceSetting, type ApiSurfaceSettings } from "../../protocols/settings";
 
 interface AudioApiAccess {

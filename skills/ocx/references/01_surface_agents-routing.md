@@ -155,7 +155,7 @@ State-changing: yes. JSON mode: `payload`.
 
 Usage: `ocx media mcp --model <id> [--model <id> ...]`
 
-Serve list_media_models and generate_image over stdio on the local proxy.
+Serve generate_image and transcribe_audio over stdio on the local proxy.
 
 State-changing: yes. JSON mode: `none`.
 
@@ -163,9 +163,10 @@ Drives no management route.
 
 | Flag | Value | Meaning |
 |---|---|---|
-| `--model` | string | Allowed image model ID. Repeat to allow additional models. |
+| `--model` | string | Allowed image or transcription model ID. Repeat to allow additional models. |
 
 - Generation uses the existing image route and can incur charges. Returns inline images only. No automatic retries.
+- A transcription model, such as gemini-transcribe-1, adds transcribe_audio: it reads one local audio file, sends it to the transcription route with a configured data key and returns the text.
 
 ### `ocx message sessions`
 

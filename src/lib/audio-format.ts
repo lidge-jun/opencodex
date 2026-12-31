@@ -1,0 +1,33 @@
+type UploadFormat = { extension: string; type: string };
+
+/** How many leading bytes the checks below read. */
+export const AUDIO_SIGNATURE_BYTES = 12;
+
+const ascii = (head: Uint8Array, start: number, text: string) =>
+  [...text].every((char, index) => head[start + index] === char.charCodeAt(0));
+
+/**
+ * The container a file's leading bytes declare. openai/codex names its upload from the clip's MIME
+ * type (backend-client client.rs transcribe_audio), but Bun's multipart parser drops a part's
+ * Content-Type, so the bytes are the only type evidence that survives ingress here.
+ */
+export function sniffAudioFormat(head: Uint8Array): UploadFormat | undefined {
+  if (ascii(head, 0, "RIFF") && ascii(head, 8, "WAVE")) return { extension: ".wav", type: "audio/wav" };
+  if (ascii(head, 0, "OggS")) return { extension: ".ogg", type: "audio/ogg" };
+  if (ascii(head, 0, "fLaC")) return { extension: ".flac", type: "audio/flac" };
+  if (ascii(head, 4, "ftyp")) return { extension: ".m4a", type: "audio/mp4" };
+  if (head[0] === 0x1a && head[1] === 0x45 && head[2] === 0xdf && head[3] === 0xa3) return { extension: ".webm", type: "audio/webm" };
+  // ID3 tag, or an MPEG audio frame sync whose layer bits are set (ADTS AAC leaves them zero).
+  if (ascii(head, 0, "ID3") || (head[0] === 0xff && (head[1]! & 0xe0) === 0xe0 && ((head[1]! >> 1) & 3) !== 0)) {
+    return { extension: ".mp3", type: "audio/mpeg" };
+  }
+  return undefined;
+}
+
+/** Gemini's MIME type for the same bytes. It also takes ADTS AAC and AIFF, which OpenAI's list leaves out. */
+export function geminiAudioType(head: Uint8Array): string | undefined {
+  const type = sniffAudioFormat(head)?.type;
+  if (type) return type === "audio/mp4" ? "audio/m4a" : type;
+  if (head[0] === 0xff && (head[1]! & 0xf6) === 0xf0) return "audio/aac";
+  return ascii(head, 0, "FORM") && (ascii(head, 8, "AIFF") || ascii(head, 8, "AIFC")) ? "audio/aiff" : undefined;
+}

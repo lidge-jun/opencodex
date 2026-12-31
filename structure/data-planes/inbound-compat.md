@@ -36,7 +36,7 @@ ChatGPT authentication failure never falls through to the paid OpenAI provider; 
 The bounded multipart input accepts one nonempty file up to 25,000,000 bytes within a 32 MiB
 body, required model, and optional prompt, language and JSON/text response format. Unknown or
 duplicate scalar fields fail. Subscription requests use the compatibility identifier gpt-4o-transcribe and send no model upstream; the keyed API also accepts gpt-transcribe, gpt-4o-mini-transcribe and whisper-1.
-gpt-transcribe alone takes repeated keywords[] and languages[] (at most 100 each) and refuses the singular language. Responses retain text and a code-only languages array when the upstream reports one.
+gpt-transcribe and gemini-transcribe-1 take repeated keywords[] and languages[] (at most 100 each); gpt-transcribe refuses the singular language, and gemini-transcribe-1 refuses prompt. `src/server/audio-gemini.ts` sends gemini-transcribe-1 as inline `generateContent` audio with the key of an enabled AI Studio row on Google's own host, applies the same key scope, and turns a blocked or cut transcript into a 502. Responses retain text and a code-only languages array when the upstream reports one.
 An extensionless upload is named and typed from its audio signature, because Bun's multipart parser drops the part Content-Type; unknown bytes keep the .webm name. Manual redirects, capped response reads and linked cancellation
 keep credentials and audio content out of redirects, request logs and durable storage.
 tests/server/audio-transcriptions.test.ts exercises the real ingress and synthetic upstream;
