@@ -453,7 +453,7 @@ app; an opt-out recorded by a later manual upgrade reaches that proxy when the a
 
 ### Linux packaged-shell acceptance
 
-The ordinary hosted Linux lane builds both AppImage and deb bundles with updater artifacts disabled,
+When selected, the Linux packaged check builds AppImage and deb bundles with updater artifacts disabled,
 extracts each payload into a disposable directory, and boots its real application executable under a
 private Xvfb, Openbox, and D-Bus session. Openbox supplies only the window-manager close protocol;
 it does not supply a tray host. `desktop/scripts/linux-packaged-e2e.ts` gives each format fresh
@@ -526,8 +526,8 @@ the first installation.
 
 The Tauri updater public key and endpoint are checked in to
 `desktop/src-tauri/tauri.conf.json`. Private updater and Apple signing credentials are
-provided only as release secrets. Windows certificate signing is not wired yet, so MSI
-users may see a SmartScreen warning.
+provided only as release secrets. SignPath can sign the Windows MSI and its bundled executables.
+The Tauri updater signature must match the final MSI even when Authenticode signing is skipped or fails.
 
 The app's own version comes from `desktop/src-tauri/tauri.conf.json` and `Cargo.toml` (mirrored
 in `Cargo.lock`), not from `package.json`, and the release workflow injects none. Those files move
