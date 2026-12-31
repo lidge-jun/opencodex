@@ -52,7 +52,7 @@ modelProfile:
 
 缺少补丁时，Desktop 会检查 `$DSH_HOME` 下的 `profiles/desktop/package.json`。TUI 会检查该文件和 `profiles/dsh-tui/package.json`。只要检查范围内有任一文件存在，Apply 就会拒绝写入。请先启动一次对应的应用。如果仍缺少补丁，请在对应的配置目录中创建内容为 `[]` 的 `cordis.patch.yml`。
 
-如果检查的清单文件都不存在，集成可以使用 `$DSH_HOME/settings.yaml` 中的 `llm-pi-ai.providers.opencodex`。当两个清单文件和 TUI 补丁都不存在时，即使有 Desktop 补丁，TUI 仍可使用该文件。同一时间只能有一个集成管理这个共享配置块。另一个集成尝试管理同一配置块时会报告 `conflict`。
+如果 Desktop 的补丁和清单都不存在，Desktop 可以使用 `$DSH_HOME/settings.yaml` 中的 `llm-pi-ai.providers.opencodex`。仅当 Desktop 和 TUI 两个配置文件均无补丁和清单时，TUI 才使用 `$DSH_HOME/settings.yaml`。禁用集成后，该文件中可能会保留空映射 `providers: {}`。同一时间只能有一个集成管理这个共享配置块。另一个集成尝试管理同一配置块时会报告 `conflict`。
 
 如果补丁出现时集成仍管理着 `settings.yaml` 中的配置块，Apply 会返回 `superseded_store`。请对持有该配置块的集成执行 Disable，确认移除成功后再启用对应的配置。如果返回 `conflict` 或 `unsafe`，请停止操作并检查提示中的文件。如果 DSH 已将配置块导入对应的配置文件，请在接管前先检查该条目。
 

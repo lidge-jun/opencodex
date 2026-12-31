@@ -569,8 +569,7 @@ describe("DSH TUI profile patch", () => {
     expect(store.listOperations("dsh")).toHaveLength(1);
   });
 
-  test("a missing TUI patch refuses either manifest but a Desktop patch alone permits reversible legacy writes", async () => {
-    installDesktop(TEMPLATE);
+  test("a missing TUI patch refuses either manifest or a Desktop patch and permits legacy writes without profiles", async () => {
     for (const patch of [storePath(), tuiStorePath()]) {
       mkdirSync(dirname(patch), { recursive: true });
       const manifest = join(dirname(patch), "package.json");
@@ -585,12 +584,22 @@ describe("DSH TUI profile patch", () => {
     }
     const original = "llm-pi-ai:\n  providers: {}\nui-theme:\n  preference: system\n";
     writeFileSync(settingsPath(), original);
+    installDesktop(TEMPLATE);
+    expect(previewIntegration(tuiInput(), { operation: "apply" })).toMatchObject({
+      canApply: false, refusalReason: "superseded_store", supersededReason: "missing-store", missingStoreDocument: "[]",
+    });
+    expect(applyIntegration(tuiInput())).toMatchObject({ ok: false, reason: "superseded_store" });
+    expect(readFileSync(settingsPath(), "utf8")).toBe(original);
+    expect(readStore()).toBe(TEMPLATE);
+    expect(store.readRecords()["dsh-tui"]).toBeUndefined();
+    await rm(storePath());
     expect(applyIntegration(tuiInput())).toMatchObject({ ok: true, changed: true });
     expect(store.readRecords()["dsh-tui"]?.configPath).toBe(settingsPath());
     expect(disableIntegration(tuiInput())).toMatchObject({ ok: true, changed: true });
     expect(readFileSync(settingsPath(), "utf8")).toBe(original);
     writeFileSync(settingsPath(), original.replace("providers: {}", "providers:\n    opencodex:\n      api: openai-completions"));
     expect(overwriteIntegration(tuiInput())).toMatchObject({ ok: true, changed: true });
+    installDesktop(TEMPLATE);
     writeFileSync(tuiStorePath(), TEMPLATE);
     expect(applyIntegration(tuiInput())).toMatchObject({ ok: false, reason: "superseded_store" });
     expect(disableIntegration(tuiInput())).toMatchObject({ ok: true, changed: true });

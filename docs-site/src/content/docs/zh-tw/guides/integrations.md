@@ -38,7 +38,7 @@ description: 從儀表板把 opencodex 連接到 OpenCode、Pi、OMP、Hermes、
 
 缺少補丁時，Desktop 會檢查 `$DSH_HOME` 下的 `profiles/desktop/package.json`。TUI 會檢查該檔案與 `profiles/dsh-tui/package.json`。只要檢查範圍內有任一檔案存在，Apply 就會拒絕寫入。請先啟動一次對應的應用程式。如果仍缺少補丁，請在對應的設定檔目錄中建立內容為 `[]` 的 `cordis.patch.yml`。
 
-如果檢查的清單檔案都不存在，整合可以使用 `$DSH_HOME/settings.yaml` 中的 `llm-pi-ai.providers.opencodex`。當兩個清單檔案與 TUI 補丁都不存在時，即使有 Desktop 補丁，TUI 仍可使用該檔案。同一時間只能有一個整合管理這個共用區塊。另一個整合嘗試管理同一區塊時會回報 `conflict`。
+如果 Desktop 的修補檔和資訊清單都不存在，Desktop 可以使用 `$DSH_HOME/settings.yaml` 中的 `llm-pi-ai.providers.opencodex`。只有在 Desktop 和 TUI 兩個設定檔都沒有修補檔和資訊清單時，TUI 才會使用 `$DSH_HOME/settings.yaml`。停用整合後，該檔案中可能會保留空對應表 `providers: {}`。同一時間只能有一個整合管理這個共用區塊。另一個整合嘗試管理同一區塊時會回報 `conflict`。
 
 如果補丁出現時整合仍管理著 `settings.yaml` 中的區塊，Apply 會傳回 `superseded_store`。請對擁有該區塊的整合執行 Disable，確認移除成功後再啟用對應的設定檔。如果傳回 `conflict` 或 `unsafe`，請停止操作並檢查提示中的檔案。如果 DSH 已將區塊匯入設定檔，請在接管前先檢查該項目。
 

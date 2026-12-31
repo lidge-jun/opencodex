@@ -52,7 +52,7 @@ modelProfile:
 
 パッチがない場合、Desktop は `$DSH_HOME` 配下の `profiles/desktop/package.json` を確認します。TUI はこのファイルと `profiles/dsh-tui/package.json` の両方を確認します。確認対象のファイルが 1 つでもあると Apply は拒否されます。該当するアプリを一度起動し、それでもパッチがなければ、そのプロファイルに内容が `[]` の `cordis.patch.yml` を作成してください。
 
-確認対象のマニフェストがすべて存在しない場合は、`$DSH_HOME/settings.yaml` の `llm-pi-ai.providers.opencodex` を使えます。両方のマニフェストと TUI パッチがない場合、Desktop パッチだけがあっても TUI はこのファイルを使えます。共有ブロックを同時に管理できる統合は 1 つだけです。もう一方の統合が同じブロックを対象にすると `conflict` が表示されます。
+Desktop のパッチとマニフェストがない場合、Desktop は `$DSH_HOME/settings.yaml` の `llm-pi-ai.providers.opencodex` を使えます。Desktop と TUI の両方のプロファイルにパッチもマニフェストもない場合に限り、TUI は `$DSH_HOME/settings.yaml` を使います。連携を無効にすると、このファイルに空のマップ `providers: {}` が残ることがあります。共有ブロックを同時に管理できる統合は 1 つだけです。もう一方の統合が同じブロックを対象にすると `conflict` が表示されます。
 
 `settings.yaml` のブロックを管理中にパッチが作成されると、Apply は `superseded_store` を返します。所有元の統合で Disable を実行し、削除に成功した場合のみプロファイルを有効にしてください。`conflict` または `unsafe` が出たら操作を中断し、表示されたファイルを確認してください。DSH がすでにブロックをプロファイルに取り込んでいる場合は、管理を引き継ぐ前にその項目を確認してください。
 

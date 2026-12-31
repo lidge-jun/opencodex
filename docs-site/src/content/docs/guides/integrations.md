@@ -270,13 +270,12 @@ DSH 0.1.7+ hot reloads `[id=llm-pi-ai].config.providers.opencodex` from each pro
 `cordis.patch.yml`. You can enable and refresh the two profiles independently.
 
 **If the patch is missing**, Desktop checks `profiles/desktop/package.json` under `$DSH_HOME`.
-The TUI checks both that file and `profiles/dsh-tui/package.json`. Apply refuses if any file
-it checks exists. Start the corresponding app once. If its profile still lacks a patch, create
+The TUI checks that file, `profiles/dsh-tui/package.json` and the Desktop patch. If any exists, Apply refuses
+to use legacy settings. Start the corresponding app once. If its profile still lacks a patch, create
 `cordis.patch.yml` in that profile with `[]` as its contents. Leave existing patches intact.
 
-If none of the checked manifests exist, the integration can use `llm-pi-ai.providers.opencodex`
-in `$DSH_HOME/settings.yaml`. A Desktop patch alone, without either manifest, still allows
-this fallback for a missing TUI patch. Only one integration can own the legacy block at a time.
+If the Desktop patch and manifest are missing, Desktop can use `llm-pi-ai.providers.opencodex`
+in `$DSH_HOME/settings.yaml`. The TUI uses `$DSH_HOME/settings.yaml` only when both profiles lack a patch and a manifest. Disabling the integration can leave an empty `providers: {}` map in that file. Only one integration can own the legacy block at a time.
 The other reports a `conflict` if it targets that block.
 
 **Moving to a profile.** If the patch appears while the integration still owns the block in

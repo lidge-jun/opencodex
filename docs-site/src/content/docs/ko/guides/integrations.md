@@ -52,7 +52,7 @@ modelProfile:
 
 패치가 없으면 Desktop은 `$DSH_HOME` 아래의 `profiles/desktop/package.json`을 확인합니다. TUI는 이 파일과 `profiles/dsh-tui/package.json`을 모두 확인합니다. 확인 대상 파일이 하나라도 있으면 Apply를 거부합니다. 해당 앱을 한 번 실행하세요. 그래도 패치가 없으면 해당 프로필에 내용이 `[]`인 `cordis.patch.yml`을 만드세요.
 
-확인 대상 매니페스트가 모두 없으면 `$DSH_HOME/settings.yaml`의 `llm-pi-ai.providers.opencodex`를 사용할 수 있습니다. 두 매니페스트와 TUI 패치가 없으면 Desktop 패치만 있어도 TUI는 이 파일을 사용할 수 있습니다. 공유 블록은 한 번에 하나의 연동만 관리할 수 있습니다. 다른 연동이 같은 블록을 대상으로 삼으면 `conflict`가 표시됩니다.
+Desktop 패치와 매니페스트가 없으면 Desktop은 `$DSH_HOME/settings.yaml`의 `llm-pi-ai.providers.opencodex`를 사용할 수 있습니다. Desktop과 TUI 프로필 모두 패치와 매니페스트가 없을 때만 TUI가 `$DSH_HOME/settings.yaml` 파일을 사용합니다. 연동을 끄면 이 파일에 빈 맵 `providers: {}`가 남을 수 있습니다. 공유 블록은 한 번에 하나의 연동만 관리할 수 있습니다. 다른 연동이 같은 블록을 대상으로 삼으면 `conflict`가 표시됩니다.
 
 `settings.yaml`의 블록을 관리하는 동안 패치가 생기면 Apply가 `superseded_store`를 반환합니다. 블록을 소유한 연동에서 Disable을 실행하고 삭제에 성공한 경우에만 프로필을 활성화하세요. `conflict` 또는 `unsafe`가 나오면 중단하고 표시된 파일을 확인하세요. DSH가 이미 블록을 프로필로 가져왔다면 관리를 맡기 전에 해당 항목을 검토하세요.
 

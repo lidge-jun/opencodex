@@ -241,7 +241,7 @@ export const integrations: Record<keyof typeof source, string> = {
   "integrations.semantics.kimi": "재시작 또는 /reload 시 적용됩니다 (v2는 파일 변경을 감지합니다).",
   "integrations.semantics.gajae": "새 세션 또는 /model을 열 때 적용됩니다.",
   "integrations.semantics.dsh": "OpenCodex는 $DSH_HOME/profiles/desktop/cordis.patch.yml(DSH 0.1.7+가 읽는 Desktop profile, 이 profile이 없으면 $DSH_HOME/settings.yaml)의 llm-pi-ai 행에 있는 opencodex provider만 관리합니다. DSH는 이 provider를 hot reload하며 기본 model과 deepseek-official은 변경하지 않습니다. 현재 loopback 전용이며 실제 credential을 기록하지 않습니다.",
-  "integrations.semantics.dshTui": "OpenCodex는 $DSH_HOME/profiles/dsh-tui/cordis.patch.yml 파일의 llm-pi-ai에서 opencodex 제공자만 관리합니다. 패치와 Desktop 및 TUI 프로필 매니페스트가 모두 없으면 $DSH_HOME/settings.yaml 파일을 사용합니다. DSH는 루프백 전용 제공자를 자동으로 다시 불러옵니다. 기본 모델과 deepseek-official은 그대로 유지하며 실제 키는 저장하지 않습니다.",
+  "integrations.semantics.dshTui": "OpenCodex는 $DSH_HOME/profiles/dsh-tui/cordis.patch.yml 파일의 llm-pi-ai에서 opencodex 제공자만 관리합니다. Desktop과 TUI 프로필 모두 패치와 매니페스트가 없을 때만 TUI가 $DSH_HOME/settings.yaml 파일을 사용합니다. 연동을 끄면 이 파일에 빈 맵 providers: {}가 남을 수 있습니다. DSH는 루프백 전용 제공자를 자동으로 다시 불러옵니다. 기본 모델과 deepseek-official은 그대로 유지하며 실제 키는 저장하지 않습니다.",
   "integrations.semantics.mcode": "custom_provider.opencodex만 관리하며 기본 모델과 MiniMax 로그인은 변경하지 않습니다.",
   "integrations.semantics.zcode": "~/.zcode/v2/config.json의 provider.opencodex만 관리하며 Z.ai 로그인과 다른 프로바이더는 변경하지 않습니다. 변경 후 ZCode를 재시작하세요.",
   "integrations.semantics.commandcode": "~/.commandcode/providers.json의 OpenCodex 프로바이더 항목만 관리합니다. 다른 프로바이더와 설정은 변경되지 않습니다.",

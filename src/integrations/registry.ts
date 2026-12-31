@@ -17,7 +17,7 @@ import { readPath } from "./merge";
 import type { OwnershipRecord } from "./ownership";
 import type { IntegrationIO } from "./config-io";
 import type { TargetFormat } from "./serialize";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { ClientPathError } from "../clients/client-path";
 import {
   buildDroidContribution,
@@ -318,7 +318,8 @@ function dshIntegration(id: "dsh" | "dsh-tui"): IntegrationClientSpec {
       // DSH imports settings.yaml into the first profile to start, then renames it.
       missingStore: {
         readsStore: (store, statKind) => statKind(manifest(store)) === "file"
-          || (tui && statKind(join(dirname(dirname(store)), DSH_DESKTOP_PROFILE, "package.json")) === "file"),
+          || (tui && ["package.json", basename(store)].some(file =>
+            statKind(join(dirname(dirname(store)), DSH_DESKTOP_PROFILE, file)) === "file")),
         emptyDocument: "[]",
         remedy: tui
           ? "Start DSH TUI once to create its `dsh-tui` profile, then create or repair its `cordis.patch.yml` containing `[]` and enable the integration again."

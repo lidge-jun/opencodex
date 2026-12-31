@@ -201,7 +201,7 @@ Las integraciones requieren **DSH 0.1.0-rc.6** o posterior. Elija `dsh` para Des
 
 Si falta el parche, Desktop comprueba si existe `profiles/desktop/package.json` en `$DSH_HOME`. La TUI comprueba ese archivo y `profiles/dsh-tui/package.json`. Si encuentra alguno de los archivos que comprueba, se rechaza la operación Aplicar. Inicie la aplicación correspondiente una vez. Si aún falta el parche en el perfil, cree allí `cordis.patch.yml` con el contenido `[]`.
 
-Si no existe ninguno de los manifiestos comprobados, la integración puede usar `llm-pi-ai.providers.opencodex` en `$DSH_HOME/settings.yaml`. Si faltan ambos manifiestos y el parche de la TUI, un parche de Desktop por sí solo no impide este uso. Solo una integración a la vez puede administrar el bloque compartido. Si la otra intenta usar ese bloque, indica un conflicto (`conflict`).
+Si faltan el parche y el manifiesto de Desktop, Desktop puede usar `llm-pi-ai.providers.opencodex` en `$DSH_HOME/settings.yaml`. La TUI solo usa `$DSH_HOME/settings.yaml` si ninguno de los dos perfiles tiene parche ni manifiesto. Al desactivar la integración, puede quedar un mapa vacío `providers: {}` en ese archivo. Solo una integración a la vez puede administrar el bloque compartido. Si la otra intenta usar ese bloque, indica un conflicto (`conflict`).
 
 Si aparece el parche y la integración aún administra el bloque de `settings.yaml`, Aplicar devuelve `superseded_store`. Desactive la integración propietaria. Active el perfil solo si se eliminó el bloque. Si aparece `conflict` o `unsafe`, deténgase y revise el archivo indicado. Si DSH ya importó el bloque al perfil, revise la entrada antes de asumir su gestión.
 

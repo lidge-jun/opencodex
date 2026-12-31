@@ -39,7 +39,7 @@ Les intégrations nécessitent **DSH 0.1.0-rc.6** ou une version ultérieure. Ch
 
 Si le patch manque, Desktop recherche `profiles/desktop/package.json` sous `$DSH_HOME`. La TUI recherche ce fichier ainsi que `profiles/dsh-tui/package.json`. La présence d’un seul des fichiers recherchés bloque l’action **Appliquer**. Lancez une fois l’application concernée. Si le patch manque toujours, créez dans ce profil un fichier `cordis.patch.yml` contenant `[]`.
 
-En l’absence des manifestes recherchés, l’intégration peut utiliser `llm-pi-ai.providers.opencodex` dans `$DSH_HOME/settings.yaml`. Si les deux manifestes et le patch de la TUI manquent, le patch Desktop seul n’empêche pas ce repli. Une seule intégration à la fois peut gérer le bloc commun. Si l’autre intégration cible ce bloc, elle signale un conflit (`conflict`).
+Si le correctif et le manifeste Desktop manquent, Desktop peut utiliser `llm-pi-ai.providers.opencodex` dans `$DSH_HOME/settings.yaml`. La TUI utilise `$DSH_HOME/settings.yaml` uniquement si aucun des deux profils n’a de correctif ni de manifeste. La désactivation peut laisser une table vide `providers: {}` dans ce fichier. Une seule intégration à la fois peut gérer le bloc commun. Si l’autre intégration cible ce bloc, elle signale un conflit (`conflict`).
 
 Si le patch apparaît alors que l’intégration gère encore le bloc de `settings.yaml`, **Appliquer** renvoie `superseded_store`. Désactivez l’intégration propriétaire. N’activez le profil qu’après la suppression effective du bloc. En cas de `conflict` ou de `unsafe`, arrêtez-vous et vérifiez le fichier indiqué. Si DSH a déjà importé le bloc dans le profil, examinez l’entrée avant d’en prendre le contrôle.
 

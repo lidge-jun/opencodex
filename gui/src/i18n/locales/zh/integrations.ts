@@ -241,7 +241,7 @@ export const integrations: Record<keyof typeof source, string> = {
   "integrations.semantics.kimi": "重启或运行 /reload 以应用（v2 会监视该文件）。",
   "integrations.semantics.gajae": "在新会话中或打开 /model 时生效。",
   "integrations.semantics.dsh": "OpenCodex 只管理 $DSH_HOME/profiles/desktop/cordis.patch.yml（DSH 0.1.7 起读取的 Desktop profile；该 profile 不存在时为 $DSH_HOME/settings.yaml）中 llm-pi-ai 这一行的 opencodex provider。DSH 会热重载该 provider；你的默认模型和 deepseek-official 保持不变。目前仅支持环回地址，且不会写入真实凭据。",
-  "integrations.semantics.dshTui": "OpenCodex 仅管理 $DSH_HOME/profiles/dsh-tui/cordis.patch.yml 中 llm-pi-ai 下的 opencodex 提供方。仅当补丁和 Desktop、TUI 两个配置文件的清单均不存在时，才使用 $DSH_HOME/settings.yaml。DSH 会自动重新加载此仅限回环地址的提供方。默认模型和 deepseek-official 保持不变，也不会保存真实密钥。",
+  "integrations.semantics.dshTui": "OpenCodex 仅管理 $DSH_HOME/profiles/dsh-tui/cordis.patch.yml 中 llm-pi-ai 下的 opencodex 提供方。仅当 Desktop 和 TUI 两个配置文件均无补丁和清单时，TUI 才使用 $DSH_HOME/settings.yaml。禁用集成后，该文件中可能会保留空映射 providers: {}。DSH 会自动重新加载此仅限回环地址的提供方。默认模型和 deepseek-official 保持不变，也不会保存真实密钥。",
   "integrations.semantics.mcode": "仅管理 custom_provider.opencodex，不会更改默认模型或 MiniMax 登录状态。",
   "integrations.semantics.zcode": "仅管理 ~/.zcode/v2/config.json 中的 provider.opencodex，不会更改 Z.ai 登录状态或其他提供商。更改后请重启 ZCode。",
   "integrations.semantics.commandcode": "仅管理 ~/.commandcode/providers.json 中的 OpenCodex 提供商条目。其他提供商和设置保持不变。",

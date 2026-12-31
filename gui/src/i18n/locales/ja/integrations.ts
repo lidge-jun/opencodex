@@ -241,7 +241,7 @@ export const integrations: Record<keyof typeof source, string> = {
   "integrations.semantics.kimi": "再起動するか /reload を実行すると適用されます（v2 はファイルを監視します）。",
   "integrations.semantics.gajae": "新しいセッション、または /model を開いたときに適用されます。",
   "integrations.semantics.dsh": "OpenCodex が管理するのは $DSH_HOME/profiles/desktop/cordis.patch.yml（DSH 0.1.7 以降が読む Desktop プロファイル。存在しない間は $DSH_HOME/settings.yaml）の llm-pi-ai 行にある opencodex プロバイダーだけです。DSH はこのプロバイダーをホットリロードし、既定のモデルと deepseek-official は変更しません。現在はループバック専用で、実際の認証情報は書き込みません。",
-  "integrations.semantics.dshTui": "OpenCodex は $DSH_HOME/profiles/dsh-tui/cordis.patch.yml の llm-pi-ai にある opencodex プロバイダーだけを管理します。パッチと Desktop、TUI 両方のプロファイルのマニフェストがすべてない場合は $DSH_HOME/settings.yaml を使います。DSH はループバック専用のプロバイダーを自動で再読み込みします。既定のモデルと deepseek-official は変更されず、実際のキーも保存されません。",
+  "integrations.semantics.dshTui": "OpenCodex は $DSH_HOME/profiles/dsh-tui/cordis.patch.yml の llm-pi-ai にある opencodex プロバイダーだけを管理します。Desktop と TUI の両方のプロファイルにパッチもマニフェストもない場合に限り、TUI は $DSH_HOME/settings.yaml を使います。連携を無効にすると、このファイルに空のマップ providers: {} が残ることがあります。DSH はループバック専用のプロバイダーを自動で再読み込みします。既定のモデルと deepseek-official は変更されず、実際のキーも保存されません。",
   "integrations.semantics.mcode": "custom_provider.opencodex のみを管理します。既定モデルと MiniMax ログインは変更しません。",
   "integrations.semantics.zcode": "~/.zcode/v2/config.json の provider.opencodex のみを管理します。Z.ai ログインと他のプロバイダーは変更しません。変更後は ZCode を再起動してください。",
   "integrations.semantics.commandcode": "~/.commandcode/providers.json の OpenCodex プロバイダー項目のみを管理します。他のプロバイダーや設定は変更しません。",

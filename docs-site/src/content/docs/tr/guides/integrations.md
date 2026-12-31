@@ -40,7 +40,7 @@ Yönetilen entegrasyonlar için **DSH 0.1.0-rc.6** veya üzeri gerekir. Desktop 
 
 Yama yoksa Desktop, `$DSH_HOME` altında `profiles/desktop/package.json` dosyasını denetler. TUI hem bu dosyayı hem de `profiles/dsh-tui/package.json` dosyasını denetler. Denetlenen dosyalardan biri bile varsa Uygula işlemi reddedilir. İlgili uygulamayı bir kez başlatın. Yama hâlâ yoksa o profilde `[]` içeren bir `cordis.patch.yml` oluşturun.
 
-Denetlenen bildirim dosyalarının hiçbiri yoksa entegrasyon `$DSH_HOME/settings.yaml` içindeki `llm-pi-ai.providers.opencodex` bölümünü kullanabilir. Her iki bildirim dosyası ve TUI yaması eksikse tek başına Desktop yaması TUI’nin bu dosyayı kullanmasını engellemez. Paylaşılan bölümü aynı anda yalnızca bir entegrasyon yönetebilir. Diğer entegrasyon aynı bölümü hedeflerse `conflict` bildirir.
+Desktop yaması ve bildirimi yoksa Desktop `$DSH_HOME/settings.yaml` içindeki `llm-pi-ai.providers.opencodex` bölümünü kullanabilir. TUI, `$DSH_HOME/settings.yaml` dosyasını yalnızca her iki profilde de yama ve bildirim dosyası yoksa kullanır. Entegrasyon devre dışı bırakıldığında dosyada boş bir `providers: {}` eşlemesi kalabilir. Paylaşılan bölümü aynı anda yalnızca bir entegrasyon yönetebilir. Diğer entegrasyon aynı bölümü hedeflerse `conflict` bildirir.
 
 Entegrasyon `settings.yaml` içindeki bölümü hâlâ yönetirken yama oluşturulursa Uygula işlemi `superseded_store` döndürür. Bölümün sahibi olan entegrasyonu devre dışı bırakın. Profili yalnızca bölüm başarıyla kaldırıldıktan sonra etkinleştirin. `conflict` veya `unsafe` alırsanız durun ve belirtilen dosyayı inceleyin. DSH bölümü profile zaten aktardıysa yönetimi devralmadan önce bu kaydı kontrol edin.
 
