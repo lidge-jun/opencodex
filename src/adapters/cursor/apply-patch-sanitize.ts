@@ -60,14 +60,15 @@ function isGitPreambleLine(line: string): boolean {
     || GIT_FILE_HEADER.test(line);
 }
 
-interface HunkCounts { oldAt: number; old: number; newAt: number; new: number }
+interface HunkCounts { oldAt: number; oldEnd: number; old: number; newAt: number; newEnd: number; new: number }
 
 function parseHunkCounts(line: string): HunkCounts | null {
   const match = GIT_HUNK_HEADER.exec(line);
   if (!match) return null;
   const [oldAt, old, newAt, added] = [match[1], match[2] ?? 1, match[3], match[4] ?? 1].map(Number) as [number, number, number, number];
   // A side without lines names the line before it.
-  return { oldAt: old === 0 ? oldAt + 1 : oldAt, old, newAt: added === 0 ? newAt + 1 : newAt, new: added };
+  const oldStart = old === 0 ? oldAt + 1 : oldAt, newStart = added === 0 ? newAt + 1 : newAt;
+  return { oldAt: oldStart, oldEnd: oldStart + old, old, newAt: newStart, newEnd: newStart + added, new: added };
 }
 
 function nextContentLine(lines: readonly string[], from: number): { index: number; line: string } | undefined {
@@ -101,7 +102,7 @@ function opensPairedFile(lines: readonly string[], index: number, left: HunkCoun
   // Counts can be off by one, so the pair is a header if it does not fit or the next hunk does not go forward.
   if (left.old !== 1 || left.new !== 1) return true;
   const next = parseHunkCounts(header.hunk);
-  if (next && (next.oldAt <= left.oldAt || next.newAt <= left.newAt)) return true;
+  if (next && (next.oldAt < left.oldEnd || next.newAt < left.newEnd)) return true;
   if (inDiffGit) return false;
   const from = parseGitSidePath(header.minus, "a");
   return from !== undefined && from === parseGitSidePath(header.plus, "b");

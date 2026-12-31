@@ -742,7 +742,9 @@ describe("translateStructuredEditCall", () => {
       git + "\n" + removed, diff + git + "\n" + removed, diff + modes + removed,
       diff + "--- /dev/null\n+++ a.txt\n" + add, diff + "new file mode 100644\n+++ a.txt\n+z",
       diff + git + "\n--- g\n+++ g\n-x\n+y", git + "\n--- g\n+++ g\n-x\n+y",
-      diff + names + "@@ -1,2 +1,2 @@\n-old\n+new\n--- g\n+++ g\n@@ -1 +1 @@\n-x\n+y",
+      ...["-1 +1", "-2 +2"].map(range => diff + names + "@@ -1,2 +1,2 @@\n-old\n+new\n--- g\n+++ g\n@@ " + range + " @@\n-x\n+y"),
+      diff + names + "@@ -4,3 +4,2 @@\n-old\n keep\n--- g\n+++ g\n@@ -5,0 +6 @@\n+y",
+      diff + names + "@@ -4,2 +4,3 @@\n+new\n keep\n--- g\n+++ g\n@@ -6 +5,0 @@\n-x",
       diff + git + "\n--- b/g\n+++ b/g\n-x\n+y",
       diff + git + "\n--- b/g\n+++ b/g\n@@ -1 +1,2 @@\n keep\n+tail",
       diff + git + "\n--- a/g\n+++ a/g\n" + edit, diff + git + "\n--- b/g\n" + deletion,
@@ -793,6 +795,8 @@ describe("translateStructuredEditCall", () => {
       .toBe(["*** Begin Patch", "*** Update File: a.txt", "@@", "--- a/old", "+++ b/new", "*** Update File: b.txt", "@@", "-x", "+y", "*** End Patch"].join("\n"));
     expect(sanitizeCodexApplyPatch(["--- a/a.txt", "+++ b/a.txt", "@@ -1,1 +1,1 @@", "--- a/old", "+++ b/new", "@@ -10,1 +10,1 @@", "-x", "+y"].join("\n")))
       .toBe(["*** Begin Patch", "*** Update File: a.txt", "@@", "--- a/old", "+++ b/new", "@@", "-x", "+y", "*** End Patch"].join("\n"));
+    expect(sanitizeCodexApplyPatch("diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -4,3 +4,2 @@\n-old\n keep\n--- g\n+++ g\n@@ -6,0 +6 @@\n+y"))
+      .toBe("*** Begin Patch\n*** Update File: a.txt\n@@\n-old\n keep\n--- g\n+++ g\n@@\n+y\n*** End Patch");
     const adjacent = (hunk: string): string => ["-old", "--- a/x", "+++ /dev/null", hunk, "-tail"].join("\n");
     expect(sanitizeCodexApplyPatch(`--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1 @@\n${adjacent("@@ -3 +1,0 @@")}`))
       .toBe(`*** Begin Patch\n*** Update File: a.txt\n@@\n${adjacent("@@")}\n*** End Patch`);
@@ -801,11 +805,7 @@ describe("translateStructuredEditCall", () => {
   });
 
   test("does not invent an empty Update File for a mode-only git diff", () => {
-    const modeOnly = [
-      "diff --git a/a.txt b/a.txt",
-      "old mode 100644",
-      "new mode 100755",
-    ].join("\n");
+    const modeOnly = "diff --git a/a.txt b/a.txt\nold mode 100644\nnew mode 100755";
     expect(sanitizeCodexApplyPatch(modeOnly)).toBe(modeOnly);
   });
 
