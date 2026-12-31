@@ -10779,6 +10779,7 @@
 1	small nested metadata is independently cloned on both Desktop surfaces
 1	snapshot and injected-state writers fill legacy, refresh owned native snapshots, and adopt stale bindings
 1	snapshot contains only digests, opaque account and timestamp
+1	snapshot growth preserves UTF-8 bytes, stub priority and journal ID order at the exact cap
 1	snapshot persists mode 0600, loads synchronously, and retains last good on loader failure
 1	snapshot reads cannot mutate retained evidence and config-root changes discard rows
 1	snapshot repair accepts the exact aggregate cap and stops retaining above it
