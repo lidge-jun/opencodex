@@ -4,8 +4,7 @@ import * as fs from "node:fs";
 import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { omoJsoncPath, omoReasoningFor, readOmoRoleModels, writeOmoRoleModel } from "../../src/clients/omo-role-models";
-import { hasJsoncComments } from "../../src/lib/jsonc";
+import { omoJsoncPath, omoReasoningFor, planOmoRoles, readOmoRoleModels, writeOmoRoleModel } from "../../src/clients/omo-role-models";
 
 let dir: string | null = null;
 afterEach(() => {
@@ -96,11 +95,65 @@ describe("omo role models", () => {
     });
   });
 
+  test.each<[name: string, before: string, reasoning: string | null | undefined, after: string]>([
+    ["comments around and inside the entry",
+      '{\n  // pick carefully\n  "[codex]": { /* mine */\n    "agents": {\n      "explorer": {\n        // fast one\n        "model": "a", // was b\n        "reasoning": /* deep */ "low",\n      },\n    },\n  },\n  "big": 12345678901234567890,\n}\n',
+      "high",
+      '{\n  // pick carefully\n  "[codex]": { /* mine */\n    "agents": {\n      "explorer": {\n        // fast one\n        "model": "m", // was b\n        "reasoning": /* deep */ "high",\n      },\n    },\n  },\n  "big": 12345678901234567890,\n}\n'],
+    ["an absent role behind a trailing comma",
+      '{\n  "[codex]": {\n    "agents": {\n      "plan": { "model": "a" }, // keep  \n    }\n  }\n}\n',
+      "low",
+      '{\n  "[codex]": {\n    "agents": {\n      "plan": { "model": "a" }, // keep  \n      "explorer": {\n        "model": "m",\n        "reasoning": "low"\n      },\n    }\n  }\n}\n'],
+    ["a missing agents section and CR line endings",
+      '{\r  "[codex]": {\r    // nothing yet\t\r  }\r}\r',
+      undefined,
+      '{\r  "[codex]": {\r    // nothing yet\t\r    "agents": {\r      "explorer": {\r        "model": "m"\r      }\r    }\r  }\r}\r'],
+    ["a missing [codex] section, tabs, CRLF and a BOM",
+      '\ufeff{\r\n\t// theirs\r\n\t"other": 1\r\n}\r\n',
+      undefined,
+      '\ufeff{\r\n\t// theirs\r\n\t"other": 1,\r\n\t"[codex]": {\r\n\t\t"agents": {\r\n\t\t\t"explorer": {\r\n\t\t\t\t"model": "m"\r\n\t\t\t}\r\n\t\t}\r\n\t}\r\n}\r\n'],
+    ["a removed key between comments",
+      '{\n  "[codex]": { "agents": { "explorer": {\n    // why\n    "reasoning": "low", // slow\n    "model": "a" // name\n  } } }\n}\n',
+      null,
+      '{\n  "[codex]": { "agents": { "explorer": {\n    // why\n    // slow\n    "model": "m" // name\n  } } }\n}\n'],
+    ["spaces behind a line comment before the last key",
+      '{"[codex]":{"agents":{"explorer":{"model":"a", // keep  \n "reasoning":"low"}}}}',
+      null,
+      '{"[codex]":{"agents":{"explorer":{"model":"m" // keep  \n }}}}'],
+    ["a tab behind a line comment before CRLF",
+      '{"[codex]":{"agents":{"explorer":{"model":"a", // keep\t\r\n "reasoning":"low"}}}}',
+      null,
+      '{"[codex]":{"agents":{"explorer":{"model":"m" // keep\t\r\n }}}}'],
+  ])("a save changes only its own values in a file with %s", (_name, before, reasoning, after) => {
+    const path = file(before);
+    expect(writeOmoRoleModel("explorer", "m", path, reasoning)).toBe("written");
+    expect(readFileSync(path, "utf8")).toBe(after);
+    expect(readOmoRoleModels(path)).toMatchObject({ state: "present", models: { explorer: "m" } });
+  });
+
+  test("an entry that loses its last key goes, unless a comment stands in it", () => {
+    const path = file('{ "[codex]": { "agents": {\n  "plan": { "model": "a" },\n  "explorer": { /* mine */ "model": "b" }\n} } }\n');
+    const plan = planOmoRoles(["plan", "explorer", "absent"], () => ({ model: null }), path);
+    expect(plan).toMatchObject({ status: "change", after: '{ "[codex]": { "agents": {\n  "explorer": { /* mine */ }\n} } }\n' });
+  });
+
   test("a file with comments is reported and left byte for byte", () => {
-    const text = '{\n  // pick carefully\n  "[codex]": {}\n}\n';
+    const text = '{ "[codex]": { "agents": { "explorer": { "reasoning": /* why */ "low" } } } }';
     const path = file(text);
-    expect(writeOmoRoleModel("explorer", "m", path)).toBe("skipped_comments");
-    expect(readOmoRoleModels(path)).toEqual({ state: "comments" });
+    expect(writeOmoRoleModel("explorer", "m", path, null)).toBe("invalid");
+    expect(readFileSync(path, "utf8")).toBe(text);
+  });
+
+  test("comment detection ignores comment markers inside strings", () => {
+    const path = file('{ "[codex]": { "agents": { "explorer": { "model": "a", "reasoning": "// /* low */" } } } }');
+    expect(writeOmoRoleModel("explorer", undefined, path, null)).toBe("written");
+    expect(readFileSync(path, "utf8")).toBe('{ "[codex]": { "agents": { "explorer": { "model": "a" } } } }');
+  });
+
+  test("a key written twice is invalid and left byte for byte", () => {
+    const text = '{ "[codex]": { "agents": { "explorer": { "model": "a", "model": "b" } } } }';
+    const path = file(text);
+    expect(writeOmoRoleModel("explorer", "m", path)).toBe("invalid");
     expect(readFileSync(path, "utf8")).toBe(text);
   });
 
@@ -247,12 +300,6 @@ describe("omo role models", () => {
     } finally {
       spy.mockRestore();
     }
-  });
-
-  test("comment detection ignores comment markers inside strings", () => {
-    expect(hasJsoncComments('{ "url": "https://example.com/*x*/" }')).toBe(false);
-    expect(hasJsoncComments('{ "a": 1 /* note */ }')).toBe(true);
-    expect(hasJsoncComments('{ "a": 1 /* open')).toBe(true);
   });
 
   test("the path follows HOME before USERPROFILE", () => {

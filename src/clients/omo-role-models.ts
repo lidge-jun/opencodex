@@ -4,17 +4,17 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { atomicWriteFileNoFollowUnclaimed } from "../config/atomic-write";
 import { assertIntegrationWriteOwnership } from "../integrations/config-io";
+import { patchJsonMembers } from "../integrations/json-source";
 import { editableText, NotUtf8Error } from "../lib/editable-text";
-import { hasJsoncComments, parseJsonc } from "../lib/jsonc";
+import { parseJsonc } from "../lib/jsonc";
 
 export type OmoRoleModelsState =
   | { readonly state: "absent" }
-  | { readonly state: "comments" }
   | { readonly state: "invalid" }
   | { readonly state: "unreadable" }
   | { readonly state: "present"; readonly models: Readonly<Record<string, string>> };
 
-export type OmoRoleModelWriteStatus = "written" | "unchanged" | "absent" | "skipped_comments" | "invalid";
+export type OmoRoleModelWriteStatus = "written" | "unchanged" | "absent" | "invalid";
 
 /** What a role's entry holds; null for a key that is absent or not a string. */
 export interface OmoRoleEntry {
@@ -56,7 +56,7 @@ function isObject(value: unknown): value is JsonObject {
 }
 
 type Loaded =
-  | { kind: "absent" | "comments" | "invalid" }
+  | { kind: "absent" | "invalid" }
   | { kind: "document"; text: string; doc: JsonObject };
 
 function load(path: string): Loaded {
@@ -83,7 +83,6 @@ function load(path: string): Loaded {
   } finally {
     if (fd !== undefined) closeSync(fd);
   }
-  if (hasJsoncComments(text)) return { kind: "comments" };
   try {
     const doc = parseJsonc(text);
     return isObject(doc) ? { kind: "document", text, doc } : { kind: "invalid" };
@@ -118,14 +117,6 @@ export function readOmoRoleModels(path: string = omoJsoncPath()): OmoRoleModelsS
   return { state: "present", models };
 }
 
-function serialize(text: string, doc: JsonObject): string {
-  const indent = /\n([ \t]+)"/.exec(text)?.[1] ?? "  ";
-  let out = JSON.stringify(doc, null, indent);
-  if (/\r?\n$/.test(text)) out += "\n";
-  if (text.includes("\r\n")) out = out.replace(/\n/g, "\r\n");
-  return text.startsWith("\ufeff") ? `\ufeff${out}` : out;
-}
-
 /** The one rewrite of omo.jsonc that every role edit goes through, checked and not yet written. */
 export function planOmoRoles(
   roles: readonly string[],
@@ -133,35 +124,50 @@ export function planOmoRoles(
   path: string = omoJsoncPath(),
 ): OmoRolesPlan {
   const loaded = load(path);
-  if (loaded.kind !== "document") return { status: loaded.kind === "comments" ? "skipped_comments" : loaded.kind };
+  if (loaded.kind !== "document") return { status: loaded.kind };
   const { doc, text } = loaded;
   // Only an absent key is created; an explicit null is a value the reader calls invalid.
   const codex = doc[CODEX_SECTION] === undefined ? {} : doc[CODEX_SECTION];
   if (!isObject(codex)) return { status: "invalid" };
   const agents = codex.agents === undefined ? {} : codex.agents;
   if (!isObject(agents)) return { status: "invalid" };
-  let changed = false;
+  const remove: string[][] = [];
+  const upsert: { path: string[]; value: string }[] = [];
   for (const role of roles) {
     const entry = agents[role] === undefined ? {} : agents[role];
     if (!isObject(entry)) return { status: "invalid" };
-    const { model, reasoning } = edit(role, {
+    const wanted = edit(role, {
       model: typeof entry.model === "string" ? entry.model : null,
       reasoning: typeof entry.reasoning === "string" ? entry.reasoning : null,
     });
     const next: JsonObject = { ...entry };
-    if (model === null) delete next.model;
-    else if (model !== undefined) next.model = model;
-    if (reasoning === null) delete next.reasoning;
-    else if (reasoning !== undefined) next.reasoning = reasoning;
-    if (entry.model === next.model && entry.reasoning === next.reasoning) continue;
-    changed = true;
-    if (model === null && Object.keys(next).length === 0) delete agents[role];
+    let changed = false;
+    for (const key of ["model", "reasoning"] as const) {
+      const value = wanted[key];
+      if (value === undefined || (value ?? undefined) === entry[key]) continue;
+      changed = true;
+      const member = [CODEX_SECTION, "agents", role, key];
+      if (value === null) {
+        delete next[key];
+        remove.push(member);
+      } else {
+        next[key] = value;
+        upsert.push({ path: member, value });
+      }
+    }
+    if (!changed) continue;
+    if (wanted.model === null && Object.keys(next).length === 0) delete agents[role];
     else agents[role] = next;
   }
-  if (!changed) return { status: "unchanged" };
+  if (remove.length === 0 && upsert.length === 0) return { status: "unchanged" };
   codex.agents = agents;
   doc[CODEX_SECTION] = codex;
-  return { status: "change", path, before: text, after: serialize(text, doc) };
+  const patched = patchJsonMembers(text, remove, upsert, ([, , role]) => role === undefined || agents[role] !== undefined);
+  if (patched === null) return { status: "invalid" };
+  // A comment in an entry that would go keeps the entry, empty.
+  for (const [, , role] of patched.retained) agents[role!] = {};
+  if (!Bun.deepEquals(parseJsonc(patched.text), doc)) return { status: "invalid" };
+  return { status: "change", path, before: text, after: patched.text };
 }
 
 /**

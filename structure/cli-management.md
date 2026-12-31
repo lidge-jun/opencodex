@@ -29,7 +29,11 @@ target selection to the local proxy attested by `proveLiveProxyOwnedByHome`,
 enforces exact requested-model matching against both the xAI bridge predicate
 and the relay's opt-in `x-opencodex-strict-image-model` contract before any
 billable upstream call, and posts to `/v1/images/generations`. Provider
-credentials and routing stay with the image relay.
+credentials and routing stay with the image relay. An allowed transcription model
+(`src/lib/transcription-models.ts`) adds `transcribe_audio` from
+`src/cli/media-mcp-audio.ts`: it refuses a file that does not start like a
+supported audio format, then posts one file to `/v1/audio/transcriptions` with a configured data-plane key, never a management one.
+Both tools share the config and ownership checks in `src/cli/media-mcp-target.ts`.
 
 ## CLI readiness diagnostics
 
@@ -228,8 +232,9 @@ Storage policy flags in `src/cli/storage.ts` preserve omitted enable/settings an
 
 ## Bounded display selections and per-key quota
 
-The shared text renderer in `src/cli/observe.ts` adds `kind=alpha_search` only for the
-[standalone search marker](usage-client-attribution.md). The model and usage fields keep their existing meanings.
+The shared text renderer in `src/cli/observe.ts` shows `kind=alpha_search` for standalone searches
+and `kind=advisor` for internal Advisor consultations. It omits the label for missing or unknown
+[request kinds](usage-client-attribution.md). The model and usage fields keep their existing meanings.
 
 `src/cli/log-history.ts` pages `GET /api/request-history` and reads one canonical row by id. It is distinct from the recent `/api/logs` ring and from `ocx logs explain`. JSON is the management payload; JSONL emits entries and prints `nextCursor` on stderr when `hasMore` is true. Bounds reuse the usage timestamp parser. Invalid options fail before the request.
 

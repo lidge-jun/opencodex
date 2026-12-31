@@ -558,6 +558,7 @@
 3	Claude retired overrides stay disabled without changing healthy globals (enabled: %s)
 1	Claude runtime keeps the CLI on the Hub and emits its answer
 1	Claude saved overrides and Responses-only preferences migrate without changing unrelated models
+1	Claude settings preserve later sibling fields while applying the requested tier scope
 1	Claude sidecar enabled writes reject non-booleans without changing config
 1	Claude sidecar overrides round-trip, partially update, clear, and reject unknown backends
 2	Claude streaming=%s receives an actionable account verification 403
@@ -1117,6 +1118,7 @@
 1	S5: our own proxy marker is NOT auth, and is reported as stale
 1	SID failures after name translation retain the reused reader's resource cleanup
 1	SIGKILL releases the OS lock without deleting or reclaiming the database
+5	SIGTERM with a live subscription and %s stdout
 1	SOCKS5 does not silently downgrade an explicit HTTP/2 protocol pin
 1	SQLITE_FULL triggers one prune-only transaction before retrying the flush
 4	SQLite home %s uses the lifecycle's physical comparison
@@ -3642,6 +3644,7 @@
 1	a listener that cannot prove this home's attestation secret is sent no token and keeps its wrappers
 1	a listener whose stop rejects still stops the rest and still returns the directory
 1	a listing sibling at its cap does not displace an active account with room
+1	a live Claude save preserves independent disk edits and intentional clears
 1	a live OpenCodex owner is still found and never released
 1	a live PID that now names another process no longer holds the lock; the recorded process still does
 1	a live connection scope never reaches the snapshot file
@@ -4327,6 +4330,7 @@
 1	a relocated XDG_CONFIG_HOME is not credited: the HOME-based entry is outside its autostart path
 1	a remembered cap rename collision preserves both disabled selections
 1	a remembered timeout answers without looking up the account again
+1	a remote Hub keeps the proxy of the environment
 1	a remote forward refused by the peer fails the link as forward and keeps the finer cause
 1	a remote helper repeatedly offering the same lost port is bounded without respawning it
 1	a removal that Windows stops half way is finished by the next one, in the same folder
@@ -10164,6 +10168,7 @@
 1	repeated auth deadlines stop after the second preflight without dispatching data
 1	repeated control fields count toward the hold and a later rename cannot undo over-limit
 1	repeated discovery of a partial roster does not write or advance removal grace
+1	repeated embedded shutdown keeps host input flowing and shares late-write guards
 1	repeated explicit rejection is terminal after one rebuild
 1	repeated file cleanup retains the connection for a later explicit Home sync
 1	repeated owner deadlines stop after one recovery and correlate the final refusal
@@ -10924,6 +10929,8 @@
 1	stays silent for a non-string baseUrl (control: unchanged pre-existing behavior)
 5	stderr %j is a %s route outcome
 1	stderr is discarded without a lifetime capture limit or retained output reservation
+1	stdin EOF lets an acknowledged subscription finish on a healthy output
+3	stdin EOF reports a drain timeout to the %s caller
 1	stdin failure terminates and releases open readers
 1	stdin is bounded UTF-8 including split codepoints, invalid bytes and open pipes
 1	stdin, process exit and output drain share one deadline
@@ -11700,6 +11707,7 @@
 1	total-only zero wire usage stays reported measured zero through log and summary
 1	touching an unknown restored issuer extends its durable lifetime
 1	transaction-qualified removal rejects malformed and duplicate guards while preserving ordinary syntax
+1	transcribe_audio needs no model from the caller and sends only files that start like audio, with a configured key
 1	transient 502 without Retry-After -> fallback Retry-After 2 on the 529 response
 1	transient detour commit preserves binding after pause expires
 1	transient failure detours a restored pin while retaining its owner
@@ -13460,6 +13468,8 @@
 1	seeds the catalog models with their windows, and only glm-5.3 and glm-5.3-fast as text-only
 1	sends reasoning_effort only as low, medium or high
 1	the note states the observed routing instead of promising zero retention for every model
+# Advisor MCP stdio
+7	serves %s, isolates cancellation, and closes on %s loss
 # Advisor client MCP safety
 1	Codex can remove its EOF block after routing removed the unterminated prefix
 1	Codex cleanup never substitutes a newer same-path digest for a recorded or queued digest
@@ -24033,6 +24043,7 @@
 1	a Home whose supervisor is lost still ends its upstream and removes its folder
 1	a command whose processes were not all confirmed gone is refused
 1	a supervisor that is lost keeps nothing else from being stopped
+1	an attach that lost its port picks another one, at most twice, and no other refusal is tried again
 1	an unclean end is told together with the failure of the command
 1	an unclean end is told together with what the command answered, without the link key
 1	the reason of a refused attach is complete, also when the exit is known first
@@ -41557,6 +41568,11 @@
 1	a save after the last comparison is not overwritten or removed
 1	an edit made in between is never lost, and the state says that something is left
 1	the first file is put back
+# gemini-transcribe-1
+1	a transcript Gemini cut short or blocked is an error, not a result
+1	reaches Google over the provider's own proxy settings
+1	refuses before sending without a usable Gemini key, key scope, field or format
+1	sends inline audio with its options to the Gemini API key and returns the joined transcript
 # generated model metadata stays in sync with its source
 1	regenerating reproduces the committed file byte for byte
 # generated operating-skill chapter contract
@@ -50868,6 +50884,7 @@
 1	no target advertises verbosity, a verbosity default, or a service/speed tier
 # omo (Codex / LazyCodex) role restore points
 1	a TOML-only write never acquires ownership of an unchanged mirror, even on undo
+1	a comment in omo.jsonc survives a restore of its values
 1	a deleted middle point cannot be used, and an older restore still puts its role back
 1	a middle point restores the state between two saves
 1	a point an older release recorded leaves an omo.jsonc value opencodex did not write
@@ -50909,8 +50926,11 @@
 1	a bare codex key, which LazyCodex ignores, is neither read nor written
 1	a double BOM is invalid and the original file is left byte for byte
 1	a file with comments is reported and left byte for byte
+1	a key written twice is invalid and left byte for byte
 1	a missing file is reported absent and not created
+7	a save changes only its own values in a file with %s
 1	a single BOM is accepted and retained when writing
+1	an entry that loses its last key goes, unless a comment stands in it
 1	an explicit null [codex], agents, or role entry is invalid and left byte for byte
 1	an omitted model changes only reasoning and never adds a model
 1	an omitted model with nothing to set creates no entry and no [codex] block
@@ -58446,6 +58466,8 @@
 1	a request for the state it already has works, and a real change is refused
 1	the Children's Aside default follows the file, never a policy only this server remembers
 1	what does not touch the config still works
+# requests to this machine ignore an inherited HTTP proxy
+14	%s
 # required tool contract
 1	a forced video_read selector is a mandatory tool choice
 1	tool_choice required stays enforced beside video_read and either video call satisfies it
