@@ -3869,6 +3869,7 @@
 1	a newer OAuth format is unavailable even to explicit login and buffer observation
 1	a newer authenticated refusal blocks older HTTP and WebSocket attempts before dispatch
 1	a newer client's opaque active selection survives unrelated writes until an explicit switch
+1	a newer desktop bundle keeps opted-in Persistent when the configured CLI predates it
 1	a newer pool format blocks refresh, deletion and login recovery even when truncated
 1	a newer refusal replaces the earned backoff and is read on the next sweep
 1	a newer roster omitting the requested model does not suppress valid model-denial recovery
