@@ -13,6 +13,14 @@ Es distinto de los [subagentes](/es/reference/configuration/agents/), que el mod
 
 ## Clientes externos y contexto completo
 
+`ocx advisor mcp` admite `initialize` con MCP `2024-10-07`, `2024-11-05`, `2025-03-26`, `2025-06-18` y `2025-11-25`, y `server/discover` con MCP `2026-07-28`. El descubrimiento y el listado de herramientas no inician ninguna consulta.
+La aplicación cliente decide si reutiliza un proceso entre chats. La compatibilidad con el protocolo por sí sola no garantiza la reutilización ni un proceso independiente para cada proyecto o cuenta.
+Al cerrarse, el proceso deja de esperar las respuestas a las llamadas MCP y da hasta un segundo para entregar los últimos mensajes.
+Si se agota ese plazo, el comando devuelve el código 1 o conserva el código de error anterior.
+Sigue leyendo la salida hasta que se cierre el proceso. Si recibiste un `consultationId`, consulta el estado con ese mismo identificador.
+Si se perdió la respuesta antes de recibirlo, ni la CLI ni MCP pueden recuperarlo a partir del identificador de la tarea o la actividad.
+No vuelvas a enviar la pregunta automáticamente. El proveedor puede completar la consulta original después del cierre y una nueva solicitud puede volver a consumir parte del presupuesto.
+
 `autoMountMcp` está desactivado por defecto. Actívalo con `ocx advisor set --auto-mount-mcp on` para seguir rutas compatibles, o elige clientes con `--mcp-clients <ids>`. `auto` borra la lista explícita y `none` no selecciona clientes. Los clientes externos pueden usar `consult_advisor` mediante `ocx advisor mcp`, o `ocx advisor consult --question "..."` y consultar el resultado con `ocx advisor consult --consultation-id <id>`. Se exige consentimiento vigente.
 
 El servidor MCP independiente resuelve un `OPENCODEX_HOME` relativo a partir de su directorio de inicio. Si la preparación de Advisor agota el tiempo antes de enviar una pregunta nueva, la herramienta indica que no se envió ninguna solicitud y puedes reintentarlo. Para una consulta existente, repite la consulta del resultado con el mismo ID de consulta.

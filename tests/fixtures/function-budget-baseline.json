@@ -612,7 +612,7 @@
   "src/server/responses/sidecar-execution.ts::executeResponsesSidecars": {"lines":772,"branches":196},
   "src/server/responses/sidecar-execution.ts::executeResponsesSidecars/rotateSidecarProviderOn429": {"lines":202,"branches":103},
   "src/server/responses/terminal-guard.ts::guardTerminalEventStream": {"lines":122,"branches":73},
-  "src/server/responses/ws-upstream.ts::codexWsUpstreamFetch": {"lines":125,"branches":73},
+  "src/server/responses/ws-upstream.ts::codexWsUpstreamFetch": {"lines":125,"branches":72},
   "src/server/runtime-discovery.ts::discoverRuntimeCapabilities": {"lines":42,"branches":44},
   "src/server/search.ts::handleSearch": {"lines":210,"branches":91},
   "src/server/system-env.ts::injectSystemEnv": {"lines":123,"branches":54},
