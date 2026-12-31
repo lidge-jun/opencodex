@@ -8,6 +8,7 @@ import { Notice, Switch } from "../../ui";
 import type { AdvisorDto } from "../Advisor";
 import type { AdvisorMcpClientStatusDto } from "../advisor/AdvisorClientMcpPanel";
 import ClientMark from "../../components/ClientMark";
+import { FILE_LABEL_KEY } from "./overview-clients";
 import { markFor } from "../../components/integration-marks";
 import IntegrationStateBadge from "./IntegrationStateBadge";
 import ConsequenceDialog, { type ConsequenceCopy } from "./ConsequenceDialog";
@@ -96,37 +97,6 @@ const SEMANTICS_KEY: Record<FileIntegrationClientId, TKey> = {
   "github-copilot-app": "integrations.semantics.githubCopilotApp",
   "github-copilot": "integrations.semantics.githubCopilot",
   "gemini-cli": "integrations.semantics.geminiCli",
-};
-
-const TAB_LABEL_KEY: Record<FileIntegrationClientId, TKey> = {
-  opencode: "integrations.tab.opencode",
-  pi: "integrations.tab.pi",
-  "gentle-shell": "integrations.tab.gentleShell",
-  omp: "integrations.tab.omp",
-  hermes: "integrations.tab.hermes",
-  openclaw: "integrations.tab.openclaw",
-  kimi: "integrations.tab.kimi",
-  gajae: "integrations.tab.gajae",
-  dsh: "integrations.tab.dsh",
-  "dsh-tui": "integrations.tab.dshTui",
-  mcode: "integrations.tab.mcode",
-  zcode: "integrations.tab.zcode",
-  commandcode: "integrations.tab.commandcode",
-  prime: "integrations.tab.prime",
-  aside: "integrations.tab.aside",
-  raycast: "integrations.tab.raycast",
-  omo: "integrations.tab.omo",
-  cline: "integrations.tab.cline",
-  kilo: "integrations.tab.kilo",
-  droid: "integrations.tab.droid",
-  qoder: "integrations.tab.qoder",
-  "qoder-cn": "integrations.tab.qoderCn",
-  "workbuddy": "integrations.tab.workbuddy",
-  "workbuddy-ai": "integrations.tab.workbuddyAi",
-  t3code: "integrations.tab.t3code",
-  "github-copilot-app": "integrations.tab.githubCopilotApp",
-  "github-copilot": "integrations.tab.githubCopilot",
-  "gemini-cli": "integrations.tab.geminiCli",
 };
 
 type FileIntegrationPageProps = {
@@ -430,8 +400,8 @@ function FileIntegrationControls({
   return (
     <section className="integration-client-page">
       <div className="integration-client-head">
-        <ClientMark src={markFor(client)} label={t(TAB_LABEL_KEY[client])} size={24} />
-        <h3>{profileLabel ?? t(TAB_LABEL_KEY[client])}</h3>
+        <ClientMark src={markFor(client)} label={t(FILE_LABEL_KEY[client])} size={24} />
+        <h3>{profileLabel ?? t(FILE_LABEL_KEY[client])}</h3>
         <IntegrationStateBadge
           state={unifiedState}
           installed={status.installed}

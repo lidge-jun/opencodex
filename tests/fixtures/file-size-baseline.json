@@ -47,7 +47,7 @@
     "gui/src/pages/Sessions.tsx": 633,
     "gui/src/pages/codex-set-prompt.tsx": 726,
     "gui/src/pages/dashboard-overview-sections.tsx": 571,
-    "gui/src/pages/integrations/FileIntegrationPage.tsx": 564,
+    "gui/src/pages/integrations/FileIntegrationPage.tsx": 537,
     "gui/src/pages/integrations/IntegrationsOverview.tsx": 889,
     "gui/src/pages/use-dashboard-data.ts": 873,
     "gui/src/styles-apikeys-workspace.css": 1191,
