@@ -632,7 +632,9 @@ otherwise:
   child environment omits proxy variables), and the **Compatibility Lab** pinned sender do not
   apply it.
 - Endpoints that do not route a model — image generation and edits, audio transcription, live and
-  realtime calls, and unqualified `/v1/alpha/search` — have no provider route to apply.
+  realtime calls, and unqualified `/v1/alpha/search` — have no provider route to apply. The one
+  exception is transcription with `gemini-transcribe-1`, which follows the Google provider whose
+  key it uses.
 
 A provider configured with a custom `fetch` executor is refused rather than silently sent by the
 executor's own route.

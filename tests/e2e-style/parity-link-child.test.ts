@@ -79,7 +79,7 @@ describe.skipIf(process.platform === "win32")("PH-13 link teardown", () => {
   const supervised = (stop: () => Promise<TeardownReport>, exited = Promise.resolve(report.exit), stderr = ""): IsolatedProcess =>
     ({ pid: 1, stdout: new Blob([]).stream(), stderr: new Blob([stderr]).stream(), exited, stop });
   /** The Child's own way to start a command is replaced, and it never talks to a Home. */
-  type Inside = { launch(): Promise<IsolatedProcess>; starters: IsolatedProcess[] };
+  type Inside = { launch(args: string[]): Promise<IsolatedProcess>; starters: IsolatedProcess[] };
   const child = (home: Partial<Home> = {}) => {
     const made = new Child(home as Home, repoPath("package.json"));
     made.link = { linkId: "link", apiKeyId: "id", key: "link-key" };
@@ -157,6 +157,37 @@ describe.skipIf(process.platform === "win32")("PH-13 link teardown", () => {
     inside.launch = async () => ({ ...supervised(stop, Promise.resolve({ code: 3, signal: null })), stderr });
     expect([await made.attach("box"), made.refusal]).toEqual([3, "attach refused"]);
     await made.end();
+  });
+
+  test("an attach that lost its port picks another one, at most twice, and no other refusal is tried again", async () => {
+    for (const [refusals, code, ports] of [[["child_port_busy", "child_external_provider_conflict"], 3, 2], [["child_port_busy", "child_port_busy", "child_port_busy", "unread"], 3, 3]] as const) {
+      const { made, inside } = child({ issue: async () => ({ linkId: "link", apiKeyId: "id", key: "link-key" }) });
+      const used: number[] = [], held: { stop(): void }[] = [];
+      inside.launch = async args => {
+        const flag = args.indexOf("--listen-port");
+        expect(flag).toBeGreaterThanOrEqual(0);
+        const port = Number(args[flag + 1]);
+        expect(port).toBe(made.port);
+        used.push(port);
+        // Keep a refused port occupied so the allocator cannot return it again.
+        try {
+          held.push(Bun.listen({ hostname: "127.0.0.1", port, socket: { data() {} } }));
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException)?.code !== "EADDRINUSE") throw error;
+        }
+        return supervised(async () => report, Promise.resolve({ code: 3, signal: null }), refusals[used.length - 1]);
+      };
+      try {
+        expect(await made.attach("box")).toBe(code);
+        expect(used).toHaveLength(ports);
+        expect(new Set(used).size).toBe(ports);
+        expect(made.port).toBe(used.at(-1)!);
+        expect(made.refusal).toBe(refusals.slice(0, ports).join(""));
+      } finally {
+        for (const listener of held) listener.stop();
+        await made.end();
+      }
+    }
   });
 
   test("a Home whose supervisor is lost still ends its upstream and removes its folder", async () => {

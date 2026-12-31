@@ -425,6 +425,35 @@ function attachAdapterObserversAndUpload(
   }
 }
 
+function bindAdapterReasoning(adapter: ProviderAdapter, logCtx: RequestLogContext): ProviderAdapter {
+  const record = (reasoningLog: AdapterRequest["reasoningLog"]) => recordAdapterReasoning(logCtx, { reasoningLog });
+  const fetchResponse = adapter.fetchResponse?.bind(adapter);
+  if (fetchResponse) {
+    adapter.fetchResponse = (request, ctx) => fetchResponse(request, request.reasoningLog ? { ...ctx, onReasoningLog: record } : ctx);
+  }
+  const run = adapter.runTurn?.bind(adapter);
+  if (!run) return adapter;
+  adapter.runTurn = (parsed, incoming, emit) => {
+    let pending: AdapterRequest["reasoningLog"];
+    const guarded = incoming.onGuardedDispatch;
+    const deferred = adapter.reportsPhysicalSends || guarded;
+    if (!deferred) record(undefined);
+    return run(parsed, {
+      ...incoming,
+      onReasoningLog(log) {
+        pending = log;
+        if (!deferred) record(log);
+      },
+      onPhysicalSend(send) {
+        incoming.onPhysicalSend?.(send);
+        if (adapter.reportsPhysicalSends) record(pending);
+      },
+      onGuardedDispatch: guarded && (() => { guarded(); record(pending); }),
+    }, emit);
+  };
+  return adapter;
+}
+
 export function createSelectionAdapterResolver(args: SelectionResolverArgs) {
   const { config, logCtx, admissionState, requestState, state, adapterBindings } = args;
   const { route, parsed } = requestState;
@@ -444,12 +473,12 @@ export function createSelectionAdapterResolver(args: SelectionResolverArgs) {
       const parseResponseServed = resolved.parseResponse.bind(resolved);
       resolved.parseResponse = (...parseArgs) => { bindServedModel(parseArgs[0]); return parseResponseServed(...parseArgs); };
     }
-    if (route.provider.authMode === "forward") return resolved;
+    if (route.provider.authMode === "forward") return bindAdapterReasoning(resolved, logCtx);
     const binding: DispatchBinding | undefined = route.provider.authMode === "oauth"
       ? state.oauthSelection && state.servingOAuthSnapshot ? { kind: "oauth", selection: { ...state.oauthSelection }, snapshot: state.servingOAuthSnapshot } : undefined
       : { kind: "api-key", provider: { ...route.provider } };
     if (binding) adapterBindings.set(resolved, binding);
     attachAdapterObserversAndUpload(args, rawRunTurns, resolved, provider, binding);
-    return resolved;
+    return bindAdapterReasoning(resolved, logCtx);
   };
 }

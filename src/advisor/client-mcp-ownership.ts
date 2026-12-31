@@ -2,6 +2,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { atomicWriteFile } from "../config/atomic-write";
 import { fingerprint, integrationsDir, readRecords, writeRecord, type OwnershipRecord } from "../integrations/ownership";
+import { editableText } from "../lib/editable-text";
 import { canonicalClientPath, CLIENT_SPECS } from "./client-mcp-specs";
 import type { AdvisorMcpClientId } from "./settings";
 
@@ -16,7 +17,7 @@ export function readJsonObject(path: string): { text: string | null; doc: JsonOb
   try {
     const stat = lstatSync(path);
     if (!stat.isFile() || stat.isSymbolicLink()) return { text: null, doc: null, parseError: true };
-    const text = readFileSync(path, "utf8");
+    const text = editableText(readFileSync(path), path);
     const parsed: unknown = JSON.parse(text);
     if (!isPlainObject(parsed)) return { text, doc: null, parseError: true };
     return { text, doc: parsed, parseError: false };

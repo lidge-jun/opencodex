@@ -2355,15 +2355,12 @@ describe("established-history external task input (#3807)", () => {
   function expectHistory(
     sent: Record<string, unknown>,
     tail: Array<Record<string, unknown>> = [],
-    withToolCatalog = true,
   ) {
     const messages = sent.messages as Array<Record<string, unknown>>;
-    // Ordinary non-OpenAI chat turns prepend catalog guidance; compaction removes
-    // context.tools before translation. Require that exact prefix, not arbitrary extras.
-    const prefix = withToolCatalog ? [{
+    const prefix = [{
       role: "system",
       content: expect.stringContaining("Valid tool names for this turn are exactly `read_value`."),
-    }] : [];
+    }];
     expect(messages).toHaveLength(prefix.length + wireHistory.length + tail.length);
     expect(messages).toMatchObject([...prefix, ...wireHistory, ...tail]);
     expect(messages.flatMap(message => message.tool_calls ?? [])).toEqual(wireHistory[1]!.tool_calls);
@@ -2455,8 +2452,9 @@ describe("established-history external task input (#3807)", () => {
       expect(captured).toHaveLength(1);
       expectHistory(captured[0]!, [
         { role: "user", content: expect.stringContaining("CONTEXT CHECKPOINT COMPACTION") },
-      ], false);
-      expect(captured[0]!.tools).toBeUndefined();
+      ]);
+      expect(captured[0]!.tools).toMatchObject([{ function: { name: "read_value" } }]);
+      expect(captured[0]!.tool_choice).toBe("none");
       expect(JSON.stringify(captured)).not.toContain("compaction_trigger");
       if (version === "v2 trigger") {
         expect(json.output.filter(item => item.type === "compaction")).toEqual([{

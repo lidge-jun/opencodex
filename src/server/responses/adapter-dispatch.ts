@@ -67,7 +67,7 @@ function createRebuildAndRefetch(
           });
         }
         return await dispatchRetryGenericAdapter(sendCtx, {
-          retryRequest, retryEstimate, recovery, replay, onDispatch, preserveFailureResponse, queuedScopeRefusal,
+          retryRequest, recovery, replay, onDispatch, preserveFailureResponse, queuedScopeRefusal,
           onReplacementAdmitted: () => { replacementAdmitted = true; }, chargeFastDowngradeWorkflowSend,
         });
       } finally {
@@ -389,7 +389,7 @@ export async function prepareAdapterExchange(
   try {
     upstreamResponse = transportState.activeAdapter.fetchResponse
       ? await dispatchAdapterFetchResponse(sendCtx, { request: builtInitialRequest, tokenEstimate: inputTokenEstimate, recovery: initialRecovery, replay: handoffReplay })
-      : await dispatchInitialGenericAdapter(sendCtx, { builtInitialRequest, inputTokenEstimate, handoffReplay, initialRecovery, autoPauseEnabled, imageRecovery });
+      : await dispatchInitialGenericAdapter(sendCtx, { builtInitialRequest, handoffReplay, initialRecovery, autoPauseEnabled, imageRecovery });
   } catch (err) {
     const mapped = mapAdapterNonBudgetError(sendCtx, err);
     if (mapped) return mapped;

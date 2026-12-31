@@ -35,7 +35,7 @@ type Attempt = {
 };
 
 function effort(a: Attempt, copy: Words) {
-  if (a.reasoningOmitted) return copy.missing;
+  if (a.reasoningOmitted || (a.effectiveEffort === "default" && a.reasoningWireField === undefined)) return copy.missing;
   if (a.sendCount === 1 && (a.reasoningWireField === "reasoning.effort" || a.reasoningWireField === "reasoning_effort")
     && level(a.effectiveEffort) && a.effectiveEffort === a.reasoningWireValue) {
     return title(a.effectiveEffort) + copy.sent;

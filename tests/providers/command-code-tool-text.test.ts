@@ -287,9 +287,10 @@ describe("Command Code MiMo tool-call text", () => {
       { name: "held chunks straddle native on clean finish", wire: [{ type: "tool-input-start", id: "a", toolName: "exec" }, { type: "text-start", id: "held" }, { type: "text-delta", id: "held", text: "<tool" }, native("c"), { type: "text-delta", id: "held", text: held.slice(5) }, { type: "text-end", id: "held" }, { type: "finish", rawFinishReason: "stop" }], expected: ["text:<tool", "tool:c", `text:${held.slice(5)}`, "done:stop"] },
       { name: "held chunks straddle native on length", wire: [{ type: "tool-input-start", id: "a", toolName: "exec" }, { type: "text-start", id: "held" }, { type: "text-delta", id: "held", text: "<tool" }, native("c"), { type: "text-delta", id: "held", text: held.slice(5) }, { type: "text-end", id: "held" }, { type: "finish", rawFinishReason: "length" }], expected: ["text:<tool", "tool:c", `text:${held.slice(5)}`, "done:length"] },
       { name: "held chunks straddle reasoning", wire: [{ type: "text-start", id: "held" }, { type: "text-delta", id: "held", text: "<tool" }, { type: "reasoning-delta", text: "thought" }, { type: "text-delta", id: "held", text: held.slice(5) }, { type: "finish", rawFinishReason: "stop" }], expected: ["text:<tool", "thinking:thought", `text:${held.slice(5)}`, "done:stop"] },
+      { name: "failed step before late native call", wire: [...text("held", held), { type: "finish-step", finishReason: "error", rawFinishReason: "stop" }, native("late")], expected: [`text:${held}`, "error"] },
       { name: "error finish", wire: [...text("held", held), { type: "finish", rawFinishReason: "error" }], expected: [`text:${held}`, "error"] },
       { name: "length finish", wire: [...text("held", held), { type: "finish", rawFinishReason: "length" }], expected: [`text:${held}`, "done:length"] },
-      { name: "EOF", wire: [...text("held", held)], expected: [`text:${held}`, "done:"] },
+      { name: "EOF", wire: [...text("held", held)], expected: [`text:${held}`, "error"] },
     ];
     for (const entry of cases) expect(sequence(await adapterEvents(entry.wire)), entry.name).toEqual(entry.expected);
   });

@@ -7,9 +7,9 @@ import {
   createSseTerminalOutputBoundary,
   createTerminalStatusTracker,
   SseAggregateLimitError,
-  type CodexSafetyBufferingFilterOptions,
   type SseInspector,
 } from "../relay";
+import type { CodexSafetyBufferingFilterOptions } from "../relay-passthrough-headers";
 import { SseFrameCountLimitError, SseFrameTooLargeError } from "../sse-frame-buffer";
 import {
   MAX_UPSTREAM_JSON_BODY_BYTES,

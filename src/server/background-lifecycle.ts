@@ -109,7 +109,9 @@ function setLivePolicyOwner(applyPolicy: PolicyApply | null): void {
 }
 
 /** Resolve the current process owner at delivery time so lease hand-over cannot retain an old port. */
-async function refreshConnectedClientsAfterCatalogChange(isCurrent: () => boolean) {
+async function refreshConnectedClientsAfterCatalogChange(
+  isCurrent: () => boolean, invalidated?: (ownerCurrent: () => boolean) => void,
+) {
   const captured = owners.findLast(owner => !owner.fanoutRevoked);
   if (!captured) return [];
   const current = () => isCurrent() && !captured.fanoutRevoked && owners.includes(captured);
@@ -123,7 +125,9 @@ async function refreshConnectedClientsAfterCatalogChange(isCurrent: () => boolea
   const runtime = readRuntimePort(process.pid);
   const config = loadConfig();
   if (!runtime || !current() || !localClientSyncAllowed(config)) return [];
-  return syncEnabledClientIntegrations(runtime.port, config, {}, { unattended: { isCurrent: current } });
+  const onConfigInvalidated = () => invalidated?.(() =>
+    current() && owners.findLast(owner => !owner.fanoutRevoked) === captured);
+  return syncEnabledClientIntegrations(runtime.port, config, {}, { unattended: { isCurrent: current, onConfigInvalidated } });
 }
 
 /** The opt-in compression of old usage rows. Its code loads only when there is something to do. */

@@ -1,17 +1,18 @@
 /** Explicit-key audio consumers. No management headers, model controls, or credential fallback. */
 import { signalWithTimeout } from "../lib/abort";
+import { TRANSCRIPTION_MODELS } from "../lib/transcription-models";
 import { CliUsageError, printData, takeFlag, takeOptionWithSyntax } from "./runtime-api";
 import {
   readBoundedDataJson, redactSelectedKey, withDataCommandSignals, withSelectedDataKey,
   type DataClientDeps, type SelectedDataTarget,
 } from "./access-data-client";
 import { AUDIO_BODY_MAX_BYTES, readAudioFile, audioTimeout, type AudioInputDeps } from "./access-audio-input";
+import { directIfLoopback } from "../lib/loopback-request";
 import { checkAudioLive, type AudioLiveDeps, type AudioLiveReport } from "./access-audio-live";
 
 const HTTP_TIMEOUT_MS = 130_000;
 const RESPONSE_MAX_BYTES = 2 * 1024 * 1024;
 const MODEL_MAX_BYTES = 16 * 1024;
-const TRANSCRIPTION_MODELS = new Set(["gpt-4o-transcribe", "gpt-4o-mini-transcribe", "whisper-1"]);
 const USAGE = "Usage: ocx access audio transcribe FILE --model ID --api-key-stdin [--json]\n       ocx access audio live-check --model ID --api-key-stdin [--json]";
 interface AccessAudioDeps extends DataClientDeps, AudioInputDeps, AudioLiveDeps {
   audioHttpTimeoutMs?: number;
@@ -48,7 +49,7 @@ async function transcribe(file: File, model: string, context: { target: Selected
   try {
     response = await (deps.fetchImpl ?? fetch)(new URL("/v1/audio/transcriptions", context.target.origin), {
       method: "POST", body: form, headers: { "x-opencodex-api-key": context.key },
-      credentials: "omit", redirect: "error", signal: deadline.signal,
+      ...directIfLoopback(context.target.origin), credentials: "omit", redirect: "error", signal: deadline.signal,
     });
     deadline.signal.throwIfAborted();
     if (!response.ok) throw new Error("Audio request refused");

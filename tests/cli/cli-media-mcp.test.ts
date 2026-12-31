@@ -48,14 +48,14 @@ function writeOriginGuard(home: string, port: number): string {
   return guard;
 }
 
-async function connectStdioClient(home: string, port: number, models: string[]): Promise<Client> {
+async function connectStdioClient(home: string, port: number, models: string[], env: Record<string, string> = {}): Promise<Client> {
   const guard = writeOriginGuard(home, port);
   const client = new Client({ name: "test-media", version: "1" });
   const modelArgs = models.flatMap(model => ["--model", model]);
   await client.connect(new StdioClientTransport({
     command: process.execPath,
     args: ["--preload", guard, repoPath("src/cli.ts"), "media", "mcp", ...modelArgs],
-    env: { HOME: home, OPENCODEX_HOME: home, CODEX_HOME: join(home, "codex") },
+    env: { HOME: home, OPENCODEX_HOME: home, CODEX_HOME: join(home, "codex"), ...env },
     stderr: "inherit",
   }));
   return client;
@@ -173,7 +173,8 @@ test("stdio media tools use one attested local relay POST, validate images, and 
     } };
     writeFileSync(configPath, JSON.stringify(config));
     writeRuntimeRecord(home, proxy.port, attestationSecret);
-    client = await connectStdioClient(home, proxy.port, ["demo", "second"]);
+    // A prompt for the local relay must not take the environment's HTTP proxy; nothing answers on this one.
+    client = await connectStdioClient(home, proxy.port, ["demo", "second"], { HTTP_PROXY: "http://127.0.0.1:9", http_proxy: "http://127.0.0.1:9" });
     expect((await client.listTools()).tools.map(t => t.name).sort()).toEqual(["generate_image", "list_media_models"]);
     expect((await client.callTool({ name: "list_media_models" })).content).toEqual([{ type: "text", text: '["demo","second"]' }]);
     const call = (extra = {}) => client!.callTool({ name: "generate_image", arguments: { model: "demo", prompt: "circle", ...extra } });
@@ -205,6 +206,111 @@ test("stdio media tools use one attested local relay POST, validate images, and 
     release.resolve();
     await client?.close();
     await proxy.stop(true);
+    removeTreeWithRetry(home);
+  }
+}, 15000);
+
+test("transcribe_audio needs no model from the caller and sends only files that start like audio, with a configured key", async () => {
+  const home = mkdtempSync(join(tmpdir(), "ocx-media-audio-"));
+  const attestationSecret = createLocalAttestationSecret();
+  const posts: Array<{ key: string | null; authorization: string | null; fields: Record<string, unknown> }> = [];
+  let proxyPort = 0;
+  const proxy = Bun.serve({
+    hostname: "127.0.0.1", port: 0,
+    async fetch(req) {
+      if (new URL(req.url).pathname === "/healthz") {
+        const challenge = req.headers.get(LOCAL_ATTESTATION_CHALLENGE_HEADER);
+        const proof = challenge && createLocalAttestationProof(attestationSecret, challenge, process.pid, proxyPort);
+        return Response.json({ service: "opencodex", status: "ok", pid: process.pid }, { headers: proof ? { [LOCAL_ATTESTATION_PROOF_HEADER]: proof } : {} });
+      }
+      const form = await req.formData();
+      posts.push({
+        key: req.headers.get("x-opencodex-api-key"), authorization: req.headers.get("authorization"),
+        fields: Object.fromEntries([...form].map(([name, value]) => [name, value instanceof File ? value.size : value])),
+      });
+      return posts.length === 2
+        ? Response.json({ error: { message: "requires an enabled Google Gemini API-key provider" } }, { status: 400 })
+        : Response.json({ text: "hello from the recording" });
+    },
+  });
+  proxyPort = proxy.port;
+  let leaks = 0;
+  const environmentProxy = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => { leaks++; return new Response(null, { status: 502 }); } });
+  let client: Client | undefined;
+  try {
+    const save = (apiKeys: unknown[]) => writeFileSync(join(home, "config.json"), JSON.stringify({
+      port: proxy.port, defaultProvider: "demo", apiKeys,
+      providers: { demo: { adapter: "openai-responses", baseUrl: "https://example.invalid/v1", authMode: "key" } },
+    }));
+    save([]);
+    writeRuntimeRecord(home, proxy.port, attestationSecret);
+    const audio = join(home, "meeting.wav");
+    const notes = join(home, "notes.wav");
+    writeFileSync(audio, Buffer.from("RIFF\0\0\0\0WAVEfmt ", "latin1"));
+    writeFileSync(notes, "private notes, not audio");
+    const memo = join(home, "memo.m4a");
+    const photo = join(home, "photo.m4a");
+    writeFileSync(memo, "\0\0\0\x20ftypM4A ");
+    writeFileSync(photo, "\0\0\0\x18ftypheic");
+    const env = {
+      OPENCODEX_API_AUTH_TOKEN: "token-the-proxy-does-not-know",
+      HTTP_PROXY: environmentProxy.url.origin, http_proxy: environmentProxy.url.origin, NO_PROXY: "", no_proxy: "",
+    };
+    client = await connectStdioClient(home, proxy.port, ["gemini-transcribe-1", "gpt-4o-transcribe", "whisper-1"], env);
+    expect((await client.listTools()).tools.map(tool => tool.name).sort()).toEqual(["list_media_models", "transcribe_audio"]);
+    expect(client.getInstructions()).toContain("transcribe_audio");
+    const call = async (args: Record<string, unknown>) => JSON.stringify(await client!.callTool({ name: "transcribe_audio", arguments: args }));
+
+    expect(await call({ path: audio })).toContain("ocx access key create");
+    save([{ id: "media", name: "media", key: "ocx_data_media_test_client", createdAt: "2026-12-31T00:00:00Z" }]);
+    expect(await call({ path: "meeting.wav" })).toContain("absolute path");
+    const unsupported = "not a supported audio format. Nothing was sent";
+    for (const path of [notes, photo]) expect(await call({ path })).toContain(unsupported);
+    expect(await call({ path: join(home, "missing.wav") })).toContain("Nothing was sent");
+    expect(await call({ path: audio, model: "gpt-4o-transcribe", keywords: ["AC-42"] })).toContain("does not take keywords");
+    const aac = Buffer.from("fff15040017ffc01182007", "hex");
+    const id3 = Buffer.from("ID3\x04\0\0\0\0\0\0", "latin1");
+    const aiff = Buffer.from("Rk9STQAAADBBSUZGQ09NTQAAABIAAQAAAAEAEEAOrEQAAAAAAABTU05EAAAACgAAAAAAAAAAAAA=", "base64");
+    const geminiOnly = [aac, Buffer.concat([id3, aac]), aiff];
+    const clip = join(home, "clip.wav");
+    const refusals = [];
+    for (const bytes of geminiOnly) {
+      writeFileSync(clip, bytes);
+      refusals.push(await call({ path: clip, model: "whisper-1" }));
+    }
+    expect(posts.length).toBe(0);
+    for (const result of refusals) expect(result).toContain(unsupported);
+
+    expect(await call({ path: audio, language: "ko", keywords: ["AC-42"] })).toContain("hello from the recording");
+    expect(posts).toEqual([{
+      key: "ocx_data_media_test_client", authorization: null,
+      fields: { file: 16, model: "gemini-transcribe-1", "languages[]": "ko", "keywords[]": "AC-42" },
+    }]);
+    const refused = await call({ path: memo, model: "gpt-4o-transcribe", language: "ko" });
+    expect(refused).toContain("HTTP 400. requires an enabled Google Gemini");
+    expect(posts[1]!.fields).toEqual({ file: 12, model: "gpt-4o-transcribe", language: "ko" });
+    await client.close();
+    client = await connectStdioClient(home, proxy.port, ["whisper-1", "gemini-transcribe-1", "gpt-transcribe"], env);
+    for (const bytes of geminiOnly) {
+      writeFileSync(clip, bytes);
+      const sent = posts.length;
+      expect(await call({ path: clip })).toContain(unsupported);
+      expect(await call({ path: clip, model: "gpt-transcribe" })).toContain(unsupported);
+      expect(posts).toHaveLength(sent);
+      expect(await call({ path: clip, model: "gemini-transcribe-1" })).toContain("hello from the recording");
+    }
+    const mp3 = Buffer.concat([id3, Buffer.from([0xff, 0xfb, 0x10, 0xc4]), Buffer.alloc(100)]);
+    writeFileSync(clip, mp3);
+    expect(await call({ path: clip })).toContain("hello from the recording");
+    expect(posts.slice(2).map(post => post.fields)).toEqual([
+      ...geminiOnly.map(bytes => ({ file: bytes.length, model: "gemini-transcribe-1" })),
+      { file: mp3.length, model: "whisper-1" },
+    ]);
+    expect(leaks).toBe(0);
+  } finally {
+    await client?.close();
+    await proxy.stop(true);
+    await environmentProxy.stop(true);
     removeTreeWithRetry(home);
   }
 }, 15000);

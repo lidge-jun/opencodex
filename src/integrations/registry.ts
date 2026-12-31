@@ -18,7 +18,8 @@ import type { OwnershipRecord } from "./ownership";
 import type { IntegrationIO } from "./config-io";
 import type { TargetFormat } from "./serialize";
 import { dirname, join } from "node:path";
-import { ClientPathError } from "../clients/client-path";
+import { ClientPathError, piAgentDir } from "../clients/client-path";
+import { hermesConfigPath, hermesHomeDir, ompAgentDir, ompModelsConfigPath, piConfigPath } from "../clients/config-export-paths";
 import {
   buildDroidContribution,
   qoderConfigPath,
@@ -39,21 +40,15 @@ import {
   dshHomeDir,
   gajaeConfigPath,
   gajaeHomeDir,
-  hermesConfigPath,
-  hermesHomeDir,
   kimiConfigPath,
   kimiHomeDir,
   mcodeConfigPath,
   mcodeHomeDir,
   omoAgentDir,
   omoConfigPath,
-  ompAgentDir,
-  ompModelsConfigPath,
   opencodeGlobalConfigPath,
   openclawConfigPath,
   openclawHomeDir,
-  piAgentDir,
-  piConfigPath,
   primeAgentDir,
   primeConfigPath,
   raycastAiDir,
