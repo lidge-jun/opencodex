@@ -356,7 +356,9 @@ function splitGitSections(lines: readonly string[], edits: readonly boolean[]): 
       if (section.body.length || section.headers.has(header) || / "[^"]*\\/.test(line)) return undefined;
       if (header === "---" && section.headers.has("+++")) return undefined;
       section.headers.set(header, line);
-    } else if ((line !== "---" || edits[index]) && isHunkBodyLine(line) && (line || inBody)) {
+    } else if ((line !== "---" || edits[index]) && isHunkBodyLine(line) && (line || inBody)
+      // Text before the first file, such as a commit message, is not part of the diff.
+      && (section.headers.size || edits[index] || line.startsWith("@@"))) {
       section.body.push(rewriteHunkHeader(line));
     }
   }

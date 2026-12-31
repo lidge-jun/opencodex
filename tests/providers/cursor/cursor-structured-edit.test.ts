@@ -735,7 +735,7 @@ describe("translateStructuredEditCall", () => {
     const modes = "old mode 100644\nnew mode 100755\n", other = "--- a/g\n+++ b/g\n" + edit;
     for (const patch of [
       diff + git + "\ndiff --git a/x.bin b/x.bin\nBinary files a/x.bin and b/x.bin differ",
-      plain + "\n" + git, "--- /dev/null\n+++ b/c.txt\n" + add + "\n" + plain,
+      plain + "\n" + git, edit + "\n" + diff + git, "--- /dev/null\n+++ b/c.txt\n" + add + "\n" + plain,
       diff + git + "\ndiff --git b.txt b.txt\n" + plain, diff + names + plain,
       git + "\n" + removed, diff + git + "\n" + removed, diff + modes + removed,
       diff + "--- /dev/null\n+++ a.txt\n" + add, diff + "new file mode 100644\n+++ a.txt\n+z",
@@ -751,6 +751,7 @@ describe("translateStructuredEditCall", () => {
       diff + other, diff + "--- a/g\n" + deletion, diff + "--- /dev/null\n+++ b/g\n" + add,
       diff + "rename from a.txt\nrename to g\n" + git, diff + "--- /dev/null\n" + deletion,
     ]) expect(sanitizeCodexApplyPatch(patch)).toBe(patch);
+    expect(sanitizeCodexApplyPatch("- Fix typo\n+ Add note\n\n" + diff + git)).toBe("*** Begin Patch\n*** Update File: a.txt\n@@\n-old\n+new\n*** End Patch");
     expect(sanitizeCodexApplyPatch(diff + git + "\n--- a/b.txt\n" + deletion)).toBe("*** Begin Patch\n*** Update File: a.txt\n@@\n-old\n+new\n*** Delete File: b.txt\n*** End Patch");
     expect(sanitizeCodexApplyPatch(diff + modes + "diff --git a/b.txt b/b.txt\ndeleted file mode 100644\nindex e69de29..0000000"))
       .toBe("*** Begin Patch\n*** Delete File: b.txt\n*** End Patch");
