@@ -6,6 +6,7 @@ import type { TFn } from "../src/i18n/translation-context";
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Window } from "happy-dom";
+import { installDom } from "./helpers/dom-harness";
 import { LanguageProvider } from "../src/i18n/provider";
 import ProviderAuthPanel from "../src/components/provider-workspace/ProviderAuthPanel";
 import ProviderCurrentQuota from "../src/components/provider-workspace/ProviderCurrentQuota";
@@ -15,24 +16,35 @@ import type { OAuthAccountRow, AccountQuotaReading, ProviderAuthHandlers } from 
 const handlers = { onLogin() {}, onLogout() {}, onSwitchAccount() {}, onReauth() {}, onRemoveAccount() {}, onEditAlias() {} } as unknown as ProviderAuthHandlers;
 
 for (const provider of ["anthropic", "anthropic2"]) {
-  for (const [plan, label] of [["pro", "Pro"], ["max_5x", "Max 5x"], ["claude_max_20x", "Ultra"], ["ultra", "Ultra"], ["claude_future_42x", "claude_future_42x"]]) {
-    test(`${provider} account shows ${label} and keeps identity out of rendered text`, () => {
+  for (const [plan, label] of [["pro", "Pro 1x"], ["max_5x", "Max 5x"], ["claude_max_20x", "Ultra"],
+    ["ultra", "Ultra"], ["claude_future_42x", "claude_future_42x"], ["default_claude_ai", en["acctTable.unknownPlan"]]] as const) {
+    test(`${provider} account shows ${label} and keeps identity out of rendered text`, async () => {
       const item = { name: provider, adapter: "anthropic", baseUrl: "https://api.anthropic.com", authMode: "oauth",
         ...(provider === "anthropic2" ? { anthropicOAuthInstance: "anthropic2" } : {}) } as WorkspaceItem;
+      const quota = { weeklyPercent: 37, updatedAt: Date.now(),
+        ...(plan === "pro" ? { fiveHourPercent: 18 } : {}),
+        ...(plan === "max_5x" ? { displayWindows: [{ label: "5h", percent: 18 },
+          { label: "Fable", scope: "model" as const, percent: 71, weeklyAllowancePercent: 50 }] } : {}) };
       const accounts: OAuthAccountRow[] = [{ id: "synthetic-private-account", email: "private@example.test", active: true,
-        plan, quotaMode: "probe", quota: { ...(plan === "pro" || plan === "max_5x" ? { fiveHourPercent: 18 } : {}), weeklyPercent: 37, updatedAt: Date.now() } }];
-      const markup = renderToStaticMarkup(<LanguageProvider><ProviderAuthPanel item={item} apiBase="" authHandlers={handlers} accounts={accounts} oauth={{ loggedIn: true }} /></LanguageProvider>);
-      expect(markup).toContain(`>${label}</span>`);
-      expect(markup).not.toContain("private@example.test");
-      expect(markup).not.toContain("synthetic-private-account");
-      expect(markup).toContain("63% left");
-      if (plan === "pro" || plan === "max_5x") {
-        expect(markup).toContain(`class="aqt-bar-label">${en["acctTable.fiveHour"]}</span>`);
-        expect(markup).toContain("82% left");
-      } else {
-        expect(markup).not.toContain(`class="aqt-bar-label">${en["acctTable.fiveHour"]}</span>`);
-        expect(markup).not.toContain("82% left");
-      }
+        plan, quotaMode: "probe", quota }];
+      const dom = installDom({ lang: "en", fetch: (async () => Response.json({})) as typeof fetch });
+      try {
+        const { container } = await dom.mount(<LanguageProvider><ProviderAuthPanel item={item} apiBase=""
+          authHandlers={handlers} accounts={accounts} oauth={{ loggedIn: true }} /></LanguageProvider>);
+        const table = container.querySelector("table")!;
+        expect(table.textContent).toContain(label);
+        expect(table.textContent).not.toContain("default_claude_ai");
+        expect(table.textContent).not.toContain("private@example.test");
+        expect(table.textContent).not.toContain("synthetic-private-account");
+        const bars = [...table.querySelectorAll('[role="progressbar"]')];
+        expect(bars.map(bar => [bar.getAttribute("aria-label"), bar.getAttribute("aria-valuetext")])).toEqual([
+          ...(["pro", "max_5x"].includes(plan) ? [[en["quota.fiveHourLimit"], "82% left"]] : []),
+          [en["quota.weeklyLimit"], "63% left"],
+          ...(plan === "max_5x" ? [["Fable", "29% left"]] : []),
+        ]);
+        expect(bars.every(bar => bar.closest("td") === bars[0]!.closest("td"))).toBe(true);
+        expect(table.textContent?.includes(en["quota.notInEffect"])).toBe(plan === "max_5x");
+      } finally { await dom.teardown(); }
     });
   }
 }

@@ -126,8 +126,12 @@ model-specific limit, such as Fable while the shared week is the binding limit, 
 the account's quota bars tagged "Not in effect now". A Fable bar also shows the share Anthropic
 reports, for example "Up to 50% of your weekly limit". A plan whose usage has no Fable row shows
 no Fable bar.
-The dashboard shows Pro, Max 5x, or Ultra beside Claude account quotas, using subscription
-metadata from the authenticated profile. Both `ultra` and `claude_max_20x` display as Ultra
+
+On the Accounts tab, each Claude account shows its five-hour, weekly and model limits together.
+All bars use the same width. Each percentage shows the share left of that particular limit.
+The dashboard uses the authenticated profile to label plans such as Pro 1x, Max 5x and Ultra.
+When the rate-limit tier is `default_claude_ai`, the organization type identifies the plan.
+If neither identifies a plan, the dashboard shows **Unknown plan**. Both `ultra` and `claude_max_20x` display as Ultra
 (the existing `ultra` and `max_20x` tier aliases are retained). Unfamiliar validated tiers retain their original name without
 failing the usage read. Claude account rows prefer your alias, then a masked email, and
 fall back to a numbered label when no safe identity is available. The provider Overview shows the
