@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, jest, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -132,11 +132,11 @@ describe("POST /api/client-integrations/pi/sync", () => {
     removeTreeWithRetry(root);
   });
 
-  async function api(pathname: string, method: string, body?: string) {
+  async function api(pathname: string, method: string, body?: string, onConverge?: () => void) {
     const url = new URL(`http://127.0.0.1:10100${pathname}`);
     const response = await handleManagementAPI(new Request(url, {
       method, headers: { Host: url.host, "content-type": "application/json" }, ...(body === undefined ? {} : { body }),
-    }), url, config, { createManagementConvergeCodex: catalogConvergenceFactory() });
+    }), url, config, { createManagementConvergeCodex: catalogConvergenceFactory(onConverge) });
     if (!response) throw new Error("route missing");
     return response;
   }
@@ -197,6 +197,19 @@ describe("POST /api/client-integrations/pi/sync", () => {
     const written = (JSON.parse(readFileSync(piFile(), "utf8")) as PiGeneratedConfig).providers.opencodex!.models;
     expect(written.find(model => model.id === "fixture/one")?.contextWindow).toBe(150_000);
     expect(deliveries).toBe(1);
+    expect(store.listOperations("pi").map(row => row.kind)).toEqual(["refresh", "apply"]);
+
+    jest.useFakeTimers();
+    try {
+      const body = JSON.stringify({ provider: "fixture", modelId: "one", contextWindow: 175_000 });
+      const saved = await api("/api/model-settings", "PUT", body, () => {
+        setCatalogAutoRefreshClientFanout(null);
+        setCatalogAutoRefreshClientFanout(async () => { deliveries++; return []; });
+      });
+      expect(saved.status).toBe(200);
+      jest.advanceTimersByTime(1_000);
+      expect(deliveries).toBe(1);
+    } finally { jest.useRealTimers(); }
   });
 
   test.each([

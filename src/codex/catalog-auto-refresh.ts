@@ -53,9 +53,9 @@ let inFlight = false;
 
 export type CatalogChangedClientFanout =
   (isCurrent: () => boolean) => Promise<ReadonlyArray<{ readonly ok: boolean }>>;
-let clientFanout: CatalogChangedClientFanout | null = null;
+let clientFanout: { deliver: CatalogChangedClientFanout; revision: number } | null = null;
 export function setCatalogAutoRefreshClientFanout(fanout: CatalogChangedClientFanout | null): void {
-  clientFanout = fanout;
+  clientFanout = fanout && { deliver: fanout, revision: 0 };
   if (savedChangeTimer) clearTimeout(savedChangeTimer);
   savedChangeTimer = null;
 }
@@ -65,7 +65,7 @@ let savedChangeTimer: ReturnType<typeof setTimeout> | null = null;
 
 /** Bring connected clients up to date. Never rejects. */
 async function deliverToClients(current: () => boolean): Promise<void> {
-  const fanout = clientFanout;
+  const fanout = clientFanout?.deliver;
   if (!fanout) return;
   try {
     const failed = (await fanout(current)).filter(result => !result.ok).length;
@@ -76,20 +76,21 @@ async function deliverToClients(current: () => boolean): Promise<void> {
   }
 }
 
-/**
- * Refresh connected clients after a saved change: the save already updated the Codex catalog, so the
- * next tick sees no change and skips them. Not bound to the timer above, which a user can turn off.
- */
-export function requestClientRefreshAfterSave(): void {
-  const fanout = clientFanout;
-  if (fanout === null) return;
-  if (savedChangeTimer) clearTimeout(savedChangeTimer);
-  savedChangeTimer = setTimeout(() => {
-    savedChangeTimer = null;
-    void deliverToClients(() => clientFanout === fanout);
-  }, SAVED_CHANGE_DELAY_MS);
-  savedChangeTimer.unref?.();
+/** A save can finish after the next server registers the same delivery function. */
+export function captureClientRefreshAfterSave(): () => void {
+  const owner = clientFanout;
+  return () => {
+    if (!owner || clientFanout !== owner) return;
+    const revision = ++owner.revision;
+    if (savedChangeTimer) clearTimeout(savedChangeTimer);
+    savedChangeTimer = setTimeout(() => {
+      savedChangeTimer = null;
+      void deliverToClients(() => clientFanout === owner && owner.revision === revision);
+    }, SAVED_CHANGE_DELAY_MS);
+    savedChangeTimer.unref?.();
+  };
 }
+
 export type CatalogChangedLinkFanout = () => void;
 let linkFanout: CatalogChangedLinkFanout | null = null;
 export function setCatalogAutoRefreshLinkFanout(fanout: CatalogChangedLinkFanout | null): void {
