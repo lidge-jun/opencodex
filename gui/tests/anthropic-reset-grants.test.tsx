@@ -108,10 +108,10 @@ async function tick(): Promise<void> {
 
 let harnessController: ReturnType<typeof useAnthropicResetGrants> | undefined;
 
-function Harness() {
+function Harness({ accountIds = ["acct-1"] }: { accountIds?: string[] }) {
   const t = useT();
-  const controller = useAnthropicResetGrants({ apiBase: "", accountIds: ["acct-1"], enabled: true });
-  harnessController = controller;
+  const controller = useAnthropicResetGrants({ apiBase: "", accountIds, enabled: true });
+  useLayoutEffect(() => { harnessController = controller; }, [controller]);
   const [open, setOpen] = useState(false);
   return (
     <>
@@ -137,6 +137,32 @@ async function mount(): Promise<{ container: HTMLElement; root: Root }> {
   await tick();
   return { container, root };
 }
+
+test("a pause preserves other grant reads and a resume ignores the pre-pause response", async () => {
+  const ids: string[] = [];
+  const retained = Promise.withResolvers<void>();
+  const removed = Promise.withResolvers<Response>();
+  globalThis.fetch = (async input => {
+    const id = new URL(String(input), "http://localhost").searchParams.get("accountId")!;
+    ids.push(id);
+    if (id === "acct-1") await retained.promise;
+    else if (ids.filter(value => value === id).length === 1) return removed.promise;
+    return Response.json({ ...SNAPSHOT, accountId: id });
+  }) as typeof fetch;
+  const { root } = await mount();
+  const render = (accountIds: string[]) => act(async () => {
+    root.render(<LanguageProvider><Harness accountIds={accountIds} /></LanguageProvider>);
+  });
+  await render(["acct-1", "acct-2"]);
+  await render(["acct-1"]);
+  await act(async () => { retained.resolve(); });
+  expect(harnessController!.entries["acct-1"]?.status).toBe("ready");
+  await render(["acct-1", "acct-2"]);
+  await act(async () => { removed.resolve(new Response(null, { status: 502 })); });
+  expect(ids).toEqual(["acct-1", "acct-2", "acct-2"]);
+  expect(harnessController!.entries["acct-2"]?.status).toBe("ready");
+  await act(async () => { root.unmount(); });
+});
 
 async function click(container: HTMLElement, selector: string): Promise<void> {
   const target = container.querySelector(selector) as HTMLButtonElement | null;

@@ -645,6 +645,7 @@ export function useProviderAccountPools(deps: {
     const retryAffinityReset = mode === "retry";
     const guarded = !paused && mode === "ifHealthy";
     const capture = renderCapture;
+    const currentTarget = () => aliveRef.current && mountedRef.current && serverRef.current === serverIdentity && captureIsCurrent(capture);
     // Pausing a shared account also stops the owner row (the Kimi Chat row) from using it: say so first.
     const owner = sharedAccountsOwner(provider);
     if (owner && paused && !retryAffinityReset) {
@@ -653,7 +654,7 @@ export function useProviderAccountPools(deps: {
         confirmLabel: t("codexAuth.pause"),
         tone: "danger",
       });
-      if (!consented || !aliveRef.current || !mountedRef.current || serverRef.current !== serverIdentity || !captureIsCurrent(capture)) return;
+      if (!consented || !currentTarget()) return;
     }
     if (switchingAccountRef.current.has(provider) || pausingAccountRef.current.has(provider) || selectionMutationsRef.current.has(`oauth:${provider}`)) return;
     const target = { provider, accountId: account.id };
@@ -662,8 +663,7 @@ export function useProviderAccountPools(deps: {
     const key = invalidateSelectionReads(provider, "oauth");
     const mutation = Symbol();
     selectionMutationsRef.current.set(key, mutation);
-    const currentMutation = () => aliveRef.current && mountedRef.current && serverRef.current === serverIdentity
-      && captureIsCurrent(capture) && selectionMutationsRef.current.get(key) === mutation;
+    const currentMutation = () => currentTarget() && selectionMutationsRef.current.get(key) === mutation;
     const label = accountLabel(provider, account);
     const receipt = beginAffinityResetOperation(serverIdentity, provider);
     let result: { activeAccountId?: string | null; activeAccountChanged?: boolean;
@@ -694,9 +694,7 @@ export function useProviderAccountPools(deps: {
         ? { ...pending, paused } : pending);
       if (!currentMutation()) return;
       invalidateSelectionReads(provider, "oauth");
-      const selected = result.activeAccountId === undefined
-        ? accountSets[provider]?.activeAccountId ?? null
-        : result.activeAccountId;
+      const { activeAccountId: selected = accountSets[provider]?.activeAccountId ?? null } = result;
       if (!unchanged) setAccountSets(current => {
         const existing = current[provider];
         if (!existing) return current;
@@ -723,18 +721,20 @@ export function useProviderAccountPools(deps: {
       }
       if (pausingAccountRef.current.get(provider) === target) {
         pausingAccountRef.current.delete(provider);
-        if (aliveRef.current && mountedRef.current && serverRef.current === serverIdentity && captureIsCurrent(capture)) setPausingAccounts(current => { const next = { ...current }; delete next[provider]; return next; });
+        if (currentTarget()) setPausingAccounts(current => { const next = { ...current }; delete next[provider]; return next; });
       }
     }
-    // Report the receipt separately from any failure to refresh the roster.
-    if (!aliveRef.current || !mountedRef.current || serverRef.current !== serverIdentity || !captureIsCurrent(capture)) return;
+    // A selection event can supersede the follow-up read. Only the current read owns the error notice.
+    if (!currentTarget()) return;
     notify(guarded && result.unchanged ? t("accountsV2.unchanged", { name: label }) : t(paused ? "codexAuth.pauseSucceeded" : "codexAuth.resumeSucceeded", { email: label }), true);
     try {
-      const refreshed = await refreshAccountRosters({ provider, kind: "oauth" });
+      const pending = refreshAccountRosters({ provider, kind: "oauth" });
+      const generation = rosterGenerationRef.current[key];
+      const refreshed = await pending;
       if (result.activeAccountChanged) await Promise.all([fetchOauth(), fetchProviderQuotas(true)]);
-      if (!refreshed) notify(t("pws.accountsLoadFailed"), false);
+      if (!refreshed && currentTarget() && rosterGenerationRef.current[key] === generation) notify(t("pws.accountsLoadFailed"), false);
     } catch {
-      if (aliveRef.current && mountedRef.current) notify(t("pws.accountsLoadFailed"), false);
+      if (currentTarget()) notify(t("pws.accountsLoadFailed"), false);
     }
   };
 

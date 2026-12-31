@@ -1,5 +1,5 @@
 import type { AnthropicInstanceId } from "../../../src/providers/anthropic-instance-id";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { createBoundedFetch } from "../bounded-fetch";
 import { parseResetSessionPairing, type ResetSessionPairing } from "../reset-session-pairing";
 
@@ -177,7 +177,7 @@ export function useAnthropicResetGrants({ apiBase, provider = "anthropic", accou
     () => ({ namespace, entries: {} }),
   );
   const epoch = useRef(0);
-  const tokens = useRef(new Map<string, number>());
+  const tokens = useRef(new Map<string, symbol | null>());
   const gate = useRef<{ active: number; waiting: Array<() => void> }>({ active: 0, waiting: [] });
   const identity = accountIds.join("\u0000");
   useLayoutEffect(() => {
@@ -200,8 +200,8 @@ export function useAnthropicResetGrants({ apiBase, provider = "anthropic", accou
   }, [namespace]);
 
   const read = useCallback(async (accountId: string, rosterEpoch: number) => {
-    if (epoch.current !== rosterEpoch) return;
-    const token = (tokens.current.get(accountId) ?? 0) + 1;
+    if (epoch.current !== rosterEpoch || !tokens.current.has(accountId)) return;
+    const token = Symbol();
     tokens.current.set(accountId, token);
     const queue = gate.current;
     if (queue.active >= MAX_READS_IN_FLIGHT) {
@@ -233,14 +233,25 @@ export function useAnthropicResetGrants({ apiBase, provider = "anthropic", accou
     }
   }, [apiBase, provider, setEntry]);
 
-  useEffect(() => {
-    if (!enabled || identity === "") return;
-    const rosterEpoch = ++epoch.current;
+  useLayoutEffect(() => {
+    const eligible = new Set(enabled && identity ? identity.split("\u0000") : []);
+    for (const id of tokens.current.keys()) {
+      if (!eligible.has(id)) tokens.current.delete(id);
+    }
+    // Keep surviving reads. A resumed ID gets a new token even if its old response is still in flight.
+    for (const id of eligible) {
+      if (!tokens.current.has(id)) tokens.current.set(id, null);
+    }
+    const poolEpoch = epoch.current;
     void Promise.resolve().then(() => {
-      for (const accountId of identity.split("\u0000")) void read(accountId, rosterEpoch);
+      if (poolEpoch !== epoch.current) return;
+      for (const [id, token] of tokens.current) {
+        if (token !== null) continue;
+        setEntry(id, { status: "loading" });
+        void read(id, poolEpoch);
+      }
     });
-    return () => { epoch.current += 1; };
-  }, [enabled, identity, read]);
+  }, [enabled, identity, read, setEntry]);
 
   const refresh = useCallback(async (accountId: string, options: { keepSnapshot?: boolean } = {}) => {
     if (!options.keepSnapshot) setEntry(accountId, { status: "loading" });
