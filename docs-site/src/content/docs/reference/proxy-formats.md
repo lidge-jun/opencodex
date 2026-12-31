@@ -328,7 +328,7 @@ HEIC, AVIF and Canon raw photos are refused with HTTP 400 and not sent.
 `model=gemini-transcribe-1` uses the API key of an enabled Google Gemini provider that
 points at Google's own API, and that provider's `proxy` and `noProxy` settings; Vertex AI
 and Antigravity are not used. It takes WAV, MP3, M4A, FLAC, Ogg, WebM, AAC or AIFF,
-recognized from the file's content, and either `language` or `languages[]`. Put names and
+recognized from the start of the file, and either `language` or `languages[]`. Put names and
 terms in `keywords[]`; `prompt` is refused. If Gemini stops before the end of the
 transcript, the request fails with HTTP 502 instead of returning a partial text.
 

@@ -46,8 +46,9 @@ when an image model is allowed too. The models are those of
 [File transcription](/reference/proxy-formats/#file-transcription).
 
 That endpoint always asks for an OpenCodex API key. The tool uses the first active key in
-your local configuration; create one with `ocx access key create`. A file whose content is
-not a supported audio format is refused and not sent.
+your local configuration; create one with `ocx access key create`. A file that does not
+start like one of these audio formats is refused and not sent. Only the format marks at the
+start are checked, so a video in an MP4 or WebM container passes as audio.
 
 ### Charges
 

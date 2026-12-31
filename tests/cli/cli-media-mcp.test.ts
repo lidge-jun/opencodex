@@ -209,7 +209,7 @@ test("stdio media tools use one attested local relay POST, validate images, and 
   }
 }, 15000);
 
-test("transcribe_audio needs no model from the caller and sends only real audio with a configured key", async () => {
+test("transcribe_audio needs no model from the caller and sends only files that start like audio, with a configured key", async () => {
   const home = mkdtempSync(join(tmpdir(), "ocx-media-audio-"));
   const attestationSecret = createLocalAttestationSecret();
   const posts: Array<{ key: string | null; authorization: string | null; fields: Record<string, unknown> }> = [];

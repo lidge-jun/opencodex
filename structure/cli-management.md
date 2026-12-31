@@ -31,8 +31,8 @@ and the relay's opt-in `x-opencodex-strict-image-model` contract before any
 billable upstream call, and posts to `/v1/images/generations`. Provider
 credentials and routing stay with the image relay. An allowed transcription model
 (`src/lib/transcription-models.ts`) adds `transcribe_audio` from
-`src/cli/media-mcp-audio.ts`: it refuses bytes that are not audio, then posts one file to
-`/v1/audio/transcriptions` with a configured data-plane key, never a management one.
+`src/cli/media-mcp-audio.ts`: it refuses a file that does not start like a
+supported audio format, then posts one file to `/v1/audio/transcriptions` with a configured data-plane key, never a management one.
 Both tools share the config and ownership checks in `src/cli/media-mcp-target.ts`.
 
 ## CLI readiness diagnostics
