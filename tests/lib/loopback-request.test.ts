@@ -35,7 +35,13 @@ let origin: string;
 let live: liveness.LiveProxy;
 
 beforeAll(() => {
-  local = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: req => { received.push(new URL(req.url).pathname); return Response.json({}); } });
+  local = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: req => {
+    const { pathname } = new URL(req.url), keyed = req.headers.get("x-opencodex-api-key") === "fixture-key";
+    received.push(pathname + (keyed ? " with the selected key" : ""));
+    // The selected-key test sends its key only after a request without one was refused like this.
+    const refused = pathname === "/v1/chat/completions" && !keyed;
+    return refused ? Response.json({ error: { type: "authentication_error", code: "invalid_api_key", message: "opencodex API key required" } }, { status: 401 }) : Response.json({});
+  } });
   proxy = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: req => { proxied.push(req.url); return Response.json({}); } });
   origin = local.url.origin;
   live = { hostname: "127.0.0.1", port: local.port!, pid: process.pid, source: "runtime" };
@@ -73,9 +79,9 @@ const callers: Array<[name: string, path: string, run: () => Promise<unknown>]> 
   ["link generation", "/readyz", () => collectLinkConnectionGeneration({ ...live, role: "client" })],
   ["Claude Code state", "/api/claude-code", () => fetchClaudeCodeState({ port: live.port } as OcxConfig, live.port)],
   ["Claude model list", "/v1/models", () => fetchGatewayModels(live.port)],
-  ["Claude model list of a loopback target", "/v1/models", () => fetchGatewayModels({ baseUrl: origin, admissionToken: "fixture-key" })],
-  ["selected key test", "/v1/chat/completions", () => handleSelectedKeyTest(["fixture-model", "--api-key-stdin", "--json"], selectedKey())],
-  ["selected key transcription", "/v1/audio/transcriptions", async () => {
+  ["Claude model list of a loopback target", "/v1/models with the selected key", () => fetchGatewayModels({ baseUrl: origin, admissionToken: "fixture-key" })],
+  ["selected key test", "/v1/chat/completions with the selected key", () => handleSelectedKeyTest(["fixture-model", "--api-key-stdin", "--json"], selectedKey())],
+  ["selected key transcription", "/v1/audio/transcriptions with the selected key", async () => {
     const file = join(home, "note.wav");
     await Bun.write(file, "RIFF");
     return await handleAccessAudioCommand(["transcribe", file, "--model", "whisper-1", "--api-key-stdin"], selectedKey());
@@ -103,7 +109,7 @@ describe("requests to this machine ignore an inherited HTTP proxy", () => {
 });
 
 test("a remote Hub keeps the proxy of the environment", async () => {
-  for (const url of ["http://localhost:1", "http://127.0.0.1:1", "http://127.8.8.8:1", "http://[::1]:1"]) expect(directIfLoopback(url)).toEqual({ proxy: false });
+  for (const url of ["http://localhost:1", "https://localhost.:1", "http://127.0.0.1:1", "http://127.8.8.8:1", "http://[::1]:1"]) expect(directIfLoopback(url)).toEqual({ proxy: false });
   for (const url of ["https://hub.example.test", "http://127.0.0.1.example.test", "http://localhost.example.test", "http://100.64.0.1:1"]) expect(directIfLoopback(url)).toEqual({});
   let init: RequestInit | undefined;
   await fetchHubReady("https://hub.example.test", { fetchImpl: (async (_input, value) => { init = value; return Response.json({}); }) as typeof fetch }).catch(() => {});
