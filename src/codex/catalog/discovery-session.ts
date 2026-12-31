@@ -49,7 +49,7 @@ export function configuredProviderModelIds(prov: OcxProviderConfig): string[] {
 export function captureDiscoveryPublication(captured: CapturedProviderGather) {
   const { name, provider: prov, metadataConfigDir } = captured;
   // Capture before credential refresh. Newer accepted discoveries fence both result kinds.
-  const cacheGeneration = captureModelCacheGeneration(name);
+  const cacheGeneration = captureModelCacheGeneration(name, captured.discovery);
   const discoveryGeneration = captureModelDiscoveryGeneration();
   const anthropicSelection = isAnthropicOAuthInstance(name) && prov.authMode === "oauth" && mayResolveModelsOAuth(name, prov)
     ? captureOAuthAccountSelection(name) : null;

@@ -130,8 +130,9 @@ export function fetchProviderModelsWithAuth(
   ttlMs: number,
   contextCap: number | undefined,
   resolveAuth: ModelsAuthResolver,
+  publication?: ReturnType<typeof captureDiscoveryPublication>,
 ): Promise<ProviderModelsResult> {
-  const run = () => fetchProviderModelsUncached(captured, ttlMs, contextCap, resolveAuth);
+  const run = () => fetchProviderModelsUncached(captured, ttlMs, contextCap, resolveAuth, publication);
   if (captured.provider.authMode === "forward" || captured.provider.liveModels === false) return run();
   return withProviderDiscoveryInFlight(captured.name, run);
 }
@@ -141,15 +142,16 @@ async function fetchProviderModelsUncached(
   ttlMs: number,
   contextCap: number | undefined,
   resolveAuth: ModelsAuthResolver,
+  publication = captureDiscoveryPublication(captured),
 ): Promise<ProviderModelsResult> {
   const { name, provider: prov, metadataConfigDir } = captured;
   const azureMetadata = isAzureModelMetadataDestination(prov.baseUrl);
-  const publication = captureDiscoveryPublication(captured);
   const { observed, isCurrentCacheGeneration } = publication;
   if (prov.authMode === "forward") return observed([], "authoritative"); // ChatGPT backend has no /models
-  if (azureMetadata) await refreshAzureModelMetadata(prov.baseUrl, metadataConfigDir);
+  if (azureMetadata && isCurrentCacheGeneration()) await refreshAzureModelMetadata(prov.baseUrl, metadataConfigDir);
   const session = providerDiscoverySession(captured, ttlMs, contextCap, publication);
   const { configured } = session;
+  if (!isCurrentCacheGeneration()) return observed(configured, "degraded", false);
   // Static catalogs never need an OAuth refresh or an upstream model request. Clear any
   // discovery failure left by an older live configuration even when the account is logged out.
   // The local Mistral Vibe ACP adapter has no model listing at all: its URL is identity only.

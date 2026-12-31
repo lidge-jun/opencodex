@@ -250,11 +250,11 @@ The image/video loop bounds each hidden iteration before replay or fulfillment; 
 [media iteration retention](transports/inventory.md#media-iteration-retention).
 
 Live model discovery is bounded and registry-driven through `src/providers/model-discovery.ts`. Ordinary discovery applies the new-arrival policy before exposing its rows through the shared management fetcher, persisting matching inventory or projecting drifted reads; see the [catalog contract](catalog.md#shared-catalog). Only authoritative provider results advance the baseline, and manual choices survive subsequent refreshes.
-Custom providers keep the conventional `${baseUrl}/models` request, normalized by
-`providerModelsUrl` the same way `openaiChatCompletionsUrl` normalizes the send path: outer
-whitespace and trailing slashes are trimmed and an already-pasted `/models` is not doubled, so a
-`baseUrl` written with or without a trailing slash yields the identical discovery URL and an
-existing path prefix is preserved. Canonical presets may select a
+Custom providers default to `${baseUrl}/models`. `providerModelsUrl` trims outer whitespace and
+trailing slashes, preserves path prefixes and avoids doubling a pasted `/models`. For custom HTTP
+Chat, Responses and Anthropic providers, `modelDiscovery.profile: "codex-catalog"` adds the fixed
+discovery `client_version` to the normal URL. Only `models[]` supplies exact `slug` IDs and
+`context_window` for positive safe integer validation. Presets, including renamed destinations, keep their
 trusted URL/path/query, response envelope key, model identifier field, and declarative eligibility
 filter without persisting that policy into user config. NanoGPT requests `models?detailed=true` and excludes rows explicitly declaring `available: false`; rows without the field remain eligible. A response is rejected before caching when
 it exceeds 4 MiB, contains more than 2,000 raw rows, has a malformed declared list envelope, or

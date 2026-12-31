@@ -117,6 +117,16 @@ describe("remembered ids are only a last resort for decoding", () => {
     expect(routed(config({ baseUrl: "https://elsewhere.invalid/v1" }), ENCODED)).toBe(ENCODED);
     expect(routed(config({ baseUrl: "https://elsewhere.invalid/v1" }), "auto")).toBe("auto");
     expect(routed(config({ baseUrl: `${URL_A}/` }), ENCODED)).toBe(NEW_ID);
+    expect(routed(config({ modelDiscovery: { skipInvalidRows: false } }), ENCODED)).toBe(NEW_ID);
+    expect(routed(config({ modelDiscovery: { skipInvalidRows: true } }), ENCODED)).toBe(ENCODED);
+    const strict = config({ modelDiscovery: { profile: "codex-catalog" } });
+    const lenient = config({ modelDiscovery: { profile: "codex-catalog", skipInvalidRows: true } });
+    expect(routed(strict, ENCODED)).toBe(ENCODED);
+    rememberLiveModelIds(PROVIDER, liveRosterDestination(PROVIDER, lenient.providers[PROVIDER]!), [NEW_ID]);
+    restart();
+    expect(routed(lenient, ENCODED)).toBe(NEW_ID);
+    expect(routed(strict, ENCODED)).toBe(ENCODED);
+    expect(routed(config(), ENCODED)).toBe(ENCODED);
   });
 
   test("a sign-in provider uses them only for the account they came from", () => {
