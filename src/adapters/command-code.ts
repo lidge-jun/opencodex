@@ -18,7 +18,7 @@ import { buildNonOpenAIToolCatalogNudgeForTools } from "./tool-catalog-nudge";
 import { createAnthropicInputSchemaNormalizer } from "./anthropic-input-schema";
 import { parseDataUrl } from "./image";
 import { createAdapterPhysicalSend } from "./physical-send";
-import { SendBudgetExhaustedError } from "../lib/upstream-retry";
+import { hasExplicitClientReplayVeto, replayRefusalProviderErrorVerdict, SendBudgetExhaustedError, UPSTREAM_RESPONSE_REFUSED_CODE } from "../lib/upstream-retry";
 import {
   isVerifiedModelNotInPlanResponse,
   markVerifiedModelNotInPlanResponse,
@@ -357,20 +357,26 @@ function usage(value: unknown): OcxUsage | undefined {
   };
 }
 
-function eventError(value: unknown): string {
-  if (typeof value === "string" && value) return value;
-  if (value && typeof value === "object" && !Array.isArray(value)) {
-    const message = (value as Record<string, unknown>).message;
-    if (typeof message === "string" && message) return message;
-  }
-  return "Command Code stream error";
+function replayFields(response: Response, event?: Record<string, unknown>) {
+  const { refusalCode, explicitVeto } = replayRefusalProviderErrorVerdict(event);
+  const veto = explicitVeto || hasExplicitClientReplayVeto(response) || refusalCode === UPSTREAM_RESPONSE_REFUSED_CODE;
+  return { ...(refusalCode && { code: refusalCode }), ...(veto && { retryable: false }) };
 }
 
-// True when the upstream rejected a tool-result continuation because an assistant tool call had no
-// matching result (`Tool result is missing for tool call <id>`).
-function isMissingToolResultError(value: unknown): boolean {
-  const text = eventError(value).toLowerCase();
-  return text.includes("tool result is missing") || text.includes("tool_result is missing");
+function commandCodeStreamError(response: Response, event: Record<string, unknown>): AdapterEvent {
+  const error = event.error && typeof event.error === "object" ? event.error as Record<string, unknown> : undefined;
+  const detail = typeof event.error === "string" ? event.error : error?.message;
+  const message = typeof detail === "string" && detail ? detail : "Command Code stream error";
+  const missing = error?.code === "missing_tool_result" || /tool[ _]result is missing/i.test(message);
+  return {
+    type: "error", message, status: 502,
+    ...(missing && { errorType: "upstream_error", code: "missing_tool_result" }),
+    ...replayFields(response, event),
+  };
+}
+
+function finishReason(value: unknown): string | undefined {
+  return typeof value === "string" ? value.trim() || undefined : undefined;
 }
 
 function isToolCallFinishReason(reason: string | undefined): boolean {
@@ -402,7 +408,7 @@ async function* emitOrderedToolEvents(events: AdapterEvent[], budget: Translator
 }
 
 async function*ndjson(response: Response, budget: TranslatorBudget): AsyncGenerator<Record<string, unknown>> {
-  if (!response.body) throw new Error("Command Code response body missing");
+  if (!response.body) return;
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();
@@ -673,6 +679,8 @@ function supportedCommandCodeEffort(provider: OcxProviderConfig, modelId: string
   return (supported as readonly string[]).includes(wire) ? wire : undefined;
 }
 
+const TRUNCATED_STREAM_MESSAGE = "upstream stream ended without a terminal signal — possible truncation";
+
 export function createCommandCodeAdapter(provider: OcxProviderConfig): ProviderAdapter {
   const executor = (provider as OcxProviderConfig & { fetch?: typeof globalThis.fetch }).fetch ?? globalThis.fetch;
   // Only an OAuth row has sibling accounts for the rewritten 429 to rotate to.
@@ -773,7 +781,6 @@ export function createCommandCodeAdapter(provider: OcxProviderConfig): ProviderA
       }
     },
     async *parseStream(response: Response, budget: TranslatorBudget): AsyncGenerator<AdapterEvent> {
-      let sawFinish = false;
       const toolText = new CommandCodeToolTextFilter(budget, lastDeclaredTools);
       for await (const event of ndjson(response, budget)) {
         switch (event.type) {
@@ -813,28 +820,18 @@ export function createCommandCodeAdapter(provider: OcxProviderConfig): ProviderA
           }
           case "finish-step":
           case "finish": {
-            // Both events are terminal on the current wire; streams commonly carry both, so
-            // only the first one emits the done. finish-step carries `usage`; finish may carry
-            // `totalUsage` (current flows) or `usage`.
-            if (sawFinish) break;
-            sawFinish = true;
             const usageValue = event.totalUsage ?? event.usage;
-            let stopReason = typeof event.rawFinishReason === "string" ? event.rawFinishReason : typeof event.finishReason === "string" ? event.finishReason : undefined;
-            // The AI SDK's `error` finish reason means the generation failed upstream, not that it
-            // stopped.
-            if (stopReason === "error") {
+            const raw = finishReason(event.rawFinishReason);
+            const reason = finishReason(event.finishReason);
+            const failure = [raw, reason].find(value => value && /^(?:(?:network|connection|upstream)[-_\s]?)?error$/i.test(value));
+            // The SDK defaults to "other" if the provider never sent a finish reason.
+            if (failure || (!raw && reason === "other")) {
               yield* emitOrderedToolEvents(toolText.releaseAll(), budget);
-              // Keep the usage: a failed turn still consumed tokens, and dropping it makes the
-              // turn look free in accounting and reports zeros to the client.
-              yield {
-                type: "error",
-                message: "Command Code upstream ended the turn with finishReason \"error\"",
-                status: 502,
-                errorType: "upstream_error",
-                usage: usage(usageValue),
-              };
-              break;
+              const message = failure ? `Command Code upstream ended the turn with finishReason "${failure}"` : TRUNCATED_STREAM_MESSAGE;
+              yield { type: "error", message, status: 502, errorType: "upstream_error", usage: usage(usageValue), ...replayFields(response, event) };
+              return;
             }
+            let stopReason = raw ?? reason;
             const restored = (stopReason === "stop" || isToolCallFinishReason(stopReason)) && restoreMiMoTools
               ? toolText.finish() : { events: toolText.releaseAll(), salvaged: false };
             yield* emitOrderedToolEvents(restored.events, budget);
@@ -842,31 +839,19 @@ export function createCommandCodeAdapter(provider: OcxProviderConfig): ProviderA
             // finish reason says it stopped, because the call is what it meant to send.
             if (restored.salvaged && !isToolCallFinishReason(stopReason)) stopReason = "tool_calls";
             yield { type: "done", usage: usage(usageValue), stopReason };
-            break;
+            return;
           }
           case "error": {
             yield* emitOrderedToolEvents(toolText.releaseAll(), budget);
-            const message = eventError(event.error);
-            if (isMissingToolResultError(message)) {
-              // Provider-side tool-result validation: the request carried an assistant tool
-              // call the upstream refused to accept. This is not a network/stream stall; the
-              // proxy normally prevents it by pairing every call, so flag it distinctly.
-              yield { type: "error", message, status: 502, errorType: "upstream_error", code: "missing_tool_result" };
-            } else {
-              yield { type: "error", message, status: 502 };
-            }
-            break;
+            yield commandCodeStreamError(response, event);
+            return;
           }
           default:
             if (restoreMiMoTools) yield* emitOrderedToolEvents(toolText.boundary(), budget);
         }
       }
-      // A stream that ends without a finish event still needs a terminal done so the
-      // server does not wait on an adapter that silently stopped emitting.
-      if (!sawFinish) {
-        yield* emitOrderedToolEvents(toolText.releaseAll(), budget);
-        yield { type: "done", usage: undefined, stopReason: undefined };
-      }
+      yield* emitOrderedToolEvents(toolText.releaseAll(), budget);
+      yield { type: "error", message: TRUNCATED_STREAM_MESSAGE, ...replayFields(response) };
     },
     async parseResponse(response: Response, budget: TranslatorBudget): Promise<AdapterEvent[]> {
       const events: AdapterEvent[] = [];

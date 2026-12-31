@@ -227,12 +227,12 @@ invalid request). Unknown codes use `invalid_api_key` for 401, `model_not_found`
 are prototype-safe. Model identifiers are never extracted from error text. A provider annotation
 accepts only the configured provider id with the shared 1–64 character id grammar.
 
-Explicit client contracts take precedence over diagnostic-sentence matching. See
-[Replay Refusals](replay-refusals.md) for terminal projection and resend policy.
-An upstream incomplete event cannot select structural diagnostic wording by copying a sentence; only
-producer provenance selects the legacy message path. Fixed contracts cover context overflow, cyber policy, terminal refusals, replay refusal, translation
-buffer limits, inconsistent refusal representations, undeclared tools, unsatisfied required tools, structured-output schema refusal and non-conformance,
-transport failure and incomplete streams. Context overflow uses the fixed context-window sentence; cyber policy uses `CYBER_POLICY_FALLBACK_MESSAGE`. No contract interpolates upstream fields.
+Explicit client contracts take precedence over sentence matching. See [Replay Refusals](replay-refusals.md) for terminal projection and resend policy.
+Only producer provenance selects the legacy message path. Copying a diagnostic into an upstream incomplete event cannot select structural wording.
+Fixed contracts cover context overflow (the fixed context-window sentence), cyber policy (`CYBER_POLICY_FALLBACK_MESSAGE`), terminal and replay refusals, translation buffer limits,
+inconsistent refusal representations, undeclared or unsatisfied required tools, structured-output schema refusal and non-conformance, transport failure and incomplete streams. No contract interpolates upstream fields.
+Only generic translated Chat failures without a replay veto get retry wording or the fixed truncation diagnostic after HTTP 200. The presenter checks the source status, type and code plus
+the classified code because the collector can infer a generic 502 from an opaque refusal. Buffered HTTP errors, native Chat and Messages keep their existing wording.
 
 `src/lib/error-destination.ts` bounds any destination named by a local send-budget error. The
 constructor accepts an opaque branded label and revalidates it while building the message. URL
