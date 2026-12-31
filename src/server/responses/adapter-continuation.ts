@@ -924,19 +924,22 @@ export function createAdapterContinuations(
     }
   };
 
-  const guardTerminalEvents = (firstEvents: AsyncIterable<AdapterEvent>, onHiddenUsage?: (usage: OcxUsage) => void) =>
-    guardTerminalEventStream({
-      parsed, firstEvents, inboundWire, continuationSends, onHiddenUsage,
-      bufferedBudget: parsed.stream ? undefined : translatorBudget,
-      adapterName: transportState.activeAdapter.name,
-      reaskAnnouncements: route.provider.terminalContinuationGuard !== false,
-      maxAutoContinuations: 1,
-      continuation: next => fetchTerminalGuardContinuation(next, undefined, !parsed.stream),
-    });
-
+  // The delivery's onHiddenUsage, so a re-ask inside the retry keeps its legs off the client terminal (#8877).
   const fetchGuardedEmptyCompletionRetry = (onHiddenUsage?: (usage: OcxUsage) => void): AsyncIterable<AdapterEvent> => {
     const retryEvents = fetchTerminalGuardContinuation(parsed, "empty-completion", true);
-    const terminalGuardedRetry = terminalGuardEnabled ? guardTerminalEvents(retryEvents, onHiddenUsage) : retryEvents;
+    const terminalGuardedRetry = terminalGuardEnabled
+      ? guardTerminalEventStream({
+          parsed,
+          firstEvents: retryEvents,
+          inboundWire,
+          bufferedBudget: parsed.stream ? undefined : translatorBudget,
+          adapterName: transportState.activeAdapter.name,
+          reaskAnnouncements: route.provider.terminalContinuationGuard,
+          continuation: next => fetchTerminalGuardContinuation(next, undefined, !parsed.stream),
+          continuationSends,
+          onHiddenUsage,
+        })
+      : retryEvents;
     return parsed._advisorGuard
       ? parsed._advisorGuard({
           parsed,
@@ -950,7 +953,6 @@ export function createAdapterContinuations(
 
   return {
     terminalGuardEnabled,
-    guardTerminalEvents,
     continuationSends,
     observeContinuationResponse,
     fetchTerminalGuardContinuation,
