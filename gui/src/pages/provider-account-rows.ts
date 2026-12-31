@@ -3,6 +3,7 @@ import type { AccountLoginRow, AccountLoginStatus } from "../components/provider
 import type { TFn } from "../i18n/translation-context";
 import { formatProviderDisplayName } from "../provider-icons";
 import { codexAccountProviderNames } from "../provider-payload";
+import { GOOGLE_COLAB_PROVIDER_ID } from "../../../src/providers/login-only";
 import type { OAuthStatus, ProvidersConfig } from "./provider-auth";
 import { oauthLabel } from "./provider-auth";
 
@@ -10,6 +11,7 @@ export function buildAddModalAccountRows(
   config: ProvidersConfig,
   oauthProviders: string[],
   t: TFn,
+  colabAvailable = false,
 ): AccountLoginRow[] {
   return [
     ...codexAccountProviderNames(config.providers)
@@ -19,15 +21,18 @@ export function buildAddModalAccountRows(
         kind: "codex" as const,
         href: "#codex-set",
       })),
-    ...oauthProviders
+    ...[...oauthProviders, ...(colabAvailable && !Object.hasOwn(config.providers, GOOGLE_COLAB_PROVIDER_ID) ? [GOOGLE_COLAB_PROVIDER_ID] : [])]
       .toSorted((a, b) => a.localeCompare(b))
-      .map(id => ({ id, label: oauthLabel(id), kind: "oauth" as const })),
+      .map(id => id === GOOGLE_COLAB_PROVIDER_ID
+        ? { id, label: oauthLabel(id), kind: "colab" as const, statusLabel: t("colab.catalogHint") }
+        : { id, label: oauthLabel(id), kind: "oauth" as const }),
   ];
 }
 
 export function buildAccountLoginStatus(
   config: ProvidersConfig,
   oauthStatus: Record<string, OAuthStatus>,
+  colabStatus?: AccountLoginStatus,
 ): Record<string, AccountLoginStatus> {
   const accountLoginStatus: Record<string, OAuthStatus> = { ...oauthStatus };
   const codexStatus = oauthStatus.openai;
@@ -41,6 +46,9 @@ export function buildAccountLoginStatus(
     const publicStatus = { ...status };
     delete publicStatus.email;
     accountLoginStatus[name] = publicStatus;
+  }
+  if (colabStatus && !Object.hasOwn(config.providers, GOOGLE_COLAB_PROVIDER_ID)) {
+    accountLoginStatus[GOOGLE_COLAB_PROVIDER_ID] = colabStatus;
   }
   return accountLoginStatus;
 }

@@ -1,5 +1,5 @@
-import { configuredAnthropicInstance, isAnthropicOAuthInstance } from "../providers/anthropic-instance";
-import { parseQuotaFailureCode, parseQuotaUnknownReason, type QuotaFailureCode, type QuotaUnknownReason, type ProviderQuota, type AccountQuotaMode } from "../providers/quota-types";
+import { configuredAnthropicInstance } from "../providers/anthropic-instance";
+import { type QuotaFailureCode, type QuotaUnknownReason, type ProviderQuota, type AccountQuotaMode } from "../providers/quota-types";
 import { parseWeeklyWindowConflicts, type WeeklyWindowConflict } from "../codex/quota-window-conflict";
 /**
  * Data-access layer for `ocx account` (issue #180) — live-proxy HTTP client and
@@ -9,11 +9,14 @@ import { parseWeeklyWindowConflicts, type WeeklyWindowConflict } from "../codex/
 import { discoverRuntimeCapabilities } from "../server/runtime-discovery";
 import { findLiveProxy, probeHostname } from "../server/proxy-liveness";
 import { runningProxyUpdateHeaders } from "../oauth/login-cli";
+import { isLoginOnlyProviderId } from "../providers/login-only";
+import { isAgentDriven } from "./agent-driven";
 import { isPublicOAuthProvider } from "../oauth/index";
 import { getProviderRegistryEntry, providerCodexAccountMode } from "../providers/registry";
 import type { OcxConfig } from "../types";
 import { projectCodexQuotaRefreshOutcome, type CodexQuotaRefreshOutcome } from "../codex/quota-refresh-outcome";
 
+import { projectOAuthRows } from "./account-oauth-rows";
 import { projectApiKeyQuotaRows } from "./account-key-quota";
 import { projectAccountHealth, projectCircuitState } from "./account-next-actions";
 import type { OAuthHealthLabel } from "../oauth/health";
@@ -104,6 +107,10 @@ export interface AccountDeps {
   includePoolCircuits?: boolean;
   /** Test seams for the Google Antigravity acknowledgement (agent detection, prompt visibility). */
   antigravityRisk?: AntigravityRiskSeams;
+  /** Test seam for commands that only a person may run. Defaults to `isAgentDriven`. */
+  agentDriven?: () => boolean;
+  /** Bind discovery to one listener when a local command needs an operator proof. */
+  findLiveProxy?: typeof findLiveProxy;
   /** Test injection: skip findLiveProxy and call the API at this base URL. */
   baseUrl?: string;
   fetchImpl?: typeof fetch;
@@ -160,12 +167,13 @@ export async function apiJson(
   method: "GET" | "PUT" | "POST" | "DELETE",
   path: string,
   body?: unknown,
-  options: { signal?: AbortSignal; redirect?: RequestRedirect; poolCircuits?: boolean } = {},
+  options: { signal?: AbortSignal; redirect?: RequestRedirect; poolCircuits?: boolean; colabOperator?: string } = {},
 ): Promise<ApiResult> {
   if (baseUrl === LINK_HOME_BASE) return linkHomeApiJson(deps, method, path);
   const fetchImpl = deps.fetchImpl ?? fetch;
   try {
     const headers = runningProxyUpdateHeaders();
+    if (options.colabOperator && (method === "DELETE" || method === "GET")) headers.set("x-opencodex-colab-operator", options.colabOperator);
     if (options.poolCircuits && method === "GET") {
       headers.set("X-OpenCodex-Pool-Circuits", "1");
     }
@@ -189,9 +197,16 @@ export async function apiJson(
   }
 }
 
+/** Reuse the discovery result for the account reads, the proof and the mutation. */
+export async function pinAccountProxy(deps: AccountDeps): Promise<AccountDeps> {
+  if (deps.baseUrl) return deps;
+  const live = await (deps.findLiveProxy ?? findLiveProxy)();
+  return { ...deps, findLiveProxy: async () => live };
+}
+
 export async function resolveBaseUrl(deps: AccountDeps): Promise<string | null> {
   if (deps.baseUrl) return deps.baseUrl;
-  const live = await findLiveProxy();
+  const live = await (deps.findLiveProxy ?? findLiveProxy)();
   if (!live) return null;
   if (live.role === "client") {
     const { readLinkChildContext } = await import("./link-child");
@@ -540,35 +555,6 @@ function weeklyQuotaConflictsField(value: unknown): { weeklyQuotaConflicts?: Wee
   return weeklyQuotaConflicts ? { weeklyQuotaConflicts } : {};
 }
 
-interface OAuthAccountDto {
-  circuitState?: unknown;
-  id: string;
-  alias?: string;
-  email?: string;
-  active?: boolean;
-  needsReauth?: boolean;
-  healthLabel?: unknown;
-  /** Present only for providers that support operator pause (generic OAuth pools). */
-  paused?: boolean;
-  pauseDetails?: import("../types/account-auto-pause").AccountPauseDetails;
-  autoSwitchThresholdOverride?: number | null;
-  needsReauthReason?: "verify_account";
-  needsReauthCause?: "tos_violation";
-  autoSelectable?: boolean;
-  skipReason?: unknown;
-  /** Always sent by the management route; explicitly `null` when the tier is unknown. */
-  plan?: string | null;
-  quota?: CodexQuotaDto | null;
-  quotaUnavailable?: boolean;
-  quotaFailure?: unknown;
-  quotaUnknownReason?: unknown;
-}
-
-function isKiroSkipReason(value: unknown): value is NonNullable<AccountRow["skipReason"]> {
-  return value === "paused" || value === "needs_reauth" || value === "suspended"
-    || value === "cooldown" || value === "quota_exhausted";
-}
-
 async function fetchOAuthRows(
   deps: AccountDeps,
   baseUrl: string,
@@ -580,43 +566,23 @@ async function fetchOAuthRows(
   const query = quota
     ? `?provider=${encodeURIComponent(name)}&quota=1${quota.refresh ? "&refresh=1" : ""}`
     : `?provider=${encodeURIComponent(name)}`;
-  const res = await apiJson(deps, baseUrl, "GET", `/api/oauth/accounts${query}`, undefined, { poolCircuits: deps.includePoolCircuits });
+  const path = `/api/oauth/accounts${query}`;
+  const colab = isLoginOnlyProviderId(name);
+  if (colab && (deps.agentDriven ?? isAgentDriven)()) {
+    return { rows: [], activeId: null, status: 403, errorJson: { error: "Only the user can list saved Colab accounts (agent_consent_required)." } };
+  }
+  const operator = colab ? await (await import("./colab-proxy-requests")).operatorRequest(deps, "GET", path) : undefined;
+  const res = await apiJson(deps, baseUrl, "GET", path, undefined, {
+    poolCircuits: deps.includePoolCircuits,
+    ...(operator ? { redirect: "error", colabOperator: new Headers(operator.headers).get("x-opencodex-colab-operator") ?? undefined } : {}),
+  });
   if (res.status === 0) {
     return { rows: [], activeId: null, status: 0, networkDown: true, transportError: res.transportError };
   }
   if (res.status !== 200) return { rows: [], activeId: null, status: res.status, errorJson: res.json };
   if (!validRoster(res.json?.accounts)) return malformedRoster();
   const activeId = typeof res.json.activeAccountId === "string" ? res.json.activeAccountId : null;
-  const accounts = res.json.accounts as OAuthAccountDto[];
-  const rows = accounts.map((a, i) => ({
-    provider: name,
-    type: "oauth" as const,
-    id: a.id,
-    label: a.alias ?? a.email ?? `Account ${i + 1}`,
-    email: a.email,
-    active: a.active ?? a.id === activeId,
-    needsReauth: a.needsReauth,
-    ...projectCircuitState(a.circuitState),
-    ...projectAccountHealth(a, name, a.id),
-    // Unknown display details are dropped defensively; paused remains authoritative.
-    ...(a.paused === true ? { paused: true, pauseDetails: accountPauseDetailsSchema.safeParse(a.pauseDetails).data } : {}),
-    ...(isAnthropicOAuthInstance(name) && Object.hasOwn(a, "autoSwitchThresholdOverride") ? { autoSwitchThresholdOverride: a.autoSwitchThresholdOverride } : {}),
-    ...(a.needsReauthReason === "verify_account" ? { needsReauthReason: a.needsReauthReason } : {}),
-    ...(a.needsReauthReason === "verify_account" && a.needsReauthCause === "tos_violation" ? { needsReauthCause: a.needsReauthCause } : {}),
-    ...(name === "kiro" && typeof a.autoSelectable === "boolean"
-      ? { autoSelectable: a.autoSelectable } : {}),
-    ...(name === "kiro" && a.autoSelectable === false && isKiroSkipReason(a.skipReason)
-      ? { skipReason: a.skipReason } : {}),
-    // Forward the server's answer verbatim. An absent key means the proxy predates tier
-    // reporting while `null` means it checked and found no tier — collapsing either
-    // direction would destroy the one distinction this field exists to make.
-    ...(Object.hasOwn(a, "plan") ? { plan: a.plan } : {}),
-    ...(a.quota !== undefined ? { quota: a.quota } : {}),
-    ...(a.quotaUnavailable !== undefined ? { quotaUnavailable: a.quotaUnavailable } : {}),
-    ...(a.quotaUnavailable === true && parseQuotaFailureCode(a.quotaFailure)
-      ? { quotaFailure: parseQuotaFailureCode(a.quotaFailure) } : {}),
-    ...(parseQuotaUnknownReason(a.quotaUnknownReason) ? { quotaUnknownReason: parseQuotaUnknownReason(a.quotaUnknownReason) } : {}),
-  }));
+  const rows = projectOAuthRows(name, res.json.accounts, activeId);
   return { rows, activeId, status: 200, pool: res.json.pool };
 }
 

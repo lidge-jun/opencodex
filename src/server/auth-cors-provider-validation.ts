@@ -2,6 +2,7 @@
 
 import { transientRetryOn5xxPolicyConfigError } from "../config/load-degrade";
 import { providerRelativeSendPathConfigError } from "../config/provider-relative-send-path";
+import { isLoginOnlyProviderId } from "../providers/login-only";
 import { isConcreteCodexDaybreakModelId } from "../providers/model-discovery-limits";
 import { contextTierRecordConfigError, modelCapabilitiesConfigError, providerInputModalitiesConfigError } from "../config/provider-validation";
 import { githubCopilotHostConfigError } from "../oauth/github-copilot-host";
@@ -111,6 +112,7 @@ function validateProviderPolicyInput(name: string, raw: Record<string, unknown>)
   }
   if (name === "chatgpt") return "provider chatgpt is reserved for internal credential compatibility";
   if (name === "openai-multi") return "provider openai-multi is reserved for legacy config migration";
+  if (isLoginOnlyProviderId(name)) return `provider ${name} is reserved for its sign-in and serves no models`;
   const timeoutOverrideError = providerTimeoutOverrideConfigError(raw);
   if (timeoutOverrideError) {
     return `provider ${JSON.stringify(redactSecretString(name))} ${timeoutOverrideError}`;

@@ -320,10 +320,10 @@ after the save, and a non-retryable skip (no managed catalog) is a clean save. C
 
 ### OAuth login continuations
 
-`src/server/management/oauth-account-routes.ts` filters `GET /api/oauth/providers` by the
-same server-resolved principal predicate enforced by login start and manual continuation.
-Meta Muse is advertised only to `gui-session`; discovery does not grant authority, and the
-POST checks remain independent. The direct CLI provider roster and consent policy are unchanged.
+`src/server/management/oauth-account-routes.ts` filters `GET /api/oauth/providers` with the same principal check as login start and manual continuation.
+Only `gui-session` sees Meta Muse. Each POST checks access independently. The direct CLI roster and consent policy are unchanged.
+The list omits login-only providers such as [Google Colab](colab.md#saved-accounts). Colab uses shared OAuth sign-in and cancellation.
+Account details and changes require Colab operator access. On removal, an explicit selection wins. An automatic successor starts with agent access paused.
 
 `src/oauth/login-flow-state.ts` retains one transient `hint` per active provider login. The
 controller in `src/oauth/index.ts` replaces it on every owned, non-aborted `onAuth` callback,

@@ -10,19 +10,23 @@ import {
   OAuthTokenRefreshStaleError,
 } from "./refresh-flight-errors";
 export { OAuthTokenRefreshStaleError };
+import { GoogleAuthError, googleLoginGuard } from "./google-client";
 import { MuseLoginError, museLoginErrorMessage } from "./meta-muse-errors";
-import { oauthConfig, OAUTH_PROVIDERS, type OAuthProviderDef } from "./provider-table";
-export { OAUTH_PROVIDERS, type OAuthProviderDef };
+import { isOAuthProvider, supportsCodeLoginMode, oauthConfig, OAUTH_PROVIDERS, type OAuthProviderDef } from "./provider-table";
+export { OAUTH_PROVIDERS, type OAuthProviderDef, isOAuthProvider, supportsCodeLoginMode };
+export { isPublicOAuthProvider, listOAuthProviders, resolveRefreshPolicy, supportsDeviceLoginMode } from "./provider-table";
 import { DEPRECATED_OAUTH_PROVIDER_ALIASES } from "./deprecated-provider-aliases";
 export { DEPRECATED_OAUTH_PROVIDER_ALIASES };
 import type { KiroOAuthMetadata, OAuthController, OAuthCredentials } from "./types";
+export { getLoginStatus, oauthAccountInUse, oauthLoginSummary, type OAuthAccountSummary } from "./login-status";
+export { removeOAuthAccount, signOutOfOAuthAccount } from "./account-removal";
+import { isLoginOnlyProviderId } from "../providers/login-only";
 import { mapFill } from "../providers/resolved-model-policy-merge";
 import { initializeProviderModelSelection } from "../providers/initial-model-selection";
-import type { OcxConfig, OcxProviderConfig, RefreshPolicy } from "../types";
+import type { OcxConfig, OcxProviderConfig } from "../types";
 import { assertPersistedConfigNotNewer } from "../config/persisted-mutation";
 import { getDefaultConfig, initializePersistedConfigIfMissing, loadConfig, mutatePersistedConfig, observeInitialConfigState, oneTimeConfigMigrationsAllowed, saveConfig } from "../config";
 import { resolveProviderApiKey } from "../providers/key-store";
-import { projectEmail } from "../lib/privacy";
 import { KiroTokenRefreshError, environmentKiroRoutingMetadata, settleKiroLoginTransaction } from "./kiro";
 import { KiroUserIdentityUnavailableError } from "./kiro-account-identity";
 import { precheckOAuthReauthIdentity } from "./reauth-precheck";
@@ -33,7 +37,7 @@ import {
   getAccountCredentialWithStatus,
   getAccountSet,
   getCredential,
-  markAccountNeedsReauthIfGeneration, accountNeedsReauthForStatus, markAccountRefreshAttentionIfGeneration,
+  markAccountNeedsReauthIfGeneration, markAccountRefreshAttentionIfGeneration,
   mergeAccountCredential,
   normalizeAuthStoreBuffer,
   readOAuthRefreshIntent,
@@ -74,7 +78,7 @@ import { logOAuthEvent } from "./log";
 import { MAX_OAUTH_TOKEN_REFRESH_WAITERS, retireSettledOAuthRefreshFlight, tokenRefreshWaiters, type OAuthRefreshFlightEvidence } from "./refresh-flight-retirement";
 export { MAX_OAUTH_TOKEN_REFRESH_WAITERS };
 import { captureConfigGeneration, sweepExpiredOnWrite } from "../lib/state-store-sweeper";
-import { admitLoginFlow, classifyLoginCodeError, clearManualCodeSlot, CodeLoginUnsupportedError, ensureManualCodeSlot, kiroLoginSettling, latestLoginFlowKey, loginAbort, loginFlowProvider, loginState, recordStartedLoginFlow, settleLoginFlow, waitForManualLoginCode, type LoginCodeError, type OAuthLoginHint } from "./login-flow-state";
+import { admitLoginFlow, classifyLoginCodeError, clearManualCodeSlot, CodeLoginUnsupportedError, ensureManualCodeSlot, kiroLoginSettling, loginAbort, loginState, recordStartedLoginFlow, settleLoginFlow, waitForManualLoginCode } from "./login-flow-state";
 export { cancelLoginFlow, clearLoginState, CodeLoginUnsupportedError, isCodeLoginFlow, loginFlowAccountId, reconcileOAuthFlowState, submitLoginCode, submitManualLoginCode, waitForLoginSettled } from "./login-flow-state";
 export type { LoginCodeError, LoginFlowState } from "./login-flow-state";
 import { randomUUID } from "node:crypto";
@@ -103,8 +107,7 @@ export { OAUTH_REFRESH_LOCK_WAIT_MS, peekAuthStore, peekOAuthRefreshIntent } fro
 import { codexAccountNamespaceProviderCollisionError } from "../codex/account-namespace-match";
 import { REFRESH_SKEW_MS } from "./refresh-policy";
 import { newerClaudeCredentialForInstance, captureAnthropicCredentialOwnerForInstance, claudeAdoptionSlotCurrent, claudeCredentialGenerationCurrent } from "./anthropic-continuity";
-import { anthropicSubscriptionLabel } from "../providers/anthropic-subscription";
-import { mergeOAuthOrganizationName, normalizeOAuthPlan, mergeOAuthPlan, oauthOrganizationNameSummary, withMergedOAuthLabels } from "./plan";
+import { mergeOAuthOrganizationName, mergeOAuthPlan, withMergedOAuthLabels } from "./plan";
 import { mergeAnthropicIdentity, type AnthropicIdentityResolver } from "./anthropic-identity";
 import { anthropicReauthSlotGuard, observeAnthropicSlotOrganizations } from "./anthropic-login-slot";
 import { AnthropicCrossInstanceDuplicateError, AnthropicLocalCliImportError, assertAnthropicCredentialSource } from "./store-anthropic-instance";
@@ -222,37 +225,26 @@ export interface LoginFlowLifecycle {
   onSettled?: () => void | Promise<void>;
 }
 
-export function isOAuthProvider(name: string): boolean {
-  return name in OAUTH_PROVIDERS;
+/**
+ * Whether a login publishes a `config.providers` row. The ChatGPT login belongs to the Codex account
+ * pool and a login-only sign-in serves no models, so neither reads or writes provider config.
+ */
+function oauthLoginWritesProviderRow(name: string): boolean {
+  return name !== "chatgpt" && OAUTH_PROVIDERS[name]?.loginOnly !== true;
 }
 
-export function isPublicOAuthProvider(name: string): boolean {
-  return name !== "chatgpt" && isOAuthProvider(name);
-}
-
-/** Providers that can log in from a displayed code, with no inbound port and no browser here. */
-export function supportsCodeLoginMode(name: string): boolean {
-  return OAUTH_PROVIDERS[name]?.codeRedirectUri !== undefined;
-}
-
-/** Providers that can log in with a device grant: a URL and a short code, approved in any browser. */
-export function supportsDeviceLoginMode(name: string): boolean {
-  return OAUTH_PROVIDERS[name]?.deviceLogin === true;
-}
-
-function isRefreshPolicy(value: unknown): value is RefreshPolicy {
-  return value === "proactive" || value === "lazy-only" || value === "disabled";
-}
-
-export function resolveRefreshPolicy(provider: string, config: OcxConfig): RefreshPolicy {
-  const override = config.providers[provider]?.refreshPolicy;
-  if (isRefreshPolicy(override)) return override;
-  // Resolve through the alias map so a lingering `devin-cli` row inherits
-  // devin's "disabled" policy. Without it the row would fall to "lazy-only"
-  // and the guardian would attempt refreshes Cognition has no endpoint for,
-  // marking the account needsReauth on a durable key that cannot refresh.
-  const def = OAUTH_PROVIDERS[DEPRECATED_OAUTH_PROVIDER_ALIASES[provider] ?? provider];
-  return def?.defaultRefreshPolicy ?? "lazy-only";
+/**
+ * Whether the sign-in of a login-only account has ended. An old token is renewed to find out, but
+ * without a quick answer the stored state counts: the user who switches should not have to wait.
+ */
+export async function loginOnlySignInEnded(provider: string, accountId: string, waitMs = 5_000): Promise<boolean> {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  const timer = setTimeout(resolve, waitMs);
+  // A refused renewal marks the account, and any other failure says nothing about the sign-in.
+  void getLoginOnlyAccessSnapshot(provider, { accountId }).then(() => resolve(), () => resolve());
+  await promise;
+  clearTimeout(timer);
+  return getAccountCredentialWithStatus(provider, accountId)?.needsReauth === true;
 }
 
 /** The discovered project id stored on an OAuth credential (Antigravity CCA), if any. */
@@ -266,10 +258,6 @@ export function getOAuthCredentialApiBaseUrl(provider: string): string | undefin
   return credential ? resolveCopilotCredentialApiBaseUrl(credential) : undefined;
 }
 
-/** Provider ids that support real OAuth login (drives the GUI's "Log in with …" buttons). */
-export function listOAuthProviders(): string[] {
-  return Object.keys(OAUTH_PROVIDERS).filter(isPublicOAuthProvider);
-}
 import { OAuthAccountUnusableError, OAuthLoginSupersededError, OAuthAccountPausedError, OAuthLoginRequiredError, OAuthProviderNamespaceCollisionError, OAuthProviderPublicationError, OAuthReauthIdentityMismatchError, OAuthReauthIdentityUnverifiedError, UnsupportedOAuthProviderError } from "./oauth-errors";
 export { OAuthAccountPausedError, OAuthLoginRequiredError, OAuthProviderNamespaceCollisionError, OAuthProviderPublicationError, OAuthReauthIdentityMismatchError, OAuthReauthIdentityUnverifiedError, UnsupportedOAuthProviderError } from "./oauth-errors";
 /** Project arbitrary OAuth failures onto the small, stable public error vocabulary. */
@@ -284,6 +272,7 @@ export function publicOAuthAuthenticationErrorMessage(error: unknown): string {
   if (error instanceof AntigravityProjectDiscoveryError) return error.publicMessage;
   if (error instanceof M365BrowserUnavailableError) return error.message;
   if (error instanceof MuseLoginError) return museLoginErrorMessage(error.kind, error.status);
+  if (error instanceof GoogleAuthError) return error.publicMessage;
   if (error instanceof DshProfileUnavailableError) return publicDshLoginErrorMessage(error)!;
   if (error instanceof OAuthMutationBusyError) {
     return error.message === "OAuth mutation queue wait timed out"
@@ -374,7 +363,7 @@ export function observeActiveOAuthAccessToken(
   const authStore = normalizeAuthStoreBuffer(authStoreBuffer);
   if (authStore.kind === "absent") return { kind: "missing" };
   if (authStore.kind === "malformed") return { kind: "malformed" };
-  if (!isOAuthProvider(oauthCredentialSlot(provider))) return { kind: "unsupported" };
+  if (!isOAuthProvider(oauthCredentialSlot(provider)) || isLoginOnlyProviderId(provider)) return { kind: "unsupported" };
 
   const accountSet = authStore.store[oauthCredentialSlot(provider)];
   const account = accountSet?.accounts.find(candidate => candidate.id === accountSet.activeAccountId);
@@ -530,10 +519,31 @@ async function resolveAccessSnapshotForAccount(
   return resolveAccessSnapshotForAccount(provider, accountId, rejectedGeneration, requireUsableAccount, oauthProvider, undefined, false);
 }
 
+/** Model requests, discovery and sidecars can use configured destinations.
+ * Only getLoginOnlyAccessSnapshot may return a token restricted to its owning feature. */
+function assertServesModels(...providers: (string | undefined)[]): void {
+  for (const provider of providers) {
+    if (provider !== undefined && isLoginOnlyProviderId(provider)) throw new UnsupportedOAuthProviderError(provider);
+  }
+}
+
+/** Use the named or active account unless it needs a new login.
+ * Pass the snapshot rejected with a 401 to request one refresh. */
+export async function getLoginOnlyAccessSnapshot(
+  provider: string,
+  account?: Pick<OAuthAccessSnapshot, "accountId"> & Partial<Pick<OAuthAccessSnapshot, "generation">>,
+): Promise<OAuthAccessSnapshot> {
+  if (!isLoginOnlyProviderId(provider)) throw new UnsupportedOAuthProviderError(provider);
+  const accountId = account?.accountId ?? getAccountSet(provider)?.activeAccountId;
+  if (accountId === undefined) throw new OAuthLoginRequiredError(provider);
+  return resolveAccessSnapshotForAccount(provider, accountId, account?.generation, true);
+}
+
 export async function getValidAccessTokenSnapshot(
   provider: string,
   options: { oauthProvider?: string } = {},
 ): Promise<OAuthAccessSnapshot> {
+  assertServesModels(provider, options.oauthProvider);
   const set = getAccountSet(provider);
   if (!set) throw new OAuthLoginRequiredError(provider);
   return resolveAccessSnapshotForAccount(provider, set.activeAccountId, undefined, false, options.oauthProvider);
@@ -576,6 +586,7 @@ export async function getValidAccessToken(provider: string): Promise<string> {
  * a guardian refresh of a background account never switches the active account.
  */
 export async function getValidAccessTokenForAccount(provider: string, accountId: string): Promise<string> {
+  assertServesModels(provider);
   return (await resolveAccessSnapshotForAccount(provider, accountId)).accessToken;
 }
 
@@ -585,6 +596,7 @@ export async function getValidAccessSnapshotForAccount(
   accountId: string,
   opts: { requireUsableAccount?: boolean; authorityCurrent?: () => boolean } = {},
 ): Promise<OAuthAccessSnapshot> {
+  assertServesModels(provider);
   return resolveAccessSnapshotForAccount(provider, accountId, undefined, opts.requireUsableAccount === true, provider, opts.authorityCurrent);
 }
 
@@ -873,7 +885,7 @@ function projectOAuthProviderReconciliation(config: OcxConfig): OAuthReconcilePr
       // choice to disable discovery, so promote only that shape to the account live catalog.
       prov.liveModels = true;
     }
-    if (def && prov.authMode === "oauth") {
+    if (def?.providerConfig && prov.authMode === "oauth") {
       const preset = def.providerConfig;
       applyOAuthPresetCatalog(prov, preset);
     }
@@ -965,9 +977,9 @@ const OAUTH_LOGIN_OWNED_PROVIDER_FIELDS = [
 /** Add/refresh only an OAuth provider's login-owned config fields (does not persist). */
 export function upsertOAuthProvider(config: OcxConfig, provider: string, row = provider): void {
   assertAnthropicInstanceLoginConfig(config, provider);
-  if (provider === "chatgpt") return;
+  if (!oauthLoginWritesProviderRow(provider)) return;
   const def = OAUTH_PROVIDERS[provider];
-  if (!def || (row !== provider && !isOAuthCredentialSiblingOf(row, provider))) { if (def) throw new UnsupportedOAuthProviderError(row); return; }
+  if (!def || def.loginOnly || (row !== provider && !isOAuthCredentialSiblingOf(row, provider))) { if (def) throw new UnsupportedOAuthProviderError(row); return; }
   if (provider === GOOGLE_ANTIGRAVITY_PROVIDER) migrateLegacyAntigravityStaticCatalog(config);
   const namespaceCollision = codexAccountNamespaceProviderCollisionError(config.codexAccountNamespaces, row);
   if (namespaceCollision) throw new OAuthProviderNamespaceCollisionError(namespaceCollision);
@@ -1038,24 +1050,10 @@ interface RunLoginDeps {
   onAccountPersisted?: (accountId: string) => void;
 }
 
-export async function runLogin(
-  provider: string,
-  ctrl: OAuthController,
-  opts?: LoginOpts,
-  deps: RunLoginDeps = {},
-): Promise<OAuthCredentials> {
-  assertProviderAvailable(provider);
-  const def = OAUTH_PROVIDERS[provider];
-  if (!def) throw new UnsupportedOAuthProviderError(provider);
-  const persistToStore = opts?.persistToStore !== false;
-  if (!persistToStore && provider !== "chatgpt") throw new UnsupportedOAuthProviderError(provider);
-  const row = opts?.publishRow ?? provider;
-  assertProviderAvailable(row);
-  if (row !== provider && !isOAuthCredentialSiblingOf(row, provider)) throw new UnsupportedOAuthProviderError(row);
-  const loadLatestConfig = deps.loadConfig ?? loadConfig;
-  const saveLatestConfig = deps.saveConfig ?? saveConfig;
+function checkLoginTarget(provider: string, row: string, loadLatestConfig: typeof loadConfig) {
   const initialBConfigState = provider === "anthropic2" ? observeInitialConfigState() : undefined;
-  let preflightConfig = provider !== "chatgpt" ? loadLatestConfig() : undefined;
+  const writesProviderRow = oauthLoginWritesProviderRow(provider);
+  let preflightConfig = writesProviderRow ? loadLatestConfig() : undefined;
   if (provider === "anthropic2" && preflightConfig && initialBConfigState === "missing") {
     // Explicit first-login onboarding may create the ordinary defaults, without a B row.
     // The create-only owner never replaces a concurrent file. Reload its winner before login;
@@ -1076,6 +1074,26 @@ export async function runLogin(
   if (provider === "anthropic2" && observeInitialConfigState() !== "exists") {
     throw new OAuthProviderPublicationError(provider, false);
   }
+  return { writesProviderRow, preflightConfig };
+}
+
+export async function runLogin(
+  provider: string,
+  ctrl: OAuthController,
+  opts?: LoginOpts,
+  deps: RunLoginDeps = {},
+): Promise<OAuthCredentials> {
+  assertProviderAvailable(provider);
+  const def = OAUTH_PROVIDERS[provider];
+  if (!def) throw new UnsupportedOAuthProviderError(provider);
+  const persistToStore = opts?.persistToStore !== false;
+  if (!persistToStore && provider !== "chatgpt") throw new UnsupportedOAuthProviderError(provider);
+  const row = opts?.publishRow ?? provider;
+  assertProviderAvailable(row);
+  if (row !== provider && !isOAuthCredentialSiblingOf(row, provider)) throw new UnsupportedOAuthProviderError(row);
+  const loadLatestConfig = deps.loadConfig ?? loadConfig;
+  const saveLatestConfig = deps.saveConfig ?? saveConfig;
+  const { writesProviderRow, preflightConfig } = checkLoginTarget(provider, row, loadLatestConfig);
   const shouldRollbackKiroAccounts = provider === "kiro" && opts?.forceLogin === true;
   let kiroCredentialWrite: OAuthCredentialWriteReceipt | null = null;
   const loginProviderConfig = preflightConfig
@@ -1091,12 +1109,21 @@ export async function runLogin(
   const assertStorable = () => { deps.assertCurrentOwner?.(); assertRowSavable(); };
   assertRowSavable();
   const rawCred = await def.login(ctrl, opts, loginProviderConfig);
+  const googleGuard = googleLoginGuard(rawCred);
+  const assertBeforePersist = () => {
+    assertStorable();
+    googleGuard?.assertClient();
+  };
+  const accountPersisted = (id: string): void => {
+    googleGuard?.saved(id, rawCred);
+    deps.onAccountPersisted?.(id);
+  };
   const cred: OAuthCredentials = rawCred.source ? rawCred : { ...rawCred, source: "oauth" };
   if (isAnthropicOAuthInstance(provider)) assertAnthropicCredentialSource(provider, cred);
   const settleKiroTransaction = deps.settleKiroLoginTransaction ?? settleKiroLoginTransaction;
   try {
     assertStorable();
-    if (provider !== "chatgpt") {
+    if (writesProviderRow) {
       const preCommitConfig = loadLatestConfig();
       upsertOAuthProvider(preCommitConfig, provider, row);
     }
@@ -1108,18 +1135,18 @@ export async function runLogin(
         await observeAnthropicSlotOrganizations(getAccountSet(provider)?.accounts ?? [], cred, opts.reauthAccountId)) : undefined;
       const reauthCred = withMergedOAuthLabels(cred, existing);
       const written = await (deps.saveAccountCredential ?? saveAccountCredential)(provider, opts.reauthAccountId, reauthCred, {
-        assertBeforePersist: assertStorable,
+        assertBeforePersist,
         assertAccounts,
         rotateLoginId: true,
         clearAutomaticPause: true,
       });
       // A reauth whose account was deleted meanwhile wrote nothing and owns no row to report.
-      if (written) deps.onAccountPersisted?.(opts.reauthAccountId);
+      if (written) accountPersisted(opts.reauthAccountId);
     } else {
       const saveOptions = {
         explicitLogin: true,
         preserveIdentityless: opts?.forceLogin === true || (provider === "anthropic" && cred.source === "local-cli"),
-        assertBeforePersist: assertStorable,
+        assertBeforePersist,
       };
       if (shouldRollbackKiroAccounts && !deps.saveCredential) {
         kiroCredentialWrite = await (deps.saveCredentialWithReceipt ?? saveCredentialWithReceipt)(
@@ -1127,15 +1154,21 @@ export async function runLogin(
           cred,
           saveOptions,
         );
-        if (kiroCredentialWrite) deps.onAccountPersisted?.(kiroCredentialWrite.accountId);
+        if (kiroCredentialWrite) accountPersisted(kiroCredentialWrite.accountId);
       } else {
         // The receipt names the row written; a stubbed save may return none.
         const receipt = await (deps.saveCredential ?? saveCredential)(provider, cred, saveOptions);
-        if (receipt) deps.onAccountPersisted?.(receipt.accountId);
+        if (receipt) accountPersisted(receipt.accountId);
       }
     }
     await settleAfterLogin(provider);
-    if (provider !== "chatgpt") {
+    // The credential is already committed. A maintenance hook must not prompt another login.
+    try {
+      await def.signedIn?.();
+    } catch {
+      console.warn("[oauth] Sign-in succeeded but post-login maintenance could not start.");
+    }
+    if (writesProviderRow) {
       // Re-run against post-credential state so same-provider API-key additions, removals,
       // and active-key switches survive. A late namespace claim wins over provider creation.
       if (provider === "anthropic2") {
@@ -1184,7 +1217,7 @@ export async function runLogin(
     throw error;
   }
   settleKiroTransaction(rawCred, true);
-  if (provider !== "chatgpt") {
+  if (writesProviderRow) {
     try {
       const { clearModelCache } = await import("../codex/model-cache");
       const { clearGatherRoutedModelsInflight } = await import("../codex/catalog/routed-gather");
@@ -1209,86 +1242,6 @@ export async function runLogin(
  * localhost), the GUI can POST the final redirect URL or authorization code via
  * submitManualLoginCode(), which feeds OAuthController.onManualCodeInput.
  */
-
-export interface OAuthAccountSummary {
-  id: string;
-  alias?: string;
-  email?: string;
-  active: boolean;
-  needsReauth?: boolean;
-  needsReauthReason?: "verify_account"; needsReauthCause?: "tos_violation";
-  expiresAt?: number;
-  // Subscription tier, mirroring the field the OpenAI/Codex provider reports, so a consumer
-  // weighting a multi-account pool by seat size needs no per-provider branching.
-  plan: string | null;
-  /** Anthropic display-only subscription name; absent when no tier was observed. */
-  planLabel?: string;
-  /** Anthropic display-only organization name of the grant; absent when none was observed. */
-  organizationName?: string;
-}
-
-/**
- * Token-safe login state for one provider.
- *
- * `maskEmails` is an explicit boolean rather than a config read (#3859). This module must not
- * acquire a dependency on config I/O to answer a redaction question: the caller already holds
- * the config at its request boundary and resolves the policy there with `emailMaskingEnabled`.
- * The default masks, so every existing caller keeps today's behaviour.
- */
-export function getLoginStatus(provider: string, maskEmails = true, flowId?: string): { loggedIn: boolean; email?: string; source?: OAuthCredentials["source"]; error?: string; errorCode?: LoginCodeError; done: boolean; status: "idle" | "pending" | "complete" | "error"; mode?: "callback" | "code"; flowId?: string; expiresAt?: number; hint?: OAuthLoginHint; activeAccountId?: string; accounts?: OAuthAccountSummary[] } {
-  const cred = getCredential(provider);
-  // `flowId` reads one of several concurrent flows; without it, the provider's newest flow.
-  const flowKey = flowId ?? latestLoginFlowKey(provider);
-  // An explicit flow id from another provider must not leak that flow's lifecycle or hint.
-  const st = flowKey === undefined || loginFlowProvider(flowKey) !== provider ? undefined : loginState.get(flowKey);
-  const set = getAccountSet(provider);
-  const accounts: OAuthAccountSummary[] | undefined = set?.accounts.map(a => ({
-    id: a.id,
-    ...(a.alias ? { alias: a.alias } : {}),
-    email: projectEmail(a.credential.email, maskEmails) ?? undefined,
-    active: a.id === set.activeAccountId,
-    ...(accountNeedsReauthForStatus(provider, a) ? { needsReauth: true } : {}),
-    ...(a.needsReauth && a.needsReauthReason === "verify_account" ? { needsReauthReason: a.needsReauthReason, ...(a.needsReauthCause === "tos_violation" ? { needsReauthCause: a.needsReauthCause } : {}) } : {}),
-    expiresAt: a.credential.expires,
-    // Explicitly null rather than omitted when upstream tier metadata is unknown.
-    plan: normalizeOAuthPlan(a.credential.plan) ?? null,
-    ...((provider === "anthropic" || provider === "anthropic2") && anthropicSubscriptionLabel(a.credential.plan)
-      ? { planLabel: anthropicSubscriptionLabel(a.credential.plan) } : {}),
-    ...((provider === "anthropic" || provider === "anthropic2") ? oauthOrganizationNameSummary(a.credential) : {}),
-  }));
-
-  // Expired access tokens can still count as logged in with a usable refresh token.
-  // Refresh-attention and local-import expiry checks stay in accountNeedsReauthForStatus.
-  const activeAccount = set?.accounts.find(a => a.id === set.activeAccountId);
-  const activeNeedsReauth = activeAccount && accountNeedsReauthForStatus(provider, activeAccount);
-  return {
-    loggedIn: !!cred && !activeNeedsReauth,
-    email: projectEmail(cred?.email, maskEmails) ?? undefined,
-    source: cred?.source,
-    error: st?.error,
-    ...(st?.errorCode ? { errorCode: st.errorCode } : {}),
-    done: st?.done ?? false,
-    // The flow's own lifecycle, which `done` alone cannot express: a finished flow that failed
-    // and one that succeeded both report done:true. Callers poll this.
-    status: !st ? "idle" : !st.done ? "pending" : st.error ? "error" : "complete",
-    ...(st?.mode ? { mode: st.mode } : {}),
-    ...(st?.flowId ? { flowId: st.flowId } : {}),
-    ...(st?.expiresAt !== undefined ? { expiresAt: st.expiresAt } : {}),
-    ...(st?.hint && !st.done ? { hint: { url: st.hint.url, instructions: st.hint.instructions, deviceCode: st.hint.deviceCode } } : {}),
-    ...(set ? { activeAccountId: set.activeAccountId, accounts } : {}),
-  };
-}
-
-/**
- * Token-safe per-provider login state for the CLI `ocx status` logins section. Never tokens; the
- * email follows the operator's `privacy.maskEmails` policy, masked by default (#3859).
- */
-export function oauthLoginSummary(maskEmails = true): Array<{ provider: string; loggedIn: boolean; email?: string }> {
-  return listOAuthProviders().map(provider => {
-    const status = getLoginStatus(provider, maskEmails);
-    return { provider, loggedIn: status.loggedIn, ...(status.email ? { email: status.email } : {}) };
-  });
-}
 
 export async function startLoginFlow(
   provider: string,

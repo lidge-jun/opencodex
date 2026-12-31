@@ -1,4 +1,5 @@
 import type { Capability, CapabilityFlag, CapabilityRoute } from "./capability-types";
+import { AGENT_TOOL_CAPABILITIES } from "./capabilities-agent-tools";
 
 const get = (path: string): CapabilityRoute => ({ method: "GET", path });
 const post = (path: string): CapabilityRoute => ({ method: "POST", path });
@@ -80,6 +81,7 @@ export const AGENT_ROUTING_CAPABILITIES: readonly Capability[] = [
       jsonFlag("Emit a versioned Claude Code session directory.")],
     details: ["macOS/Linux only. Invokes the selected local CLI once. Returns only UUID, interactive/background kind and busy/waiting/idle status. Does not test reachability or send a message."] },
 
+  ...AGENT_TOOL_CAPABILITIES,
   action("agy-task status", "[--json]", "Inspect Antigravity task delegation settings, resolved binary, and Codex MCP snippet.", {
     mutates: false, json: "payload", details: ["Opt-in and local-only; disabled by default and separate from `antigravity-acp` model routing."] }),
   action("agy-task enable", "[--workspace <abs>]... [--agy-bin <abs>] [--timeout-ms <ms>] [--max-concurrent <n>] [--mode <default|plan|accept-edits|auto>] [--json]",

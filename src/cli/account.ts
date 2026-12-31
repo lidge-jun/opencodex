@@ -4,25 +4,25 @@ import { redactSecretArgs } from "./secret-args";
 import { cellWidth, padCell } from "./table-cells";
 import { emptyAccountNextAction, projectListPool, recoveryAccountLabel } from "./account-next-actions";
 import { accountJsonFailure, accountUsage, reportAccountSelectorError } from "./account-usage";
-import { CliUsageError } from "./runtime-api";
-import { isValidProviderName } from "../config/provider-name";
+import { CliUsageError, runCliAction } from "./runtime-api";
+import { candidateNames, listAccountTargets } from "./account-list-targets";
 import { loadConfig } from "../config";
 import { codexUsageLimitResetAt } from "../codex/account-credit-use";
 import { isThirtyDayOnlyCodexPlan } from "../codex/plan";
 import { hasNonEmptyOverageAfterLimit, resetAtToMs, type StoredAccountQuota } from "../codex/quota-types";
 import { explainCodexUseOutcome, reportCodexAccountTargetError, resolveCodexUseTarget } from "./account-target";
+import { isLoginOnlyProviderId } from "../providers/login-only";
+import { isAgentDriven } from "./agent-driven";
 import { providerCodexAccountMode } from "../providers/registry";
 import { remainingPercentFromUsed } from "../providers/quota-unified/types";
-import type { OcxConfig } from "../types";
 import {
   cmdAddKey, cmdAlias, cmdAutoSwitch, cmdClearCooldown, cmdImport,
   cmdPause, cmdPauseExhausted, cmdPriority, cmdRefresh, cmdRemove, cmdRoutes,
 } from "./account-extended";
-import { accountClassificationConfig, apiError, apiJson, cachedStatusQuota, classifyAccount, fetchRows, proxyUnreachable, resolveBaseUrl, type AccountDeps, type AccountRow, type AccountType, type ApiResult }
+import { accountClassificationConfig, apiError, apiJson, cachedStatusQuota, classifyAccount, fetchRows, pinAccountProxy, proxyUnreachable, resolveBaseUrl, type AccountDeps, type AccountRow, type ApiResult }
   from "./account-api";
 
 export type { AccountDeps } from "./account-api";
-type TargetProvenance = "live-oauth-list" | "config" | "codex";
 
 const MAIN_ALIAS = "main";
 const MAIN_CODEX_ID = "__main__";
@@ -112,12 +112,6 @@ function leftoverArgsError(args: string[]): string | null {
   return unknown.length > 0
     ? `Unknown flag(s): ${unknown.join(", ")}`
     : `Unexpected argument(s): ${shown.join(", ")}`;
-}
-
-function candidateNames(config: OcxConfig): string {
-  const names = new Set<string>(["openai"]);
-  for (const n of Object.keys(config.providers ?? {})) names.add(n);
-  return [...names].join(", ");
 }
 
 function displayId(id: string): string {
@@ -290,6 +284,11 @@ async function cmdList(rest: string[], deps: AccountDeps): Promise<number> {
   const name = rest[0]?.startsWith("-") ? undefined : rest.shift();
   const leftover = leftoverArgsError(rest);
   if (leftover) return usage(leftover);
+  const agent = (deps.agentDriven ?? isAgentDriven)();
+  if (agent && name && isLoginOnlyProviderId(name.trim().toLowerCase())) {
+    console.error("Error: Only the user can list saved Google Colab accounts (agent_consent_required). Check availability with: ocx colab status");
+    return 1;
+  }
   const classification = await accountClassificationConfig(deps, deps.loadConfigImpl?.() ?? loadConfig());
   if ("error" in classification) {
     if (wantsJson) return accountJsonFailure(null);
@@ -297,34 +296,12 @@ async function cmdList(rest: string[], deps: AccountDeps): Promise<number> {
     return 1;
   }
   const config = classification.config;
+  if (!name || isLoginOnlyProviderId(name)) deps = await pinAccountProxy(deps);
   const baseUrl = await resolveBaseUrl(deps);
   if (!baseUrl) return wantsJson ? accountJsonFailure(null) : proxyUnreachable();
 
-  const targets: { name: string; type: AccountType; provenance: TargetProvenance }[] = [];
-  if (name) {
-    const c = classifyAccount(config, name);
-    if ("error" in c) return reportAccountSelectorError("invalid", `${c.error}. Known candidates: ${candidateNames(config)}`, wantsJson);
-    targets.push({ name, type: c.type, provenance: "config" });
-  } else {
-    const seen = new Set<string>();
-    const push = (n: string, provenance: TargetProvenance) => {
-      if (seen.has(n)) return;
-      seen.add(n);
-      const c = classifyAccount(config, n);
-      if ("error" in c) return; // fan-out silently skips no-credential providers
-      targets.push({ name: n, type: c.type, provenance });
-    };
-    push("openai", "codex");
-    const providersRes = await apiJson(deps, baseUrl, "GET", "/api/oauth/providers");
-    if (providersRes.status === 0) return wantsJson ? accountJsonFailure(null) : proxyUnreachable(providersRes.transportError);
-    if (providersRes.status !== 200) return wantsJson ? accountJsonFailure(providersRes.status) : apiError(providersRes.json, "failed to list OAuth providers", providersRes.status);
-    const providers = providersRes.json?.providers;
-    if (!Array.isArray(providers) || providers.some(p => typeof p !== "string" || !isValidProviderName(p))) {
-      return wantsJson ? accountJsonFailure(null) : apiError({}, "Malformed OAuth provider list.", providersRes.status);
-    }
-    for (const p of providers) push(p, "live-oauth-list");
-    for (const n of Object.keys(config.providers ?? {})) push(n, "config");
-  }
+  const targets = await listAccountTargets(deps, config, baseUrl, name, agent, wantsJson);
+  if (typeof targets === "number") return targets;
 
   const rows: AccountRow[] = [];
   const pools = [];
@@ -397,6 +374,7 @@ async function cmdCurrent(rest: string[], deps: AccountDeps): Promise<number> {
   const config = classification.config;
   const c = classifyAccount(config, name);
   if ("error" in c) return reportAccountSelectorError("invalid", `${c.error}. Known candidates: ${candidateNames(config)}`, wantsJson);
+  if (isLoginOnlyProviderId(name)) deps = await pinAccountProxy(deps);
   const baseUrl = await resolveBaseUrl(deps);
   if (!baseUrl) return proxyUnreachable();
   const r = await fetchRows(deps, baseUrl, name, c.type);
@@ -431,6 +409,11 @@ async function cmdUse(rest: string[], deps: AccountDeps): Promise<number> {
   const id = rest.shift();
   const leftover = leftoverArgsError(rest);
   if (!name || !id || leftover) return usage(leftover ?? undefined);
+  // The accounts of a login-only sign-in belong to this machine, and only its user switches them.
+  if (isLoginOnlyProviderId(name)) {
+    const { useAccount } = await import("./colab-accounts");
+    return runCliAction(() => useAccount(id, wantsJson, deps));
+  }
   // #6957: an account change on a link Child is refused before any Home read.
   if (!deps.baseUrl) {
     const refusal = (await import("./link-child")).linkChildProviderChangeRefusal("ocx account use");

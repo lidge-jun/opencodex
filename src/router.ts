@@ -26,6 +26,7 @@ import { hasOwnProvider } from "./config/provider-name";
 import { resolveProviderSelectorName } from "./providers/provider-selector";
 import { anthropicInstanceRowShapeMatches } from "./providers/anthropic-instance-id";
 import { isProviderApiKeyPaused } from "./providers/api-key-pause";
+import { isLoginOnlyProviderId, reservedProviderNameAdvice } from "./providers/login-only";
 import { reconcileRouterWarningMemos, routedProviderConfig } from "./providers/routed-config";
 import { assertProviderDestinationAllowed } from "./lib/destination-policy";
 import {
@@ -52,10 +53,7 @@ import { getRoutingCached } from "./codex/model-cache";
 import { liveRosterDestination, rememberedLiveModelIds } from "./codex/live-model-ids";
 import { codexAccountNamespaceEntries } from "./codex/account-namespaces";
 import {
-  buildRouteDecisionTrace,
-  type RouteDecisionKind,
-  type RouteDecisionTraceV1,
-  type TraceCandidateInput,
+  buildRouteDecisionTrace, type RouteDecisionKind, type RouteDecisionTraceV1, type TraceCandidateInput,
 } from "./routing/trace";
 import { getRoutingProfile, resolvePolicyProfileId, POLICY_NAMESPACE } from "./routing/profile";
 import { evaluatePolicyProfile, type PolicyRequestEvidence } from "./routing/evaluator";
@@ -289,16 +287,12 @@ export function resetCompactionFallbackWarningsForTests(): void {
 export { reconcileRouterWarningMemos, routedProviderConfig } from "./providers/routed-config";
 
 /**
- * Rows eligible for bare-model inference (configured default model, model list, model alias).
- *
- * The marked builtin Pool 2 row is excluded: it seeds the same catalog as `anthropic`, so letting it
- * compete would move a bare `claude-*` request onto Pool 2 by insertion order, or make a shared alias
- * ambiguous. Pool 2 is reached only through `anthropic2/<model>`, its provider alias, or an explicit
- * `defaultProvider`. An unmarked custom row named `anthropic2` keeps its ordinary custom meaning.
+ * The marked Pool 2 row shares Anthropic's catalog and requires explicit selection.
+ * Unmarked custom rows named anthropic2 remain eligible for bare-model inference.
  */
 function activeProviderEntries(config: OcxConfig): [string, OcxProviderConfig][] {
   return Object.entries(config.providers)
-    .filter(([name, provider]) => name !== LEGACY_CHATGPT_PROVIDER_ID && provider.disabled !== true
+    .filter(([name, provider]) => name !== LEGACY_CHATGPT_PROVIDER_ID && !isLoginOnlyProviderId(name) && provider.disabled !== true
       && !(name === "anthropic2" && anthropicInstanceRowShapeMatches(name, provider)));
 }
 
@@ -412,6 +406,7 @@ function routeResult(
   if (providerName === "anthropic2" && provider.authMode === "oauth" && !anthropicInstanceRowShapeMatches(providerName, provider)) {
     throw new AnthropicSecondaryInstanceUnavailableError();
   }
+  if (isLoginOnlyProviderId(providerName)) throw new Error(`No provider configured for model: ${providerName}/${modelId}. ${reservedProviderNameAdvice(providerName)}`);
   const qualified = resolveBlockedModelRedirect(config, `${providerName}/${modelId}`);
   const bare = resolveBlockedModelRedirect(config, modelId);
   const crossTarget = config && (

@@ -70,7 +70,11 @@ describe("state store table", () => {
     };
     expect(rowOf("config")).toEqual(["config.json", 2, 2, "authoritative", "keep"]);
     expect(rowOf("auth")).toEqual(["auth.json", 1, 1, "credential", "never"]);
+    expect(rowOf("colab-settings")).toEqual(["colab.json", 1, 1, "credential", "never"]);
     expect(rowOf("spend-ledger")).toEqual(["spend-ledger.jsonl", 1, 1, "authoritative", "keep"]);
+    expect(rowOf("colab-runtimes")).toEqual(["colab-runtimes.json", 1, 1, "authoritative", "keep"]);
+    expect(rowOf("colab-client-entries")).toEqual(["colab-client-entries.json", 1, 1, "authoritative", "keep"]);
+    expect(rowOf("colab-client-backups")).toEqual(["colab-client-backups/*/*.bak", 1, 1, "credential", "never"]);
     expect(rowOf("usage-filter-index").slice(3)).toEqual(["derived", "rebuild"]);
     expect(rowOf("link-child-state")).toEqual(["child/state.json", 1, 1, "authoritative", "restore"]);
     expect(rowOf("client-link-state")).toEqual(["link/client-link.json", 1, 1, "authoritative", "restore"]);

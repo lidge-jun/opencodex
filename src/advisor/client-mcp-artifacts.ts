@@ -2,9 +2,11 @@ import { createHash } from "node:crypto";
 import { chmodSync, lstatSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { atomicWriteFile } from "../config/atomic-write";
-import { canonicalClientPath, type AdvisorMcpSyncOptions, type ClientSpec, type ResolvedClientPaths } from "./client-mcp-specs";
+import { canonicalClientPath, isPlainObject, readJsonObject, type JsonObj } from "../integrations/mcp-client-config";
+import { setJsonMember } from "../integrations/mcp-json-edit";
+import { type AdvisorMcpSyncOptions, type ClientSpec, type ResolvedClientPaths } from "./client-mcp-specs";
 import {
-  backupOnceBeforeEdit, isPlainObject, readJsonObject, readOwnedArtifacts, syncOwnershipFingerprintIfClean,
+  backupOnceBeforeEdit, publishClientJson, readOwnedArtifacts,
   writeOwnedArtifacts, type OwnedArtifacts, type OwnedArtifactRecords,
 } from "./client-mcp-ownership";
 
@@ -215,8 +217,13 @@ function isSafeTargetDir(dirPath: string): boolean {
   }
 }
 
+function validHookContainer(doc: JsonObj): boolean {
+  return doc.hooks === undefined || (isPlainObject(doc.hooks)
+    && (doc.hooks.UserPromptSubmit === undefined || Array.isArray(doc.hooks.UserPromptSubmit)));
+}
+
 export function artifactWriteRefusal(
-  spec: ClientSpec, paths: ResolvedClientPaths, configDir: string, options?: AdvisorMcpSyncOptions,
+  spec: ClientSpec, paths: ResolvedClientPaths, configDir: string, mcpDoc: JsonObj, options?: AdvisorMcpSyncOptions,
 ): string | undefined {
   if (spec.supportsHooks && paths.hookConfigPath && paths.hookScriptPath) {
     if (!isSafeTargetDir(dirname(paths.hookScriptPath))) {
@@ -226,11 +233,9 @@ export function artifactWriteRefusal(
     if (managedFileState(readOwnedArtifacts(configDir), paths.hookScriptPath, desiredHookScript, "hook") === "foreign") {
       return `Refused to overwrite a hook script OpenCodex did not record writing in ${paths.hookScriptPath}`;
     }
-    if (paths.hookConfigPath !== paths.mcpConfigPath) {
-      const hooksRead = readJsonObject(paths.hookConfigPath);
-      if (hooksRead.parseError || !hooksRead.doc) {
-        return `Refused to overwrite invalid JSON in ${paths.hookConfigPath}`;
-      }
+    const hooksDoc = paths.hookConfigPath === paths.mcpConfigPath ? mcpDoc : readJsonObject(paths.hookConfigPath).doc;
+    if (!hooksDoc || !validHookContainer(hooksDoc)) {
+      return `Refused to overwrite invalid JSON hooks in ${paths.hookConfigPath}`;
     }
   }
   if (spec.supportsSkills && paths.skillPath) {
@@ -263,7 +268,7 @@ export function mountHooksAndSkill(
   paths: ResolvedClientPaths,
   configDir: string,
   options?: AdvisorMcpSyncOptions,
-): { changed: boolean } {
+): { changed: boolean; error?: string } {
   let changed = false;
   const artifacts = readOwnedArtifacts(configDir);
   const record: OwnedArtifacts = { ...(artifacts[spec.id] ?? {}) };
@@ -279,8 +284,9 @@ export function mountHooksAndSkill(
     }
 
     const command = advisorHookCommand(paths.hookScriptPath);
-    const read = readJsonObject(paths.hookConfigPath);
-    if (!read.parseError && read.doc) {
+    try {
+      const read = readJsonObject(paths.hookConfigPath);
+      if (read.parseError || !read.doc || !validHookContainer(read.doc)) throw new Error("Invalid UserPromptSubmit settings");
       const next = { ...read.doc };
       const hooks = isPlainObject(next.hooks) ? { ...next.hooks } : {};
       const existing = Array.isArray(hooks.UserPromptSubmit) ? [...hooks.UserPromptSubmit] : [];
@@ -288,24 +294,36 @@ export function mountHooksAndSkill(
       const target = canonicalClientPath(paths.hookConfigPath);
       const recordedHere = Object.values(artifacts).some(owned => owned.command === command && !!owned.hookConfigPath
         && canonicalClientPath(owned.hookConfigPath) === target);
-      const missing = exact.length === 0 && other === 0;
-      if (missing) {
-        existing.push(advisorHookGroup(command));
-        hooks.UserPromptSubmit = existing;
+      if (exact.length === 0 && other === 0) {
+        const group = advisorHookGroup(command);
+        const source = read.text ?? "{}\n";
+        const nextText = next.hooks === undefined
+          ? setJsonMember(source, [], "hooks", { UserPromptSubmit: [group] })
+          : hooks.UserPromptSubmit === undefined
+            ? setJsonMember(source, ["hooks"], "UserPromptSubmit", [group])
+            : setJsonMember(source, ["hooks", "UserPromptSubmit"], existing.length, group);
+        hooks.UserPromptSubmit = [...existing, group];
         next.hooks = hooks;
-        const nextText = `${JSON.stringify(next, null, 2)}\n`;
         backupOnceBeforeEdit(configDir, spec.id, paths.hookConfigPath, read.text);
         mkdirSync(dirname(paths.hookConfigPath), { recursive: true, mode: 0o700 });
-        atomicWriteFile(paths.hookConfigPath, nextText);
-        if (paths.sharedWithRouting && paths.hookConfigPath === paths.mcpConfigPath) {
-          syncOwnershipFingerprintIfClean(configDir, spec.id, paths.hookConfigPath, read.text, nextText);
-        }
+        const error = publishClientJson(configDir, paths.hookConfigPath, read.text, nextText, next,
+          paths.sharedWithRouting && paths.hookConfigPath === paths.mcpConfigPath ? spec.id : undefined);
         changed = true;
-      }
-      if (missing || (exact.length === 1 && other === 0 && recordedHere)) {
+        record.hookConfigPath = resolve(paths.hookConfigPath);
+        record.command = command;
+        if (error) {
+          writeOwnedArtifacts(configDir, { ...artifacts, [spec.id]: record });
+          return { changed, error };
+        }
+      } else if (exact.length === 1 && other === 0 && recordedHere) {
         record.hookConfigPath = resolve(paths.hookConfigPath);
         record.command = command;
       }
+      // Otherwise the command is already registered by the user, or ambiguously: leave the file and the record alone.
+    } catch (error) {
+      // Keep the script receipt even if the client changed its hooks between the two writes.
+      if (record.hookScriptPath) writeOwnedArtifacts(configDir, { ...artifacts, [spec.id]: record });
+      return { changed, error: error instanceof Error ? error.message : String(error) };
     }
   }
   if (spec.supportsSkills && paths.skillPath) {

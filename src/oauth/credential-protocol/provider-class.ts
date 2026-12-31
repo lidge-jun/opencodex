@@ -35,6 +35,7 @@ export const CREDENTIAL_PROVIDER_POLICIES: Readonly<Record<string, CredentialPro
   kimi: rotating("https://auth.kimi.com"),
   cursor: rotating("https://api2.cursor.sh"),
   "google-antigravity": rotating("https://oauth2.googleapis.com"),
+  "google-colab": rotating("https://oauth2.googleapis.com"),
   "github-copilot": rotating("https://github.com"),
   "m365-copilot": rotating("https://login.microsoftonline.com"),
   "workbuddy-ai": rotating("https://www.workbuddy.ai"),

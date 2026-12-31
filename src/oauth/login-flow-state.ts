@@ -3,6 +3,7 @@ import { parseCallbackInput } from "./callback-server";
 import { XaiRedirectRefusedError, XaiTokenRequestError } from "./xai";
 import { GrokLegacyOAuthError, GrokLegacyOAuthRedirectError } from "../providers/grok-legacy-oauth";
 import { DshProfileUnavailableError } from "./dsh";
+import { GoogleAuthError } from "./google-client";
 import { retainedUtf8Bytes } from "../lib/admission";
 import type { GenerationContext } from "../lib/state-store-sweeper";
 
@@ -186,6 +187,11 @@ export function classifyLoginCodeError(error: unknown): LoginCodeError {
     if (error.oauthError === "expired_token" || error.oauthError === "invalid_grant") return "invalid_or_expired_code";
     if (error.status === undefined) return "provider_unreachable";
     return "oauth_authentication_failed";
+  }
+  if (error instanceof GoogleAuthError) {
+    if (error.kind === "timed-out") return "no_pending_login";
+    if (error.status === 429 || (error.status !== undefined && error.status >= 500)) return "provider_unreachable";
+    return error.oauthError === "invalid_grant" ? "invalid_or_expired_code" : "oauth_authentication_failed";
   }
   if (error instanceof AnthropicTokenError) {
     return error.httpStatus !== undefined && error.httpStatus >= 500

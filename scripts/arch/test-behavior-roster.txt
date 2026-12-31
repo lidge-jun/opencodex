@@ -13,6 +13,7 @@
 2	"image relay drops an invalid image request id (" + value.length + " bytes)"
 18	"inventory includes sensitive capability acquisition/call: " + text
 11	"launcher mutation-entry refusal: " + name
+6	"moving " + id + " recovers a failure at %s"
 1	"namespace bootstrap " + [ "round-trips a published home and preserves accounts and unknown fields", "fails the round-trip contract when a transition drops an unknown field", "checks preservation after current before a later engine can restore it", "ignores object key order while checking preserved JSON", "rejects a server that exits before the driver sends SIGTERM", "bounds a readiness probe that never replies", "refuses a future state format with identical bytes and SHA-256", "requires an engine refusal before returning a future-format refusal", "rejects a refusal that changes only the isolated root mode", "rejects a real user home before materializing or starting anything", "strictly rejects a duplicate key and a non-future format in a home case", "rejects port 10100 at the driver boundary", ].join(" | ")
 3	"raw named-options mutant is rejected: "+options
 1	"real NSS cleanup retains the journal when store preference changes and the recorded store is replaced" + nssSkipReason
@@ -571,6 +572,7 @@
 1	Codex Remote Workspace stop interrupts a held turn
 1	Codex WebSocket upstream projected to SSE stays alive during silence and still stalls out
 1	Codex and Anthropic discovery retain one unchanged identity per model
+1	Codex appears once beside the JSON clients, and none are found in an empty home
 4	Codex coverage through ocx provider quota --json: $label
 1	Codex credential owner and accepted writer reject late generations and display-only writes
 1	Codex discovery applies the OpenAI context cap to native rows (#1430)
@@ -593,6 +595,7 @@
 1	Combo prepaid fast repair settles once before signature recovery
 1	Command Code consumer return releases its retained record and cancels upstream
 2	Command Code disabled header budget %s keeps pending headers and parent cancellation
+1	Command Code keeps separate Advisor and Colab entries when either is disconnected
 2	Command Code public header budget %s rejects pending headers and clears on success
 1	Command Code releases drained bytes before reading the next fragment
 1	Copilot Desktop applies, refreshes and restores locally without a linked Home's route intent
@@ -1068,6 +1071,7 @@
 1	PowerShell Vibe sign-in saves and restores every temporary variable on failure
 1	PowerShell parses the remote command as sh invocation
 1	Qoder catalogs with selector-hostile IDs support status, preview and apply
+1	Qoder publishes Advisor and Colab settings and their Routing fingerprints under the same lock
 2	Qoder records only admitted spawns after a 401 (deny replacement=%s)
 1	R1 inactive weekly retains both shared projections
 1	R2 inactive session does not resurrect legacy five_hour
@@ -1371,6 +1375,7 @@
 12	`${id} rejects a ${label} override instead of falling back`
 4	`${id} trims and preserves a configured base URL override`
 3	`${id} uses an independent native path and refuses relative overrides`
+2	`${id}: Advisor and Colab preserve unrelated JSON tokens on registration and cleanup`
 4	`${ingress} combo ${pool ? "pool" : "gateway"} genuine upstream 429 remains rate-limit evidence`
 4	`${ingress} combo ${pool ? "pool" : "gateway"} reset keeps synthetic replay-refusal attribution`
 8	`${installer} restart ${failure} preserves health evidence with unsupervised=${unsupervised}`
@@ -1700,6 +1705,8 @@
 2	`/api/sync Desktop writer ${switchDuringDiscovery ? "skips a switch to first-party during discovery" : "still writes while the mode stays gateway"}`
 2	`401 recovery still rejects the ${name} access token in a successful reply`
 2	`429 replay retains synthetic search and refreshes route scope (stream=${streaming})`
+2	`Advisor ${operation} keeps a Colab registration published while staging`
+2	`Advisor records a published Qoder change if fingerprint write ${failAt} fails`
 5	`Anthropic inspection preserves fragmented ${JSON.stringify(eol)} framing and UTF-8`
 4	`Anthropic management exposes a display-only subscription label for ${tier}`
 4	`Anthropic profile extracts and stores ${plan}`
@@ -1806,6 +1813,7 @@
 2	`POST /api/sync gathered first and acquired K second does not clobber a newer ${publisher} catalog`
 2	`POST /apply stops an oversized stream with ${label} before any mutation`
 3	`Qoder fences spawn after asynchronous tool setup (${invalidation})`
+2	`Qoder retains the cleanup record when settings change (${conflict})`
 2	`R4 shared weekly flag ${flag} uses authoritative data`
 2	`R6 malformed inactive shared row clears enumeration legacy=${!!legacy}`
 2	`R7 CLI transport retains observed 409 with ${framing} body and never kills`
@@ -1875,6 +1883,7 @@
 2	`a Windows ${name} command that cannot be contained is refused before any candidate is probed`
 2	`a bare ${spelling} entry also exempts its subdomains, like Bun`
 2	`a cache-miss recovery claims the workflow send ceiling at physical admission (\\`#8149\\`, ceiling=${ceiling})`
+2	`a caller can leave while its ${stage} token is renewed, without a late send`
 2	`a child that cannot take image input hands the turn to the next target (stream=${stream})`
 2	`a child's insufficient_quota verdict survives to the exhausted combo (stream=${stream})`
 2	`a claim ${failure} fsync failure prevents redemption`
@@ -2815,6 +2824,7 @@
 1	a Pool 2 target is unknown while the same-id primary pool carries advisory evidence
 1	a Pool 2 usage probe cannot publish onto a primary account with the same id and credential generation
 1	a ProxyCommand teardown line does not hide the remote failure before it
+1	a Python process that dies ends its run at once, and the next one gets a new process
 1	a Realtime standalone socket is judged on its query too, not the default
 1	a Remember refusal for a proxied or plaintext origin carries a stable code (#8338)
 1	a Request input is rewritten too
@@ -2852,6 +2862,7 @@
 1	a backup failure prevents the migration from saving
 1	a backward clock step starts a new diagnostic window and preserves suppression counts
 1	a bad Daybreak pin warns on load and leaves other providers and the saved file intact
+1	a bad request is refused with a code before anything starts
 3	a ban still pauses without accepting unrelated ErrorInfo %j
 1	a bare --persistent selector reaches the provider that lists the base model, not the default provider
 1	a bare Windows check honors the bounded content-observation opt-in
@@ -2923,7 +2934,9 @@
 2	a caller-supplied previous_response_id is surfaced without replay (%j)
 1	a cancelled queued turn leaves the shared session available without sending a query
 1	a cancelled response keeps its terminal body and cannot mutate selection
+1	a cancelled run is stopped on the runtime, and its variables stay
 1	a cancelled streamed sidecar response releases the search probe
+1	a cancelled upload leaves the file that was there and none of its parts
 1	a candidate whose remote listener is refused is a forward failure of that route only
 1	a candidate without a grant line is never sent a readiness trigger and is stopped as grant_unobserved
 1	a canonical forward provider under another name keeps Persistent through normalization and caps
@@ -2987,6 +3000,7 @@
 1	a client that disconnects on its own cancels the armed drop
 1	a client that gives up before dispatch releases without reaching upstream
 1	a client that leaves while a non-stream body is pending logs the cancel as the reason
+1	a client whose folder moved leaves no entry behind
 1	a client-switched model and a native Astra turn keep their own identities without rewrite markers
 1	a close error after final commit leaves rows clean and restorable
 1	a closed Messages surface refuses apply and refresh but keeps disable
@@ -3356,6 +3370,7 @@
 1	a featured bare native alias does not feature its account-qualified OpenAI clone
 1	a fenced stop with proved file absence needs no file token mutation
 1	a file inside a directory stands for that directory, and top-level modules for themselves
+1	a file of several parts goes up and comes back unchanged
 1	a file that is replaced while its permissions are read is not remembered
 1	a file that kept only the entries of the system accounts is repaired, one with another entry is not
 1	a file with the inheritance flags of a folder never passes as one, in either reader
@@ -3739,6 +3754,7 @@
 1	a managed release directory shows the npm latest, no git-pull hint and no manual update
 1	a managed release with an unknown latest version stays read-only and can be rechecked
 1	a managed service is stopped through the previous version before the swap and repaired after it
+1	a management token can pause Colab but cannot resume or rewrite limits
 1	a management write prepared for another build is refused before it changes anything
 1	a manager query timeout remains unknown despite a matching state record
 1	a manager's explicit refusal cannot turn into an ordinary fallback
@@ -3807,6 +3823,7 @@
 1	a module that does not load by its path is found by name, and a later error says so
 1	a monthly value follows the credit balance on the next read, with no reset time
 1	a move confined to memory can be deleted without writing a snapshot
+2	a move interrupted before publishing a shared entry is removable in either order (%s)
 1	a move that would discard saved raw input leaves the source intact
 2	a multi-route link whose pidfile %s at start is blocked, warned once, and starts once the file is gone
 1	a multi-route pidfile without a start time is never signalled while its pid lives, and blocks the link
@@ -4499,6 +4516,7 @@
 1	a router-collapsed quota-only send keeps its consent rule when the Combo is deleted during the pacing wait
 1	a router-collapsed send keeps the consent its prepared paid destination needs when the live row becomes local
 1	a router-collapsed send keeps the quota-only rule it was selected under when the Combo changes during credential resolution
+1	a routing failure after publication leaves ownership consistent on add, renewal and removal
 1	a routing-profile fallback keeps the client selector instead of the fallback target alias
 1	a routing-profile fallback recomputes the bracket-stripped wire model for its serving candidate
 1	a row in two pieces keeps its place in every order: %s
@@ -4506,10 +4524,14 @@
 1	a row saved without an organization is observed by its own bearer before a login picks its slot
 1	a row with the route fields, the traffic block and the transport block decodes with all three
 1	a row with tokens but no attempts keeps them, whatever it says is missing
+1	a run longer than one call goes on and is continued with colab_job
+1	a run starts a runtime, and a second agent uses it without seeing the variables of the first
+1	a run whose connection breaks goes on, does not start twice and says that output may be missing
 1	a runner exception is an unproven route with a fixed cause, and the link is free again
 1	a running server keeps working beside blocks another build made unreadable, and a deleted key is gone
 1	a runtime newer than the installation is not called stale
 1	a runtime restart changes every connection generation
+1	a runtime that is gone is forgotten
 1	a runtime timeout cannot be erased by a configured-port refusal
 1	a runtime whose own catalog lists persistent accepts it before 0.177.0
 1	a same-account login whose tier read failed keeps the stored plan
@@ -4724,6 +4746,7 @@
 1	a stopped generation cannot publish an own-model refresh after its await
 1	a stopped one-route child whose exit is never seen after SIGKILL is warned once
 1	a stopped refresh does not persist a late real provider discovery
+1	a stopping proxy gives its runtimes back, and the next start those of one that died
 1	a store whose home was removed drops its pending rows
 1	a store-enabled turn leaves the native lane, so its reset is not replaced
 1	a stored auto-when-idle counts as manual on a Windows Child only (#9981)
@@ -5238,6 +5261,7 @@
 1	an aged lock is reclaimed when its owner is gone or its PID names another process
 1	an aged lock whose owner cannot be signalled is never reclaimed
 1	an agent message file image is refused before sidecar lease acquisition, quota admission or dispatch
+1	an agent stops one runtime, and the user sees and stops the rest
 1	an aggregate 429 whose first read finds every window open is not read again
 1	an aggregate refusal whose first read finds every window open waits for its deadline
 1	an alias equal to another principal's derived identity does not join that binding
@@ -5392,6 +5416,7 @@
 1	an explicit enrollment selection remains a device override
 1	an explicit false and an unrelated custom provider keep the upstream bytes
 1	an explicit first-party pause keeps its appeal URL and drops a non-plain label
+1	an explicit home controls Codex even when empty or when CODEX_HOME uses a tilde
 1	an explicit loopback inference port stays distinct from both runtime and management ports
 1	an explicit modelDiscovery reintroduction clears persisted tombstone authority
 1	an explicit non-team plan does not use the observed Team balance lookup
@@ -6578,6 +6603,7 @@
 1	connected usage reads data-plane hub and labels its scope without account advice
 1	connected usage refuses classifier stage before token read or transport
 1	connected-client management refuses before any transport
+1	connecting again renews the entry of an older installation and keeps the named folders
 1	connecting and reconnecting links fail after five minutes even with an attempt in flight
 2	connecting killed %s the replacement: connecting again and disconnecting work at once
 1	connecting under another provider ends what is unclear about a restore that died after its journal went
@@ -6905,6 +6931,7 @@
 1	disarm during async predecessor cleanup prevents a later TLS listener from opening
 1	disconnect cleans file routes before removing the service token and preserves later user fields
 1	disconnect cleanup removes every owned Aside block and retains later sibling edits
+1	disconnect finishes an interrupted client move without losing user settings
 1	disconnect keeps the Child's local route opt-outs
 1	disconnect output reports an unresolved tunnel
 2	disconnect preserves post-injection edits and relink baseline (Windows text: %s)
@@ -7445,6 +7472,7 @@
 1	fingerprint comparisons fail closed when identity is missing
 1	finish reservation pressure invalidates capture and preserves foreign retained bytes
 1	finish writes final outcome before releasing mutex; failed marker write keeps mutex
+1	finished jobs are forgotten after half an hour
 1	finishing an active turn cannot undo the disk count reduction
 1	finishing an exact parent stop keeps sync fenced and never changes a different runtime
 1	finite credit charges never serialize aggregate input as null
@@ -8172,6 +8200,7 @@
 1	listener retains CORS and the proxy log id on normalized Chat errors
 1	listener routeRequest rescues explicit routed aliases while preserving desktop isolation for native models
 1	listing a file or its directory gives the same index
+1	lists, connects and disconnects a client
 1	literal Chat writer codes are declared, including positional and conditional arguments
 5	literal Markdown prefix %j is preserved
 1	literal loopback binds accept their exact origin and the localhost page alias only
@@ -8256,6 +8285,7 @@
 1	logout still removes the record after a browser User-Agent change
 1	logs list forwards classifier stage to the live endpoint
 1	logs round-trips its printed provider/model through the server filter
+1	long code in any script is taken
 1	long local paths and multiline diagnostics remain readable locally and never cross the peer boundary
 1	long windows warn independently
 1	looking at a record leaves its permissions alone
@@ -8582,6 +8612,7 @@
 1	moves remembered provider caps without activating them
 6	moving a namespace during $name never splits the request across accounts
 1	moving a sole turn at the count limit replaces only the source
+1	moving into a shared file with different restrictions leaves both entries alone
 1	multiple images keep distinct identities and create one artifact per image
 1	multiple pending notifications cannot produce duplicate continuations
 1	multiple profiles wait for an owner-scoped selection and reject arbitrary ARNs
@@ -9031,6 +9062,7 @@
 1	only a Home write deciding Desktop creates the gateway profile
 1	only a body that sends Persistent receives the texts, after the leading developer messages
 1	only a dashboard request with a valid CSRF token verifies the combos, and no GET does
+1	only a dashboard session can change client connections and roots over HTTP
 1	only a distinct live identity in the default-home record counts
 1	only a link whose every route refuses the pinned key fails terminally
 1	only a live server binds the file, and its final release detaches it
@@ -10007,6 +10039,7 @@
 1	refuses to merge when the intl entry exists, and says why
 1	refuses to overwrite a provider whose previous settings cannot safely be restored
 1	refuses to replace an account namespace with the intl provider
+1	refuses with a code and a fitting status
 1	refusing a scoped spill candidate preserves a foreign resident and its pending publication
 1	registered all-bucket hooks retire non-admitted B state while retaining live A
 1	registered but unloaded login still requires the same running supervisor and owner
@@ -10156,6 +10189,7 @@
 1	renaming routed or custom models marks both profile and toggle Desktop gateways stale and guards preview labels (#9327)
 1	renewal requires fresh fingerprint and explicit local dashboard confirmation
 9	renewal with %s credits stays refused and discovers later funds after backoff
+1	renewing Colab only replaces its changed fields, including inside the environment
 1	reordered response replay after item completion fails the turn
 1	repair recognizes the other canonical launcher and preserves its registration if migration fails
 2	repeated %s is refused before preflight
@@ -10526,6 +10560,7 @@
 1	running poller adopts a policy-only edit and leaves identical refreshes stable
 1	runs PH-12 live cases in a loopback-only namespace
 1	runtime PID identity inspection cannot outlive the recovery deadline
+1	runtime creation reserves the last job slot until it succeeds or fails
 1	runtime directory ACL proof is reused only while its object and metadata match
 1	runtime directory accepts an enabled administrator owner without changing strict private policy
 1	runtime failures report safe codes and never leak subprocess or credential data
@@ -10753,6 +10788,7 @@
 1	signed names are accepted exactly as by the app
 1	signed progress preceding image generation remains thinking on the internal replay
 1	signed zero is distinct in both complete comparison and completed replay
+1	signing out while code runs stops its runtime and ends the job
 1	signing runs the absolute codesign with an ad-hoc forced signature
 1	signs in when the chat page identifies the account but omits picker metadata
 1	simultaneous Vibe adds reserve unique blank labels and only one explicit slug
@@ -11597,6 +11633,7 @@
 1	the status routes never mint the proxy token
 1	the status row follows a changed home through a directory alias without a config file
 1	the status row names Codex's effective config file
+1	the status says what there is, before anything runs
 1	the steps of ocx doctor unblock settings and the next update
 1	the strip removes the key and nothing else
 1	the subscription is limited to the catalog admission callback contract
@@ -11752,6 +11789,7 @@
 1	turn-1 retry (same input as the committed turn 1): off, no second history
 1	turn-1 retry after turn 2 consumed turn 1's entry: still off, no second history
 1	turn-2 retry (same request as the committed turn 2): off, nothing matched
+1	turned off for agents, nothing starts, and stopping still works
 3	turning Codex off again through %s finishes a connection that died before it wrote config.toml
 1	turning Desktop off on a first-party Home fails and names the mode switch
 1	turning the Claude integration off prunes only marker-owned definitions (#7968)
@@ -12839,6 +12877,8 @@
 5	an edit beside our entries survives refresh and disconnect, and the file ends as the person's own
 1	an uninstall gives up the ownership and leaves the file alone
 5	connecting and disconnecting gives a file with Windows line ends back byte for byte
+1	gets an entry beside the others and loses exactly that one
+1	keeps an entry of the user's, and refuses broken JSON
 1	so does one after the whole file was deleted, without creating it again
 5	undo brings the exact text from before the connection back
 # %s developer role
@@ -12950,6 +12990,11 @@
 1	reports an absent or commented omo.jsonc without writing it
 1	round-trips a role model through the TOML and omo.jsonc
 1	without LazyCodex it lists nothing, writes nothing, and never opens omo.jsonc
+# /api/colab/client
+1	a management token cannot import or remove the Colab client
+1	a sign-in with the built-in client also blocks an import, and an import then replaces it
+1	imports, repeats and forgets a client
+1	refuses a wrong body, a wrong file, and any change during or after a sign-in
 # /api/effort-caps
 1	PUT sets both caps; GET surfaces them with the ladder
 1	absent key unchanged; null clears; invalid ladder value -> 400
@@ -15908,6 +15953,12 @@
 1	config-write compensation restores every previously owned trigger definition
 1	successful mutation status honors a fresh unsupported inspection
 1	unprotect recovers when both exact OpenCodex-owned triggers are present
+# Codex
+1	a file made for the entry goes with it, and a folder that is gone needs no cleanup
+1	gets one table that Codex can read, with times long enough for a job
+5	has its file back byte for byte: %s
+1	keeps what was added below the table since
+1	refuses a foreign table, a form it cannot extend and a file another writer holds
 # Codex 0.151 catalog contract fields
 1	explicit per-model booleans are never overwritten by defaults
 1	legacy shell types canonicalize while disabled remains disabled
@@ -19846,6 +19897,15 @@
 1	17. every drift state is reported, and GET writes nothing
 1	17b. store-missing is reported without repairing it
 1	2. a missing config is a first run, not an error
+# GET /api/colab
+1	asks nothing of Google while signed out
+1	keeps the half that worked and names the reason for the other
+1	renews a token Google withdrew early, once
+1	reports damaged settings without asking Google
+1	shows a withdrawn sign-in as one to repeat
+1	shows plan and hardware with a bearer sent only to the Colab API
+1	the first login does not grant execution to existing management callers
+1	the local file access check returns only permission and never asks Google
 # GET /api/fallback
 1	a passive read (a Child over the link) omits link aliases and event device ids
 1	an unconfigured Home reports every fallback on and lists its links with local fallback off
@@ -20784,6 +20844,10 @@
 1	a normal STOP carries no stop reason
 1	a safety finish reason becomes stopReason content_filter
 1	a truncated buffered compaction turn installs no replacement history
+# Google client file
+1	cannot change or disappear while signed in
+1	keeps the id and the secret of a Desktop client and nothing else
+1	names what is wrong with any other file
 # Google duration text
 11	%p is not a duration
 9	%s is %d ms
@@ -20800,6 +20864,9 @@
 # Google input token overflow
 6	`${label} preserves context overflow through the adapter error envelope: %s`
 1	output limits and protected statuses do not become input overflow
+# Google refusals
+1	a disabled API comes with Google's own link to enable it
+1	every other refusal has one clear code and none of Google's text
 # Google retry admission redteam
 1	Retry-After above the wait ceiling returns a readable original, not a retry
 2	Retry-After floor survives early lease release: %s
@@ -27386,6 +27453,20 @@
 1	a Home that refuses the upgrade (an older Home's 404, a full Home's 426) sends the session to HTTP at once
 1	a Home that switches off mid-session fences the socket; Codex's retry gets 426 and the request completes over HTTP
 1	a Home whose connection drops mid-turn: Codex's retry reconnects and completes on a new socket
+# a JSON file
+2	a shared renewal interrupted after publication is removable in either order (%s)
+1	an unreadable file keeps its ownership record until removal can be verified
+1	disconnect reads escaped JSON keys before releasing ownership
+10	has everything else back byte for byte: %s
+1	is left alone where the user changed the entry since
+1	keeps its indentation and line breaks, and disappears again when it was made for the entry
+1	shared by two clients keeps the entry until both are disconnected
+1	uninstall keeps unreadable and incomplete ownership records for repair
+1	with the entry twice is left alone
+# a Python process that ends
+1	a kernel that only looks idle goes on
+1	ends the job at once, and the next code gets a new one
+1	is noticed although the server does not say so
 # a Remote Link Child
 1	cannot reach an option of ocx route to through a switch
 1	is mentioned after a switch on the Home only for a client it has a default for
@@ -27411,6 +27492,15 @@
 4	`${name}, any service state, connection ended or not: refused as legacy-flag, nothing stopped`
 1	a markerless legacy Windows service child is refused, not inferred from its parent: restart, disconnect, sync
 1	positive evidence opens the ended-connection recycle: desktop, a manager's marker, or no OCX_SERVICE
+# a broken connection
+1	before the code was sent is tried for 10 minutes, and then the job says that nothing ran
+3	does not end the job when Google gives %s for the new address
+1	does not stop the code, and the rest of its output is fetched
+1	ends the job when Google has ended the runtime
+1	lasts as long as the network is gone, with few attempts
+1	outlasts a sign-in that has ended, until the user signs in again
+1	that nobody reports is noticed, and the end is found although it was lost
+1	while the code goes on is followed again
 # a bulk routing reset fences every in-flight refresh
 1	a pre-reset failure is ignored while a post-reset failure still counts
 # a bundle without a feed
@@ -27531,6 +27621,8 @@
 1	another program's temporary file with the same name pattern is left alone
 1	our block edited during a refresh keeps the earlier ownership and a reachable backup
 1	ownership a later operation wrote is kept
+# a client file given by its content
+10	is not repeated: %s
 # a client that moved its provider store
 1	a failed store observation cannot write the legacy file
 1	a non-file store is refused rather than treated as an absent store
@@ -27570,6 +27662,17 @@
 1	a lower configured value ends the ladder the constant would have continued
 1	an absent policy resolves to the constant, unchanged at every send count
 1	an unconfigured provider retains the shared final recovery reserve
+# a connection that breaks around the sending
+1	a cancel after a lost submission does not claim that it never ran
+1	a connection lost before submission can still be retried
+1	a handshake that never gets through is given up after 10 minutes before any submission
+2	a lost request and a cell that reset its history cannot be told apart (arrived: %s)
+1	a new process that took its place counts as an ended one
+1	a silent history handshake expires and gives the next job its turn
+1	long code on a slow line is no broken connection
+1	lost replies with an advanced history end the job without resending its code
+1	the handshake timer cannot stop code after submission
+1	when the kernel cannot say whether it arrived, it is not sent again and the job says so
 # a container we would have to replace is refused, not overwritten
 4	`${clientId}: apply refuses and leaves the user's value untouched (${index + 1})`
 1	a document that is literally null is not treated as absent
@@ -27773,6 +27876,11 @@
 1	its success is not a failure when the config lock is busy
 1	its success lifts a verdict that came while it ran, although the grant has changed since
 1	the warmup that finishes a pending registration keeps its 401 through a busy config lock
+# a hand-written google-colab row
+1	gets no token for model discovery
+1	is refused by name, as default provider and as a combo target
+1	never attracts a bare model name
+1	says that the name is taken and what to do, in the request and in ocx doctor
 # a header deadline before the physical send is an ordinary timeout
 1	a Codex WebSocket upgrade still pending sends nothing, so the turn is not sealed
 1	a WS-eligible dispatch override still preparing remains unsent
@@ -28390,6 +28498,22 @@
 1	retrying after repeated runaway turns never reaches the local 413
 1	visible reasoning in an item that also carries redacted blocks is kept
 1	whitespace does not hide a runaway stream
+# a runtime of an account that is not in use
+2	`agent stop respects a switch during ${during}`
+2	`only the selected account can cancel its job with agent access ${agentAccess ? "on" : "off"}`
+1	a finished job cannot be listed, read or cancelled while signed out
+1	a known ID does not let the agent stop a runtime on an inactive account
+2	a pending grant after %s rechecks the original receipt
+1	a publication receipt follows the originating registration across selection but not removal
+1	a range alone grants no cross-account read and a continuation can be spent only once
+1	agent stop can refresh once when the selected account is unchanged
+1	an abandoned download cannot be resumed on another account after expiry
+1	an upload across a switch requires the next part from the admitted transfer
+1	is cleaned up by the next start, and can be stopped by name
+1	is released after its idle time, held to the user's limits and given back at the end
+1	is shown to the user apart from the others, and not to agents
+1	lets its job finish and be read, with its own token
+2	status after a download grant preserves a single publication (account switch %s)
 # a saved config survives the retirement
 1	a request under the retired effort map still reaches 3.7 at the requested tier
 1	a saved effort map keyed by a retired id is dropped, but the other records are renamed
@@ -28400,6 +28524,9 @@
 24	row.name + (stream ? " (stream)" : " (buffered)")
 # a search sidecar never seals the turn that called it
 1	a vetoed, coded or inconclusive sidecar 429 leaves the parent turn free to fail over
+# a second service
+1	a refusal names its command, and a changed message is not what callers show
+1	signs in and renews with its own client, scopes and texts
 # a server-tool exchange the client replays reaches Anthropic in place
 1	a pair between thinking blocks stays between them
 1	a repeated anchor drops its run instead of guessing an owner
@@ -28548,6 +28675,26 @@
 1	the pinned strategy never falls back to the default sign-in
 1	the record on disk holds neither the call id nor the profile path
 2	the turn is refused when the issuing profile was %s
+# a transfer that takes longer than one call
+1	a cancelled or closed download removes its unfinished file
+1	a credential writer blocks a grant without submitting the filesystem operation
+4	a credential writer overlaps a staged download: %s
+1	a file that changes on either side fails instead of arriving damaged
+4	a grant refresh still refuses %s
+1	a later poll reports the final access error without replacing the file or resending the part
+1	a lock-release error cannot mask a submission or start a second operation
+1	a missing final upload reply calls for checking the file before retrying
+3	a missing size header keeps the first total (tail %j)
+2	a pause after the last access reply blocks the pending %s
+1	a pause and resume while falling back to a copy invalidates the first settings snapshot
+1	a sign-out after the proxy grant blocks the save even if other accounts remain
+1	a stalled writer cannot consume a second grant or publish the file
+2	an account switch refreshes only the grant for a staged %s
+1	answers in_progress, goes on, and gives its result to a later call
+1	cancelling a pending source check discards the stage even if a positive answer arrives
+1	fallback to an exclusive copy needs a fresh grant before creating the name
+1	shutdown rejects transfers that were still opening their files and closes both handles
+1	the policy revision follows a settings symlink and rejects a missing or non-file target
 # a turn-state handle obtained from an upstream response is redeemed on the next request
 1	HTTP: the handle in the response header maps back to the upstream token
 1	WebSocket: the handle in the relayed metadata frame maps back to the upstream token
@@ -29562,6 +29709,14 @@
 1	the preview id is fully retired and its metadata moved to the stable id
 # alibaba-token-plan-intl with the DashScope compatible-mode base URL (#8864)
 1	an overridden base URL keeps the fold on the native passthrough
+# allowed folders
+1	--root wins over the client's folders, those over the working directory
+1	a drive root, the home folder and the OpenCodex home are no project
+1	drops remote file URLs without probing them or falling back to cwd
+1	filters automatic Windows paths before any filesystem lookup
+1	keeps only the client's projects in order and still honors an explicit home root
+1	rejects broad client roots without substituting the working directory
+1	the OpenCodex home stays closed inside an allowed folder
 # allowlistAnthropicBetas
 1	a proxy-owned beta is never taken from the caller
 1	absent or blank headers drop nothing; an oversized header is dropped whole
@@ -29652,6 +29807,20 @@
 1	comment-heavy declarations below the bound retain their evidence
 1	many pending same-name headings do not multiply the parse
 1	repeated Promise separators without a terminator are no declaration
+# an answer
+1	a pause during kernel negotiation blocks the first code frame
+1	a paused session never submits its queued code
+1	a progress bar does not push out the log around it
+1	a replacement registration during kernel history blocks the first code frame
+1	an emergency cancellation stops the code without returning its output
+1	comes back with the output, and the caller need not wait for it
+1	jobs admitted within one clock tick keep their order when observed in reverse
+1	keeps its beginning and its end, and says how much is missing
+1	names the client that asked for it, also in the status and after the client left
+1	of code that raised an error is a finished job
+1	reads like a terminal, however the text is cut into messages
+1	revoking access during a wait also hides the finished output from a later cancel
+1	revoking access during cancellation preserves only the warning that code may still run
 # an authoritative refusal before any output becomes a replayable gateway status (#6969)
 1	a heartbeat before the refusal does not commit the held preamble
 3	a matching stream lane on an empty prelude and overload is replayable
@@ -29752,6 +29921,10 @@
 1	OpenCode: a file that cannot be read as JSON
 1	OpenCode: a value sits where our section would be
 1	a client directory that is away, because the entry comes back with it
+# an entry that its client keeps settings in
+6	Codex: %s
+1	JSON clients: an approved tool, a switch, other key order and a variable of the user's
+1	one that starts something else is refused, and still counts as recorded
 # an existing plant is replaced only under its transaction lock
 1	a build without install-plant cannot replace an existing plant (fail closed)
 1	a fresh plant and a later one both go through install-plant
@@ -32618,6 +32791,7 @@
 1	an id-only relay row is unknown on every axis and carries the same-name estimates
 1	manual beats reported beats inferred, and a probe-written declaration is labeled probed
 # capability table is a checked data graph
+1	Colab agent stops use the active-account route while a user can also stop saved runtimes
 1	a capability declaring routes marks mutation consistently
 1	capability discovery has only the allowed transitive data/type edges
 1	discovery lists canonical effort, conversation and restore options only
@@ -33218,6 +33392,13 @@
 # child-binary-source SHA256SUMS and boundary guards
 1	an empty OPENCODEX_HOME falls back to ~/.opencodex for the artifact cache instead of the working directory
 1	verifies OPENCODEX_CHILD_BIN_DIR and cache SHA256SUMS, fails closed on mismatch or symlink without local-release fallthrough
+# choosing a runtime
+1	a run that ends its runtime takes none that somebody else uses
+1	a runtime that others began to use while a one-off run went on is left to its idle time
+1	an idle one that fits is used again, a busy one only when it is named
+1	code goes to the runtime its client prepared last, else to that of its last run
+1	code sent while the only runtime starts waits for that one
+1	the idle time is set as asked, except that of a runtime others use too and that was not named
 # chronological in-conversation system messages
 1	a destination that rejects the role folds it in place
 2	appending a reminder preserves the serialized history prefix (stabilize=%s)
@@ -35257,6 +35438,10 @@
 1	a tree shares one binding, so a move of any member moves the tree
 1	one conversation tree resolves to one affinity key
 1	which requests bind at all is unchanged
+# colab_status
+1	gives plan, hardware, cost, runtimes and jobs, and nothing about the account
+1	knows the agent's own jobs also when the call that started one was ended, and names no other account
+1	says why it cannot be used and what the user can do
 # cold partial writers hydrate only the surviving legacy cache
 4	`${writerKind} credits-only write ${expired ? "does not revive expired" : "retains fresh"} ordinary windows`
 # cold persisted policy percentage ranges
@@ -36877,6 +37062,10 @@
 1	ordinary starts hold the lease for recovery without inspecting service ownership
 1	published connected-client identity retains the current serving command
 1	supervised recovery holds the lease through the shared mutation
+# connecting clients
+1	an agent cannot replace or detach user-selected Colab folders
+1	connects every client found, reports each one, and disconnects them again
+1	the question after the first sign-in is asked once, and only a person answers it
 # connection test (#7910)
 1	the opt-in connects with the valid rows and says how many were skipped
 1	without the opt-in the failure counts the rows and names the opt-in
@@ -37364,6 +37553,18 @@
 1	deletes an old Keychain item before the directory exists
 1	leaves nothing behind when the settings cannot be saved
 1	two at once get different names
+# creating a runtime
+1	Google's request limit is waited out for a while
+1	a creation that ended at the limit made nothing, and is given up as soon as one that was refused
+1	a creation whose end nobody knows is deleted again
+1	a disabled API comes with the link that enables it
+1	a runtime that turns out to exist counts as created
+1	cancelling the start gives the runtime back as soon as Google has made it
+1	hardware is chosen by name, and a refusal lists what the account can use
+1	is written down first, and a creation that takes long is asked for again with the same IDs
+1	malformed or duplicate retired rows cannot be overwritten
+1	one that Google never finishes is given up, and deleted should it appear after all
+2	that Google refuses %s fails with every possible reason, and nothing is left
 # credential domains
 1	a domain is host plus credential class
 1	only HTTPS api.anthropic.com on the default port is first-party
@@ -39285,6 +39486,18 @@
 2	preserves a custom call whose alias %s declares an ordinary function
 2	restores the declared custom tool after upstream function downgrade via %s
 1	restores the dotted spelling after canonical tool-choice authorization
+# download
+1	a deferred check never confirms changed contents or survives loss of agent access
+1	a separate verification stream checks the whole source once and binds its receipt
+1	a weak ETag on a whole-file response cannot vouch for the parts
+2	an exact EOF without an ETag revalidates a pinned source, unchanged=%s
+1	an unknown size still requires a complete readback at EOF
+1	an unknown total on readback can match an independently confirmed end
+1	cuts the range out of a whole file, and says when there is no file
+4	fails closed if the pinned version is %s
+1	pins a strong ETag across all parts without an extra read
+1	reads ranges until an empty answer
+2	without a validator reads back once before completion, same-size replacement=%s
 # drain 503 JSON (#452)
 1	POST /v1/responses while draining returns retryable JSON with listener-policy CORS (#6642)
 # drain callbacks above the threshold (T5c-R1-01)
@@ -40783,6 +40996,16 @@
 1	저장소 스캔: 커밋된 기준선 대비 offender가 없다
 # file-size ratchet: scan filter
 1	스캔제외: 화이트리스트 밖·제외 접두·bun.lock은 evaluate에 안 들어온다
+# files
+1	a cancelled download keeps the warning about a failed exclusive copy
+1	a connected client checks access before touching local inputs or preparing a download
+1	a download that breaks off leaves no file and does not touch the old one
+1	a file larger than one part goes up and comes back in parts of at most 16 MiB
+2	a missing settings revision blocks download at %s
+1	a pending download needs a complete positive verification before replacing a file
+1	an existing file is kept unless overwrite is set, and an empty file is one empty part
+4	download rechecks access at publication (%s)
+1	nothing outside the project folder is read or written, also not through a link
 # files edited between the crash and the restart
 1	.env edited after only it was written: recovery waits, and names only the lines this change added
 2	`killed while the files are put back ${theirs.env === null ? "without files before" : "beside the user's settings"}: the change is undone`
@@ -41676,6 +41899,32 @@
 1	a valid credential apiBaseUrl still wins for OAuth transports
 1	an OAuth credential without endpoints.api never sends the bearer to a foreign baseUrl
 1	enterprise configuration never falls back to the public Copilot host
+# giving a runtime back
+1	a confirmed retired stop never retries Google or masks a replacement row
+1	a deletion that Google refuses is tried less and less often, and not for ever
+1	a failed first cleanup keeps a completed sign-in and retries without logging error text
+2	a live %s suspends the idle deadline until completion
+2	a lost ledger during creation still requires cleanup, reauthenticated=%s
+1	a missing ledger does not free an owned slot before maintenance
+1	a new sign-in ends the pause after refused deletions, also one through another process
+1	a pending create counts against the cap after ledger loss
+1	a runtime that Google ended is noticed by the next call and by the status
+1	a runtime whose row went with a damaged ledger gets it back while it runs
+1	a safe integer outside the Date range is a damaged ledger, not a projection error
+1	a standalone stop reports confirmed deletion and retries only local cleanup
+1	a stopping proxy asks again as long as it has time, and names what is left
+1	a stopping proxy does it too, and says no to new work
+1	an absent create without its ledger settles at twenty minutes
+1	cleanup cannot erase a replacement row arriving during a delete
+2	goes on when a sign-in has to be renewed while colab.json is %s
+1	goes on while colab.json is damaged, with the limits as they were
+1	goes on while the ledger is damaged
+1	happens after the idle time, counted from the end of the last job or call
+2	lost ledger and a late create after %s retain cleanup ownership
+1	on request ends its jobs, also when agents have no access
+1	release_after waits for the last job and tells whether Google confirmed it
+1	runtime duration is bounded if settings break before the first maintenance pass
+3	shutdown after admission never submits a create and preserves unrelated rows (%s)
 # global fast switch lists -fast identities outside Codex
 1	Claude Code discovery lists the fast identity with the switch on
 1	Claude Code discovery lists the umbrella id with the switch off
@@ -41947,6 +42196,38 @@
 1	same-id credential and project replacement invalidates cached model quota measurements
 1	same-id replacement retires pending and cached failure diagnoses
 6	typed fallback failure maps to %s
+# google-colab login
+1	a client replaced after the browser check cannot commit a new account
+1	a declined consent, an incomplete answer and a changed client save nothing
+1	a page of an earlier sign-in is refused, says so, and leaves the new one waiting
+1	a refused token request keeps Google's code and drops the rest
+1	a rejected or superseded first login does not initialize a policy
+1	a sign-in nobody finishes has 15 minutes, and its error names the way to start again
+1	a sign-in with another account is saved beside the one in use, which stays in use
+1	an answer that does not name the account is not saved
+1	an own client imported while the built-in one signs in saves nothing
+1	asks for a client only when there is none, in the flow and on the command line
+1	built-in login preserves an explicit policy and refuses to replace a missing one
+2	checks the config version again at the Colab %s write
+1	reauth also checks the issuing client at the account write
+1	refuses a grant without the Colab permission and saves nothing
+1	status between publication and the save callback cannot lose the issuing client
+1	the command prints the next step for Colab and never model advice or a credential
+1	the save callback does not bind a grant replaced before notification
+1	uses the imported client, fixed Google addresses, PKCE and a loopback callback
+1	with a built-in client the command works at once and says nothing about setup
+# google-colab token renewal
+3	a %s Colab renewal response never sends that refresh token twice
+1	a damaged settings file ends no sign-in, but lets none begin
+1	a missing settings file does not redirect an imported grant to a built-in client
+1	a problem with the client or with Google keeps the sign-in
+1	a replacement sign-in uses its built-in client even when this process cached a prior import
+1	a rotated Colab token survives an unusable access token
+1	a surviving login keeps its issuer through a handoff and rotating refresh tokens
+1	invalid_grant marks the account also when a settings change lands during the request
+1	invalid_grant marks the account for a new sign-in and stops asking Google
+2	invalid_grant with HTTP %i does not retire the registration
+1	renews an expired token with the stored client and keeps the account
 # gpt-6-astra-minor is an account-gated capability alias of gpt-6-astra
 1	gated, borrows Astra's capabilities, and carries its own presentation
 # gpt-6.3-astra historical configured fallback
@@ -45785,6 +46066,10 @@
 1	human instructions preserve intended lines but escape terminal controls
 1	unknown login flag cannot echo credential-shaped input
 1	xAI actual device handoff escapes injected lines while JSON remains exact
+# login-only providers
+1	chatgpt still writes no row and an ordinary provider still writes one
+1	no general token resolver or preset step serves a login-only account
+1	the id list and the vendor table name the same providers
 # login-shell PATH for the dashboard shim installer (#6971)
 1	a background job holding the pipe after exit is killed with the group, keeping the PATH read
 1	a failing shell, no shell, or Windows leaves the environment unchanged
@@ -49586,6 +49871,40 @@
 # ocx codex real CLI handoff
 5	`forwards ${args.join(" ")} without loading a service token`
 2	`missing Codex ${arg} reports the install hint`
+# ocx colab accounts
+1	agent list fan-out skips Colab without suppressing other providers
+1	an agent cannot list saved accounts through either command or an ambiguous match
+1	both diagnostics commands guard saved accounts before requesting the roster
+1	missing and ambiguous Colab selectors use the account exit and JSON contracts
+1	numbers the saved accounts, masks them and marks the one in use
+# ocx colab agents and stop
+1	an agent cannot turn its own access on or stop saved-account runtimes
+1	an unresolved stop is visible to the operator but never an agent stop target
+1	shows and stops the runtimes of a saved account that is not in use, too
+1	stops one runtime or all of them, and goes on after a failure
+1	turns the access off and on, with and without a proxy
+# ocx colab setup
+1	a built-in client makes the steps disappear
+1	explains the steps, imports a file and forgets it again
+1	gives a reason and an exit code for every refusal
+# ocx colab status
+2	`recovering a ${damage} policy keeps agents off while restoring the client and limits`
+1	both agent formats omit saved accounts, and withhold work when access or sign-in is missing
+1	leads from setup to sign-in to the plan and back out, without a proxy
+3	local agent status rechecks %s before printing
+1	local status also withholds the address after agent access is turned off
+1	prints the link that enables the API
+# ocx colab use
+2	%s uses the account active at commit when selection changes during a prompt
+1	a legacy proxy without a previous selection reports an unknown change without replay
+1	both human CLI selectors bind the chosen account, and a rejected proof never switches locally
+1	changes nothing when the text is unclear, matches nobody or is no account
+1	goes through a running proxy, and around one that does not know Google Colab
+1	is refused to an agent, which is pointed to the user
+1	names the runtimes that stay in the account before
+1	says when the sign-in of the chosen account has expired
+4	switches by %s
+1	without a text shows the list and asks for the number, also with two accounts
 # ocx combo set --targets keeps the stored strategy (#7579)
 1	JEV-only flags with replaced targets are checked against the stored strategy
 1	an explicit strategy still switches away from JEV, and a new combo still defaults to failover
@@ -49694,6 +50013,7 @@
 1	a repair that did not help is a failure even though this process can open the file
 1	an Administrators entry counts only for an account that always has those rights
 1	an open that is refused once and a list that stays unread are no proof that the file is fine
+1	checks colab.json, which can hold a client secret, in a home without an ownership list
 5	finds nothing wrong with %s
 1	mentions a file the user may only read
 3	repairs a file with %s, whether the user or Administrators own it
@@ -50931,6 +51251,8 @@
 1	a book that throws never refuses the challenge
 1	a verified advert is recorded and the answer does not change
 1	the quota is never read before the caller proof verified
+# on a machine whose OpenCodex listener serves no management
+2	%s keeps its own Google client, where its sign-in looks for it
 # on-disk checks (every OS, host filesystem)
 1	Windows only (NTFS junctions): a junction is resolved and flagged as a link
 1	launchers must be regular files and a backup must be a non-empty non-shim file
@@ -56487,6 +56809,11 @@
 1	an unreadable Connections key leaves auto-detect unknown
 1	parseWindowsAutoDetect reads the 0x08 flag and never guesses false
 1	reads the bypass list, PAC URL and WPAD flag from one listing each
+# reading
+1	follows a link that stays inside and refuses one that leads out
+1	names what is wrong with a path or a code file
+1	refuses a file link that leads out, and a pipe without waiting
+1	refuses network paths, device paths and hidden streams
 # reading a JSON body
 1	a large body made of text is accepted
 1	accepts exactly the limit and refuses one more
@@ -57956,6 +58283,27 @@
 1	keeps a folder whose marker names another attempt
 2	never follows a %s put in its place
 1	never follows a link that appears between the check and the removal
+# removing an account
+2	`a ${change} during a status request hides the previous job list`
+2	`a ${kind} job follows the registration selected by runtime admission`
+2	`a fresh sign-in during ${mode} cleanup survives the pending removal`
+2	`conflicting removals fail before cleanup even when ${guardedFirst ? "guarded removal" : "explicit logout"} goes first`
+1	a dashboard selection never reveals the previous account ID
+1	a file response in flight is withheld when the registration disappears
+1	a replacement in the shared account store during a wait withholds even a successful result
+1	a switch that won the race leaves the selected account's work untouched
+1	a switch while its runtimes are given back does not change which account goes
+1	a wait interrupted by logout keeps only the local stop receipt
+1	adding the same identity back cannot recover a released runtime's cached output
+1	an accepted removal blocks a later selection but permits cleanup and token refresh
+1	an automatic successor cannot be published if the pause fails
+1	gives back only its runtimes, with its own token, and leaves the account in use
+1	guarded logout and ambiguous logout leave the active account and its runtimes alone
+2	recover %s settings by removing inactive accounts first
+1	removal in another proxy fences cached transfers, including after the same account is added back
+1	removal of a saved account reports incomplete cleanup separately from credential deletion
+1	restoring a Colab snapshot keeps extensions without reopening old jobs
+1	signing out of the one in use names the saved one that takes over
 # renameAtomicFile
 3	%s is treated as transient on Windows
 1	POSIX never retries, even on a code Windows would tolerate
@@ -60570,6 +60918,19 @@
 # running a refused restore again
 3	%s is reported
 2	a usage.jsonl created at %s is refused without a loss, and the second run restores every row
+# running code
+1	a client that gives up cancels nothing; the agent can
+1	a connection that breaks after the code was sent does not invite to send it again
+1	a lost job body is uncertain, and following the job restores the runtime change warning
+1	a machine prepared for the next run is announced, and a run that lands elsewhere says so
+1	a receipt after access was withdrawn is neither an empty success nor a request to poll again
+1	a withheld logout receipt explains the stop without forwarding job contents
+1	keeps one client id for the process and tells failures apart
+1	passes the agent's choices on and continues an unfinished job
+1	recovering a lost job does not displace a pending upload
+1	same-millisecond starts preserve a newer runtime across late polls and proxy upgrades
+1	stops a runtime by its name
+1	the runtime used last is that of the job that began last, whichever answer names it
 # running the handoff
 1	a --plan outside the opencodex home is refused without being deleted
 1	a caller that outlives the window is refused rather than guessed about
@@ -60638,6 +60999,14 @@
 1	an ordinary non-zero exit yields execution-failed without echoing stderr
 1	an unknown-subcommand exit yields command-unsupported without echoing stderr
 1	unparseable output from a zero-exit run yields output-invalid
+# runtimes nobody looks after
+1	a crash before Google's answer is cleaned up by the next start
+1	a delayed acknowledgement cannot confirm or stop another owner's runtime
+1	are cleaned up although a file was damaged at the start
+1	one that another proxy is still starting is stopped by that one when it is ready
+1	the next start goes on trying while Google cannot be reached or has not finished
+1	the user's own runtimes are counted and nothing else
+1	two proxies share the ledger without taking each other's runtimes
 # safe OAuth account labels
 1	Anthropic identity uses alias first, then the safe label and never raw email
 1	prefers a user alias without exposing the opaque account id
@@ -62018,6 +62387,10 @@
 1	an ordinary tool-result follow-up with the same earlier history resumes the kept session
 # sessionIdHeaderFromRequest
 1	accepts session_id and hyphenated session-id with underscore preferred
+# sessions
+1	calls of one session wait for each other, and cancelling a waiting one sends nothing
+1	each client has its own, and a named one is shared
+1	one is found again although its first answer was lost, and one of the user is never used
 # setCodexAccountPriority
 1	a reserved key is stored as an own data property
 1	emptying the map drops the config key entirely
@@ -62201,6 +62574,10 @@
 # shared registry integrity pre-flight
 1	both launcher and Bun worker use the shared helper before stopping
 1	fails closed only for successful metadata without sha512 and skips query failures
+# shared sign-in routes
+1	start, report and end the Google Colab sign-in
+1	the list of sign-ins that bring models leaves Google Colab out
+1	the name cannot be taken by a provider
 # shared storage scan flights
 1	a read after a completed storage mutation starts a new scan instead of joining the old one
 1	only Log Guard results that may have changed storage invalidate scans
@@ -62401,6 +62778,19 @@
 1	preserves full version identity and permits one signed v prefix
 1	requires exactly one matching version field in the authenticated comment
 1	uses the common lossless core domain and rejects malformed SemVer
+# signing in through a running proxy
+1	--no-wait keeps the login handoff without model commands in either format
+1	a completed sign-in only shows the saved accounts to a person
+1	a missing or replaced flow never reports another Colab sign-in
+1	shows why it ended
+1	the sign-in poll rejects a successful response after the overall deadline
+1	waits for the new sign-in, not for the one that is there, and leaves that in use
+# signing out
+2	%s refuses agent logout before contacting the proxy even for one login
+4	%s reports conflict cleanup counts without exposing the response body
+8	%s: unconfirmed cleanup reports a committed removal exactly once
+1	local agent logout cannot remove the only login, but the user can
+1	names the account that takes over, and the client stays bound until the last one is gone
 # single leading Chat system message (#7761)
 1	LM Studio seed works after renaming the provider and changing to a LAN endpoint
 1	a late instruction becomes the first message without trimming whitespace
@@ -62984,6 +63374,8 @@
 1	a package without digests says nothing and only records its version
 1	a source checkout carrying the digest file fetches nothing and touches nothing
 1	reads the running package version, retries an incomplete fill, reports in one line, and never throws
+# startup boundary
+1	the core files reach src/colab/ through no static import
 # startup data-plane token resolution
 1	OCX_API_TOKEN_FILE still wins over the installed path (WinSW native mode)
 1	an absent or unusable token file resolves to null rather than throwing at boot
@@ -63293,6 +63685,25 @@
 # stopped runtime recovery authority
 1	foreign, unknown and live outcomes never revive the stopped runtime
 1	only the same readable CLI owner with dead endpoints can restart
+# stopping code
+1	a break long ago does not delay the end of code that ignores its interruption
+1	a cancel before the code was sent waits for nobody
+1	a cancel over a connection that died without a word keeps the variables too
+2	a runtime that exists while %s is given back 10 minutes after the limit, and nobody waits for its session without end
+1	a slow release runs once and cannot extend the cancellation deadline
+1	after that, code without a named runtime goes to another one, and the one that does not answer is given back
+1	an agent that leaves or stops asking does not stop it
+1	an interruption that is still on its way does not reach the next code
+1	cancel interrupts exactly that code, once, and keeps the variables
+1	code that ended in time is done with all its output, however long that takes to arrive after the break
+2	code that ended in time is done, also when its time limit passed while %s
+1	code that ignores it loses its process, and the answer says so
+1	code that still runs when the network is back after its time limit is stopped then, and a cancel meanwhile is answered
+1	job_minutes stops the code, and only counts from its start
+1	slow interrupt replies still end stubborn code before the next job starts
+1	what the code has printed comes with every ending
+1	when the runtime cannot be told, the cancel is answered, and the code is stopped before the next one of its session
+1	while the connection is broken it works too, without waiting for the next long pause
 # storage cleanup policy API
 1	GET returns default-off policy without enabling
 1	PUT persists policy and never enables when enabled omitted
@@ -63410,6 +63821,17 @@
 1	the captured databases open and pass SQLite's integrity check
 1	the homes carry the state an update test needs
 1	this build keeps the timed records of a restored home and expires those of a plain copy
+# stored settings
+1	a client change keeps a switched-off agent access and the limits
+1	a damaged file cannot fall back across an unrelated sign-out and sign-in
+1	a damaged file is an error and is never replaced by the defaults
+1	a file that cannot be opened is not called damaged
+1	a file that cannot be written is reported and stays as it was
+1	a home that cannot take the settings lock is not called busy
+1	a replacement grant for the same account cannot resurrect the previous client
+1	a write waits for no one: a held settings lock is reported
+1	losing policy with a saved login blocks access and partial updates until explicit recovery
+1	reading makes a copied or restored file private again
 # stored-account credit policy at authentication
 1	a below-limit exact account remains usable
 1	a later full window is checked even when materialization options omit config
@@ -63964,6 +64386,13 @@
 1	a new conversation, or a socket with untracked results, is fenced and not admitted
 1	after the deadline a waiting socket is fenced instead of admitted
 1	at the 60-minute deadline a streaming turn finishes and nothing more is admitted
+# switching
+1	a login saves an account, and only the user puts it in use
+1	a management token cannot select the next Colab account or induce a switch on removal
+1	a switch to an expired sign-in says so at once
+1	guarded removal cannot end an inactive registration or its work
+1	nothing switches by itself: not at a limit, not without the hardware, not when the sign-in has expired
+1	one shared limit of one runtime is enforced separately for each account
 # switching a conversation onto a Responses destination through /v1/responses
 2	`${provider}: a model change on the same destination and credential keeps the item id`
 2	`${provider}: a proven switch from another destination also drops the id of a blobless reasoning item`
@@ -64578,6 +65007,18 @@
 3	legacy standalone backup logging rejects %s
 1	scheduler assets are located under the effective OPENCODEX_HOME
 1	the full chain is walked and the homes are extracted
+# the account commands
+2	a cleanup reservation excludes both admission and the other mode (guarded %s)
+1	a stale timestamp cannot displace the live registration writer
+1	account removal pins one discovery for both reads and the operator request
+1	an agent can rename an inactive Colab account by number without learning its ID
+1	an agent cannot remove a saved account even with confirmation
+1	failed cleanup releases the reservation and preserves the saved account
+2	inactive removal by number requires a user (agent %s)
+1	list, use, alias and remove work with the same names
+1	losing the writer before handoff returns no reservation and leaves no lock
+1	the guarded reservation prevents a competing switch until removal commits
+1	the list and current account use one-use operator reads
 # the acp-pool kill switch
 3	%s: a turn stays on the selected account and ends with its refusal
 1	a turn that started with the pool may still switch, and the next one may not
@@ -64868,6 +65309,26 @@
 # the eager relay under a stalled reader (#8601)
 1	a link socket turn reads the upstream only as its client drains
 1	a local request keeps the eager relay's queue
+# the end of the sign-in
+2	`a ledger unreadable only ${broken} credential removal still counts as incomplete cleanup`
+1	a confirmed stop survives a failed ledger write during a login conflict
+1	a confirmed stop with two failed ledger writes is hidden until local cleanup
+1	a create retry in another proxy stays stopped throughout logout
+1	a delayed create acknowledgement cannot restore a row another proxy removed at logout
+1	a late ledger row from a legacy writer during removal is named
+1	a legacy ledger cannot confirm the registration of a restored runtime
+1	a login conflict reports an unconfirmed stop even if the ledger update failed
+3	a pause before runtime submission preserves earlier uncertainty (%s)
+1	a pause during hardware lookup blocks reservation and submission
+1	a second proxy cannot admit a runtime while logout releases the first one
+1	a start waiting for specs cannot use a replacement login after sign-out
+1	a surviving unmarked row warns after a failed stop and a fresh registration
+1	gives every runtime back first, while a job runs and one is starting
+1	names what Google did not confirm, and cleans it up after the same account signs in again
+1	ocx logout gives back the runtimes of a proxy as well
+1	ocx logout lets the running proxy do it
+1	retiring an unresolved runtime keeps the warning and an explicit stop target
+1	with a damaged ledger gives back what this process knows, and says that there may be more
 # the exchange records a socket that died under the send (#4191)
 1	a connect deadline after send cannot become a socket-death replacement
 1	a drop after the response started stays a failed body and is not a socket death
@@ -65826,6 +66287,17 @@
 # the test-runner guard follows the test preload, not NODE_ENV
 1	a process the test preload did not arm restarts as usual even with NODE_ENV=test
 1	an armed test process is guarded even when NODE_ENV was inherited as something else
+# the token of a runtime
+1	goes to the origin Google named and never after a redirect
+3	is not sent to %s
+1	is renewed before it ends and after a refusal, and used until then
+1	never appears in an error of the connection
+# the token of the runtime
+1	goes in a header, and a refused one is replaced
+1	goes through the outgoing proxy that is set, and nowhere when that cannot carry it
+# the tools an agent sees
+1	are the seven of the contract, described briefly and without limits of our own
+1	the wait of one call stays below the usual limit of 60 seconds unless the client allows more
 # the transition is resolved, not left pending
 1	a completed apply leaves a converged row, not a pending one
 1	an opted-out apply records the opt-out as converged, not blocked
@@ -66933,6 +67405,7 @@
 1	uninstall refuses a CRLF lone agy marker after a reconnect attempt
 1	uninstall removes an empty gateway directory left by an earlier restore
 1	uninstall restores agy beside a dangling untracked profile
+1	uninstall takes the Google Colab tools out of every client first, and names one that refuses
 # unknown outcomes
 1	Anthropic and Nous also get the note that older versions read
 2	a %s record blocks its login twice and stays
@@ -67244,6 +67717,19 @@
 # upgraded homes near the manifest byte limit (#8093)
 1	an interrupted uninstall of a near-limit manifest still resumes after the tombstone
 1	an untombstoned manifest over the limit is still rejected
+# upload
+1	a failed cleanup reports the completed upload and the remaining old file
+2	a missing reply at rename %i reports both possible names and never deletes a copy
+1	a path cannot reach another service of the runtime
+1	a refused replacement keeps both files and reports their names without another rename
+1	does not attempt a rollback over a competing file after a refused replacement
+1	of several parts needs an ID that can stand in a file name
+1	sends one part whole and several with Google's part numbers, and makes the folders
+1	sent again while the first one still runs mixes with it nowhere, and the last complete one stays
+1	takes a part of 16 MiB, refuses a larger one, a bad path and a refusing runtime
+1	that breaks off leaves the file that was there and nothing else
+1	that was cancelled gives nothing to the next one, also when its part arrives late
+1	whose name cannot be given names the file that has arrived, and deletes no folder
 # uploaded-file account retention (#4778)
 1	a conversation carrying uploaded files keeps its issuing account
 1	uploaded-file retention changes nothing under the default cache affinity
@@ -68340,6 +68826,14 @@
 1	a real WHAM weekly value always wins over the carry
 1	an invalid reset clears only the explicitly measured window's deadline
 1	measured updates retain omitted reset times and replace valid ones
+# what an agent can see
+3	a late Colab plan respects the latest observation (%s)
+1	no answer mentions that other accounts are saved
+1	only operators get the saved Colab roster through shared OAuth reads
+1	status polling leaves file grants valid even when the displayed plan changes
+1	the plan is kept for the user's list
+1	token status lists only active work without operator identities or paused data
+2	token status rechecks a concurrent %s before returning work
 # what an engine leaves behind
 1	only decides between two runs of one engine, and needs both
 # what counts as a change
@@ -68372,6 +68866,11 @@
 7	%s
 1	a lost answer is reported as unconfirmed
 1	no proxy and a connected client are refused without a request
+# what the user decides
+1	damaged settings allow cancellation without exposing a finished traceback
+1	limits are off at first, hold when set, and can be removed
+1	the agent can stop an active-account runtime even after access is disabled
+1	without agent access nothing starts and nothing is read
 # what turns a feature off
 1	%s can be turned off by the file and by the variable
 1	a damaged config.json changes nothing
@@ -68417,6 +68916,10 @@
 # which choices count as forcing a client tool
 38	Responses body %j -> %p
 1	a typed server tool on the native lane stays with Anthropic
+# which client is used
+1	OpenCodex ships either no client or a complete one
+1	half a pair or a malformed value counts as absent
+1	the imported one, then the service's own, then the common one, each overridable by variables
 # which command lines the wrapper killer stops
 1	a longer path that merely ends with our path is not a token
 1	a native WinSW command line is not treated as a scheduler wrapper
@@ -68425,6 +68928,8 @@
 1	another OpenCodex home under the same account survives
 1	matching is case-insensitive, as Windows paths are
 1	this installation's own wrappers are killed
+# which folders count
+1	the ones the client offers, or --root instead of them, or none in the home folder
 # which installation gets one
 1	a short Windows name is recorded as the long one, which is still known when the folder is missing
 1	npm only, because only its updates keep a previous version beside the package
@@ -68641,6 +69146,11 @@
 5	the %s wire refuses a caller-restricted declaration
 1	the Anthropic wire is the one that carries it
 1	the unrestricted ["direct"] default is not treated as a restriction
+# with a running proxy
+1	a Colab grant is not a login or permission to change targets or limits
+1	a proxy that predates Colab is worked around, one that refuses is not
+1	only an authenticated user command adds a one-use Colab grant for the selected runtime
+1	setup and status go through its routes
 # with a session pin
 1	a refusal keeps the pin, so later turns neither ask again nor move to another target
 1	per-turn effort: a disabled decision model keeps the pinned target and effort, and a new session is refused
@@ -68869,6 +69379,24 @@
 1	auth rename refuses a fence read error after the initial authority check
 1	no takeover can publish its epoch between the last check and the rename
 1	spend replacement refuses a nonbusy fence open failure immediately before rename
+# writing
+1	a link never leads the file out
+1	a saved file counts as saved, also when its temporary file cannot be removed
+1	cancellation during the final flush cannot replace the previous file
+1	gives the file its name only when it is complete, in folders it creates
+1	notices a folder that became a link during the download
+1	refuses names that ordinary Windows programs cannot open
+1	removes what a download that was ended hard left behind, and nothing else
+1	replaces a file only when asked, also one that appeared meanwhile
+1	says when a folder cannot be written
+# writing > on a volume without hard links
+1	a failed copy never requests removal by name, even if the name was ours at the last check
+1	a failed copy warns even when the volume refuses to clear its bytes
+1	a file that another writer put there first stays as it is
+1	a new file is saved whole
+1	a replacement made while closing a failed copy survives
+1	cancellation after exclusive creation warns about the empty file
+1	emptying a failed copy leaves another writer's replacement intact
 # writing the provider store the client reads
 1	a block applied before the client moved keeps the operation on that file
 1	a catalog refresh updates the store rather than reporting nothing to do

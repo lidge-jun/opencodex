@@ -630,5 +630,23 @@
     "documents": [
       "src/server/responses/"
     ]
+  },
+  {
+    "path": "colab.md",
+    "tier": 4,
+    "title": "Google Colab",
+    "scope": "Optional Google Colab sign-in: login-only provider rules, saved accounts, the shared Google sign-in and its client choice, colab.json, status, runtimes with their ledger and clean-up, jobs, file transfer, the tools for coding agents, connected clients, management routes and CLI.",
+    "documents": [
+      "gui/src/components/google-colab/",
+      "gui/src/i18n/",
+      "src/cli/",
+      "src/colab/",
+      "src/integrations/",
+      "src/lib/",
+      "src/oauth/",
+      "src/providers/",
+      "src/server/",
+      "src/server/management/"
+    ]
   }
 ]

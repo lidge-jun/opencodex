@@ -3,6 +3,23 @@ import {
   CLEANUP_WRITES, FIELDS_MISSING_FROM_LEGACY, READ_ONLY_POSTS, SESSION_WRITES, WRITES_MISSING_FROM_LEGACY, type RouteRow,
 } from "../../src/protocols/management-write-compatibility";
 
+import type { ApiPlane } from "./api-targets";
+
+/** A management request about to be sent, described for the version guard. */
+export interface ManagementWrite {
+  plane: ApiPlane;
+  method: string;
+  /** Path below the plane's base URL. */
+  path: string;
+  /** Only the provider selector is needed. Keep the rest of the query private. */
+  queryProvider?: string;
+  /** The JSON text of the request, when it has one. */
+  body?: string;
+  signal?: AbortSignal;
+  /** False for Desktop operations: checking the server must not renew their session. */
+  renewSession?: boolean;
+}
+
 function bodyFields(body: string | undefined): Record<string, unknown> {
   try {
     const value: unknown = JSON.parse(body ?? "null");
@@ -34,12 +51,13 @@ export function isCleanupWrite(method: string, path: string): boolean {
   return listed(CLEANUP_WRITES, method, path);
 }
 
-/** The route, or something in the JSON body, came after v2.100.38. */
-export function isMissingFromLegacy(method: string, path: string, body?: string): boolean {
+/** The route, provider, or JSON body value came after v2.100.38. */
+export function isMissingFromLegacy(method: string, path: string, body?: string, queryProvider?: string): boolean {
   if (listed(WRITES_MISSING_FROM_LEGACY, method, path)) return true;
   const limits = FIELDS_MISSING_FROM_LEGACY.filter(([rowMethod, pattern]) => rowMethod === method && pathMatches(pattern, path));
   if (limits.length === 0) return false;
   const fields = bodyFields(body);
   return limits.some(([, , field, values]) =>
+    (field === "provider" && queryProvider !== undefined && values?.includes(queryProvider)) ||
     Object.hasOwn(fields, field) && (values === undefined || values.includes(fields[field] as string)));
 }

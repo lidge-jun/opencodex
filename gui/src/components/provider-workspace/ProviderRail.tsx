@@ -7,6 +7,7 @@ import {
   usesUnverifiedVertexCredentials,
   isVertexProvider,
   type WorkspaceItem,
+  type WorkspaceSections,
   type WorkspaceProvider,
 } from "../../provider-workspace/catalog";
 import { isSubscriptionCliProvider } from "../../provider-workspace/subscription-cli";
@@ -159,4 +160,55 @@ export function RailRow({ item, selected, tabbable, modelCount, isDefault, showC
       </span>
     </button>
   );
+}
+
+interface RailGroup {
+  id: string;
+  label: string;
+  ariaLabel: string;
+  count?: number;
+  items: WorkspaceItem[];
+}
+
+export function duplicateProviderLabels(allItems: WorkspaceItem[], t: TFn) {
+  const counts = new Map<string, number>();
+  for (const item of allItems) {
+    const label = formatProviderDisplayName(item.name, t);
+    counts.set(label, (counts.get(label) ?? 0) + 1);
+  }
+  const dups = new Set<string>();
+  for (const [label, n] of counts.entries()) {
+    if (n > 1) dups.add(label);
+  }
+  return dups;
+}
+
+export function providerRailGroups(
+  filteredSections: WorkspaceSections,
+  signInOnly: { item: WorkspaceItem; group: string } | undefined,
+  search: string,
+  railFocusName: string | null,
+  selectedName: string | null,
+  t: TFn,
+) {
+  const railGroups: RailGroup[] = [
+    { id: "ready", label: t("pws.status.ready"), count: filteredSections.ready.length, ariaLabel: t("pws.groupReady", { count: filteredSections.ready.length }), items: filteredSections.ready },
+    { id: "needs-setup", label: t("pws.status.needsSetup"), count: filteredSections.needsSetup.length, ariaLabel: t("pws.groupNeedsSetup", { count: filteredSections.needsSetup.length }), items: filteredSections.needsSetup },
+    { id: "unverified", label: t("pws.vertexUnverified"), count: filteredSections.unverified.length, ariaLabel: `${t("pws.vertexUnverified")} (${filteredSections.unverified.length})`, items: filteredSections.unverified },
+    { id: "disabled", label: t("prov.disabledBadge"), count: filteredSections.disabled.length, ariaLabel: t("pws.groupDisabled", { count: filteredSections.disabled.length }), items: filteredSections.disabled },
+  ];
+  const railQuery = search.trim().toLowerCase();
+  const signInOnlyRow = signInOnly && (!railQuery || signInOnly.item.name.includes(railQuery)
+    || formatProviderDisplayName(signInOnly.item.name, t).toLowerCase().includes(railQuery)) ? signInOnly : undefined;
+  if (signInOnlyRow) {
+    railGroups.push({ id: "sign-in", label: signInOnlyRow.group, ariaLabel: signInOnlyRow.group, items: [signInOnlyRow.item] });
+  }
+  const visibleRailNames = railGroups.flatMap(group => group.items.map(item => item.name));
+  const railTabbableName = railFocusName && visibleRailNames.includes(railFocusName)
+    ? railFocusName
+    : selectedName && visibleRailNames.includes(selectedName)
+      ? selectedName
+      : visibleRailNames[0] ?? null;
+
+  return { railGroups, railTabbableName };
 }

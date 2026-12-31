@@ -1,14 +1,16 @@
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmdirSync, unlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { atomicWriteFile } from "../config/atomic-write";
+import { canonicalClientPath, isPlainObject, readJsonObject, type JsonObj } from "../integrations/mcp-client-config";
+import { removeJsonMember } from "../integrations/mcp-json-edit";
 import {
   advisorHookCommand, contentSha256, hookStillRegistered, inspectPlainTextFile, locateHookCommand,
 } from "./client-mcp-artifacts";
 import {
-  backupOnceBeforeEdit, isPlainObject, readJsonObject, readOwnedAdvisorEntries, readOwnedArtifacts,
-  syncOwnershipFingerprintIfClean, writeOwnedAdvisorEntries, writeOwnedArtifacts, type JsonObj, type OwnedArtifacts,
+  backupOnceBeforeEdit, publishClientJson, readOwnedAdvisorEntries, readOwnedArtifacts,
+  writeOwnedAdvisorEntries, writeOwnedArtifacts, type OwnedArtifacts,
 } from "./client-mcp-ownership";
-import { ADVISOR_MCP_SERVER_NAME, canonicalClientPath, type ClientSpec, type ResolvedClientPaths } from "./client-mcp-specs";
+import { ADVISOR_MCP_SERVER_NAME, type ClientSpec, type ResolvedClientPaths } from "./client-mcp-specs";
 import { syncCodexAdvisorRegistration } from "./codex-mcp-config";
 import type { AdvisorMcpClientId } from "./settings";
 
@@ -170,10 +172,11 @@ export function reconcilePendingCleanup(
     if (!Object.hasOwn(container, ADVISOR_MCP_SERVER_NAME) || JSON.stringify(container[ADVISOR_MCP_SERVER_NAME]) !== item.entry) return;
     backupOnceBeforeEdit(configDir, clientId, item.configPath, read.text);
     delete container[ADVISOR_MCP_SERVER_NAME];
-    const nextText = `${JSON.stringify({ ...read.doc, [item.container]: container }, null, 2)}\n`;
-    atomicWriteFile(item.configPath, nextText);
-    if (item.routingShared) syncOwnershipFingerprintIfClean(configDir, clientId, item.configPath, read.text, nextText);
+    const nextText = removeJsonMember(read.text!, [item.container], ADVISOR_MCP_SERVER_NAME);
+    const error = publishClientJson(configDir, item.configPath, read.text, nextText,
+      { ...read.doc, [item.container]: container }, item.routingShared ? clientId : undefined);
     changed = true;
+    if (error) errors.push({ clientId, message: error });
   }
 
   function cleanHook(item: Extract<PendingCleanup, { kind: "hook" }>): void {
@@ -196,11 +199,16 @@ export function reconcilePendingCleanup(
     const nextDoc = { ...read.doc };
     if (Object.keys(hooks).length === 0) delete nextDoc.hooks;
     else nextDoc.hooks = hooks;
-    const nextText = `${JSON.stringify(nextDoc, null, 2)}\n`;
+    const nextText = list.length > 0
+      ? removeJsonMember(read.text!, ["hooks", "UserPromptSubmit"], exact[0]!)
+      : Object.keys(hooks).length === 0
+        ? removeJsonMember(read.text!, [], "hooks")
+        : removeJsonMember(read.text!, ["hooks"], "UserPromptSubmit");
     backupOnceBeforeEdit(configDir, clientId, item.hookConfigPath, read.text);
-    atomicWriteFile(item.hookConfigPath, nextText);
-    if (item.routingShared) syncOwnershipFingerprintIfClean(configDir, clientId, item.hookConfigPath, read.text, nextText);
+    const error = publishClientJson(configDir, item.hookConfigPath, read.text, nextText, nextDoc,
+      item.routingShared ? clientId : undefined);
     changed = true;
+    if (error) errors.push({ clientId, message: error });
   }
 
   function cleanFile(item: Extract<PendingCleanup, { kind: "file" }>): void {

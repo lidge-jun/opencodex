@@ -13,6 +13,7 @@ import {
   requiresAntigravityRiskAcknowledgement,
   resolveAntigravityRiskAcknowledgement,
 } from "../oauth/antigravity-risk";
+import { isLoginOnlyProviderId } from "../providers/login-only";
 import { isAgentDriven } from "./agent-driven";
 import {
   CliUsageError,
@@ -250,6 +251,15 @@ function codexLoginCancelFailure(flowId: string | undefined): string {
   return `Could not cancel the started login flow.${flowId ? ` Flow: ${terminalSafeText(flowId)}` : ""}`;
 }
 
+function printOAuthInstructions(start: LoginStart, xaiDevice: boolean, managedM365: boolean): void {
+  writeLoginInstructions([
+    start.url ? `Open this URL to sign in:\n${terminalSafeText(start.url)}` : "",
+    xaiDevice ? terminalSafeText(start.instructions ?? "") : start.instructions ?? "",
+    start.deviceCode ? `Device code: ${terminalSafeText(start.deviceCode)}` : "",
+    managedM365 && start.flowId ? `Flow ID: ${terminalSafeText(start.flowId)}` : "",
+  ]);
+}
+
 async function login(argv: string[], deps: RuntimeApiDeps): Promise<number | void> {
   const args = [...argv];
   const provider = args.shift()?.trim().toLowerCase();
@@ -445,20 +455,17 @@ async function login(argv: string[], deps: RuntimeApiDeps): Promise<number | voi
     } catch { cleanupFailed = true; }
     throw new AccountOperationError(`Running proxy does not support xAI device login; restart or upgrade it.${cleanupFailed ? " Could not cancel the unintended login flow." : ""}`);
   }
-  if (!wantsJson) {
-    writeLoginInstructions([
-      start.url ? `Open this URL to sign in:\n${terminalSafeText(start.url)}` : "",
-      provider === "xai" && device ? terminalSafeText(start.instructions ?? "") : start.instructions ?? "",
-      start.deviceCode ? `Device code: ${terminalSafeText(start.deviceCode)}` : "",
-      managedM365 && start.flowId ? `Flow ID: ${terminalSafeText(start.flowId)}` : "",
-    ]);
-  }
+  if (!wantsJson) printOAuthInstructions(start, xaiDevice, managedM365);
   if (code) {
     const submitted = await runtimeRequest("/api/oauth/login/code", {
       method: "POST", redirect: "error",
       body: JSON.stringify({ provider, input: code }),
     }, pinned);
     if (loginObject(submitted).ok !== true) throw new Error("Code submission was not accepted");
+  }
+  if (isLoginOnlyProviderId(provider)) {
+    if (!noWait) return (await import("./colab-accounts")).waitForSignIn(wantsJson, pinned, start.flowId);
+    return printData(start, wantsJson, ["After signing in, check with: ocx colab status"]);
   }
   if (noWait) {
     printData({ ...start, modelSelection: modelSelectionNextSteps(provider, true) }, wantsJson, modelSelectionGuidance(provider, true));

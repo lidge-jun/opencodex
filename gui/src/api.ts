@@ -1,3 +1,5 @@
+import type { ManagementWrite } from "./management-write-routes";
+export type { ManagementWrite } from "./management-write-routes";
 import { BUILD_CHANGED_CODE, EXPECTED_BUILD_HEADER } from "../../src/protocols/runtime-capabilities";
 import { purgeHomeSessionCaches } from "./home-session-purge";
 import { promptForAdminToken, type AdminTokenVerifier } from "./admin-token-dialog";
@@ -158,18 +160,6 @@ type AdminTokenPrompt = (verifyToken: AdminTokenVerifier, rememberAllowed?: bool
 const defaultAdminTokenPrompt: AdminTokenPrompt = (verify, allowed) => promptForAdminToken(verify, undefined, allowed);
 type RebootstrapResult = { kind: "minted"; token: string } | { kind: "unavailable" } | { kind: "failed" };
 
-/** A management request about to be sent, described for the version guard. */
-export interface ManagementWrite {
-  plane: ApiPlane;
-  method: string;
-  /** Path below the plane's base URL. */
-  path: string;
-  /** The JSON text of the request, when it has one. */
-  body?: string;
-  signal?: AbortSignal;
-  /** False for Desktop operations: checking the server must not renew their session. */
-  renewSession?: boolean;
-}
 /** The build a write was cleared for (null when it does not depend on one), or the response the caller gets instead. */
 export type WriteDecision = { refused: Response } | {
   build: string | null;
@@ -885,6 +875,19 @@ async function resolveTokenAfter401(plane: ApiPlane, failedToken: string | null,
   });
 }
 
+function usageRequestInfo(input: RequestInfo | URL, method: string, plane: ApiPlane, target: ApiTarget) {
+  let path: string | null = null;
+  let mutation = false;
+  let usageRequest = false;
+  try {
+    const url = new URL(input instanceof Request ? input.url : String(input), window.location.href);
+    path = relativeTargetPath(target, url);
+    mutation = plane === "shared" && sourceInventoryMutation(path, method);
+    usageRequest = path === "/api/usage" || path === "/api/usage/devices" || path === "/api/usage/source-facets";
+  } catch { /* A malformed URL cannot name an inventory mutation. */ }
+  return { path, mutation, usageRequest };
+}
+
 export function installApiAuthFetch(): void {
   if (installed) return;
   installed = true;
@@ -904,6 +907,7 @@ export function installApiAuthFetch(): void {
       const url = new URL(input instanceof Request ? input.url : String(input), window.location.href);
       return {
         plane: classified.plane, method, path: relativeTargetPath(runtime(classified.plane).target, url) ?? url.pathname,
+        queryProvider: url.searchParams.get("provider") ?? undefined,
         ...(typeof init?.body === "string" ? { body: init.body } : {}),
         signal: init?.signal ?? (input instanceof Request ? input.signal : undefined),
       };
@@ -925,15 +929,7 @@ export function installApiAuthFetch(): void {
     const generation = state.generation;
     const usageGeneration = usageSession.generation;
     const token = state.session.token;
-    let path: string | null = null;
-    let mutation = false;
-    let usageRequest = false;
-    try {
-      const url = new URL(input instanceof Request ? input.url : String(input), window.location.href);
-      path = relativeTargetPath(state.target, url);
-      mutation = classified.plane === "shared" && sourceInventoryMutation(path, method);
-      usageRequest = path === "/api/usage" || path === "/api/usage/devices" || path === "/api/usage/source-facets";
-    } catch { /* A malformed URL cannot name an inventory mutation. */ }
+    const { path, mutation, usageRequest } = usageRequestInfo(input, method, classified.plane, state.target);
     const mutationBase = state.target.baseUrl;
     const finish = (result: Response) => {
       if (mutation && result.ok) {

@@ -1,4 +1,7 @@
 /** OAuth token store at ~/.opencodex/auth.json, keyed by provider name. */
+import { randomUUID } from "node:crypto";
+import { isLoginOnlyProviderId } from "../providers/login-only";
+import { AccountSwitchRefusedError, LoginChangedDuringRemovalError } from "./store-login-only";
 import { oauthCredentialSiblingsOf, oauthCredentialSlot } from "./credential-siblings";
 import {
   createOAuthFileLock, createOAuthRefreshIntentLock, getAuthRefreshIntentLockPath, getAuthRefreshIntentPath,
@@ -6,7 +9,7 @@ import {
   type OAuthFileLockGuard, type OAuthFileLockOptions, type OAuthRefreshIntent,
 } from "./refresh-intent";
 import {
-  getAuthStoreLockPath, getAuthStorePath, loadAuthStore, mutateAuthDocument, mutateStore,
+  reserveLoginOnlyRemoval, withLoginOnlyAdmission, getAuthStoreLockPath, getAuthStorePath, loadAuthStore, mutateAuthDocument, mutateStore,
   OAuthMutationBusyError, oauthMutationTailSnapshot, peekAuthStore, REFRESHED_TOKEN_COMMIT_WAIT_MS,
   waitForAuthStoreWrites, type OAuthStoreLockOptions,
 } from "./store-io";
@@ -39,7 +42,7 @@ export {
   bindKiroAccountUserEmail, captureOAuthAccountSelection, commitExchangedCredentials,
   commitOAuthAccountSelection, countLocalOAuthCredentialSlots, createOAuthFileLock,
   createOAuthRefreshIntentLock, getAuthRefreshIntentLockPath, getAuthRefreshIntentPath,
-  getAuthStoreLockPath, getAuthStorePath, isReadableAccount, isStorableKiroClientPart, loadAuthStore,
+  reserveLoginOnlyRemoval, withLoginOnlyAdmission, getAuthStoreLockPath, getAuthStorePath, isReadableAccount, isStorableKiroClientPart, loadAuthStore,
   markAccountNeedsReauth, markAccountNeedsReauthIfGeneration, markAccountRefreshAttentionIfGeneration,
   mergeAccountCredential, mutateStore, normalizeAuthStoreBuffer, OAUTH_REFRESH_LOCK_WAIT_MS,
   OAuthFileLockError, OAuthMutationBusyError, oauthMutationTailSnapshot, peekAuthStore, peekOAuthRefreshIntent,
@@ -76,7 +79,9 @@ export function listAccounts(provider: string): ProviderAccount[] {
 export function listLiveOAuthAccountKeys(providerNames: ReadonlySet<string>): ReadonlySet<string> {
   const keys = new Set<string>();
   for (const [provider, accountSet] of Object.entries(loadAuthStore())) {
-    if (!providerNames.has(provider) && !oauthCredentialSiblingsOf(provider).some(row => providerNames.has(row))) continue;
+    // A login-only account never has a config row, so it is live as long as it is stored.
+    if (!providerNames.has(provider) && !isLoginOnlyProviderId(provider)
+      && !oauthCredentialSiblingsOf(provider).some(row => providerNames.has(row))) continue;
     for (const account of accountSet.accounts) keys.add(`${provider}\0${account.id}`);
   }
   return keys;
@@ -118,14 +123,28 @@ export async function removeCredential(provider: string): Promise<"removed" | "n
   }, [provider], { scrubLegacyBackup: result => result === "removed" ? [provider] : [] });
 }
 
-/** Remove one account by id; active removal promotes the first usable survivor when available. */
-export async function removeAccount(provider: string, accountId: string): Promise<boolean> {
+export { AccountSwitchRefusedError, LoginChangedDuringRemovalError };
+/** Remove by id. Check consent under the writer lock before promoting a survivor. */
+export async function removeAccount(
+  provider: string, accountId: string, preventSwitch = false,
+  expected?: Pick<ProviderAccount, "loginId" | "loginOnlyRegistrationId">,
+  beforeAutomaticSwitch?: () => void,
+): Promise<boolean> {
   provider = oauthCredentialSlot(provider);
+  let promoting = false;
   return await mutateAuthDocument((store, fields) => {
     const removedOpaque = fields.removeOpaqueAccount(provider, accountId);
     const set = store[provider];
     if (!set) return removedOpaque;
     const before = set.accounts.length;
+    if (expected) {
+      const current = set.accounts.find(account => account.id === accountId);
+      if (!current) return false;
+      if (current.loginId !== expected.loginId || current.loginOnlyRegistrationId !== expected.loginOnlyRegistrationId) {
+        throw new LoginChangedDuringRemovalError();
+      }
+    }
+    if (preventSwitch && before > 1 && set.activeAccountId === accountId) throw new AccountSwitchRefusedError();
     set.accounts = set.accounts.filter(a => a.id !== accountId);
     if (set.accounts.length === before) return removedOpaque;
     if (set.accounts.length === 0) {
@@ -133,10 +152,15 @@ export async function removeAccount(provider: string, accountId: string): Promis
       return true;
     }
     if (set.activeAccountId === accountId) {
+      promoting = true;
       set.activeAccountId = pickUsableFallbackAccount(set.accounts)?.id ?? set.accounts[0]!.id;
     }
     return true;
-  }, [provider, accountId], { scrubLegacyBackup: removed => removed ? [provider] : [] });
+  }, [provider, accountId, expected], {
+    scrubLegacyBackup: removed => removed ? [provider] : [],
+    withConfigLock: !!beforeAutomaticSwitch,
+    assertBeforePersist: () => { if (promoting) beforeAutomaticSwitch?.(); },
+  });
 }
 
 /** Replacing a set also scrubs the downgrade backup if any prior account was removed. */
@@ -154,7 +178,11 @@ export async function replaceProviderAccountSet(provider: string, set: ProviderA
     delete next.selectionRevision;
     delete next.priorityRevision;
     delete next.manualSelectionRevision;
-    for (const row of next.accounts) delete row.credentialRevision;
+    for (const row of next.accounts) {
+      delete row.credentialRevision;
+      // Restoring a snapshot starts a new registration. It cannot reopen prior jobs.
+      if (isLoginOnlyProviderId(provider)) row.loginOnlyRegistrationId = randomUUID();
+    }
     store[provider] = next;
     return removed;
   }, [provider, set], { scrubLegacyBackup: cleared => cleared ? [provider] : [] });

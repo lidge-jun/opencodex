@@ -14,6 +14,7 @@ import { handleComboRoutes } from "./combo-routes";
 import { handleDecisionRoutes } from "./decision-routes";
 import { handleSystemRoutes } from "./system-routes";
 import { handleSidebarRoutes } from "./sidebar-routes";
+import { handleColabRoutesOnDemand, pathInManagementNamespace } from "./request-routing";
 import { handleUsageTimelineRoutes } from "./usage-timeline-routes";
 import { handleCompanionRoutes } from "./companion-routes";
 import { handleCodexPromptRoutes } from "./codex-prompt-routes";
@@ -28,14 +29,6 @@ import { handleCursorIntegrationRoutes } from "./cursor-integration-routes";
 import type { ManagementContext } from "./context";
 import { handleSessionRoutes } from "./session-routes";
 import { remoteWorkspaceEnabled } from "../../remote-control/workspace-activation";
-
-/**
- * Namespace match for management route prefixes: exact hit or a child path, never a
- * prefix collision (`/api/labfoo` must not match `/api/lab`).
- */
-function pathInManagementNamespace(pathname: string, prefix: string, includeChildren = true): boolean {
-  return pathname === prefix || (includeChildren && pathname.startsWith(`${prefix}/`));
-}
 
 // Routing-profile and Compatibility Lab handlers statically import the Lab module graph, so mounting
 // them eagerly would pull ~70 `src/lab/` modules into every management request -- including installs
@@ -294,6 +287,7 @@ async function dispatchProviderAndSystemRoutes(ctx: ManagementContext) {
     ?? (await handleLabRoutesOnDemand(ctx))
     ?? (await handleTelemetryRoutesOnDemand(ctx))
     ?? (await handleFeatureSafetyRoutesOnDemand(ctx))
+    ?? (await handleColabRoutesOnDemand(ctx))
     ?? (await handleUsageTimelineRoutes(ctx))
     ?? (await handleCompanionRoutes(ctx))
     ?? (await handleSidebarRoutes(ctx));

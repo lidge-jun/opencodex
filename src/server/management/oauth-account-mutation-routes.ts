@@ -1,8 +1,6 @@
-
-
-
-
-
+import { isLoginOnlyProviderId } from "../../providers/login-only";
+import { hasHumanDashboardSession } from "./consent-session";
+import { deleteOAuthAccount, switchRefusal } from "./oauth-account-removal";
 import { handleProviderKeyRoutes } from "./provider-key-routes";
 
 
@@ -20,7 +18,7 @@ import { handleAnthropicAccountPriority } from "./anthropic-account-priority";
 
 
 import {
-  clearLoginState,
+  loginOnlySignInEnded,
   getLoginStatus,
   isCodeLoginFlow,
   isPublicOAuthProvider,
@@ -42,7 +40,6 @@ import { isOAuthCredentialSiblingOf, oauthCredentialSiblingsOf, oauthCredentialS
 
 
 
-import { reconcileLiveStateStores } from "../../lib/state-store-registrations";
 
 
 
@@ -79,7 +76,7 @@ import { readManagementJsonBodyOr, readManagementJsonFields } from "./body";
 
 import { dispatchManagementRoute } from "./route-dispatcher";
 import type { ManagementContext } from "./context";
-import { isDevinCloudDirectProvider, clearQuotaCachesAfterAccountMutation, clearDevinCloudDirectCaches, canStartManagementOAuth, metaMuseConsentRequired, genericOAuthProviderConfig } from "./oauth-account-routes-support";
+import { clearQuotaCachesAfterAccountMutation, canStartManagementOAuth, metaMuseConsentRequired, genericOAuthProviderConfig } from "./oauth-account-routes-support";
 
 async function handleOauthaccountroutesRoute0(ctx: ManagementContext): Promise<Response | null> {
   const { req, url, config, deps, principal, convergeCodexCatalog, syncClaudeAgentDefsBestEffort } = ctx;
@@ -107,11 +104,14 @@ if (url.pathname === "/api/oauth/accounts/active" && req.method === "PUT") {
     if (!isPublicOAuthProvider(provider)) return jsonResponse({ error: "unknown oauth provider" }, 400);
     if (provider === "anthropic2" && !configuredAnthropicInstance(config, provider)) return jsonResponse({ error: "Anthropic pool instance is not configured" }, 409);
     if (!body.accountId) return jsonResponse({ error: "missing accountId" }, 400);
+    if (isLoginOnlyProviderId(provider) && !hasHumanDashboardSession(ctx)
+      && principal !== "local-account-switch-capability") return switchRefusal();
     const { getAccountCredentialWithStatus, setActiveAccount } = await import("../../oauth/store");
     const current = getAccountCredentialWithStatus(provider, body.accountId);
     if (!current) return jsonResponse({ error: "account not found" }, 404);
     if (current.paused) return jsonResponse({ error: "account is paused" }, 409);
-    if (!(await setActiveAccount(provider, body.accountId))) {
+    const selection = await setActiveAccount(provider, body.accountId, { returnPrevious: true });
+    if (!selection) {
       const latest = getAccountCredentialWithStatus(provider, body.accountId);
       if (!latest) return jsonResponse({ error: "account not found" }, 404);
       return jsonResponse({ error: latest.paused ? "account is paused" : "account selection changed" }, 409);
@@ -138,7 +138,10 @@ if (url.pathname === "/api/oauth/accounts/active" && req.method === "PUT") {
         code: "affinity_reset_not_persisted", provider, activeAccountId: body.accountId,
         selectionCommitted: true, retryable: true }, 503);
     }
-    return jsonResponse({ ok: true, provider, activeAccountId: body.accountId });
+    // Nothing replaces a login-only sign-in that has ended, so the user who chose it hears of it at once.
+    const needsReauth = isLoginOnlyProviderId(provider) && await loginOnlySignInEnded(provider, body.accountId);
+    const receipt = isLoginOnlyProviderId(provider) && principal === "local-account-switch-capability" ? selection : {};
+    return jsonResponse({ ok: true, provider, activeAccountId: body.accountId, ...receipt, ...(needsReauth ? { needsReauth } : {}) });
   }
   return null;
 }
@@ -302,45 +305,7 @@ if (url.pathname === "/api/oauth/accounts/alias" && req.method === "PUT") {
 async function handleOauthaccountroutesRoute7(ctx: ManagementContext): Promise<Response | null> {
   const { req, url, config, deps, principal, convergeCodexCatalog, syncClaudeAgentDefsBestEffort } = ctx;
 if (url.pathname === "/api/oauth/accounts" && req.method === "DELETE") {
-    const provider = oauthCredentialSlot((url.searchParams.get("provider") ?? "").trim().toLowerCase());
-    const id = url.searchParams.get("id") ?? "";
-    if (!isPublicOAuthProvider(provider)) return jsonResponse({ error: "unknown oauth provider" }, 400);
-    if (!id) return jsonResponse({ error: "missing id" }, 400);
-    const retryReset = url.searchParams.get("retryAffinityReset");
-    if (retryReset !== null && retryReset !== "true" && retryReset !== "false") {
-      return jsonResponse({ error: "retryAffinityReset must be true or false" }, 400);
-    }
-    if (retryReset === "true" && !isAnthropicOAuthInstance(provider)) {
-      return jsonResponse({ error: "session-affinity reset is only supported for Anthropic OAuth instances" }, 400);
-    }
-    const { removeAccount, getAccountSet } = await import("../../oauth/store");
-    if (!(await removeAccount(provider, id))) return jsonResponse({ error: "account not found" }, 404);
-    reconcileLiveStateStores();
-    let affinityReset: Promise<boolean> | undefined;
-    if (isAnthropicOAuthInstance(provider)) {
-      const { anthropicRoutingFor } = await import("../../oauth/anthropic-routing");
-      const routing = anthropicRoutingFor(provider);
-      routing.clearAnthropicAccountCooldown(id);
-      routing.clearAnthropicSessionAffinityForAccount(id);
-      affinityReset = retryReset === "true" ? routing.resetAnthropicSessionAffinityConfirmed()
-        : routing.flushAnthropicManualSelectionReset();
-    }
-    if (!getAccountSet(provider)) clearLoginState(provider);
-    const { clearModelCache } = await import("../../codex/model-cache");
-    const { clearGatherRoutedModelsInflight } = await import("../../codex/catalog");
-    clearModelCache(provider);
-    for (const row of oauthCredentialSiblingsOf(provider)) clearModelCache(row);
-    clearGatherRoutedModelsInflight();
-    clearQuotaCachesAfterAccountMutation(provider, true);
-    // Same reasoning as logout. Removing the last account for a provider used to
-    // leave the JWT and catalog in memory, because only the logout route cleared
-    // them.
-    if (isDevinCloudDirectProvider(provider)) await clearDevinCloudDirectCaches();
-    if (affinityReset && !await affinityReset) {
-      return jsonResponse({ code: "affinity_reset_not_persisted", provider, accountId: id,
-        deletionCommitted: true, retryable: true }, 503);
-    }
-    return jsonResponse({ ok: true, ...(retryReset === "true" ? { affinityResetConfirmed: true } : {}) });
+    return deleteOAuthAccount(ctx, clearQuotaCachesAfterAccountMutation);
   }
   return null;
 }

@@ -37,15 +37,21 @@ export function sameAutomaticSelectionLine(provider: string, left: OAuthAccountS
   return selectionLine(provider, left.revision) === selectionLine(provider, right.revision);
 }
 
+interface SelectionOptions {
+  expectedSelection?: OAuthAccountSelection;
+  allowAutomaticMoves?: boolean;
+  expectedCredentialGeneration?: string;
+  requireUsableAccount?: boolean;
+}
+
 export async function commitOAuthAccountSelection(
-  provider: string,
-  accountId: string,
-  options: {
-    expectedSelection?: OAuthAccountSelection;
-    allowAutomaticMoves?: boolean;
-    expectedCredentialGeneration?: string;
-    requireUsableAccount?: boolean;
-  } = {},
+  provider: string, accountId: string, options: SelectionOptions = {},
+): Promise<OAuthAccountSelection | null> {
+  return writeSelection(provider, accountId, options);
+}
+
+async function writeSelection(
+  provider: string, accountId: string, options: SelectionOptions, receipt?: { previousActiveAccountId: string },
 ): Promise<OAuthAccountSelection | null> {
   provider = oauthCredentialSlot(provider);
   const expected = options.expectedSelection ? { ...options.expectedSelection } : undefined;
@@ -68,6 +74,7 @@ export async function commitOAuthAccountSelection(
   return await mutateStore(store => {
     const set = store[provider];
     if (!set || !valid(set)) return null;
+    if (receipt) receipt.previousActiveAccountId = set.activeAccountId;
     if (expected && set.activeAccountId === accountId) {
       delete set.manualSelectionRevision;
       return accountSelection(set);
@@ -90,8 +97,12 @@ export async function commitOAuthAccountSelection(
   }, [provider, accountId, expected, expectedCredentialGeneration]);
 }
 
-export async function setActiveAccount(provider: string, accountId: string): Promise<boolean> {
-  return (await commitOAuthAccountSelection(provider, accountId)) !== null;
+export function setActiveAccount(provider: string, accountId: string, options: { returnPrevious: true }): Promise<{ previousActiveAccountId: string } | null>;
+export function setActiveAccount(provider: string, accountId: string): Promise<boolean>;
+export async function setActiveAccount(provider: string, accountId: string, options?: { returnPrevious: true }) {
+  if (!options?.returnPrevious) return (await commitOAuthAccountSelection(provider, accountId)) !== null;
+  const receipt = { previousActiveAccountId: "" };
+  return await writeSelection(provider, accountId, {}, receipt) ? receipt : null;
 }
 
 export async function setAccountAlias(provider: string, accountId: string, alias: string | undefined): Promise<boolean> {

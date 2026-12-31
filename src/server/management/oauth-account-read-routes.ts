@@ -1,5 +1,6 @@
-
-
+import { isLoginOnlyProviderId } from "../../providers/login-only";
+import { hasColabOperator } from "./consent-session";
+import { logoutOAuthAccount } from "./oauth-account-removal";
 import { genericPoolSnapshot } from "../../providers/account-pool/unified-pool-contract";
 import { MUSE_PROVIDER_ID } from "../../providers/quota-unified/muse-observation";
 import { rosterCircuits } from "./roster-circuits";
@@ -29,7 +30,6 @@ import {
   saveConfigPreservingClaudeCode,
 } from "../../config";
 import {
-  clearLoginState,
   getLoginStatus,
   isCodeLoginFlow,
   isPublicOAuthProvider,
@@ -44,8 +44,7 @@ import {
   supportsDeviceLoginMode,
   waitForLoginSettled,
 } from "../../oauth";
-import { OAuthMutationBusyError, removeCredential } from "../../oauth/store";
-import { isOAuthCredentialSiblingOf, oauthCredentialSiblingsOf, oauthCredentialSlot } from "../../oauth/credential-siblings";
+import { oauthCredentialSlot } from "../../oauth/credential-siblings";
 
 import { cancelKiroDeviceLogin, kiroDeviceConfigBaseline, selectKiroDeviceProfile, startKiroDeviceLogin, statusKiroDeviceLogin, type KiroDeviceMethod } from "../../oauth/kiro-device-login";
 
@@ -88,7 +87,7 @@ import { isAllowedRequestOrigin, jsonResponse, providerManagementConfigError, pu
 
 import { dispatchManagementRoute } from "./route-dispatcher";
 import type { ManagementContext } from "./context";
-import { isDevinCloudDirectProvider, clearQuotaCachesAfterAccountMutation, clearDevinCloudDirectCaches, canStartManagementOAuth, metaMuseConsentRequired, genericOAuthProviderConfig } from "./oauth-account-routes-support";
+import { clearQuotaCachesAfterAccountMutation, canStartManagementOAuth, metaMuseConsentRequired, genericOAuthProviderConfig } from "./oauth-account-routes-support";
 
 async function handleOauthaccountroutesRoute0(ctx: ManagementContext): Promise<Response | null> {
   const { req, url, config, deps, principal, convergeCodexCatalog, syncClaudeAgentDefsBestEffort } = ctx;
@@ -104,7 +103,8 @@ async function handleOauthaccountroutesRoute1(ctx: ManagementContext): Promise<R
 if (url.pathname === "/api/oauth/providers" && req.method === "GET") {
     // Discovery reflects this principal's admission; hiding a button is not the
     // consent boundary, which remains independently enforced on both POST routes.
-    return jsonResponse({ providers: listOAuthProviders().filter(provider => canStartManagementOAuth(provider, ctx)) });
+    // A login-only account stays out: the caller treats every id here as a provider that brings models.
+    return jsonResponse({ providers: listOAuthProviders().filter(provider => !isLoginOnlyProviderId(provider) && canStartManagementOAuth(provider, ctx)) });
   }
   return null;
 }
@@ -146,7 +146,13 @@ if (url.pathname === "/api/oauth/status" && req.method === "GET") {
       const status = getLoginStatus(provider, maskEmails, flowId);
       return status.flowId === flowId ? jsonResponse(status) : jsonResponse({ error: "unknown login flow" }, 404);
     }
-    const status = getLoginStatus(provider, emailMaskingEnabled(config), provider === "xai" || provider === "grok-legacy-oauth" ? flowId : undefined);
+    const status = getLoginStatus(provider, emailMaskingEnabled(config), isLoginOnlyProviderId(provider) || provider === "xai" || provider === "grok-legacy-oauth" ? flowId : undefined);
+    if (isLoginOnlyProviderId(provider) && !hasColabOperator(ctx)) {
+      // A caller may poll its sign-in without learning which accounts are saved.
+      const { loggedIn, done, status: state, flowId: current, error, errorCode } = status;
+      const failure = flowId && current === flowId ? { error, errorCode } : {};
+      return jsonResponse({ loggedIn, done, status: state, flowId: current, ...failure });
+    }
     return jsonResponse(status);
   }
   return null;
@@ -155,22 +161,7 @@ if (url.pathname === "/api/oauth/status" && req.method === "GET") {
 async function handleOauthaccountroutesRoute4(ctx: ManagementContext): Promise<Response | null> {
   const { req, url, config, deps, principal, convergeCodexCatalog, syncClaudeAgentDefsBestEffort } = ctx;
 if (url.pathname === "/api/oauth/logout" && req.method === "POST") {
-    // A sibling row (kimi-responses) has no login of its own: logging out of it removes the
-    // active account of the shared slot, exactly as the neighbouring account routes map it.
-    const provider = oauthCredentialSlot((url.searchParams.get("provider") ?? "").trim().toLowerCase());
-    if (!isPublicOAuthProvider(provider)) return jsonResponse({ error: "unknown oauth provider" }, 400);
-    await removeCredential(provider);
-    reconcileLiveStateStores();
-    clearLoginState(provider);
-    const { clearModelCache } = await import("../../codex/model-cache");
-    const { clearGatherRoutedModelsInflight } = await import("../../codex/catalog");
-    clearModelCache(provider);
-    for (const row of oauthCredentialSiblingsOf(provider)) clearModelCache(row);
-    clearGatherRoutedModelsInflight();
-    // Drop cached/last-good quota rows tied to the removed credential.
-    clearQuotaCachesAfterAccountMutation(provider, true);
-    if (isDevinCloudDirectProvider(provider)) await clearDevinCloudDirectCaches();
-    return jsonResponse({ success: true });
+    return logoutOAuthAccount(ctx, clearQuotaCachesAfterAccountMutation);
   }
   return null;
 }
@@ -180,6 +171,9 @@ async function handleOauthaccountroutesRoute5(ctx: ManagementContext): Promise<R
 if (url.pathname === "/api/oauth/accounts" && req.method === "GET") {
     const provider = oauthCredentialSlot((url.searchParams.get("provider") ?? "").trim().toLowerCase());
     if (!isPublicOAuthProvider(provider)) return jsonResponse({ error: "unknown oauth provider" }, 400);
+    if (isLoginOnlyProviderId(provider) && !hasColabOperator(ctx)) {
+      return jsonResponse({ code: "operator_required", error: "List saved Colab accounts from the dashboard or your own terminal." }, 403);
+    }
     const showOrganizationName = principal === "gui-session" || principal === "admin-token";
     const quotaMode = providerOAuthAccountQuotaMode(provider);
     const quotaProvider = config.providers[provider];

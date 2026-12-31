@@ -20,6 +20,8 @@ An answer counts only for the session it was read under. Dashboard sessions exis
 
 `src/protocols/management-write-compatibility.ts` holds the route lists, and `gui/src/management-write-routes.ts` matches requests against them. gui/tests/management-write-routes.test.ts compares them with `src/server/management/route-registry.ts` and the recorded v2.100.38 writes, so a new write route must be listed. The same file lists new fields and values on routes v2.100.38 already had, such as `quotaPolling` on `PATCH /api/providers`. No test can find those by itself: add one there when a dashboard change starts to send it.
 
+The dashboard checks all Colab writes against the legacy list. For shared login, code submission, account selection, removal and logout routes, it checks `google-colab` in the JSON body or the provider query parameter. Other query parameters are not passed to the guard. Login cancellation stays a cleanup operation.
+
 ## Source checkouts, Hubs and Children
 
 A same-version commit difference that already exists when the page first asks comes from a source checkout. Refreshing cannot fix it, so writes continue and only the version label marks it. Vite's dev server skips the version comparison. On a connected machine the page is compared with its own listener, and a Hub managed directly is compared separately for writes to the Hub. A relayed Hub or Home accepts no management writes and is not asked.

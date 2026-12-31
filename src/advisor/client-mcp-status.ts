@@ -1,9 +1,13 @@
 import { existsSync } from "node:fs";
+import {
+  isPlainObject, mcpClientEnv as advisorClientEnv, readJsonObject,
+  resolveOpencodeConfigDir, resolveSafeHome, type JsonObj,
+} from "../integrations/mcp-client-config";
 import type { OcxConfig } from "../types";
 import { ADVISOR_SKILL_MARKER, advisorHookCommand, hookStillRegistered, inspectPlainTextFile } from "./client-mcp-artifacts";
-import { isPlainObject, readJsonObject, readRoutedClientSet, type JsonObj } from "./client-mcp-ownership";
+import { readRoutedClientSet } from "./client-mcp-ownership";
 import {
-  ADVISOR_MCP_SERVER_NAME, CLIENT_SPECS, advisorClientEnv, resolveOpencodeConfigDir, resolveSafeHome,
+  ADVISOR_MCP_SERVER_NAME, CLIENT_SPECS,
   type AdvisorMcpSyncOptions, type ClientSpec, type ResolvedClientPaths,
 } from "./client-mcp-specs";
 import { inspectCodexAdvisorRegistration } from "./codex-mcp-config";

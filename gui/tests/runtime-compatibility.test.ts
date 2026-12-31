@@ -296,6 +296,25 @@ describe("N page, v2.100.38 server (M02)", () => {
     expect(proxy.writes()).toHaveLength(1);
   });
 
+  test("shared account routes hold back Colab writes only on a legacy proxy", async () => {
+    const proxy = createFakeProxy(server);
+    connect(proxy);
+    for (const [method, path] of [
+      ["POST", "/api/oauth/login"], ["POST", "/api/oauth/login/code"], ["PUT", "/api/oauth/accounts/active"],
+    ] as const) {
+      const reply = await fetch(path, { method, body: JSON.stringify({ provider: "google-colab" }) });
+      expect([path, await code(reply)]).toEqual([path, "server_too_old"]);
+    }
+    expect(await code(await save("/api/oauth/accounts?id=test&provider=google-colab", "DELETE"))).toBe("server_too_old");
+    expect(await code(await save("/api/oauth/logout?provider=google%2Dcolab", "POST"))).toBe("server_too_old");
+    expect(proxy.writes()).toEqual([]);
+    expect((await save("/api/oauth/accounts?id=test&provider=openai", "DELETE")).status).toBe(200);
+    expect((await save("/api/oauth/logout?provider=openai", "POST")).status).toBe(200);
+    proxy.swap({ version: N });
+    expect((await save("/api/colab/settings")).status).toBe(200);
+    expect((await save("/api/oauth/logout?provider=google-colab", "POST")).status).toBe(200);
+  });
+
   test("new fields and values on a route v2.100.38 has are held back, its own are sent", async () => {
     const proxy = createFakeProxy(server);
     connect(proxy);

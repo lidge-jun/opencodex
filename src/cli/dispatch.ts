@@ -116,8 +116,7 @@ async function paceServiceStartRefusal(deps: CliDispatchDeps): Promise<void> {
 
 const commandRunners: Record<string, CommandRunner> = {
   init: async () => {
-    const { runInit } = await import("./init");
-    await runInit();
+    await (await import("./init")).runInit();
     // runInit sets process.exitCode = 1 on stdin EOF/closed; preserve it.
     return Number(process.exitCode ?? 0);
   },
@@ -191,6 +190,7 @@ const commandRunners: Record<string, CommandRunner> = {
   media: async deps => (await import("./media-mcp")).runMediaMcp(deps.args.slice(1)),
   message: async deps => (await import("./message-command")).runMessageCommand(deps.args.slice(1)),
   "agy-task": async deps => (await import("./agy-task-command")).runAgyTaskCommand(deps.args.slice(1)),
+  colab: async deps => (await import("./colab")).handleColabCommand(deps.args.slice(1)),
   restore: async deps => {
     const restoreArgs = deps.args.slice(1);
     const restoreJson = takeFlag(restoreArgs, "--json");

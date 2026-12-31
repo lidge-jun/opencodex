@@ -14,6 +14,7 @@ import { CatalogGatherBusyError } from "../codex/catalog/routed-gather";
 import type { CatalogDisposition, ConvergeCodex } from "../codex/convergence-types";
 import { normalizeCatalogDisposition } from "../codex/catalog-refresh-status";
 import { managementBodyTooLargeResponse } from "./management/body";
+import { managementBodyTooLarge } from "./management/request-routing";
 import { SESSION_REMEMBER_PATH } from "./management/session-routes";
 import { siblingRefusesManagementRequest } from "./management/sibling-guard";
 import { siblingOfLivePort, siblingSkipMessage } from "../codex/sibling-start";
@@ -88,13 +89,8 @@ async function routeManagementRequest(
     req = new Request(req.url, { method: req.method, headers: req.headers, body: Buffer.from(verified.body) });
     inheritTrustedHubManagementRequest(sourceReq, req);
   }
-  // Management bodies are small JSON (provider names, key ids, settings). Reject oversized
-  // payloads before any handler buffers them — the data plane has its own decompression cap.
-  if (req.method === "POST" || req.method === "PUT" || req.method === "PATCH") {
-    const contentLength = Number(req.headers.get("content-length") ?? "0");
-    if (Number.isFinite(contentLength) && contentLength > 2 * 1024 * 1024) {
-      return jsonResponse({ error: "request body too large" }, 413, req, config);
-    }
+  if (managementBodyTooLarge(req, url.pathname)) {
+    return jsonResponse({ error: "request body too large" }, 413, req, config);
   }
   async function convergeCodexCatalog(): Promise<CatalogDisposition> {
     let convergenceInvoked = false;

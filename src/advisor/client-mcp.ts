@@ -1,7 +1,11 @@
 import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { atomicWriteFile } from "../config/atomic-write";
 import { clientWriteRefusal } from "../features/kill-switches";
+import {
+  canonicalClientPath, isPlainObject, mcpClientEnv as advisorClientEnv, readJsonObject,
+  resolveOpencodeConfigDir, resolveSafeHome, type JsonObj,
+} from "../integrations/mcp-client-config";
+import { setJsonMember } from "../integrations/mcp-json-edit";
 import type { OcxConfig } from "../types";
 import {
   ADVISOR_HOOK_MARKER, ADVISOR_SKILL_MARKER, advisorHookCommand, artifactWriteRefusal, buildNoticeHookScript,
@@ -11,12 +15,12 @@ import {
   queuePendingCleanup, queueRecordedArtifacts, readPendingCleanup, reconcilePendingCleanup, type ProtectedClientPaths,
 } from "./client-mcp-cleanup";
 import {
-  backupOnceBeforeEdit, isPlainObject, ownsAdvisorEntry, readJsonObject, readOwnedAdvisorEntries, readOwnedArtifacts,
-  readRoutedClientSet, recordSharedEntry, syncOwnershipFingerprintIfClean, writeOwnedAdvisorEntries, type JsonObj,
+  backupOnceBeforeEdit, ownsAdvisorEntry, publishClientJson, readOwnedAdvisorEntries, readOwnedArtifacts,
+  readRoutedClientSet, recordSharedEntry, writeOwnedAdvisorEntries,
 } from "./client-mcp-ownership";
 import {
-  ADVISOR_MCP_SERVER_NAME, CLIENT_SPECS, advisorClientEnv, advisorCommandArgs, buildMcpEntry, canonicalClientPath,
-  resolveOpencodeConfigDir, resolveSafeHome, type AdvisorMcpSyncOptions, type ResolvedClientPaths,
+  ADVISOR_MCP_SERVER_NAME, CLIENT_SPECS, advisorCommandArgs, buildMcpEntry,
+  type AdvisorMcpSyncOptions, type ResolvedClientPaths,
 } from "./client-mcp-specs";
 import { inspectAdvisorMcpClientStatus, listAdvisorMcpClientStatuses, type AdvisorMcpClientStatus } from "./client-mcp-status";
 import { inspectCodexAdvisorRegistration, syncCodexAdvisorRegistrationWithRecord } from "./codex-mcp-config";
@@ -36,6 +40,39 @@ export interface AdvisorMcpSyncResult {
   statuses: AdvisorMcpClientStatus[];
 }
 
+function mountCodexAdvisor(
+  paths: ResolvedClientPaths, configDir: string, options: AdvisorMcpSyncOptions | undefined,
+  protectionForCleanup: () => ProtectedClientPaths,
+): ReturnType<typeof mountAdvisorMcpForClient> {
+  const clientId = "codex";
+  const { record, ...result } = syncCodexAdvisorRegistrationWithRecord(
+    paths.mcpConfigPath, ADVISOR_MCP_SERVER_NAME, configDir, advisorCommandArgs(configDir, options),
+  );
+  if (!result.ok && !result.changed) return result;
+  const status = inspectAdvisorMcpClientStatus(clientId, {}, options);
+  // A failed verification or status read does not undo the confirmed rename.
+  if (!result.ok && !record) return { ...result, status };
+  try {
+    // Only hand off a previous home after the new destination accepted the registration.
+    // An equivalent operator entry is usable but must never acquire an ownership record.
+    queueRecordedArtifacts(CLIENT_SPECS.codex, paths, configDir, !!record);
+    if (record) {
+      const owned = readOwnedAdvisorEntries(configDir);
+      if (owned.codex?.configPath !== record.configPath || owned.codex.entry !== record.entry) {
+        writeOwnedAdvisorEntries(configDir, { ...owned, codex: record });
+      }
+    }
+    if (!result.ok) return { ...result, status };
+    const protection = protectionForCleanup();
+    const cleanup = reconcilePendingCleanup(configDir, protection, clientId);
+    const changed = result.changed || cleanup.changed;
+    if (cleanup.errors.length) return { ok: false, changed, error: cleanup.errors[0]!.message, status };
+    return { ok: true, changed, status };
+  } catch (error) {
+    return { ok: false, changed: result.changed, error: error instanceof Error ? error.message : String(error), status };
+  }
+}
+
 export function mountAdvisorMcpForClient(
   clientId: AdvisorMcpClientId,
   options?: AdvisorMcpSyncOptions,
@@ -53,39 +90,17 @@ export function mountAdvisorMcpForClient(
   const paths = spec.resolvePaths(home, env, explicitHome);
 
   if (clientId === "codex") {
-    const { record, ...result } = syncCodexAdvisorRegistrationWithRecord(
-      paths.mcpConfigPath, ADVISOR_MCP_SERVER_NAME, configDir, advisorCommandArgs(configDir, options),
-    );
-    if (!result.ok && !result.changed) return result;
-    const status = inspectAdvisorMcpClientStatus(clientId, {}, options);
-    // A failed verification or status read does not undo the confirmed rename.
-    if (!result.ok && !record) return { ...result, status };
-    try {
-      // Only hand off a previous home after the new destination accepted the registration.
-      // An equivalent operator entry is usable but must never acquire an ownership record.
-      queueRecordedArtifacts(spec, paths, configDir, !!record);
-      if (record) {
-        const owned = readOwnedAdvisorEntries(configDir);
-        if (owned.codex?.configPath !== record.configPath || owned.codex.entry !== record.entry) {
-          writeOwnedAdvisorEntries(configDir, { ...owned, codex: record });
-        }
-      }
-      if (!result.ok) return { ...result, status };
-      const protection = cleanupProtection ?? collectProtectedPaths([clientId], home, env, explicitHome);
-      const cleanup = reconcilePendingCleanup(configDir, protection, clientId);
-      const changed = result.changed || cleanup.changed;
-      if (cleanup.errors.length) return { ok: false, changed, error: cleanup.errors[0]!.message, status };
-      return { ok: true, changed, status };
-    } catch (error) {
-      return { ok: false, changed: result.changed, error: error instanceof Error ? error.message : String(error), status };
-    }
+    return mountCodexAdvisor(paths, configDir, options, () => cleanupProtection ?? collectProtectedPaths([clientId], home, env, explicitHome));
   }
 
   const read = readJsonObject(paths.mcpConfigPath);
   if (read.parseError || !read.doc) {
     return { ok: false, changed: false, error: `Refused to overwrite invalid JSON in ${paths.mcpConfigPath}` };
   }
-  const refusal = artifactWriteRefusal(spec, paths, configDir, options);
+  if (read.doc[spec.mcpContainer] !== undefined && !isPlainObject(read.doc[spec.mcpContainer])) {
+    return { ok: false, changed: false, error: `Invalid MCP container in ${paths.mcpConfigPath}` };
+  }
+  const refusal = artifactWriteRefusal(spec, paths, configDir, read.doc, options);
   if (refusal) return { ok: false, changed: false, error: refusal };
 
   const container = isPlainObject(read.doc[spec.mcpContainer]) ? { ...(read.doc[spec.mcpContainer] as JsonObj) } : {};
@@ -108,21 +123,30 @@ export function mountAdvisorMcpForClient(
   // Release the old location only after the destination passes all checks.
   queueRecordedArtifacts(spec, paths, configDir, true);
 
+  let publicationError: string | undefined;
   if (changed) {
     backupOnceBeforeEdit(configDir, spec.id, paths.mcpConfigPath, read.text);
     container[ADVISOR_MCP_SERVER_NAME] = desired;
-    const nextDoc = { ...read.doc, [spec.mcpContainer]: container };
-    const nextText = `${JSON.stringify(nextDoc, null, 2)}\n`;
+    const source = read.text ?? "{}\n";
+    const nextText = read.doc[spec.mcpContainer] === undefined
+      ? setJsonMember(source, [], spec.mcpContainer, container)
+      : setJsonMember(source, [spec.mcpContainer], ADVISOR_MCP_SERVER_NAME, desired);
     mkdirSync(dirname(paths.mcpConfigPath), { recursive: true, mode: 0o700 });
-    atomicWriteFile(paths.mcpConfigPath, nextText);
-    if (paths.sharedWithRouting) {
-      syncOwnershipFingerprintIfClean(configDir, clientId, paths.mcpConfigPath, read.text, nextText);
+    try {
+      publicationError = publishClientJson(configDir, paths.mcpConfigPath, read.text, nextText,
+        { ...read.doc, [spec.mcpContainer]: container }, paths.sharedWithRouting ? clientId : undefined);
+    } catch (error) {
+      return { ok: false, changed: false, error: error instanceof Error ? error.message : String(error) };
     }
   }
   const record = { configPath: resolve(paths.mcpConfigPath), entry: desiredText };
   if (!userEntry) recordSharedEntry(configDir, clientId, record, currentText);
 
+  if (publicationError) return { ok: false, changed, error: publicationError };
   const hookSkillRes = mountHooksAndSkill(spec, paths, configDir, options);
+  if (hookSkillRes.error !== undefined) {
+    return { ok: false, changed: changed || hookSkillRes.changed, error: hookSkillRes.error };
+  }
   const cleanup = reconcilePendingCleanup(configDir, cleanupProtection ?? collectProtectedPaths([clientId], home, env, explicitHome), clientId);
   return { ok: true, changed: changed || hookSkillRes.changed || cleanup.changed, status: inspectAdvisorMcpClientStatus(clientId, {}, options) };
 }

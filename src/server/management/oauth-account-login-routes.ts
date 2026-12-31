@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { isLoginOnlyProviderId } from "../../providers/login-only";
 import { codexAccountNamespaceProviderCollisionError } from "../../codex/account-namespace-match";
 import { readConfigDiagnostics, reconcileLiveConfigFromDisk } from "../../config";
 import { emailMaskingEnabled } from "../../lib/privacy";
@@ -165,7 +166,7 @@ async function beginOAuthFlow(
     const persistedBaseline = readConfigDiagnostics().config;
     // addAccount / reauth forces a fresh browser identity (skips local-CLI token import).
     // The xAI device caller also needs its own flow identity for polling.
-    const flowId = codeMode || provider === "m365-copilot" || provider === "grok-legacy-oauth" || (provider === "xai" && device) ? randomUUID() : undefined;
+    const flowId = codeMode || isLoginOnlyProviderId(provider) || provider === "m365-copilot" || provider === "grok-legacy-oauth" || (provider === "xai" && device) ? randomUUID() : undefined;
     const login = await startLoginFlow(provider, {
       forceLogin: body.addAccount === true || reauth,
       ...(accountId ? { reauthAccountId: accountId } : {}),

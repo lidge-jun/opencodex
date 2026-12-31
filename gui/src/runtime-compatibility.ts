@@ -293,7 +293,7 @@ async function decideVersionedWrite(write: ManagementWrite): Promise<Response | 
   }
   const access = writeAccess(status.state);
   const hub = targetForPlane(write.plane).role === "hub";
-  if (access === "all" || (access === "legacy" && !isMissingFromLegacy(write.method, write.path, write.body))) {
+  if (access === "all" || (access === "legacy" && !isMissingFromLegacy(write.method, write.path, write.body, write.queryProvider))) {
     // Without a session the write would get this same 401. Any other refusal leaves the server unidentified.
     if (deniedStatus === 401) return Response.json({ error: "unauthorized" }, { status: 401, headers: { "Cache-Control": "no-store" } });
     if (deniedStatus !== undefined) return unverified();

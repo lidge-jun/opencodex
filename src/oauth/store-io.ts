@@ -12,6 +12,8 @@ import { MAX_PENDING_OAUTH_MUTATIONS } from "../lib/translator-budget";
 import { publishCredentialSync } from "../local-credentials/generation";
 import { withCredentialPublicationFenceAsync } from "../local-credentials/publication-fence";
 import { readCredentialDocument, type CredentialDocument, type CredentialStoreAccess } from "../local-credentials/store-document";
+import { loginOnlyReservations, reservationOwnerGone } from "./store-login-only";
+import { isLoginOnlyProviderId } from "../providers/login-only";
 import { isAnthropicInstanceId } from "../providers/anthropic-instance-id";
 import { holdWriterEpoch, withHomePublicationAuthority } from "../runtime/home-lease";
 import { mustNotSend } from "./credential-protocol/blocked";
@@ -262,13 +264,16 @@ function blockNewUsedTokens(store: AuthStore, known: ReadonlySet<string>): void 
 }
 
 /** Auth-store lock coordinated through the credential publication fence for safe stale takeover. */
-async function lockAuthStore(options?: OAuthStoreLockOptions): Promise<OAuthFileLockGuard> {
+async function lockAuthStore(options?: OAuthStoreLockOptions, purpose: "publish" | "registration" = "publish"): Promise<OAuthFileLockGuard> {
   const alive = new Map<string, number>();
   const guard = await createOAuthFileLock({
-    ...options, path: getAuthStoreLockPath(), staleAfterMs: AUTH_STORE_LOCK_STALE_MS, mark: { fenced: 1 },
+    ...options, path: getAuthStoreLockPath(), staleAfterMs: AUTH_STORE_LOCK_STALE_MS,
+    // Registration can await a ledger write. Its live owner must finish before takeover.
+    mark: purpose === "publish" ? { fenced: 1 } : { registration: 1 },
     async mayRemove(bytes) {
-      let content: { pid?: unknown; fenced?: unknown } = {};
+      let content: { pid?: unknown; fenced?: unknown; registration?: unknown } = {};
       try { content = JSON.parse(bytes) ?? {}; } catch { /* half written: its owner had not read the file */ }
+      if (content.registration === 1) return reservationOwnerGone(bytes);
       if (content.fenced === 1) return true;
       if ((alive.get(bytes) ?? 0) > performance.now()) return false;
       const gone = isOlderOwnerGone(content);
@@ -280,6 +285,13 @@ async function lockAuthStore(options?: OAuthStoreLockOptions): Promise<OAuthFile
   catch (error) { guard.release(); throw error; }
   return guard;
 }
+
+const { checkRemoval, withLoginOnlyAdmission, reserveLoginOnlyRemoval } = loginOnlyReservations({
+  getAccountSet: provider => loadAuthStore()[provider] ?? null,
+  lockWriter: () => lockAuthStore(undefined, "registration"),
+  busy: () => new OAuthMutationBusyError("An account removal is in progress or its reservation is unavailable."),
+});
+export { withLoginOnlyAdmission, reserveLoginOnlyRemoval };
 
 export async function waitForAuthStoreWrites(): Promise<void> {
   (await lockAuthStore({ waitTimeoutMs: REFRESHED_TOKEN_COMMIT_WAIT_MS })).release();
@@ -378,7 +390,13 @@ export function mutateAuthDocument<T>(
       if (!options?.withConfigLock) options?.assertBeforePersist?.();
       const changedProviders: string[] = [];
       for (const provider of new Set([...selections.keys(), ...Object.keys(store)])) {
-        if (reconcileProviderMutation(provider, selections.get(provider), store[provider], fields)) {
+        const before = selections.get(provider);
+        const after = store[provider];
+        if (before && after && isLoginOnlyProviderId(provider) &&
+            (before.accountId !== after.activeAccountId || (before.accountIds.length === 1 && after.accounts.length > 1))) {
+          await checkRemoval(provider);
+        }
+        if (reconcileProviderMutation(provider, before, after, fields)) {
           changedProviders.push(provider);
         }
       }

@@ -19,7 +19,7 @@ const DOMAINS = [
   { name: "lifecycle", roots: ["codex-provider", "chatgpt", "status", "resolve", "capabilities", "skills", "sync", "start", "stop", "restart", "service", "gui", "tray", "safety"] },
   { name: "providers-models", roots: ["provider", "models", "alias", "batch"] },
   { name: "accounts", roots: ["account", "auth", "login", "logout", "quota"] },
-  { name: "agents-routing", roots: ["agent", "budget", "agy-task", "combo", "route", "fallback", "v2", "effort", "memory", "message", "media", "advisor"] },
+  { name: "agents-routing", roots: ["agent", "budget", "agy-task", "combo", "route", "fallback", "v2", "effort", "memory", "message", "media", "advisor", "colab"] },
   { name: "integrations", roots: ["claude", "integration", "commandcode", "grok", "claude-shim", "codex-shim"] },
   { name: "observe-system", roots: ["companion", "usage", "logs", "storage", "inspect", "system", "observe", "debug", "export", "import", "cost", "update", "config", "telemetry"] },
   { name: "access-remote", roots: ["link", "remote-workspace", "hub", "connect", "disconnect", "api", "access"] },
@@ -92,7 +92,8 @@ function renderIndex(assignments: Map<Capability, string>): string {
     "Original invocation order. These headings preserve links to the previous single-file reference.", "");
   for (const cap of CAPABILITIES) {
     const invocation = capabilityInvocation(cap);
-    lines.push(capabilityHeading(invocation), "",
+    // A Markdown heading ends its own block. Keep its forwarding link on the next line.
+    lines.push(capabilityHeading(invocation),
       `[${cap.mutates ? "State-changing task" : "Read-oriented task"}](${assignments.get(cap)}#${invocationAnchor(invocation)})`, "");
   }
   lines.push("## Counts", "", `- declared capabilities: ${CAPABILITIES.length}`,

@@ -1,3 +1,4 @@
+import { isLoginOnlyProviderId } from "../providers/login-only";
 import { randomUUID } from "node:crypto";
 import { loadConfig } from "../config";
 import { publishOAuthAccountPauseChange } from "../lib/account-selection-events";
@@ -19,6 +20,12 @@ import {
   SINGLE_SLOT_PROVIDERS, type AuthStore,
 } from "./store-normalize";
 import type { OAuthCredentials, ProviderAccount, ProviderAccountSet } from "./types";
+
+function rotateLoginIdentity(provider: string, account: ProviderAccount): void {
+  // Existing jobs may still be bound to a login ID that predates registration IDs.
+  if (isLoginOnlyProviderId(provider)) account.loginOnlyRegistrationId ??= account.loginId ?? randomUUID();
+  account.loginId = randomUUID();
+}
 
 export interface OAuthCredentialWriteReceipt {
   provider: string;
@@ -197,14 +204,16 @@ export async function saveCredentialWithReceipt(
       assertAnthropicRefreshTokenOwnership(updatedSet.accounts, accountId, safe.refresh);
       savedAccount.credential = retainAnthropicExchangeScope(savedAccount.credential, previousAccounts.get(accountId)?.credential);
     }
-    reconcileActiveAccountAfterLogin(updatedSet, savedAccount, accountId, pauseCleared);
-    store[provider]!.accounts.find(account => account.id === accountId)!.loginId = randomUUID();
+    if (previousActiveAccountId !== undefined && isLoginOnlyProviderId(provider)) updatedSet.activeAccountId = previousActiveAccountId;
+    else reconcileActiveAccountAfterLogin(updatedSet, savedAccount, accountId, pauseCleared);
+    rotateLoginIdentity(provider, savedAccount!);
     return {
       provider, accountId, credentialGeneration: credentialGeneration(safe),
       selectionRevision: store[provider]?.selectionRevision,
       previousActiveAccountId, previousAccount: previousAccounts.get(accountId),
     };
   }, [provider, safe], {
+    withConfigLock: isLoginOnlyProviderId(provider) && !!opts.assertBeforePersist,
     assertBeforePersist: registrationPersistGuard(provider, opts.assertBeforePersist),
     finalizeResult: (entry, store) => { entry.selectionRevision = store[provider]?.selectionRevision; },
   }, opts.explicitLogin);
@@ -356,15 +365,18 @@ export async function saveAccountCredential(
       account.credential = safe;
     }
     written = true;
-    if (opts.rotateLoginId) account.loginId = randomUUID();
+    if (opts.rotateLoginId) rotateLoginIdentity(provider, account);
     clearAccountReauthMarks(account);
     if (opts.clearAutomaticPause === true && clearAutomaticPauseForLogin(set, account)) pauseCleared = true;
     const active = set.accounts.find(a => a.id === set.activeAccountId);
-    if (active?.paused === true && account.paused !== true && account.id !== active.id) {
+    if (!isLoginOnlyProviderId(provider) && active?.paused === true && account.paused !== true && account.id !== active.id) {
       set.activeAccountId = account.id;
       set.selectionRevision = randomUUID();
     }
-  }, [provider, accountId, safe], { assertBeforePersist: registrationPersistGuard(provider, opts.assertBeforePersist) });
+  }, [provider, accountId, safe], {
+    withConfigLock: isLoginOnlyProviderId(provider) && !!opts.assertBeforePersist,
+    assertBeforePersist: registrationPersistGuard(provider, opts.assertBeforePersist),
+  });
   if (pauseCleared) publishOAuthAccountPauseChange(provider);
   return written;
 }

@@ -32,6 +32,7 @@ import { jevAutoCreateHash } from "../app-routing";
 import { canCreateJevAutoFrom } from "../jev-decision-service";
 import { useProviderSettingsDeepLink } from "./providers-deep-link";
 import { subscribeKiroDeviceFinal } from "../kiro-device-login-finalizer";
+import { useColabEntry } from "../components/google-colab/entry";
 import type { BrowserLaunch } from "../oauth-browser-launch";
 import { oauthCredentialSiblingsOf, oauthCredentialSlot } from "../../../src/oauth/credential-siblings";
 
@@ -332,14 +333,13 @@ export default function Providers({ apiBase, targetKey, targetLabel }: { apiBase
     setWorkspaceSelected(provider);
     setAccountsFocus(previous => ({ token: previous.token + 1, provider, add }));
   }, []);
+  const colab = useColabEntry(apiBase, draftTargetKey, workspaceSelected, setWorkspaceSelected, notify);
   // Providers hash sync is owned by App (passive replaceHash / deliberate navigateHash).
   // The one query it keeps here, `#providers?provider=<name>`, opens that provider's settings;
   // with `&tab=accounts` (the header quota strip) it opens the provider's Accounts tab instead.
   const settingsFocus = useProviderSettingsDeepLink(
-    config ? Object.keys(config.providers) : null,
-    workspaceSelected,
-    setWorkspaceSelected,
-    revealProviderAccounts,
+    config ? [...Object.keys(config.providers), colab.name] : null,
+    workspaceSelected, setWorkspaceSelected, revealProviderAccounts,
   );
 
   const presetResource = useKeyedClientResource(
@@ -534,8 +534,8 @@ export default function Providers({ apiBase, targetKey, targetLabel }: { apiBase
     );
   }
 
-  const addModalAccountRows = buildAddModalAccountRows(config, oauthProviders, t);
-  const accountLoginStatus = buildAccountLoginStatus(config, oauthStatusWithCodex);
+  const addModalAccountRows = buildAddModalAccountRows(config, oauthProviders, t, colab.available);
+  const accountLoginStatus = buildAccountLoginStatus(config, oauthStatusWithCodex, colab.status);
   const isForwardProvider = (name: string) => config.providers[name]?.authMode === "forward";
 
   const onAccountLogin = async (provider: string, addAccount = false) => {
@@ -587,10 +587,6 @@ export default function Providers({ apiBase, targetKey, targetLabel }: { apiBase
       }
       requestLoginOAuth(provider, addAccount);
     }
-  };
-
-  const onAccountManage = (provider: string) => {
-    revealProviderAccounts(provider);
   };
 
   const authHandlers: ProviderAuthHandlers = {
@@ -661,6 +657,7 @@ export default function Providers({ apiBase, targetKey, targetLabel }: { apiBase
         quotaForceRefresh={quotaRefresh.force}
         onQuotaRefreshSettled={settleQuotaRefresh}
         onRefreshAllQuotas={refreshAllProviderQuotas}
+        signInOnly={colab.workspace}
         detail={(item, data) => {
           const loginStatus = accountLoginStatus[item.name] ?? oauthStatus[item.name] ?? oauthStatus[oauthCredentialSlot(item.name)];
           return (
@@ -779,7 +776,7 @@ export default function Providers({ apiBase, targetKey, targetLabel }: { apiBase
         onAccountLogin={onAccountLogin}
         onAccountCancelLogin={(provider) => { void cancelLoginOAuth(provider); }}
         onAccountLogout={(provider) => { void logoutOAuth(provider); }}
-        onAccountManage={onAccountManage}
+        onAccountManage={revealProviderAccounts}
         onOpenAdd={fetchOauth}
         onCloseCodexLogin={() => setCodexLoginOpen(false)}
         onCloseKiroLogin={() => setKiroLogin(null)}

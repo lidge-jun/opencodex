@@ -106,6 +106,7 @@ export const STATE_STORE_FORMATS: readonly StateStoreFormat[] = Object.freeze([
 
   // Credentials and secrets.
   credential("auth", "auth.json", "src/oauth/store.ts"),
+  credential("colab-settings", "colab.json", "src/colab/state.ts"),
   credential("auth-pre-multiauth", "auth.json.pre-multiauth", "src/oauth/store.ts"),
   credential("config-migration-backups", "config.json.pre-*", "src/config/openai-tier-backup.ts"),
   credential("config-invalid-backups", "config.json.invalid-*", "src/config/salvage.ts"),
@@ -161,6 +162,7 @@ export const STATE_STORE_FORMATS: readonly StateStoreFormat[] = Object.freeze([
 
   // Spend, usage and quota.
   authoritative("spend-ledger", "spend-ledger.jsonl", "src/lib/spend-reservation-ledger.ts"),
+  authoritative("colab-runtimes", "colab-runtimes.json", "src/colab/ledger.ts"),
   credential("spend-ledger-salt", "spend-ledger.salt", "src/lib/spend-reservation-ledger.ts"),
   coordination("owned-processes-unlocked", "owned-processes-*.json", "src/runtime/owned-processes.ts"),
   coordination("owned-processes", "owned-processes.json", "src/runtime/owned-processes.ts"),
@@ -172,6 +174,7 @@ export const STATE_STORE_FORMATS: readonly StateStoreFormat[] = Object.freeze([
   authoritative("usage-ledger-pending", "usage-segments/*-*.*.pending.jsonl", "src/usage/ledger-layout.ts"),
   authoritative("usage-ledger-parts", "usage-segments/*-*.*.jsonl.zst", "src/usage/ledger-part.ts"),
   authoritative("usage-ledger-manifest", "usage-segments/manifest.json", "src/usage/ledger-layout.ts"),
+  derived("colab-plans", "colab-plans.json", "src/oauth/colab-plans.ts"),
   derived("usage-ledger-status", "usage-segments/status.json", "src/usage/ledger-compaction.ts"),
   derived("usage-filter-index", "usage-filter-index.sqlite", "src/usage/filter-index-contract.ts", { format: 7 }),
   derived("usage-totals-cache", "usage-totals-cache.json", "src/usage/saved-totals.ts"),
@@ -316,7 +319,9 @@ export const STATE_STORE_FORMATS: readonly StateStoreFormat[] = Object.freeze([
   credential("integration-gateway-stash", "gateway-clients/*.json", "src/integrations/gateway-clients/io.ts"),
   authoritative("advisor-hook-registrations", "advisor-hook-registrations.json", "src/advisor/client-mcp.ts"),
   authoritative("advisor-mcp-entries", "advisor-mcp-entries.json", "src/advisor/client-mcp.ts"),
+  authoritative("colab-client-entries", "colab-client-entries.json", "src/colab/client-connect.ts"),
   credential("advisor-mcp-backups", "advisor-mcp-backups/*/*.bak", "src/advisor/client-mcp.ts"),
+  credential("colab-client-backups", "colab-client-backups/*/*.bak", "src/colab/client-connect.ts"),
   authoritative("advisor-pending-cleanup", "advisor-pending-cleanup.json", "src/advisor/client-mcp.ts"),
   authoritative("orca-route", "orca-route.json", "src/clients/orca/launcher.ts"),
   authoritative("agy-delegation-active", "agy-delegation-locks/active.json", "src/agy-delegation/lock.ts"),

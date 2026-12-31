@@ -1,3 +1,4 @@
+import type { AccountLoginRow } from "./account-row-types";
 import type { BrowserLaunch } from "../../oauth-browser-launch";
 
 /** Login hint carried by the providers page while an account-row login is in flight. */
@@ -9,11 +10,8 @@ export type CatalogLoginHint = {
   browserLaunch?: BrowserLaunch;
 };
 
-/** The account-row kinds the catalog renders; only OAuth rows own a login hint. */
-type CatalogRowKind = "oauth" | "key" | "codex";
-
 export function shouldShowLoginHint(
-  row: { id: string; kind: CatalogRowKind },
+  row: Pick<AccountLoginRow, "id" | "kind">,
   busyProvider: string | null,
   hint: CatalogLoginHint | null | undefined,
 ): boolean {

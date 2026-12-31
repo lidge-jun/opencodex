@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { removeOwnedConfigAfterDesktopCleanup, type UninstallClientStateDeps } from "../../src/cli/uninstall-client-state";
 import { cleanupOwnedIntegrationsBeforeUninstall } from "../../src/cli/uninstall-integrations";
+import { connectColabClient, disconnectRecordedColabClients } from "../../src/colab/client-connect";
 import { assertClientLifecycleHeld, withClientLifecycle, withClientLifecycleSync, type ClientLifecycleHeld } from "../../src/client/lifecycle-lock";
 import { captureUninstallEndpointProof, type UninstallObservation } from "../../src/cli/uninstall-plan";
 import type { DesktopDisconnectReceipt } from "../../src/claude/desktop-remote-store";
@@ -549,6 +550,7 @@ function uninstallFixture() {
       return { attempted: 0, changed: 0 };
     },
     gatewayContext: () => ({ home: fixtureRoot, platform: "linux", env: {}, stateDir: configDir }),
+    disconnectColabClients: async () => undefined,
     remove: () => {
       // Real destructive work is confined to this fixture, never getConfigDir().
       assertClientLifecycleHeld(fixture.lease!);
@@ -849,6 +851,7 @@ describe("uninstall restores recorded third-party integrations before deleting r
       }),
       gatewayContext: () => ({ home, platform: "linux", env: { SHELL: "/bin/bash" },
         stateDir: configDir, adminSettingsPath: join(root, "admin.json"), lifecycleLockPath: lockPath }),
+      disconnectColabClients: async () => disconnectRecordedColabClients({ homeDir: home, configDir }),
       remove: (): ConfigRemovalResult => {
         rmSync(configDir, { recursive: true });
         return { status: "removed", residualPaths: [] };
@@ -856,7 +859,12 @@ describe("uninstall restores recorded third-party integrations before deleting r
       aclReapPending: () => false,
       removePickerArtifacts: async () => ({ ok: true }),
     } satisfies UninstallClientStateDeps;
-    return { root, home, env, configDir, clientConfig, store, deps };
+    return { root, home, env, configDir, clientConfig, store, deps,
+      [Symbol.dispose]() { rmSync(root, { recursive: true, force: true }); } };
+  }
+
+  async function expectRemoved(f: Awaited<ReturnType<typeof fixture>>) {
+    expect(await removeOwnedConfigAfterDesktopCleanup(safeTeardown, f.deps)).toEqual({ status: "removed", residualPaths: [] });
   }
 
   function connectGateways(f: Awaited<ReturnType<typeof fixture>>) {
@@ -882,147 +890,157 @@ describe("uninstall restores recorded third-party integrations before deleting r
   }
 
   test("uninstall disconnects every recorded gateway client before deleting config", async () => {
-    const f = await fixture({ gatewayOnly: true });
+    using f = await fixture({ gatewayOnly: true });
+    const { settings, profile, oldSettings, oldProfile } = connectGateways(f);
+    f.deps.remove = () => {
+      expect(readFileSync(settings, "utf8")).toBe(oldSettings);
+      expect(readFileSync(profile, "utf8")).toBe(oldProfile);
+      const reconnect = connectGatewayClient("agy", f.deps.gatewayContext(), config, config.port);
+      expect(reconnect).toMatchObject({ ok: false, code: "io-error" });
+      return removeGatewayFixtureConfig(f.configDir);
+    };
+    await expectRemoved(f);
+    expect(existsSync(f.configDir)).toBe(false);
+  });
+
+  test("uninstall takes the Google Colab tools out of every client first, and names one that refuses", async () => {
+    using f = await fixture({ gatewayOnly: true });
+    const configHome = process.env.OPENCODEX_HOME;
+    // Files in the OpenCodex home are registered for removal only in the home in use.
+    process.env.OPENCODEX_HOME = f.configDir;
     try {
-      const { settings, profile, oldSettings, oldProfile } = connectGateways(f);
-      f.deps.remove = () => {
-        expect(readFileSync(settings, "utf8")).toBe(oldSettings);
-        expect(readFileSync(profile, "utf8")).toBe(oldProfile);
-        const reconnect = connectGatewayClient("agy", f.deps.gatewayContext(), config, config.port);
-        expect(reconnect).toMatchObject({ ok: false, code: "io-error" });
-        return removeGatewayFixtureConfig(f.configDir);
-      };
-      expect(await removeOwnedConfigAfterDesktopCleanup(safeTeardown, f.deps))
-        .toEqual({ status: "removed", residualPaths: [] });
-      expect(existsSync(f.configDir)).toBe(false);
-    } finally { rmSync(f.root, { recursive: true, force: true }); }
+      expect(initializeConfigOwnership(f.configDir)).toBe(true);
+      const [codex, claude] = [join(f.home, ".codex", "config.toml"), join(f.home, ".claude.json")];
+      const original = { codex: 'model = "x"\n', claude: '{ "theme": "dark" }\n' };
+      mkdirSync(dirname(codex));
+      writeFileSync(codex, original.codex);
+      writeFileSync(claude, original.claude);
+      for (const id of ["codex", "claude"] as const) connectColabClient(id, { homeDir: f.home, configDir: f.configDir });
+      const connected = readFileSync(claude, "utf8");
+      writeFileSync(claude, `// mine\n${connected}`);
+      f.deps.remove = () => removeGatewayFixtureConfig(f.configDir);
+      await expect(removeOwnedConfigAfterDesktopCleanup(safeTeardown, f.deps)).rejects.toThrow("Claude Code was not changed");
+      expect(readFileSync(codex, "utf8")).toBe(original.codex);
+      expect(existsSync(f.configDir)).toBe(true);
+
+      writeFileSync(claude, connected);
+      await expectRemoved(f);
+      expect(readFileSync(claude, "utf8")).toBe(original.claude);
+    } finally {
+      if (configHome === undefined) delete process.env.OPENCODEX_HOME;
+      else process.env.OPENCODEX_HOME = configHome;
+    }
   });
 
   test("uninstall removes an empty gateway directory left by an earlier restore", async () => {
-    const f = await fixture({ gatewayOnly: true });
-    try {
-      expect(initializeConfigOwnership(f.configDir)).toBe(true);
-      mkdirSync(join(f.configDir, "gateway-clients"));
-      f.deps.remove = () => removeGatewayFixtureConfig(f.configDir);
-      expect(await removeOwnedConfigAfterDesktopCleanup(safeTeardown, f.deps))
-        .toEqual({ status: "removed", residualPaths: [] });
-    } finally { rmSync(f.root, { recursive: true, force: true }); }
+    using f = await fixture({ gatewayOnly: true });
+    expect(initializeConfigOwnership(f.configDir)).toBe(true);
+    mkdirSync(join(f.configDir, "gateway-clients"));
+    f.deps.remove = () => removeGatewayFixtureConfig(f.configDir);
+    await expectRemoved(f);
   });
 
   test.skipIf(process.platform === "win32")("uninstall restores agy beside a dangling untracked profile", async () => {
-    const f = await fixture({ gatewayOnly: true });
-    try {
-      const profile = join(f.home, ".zshrc");
-      const bash = join(f.home, ".bashrc");
-      const missing = join(f.home, "missing-profile");
-      const original = "# existing zsh profile\n";
-      writeFileSync(profile, original);
-      const zshContext = { ...f.deps.gatewayContext(), env: { SHELL: "/bin/zsh" } };
-      expect(connectGatewayClient("agy", zshContext, config, config.port).ok).toBe(true);
-      expect(readFileSync(profile, "utf8")).toContain("opencodex agy");
-      symlinkSync(missing, bash);
-      const remove = f.deps.remove;
-      f.deps.remove = () => {
-        expect(readFileSync(profile, "utf8")).toBe(original);
-        expect(existsSync(join(f.configDir, "gateway-clients", "agy.json"))).toBe(false);
-        return remove();
-      };
-      expect(await removeOwnedConfigAfterDesktopCleanup(safeTeardown, f.deps))
-        .toEqual({ status: "removed", residualPaths: [] });
-      expect(readlinkSync(bash)).toBe(missing);
-      expect(existsSync(missing)).toBe(false);
-      expect(existsSync(f.configDir)).toBe(false);
-    } finally { rmSync(f.root, { recursive: true, force: true }); }
+    using f = await fixture({ gatewayOnly: true });
+    const profile = join(f.home, ".zshrc");
+    const bash = join(f.home, ".bashrc");
+    const missing = join(f.home, "missing-profile");
+    const original = "# existing zsh profile\n";
+    writeFileSync(profile, original);
+    const zshContext = { ...f.deps.gatewayContext(), env: { SHELL: "/bin/zsh" } };
+    expect(connectGatewayClient("agy", zshContext, config, config.port).ok).toBe(true);
+    expect(readFileSync(profile, "utf8")).toContain("opencodex agy");
+    symlinkSync(missing, bash);
+    const remove = f.deps.remove;
+    f.deps.remove = () => {
+      expect(readFileSync(profile, "utf8")).toBe(original);
+      expect(existsSync(join(f.configDir, "gateway-clients", "agy.json"))).toBe(false);
+      return remove();
+    };
+    await expectRemoved(f);
+    expect(readlinkSync(bash)).toBe(missing);
+    expect(existsSync(missing)).toBe(false);
+    expect(existsSync(f.configDir)).toBe(false);
   });
 
   test("uninstall preserves unknown entries beside the retired gateway records", async () => {
-    const f = await fixture({ gatewayOnly: true });
-    try {
-      connectGateways(f);
-      const dir = join(f.configDir, "gateway-clients");
-      const unknown = join(dir, "user-file");
-      writeFileSync(unknown, "keep\n");
-      f.deps.remove = () => removeGatewayFixtureConfig(f.configDir);
-      expect(await removeOwnedConfigAfterDesktopCleanup(safeTeardown, f.deps))
-        .toMatchObject({ status: "partial", residualPaths: [dir] });
-      expect(readFileSync(unknown, "utf8")).toBe("keep\n");
-      expect(existsSync(join(dir, "antigravity.json"))).toBe(false);
-      expect(existsSync(join(dir, "agy.json"))).toBe(false);
-    } finally { rmSync(f.root, { recursive: true, force: true }); }
+    using f = await fixture({ gatewayOnly: true });
+    connectGateways(f);
+    const dir = join(f.configDir, "gateway-clients");
+    const unknown = join(dir, "user-file");
+    writeFileSync(unknown, "keep\n");
+    f.deps.remove = () => removeGatewayFixtureConfig(f.configDir);
+    expect(await removeOwnedConfigAfterDesktopCleanup(safeTeardown, f.deps))
+      .toMatchObject({ status: "partial", residualPaths: [dir] });
+    expect(readFileSync(unknown, "utf8")).toBe("keep\n");
+    expect(existsSync(join(dir, "antigravity.json"))).toBe(false);
+    expect(existsSync(join(dir, "agy.json"))).toBe(false);
   });
 
   test("uninstall aborts when a recorded gateway client refuses restoration", async () => {
-    const f = await fixture();
-    try {
-      const { settings } = connectGateways(f);
-      const edited = "{ invalid json";
-      writeFileSync(settings, edited);
-      await expect(removeOwnedConfigAfterDesktopCleanup(safeTeardown, f.deps)).rejects.toThrow("antigravity");
-      expect(existsSync(join(f.configDir, "gateway-clients", "antigravity.json"))).toBe(true);
-      expect(existsSync(join(f.configDir, "gateway-clients", "agy.json"))).toBe(true);
-      expect(readFileSync(settings, "utf8")).toBe(edited);
-    } finally { rmSync(f.root, { recursive: true, force: true }); }
+    using f = await fixture();
+    const { settings } = connectGateways(f);
+    const edited = "{ invalid json";
+    writeFileSync(settings, edited);
+    await expect(removeOwnedConfigAfterDesktopCleanup(safeTeardown, f.deps)).rejects.toThrow("antigravity");
+    expect(existsSync(join(f.configDir, "gateway-clients", "antigravity.json"))).toBe(true);
+    expect(existsSync(join(f.configDir, "gateway-clients", "agy.json"))).toBe(true);
+    expect(readFileSync(settings, "utf8")).toBe(edited);
   });
 
   test("uninstall refuses a CRLF lone agy marker after a reconnect attempt", async () => {
-    const f = await fixture({ gatewayOnly: true });
-    try {
-      const context = f.deps.gatewayContext();
-      const profile = join(f.home, ".bashrc");
-      const record = join(f.configDir, "gateway-clients", "agy.json");
-      const original = "# existing shell profile\r\n";
-      writeFileSync(profile, original);
-      expect(connectGatewayClient("agy", context, config, config.port).ok).toBe(true);
-      const connected = readFileSync(profile, "utf8");
-      const damaged = connected.replace("# <<< opencodex agy <<<\r\n", "");
-      const saved = readFileSync(record, "utf8");
-      expect(damaged).not.toBe(connected);
-      writeFileSync(profile, damaged);
-      expect(GATEWAY_CLIENTS.agy.disconnect(context)).toMatchObject({ ok: false, code: "agy-profile-restore-required" });
-      const reconnect = connectGatewayClient("agy", context, config, config.port + 1);
-      f.deps.remove = () => removeGatewayFixtureConfig(f.configDir);
+    using f = await fixture({ gatewayOnly: true });
+    const context = f.deps.gatewayContext();
+    const profile = join(f.home, ".bashrc");
+    const record = join(f.configDir, "gateway-clients", "agy.json");
+    const original = "# existing shell profile\r\n";
+    writeFileSync(profile, original);
+    expect(connectGatewayClient("agy", context, config, config.port).ok).toBe(true);
+    const connected = readFileSync(profile, "utf8");
+    const damaged = connected.replace("# <<< opencodex agy <<<\r\n", "");
+    const saved = readFileSync(record, "utf8");
+    expect(damaged).not.toBe(connected);
+    writeFileSync(profile, damaged);
+    expect(GATEWAY_CLIENTS.agy.disconnect(context)).toMatchObject({ ok: false, code: "agy-profile-restore-required" });
+    const reconnect = connectGatewayClient("agy", context, config, config.port + 1);
+    f.deps.remove = () => removeGatewayFixtureConfig(f.configDir);
 
-      await expect(removeOwnedConfigAfterDesktopCleanup(safeTeardown, f.deps))
-        .rejects.toThrow("Gateway client cleanup refused for agy");
-      expect(reconnect).toMatchObject({ ok: false, code: "agy-profile-restore-required", changed: false });
-      expect(readFileSync(profile, "utf8")).toBe(damaged);
-      expect(readFileSync(record, "utf8")).toBe(saved);
+    await expect(removeOwnedConfigAfterDesktopCleanup(safeTeardown, f.deps))
+      .rejects.toThrow("Gateway client cleanup refused for agy");
+    expect(reconnect).toMatchObject({ ok: false, code: "agy-profile-restore-required", changed: false });
+    expect(readFileSync(profile, "utf8")).toBe(damaged);
+    expect(readFileSync(record, "utf8")).toBe(saved);
 
-      writeFileSync(profile, connected);
-      expect(await removeOwnedConfigAfterDesktopCleanup(safeTeardown, f.deps))
-        .toEqual({ status: "removed", residualPaths: [] });
-      expect(readFileSync(profile, "utf8")).toBe(original);
-      expect(existsSync(record)).toBe(false);
-    } finally { rmSync(f.root, { recursive: true, force: true }); }
+    writeFileSync(profile, connected);
+    await expectRemoved(f);
+    expect(readFileSync(profile, "utf8")).toBe(original);
+    expect(existsSync(record)).toBe(false);
   });
 
   test("uninstall can retry after the whole agy block is restored beside an unrelated edit", async () => {
-    const f = await fixture({ gatewayOnly: true });
-    try {
-      const profile = join(f.home, ".bashrc");
-      const record = join(f.configDir, "gateway-clients", "agy.json");
-      const original = "# existing shell profile\n";
-      writeFileSync(profile, original);
-      expect(connectGatewayClient("agy", f.deps.gatewayContext(), config, config.port).ok).toBe(true);
-      const connected = readFileSync(profile, "utf8");
-      const completeBlock = connected.slice(connected.indexOf("# >>> opencodex agy >>>"));
-      expect(completeBlock).toContain("# <<< opencodex agy <<<");
-      const saved = readFileSync(record, "utf8");
-      const edited = original + "export USER_EDIT=1\n";
-      writeFileSync(profile, edited);
-      f.deps.remove = () => removeGatewayFixtureConfig(f.configDir);
+    using f = await fixture({ gatewayOnly: true });
+    const profile = join(f.home, ".bashrc");
+    const record = join(f.configDir, "gateway-clients", "agy.json");
+    const original = "# existing shell profile\n";
+    writeFileSync(profile, original);
+    expect(connectGatewayClient("agy", f.deps.gatewayContext(), config, config.port).ok).toBe(true);
+    const connected = readFileSync(profile, "utf8");
+    const completeBlock = connected.slice(connected.indexOf("# >>> opencodex agy >>>"));
+    expect(completeBlock).toContain("# <<< opencodex agy <<<");
+    const saved = readFileSync(record, "utf8");
+    const edited = original + "export USER_EDIT=1\n";
+    writeFileSync(profile, edited);
+    f.deps.remove = () => removeGatewayFixtureConfig(f.configDir);
 
-      await expect(removeOwnedConfigAfterDesktopCleanup(safeTeardown, f.deps))
-        .rejects.toThrow("OpenCodex could not verify the agy profile at ~/.bashrc. Restore the complete marked agy block or the saved original profile, then retry.");
-      expect(readFileSync(profile, "utf8")).toBe(edited);
-      expect(readFileSync(record, "utf8")).toBe(saved);
+    await expect(removeOwnedConfigAfterDesktopCleanup(safeTeardown, f.deps))
+      .rejects.toThrow("OpenCodex could not verify the agy profile at ~/.bashrc. Restore the complete marked agy block or the saved original profile, then retry.");
+    expect(readFileSync(profile, "utf8")).toBe(edited);
+    expect(readFileSync(record, "utf8")).toBe(saved);
 
-      writeFileSync(profile, edited + completeBlock);
-      expect(await removeOwnedConfigAfterDesktopCleanup(safeTeardown, f.deps))
-        .toEqual({ status: "removed", residualPaths: [] });
-      expect(readFileSync(profile, "utf8")).toBe(edited);
-      expect(existsSync(record)).toBe(false);
-    } finally { rmSync(f.root, { recursive: true, force: true }); }
+    writeFileSync(profile, edited + completeBlock);
+    await expectRemoved(f);
+    expect(readFileSync(profile, "utf8")).toBe(edited);
+    expect(existsSync(record)).toBe(false);
   });
 
   test.each([
@@ -1032,30 +1050,27 @@ describe("uninstall restores recorded third-party integrations before deleting r
     ["protocol variable", "AGY_LLM_GATEWAY_WIRE_PROTOCOL='genai'"],
     ["URL value", "redirect='http://127.0.0.1:10100'"],
   ])("uninstall preserves the agy journal when a markerless profile keeps the %s", async (_label, remnant) => {
-    const f = await fixture({ gatewayOnly: true });
-    try {
-      const context = f.deps.gatewayContext();
-      const profile = join(f.home, ".bashrc");
-      const record = join(f.configDir, "gateway-clients", "agy.json");
-      const original = "# existing shell profile\n";
-      writeFileSync(profile, original);
-      expect(connectGatewayClient("agy", context, config, config.port).ok).toBe(true);
-      const saved = readFileSync(record, "utf8");
-      const damaged = original + "\n" + remnant + "\n";
-      writeFileSync(profile, damaged);
-      f.deps.remove = () => removeGatewayFixtureConfig(f.configDir);
+    using f = await fixture({ gatewayOnly: true });
+    const context = f.deps.gatewayContext();
+    const profile = join(f.home, ".bashrc");
+    const record = join(f.configDir, "gateway-clients", "agy.json");
+    const original = "# existing shell profile\n";
+    writeFileSync(profile, original);
+    expect(connectGatewayClient("agy", context, config, config.port).ok).toBe(true);
+    const saved = readFileSync(record, "utf8");
+    const damaged = original + "\n" + remnant + "\n";
+    writeFileSync(profile, damaged);
+    f.deps.remove = () => removeGatewayFixtureConfig(f.configDir);
 
-      await expect(removeOwnedConfigAfterDesktopCleanup(safeTeardown, f.deps))
-        .rejects.toThrow("Gateway client cleanup refused for agy");
-      expect(readFileSync(profile, "utf8")).toBe(damaged);
-      expect(readFileSync(record, "utf8")).toBe(saved);
+    await expect(removeOwnedConfigAfterDesktopCleanup(safeTeardown, f.deps))
+      .rejects.toThrow("Gateway client cleanup refused for agy");
+    expect(readFileSync(profile, "utf8")).toBe(damaged);
+    expect(readFileSync(record, "utf8")).toBe(saved);
 
-      writeFileSync(profile, original);
-      expect(await removeOwnedConfigAfterDesktopCleanup(safeTeardown, f.deps))
-        .toEqual({ status: "removed", residualPaths: [] });
-      expect(readFileSync(profile, "utf8")).toBe(original);
-      expect(existsSync(record)).toBe(false);
-    } finally { rmSync(f.root, { recursive: true, force: true }); }
+    writeFileSync(profile, original);
+    await expectRemoved(f);
+    expect(readFileSync(profile, "utf8")).toBe(original);
+    expect(existsSync(record)).toBe(false);
   });
 
   function addAsideProfiles(f: Awaited<ReturnType<typeof fixture>>) {
@@ -1083,99 +1098,81 @@ describe("uninstall restores recorded third-party integrations before deleting r
   }
 
   test("restores the external file before removing the records that authorize restoration", async () => {
-    const f = await fixture();
-    try {
-      expect(await removeOwnedConfigAfterDesktopCleanup(safeTeardown, f.deps))
-        .toEqual({ status: "removed", residualPaths: [] });
-      expect(existsSync(f.configDir)).toBe(false);
-      const restored = JSON.parse(readFileSync(f.clientConfig, "utf8")) as Record<string, unknown>;
-      expect(restored.userSetting).toBe("keep");
-      expect((restored.providers as Record<string, unknown> | undefined)?.opencodex).toBeUndefined();
-    } finally {
-      rmSync(f.root, { recursive: true, force: true });
-    }
+    using f = await fixture();
+    await expectRemoved(f);
+    expect(existsSync(f.configDir)).toBe(false);
+    const restored = JSON.parse(readFileSync(f.clientConfig, "utf8")) as Record<string, unknown>;
+    expect(restored.userSetting).toBe("keep");
+    expect((restored.providers as Record<string, unknown> | undefined)?.opencodex).toBeUndefined();
   });
 
   test("a conflicting external edit retains both the file and recovery records", async () => {
-    const f = await fixture();
-    try {
-      const edited = JSON.parse(readFileSync(f.clientConfig, "utf8")) as {
-        providers: Record<string, Record<string, unknown>>;
-      };
-      edited.providers.opencodex!.baseUrl = "http://user-edited.invalid/v1";
-      writeFileSync(f.clientConfig, `${JSON.stringify(edited, null, 2)}\n`);
-      await expect(removeOwnedConfigAfterDesktopCleanup(safeTeardown, f.deps))
-        .rejects.toThrow("integration cleanup refused for pi");
-      expect(existsSync(f.configDir)).toBe(true);
-      expect(f.store.readRecordsStrict().pi).toBeDefined();
-      expect(readFileSync(f.clientConfig, "utf8")).toContain("user-edited.invalid");
-    } finally {
-      rmSync(f.root, { recursive: true, force: true });
-    }
+    using f = await fixture();
+    const edited = JSON.parse(readFileSync(f.clientConfig, "utf8")) as {
+      providers: Record<string, Record<string, unknown>>;
+    };
+    edited.providers.opencodex!.baseUrl = "http://user-edited.invalid/v1";
+    writeFileSync(f.clientConfig, `${JSON.stringify(edited, null, 2)}\n`);
+    await expect(removeOwnedConfigAfterDesktopCleanup(safeTeardown, f.deps))
+      .rejects.toThrow("integration cleanup refused for pi");
+    expect(existsSync(f.configDir)).toBe(true);
+    expect(f.store.readRecordsStrict().pi).toBeDefined();
+    expect(readFileSync(f.clientConfig, "utf8")).toContain("user-edited.invalid");
   });
 
   test("restores legacy and child Aside profiles before deleting all recovery stores", async () => {
-    const f = await fixture();
-    try {
-      const profiles = addAsideProfiles(f);
-      expect(await removeOwnedConfigAfterDesktopCleanup(safeTeardown, f.deps))
-        .toEqual({ status: "removed", residualPaths: [] });
-      expect(existsSync(f.configDir)).toBe(false);
-      for (const profile of profiles) {
-        expect(JSON.parse(readFileSync(profile.configPath, "utf8")))
-          .toEqual({ userSetting: "keep" });
-      }
-    } finally { rmSync(f.root, { recursive: true, force: true }); }
+    using f = await fixture();
+    const profiles = addAsideProfiles(f);
+    await expectRemoved(f);
+    expect(existsSync(f.configDir)).toBe(false);
+    for (const profile of profiles) {
+      expect(JSON.parse(readFileSync(profile.configPath, "utf8")))
+        .toEqual({ userSetting: "keep" });
+    }
   });
 
   test("an unreadable Aside child record prevents every disable and config removal", async () => {
-    const f = await fixture();
-    try {
-      const profiles = addAsideProfiles(f);
-      const originals = profiles.map(profile => readFileSync(profile.configPath, "utf8"));
-      const childRecords = join(profiles[1]!.store.root, "records.json");
-      writeFileSync(childRecords, "invalid JSON");
-      await expect(removeOwnedConfigAfterDesktopCleanup(safeTeardown, f.deps))
-        .rejects.toThrow("integration ownership is invalid for recovery");
-      expect(existsSync(f.configDir)).toBe(true);
-      expect(f.store.readRecordsStrict().pi).toBeDefined();
-      expect(profiles.map(profile => readFileSync(profile.configPath, "utf8"))).toEqual(originals);
-      expect(readFileSync(childRecords, "utf8")).toBe("invalid JSON");
-    } finally { rmSync(f.root, { recursive: true, force: true }); }
+    using f = await fixture();
+    const profiles = addAsideProfiles(f);
+    const originals = profiles.map(profile => readFileSync(profile.configPath, "utf8"));
+    const childRecords = join(profiles[1]!.store.root, "records.json");
+    writeFileSync(childRecords, "invalid JSON");
+    await expect(removeOwnedConfigAfterDesktopCleanup(safeTeardown, f.deps))
+      .rejects.toThrow("integration ownership is invalid for recovery");
+    expect(existsSync(f.configDir)).toBe(true);
+    expect(f.store.readRecordsStrict().pi).toBeDefined();
+    expect(profiles.map(profile => readFileSync(profile.configPath, "utf8"))).toEqual(originals);
+    expect(readFileSync(childRecords, "utf8")).toBe("invalid JSON");
   });
 
   test("a conflicted Aside child retains recovery state without undoing earlier disables", async () => {
-    const f = await fixture();
-    try {
-      const profiles = addAsideProfiles(f);
-      const child = profiles[1]!;
-      const edited = JSON.parse(readFileSync(child.configPath, "utf8"));
-      edited.providers.opencodex.baseUrl = "http://user-edited.invalid/v1";
-      writeFileSync(child.configPath, `${JSON.stringify(edited)}\n`);
-      await expect(removeOwnedConfigAfterDesktopCleanup(safeTeardown, f.deps))
-        .rejects.toThrow("integration cleanup refused for aside");
-      expect(existsSync(f.configDir)).toBe(true);
-      expect(child.store.readRecordsStrict().aside).toBeDefined();
-      expect(readFileSync(child.configPath, "utf8")).toContain("user-edited.invalid");
-      expect(f.store.readRecordsStrict().pi).toBeUndefined();
-      expect(f.store.readRecordsStrict().aside).toBeUndefined();
-      expect(JSON.parse(readFileSync(profiles[0]!.configPath, "utf8"))).toEqual({ userSetting: "keep" });
-    } finally { rmSync(f.root, { recursive: true, force: true }); }
+    using f = await fixture();
+    const profiles = addAsideProfiles(f);
+    const child = profiles[1]!;
+    const edited = JSON.parse(readFileSync(child.configPath, "utf8"));
+    edited.providers.opencodex.baseUrl = "http://user-edited.invalid/v1";
+    writeFileSync(child.configPath, `${JSON.stringify(edited)}\n`);
+    await expect(removeOwnedConfigAfterDesktopCleanup(safeTeardown, f.deps))
+      .rejects.toThrow("integration cleanup refused for aside");
+    expect(existsSync(f.configDir)).toBe(true);
+    expect(child.store.readRecordsStrict().aside).toBeDefined();
+    expect(readFileSync(child.configPath, "utf8")).toContain("user-edited.invalid");
+    expect(f.store.readRecordsStrict().pi).toBeUndefined();
+    expect(f.store.readRecordsStrict().aside).toBeUndefined();
+    expect(JSON.parse(readFileSync(profiles[0]!.configPath, "utf8"))).toEqual({ userSetting: "keep" });
   });
 
   test("an unregistered owned Aside profile refuses cleanup rather than dropping its proof", async () => {
-    const f = await fixture();
-    try {
-      const profiles = addAsideProfiles(f);
-      writeFileSync(join(f.home, ".aside", "accounts.json"), JSON.stringify({
-        currentAccountId: 0, accounts: [{ id: 0 }],
-      }));
-      await expect(removeOwnedConfigAfterDesktopCleanup(safeTeardown, f.deps))
-        .rejects.toThrow("Aside profile ownership is missing or mismatched");
-      expect(existsSync(f.configDir)).toBe(true);
-      expect(f.store.readRecordsStrict().pi).toBeDefined();
-      expect(profiles[1]!.store.readRecordsStrict().aside).toBeDefined();
-    } finally { rmSync(f.root, { recursive: true, force: true }); }
+    using f = await fixture();
+    const profiles = addAsideProfiles(f);
+    writeFileSync(join(f.home, ".aside", "accounts.json"), JSON.stringify({
+      currentAccountId: 0, accounts: [{ id: 0 }],
+    }));
+    await expect(removeOwnedConfigAfterDesktopCleanup(safeTeardown, f.deps))
+      .rejects.toThrow("Aside profile ownership is missing or mismatched");
+    expect(existsSync(f.configDir)).toBe(true);
+    expect(f.store.readRecordsStrict().pi).toBeDefined();
+    expect(profiles[1]!.store.readRecordsStrict().aside).toBeDefined();
   });
 });
 

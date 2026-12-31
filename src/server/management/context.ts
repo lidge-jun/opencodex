@@ -45,6 +45,7 @@ export interface ManagementRequestIngress {
 }
 
 export interface ManagementApiDeps {
+  colabClientOptions?: import("../../integrations/mcp-client-config").McpClientOptions;
   desktopStartupSettings?: import("../../codex/desktop-compatibility/startup-settings").DesktopStartupSettingsService;
   desktopCertificateService?: import("../../codex/desktop-compatibility/certificate-service").DesktopCertificateService;
   desktopCompatibilityRuntime?: import("../../codex/desktop-compatibility/runtime").DesktopCompatibilityRuntime;

@@ -225,6 +225,9 @@ export function normalizeAccount(value: unknown): ProviderAccount | null {
   }
   if (typeof candidate.addedAt === "number") account.addedAt = candidate.addedAt;
   if (typeof candidate.loginId === "string" && UUID_RE.test(candidate.loginId)) account.loginId = candidate.loginId;
+  if (typeof candidate.loginOnlyRegistrationId === "string" && UUID_RE.test(candidate.loginOnlyRegistrationId)) {
+    account.loginOnlyRegistrationId = candidate.loginOnlyRegistrationId;
+  }
   const revision = candidate.credentialRevision;
   if (revision && Number.isSafeInteger(revision.sequence) && revision.sequence > 0
     && typeof revision.id === "string" && UUID_RE.test(revision.id)) {

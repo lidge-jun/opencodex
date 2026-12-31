@@ -1,3 +1,4 @@
+import { DEPRECATED_OAUTH_PROVIDER_ALIASES } from "./deprecated-provider-aliases";
 import { unavailableProviders } from "../providers/registry";
 import type { OAuthController, OAuthCredentials } from "./types";
 import type { OcxConfig, OcxProviderConfig, RefreshPolicy } from "../types";
@@ -25,8 +26,9 @@ import { loginWorkBuddy, refreshWorkBuddyToken } from "./workbuddy";
 import { DSH_ACCOUNT_AUTH } from "./dsh";
 import { loginOrcaRouter, orcaRouterInferenceBaseUrl, refreshOrcaRouterKey } from "./orcarouter";
 import { deriveOAuthDefaultModel, deriveOAuthProviderConfig } from "../providers/derive";
+import { GOOGLE_COLAB_PROVIDER_ID } from "../providers/login-only";
 
-export interface OAuthProviderDef {
+interface OAuthLoginDef {
   login(ctrl: OAuthController, opts?: LoginOpts, providerConfig?: OcxProviderConfig): Promise<OAuthCredentials>;
   refresh(
     refreshToken: string,
@@ -36,16 +38,41 @@ export interface OAuthProviderDef {
     accountId?: string,
     onRotated?: ReportRotatedToken,
   ): Promise<OAuthCredentials>;
-  /** provider entry written into config.json on first login. */
-  providerConfig: OcxProviderConfig;
-  resolveProviderConfig?: (config: OcxConfig) => OcxProviderConfig;
-  defaultModel: string;
   defaultRefreshPolicy?: RefreshPolicy;
   /** Provider-hosted page that DISPLAYS the code; its presence enables `codeMode`. */
   codeRedirectUri?: string;
   /** Has an RFC 8628 device grant besides its browser login; `flow: "device"` selects it. */
   deviceLogin?: true;
 }
+
+/** A sign-in that serves models: its first login writes a `config.providers` row. */
+interface OAuthModelProviderDef extends OAuthLoginDef {
+  loginOnly?: undefined;
+  signedIn?: undefined;
+  endSignIn?: undefined;
+  /** provider entry written into config.json on first login. */
+  providerConfig: OcxProviderConfig;
+  /** Resolve login-owned config from the latest disk state (for configurable OAuth origins). */
+  resolveProviderConfig?: (config: OcxConfig) => OcxProviderConfig;
+  defaultModel: string;
+}
+
+/** A sign-in that serves no models. It owns no row, preset or default model. */
+interface OAuthLoginOnlyProviderDef extends OAuthLoginDef {
+  loginOnly: true;
+  /** A login has saved or renewed an account. */
+  signedIn?(): Promise<void>;
+  /**
+   * Runs `commit`, which removes the credential of one account. It is the last chance to use that
+   * credential, for example to give back what the feature holds in the account.
+   */
+  endSignIn?<T>(accountId: string, commit: () => Promise<T>): Promise<{ value: T; warning?: string; cleanupIncomplete?: true }>;
+  providerConfig?: undefined;
+  resolveProviderConfig?: undefined;
+  defaultModel?: undefined;
+}
+
+export type OAuthProviderDef = OAuthModelProviderDef | OAuthLoginOnlyProviderDef;
 
 export function oauthConfig(id: string): OcxProviderConfig {
   const config = deriveOAuthProviderConfig(id);
@@ -208,6 +235,16 @@ const definitions: Record<string, () => OAuthProviderDef> = {
     providerConfig: { adapter: "openai-responses", baseUrl: "https://chatgpt.com/backend-api/codex", authMode: "forward" as const },
     defaultModel: "gpt-5.6-luna",
   }),
+  [GOOGLE_COLAB_PROVIDER_ID]: () => ({
+    loginOnly: true,
+    // Loaded on use: the login asks the optional Colab state for an imported Google client.
+    login: async ctrl => (await import("./google-colab")).loginGoogleColab(ctrl),
+    refresh: async (rt, signal, _credential, _accountId, onRotated) =>
+      (await import("./google-colab")).refreshGoogleColabToken(rt, signal, onRotated),
+    signedIn: async () => (await import("../colab/service")).cleanUpColabRuntimes(),
+    endSignIn: async (accountId, commit) => (await import("../colab/service")).endColabSignIn(accountId, commit),
+    defaultRefreshPolicy: "lazy-only",
+  }),
 };
 
 // Do not construct seeds for future providers on this engine. Missing seeds
@@ -217,3 +254,41 @@ export const OAUTH_PROVIDERS: Record<string, OAuthProviderDef> = Object.fromEntr
     .filter(([id]) => !unavailableProviders.has(id === "chatgpt" ? "openai" : id))
     .map(([id, create]) => [id, create()]),
 );
+
+export function isOAuthProvider(name: string): boolean {
+  return name in OAUTH_PROVIDERS;
+}
+
+export function isPublicOAuthProvider(name: string): boolean {
+  return name !== "chatgpt" && isOAuthProvider(name);
+}
+
+/** Providers that can log in from a displayed code, with no inbound port and no browser here. */
+export function supportsCodeLoginMode(name: string): boolean {
+  return OAUTH_PROVIDERS[name]?.codeRedirectUri !== undefined;
+}
+
+/** Providers that can log in with a device grant: a URL and a short code, approved in any browser. */
+export function supportsDeviceLoginMode(name: string): boolean {
+  return OAUTH_PROVIDERS[name]?.deviceLogin === true;
+}
+
+function isRefreshPolicy(value: unknown): value is RefreshPolicy {
+  return value === "proactive" || value === "lazy-only" || value === "disabled";
+}
+
+export function resolveRefreshPolicy(provider: string, config: OcxConfig): RefreshPolicy {
+  const override = config.providers[provider]?.refreshPolicy;
+  if (isRefreshPolicy(override)) return override;
+  // Resolve through the alias map so a lingering `devin-cli` row inherits
+  // devin's "disabled" policy. Without it the row would fall to "lazy-only"
+  // and the guardian would attempt refreshes Cognition has no endpoint for,
+  // marking the account needsReauth on a durable key that cannot refresh.
+  const def = OAUTH_PROVIDERS[DEPRECATED_OAUTH_PROVIDER_ALIASES[provider] ?? provider];
+  return def?.defaultRefreshPolicy ?? "lazy-only";
+}
+
+/** Provider ids that support real OAuth login (drives the GUI's "Log in with …" buttons). */
+export function listOAuthProviders(): string[] {
+  return Object.keys(OAUTH_PROVIDERS).filter(isPublicOAuthProvider);
+}

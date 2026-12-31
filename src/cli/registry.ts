@@ -1,4 +1,5 @@
 import { EXPORT_CLIENT_IDS } from "../clients/client-ids";
+import { AGENT_TOOL_COMMANDS } from "./registry-agent-tools";
 
 export interface CliCommandEntry {
   name: string;
@@ -46,6 +47,7 @@ export const CLI_COMMANDS: CliCommandEntry[] = [
     "Explicitly delegate complete local development tasks to the official Antigravity CLI (`agy acp --sandbox`).",
     "Opt-in and local-only; disabled by default and separate from the `antigravity-acp` model-routing provider.",
     "enable/disable/config refuse agent-driven runs (agent_consent_required)."),
+  ...AGENT_TOOL_COMMANDS,
   command("chatgpt", "<launch|restore|status>", "Experimental ChatGPT app-server shim (macOS only, default off).",
     "Experimental launch requires chatgptDesktop.appServerShim: true; restore removes its launcher."),
   command({ name: "init", aliases: ["setup"] }, "", "Interactive setup for providers and Codex config injection."),
@@ -152,7 +154,8 @@ export const CLI_COMMANDS: CliCommandEntry[] = [
     "google-antigravity: Google can disable the whole Google account for this sign-in. The warning always prints; a terminal must answer y, and a non-interactive run needs --accept-antigravity-risk or is refused. Runs driven by a coding agent or CI are always refused.",
     "Codex/ChatGPT: ocx login codex runs the Codex account-pool login (same flow as ocx account login codex).",
     "That one needs a running proxy; the OAuth and API-key providers log in locally.",
-    "'chatgpt' and 'openai' are the same route; an OpenAI platform API key is 'ocx login openai-apikey'."),
+    "'chatgpt' and 'openai' are the same route; an OpenAI platform API key is 'ocx login openai-apikey'.",
+    "google-colab: signs in to Google Colab, not to a model provider. If it asks for a Google client, see: ocx colab setup."),
   command("logout", "<provider>", "Remove a stored provider login."),
   command("gui", "[pair [--desktop] --origin <browser-origin> [--json]]", "Open the opencodex dashboard or create a secret single-use remote pairing grant.",
     "Pairing requires an explicit allowed --origin; there is no localhost or config-derived default.",

@@ -28,7 +28,7 @@ import {
   type ProviderQuotaReportView,
 } from "../../provider-workspace/report";
 import { formatProviderDisplayName } from "../../provider-icons";
-import { RailRow } from "./ProviderRail";
+import { duplicateProviderLabels, providerRailGroups, RailRow } from "./ProviderRail";
 import { ProviderFilterMenu } from "./ProviderFilterMenu";
 import type { PricingFilter, ProviderModelUsageRow, ProviderUsageTotals, StatusFilter, TypeFilter } from "./types";
 import ProviderOverviewDashboard from "./ProviderOverviewDashboard";
@@ -92,6 +92,7 @@ export default function ProviderWorkspaceShell({
   onQuotaRefreshSettled,
   onRefreshAllQuotas,
   detail,
+  signInOnly: offeredSignIn,
 }: {
   providers: Record<string, WorkspaceProvider>;
   apiBase: string;
@@ -120,6 +121,8 @@ export default function ProviderWorkspaceShell({
   quotaForceRefresh?: boolean;
   onRefreshAllQuotas?: () => Promise<boolean>;
   detail?: (item: WorkspaceItem, data: DetailSlotData) => ReactNode;
+  /** A sign-in that brings no models (Google Colab): a rail row and a page of its own, but no provider. */
+  signInOnly?: { item: WorkspaceItem; group: string; detail: ReactNode };
 }) {
   const t = useT();
   const [search, setSearch] = useState("");
@@ -347,35 +350,17 @@ export default function ProviderWorkspaceShell({
     [selectedName, allItems],
   );
 
-  const duplicateDisplayNames = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const item of allItems) {
-      const label = formatProviderDisplayName(item.name, t);
-      counts.set(label, (counts.get(label) ?? 0) + 1);
-    }
-    const dups = new Set<string>();
-    for (const [label, n] of counts.entries()) {
-      if (n > 1) dups.add(label);
-    }
-    return dups;
-  }, [allItems, t]);
+  const duplicateDisplayNames = useMemo(() => duplicateProviderLabels(allItems, t), [allItems, t]);
 
-  if (allItems.length === 0) {
+  // A provider that the user gave this name to comes first, or its settings could not be reached.
+  const signInOnly = allItems.some(item => item.name === offeredSignIn?.item.name) ? undefined : offeredSignIn;
+  if (allItems.length === 0 && !signInOnly) {
     return <WorkspaceEmptyState onAddProvider={onAddProvider} />;
   }
 
-  const railGroups = [
-    { id: "ready", label: t("pws.status.ready"), count: filteredSections.ready.length, ariaLabel: t("pws.groupReady", { count: filteredSections.ready.length }), items: filteredSections.ready },
-    { id: "needs-setup", label: t("pws.status.needsSetup"), count: filteredSections.needsSetup.length, ariaLabel: t("pws.groupNeedsSetup", { count: filteredSections.needsSetup.length }), items: filteredSections.needsSetup },
-    { id: "unverified", label: t("pws.vertexUnverified"), count: filteredSections.unverified.length, ariaLabel: `${t("pws.vertexUnverified")} (${filteredSections.unverified.length})`, items: filteredSections.unverified },
-    { id: "disabled", label: t("prov.disabledBadge"), count: filteredSections.disabled.length, ariaLabel: t("pws.groupDisabled", { count: filteredSections.disabled.length }), items: filteredSections.disabled },
-  ];
-  const visibleRailNames = railGroups.flatMap(group => group.items.map(item => item.name));
-  const railTabbableName = railFocusName && visibleRailNames.includes(railFocusName)
-    ? railFocusName
-    : selectedName && visibleRailNames.includes(selectedName)
-      ? selectedName
-      : visibleRailNames[0] ?? null;
+  const { railGroups, railTabbableName } = providerRailGroups(
+    filteredSections, signInOnly, search, railFocusName, selectedName, t,
+  );
 
   return (
     <div className="pws-shell-container">
@@ -430,7 +415,7 @@ export default function ProviderWorkspaceShell({
             if (e.key === "End") { e.preventDefault(); options[options.length - 1]?.focus(); }
           }}
         >
-          {Object.values(filteredSections).every(items => items.length === 0) && (
+          {railGroups.every(group => group.items.length === 0) && (
             <span className="muted pws-rail-empty" role="status">
               {search ? t("pws.noSearchResults") : filterActive ? t("pws.noMatchFilters") : t("pws.noProvidersConfigured")}
             </span>
@@ -441,7 +426,7 @@ export default function ProviderWorkspaceShell({
               <div key={id} className="pws-rail-group" role="group" aria-label={ariaLabel}>
                 <div className="pws-rail-group-head" aria-hidden="true">
                   <span className="pws-rail-group-label">{label}</span>
-                  <span className="pws-rail-group-count">{count}</span>
+                  {count !== undefined && <span className="pws-rail-group-count">{count}</span>}
                 </div>
                 {items.map(item => (
                   <div key={item.name} className="pws-rail-row-wrap">
@@ -449,13 +434,13 @@ export default function ProviderWorkspaceShell({
                       item={item}
                       selected={selectedName === item.name}
                       tabbable={railTabbableName === item.name}
-                      modelCount={modelSnapshot ? (Object.hasOwn(modelCounts, item.name) ? modelCounts[item.name] : 0) : undefined}
-                      isDefault={defaultProvider === item.name}
+                      modelCount={id !== "sign-in" && modelSnapshot ? (Object.hasOwn(modelCounts, item.name) ? modelCounts[item.name] : 0) : undefined}
+                      isDefault={id !== "sign-in" && defaultProvider === item.name}
                       showConfigId={duplicateDisplayNames.has(formatProviderDisplayName(item.name, t))}
                       onClick={() => onSelect(item.name)}
                       onFocus={() => setRailFocusName(item.name)}
                     />
-                    {onRemoveProvider && (
+                    {onRemoveProvider && id !== "sign-in" && (
                       <button
                         type="button"
                         className="pws-rail-row-remove"
@@ -493,7 +478,7 @@ export default function ProviderWorkspaceShell({
             saving={jsonSaving}
             onSave={() => { void jsonEditor.onSave(); }}
           />
-        ) : selectedItem ? (
+        ) : signInOnly && selectedName === signInOnly.item.name ? signInOnly.detail : selectedItem ? (
           detail?.(
             modelRowsReady && selectedItem.discovery === undefined && modelSnapshot?.discovery?.[selectedItem.name]
               ? { ...selectedItem, discovery: modelSnapshot.discovery[selectedItem.name] }
@@ -522,7 +507,7 @@ export default function ProviderWorkspaceShell({
               </button>
             </div>
           )
-        ) : (
+        ) : allItems.length === 0 ? <WorkspaceEmptyState onAddProvider={onAddProvider} /> : (
           <ProviderOverviewDashboard
             sections={sections}
             quotaReports={quotaReports}

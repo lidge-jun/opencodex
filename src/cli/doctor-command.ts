@@ -1,3 +1,4 @@
+import { printProviderReadiness } from "./doctor-provider-readiness";
 import {
   cliCommandDoctorChecks,
   collectCliPathDiagnostics,
@@ -397,17 +398,7 @@ export async function runDoctor(args: string[] = []): Promise<void> {
     }
   }
 
-  console.log("\nCodex env_key launch readiness");
-  if (codexEnvKeyReadiness) {
-    console.log(`  !!     ${codexEnvKeyReadiness.detail}`);
-    console.log(`         Action: ${codexEnvKeyReadiness.action}`);
-  } else {
-    console.log("  ok     no broken OpenCodex env_key launch path detected");
-  }
-  if (codexDesktopEnvKeyNotice) {
-    console.log(`  note   ${codexDesktopEnvKeyNotice.detail}`);
-    console.log(`         Action: ${codexDesktopEnvKeyNotice.action}`);
-  }
+  printProviderReadiness(doctorConfig.providers, codexEnvKeyReadiness, codexDesktopEnvKeyNotice);
 
   console.log("\nRunning proxy process proxy env (presence only)");
   if (runningProxyEnv.status === "not_running") {

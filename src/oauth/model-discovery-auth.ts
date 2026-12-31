@@ -1,4 +1,5 @@
 import { assertWorkBuddyDestination } from "../providers/workbuddy";
+import { isLoginOnlyProviderId } from "../providers/login-only";
 import { M365_COPILOT_BASE_URL } from "../providers/m365-copilot-models";
 import type { OcxProviderConfig } from "../types";
 import { isBuiltinAnthropicInstanceRow } from "../providers/anthropic-instance";
@@ -14,6 +15,8 @@ export function mayResolveModelsOAuth(name: string, provider: OcxProviderConfig 
   // The DSH account token is pinned to its own adapter and fixed DeepSeek hosts. Its catalog is
   // static, so no discovery path may resolve it, whatever adapter or baseUrl the row was edited to.
   if (name === "dsh-account") return false;
+  // A login-only sign-in lists no models, so a hand-written row of that name gets no token.
+  if (isLoginOnlyProviderId(name)) return false;
   if (name === "workbuddy-ai" || provider?.adapter === "workbuddy-ai") {
     if (name !== "workbuddy-ai" || provider?.adapter !== "workbuddy-ai" || provider.disabled) return false;
     try { assertWorkBuddyDestination(provider.baseUrl); return true; } catch { return false; }

@@ -19,6 +19,8 @@ missing there is never replayed. Long-lived keys are `durable` and take no part.
 default credentials (`src/lib/gcp-adc.ts`) take no part either: gcloud owns the file, the refresh token
 is reusable, and a refresh changes neither the file nor the stored entry.
 
+A Google Colab login shares the Google token issuer. A successful response may omit a reusable refresh token. A lost response and a server error leave the outcome uncertain. The login-only admission writer waits for the publication fence and holds its lock across local registration. Cleanup can outlive the usual lock interval, so its reservation is reclaimed only after its owner is gone.
+
 ## Files
 
 All are private files in the OpenCodex home, listed in `src/state/formats.ts` and for uninstall.
@@ -32,8 +34,9 @@ All are private files in the OpenCodex home, listed in `src/state/formats.ts` an
 | `credential-drain-journal.json` | Pauses of Codex pool accounts that a downgrade added | no |
 
 A grant is the SHA-256 of `ocx-grant-v1`, the token authority and the refresh token. Rows that can hold the
-same token share an authority: both Anthropic instances, xAI and the legacy Grok login, and the ChatGPT
-slot with the Codex pool and the native login.
+same token share an authority. This includes both Anthropic instances, xAI and the legacy Grok login,
+and the ChatGPT slot with the Codex pool and the native login. The standalone downgrade program uses
+the same Google issuer for Antigravity and Colab as the running proxy.
 
 ## Order of one exchange
 

@@ -43,7 +43,7 @@ export const ISSUERS = {
   kiro: "https://auth.desktop.kiro.dev",
   kimi: "https://auth.kimi.com",
   cursor: "https://api2.cursor.sh",
-  "google-antigravity": "https://oauth2.googleapis.com",
+  "google-antigravity": "https://oauth2.googleapis.com", "google-colab": "https://oauth2.googleapis.com",
   "github-copilot": "https://github.com",
   "m365-copilot": "https://login.microsoftonline.com",
   "workbuddy-ai": "https://www.workbuddy.ai",

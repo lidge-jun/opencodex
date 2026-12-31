@@ -1,5 +1,8 @@
 /** `ocx inspect accounts`: why automatic selection can or cannot pick each account of one OAuth login. */
 import { z } from "zod";
+import { isLoginOnlyProviderId } from "../providers/login-only";
+import { isAgentDriven } from "./agent-driven";
+import { AccountOperationError } from "./account-usage";
 import { oauthCredentialSlot } from "../oauth/credential-siblings";
 import type { AccountDiagnosticsRow } from "../server/management/account-diagnostics-routes";
 import { CliUsageError, printData, rejectArgs, runtimeRequest, takeFlag, takeOption, type RuntimeApiDeps } from "./runtime-api";
@@ -56,7 +59,11 @@ export async function inspectAccounts(argv: string[], deps: RuntimeApiDeps): Pro
   await showAccountDiagnostics(provider, wantsJson, deps);
 }
 
-export async function showAccountDiagnostics(provider: string, wantsJson: boolean, deps: RuntimeApiDeps): Promise<void> {
+export async function showAccountDiagnostics(provider: string, wantsJson: boolean, deps: RuntimeApiDeps & { agentDriven?: () => boolean }): Promise<void> {
+  // Both inspect accounts and account diagnostics reach this boundary.
+  if (isLoginOnlyProviderId(provider.trim().toLowerCase()) && (deps.agentDriven ?? isAgentDriven)()) {
+    throw new AccountOperationError("Only the user can inspect saved Google Colab accounts (agent_consent_required). Check availability with: ocx colab status");
+  }
   const parsed = diagnostics.safeParse(await runtimeRequest(
     `/api/oauth/accounts/diagnostics?provider=${encodeURIComponent(provider)}`, { redirect: "error" }, deps));
   if (!parsed.success || parsed.data.provider !== oauthCredentialSlot(provider.toLowerCase())) {

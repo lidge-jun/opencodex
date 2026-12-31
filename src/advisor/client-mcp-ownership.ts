@@ -1,29 +1,14 @@
 import { existsSync, lstatSync, mkdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { atomicWriteFile } from "../config/atomic-write";
-import { fingerprint, integrationsDir, readRecords, writeRecord, type OwnershipRecord } from "../integrations/ownership";
-import { canonicalClientPath, CLIENT_SPECS } from "./client-mcp-specs";
+import { isDeepStrictEqual } from "node:util";
+import { atomicWriteFile, isMissingPathError } from "../config/atomic-write";
+import { withConfigMutationLockSync } from "../config/mutation-lock";
+import {
+  canonicalClientPath, isPlainObject, syncOwnershipFingerprintIfClean, type JsonObj,
+} from "../integrations/mcp-client-config";
+import { integrationsDir, readRecords } from "../integrations/ownership";
+import { CLIENT_SPECS } from "./client-mcp-specs";
 import type { AdvisorMcpClientId } from "./settings";
-
-export type JsonObj = Record<string, unknown>;
-
-export function isPlainObject(value: unknown): value is JsonObj {
-  return !!value && typeof value === "object" && !Array.isArray(value);
-}
-
-export function readJsonObject(path: string): { text: string | null; doc: JsonObj | null; parseError: boolean } {
-  if (!existsSync(path)) return { text: null, doc: {}, parseError: false };
-  try {
-    const stat = lstatSync(path);
-    if (!stat.isFile() || stat.isSymbolicLink()) return { text: null, doc: null, parseError: true };
-    const text = readFileSync(path, "utf8");
-    const parsed: unknown = JSON.parse(text);
-    if (!isPlainObject(parsed)) return { text, doc: null, parseError: true };
-    return { text, doc: parsed, parseError: false };
-  } catch {
-    return { text: null, doc: null, parseError: true };
-  }
-}
 
 export function backupOnceBeforeEdit(configDir: string, clientId: AdvisorMcpClientId, targetPath: string, text: string | null): void {
   if (text === null) return;
@@ -34,23 +19,37 @@ export function backupOnceBeforeEdit(configDir: string, clientId: AdvisorMcpClie
   atomicWriteFile(backupPath, text);
 }
 
-export function syncOwnershipFingerprintIfClean(
-  configDir: string,
-  clientId: AdvisorMcpClientId,
-  configPath: string,
-  beforeText: string | null,
-  afterText: string,
-): void {
-  if (beforeText === null) return;
-  const dir = integrationsDir(configDir);
-  const records = readRecords(dir);
-  const record = records[clientId as keyof typeof records] as OwnershipRecord | undefined;
-  if (!record || record.configPath !== configPath) return;
-  const beforeFp = fingerprint(beforeText);
-  if (record.fileFingerprint !== beforeFp) return;
-  const afterFp = fingerprint(afterText);
-  // Routing follows Advisor's edit. Undo must still detect drift before restoring the old snapshot.
-  writeRecord({ ...record, fileFingerprint: afterFp }, dir);
+/** The client, Advisor and Colab can all edit this file. Do not publish a stale snapshot. */
+export function publishClientJson(
+  configDir: string, path: string, before: string | null, text: string, expected: JsonObj, routingClientId?: string,
+): string | undefined {
+  if (!isDeepStrictEqual(JSON.parse(text), expected)) throw new Error("Unexpected change to another client setting");
+  const unchanged = (): void => {
+    let current: Buffer | null = null;
+    try {
+      if (!lstatSync(path).isFile()) throw new Error("Expected a regular client configuration file");
+      current = readFileSync(path);
+    } catch (error) {
+      if (!isMissingPathError(error)) throw error;
+    }
+    if (before === null ? current !== null : !current?.equals(Buffer.from(before))) {
+      throw new Error("Client configuration changed during Advisor registration. Check the current file and retry.");
+    }
+  };
+  mkdirSync(configDir, { recursive: true, mode: 0o700 });
+  let published = false;
+  try {
+    withConfigMutationLockSync(() => {
+      atomicWriteFile(path, text, undefined, {
+        syncBeforeRename: true, validateBeforeRename: unchanged, afterRename: () => { published = true; },
+      });
+      if (routingClientId) syncOwnershipFingerprintIfClean(configDir, routingClientId, path, before, text);
+    }, configDir);
+  } catch (error) {
+    if (!published) throw error;
+    // A rollback cannot undo a rename. The caller still needs to record or retire ownership.
+    return `Advisor changed the client file but could not finish updating its records: ${error instanceof Error ? error.message : String(error)}`;
+  }
 }
 
 export function readRoutedClientSet(configDir: string): Set<string> {
