@@ -246,9 +246,10 @@ providers, agents, keybinds, and MCP entries stay untouched.
 Both fragments are built from the effective canonical model metadata — as are the Kilo export and
 the `ocx opencode` launcher. An explicit custom override always wins, and a ladder you cleared to
 empty stays empty; a reasoning ladder or default is never invented for a model that declares none.
-An authoritative context limit is carried with an output budget beside it: a known output value —
-explicit or from catalog metadata — wins, otherwise the schema-required 32000 fallback clamped to
-the context, and without an authoritative context the whole limit block is omitted. Capabilities,
+When the context window is known, the export includes an output budget. An explicit or catalog
+output limit wins. Otherwise the export caps `defaultMaxOutputTokens` at half the window
+(rounded down), takes the larger of that value and 32000, and clamps the result to the window. Without a known context
+window the export omits the entire limit block. Capabilities,
 effort ladders, defaults, and an optional input limit appear only when known; the V2 block's
 native capabilities object requires a known tools value, so when tool support is unknown it is
 omitted entirely rather than written partially, and the legacy modality declarations stand.
@@ -391,6 +392,9 @@ or the **Orca** card next to Codex. Finish any active work and quit Orca complet
 Choose the proxy setting and click **Launch Orca**. Changes take effect on the next
 launch from this button. Saving the setting leaves running sessions alone.
 
+If the dashboard cannot read the setting, select **Retry** on the card or tab.
+This checks the setting again without changing it or starting Orca.
+
 When you click **Launch Orca**, OpenCodex uses its own Bun runtime to build a private
 helper under `<OPENCODEX_HOME>/orca-launcher/`. Allow about 350 MB of free disk space
 while it replaces the previous build. The compiled standalone release keeps the
@@ -398,6 +402,12 @@ shared route.
 
 In Orca's usage menu select the **local** computer. Following a remote workspace
 shows that host's own usage, even when the local proxy switch is on.
+Orca and the dashboard refresh at different times. Refresh Codex usage in Orca
+before comparing the same quota window. Orca shows the percentage used.
+For example, 20% used corresponds to 80% left.
+
+If Orca was open during an OpenCodex update, finish any active work, quit Orca
+and use **Launch Orca** again to load the updated helper.
 
 - **On** routes Orca's built-in Codex chats through OpenCodex. The default account's
   usage panel shows fresh capacity-weighted GPT usage for matching weekly or five-hour

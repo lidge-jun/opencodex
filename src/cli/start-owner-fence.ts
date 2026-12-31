@@ -5,6 +5,7 @@ import { hasLiveStartupJournalOwner, markCrossHomeSibling, reconcileStartupJourn
 
 const REFUSAL_DETAIL = {
   "endpoint-unverified": "A listener on the proxy's port did not answer clearly; startup can proceed once it answers as OpenCodex or the port is free.",
+  "address-unavailable": "The address the proxy is configured for, or last used, is not on this computer; startup can proceed once it is.",
   "pid-probe-failed": "The PID in the runtime record belongs to a process this user cannot inspect.",
   "pid-identity-unverified": "The PID in the runtime record is running and could not be shown to be another program.",
   "probe-budget-exhausted": "The ownership checks ran out of time.",
@@ -17,8 +18,9 @@ const REFUSAL_DETAIL = {
 export function startupOwnershipRefusal(reason?: ProxyLivenessUnknownReason): string {
   const refused = "Proxy ownership is unverified; startup refused. PID record and recovery journal were preserved.";
   if (!reason) return `${refused} Retry when the owner can be verified.`;
-  const recovery = reason === "pid-probe-failed" || reason === "pid-identity-unverified"
-    ? `If no OpenCodex proxy is running for this home, delete ${getRuntimePortPath()} and ${getPidPath()}, then start again.`
+  const removeRecords = `If no OpenCodex proxy is running for this home, delete ${getRuntimePortPath()} and ${getPidPath()}, then start again.`;
+  const recovery = reason === "pid-probe-failed" || reason === "pid-identity-unverified" ? removeRecords
+    : reason === "address-unavailable" ? `If the address will not return, change \`hostname\` in the configuration. ${removeRecords}`
     : "Retry when the owner can be verified.";
   return `${refused} ${REFUSAL_DETAIL[reason]} ${recovery} (Check: ${reason})`;
 }

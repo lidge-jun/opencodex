@@ -8,6 +8,7 @@ import { providerConfigSeed } from "../../src/providers/derive";
 import { PROVIDER_REGISTRY } from "../../src/providers/registry";
 import { withStubbedProviderFetch } from "../helpers/catalog-provider-fetch";
 import type { OcxConfig } from "../../src/types";
+import { forgetLiveModelRows } from "../helpers/forget-live-model-rows";
 
 // A custom row that replaces a discovered row of a provider with declared discovery order
 // (preferFirst) keeps that row's slot; other providers keep discovered rows first, custom rows after.
@@ -73,6 +74,7 @@ describe("custom rows in a preferFirst provider", () => {
 
   test("cold-start seeds keep a replaced seed's slot when discovery fails", async () => {
     clearModelCache("opengateway");
+    forgetLiveModelRows();
     globalThis.fetch = (async () => new Response("unavailable", { status: 500 })) as unknown as typeof fetch;
     const seeds = entry.models!;
     const rows = await gatheredOpenGateway(openGatewayConfig([

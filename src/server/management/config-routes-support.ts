@@ -137,7 +137,7 @@ export async function syncEnabledClientIntegrations(
   config: OcxConfig,
   deps: Pick<ManagementContext["deps"],
     "fetchAllModels" | "refreshOwnedCatalogIntegrations" | "writeDesktop3pConfig"> = {},
-  options: { unattended?: { isCurrent: () => boolean } } = {},
+  options: { unattended?: { isCurrent: () => boolean; onConfigInvalidated?: () => void } } = {},
 ): Promise<ClientIntegrationSyncOutcome[]> {
   // A sibling instance passes its OWN port here; the Grok fence and the Desktop gateway profile
   // stay on the live owner's (`src/codex/sibling-start.ts`).
@@ -149,7 +149,10 @@ export async function syncEnabledClientIntegrations(
   const admit = () => {
     if (!unattended!.isCurrent()) return false;
     const fresh = loadConfig();
-    return localClientSyncAllowed(fresh) && isDeepStrictEqual(clientProjectionConfig(fresh), projectionConfig);
+    if (!localClientSyncAllowed(fresh)) return false;
+    if (isDeepStrictEqual(clientProjectionConfig(fresh), projectionConfig)) return true;
+    unattended!.onConfigInvalidated?.();
+    return false;
   };
   const stale = () => unattended !== undefined && !admit();
   if (stale()) return out;

@@ -126,8 +126,12 @@ model-specific limit, such as Fable while the shared week is the binding limit, 
 the account's quota bars tagged "Not in effect now". A Fable bar also shows the share Anthropic
 reports, for example "Up to 50% of your weekly limit". A plan whose usage has no Fable row shows
 no Fable bar.
-The dashboard shows Pro, Max 5x, or Ultra beside Claude account quotas, using subscription
-metadata from the authenticated profile. Both `ultra` and `claude_max_20x` display as Ultra
+
+On the Accounts tab, each Claude account shows its five-hour, weekly and model limits together.
+All bars use the same width. Each percentage shows the share left of that particular limit.
+The dashboard uses the authenticated profile to label plans such as Pro 1x, Max 5x and Ultra.
+When the rate-limit tier is `default_claude_ai`, the organization type identifies the plan.
+If neither identifies a plan, the dashboard shows **Unknown plan**. Both `ultra` and `claude_max_20x` display as Ultra
 (the existing `ultra` and `max_20x` tier aliases are retained). Unfamiliar validated tiers retain their original name without
 failing the usage read. Claude account rows prefer your alias, then a masked email, and
 fall back to a numbered label when no safe identity is available. The provider Overview shows the
@@ -1192,6 +1196,11 @@ entry lists `persistent`.
   the suffix and routes the base model. The suffix is not decoded when the full id names a real
   model (a `claudeCode.modelMap` entry, or a model the catalog or provider lists), or when the base
   route cannot run Persistent; such an id routes as written.
+- **Persistent on the Fast tier:** pick the `· Fast · Persistent` row, or add both suffixes in this
+  order: `ocx-claude-native--gpt-6.3-astra--fast--persistent`. The row is listed for native models that
+  also have a `· Fast` row; for a routed opt-in model, type both suffixes. As with `--fast` alone, a
+  route without a Fast tier ignores that part and runs Persistent only. With `fastRows: false`, the
+  combined suffix is not decoded.
 - **Generated subagents:** set `claudeCode.subagentEffort` to `persistent`.
 
 Either way the request is sent with Codex's Persistent effort and replaces the `/effort` setting.

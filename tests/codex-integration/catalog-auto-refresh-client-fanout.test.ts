@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, expect, jest, spyOn, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -87,6 +87,83 @@ test("failed results and rejection log only counts and a retry hint", async () =
   await scheduler.runCatalogAutoRefreshTickForTests();
   expect(warnings[1]).toEqual(["[catalog-auto-refresh] client integrations were not refreshed; ocx sync retries them"]);
   expect(JSON.stringify(warnings)).not.toContain("private");
+});
+
+test("a delivery that a save requested is dropped with its server and never reaches the next one", async () => {
+  const deliveries: Array<() => boolean> = [];
+  const hook: scheduler.CatalogChangedClientFanout = async current => { deliveries.push(current); return []; };
+  jest.useFakeTimers();
+  try {
+    scheduler.setCatalogAutoRefreshClientFanout(hook);
+    const prior = scheduler.captureClientRefreshAfterSave();
+    prior();
+    scheduler.setCatalogAutoRefreshClientFanout(null);
+    prior();
+    scheduler.setCatalogAutoRefreshClientFanout(hook);
+    prior();
+    jest.advanceTimersByTime(1_000);
+    expect(deliveries).toHaveLength(0);
+
+    const schedule = scheduler.captureClientRefreshAfterSave();
+    schedule();
+    jest.advanceTimersByTime(400);
+    schedule();
+    jest.advanceTimersByTime(100);
+    expect(deliveries).toHaveLength(0);
+    jest.advanceTimersByTime(400);
+    expect(deliveries).toHaveLength(1);
+    expect(deliveries[0]!()).toBe(true);
+    schedule();
+    expect(deliveries[0]!()).toBe(false);
+    jest.advanceTimersByTime(500);
+    expect(deliveries[1]!()).toBe(true);
+    scheduler.setCatalogAutoRefreshClientFanout(null);
+    expect(deliveries[1]!()).toBe(false);
+    scheduler.setCatalogAutoRefreshClientFanout(hook);
+    expect(deliveries[1]!()).toBe(false);
+
+    let owned = true;
+    let attempts = 0;
+    scheduler.setCatalogAutoRefreshClientFanout(async (_current, invalidated) => {
+      attempts++;
+      invalidated?.(() => owned);
+      return [];
+    });
+    const save = scheduler.captureClientRefreshAfterSave();
+    const advance = async (ms: number) => {
+      jest.advanceTimersByTime(ms);
+      await Promise.resolve();
+      await Promise.resolve();
+    };
+    save();
+    await advance(500);
+    await advance(499);
+    expect(attempts).toBe(1);
+    await advance(1);
+    await advance(1000);
+    expect(attempts).toBe(2);
+    save();
+    await advance(500);
+    owned = false;
+    await advance(500);
+    expect(attempts).toBe(3);
+  } finally { jest.useRealTimers(); }
+});
+
+test("a save reaches the clients with the background refresh turned off and its timer restarted", async () => {
+  writeFileSync(getConfigPath(), JSON.stringify({ ...loadConfig(), catalogAutoRefresh: { enabled: false } }));
+  leases.push(acquireServerBackgroundLifecycle(() => {}, loadConfig()));
+  spies.push(spyOn(runtime, "readRuntimePort").mockReturnValue({ pid: process.pid, port: 12345 }));
+  const port = await new Promise(resolve => {
+    spies.push(spyOn(routes, "syncEnabledClientIntegrations").mockImplementation(async (servingPort, _config, _deps, options) => {
+      resolve(options?.unattended?.isCurrent() && servingPort); return [];
+    }));
+    const schedule = scheduler.captureClientRefreshAfterSave();
+    schedule();
+    scheduler.stopCatalogAutoRefresh();
+    scheduler.startCatalogAutoRefresh();
+  });
+  expect(port).toBe(12345);
 });
 
 test("stop during converge prevents delivery", async () => {

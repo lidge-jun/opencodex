@@ -8,7 +8,6 @@ import { nativeCodex, orcaClient, routeArgs, routeMode, routeVariable } from "./
 const args = process.argv.slice(2);
 const mode = routeMode(process.env[routeVariable]);
 const dir = dirname(process.execPath);
-const exe = nativeCodex(process.env.APPDATA ?? "");
 const env = { ...process.env };
 delete env[routeVariable];
 for (const key of Object.keys(env)) {
@@ -51,6 +50,8 @@ async function firstMessage() {
 }
 
 async function main() {
+  const exe = nativeCodex(process.env.APPDATA ?? "");
+  if (!exe) process.exit(1);
   const stdio = mode !== undefined && args.includes("app-server") && !args.includes("--listen")
     && !args.includes("--help") && !process.stdin.isTTY;
   const prefix = stdio ? await firstMessage() : Buffer.alloc(0);
@@ -77,5 +78,4 @@ async function main() {
   }
 }
 
-if (!process.env.APPDATA) process.exit(1);
 void main().catch(() => process.exit(1));

@@ -16,6 +16,7 @@ import { withStubbedProviderFetch } from "../helpers/catalog-provider-fetch";
 import { installIsolatedCodexHome, type IsolatedCodexHome } from "../helpers/isolated-codex-home";
 import { ManagementRequest } from "../helpers/management-auth";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
+import { forgetLiveModelRows } from "../helpers/forget-live-model-rows";
 
 /** The issue's reduced two-row example. */
 const ISSUE_LISTING = {
@@ -44,6 +45,7 @@ function gatewayProvider(overrides: Partial<OcxProviderConfig> = {}): OcxProvide
 afterEach(() => {
   globalThis.fetch = originalFetch;
   clearModelCache();
+  forgetLiveModelRows();
 });
 
 describe("row extraction with modelDiscovery.skipInvalidRows (#7910)", () => {

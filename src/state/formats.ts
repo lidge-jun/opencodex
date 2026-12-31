@@ -219,6 +219,7 @@ export const STATE_STORE_FORMATS: readonly StateStoreFormat[] = Object.freeze([
   authoritative("kimi-device-id", "kimi-device-id", "src/oauth/kimi.ts"),
   authoritative("mimo-client-id", "mimo-client-id", "src/adapters/mimo-free.ts"),
   derived("live-model-ids", "live-model-ids.json", "src/codex/live-model-ids.ts"),
+  derived("live-model-rows", "live-model-rows.json", "src/codex/live-model-rows.ts"),
   derived("discovered-native-models", "discovered-native-models.json", "src/codex/catalog/discovered-natives.ts"),
   authoritative("cc-switch-import-journal", "cc-switch-provider-import-journal.json", "src/providers/cc-switch-import.ts"),
 

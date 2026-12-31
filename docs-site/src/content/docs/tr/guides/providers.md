@@ -805,5 +805,5 @@ uç noktasından güncellenir.
 
 Canlı araştırmaya sahip sağlayıcılar: OpenAI/Codex, Anthropic, xAI, Cursor,
 Kimi, Google Antigravity, OpenRouter, DeepSeek, ClinePass, Z.AI, MiniMax,
-Moonshot, Venice, Synthetic, DeepInfra, Neuralwatt ve a6api ya da Abliteration
+Moonshot, Venice, Vercel AI Gateway, Synthetic, DeepInfra, Neuralwatt ve a6api ya da Abliteration
 destekli herhangi bir özel sağlayıcı.

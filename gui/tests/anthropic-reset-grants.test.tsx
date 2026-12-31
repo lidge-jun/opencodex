@@ -62,6 +62,7 @@ test("switching pools rejects stale equal-ID reset reads and sends the selected 
   try {
     await act(async () => { root.render(<PoolHarness provider="anthropic2" />); });
     expect(reads[0]?.provider).toBe("anthropic2");
+    const previous = controller;
     await act(async () => { root.render(<PoolHarness provider="anthropic" />); });
     expect(reads[1]?.provider).toBe("anthropic");
     await act(async () => {
@@ -72,6 +73,8 @@ test("switching pools rejects stale equal-ID reset reads and sends the selected 
       reads[0]!.resolve(Response.json({ ...SNAPSHOT, provider: "anthropic2", atLimit: true }));
       await Promise.resolve();
     });
+    await act(async () => { void previous.refresh("acct-1"); });
+    expect(reads.map(read => read.provider)).toEqual(["anthropic2", "anthropic"]);
     const current = controller.entries["acct-1"];
     expect(current?.status).toBe("ready");
     if (current?.status === "ready") expect(current.snapshot.atLimit).toBe(false);
@@ -108,10 +111,10 @@ async function tick(): Promise<void> {
 
 let harnessController: ReturnType<typeof useAnthropicResetGrants> | undefined;
 
-function Harness() {
+function Harness({ accountIds = ["acct-1"] }: { accountIds?: string[] }) {
   const t = useT();
-  const controller = useAnthropicResetGrants({ apiBase: "", accountIds: ["acct-1"], enabled: true });
-  harnessController = controller;
+  const controller = useAnthropicResetGrants({ apiBase: "", accountIds, enabled: true });
+  useLayoutEffect(() => { harnessController = controller; }, [controller]);
   const [open, setOpen] = useState(false);
   return (
     <>
@@ -137,6 +140,55 @@ async function mount(): Promise<{ container: HTMLElement; root: Root }> {
   await tick();
   return { container, root };
 }
+
+test("a pause preserves other grant reads and a resume ignores the pre-pause response", async () => {
+  const ids: string[] = [];
+  const retained = Promise.withResolvers<void>();
+  const removed = Promise.withResolvers<Response>();
+  globalThis.fetch = (async input => {
+    const id = new URL(String(input), "http://localhost").searchParams.get("accountId")!;
+    ids.push(id);
+    if (id === "acct-1") await retained.promise;
+    else if (ids.filter(value => value === id).length === 1) return removed.promise;
+    return Response.json({ ...SNAPSHOT, accountId: id });
+  }) as typeof fetch;
+  const { root } = await mount();
+  const render = (accountIds: string[]) => act(async () => {
+    root.render(<LanguageProvider><Harness accountIds={accountIds} /></LanguageProvider>);
+  });
+  await render(["acct-1", "acct-2"]);
+  await render(["acct-1"]);
+  await act(async () => { retained.resolve(); });
+  expect(harnessController!.entries["acct-1"]?.status).toBe("ready");
+  await render(["acct-1", "acct-2"]);
+  await act(async () => { removed.resolve(new Response(null, { status: 502 })); });
+  expect(ids).toEqual(["acct-1", "acct-2", "acct-2"]);
+  expect(harnessController!.entries["acct-2"]?.status).toBe("ready");
+  await render(["acct-1"]);
+  expect(harnessController!.entries["acct-2"]).toBeUndefined();
+  await act(async () => { await harnessController!.refresh("acct-2"); });
+  expect(harnessController!.entries["acct-2"]).toBeUndefined();
+  expect(ids).toEqual(["acct-1", "acct-2", "acct-2"]);
+
+  const first = Promise.withResolvers<Response>(), rest = Promise.withResolvers<Response>();
+  const started: string[] = [];
+  globalThis.fetch = ((input: RequestInfo | URL) => {
+    started.push(new URL(String(input), "http://localhost").searchParams.get("accountId")!);
+    return started.length === 1 ? first.promise : rest.promise;
+  }) as typeof fetch;
+  await render(["acct-1", "b", "c", "d", "e"]);
+  expect(started).toEqual(["b", "c", "d"]);
+  await act(async () => {
+    first.resolve(new Response(null, { status: 502 }));
+    await Promise.resolve();
+    void harnessController!.refresh("acct-1");
+  });
+  const beforeDrain = started.slice();
+  await act(async () => { rest.resolve(new Response(null, { status: 502 })); });
+  expect(beforeDrain).toEqual(["b", "c", "d", "e"]);
+  expect(started).toEqual(["b", "c", "d", "e", "acct-1"]);
+  await act(async () => { root.unmount(); });
+});
 
 async function click(container: HTMLElement, selector: string): Promise<void> {
   const target = container.querySelector(selector) as HTMLButtonElement | null;

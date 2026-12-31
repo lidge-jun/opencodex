@@ -16,6 +16,11 @@ export function macCodexAppBundles(deps: MacCodexAppDeps): string[] {
   return ["/Applications/ChatGPT.app", "/Applications/Codex.app", posix.join(home, "Applications/ChatGPT.app"), posix.join(home, "Applications/Codex.app")];
 }
 
+export function localDesktopCliManifests(deps: MacCodexAppDeps): string[] {
+  if ((deps.platform ?? process.platform) !== "darwin" || (deps.env ?? process.env).OPENCODEX_HOME) return [];
+  return macCodexAppBundles(deps).map(bundle => posix.resolve(bundle, "Contents/Resources/codex-cli/codex-package.json"));
+}
+
 export function macCodexAppCommands(deps: MacCodexAppDeps): string[] {
   return macCodexAppBundles(deps).flatMap(bundle => [
     bundle + "/Contents/Resources/codex-cli/bin/codex", bundle + "/Contents/Resources/codex",

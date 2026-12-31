@@ -54,6 +54,17 @@ interface GoogleRetryOptions {
   rateLimitRetryMaxWaitMs?: number;
 }
 
+function googlePhysicalSend(ctx: AdapterFetchContext, current: () => AdapterRequest) {
+  return createAdapterPhysicalSend({
+    ...ctx,
+    onPhysicalSend(send) {
+      ctx.onPhysicalSend?.(send);
+      const log = current().reasoningLog;
+      if (send.ordinal > 1 && log) ctx.onReasoningLog?.(log);
+    },
+  });
+}
+
 async function normalizeFinalGoogleError(label: string, res: Response, request: AdapterRequest, signal?: AbortSignal): Promise<Response> {
   if (label === "Antigravity" && (res.status === 403 || res.status === 404)) {
     let payloadText = "";
@@ -98,9 +109,9 @@ export async function fetchGoogleWithRetry(
   const toolSchemaProfile = opts.toolSchemaProfile ?? { endpointClass: "vertex" };
   const toolSchemaPolicy = opts.toolSchemaPolicy ?? "compatible";
   const timeoutMs = ctx.timeoutMs ?? 200_000;
-  const send = createAdapterPhysicalSend(ctx);
-  let lastError: unknown;
   let activeRequest = request;
+  const send = googlePhysicalSend(ctx, () => activeRequest);
+  let lastError: unknown;
   let compatibilityReplayUsed = false;
   let pendingResponse: Response | undefined;
   let retryDelayMs = 0;
@@ -154,7 +165,7 @@ export async function fetchGoogleWithRetry(
         } catch (error) {
           if (ctx.abortSignal?.aborted) throw error;
         }
-        const repair = repairGoogleInvalidRequestBodyWithReport(activeRequest.body, payloadText, toolSchemaProfile);
+        const repair = repairGoogleInvalidRequestBodyWithReport(activeRequest.body, payloadText, toolSchemaProfile, Boolean(activeRequest.reasoningLog));
         if (repair !== undefined) {
           if (repair.toolSchemaLoss) {
             const changedSendAllowed = toolSchemaPolicy !== "reject-lossy";
@@ -169,7 +180,7 @@ export async function fetchGoogleWithRetry(
             }
           }
           compatibilityReplayUsed = true;
-          activeRequest = { ...activeRequest, body: repair.body };
+          activeRequest = { ...activeRequest, body: repair.body, reasoningLog: repair.reasoningLog };
           pendingResponse = res;
           sendClass = "repair";
           attempt--; // The changed-request replay is separate from transient retry accounting.

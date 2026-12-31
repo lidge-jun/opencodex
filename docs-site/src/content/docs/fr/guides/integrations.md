@@ -233,7 +233,7 @@ une configuration cliente.
 le disque ; le reste de votre configuration opencode continue de s'appliquer normalement. Ces blocs sont
 construits à partir des mêmes métadonnées canoniques effectives que les exports : capacités, choix de
 raisonnement et limites connues sont repris tels quels, la limite de sortie recourant au besoin au
-repli de 32000 exigé par le schéma, borné au contexte. Le commutateur
+repli `min(context, max(32000, min(defaultMaxOutputTokens, floor(context / 2))))` exigé par le schéma, borné au contexte. Le commutateur
 décrit ici est celui qui compte lorsque vous lancez directement `opencode`.
 
 ## Depuis le terminal

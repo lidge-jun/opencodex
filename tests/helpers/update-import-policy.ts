@@ -232,6 +232,9 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { existsSync, realpathSync } from \"node:fs\";",
     "import { win32 } from \"node:path\";"
   ],
+  "src/update/job-command-summary.ts": [
+    "import { isKnownNpmErrorCode, isKnownPosixSyscall } from \"./job-text\";"
+  ],
   "src/update/job-pinned-start.ts": [
     "import { guardedSpawn } from \"./mutation-guard.mjs\";",
     "import { closeSync, mkdirSync, openSync, writeSync } from \"node:fs\";",
@@ -307,7 +310,8 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { spawnBindProbe, strictBindProbeScript } from \"./bind-probe\";",
     "import { withoutUpdateTeardownHandover, withUpdateTeardownHandover } from \"./teardown-handover\";",
     // #9626 moved persisted job text into a pure leaf; it opens no process, file or network capability.
-    "import { isKnownNpmErrorCode, isKnownPosixSyscall, RELEASE_NOTES_URL, sanitizePersistedUpdateJob, withheldSummary } from \"./job-text\";",
+    "import { RELEASE_NOTES_URL, sanitizePersistedUpdateJob, withheldSummary } from \"./job-text\";",
+    "import { summarizeCommandOutput } from \"./job-command-summary\";",
     "import { runMutationChild } from \"./timed-mutation-child\";"
   ],
   "src/update/timed-mutation-child.ts": [

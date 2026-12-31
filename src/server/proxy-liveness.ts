@@ -7,7 +7,6 @@ import {
   runtimeOwnerScope, sameRuntimeOwnerScope, sameRuntimePidSpace, verifyPidIdentity, type RuntimeOwnerScope,
 } from "../config/process-state";
 import { createServer, isIP } from "node:net";
-import { networkInterfaces } from "node:os";
 import { loopbackFamilyAvailability } from "../lib/loopback-family";
 import { isWslRuntime, wslIgnoredPortsState, wslNetworkingMode, type WslIgnoredPortsState } from "../lib/wsl-runtime";
 import {
@@ -17,6 +16,7 @@ import {
   verifyLocalAttestationProof,
 } from "../lib/local-management-attestation";
 import { directLocalHttpFetch, isConnectPhaseTimeout } from "./direct-local-http";
+import { canonicalAddress, interfaceAddresses, isLocalInterfaceAddress } from "./interface-addresses";
 import { recordedPidIsForeign, type PidEvidenceIo } from "./recorded-pid-identity";
 
 export interface HealthzIdentity {
@@ -92,6 +92,8 @@ export interface LivenessIo {
   loopbackAvailabilityFn?: typeof loopbackFamilyAvailability;
   bindProofFn?: (hostname: string, port: number, timeoutMs: number, signal?: AbortSignal) => Promise<boolean>;
   readRuntimeFn?: (pid?: number) => { pid?: number; port: number; hostname?: string; ownerScope?: unknown; startTime?: unknown } | null;
+  /** Test seam for {@link interfaceAddresses}. */
+  interfaceAddressesFn?: () => string[];
   /** This process, as the self-record proof in {@link observeProxyLiveness} needs it (#8552). */
   ownProcessFn?: () => OwnProcess;
   configFn?: () => { port?: number; hostname?: string };
@@ -409,15 +411,14 @@ async function classifyHealthzDetailed(
   }
 }
 
-export function isLocalInterfaceAddress(address: string): boolean {
-  const canonical = (value: string) => isIP(value) === 6 ? new URL(`http://[${value.split("%")[0]}]/`).hostname.slice(1, -1) : value;
-  const wanted = canonical(address);
-  try {
-    return Object.values(networkInterfaces()).some(entries =>
-      (entries ?? []).some(entry => canonical(entry.address) === wanted));
-  } catch {
-    return false;
-  }
+/**
+ * Whether no interface has this specific address, such as a VPN address while the VPN is not connected.
+ * False when the list cannot tell: a name, a loopback, wildcard or IPv4-mapped address, or an empty list.
+ */
+export function isMissingInterfaceAddress(hostname: string | undefined, addresses: readonly string[]): boolean {
+  const address = canonicalAddress((hostname ?? "").trim().replace(/^\[(.*)\]$/, "$1"));
+  return isIP(address) !== 0 && recoveryLoopbackFamily(address) === null && !isWildcardHostname(address.split("%")[0])
+    && !address.startsWith("::ffff:") && addresses.length > 0 && !addresses.includes(address);
 }
 
 /**
@@ -645,7 +646,7 @@ function currentOwnProcess(): OwnProcess {
   return { pid: process.pid, publishedOwnership: hasPublishedOwnershipRecords(), scope: runtimeOwnerScope() };
 }
 
-export type ProxyLivenessUnknownReason = "endpoint-unverified" | "pid-probe-failed" | "pid-identity-unverified" | "probe-budget-exhausted";
+export type ProxyLivenessUnknownReason = "endpoint-unverified" | "address-unavailable" | "pid-probe-failed" | "pid-identity-unverified" | "probe-budget-exhausted";
 
 /** Recovery additionally covers both available loopback families and fresh PID identity. */
 export async function observeProxyLiveness(
@@ -658,8 +659,9 @@ export async function observeProxyLiveness(
   const live = await discoverLiveProxy(io, {
     pid: pid => { alivePid = pid; },
     runtimePid: (pid, ownerScope, startTime) => { runtimePid = pid; runtimeScope = ownerScope; runtimeStart = startTime; },
-    endpoint: (result, bindProven) => {
-      if (result === "unknown") unknown = true;
+    endpoint: (result, bindProven, addressMissing) => {
+      // Every unknown endpoint must be on a missing address; one other cause keeps the general reason.
+      if (result === "unknown") { reason = addressMissing && (!unknown || reason === "address-unavailable") ? "address-unavailable" : "endpoint-unverified"; unknown = true; }
       if (bindProven) loopbackBindProven = true;
     },
   });
@@ -746,7 +748,7 @@ export async function findLiveProxy(io: LivenessIo = {}): Promise<LiveProxy | nu
 async function discoverLiveProxy(io: LivenessIo, observer?: {
   pid: (pid: number | null) => void;
   runtimePid: (pid: number | undefined, ownerScope: unknown, startTime: unknown) => void;
-  endpoint: (result: EndpointLiveness, loopbackBindProven?: boolean) => void;
+  endpoint: (result: EndpointLiveness, loopbackBindProven?: boolean, addressMissing?: boolean) => void;
 }): Promise<LiveProxy | null> {
   // Prefer the cheap alive-pid check: the Windows cmdline probe (WMIC/PowerShell) is too
   // expensive for waitForProxy's 150ms poll loop, and /healthz identity is the real trust gate.
@@ -784,7 +786,8 @@ async function discoverLiveProxy(io: LivenessIo, observer?: {
       const identity = await proxyIdentityAtObserved(port, opts, probeIo, observer ? (r => { verdict = r; }) : undefined);
       if (observer && !identity && verdict !== undefined) {
         if (verdict === "unknown" && await bindProof(hostname, port)) verdict = "dead";
-        observer.endpoint(verdict);
+        observer.endpoint(verdict, false, verdict === "unknown"
+          && isMissingInterfaceAddress(hostname, (io.interfaceAddressesFn ?? interfaceAddresses)()));
       }
       return identity ? { ...identity, hostname: bindHostname,
         ...(observer ? { probeHostname: probeHostname(opts.hostname) } : {}) } : null;

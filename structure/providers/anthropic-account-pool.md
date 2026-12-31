@@ -40,13 +40,14 @@ tests/oauth/oauth-anthropic-instance-refresh.test.ts.
 without changing bearer-bound UUID proof. Browser login, refresh, local import and proven
 CLI rotation persist a validated display-only `plan`; both Anthropic instances project it
 through `src/oauth/index.ts`. Known tiers strip `default_claude_` or `claude_`, with organization
-kinds as fallback. Safe future tier strings retain their original spelling; malformed
+kinds as fallback. The generic rate-limit tier `default_claude_ai` defers to the organization
+kind. Without a specific plan the dashboard shows an unknown plan. Safe future tier strings retain their original spelling; malformed
 or absent tiers project null and never come from quota percentages. Same-account refreshes
 retain an unobserved plan; an observed invalid tier clears it.
 Refresh gives the profile read a 2-second deadline because a refresh can sit on a request path;
 a missed read leaves the stored label in place.
 An account replacement cannot inherit another account's label. `src/providers/anthropic-subscription.ts`
-projects optional management `planLabel`: Pro, Max 5x, Ultra (both `ultra` and `max_20x`),
+projects the optional management field `planLabel` as Pro 1x, Max 5x, Ultra (both `ultra` and `max_20x`),
 or the original unfamiliar validated tier. Dashboard OAuth rows prefer a user alias, then the
 management roster's `accountLabel`, then its always-masked `maskedLabel`, then a localized
 ordinal. `accountLabel` follows `privacy.maskEmails` (#8286): the validated masked identity by
@@ -211,7 +212,8 @@ explicit `extra_usage.is_enabled: false` retires only monthly. Without either si
 the last good reading. A monthly-only response replaces older plan bars, yields to later plan commits, and
 supersedes older probes. It informs display and advisory ranking. Plan admission and wallet availability are independent.
 
-Only active scoped rows inform routing. Inactive rows go into `AccountQuota.displayWindows` for display
+Both Claude account tables keep all meters in the same full-width detail row. The status
+calculation still uses the measured account windows. Only active scoped rows inform routing. Inactive rows go into `AccountQuota.displayWindows` for display
 alone, with routed labels taking precedence. `gui/src/components/QuotaBars.tsx` marks them as not in
 effect (gui/tests/quota-display-only-window.test.tsx). An authoritative inactive family row can retire
 a previous passive family refusal. Shared cooldown recovery requires finite headroom for each rejected window.

@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { ProviderAdapter } from "../../src/adapters/base";
 import { withInputMediaGuard } from "../../src/adapters/input-media-guard";
 import { createRegisteredAdapter } from "../../src/adapters/registry";
+import { registerAntigravityDiscoveredWireModels } from "../../src/providers/antigravity-models";
 import { parseRequest } from "../../src/responses/parser";
 import { untranslatedResponsesInputMedia } from "../../src/responses/input-media";
 import type { AdapterEvent, OcxParsedRequest, OcxProviderConfig } from "../../src/types";
@@ -244,7 +245,7 @@ describe("final translated-adapter boundary", () => {
 
 describe("runtime registry and native passthrough exceptions", () => {
   test("registry construction carries supported audio on Chat and refuses it elsewhere", async () => {
-    for (const adapter of ["anthropic", "google", "kiro", "cursor", "devin", "codebuddy", "qoder"]) {
+    for (const adapter of ["anthropic", "kiro", "cursor", "devin", "codebuddy", "qoder"]) {
       const provider: OcxProviderConfig = {
         adapter, baseUrl: "https://example.invalid/v1", authMode: "key", apiKey: "test-placeholder",
       };
@@ -258,6 +259,20 @@ describe("runtime registry and native passthrough exceptions", () => {
     const built = await chat.buildRequest(request([AUDIO]));
     expect(built.body).toContain("input_audio");
     expect(built.body).toContain("YWJj");
+
+    const google = (extra: Partial<OcxProviderConfig> = {}) => withTestTranslatorBudget(createRegisteredAdapter({
+      adapter: "google", baseUrl: "https://example.invalid", authMode: "key", apiKey: "test-placeholder", ...extra,
+    }));
+    const gemini = JSON.parse(String((await google().buildRequest(request([AUDIO]))).body));
+    expect(gemini.contents[0].parts).toEqual([{ inline_data: { mime_type: "audio/wav", data: "YWJj" } }]);
+    // An Anthropic message has no audio block, so Claude on Antigravity keeps refusing.
+    const baseUrl = "https://antigravity-audio.example.invalid";
+    registerAntigravityDiscoveredWireModels(baseUrl, [{ id: "opus-review", wireModelId: "claude-opus-review" }]);
+    const antigravity = google({ googleMode: "cloud-code-assist", project: "test-project", baseUrl });
+    for (const modelId of ["claude-opus-5-5", "opus-review"]) {
+      const claude = { ...request([AUDIO]), modelId };
+      await expect(Promise.resolve().then(() => antigravity.buildRequest(claude))).rejects.toThrow("OpenCodex cannot translate audio");
+    }
   });
 
   test("Responses and both Azure aliases preserve raw media after a rejected translated attempt", async () => {
