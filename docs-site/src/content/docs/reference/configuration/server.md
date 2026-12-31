@@ -1004,9 +1004,10 @@ images/files, assistant messages and paired tool results keep their usual handli
 to readable portable checkpoints and to plaintext checkpoints beginning with Codex's summary prefix.
 Decoded OpenCodex checkpoints retain their existing continuation guidance.
 A routed summary request (Codex `compaction_trigger`) gets the same historical framing as the
-ordinary request before it. After a decoded OpenCodex checkpoint, the Anthropic Messages route
-also repeats that request's continuation guidance, so the summary keeps the ordinary request's prompt-cache prefix; its
-appended summary prompt still tells the model to summarize and not continue. Client-side
+ordinary request before it. After a decoded OpenCodex checkpoint, the Anthropic Messages
+and OpenAI Chat Completions routes repeat the ordinary request's continuation guidance to
+preserve the prompt prefix. The appended prompt still asks the model to summarize the
+conversation without continuing the task. Client-side
 summarizer turns using Codex's standard compaction prompt bypass framing. Framing is a prompt
 instruction, so model behavior can vary.
 

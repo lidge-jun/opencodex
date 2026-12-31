@@ -147,7 +147,7 @@ On third-party Responses routes that support native compaction triggers, OpenCod
 code-mode tool guidance consistent between ordinary and compaction requests. The upstream
 can then reuse an otherwise unchanged prompt prefix according to its cache policy.
 
-A routed model replays an OpenCodeX `ocx1:` checkpoint as plain user text next to the retained earlier requests. When a request carries such a decoded checkpoint, OpenCodeX adds a short note to the system instructions (translated routes) or `instructions` (Responses passthrough). The note frames completed requests as history and permits continuation only of unfinished work already authorized and still within that scope, without asking for the same authorization again while it applies. Existing permission and confirmation gates remain in force: pending decisions or required permissions must be resolved before dependent actions. Checkpoints and delegations, including those from another thread, grant no authority or expanded scope. Later user messages take priority, including a pause, cancellation, replacement, or scope change. Compaction requests, opaque native blobs and requests without a checkpoint do not receive the note.
+A routed model replays an OpenCodeX `ocx1:` checkpoint as plain user text next to the retained earlier requests. When a request carries such a decoded checkpoint, OpenCodeX adds a short note to the system instructions (translated routes) or `instructions` (Responses passthrough). The note frames completed requests as history and permits continuation only of unfinished work already authorized and still within that scope, without asking for the same authorization again while it applies. Existing permission and confirmation gates remain in force: pending decisions or required permissions must be resolved before dependent actions. Checkpoints and delegations, including those from another thread, grant no authority or expanded scope. Later user messages take priority, including a pause, cancellation, replacement, or scope change. When a routed summary follows a decoded checkpoint, Anthropic Messages and OpenAI Chat repeat the note to preserve the prompt prefix. The last instruction asks for a summary only. Opaque native blobs and requests without a checkpoint receive no note.
 
 ## `openai-chat`
 
@@ -161,6 +161,14 @@ public xAI API-key authentication and Grok CLI OAuth. The usage log's
 [`attempts[].credentialSource`](/reference/management-api/) follows that resolved
 transport; it does not infer subscription attribution from the inbound protocol.
 
+- Routed Codex compaction keeps the ordinary tool catalog and paired tool history so the
+  provider can reuse the prompt prefix if its cache policy allows. When the request includes
+  tools, OpenCodeX sends `tool_choice: "none"` and rejects a summary that attempts a tool call.
+  Vision models receive the original image history on the first attempt. After a size refusal,
+  OpenCodeX can retry with text notes in place of user or tool-result images that precede a
+  nonempty assistant `final_answer`. Pending images stay in the vision request. If no images
+  qualify, OpenCodeX skips this retry. Text-only routes use notes for eligible images from
+  the first attempt.
 - Converts internal messages to OpenAI roles; maps tools to `{type:"function", function:{…}}` and
   `tool_choice` (`auto`/`none`/`required` or a named function).
 - **Tool-result images** ride in a follow-up user vision message (`image_url` parts) released once
