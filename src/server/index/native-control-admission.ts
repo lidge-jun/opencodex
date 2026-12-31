@@ -11,11 +11,11 @@ export function admitNativeControlFrame(
   containers: number,
   rawBytes: number,
 ): boolean {
-  const chargesControl = Boolean(ws.data.nativeControl && (
-    frame.type !== "response.create"
-    || (frame.previous_response_id != null && ws.data.nativeControl.willContinue(frame))));
-  const controlOwner = chargesControl ? ws.data.nativeControlTurn : undefined;
-  const charge = chargesControl ? requestContainerBudget.tryCharge(containers, controlOwner) : undefined;
+  const control = ws.data.nativeControl;
+  const create = frame.type === "response.create";
+  const preflight = control && (!create || frame.previous_response_id != null);
+  const controlOwner = preflight && (!create || control.willContinue(frame)) ? ws.data.nativeControlTurn : undefined;
+  const charge = preflight ? requestContainerBudget.tryCharge(containers, controlOwner) : undefined;
   if (charge === null) {
     if (controlOwner && !requestContainerBudget.fitsWithoutOthers(containers, controlOwner)) {
       sendJsonFrame(ws, buildWsErrorFrame(413, {

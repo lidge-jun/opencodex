@@ -3553,9 +3553,11 @@
 1	a ladder whose every member is denied answers 403 model_denied without sending
 1	a laptop without paid consent still receives advice from an unmetered combo target
 1	a large body waits for the shared budget before OAuth and frees its turn
+1	a large continuation is refused for its own turn without retry advice and beside another turn with retry advice
 1	a large continuation that does not fit can be sent again, and is counted until the turn ends
 1	a large new create on a steering socket is counted once, as its own turn
 1	a large request with model after its input still retains the wire identity
+1	a large steering frame refused beside another lease gets retry advice, and the running turn goes on
 1	a large steering frame that does not fit is refused alone, and the running turn goes on
 1	a large steering frame that the channel rejects returns its charge at once
 1	a larger handshake limit admits a cold full create and seeds the next delta
@@ -64678,6 +64680,7 @@
 1	always accepts a request that is alone
 1	does not charge a request of ordinary size, however full it is
 1	refuses what does not fit and accepts it again after a release
+1	tracks each owner's charge and tells waiting on others from exceeding the limit alone
 # the build script requires the signing records argument
 1	the usage names --windows-signing-outcomes
 # the builder applies the allowlist

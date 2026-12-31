@@ -338,7 +338,6 @@ test("a large steering frame refused beside another lease gets retry advice, and
   const others = requestContainerBudget.tryCharge(MAX_ACTIVE_REQUEST_CONTAINERS)!;
   try {
     send(steer);
-    // A small frame is never counted, so it still goes through.
     send({ type: "response.steer", previous_response_id: id, input: "small" });
   } finally { others.release(); }
   const refusals = sent.filter(frame => frame.type === "error");
@@ -356,8 +355,7 @@ test("a large steering frame refused beside another lease gets retry advice, and
   socket.emit({ type: "response.created", response: { id: "successor", previous_response_id: id, output: [] } });
   expect(charged()).toBeGreaterThanOrEqual(30_000);
   complete(socket, "successor");
-  await waitFor(() => !ws.data.nativeControl);
-  await waitFor(() => charged() === 0);
+  await waitFor(() => !ws.data.nativeControl && charged() === 0);
   expect(ws.data.nativeControlTurn).toBeUndefined();
   expect(sent.at(-1)).toMatchObject({ type: "response.completed", response: { id: "successor" } });
 });
@@ -424,8 +422,7 @@ test("a large continuation is refused for its own turn without retry advice and 
   expect(charged()).toBeGreaterThanOrEqual(30_000); expect(charged()).toBeLessThan(31_000);
   socket.emit({ type: "response.created", response: { id: "r2", previous_response_id: id, output: [] } });
   complete(socket, "r2");
-  await waitFor(() => !ws.data.nativeControl);
-  await waitFor(() => charged() === 0);
+  await waitFor(() => !ws.data.nativeControl && charged() === 0);
 });
 
 test("closing the socket returns the charge of an accepted steering frame", async () => {
@@ -437,20 +434,23 @@ test("closing the socket returns the charge of an accepted steering frame", asyn
 });
 
 test("a large new create on a steering socket is counted once, as its own turn", async () => {
-  const { ws, socket, send, sent, id } = await begin();
-  // A create naming the still-active response is declined by continue(): as a new turn its refusal stays
-  // retryable instead of becoming the running turn's non-retryable 413, and the frame is not delivered.
-  const own = requestContainerBudget.tryCharge(MAX_ACTIVE_REQUEST_CONTAINERS - 1_000, ws.data.nativeControlTurn!)!;
+  const { ws, socket, send, sent, id } = await begin({ input: largeInput() });
+  const held = charged();
+  expect(held).toBeWithin(30_000, 31_000);
+  const own = requestContainerBudget.tryCharge(MAX_ACTIVE_REQUEST_CONTAINERS - held, ws.data.nativeControlTurn!)!;
   try {
-    send({ type: "response.create", model: "gpt-5.5", previous_response_id: id, input: largeInput() });
+    send({ type: "response.create", model: "gpt-5.5", previous_response_id: id, input: [...largeInput(), ...largeInput()] });
     await waitFor(() => sent.some(frame => frame.type === "error"));
-    expect(sent.at(-1)).toMatchObject({ type: "error", status: 503, error: { type: "server_error", code: "server_busy" }, headers: { "retry-after": "5" } }); expect(socket.frames).toHaveLength(1);
+    expect(sent.at(-1)).toMatchObject({ type: "error", status: 503, error: { type: "server_error", code: "server_busy" }, headers: { "retry-after": "5" } });
   } finally { own.release(); }
+  expect(charged()).toBe(held);
+  send({ type: "response.steer", previous_response_id: id, input: "small" });
+  expect(socket.frames.slice(1).map(frame => frame.input)).toEqual(["small"]);
+  ws.data.cancel?.();
   await waitFor(() => charged() === 0);
   send({ type: "response.create", model: "gpt-5.5", input: largeInput() });
-  await waitFor(() => Socket.all.length === 2 || charged() > 0);
-  expect(charged()).toBeGreaterThanOrEqual(30_000); expect(charged()).toBeLessThan(31_000);
-  expect(id).toBeDefined();
+  await waitFor(() => charged() >= 30_000);
+  expect(charged()).toBe(held);
   ws.data.cancel?.();
   await waitFor(() => charged() === 0);
 });

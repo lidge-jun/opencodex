@@ -22,6 +22,8 @@ could fit once every other turn released its charge. If it could, the refusal is
 `Retry-After: 5`. If the turn alone would still exceed the limit, the frame is refused with 413 `inbound_body_too_large`
 without `Retry-After`; the running turn stays intact so the client can reduce the frame or cancel, and retrying it
 unchanged cannot succeed. A valid `response.inject` stays below the counted size.
+A `response.create` naming an earlier response checks capacity before it can supersede the active turn.
+Only a continuation that the channel recognizes counts against that turn. A refused replacement leaves the old turn available for steering.
 tests/responses/ws-native-steering.test.ts covers these frames, including both refusal outcomes.
 tests/server/inbound-container-budget.test.ts covers the routes, the release on every ending and the refusal.
 
