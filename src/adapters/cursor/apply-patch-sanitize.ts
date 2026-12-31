@@ -100,11 +100,11 @@ function opensPairedFile(lines: readonly string[], index: number, left: HunkCoun
   if (!header?.hunk?.startsWith("@@")) return false;
   // Counts can be off by one, so the pair is a header if it does not fit or the next hunk does not go forward.
   if (left.old !== 1 || left.new !== 1) return true;
-  // After a diff --git line, the next file normally has one too.
+  const next = parseHunkCounts(header.hunk);
+  if (next && (next.oldAt <= left.oldAt || next.newAt <= left.newAt)) return true;
   if (inDiffGit) return false;
-  const next = parseHunkCounts(header.hunk), from = parseGitSidePath(header.minus, "a");
-  return (next !== null && (next.oldAt <= left.oldAt || next.newAt <= left.newAt))
-    || (from !== undefined && from === parseGitSidePath(header.plus, "b"));
+  const from = parseGitSidePath(header.minus, "a");
+  return from !== undefined && from === parseGitSidePath(header.plus, "b");
 }
 
 type PatchOpMode = "none" | "add" | "update" | "delete" | "git";
