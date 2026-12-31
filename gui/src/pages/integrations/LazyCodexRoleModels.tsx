@@ -39,16 +39,44 @@ function recordRoleResult(previous: RoleResult[], next: RoleResult | Set<string>
   return [...previous.filter(item => item.role !== next.role && item.tone !== "ok"), next];
 }
 
-export default function LazyCodexRoleModels({ apiBase, active }: { apiBase: string; active: boolean }) {
-  const t = useT();
+function useRoleEdits(apiBase: string) {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [effortDrafts, setEffortDrafts] = useState<Record<string, string>>({});
   const [mirrorRetries, setMirrorRetries] = useState<Record<string, { sent: string | null | undefined }>>({});
+  const [pendingReconcile, setPendingReconcile] = useState<Record<string, number>>({});
+  const [results, reportResult] = useReducer(recordRoleResult, []);
+
+  useLayoutEffect(() => {
+    const eventName = `lazycodex-roles-restored:${apiBase}`;
+    const restored = (event: Event) => {
+      const roles = new Set((event as CustomEvent<string[]>).detail);
+      const retain = <T,>(values: Record<string, T>) =>
+        Object.fromEntries(Object.entries(values).filter(([role]) => !roles.has(role)));
+      reportResult(roles);
+      setDrafts(retain);
+      setEffortDrafts(retain);
+      setMirrorRetries(retain);
+      setPendingReconcile(retain);
+    };
+    window.addEventListener(eventName, restored);
+    return () => window.removeEventListener(eventName, restored);
+  }, [apiBase]);
+
+  return {
+    drafts, setDrafts, effortDrafts, setEffortDrafts, mirrorRetries, setMirrorRetries,
+    pendingReconcile, setPendingReconcile, results, reportResult,
+  };
+}
+
+export default function LazyCodexRoleModels({ apiBase, active }: { apiBase: string; active: boolean }) {
+  const t = useT();
+  const {
+    drafts, setDrafts, effortDrafts, setEffortDrafts, mirrorRetries, setMirrorRetries,
+    pendingReconcile, setPendingReconcile, results, reportResult,
+  } = useRoleEdits(apiBase);
   const [pending, setPending] = useState<string | null>(null);
   const saveSeqRef = useRef(0);
   const [saveCounts, setSaveCounts] = useState<Record<string, number>>({});
-  const [pendingReconcile, setPendingReconcile] = useState<Record<string, number>>({});
-  const [results, reportResult] = useReducer(recordRoleResult, []);
 
   const load = useCallback(async (signal: AbortSignal): Promise<RoleModels> => {
     const reconcileSeq = saveSeqRef.current;
@@ -77,21 +105,6 @@ export default function LazyCodexRoleModels({ apiBase, active }: { apiBase: stri
   }, [apiBase, t]);
 
   const resourceKey = `lazycodex-role-models:${apiBase}`;
-  useLayoutEffect(() => {
-    const eventName = `lazycodex-roles-restored:${apiBase}`;
-    const restored = (event: Event) => {
-      const roles = new Set((event as CustomEvent<string[]>).detail);
-      const retain = <T,>(values: Record<string, T>) =>
-        Object.fromEntries(Object.entries(values).filter(([role]) => !roles.has(role)));
-      reportResult(roles);
-      setDrafts(retain);
-      setEffortDrafts(retain);
-      setMirrorRetries(retain);
-      setPendingReconcile(retain);
-    };
-    window.addEventListener(eventName, restored);
-    return () => window.removeEventListener(eventName, restored);
-  }, [apiBase]);
   const resource = useDataSurface<RoleModels>(resourceKey, [apiBase], load, {
     isEmpty: data => data.roles.length === 0,
     enabled: active,
