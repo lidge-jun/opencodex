@@ -1,4 +1,5 @@
 import { lstatSync } from 'node:fs'
+import { readdir } from 'node:fs/promises'
 import { basename, isAbsolute, resolve } from 'node:path'
 import { normalizePath, type Plugin } from 'vite'
 
@@ -27,11 +28,19 @@ function eventPath(event: string, name: string, watchedPath?: string) {
 }
 
 export function refreshDashboardCss(): Plugin {
+  let beforeLoad: ((id: string) => Promise<void>) | undefined
   let observeCss: ((id: string) => void) | undefined
   let dispose: (() => void) | undefined
   return {
     name: 'opencodex-css-refresh',
     apply: 'serve',
+    load: {
+      order: 'pre',
+      filter: { id: /\.css(?:\?|$)/ },
+      async handler(id) {
+        if (this.environment.name === 'client') await beforeLoad?.(id)
+      },
+    },
     transform: {
       order: 'post',
       filter: { id: /\.css(?:\?|$)/ },
@@ -52,6 +61,11 @@ export function refreshDashboardCss(): Plugin {
         file.startsWith(src) && file.endsWith('.css') && !!graph.getModulesByFile(file)?.size
       const pending = new Map<string, ReturnType<typeof setTimeout>>()
       const observed = new Map<string, string>()
+      const remember = (file: string, stamp: string) => {
+        observed.delete(file)
+        if (observed.size >= MAX_TRACKED) observed.delete(observed.keys().next().value!)
+        observed.set(file, stamp)
+      }
       const record = (path: string) => {
         if (!path.endsWith('.css')) return
         const file = normalizePath(resolve(server.config.root, path))
@@ -63,15 +77,42 @@ export function refreshDashboardCss(): Plugin {
           clearTimeout(timer)
           pending.delete(file)
         }
-        observed.delete(file)
-        if (observed.size >= MAX_TRACKED) observed.delete(observed.keys().next().value!)
-        observed.set(file, stamp)
+        remember(file, stamp)
+      }
+      // Vite reads CSS imports internally and exposes their paths only after compilation.
+      const loading = new Map<string, Map<string, string>>()
+      beforeLoad = async id => {
+        if (!id.startsWith(src) || loading.has(id)) return
+        const stamps = new Map<string, string>()
+        const capture = (file: string) => {
+          if (observed.has(file) || stamps.size >= MAX_TRACKED) return
+          const stamp = version(file)
+          if (stamp) stamps.set(file, stamp)
+        }
+        const entry = id.split('?')[0]!
+        try {
+          const files = await readdir(src, { recursive: true, withFileTypes: true })
+          capture(entry)
+          for (const file of files) {
+            if (file.isFile() && file.name.endsWith('.css')) capture(normalizePath(resolve(file.parentPath, file.name)))
+          }
+        } catch {
+          capture(entry)
+        }
+        if (loading.size >= MAX_TRACKED) loading.delete(loading.keys().next().value!)
+        loading.set(id, stamps)
       }
       observeCss = id => {
+        const stamps = loading.get(id)
+        loading.delete(id)
         const module = graph.getModuleById(id)
-        if (!module) return
+        if (!module || !stamps) return
         const initial = (file: string | null) => {
-          if (file && !observed.has(file) && !pending.has(file)) record(file)
+          if (!file || !tracked(file) || observed.has(file) || pending.has(file)) return
+          const stamp = stamps.get(file)
+          if (!stamp) return
+          remember(file, stamp)
+          if (stamp !== version(file)) schedule(file)
         }
         initial(module.file)
         for (const dependency of module.importedModules) initial(dependency.file)
@@ -84,6 +125,9 @@ export function refreshDashboardCss(): Plugin {
         // A long transform can delay a timer until the next save is already on disk.
         const handled = observed.get(file)
         if (handled && handled === version(file)) return
+        schedule(file)
+      }
+      const schedule = (file: string) => {
         const prior = pending.get(file)
         if (prior) clearTimeout(prior)
         else if (pending.size >= MAX_TRACKED) return
@@ -105,6 +149,8 @@ export function refreshDashboardCss(): Plugin {
         watcher.off('add', record)
         watcher.off('raw', raw)
         for (const timer of pending.values()) clearTimeout(timer)
+        beforeLoad = undefined
+        loading.clear()
         observeCss = undefined
         pending.clear()
         observed.clear()
