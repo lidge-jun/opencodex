@@ -40,6 +40,7 @@ export interface CompactionRoutingOverrideOptions {
   endpoint?: "responses" | "compact";
   transport?: "websocket";
   ownerPrincipal?: string;
+  autoCompactionHttpTurn?: boolean;
 }
 
 export function applyCompactionRoutingOverride(

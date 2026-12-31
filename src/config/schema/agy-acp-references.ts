@@ -71,6 +71,13 @@ function comboTargetProviders(combo: ComboLike): string[] {
     .filter(Boolean);
 }
 
+function isAcpProviderSelector(config: ConfigLike, acp: ReadonlySet<string>, selector: string): boolean {
+  if (Object.hasOwn(config.providers ?? {}, selector)) return acp.has(selector);
+  const lower = selector.toLowerCase();
+  return providerEntries(config).some(([name, provider]) => acp.has(name)
+    && typeof provider.alias === "string" && provider.alias.trim().toLowerCase() === lower);
+}
+
 /** customModels rows that name a provider: `{provider, modelId}`, as the router reads them. */
 function customModelEntries(config: ConfigLike): Array<{ provider: string; modelId: unknown; index: number }> {
   if (!Array.isArray(config.customModels)) return [];
@@ -126,8 +133,10 @@ export function selectorCandidateProviders(config: ConfigLike, selector: string)
   if (slash > 0) {
     const prefix = raw.slice(0, slash);
     const lower = prefix.toLowerCase();
+    const direct = providers.find(([name]) => name === prefix);
+    if (direct) return new Set([direct[0]]);
     for (const [name, provider] of providers) {
-      if (name === prefix || (typeof provider.alias === "string" && provider.alias.trim().toLowerCase() === lower)) out.add(name);
+      if (typeof provider.alias === "string" && provider.alias.trim().toLowerCase() === lower) out.add(name);
     }
     if (out.size > 0) return out;
   }
@@ -216,13 +225,14 @@ export function localAcpComboIssues(
   const issues: AgyAcpConfigIssue[] = [];
   for (const [id, combo] of comboEntries(config)) {
     // A JEV decision model runs an automated decision call on every request through the combo.
-    if (typeof combo.decisionModel === "string" && [...selectorCandidateProviders(config, combo.decisionModel)].some(name => acp.has(name))) {
+    if (typeof combo.decisionModel === "string" && [...selectorCandidateProviders(config, combo.decisionModel)]
+      .some(name => isAcpProviderSelector(config, acp, name))) {
       issues.push({ path: ["combos", id, "decisionModel"], message: `The ${label} provider cannot decide for a combo: it serves interactive, user-directed turns only.` });
     }
     if (options?.allowTargets || !Array.isArray(combo.targets)) continue;
     combo.targets.forEach((target, i) => {
       const provider = isRecord(target) && typeof target.provider === "string" ? target.provider.trim() : "";
-      if (provider && acp.has(provider)) {
+      if (provider && isAcpProviderSelector(config, acp, provider)) {
         issues.push({ path: ["combos", id, "targets", i, "provider"], message: `The ${label} provider cannot be a combo target: it serves interactive, user-directed turns only.` });
       }
     });
@@ -267,7 +277,9 @@ export function localAcpUnattendedTargetIssues(
   const selectsAcp = (selector: unknown): boolean =>
     typeof selector === "string" && [...selectorCandidateProviders(config, selector)].some(name => {
       const provider = config.providers?.[name];
-      return isRecord(provider) && isProvider(name, provider);
+      return isRecord(provider) ? isProvider(name, provider)
+        : providerEntries(config).some(([canonical, row]) => isProvider(canonical, row)
+          && typeof row.alias === "string" && row.alias.trim().toLowerCase() === name.toLowerCase());
     });
   if (!options?.allowSubagentTargets) {
     const fallbackMessage = `The ${label} provider cannot be a subagent fallback: it serves interactive, user-directed turns only.`;

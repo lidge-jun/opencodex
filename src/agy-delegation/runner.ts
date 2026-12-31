@@ -270,7 +270,32 @@ function findModeSelector(state: readonly AcpConfigOption[]): AcpConfigOption | 
   return byId.length === 1 ? byId[0] : undefined;
 }
 
-export async function runDelegationVersionProbe(
+export async function probeDelegationVersion(
+  target: string,
+  signal: AbortSignal | undefined,
+  budgetMs: number,
+  probe: AgyDelegationDeps["probeVersion"],
+  makeTempWorkspace: () => Promise<TurnWorkspace>,
+  spawnChild: AgyAcpSpawn,
+  reapChild: (child: AgyAcpChild, immediate: boolean) => Promise<void>,
+  platform: NodeJS.Platform,
+): Promise<AgyVersionProbe> {
+  const controller = new AbortController();
+  const abort = (): void => controller.abort();
+  signal?.addEventListener("abort", abort, { once: true });
+  const timer = setTimeout(abort, Math.max(0, budgetMs));
+  if (signal?.aborted || budgetMs <= 0) abort();
+  try {
+    if (probe) return await probe(target, controller.signal);
+    return await probeAgyVersion(target, bin =>
+      runDelegationVersionProbe(bin, makeTempWorkspace, spawnChild, reapChild, platform, controller.signal));
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", abort);
+  }
+}
+
+async function runDelegationVersionProbe(
   binary: string,
   makeTempWorkspace: () => Promise<TurnWorkspace>,
   spawnChild: AgyAcpSpawn,
@@ -495,21 +520,9 @@ export async function runAgyDelegatedTask(
     const deadlineMs = startedAt + timeoutMs;
     const remainingMs = (): number => Math.max(0, deadlineMs - Date.now());
 
-    const probeController = new AbortController();
-    const onParentAbortForProbe = (): void => probeController.abort();
-    options.signal?.addEventListener("abort", onParentAbortForProbe, { once: true });
-    const probeBudgetMs = remainingMs();
-    const probeTimer = setTimeout(() => probeController.abort(), probeBudgetMs);
-    if (options.signal?.aborted || probeBudgetMs <= 0) probeController.abort();
-    const probeVersion = deps.probeVersion ?? ((target, signal) =>
-      probeAgyVersion(target, bin => runDelegationVersionProbe(bin, makeTempWorkspace, spawnChild, reapChild, platform, signal)));
-    let version: AgyVersionProbe;
-    try {
-      version = await probeVersion(initialExec.path, probeController.signal);
-    } finally {
-      clearTimeout(probeTimer);
-      options.signal?.removeEventListener("abort", onParentAbortForProbe);
-    }
+    const version = await probeDelegationVersion(
+      initialExec.path, options.signal, remainingMs(), deps.probeVersion, makeTempWorkspace, spawnChild, reapChild, platform,
+    );
     if (options.signal?.aborted) {
       return makeFailureResult(startedAt, "cancelled", "agy_delegation_cancelled", "The delegated task was cancelled during CLI verification.", {
         executionMode: effectiveMode,

@@ -10,7 +10,12 @@ import type { AgyAcpChild, AgyAcpSpawn, TurnWorkspace } from "../../src/adapters
 import { resolveAgyDelegationConfig } from "../../src/agy-delegation/config";
 import { createAgyDelegationMcpServer } from "../../src/agy-delegation/mcp-server";
 import { createAgyDelegationLimiter, runAgyDelegatedTask, type AgyDelegationDeps } from "../../src/agy-delegation/runner";
-import { formatStreamEventProgressMessage, type AgyDelegationStreamEvent } from "../../src/agy-delegation/stream-events";
+import {
+  createSafeEventDispatcher,
+  createSafeProgressDispatcher,
+  formatStreamEventProgressMessage,
+  type AgyDelegationStreamEvent,
+} from "../../src/agy-delegation/stream-events";
 
 class FakeAgyChild extends EventEmitter {
   stdin = new PassThrough();
@@ -112,6 +117,19 @@ describe("agy-delegation streaming events and session/cancel hardening", () => {
     for (const text of ["sk-" + "x".repeat(22), "ghp_ab", "cdefghij"]) {
       expect(formatStreamEventProgressMessage({ type: "text_delta", text })).toBe("Antigravity output streaming");
     }
+  });
+
+  test("safe dispatchers absorb rejected async observers", async () => {
+    const eventDispatcher = createSafeEventDispatcher(async () => {
+      throw new Error("async event observer failed");
+    });
+    const progressDispatcher = createSafeProgressDispatcher(async () => {
+      throw new Error("async progress observer failed");
+    });
+
+    expect(() => eventDispatcher({ type: "text_delta", text: "output" })).not.toThrow();
+    expect(() => progressDispatcher({ phase: "running", toolCallsObserved: 0 })).not.toThrow();
+    await Promise.resolve();
   });
 
   test("streams phase, redacted thought/text deltas, tool calls, and usage without hijacking built-in tools", async () => {
@@ -225,11 +243,15 @@ describe("agy-delegation streaming events and session/cancel hardening", () => {
     const outputText = events.filter(e => e.type === "text_delta").map(e => e.text).join("");
     expect(thoughtText).not.toContain(fakeSecret);
     expect(outputText).not.toContain(fakeSecret);
+    const credentialBody = fakeSecret.slice("sk-".length);
+    expect(thoughtText).not.toContain(credentialBody);
+    expect(outputText).not.toContain(credentialBody);
     expect(thoughtText).toContain("Checking thought before");
     expect(thoughtText).toContain("thought after");
     expect(outputText).toContain("Done! Token");
     expect(outputText).toContain("omitted.");
     expect(result.summary).not.toContain(fakeSecret);
+    expect(result.summary).not.toContain(credentialBody);
   });
 
   test.each([false, true])("abort mid-prompt preserves partial output (closed stdin: %s)", async closed => {

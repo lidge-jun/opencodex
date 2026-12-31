@@ -15,7 +15,7 @@ import {
   sessionPromptFrame, sessionResumeFrame, setConfigOptionFrame, type JsonRpcId,
 } from "../adapters/agy-acp/acp";
 import {
-  AGY_ACP_MIN_VERSION, AGY_INSTALL_HINT, probeAgyVersion, readAgyExecutable, type AgyVersionProbe,
+  AGY_ACP_MIN_VERSION, AGY_INSTALL_HINT, readAgyExecutable,
 } from "../adapters/agy-acp/binary";
 import { agyAcpNetworkEnv, InvalidProviderEgressError } from "../adapters/agy-acp/env";
 import { AcpInvalidArgumentGate } from "../adapters/agy-acp/error-envelope";
@@ -53,6 +53,7 @@ import {
   type GitDiffResult,
 } from "../agy-delegation/git-evidence";
 import {
+  buildDelegationInstruction,
   buildDelegationPrompt,
   classifyAgentReportedOutcome,
   extractAgentReport,
@@ -61,7 +62,7 @@ import {
 } from "../agy-delegation/prompt";
 import { isAgyOrchestratorModel } from "../agy-delegation/orchestrator-model";
 import { acquireCrossProcessSlot, taintWorkspaceCleanupUnconfirmed, type AcquireSlotResult } from "../agy-delegation/lock";
-import { runDelegationVersionProbe, type AgyDelegationDeps } from "../agy-delegation/runner";
+import { probeDelegationVersion, type AgyDelegationDeps } from "../agy-delegation/runner";
 import {
   createSafeEventDispatcher,
   createSafeProgressDispatcher,
@@ -183,16 +184,6 @@ export interface AgyDelegationSessionPool {
   closeAll(): Promise<void>;
 }
 
-function emptyGitDiff(): GitDiffResult {
-  return {
-    gitRepo: false,
-    changedFiles: [],
-    changedFilesStatus: "unavailable",
-    headChanged: false,
-    snapshotTruncated: false,
-  };
-}
-
 function failResult(
   durationMs: number,
   status: AgyDelegationStatus,
@@ -217,7 +208,7 @@ function failResult(
     usage?: OcxUsage;
   },
 ): AgyDelegationTaskResult {
-  const gitDiff = extra?.gitDiff ?? emptyGitDiff();
+  const gitDiff: GitDiffResult = extra?.gitDiff ?? { gitRepo: false, changedFiles: [], changedFilesStatus: "unavailable", headChanged: false, snapshotTruncated: false };
   const permissionRefusals = extra?.permissionRefusals ?? 0;
   return {
     status,
@@ -266,10 +257,8 @@ function failResult(
 function findModeSelector(state: readonly AcpConfigOption[]): AcpConfigOption | undefined {
   const select = state.filter(option => option.type === "select");
   const byCategory = select.filter(option => option.category === "mode");
-  if (byCategory.length === 1) return byCategory[0];
-  if (byCategory.length > 1) return undefined;
-  const byId = select.filter(option => option.id === "mode");
-  return byId.length === 1 ? byId[0] : undefined;
+  const candidates = byCategory.length ? byCategory : select.filter(option => option.id === "mode");
+  return candidates.length === 1 ? candidates[0] : undefined;
 }
 
 function defaultReap(child: AgyAcpChild, immediate: boolean, platform: NodeJS.Platform): Promise<void> {
@@ -487,7 +476,9 @@ async function drivePoolTurn(params: {
       permissionRefusals,
       stdoutHandoff,
       selectedModel,
-      usage: promptReplyUsage ?? provisionalUsage,
+      usage: promptReplyUsage && provisionalUsage?.contextTotalTokens !== undefined
+        ? { ...promptReplyUsage, contextTotalTokens: provisionalUsage.contextTotalTokens }
+        : promptReplyUsage ?? provisionalUsage,
       acpSessionId: sessionId,
       state,
       nextId,
@@ -526,13 +517,13 @@ async function drivePoolTurn(params: {
       || child.exitCode !== null
       || child.signalCode !== null
     ) {
-      finish(kind, code, message);
+      finish(kind, code, message, true);
       return;
     }
     cancelPending = { kind, code, message };
     emitEvent({ type: "phase", phase: "cancelling", sessionId, toolCallsObserved });
     send(sessionCancelFrame(sessionId));
-    cancelTimer = setTimeout(() => finish(kind, code, message), CANCEL_GRACE_MS);
+    cancelTimer = setTimeout(() => finish(kind, code, message, true), CANCEL_GRACE_MS);
   };
 
   const onCallerAbort = (): void => {
@@ -818,6 +809,7 @@ async function drivePoolTurn(params: {
     promptReplyUsage = mapAcpUsage(r.usage) ?? promptReplyUsage;
     const stopReason = typeof r.stopReason === "string" ? r.stopReason : undefined;
     const terminal = acpTerminal(r.stopReason, signal?.aborted === true);
+    signal?.removeEventListener("abort", onCallerAbort);
     if (terminal.kind === "aborted") {
       finish("cancelled", "agy_delegation_cancelled", "The delegated task was cancelled.");
       return;
@@ -842,8 +834,8 @@ async function drivePoolTurn(params: {
       finish("failed", "agy_acp_harness_failed", "The Antigravity CLI harness failed during the task.");
       return;
     }
-    emitEvent({ type: "phase", phase: "completed", sessionId, toolCallsObserved });
     finish("acp_terminal", "acp_end_turn", "Antigravity ACP turn ended.", true, stopReason);
+    emitEvent({ type: "phase", phase: "completed", sessionId, toolCallsObserved });
   };
 
   const handleFrame = (raw: unknown): void => {
@@ -1317,18 +1309,6 @@ export function createAgyDelegationSessionPool(poolOptions: {
         "The delegated task exceeded its timeout budget before starting Antigravity.",
       );
     }
-    const retainedMode = rawRequest.sessionId ? sessions.get(rawRequest.sessionId)?.executionMode : undefined;
-    const effectiveMode = request.mode ?? retainedMode ?? options.config.executionMode;
-    if (!isExecutionModeAllowed(effectiveMode, options.config.executionMode)) {
-      return failResult(
-        Math.max(0, now() - startedAt),
-        "invalid_request",
-        "mode_not_authorized",
-        `Requested mode "${effectiveMode}" exceeds the configured executionMode ceiling ("${options.config.executionMode}").`,
-        { executionMode: effectiveMode },
-      );
-    }
-
     const mergedAllowed = [...options.config.allowedWorkspaces, ...(options.extraAllowedWorkspaces ?? [])];
     const ws = await validateAuthorizedWorkspace(request.workspace, mergedAllowed, {
       configDir,
@@ -1338,11 +1318,21 @@ export function createAgyDelegationSessionPool(poolOptions: {
     if (shuttingDown) {
       return failResult(Math.max(0, now() - startedAt), "busy", "agy_pool_shutting_down", "Antigravity task delegation is shutting down.");
     }
+    const existing = rawRequest.sessionId ? sessions.get(rawRequest.sessionId) : undefined;
+    const effectiveMode = request.mode ?? existing?.executionMode ?? options.config.executionMode;
+    if (!isExecutionModeAllowed(effectiveMode, options.config.executionMode)) {
+      return failResult(
+        Math.max(0, now() - startedAt),
+        "invalid_request",
+        "mode_not_authorized",
+        `Requested mode "${effectiveMode}" exceeds the configured executionMode ceiling ("${options.config.executionMode}").`,
+        { executionMode: effectiveMode },
+      );
+    }
     if (!ws.ok) {
       return failResult(Math.max(0, now() - startedAt), "invalid_request", ws.code, ws.message, { executionMode: effectiveMode });
     }
 
-    const existing = rawRequest.sessionId ? sessions.get(rawRequest.sessionId) : undefined;
     if (rawRequest.sessionId && !existing) {
       return failResult(Math.max(0, now() - startedAt), "invalid_request", "session_not_found", "The requested Antigravity delegation session is no longer available.", { retryable: false, doNotRetry: true });
     }
@@ -1597,10 +1587,11 @@ export function createAgyDelegationSessionPool(poolOptions: {
           if (activeDeps.reap) await activeDeps.reap(child, immediate);
           else await defaultReap(child, immediate, platform);
         };
-        const probe = activeDeps.probeVersion
-          ? await activeDeps.probeVersion(execInfo.path, turnSignal)
-          : await probeAgyVersion(execInfo.path, bin =>
-            runDelegationVersionProbe(bin, makeTempWorkspace, spawnChild, reapChild, platform, turnSignal));
+        const probe = await probeDelegationVersion(
+          execInfo.path, turnSignal, remainingBudget(), activeDeps.probeVersion, makeTempWorkspace, spawnChild, reapChild, platform,
+        );
+        if (turnSignal.aborted) return failResult(Math.max(0, now() - startedAt), "cancelled", "agy_delegation_cancelled", "The delegated task was cancelled during CLI verification.", { executionMode: effectiveMode });
+        if (remainingBudget() <= 0) return failResult(Math.max(0, now() - startedAt), "timed_out", "agy_delegation_timeout", "The delegated task exceeded its timeout budget during CLI verification.", { executionMode: effectiveMode });
         if (!probe.ok) {
           const detail = probe.reason === "too_old"
             ? `Antigravity CLI ${AGY_ACP_MIN_VERSION.join(".")} or newer is required; found ${probe.version}.`
@@ -1646,6 +1637,10 @@ export function createAgyDelegationSessionPool(poolOptions: {
             });
           }
           pinnedWorkspaceHandle = pin.pinned;
+        }
+        if (turnSignal.aborted) {
+          await tempWorkspace.remove().catch(() => {});
+          return failResult(Math.max(0, now() - startedAt), "cancelled", "agy_delegation_cancelled", "The delegated task was cancelled before launch.", { executionMode: effectiveMode });
         }
         if (remainingBudget() <= 0) {
           await tempWorkspace.remove().catch(() => {});
@@ -1719,7 +1714,7 @@ export function createAgyDelegationSessionPool(poolOptions: {
 
       // Follow-up turns send ONLY the concise new instruction — never host history or systemPrompt.append.
       const promptText = reusingSession
-        ? request.task.trim()
+        ? buildDelegationInstruction(request)
         : buildDelegationPrompt(request, ws.workspaceName);
 
       const turn = drivePoolTurn({
@@ -1753,6 +1748,8 @@ export function createAgyDelegationSessionPool(poolOptions: {
       detachEarlyChild?.();
       detachEarlyChild = undefined;
       const outcome = await turn;
+      if (outcome.guardError === "auth_401" || outcome.guardError === "forbidden_403") guards.recordAuthOrForbidden(outcome.guardError, now(), guardAttemptId);
+      else if (outcome.kind === "quota_exhausted") guards.recordRateLimit(now(), outcome.resetAtMs, guardAttemptId);
       // A refusal before session/prompt leaves the existing conversation untouched.
       const canPreserveRejectedFollowup = Boolean(
         existing
@@ -1869,11 +1866,9 @@ export function createAgyDelegationSessionPool(poolOptions: {
       }
 
       if (outcome.guardError === "auth_401" || outcome.guardError === "forbidden_403") {
-        guards.recordAuthOrForbidden(outcome.guardError, now(), guardAttemptId);
         retryable = false;
         doNotRetry = true;
       } else if (outcome.kind === "quota_exhausted") {
-        guards.recordRateLimit(now(), outcome.resetAtMs, guardAttemptId);
         retryable = !permissionRefused;
         if (permissionRefused) doNotRetry = true;
       } else if (permissionRefused) {

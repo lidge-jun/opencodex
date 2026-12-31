@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { EventEmitter } from "node:events";
-import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -360,7 +360,8 @@ describe("task-delegation combo", () => {
 
       // Follow-up reuses the live session directly with ONLY the concise new instruction.
       const second = await runTaskDelegationCombo(
-        { task: "Now add a null check", workspace: ws, sessionId: first.sessionId },
+        { task: "Now add a null check", workspace: ws, sessionId: first.sessionId,
+          constraints: ["Keep the API stable"], acceptanceCriteria: ["Handle null input"] },
         { config: makeConfig(ws), configDir },
         {
           sessionPool: pool,
@@ -383,7 +384,9 @@ describe("task-delegation combo", () => {
       const sessionNewParams = frames.find(f => f.method === "session/new")?.params;
       expect(sessionNewParams?.systemPrompt).toBeUndefined();
       // Second prompt contains ONLY the concise follow-up instruction, not the initial task history.
-      expect(promptsSeen[1]).toBe("Now add a null check");
+      expect(promptsSeen[1]).toContain("Now add a null check");
+      expect(promptsSeen[1]).toContain("Keep the API stable");
+      expect(promptsSeen[1]).toContain("Handle null input");
     } finally {
       await pool.closeAll();
     }
@@ -1228,56 +1231,29 @@ describe("audit hardening guards", () => {
     const config = makeConfig(ws);
     const now = Date.now();
 
-    const fromProxy = await loadExternalGptQuotaSnapshot(
-      config,
-      { configDir, now },
-      {
+    const snapshot = (accounts: import("../../src/quota-pool/contract").QuotaPoolAccount[]) =>
+      loadExternalGptQuotaSnapshot(config, { configDir, now }, {
         fetchProxyQuotaPool: async () => ({
           schema: "ocx.quota-pool/1",
           producer: { version: "2.100.0", role: "standalone", homeId: "h1" },
           generatedAt: new Date(now).toISOString(),
-          providers: [{
-            provider: "openai",
-            accounts: [{
-              provider: "openai",
-              accountRef: "acc-1",
-              state: "exhausted",
-              windows: [{
-                id: "5h",
-                kind: "burst_5h",
-                label: "5h",
-                usedPercent: 100,
-                source: "measured",
-                observedAt: new Date(now - 60_000).toISOString(),
-                exhausted: true,
-              }],
-            }],
-            pooled: { windows: [] },
-          }],
+          providers: [{ provider: "openai", accounts, pooled: { windows: [] } }],
         }),
-      },
-    );
+      });
+    const window = {
+      id: "5h", kind: "burst_5h", label: "5h", source: "measured",
+      observedAt: new Date(now - 60_000).toISOString(),
+    } as const;
+    const fromProxy = await snapshot([{
+      provider: "openai", accountRef: "acc-1", state: "exhausted",
+      windows: [{ ...window, usedPercent: 100, exhausted: true }],
+    }]);
     expect(fromProxy?.openai).toMatchObject({ exhausted: true, source: "proxy_api" });
 
-    const withReauthAccount = await loadExternalGptQuotaSnapshot(
-      config,
-      { configDir, now },
-      {
-        fetchProxyQuotaPool: async () => ({
-          schema: "ocx.quota-pool/1",
-          producer: { version: "2.100.0", role: "standalone", homeId: "h1" },
-          generatedAt: new Date(now).toISOString(),
-          providers: [{
-            provider: "openai",
-            accounts: [
-              { provider: "openai", accountRef: "full", state: "exhausted", windows: [] },
-              { provider: "openai", accountRef: "reauth", state: "reauth", windows: [{ id: "5h", kind: "burst_5h", label: "5h", usedPercent: 10, source: "measured", observedAt: new Date(now - 60_000).toISOString() }] },
-            ],
-            pooled: { windows: [] },
-          }],
-        }),
-      },
-    );
+    const withReauthAccount = await snapshot([
+      { provider: "openai", accountRef: "full", state: "exhausted", windows: [] },
+      { provider: "openai", accountRef: "reauth", state: "reauth", windows: [{ ...window, usedPercent: 10 }] },
+    ]);
     expect(withReauthAccount?.openai).toMatchObject({ exhausted: true, source: "proxy_api" });
 
     writeFileSync(
@@ -1554,6 +1530,28 @@ describe("audit hardening guards", () => {
     });
     expect(badMode).toMatchObject({ status: "failed", code: "unsupported_execution_mode", localError: true });
   });
+  test("rejects a GPT workspace replaced while reclaiming an idle session", async () => {
+    const root = makeTempDir("ocx-gpt-replacement-");
+    const ws = join(root, "repo");
+    const configDir = join(root, "config");
+    mkdirSync(ws);
+    mkdirSync(configDir);
+    const sessionPool = createAgyDelegationSessionPool();
+    sessionPool.reclaimIdleOverlapping = async () => {
+      renameSync(ws, join(root, "original"));
+      mkdirSync(ws);
+      return true;
+    };
+    let calls = 0;
+    const result = await runTaskDelegationCombo(
+      { task: "Do not launch", workspace: ws },
+      { config: makeConfig(ws), configDir },
+      { sessionPool, runGptTask: async () => { calls++; return { status: "completed", summary: "unexpected", durationMs: 1 }; } },
+    );
+    expect(calls).toBe(0);
+    expect(result.diagnostics.code).toBe("invalid_workspace");
+  });
+
   test("rejects a GPT workspace outside the canonical authorization roots before execution", async () => {
     const root = makeTempDir("ocx-combo-gpt-workspace-");
     const allowed = join(root, "allowed");
@@ -1971,37 +1969,18 @@ describe("audit hardening guards", () => {
     expect(decisionExhausted({ openai: exhausted })).toBe(false);
     expect(decisionExhausted({ "codexAccount:acct-1": exhausted })).toBe(true);
 
-    const result = evaluateGptTargetQuota(
-      cfg,
-      { provider: "acct1", model: "gpt-6.1-sol" },
-      Date.now(),
-      95,
-      {
+    const evaluate = (externalSnapshot: Record<string, typeof exhausted>) =>
+      evaluateGptTargetQuota(cfg, { provider: "acct1", model: "gpt-6.1-sol" }, Date.now(), 95, {
         isDestinationQuotaExhausted: () => false,
         readQuotaSignal: () => ({ tier: "unknown" }),
-        externalSnapshot: {
-          openai: { usedPercent: 100, exhausted: true, source: "disk_cache" },
-          acct1: { usedPercent: 100, exhausted: true, source: "disk_cache" },
-        },
-      },
-    );
+        externalSnapshot,
+      });
+    const result = evaluate({ openai: exhausted, acct1: exhausted });
     expect(result.available).toBe(true);
     expect(result.reason).toBe("ok");
     expect(result.tier).toBe("unknown");
 
-    const pinnedExhausted = evaluateGptTargetQuota(
-      cfg,
-      { provider: "acct1", model: "gpt-6.1-sol" },
-      Date.now(),
-      95,
-      {
-        isDestinationQuotaExhausted: () => false,
-        readQuotaSignal: () => ({ tier: "unknown" }),
-        externalSnapshot: {
-          "codexAccount:acct-1": { usedPercent: 99, exhausted: true, source: "disk_cache" },
-        },
-      },
-    );
+    const pinnedExhausted = evaluate({ "codexAccount:acct-1": exhausted });
     expect(pinnedExhausted.available).toBe(false);
     expect(pinnedExhausted.reason).toBe("quota_exhausted");
   });

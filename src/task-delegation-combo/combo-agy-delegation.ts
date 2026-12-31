@@ -10,12 +10,14 @@
  * - Ensures JEV never calls an exhausted GPT `decisionModel`.
  */
 import { randomUUID } from "node:crypto";
+import { rememberResponseState } from "../responses/state";
+import { responsesUsage } from "../bridge/internal";
 import type { OcxComboDefaultEffort, OcxConfig, OcxUsage } from "../types";
 import { getCombo, resolveComboId, type NormalizedComboConfig, type NormalizedComboTarget } from "../combos/types";
 import { JEV_PROVIDER_ID, jevDecisionBackendFor, type JevCandidate, type JevDecision } from "../combos/jev";
 import { resolveJevComboDecision, type ResolveJevComboDecisionOptions } from "../combos/jev-dispatch";
 import { jevQuotaSignalForTarget } from "../combos/jev-quota";
-import { comboDestinationQuotaExhausted, resolvedComboDestination, routeComboTargetModel, routeConcreteModel, type RouteResult } from "../router";
+import { comboDestinationQuotaExhausted, routeComboTargetModel, routeConcreteModel, type RouteResult } from "../router";
 import {
   isExecutionMode,
   isExecutionModeAllowed,
@@ -29,7 +31,6 @@ import { externalQuotaForDestination, type ExternalGptQuotaSnapshot } from "./gp
 import { markProxyError } from "../lib/client-error-body";
 import { markResponseNonReplayable } from "../lib/upstream-retry";
 import { isDeclaredReasoningEffort } from "../reasoning-effort";
-import { isAgyProviderTarget } from "../server/responses/gpt-compaction-routing";
 import { contextPrincipalIdOf, isContextPrincipalCurrent, type DataPlaneAdmission } from "../server/auth-cors";
 import { currentRequestIsLocal } from "../lib/request-peer-scope";
 import { AGY_ACP_DELEGATION } from "../adapters/agy-acp/delegation";
@@ -87,16 +88,6 @@ function mapEffortToAgy(effort: OcxComboDefaultEffort | null | undefined): AgyDe
   return effort === "ultra" ? "max" : effort;
 }
 
-function mapUsageToResponsesJson(usage: OcxUsage | undefined): Record<string, unknown> {
-  const inputTokens = usage?.inputTokens ?? 0;
-  const outputTokens = usage?.outputTokens ?? 0;
-  return {
-    input_tokens: inputTokens,
-    output_tokens: outputTokens,
-    total_tokens: inputTokens + outputTokens,
-  };
-}
-
 /** True when a configured `decisionModel` resolves to a destination whose quota is exhausted. */
 export function isDecisionModelQuotaExhausted(
   config: OcxConfig,
@@ -128,7 +119,7 @@ export function isDecisionModelQuotaExhausted(
       const requestedProvider = typeof decisionModel === "string"
         ? trimmed.includes("/") ? trimmed.slice(0, trimmed.indexOf("/")) : route.providerName
         : decisionModel.provider;
-      const ext = externalQuotaForDestination(deps.externalSnapshot, route.providerName, route.provider, route.codexAccountId, requestedProvider);
+      const ext = externalQuotaForDestination(deps.externalSnapshot, route.providerName, route.provider, route.codexAccountId, requestedProvider, route.modelId);
       if (ext?.exhausted || (ext?.usedPercent ?? 0) >= DECISION_QUOTA_EXHAUSTED_PERCENT) return true;
     }
     return signal.tier === "nearly_exhausted"
@@ -197,6 +188,11 @@ export async function resolveComboJevDecisionSafe(
   return await invoke(baseOptions);
 }
 
+export function routesToAgy(config: OcxConfig, target: NormalizedComboTarget): boolean {
+  try { return routeComboTargetModel(config, target).staticPolicy.model.adapter === "agy-acp"; }
+  catch { return false; }
+}
+
 /** True when the combo contains at least one enabled `antigravity-acp` target. */
 export function comboHasEligibleAgyTarget(
   config: OcxConfig,
@@ -204,7 +200,7 @@ export function comboHasEligibleAgyTarget(
   eligible?: (target: NormalizedComboTarget) => boolean,
 ): boolean {
   return combo.targets.some(target => {
-    if (!isAgyProviderTarget(config, resolvedComboDestination(config, target).provider)) return false;
+    if (!routesToAgy(config, target)) return false;
     return eligible ? eligible(target) : true;
   });
 }
@@ -349,10 +345,11 @@ function encodeResponsesPayload(params: {
   stream: boolean;
   incomplete?: boolean;
   continuationUnavailable?: boolean;
+  onCompletedPayload?: (payload: Record<string, unknown>) => void;
 }): Response {
   const createdAt = Math.floor(Date.now() / 1000);
   const itemId = agyResponseMessageId(params.id);
-  const usageJson = mapUsageToResponsesJson(params.usage);
+  const usageJson = responsesUsage(params.usage);
   const status = params.incomplete ? "incomplete" : "completed";
   const messageItem = {
     id: itemId,
@@ -372,6 +369,7 @@ function encodeResponsesPayload(params: {
     ...(params.continuationUnavailable ? { metadata: { agy_continuation: "unavailable" } } : {}),
     usage: usageJson,
   };
+  params.onCompletedPayload?.(completedPayload);
 
   if (!params.stream) {
     return new Response(JSON.stringify(completedPayload), {
@@ -380,8 +378,9 @@ function encodeResponsesPayload(params: {
     });
   }
 
+  let sequenceNumber = 0;
   const sse = (event: string, data: Record<string, unknown>) =>
-    `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+    `event: ${event}\ndata: ${JSON.stringify({ ...data, sequence_number: sequenceNumber++ })}\n\n`;
   const encoder = new TextEncoder();
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
@@ -456,6 +455,7 @@ function mapDelegationFailure(
   const message = result.diagnostics.message || result.summary || "Antigravity task delegation failed.";
   // Built-in tools can have external effects before the first notification reaches the host.
   const doNotRetry = promptAdmitted || result.diagnostics.doNotRetry === true || result.status === "partial"
+    || result.diagnostics.retryable === false
     || result.diagnostics.cleanupUnconfirmed === true || result.completion.partialExecution
     || result.observed.toolCallsObserved > 0 || result.changedFiles.length > 0;
 
@@ -502,7 +502,7 @@ function mapDelegationFailure(
     return { status: 400, retryable: false, errorCode: code, response: errorResponse(400, "invalid_request_error", code, message) };
   }
   if (result.status === "busy") {
-    const retryable = !doNotRetry && result.diagnostics.retryable !== false;
+    const retryable = !doNotRetry;
     return { status: 503, retryable, errorCode: code, response: errorResponse(503, "server_error", code, message, !retryable) };
   }
   if (result.status === "partial") {
@@ -522,7 +522,7 @@ function mapDelegationFailure(
   }
   return {
     status: 502,
-    retryable: !doNotRetry && result.diagnostics.retryable !== false,
+    retryable: !doNotRetry,
     errorCode: code,
     response: errorResponse(502, "upstream_error", code, message, doNotRetry),
   };
@@ -552,6 +552,10 @@ export interface ExecuteComboAgyDelegationParams {
   sendBudget?: RequestExecutionBudget;
   onPrompt?: () => void;
   onFirstOutput?: () => void;
+  replayOwnerKey?: string | null;
+  replayConnectionScope?: import("../responses/state/connection-scope").ConnectionReplayScope;
+  clientThreadId?: string;
+  retainResponseState?: boolean;
 }
 
 export type ComboAgyDelegationOutcome =
@@ -761,7 +765,7 @@ export async function executeComboAgyDelegation(
       const responseId = `resp_agy_${randomUUID()}`;
       const response = encodeResponsesPayload({
         id: responseId, model: params.responseModel, text: result.summary, usage: result.usage,
-        stream: asRecord(params.body)?.stream === true, incomplete: true,
+        stream: asRecord(params.body)?.stream === true, incomplete: true, continuationUnavailable: true,
       });
       markResponseNonReplayable(response);
       return { ok: true, incomplete: true, response, responseId, usage: result.usage, boundaryKind: boundary.kind };
@@ -805,6 +809,16 @@ export async function executeComboAgyDelegation(
   const response = encodeResponsesPayload({
     id: responseId, model: params.responseModel, text: (result.summary ?? "") + notice,
     usage: result.usage, stream, continuationUnavailable,
+    onCompletedPayload: !continuationUnavailable && params.retainResponseState ? payload => {
+      try {
+        rememberResponseState(params.body, payload, undefined, {
+          force: true, replayOwnerKey: params.replayOwnerKey, connectionScope: params.replayConnectionScope,
+          clientThreadId: params.clientThreadId,
+        });
+      } catch {
+        // A continuation-cache failure must not turn a completed delegated task into a failed response.
+      }
+    } : undefined,
   });
   if (continuationUnavailable) markResponseNonReplayable(response);
   return { ok: true, response, responseId, sessionId, usage: result.usage, boundaryKind: boundary.kind };
@@ -816,7 +830,8 @@ export async function executeComboAgyDelegation(
  * GPT/JEV calls and zero conversation history replay.
  * Returns `null` when this request is a new task or no active AGY session applies.
  */
-export async function tryComboAgyActiveFollowup(params: {
+export async function tryComboAgyActiveFollowup(params: Pick<ExecuteComboAgyDelegationParams,
+  "retainResponseState" | "replayOwnerKey" | "replayConnectionScope" | "clientThreadId"> & {
   req: Request;
   body: unknown;
   comboId: string;
@@ -861,7 +876,7 @@ export async function tryComboAgyActiveFollowup(params: {
   const unavailableSession = async (): Promise<Response | null> => {
     const alternateAgyAvailable = params.combo.targets.some(target => {
       if (target.provider === active.provider && target.model === active.model) return false;
-      if (!isAgyProviderTarget(params.config, resolvedComboDestination(params.config, target).provider) || params.targetEligible?.(target) === false) return false;
+      if (!routesToAgy(params.config, target) || params.targetEligible?.(target) === false) return false;
       if (!params.resolveTarget) return true;
       const alternateRoute = params.resolveTarget(target);
       return Boolean(alternateRoute && (alternateRoute.staticPolicy?.model.adapter ?? alternateRoute.provider.adapter) === "agy-acp");
@@ -899,6 +914,10 @@ export async function tryComboAgyActiveFollowup(params: {
     admission: params.admission,
     abortSignal: params.abortSignal,
     activeSession: active,
+    retainResponseState: params.retainResponseState,
+    replayOwnerKey: params.replayOwnerKey,
+    replayConnectionScope: params.replayConnectionScope,
+    clientThreadId: params.clientThreadId,
     pool: params.pool,
     configDir: params.configDir,
     platform: params.platform,

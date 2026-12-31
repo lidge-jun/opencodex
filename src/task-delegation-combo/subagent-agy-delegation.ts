@@ -13,6 +13,7 @@
  */
 import type { OcxComboDefaultEffort, OcxConfig, OcxParsedRequest } from "../types";
 import type { RouteResult } from "../router";
+import { resolveWireProtocolOverride } from "../server/adapter-resolve";
 import { noteAttemptSend, type RequestLogContext } from "../server/request-log";
 import type { HandleResponsesOptions } from "../server/responses/core-options";
 import { isThreadSpawnRequest } from "../server/effort-policy";
@@ -20,7 +21,7 @@ import { AGY_ACP_INTERACTIVE_ONLY, isAutoCompactionTurn } from "../adapters/agy-
 import { resolveAgyDelegationConfig } from "../agy-delegation/config";
 import { hasUnreadableEncryptedAgentTask } from "../server/responses/encrypted-payload";
 import { sessionLaneIdFromRequest } from "../server/request-log-conversation";
-import { resolveContextPrincipal, type DataPlaneAdmission } from "../server/auth-cors";
+import { resolveContextPrincipal } from "../server/auth-cors";
 import { markProxyError, rememberProxyErrorMessage } from "../lib/client-error-body";
 import { markResponseNonReplayable } from "../lib/upstream-retry";
 import { isRequestExecutionBudget } from "../lib/request-execution-budget";
@@ -40,7 +41,6 @@ export interface DirectSubagentAgyDelegationParams {
   pool?: AgyDelegationSessionPool;
   configDir?: string;
   platform?: NodeJS.Platform;
-  admission?: DataPlaneAdmission;
 }
 
 function toComboEffort(value: unknown): OcxComboDefaultEffort | undefined {
@@ -59,7 +59,10 @@ export async function tryExecuteDirectSubagentAgyDelegation(
 ): Promise<Response | null> {
   const { req, config, route, parsed, logCtx, options } = params;
 
-  if (route.provider.adapter !== "agy-acp") return null;
+  const effectiveProvider = resolveWireProtocolOverride(
+    route.providerName, route.modelId, route.provider, "responses", route.staticPolicy,
+  );
+  if (effectiveProvider.adapter !== "agy-acp") return null;
   if (!isThreadSpawnRequest(req.headers)) return null;
   if (options.internalDecisionCall || options.comboAttempt) return null;
   if (
@@ -140,6 +143,7 @@ export async function tryExecuteDirectSubagentAgyDelegation(
     abortSignal: options.abortSignal ?? req.signal,
     sendBudget: isRequestExecutionBudget(options.sendBudget) ? options.sendBudget : undefined,
     onPrompt: () => noteAttemptSend(logCtx.activeAttempt, undefined),
+    onFirstOutput: options.onFirstOutput,
     ...(isFollowUp ? { activeSession: active } : { replacing: active }),
     ...(params.pool ? { pool: params.pool } : {}),
     ...(params.configDir ? { configDir: params.configDir } : {}),
@@ -149,6 +153,7 @@ export async function tryExecuteDirectSubagentAgyDelegation(
       logCtx.model = info.model;
       logCtx.routeDecision = route.routeDecision;
       if (info.usage) logCtx.usage = info.usage;
+      options.onResponseComplete?.(info.model);
     },
   });
 

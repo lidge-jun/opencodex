@@ -282,15 +282,18 @@ describe("ocx agy-task CLI and MCP server", () => {
     mkdirSync(ws, { recursive: true });
 
     let called = 0;
+    let receivedSession: { sessionId?: string; closeSession?: boolean } | undefined;
     const host = createAgyDelegationMcpServer(
       { configDir: join(root, "home") },
       {
         readConfig: () => resolveAgyDelegationConfig({ enabled: true, allowedWorkspaces: [ws] }),
         runTask: async req => {
           called++;
+          receivedSession = { sessionId: req.sessionId, closeSession: req.closeSession };
           return {
             status: "completed",
             summary: `Completed: ${req.task}`,
+            sessionId: "sess-mcp-result",
             changedFiles: ["src/index.ts"],
             observed: {
               gitRepo: true,
@@ -336,14 +339,16 @@ describe("ocx agy-task CLI and MCP server", () => {
 
     const callRes = await client.callTool({
       name: "delegate_antigravity_task",
-      arguments: { task: "Fix parser bug", workspace: ws },
+      arguments: { task: "Fix parser bug", workspace: ws, sessionId: "sess-mcp-existing", closeSession: true },
     });
     expect(called).toBe(1);
+    expect(receivedSession).toEqual({ sessionId: "sess-mcp-existing", closeSession: true });
     expect(callRes.isError).toBe(false);
     const content = callRes.content as Array<{ type: string; text: string }>;
-    const parsed = JSON.parse(content[0]!.text) as { status: string; changedFiles: string[] };
+    const parsed = JSON.parse(content[0]!.text) as { status: string; changedFiles: string[]; sessionId?: string };
     expect(parsed.status).toBe("completed");
     expect(parsed.changedFiles).toEqual(["src/index.ts"]);
+    expect(parsed.sessionId).toBe("sess-mcp-result");
 
     await client.close();
     host.stop();

@@ -136,9 +136,9 @@ import { disabledProviderResponse } from "./vibe-acp-preflight";
 import { createJevModelInvoker } from "./jev-model-invoke";
 import { createComboKeyScope, createJevSubscriptionGate } from "./jev-subscription-gate";
 import { comboRequestedEffortLabel } from "./combo-requested-effort";
-import { AUTO_COMPACTION_MANUAL_REQUIRED_CODE, autoCompactionAbortResponse, comboAgyCompactionPolicy, isAgyProviderTarget } from "./gpt-compaction-routing";
+import { AUTO_COMPACTION_MANUAL_REQUIRED_CODE, autoCompactionAbortResponse, comboAgyCompactionPolicy } from "./gpt-compaction-routing";
 import { retireComboAgyLane, type ComboAgyLaneEntry } from "../../task-delegation-combo/combo-agy-session-registry";
-import { checkToolLoopQuotaSwitchToAgy, executeComboAgyDelegation, isDecisionModelQuotaExhausted, resolveComboJevDecisionSafe, tryComboAgyActiveFollowup } from "../../task-delegation-combo/combo-agy-delegation";
+import { checkToolLoopQuotaSwitchToAgy, executeComboAgyDelegation, isDecisionModelQuotaExhausted, resolveComboJevDecisionSafe, routesToAgy, tryComboAgyActiveFollowup } from "../../task-delegation-combo/combo-agy-delegation";
 import { clientWireOf } from "../inference/client-wire";
 import { resolveContextPrincipal } from "../auth-cors";
 /** Dispatch a Responses combo within its shared send budget and preserve terminal child failures. */
@@ -291,9 +291,7 @@ export async function executeComboResponses(
     }
   };
 
-  const unreadableEncryptedAgentTask = hasUnreadableEncryptedAgentTask(
-    (body as { input?: unknown } | undefined)?.input,
-  );
+  const unreadableEncryptedAgentTask = hasUnreadableEncryptedAgentTask((body as { input?: unknown } | undefined)?.input);
   const canDecryptUnreadableAgentTask = (target: (typeof combo.targets)[number]): boolean => {
     const provider = resolveComboTargetProvider(config, target).provider;
     if (!provider || provider.disabled === true) return false;
@@ -437,7 +435,7 @@ export async function executeComboResponses(
   const comboMembers = comboBilledMembers(combo.targets);
   let agyToolHandoffOnly = false;
   const targetEligible = (target: (typeof combo.targets)[number]): boolean =>
-    (!agyToolHandoffOnly || isAgyProviderTarget(selectionConfig, resolvedComboDestination(selectionConfig, target).provider)) && payloadEligible(target) && recoveryEligible(target) && !denial.denies(target.provider, target.model);
+    (!agyToolHandoffOnly || routesToAgy(selectionConfig, target)) && payloadEligible(target) && recoveryEligible(target) && !denial.denies(target.provider, target.model);
   const agySendRefusal = (target: (typeof combo.targets)[number], route: RouteResult) => jevFallback.agySendRefusal(target, route, {
     scope: currentAdmissionScope(), keyRemoved: keyRemoved(), clientModelLabel, requestedModel, logCtx,
   });
@@ -543,6 +541,7 @@ export async function executeComboResponses(
   let replacing: ComboAgyLaneEntry | undefined;
   if (!overrideRoute && !autoCompactionExcludesAgy && toolLoopLane) {
     const activeAgyResponse = await tryComboAgyActiveFollowup({
+      retainResponseState: true, replayOwnerKey, replayConnectionScope, clientThreadId: strictReplay ? inboundOwnThreadId : inboundClientThreadId,
       req, body, comboId, combo, config: selectionConfig, responseModel, lane: toolLoopLane,
       ownerPrincipal: replayPrincipal.clientPrincipalId ?? "anonymous", admission: options.admission, abortSignal: options.abortSignal,
       targetEligible, resolveTarget: target => denial.route(target.provider, target.model), sendRefusal: agySendRefusal,
@@ -1073,7 +1072,7 @@ export async function executeComboResponses(
       targetRoute = null;
       bindingUnavailable = true;
     }
-    if (agyToolHandoffOnly && targetRoute?.provider.adapter !== "agy-acp") return toolLoopTargetUnavailableResponse();
+    if (agyToolHandoffOnly && targetRoute?.staticPolicy.model.adapter !== "agy-acp") return toolLoopTargetUnavailableResponse();
     const dispatchScope = currentAdmissionScope();
     const scopeAllowed = targetRoute !== null && routeAllowedByScope(dispatchScope, targetRoute);
     let paidSource: RouteResult | undefined;
@@ -1299,6 +1298,13 @@ export async function executeComboResponses(
     // and moves `childLog.activeAttemptStartedAt` forward (noteProviderAttemptSend). Timing the
     // live segment from the target's start would count every sealed segment a second time.
     const segmentStartedAt = (): number => childLog.activeAttemptStartedAt ?? started;
+    // Record attempt-relative TTFT separately so copying childLog preserves request-relative TTFT.
+    const onFirstOutput = () => {
+      if (!sealedCredentialRefusals.has(attempt) && attempt.firstOutputMs === undefined) {
+        attempt.firstOutputMs = Math.max(0, Date.now() - segmentStartedAt());
+      }
+      options.onFirstOutput?.();
+    };
     let attemptRetained = false;
     const retainCancelledAttempt = (): void => {
       if (attemptRetained) return;
@@ -1389,13 +1395,10 @@ export async function executeComboResponses(
     if (spendProvider.adapter === "agy-acp") {
       const agyOutcome = await executeComboAgyDelegation({
         req, body: childBody, comboId, config: selectionConfig, target: pick.target, targetRoute, responseModel, lane: toolLoopLane,
-        ownerPrincipal: replayPrincipal.clientPrincipalId ?? "anonymous", admission: options.admission, effort: jevEffortApplies ? turnEffort?.effort : combo.defaultEffort,
-        abortSignal: options.abortSignal, replacing,
+        ownerPrincipal: replayPrincipal.clientPrincipalId ?? "anonymous", admission: options.admission, effort: jevEffortApplies ? turnEffort?.effort : combo.defaultEffort, replayOwnerKey, replayConnectionScope, clientThreadId: strictReplay ? inboundOwnThreadId : inboundClientThreadId,
+        retainResponseState: true, abortSignal: options.abortSignal, replacing,
         sendRefusal: () => agySendRefusal(pick!.target, targetRoute), dispatchPermit: initialSend?.permit, onPrompt: () => noteAttemptSend(attempt, undefined),
-        onFirstOutput: () => {
-          attempt.firstOutputMs = Math.max(0, Date.now() - segmentStartedAt());
-          options.onFirstOutput?.();
-        },
+        onFirstOutput,
         onSuccess: info => { settleServingSuccess(); if (!overrideRoute) { rememberComboForLane(toolLoopLane, comboId, completedTarget, info.model, writerGeneration, jevEffortApplies ? turnEffort : undefined, combo.quotaOnlyFallback ? comboToolLoopRouteIdentity(targetRoute) : undefined, targetRoute.modelId); jevPin?.complete(targetKey(completedTarget), failedPinEffortDecision ? undefined : initialJevDecision, writerGeneration); } },
       });
       if (agyOutcome.ok) {
@@ -1469,13 +1472,7 @@ export async function executeComboResponses(
         attempt,
         startedAt: started,
         ...(options.turnAdmissionLease ? { turnAdmissionLease: options.turnAdmissionLease } : {}),
-        // Attempt-relative TTFT, recorded here for the same reason as the bridge child below.
-        onFirstOutput: () => {
-          if (!sealedCredentialRefusals.has(attempt) && attempt.firstOutputMs === undefined) {
-            attempt.firstOutputMs = Math.max(0, Date.now() - segmentStartedAt());
-          }
-          options.onFirstOutput?.();
-        },
+        onFirstOutput,
         callbacks: {
           onTerminal: callbackGate.onTerminal,
           onCancel: callbackGate.onCancel,
@@ -1517,14 +1514,7 @@ export async function executeComboResponses(
         onWebSearchLocalFailure: () => {
           if (childCommitted) carryLocalFailureState(childLog, logCtx);
         },
-        // Attempt-relative TTFT is recorded HERE (not via childLog.firstOutputMs — a later
-        // Object.assign(logCtx, childLog) would overwrite the request-relative value).
-        onFirstOutput: () => {
-          if (!sealedCredentialRefusals.has(attempt) && attempt.firstOutputMs === undefined) {
-            attempt.firstOutputMs = Math.max(0, Date.now() - segmentStartedAt());
-          }
-          options.onFirstOutput?.();
-        },
+        onFirstOutput,
         onCodexAuthContextResolved: value => { resolvedAuth = value; },
         setTerminalOutcomeRecorder: value => { terminalRecorder = value; },
         onConsumedComboFailure: value => { consumedChildFailure = value; },

@@ -85,7 +85,7 @@ export function createSafeEventDispatcher(
   if (!onEvent) return () => {};
   return event => {
     try {
-      onEvent(event);
+      void Promise.resolve(onEvent(event)).catch(() => {});
     } catch {
       /* ignore observer exceptions */
     }
@@ -99,7 +99,7 @@ export function createSafeProgressDispatcher(
   if (!onProgress) return () => {};
   return info => {
     try {
-      onProgress(info);
+      void Promise.resolve(onProgress(info)).catch(() => {});
     } catch {
       /* ignore observer exceptions */
     }

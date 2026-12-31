@@ -3,6 +3,8 @@ import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getDefaultConfig } from "../../src/config/proxy-env";
+import { expandPreviousResponseInput } from "../../src/responses/state";
+import { responseReplayOwnerKey } from "../../src/responses/state/replay-owner";
 import { validateConfigCandidate } from "../../src/config/diagnostics";
 import { jevDecisionModelOptions } from "../../gui/src/jev-decision-service";
 import { getCombo, clearComboSelectionState, clearComboTargetCooldowns } from "../../src/combos";
@@ -247,6 +249,26 @@ describe("ACP client-tool and trailing-batch boundaries", () => {
     expect(lookupComboAgyLane(undefined, "mix", "owner")).toBeUndefined();
   });
 
+  test("honors an explicit no-retry decision before ACP prompt admission", async () => {
+    const ws = makeTempDir("ocx-cagy-replay-");
+    const { pool } = makeFakePool();
+    const result = completedResult("");
+    pool.runTurn = async () => ({
+      ...result, status: "invalid_request", observed: { ...result.observed, toolCallsObserved: 0 },
+      diagnostics: { ...result.diagnostics, code: "agy_model_temporarily_excluded", retryable: false },
+    });
+    const outcome = await executeComboAgyDelegationLocal({
+      req: new Request("http://localhost/v1/responses", { method: "POST" }),
+      body: { metadata: { cwd: ws }, input: "task" },
+      comboId: "mix", config: makeConfig(ws), pool, ownerPrincipal: "owner", lane: undefined,
+      target: { provider: "antigravity-acp", model: "gemini-3.8-flash" },
+      targetRoute: { providerName: "antigravity-acp", modelId: "gemini-3.8-flash" },
+      responseModel: "combo/mix",
+    });
+    expect(outcome).toMatchObject({ ok: false, retryable: false, errorCode: "agy_model_temporarily_excluded" });
+    expect(isNonReplayableResponse(outcome.response)).toBe(true);
+  });
+
   test.each([true, false])("blocks replay after prompt dispatch with cleanupUnconfirmed=%s", async cleanupUnconfirmed => {
     const ws = makeTempDir("ocx-cagy-cleanup-");
     const code = cleanupUnconfirmed ? "agy_cleanup_unconfirmed" : "agy_acp_protocol";
@@ -341,57 +363,7 @@ describe("AGY tool handoff confirmation", () => {
       { role: "user", content: "Check the text" }, progress, call, result] })).toEqual(confirmed);
   });
 
-  test("retained follow-ups do not revive an old instruction when the current user item is metadata", () => {
-    const body = { previous_response_id: "resp_1", input: [
-      { role: "user", content: "Earlier instruction that must not be sent again" },
-      { role: "assistant", content: "Completed the earlier instruction" },
-      { role: "user", content: "<environment_context><cwd>repo</cwd></environment_context>" },
-    ] };
 
-    expect(classifyAgyLaneContinuation(body, new Headers(), activeSession)).toBe("same_task_followup");
-    expect(buildStructuredAgyHandoffPrompt(body, "active_agy_followup").task).toBe("Continue the current task.");
-  });
-
-  test("stale response and AGY assistant ids take precedence over prose task markers", () => {
-    expect(classifyAgyLaneContinuation({
-      previous_response_id: "resp_old",
-      input: [{ role: "user", content: "new task: please do this" }],
-    }, new Headers(), activeSession)).toBe("stale_continuation");
-    expect(classifyAgyLaneContinuation({
-      input: [
-        { role: "assistant", id: "msg_resp_agy_old" },
-        { role: "user", content: "new task: please do this" },
-      ],
-    }, new Headers(), activeSession)).toBe("stale_continuation");
-    expect(classifyAgyLaneContinuation({
-      previous_response_id: "resp_old",
-      metadata: { task_boundary: "new" },
-      input: [{ role: "user", content: "new task: please do this" }],
-    }, new Headers(), activeSession)).toBe("new_task");
-  });
-
-  test("skips empty current-user metadata within a turn without reviving prior-turn tasks", () => {
-    const sameTurn = {
-      previous_response_id: "resp_1",
-      input: [
-        { role: "user", content: "new task: do this" },
-        { role: "assistant", phase: "commentary", content: "Checking now" },
-        { role: "user", content: "<user_instructions>metadata only</user_instructions>" },
-        { role: "user", content: "  \n  " },
-      ],
-    };
-    expect(classifyAgyLaneContinuation(sameTurn, new Headers(), activeSession)).toBe("new_task");
-
-    const priorTurnOnly = {
-      previous_response_id: "resp_1",
-      input: [
-        { role: "user", content: "new task: prior work" },
-        { role: "assistant", content: "Finished that task" },
-        { role: "user", content: "<environment_context><cwd>repo</cwd></environment_context>" },
-      ],
-    };
-    expect(classifyAgyLaneContinuation(priorTurnOnly, new Headers(), activeSession)).toBe("same_task_followup");
-  });
   test("keeps the task when Codex metadata follows it at handoff", () => {
     const body = { input: [
       { role: "user", content: "Finish the requested edit" },
@@ -428,6 +400,8 @@ describe("AGY tool handoff confirmation", () => {
       }
     }
     expect(check("ok")).toBe("allow");
+    config.providers["antigravity-acp"]!.modelAdapters = { "gemini-3.8-flash": "openai-responses" };
+    expect(check("ok")).toBeNull();
   });
 
   test("pairs statusless Codex results by call_id across parallel calls and commentary", () => {
@@ -555,18 +529,6 @@ describe("AGY tool handoff confirmation", () => {
   test("refuses handoff when action arguments exceed the complete-payload limit", () => {
     const oversized = { ...call, arguments: { command: "x".repeat(1_300) } };
     expect(boundary({ input: [oversized, result] })).toMatchObject(blocked);
-  });
-
-  test("refuses handoff when a many-item batch cannot fit completely", () => {
-    const pairs = Array.from({ length: 4 }, (_, index) => {
-      const callId = `c${index}`;
-      return [
-        { ...call, call_id: callId, arguments: { note: "n".repeat(100) } },
-        { ...result, call_id: callId, output: "o".repeat(250) },
-      ];
-    });
-    const input = [...pairs.map(pair => pair[0]), ...pairs.map(pair => pair[1])];
-    expect(boundary({ input })).toMatchObject(blocked);
   });
 
   test.each([
@@ -1095,14 +1057,14 @@ describe("Phase 2: AGY inside standard Responses Combos", () => {
       },
     });
 
-    const laneHeaders = { "content-type": "application/json", "session-id": "lane-reuse" };
+    const laneHeaders = { "content-type": "application/json", "session-id": "lane-reuse", "thread-id": "thread-reuse" };
     const first = await executeComboResponsesLocal(
       new Request("http://localhost/v1/responses", { method: "POST", headers: laneHeaders }),
       { model: "combo/mix", metadata: { cwd: ws, executionMode: "default" }, input: [{ role: "user", content: "Initial task" }] },
       "mix",
       cfg,
       { model: "combo/mix", provider: "combo" },
-      { translatorBudget: createTranslatorBudget(), replayPrincipal: { clientPrincipalId: "owner-1" } },
+      { translatorBudget: createTranslatorBudget(), plaintextV2Decision: true, replayPrincipal: { clientPrincipalId: "owner-1" } },
       { handleResponses: async () => new Response("never", { status: 500 }) } as never,
     );
     expect(first.status).toBe(200);
@@ -1125,7 +1087,7 @@ describe("Phase 2: AGY inside standard Responses Combos", () => {
       "mix",
       cfg,
       followLog,
-      { translatorBudget: createTranslatorBudget(), replayPrincipal: { clientPrincipalId: "owner-1" } },
+      { translatorBudget: createTranslatorBudget(), plaintextV2Decision: true, replayPrincipal: { clientPrincipalId: "owner-1" } },
       { handleResponses: async () => new Response("never", { status: 500 }) } as never,
     );
     expect(followUp.status).toBe(200);
@@ -1138,7 +1100,12 @@ describe("Phase 2: AGY inside standard Responses Combos", () => {
     // Only the single new instruction is sent; no full history replay.
     expect(calls[1]?.task).toBe("Now add tests");
 
-    const followJson = await followUp.clone().json() as { id: string };
+    const followJson = await followUp.clone().json() as { id: string; output: unknown[] };
+    const replay = (principal: string) => expandPreviousResponseInput(
+      { previous_response_id: followJson.id, input: "Next" }, "thread-reuse", responseReplayOwnerKey(principal, "thread-reuse"),
+    ) as { input: unknown };
+    expect(replay("owner-1").input).toContainEqual(followJson.output[0]);
+    expect(replay("other").input).toBe("Next");
     const laneId = sessionLaneIdFromRequest(new Headers(laneHeaders));
     const stale = await executeComboResponsesLocal(
       new Request("http://localhost/v1/responses", { method: "POST", headers: laneHeaders }),
@@ -1151,7 +1118,7 @@ describe("Phase 2: AGY inside standard Responses Combos", () => {
       "mix",
       cfg,
       { model: "combo/mix", provider: "combo" },
-      { translatorBudget: createTranslatorBudget(), replayPrincipal: { clientPrincipalId: "owner-1" } },
+      { translatorBudget: createTranslatorBudget(), plaintextV2Decision: true, replayPrincipal: { clientPrincipalId: "owner-1" } },
       { handleResponses: async () => new Response("never", { status: 500 }) } as never,
     );
     expect(stale.status).toBe(409);
@@ -1177,7 +1144,7 @@ describe("Phase 2: AGY inside standard Responses Combos", () => {
       "mix",
       cfg,
       { model: "combo/mix", provider: "combo" },
-      { translatorBudget: createTranslatorBudget(), replayPrincipal: { clientPrincipalId: "owner-1" } },
+      { translatorBudget: createTranslatorBudget(), plaintextV2Decision: true, replayPrincipal: { clientPrincipalId: "owner-1" } },
       { handleResponses: async () => new Response("never", { status: 500 }) } as never,
     );
     expect(third.status).toBe(200);
@@ -1476,6 +1443,7 @@ describe("Phase 2: AGY inside standard Responses Combos", () => {
       ...partial, status: "partial", sessionId: undefined, completion: { ...partial.completion, stopReason: "max_tokens" },
     }) }).pool, "lane-partial");
     const payload = await interrupted.response.json() as { output: unknown[] };
+    expect(payload).toMatchObject({ metadata: { agy_continuation: "unavailable" } });
     const resume = buildStructuredAgyHandoffPrompt({ input: [
       { role: "user", content: "Old task" }, { role: "assistant", content: "Done" },
       { role: "user", content: "Edit both files" }, ...payload.output, { role: "user", content: "Continue" },

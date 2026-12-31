@@ -109,6 +109,7 @@ function makeFakePool(beforePrompt?: () => void): { pool: AgyDelegationSessionPo
       }
       calls.push(req);
       const res = completedResult(`sub-agy:${req.task}`, req.sessionId ?? "sess-sub-1", req.model ?? "gemini-3.8-flash");
+      opts.onEvent?.({ type: "text_delta", text: res.summary });
       if (res.sessionId) activeSessions.add(res.sessionId);
       return res;
     },
@@ -317,26 +318,124 @@ describe("Phase 3-A: Direct subagent execution via official AGY ACP task delegat
       if (code === "EPERM" || code === "EACCES" || code === "ENOSYS") skip(`Symlink unavailable: ${code}`);
       throw error;
     }
+    const ocxHome = join(root, "ocx-home");
+    mkdirSync(ocxHome);
+    const previousHome = process.env.OPENCODEX_HOME;
+    const previousCodexHome = process.env.CODEX_HOME;
+    process.env.OPENCODEX_HOME = ocxHome;
+    process.env.CODEX_HOME = ocxHome;
+    const releaseSpend = acquireOwnedSpendHome();
+    const { pool, calls } = makeFakePool();
+    setComboAgySessionPoolForTests(pool);
+    try {
+      const cfg = makeConfig(allowed);
+      const dispatch = (cwd: string, lane: string) => handleResponsesLocal(
+        new Request("http://localhost/v1/responses", {
+          method: "POST",
+          headers: spawnHeaders(lane),
+          body: JSON.stringify({
+            model: "antigravity-acp/gemini-3.8-flash",
+            stream: false,
+            metadata: { cwd },
+            input: [{ role: "user", content: "Inspect" }],
+          }),
+        }),
+        cfg,
+        { model: "", provider: "" },
+        { replayPrincipal: { clientPrincipalId: "u1" } },
+      );
+      const escapeRes = await dispatch(escapeLink, "sub-lane-sym");
+      expect(escapeRes.status).toBe(403);
+      const escapeBody = await escapeRes.json() as { error?: { code?: string } };
+      expect(escapeBody.error?.code).toBe("workspace_not_authorized");
+      expect(calls).toHaveLength(0);
+
+      const allowedRes = await dispatch(allowed, "sub-lane-allowed-control");
+      await allowedRes.text();
+      expect(allowedRes.status).toBe(200);
+      expect(calls).toHaveLength(1);
+    } finally {
+      releaseSpend();
+      if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
+      else process.env.OPENCODEX_HOME = previousHome;
+      if (previousCodexHome === undefined) delete process.env.CODEX_HOME;
+      else process.env.CODEX_HOME = previousCodexHome;
+    }
+  });
+
+  test("direct subagent wire override to Responses bypasses ACP delegation", async () => {
+    const root = makeTempDir("ocx-sub-wire-");
+    const allowed = join(root, "allowed");
+    const ocxHome = join(root, "ocx-home");
+    mkdirSync(allowed);
+    mkdirSync(ocxHome);
+    const previousHome = process.env.OPENCODEX_HOME;
+    const previousCodexHome = process.env.CODEX_HOME;
+    process.env.OPENCODEX_HOME = ocxHome;
+    process.env.CODEX_HOME = ocxHome;
+    const releaseSpend = acquireOwnedSpendHome();
     const { pool, calls } = makeFakePool();
     setComboAgySessionPoolForTests(pool);
     const cfg = makeConfig(allowed);
-    const escapeRes = await handleResponsesLocal(
-      new Request("http://localhost/v1/responses", {
-        method: "POST",
-        headers: spawnHeaders("sub-lane-sym"),
-        body: JSON.stringify({
-          model: "antigravity-acp/gemini-3.8-flash",
-          stream: false,
-          metadata: { cwd: escapeLink },
-          input: [{ role: "user", content: "Inspect" }],
+    cfg.providers["antigravity-acp"]!.modelAdapters = { "gemini-3.8-flash": "openai-responses" };
+    const create = ADAPTER_REGISTRY["openai-responses"].create;
+    const adapterSpy = spyOn(ADAPTER_REGISTRY["openai-responses"], "create").mockImplementation((...args) => ({
+      ...create(...args),
+      passthrough: undefined,
+      async runTurn(_parsed, _incoming, emit) {
+        emit({ type: "text_delta", text: "ordinary Responses route" });
+        emit({ type: "done" });
+      },
+    }));
+    try {
+      const response = await handleResponsesLocal(
+        new Request("http://localhost/v1/responses", {
+          method: "POST",
+          headers: spawnHeaders("sub-lane-wire-override"),
+          body: JSON.stringify({
+            model: "antigravity-acp/gemini-3.8-flash",
+            stream: true,
+            metadata: { cwd: allowed },
+            input: [{ role: "user", content: "Inspect" }],
+          }),
         }),
-      }),
-      cfg,
-      { model: "", provider: "" },
-      { replayPrincipal: { clientPrincipalId: "u1" } },
-    );
-    expect(escapeRes.status).toBe(403);
-    expect(calls).toHaveLength(0);
+        cfg,
+        { model: "", provider: "" },
+        { replayPrincipal: { clientPrincipalId: "u1" } },
+      );
+      expect(response.status).toBe(200);
+      expect(await response.text()).toContain("ordinary Responses route");
+      expect(calls).toHaveLength(0);
+      expect(adapterSpy).toHaveBeenCalled();
+
+      cfg.providers["wire-test"] = {
+        adapter: "openai-responses",
+        baseUrl: "https://example.invalid/v1",
+        models: ["gemini-3.8-flash"],
+        modelAdapters: { "gemini-3.8-flash": "agy-acp" },
+      };
+      const unsupported = await handleResponsesLocal(
+        new Request("http://localhost/v1/responses", {
+          method: "POST",
+          headers: spawnHeaders("sub-lane-unsupported-wire"),
+          body: JSON.stringify({ model: "wire-test/gemini-3.8-flash", stream: true, metadata: { cwd: allowed },
+            input: [{ role: "user", content: "Inspect" }] }),
+        }),
+        cfg,
+        { model: "", provider: "" },
+        { replayPrincipal: { clientPrincipalId: "u1" } },
+      );
+      expect(unsupported.status).toBe(200);
+      expect(await unsupported.text()).toContain("ordinary Responses route");
+      expect(calls).toHaveLength(0);
+    } finally {
+      adapterSpy.mockRestore();
+      releaseSpend();
+      if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
+      else process.env.OPENCODEX_HOME = previousHome;
+      if (previousCodexHome === undefined) delete process.env.CODEX_HOME;
+      else process.env.CODEX_HOME = previousCodexHome;
+    }
   });
 
   test("isThreadSpawnRequest + direct antigravity-acp/<model> runs via ACP session pool, enforces workspace auth, and never invokes raw proxy", async () => {
@@ -362,6 +461,8 @@ describe("Phase 3-A: Direct subagent execution via official AGY ACP task delegat
 
     try {
       const cfg = makeConfig(allowed);
+      let firstOutputCalls = 0;
+      const completedModels: string[] = [];
 
       // SSE success path
       const sseRes = await handleResponsesLocal(
@@ -377,7 +478,11 @@ describe("Phase 3-A: Direct subagent execution via official AGY ACP task delegat
         }),
         cfg,
         { model: "", provider: "" },
-        { replayPrincipal: { clientPrincipalId: "u1" } },
+        {
+          replayPrincipal: { clientPrincipalId: "u1" },
+          onFirstOutput: () => { firstOutputCalls++; },
+          onResponseComplete: model => { completedModels.push(model); },
+        },
       );
       expect(sseRes.status).toBe(200);
       const sse = await sseRes.text();
@@ -385,6 +490,8 @@ describe("Phase 3-A: Direct subagent execution via official AGY ACP task delegat
       expect(sse).toContain("event: response.completed");
       expect(adapterSpy).not.toHaveBeenCalled();
       expect(calls).toHaveLength(1);
+      expect(firstOutputCalls).toBe(1);
+      expect(completedModels).toEqual(["gemini-3.8-flash"]);
       expect(calls[0]?.task).toBe("Inspect parser");
       expect(isLaneSwitchedToAgy(sessionLaneIdFromRequest(spawnHeaders("sub-lane-1")), "u1")).toBe(true);
 

@@ -104,6 +104,7 @@ export function registerTaskDelegationComboMcpTool(options: RegisterTaskComboToo
       const combinedSignal = AbortSignal.any([extra.signal, controller.signal]);
       const progressToken = extra._meta?.progressToken;
       let progressCount = 0;
+      const announcedStreams = new Set<string>();
       const sendProgressMessage = (message: string): void => {
         if (progressToken === undefined) return;
         progressCount++;
@@ -135,7 +136,13 @@ export function registerTaskDelegationComboMcpTool(options: RegisterTaskComboToo
             hostBinaryPath: options.binaryPath,
             extraAllowedWorkspaces: options.allowedWorkspaces,
             signal: combinedSignal,
-            onEvent: event => sendProgressMessage(formatStreamEventProgressMessage(event)),
+            onEvent: event => {
+              if (event.type === "text_delta" || event.type === "thought_delta") {
+                if (announcedStreams.has(event.type)) return;
+                announcedStreams.add(event.type);
+              }
+              sendProgressMessage(formatStreamEventProgressMessage(event));
+            },
           },
           {
             ...options.comboDeps,

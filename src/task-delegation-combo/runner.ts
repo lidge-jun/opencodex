@@ -15,7 +15,7 @@ import type { JevDecision } from "../combos/jev";
 import type { ResolveJevComboDecisionOptions } from "../combos/jev-dispatch";
 import type { JevModelInvoke } from "../combos/jev-model-backend";
 import { getConfigDir } from "../config/paths";
-import { validateAuthorizedWorkspace } from "../agy-delegation/workspace";
+import { pinWorkspaceBeforeSpawn, validateAuthorizedWorkspace, verifyPinnedWorkspaceAfterSpawn, type PinnedWorkspaceHandle } from "../agy-delegation/workspace";
 import { acquireCrossProcessSlot } from "../agy-delegation/lock";
 import { isRateLimitOrQuotaFailureMessage } from "../lib/errors";
 import {
@@ -540,6 +540,7 @@ export async function runTaskDelegationCombo(
     };
   }
   const ownsPool = !deps.sessionPool;
+  let workspacePin: PinnedWorkspaceHandle | undefined;
   const sessionPool = deps.sessionPool ?? createAgyDelegationSessionPool({
     defaultIdleTtlMs: combo.sessionIdleTtlMs,
   });
@@ -574,6 +575,8 @@ export async function runTaskDelegationCombo(
           task: request.task,
           workspace: request.workspace,
           sessionId: requestedSessionId,
+          ...(request.constraints?.length ? { constraints: request.constraints } : {}),
+          ...(request.acceptanceCriteria?.length ? { acceptanceCriteria: request.acceptanceCriteria } : {}),
           ...(request.timeoutMs !== undefined ? { timeoutMs: request.timeoutMs } : {}),
           mode: request.mode,
           keepSession: true,
@@ -641,6 +644,15 @@ export async function runTaskDelegationCombo(
         sessionReused: false,
       };
     }
+    const pin = await pinWorkspaceBeforeSpawn(workspace.workspacePath);
+    if (!pin.ok) {
+      return {
+        ...emptyResultBase(startedAt, "invalid_request", "invalid_workspace", pin.message, { retryable: false }),
+        backend: "gpt", comboId: activeComboId, selectedModel: "", selectedProvider: "",
+        jevInvoked: false, sessionReused: false,
+      };
+    }
+    workspacePin = pin.pinned;
     if (!await sessionPool.reclaimIdleOverlapping(workspace.workspacePath)) {
       return {
         ...emptyResultBase(startedAt, "busy", "workspace_busy", "An overlapping Antigravity session is active or its cleanup is unconfirmed.", { retryable: true }),
@@ -701,6 +713,13 @@ export async function runTaskDelegationCombo(
       const runGpt: GptTaskExecutor = deps.runGptTask ?? (params => runLocalCodexGptTask(params, deps.codexCommand, options.config, options.configDir));
       let lastFailure: TaskDelegationComboResult | undefined;
       for (const gptTarget of quotaPick.candidates) {
+        if (!await verifyPinnedWorkspaceAfterSpawn(workspace.workspacePath, workspacePin.identity)) {
+          return {
+            ...emptyResultBase(startedAt, "invalid_request", "invalid_workspace", "Workspace identity changed before GPT execution.", { retryable: false }),
+            backend: "gpt", comboId: activeComboId, selectedModel: gptTarget.model, selectedProvider: gptTarget.provider,
+            jevInvoked: false, sessionReused: false,
+          };
+        }
         if (options.signal?.aborted) {
           return {
             ...emptyResultBase(startedAt, "cancelled", "task_cancelled", "Cancelled before starting GPT target."),
@@ -1082,6 +1101,7 @@ export async function runTaskDelegationCombo(
       sessionReused: false,
     };
   } finally {
+    await workspacePin?.close();
     if (ownsPool) {
       await sessionPool.closeAll().catch(() => { /* best effort */ });
     }

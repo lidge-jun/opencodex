@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
-import type { AgyAcpChild, AgyAcpSpawn, TurnWorkspace } from "../../src/adapters/agy-acp/process";
+import type { AgyAcpChild, TurnWorkspace } from "../../src/adapters/agy-acp/process";
 import { createAgyDelegationLimiter } from "../../src/agy-delegation/runner";
 import {
   AGY_DELEGATION_GUIDANCE_OPEN_TAG,
@@ -69,9 +69,7 @@ describe("agy-acp subagent bridge", () => {
     expect(await agySubagentDelegationGuidance(plainParsed, { agyDelegation: { enabled: true } })).toBeNull();
 
     const collabHint = await agySubagentDelegationGuidance(collabParsed, { agyDelegation: { enabled: true } });
-    expect(collabHint).toContain(AGY_DELEGATION_GUIDANCE_OPEN_TAG);
-    expect(collabHint).toContain("delegate_antigravity_task");
-    expect(collabHint).toContain("do not copy full conversation transcripts or chat history");
+    expect(collabHint).toBeNull();
 
     const comboHint = await agySubagentDelegationGuidance(mcpParsed, {
       agyDelegation: { enabled: true },
@@ -108,6 +106,9 @@ describe("agy-acp subagent bridge", () => {
 
     // Clean removal when disabled
     expect(transformManagedAgyTaskMcpServer(injected, false)).toBe(baseToml);
+
+    const customizedChildTable = `${injected}[mcp_servers.opencodex_agy_task.env]\nTOKEN = "operator-value"\n`;
+    expect(transformManagedAgyTaskMcpServer(customizedChildTable, false, true)).toBe(customizedChildTable);
 
     // Preserves user-owned table
     const userOwned = `${baseToml}\n[mcp_servers.opencodex_agy_task]\ncommand = "custom-ocx"\nargs = ["agy-task", "mcp"]\n`;
@@ -268,6 +269,7 @@ describe("agy-acp subagent bridge", () => {
       remove: async () => { rmSync(tempDir, { recursive: true, force: true }); },
     };
 
+    const launches: string[][] = [];
     const result = await invokeAgySubagentTask(
       { task: "Complete task", workspace },
       {
@@ -285,13 +287,17 @@ describe("agy-acp subagent bridge", () => {
         probeVersion: async () => ({ ok: true, version: "1.5.28" }),
         createTempWorkspace: async () => tempWorkspace,
         reap: async () => child.finishExit(0),
-        spawn: (() => child as unknown as AgyAcpChild) as AgyAcpSpawn,
+        spawn: (_binary, args) => {
+          launches.push(args);
+          return child as unknown as AgyAcpChild;
+        },
         runGit: async () => null,
         limiter: createAgyDelegationLimiter(),
       },
     );
 
     expect(result.status).toBe("completed");
+    expect(launches).toEqual([["acp", "--sandbox"]]);
     expect(result.summary).toContain("Completed via agy subagent bridge.");
   });
 });

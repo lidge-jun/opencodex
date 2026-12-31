@@ -56,49 +56,55 @@ export async function runCodexProcess(
   if (process.platform === "win32") return runWindows(command, args, cwd, signal, env);
   signal.throwIfAborted();
   const child = spawn(command, args, { cwd, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
-  const untrack = trackAgyChild(child);
-  const out: Buffer[] = [], err: Buffer[] = [];
-  let failed = false;
-  let bytes = 0;
-  let cleanup: Promise<boolean> | undefined;
-  const stop = () => {
-    cleanup ??= reapProcessTree(child, { graceMs: 100, reapTimeoutMs: 5000 })
-      .then(() => { untrack(); return true; }, () => false);
-    return cleanup;
-  };
-  let finish: (() => void) | undefined;
-  const onAbort = () => finish?.();
-  const onError = () => { failed = true; finish?.(); };
-  const capture = (chunks: Buffer[]) => (chunk: Buffer) => {
-    bytes += chunk.length;
-    if (bytes > 8 * 1024 * 1024) onError();
-    else chunks.push(chunk);
-  };
-  child.stdout.on("data", capture(out)).on("error", onError);
-  child.stderr.on("data", capture(err)).on("error", onError);
-  const closed = new Promise<void>(resolve => child.once("close", () => resolve()));
   try {
-    const confirmed = await new Promise<boolean>((resolve, reject) => {
-      finish = () => resolve(stop());
-      child.once("error", error => {
-        if (!child.pid) return reject(error);
-        onError();
+    const untrack = trackAgyChild(child);
+    const out: Buffer[] = [], err: Buffer[] = [];
+    let failed = false;
+    let bytes = 0;
+    let cleanup: Promise<boolean> | undefined;
+    const stop = () => {
+      cleanup ??= reapProcessTree(child, { graceMs: 100, reapTimeoutMs: 5000 })
+        .then(() => { untrack(); return true; }, () => false);
+      return cleanup;
+    };
+    let finish: (() => void) | undefined;
+    const onAbort = () => finish?.();
+    const onError = () => { failed = true; finish?.(); };
+    const capture = (chunks: Buffer[]) => (chunk: Buffer) => {
+      bytes += chunk.length;
+      if (bytes > 8 * 1024 * 1024) onError();
+      else chunks.push(chunk);
+    };
+    child.stdout.on("data", capture(out)).on("error", onError);
+    child.stderr.on("data", capture(err)).on("error", onError);
+    const closed = new Promise<void>(resolve => child.once("close", () => resolve()));
+    try {
+      const confirmed = await new Promise<boolean>((resolve, reject) => {
+        finish = () => resolve(stop());
+        child.once("error", error => {
+          if (!child.pid) return reject(error);
+          onError();
+        });
+        child.once("exit", finish);
+        signal.addEventListener("abort", onAbort, { once: true });
+        if (signal.aborted) finish();
       });
-      child.once("exit", finish);
-      signal.addEventListener("abort", onAbort, { once: true });
-      if (signal.aborted) finish();
-    });
-    if (!confirmed) return uncertain;
-    let closeTimer: ReturnType<typeof setTimeout> | undefined;
-    const closeTimeout = new Promise<false>(resolve => { closeTimer = setTimeout(() => resolve(false), 1_000); });
-    const didClose = await Promise.race([closed.then(() => true as const), closeTimeout]);
-    if (closeTimer !== undefined) clearTimeout(closeTimer);
-    if (!didClose) return uncertain;
-    return { exitCode: child.exitCode, stdout: Buffer.concat(out).toString(), stderr: Buffer.concat(err).toString(),
-      cleanupConfirmed: true, failed: failed || child.signalCode !== null };
-  } finally {
-    signal.removeEventListener("abort", onAbort);
-    child.stdout.destroy();
-    child.stderr.destroy();
+      if (!confirmed) return uncertain;
+      let closeTimer: ReturnType<typeof setTimeout> | undefined;
+      const closeTimeout = new Promise<false>(resolve => { closeTimer = setTimeout(() => resolve(false), 1_000); });
+      const didClose = await Promise.race([closed.then(() => true as const), closeTimeout]);
+      if (closeTimer !== undefined) clearTimeout(closeTimer);
+      if (!didClose) return uncertain;
+      return { exitCode: child.exitCode, stdout: Buffer.concat(out).toString(), stderr: Buffer.concat(err).toString(),
+        cleanupConfirmed: true, failed: failed || child.signalCode !== null };
+    } finally {
+      signal.removeEventListener("abort", onAbort);
+      child.stdout.destroy();
+      child.stderr.destroy();
+    }
+  } catch (error) {
+    if (!child.pid) throw error;
+    // Once a PID exists, a failure cannot prove that the task never started.
+    return uncertain;
   }
 }

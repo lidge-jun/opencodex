@@ -91,7 +91,7 @@ describe("local Codex executor", () => {
     expect(taskDelegationCombosConfigError(cfg)).toContain("cannot use an Antigravity");
   });
 
-  function fixture(script: string) {
+  function fixture(script: string, missingExecutable = false) {
     const root = makeTempDir("ocx-local-gpt-");
     const workspace = join(root, "workspace");
     const configDir = join(root, "config");
@@ -103,7 +103,7 @@ describe("local Codex executor", () => {
     config.agyDelegation!.executionMode = "accept-edits";
     const combo = config.taskDelegationCombos!.default!;
     combo.gptTargets.push({ provider: "openai", model: "gpt-6-luna" });
-    const codexCommand = [process.execPath, stub] as const;
+    const codexCommand = [missingExecutable ? join(root, "missing.exe") : process.execPath, stub] as const;
     const run = async (signal?: AbortSignal, timeoutMs?: number, home = configDir) => {
       const previous = {
         home: process.env.OPENCODEX_HOME,
@@ -134,6 +134,15 @@ describe("local Codex executor", () => {
     };
     return { run, workspace, stub, config };
   }
+
+  test("missing Codex executable reports failure and releases the workspace", async () => {
+    const { run } = fixture("", true);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const result = await run();
+      expect(result.status).toBe("failed");
+      expect(result.diagnostics.code).toBe("codex_exec_unavailable");
+    }
+  });
 
   test("the default executor refuses a different proxy home before launch", async () => {
     const { run } = fixture("process.exit(0)");
@@ -252,6 +261,55 @@ describe("local Codex executor", () => {
     }
   });
 
+  test.skipIf(process.platform === "win32")("rejects a failed spawn without a child PID as pre-launch", async () => {
+    const root = makeTempDir("ocx-codex-no-launch-");
+    await expect(runCodexProcess([join(root, "missing")], root, new AbortController().signal)).rejects.toThrow();
+  });
+
+  test.skipIf(process.platform === "win32")("returns uncertain when post-launch cleanup throws", async () => {
+    const root = makeTempDir("ocx-codex-post-launch-cleanup-");
+    const marker = join(root, "launched");
+    const signal = new AbortController().signal;
+    Object.defineProperty(signal, "removeEventListener", { value: () => { throw new Error("cleanup failed"); } });
+
+    const result = await runCodexProcess(
+      [process.execPath, "-e", `require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'started')`],
+      root,
+      signal,
+    );
+
+    expect(existsSync(marker)).toBe(true);
+    expect(result).toMatchObject({ cleanupConfirmed: false, failed: true });
+  });
+
+  test("retains the workspace lock when a launched Codex child has uncertain cleanup", async () => {
+    const workspace = makeTempDir("ocx-gpt-uncertain-cleanup-");
+    const configDir = makeTempDir("ocx-gpt-uncertain-home-");
+    const config = makeConfig(workspace);
+    const first = await runTaskDelegationCombo(
+      { task: "May have launched", workspace },
+      { config, configDir },
+      {
+        quotaDeps: { isDestinationQuotaExhausted: () => false, readQuotaSignal: () => ({ tier: "healthy" }) },
+        runGptTask: async () => ({
+          status: "failed", message: "cleanup uncertain", durationMs: 1, executionStarted: true, cleanupConfirmed: false,
+        }),
+      },
+    );
+    expect(first.diagnostics).toMatchObject({ cleanupUnconfirmed: true, doNotRetry: true });
+
+    const second = await runTaskDelegationCombo(
+      { task: "Must remain blocked", workspace },
+      { config, configDir },
+      {
+        quotaDeps: { isDestinationQuotaExhausted: () => false, readQuotaSignal: () => ({ tier: "healthy" }) },
+        runGptTask: async () => { throw new Error("unexpected executor"); },
+      },
+    );
+    expect(second.status).toBe("busy");
+    expect(second.diagnostics.code).toBe("workspace_busy");
+  });
+
   test("returns a cleanup result when a launched Codex process exceeds the output limit", async () => {
     const result = await runCodexProcess(
       [process.execPath, "-e", "process.stdout.write('x'.repeat(9 * 1024 * 1024))"],
@@ -367,16 +425,22 @@ describe("local Codex executor", () => {
     mkdirSync(workspace);
     mkdirSync(configDir);
     const config = makeConfig(workspace);
+    config.taskDelegationCombos!.default!.gptTargets.push({ provider: "openai", model: "gpt-6-luna" });
+    let gptCalls = 0;
     const result = await runTaskDelegationCombo(
       { task: "create an issue", workspace, mode: "default" },
       { config, configDir },
       {
-        runGptTask: async () => ({ status: "failed", message: "upstream turn failed", durationMs: 1, executionStarted, cleanupConfirmed: true }),
+        runGptTask: async () => {
+          gptCalls++;
+          return { status: "failed", message: "upstream turn failed", durationMs: 1, executionStarted, cleanupConfirmed: true };
+        },
         quotaDeps: { isDestinationQuotaExhausted: () => false, readQuotaSignal: () => ({ tier: "healthy" }) },
       },
     );
 
     expect(result).toMatchObject({ backend: "gpt", status: "failed", jevInvoked: false, diagnostics: { doNotRetry: true } });
+    expect(gptCalls).toBe(1);
   });
 
   const refusal = 'console.log(JSON.stringify({ type: "turn.failed", error: { message: "429" } }));';
@@ -794,6 +858,7 @@ describe("GPT quota and timeout defaults", () => {
 
   test("provider disk quota uses only current unpaused OAuth accounts", async () => {
     const config = makeConfig("C:\\workspace");
+    config.providers.anthropic = { ...config.providers.openai, adapter: "anthropic", authMode: "oauth", models: ["claude-sonnet-4"] };
     const now = Date.now();
     const quotaCache = JSON.stringify({
       version: 1,
@@ -820,6 +885,137 @@ describe("GPT quota and timeout defaults", () => {
     expect(snapshot).toEqual({
       anthropic: { usedPercent: 30, exhausted: false, source: "disk_cache" },
     });
+  });
+
+  test("keeps the short-window observation freshness separate from weekly quota", async () => {
+    const config = makeConfig("C:\\workspace");
+    const now = Date.now();
+    const snapshot = await loadExternalGptQuotaSnapshot(config, { configDir: "C:\\config", now }, {
+      fetchProxyQuotaPool: async () => null,
+      readDiskFile: path => path.endsWith("codex-quota-cache.json")
+        ? JSON.stringify({ version: 1, quotas: { __main__: {
+          updatedAt: now, shortPercent: 98, shortObservedAt: now - 7 * 60 * 60_000, weeklyPercent: 20,
+        } } })
+        : null,
+    });
+
+    expect(snapshot?.["codexAccount:__main__"]).toMatchObject({ usedPercent: 20, exhausted: false });
+  });
+
+  test("does not apply OAuth disk quota to a key-auth provider", async () => {
+    const config = makeConfig("C:\\workspace");
+    config.providers.anthropic = { ...config.providers.openai, authMode: "key", models: ["claude-sonnet-4"] };
+    const now = Date.now();
+    const snapshot = await loadExternalGptQuotaSnapshot(config, { configDir: "C:\\config", now }, {
+      fetchProxyQuotaPool: async () => null,
+      readDiskFile: path => path.endsWith("provider-account-quota-cache.json")
+        ? JSON.stringify({ version: 1, rows: { "anthropic\0oauth-account": { updatedAt: now, fiveHourPercent: 100 } } })
+        : path.endsWith("auth.json") ? JSON.stringify({ anthropic: { accounts: [{ id: "oauth-account" }] } }) : null,
+    });
+
+    expect(snapshot).toBeNull();
+  });
+
+  test("excludes plan-ineligible Codex accounts from proxy aggregate quota", async () => {
+    const config = makeConfig("C:\\workspace");
+    config.codexAccounts = [
+      { id: "included", plan: "pro", authPath: "C:\\included.json" },
+      { id: "excluded", plan: "free", authPath: "C:\\excluded.json" },
+    ] as never;
+    config.codexPool = { excludedPlans: ["free"] };
+    const root = makeTempDir("ocx-gpt-plan-excluded-");
+    const configDir = join(root, "config");
+    mkdirSync(configDir);
+    const identity = { homeId: `home_${"a".repeat(32)}`, secret: "b".repeat(64) };
+    writeFileSync(quotaPoolIdentityPath(configDir), JSON.stringify({ version: 1, ...identity }));
+    const now = Date.now();
+    const observedAt = new Date(now).toISOString();
+    const window = (usedPercent: number) => ({ id: "weekly", kind: "weekly", label: "weekly", usedPercent, exhausted: usedPercent >= 100, source: "measured", observedAt });
+    const snapshot = await loadExternalGptQuotaSnapshot(config, { configDir, now }, {
+      fetchProxyQuotaPool: async () => ({
+        schema: "ocx.quota-pool/1", generatedAt: observedAt,
+        producer: { version: "test", role: "standalone", homeId: identity.homeId },
+        providers: [{ provider: "openai", accounts: [
+          { provider: "openai", accountRef: quotaPoolAccountRef(identity, "openai", "included"), state: "exhausted", windows: [window(100)] },
+          { provider: "openai", accountRef: quotaPoolAccountRef(identity, "openai", "excluded"), state: "available", windows: [window(10)] },
+        ], pooled: { windows: [] } }],
+      }),
+      readDiskFile: () => null,
+    });
+
+    expect(snapshot?.openai).toMatchObject({ exhausted: true });
+    expect(snapshot?.["codexAccount:excluded"]).toMatchObject({ usedPercent: 10, exhausted: false });
+  });
+
+  test("preserves proxy exhaustion when OpenAI account windows are omitted", async () => {
+    const now = Date.now();
+    const snapshot = await loadExternalGptQuotaSnapshot(makeConfig("C:\\workspace"), { configDir: "C:\\config", now }, {
+      fetchProxyQuotaPool: async () => JSON.parse(JSON.stringify({
+        schema: "ocx.quota-pool/1", generatedAt: new Date(now).toISOString(),
+        producer: { version: "test", role: "standalone", homeId: "home_" + "a".repeat(32) },
+        providers: [{ provider: "openai", accounts: [{ provider: "openai", accountRef: "old", state: "exhausted" }], pooled: { windows: [] } }],
+      })),
+      readDiskFile: () => null,
+    });
+    expect(snapshot?.openai).toMatchObject({ exhausted: true, source: "proxy_api" });
+  });
+
+  test("ignores stale OpenAI exhaustion when a newer disk quota is available", async () => {
+    const config = makeConfig("C:\\workspace");
+    const now = Date.now();
+    const snapshot = await loadExternalGptQuotaSnapshot(config, { configDir: "C:\\config", now }, {
+      fetchProxyQuotaPool: async () => ({
+        schema: "ocx.quota-pool/1", generatedAt: new Date(now).toISOString(),
+        producer: { version: "test", role: "standalone", homeId: "home_" + "a".repeat(32) },
+        providers: [{ provider: "openai", accounts: [{ provider: "openai", accountRef: "old", state: "exhausted", windows: [
+          { id: "weekly", kind: "weekly", label: "weekly", usedPercent: 100, exhausted: true, source: "measured", observedAt: new Date(now - 7 * 60 * 60_000).toISOString() },
+        ] }], pooled: { windows: [] } }],
+      }),
+      readDiskFile: path => path.endsWith("codex-quota-cache.json")
+        ? JSON.stringify({ version: 1, quotas: { __main__: { updatedAt: now, weeklyPercent: 20 } } }) : null,
+    });
+    expect(snapshot?.openai).toMatchObject({ usedPercent: 20, exhausted: false, source: "disk_cache" });
+  });
+
+  test("ignores stale exhausted account state and falls back to fresh disk quota", async () => {
+    const config = makeConfig("C:\\workspace");
+    config.providers.anthropic = { ...config.providers.openai, authMode: "oauth", models: ["claude-sonnet-4"] };
+    const now = Date.now();
+    const snapshot = await loadExternalGptQuotaSnapshot(config, { configDir: "C:\\config", now }, {
+      fetchProxyQuotaPool: async () => ({
+        schema: "ocx.quota-pool/1", generatedAt: new Date(now).toISOString(),
+        producer: { version: "test", role: "standalone", homeId: `home_${"a".repeat(32)}` },
+        providers: [{ provider: "anthropic", accounts: [{ provider: "anthropic", accountRef: "stale", state: "exhausted", windows: [
+          { id: "5h", kind: "burst_5h", label: "5-hour", usedPercent: 100, exhausted: true, source: "measured", observedAt: new Date(now - 7 * 60 * 60_000).toISOString() },
+        ] }], pooled: { windows: [] } }],
+      }),
+      readDiskFile: path => path.endsWith("provider-account-quota-cache.json")
+        ? JSON.stringify({ version: 1, rows: { "anthropic\0live": { updatedAt: now, fiveHourPercent: 20 } } })
+        : path.endsWith("auth.json") ? JSON.stringify({ anthropic: { accounts: [{ id: "live" }] } }) : null,
+    });
+
+    expect(snapshot?.anthropic).toMatchObject({ usedPercent: 20, exhausted: false, source: "disk_cache" });
+  });
+
+  test("normalizes seconds-based provider reset timestamps before comparing them", async () => {
+    const config = makeConfig("C:\\workspace");
+    config.providers.anthropic = { ...config.providers.openai, authMode: "oauth", models: ["claude-sonnet-4"] };
+    const now = Date.now();
+    const snapshot = await loadExternalGptQuotaSnapshot(config, { configDir: "C:\\config", now }, {
+      fetchProxyQuotaPool: async () => null,
+      readDiskFile: path => path.endsWith("provider-account-quota-cache.json")
+        ? JSON.stringify({ version: 1, rows: { "anthropic\0live": {
+          updatedAt: now, fiveHourPercent: 100, fiveHourResetAt: Math.floor((now + 3_600_000) / 1000),
+        } } })
+        : path.endsWith("auth.json") ? JSON.stringify({ anthropic: { accounts: [{ id: "live" }] } }) : null,
+    });
+    const evaluation = evaluateGptTargetQuota(config, { provider: "anthropic", model: "claude-sonnet-4" }, now, undefined, {
+      isDestinationQuotaExhausted: () => false,
+      readQuotaSignal: () => ({ tier: "unknown" }),
+      externalSnapshot: snapshot ?? undefined,
+    });
+
+    expect(evaluation).toMatchObject({ available: false, reason: "quota_exhausted", usedPercent: 100 });
   });
 
   test("keeps the main-policy quota for a fixed main-account namespace", async () => {
@@ -1042,8 +1238,34 @@ describe("GPT quota and timeout defaults", () => {
     expect(evaluation).toMatchObject({ available: true, reason: "ok" });
   });
 
+  test("isolates Opus quota from Sonnet and ignores stored OAuth rows for an API key", async () => {
+    const config = makeConfig("C:\\workspace");
+    config.providers.anthropic = { ...config.providers.openai, authMode: "key", models: ["claude-opus-4", "claude-sonnet-4"] };
+    const now = Date.now();
+    const observedAt = new Date(now).toISOString();
+    const general = { id: "weekly", kind: "weekly", label: "weekly", usedPercent: 20, source: "measured", observedAt } as const;
+    const snapshot = await loadExternalGptQuotaSnapshot(config, { now }, {
+      fetchProxyQuotaPool: async () => ({
+        schema: "ocx.quota-pool/1", generatedAt: observedAt,
+        producer: { version: "test", role: "standalone", homeId: `home_${"a".repeat(32)}` },
+        providers: [{
+          provider: "anthropic",
+          accounts: [{ provider: "anthropic", accountRef: "unused", state: "exhausted", windows: [] }],
+          pooled: { windows: [general, { ...general, id: "family:opus", scopeModel: "family:opus", usedPercent: 100, exhausted: true }] },
+        }],
+      }),
+      readDiskFile: () => null,
+    });
+    const check = (model: string) => evaluateGptTargetQuota(config, { provider: "anthropic", model }, now, undefined, {
+      externalSnapshot: snapshot ?? undefined, isDestinationQuotaExhausted: () => false, readQuotaSignal: () => ({ tier: "unknown" }),
+    });
+    expect(check("claude-sonnet-4")).toMatchObject({ available: true, usedPercent: 20 });
+    expect(check("claude-opus-4").available).toBe(false);
+  });
+
   test("falls back to complete disk quota when proxy account coverage is incomplete", async () => {
     const config = makeConfig("C:\\workspace");
+    config.providers.anthropic = { ...config.providers.openai, adapter: "anthropic", authMode: "oauth", models: ["claude-sonnet-4"] };
     const now = Date.now();
     const snapshot = await loadExternalGptQuotaSnapshot(
       config,

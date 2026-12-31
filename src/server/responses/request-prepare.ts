@@ -261,6 +261,7 @@ export async function prepareResponsesRequest(
     options.compactionRoutingOverride = applyCompactionRoutingOverride(body, req.headers, config, {
       endpoint: "responses",
       transport: options.inboundTransport,
+      autoCompactionHttpTurn: options.agyAcpAutoCompactionHttpTurn,
       ownerPrincipal: options.replayPrincipal
         ? options.replayPrincipal.clientPrincipalId ?? "anonymous"
         : resolveContextPrincipal(req, config, options.admission) ?? "anonymous",
@@ -395,7 +396,8 @@ export async function prepareResponsesRequest(
       throw error;
     }
   }
-  const comboId = !concreteSelection ? comboIdFromRawBody(body, config) : null;
+  const skipCombo = concreteSelection || options.compactionRoutingOverride?.autoGptFallback;
+  const comboId = skipCombo ? null : comboIdFromRawBody(body, config);
   // A decision model may be a plain model or a non-JEV combo. A JEV combo here would recurse
   // into another decision, so the call is refused and the parent decision fails open.
   if (options.internalDecisionCall && comboId && config.combos?.[comboId]?.strategy === "jev") {
@@ -900,7 +902,7 @@ export async function prepareResponsesRequest(
     // later fallback/recovery re-routes keep the ordinary reservation.
     const routeInbound = (modelId: string) => {
       const resolved = routeBoundComboChildModel(config, modelId, options.comboExpectedCodexAccount)
-        ?? (concreteSelection ? routeConcreteModel(config, modelId) : parsed._compactionRequest === true
+        ?? (skipCombo ? routeConcreteModel(config, modelId) : parsed._compactionRequest === true
           ? routeCompactionModel(config, modelId, routeEvidence(options, parsed)) : routeSelector(modelId));
       // A Pool 2 selector may leave Pool 2 only through an operator-configured cross-provider
       // blocked-model redirect, which the router marks as a credential-domain rewrite. Any other
@@ -1654,11 +1656,11 @@ export async function prepareResponsesRequest(
       : continuationWire === undefined || PROVIDER_OWNED_CONTINUATION_WIRES.has(continuationWire);
     if (!upstreamOwnsOmittedHistory) {
       markLinkTurnMissing(logCtx);
-      return markProxyError(formatErrorResponse(
+      return retainReplayRefusal(markProxyError(formatErrorResponse(
         400,
         "previous_response_not_found",
         "Continuation state is unavailable or corrupt; resend the full conversation without previous_response_id.",
-      ));
+      )));
     }
   }
 

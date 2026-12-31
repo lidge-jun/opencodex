@@ -74,17 +74,16 @@ export async function agySubagentDelegationGuidance(
   config: Pick<OcxConfig, "agyDelegation" | "taskDelegationCombos">,
 ): Promise<string | null> {
   if (config.agyDelegation?.enabled !== true) return null;
-  const { collabSurface } = await import("../server/responses/collaboration");
   const declared = new Set(parsed.context.tools?.map(tool => tool.name));
   const combo = declared.has("delegate_task_combo");
   const direct = declared.has("delegate_antigravity_task");
   const implicit = !direct && !combo;
-  if (implicit && collabSurface(parsed) === null) return null;
+  if (implicit) return null;
   const tools = [];
-  if (combo || (implicit && Object.keys(config.taskDelegationCombos ?? {}).length)) {
+  if (combo) {
     tools.push("`delegate_task_combo` (GPT-first with JEV fallback to `agy-acp`)");
   }
-  if (direct || implicit) tools.push("`delegate_antigravity_task`");
+  if (direct) tools.push("`delegate_antigravity_task`");
   const toolsText = tools.join(" or ");
   const text =
     `Antigravity whole-task subagent delegation is enabled. For independent tasks in authorized workspaces, `

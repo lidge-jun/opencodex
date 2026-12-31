@@ -90,6 +90,10 @@ export function decisionModelProviderPatchError(config: OcxConfig, name: string,
     const slash = selector.indexOf("/");
     const prefix = slash > 0 ? selector.slice(0, slash).toLowerCase() : "";
     const explicit = !!prefix && (prefix === name.toLowerCase() || prefix === config.providers[name]?.alias?.toLowerCase());
+    try {
+      const route = previewRouteModel(config, selector);
+      if (route.routeKind === "explicit-account" && route.providerName !== name) continue;
+    } catch { /* Keep qualified dependencies that cannot currently be routed. */ }
     // Unrelated unusable routes remain runtime fail-open cases. A qualified dependency
     // still counts when the old row is disabled and preview cannot resolve it.
     if (!explicit) {

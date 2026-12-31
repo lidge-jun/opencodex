@@ -1,0 +1,156 @@
+import { describe, expect, test } from "bun:test";
+import { buildStructuredAgyHandoffPrompt, classifyAgyLaneContinuation } from "../../src/task-delegation-combo/combo-agy-handoff";
+
+function extractInstructions(instructions: string): string | undefined {
+  return buildStructuredAgyHandoffPrompt({ instructions, input: [{ role: "user", content: "task" }] }, "active_agy_followup").contextSummary;
+}
+
+describe("AGY handoff envelope parsing", () => {
+  const activeSession = { delegationSessionId: "s1", ownerPrincipal: "owner", workspacePath: "repo", lastResponseId: "resp_1" };
+
+  test("retained follow-ups do not revive an old instruction when the current user item is metadata", () => {
+    const body = { previous_response_id: "resp_1", input: [
+      { role: "user", content: "Earlier instruction that must not be sent again" },
+      { role: "assistant", content: "Completed the earlier instruction" },
+      { role: "user", content: "<environment_context><cwd>repo</cwd></environment_context>" },
+    ] };
+
+    expect(classifyAgyLaneContinuation(body, new Headers(), activeSession)).toBe("same_task_followup");
+    expect(buildStructuredAgyHandoffPrompt(body, "active_agy_followup").task).toBe("Continue the current task.");
+  });
+
+  test("stale response and AGY assistant ids take precedence over prose task markers", () => {
+    expect(classifyAgyLaneContinuation({
+      previous_response_id: "resp_old",
+      input: [{ role: "user", content: "new task: please do this" }],
+    }, new Headers(), activeSession)).toBe("stale_continuation");
+    expect(classifyAgyLaneContinuation({
+      input: [
+        { role: "assistant", id: "msg_resp_agy_old" },
+        { role: "user", content: "new task: please do this" },
+      ],
+    }, new Headers(), activeSession)).toBe("stale_continuation");
+    expect(classifyAgyLaneContinuation({
+      previous_response_id: "resp_old",
+      metadata: { task_boundary: "new" },
+      input: [{ role: "user", content: "new task: please do this" }],
+    }, new Headers(), activeSession)).toBe("new_task");
+  });
+
+  test("skips empty current-user metadata within a turn without reviving prior-turn tasks", () => {
+    const sameTurn = {
+      previous_response_id: "resp_1",
+      input: [
+        { role: "user", content: "new task: do this" },
+        { role: "assistant", phase: "commentary", content: "Checking now" },
+        { role: "user", content: "<user_instructions>metadata only</user_instructions>" },
+        { role: "user", content: "  \n  " },
+      ],
+    };
+    expect(classifyAgyLaneContinuation(sameTurn, new Headers(), activeSession)).toBe("new_task");
+
+    const priorTurnOnly = {
+      previous_response_id: "resp_1",
+      input: [
+        { role: "user", content: "new task: prior work" },
+        { role: "assistant", content: "Finished that task" },
+        { role: "user", content: "<environment_context><cwd>repo</cwd></environment_context>" },
+      ],
+    };
+    expect(classifyAgyLaneContinuation(priorTurnOnly, new Headers(), activeSession)).toBe("same_task_followup");
+  });
+
+  test("keeps both user instructions across an in-progress assistant message", () => {
+    const handoff = buildStructuredAgyHandoffPrompt({ input: [
+      { role: "user", content: "Fix the parser bug" },
+      { role: "assistant", status: "in_progress", content: "I have started inspecting the parser." },
+      { role: "user", content: "Also add a regression test" },
+    ] }, "new_task_entry");
+    expect(handoff.task).toBe("Fix the parser bug\nAlso add a regression test");
+    expect(handoff.contextSummary).toContain("Partial assistant output");
+    expect(handoff.contextSummary).toContain("I have started inspecting the parser.");
+  });
+
+  test("keeps a completed-answer boundary and does not label it partial output", () => {
+    const handoff = buildStructuredAgyHandoffPrompt({ input: [
+      { role: "user", content: "Fix the parser bug" },
+      { role: "assistant", status: "completed", content: "The parser bug is fixed." },
+      { role: "user", content: "Add a regression test" },
+    ] }, "new_task_entry");
+    expect(handoff.task).toBe("Add a regression test");
+    expect(handoff.contextSummary).toBeUndefined();
+  });
+
+  test.each(["Go ahead.", "Sure.", "Make that change."])("keeps the approved request and proposal for a referential confirmation: %s", approval => {
+    const handoff = buildStructuredAgyHandoffPrompt({ input: [
+      { role: "user", content: "Rename src/parser.ts to src/reader.ts and update imports." },
+      { role: "assistant", status: "completed", content: "Shall I make that change?" },
+      { role: "user", content: approval },
+    ] }, "new_task_entry");
+    expect(handoff.task).toBe(approval);
+    expect(handoff.contextSummary).toContain("Rename src/parser.ts to src/reader.ts and update imports.");
+    expect(handoff.contextSummary).toContain("Shall I make that change?");
+  });
+
+  test("does not carry prior context across an explicit new-task boundary", () => {
+    const handoff = buildStructuredAgyHandoffPrompt({ input: [
+      { role: "user", content: "Prior task" },
+      { role: "assistant", status: "completed", content: "Prior proposal" },
+      { role: "user", content: "New task: inspect src/reader.ts" },
+    ] }, "new_task_entry");
+    expect(handoff.contextSummary).toBeUndefined();
+  });
+
+  test("does not report an in-progress message as completed work after a tool boundary", () => {
+    const handoff = buildStructuredAgyHandoffPrompt({ input: [
+      { role: "assistant", status: "completed", content: "Earlier completed work." },
+      { role: "user", content: "Update the parser" },
+      { role: "assistant", status: "in_progress", content: "Partial parser update." },
+      { type: "function_call", call_id: "c1", name: "write_file", arguments: "{}" },
+      { type: "function_call_output", call_id: "c1", status: "completed", output: "Updated parser." },
+    ] }, "post_tool_boundary");
+    expect(handoff.parts?.lastCompletedWork).toBe("Earlier completed work.");
+    expect(handoff.contextSummary).toContain("Partial assistant output");
+    expect(handoff.contextSummary).toContain("Partial parser update.");
+  });
+
+  test("refuses a many-item handoff batch that cannot fit completely", () => {
+    const call = { type: "function_call", call_id: "c0", name: "write_file", arguments: {} };
+    const result = { type: "function_call_output", call_id: "c0", status: "completed", output: "ok" };
+    const pairs = Array.from({ length: 4 }, (_, index) => {
+      const callId = `c${index}`;
+      return [
+        { ...call, call_id: callId, arguments: { note: "n".repeat(100) } },
+        { ...result, call_id: callId, output: "o".repeat(250) },
+      ];
+    });
+    const input = [...pairs.map(pair => pair[0]), ...pairs.map(pair => pair[1])];
+    expect(buildStructuredAgyHandoffPrompt({ input }, "post_tool_boundary").parts).toBeUndefined();
+  });
+
+  test("removes supported envelopes case-insensitively, including attributes", () => {
+    const tags = [
+      "environment_context", "skills_instructions", "plugins_instructions", "apps_instructions",
+      "permissions instructions", "memory_instructions", "system-reminder", "codex_internal_context",
+      "recommended_plugins", "app-context", "collaboration_mode", "model_switch", "multi_agent_mode",
+    ];
+    for (const tag of tags) {
+      expect(extractInstructions(`before <${tag.toUpperCase()} source="test">hidden</${tag.toUpperCase()}> after`))
+        .toBe("Task constraints:\nbefore   after");
+    }
+  });
+
+  test("preserves unmatched and malformed tags while removing the first matching close", () => {
+    expect(extractInstructions("keep <environment_context>open <skills_instructions>secret</skills_instructions> tail"))
+      .toBe("Task constraints:\nkeep <environment_context>open   tail");
+    expect(extractInstructions("a <environment_context bad<environment_context>hidden</environment_context> z"))
+      .toBe("Task constraints:\na <environment_context bad  z");
+    expect(extractInstructions("x <environment_context>one <environment_context>two</environment_context> three</environment_context> y"))
+      .toBe("Task constraints:\nx   three</environment_context> y");
+  });
+
+  test("handles many unmatched open tags without repeated suffix scans", () => {
+    const input = `${"<environment_context>".repeat(10_000)}tail`;
+    expect(extractInstructions(input)).toBe(`Task constraints:\n${input}`);
+  });
+});

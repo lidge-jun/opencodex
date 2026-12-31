@@ -42,7 +42,7 @@ In a Codex chat, ask Codex to delegate a bounded task:
 
 > "Use `delegate_antigravity_task` in `/path/to/your/worktree` to fix the parser bug and run its unit tests, then review the changed files and test evidence."
 
-Codex invokes `delegate_antigravity_task` with `{ task, workspace, constraints?, acceptanceCriteria?, model?, reasoningEffort?, timeoutMs?, mode? }`. OpenCodex validates the request, launches `agy acp --sandbox` in that canonical workspace, and returns:
+Codex invokes `delegate_antigravity_task` with `{ task, workspace, sessionId?, closeSession?, constraints?, acceptanceCriteria?, model?, reasoningEffort?, timeoutMs?, mode? }`. Pass a returned `sessionId` to continue that delegation session. Set `closeSession: true` to request closure after the turn, unless another turn is active. OpenCodex validates the request, launches `agy acp --sandbox` in that canonical workspace, and returns:
 
 - `status`: `completed`, `partial`, `failed`, `cancelled`, `timed_out`, `permission_refused`, `unavailable`, `login_required`, `quota_exhausted`, `invalid_request`, or `busy`
 - `changedFiles` and `observed`: workspace-relative changes captured from pre/post git `HEAD`, staged index blobs, and worktree file SHA-256 digests (`attribution: "workspace_delta_not_process_isolated"`, `verificationExecutedByOpenCodex: false`)

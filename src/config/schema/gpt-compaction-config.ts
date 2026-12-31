@@ -71,6 +71,19 @@ function resolvedComboTargetModel(rawConfig: Record<string, unknown>, providers:
   return native ?? model;
 }
 
+function isAgyComboTarget(rawConfig: Record<string, unknown>, providers: Record<string, unknown>, target: Record<string, unknown>): boolean {
+  if (typeof target.provider !== "string") return false;
+  if (isAgyProvider(providers, target.provider)) return true;
+  if (typeof target.model !== "string") return false;
+  let providerName: string | undefined;
+  try { providerName = resolveProviderSelectorName(providers as Record<string, OcxProviderConfig>, target.provider.trim()); }
+  catch { return false; }
+  const provider = providerName ? providers[providerName] : undefined;
+  const nativeModel = resolvedComboTargetModel(rawConfig, providers, target);
+  return isRecord(provider) && nativeModel !== undefined && isRecord(provider.modelAdapters)
+    && provider.modelAdapters[nativeModel] === "agy-acp";
+}
+
 function hasExactBareProviderModel(rawConfig: Record<string, unknown>, selector: string): boolean {
   if (!selector || selector.includes("/")) return false;
   const providers = isRecord(rawConfig.providers) ? rawConfig.providers : {};
@@ -108,8 +121,7 @@ export function gptCompactionRoutingConfigError(rawConfig: unknown): string | nu
   if (!isRecord(combo) || !Array.isArray(combo.targets)) return null;
 
   const triggersAuto = Array.isArray(compaction.triggers) && compaction.triggers.includes("auto");
-  const hasAgy = combo.targets.some(target =>
-    isRecord(target) && typeof target.provider === "string" && isAgyProvider(providers, target.provider));
+  const hasAgy = combo.targets.some(target => isRecord(target) && isAgyComboTarget(rawConfig, providers, target));
   if (triggersAuto && hasAgy) {
     return "compactionRouting.model: automatic compaction combo cannot include Antigravity (agy-acp) targets";
   }
@@ -119,7 +131,7 @@ export function gptCompactionRoutingConfigError(rawConfig: unknown): string | nu
       !isRecord(target)
       || typeof target.provider !== "string"
       || typeof target.model !== "string"
-      || isAgyProvider(providers, target.provider)
+      || isAgyComboTarget(rawConfig, providers, target)
       || !isGptModel(resolvedComboTargetModel(rawConfig, providers, target) ?? target.model));
     if (combo.targets.length === 0 || hasNonGpt) {
       return "compactionRouting.model: bare combo ID target must contain only GPT-family targets";

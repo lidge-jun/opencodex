@@ -9,7 +9,7 @@ import { configSchema } from "../../src/config/schema/config-schema";
 import { warnAndBackupInvalidConfig } from "../../src/config/salvage";
 import { installIsolatedCodexHome } from "../helpers/isolated-codex-home";
 import { removeTreeAfterBackgroundWork } from "../helpers/remove-tree";
-import { AGY_ACP_PROVIDER_ID, agyAcpConfigIssues, selectorCandidateProviders } from "../../src/config/schema/agy-acp-references";
+import { AGY_ACP_PROVIDER_ID, agyAcpConfigIssues, localAcpComboIssues, selectorCandidateProviders } from "../../src/config/schema/agy-acp-references";
 import { localAcpProvidersUnattendedTargetIssues, vibeAcpConfigIssues } from "../../src/config/schema/vibe-acp-references";
 import { deriveKeyLoginMap } from "../../src/providers/derive";
 import { validateApiKey } from "../../src/oauth/key-providers";
@@ -36,6 +36,22 @@ function config(extra: Record<string, unknown> = {}, providers: Record<string, u
 const messages = (result: ReturnType<typeof validateConfigCandidate>) => (result.ok ? "" : result.error);
 
 describe("antigravity-acp configuration", () => {
+  test("configured provider names take precedence over colliding ACP aliases", () => {
+    const candidate = config({
+      memoryModels: { extract: { model: "remote-model" } },
+      combos: { judge: { strategy: "jev", decisionModel: "remote/remote-model", targets: [{ provider: "remote", model: "remote-model" }] } },
+    }, {
+      remote: { adapter: "openai-responses", baseUrl: "https://example.invalid/v1", models: ["remote-model"] },
+      "antigravity-acp": { ...acp, alias: "remote" },
+    });
+    expect([...selectorCandidateProviders(candidate, "remote/remote-model")]).toEqual(["remote"]);
+    expect(agyAcpConfigIssues(candidate)).toEqual([]);
+    expect(validateConfigCandidate(candidate).ok).toBe(true);
+    expect(previewRouteModel(candidate, "remote/remote-model").providerName).toBe("remote");
+    expect(previewRouteModel(candidate, "remote-model").providerName).toBe("remote");
+    expect(agyAcpConfigIssues({ ...candidate, combos: { judge: { strategy: "jev", decisionModel: "remote-model" } } })).toEqual([]);
+    expect(localAcpComboIssues(candidate, new Set(["antigravity-acp"]), "ACP")).toEqual([]);
+  });
   test("schema diagnostics redact credential-shaped model alias keys", () => {
     const aliasKey = "sk-proj-" + "x".repeat(44);
     const error = messages(validateConfigCandidate(config({}, {
@@ -585,4 +601,15 @@ test("policy selectors use candidates instead of the default provider", () => {
   for (const selector of ["policy/route", "route-alias"]) {
     expect([...selectorCandidateProviders({ routingProfiles, defaultProvider: "google" }, selector)]).toEqual(["antigravity-acp"]);
   }
+});
+
+test("local ACP combo target restrictions resolve provider aliases", () => {
+  const config = {
+    providers: { agy: { adapter: "agy-acp", alias: "ACP" } },
+    routingProfiles: { routed: { alias: "route-alias", candidates: [{ provider: "ACP" }] } },
+    combos: { restricted: { decisionModel: "route-alias", targets: [{ provider: "ACP", model: "gemini-3.8-flash" }] } },
+  };
+  expect(agyAcpConfigIssues(config).some(issue => issue.path.join(".") === "combos.restricted.decisionModel")).toBe(true);
+  expect(localAcpComboIssues(config, new Set(["agy"]), "ACP").some(issue =>
+    issue.path.join(".") === "combos.restricted.targets.0.provider")).toBe(true);
 });

@@ -165,7 +165,7 @@ export function createJevSubscriptionGate(input: {
     if (!comboStillHasTarget(input.liveConfig, input.comboId, target)) return unavailable();
     let live: RouteResult;
     try { live = routeAdmittedComboTarget(input.liveConfig, input.admittedBindings, target); } catch { return unavailable(); }
-    if (live.provider.adapter !== "agy-acp" || live.providerName !== route.providerName || live.modelId !== route.modelId) return unavailable();
+    if (live.staticPolicy.model.adapter !== "agy-acp" || live.providerName !== route.providerName || live.modelId !== route.modelId) return unavailable();
     return sendRefusal(target, live, check.requestedModel, unavailable) ?? sendConsentRefusal(target, route, live);
   };
   return {

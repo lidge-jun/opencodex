@@ -19,7 +19,7 @@ import { effectiveProviderAlias } from "../../providers/default-aliases";
 import { OPENAI_CODEX_PROVIDER_ID } from "../../providers/openai-tiers-destination";
 import { NATIVE_GPT6_LUNA_MODEL } from "../../codex/catalog/native-models";
 import { resolveComboId } from "../../combos/identifiers";
-import { comboDestinationQuotaExhausted, resolvedComboDestination, routeCompactionModel, routeConcreteModel, type RouteResult } from "../../router";
+import { comboDestinationQuotaExhausted, resolvedComboDestination, routeComboTargetModel, routeCompactionModel, routeConcreteModel, type RouteResult } from "../../router";
 import { markProxyError } from "../../lib/client-error-body";
 import { carryReplayRefusal, isReplayRefusalResponse, markResponseNonReplayable, trackDeferredReplayRefusal } from "../../lib/upstream-retry";
 import { readBoundedResponseBytes } from "../../lib/bounded-body";
@@ -68,8 +68,7 @@ export function comboAgyCompactionPolicy(
 ) {
   const autoCompactionExcludesAgy = Boolean(override?.excludeAgyTargets || isAutoCompactionTurn(signals));
   const agyEligibleForTurn = (target: Pick<OcxComboTarget, "provider" | "model">): boolean => {
-    const destination = resolvedComboDestination(config, target);
-    return !(autoCompactionExcludesAgy && isAgyProviderTarget(config, destination.provider));
+    return !(autoCompactionExcludesAgy && isAgyComboTarget(config, target));
   };
   return { autoCompactionExcludesAgy, agyEligibleForTurn };
 }
@@ -78,6 +77,24 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value)
     ? value as Record<string, unknown>
     : undefined;
+}
+
+function isAgyComboTarget(config: OcxConfig, target: Pick<OcxComboTarget, "provider" | "model">): boolean {
+  try {
+    const route = routeComboTargetModel(config, target);
+    return isAgyProviderTarget(config, route.providerName)
+      || route.staticPolicy.model.adapter === "agy-acp"
+      || route.provider.modelAdapters?.[route.modelId] === "agy-acp";
+  } catch {
+    return isAgyProviderTarget(config, resolvedComboDestination(config, target).provider);
+  }
+}
+
+function isAgyDirectRoute(config: OcxConfig, route: RouteResult): boolean {
+  return isAgyProviderTarget(config, route.providerName)
+    || route.staticPolicy.model.adapter === "agy-acp"
+    || route.provider.adapter === "agy-acp"
+    || route.provider.modelAdapters?.[route.modelId] === "agy-acp";
 }
 
 /** True when a model selector (with optional provider prefix or synthetic row suffix) belongs to the GPT family. */
@@ -133,24 +150,19 @@ export function resolveCompactionComboId(
 }
 
 function resolveExactBareModelRoute(config: OcxConfig, selector: string): RouteResult | undefined {
-  if (!selector || selector.includes("/") || resolveComboId(config, selector)) return undefined;
+  if (!selector || selector.includes("/")) return undefined;
+  const comboId = resolveComboId(config, selector);
+  if (comboId && config.combos?.[comboId]?.alias?.trim() === selector) return undefined;
   try {
     const route = routeConcreteModel(config, selector);
     if (route.routeReason === "configured-default-model" || route.routeReason === "configured-model-list") return route;
   } catch {
     // Keep the conservative candidate check for selectors without an exact route.
   }
+  const custom = config.customModels?.find(row => row.modelId === selector
+    && Object.hasOwn(config.providers, row.provider) && !config.providers[row.provider]?.disabled);
+  if (custom) return routeConcreteModel(config, qualifyProviderModel(custom.provider, selector));
   return undefined;
-}
-
-function selectorResolvesToAgy(config: OcxConfig, selector: string): boolean {
-  if (!selector || resolveCompactionComboId(config, selector)) return selectorTargetsAgy(config, selector);
-  try {
-    const route = routeCompactionModel(config, selector);
-    return isAgyProviderTarget(config, route.providerName) || route.provider.adapter === "agy-acp";
-  } catch {
-    return selectorTargetsAgy(config, selector);
-  }
 }
 
 export interface CompactionComboAnalysis {
@@ -179,7 +191,7 @@ export function analyzeCompactionCombo(
   for (const target of combo.targets) {
     if (!target || typeof target.provider !== "string" || typeof target.model !== "string") continue;
     const destination = resolvedComboDestination(config, target);
-    if (isAgyProviderTarget(config, destination.provider)) {
+    if (isAgyComboTarget(config, target)) {
       agyTargets.push(target);
     } else if (isGptFamilyModelId(destination.model)) {
       gptTargets.push(target);
@@ -205,10 +217,12 @@ export function selectorTargetsAgy(config: OcxConfig, selector: string): boolean
   if (comboId) {
     return analyzeCompactionCombo(config, comboId).hasAgy;
   }
-  const exactRoute = resolveExactBareModelRoute(config, trimmed);
-  if (exactRoute) {
-    return isAgyProviderTarget(config, exactRoute.providerName)
-      || exactRoute.provider.adapter === "agy-acp";
+  try {
+    return isAgyDirectRoute(config, routeCompactionModel(config, trimmed));
+  } catch {
+    // Unresolved selectors still need the conservative provider check.
+    const exactRoute = resolveExactBareModelRoute(config, trimmed);
+    if (exactRoute) return isAgyDirectRoute(config, exactRoute);
   }
   const candidates = selectorCandidateProviders(config, trimmed);
   for (const name of candidates) {
@@ -247,7 +261,7 @@ export function isAutoCompactionGpt6LunaAvailable(
   // actually lands. The dedicated Luna fallback is only available when routing
   // still resolves to the canonical OpenAI destination.
   try {
-    const resolved = routeCompactionModel(config, AUTO_COMPACTION_GPT6_LUNA_MODEL);
+    const resolved = routeConcreteModel(config, AUTO_COMPACTION_GPT6_LUNA_MODEL);
     if (!isAutoCompactionLunaRoute(resolved)
       || resolved.provider.modelAdapters?.[NATIVE_GPT6_LUNA_MODEL] === "agy-acp") {
       return {
@@ -303,6 +317,7 @@ export interface CompactionRoutingPlanOptions {
   endpoint?: "responses" | "compact";
   transport?: "websocket";
   ownerPrincipal?: string;
+  autoCompactionHttpTurn?: boolean;
   now?: number;
   quotaDeps?: AutoCompactionLunaQuotaDeps;
 }
@@ -333,6 +348,7 @@ export function extractCompactionTrigger(
 ): "manual" | "auto" | null {
   const raw = asRecord(body);
   if (!raw) return null;
+  if (options.autoCompactionHttpTurn && options.transport !== "websocket") return "auto";
   const remoteTrigger = hasRemoteCompactionTrigger(raw);
   const localCheckpoint = options.endpoint !== "compact" && !remoteTrigger
     && config.codexClientCompaction === true && isLocalCompactionCheckpoint(raw.input);
@@ -397,25 +413,27 @@ export function resolveCompactionRoutingPlan(
   const sourceCombo = recallComboForLane(config, lane, baseSource);
   const override = config.compactionRouting;
   const rawConfiguredModel = typeof override?.model === "string" ? override.model.trim() : "";
-  const exactRoute = resolveExactBareModelRoute(config, rawConfiguredModel);
-  const configuredModel = exactRoute ? qualifyProviderModel(exactRoute.providerName, exactRoute.modelId) : rawConfiguredModel;
+
   const effortValid = override?.reasoningEffort === undefined
     || (typeof override.reasoningEffort === "string" && isDeclaredReasoningEffort(override.reasoningEffort));
   const triggers = override ? configuredTriggers(override.triggers) : null;
   const overrideMatches = Boolean(
-    configuredModel
+    rawConfiguredModel
     && effortValid
     && triggers
     && triggers.includes(trigger)
     && sourceMatchesAllowlist(config, sourceModel, override?.sourceModels),
   );
 
+  const exactRoute = overrideMatches ? resolveExactBareModelRoute(config, rawConfiguredModel) : undefined;
+  const configuredModel = exactRoute ? qualifyProviderModel(exactRoute.providerName, exactRoute.modelId) : rawConfiguredModel;
+
   const effectiveSelector = sourceCombo ? `combo/${sourceCombo}` : baseSource;
   const agyInvolved = trigger === "auto"
     && (
-      selectorResolvesToAgy(config, effectiveSelector)
+      selectorTargetsAgy(config, effectiveSelector)
       || isLaneSwitchedToAgy(lane, options.ownerPrincipal, options.now)
-      || (overrideMatches && selectorResolvesToAgy(config, configuredModel))
+      || (overrideMatches && selectorTargetsAgy(config, configuredModel))
     );
 
   // AGY-targeted automatic compaction is locked strictly to `openai/gpt-6-luna`.

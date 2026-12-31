@@ -4,6 +4,7 @@ import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
+import { finished } from "node:stream/promises";
 import type { AgyAcpChild, AgyAcpSpawn, TurnWorkspace } from "../../src/adapters/agy-acp/process";
 import { resetOptionalShutdownHooksForTests, runOptionalShutdownHooks } from "../../src/lib/optional-shutdown-hooks";
 import { applyRecursiveDelegationMarkerEnv, classifyAgyGuardError, createAgyDelegationGuards } from "../../src/task-delegation-combo/agy-guards";
@@ -19,6 +20,127 @@ test("preflight failure uses the pool clock", async () => {
   });
   expect(result.diagnostics.code).toBe("delegation_disabled");
   expect(result.durationMs).toBe(1);
+});
+
+test("flushes the final buffered text before the completed event", async () => {
+  const root = createTestRoot("ocx-agy-completion-flush-");
+  const workspace = join(root, "workspace"), configDir = join(root, "config");
+  mkdirSync(workspace); mkdirSync(configDir);
+  const child = new FakeAgyChild(), controller = new AbortController(); let buffer = "", cancels = 0;
+  child.stdin.setEncoding("utf8");
+  child.stdin.on("data", chunk => {
+    buffer += chunk;
+    let nl: number;
+    while ((nl = buffer.indexOf("\n")) >= 0) {
+      const frame = JSON.parse(buffer.slice(0, nl)) as { id: unknown; method?: string }; buffer = buffer.slice(nl + 1);
+      if (frame.method === "initialize") child.emitFrame({ jsonrpc: "2.0", id: frame.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+      else if (frame.method === "session/new") child.emitFrame({ jsonrpc: "2.0", id: frame.id, result: { sessionId: "completion-flush", configOptions: [] } });
+      else if (frame.method === "session/prompt") {
+        child.emitFrame({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "completion-flush", update: { sessionUpdate: "agent_message_chunk", content: { text: "INVALID_ARGUMENT (code 400):" } } } });
+        child.emitFrame({ jsonrpc: "2.0", id: frame.id, result: { stopReason: "end_turn" } });
+      } else if (frame.method === "session/cancel") cancels++;
+    }
+  });
+  const events: Array<{ type: string; text?: string; phase?: string }> = [];
+  const pool = createAgyDelegationSessionPool();
+  try {
+    const result = await pool.runTurn(
+      { task: "Finish with buffered text", workspace },
+      { config: resolveAgyDelegationConfig({ enabled: true, allowedWorkspaces: [workspace] }), configDir, signal: controller.signal, onEvent: event => { events.push(event); if (event.type === "text_delta") controller.abort(); } },
+      { resolveBinary: () => process.execPath, probeVersion: async () => ({ ok: true, version: "1.6.4" }), createTempWorkspace: async () => { const dir = join(root, "turn"); mkdirSync(dir); return { dir, tmp: dir, remove: async () => rmSync(dir, { recursive: true, force: true }) }; }, spawn: (() => child as unknown as AgyAcpChild) as AgyAcpSpawn, reap: async () => child.finishExit(), runGit: async () => null },
+    );
+    const finalText = events.findIndex(event => event.type === "text_delta" && event.text?.includes("INVALID_ARGUMENT"));
+    const completed = events.findIndex(event => event.type === "phase" && event.phase === "completed");
+    expect(result.status).toBe("completed");
+    expect(finalText).toBeGreaterThanOrEqual(0);
+    expect(finalText).toBeLessThan(completed);
+    expect(controller.signal.aborted).toBe(true);
+    expect(cancels).toBe(0);
+  } finally { await pool.closeAll(); }
+});
+
+test.each(["stdin closed", "cancel grace expires"] as const)("flushes buffered output when cancellation ends by %s", async scenario => {
+  const root = createTestRoot("ocx-agy-cancel-flush-");
+  const workspace = join(root, "workspace"), configDir = join(root, "config");
+  mkdirSync(workspace); mkdirSync(configDir);
+  const child = new FakeAgyChild(); let buffer = ""; let promptSent!: () => void;
+  let cancels = 0;
+  const promptReady = new Promise<void>(resolve => { promptSent = resolve; });
+  child.stdin.setEncoding("utf8");
+  child.stdin.on("data", chunk => {
+    buffer += chunk;
+    let nl: number;
+    while ((nl = buffer.indexOf("\n")) >= 0) {
+      const frame = JSON.parse(buffer.slice(0, nl)) as { id: unknown; method?: string }; buffer = buffer.slice(nl + 1);
+      if (frame.method === "initialize") child.emitFrame({ jsonrpc: "2.0", id: frame.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+      else if (frame.method === "session/new") child.emitFrame({ jsonrpc: "2.0", id: frame.id, result: { sessionId: "cancel-flush", configOptions: [] } });
+      else if (frame.method === "session/prompt") {
+        child.emitFrame({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "cancel-flush", update: { sessionUpdate: "agent_message_chunk", content: { text: "INVALID_ARGUMENT (code 400):" } } } });
+        promptSent();
+      } else if (frame.method === "session/cancel") cancels++;
+    }
+  });
+  const controller = new AbortController(), pool = createAgyDelegationSessionPool();
+  try {
+    const running = pool.runTurn(
+      { task: "Cancel with buffered text", workspace },
+      { config: resolveAgyDelegationConfig({ enabled: true, allowedWorkspaces: [workspace] }), configDir, signal: controller.signal },
+      { resolveBinary: () => process.execPath, probeVersion: async () => ({ ok: true, version: "1.6.4" }), createTempWorkspace: async () => { const dir = join(root, "turn"); mkdirSync(dir); return { dir, tmp: dir, remove: async () => rmSync(dir, { recursive: true, force: true }) }; }, spawn: (() => child as unknown as AgyAcpChild) as AgyAcpSpawn, reap: async () => child.finishExit(), runGit: async () => null },
+    );
+    await promptReady;
+    if (scenario === "stdin closed") child.stdin.destroy();
+    controller.abort();
+    const result = await running;
+    expect(result.status).toBe("cancelled");
+    expect(result.summary).toContain("INVALID_ARGUMENT (code 400):");
+    if (scenario === "cancel grace expires") {
+      // runTurn awaits reapLiveChild, which ends stdin. Drain its frames without triggering EOF ourselves.
+      expect(child.stdin.writableEnded).toBe(true);
+      await finished(child.stdin);
+    }
+    expect(cancels).toBe(scenario === "stdin closed" ? 0 : 1);
+  } finally { await pool.closeAll(); }
+});
+
+test.each(["caller abort", "deadline"] as const)("aborts an in-flight version probe on %s", async cause => {
+  const root = createTestRoot("ocx-agy-probe-abort-");
+  const workspace = join(root, "workspace"), configDir = join(root, "config");
+  mkdirSync(workspace); mkdirSync(configDir);
+  const controller = new AbortController(), pool = createAgyDelegationSessionPool();
+  let probeStarted!: () => void;
+  const started = new Promise<void>(resolve => { probeStarted = resolve; });
+  let spawned = false, entered = false, probeAborted = false;
+  try {
+    const resultPromise = pool.runTurn(
+      { task: "Abort startup probe", workspace },
+      { config: resolveAgyDelegationConfig({ enabled: true, allowedWorkspaces: [workspace] }), configDir, ...(cause === "caller abort" ? { signal: controller.signal } : { budgetMs: 1000 }) },
+      { resolveBinary: () => process.execPath, probeVersion: async (_binary, signal) => { entered = true; probeStarted(); return new Promise(resolve => signal.addEventListener("abort", () => { probeAborted = true; resolve({ ok: false, reason: "unavailable" }); }, { once: true })); }, spawn: (() => { spawned = true; throw new Error("should not spawn"); }) as AgyAcpSpawn, runGit: async () => null },
+    );
+    if (cause === "caller abort") { await started; controller.abort(); }
+    const result = await resultPromise;
+    expect(result.diagnostics.code).toBe(cause === "caller abort" ? "agy_delegation_cancelled" : "agy_delegation_timeout");
+    expect(entered).toBe(true);
+    expect(probeAborted).toBe(true);
+    expect(spawned).toBe(false);
+  } finally { await pool.closeAll(); }
+});
+
+test("cancellation during temporary workspace creation stops before spawn and removes it", async () => {
+  const root = createTestRoot("ocx-agy-startup-abort-");
+  const workspace = join(root, "workspace"), configDir = join(root, "config");
+  mkdirSync(workspace); mkdirSync(configDir);
+  const controller = new AbortController(), pool = createAgyDelegationSessionPool();
+  let removed = false, spawned = false;
+  try {
+    const result = await pool.runTurn(
+      { task: "Cancel startup", workspace },
+      { config: resolveAgyDelegationConfig({ enabled: true, allowedWorkspaces: [workspace] }), configDir, signal: controller.signal },
+      { resolveBinary: () => process.execPath, probeVersion: async () => ({ ok: true, version: "1.6.4" }), createTempWorkspace: async () => { const dir = join(root, "turn"); mkdirSync(dir); controller.abort(); return { dir, tmp: dir, remove: async () => { removed = true; rmSync(dir, { recursive: true, force: true }); } }; }, spawn: (() => { spawned = true; throw new Error("should not spawn"); }) as AgyAcpSpawn, runGit: async () => null },
+    );
+    expect(result.diagnostics.code).toBe("agy_delegation_cancelled");
+    expect(removed).toBe(true);
+    expect(spawned).toBe(false);
+  } finally { await pool.closeAll(); }
 });
 
 test("classifies structured ACP HTTP status data for 401, 403, and 429", () => {
@@ -139,6 +261,84 @@ afterEach(() => {
 });
 
 describe("AGY session pool per-prompt admission", () => {
+  test.each([401, 403, 429])("records an HTTP %i guard before another prompt is admitted", async statusCode => {
+    const root = createTestRoot("ocx-agy-early-guard-");
+    const workspaces = [join(root, "a"), join(root, "b")];
+    const configDir = join(root, "config");
+    for (const workspace of workspaces) mkdirSync(workspace);
+    mkdirSync(configDir);
+
+    const children = [new FakeAgyChild(), new FakeAgyChild()];
+    let bSessionNewResolve!: (frameId: unknown) => void;
+    const bSessionNew = new Promise<unknown>(resolve => { bSessionNewResolve = resolve; });
+    let bFrameId: unknown;
+    let cleanupStarted!: () => void;
+    const cleanupIsStarted = new Promise<void>(resolve => { cleanupStarted = resolve; });
+    let releaseCleanup!: () => void;
+    const cleanupGate = new Promise<void>(resolve => { releaseCleanup = resolve; });
+    let bPromptCount = 0;
+
+    children.forEach((child, index) => {
+      let buffer = "";
+      child.stdin.setEncoding("utf8");
+      child.stdin.on("data", (chunk: string) => {
+        buffer += chunk;
+        let newline: number;
+        while ((newline = buffer.indexOf("\n")) >= 0) {
+          const frame = JSON.parse(buffer.slice(0, newline)) as { id: unknown; method?: string };
+          buffer = buffer.slice(newline + 1);
+          if (frame.method === "initialize") child.emitFrame({ jsonrpc: "2.0", id: frame.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+          else if (frame.method === "session/new") {
+            if (index === 0) { bFrameId = frame.id; bSessionNewResolve(frame.id); }
+            else child.emitFrame({ jsonrpc: "2.0", id: frame.id, result: { sessionId: "auth-refusal", configOptions: [] } });
+          } else if (frame.method === "session/prompt") {
+            if (index === 0) bPromptCount++;
+            const error = statusCode === 429 ? { code: 429, message: "HTTP 429" }
+              : { code: -32603, message: statusCode === 401 ? "Authentication required" : "HTTP 403 Forbidden" };
+            child.emitFrame({ jsonrpc: "2.0", id: frame.id, error });
+          }
+        }
+      });
+    });
+
+    const guards = createAgyDelegationGuards();
+    const pool = createAgyDelegationSessionPool({ guards });
+    const options = { config: resolveAgyDelegationConfig({ enabled: true, allowedWorkspaces: workspaces, maxConcurrentTasks: 2 }), configDir };
+    let spawned = 0;
+    const deps = {
+      resolveBinary: () => process.execPath,
+      probeVersion: async () => ({ ok: true as const, version: "1.6.4" }),
+      createTempWorkspace: async (): Promise<TurnWorkspace> => {
+        const dir = join(root, `turn-${spawned}`); mkdirSync(dir);
+        return { dir, tmp: dir, remove: async () => rmSync(dir, { recursive: true, force: true }) };
+      },
+      spawn: (() => children[spawned++] as unknown as AgyAcpChild) as AgyAcpSpawn,
+      reap: async target => {
+        if (target === children[1]) { cleanupStarted(); await cleanupGate; }
+        (target as unknown as FakeAgyChild).finishExit();
+      },
+      runGit: async () => null,
+      limiter: createAgyDelegationLimiter(),
+    };
+
+    try {
+      const secondPromise = pool.runTurn({ task: "B", workspace: workspaces[1]! }, options, deps);
+      bFrameId = await bSessionNew;
+      const firstPromise = pool.runTurn({ task: "A", workspace: workspaces[0]! }, options, deps);
+      await cleanupIsStarted;
+      children[0]!.emitFrame({ jsonrpc: "2.0", id: bFrameId, result: { sessionId: "pending-b", configOptions: [] } });
+
+      const second = await secondPromise;
+      expect(second.diagnostics.code).toBe(statusCode === 429 ? "agy_cooldown_active" : "agy_auth_circuit_open");
+      expect(bPromptCount).toBe(0);
+      releaseCleanup();
+      await firstPromise;
+    } finally {
+      releaseCleanup();
+      await pool.closeAll();
+    }
+  });
+
   test("does not exceed maxSessions when a retained turn is still completing", async () => {
     const root = realpathSync(createTestRoot("ocx-agy-retention-cap-"));
     const workspaces = [join(root, "a"), join(root, "b")]; const configDir = join(root, "config");
@@ -554,7 +754,8 @@ describe("AGY session pool per-prompt admission", () => {
     } finally { await pool.closeAll(); }
   });
 
-  test("retains a successful follow-up execution mode when the next request omits it", async () => {
+  test("inherits the latest mode after workspace validation and sends only new follow-up requirements", async () => {
+    const prompts: string[] = [];
     const root = createTestRoot("ocx-agy-retained-mode-");
     const workspace = join(root, "workspace"); const configDir = join(root, "config");
     mkdirSync(workspace); mkdirSync(configDir);
@@ -567,7 +768,11 @@ describe("AGY session pool per-prompt admission", () => {
         if (frame.method === "initialize") child.emitFrame({ jsonrpc: "2.0", id: frame.id, result: { protocolVersion: 1, agentCapabilities: {} } });
         else if (frame.method === "session/new") child.emitFrame({ jsonrpc: "2.0", id: frame.id, result: { sessionId: "mode-retain", configOptions: [{ id: "mode", category: "mode", type: "select", currentValue: mode, options: [{ value: "default", name: "Default" }, { value: "plan", name: "Plan" }] }] } });
         else if (frame.method === "session/set_config_option") { mode = frame.params?.value ?? mode; modeChanges.push(mode); child.emitFrame({ jsonrpc: "2.0", id: frame.id, result: { configOptions: [{ id: "mode", category: "mode", type: "select", currentValue: mode, options: [{ value: "default", name: "Default" }, { value: "plan", name: "Plan" }] }] } }); }
-        else if (frame.method === "session/prompt") child.emitFrame({ jsonrpc: "2.0", id: frame.id, result: { stopReason: "end_turn" } });
+        else if (frame.method === "session/prompt") {
+          prompts.push((frame.params as { prompt: { text: string }[] }).prompt[0]!.text);
+          child.emitFrame({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "mode-retain", update: { sessionUpdate: "usage_update", used: 50000 } } });
+          child.emitFrame({ jsonrpc: "2.0", id: frame.id, result: { stopReason: "end_turn", usage: { inputTokens: 1000, outputTokens: 100 } } });
+        }
       }
     });
     const pool = createAgyDelegationSessionPool();
@@ -575,10 +780,22 @@ describe("AGY session pool per-prompt admission", () => {
     const deps = { resolveBinary: () => process.execPath, probeVersion: async () => ({ ok: true, version: "1.6.4" }), createTempWorkspace: async () => { const dir = join(root, `turn-${modeChanges.length}`); mkdirSync(dir); return { dir, tmp: dir, remove: async () => { rmSync(dir, { recursive: true, force: true }); } }; }, spawn: (() => child as unknown as AgyAcpChild) as AgyAcpSpawn, reap: async () => child.finishExit(), runGit: async () => null, limiter: createAgyDelegationLimiter() };
     try {
       const first = await pool.runTurn({ task: "Start", workspace }, options, deps);
+      const gate = Promise.withResolvers<void>();
+      const pending = pool.runTurn({
+        task: "Continue", workspace, sessionId: first.sessionId,
+        constraints: ["No edits"], acceptanceCriteria: ["Report checks"],
+      }, options, { ...deps, workspaceFs: {
+        realpath: async path => { await gate.promise; return realpathSync(path); },
+        isDirectory: async () => true,
+      } });
       const second = await pool.runTurn({ task: "Plan", workspace, sessionId: first.sessionId, mode: "plan" }, options, deps);
-      const third = await pool.runTurn({ task: "Continue", workspace, sessionId: second.sessionId }, options, deps);
+      gate.resolve();
+      const third = await pending;
       expect([first.status, second.status, third.status]).toEqual(["completed", "completed", "completed"]);
       expect(modeChanges).toEqual(["plan"]);
+      expect(third.diagnostics.executionMode).toBe("plan");
+      expect(prompts.at(-1)).toBe("Continue\n\n## Constraints\n- No edits\n\n## Acceptance Criteria\n- Report checks");
+      expect(third.usage).toMatchObject({ inputTokens: 1000, outputTokens: 100, contextTotalTokens: 50000 });
     } finally { await pool.closeAll(); }
   });
 

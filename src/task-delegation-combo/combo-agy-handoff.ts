@@ -13,7 +13,21 @@ import type { AgyDelegationExecutionMode } from "../agy-delegation/types";
 const MAX_SNIPPET_CHARS = 600;
 const MAX_TOOL_SUMMARY_CHARS = 1_200;
 
-const ENVELOPE_TAG_RE = /<(environment_context|skills_instructions|plugins_instructions|apps_instructions|permissions instructions|memory_instructions|system-reminder|codex_internal_context|recommended_plugins|app-context|collaboration_mode|model_switch|multi_agent_mode)(?:\s[^<>]*)?>[\s\S]*?<\/\1>/gi;
+const ENVELOPE_TAGS = [
+  "environment_context",
+  "skills_instructions",
+  "plugins_instructions",
+  "apps_instructions",
+  "permissions instructions",
+  "memory_instructions",
+  "system-reminder",
+  "codex_internal_context",
+  "recommended_plugins",
+  "app-context",
+  "collaboration_mode",
+  "model_switch",
+  "multi_agent_mode",
+] as const;
 const ENV_CWD_RE = /<cwd>\s*([^<\r\n]+?)\s*<\/cwd>/i;
 const NEW_TASK_PREFIX_RE = /^(?:\/new\b|new task\s*:|start a new task\b|unrelated task\s*:|새 작업\s*:|다른 작업\s*:)/i;
 
@@ -90,7 +104,52 @@ function clipText(value: string, maxChars: number): string {
 }
 
 function stripEnvelopes(text: string): string {
-  return text.replace(ENVELOPE_TAG_RE, " ").replace(/\n{3,}/g, "\n\n").trim();
+  // The fixed tag set bounds each token check; pairing and removal each scan tokens once.
+  const tokens: { tag: string; start: number; end: number; closing: boolean; matchEnd?: number }[] = [];
+  let searchFrom = 0;
+  while (searchFrom < text.length) {
+    const start = text.indexOf("<", searchFrom);
+    if (start < 0) break;
+    searchFrom = start + 1;
+    const closing = text[start + 1] === "/";
+    const nameStart = start + (closing ? 2 : 1);
+    for (const tag of ENVELOPE_TAGS) {
+      if (text.slice(nameStart, nameStart + tag.length).toLowerCase() !== tag) continue;
+      const afterName = nameStart + tag.length;
+      if (closing) {
+        if (text[afterName] === ">") {
+          tokens.push({ tag, start, end: afterName + 1, closing: true });
+        }
+        break;
+      }
+      if (text[afterName] === ">") {
+        tokens.push({ tag, start, end: afterName + 1, closing: false });
+        break;
+      }
+      if (!text[afterName] || !/\s/.test(text[afterName])) break;
+      let end = afterName + 1;
+      while (end < text.length && text[end] !== ">" && text[end] !== "<") end++;
+      if (text[end] === ">") tokens.push({ tag, start, end: end + 1, closing: false });
+      break;
+    }
+  }
+
+  const nextClosing = new Map<string, number>();
+  for (let i = tokens.length - 1; i >= 0; i--) {
+    const token = tokens[i]!;
+    if (token.closing) nextClosing.set(token.tag, i);
+    else token.matchEnd = nextClosing.get(token.tag);
+  }
+
+  const parts: string[] = [];
+  let copiedThrough = 0;
+  for (const token of tokens) {
+    if (token.closing || token.matchEnd === undefined || token.start < copiedThrough) continue;
+    parts.push(text.slice(copiedThrough, token.start), " ");
+    copiedThrough = tokens[token.matchEnd]!.end;
+  }
+  parts.push(text.slice(copiedThrough));
+  return parts.join("").replace(/\n{3,}/g, "\n\n").trim();
 }
 
 function extractTextFromContent(content: unknown): string {
@@ -366,7 +425,7 @@ function currentTaskStart(input: unknown[], afterTools: boolean): number {
     const item = asRecord(input[i]);
     if (!item || isBatchContext(item)) continue;
     // An unphased progress message immediately before a call is not a terminal answer.
-    if (!lookingForTask && item.role === "assistant" && item.status !== "incomplete"
+    if (!lookingForTask && item.role === "assistant" && item.status !== "incomplete" && item.status !== "in_progress"
       && !item.function_call && !(Array.isArray(item.tool_calls) && item.tool_calls.length)
       && !(beforeCall && item.phase == null)) return i + 1;
     beforeCall = isToolCallItem(item);
@@ -389,7 +448,7 @@ function getLastCompletedAssistantText(body: unknown): string {
   if (!raw || !Array.isArray(raw.input)) return "";
   for (let i = raw.input.length - 1; i >= 0; i -= 1) {
     const rec = asRecord(raw.input[i]);
-    if (!rec || rec.role !== "assistant" || rec.status === "incomplete") continue;
+    if (!rec || rec.role !== "assistant" || rec.status === "incomplete" || rec.status === "in_progress") continue;
     const text = stripEnvelopes(extractTextFromContent(rec.content));
     if (text) return clipText(text, MAX_SNIPPET_CHARS);
   }
@@ -526,7 +585,7 @@ export function buildStructuredAgyHandoffPrompt(
   if (kind !== "active_agy_followup" && Array.isArray(raw?.input)) {
     for (const value of raw.input.slice(currentTaskStart(raw.input, kind === "post_tool_boundary"))) {
       const item = asRecord(value);
-      if (item?.role !== "assistant" || item.status !== "incomplete") continue;
+      if (item?.role !== "assistant" || (item.status !== "incomplete" && item.status !== "in_progress")) continue;
       const text = stripEnvelopes(extractTextFromContent(item.content));
       if (text) guidanceParts.push(`Partial assistant output (verify progress before continuing, do not repeat completed actions):\n${text}`);
     }
@@ -567,9 +626,15 @@ export function buildStructuredAgyHandoffPrompt(
   }
 
   const latestUser = getCurrentUserText(body);
+  const priorInput = Array.isArray(raw?.input) ? raw.input.slice(0, currentTaskStart(raw.input, false)) : [];
+  const priorRequest = priorInput.map(item => userInstruction(asRecord(item))).filter(Boolean).at(-1);
+  const priorProposal = getLastCompletedAssistantText({ input: priorInput });
+  const referentialContext = /^(?:go ahead|yes|sure|proceed|approved|do it|make that change|please do|sounds good|okay|ok)\b/i.test(latestUser)
+    && !NEW_TASK_PREFIX_RE.test(latestUser) && priorRequest && priorProposal
+    ? `Prior request: ${clipText(priorRequest, MAX_SNIPPET_CHARS)}\nAssistant proposal: ${priorProposal}` : undefined;
   return {
     task: latestUser || "Complete the requested task.",
-    ...(guidance && { contextSummary: guidance }),
+    ...((guidance || referentialContext) && { contextSummary: [guidance, referentialContext].filter(Boolean).join("\n\n") }),
   };
 }
 
