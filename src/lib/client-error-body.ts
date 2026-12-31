@@ -110,17 +110,28 @@ export const LOCAL_CHAT_ERROR_MESSAGES: ReadonlyMap<string, string> = new Map([
 interface OwnedChatErrorOptions {
   status: number; type?: string; code?: string | null; evidence: UpstreamConditionEvidence;
   contract?: ClientErrorContract; providerId?: string; localReason?: string;
+  /** A repeatable provider failure after the 200 was sent, see STREAM_BROKEN_MESSAGE. */
+  brokeMidStream?: boolean;
 }
+/**
+ * Inside an HTTP 200 stream the 502 is gone, so only the text tells a client that the provider
+ * failed midway and the step may be repeated. Clients match on "provider returned an error".
+ */
+const STREAM_BROKEN_MESSAGE = "The provider returned an error before the response was complete.";
+const TRUNCATED_STREAM_MESSAGE = "upstream stream ended without a terminal signal — possible truncation";
+
 export function ownedChatErrorPayload(options: OwnedChatErrorOptions) {
   const { status, evidence } = options;
   const type = OPENAI_ERROR_TYPES.get(options.type ?? "") ?? (status === 401 ? "authentication_error" : status === 403 ? "permission_error" : status === 429 ? "rate_limit_error" : status >= 500 ? "server_error" : "invalid_request_error");
   const code = OPENAI_ERROR_CODES.get(options.code ?? "") ?? (status === 401 ? "invalid_api_key" : status === 404 ? "model_not_found" : status === 429 ? "rate_limit_exceeded" : null);
   const fixedMessage = options.contract === undefined
     && code !== "cyber_policy" && code !== "context_length_exceeded" ? fixedProxyErrorMessage(evidence.message) : undefined;
+  const condition = classifyUpstreamCondition(evidence) ?? "upstream_failed";
+  const streamMessage = evidence.message === TRUNCATED_STREAM_MESSAGE ? TRUNCATED_STREAM_MESSAGE : STREAM_BROKEN_MESSAGE;
   const message = actionableRefusalMessage(evidence, code, options.contract)
     ?? (options.contract ? CLIENT_ERROR_CONTRACTS[options.contract] : undefined) ?? fixedMessage
     ?? LOCAL_CHAT_ERROR_MESSAGES.get(options.localReason ?? "") ?? CODE_MESSAGES.get(code ?? "")
-    ?? upstreamConditionMessage(classifyUpstreamCondition(evidence) ?? "upstream_failed", options.providerId);
+    ?? (options.brokeMidStream && condition === "upstream_failed" ? streamMessage : upstreamConditionMessage(condition, options.providerId));
   return { error: { message, type, param: null, code } };
 }
 const ACTIONABLE_REFUSALS: ReadonlyMap<string, string> = new Map([

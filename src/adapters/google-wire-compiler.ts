@@ -1,3 +1,5 @@
+import { isNewReasoningLevel } from "../reasoning-effort";
+import type { AdapterReasoningLog, AdapterRequest } from "./base";
 import {
   addGoogleToolSchemaLoss,
   createGoogleToolSchemaLossReport,
@@ -148,6 +150,23 @@ function finiteNumber(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
+function googleReasoningLog(body: JsonObject): AdapterReasoningLog {
+  const root = isObject(body.request) ? body.request : body;
+  const thinking = isObject(root.generationConfig) ? root.generationConfig.thinkingConfig : undefined;
+  if (isObject(thinking) && typeof thinking.thinkingLevel === "string") {
+    return { effectiveEffort: thinking.thinkingLevel, wireField: "thinkingLevel", wireValue: thinking.thinkingLevel };
+  }
+  if (root !== body && typeof body.model === "string") {
+    const effort = body.model === "gemini-pro-agent" ? "high" : /-(low|medium|high|xhigh)$/.exec(body.model)?.[1];
+    if (effort) return { effectiveEffort: effort, wireField: "model", wireValue: body.model };
+  }
+  return { effectiveEffort: "default" };
+}
+
+export function googleRequestBody(body: JsonObject, reasoning?: string): Pick<AdapterRequest, "body" | "reasoningLog"> {
+  return { body: JSON.stringify(body), ...(isNewReasoningLevel(reasoning) ? { reasoningLog: googleReasoningLog(body) } : {}) };
+}
+
 function compileGenerationConfig(value: unknown): JsonObject | undefined {
   if (!isObject(value)) return undefined;
   const out: JsonObject = {};
@@ -264,6 +283,7 @@ function isGoogleThinkingConfigErrorText(errorPayload: string): boolean {
 }
 
 interface GoogleInvalidRequestRepair {
+  reasoningLog?: AdapterReasoningLog;
   body: string;
   toolSchemaLoss?: GoogleToolSchemaLossReport;
   toolSchemaDeclarationCount?: number;
@@ -274,6 +294,7 @@ export function repairGoogleInvalidRequestBodyWithReport(
   body: string,
   errorPayload: string,
   profile: GoogleToolSchemaProfile = { endpointClass: "ai-studio" },
+  reportReasoning = false,
 ): GoogleInvalidRequestRepair | undefined {
   const schemaError = isGoogleToolSchemaErrorText(errorPayload);
   const thinkingError = isGoogleThinkingConfigErrorText(errorPayload);
@@ -316,6 +337,7 @@ export function repairGoogleInvalidRequestBodyWithReport(
   }
   return changed ? {
     body: JSON.stringify(parsed),
+    ...(reportReasoning ? { reasoningLog: googleReasoningLog(parsed) } : {}),
     ...(toolSchemaLoss ? { toolSchemaLoss, toolSchemaDeclarationCount } : {}),
   } : undefined;
 }

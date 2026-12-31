@@ -316,7 +316,7 @@ function proposalAlreadySet(proposal: CodexRoleProposal): boolean {
     && (proposal.proposedEffort == null || proposal.proposedEffort === proposal.effort);
 }
 
-const OMO_JSONC_NOT_WRITTEN = new Set(["skipped_comments", "invalid", "write_failed"]);
+const OMO_JSONC_SETTLED = new Set(["written", "unchanged", "absent"]);
 
 async function suggestRoles(args: string[], wantsJson: boolean, deps: RuntimeApiDeps): Promise<void> {
   const model = takeOption(args, "--model");
@@ -366,7 +366,7 @@ async function suggestRoles(args: string[], wantsJson: boolean, deps: RuntimeApi
       batch = written?.batch ?? batch;
       applied.push({ role: proposal.role, model: body.model, ...(proposal.proposedEffort ? { effort: proposal.proposedEffort } : {}) });
       const omoStatus = written?.omoJsonc?.status;
-      if (omoStatus && OMO_JSONC_NOT_WRITTEN.has(omoStatus)) omoJsoncNotWritten.push({ role: proposal.role, status: omoStatus });
+      if (omoStatus && !OMO_JSONC_SETTLED.has(omoStatus)) omoJsoncNotWritten.push({ role: proposal.role, status: omoStatus });
     }
   }
   printData(apply ? { ...result, applied, skipped, omoJsoncNotWritten, ...(batch ? { batch } : {}),
@@ -433,12 +433,9 @@ async function roles(argv: string[], deps: RuntimeApiDeps): Promise<void> {
     { method: "PUT", body: JSON.stringify(effort !== undefined ? { model, effort } : { model }) },
     deps,
   );
-  const omo = result.omoJsonc?.status;
   printData(result, wantsJson, [
     `${role}: ${model}${effort ? ` (${effort})` : ""} (role TOML ${result.toml?.status ?? "unknown"})`,
-    omo === "skipped_comments"
-      ? "omo.jsonc: not written, because it contains comments that a rewrite would lose."
-      : `omo.jsonc: ${omo ?? "unknown"}`,
+    `omo.jsonc: ${result.omoJsonc?.status ?? "unknown"}`,
   ]);
 }
 

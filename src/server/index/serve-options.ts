@@ -153,10 +153,8 @@ import {
 } from "../live";
 import { handleAudioTranscriptions } from "../audio-transcriptions";
 import { handleLiveSessionCreate } from "../audio-live-sessions";
-import {
-  resolveAudioAdmission,
-  TRANSCRIPTION_MODEL,
-} from "../audio-upstream";
+import { TRANSCRIPTION_MODEL } from "../../lib/transcription-models";
+import { resolveAudioAdmission } from "../audio-upstream";
 import { resolveAudioClient } from "../audio-client";
 import { resolveDictationSocket } from "../audio-dictation";
 import {

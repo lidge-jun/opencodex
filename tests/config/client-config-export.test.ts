@@ -15,13 +15,13 @@ import {
   isExportClientId,
   normalizeExportModels,
   opencodeProviderBlocks,
-  ompModelsConfigPath,
   type DshGeneratedConfig,
   type ExportContext,
   type ExportModel,
   type OpencodeGeneratedConfig,
   type PiGeneratedConfig,
 } from "../../src/clients/config-export";
+import { ompModelsConfigPath } from "../../src/clients/config-export-paths";
 import { buildOpencodeProviderBlockFromCatalog, opencodeCatalogFromProxyRows, opencodeGlobalConfigPath } from "../../src/cli/opencode";
 import { exportModelsFromProxyRows } from "../../src/cli/export-command";
 import { catalogHintsFromModelsApiItem } from "../../src/codex/catalog/model-hints";

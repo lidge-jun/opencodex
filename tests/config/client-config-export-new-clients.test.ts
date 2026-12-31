@@ -13,7 +13,6 @@ import {
   buildClientConfigText,
   buildClientContribution,
   gajaeConfigPath,
-  hermesConfigPath,
   kimiConfigPath,
   openclawConfigPath,
   openclawHomeDir,
@@ -24,6 +23,7 @@ import {
   type KimiGeneratedConfig,
   type OpenclawGeneratedConfig,
 } from "../../src/clients/config-export";
+import { hermesConfigPath } from "../../src/clients/config-export-paths";
 import type { OcxConfig } from "../../src/types";
 
 // Assembled at runtime: privacy:scan flags token-shaped literals anywhere in

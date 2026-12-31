@@ -85,7 +85,7 @@ export function createResponsesEffects(
   };
   if (routedCompaction && preserveCompactionPrefix && parsed._summaryCheckpointNote) {
     // The ordinary request after a checkpoint ends its system prompt with this note (parser.ts).
-    // Repeat it so Anthropic reads that request's cached prefix; the appended summary prompt below,
+    // Repeat it so the provider reads that request's cached prefix; the appended summary prompt below,
     // not this note, decides that the turn summarizes and does not continue (#7307).
     const systemPrompt = parsed.context.systemPrompt ?? [];
     parsed.context.proxySystemPrompt = [...(parsed.context.proxySystemPrompt ?? []),

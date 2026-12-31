@@ -5,6 +5,7 @@ import { parseRequest } from "../../src/responses/parser";
 import { rewriteReplayedWebSearchCells } from "../../src/responses/web-search-replay";
 import { clearBridgeSearchReplayCacheForTests } from "../../src/responses/bridge-search-replay-cache";
 import { runWithWebSearch } from "../../src/web-search/loop";
+import { runTurnWebSearchLoop } from "../../src/web-search/run-turn-loop";
 import { rememberSidecarSearch, restoreSidecarSearchResults, stripReplayedSearchPairs } from "../../src/web-search/sidecar-search-replay";
 import { buildWebSearchTool } from "../../src/web-search/synthetic-tool";
 import { createTestTranslatorBudget } from "../helpers/translator-budget";
@@ -31,10 +32,13 @@ const shellPass: AdapterEvent[] = [
 ];
 const answerPass: AdapterEvent[] = [{ type: "text_delta", text: "done" }, { type: "done" }];
 
-async function turn(parsed: OcxParsedRequest, passes: AdapterEvent[][]) {
-  spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ results: [
-    { url: "https://novel.example.test/best", title: "Fantasy best list", text: "Rank one: The Archmage" },
-  ] }));
+async function turn(parsed: OcxParsedRequest, passes: AdapterEvent[][], streamRoutedModelOutput = false) {
+  spyOn(globalThis, "fetch").mockImplementation((async (_input, init) => {
+    const { query } = JSON.parse(String(init?.body));
+    return Response.json({ results: [
+      { url: "https://novel.example.test/best", title: `Fantasy best list for ${query}`, text: "Rank one: The Archmage" },
+    ] });
+  }) as typeof fetch);
   const seen: OcxMessage[][] = [];
   let events: AdapterEvent[] = [];
   let iteration = 0;
@@ -52,8 +56,8 @@ async function turn(parsed: OcxParsedRequest, passes: AdapterEvent[][]) {
     async *parseStream() { yield* events; },
   };
   const response = await runWithWebSearch({
-    parsed, adapter, backend: "exa", exaApiKey: "fixture", hostedTool: { type: "web_search" },
-    settings: { model: "fixture", reasoning: "low", timeoutMs: 1000 }, maxSearches: 2,
+    parsed, adapter, backend: "exa", exaApiKey: "fixture", hostedTool: { type: "web_search" }, selectedForwardHeaders: new Headers(),
+    settings: { model: "fixture", reasoning: "low", timeoutMs: 1000 }, maxSearches: 3, streamRoutedModelOutput,
     incomingMeta: { headers: new Headers(), translatorBudget: createTestTranslatorBudget() },
   });
   const frames = (await response.text()).split("\n").filter(line => line.startsWith("data: {")).map(line => JSON.parse(line.slice(6)));
@@ -72,15 +76,17 @@ function nextTurn(cell: Record<string, unknown>, tools: unknown[] = [{ type: "we
   };
 }
 
-async function firstTurnCell(recordScope: OcxParsedRequest["_reasoningReplayScope"] = scope()): Promise<Record<string, unknown>> {
+async function firstTurnCell(recordScope: OcxParsedRequest["_reasoningReplayScope"] = scope()) {
   const parsed: OcxParsedRequest = { modelId: "fixture", stream: true, options: {},
     context: { messages: [{ role: "user", content: "search", timestamp: 0 }], tools: [buildWebSearchTool()] },
     _reasoningReplayScope: recordScope };
   const { frames } = await turn(parsed, [searchPass, shellPass]);
   const cell = frames.find(frame => frame.type === "response.output_item.done" && frame.item?.type === "web_search_call")?.item;
-  expect(cell?.id).toMatch(/^ws_/);
+  const id: unknown = cell?.id;
+  if (typeof id !== "string") throw new Error("Missing search cell ID");
+  expect(id).toMatch(/^ws_/);
   // Codex keeps the cell without any result text.
-  return { type: "web_search_call", id: cell.id, status: cell.status, action: cell.action };
+  return { type: "web_search_call", id, status: cell.status, action: cell.action };
 }
 
 function searchPair(messages: OcxMessage[], id: string) {
@@ -95,7 +101,7 @@ test("the next turn hands the routed model the search result the sidecar recorde
   const parsed = parseRequest(nextTurn(cell));
   parsed._reasoningReplayScope = scope();
   const { seen } = await turn(parsed, [answerPass]);
-  const { call, result } = searchPair(seen[0]!, cell.id as string);
+  const { call, result } = searchPair(seen[0]!, cell.id);
   expect(call).toMatchObject({ type: "toolCall", name: "web_search", arguments: { query: "munpia fantasy best 2026" } });
   expect(result?.toolName).toBe("web_search");
   expect(result?.content).toContain("Rank one: The Archmage");
@@ -117,7 +123,7 @@ test.each([
   const parsed = parseRequest(nextTurn(cell));
   parsed._reasoningReplayScope = other;
   const { seen } = await turn(parsed, [answerPass]);
-  const { result } = searchPair(seen[0]!, cell.id as string);
+  const { result } = searchPair(seen[0]!, cell.id);
   expect(result?.content).not.toContain("Rank one");
   expect(result?.content).toContain('Earlier web search for: "munpia fantasy best 2026".');
   expect(result?.content).toContain("not available in the replayed conversation history");
@@ -130,7 +136,7 @@ test("a keyless loopback caller gets its own search back, isolated from keyed ca
     const parsed = parseRequest(nextTurn(cell));
     parsed._reasoningReplayScope = replayScope;
     const { seen } = await turn(parsed, [answerPass]);
-    return searchPair(seen[0]!, cell.id as string).result?.content;
+    return searchPair(seen[0]!, cell.id).result?.content;
   };
   expect(await replayedResult(keyless())).toContain("Rank one: The Archmage");
   for (const other of [keyless("thread-b"), scope(), { clientThreadId: "thread-a" }]) {
@@ -183,6 +189,125 @@ test("a cell inside a parallel client batch never splits it: its result follows 
   const parsed = parseRequest(body([{ role: "user", content: "go" }, call("A"), cell("ws_mid"), call("B"), output("A"), output("B"),
     { type: "message", role: "assistant", content: [{ type: "output_text", text: "done" }] }]));
   expect(callOrder(parsed.context.messages)).toEqual(["user", "assistant[A,ws_mid,B]", "result:A", "result:B", "result:ws_mid", "assistant[text]"]);
+});
+
+const searchRequest = (): OcxParsedRequest => ({ modelId: "fixture", stream: true, options: {},
+  context: { messages: [{ role: "user", content: "go", timestamp: 0 }], tools: [buildWebSearchTool()] } });
+const searchCall = (id: string): AdapterEvent[] => [
+  { type: "tool_call_start", id, name: "web_search" },
+  { type: "tool_call_delta", arguments: JSON.stringify({ query: id }) },
+  { type: "tool_call_end" },
+];
+
+test("text streamed before a search is in the history of the next iteration, as the next turn replays it", async () => {
+  const passes: AdapterEvent[][] = [
+    [{ type: "reasoning_raw_delta", text: "plan" }, { type: "text_delta", text: "Let me " }, { type: "text_delta", text: "look." },
+      ...searchCall("ws_1"), { type: "done" }],
+    answerPass,
+  ];
+  const { seen } = await turn(searchRequest(), passes, true);
+  expect(callOrder(seen[1]!)).toEqual(["user", "assistant[thinking,text,ws_1]", "result:ws_1"]);
+  const assistant = seen[1]!.find(message => message.role === "assistant");
+  expect(assistant?.content).toContainEqual({ type: "text", text: "Let me look." });
+
+  const replayed = parseRequest(body([{ role: "user", content: "go" },
+    { type: "reasoning", id: "rs_1", summary: [{ type: "summary_text", text: "plan" }] },
+    { type: "message", role: "assistant", content: [{ type: "output_text", text: "Let me look." }] }, cell("ws_1")]));
+  expect(callOrder(replayed.context.messages)).toEqual(callOrder(seen[1]!));
+
+  const spaced = await turn(searchRequest(), [
+    [{ type: "text_delta", text: " " }, { type: "reasoning_raw_delta", text: "plan" },
+      { type: "text_delta", text: "Next" }, ...searchCall("ws_1"), { type: "done" }],
+    answerPass,
+  ], true);
+  expect(spaced.seen[1]!.find(message => message.role === "assistant")?.content)
+    .toContainEqual({ type: "text", text: "Next" });
+});
+
+test.each([
+  ["text last", ["assistant[thinking,text]", "assistant[thinking,text]", "assistant[thinking,text]", "assistant[text,search]"], [
+    { type: "thinking_delta", thinking: "summary" }, { type: "text_delta", text: "Text Y." },
+    { type: "reasoning_raw_delta", text: "Plan C." }, { type: "text_delta", text: "Update." },
+    { type: "text_delta", text: "", phase: "final_answer" }, { type: "text_delta", text: "    " },
+    { type: "text_delta", text: "Final.", phase: "final_answer" },
+  ]],
+  ["reasoning last", ["assistant[thinking,text,thinking,search]"], []],
+] as [string, string[], AdapterEvent[]][])("reasoning between streamed texts keeps its place, as the client replays it: %s", async (_name, expected, tail) => {
+  const events: AdapterEvent[] = [
+    { type: "reasoning_raw_delta", text: "Plan A." }, { type: "text_delta", text: "Text X." },
+    { type: "reasoning_raw_delta", text: "Plan B." }, ...tail, ...searchCall("search"), { type: "done" },
+  ];
+  const { seen, frames } = await turn(searchRequest(), [events, answerPass], true);
+  const shape = (messages: OcxMessage[]) => messages.filter(message => message.role === "assistant").map(message => message.content
+    .map(part => part.type === "text" ? part.text : part.type === "thinking" ? part.thinking : "search"));
+  const items = frames.filter(frame => frame.type === "response.output_item.done").map(frame => frame.item);
+  const round = items.slice(0, items.findIndex(item => item.type === "web_search_call") + 1);
+  const replayed = parseRequest(body([{ role: "user", content: "go" }, ...round]));
+  async function* stream(parts: AdapterEvent[]) { yield* parts; }
+  const continued: OcxMessage[][] = [];
+  const delivered: AdapterEvent[] = [];
+  for await (const event of runTurnWebSearchLoop(stream(events), {
+    parsed: searchRequest(), exaApiKey: "fixture", translatorBudget: createTestTranslatorBudget(),
+    plan: { backend: "exa", settings: { model: "fixture", reasoning: "low", timeoutMs: 1000 }, maxSearches: 3,
+      hostedTool: { type: "web_search" }, routedModelStallTimeoutMs: 1000, stallTimeoutSec: 1, streamRoutedModelOutput: true },
+    dispatch(request) { continued.push(structuredClone(request.context.messages)); return stream(answerPass); },
+  })) delivered.push(event);
+  expect(delivered).toContainEqual(answerPass[0]);
+  for (const history of [seen[1]!, continued[0]!]) {
+    expect(callOrder(history)).toEqual(["user", ...expected, "result:search"]);
+    expect(shape(history)).toEqual(shape(replayed.context.messages));
+  }
+});
+
+test("text before a search that never reached the client stays out of the history", async () => {
+  const { seen } = await turn(searchRequest(), [
+    [{ type: "text_delta", text: "Let me look." }, ...searchCall("ws_1"), { type: "done" }],
+    answerPass,
+  ]);
+  expect(callOrder(seen[1]!)).toEqual(["user", "assistant[ws_1]", "result:ws_1"]);
+  for (const live of [false, true]) {
+    const { frames, seen: next } = await turn(searchRequest(), [
+      [{ type: "text_delta", text: "Update.", phase: "commentary" }, ...searchCall("ws_1"),
+        { type: "text_delta", text: "Buffered" }, { type: "text_delta", text: "After.", phase: "commentary" },
+        { type: "reasoning_raw_delta", text: "Later thought" }, { type: "done" }],
+      answerPass,
+    ], live);
+    expect(frames.filter(frame => frame.type === "response.output_text.delta").map(frame => frame.delta))
+      .toEqual(["Update.", "After.", "done"]);
+    expect(frames.some(frame => frame.item?.type === "reasoning")).toBe(false);
+    expect(callOrder(next[1]!)).toEqual(["user", "assistant[thinking,ws_1]", "result:ws_1"]);
+    expect(next[1]!.find(message => message.role === "assistant")?.content)
+      .toContainEqual({ type: "thinking", thinking: "Later thought" });
+  }
+  const separated = await turn(searchRequest(), [
+    [{ type: "text_delta", text: "First.", phase: "final_answer" },
+      { type: "text_delta", text: "Update.", phase: "commentary" },
+      { type: "text_delta", text: "Second.", phase: "final_answer" }, ...searchCall("ws_1"), { type: "done" }],
+    answerPass,
+  ], true);
+  const messages = separated.frames.filter(frame => frame.type === "response.output_item.done" && frame.item.type === "message");
+  expect(messages.map(frame => frame.item.content[0].text)).toEqual(["First.", "Update.", "Second.", "done"]);
+  const history = separated.seen[1]!.filter(message => message.role === "assistant");
+  expect(history.map(message => message.content.filter(part => part.type === "text").map(part => part.text)))
+    .toEqual([["First."], ["Second."]]);
+  expect(callOrder(history)).toEqual(["assistant[text]", "assistant[text,ws_1]"]);
+});
+
+test("several searches of one round share one assistant message, as the next turn replays them", async () => {
+  const { seen } = await turn(searchRequest(), [
+    [{ type: "reasoning_raw_delta", text: "plan" }, ...searchCall("ws_1"), ...searchCall("ws_2"), { type: "done" }],
+    answerPass,
+  ]);
+  expect(callOrder(seen[1]!)).toEqual(["user", "assistant[thinking,ws_1,ws_2]", "result:ws_1", "result:ws_2"]);
+  for (const id of ["ws_1", "ws_2"]) {
+    const { result } = searchPair(seen[1]!, id);
+    expect(result?.isError).toBe(false);
+    expect(result?.content).toContain(`Fantasy best list for ${id}`);
+  }
+
+  const replayed = parseRequest(body([{ role: "user", content: "go" },
+    { type: "reasoning", id: "rs_1", summary: [{ type: "summary_text", text: "plan" }] }, cell("ws_1"), cell("ws_2")]));
+  expect(callOrder(replayed.context.messages)).toEqual(callOrder(seen[1]!));
 });
 
 test("shell, computer and patch calls keep a search cell inside the same batch", () => {
@@ -262,8 +387,8 @@ test("replayed-cell id allocation stays linear when many cells share the fallbac
   const input = Array.from({ length: COUNT }, () => ({ type: "web_search_call", status: "completed", action: { type: "search", query: "q" } }));
   const originalHas = Set.prototype.has;
   const probes = new Map<Set<unknown>, number>();
-  Set.prototype.has = function (value: unknown) {
-    probes.set(this as Set<unknown>, (probes.get(this as Set<unknown>) ?? 0) + 1);
+  Set.prototype.has = function (this: Set<unknown>, value: unknown) {
+    probes.set(this, (probes.get(this) ?? 0) + 1);
     return originalHas.call(this, value);
   } as typeof Set.prototype.has;
   let rewritten: ReturnType<typeof rewriteReplayedWebSearchCells>;

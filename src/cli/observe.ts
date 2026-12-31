@@ -13,6 +13,7 @@ import {
   type RuntimeApiDeps,
 } from "./runtime-api";
 import { USAGE_APP_ACCEPT } from "../usage/app-breakdown";
+import { requestKindField } from "../usage/log-normalize";
 import { followLogs } from "./log-follow";
 import { handleLogFilterCommand } from "./log-view-filter";
 import { handleLogGetCommand, handleLogHistoryCommand } from "./log-history";
@@ -95,7 +96,8 @@ function formatLog(row: LogEntry): string {
   const via = typeof row.inferenceProvider === "string" && row.inferenceProvider.length > 0
     && !/[\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(row.inferenceProvider)
     ? `via=${row.inferenceProvider}` : "";
-  const kind = row.requestKind === "alpha_search" ? "kind=alpha_search" : "";
+  const requestKind = requestKindField(row.requestKind)?.requestKind;
+  const kind = requestKind ? `kind=${requestKind}` : "";
   return [time, String(status), route, duration, kind, via, account, conversation, requestId].filter(Boolean).join("  ");
 }
 

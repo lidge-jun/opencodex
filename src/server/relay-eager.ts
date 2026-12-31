@@ -26,7 +26,6 @@
 
 import {
   adapterEofIncompleteFrame,
-  type CodexSafetyBufferingFilterOptions,
   createSseTerminalOutputBoundary,
   doneFrame,
   failedTailFrame,
@@ -34,6 +33,7 @@ import {
   refusalFailedTailFrame,
   upstreamErrorTailFrame,
 } from "./relay";
+import type { CodexSafetyBufferingFilterOptions } from "./relay-passthrough-headers";
 import {
   nextSseBlock,
   payloadRewriteAsBlockRewrite,

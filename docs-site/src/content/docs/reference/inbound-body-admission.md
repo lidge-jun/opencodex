@@ -142,8 +142,12 @@ in `error`. A WebSocket client gets an error frame with status 503 and `server_b
 steers or continues a running turn, that turn keeps running.
 
 Large frames that steer or continue the same running turn add up until that turn ends. A later one can
-therefore be refused even when no other request is running. Waiting does not help then, because the space is
-free only after the turn has ended.
+therefore be refused even when no other request is running. The proxy checks whether the frame would fit if
+every other request released its charge. If it would, the refusal is the retryable 503 `server_busy` above;
+only the frame is refused and the turn keeps running. If the running turn alone would still exceed the limit,
+the proxy sends a WebSocket error frame with status **413** and code `inbound_body_too_large`.
+Its `headers` omit `Retry-After`. The turn keeps running so the client can send a smaller frame or cancel it. Waiting does not help in that
+case, because the turn's own space is freed only after the turn has ended.
 
 `GET /api/system/memory` shows the current total, the highest total and the number of refusals under
 `requestContainers`.

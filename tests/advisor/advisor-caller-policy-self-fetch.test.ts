@@ -10,7 +10,8 @@ import { advisorBaseUrl } from "../../src/advisor/consult";
 import { postLocalChatCompletion } from "../../src/lib/local-chat-completion";
 import { registerAdvisorAdmissionPolicy, SIDECAR_ADMISSION_POLICY_HEADER, SIDECAR_INTERNAL_CAPABILITY_HEADER } from "../../src/server/advisor-admission-scope";
 import { captureAdmissionPolicy } from "../../src/server/capture-admission-policy";
-import { internalCallCapability } from "../../src/lib/local-internal-call-capability";
+import { ADVISOR_INTERNAL_CAPABILITY_HEADER, internalCallCapability } from "../../src/lib/local-internal-call-capability";
+import { readUsageEntries } from "../../src/usage/log";
 import { proposeDelegationModel } from "../../src/server/management/codex-role-auto-assign";
 import { clearComboSelectionState, clearComboTargetCooldowns } from "../../src/combos";
 import { apiKeyBudgetStatuses, resetApiKeyBudgetRuntime, waitForApiKeyBudgetImportForTests } from "../../src/server/api-key-budgets/runtime";
@@ -296,6 +297,24 @@ describe("whose budget a self-fetch's consumption counts against", () => {
     expect(seen).toEqual([{ status: 200, presented: HOST_KEY }]);
     expect(apiKeyBudgetStatuses(caller)[0]?.used).toBe(1);
     expect(apiKeyBudgetStatuses(host)[0]?.used).toBe(0);
+
+    const direct = await serve.fetch(new Request("http://localhost/v1/chat/completions", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-opencodex-api-key": CALLER_KEY, [ADVISOR_INTERNAL_CAPABILITY_HEADER]: "1" },
+      body: JSON.stringify({ model: h.config.advisor!.model, messages: [{ role: "user", content: "hi" }], requestKind: "advisor" }),
+    }), publicServer as unknown as ServerArg);
+    await direct.text();
+    expect(direct.status).toBe(200);
+    for (const rows of [getRequestLogEntries(), readUsageEntries()]) {
+      const expert = rows.filter(row => row.provider === "expert");
+      expect(expert.map(row => [row.model, row.apiKeyId, row.requestKind])).toEqual([
+        ["gpt-6-astra", "caller", "advisor"],
+        ["gpt-6-astra", "caller", undefined],
+      ]);
+      expect(rows.filter(row => row.provider === "worker").map(row => row.requestKind)).toEqual([undefined]);
+      const logged = JSON.stringify(rows);
+      expect([HOST_KEY, CALLER_KEY, internalCallCapability()].some(secret => logged.includes(secret))).toBe(false);
+    }
   });
 
   test("a consult a loopback caller caused is logged as loopback and charges nothing to the self-fetch key", async () => {
@@ -323,6 +342,7 @@ describe("whose budget a self-fetch's consumption counts against", () => {
     expect(seen).toEqual([{ status: 200, presented: HOST_KEY }]);
     const sizing = getRequestLogEntries().filter(entry => entry.provider === "expert");
     expect(sizing.map(entry => [entry.admissionKind, entry.apiKeyId])).toEqual([["loopback", undefined]]);
+    expect(sizing[0]).not.toHaveProperty("requestKind");
     expect(apiKeyBudgetStatuses(host)[0]?.used).toBe(0);
   });
 
