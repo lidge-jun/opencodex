@@ -42,7 +42,7 @@ description: 從儀表板把 opencodex 連接到 OpenCode、Pi、OMP、Hermes、
 
 如果補丁出現時整合仍管理著 `settings.yaml` 中的區塊，Apply 會傳回 `superseded_store`。請對擁有該區塊的整合執行 Disable，確認移除成功後再啟用對應的設定檔。如果傳回 `conflict` 或 `unsafe`，請停止操作並檢查提示中的檔案。如果 DSH 已將區塊匯入設定檔，請在接管前先檢查該項目。
 
-手動刪除設定區塊後，儀表板可能顯示整合已關閉，但 OpenCodex 仍保留歸屬紀錄。請先完成中斷的操作。若區塊由 Desktop 管理，請執行 `ocx client off dsh`，若由 TUI 管理，請執行 `ocx client off dsh-tui`。等指令成功後再啟用另一個整合。
+手動刪除設定區塊後，儀表板可能顯示整合已關閉，但 OpenCodex 仍保留歸屬紀錄。請先完成中斷的操作。若區塊由 Desktop 管理，請執行 `ocx client off dsh`，若由 TUI 管理，請執行 `ocx client off dsh-tui`。等指令成功後再啟用另一個整合。解除歸屬紀錄或完成中斷的操作時，請使用原本的 `DSH_HOME` 路徑，包含指向目錄的連結。
 
 Apply 與 Refresh 只取代受管理的供應商，Restore 會還原已記錄的快照。這些操作不會變更預設模型或原生 `deepseek-official` 供應商。兩個整合都只支援 loopback，且不會寫入真實憑證。
 

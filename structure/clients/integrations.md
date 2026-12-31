@@ -419,7 +419,7 @@ manifest. Without either manifest, even a Desktop patch allows TUI fallback. Onl
 `merge.ts` keeps a sequence root. `IntegrationTarget.sourcePreservingYaml` targets `[id=llm-pi-ai].config.providers.opencodex`.
 The patcher preserves the row’s position, dash and indentation, supports only `[]` in flow style and removes created selector-only rows.
 Writes lock `settings.yaml.lock` then the profile’s `package.json.lock` and recheck the profile after each revalidation await.
-Restore refuses to recreate a missing profile directory unlocked or to replace current profile ownership with a legacy snapshot.
+Restore refuses to recreate a missing profile directory unlocked or to replace current profile ownership with a legacy snapshot. Disable and recovery require the original `DSH_HOME` spelling. An unavailable directory cannot prove that two paths name different files.
 
 ## Verification
 

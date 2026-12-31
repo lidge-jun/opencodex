@@ -205,7 +205,7 @@ Si no existe ninguno de los manifiestos comprobados, la integración puede usar 
 
 Si aparece el parche y la integración aún administra el bloque de `settings.yaml`, Aplicar devuelve `superseded_store`. Desactive la integración propietaria. Active el perfil solo si se eliminó el bloque. Si aparece `conflict` o `unsafe`, deténgase y revise el archivo indicado. Si DSH ya importó el bloque al perfil, revise la entrada antes de asumir su gestión.
 
-Si eliminó el bloque a mano, el panel puede mostrar la integración desactivada aunque OpenCodex aún registre al propietario. Resuelva primero cualquier cambio interrumpido. Ejecute `ocx client off dsh` si el propietario es Desktop u `ocx client off dsh-tui` si es la TUI. Active la otra integración solo si el comando se completa correctamente.
+Si eliminó el bloque a mano, el panel puede mostrar la integración desactivada aunque OpenCodex aún registre al propietario. Resuelva primero cualquier cambio interrumpido. Ejecute `ocx client off dsh` si el propietario es Desktop u `ocx client off dsh-tui` si es la TUI. Active la otra integración solo si el comando se completa correctamente. Use la ruta original de `DSH_HOME`, incluido cualquier enlace de directorio, para liberar un registro o finalizar un cambio interrumpido.
 
 Aplicar y Actualizar solo reemplazan el proveedor administrado. Restaurar recupera una instantánea guardada. Estas operaciones no cambian el modelo predeterminado ni el proveedor nativo `deepseek-official`. Ambas integraciones solo usan loopback y nunca escriben credenciales reales. Con el proxy en ejecución, la sincronización explícita y la actualización en segundo plano del catálogo actualizan los bloques de DSH ya conectados.
 

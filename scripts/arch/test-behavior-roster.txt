@@ -19058,6 +19058,7 @@
 # DSH TUI profile patch
 1	a manually removed legacy block must release its record before the peer can claim or undo
 1	a missing TUI patch refuses either manifest but a Desktop patch alone permits reversible legacy writes
+1	a missing home link does not free the shared file or allow a profile to orphan it
 1	an interrupted legacy write reserves the file until its owner settles it
 1	catalog refresh and undo preserve the Desktop patch and its history
 1	dsh-tui writes the TUI profile patch and leaves the Desktop profile alone

@@ -3,7 +3,7 @@ import type { IntegrationIO } from "./config-io";
 import { boundIntegrationConfigPath, INTEGRATION_CLIENTS, type IntegrationClientId, type ResolvedIntegrationPaths } from "./registry";
 import type { IntegrationStateStore } from "./store";
 import { resolveIntegrationTarget } from "./target";
-import { lockKey } from "./writer-lock";
+import { mayShareFile } from "./writer-lock";
 
 interface TargetInput {
   clientId: IntegrationClientId;
@@ -14,22 +14,30 @@ interface TargetInput {
 export function readTargetOwnership({ clientId, env, home }: TargetInput, store: IntegrationStateStore) {
   const records = store.readRecords();
   const record = records[clientId] ?? null;
-  const peer = INTEGRATION_CLIENTS[clientId].sharedConfigPeer;
+  const spec = INTEGRATION_CLIENTS[clientId];
+  const peer = spec.sharedConfigPeer;
+  const belongsToHome = (path: string) => path === spec.configPath(env, home) || path === spec.currentStore?.path(env, home);
   function ownerAt(path: string) {
     if (!peer) return null;
-    const sameFile = (candidate: string) => candidate === path || lockKey(candidate) === lockKey(path);
     // Even a missing block needs its owner's journaled Disable before the slot can be reused.
     const peerRecord = records[peer];
-    if (peerRecord?.clientId === peer && sameFile(peerRecord.configPath)) return peer;
+    if (peerRecord?.clientId === peer && mayShareFile(peerRecord.configPath, path)) return peer;
     let pending;
     try { pending = store.listPendingOperations(); }
     catch { throw new ClientPathError(`Cannot verify interrupted changes for ${peer} at ${path}`); }
+    if (pending.some(file => file.clientId === clientId &&
+      (file.content.kind !== "operation" || !belongsToHome(file.content.operation.entry.configPath)))) {
+      throw new ClientPathError(`Finish the interrupted ${clientId} change under its original DSH_HOME before changing homes.`);
+    }
     // A pending filename identifies a spelling, so it cannot rule out an alias of this directory.
     const blocked = pending.some(file => file.clientId === peer &&
-      (file.content.kind !== "operation" || sameFile(file.content.operation.entry.configPath)));
+      (file.content.kind !== "operation" || mayShareFile(file.content.operation.entry.configPath, path)));
     return blocked ? peer : null;
   }
   function resolve(io: IntegrationIO, paths: ResolvedIntegrationPaths) {
+    if (peer && record && !belongsToHome(record.configPath)) {
+      throw new ClientPathError(`Restore the original DSH_HOME and disable ${clientId} at ${record.configPath} before changing homes.`);
+    }
     const configPath = boundIntegrationConfigPath({
       clientId, record, resolvedPath: paths.configPath, statKind: io.statKind, env, home,
     });

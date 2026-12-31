@@ -285,7 +285,7 @@ only after removal succeeds. If Disable reports `conflict` or `unsafe`, stop and
 reported file. If DSH already imported the block into the profile, review that entry before
 taking ownership.
 
-If you removed the block by hand, the dashboard can show the integration as off while OpenCodex still records its owner. Finish any interrupted change first. Run `ocx client off dsh` for a Desktop owner or `ocx client off dsh-tui` for a TUI owner. Wait for that command to succeed before enabling the other integration.
+If you removed the block by hand, the dashboard can show the integration as off while OpenCodex still records its owner. Finish any interrupted change first. Run `ocx client off dsh` for a Desktop owner or `ocx client off dsh-tui` for a TUI owner. Wait for that command to succeed before enabling the other integration. Use the original `DSH_HOME` path, including any directory link, to release a record or finish an interrupted change.
 
 Apply and Refresh replace only the managed provider. Restore uses a recorded snapshot.
 These operations do not change the user's default model or the native `deepseek-official` provider.

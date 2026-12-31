@@ -19,6 +19,7 @@ import {
   restoreIntegration,
   restoreIntegrationCoordinated,
   overwriteIntegration,
+  overwriteIntegrationCoordinated,
   type IntegrationWriteInput,
 } from "../../src/integrations/writer";
 import { IntegrationWriterLockBusyError, IntegrationWriterLockIOError, type IntegrationWriterLockSeams } from "../../src/integrations/writer-lock";
@@ -649,9 +650,38 @@ describe("DSH TUI profile patch", () => {
     }
   });
 
+  test("a missing home link does not free the shared file or allow a profile to orphan it", async () => {
+    const link = join(home, "tui-home");
+    symlinkSync(dirname(settingsPath()), link, "junction");
+    const owner = tuiInput({ env: { DSH_HOME: link } });
+    expect(await applyIntegrationCoordinated(owner)).toMatchObject({ ok: true, changed: true });
+    const original = readFileSync(settingsPath(), "utf8");
+    const records = store.readRecordsStrict();
+    await rm(link, { recursive: true });
+    writeFileSync(settingsPath(), "ui-theme: {}\n");
+    expect(previewIntegration(input(), { operation: "apply" }).canApply).toBe(false);
+    expect(await applyIntegrationCoordinated(input())).toMatchObject({ ok: false, reason: "conflict" });
+    expect(readFileSync(settingsPath(), "utf8")).toBe("ui-theme: {}\n");
+    symlinkSync(dirname(settingsPath()), link, "junction");
+    writeFileSync(settingsPath(), original);
+    mkdirSync(dirname(tuiStorePath()), { recursive: true });
+    writeFileSync(tuiStorePath(), TEMPLATE);
+    expect(previewIntegration(tuiInput(), { operation: "apply" }).canApply).toBe(false);
+    expect((await applyIntegrationCoordinated(tuiInput())).ok).toBe(false);
+    expect((await disableIntegrationCoordinated(tuiInput())).ok).toBe(false);
+    expect(store.readRecordsStrict()).toEqual(records);
+    expect(readFileSync(settingsPath(), "utf8")).toBe(original);
+    expect(readFileSync(tuiStorePath(), "utf8")).toBe(TEMPLATE);
+    expect(await disableIntegrationCoordinated(owner)).toMatchObject({ ok: true, changed: true });
+    expect(await applyIntegrationCoordinated(tuiInput())).toMatchObject({ ok: true, changed: true });
+  });
+
   test("an interrupted legacy write reserves the file until its owner settles it", async () => {
     const io = store.io();
-    const interrupted = applyIntegration(input({ io: {
+    const linked = join(home, "alternate-home");
+    symlinkSync(dirname(settingsPath()), linked, "junction");
+    const env = { DSH_HOME: linked };
+    const interrupted = applyIntegration(input({ env, io: {
       ...io,
       writeText(path, text, expected) {
         io.writeText(path, text, expected);
@@ -662,18 +692,20 @@ describe("DSH TUI profile patch", () => {
     expect(store.readRecordsStrict()).toEqual({});
     const managed = readFileSync(settingsPath(), "utf8");
     expect(overwriteIntegration(tuiInput())).toMatchObject({ ok: false, reason: "conflict" });
-    const linked = join(home, "alternate-home");
+    expect((await overwriteIntegrationCoordinated(input())).ok).toBe(false);
+    expect(store.readRecordsStrict()).toEqual({});
+    await rm(linked, { recursive: true });
+    expect(overwriteIntegration(tuiInput())).toMatchObject({ ok: false, reason: "conflict" });
     symlinkSync(dirname(settingsPath()), linked, "junction");
-    const alias = tuiInput({ env: { DSH_HOME: linked } });
     const pending = store.listPendingOperations()[0]!.path;
     const original = readFileSync(pending, "utf8");
     writeFileSync(pending, JSON.stringify({ ...JSON.parse(original), version: 999 }));
     expect(store.listPendingOperations()[0]?.content.kind).toBe("newer");
-    expect(previewIntegration(alias, { operation: "overwrite" })).toMatchObject({ canApply: false, refusalReason: "conflict" });
-    expect(overwriteIntegration(alias)).toMatchObject({ ok: false, reason: "conflict" });
+    expect(previewIntegration(tuiInput(), { operation: "overwrite" })).toMatchObject({ canApply: false, refusalReason: "conflict" });
+    expect(overwriteIntegration(tuiInput())).toMatchObject({ ok: false, reason: "conflict" });
     writeFileSync(pending, original);
     expect(readFileSync(settingsPath(), "utf8")).toBe(managed);
-    expect(await disableIntegrationCoordinated(input())).toMatchObject({ ok: true, changed: true });
+    expect(await disableIntegrationCoordinated(input({ env }))).toMatchObject({ ok: true, changed: true });
     expect(store.listPendingOperations()).toEqual([]);
     expect(applyIntegration(tuiInput())).toMatchObject({ ok: true, changed: true });
     expect(Object.keys(store.readRecordsStrict())).toEqual(["dsh-tui"]);

@@ -18,14 +18,26 @@ import { readBoundedRegularFileSync } from "../lib/bounded-file-read";
 import { holderPidMayBeAlive, observeRecordedHolder, selfHolderIdentity, type ProcessHolderIo } from "../lib/process-holder.mjs";
 import { machineIdentity, writtenOnThisMachine } from "./writer-lock-machine";
 
-/** The same key means the same file, also when two paths lead to its directory. */
-export function lockKey(file: string): string {
+function directoryEntryKey(file: string): string | null {
   try {
     const { dev, ino } = statSync(dirname(file), { bigint: true });
     return `${dev}:${ino}:${basename(file)}`;
   } catch {
-    return file;
+    return null;
   }
+}
+
+export function lockKey(file: string): string {
+  return directoryEntryKey(file) ?? file;
+}
+
+/** A missing directory may be a temporarily disconnected link to the other home. */
+export function mayShareFile(left: string, right: string): boolean {
+  if (left === right) return true;
+  if (basename(left) !== basename(right)) return false;
+  const a = directoryEntryKey(left);
+  const b = directoryEntryKey(right);
+  return a === null || b === null || a === b;
 }
 
 const LOCK_DEADLINE_MS = 2_000;

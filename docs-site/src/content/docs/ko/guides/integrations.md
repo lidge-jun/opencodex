@@ -56,7 +56,7 @@ modelProfile:
 
 `settings.yaml`의 블록을 관리하는 동안 패치가 생기면 Apply가 `superseded_store`를 반환합니다. 블록을 소유한 연동에서 Disable을 실행하고 삭제에 성공한 경우에만 프로필을 활성화하세요. `conflict` 또는 `unsafe`가 나오면 중단하고 표시된 파일을 확인하세요. DSH가 이미 블록을 프로필로 가져왔다면 관리를 맡기 전에 해당 항목을 검토하세요.
 
-블록을 직접 삭제하면 대시보드에 연동이 꺼진 것으로 표시돼도 OpenCodex에 소유 기록이 남을 수 있습니다. 중단된 작업부터 마무리하세요. 소유자가 Desktop이면 `ocx client off dsh`를, TUI이면 `ocx client off dsh-tui`를 실행합니다. 명령이 성공한 뒤 다른 연동을 켜세요.
+블록을 직접 삭제하면 대시보드에 연동이 꺼진 것으로 표시돼도 OpenCodex에 소유 기록이 남을 수 있습니다. 중단된 작업부터 마무리하세요. 소유자가 Desktop이면 `ocx client off dsh`를, TUI이면 `ocx client off dsh-tui`를 실행합니다. 명령이 성공한 뒤 다른 연동을 켜세요. 소유 기록을 해제하거나 중단된 작업을 마칠 때는 디렉터리 링크를 포함해 원래 `DSH_HOME` 경로를 사용하세요.
 
 Apply와 Refresh는 관리 대상 프로바이더만 교체하고 Restore는 기록된 스냅샷을 복원합니다. 기본 모델이나 네이티브 `deepseek-official` 프로바이더는 바꾸지 않습니다. 두 연동은 루프백 전용이며 실제 자격 증명을 기록하지 않습니다.
 

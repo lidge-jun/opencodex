@@ -56,7 +56,7 @@ modelProfile:
 
 如果补丁出现时集成仍管理着 `settings.yaml` 中的配置块，Apply 会返回 `superseded_store`。请对持有该配置块的集成执行 Disable，确认移除成功后再启用对应的配置。如果返回 `conflict` 或 `unsafe`，请停止操作并检查提示中的文件。如果 DSH 已将配置块导入对应的配置文件，请在接管前先检查该条目。
 
-手动删除配置块后，面板可能显示集成已关闭，但 OpenCodex 仍保留归属记录。请先完成中断的操作。如果配置块归 Desktop 管理，请运行 `ocx client off dsh`，如果归 TUI 管理，请运行 `ocx client off dsh-tui`。命令成功后再启用另一个集成。
+手动删除配置块后，面板可能显示集成已关闭，但 OpenCodex 仍保留归属记录。请先完成中断的操作。如果配置块归 Desktop 管理，请运行 `ocx client off dsh`，如果归 TUI 管理，请运行 `ocx client off dsh-tui`。命令成功后再启用另一个集成。解除归属记录或完成中断的操作时，请使用原来的 `DSH_HOME` 路径，包括指向目录的链接。
 
 Apply 和 Refresh 只替换托管的提供商，Restore 会恢复已记录的快照。这些操作不会改变默认模型或原生 `deepseek-official` 提供商。两个集成都仅支持回环地址，不会写入真实凭据。
 
