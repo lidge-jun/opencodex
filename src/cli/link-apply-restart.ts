@@ -35,7 +35,7 @@ export async function readClientRuntimeStartedAt(live: LiveProxy, fetchImpl: typ
   try {
     const response = await fetchImpl(`http://${probeHostname(live.hostname)}:${live.port}/healthz`, {
       headers: { accept: "application/json" },
-      redirect: "manual",
+      redirect: "manual", proxy: false,
       signal: AbortSignal.timeout(2_000),
     });
     if (!response.ok) return null;

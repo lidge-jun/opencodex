@@ -2,7 +2,7 @@ import { CLAUDE_TIERS } from "../claude/tier-model-edits";
 import type { OcxClaudeCodeConfig } from "../types";
 
 type ConfigRecord = Record<string, unknown>;
-type Reconcile = (live: ConfigRecord, baseline: ConfigRecord, persisted: ConfigRecord, skipped: ReadonlySet<string>) => void;
+type Reconcile = (live: ConfigRecord, baseline: ConfigRecord, persisted: ConfigRecord, skipped?: ReadonlySet<string>) => void;
 
 const KNOWN_FIELDS: ReadonlySet<string> = new Set(Object.keys({
   cliFirstParty: true, extraConfigDirs: true, stabilizePromptCache: true, compactGuidance: true,
@@ -22,19 +22,28 @@ const KNOWN_TIERS: ReadonlySet<string> = new Set(CLAUDE_TIERS);
 const record = (value: unknown): ConfigRecord | undefined =>
   value !== null && typeof value === "object" && !Array.isArray(value) ? value as ConfigRecord : undefined;
 
-/** `live` with the file's value for every field and Claude tier this build does not know. */
+/** Keep the live edit and adopt independent changes made since this instance loaded. */
 export function withLaterClaudeCodeFields(
   live: OcxClaudeCodeConfig | undefined, baseline: unknown, persisted: unknown, reconcile: Reconcile,
+  equal: (left: unknown, right: unknown) => boolean,
 ): OcxClaudeCodeConfig | undefined {
   // A block removed from the file took its later fields with it. A malformed one says nothing about them.
   const disk = persisted === undefined ? {} : record(persisted);
   if (!live || !disk) return live;
   const before = record(baseline) ?? {};
   const next = structuredClone(live) as ConfigRecord;
-  reconcile(next, before, disk, KNOWN_FIELDS);
-  // Always merged: clearing the last known tier looks like a reset here, so the save is told of a reset.
+  const skipped = new Set(["tierModels"]);
+  const atomicSelections = [
+    "webSearchSidecar", "visionSidecar", "subagentModelForce", "desktopProfile",
+    "cliModelVisibility", "desktopModelVisibility",
+  ] satisfies (keyof OcxClaudeCodeConfig)[];
+  for (const key of atomicSelections) {
+    if (!equal(next[key], before[key])) skipped.add(key);
+  }
+  if (next.authModeMigratedAt && !disk.authModeMigratedAt) skipped.add("authModeMigratedAt");
+  reconcile(next, before, disk, persisted === undefined ? KNOWN_FIELDS : skipped);
   const tiers = record(next.tierModels) ?? {};
-  reconcile(tiers, record(before.tierModels) ?? {}, record(disk.tierModels) ?? {}, KNOWN_TIERS);
+  reconcile(tiers, record(before.tierModels) ?? {}, record(disk.tierModels) ?? {}, persisted === undefined ? KNOWN_TIERS : undefined);
   if (Object.keys(tiers).length > 0) next.tierModels = tiers;
   else delete next.tierModels;
   return next as OcxClaudeCodeConfig;

@@ -361,7 +361,7 @@ export async function codexWsUpstreamFetch(
   }
   // Only this socket knows its accepted prefix and its upload ceiling. The exchange checks
   // the final frame at open, when even a cold connection has validated its handshake.
-  const incrementalEligible = codexWsIncrementalUploadEnabled() && prepared.canonical && !control && caller !== undefined;
+  const incrementalEligible = codexWsIncrementalUploadEnabled() && prepared.canonical && !control;
   const incrementalPlan = incrementalEligible ? prepareIncrementalFrame(session, frameText, caller) : undefined;
   const outboundPrepared = incrementalPlan ? { ...prepared, frameText: incrementalPlan.frameText } : prepared;
   let exchange: Promise<Response>;

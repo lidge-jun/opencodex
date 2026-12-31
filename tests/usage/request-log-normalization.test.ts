@@ -24,15 +24,16 @@ describe("request log metadata", () => {
     resetUsageReadCacheForTests();
     try {
       const legacy = log({ model: "web_search" });
-      const malformed = Object.freeze({ ...legacy, requestKind: "alpha_search\nprivate" }) as unknown as typeof legacy;
-      for (const row of [legacy, malformed]) {
+      const malformed = ["alpha_search\nprivate", "advisor\nprivate", "sidecar"].map(requestKind =>
+        Object.freeze({ ...legacy, requestKind }) as unknown as typeof legacy);
+      for (const row of [legacy, ...malformed]) {
         addRequestLog(row);
         expect(getRequestLogEntries().at(-1)).not.toHaveProperty("requestKind");
         expect(normalizeUsageEntryForTest(row)).not.toHaveProperty("requestKind");
         expect(requestLogEntryFromPersistedUsage(row)).not.toHaveProperty("requestKind");
       }
       const entries = readUsageEntries();
-      expect(entries).toHaveLength(2);
+      expect(entries).toHaveLength(4);
       for (const row of entries) expect(row).not.toHaveProperty("requestKind");
     } finally {
       clearRequestLogsForTests();

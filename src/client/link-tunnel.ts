@@ -594,7 +594,7 @@ async function probeTunnel(fetchImpl: typeof fetch, tunnelPort: number, key: str
     const response = await fetchImpl(`http://127.0.0.1:${tunnelPort}/readyz`, {
       headers: { "x-opencodex-api-key": key },
       cache: "no-store",
-      redirect: "manual",
+      redirect: "manual", proxy: false,
       signal,
     });
     if (response.status === 503) return await isOpencodexReadiness(response, signal) ? "home_not_ready" : "home_unreachable";

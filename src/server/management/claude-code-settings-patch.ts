@@ -161,9 +161,9 @@ export function prepareClaudeCodePatch(config: OcxConfig, body: Record<string, u
       for (const [tier, value] of Object.entries(body.tierModels)) {
         if (typeof value !== "string") return jsonResponse({ error: `tierModels.${tier} must be a string` }, 400);
       }
-      const tierModels = body.tierModels as Record<string, string>;
       // Replaces every tier this version knows. The dashboard sends all of them with any change.
-      const tiers = applyClaudeTierEdits(next.tierModels, Object.fromEntries(CLAUDE_TIERS.map(tier => [tier, tierModels[tier]?.trim() || null])));
+      tierEdits = Object.fromEntries(CLAUDE_TIERS.map(tier => [tier, (body.tierModels as Record<string, string>)[tier]?.trim() || null]));
+      const tiers = applyClaudeTierEdits(next.tierModels, tierEdits);
       if (tiers) next.tierModels = tiers;
       else delete next.tierModels;
     }

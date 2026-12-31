@@ -1286,7 +1286,8 @@ establish anything about a newly selected key.
 Audio uses explicit-key admission directly, not the model control. Transcription
 requires one nonempty regular file no larger than 25,000,000 bytes, read within
 30 seconds; multipart is bounded to 32 MiB. Models are gpt-4o-transcribe,
-gpt-4o-mini-transcribe or whisper-1; actual target support still governs acceptance.
+gpt-4o-mini-transcribe, whisper-1, gpt-transcribe or gemini-transcribe-1; actual
+target support still governs acceptance.
 Upload plus response has a 130-second limit and 2 MiB response cap. Only `{text}`
 is returned, including valid empty text, with exact-key redaction; extra fields
 are discarded. Failure leaves stdout empty, prints fixed stderr and exits nonzero;

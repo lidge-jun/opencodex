@@ -473,7 +473,7 @@ La ruta se aplica a inferencias enrutadas, pruebas de descubrimiento y conexión
 - **OAuth intercambio de tokens y actualización** seguir utilizando el proxy de todo el proceso. Estos alcanzan puntos finales de proveedores fijos desde código que no contiene configuración de proveedor, por lo que un proveedor anclado a su propio proxy o a `"direct"` aún actualiza sus credenciales por la ruta global. Las sondas de cuota respaldadas por OAuth y las sondas de validación de clave API se comportan de la misma manera.
 - **El Responses WebSocket carril rápido** selecciona su proxy cuando marca y no puede llevar una ruta por proveedor, por lo que un proveedor que declara que uno sirve esos convierte más de HTTP / SSE y registra un aviso único.
 - **el transporte HTTP/2 predeterminado de Cursor**, los **proveedores de subprocesos CodeBuddy y Qoder** (su entorno hijo omite las variables de proxy) y el remitente anclado **Compatibility Lab** no lo aplican.
-- Los endpoints que no enrutan un modelo (generación y edición de imágenes, transcripción de audio, llamadas en tiempo real y en vivo, y `/v1/alpha/search` no calificado) no tienen ruta de proveedor para aplicar.
+- Los endpoints que no enrutan un modelo (generación y edición de imágenes, transcripción de audio, llamadas en tiempo real y en vivo, y `/v1/alpha/search` no calificado) no tienen ruta de proveedor para aplicar. La única excepción es la transcripción con `gemini-transcribe-1`, que usa la ruta del proveedor de Google cuya clave utiliza.
 
 Un proveedor configurado con un ejecutor `fetch` personalizado es rechazado en lugar de ser enviado silenciosamente por la propia ruta del ejecutor.
 
