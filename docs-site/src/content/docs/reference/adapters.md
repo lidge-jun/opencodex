@@ -1077,9 +1077,11 @@ compatibility pair: `agent.v1.AgentService/RunSSE` for server output and
 - A unified diff sent to `apply_patch` is converted to a Codex patch when its file lines have the Git
   form `--- a/name` and `+++ b/name`, with `/dev/null` for an added or deleted file. A date after such
   a name, as `diff -u` writes it, is ignored, and file mode changes in such a diff are left out.
-  - A diff with only plain file names, such as `--- old.txt` and `+++ new.txt`, is not converted. Do
-    not mix both forms in one diff: the changes to a file with plain names are then left out or read as
-    an edit of the file before it.
+  - Cursor leaves the entire diff unchanged if a file name appears on the wrong side or the file
+    lines disagree with `diff --git`, a rename, or a new or deleted file mode. Codex can then reject
+    the patch before changing any files.
+  - Use Git prefixes throughout. Plain names such as `--- old.txt` and `+++ new.txt` prevent conversion.
+    A deletion can use `--- old.txt` if `diff --git a/old.txt b/old.txt` confirms the name.
   - One file that is binary, copied, or renamed without text changes keeps the whole diff from being
     converted.
   - A diff of several files without `diff --git` lines is usually still split correctly when the line
