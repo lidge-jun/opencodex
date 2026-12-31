@@ -67,7 +67,6 @@ describe("over the real listener", () => {
   let server: ReturnType<typeof startServer>;
   let upstream: ReturnType<typeof Bun.serve>;
   let answer: (model: string, hit: number) => Response | Promise<Response>;
-  /** The charge at the moment each request reached a provider. */
   let hits: Array<{ model: string; charged: number }> = [];
   let logs: Array<{ status: number; errorCode?: string }> = [];
   let stopLogs: () => void;
@@ -184,7 +183,6 @@ describe("over the real listener", () => {
       others.release();
     }
     expect(charged()).toBe(0);
-    // The first target is still the one that serves: nothing was recorded against it.
     const after = await post("/v1/chat/completions", chat(LARGE, "", "combo/pair"));
     await after.text();
     expect(after.status).toBe(200);

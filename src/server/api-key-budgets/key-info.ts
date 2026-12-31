@@ -1,10 +1,3 @@
-/**
- * `GET /v1/key/info`: the authenticated key's own policy, for whoever holds it.
- *
- * A holder can already discover its scope by being refused; this answers the same question up
- * front, plus how much of each budget is left and when it resets. It reads only the presenting
- * key's own record and never its id, its secret or another key's state.
- */
 import { parseAuthorizationScheme } from "../../lib/authorization-scheme";
 import type { OcxConfig } from "../../types";
 import { isAllowedRequestOrigin, resolveDataPlaneAdmissionSecret, withCors, type RequestPolicyView } from "../auth-cors";

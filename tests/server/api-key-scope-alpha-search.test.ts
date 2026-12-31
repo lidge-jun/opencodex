@@ -96,7 +96,6 @@ function forwardConfig(scope: Scope): OcxConfig {
   return config;
 }
 
-/** No forward candidate at all, which is the only state the sidecar fallback runs in. */
 function sidecarConfig(scope: Scope): OcxConfig {
   const config = {
     port: 0,
@@ -318,8 +317,6 @@ test("the sidecar fallback is judged on the model the operator configured", asyn
     undefined,
     SCOPED,
   );
-  // The caller's own selector is allowed; the backend runs a different model,
-  // and that is the one the scope is applied to.
   expect(response.status).toBe(403);
   expect(upstreamCalls).toEqual([]);
 });

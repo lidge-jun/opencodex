@@ -65,7 +65,7 @@ import { spawnReplacementStart } from "../restart-replacement";
 import { retireRestartParentOwnership } from "../restart-parent-ownership";
 
 export { MEMORY_DRAIN_RESTART_MS, REPLACEMENT_READY_TIMEOUT_MS } from "../../lib/system-restart-contract";
-export { waitForReplacementReady, type ReplacementReadinessIo } from "../restart-replacement";
+export { waitForReplacementReady } from "../restart-replacement";
 export const DEADLINE_LISTENER_STOP_TIMEOUT_MS = 5_000;
 const RESTART_RESPONSE_FLUSH_DELAY_MS = 200;
 
@@ -98,12 +98,12 @@ export interface SystemRestartIo {
   now?: () => number;
 }
 
-export interface SystemRestartOptions {
+interface SystemRestartOptions {
   /** Explicit API opt-in; omission preserves the existing 60s drain. */
   drainGraceMs?: number;
 }
 
-export interface SystemRestartAdmission {
+interface SystemRestartAdmission {
   /** Only the caller that created this pending restart receives its veto. */
   onAccepted?: (veto: () => void) => void;
   /** Recheck external authority before draining or handing off. */
@@ -171,11 +171,6 @@ function waitForBoundedSettlement(
   });
 }
 
-/**
- * Accepted stops and signals permanently veto automatic handoff. Management requests carry
- * separate temporary intents while teardown awaits, so a refusal can release its own intent
- * without clearing another pending stop, an accepted stop, or a signal.
- */
 let explicitShutdownRequested = false;
 const pendingShutdownIntents = new Set<object>();
 const shutdownIntentWaiters = new Set<() => void>();
@@ -234,14 +229,7 @@ function spawnFailureCode(err: unknown): string {
   return "spawn_failed";
 }
 
-/**
- * After a failed handoff, keep Codex routing when a client connection has committed.
- *
- * `connectClient` already pointed Codex at the client runtime that the next start (a service
- * relaunch, the desktop app, or `ocx start`) serves on this same port. Restoring native Codex here
- * would be a silent local fallback while client state says connected. An unreadable state is not
- * proof of a join, so it keeps today's restore.
- */
+/** After a failed handoff, keep Codex routing when a client connection has committed. */
 function keepRoutingForCommittedClient(io: SystemRestartIo): void {
   let connected = false;
   try {
@@ -252,11 +240,6 @@ function keepRoutingForCommittedClient(io: SystemRestartIo): void {
   if (connected) (io.markRecycling ?? markRecyclingForExit)();
 }
 
-/**
- * Hand the restart to the desktop app that spawned this process: keep Codex routing for the
- * replacement it starts on this port, and exit with the code it restarts on. False when nothing
- * supervises this process that way, and then nothing happened.
- */
 function handOffToDesktop(io: SystemRestartIo, exitProcess: (code: number) => void): boolean {
   if (!(io.isDesktopSupervised ?? isDesktopSupervised)()) return false;
   (io.markRecycling ?? markRecyclingForExit)();

@@ -1,3 +1,6 @@
+import { verifyOneShotCLIRejectsAmbiguousSelectorsAndSessions } from "../helpers/agy-command-contracts";
+import { verifyMCPHonorsSessionLimitsAndProgress } from "../helpers/agy-command-contracts";
+import { verifyJEVRespectsTaskEffortAndDeadline } from "../helpers/agy-command-contracts";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -10,7 +13,6 @@ import { resolveAgyDelegationConfig } from "../../src/agy-delegation/config";
 import { parseAgyTaskArgs, runAgyTaskCommand } from "../../src/cli/agy-task-command";
 import { getDefaultConfig } from "../../src/config/proxy-env";
 import { registerTaskDelegationComboMcpTool } from "../../src/task-delegation-combo/mcp-tool";
-import { selectAgyTargetWithJev } from "../../src/task-delegation-combo/jev-selector";
 
 const tempDirs: string[] = [];
 
@@ -27,85 +29,7 @@ afterEach(() => {
 });
 
 describe("ocx agy-task CLI and MCP server", () => {
-  test("MCP closeSession skips a busy turn and closes the requested retained session afterward", async () => {
-    const workspace = makeTempDir("ocx-busy-mcp-");
-    const config = {
-      ...getDefaultConfig(),
-      agyDelegation: { enabled: true, allowedWorkspaces: [workspace] },
-      taskDelegationCombos: { default: {
-        gptTargets: [{ provider: "openai", model: "gpt-6-luna" }],
-        agyTargets: [{ model: "gemini-3.8-flash" }],
-      } },
-    };
-    const closed: string[] = [];
-    let invoke!: (input: Record<string, unknown>, extra: { signal: AbortSignal }) => Promise<{ isError: boolean }>;
-    let status: "busy" | "completed" | "failed" = "busy";
-    registerTaskDelegationComboMcpTool({
-      server: { registerTool: (_name: string, _opts: unknown, call: typeof invoke) => { invoke = call; } } as never,
-      sessionPool: {
-        hasSession: () => true,
-        runTurn: async () => ({ ...(status === "busy" ? { sessionId: "same" } : { sessionReused: true }), status, diagnostics: {} }),
-        closeSession: async (id: string) => closed.push(id),
-      } as never,
-      controller: new AbortController(), pending: new Set(), readFullConfig: () => ({ ok: true, config }),
-    });
-    const input = { task: "Continue", workspace, sessionId: "same", closeSession: true };
-    const extra = { signal: new AbortController().signal };
-    expect((await invoke(input, extra)).isError).toBe(true);
-    expect(closed).toEqual([]);
-    status = "completed";
-    expect((await invoke(input, extra)).isError).toBe(false);
-    expect(closed).toEqual(["same"]);
-    status = "failed";
-    expect((await invoke(input, extra)).isError).toBe(true);
-    expect(closed).toEqual(["same", "same"]);
-  });
-
-  test.each(["unknown", "antigravity-acp/gemini-3.8-flash"])("JEV cannot escape the chosen effort ladder for %s", async targetKey => {
-    const selected = await selectAgyTargetWithJev({
-      config: getDefaultConfig(),
-      combo: { decisionQuotaSignals: false, gptTargets: [], agyTargets: [{ model: "gemini-3.8-flash", reasoningEfforts: ["low"] }] },
-      request: { workspace: "workspace", task: "inspect" },
-      resolveDecision: async () => ({ targetKey, effort: "high", gate: "apply", latencyMs: 1, backend: "typesafe" }),
-    });
-    expect(selected.reasoningEffort).toBe("low");
-    expect(selected.decision).toMatchObject({ targetKey: "antigravity-acp/gemini-3.8-flash", effort: "low" });
-  });
-
-  test("JEV can distinguish two rows with the same model and different effort ladders", async () => {
-    let duplicateKeys: string[] = [];
-    const selected = await selectAgyTargetWithJev({
-      config: getDefaultConfig(),
-      combo: { decisionQuotaSignals: false, gptTargets: [], agyTargets: [
-        { model: "claude-example", reasoningEfforts: ["low"] },
-        { model: "claude-example", reasoningEfforts: ["high"] },
-      ] },
-      request: { task: "Choose the high-effort row", workspace: "workspace" },
-      resolveDecision: async options => {
-        duplicateKeys = options.candidates.map(candidate => candidate.key);
-        return { ...options.fallback, targetKey: options.candidates[1]!.key, effort: "high", gate: "apply", latencyMs: 1, backend: "typesafe" };
-      },
-    });
-    expect(new Set(duplicateKeys).size).toBe(2);
-    expect(selected).toMatchObject({ model: "claude-example", reasoningEffort: "high" });
-  });
-
-  test("the one-shot JEV default is bounded by the remaining task budget", async () => {
-    const budgets: Array<number | undefined> = [];
-    for (const timeoutMs of [120_000, 900]) {
-      await selectAgyTargetWithJev({
-        config: getDefaultConfig(),
-        combo: { decisionQuotaSignals: false, gptTargets: [], agyTargets: [{ model: "gemini-3.8-flash" }] },
-        request: { workspace: "workspace", task: "inspect" },
-        timeoutMs,
-        resolveDecision: async options => {
-          budgets.push(options.timeoutMs);
-          return { ...options.fallback, gate: "apply", latencyMs: 1, backend: "typesafe" };
-        },
-      });
-    }
-    expect(budgets).toEqual([4_000, 900]);
-  });
+  test("JEV respects task effort and deadline", verifyJEVRespectsTaskEffortAndDeadline, 15_000);
 
   test("SIGHUP cancels the task and awaits cleanup before returning", async () => {
     const root = makeTempDir("ocx-hangup-");
@@ -136,7 +60,8 @@ describe("ocx agy-task CLI and MCP server", () => {
     expect(process.listeners("SIGHUP")).toEqual(previous);
   });
 
-  test("parses subcommands strictly and rejects --agy-bin on run", () => {
+  test("parses subcommands strictly and rejects --agy-bin on run", async () => {
+    await verifyOneShotCLIRejectsAmbiguousSelectorsAndSessions();
     expect(parseAgyTaskArgs(["status", "--json"])).toEqual({ subcommand: "status", json: true });
     expect(parseAgyTaskArgs(["enable", "--workspace", "/tmp/repo", "--mode", "accept-edits"])).toEqual({
       subcommand: "enable",
@@ -148,19 +73,6 @@ describe("ocx agy-task CLI and MCP server", () => {
     expect(parseAgyTaskArgs(["run", "--workspace", "/tmp/repo", "--task", "fix", "--agy-bin", "/tmp/agy"])).toBeNull();
     expect(parseAgyTaskArgs(["run", "--workspace", "relative/dir", "--task", "fix"])).toBeNull();
     expect(parseAgyTaskArgs(["mcp", "--allow-workspace", "relative/dir"])).toBeNull();
-  });
-
-  test("rejects model and effort overrides when a task delegation combo is selected", () => {
-    const base = ["run", "--workspace", "/tmp/repo", "--task", "fix"];
-    expect(parseAgyTaskArgs([...base, "--combo", "default"])?.subcommand).toBe("run");
-    for (const overrides of [
-      ["--model", "gpt-6"],
-      ["--effort", "high"],
-      ["--model", "gpt-6", "--effort", "high"],
-    ]) {
-      expect(parseAgyTaskArgs([...base, "--combo", "default", ...overrides])).toBeNull();
-      expect(parseAgyTaskArgs([...base, ...overrides, "--combo", "default"])).toBeNull();
-    }
   });
 
   test("refuses enable/disable/config when agent-driven environment markers are set", async () => {
@@ -277,6 +189,7 @@ describe("ocx agy-task CLI and MCP server", () => {
   });
 
   test("serves delegate_antigravity_task over MCP and returns structured results", async () => {
+    await verifyMCPHonorsSessionLimitsAndProgress();
     const root = makeTempDir("ocx-agy-mcp-");
     const ws = join(root, "repo");
     mkdirSync(ws, { recursive: true });
@@ -354,52 +267,6 @@ describe("ocx agy-task CLI and MCP server", () => {
     host.stop();
     await host.waitForPending();
     await host.server.close();
-  });
-
-  test("keeps injected MCP progress notifications when the runner only reports progress", async () => {
-    const root = makeTempDir("ocx-agy-mcp-progress-");
-    const ws = join(root, "repo");
-    mkdirSync(ws, { recursive: true });
-    const host = createAgyDelegationMcpServer(
-      { configDir: join(root, "home") },
-      {
-        readConfig: () => resolveAgyDelegationConfig({ enabled: true, allowedWorkspaces: [ws] }),
-        runTask: async (_req, opts) => {
-          opts.onProgress?.({ phase: "running", toolCallsObserved: 2 });
-          return {
-            status: "completed",
-            summary: "done",
-            changedFiles: [],
-            observed: { gitRepo: true, changedFiles: [], changedFilesStatus: "observed", headChanged: false, snapshotTruncated: false, attribution: "workspace_delta_not_process_isolated", toolCallsObserved: 2, permissionRefusals: 0, verificationExecutedByOpenCodex: false },
-            completion: { protocolCompleted: true, agentReportedOutcome: "claimed_complete", permissionRefused: false, partialExecution: false, independentlyVerified: false },
-            agentReported: { summary: "done", changedFiles: [], verificationClaims: [] },
-            diagnostics: { code: "ok", message: "done", outputTruncated: false },
-            durationMs: 1,
-          };
-        },
-      },
-    );
-    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-    const client = new Client({ name: "progress-test-client", version: "1.0.0" });
-    const progress: Array<{ progress: number; message?: string }> = [];
-    client.setNotificationHandler(ProgressNotificationSchema, notification => {
-      progress.push(notification.params);
-    });
-    await Promise.all([host.server.connect(serverTransport), client.connect(clientTransport)]);
-    try {
-      await client.callTool({
-        name: "delegate_antigravity_task",
-        arguments: { task: "Check", workspace: ws },
-        _meta: { progressToken: "injected-progress" },
-      });
-      expect(progress).toHaveLength(1);
-      expect(progress[0]?.message).toContain("running");
-    } finally {
-      host.stop();
-      await host.waitForPending();
-      await client.close();
-      await host.server.close();
-    }
   });
 
   test("rejects fallback config on run/status, handles ConfigWritePublishedError, rejects oversized stdin, and wires signal/warnings", async () => {
@@ -749,24 +616,6 @@ describe("ocx agy-task CLI and MCP server", () => {
     expect(served).toBe(1);
   });
 
-  test("an idle child must respect a reduced concurrency limit on resume", async () => {
-    const root = makeTempDir("agy-resume-limit-");
-    const { acquireCrossProcessSlot } = await import("../../src/agy-delegation/lock");
-    const idle = acquireCrossProcessSlot(root, 2, join(root, "a"), process.platform);
-    const active = acquireCrossProcessSlot(root, 2, join(root, "b"), process.platform);
-    if (!idle.ok || !active.ok) throw new Error("expected both slots");
-    try {
-      expect(idle.markChildLaunched?.()).toBe(true);
-      expect(idle.markChildIdle?.()).toBe(true);
-      expect(active.markChildLaunched?.()).toBe(true);
-      expect(idle.markChildLaunched?.(1)).toBe(false);
-      expect(idle.getLaunchFailureReason?.()).toBe("concurrency_limit");
-    } finally {
-      active.release();
-      idle.release();
-    }
-  });
-
   test("preserves persisted taint across targeted expectedEntries reset on another workspace until unfiltered reset", async () => {
     const root = makeTempDir("agy-targeted-taint-");
     const wsA = join(root, "ws-a");
@@ -803,36 +652,4 @@ describe("ocx agy-task CLI and MCP server", () => {
     if (slotB2.ok) slotB2.release();
   });
 
-  test("rejects --session on one-shot ocx agy-task run with exit 64", async () => {
-    const root = makeTempDir("agy-task-cli-session-");
-    const ws = join(root, "ws");
-    mkdirSync(ws, { recursive: true });
-
-    for (const extra of [[], ["--combo", "default"]]) {
-      const out: string[] = [];
-      const err: string[] = [];
-      const jsonCode = await runAgyTaskCommand(["run", "--workspace", ws, "--task", "Continue", "--session", "sess-1", ...extra, "--json"], {
-        configDir: root,
-        env: {},
-        stdout: line => out.push(line),
-        stderr: line => err.push(line),
-      });
-      expect(jsonCode).toBe(64);
-      expect(JSON.parse(out[0]!)).toMatchObject({
-        status: "invalid_request",
-        diagnostics: { code: "session_not_supported_in_cli" },
-      });
-
-      const textOut: string[] = [];
-      const textErr: string[] = [];
-      const textCode = await runAgyTaskCommand(["run", "--workspace", ws, "--task", "Continue", "--session", "sess-1", ...extra], {
-        configDir: root,
-        env: {},
-        stdout: line => textOut.push(line),
-        stderr: line => textErr.push(line),
-      });
-      expect(textCode).toBe(64);
-      expect(textErr.join("\n")).toContain("--session");
-    }
-  });
 });

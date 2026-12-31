@@ -1,3 +1,4 @@
+import { wrapAutoCompactionGpt6LunaErrorResponse } from "./auto-compaction-error";
 import type { OcxConfig } from "../../types";
 import { routeConcreteModel, type RouteResult } from "../../router";
 import { resolveComboId } from "../../combos/identifiers";
@@ -8,7 +9,6 @@ import { sessionLaneIdFromRequest } from "../request-log-conversation";
 import {
   autoCompactionAbortResponse,
   resolveCompactionRoutingPlan,
-  wrapAutoCompactionGpt6LunaErrorResponse,
   type AutoCompactionAbortInfo,
 } from "./gpt-compaction-routing";
 

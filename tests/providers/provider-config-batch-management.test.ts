@@ -314,8 +314,6 @@ describe("atomic provider editor batch", () => {
   });
 
   test("the shared display-only field list covers every /api/config decoration and round-trips through PUT", async () => {
-    // A realistic roster: the canonical ChatGPT forward row and a subscription OAuth row are the
-    // two kinds whose decorations editor clients used to keep, which made every save a 400.
     const liveConfig: OcxConfig = {
       ...seededConfig(),
       providers: {
@@ -479,16 +477,6 @@ describe("atomic provider editor batch", () => {
     });
   });
 
-  /**
-   * The batch PUT rewrites the whole roster, which is why it already clears every key cooldown
-   * without naming a provider. The rotation cursor is the other half of that state and was
-   * being left behind, so round-robin resumed after the pre-edit position instead of at the
-   * head of the roster the operator had just saved.
-   *
-   * Red control: drop `forgetApiKeyRotationCursor()` from the PUT success path and the pick
-   * below returns `sk-alpha-three`, continuing after the stale cursor instead of taking the
-   * first eligible key.
-   */
   test("a batch PUT forgets the rotation cursor along with the cooldowns", async () => {
     const liveConfig = seededConfig();
     liveConfig.providers.alpha!.apiKeyPoolStrategy = "round-robin";

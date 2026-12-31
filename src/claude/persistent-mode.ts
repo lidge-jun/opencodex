@@ -1,12 +1,3 @@
-/**
- * Codex Persistent mode for Claude Code ingress.
- *
- * Codex runs a Persistent turn as three parts: `reasoning.effort: "disabled"`, the catalog's
- * `persistent_instructions` in a `<persistent_mode>` developer fragment, and the
- * `persistent_turn_budget` instructions with a rendered deadline. Claude Code can send none of
- * them. This module owns the selector that requests Persistent; the canonical wire adds the texts
- * per attempt (`src/adapters/openai-responses/persistent-mode-input.ts`).
- */
 import type { OcxConfig, OcxProviderConfig } from "../types";
 import { modelInList } from "../types";
 import { UPSTREAM_NATIVE_ENTRIES } from "../codex/catalog/metadata";
@@ -22,7 +13,7 @@ import { resolveDesktop3pAlias } from "./desktop-3p";
 
 type Rec = Record<string, unknown>;
 
-export const PERSISTENT_SELECTOR_SUFFIX = "--persistent";
+const PERSISTENT_SELECTOR_SUFFIX = "--persistent";
 
 export function persistentSelectorId(baseId: string): string {
   return `${baseId}${PERSISTENT_SELECTOR_SUFFIX}`;
@@ -56,12 +47,7 @@ function destinationSupportsPersistent(destination: { provider: OcxProviderConfi
   return configuredPersistentReasoning(provider, modelId);
 }
 
-/**
- * True when the router's destination for a decoded route can run Persistent, by the rule the
- * effort policy applies: a native catalog row on the canonical ChatGPT destination, or a routed
- * model whose own `modelReasoningEfforts` ladder lists `persistent`.
- */
-export function routeSupportsPersistent(route: string, config: OcxConfig): boolean {
+function routeSupportsPersistent(route: string, config: OcxConfig): boolean {
   const destination = previewDestination(route, config);
   return destination !== undefined && destinationSupportsPersistent(destination);
 }

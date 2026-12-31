@@ -16,10 +16,6 @@ export type JournalConfigFields = Record<string, string | null>;
 /** Only injection-owned fields are captured; hooks, projects and paths never enter this map. */
 function fields(content: string): Map<string, Field> {
   const { lines, rootEnd } = rootSourceLines(content);
-  // Inline/dotted tables have no independently replaceable owned block. Detect
-  // them before restoring any root key; leaving them behind would lose recovery
-  // evidence while the injected provider still exists. Decode key paths as TOML,
-  // including quoted keys, without parsing unrelated (possibly wide) integers.
   let header = "";
   const keyToken = String.raw`(?:[A-Za-z0-9_-]+|"(?:[^"\\]|\\.)*"|'[^']*')`;
   const assignment = new RegExp(`^\\s*(${keyToken}(?:\\s*\\.\\s*${keyToken})*)\\s*=`);
@@ -95,7 +91,6 @@ export function captureJournalConfigFields(content: string, ownership: Ownership
     if (matchesInjectedField(key, span.value, recorded.get(key)) || key === "model_provider" && span.value === "opencodex"
       || key === "model_providers.opencodex" || key === "profiles.opencodex") captured[key] = span.text;
   }
-  // Injection removes the root selection and old inline OCX profiles in URL-only mode.
   for (const key of ["model_provider", "model_providers.opencodex", "profiles.opencodex"]) captured[key] ??= null;
   return captured;
 }
@@ -104,7 +99,7 @@ export function captureJournalConfigFields(content: string, ownership: Ownership
 export type InjectedRootKey = "openai_base_url" | "experimental_realtime_ws_base_url";
 export type InjectedRootHistory = Partial<Record<InjectedRootKey, string[]>>;
 const INJECTED_ROOT_KEYS: readonly InjectedRootKey[] = ["openai_base_url", "experimental_realtime_ws_base_url"];
-export const INJECTED_ROOT_HISTORY_LIMIT = 8;
+const INJECTED_ROOT_HISTORY_LIMIT = 8;
 
 /** Only string arrays for the known keys count; the journal is read from disk. */
 export function parseInjectedRootHistory(recorded: unknown): InjectedRootHistory {
@@ -182,7 +177,6 @@ function matchesInjectedField(key: string, value: unknown, injected: unknown): b
   return isDeepStrictEqual(value, injected);
 }
 
-/** The provider inside a captured `{ model_providers: { opencodex: … } }` span value, and nothing else. */
 function capturedOcxProvider(value: unknown): Record<string, unknown> | null {
   const object = (candidate: unknown): Record<string, unknown> | null =>
     candidate !== null && typeof candidate === "object" && !Array.isArray(candidate) ? candidate as Record<string, unknown> : null;
@@ -190,6 +184,20 @@ function capturedOcxProvider(value: unknown): Record<string, unknown> | null {
   const providers = object(root?.model_providers);
   if (!root || !providers || Object.keys(root).length !== 1 || Object.keys(providers).length !== 1) return null;
   return object(providers.opencodex);
+}
+
+function recoverMarkedJournalFields(
+  recoverOwnedEdits: boolean, now: Map<string, Field>, expected: Map<string, unknown>,
+  lines: ReturnType<typeof rootSourceLines>["lines"],
+): void {
+  if (recoverOwnedEdits) {
+    // Legacy journals lack field snapshots. An exact structural marker is evidence
+    // only for its adjacent owned span; loopback-looking values alone prove nothing.
+    for (const [key, span] of now) {
+      const marker = lines[span.start - 1];
+      if (key !== "web_search" && !expected.has(key) && marker?.structural && isOcxRoutingMarkerLine(marker.text)) expected.set(key, span.value);
+    }
+  }
 }
 
 /** Three-way restore: an edited preference stays; an edited routing field blocks hand-back. */
@@ -235,14 +243,7 @@ export function restoreJournalConfigFields(current: string, original: string, jo
       if (typeof present === "string" && history[key]?.includes(present)) expected.set(key, present);
     }
     const { bom, lines } = rootSourceLines(current);
-    if (recoverOwnedEdits) {
-      // Legacy journals lack field snapshots. An exact structural marker is evidence
-      // only for its adjacent owned span; loopback-looking values alone prove nothing.
-      for (const [key, span] of now) {
-        const marker = lines[span.start - 1];
-        if (key !== "web_search" && !expected.has(key) && marker?.structural && isOcxRoutingMarkerLine(marker.text)) expected.set(key, span.value);
-      }
-    }
+    recoverMarkedJournalFields(recoverOwnedEdits, now, expected, lines);
     const replacements = new Map<number, { end: number; text: string }>();
     const prepend: string[] = [];
     const append: string[] = [];

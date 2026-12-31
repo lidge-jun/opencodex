@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { clearAccountNeedsReauth } from "../../src/codex/auth-api";
-import { clearPoolRotationState } from "../../src/codex/pool-rotation";
+import { clearPoolRotationState } from "../../src/oauth/pool-kernel";
 import { clearAccountQuota, setAccountQuotaFromParsed } from "../../src/codex/quota";
 import { clearCodexUpstreamHealth, clearThreadAccountMap } from "../../src/codex/routing";
 import { clearComboSelectionState, clearComboTargetCooldowns } from "../../src/combos";
@@ -18,13 +18,6 @@ import { BOUNDED_WS_RUNTIME } from "../helpers/ws-upstream-fixtures";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
-/**
- * #8107 end to end: a failover combo whose native Codex target declines with a zero-output
- * `server_is_overloaded` must move on to its next target. The Codex WebSocket metadata channel
- * writes a `codex.rate_limits` frame ahead of `response.created`, and the combo preflight used to
- * treat that frame as output and commit the native child, so the overload reached the client in a
- * 200 stream and the second target was never dispatched.
- */
 
 const WORK = "work";
 const FALLBACK_URL = "https://combo-fixture.invalid/v1/responses";
@@ -217,7 +210,6 @@ describe("a failover combo moves past a native Codex overload that preceded any 
     expect(response.status).toBe(200);
     expect(body).toContain("resp_fallback");
     expect(body).not.toContain("server_is_overloaded");
-    // The refused native target's metadata never reaches the client of the replacement.
     expect(body).not.toContain("codex.rate_limits");
     // The pooled attempt's provider label carries an account suffix, so match its status instead.
     // The serving attempt settles its status asynchronously after the relay, so only its identity

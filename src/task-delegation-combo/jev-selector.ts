@@ -1,10 +1,3 @@
-/**
- * One-shot JEV selector for task-entry fallback to Antigravity (`agy-acp`).
- *
- * Called at most once per new delegated task when GPT targets are exhausted or fail.
- * Passes ONLY a clean single-task prompt summary (never host conversation history).
- * Follow-up instructions inside an existing `agy-acp` session never call this module.
- */
 import type { OcxComboDefaultEffort, OcxConfig } from "../types";
 import type { JevCandidate, JevDecision } from "../combos/jev";
 import { JEV_DECISION_TIMEOUT_DEFAULT_MS } from "../combos/jev-decision-contract";
@@ -61,13 +54,13 @@ function buildCleanTaskStateBody(request: TaskDelegationComboRequest): { input: 
   return { input: parts.join("\n").slice(0, MAX_TASK_STATE_CHARS) };
 }
 
-export interface SelectAgyTargetResult {
+interface SelectAgyTargetResult {
   model: string;
   reasoningEffort?: AgyDelegationEffort;
   decision: JevDecision;
 }
 
-export interface SelectAgyTargetOptions {
+interface SelectAgyTargetOptions {
   config: OcxConfig;
   combo: OcxTaskDelegationComboConfig;
   request: TaskDelegationComboRequest;

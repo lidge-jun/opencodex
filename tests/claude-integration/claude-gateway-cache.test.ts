@@ -135,11 +135,6 @@ describe("Claude Code gateway-model cache pre-write (devlog 260712 030)", () => 
     }
   });
 
-  /**
-   * The cache is only honored while its `baseUrl` equals the launch's ANTHROPIC_BASE_URL, so
-   * this writer must resolve the same local destination `buildClaudeEnv` resolves (#4236).
-   * Three topologies, one answer each.
-   */
   test("the cached baseUrl follows the unauthenticated loopback listener", async () => {
     const cases = [
       { listener: { enabled: true, port: 10104 } as const, expected: "http://127.0.0.1:10104" },

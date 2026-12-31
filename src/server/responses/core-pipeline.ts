@@ -40,6 +40,36 @@ import { autoCompactionAbortResponse, wrapAutoCompactionGpt6LunaErrorResponse } 
 import { tryExecuteDirectSubagentAgyDelegation } from "../../task-delegation-combo/subagent-agy-delegation";
 import { prepareCompactionProtection } from "./compaction-protection";
 
+function compactionSafeResponse(override: HandleResponsesOptions["compactionRoutingOverride"], response: Response): Response {
+  return override?.autoCompactionAbort
+    ? autoCompactionAbortResponse(override)!
+    : wrapAutoCompactionGpt6LunaErrorResponse(override, response);
+}
+
+function claudeCliImageRefusal(
+  parsed: import("../../types").OcxParsedRequest,
+  options: HandleResponsesOptions,
+  logCtx: RequestLogContext,
+): Response | undefined {
+  const instructionImage = options.chatInstructionImage || options.responsesInstructionImage
+    || responsesHasInstructionImage(parsed._rawBody)
+    || parsed.context.messages.some(message => message.role === "developer"
+      && Array.isArray(message.content) && message.content.some(part => part.type === "image"));
+  if (instructionImage || options.responsesFileImage) {
+    const message = instructionImage ? "Claude Code CLI does not support images in developer instructions."
+      : "Claude Code CLI does not support file-backed image references.";
+    const response = new Response(JSON.stringify({ error: {
+      type: "invalid_request_error", code: "unsupported_input_modality", param: null,
+      message,
+    } }), { status: 400, headers: { "Content-Type": "application/json" } });
+    rememberProxyErrorMessage(logCtx, message, { status: 400, type: "invalid_request_error", code: "unsupported_input_modality" });
+    markProxyError(response);
+    markResponseNonReplayable(response);
+    return response;
+  }
+  return undefined;
+}
+
 /** Compose request phases while retaining the original admission-finally ownership. */
 export async function handleResponsesInner(
   req: Request,
@@ -58,9 +88,7 @@ export async function handleResponsesInner(
   try {
     const requestState = await prepareResponsesRequest(requestContext, admissionState, requestDispatchers);
     if (requestState instanceof Response) {
-      return options.compactionRoutingOverride?.autoCompactionAbort
-        ? autoCompactionAbortResponse(options.compactionRoutingOverride)!
-        : wrapAutoCompactionGpt6LunaErrorResponse(options.compactionRoutingOverride, requestState);
+      return compactionSafeResponse(options.compactionRoutingOverride, requestState);
     }
     // #8997: refuse a Command Code decision model before transport preparation (OAuth credential
     // resolution or refresh), sidecar auth or sidecar work. Nothing is sent, so the candidate is not
@@ -79,8 +107,8 @@ export async function handleResponsesInner(
     const transportState = await prepareResponsesTransport(requestContext, admissionState, requestState);
     if (transportState instanceof Response) {
       return options.compactionRoutingOverride?.autoCompactionAbort
-        ? autoCompactionAbortResponse(options.compactionRoutingOverride)!
-        : wrapAutoCompactionGpt6LunaErrorResponse(options.compactionRoutingOverride, markProxyError(transportState));
+        ? compactionSafeResponse(options.compactionRoutingOverride, transportState)
+        : compactionSafeResponse(options.compactionRoutingOverride, markProxyError(transportState));
     }
     if (routedCompactReplayGuard && routedCompactLacksReadableHistory({
       parsed: requestState.parsed, provider: transportState.initialAdapterProvider,
@@ -109,22 +137,8 @@ export async function handleResponsesInner(
     const hostedAdvisorRefusal = initialHostedAdvisorSpendRefusal(requestContext, requestState, transportState);
     if (hostedAdvisorRefusal) return hostedAdvisorRefusal;
     if (transportState.runTurnAdapter.name === "claude-cli") {
-      const instructionImage = options.chatInstructionImage || options.responsesInstructionImage
-        || responsesHasInstructionImage(requestState.parsed._rawBody)
-        || requestState.parsed.context.messages.some(message => message.role === "developer"
-          && Array.isArray(message.content) && message.content.some(part => part.type === "image"));
-      if (instructionImage || options.responsesFileImage) {
-        const message = instructionImage ? "Claude Code CLI does not support images in developer instructions."
-          : "Claude Code CLI does not support file-backed image references.";
-        const response = new Response(JSON.stringify({ error: {
-          type: "invalid_request_error", code: "unsupported_input_modality", param: null,
-          message,
-        } }), { status: 400, headers: { "Content-Type": "application/json" } });
-        rememberProxyErrorMessage(logCtx, message, { status: 400, type: "invalid_request_error", code: "unsupported_input_modality" });
-        markProxyError(response);
-        markResponseNonReplayable(response);
-        return response;
-      }
+      const refusal = claudeCliImageRefusal(requestState.parsed, options, logCtx);
+      if (refusal) return refusal;
     }
     options.onCompactionRecoveryRoute?.(requestState.route);
     if (requestState.parsed._compactionRequest && options.compactionRecoveryKind !== "compaction-v1"
@@ -207,9 +221,7 @@ export async function handleResponsesInner(
       );
     };
     const response = await execute();
-    const safeResponse = options.compactionRoutingOverride?.autoCompactionAbort
-      ? autoCompactionAbortResponse(options.compactionRoutingOverride)!
-      : wrapAutoCompactionGpt6LunaErrorResponse(options.compactionRoutingOverride, response);
+    const safeResponse = compactionSafeResponse(options.compactionRoutingOverride, response);
     if (safeResponse !== response && runTurnAdapterSseResponses.has(response)) runTurnAdapterSseResponses.add(safeResponse);
     if (response.ok) compactionProtection.accepted();
     const delivered = retention ? retention.deliver(safeResponse) : safeResponse;

@@ -30,14 +30,14 @@ import { assertNotRealHomeUnderTest } from "../lib/test-home-guard";
 import { isUsableUpstreamVideoId } from "../images/openai-video-client";
 import type { DataPlaneAdmission } from "./auth-cors";
 
-export const VIDEO_HANDLE_PREFIX = "video_ocx_";
+const VIDEO_HANDLE_PREFIX = "video_ocx_";
 export const VIDEO_HANDLE_KEY_FILE = "video-handle-key";
 /** Bounds that keep every sealable handle under {@link MAX_HANDLE_LENGTH}, checked before the create. */
-export const MAX_HANDLE_PROVIDER_BYTES = 128;
-export const MAX_HANDLE_MODEL_BYTES = 256;
+const MAX_HANDLE_PROVIDER_BYTES = 128;
+const MAX_HANDLE_MODEL_BYTES = 256;
 const MAX_HANDLE_LENGTH = 8192;
 
-export interface VideoHandleClaims {
+interface VideoHandleClaims {
   /** Provider row that created the job. */
   provider: string;
   /** Upstream job id on that row. */
@@ -66,7 +66,6 @@ export function isVideoHandleKeyError(error: unknown): boolean {
   return error instanceof VideoHandleKeyError;
 }
 
-/** Read an existing key through a no-follow descriptor; undefined when there is no file. */
 function readKeyFile(file: string): Buffer | undefined {
   let fd: number;
   try {
@@ -123,7 +122,6 @@ function loadOrCreateKey(): Buffer {
   return (cachedKey = published);
 }
 
-/** Load (or create) the signing key now, so a failure surfaces before any paid request. */
 export function ensureVideoHandleKey(): void {
   loadOrCreateKey();
 }

@@ -7,23 +7,7 @@ import { sidecarBreadcrumb, activityBreadcrumb } from "./sidecar-tracker";
 import { retainedUtf8Bytes, truncateRetainedUtf8 } from "./admission";
 import { enforceAppOwnedMemoryBudget } from "./app-owned-memory";
 
-/**
- * Process-level safety net for the long-running proxy daemon.
- *
- * A single request can trigger an async error inside a Bun.serve streaming
- * handler (e.g. a ReadableStream `start(controller)` callback hitting an
- * unexpected upstream response shape). Without a handler, Bun's default
- * behaviour prints the raw error — shown as `(function (controller, error)
- * {"use strict"; ... TypeError: null is not an object` — and can tear down
- * the whole proxy, killing every other in-flight Codex session.
- *
- * We must NOT let one bad stream crash the daemon. These handlers:
- *   1. Append the full error + stack to `<configDir>/crash.log` so the exact
- *      fault (with the JSC `(evaluating 'x.y')` clause and file:line) is
- *      captured for a precise root-cause fix.
- *   2. Keep the process alive — the failed request is already isolated by
- *      Bun.serve; surviving is strictly better than terminating.
- */
+/** Process-level safety net for the long-running proxy daemon. */
 
 let installed = false;
 
@@ -104,10 +88,6 @@ function inspectErr(err: unknown): string {
   }
 }
 
-/**
- * Inspect the rejected promise itself. Bun sometimes attaches richer context to the promise object
- * than to the reason, and the rendered form helps distinguish a fetch/stream teardown from app code.
- */
 function diagnosePromise(promise: unknown): string {
   if (promise === undefined) return "";
   try {
@@ -200,10 +180,6 @@ function hasJsSourceFrame(stack: string): boolean {
   });
 }
 
-/**
- * The JSC hidden throw site (`sourceURL:line:col`), when the error carries one. Best-effort:
- * this runs inside the process crash handler, so an accessor that throws yields no site.
- */
 function hiddenThrowSite(err: unknown): string | undefined {
   try {
     if (!err || typeof err !== "object") return undefined;
@@ -356,7 +332,6 @@ export function resetBenignFoldForTests(): void {
   benignLastOrigin = undefined;
 }
 
-/** Render the recent fetch ring (pending first) for the crash breadcrumb. */
 function recentFetches(): string {
   try {
     if (fetchRing.length === 0) return "";

@@ -3,16 +3,6 @@ import { readFileSync } from "node:fs";
 
 import { resolveKiroCliNativeSessionEntries } from "../../../src/oauth/kiro-credentials";
 
-/**
- * Issue #710: `ocx login kiro` could not import an existing Windows Kiro CLI session because the
- * native-store candidate list only covered macOS and Linux. The reporter verified the real path is
- * `%LOCALAPPDATA%\Kiro-Cli\data.sqlite3` (and that pointing KIROCLI_DB_PATH there made the import
- * succeed), so the reader and token selector already worked — only discovery was short.
- *
- * These drive the pure resolver directly, so the win32 branch and each of its env fallback rungs are
- * exercised on any host: `process.platform` is stubbable in this repo, but `os.platform()` does not
- * follow it under Bun, so a platform-sniffing implementation could not be covered from macOS/Linux.
- */
 describe("kiro-cli native session store resolution", () => {
   const WIN_HOME = "C:\\Users\\u";
 
@@ -90,15 +80,6 @@ describe("kiro-cli native session store resolution", () => {
     ]);
   });
 
-  // #718: the darwin/linux branches used the platform-agnostic `join`, so on a Windows HOST they
-  // emitted backslashes and every POSIX expectation in this file failed while macOS CI stayed
-  // green. The separator is a property of the RESOLVED platform, not of the machine running the
-  // suite, so the implementation must pin `posix.join` exactly as the win32 branch pins
-  // `win32.join`.
-  //
-  // Asserting on the returned string cannot catch this from a POSIX host — there `join` and
-  // `posix.join` are the same function, so a reverted fix still passes. The regression is only
-  // observable by reading which joiner the source uses, so that is what this checks.
   test("darwin and linux branches pin posix.join so a Windows host cannot flip the separator", () => {
     const source = readFileSync(
       new URL("../../../src/oauth/kiro-credentials.ts", import.meta.url),
@@ -112,7 +93,6 @@ describe("kiro-cli native session store resolution", () => {
 
     expect(darwinLine).toContain("posix.join(");
     expect(linuxLine).toContain("posix.join(");
-    // A bare `join(` on those branches is the #718 defect.
     expect(/[^.]\bjoin\(/.test(darwinLine.replace("posix.join(", "posix_join("))).toBe(false);
     expect(/[^.]\bjoin\(/.test(linuxLine.replace("posix.join(", "posix_join("))).toBe(false);
   });

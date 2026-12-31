@@ -1,16 +1,12 @@
 import { anthropicInstanceRowShapeMatches, isAnthropicInstanceId } from "../../../../src/providers/anthropic-instance-id";
-/**
- * ProviderOverview — 2-column layout: left (CONNECTION + Auth summary) / right
- * (STATS + Notes). Phase 030 of workspace design parity.
- */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { readJsonOrThrow } from "../../fetch-json";
-import { useT, useI18n } from "../../i18n/shared";
+import { useT, useI18n } from "../../i18n/translation-context";
 import { IconAlert, IconCheck } from "../../icons";
 import { binProviderStatus, usesUnverifiedVertexCredentials, type WorkspaceItem } from "../../provider-workspace/catalog";
 import { formatRequestCount, formatTokenCount } from "../../provider-workspace/usage";
 import { modelVisible } from "../../model-visibility";
-import { discoveryFailureLabel, type ModelRow } from "../../pages/models-shared";
+import { discoveryFailureLabel, type ModelRow } from "../../pages/model-options";
 import type { ProviderQuotaReportView } from "../../provider-workspace/report";
 import type { AccountQuotaReading, ProviderUsageTotals } from "./types";
 import { authModeLabel } from "./ProviderRail";
@@ -191,10 +187,6 @@ export default function ProviderOverview({
     modelVisible({ [item.name]: selectedModels ?? [] }, item.name, row.id, row.native === true, row.disabled),
   );
   const snapshotReady = modelRows !== undefined && modelRows !== null && modelRowsReady;
-  // Once the model snapshot has settled, its rows are authoritative for whether initial
-  // selection is still pending: /api/config is not re-read when discovery finishes without an
-  // open registration notice, so a stale item.initialModelSelection.status === "pending" must
-  // not override a ready snapshot whose rows have already cleared initialSelectionPending.
   const isPending = snapshotReady
     ? providerRows.some(row => row.initialSelectionPending === true)
     : item.initialModelSelection?.status === "pending";

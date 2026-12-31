@@ -54,10 +54,3 @@ export function warnGatedNativeSuppressedOnce(slug: string, reason: string): voi
       + "Sign in again to restore it.",
   );
 }
-
-/**
- * Mescla o catálogo retido com os modelos visíveis e as configurações atuais,
- * incluindo os nomes nativos. Tenta preservar o backup original e usa a permissão
- * de escrita para publicar o resultado apenas se os bytes mudarem, retornando
- * a contagem de entradas roteadas e por conta, o caminho e o estado da gravação.
- */

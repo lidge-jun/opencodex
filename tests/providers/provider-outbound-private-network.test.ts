@@ -26,8 +26,6 @@ function capturingResolver(): { calls: boolean[]; resolve: typeof resolvePublicA
 
 describe("provider outbound private-network permission (#758)", () => {
   test("a registry-local provider passes allowPrivateNetwork even without an operator flag", async () => {
-    // The defect. Before the fix this resolver saw `false` and discovery was refused for a
-    // provider whose registry entry is local by definition.
     const { calls, resolve } = capturingResolver();
     await providerOutboundGet("ollama", localProvider, "http://localhost:11434/v1/models", {}, { resolveAddresses: resolve })
       .catch(() => undefined);

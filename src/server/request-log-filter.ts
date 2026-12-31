@@ -1,7 +1,3 @@
-/**
- * `/api/logs` query filters over the in-memory request log. Split out of `request-log.ts`
- * (which sits at its file-size threshold) so query clauses can grow here.
- */
 import type { RequestLogEntry } from "./request-log";
 import { matchesLogConversationId } from "./request-log-conversation";
 import { isDeliveryMode } from "../protocols/contract";
@@ -11,14 +7,14 @@ import { matchesClassifierStage, parseClassifierStageFilter } from "../usage/cla
 export const MAX_LOG_SIZE = 2000;
 
 /** `protocolMode=none` selects rows with no observed protocol trace. */
-export const REQUEST_LOG_PROTOCOL_MODE_NONE = "none";
+const REQUEST_LOG_PROTOCOL_MODE_NONE = "none";
 
 /**
  * Whether a row matches a `protocolMode` query value: the final trace mode, or `none` for a row
  * without a trace. An unrecognised value matches nothing rather than being ignored, for the
  * reason #2704 gives for `model`.
  */
-export function matchesProtocolMode(entry: Pick<RequestLogEntry, "protocolTrace">, mode: string): boolean {
+function matchesProtocolMode(entry: Pick<RequestLogEntry, "protocolTrace">, mode: string): boolean {
   if (mode === REQUEST_LOG_PROTOCOL_MODE_NONE) return entry.protocolTrace === undefined;
   return isDeliveryMode(mode) && entry.protocolTrace?.mode === mode;
 }
@@ -34,11 +30,6 @@ export function queryRequestLogs(
   // looks correct. Attempts are matched for the same reason `provider` matches them: a
   // request that failed over should be findable by the model that actually served it.
   const model = params.get("model")?.trim();
-  // #4057: "which account served this request" is the first question asked when one provider
-  // holds several accounts, and until now the only way to answer it was to grep usage.jsonl by
-  // hand. Attempts are matched for the same reason `provider` and `model` match them: when a
-  // request failed over between pool accounts, a search for the account that finally served it
-  // has to find that request, not only the account that first refused it.
   const account = params.get("account")?.trim();
   const protocolMode = params.get("protocolMode")?.trim().toLowerCase();
   const status = params.get("status")?.trim().toLowerCase();

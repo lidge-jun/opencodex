@@ -1,18 +1,3 @@
-/**
- * Protocol vocabulary and request-path preview for the dashboard.
- *
- * Loaded on demand from src/server/management-api.ts, like the other optional namespaces:
- * the planner reaches the router and the ingress eligibility rules, and a static import
- * would put them on every dashboard request.
- *
- * GET (optionally with `?provider=<name>`, src/protocols/provider-summary.ts) and the plan
- * preview are read-only. The preview is computed from config alone
- * (src/protocols/plan-snapshot.ts): it sends nothing upstream, advances no combo state, and
- * never logs its input. PATCH /api/protocols/settings is the one writer; it validates in
- * src/server/management/protocol-settings-patch.ts, persists through the locked
- * saveConfigPreservingClaudeCode, and answers with the fresh GET shape. Authentication is
- * inherited from the management chain.
- */
 import { isConfigWriteRefusal } from "../../config/write-refusal";
 import { jsonResponse } from "../auth-cors";
 import { isProtocol, PROTOCOL_CONTRACT_VERSION } from "../../protocols/contract";
@@ -31,7 +16,7 @@ import {
   snapshotProtocolSettings,
 } from "./protocol-settings-patch";
 
-export const PROTOCOL_PLAN_LIMITS = { modelLength: 200, features: 24 } as const;
+const PROTOCOL_PLAN_LIMITS = { modelLength: 200, features: 24 } as const;
 export const PROTOCOL_PROVIDER_QUERY_LIMIT = 200;
 
 const PLAN_BODY_KEYS = new Set(["model", "inbound", "features"]);

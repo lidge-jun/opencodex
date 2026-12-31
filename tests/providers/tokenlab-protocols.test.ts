@@ -1,13 +1,3 @@
-/**
- * TokenLab per-model wires (mail from TokenLab, 2026-09-30; devlog/_fin/260930_gpt_6_1_sol_rollout/040).
- *
- * TokenLab publishes each model's accepted request formats in `tokenlab.accepted_request_formats`
- * on GET /v1/models/{id}. The released preset stays on Chat, which every model accepts. Models that
- * also declare Responses use it for Codex (Responses inbound); Claude models declare Anthropic
- * Messages and ride it on every inbound through the endpoint-bound prefix pin; Gemini 3.8 Flash
- * (Chat + Gemini native) stays on Chat. The end-to-end cases assert the captured upstream URL,
- * because a resolver-only test would pass even if the handleResponses replay flipped the wire back.
- */
 import { afterEach, describe, expect, test } from "bun:test";
 import { createAnthropicAdapter } from "../../src/adapters/anthropic";
 import { providerConfigSeed } from "../../src/providers/derive";
@@ -82,7 +72,6 @@ describe("TokenLab resolves each model to its declared wire", () => {
     });
     expect(request.url).toBe("https://api.tokenlab.sh/v1/messages");
     expect(new Headers(request.headers).get("x-api-key")).toBe("test-key");
-    // Delivery policy stays with the API key: no policy header is forced.
     expect(new Headers(request.headers).has("x-tokenlab-delivery-policy")).toBe(false);
   });
 });

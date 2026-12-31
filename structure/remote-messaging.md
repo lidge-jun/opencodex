@@ -235,19 +235,19 @@ remain unchanged. Loaded discovery also rejects source authority changes during 
 Receipts preserve not_sent/queued/unknown and omit body/native output. Queued means
 submission, not processing, and may wait for a busy turn to finish.
 
-Offline contracts live in `tests/codex-integration/messaging-remote-contract.test.ts`,
-`tests/codex-integration/messaging-remote-store.test.ts`,
-`tests/codex-integration/messaging-remote-enrollment.test.ts`,
-`tests/codex-integration/messaging-remote-send.test.ts` and
-`tests/codex-integration/messaging-remote-lifecycle.test.ts`.
+Offline contracts live in tests/codex-integration/messaging-remote-contract.test.ts,
+tests/codex-integration/messaging-remote-store.test.ts,
+tests/codex-integration/messaging-remote-enrollment.test.ts,
+tests/codex-integration/messaging-remote-send.test.ts and
+tests/codex-integration/messaging-remote-lifecycle.test.ts.
 Helper settlement and persistent/transient capacity contracts live in
-`tests/codex-integration/messaging-remote-process.test.ts`.
+tests/codex-integration/messaging-remote-process.test.ts.
 Exclusive reservations, SSH receipts and bounded lost-port recovery are exercised by
-`tests/codex-integration/messaging-remote-forward-failure.test.ts` and
-`tests/codex-integration/messaging-remote-port-reservation.test.ts` without a live SSH service.
-Opt-in `tests/codex-integration/messaging-remote-interop.test.ts` qualifies a
+tests/codex-integration/messaging-remote-forward-failure.test.ts and
+tests/codex-integration/messaging-remote-port-reservation.test.ts without a live SSH service.
+Opt-in tests/codex-integration/messaging-remote-interop.test.ts qualifies a
 disposable loopback sshd with generated keys, isolated homes and strict native
-fixtures. `tests/codex-integration/messaging-remote-native.test.ts` qualifies an
+fixtures. tests/codex-integration/messaging-remote-native.test.ts qualifies an
 explicit native artifact with a credential-free home and synthetic model provider.
 These are distinct receipts, not claims about production hosts or model compliance.
 Linux evidence does not attest macOS interoperability; Windows remote transport

@@ -64,9 +64,8 @@ export interface ValidateAuthorizedWorkspaceOptions {
 }
 
 /**
- * Validate and canonicalize a requested workspace path against the explicit allowlist.
- * Resolves symlinks and Windows NTFS junctions before checking containment, and refuses
- * filesystem roots and directories that overlap OpenCodex's configuration home.
+ * Resolve symlinks and Windows junctions before checking allowlist containment.
+ * Reject filesystem roots and directories that overlap the OpenCodex configuration home.
  */
 export async function validateAuthorizedWorkspace(
   requestedPath: string,

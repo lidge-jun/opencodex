@@ -5,7 +5,6 @@ import { selectorCandidateProviders } from "../../config/schema/agy-acp-referenc
 import type { OcxComboConfig, OcxConfig, OcxProviderConfig } from "../../types";
 import { parseSyntheticRowId } from "../fast-row";
 
-/** Resolve synthetic selectors using the same prospective config as route preview. */
 export function normalizeDecisionModelSelector(config: OcxConfig, model: string): string {
   const parsed = parseSyntheticRowId(model, config);
   return parsed.fastRow?.baseId ?? parsed.effortRow?.baseId ?? model;

@@ -31,7 +31,7 @@ const TASK_COMBO_INPUT_SCHEMA = {
   mode: z.enum(["default", "plan", "accept-edits", "auto"]).optional().describe("Optional execution mode. Omitted mode defaults to default, or plan when the configured ceiling is plan."),
 };
 
-export interface RegisterTaskComboToolOptions {
+interface RegisterTaskComboToolOptions {
   server: McpServer;
   sessionPool: AgyDelegationSessionPool;
   controller: AbortController;

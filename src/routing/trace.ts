@@ -1,18 +1,5 @@
-/**
- * Route decision trace: bounded, versioned, privacy-safe evidence of WHY a
- * provider/model/account was selected for a request (RI-01).
- *
- * Contract rules (devlog/_fin/260804_router_intelligence/000_master_plan.md):
- * - One trace per routing decision; fallback EXECUTION attempts stay in the
- *   usage entry's existing `attempts[]` array, never in this trace.
- * - Never persists prompts, message bodies, tool payloads, credentials,
- *   authorization headers, raw quota responses, or hidden reasoning.
- * - Stable wire values only; no localized strings.
- * - Deterministic bounds: candidates <= 8, exclusions per candidate <= 16,
- *   requirements <= 16, strings <= 128 chars, serialized trace <= 16 KiB.
- * - Truncation is explicit: `truncated` flags are set whenever a limit was
- *   enforced.
- */
+// Route decision trace: bounded, versioned, privacy-safe evidence of WHY a provider/model/account was
+// selected for a request (RI-01).
 
 import { randomBytes } from "node:crypto";
 
@@ -78,11 +65,10 @@ export interface RouteQuotaEvidence {
 }
 
 /**
- * Stable wire outcome for `limits.maxEstimatedCostUsd` against this candidate's
- * cost evidence. Present only when a cap is configured. Non-excluding outcomes
- * (`satisfied`, `unknown-allowed`) must not be mirrored into `exclusions`.
+ * Stable wire outcome for `limits.maxEstimatedCostUsd` against this candidate's cost evidence.
+ * Present only when a cap is configured.
  */
-export type RouteCostCapOutcome =
+type RouteCostCapOutcome =
   | "satisfied"
   | "exceeded"
   | "unknown-allowed"
@@ -94,15 +80,11 @@ export interface RouteCostEvidence {
   priceSource?: string;
   incomplete?: boolean;
   limitUsd?: number;
-  /**
-   * Cap evaluation outcome when `limitUsd` / profile `maxEstimatedCostUsd` is set.
-   * Distinguishes "known under the cap" from "unknown cost allowed by policy"
-   * without treating the latter as an exclusion.
-   */
+  /** Cap evaluation outcome when `limitUsd` / profile `maxEstimatedCostUsd` is set. */
   capOutcome?: RouteCostCapOutcome;
 }
 
-export interface RouteCompatibilitySuiteTrace {
+interface RouteCompatibilitySuiteTrace {
   suiteId: string;
   evidenceLayer: string;
   /** Privacy-safe prefix of the exact subject used for this layer/suite. */
@@ -229,7 +211,7 @@ export interface TraceCandidateInput {
   compatibility?: RouteCompatibilityEvidence;
 }
 
-export interface TraceBuildInput {
+interface TraceBuildInput {
   requestedModel: string;
   routeKind: RouteDecisionKind;
   selected: {
@@ -304,10 +286,7 @@ function buildRequirement(requirement: RouteRequirementEvidence, budget: { strin
   };
 }
 
-/**
- * Build a bounded decision trace. The builder never receives credentials: callers
- * pass provider/model NAME strings and opaque account references only.
- */
+/** Build a bounded decision trace. */
 export function buildRouteDecisionTrace(input: TraceBuildInput): RouteDecisionTraceV1 {
   const budget: ParseCaps = {};
   const now = input.now ?? Date.now();
@@ -674,11 +653,7 @@ function parseCandidate(raw: unknown, caps: ParseCaps): RouteCandidateTrace | nu
   };
 }
 
-/**
- * Defensive parse of a persisted trace. Returns null when the row is not a
- * version-1 trace; otherwise returns a bounded, whitelisted copy. Invalid
- * evidence objects are dropped rather than poisoning the DTO.
- */
+/** Defensive parse of a persisted trace. */
 export function normalizeRouteDecisionTrace(raw: unknown): RouteDecisionTraceV1 | null {
   if (!isPlainRecord(raw)) return null;
   if (raw.version !== 1) return null;

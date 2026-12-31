@@ -9,17 +9,7 @@ import {
   type NativeMainReauthTokens,
 } from "./main-account";
 
-/**
- * Process-owned native-main device reauth flow (#3898).
- *
- * Exactly one active flow per process, started from the management API or the
- * CLI. The human-facing DTO carries only flowId, status, the verification
- * URL and the device code: tokens, emails, and raw account ids never leave
- * the device/grant layer, and the opaque device_auth_id never leaves
- * chatgpt-device.ts at all. The grant runs on this flow's own
- * AbortController — deliberately NOT through startLoginFlow("chatgpt"),
- * which would overwrite the pool scratch slot and collide with pool logins.
- */
+/** Process-owned native-main device reauth flow. */
 
 export type MainDeviceReauthStatus =
   | { flowId: string; status: "pending"; verificationUrl: string; deviceCode: string }
@@ -51,7 +41,6 @@ interface ActiveFlow {
   flowId: string;
   controller: AbortController;
   status: MainDeviceReauthStatus;
-  /** Set once auth.json has been replaced; cancellation can no longer win. */
   published: boolean;
   /** Snapshot-holding commit prepared at start; closure-private identity. */
   prepared?: {
@@ -65,7 +54,7 @@ const TERMINAL_RETENTION_MS = 300_000;
 let activeFlow: ActiveFlow | null = null;
 const terminalFlows = new Map<string, { status: MainDeviceReauthStatus; expiresAt: number }>();
 
-export interface MainDeviceReauthDeps {
+interface MainDeviceReauthDeps {
   login?: (ctrl: OAuthController) => Promise<NativeDeviceLogin>;
   beginCommit?: () => {
     commit: (tokens: NativeMainReauthTokens, options?: { signal?: AbortSignal }) => Promise<{ chatgptAccountId: string }>;
@@ -124,10 +113,6 @@ function mapFailure(flowId: string, error: unknown): MainDeviceReauthStatus {
   return { flowId, status: "failed", code: "publication_failed" };
 }
 
-/**
- * Start the one active flow. Returns the pending status; the URL/code arrive
- * with the usercode response and are visible through the status endpoint.
- */
 export function startMainDeviceReauth(deps: MainDeviceReauthDeps = {}): MainDeviceReauthStatus {
   const now = (deps.now ?? Date.now)();
   sweepTerminal(now);

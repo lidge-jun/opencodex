@@ -30,8 +30,6 @@ export function loginTerminalArgv(binary: string, name: string, ticket?: string)
     ...selfLaunchArgv(["account", "agy", ticket ? "login" : "add", name], { sourceEntrypoint: join(import.meta.dir, "../../cli/index.ts") })];
 }
 
-// Open a short-lived, private Terminal document. The official CLI owns all login I/O.
-// With a ticket it signs in again to an existing account, else it adds one.
 async function openLoginTerminal(name: string, ticket?: string): Promise<void> {
   const binary = resolveAgyBinary();
   if (!binary) throw new Error("agy unavailable");
@@ -89,10 +87,6 @@ function reloginState(name: string, root: string, now = Date.now()): "running" |
 /** A list request waits this long for a first reading, then answers `checking` while the probe goes on. */
 const QUOTA_WAIT_MS = 3_000;
 
-/**
- * The row whose strategy, proxy and polling settings apply: the one `?provider=` names, else the canonical
- * one, else the first on the same adapter. Undefined when the named row is not an Antigravity CLI one.
- */
 function agyProviderRow(ctx: ManagementContext): [string, Partial<OcxProviderConfig>] | undefined {
   const rows = Object.entries(ctx.config.providers ?? {}).filter(([id, row]) => isAgyAcpProvider(id, row));
   const asked = ctx.url.searchParams.get("provider");

@@ -1,6 +1,6 @@
 /** Shared route-decision validation for Logs session-cache / API rows. */
 
-export interface LogRouteDecision {
+interface LogRouteDecision {
   routeKind?: string;
   profile?: { id?: string; revision?: string };
   selected?: { provider?: string; model?: string; reason?: string };

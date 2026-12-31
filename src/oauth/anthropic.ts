@@ -40,7 +40,6 @@ export function applyClaudeToolPrefix(name: string): string {
   return CLAUDE_TOOL_PREFIX + name;
 }
 
-/** Strip the custom_ prefix from a returned tool_use name so the caller (Codex) sees the original. */
 export function stripClaudeToolPrefix(name: string): string {
   return name.startsWith(CLAUDE_TOOL_PREFIX) ? name.slice(CLAUDE_TOOL_PREFIX.length) : name;
 }
@@ -65,16 +64,7 @@ export class AnthropicTokenError extends Error {
   }
 }
 
-/**
- * The TCP connect that would have carried the token request was refused, so no byte of it was
- * sent (#8577). Two transports can report that, and only in these exact shapes:
- * - Bun's native fetch (direct, or through an HTTP(S) proxy): `code: "ECONNREFUSED"` with `path`
- *   naming this request's URL. A reachable proxy that cannot open the upstream tunnel reports
- *   `ERR_PROXY_TUNNEL` instead, and a response that is lost later is a reset or timeout.
- * - The SOCKS5 transport (src/lib/socks5-fetch.ts), which only ever connects to the configured
- *   proxy: node:net's `code: "ECONNREFUSED"` with `syscall: "connect"`.
- * Message text, another URL, or a refusal outside connect proves nothing and keeps the replay guard.
- */
+/** The TCP connect that would have carried the token request was refused, so no byte of it was sent. */
 function connectionRefusedBeforeSend(error: unknown, url: string): boolean {
   if (typeof error !== "object" || error === null || !("code" in error) || error.code !== "ECONNREFUSED") return false;
   if ("path" in error) return error.path === url;

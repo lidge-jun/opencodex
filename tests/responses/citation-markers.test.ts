@@ -17,15 +17,6 @@ import { createTestTranslatorBudget } from "../helpers/translator-budget";
 import { isAnthropicProgressMirror } from "../../src/responses/anthropic-progress";
 import { decodeReasoningEnvelope } from "../../src/responses/reasoning-envelope";
 
-/**
- * #3150: the ChatGPT backend delimits inline citations with private-use characters
- * (U+E200 open, U+E202 separate, U+E201 close). The desktop client renders them as source
- * chips; the Codex TUI prints them literally, so the user saw
- * "citeturn1view0turn1view1" in the answer and in the saved transcript.
- *
- * OpenCodex neither emits nor understands the grammar - it is upstream text passing
- * through - so the proxy strips it before a client that cannot render it.
- */
 
 const S = CITATION_MARKER_START;
 const P = CITATION_MARKER_SEPARATOR;
@@ -49,7 +40,6 @@ describe("citation marker stripping (#3150)", () => {
   });
 
   test("text with no markers is returned unchanged", () => {
-    // The common case must not be rewritten at all.
     const plain = "ordinary answer text with no private-use characters";
     expect(stripCitationMarkers(plain)).toBe(plain);
     expect(hasCitationMarker(plain)).toBe(false);
@@ -69,9 +59,6 @@ describe("citation marker stripping (#3150)", () => {
   });
 
   test("a malformed START before a later valid span is kept, not paired with that span's END", () => {
-    // Whole-string stripping must agree with the streaming filter: the malformed prefix
-    // survives and only the real span is removed (bridge re-strips the accumulated text
-    // for output_text.done, so any disagreement would make done != concatenated deltas).
     const malformed = `${S}${"y".repeat(5_000)}`;
     expect(stripCitationMarkers(`a${malformed}${S}cite${P}turn1view0${E} tail`)).toBe(`a${malformed} tail`);
     expect(stripCitationMarkers(`a${S}cite${S}cite${P}turn1view0${E}b`)).toBe(`a${S}citeb`);
@@ -98,7 +85,6 @@ describe("streaming citation marker filter (#3150)", () => {
   });
 
   test("a stream ending mid-span releases the held text rather than swallowing it", () => {
-    // Withhold, not drop: if the stream dies inside a marker the bytes still reach the user.
     expect(drain([`abc ${S}cite${P}turn1`])).toBe(`abc ${S}cite${P}turn1`);
   });
 
@@ -107,14 +93,11 @@ describe("streaming citation marker filter (#3150)", () => {
   });
 
   test("text before an open span is emitted immediately, not held to the end", () => {
-    // Streaming must stay streaming: only the unterminated span is withheld.
     const filter = createCitationMarkerFilter();
     expect(filter.push(`visible now ${S}cite`)).toBe("visible now ");
   });
 
   test("an unterminated span past the bound is released instead of retained", () => {
-    // A backend that opens a span and never closes it must not make the filter accumulate
-    // the rest of the response, which every later delta would then re-scan.
     const filter = createCitationMarkerFilter();
     let out = filter.push(`kept ${S}cite`);
     expect(out).toBe("kept ");
@@ -156,7 +139,6 @@ describe("streaming citation marker filter (#3150)", () => {
       `late ${S}cite${P}${"z".repeat(4_090)}${E} end`,
       // Exactly at the bound (4096 chars START..END inclusive) is still a span.
       `edge ${S}cite${P}${"z".repeat(4_089)}${E} end`,
-      // Non-citation directives pass through on both paths (#6039).
       `a ${S}visualize${P}{"path":"/tmp/x.html"}${E} b${span}c`,
       `${S}cit${S}filecite${P}turn0file0${E}${S}citex${P}y${E}`,
     ];
@@ -171,8 +153,6 @@ describe("streaming citation marker filter (#3150)", () => {
 });
 
 describe("non-citation directive spans pass through (#6039)", () => {
-  // The Codex App draws inline visualizations from a span in the same private-use grammar.
-  // Deleting it meant a correctly formed reference never reached the app.
   const viz = `${S}visualize${P}{"path":"/tmp/x.html","mode":"wide"}${E}`;
   const drain = (chunks: readonly string[]): string => {
     const filter = createCitationMarkerFilter();
@@ -227,7 +207,6 @@ describe("non-citation directive spans pass through (#6039)", () => {
   });
 
   test("a directive is released as soon as its keyword rules out a citation", () => {
-    // Streaming must stay streaming: the directive is not held until its END arrives.
     const filter = createCitationMarkerFilter();
     expect(filter.push(`go ${S}vis`)).toBe(`go ${S}vis`);
     expect(filter.push(`ualize${P}{"path"`)).toBe(`ualize${P}{"path"`);
@@ -243,7 +222,6 @@ describe("non-citation directive spans pass through (#6039)", () => {
       .toBe("put the `&lt;oai-mem-citation>` block last");
     expect(escapeMemoryCitationMentions("</oai-mem-citation>"))
       .toBe("&lt;/oai-mem-citation>");
-    // Text that merely shares a prefix is untouched.
     expect(escapeMemoryCitationMentions("<oai-mem-citationless> and <p> tags"))
       .toBe("<oai-mem-citationless> and <p> tags");
   });
@@ -251,7 +229,6 @@ describe("non-citation directive spans pass through (#6039)", () => {
   test("a real memory-citation block keeps its tags so the client can still render it", () => {
     const block = "<oai-mem-citation>\n<citation_entries>\nMEMORY.md:1-2|note=[x]\n</citation_entries>\n"
       + "<rollout_ids>\n0123\n</rollout_ids>\n</oai-mem-citation>";
-    // A mention before the block is escaped, the block itself survives byte for byte.
     expect(escapeMemoryCitationMentions(`put the \`<oai-mem-citation>\` block last.\n\n${block}`))
       .toBe(`put the \`&lt;oai-mem-citation>\` block last.\n\n${block}`);
     expect(escapeMemoryCitationMentions(block)).toBe(block);
@@ -300,8 +277,6 @@ describe("non-citation directive spans pass through (#6039)", () => {
       try { out = escaper.push(text); }
       finally { slice.mockRestore(); }
       expect(out + escapeMemoryCitationMentions(escaper.pending())).toBe(text);
-      // Ordinary '<' characters advance a cursor, without a sliced lookahead or output piece
-      // each. Only one unchanged span and the bounded possible-tag suffix need slices.
       expect(calls).toBeLessThanOrEqual(32);
       expect(units).toBeLessThanOrEqual(text.length + 512);
     });
@@ -431,7 +406,6 @@ ${block}`;
       expect(escapeMemoryCitationMentions(text)).toBe(text);
       expect(streamed([...text])).toBe(text);
     }
-    // Neither list: still a mention.
     expect(escapeMemoryCitationMentions("<oai-mem-citation><notes>x</notes></oai-mem-citation>"))
       .toBe("&lt;oai-mem-citation><notes>x</notes>&lt;/oai-mem-citation>");
   });
@@ -445,7 +419,6 @@ ${block}`;
     const stream = pieces.map(piece => escaper.push(piece)).join("") + escapeMemoryCitationMentions(escaper.pending());
     expect(stream).toBe(whole);
     expect(whole.startsWith("&lt;oai-mem-citation><citation_entries>x ")).toBe(true);
-    // The earlier quadratic scan took about 13 s on this 3 MB input; the bounded one takes well under a second.
     expect(performance.now() - started).toBeLessThan(4_000);
   });
 
@@ -493,7 +466,6 @@ ${block}`;
       return budget.snapshot();
     };
     const held = await peak(pieces);
-    // Same bytes and newlines, but not a tag, so nothing is held.
     const free = await peak(pieces.map(piece => piece.replace("<oai-mem-citation>", "<oai-mem-citatioX>")));
     // The never-closed candidate is held whole, so the bridge's high-water mark carries it ...
     expect(held.highWaterBytes).toBeGreaterThanOrEqual(free.highWaterBytes + Buffer.byteLength(candidate) / 2);

@@ -1,29 +1,22 @@
-/**
- * Safety guards for whole-task Antigravity (`agy-acp`) delegation:
- * - Recursive delegation guard (`OCX_AGY_DELEGATION_ACTIVE` / `OCX_AGY_DELEGATION_DEPTH`).
- * - Fixed-text safe ACP error classifier (401 / 403 / 429) that never leaks raw child text.
- * - Per-pool 401/403 circuit breaker, 429 rate-limit backoff cooldown,
- *   consecutive-failure cooldown, and temporary model exclusion registry.
- */
 import type { AgyRecoveryPlan } from "../adapters/agy-acp/recovery";
 import type { AgyDelegationStatus } from "../agy-delegation/types";
 
-export const AGY_DELEGATION_ACTIVE_ENV = "OCX_AGY_DELEGATION_ACTIVE";
-export const AGY_DELEGATION_DEPTH_ENV = "OCX_AGY_DELEGATION_DEPTH";
+const AGY_DELEGATION_ACTIVE_ENV = "OCX_AGY_DELEGATION_ACTIVE";
+const AGY_DELEGATION_DEPTH_ENV = "OCX_AGY_DELEGATION_DEPTH";
 
-export const DEFAULT_AUTH_CIRCUIT_TTL_MS = 30 * 60_000;
-export const DEFAULT_RATE_LIMIT_BASE_COOLDOWN_MS = 60_000;
-export const DEFAULT_RATE_LIMIT_MAX_COOLDOWN_MS = 15 * 60_000;
-export const DEFAULT_RATE_LIMIT_MAX_RESET_WAIT_MS = 30 * 60_000;
-export const DEFAULT_RATE_LIMIT_MIN_RESET_WAIT_MS = 10_000;
-export const DEFAULT_FAILURE_COOLDOWN_THRESHOLD = 3;
-export const DEFAULT_FAILURE_BASE_COOLDOWN_MS = 30_000;
-export const DEFAULT_FAILURE_MAX_COOLDOWN_MS = 5 * 60_000;
-export const DEFAULT_MODEL_EXCLUSION_TTL_MS = 15 * 60_000;
+const DEFAULT_AUTH_CIRCUIT_TTL_MS = 30 * 60_000;
+const DEFAULT_RATE_LIMIT_BASE_COOLDOWN_MS = 60_000;
+const DEFAULT_RATE_LIMIT_MAX_COOLDOWN_MS = 15 * 60_000;
+const DEFAULT_RATE_LIMIT_MAX_RESET_WAIT_MS = 30 * 60_000;
+const DEFAULT_RATE_LIMIT_MIN_RESET_WAIT_MS = 10_000;
+const DEFAULT_FAILURE_COOLDOWN_THRESHOLD = 3;
+const DEFAULT_FAILURE_BASE_COOLDOWN_MS = 30_000;
+const DEFAULT_FAILURE_MAX_COOLDOWN_MS = 5 * 60_000;
+const DEFAULT_MODEL_EXCLUSION_TTL_MS = 15 * 60_000;
 
 export type AgyGuardErrorKind = "auth_401" | "forbidden_403" | "rate_limit_429" | "other";
 
-export interface AgyGuardErrorClassification {
+interface AgyGuardErrorClassification {
   kind: AgyGuardErrorKind;
   resetAtMs?: number;
 }
@@ -41,7 +34,7 @@ export type AgyGuardAdmission =
     message: string;
   };
 
-export interface AgyDelegationGuardsOptions {
+interface AgyDelegationGuardsOptions {
   authCircuitTtlMs?: number;
   rateLimitBaseCooldownMs?: number;
   rateLimitMaxCooldownMs?: number;
@@ -147,15 +140,7 @@ export function classifyAgyGuardError(
     || numCode === -32000
     || numCode === 401
     || statusCode === 401
-    || lower.includes("unauthenticated")
-    || lower.includes("unauthorized")
-    || lower.includes("authentication required")
-    || lower.includes("login required")
-    || lower.includes("login_required")
-    || lower.includes("not signed in")
-    || lower.includes("http 401")
-    || lower.includes("status 401")
-    || lower.includes("status: 401")
+    || ["unauthenticated", "unauthorized", "authentication required", "login required", "login_required", "not signed in", "http 401", "status 401", "status: 401"].some(token => lower.includes(token))
   ) {
     return { kind: "auth_401" };
   }
@@ -163,28 +148,14 @@ export function classifyAgyGuardError(
   if (
     numCode === 403
     || statusCode === 403
-    || lower.includes("permission_denied")
-    || lower.includes("access_denied")
-    || lower.includes("account_suspended")
-    || lower.includes("suspended")
-    || lower.includes("forbidden")
-    || lower.includes("http 403")
-    || lower.includes("status 403")
-    || lower.includes("status: 403")
+    || ["permission_denied", "access_denied", "account_suspended", "suspended", "forbidden", "http 403", "status 403", "status: 403"].some(token => lower.includes(token))
   ) {
     return { kind: "forbidden_403" };
   }
 
   if (
     rawError.recovery?.kind === "quota_exhausted"
-    || lower.includes("resource_exhausted")
-    || lower.includes("quota_exhausted")
-    || lower.includes("rate_limit")
-    || lower.includes("rate limit")
-    || lower.includes("too many requests")
-    || lower.includes("http 429")
-    || lower.includes("status 429")
-    || lower.includes("status: 429")
+    || ["resource_exhausted", "quota_exhausted", "rate_limit", "rate limit", "too many requests", "http 429", "status 429", "status: 429"].some(token => lower.includes(token))
   ) {
     const resetAtMs = parseResetAtMs(rawError.recovery?.resetAt);
     return { kind: "rate_limit_429", ...(resetAtMs !== undefined ? { resetAtMs } : {}) };

@@ -25,7 +25,6 @@ export function setCredentialWaitsForTests(override: Partial<CredentialWaits> | 
   waits = override ? { ...DEFAULT_WAITS, ...override } : DEFAULT_WAITS;
 }
 
-/** Whether the work ended in time. It goes on either way. */
 export function finishedWithin(work: Promise<void>, ms: number): Promise<boolean> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(false), ms); });

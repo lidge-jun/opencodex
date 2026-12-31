@@ -11,7 +11,7 @@ import { EMPTY_TOOL_OUTPUT_ANNOTATION, isWhitespaceOnlyTextPartArray } from "../
 import { identifyRoutedModel } from "../identity";
 import { buildNonOpenAIToolCatalogNudgeForTools, shouldInjectNonOpenAIToolCatalogNudge } from "../tool-catalog-nudge";
 import { peekReasoningForCall } from "../../responses/reasoning-replay-cache";
-import { chatReasoningReplayPolicy, isReflectionThinkingModel } from "./reasoning-replay";
+import { chatReasoningReplayPolicy, createReasoningReplayBudget, isReflectionThinkingModel } from "./reasoning-replay";
 import type { ClaudeThinkingProjection } from "../../lib/claude-request-projection";
 import { inlineDocumentDataUrl } from "../../responses/inline-document";
 import { inlineVideoRefusal, parseInlineVideo } from "../../responses/video-input";
@@ -19,12 +19,11 @@ import type { OcxAssistantMessage, OcxContentPart, OcxParsedRequest, OcxProvider
 import { modelInList, namespacedToolName } from "../../types";
 
 /**
- * Chat-completions image_url parts for images carried inside a tool result (issue #888). role:"tool"
- * content is text-only on every chat provider, so these ride in a follow-up user message instead of
- * being flattened to the "[image]" marker the model can't actually see. The same follow-up carries
- * inline audio as input_audio, which is also user-content-only on this wire.
+ * Chat-completions image_url parts for images carried inside a tool result. role:"tool" content is
+ * text-only on every chat provider, so these ride in a follow-up user message instead of being
+ * flattened to the "[image]" marker the model can't actually see.
  */
-export function toolResultTextForWire(content: string | OcxContentPart[], annotateEmpty = false): string {
+function toolResultTextForWire(content: string | OcxContentPart[], annotateEmpty = false): string {
   // An empty content array is a present-but-empty result; `contentPartsToText` would
   // otherwise fall back to the "[image]" marker and hide the emptiness from the model.
   if (annotateEmpty && Array.isArray(content) && content.length === 0) return EMPTY_TOOL_OUTPUT_ANNOTATION;
@@ -33,10 +32,9 @@ export function toolResultTextForWire(content: string | OcxContentPart[], annota
     return content;
   }
   const text = content.filter((p) => p.type === "text").map((p) => (p as OcxTextContent).text).join("");
-  // A whitespace-only text-part array is the array twin of a blank string; the
-  // shared emptiness contract (same module as the Responses adapter) annotates it
-  // instead of forwarding whitespace the model silently accepts. Image parts and
-  // any other non-text part keep the array non-empty.
+  // A whitespace-only text-part array is the array twin of a blank string; the shared emptiness contract
+  // (same module as the Responses adapter) annotates it instead of forwarding whitespace the model
+  // silently accepts.
   if (annotateEmpty && isWhitespaceOnlyTextPartArray(content)) {
     return EMPTY_TOOL_OUTPUT_ANNOTATION;
   }
@@ -47,7 +45,7 @@ export function toolResultTextForWire(content: string | OcxContentPart[], annota
   return contentPartsToText(content);
 }
 
-export function toolResultImageChatParts(content: string | OcxContentPart[]): unknown[] {
+function toolResultImageChatParts(content: string | OcxContentPart[]): unknown[] {
   if (typeof content === "string") return [];
   const parts: unknown[] = [];
   for (const p of content) {
@@ -58,21 +56,14 @@ export function toolResultImageChatParts(content: string | OcxContentPart[]): un
 }
 
 /** Chat input_audio parts for audio carried inside a tool result. */
-export function toolResultAudioChatParts(content: string | OcxContentPart[]): unknown[] {
+function toolResultAudioChatParts(content: string | OcxContentPart[]): unknown[] {
   if (typeof content === "string") return [];
   return content
     .filter((p): p is Extract<OcxContentPart, { type: "audio" }> => p.type === "audio")
     .map(p => ({ type: "input_audio", input_audio: { data: p.data, format: p.format } }));
 }
 
-/**
- * Whether this wire serializes a replayed thinking block for the given model.
- *
- * The single source of truth for that question on the Chat wire: the assistant branch below uses
- * it to decide replayed reasoning fields/chunks, and the Messages ingress uses it to decide how much of a
- * prompt is worth counting. Two copies of this rule would drift, and the count would then
- * describe a body this adapter does not send.
- */
+/** Whether this wire serializes a replayed thinking block for the given model. */
 export function openAIChatSerializesThinking(
   provider: OcxProviderConfig,
   modelId: string,
@@ -105,11 +96,8 @@ export function messagesToChatFormat(parsed: OcxParsedRequest, provider: OcxProv
   let pendingToolResultAudioParts: unknown[] = [];
   let mintedIdSeq = 0;
   const seenWireCallIds = new Set<string>();
-  // One call id can arrive with more than one result: Codex code mode records the yield marker
-  // for a running cell, then each late `notify()`/wait output as a further result for the same
-  // call. OpenAI-compatible chat providers reject the second `role:"tool"` reply for an id that
-  // was already answered ("Duplicate tool output for call_id"), so the repeats stay out of the
-  // wire body and their text is appended to the result that already answered the call.
+  // One call id can arrive with more than one result: Codex code mode records the yield marker for a
+  // running cell, then each late `notify()`/wait output as a further result for the same call.
   const answeredToolResults = new Map<string, { content: unknown }>();
 
   const mintCallId = (): string => {
@@ -181,27 +169,14 @@ export function messagesToChatFormat(parsed: OcxParsedRequest, provider: OcxProv
   };
 
   const nativeOpenAI = isNativeOpenAIChatTarget(provider);
-  // Leading-system chat templates reject non-leading system and every developer role while a
-  // later user renders in place: Qwen3.8-27B, Flash-Next, and the OrcaSAQ-2-Cyber-27B GGUF family.
-  // Gateways serve them under namespaced ids (LiteLLM's openai/Qwen3.8-27B, #6674), so any
-  // number of leading path segments is accepted; the final segment names the checkpoint.
-  // Orca's GGUF marker must precede any colon quant tag; other Orca variants are unchanged.
+  // Leading-system chat templates reject non-leading system and every developer role while a later user
+  // renders in place: Qwen3.8-27B, Flash-Next, and the OrcaSAQ-2-Cyber-27B GGUF family.
   const leadingSystemTemplate = provider.singleLeadingSystemMessage !== true && !nativeOpenAI && /^(?:[^/]+\/)*(?:flash-next|Qwen3\.8-Flash-Next|Qwen3\.8-27B|qwen3-8-27b(?:-(?:fp8|lora))?|OrcaSAQ-2-Cyber-27B(?=[^:/\s]*GGUF)[^:/\s]*(?::[\w-]+)?)$/i.test(parsed.modelId);
   // Which role a developer message carries, and why the unrecorded state folds, is stated once
   // in ./developer-role.ts and read from there by the native passthrough as well. Either way the
   // message keeps the slot it arrived in — only the role changes, never the position.
   const developerWireRole = translatedChatDeveloperWireRole(provider);
-  // A developer message keeps the slot it arrived in. Hoisting its text into the leading
-  // system block moved a mid-conversation instruction ahead of every turn it was written to
-  // follow, and the caller saw an ordinary answer either way (#5213). The Claude inbound mints
-  // chronological developer items for exactly this reason (#4161), so the two halves of the
-  // route were working against each other on every host but api.openai.com. Placement is now
-  // uniform; which ROLE that slot carries is decided separately below.
-  //
-  // One destination already had the chronological behaviour, keyed to a model and a registry
-  // id, because hoisting a newly appended reminder rewrites the reusable prompt prefix. That is
-  // a property of prompt-prefix caching rather than of that destination, and it is now what
-  // every destination gets.
+  // A developer message keeps the slot it arrived in.
   const toolCatalogNudge = shouldInjectNonOpenAIToolCatalogNudge(provider)
     ? buildNonOpenAIToolCatalogNudgeForTools(context.tools, options.toolChoice)
     : undefined;
@@ -219,6 +194,7 @@ export function messagesToChatFormat(parsed: OcxParsedRequest, provider: OcxProv
 
   const poll = toolCatalogNudge && parsed.modelId === "qwen3.8-flash-sfnx-arena"
     ? qwenExecPollHint(parsed) : undefined;
+  const cachedReplayBudget = createReasoningReplayBudget();
   for (const msg of context.messages) {
     switch (msg.role) {
       case "user":
@@ -237,10 +213,7 @@ export function messagesToChatFormat(parsed: OcxParsedRequest, provider: OcxProv
           const text = typeof msg.content === "string"
             ? msg.content
             : parts!.map(p => (p as OcxTextContent).text).join("");
-          // A message whose parts carry no text serializes to nothing here. The generic
-          // user path drops such a message, and emitting a content-free system
-          // message instead is rejected by some upstreams. Native OpenAI keeps its existing
-          // empty-developer wire, which is a separate question from placement.
+          // A message whose parts carry no text serializes to nothing here.
           if (!nativeOpenAI && text.length === 0) break;
           chatMsg = { role: leadingSystemTemplate ? "user" : developerWireRole, content: text };
         } else if (typeof msg.content === "string") {
@@ -267,9 +240,6 @@ export function messagesToChatFormat(parsed: OcxParsedRequest, provider: OcxProv
               };
             }
             // The Chat Completions video part OpenRouter, Qwen (DashScope) and Kimi document.
-            // The input media guard admits it only for a model that declares video input, so a
-            // Chat upstream without the part never receives it. `processing` is the caller's
-            // Gemini mode (OpenRouter forwards it) and is sent only when the caller sent it.
             if (p.type === "video") {
               // An inline clip goes through the shared decoder (the one the guard admitted it
               // with) and is re-emitted in its canonical form; a remote URL is forwarded as is.
@@ -321,24 +291,12 @@ export function messagesToChatFormat(parsed: OcxParsedRequest, provider: OcxProv
           && (toolCalls.length > 0 || thinkingParts.length > 0 || reflectionPlaceholder)
           && wireSerializesThinking
         ) {
-          const cached = toolCalls
-            .map(tc => (tc.id ? peekReasoningForCall(tc.id, replayCacheScope) : undefined))
-            .filter((text): text is string => typeof text === "string" && text.length > 0);
-          // Parallel calls share one preceding reasoning block, which is
-          // recorded under every call id — join unique texts only.
-          if (cached.length > 0) {
-            reasoningContent = [...new Set(cached)].join("\n");
+          const replayed = cachedReplayBudget.take(
+            toolCalls.map(tc => peekReasoningForCall(tc.id, replayCacheScope)),
+          );
+          if (replayed) {
+            reasoningContent = replayed.join("\n");
           } else if (!mistralThinking && chatReasoningReplayPolicy(provider, parsed.modelId).placeholder) {
-            // Fallback (extends #950 and #1193; fixes #5421): the replay cache is
-            // bounded (64 entries / 256 KiB / 1 h TTL) and always misses on
-            // long sessions, and some thinking/tool rounds carry no recorded
-            // reasoning at all. DeepSeek thinking mode rejects replay without
-            // reasoning_content with HTTP 400, so inject a
-            // minimal placeholder rather than emit a bare continuation the
-            // upstream will reject. Scoped to requiresReasoningPlaceholderModels
-            // (defaulting to the preserve list): preserve-listed providers with
-            // toggleable thinking (MiniMax low effort) opt out with `[]` so
-            // non-thinking histories are never given a fabricated placeholder.
             reasoningContent = " ";
           }
         }
@@ -434,19 +392,12 @@ export function messagesToChatFormat(parsed: OcxParsedRequest, provider: OcxProv
           if (!toolCallId) toolCallId = `call_orphan_${out.length}`;
           flushPendingToolCalls();
           const name = safeToolName(msg.toolName);
-          const cachedReasoning =
-            toolCallId && wireSerializesThinking
-              ? peekReasoningForCall(toolCallId, replayCacheScope)
-              : undefined;
-          // Same fallback as the main-assistant path: never emit a bare orphan
-          // tool_call continuation on a thinking-mode provider — inject a
-          // placeholder when the replay cache missed (the bounded cache can
-          // always miss on long sessions), or DeepSeek thinking mode 400s.
-          // Gate on the preserve list too: reasoning_content is only ever
-          // serialized for preserve-listed models, so a requires-only custom
-          // entry must not fabricate it on this path (P2 on #1205).
-          // `||` (not `??`): the cache never stores empty strings, but treat a
-          // falsy hit as a miss so the placeholder still fires.
+          const cachedReasoning = wireSerializesThinking
+            ? cachedReplayBudget.take([peekReasoningForCall(toolCallId, replayCacheScope)])?.[0]
+            : undefined;
+          // Same fallback as the main-assistant path: never emit a bare orphan tool_call continuation on
+          // a thinking-mode provider — inject a placeholder when the replay cache missed (the bounded
+          // cache can always miss on long sessions), or DeepSeek thinking mode 400s.
           const orphanReasoning =
             cachedReasoning
             || (!mistralThinking && wireSerializesThinking
@@ -492,13 +443,13 @@ export function messagesToChatFormat(parsed: OcxParsedRequest, provider: OcxProv
   return prepareChatImages(singleLeadingSystemMessages(out, provider), provider, parsed.modelId) as unknown[];
 }
 
-export function safeToolName(name: string | undefined): string {
+function safeToolName(name: string | undefined): string {
   const raw = name && name.trim().length > 0 ? name : "tool_result";
   const sanitized = raw.replace(/[^A-Za-z0-9_-]/g, "_");
   return sanitized;
 }
 
-export function emptyAssistantContent(provider: OcxProviderConfig, modelId = ""): string | { type: "text"; text: string }[] {
+function emptyAssistantContent(provider: OcxProviderConfig, modelId = ""): string | { type: "text"; text: string }[] {
   // Kimi K3.1 Pro rejects Ark's legacy empty-text array during tool continuations.
   const upstreamModelId = provider.modelSuffixBracketStrip ? stripBracketedModelSuffix(modelId) : modelId;
   const kimi31Pro = /^kimi-k3-1-pro(?:-\d{6})?$/.test(upstreamModelId);

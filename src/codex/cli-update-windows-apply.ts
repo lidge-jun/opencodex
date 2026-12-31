@@ -9,9 +9,10 @@ import { holdWindowsCodexCliPlanToolchain, windowsCodexCliPlanEvidence, windowsC
 import { openWindowsCliApplyAuthority, WindowsCliToolchainCleanupError, type WindowsApplyAcquisition } from "./cli-update-job-store-windows";
 import { windowsOwnerAclTimedOut, withWindowsOwnerAclTimeouts } from "../lib/windows-owner-acl";
 import { flushWindowsSecretAclReapsBeforeRemoval } from "../lib/windows-secret-acl";
-import { verifyWindowsCodexCliLayout, matchesWindowsCodexCliLayout } from "./cli-update-windows-layout";
-import { observeWindowsInstall, sameWindowsInstall, sameWindowsPreservedEntries, windowsCodexOwnedPath,
-  type WindowsInstallSnapshot } from "./cli-update-windows-observation";
+import { retainDesktopSelection } from "./cli-update-windows-desktop";
+import { verifyWindowsCodexCliLayout } from "./cli-update-windows-layout";
+import { publishDesktop, verifyInstallation, explain, type WindowsReadback } from "./cli-update-windows-readback";
+import { observeWindowsInstall, sameWindowsInstall } from "./cli-update-windows-observation";
 import { scanCodexSessionProcesses } from "./app-server-processes";
 import { startWindowsCliChild, cleanupUnstartedWindowsChild, type WindowsCliChild,
   type WindowsCliChildInvocation, type WindowsCliChildResult } from "./windows-cli-child";
@@ -20,7 +21,7 @@ import { npmNodeUnsupported, windowsNpmExecutionArgs } from "./windows-npm-execu
 type Authority = Awaited<ReturnType<typeof openWindowsCliApplyAuthority>>;
 type Toolchain = NonNullable<Awaited<ReturnType<typeof holdWindowsCodexCliPlanToolchain>>>;
 interface Owner { retention?: { release(): void }; authority: Authority; staging: string; toolchain: Toolchain | null; child?: WindowsCliChild;
-  recover?: () => Promise<boolean> }
+  rollback?: () => Promise<boolean>; recover?: () => Promise<boolean> }
 // Strong owners survive an uncertain native wait and the HTTP/CLI caller returning.
 // Never collect these as ordinary cleanup, infer terminal from a PID, or start a retry.
 const retained = new Set<Owner>();
@@ -42,17 +43,6 @@ function npmArgs(args: readonly string[], isolation: ReturnType<typeof createNpm
   return [...args, "--registry=https://registry.npmjs.org", `--userconfig=${isolation.npmrc}`,
     `--globalconfig=${isolation.globalNpmrc}`, `--cache=${isolation.cache}`];
 }
-function expectedDirectories(files: readonly { relativePath: string }[], snapshot: WindowsInstallSnapshot): boolean {
-  const expected = new Set<string>();
-  for (const file of files) {
-    const parts = file.relativePath.split("/");
-    for (let i = 3; i < parts.length; i++) expected.add(parts.slice(0, i).join("/"));
-  }
-  const directories = snapshot.directories.filter(dir => windowsCodexOwnedPath(dir.split(":")[0]!));
-  return directories.length === expected.size && [...expected].every(path =>
-    directories.some(directory => directory.startsWith(path + ":")));
-}
-
 /** Explicit apply only. Shared prefix entries are bounded preservation obligations; ARM64 refuses.
  * Outcomes describe the scoped installation's observed state, never filesystem-wide no-I/O.
  * The existing admission layer owns confirmed/planId and durable result persistence.
@@ -65,15 +55,29 @@ async function applyUpdate(planId: string, deps: CodexCliApplyDeps): Promise<Cod
   let owner: Owner | undefined, uncertain = false, cleanupPending = false, installerStarted = false;
   let ownerRegistrationPending = false;
   let installationWindowHeld = false;
-  let recoveryAllowed = false;
+  let preserveStage = false;
+  let releaseSelection: (() => Promise<void>) | undefined;
+  // A non-terminal child, an unverified cleanup or a partial reversal keeps
+  // ownership. Only the original publication can authorize one reverse move set.
+  const restorePublication = async () => {
+    if (!preserveStage || !owner?.rollback || uncertain || cleanupPending || ownerRegistrationPending || owner.child) return false;
+    try {
+      if (!await owner.rollback()) return false;
+      if (releaseSelection) { await releaseSelection(); releaseSelection = undefined; }
+      owner.rollback = undefined;
+      preserveStage = false;
+      return true;
+    } catch { return false; }
+  };
+  let recoveryAllowed = false, recoveryTerminal = false;
   let installedVersion: string | null = null, targetVersion: string | null = null, exitCode: number | null = null;
   let verificationPid: number | null = null, output: CodexCliApplyResult | undefined;
   const finish = (outcome: CodexCliApplyResult["outcome"], reason: string): CodexCliApplyResult => output = {
     // While something is retained, its state decides what the user reads. Otherwise a timeout is the better answer.
     outcome, reason: UNSPECIFIC_REASONS.has(reason) && !uncertain && !cleanupPending && !ownerRegistrationPending
       && windowsOwnerAclTimedOut() ? "permission_check_timeout" : reason,
-    planId, installedVersion, targetVersion, installerExitCode: exitCode,
-    leaseRetained: uncertain || cleanupPending || ownerRegistrationPending, verificationPid, cleanupErrors: cleanupPending ? ["child_cleanup_failed"] : [],
+    planId, installedVersion: preserveStage ? null : installedVersion, targetVersion, installerExitCode: exitCode,
+    leaseRetained: preserveStage || uncertain || cleanupPending || ownerRegistrationPending, verificationPid, cleanupErrors: cleanupPending ? ["child_cleanup_failed"] : [],
   };
   const inspection = () => {
     const input = { ...deps.inspectionDeps, platform: "win32" as const, observeInstallContent: true };
@@ -81,11 +85,6 @@ async function applyUpdate(planId: string, deps: CodexCliApplyDeps): Promise<Cod
   };
   const inspect = () => (deps.inspect ?? inspectCodexCliInstall)(inspection());
   const plan = () => createCodexCliUpdatePlan({ ...deps, platform: "win32", inspectionDeps: inspection() });
-  // The reported reasons are coarse on purpose. The log says which step stopped, as a fixed code only:
-  // anything else could carry a path or an account name.
-  const explain = (step: string, reason: string | null) => {
-    if (reason) console.warn("[opencodex] Codex CLI update, " + step + " step: " + (/^[a-z0-9_]{1,64}$/.test(reason) ? reason : "other_failure"));
-  };
   const settle = async (child: WindowsCliChild, step: string): Promise<WindowsCliChildResult> => {
     if (!owner) throw new Error("ownership_required");
 
@@ -163,7 +162,7 @@ async function applyUpdate(planId: string, deps: CodexCliApplyDeps): Promise<Cod
     owner = anchor.owner = { retention, authority, staging: win32.join(authority.lock, "stage"), toolchain: null };
     retained.add(owner);
     ownerRegistrationPending = false;
-    let recovering = false, recoveryTerminal = false;
+    let recovering = false;
     owner.recover = async () => {
       if (!recoveryAllowed || recovering || !owner || (!recoveryTerminal
         && (!uncertain || !owner.child || !owner.child.process || !owner.child.observe().terminal))) return false;
@@ -176,8 +175,13 @@ async function applyUpdate(planId: string, deps: CodexCliApplyDeps): Promise<Cod
         }
         // Readback is required before reopening the shared installation, even
         // though this recovery never upgrades the earlier ambiguous job result.
-        await owner.authority.verify();
-        await observeWindowsInstall(evidence.prefix); await inspect();
+        if (preserveStage) {
+          if (!await restorePublication()) return false;
+        } else {
+          await owner.authority.verify();
+          await observeWindowsInstall(evidence.prefix); await inspect();
+        }
+        // Never unlock after a failed post-callback record or launcher check.
         if (installationWindowHeld) { deps.commitWindow!.exit(); installationWindowHeld = false; }
         await flushWindowsSecretAclReapsBeforeRemoval(owner.staging);
         await owner.authority.removeStaging();
@@ -227,7 +231,11 @@ async function applyUpdate(planId: string, deps: CodexCliApplyDeps): Promise<Cod
     if (!fresh.applicable) return finish("refused", fresh.refusal ?? "plan_refused");
     if (fresh.planId !== planId) return finish("refused", "plan_changed");
     if (cancelled()) return finish("refused", "cancelled");
-    const args = ["install", "-g", "--prefix", evidence.prefix, "--offline", "--ignore-scripts", "--omit=optional",
+    // npm also retires unrelated pre-existing command shims when bin linking is off.
+    // Desktop's real npm launchers and all three wrappers stay held. Only npm's
+    // private payload is writable by the installer.
+    const installPrefix = evidence.desktopBinding ? win32.join(owner.staging, "payload") : evidence.prefix;
+    const args = ["install", "-g", "--prefix", installPrefix, "--offline", "--ignore-scripts", "--omit=optional",
       "--no-audit", "--no-fund", "--package-lock=false", "--update-notifier=false",
       `${artifacts.main.installName}@file:${archives[0]}`, `${artifacts.backing.installName}@file:${archives[1]}`];
     const invocation: WindowsCliChildInvocation = { executable: evidence.node,
@@ -268,37 +276,19 @@ async function applyUpdate(planId: string, deps: CodexCliApplyDeps): Promise<Cod
     if (uncertain) return finish("ambiguous", "installer_state_unknown");
     if (cleanupPending) return finish("ambiguous", "child_cleanup_unverified");
     await owner.authority.verify();
-    const observed = await observeWindowsInstall(evidence.prefix);
-    const after = await inspect(), afterEvidence = windowsCodexCliPlanEvidence(after);
-    installedVersion = after.packageVersion;
-    const selectedAfter = after.managed && afterEvidence && afterEvidence.prefix === evidence.prefix
-      && windowsCodexCliSelectionMatches(first, inspection())
-      && afterEvidence.launcher === evidence.launcher && afterEvidence.nodeEvidence === evidence.nodeEvidence
-      && afterEvidence.npmEvidence === evidence.npmEvidence;
-    if (!selectedAfter) return finish("ambiguous", "installation_readback_unverified");
-    if (after.packageVersion === targetVersion && sameWindowsPreservedEntries(original, observed)
-      && expectedDirectories(layout.files, observed)
-      && afterEvidence.backingRoot === win32.join(evidence.prefix, layout.backingRoot)
-      && matchesWindowsCodexCliLayout(layout, observed.files.filter(file => windowsCodexOwnedPath(file.relativePath)))) {
-      const version = await run({ executable: evidence.node, args: [win32.join(evidence.prefix, layout.mainRoot, "bin/codex.js"), "--version"],
-        cwd: owner.staging, env, policy: "version" });
-      verificationPid = version.terminal ? null : owner.child?.pid ?? null;
-      if (!version.terminal) return finish("ambiguous", "version_process_state_unknown");
-      if (cleanupPending) return finish("ambiguous", "child_cleanup_unverified");
-      if (!version.failed && version.exitCode !== 0) explain("version", "version_exit_" + version.exitCode);
-      if (version.failed || version.overflow || version.exitCode !== 0 || version.stdout.trim() !== `codex-cli ${targetVersion}`) {
-        return finish("ambiguous", "version_readback_unverified");
-      }
-      const final = await inspect(); await owner.authority.verify();
-      if (!windowsCodexCliSelectionMatches(after, inspection()) || final.installContentDigest !== after.installContentDigest
-        || !sameWindowsInstall(observed, await observeWindowsInstall(evidence.prefix))) {
-        return finish("ambiguous", "version_readback_unverified");
-      }
-      return finish("applied", "verified_target");
+    const context: WindowsReadback = {
+      owner, first, before, original, layout, evidence, inspect, inspection, finish, targetVersion, run, env,
+      scan: () => (deps.scanProcesses ?? scanCodexSessionProcesses)(deps.processIo ?? {}),
+      cleanupPending: () => cleanupPending,
+      setVersion: value => { installedVersion = value; },
+      setPid: value => { verificationPid = value; },
+      preserve: value => { preserveStage = value; },
+    };
+    if (evidence.desktopBinding && installed.exitCode === 0) {
+      const refusal = await publishDesktop(context, installPrefix);
+      if (refusal) return refusal;
     }
-    if (after.packageVersion === first.packageVersion && after.installContentDigest === first.installContentDigest
-      && sameWindowsInstall(original, observed)) return finish("not_applied", "original_install_unchanged");
-    return finish("ambiguous", "installation_readback_unverified");
+    return await verifyInstallation(context);
   } catch (error) {
     if (error instanceof ChildNeverStarted) explain(installerStarted ? "version" : "installer", "recovery_record_failed");
     else if (installerStarted) explain("readback", error instanceof Error ? error.message : null);
@@ -315,34 +305,45 @@ async function applyUpdate(planId: string, deps: CodexCliApplyDeps): Promise<Cod
     return finish(installerStarted || uncertain || ownerRegistrationPending ? "ambiguous" : "refused",
       installerStarted || uncertain || ownerRegistrationPending ? "installer_or_readback_error" : "preparation_failed");
   } finally {
+    if (preserveStage && await restorePublication() && output) {
+      Object.assign(output, { outcome: "not_applied", reason: "original_install_unchanged", installedVersion, leaseRetained: false });
+    }
+    if (preserveStage && owner?.rollback && !cleanupPending && !ownerRegistrationPending) {
+      // The child can already be terminal if the first reversal preflight
+      // could not observe the process table or read the pinned installation.
+      recoveryTerminal = !uncertain && !owner.child;
+      if (deps.inspectionDeps?.windowsDesktop) releaseSelection = retainDesktopSelection(deps.inspectionDeps);
+    }
     recoveryAllowed = true;
     // Readback (including the version child's descendants) is inside exclusion.
     // Unknown lifetime retains the exact window instead of reopening parent paths.
-    if (installationWindowHeld && !uncertain && !cleanupPending) deps.commitWindow!.exit();
-    if (owner && !uncertain && !cleanupPending) {
-      const errors: CodexCliApplyCleanupError[] = [];
-      let resourcesReleased = true;
-      try {
-        await flushWindowsSecretAclReapsBeforeRemoval(owner.staging);
-        // Every attempt repeats all checks. One that could not finish on a busy computer must not leave a lasting lock.
-        for (let attempt = 1; ; attempt++) {
-          try { await owner.authority.removeStaging(); break; }
-          catch (error) {
-            if (attempt === STAGING_REMOVAL_ATTEMPTS) throw error;
-            await Bun.sleep(STAGING_REMOVAL_PAUSE_MS);
-          }
-        }
-      } catch { errors.push("staging_cleanup_failed"); resourcesReleased = false; }
-      try { if (owner.toolchain && !await owner.toolchain.release()) {
-        errors.push("lease_release_unverified"); resourcesReleased = false;
-      } }
-      catch { errors.push("lease_release_exception"); resourcesReleased = false; }
-      try { if (!await owner.authority.release()) errors.push("lease_release_unverified"); }
-      catch { errors.push("lease_release_exception"); }
-      resourcesReleased &&= owner.authority.resourcesReleased;
-      if (resourcesReleased) { retained.delete(owner); ownerRegistrationPending = false; owner.retention?.release(); }
-      if (output) Object.assign(output, { cleanupErrors: errors, leaseRetained: !resourcesReleased });
-    }
+    if (installationWindowHeld && !preserveStage && !uncertain && !cleanupPending) deps.commitWindow!.exit();
+    if (owner && !preserveStage && !uncertain && !cleanupPending) await releaseOwner(owner, output);
     if (output) { Object.freeze(output.cleanupErrors); Object.freeze(output); }
   }
+}
+
+async function releaseOwner(owner: Owner, output: CodexCliApplyResult | undefined) {
+  const errors: CodexCliApplyCleanupError[] = [];
+  let resourcesReleased = true;
+  try {
+    await flushWindowsSecretAclReapsBeforeRemoval(owner.staging);
+    // Every attempt repeats all checks. One that could not finish on a busy computer must not leave a lasting lock.
+    for (let attempt = 1; ; attempt++) {
+      try { await owner.authority.removeStaging(); break; }
+      catch (error) {
+        if (attempt === STAGING_REMOVAL_ATTEMPTS) throw error;
+        await Bun.sleep(STAGING_REMOVAL_PAUSE_MS);
+      }
+    }
+  } catch { errors.push("staging_cleanup_failed"); resourcesReleased = false; }
+  try { if (owner.toolchain && !await owner.toolchain.release()) {
+    errors.push("lease_release_unverified"); resourcesReleased = false;
+  } }
+  catch { errors.push("lease_release_exception"); resourcesReleased = false; }
+  try { if (!await owner.authority.release()) errors.push("lease_release_unverified"); }
+  catch { errors.push("lease_release_exception"); }
+  resourcesReleased &&= owner.authority.resourcesReleased;
+  if (resourcesReleased) { retained.delete(owner); owner.retention?.release(); }
+  if (output) Object.assign(output, { cleanupErrors: errors, leaseRetained: !resourcesReleased });
 }

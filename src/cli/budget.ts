@@ -11,7 +11,7 @@ import {
 } from "./runtime-api";
 import { compactAge, compactDuration, tableLines } from "./table-cells";
 
-export const BUDGET_USAGE = `Usage:
+const BUDGET_USAGE = `Usage:
   ocx budget status [--root <id>] [--limit <1-64>] [--json]
   ocx budget clear --root <id> [--json]`;
 
@@ -43,7 +43,7 @@ function eventLine(event: WorkflowBudgetEvent, now: number): string {
   return `  ${compactAge(event.at, now)}  ${event.rootId}  ${what}, ${event.sends} sends, ${event.children} subagents${spend}`;
 }
 
-export function budgetLines(state: BudgetState, now: number, rootId?: string): string[] {
+function budgetLines(state: BudgetState, now: number, rootId?: string): string[] {
   const roots = rootId === undefined ? state.roots ?? [] : state.root ? [state.root] : [];
   const lines = roots.length > 0
     ? tableLines(["ROOT", "RUNNING", "SENDS", "SUBAGENTS", "WINDOW", "SENDS EVER"], roots.map(root => [

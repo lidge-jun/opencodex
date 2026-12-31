@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import { createKiroAdapter } from "../../../src/adapters/kiro";
+import { createKiroAdapter } from "../../../src/adapters/kiro/adapter";
 import { KIRO_COMPLETION_TOOL_NAME, KIRO_STRUCTURED_OUTPUT_TOOL_NAME } from "../../../src/adapters/kiro-constants";
 import { resetKiroThrottleStateForTests } from "../../../src/adapters/kiro-retry";
 import { encodeMessage } from "../../../src/lib/eventstream-decoder";
@@ -213,7 +213,6 @@ describe("Kiro single final answer (#6270)", () => {
       };
       expect(wire.profileArn).toBe(profileArn);
       expect(wire.conversationState.conversationId).toBe(conversationId);
-      // `_anthropicInbound` suppresses the Codex-oriented tool-catalog nudge on both sends.
       expect(req.body).not.toContain("Tool contract: use the current tool catalog as ground truth.");
     }
 

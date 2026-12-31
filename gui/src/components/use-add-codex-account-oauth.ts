@@ -5,7 +5,7 @@ import type {
   AddCodexAccountUiAction,
   ManualCodeState,
 } from "./add-codex-account-reducer";
-import type { TFn } from "../i18n/shared";
+import type { TFn } from "../i18n/translation-context";
 import { readJsonIfOk, readJsonOrThrow } from "../fetch-json";
 import { openBrowserRequestField } from "../oauth-open-browser-pref";
 import { parseBrowserLaunch } from "../oauth-browser-launch";
@@ -13,13 +13,6 @@ import { startVisibilityPoll } from "../visibility-poll";
 import { isApiTargetCaptureCurrent, targetFetch, type ApiTargetCapture } from "../api";
 import { useRenderTargetCapture } from "../use-render-target-capture";
 
-/**
- * How long the modal waits before giving up. The browser flow is bounded by
- * the proxy's own callback server; the device grant lives 15 minutes and the
- * user is expected to walk away, so it gets the grant's lifetime plus a small
- * settlement margin for the token exchange and credential write that follow
- * the final poll.
- */
 const LOGIN_TIMEOUT_BROWSER_MS = 300_000;
 const LOGIN_TIMEOUT_DEVICE_MS = 960_000;
 import {
@@ -174,11 +167,6 @@ export function useAddCodexAccountOAuth({
       && isApiTargetCaptureCurrent(capture);
     try {
       const accountId = reauthAccountId ?? requestedId?.trim() ?? "";
-      // An explicit choice from the modal, not an inference. "Don't open a
-      // browser on the proxy machine" was tempting to reuse, but it means
-      // "use a different browser", not "change authentication protocol" —
-      // reading it as a device-flow request would retarget a preference some
-      // users set for an unrelated reason (#3366).
       const wantsDeviceFlow = options?.device === true;
       const requestLogin = () => targetFetch(capture, `${capture.apiBase}/api/codex-auth/login`, {
         signal: controller.signal,

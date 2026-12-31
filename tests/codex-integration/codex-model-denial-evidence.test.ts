@@ -31,7 +31,6 @@ const DAYBREAK = "gpt-daybreak-blue-latest";
 const SOL = "gpt-5.6-sol";
 const ASTRA = "gpt-6-astra";
 
-/** The exact refusal body the ChatGPT Codex backend returns for an unentitled model. */
 function refusalBody(modelId: string): string {
   return JSON.stringify({
     detail: `The '${modelId}' model is not supported when using Codex with a ChatGPT account.`,
@@ -244,26 +243,9 @@ describe("a refusal fences roster fetches that started before it", () => {
   });
 });
 
-/**
- * #4906. `#4797` taught selection to order by roster denial, and the reporter still lands on a
- * Free account for Sol and Astra after a refresh and a catalog sync.
- *
- * The reason is that the roster is the only evidence the reader had, and a roster entry lives
- * five minutes (`MODEL_ROSTER_TTL_MS`). Nothing on the flagship request path refetches it --
- * `resolveCodexModelEntitlements` is awaited only for `ACCOUNT_GATED_NATIVE_OPENAI_MODELS`,
- * which holds Daybreak alone since the 2026-09-04 owner decision. So for most requests the
- * denial set is absent, both ordering rules are the identity function, and the pool chooses on
- * quota alone.
- *
- * These tests pin the second source of evidence: the upstream refusal itself. It is
- * account-specific, model-specific, authenticated, and it does not expire on the roster's
- * schedule.
- */
 describe("upstream refusal as per-account model denial evidence", () => {
   test("a recorded refusal denies the account with no roster cached at all", () => {
     const now = 1_800_000_000_000;
-    // Precondition, and the whole of #4906: with no roster evidence the reader is silent, so
-    // selection sees nothing and picks the Free account on quota.
     expect(cachedDeniedCodexAccountIdsForModel(SOL, now)).toBeUndefined();
 
     recordCodexModelDenialEvidence("free", SOL, GEN, now);
@@ -323,12 +305,10 @@ describe("upstream refusal as per-account model denial evidence", () => {
     const now = 1_800_000_000_000;
     recordCodexModelDenialEvidence("free", SOL, GEN, now);
 
-    // The roster TTL is where #4797's evidence disappeared. This must still be answering there.
     expect([...(cachedDeniedCodexAccountIdsForModel(SOL, now + 5 * 60_000 + 1) ?? [])])
       .toEqual(["free"]);
     expect([...(cachedDeniedCodexAccountIdsForModel(SOL, now + 6 * 60 * 60_000 - 1) ?? [])])
       .toEqual(["free"]);
-    // It is still evidence about a moment, not a permanent verdict.
     expect(cachedDeniedCodexAccountIdsForModel(SOL, now + 6 * 60 * 60_000 + 1)).toBeUndefined();
   });
 
@@ -379,7 +359,6 @@ describe("upstream refusal as per-account model denial evidence", () => {
     const now = 1_800_000_000_000;
     recordCodexModelDenialEvidence("free", SOL, GEN, now);
 
-    // The native-main read fence: an excluded account must produce the selection it does today.
     expect(cachedDeniedCodexAccountIdsForModel(SOL, now, {
       excludeAccountIds: new Set(["free"]),
     })).toBeUndefined();
@@ -413,7 +392,6 @@ describe("unsupported-model refusal detection", () => {
 
   test("extracts the model upstream named", () => {
     expect(codexUnsupportedModelFromDetail(400, refusalBody(SOL))).toBe(SOL);
-    // Case and whitespace are normalized exactly as before.
     expect(codexUnsupportedModelFromDetail(400, JSON.stringify({
       detail: `The '${SOL}'   model is  NOT supported when using Codex with a ChatGPT account.`,
     }))).toBe(SOL);
@@ -433,24 +411,20 @@ describe("unsupported-model refusal detection", () => {
   test("admits nothing but an exact refusal envelope", () => {
     expect(codexUnsupportedModelFromDetail(400, JSON.stringify({ detail: "Bad request" })))
       .toBeUndefined();
-    // Prose around the sentence is not the sentence.
     expect(codexUnsupportedModelFromDetail(400, JSON.stringify({
       detail: `note: The '${SOL}' model is not supported when using Codex with a ChatGPT account.`,
     }))).toBeUndefined();
     expect(codexUnsupportedModelFromDetail(400, JSON.stringify({ error: refusalBody(SOL) })))
       .toBeUndefined();
     expect(codexUnsupportedModelFromDetail(400, "not json")).toBeUndefined();
-    // A different status is a different fact, whatever the body says.
     expect(codexUnsupportedModelFromDetail(403, refusalBody(SOL))).toBeUndefined();
   });
 
   test("matches the wire model when normalization rewrote it", () => {
-    // Before the fix this was `false`: upstream names Sol, the route still says Daybreak.
     expect(isAllowListedCodexAccountModel400(400, refusalBody(SOL), DAYBREAK, SOL)).toBe(true);
     expect(isAllowListedCodexAccountModel400(400, refusalBody(SOL), DAYBREAK)).toBe(false);
     // The route model still matches on its own, so the unnormalized path is unchanged.
     expect(isAllowListedCodexAccountModel400(400, refusalBody(SOL), SOL)).toBe(true);
-    // And an unrelated model is still not a match under either id.
     expect(isAllowListedCodexAccountModel400(400, refusalBody(ASTRA), DAYBREAK, SOL)).toBe(false);
   });
 
@@ -471,8 +445,6 @@ describe("unsupported-model refusal detection", () => {
   });
 
   test("a non-replayable refusal never opens an alternate-account retry", async () => {
-    // The answer to a spent ambiguous-reset replacement arrives marked: the turn may already
-    // have run, so even the exact unsupported-model refusal cannot send it from another account.
     const marked = refusalResponse(SOL);
     markResponseNonReplayable(marked);
     expect(await shouldRetryCodexPoolAccountModel400(marked, SOL)).toBe(false);
@@ -480,8 +452,6 @@ describe("unsupported-model refusal detection", () => {
   });
 });
 
-// ─── Credential generation (#4952) ───────────────────────────────────────────
-//
 // Denial evidence is about a CREDENTIAL, not an account id. Reauthenticating the
 // same internal account keeps the id and increments the generation, and can swap
 // the subscription underneath it — so a refusal earned by the old credential must

@@ -38,7 +38,7 @@ export function createM365Conversation(): M365Conversation {
   return { sessionId: crypto.randomUUID(), conversationId: crypto.randomUUID(), turns: 0 };
 }
 
-export function m365WebSocketUrl(token: string, model: string, conversation: M365Conversation, requestId: string): string {
+function m365WebSocketUrl(token: string, model: string, conversation: M365Conversation, requestId: string): string {
   const claims = m365CopilotClaims(token);
   const parameters = new URLSearchParams({ chatsessionid: requestId, clientrequestid: requestId, "X-SessionId": conversation.sessionId,
     ConversationId: conversation.conversationId, access_token: token, source: '"officeweb"', product: "Office", agentHost: "Bizchat.FullScreen",
@@ -71,7 +71,7 @@ export interface M365TurnOptions {
   route?: Pick<OcxProviderConfig, "proxy" | "noProxy" | "headers"> & { fetch?: unknown; providerFetch?: typeof globalThis.fetch };
 }
 
-export interface M365SocketDialOptions { headers: Record<string, string>; proxy?: string }
+interface M365SocketDialOptions { headers: Record<string, string>; proxy?: string }
 
 /** Admission runs before image preparation, and is rechecked by the physical socket transport. */
 export function m365RequestSocketRoute(route: NonNullable<M365TurnOptions["route"]>): NonNullable<M365TurnOptions["route"]> {
@@ -89,10 +89,9 @@ function proxyDialOptions(proxy: string, headers: Record<string, string>): M365S
 }
 
 /**
- * Bun's WebSocket ignores proxy environment variables, so the provider route is applied to the
- * socket explicitly: an explicit provider proxy is pinned, noProxy/direct stays direct, and inherit
- * adopts the global decision discovery and uploads already follow. A custom fetch executor cannot
- * carry a WebSocket and is refused rather than silently bypassed.
+ * Bun's WebSocket ignores proxy environment variables, so the provider route is applied to the socket
+ * explicitly: an explicit provider proxy is pinned, noProxy/direct stays direct, and inherit adopts
+ * the global decision discovery and uploads already follow.
  */
 export function m365SocketDialOptions(route: M365TurnOptions["route"], url: string, headers: Record<string, string>): M365SocketDialOptions {
   if (!route) return { headers };

@@ -20,7 +20,8 @@ test("recorded blocks restore independently of edited preferences and opaque mul
   expect(result).not.toContain(url);
 });
 
-test("strip and journal restore remove managed AGY after later edits, including beside a provider", () => {
+test("disconnect restores managed AGY settings while preserving user changes", () => {
+    {
   const base = 'model = "before"\r\n';
   const provider = '[model_providers.opencodex]\r\nname = "OpenCodex"\r\n';
   const managed = transformManagedAgyTaskMcpServer(base + provider, true);
@@ -35,15 +36,15 @@ test("strip and journal restore remove managed AGY after later edits, including 
     expect(restoreJournalConfigFields(current, base, record, recover)).toBe(expected);
     expect(restoreJournalConfigFields(expected, base, record, recover)).toBe(expected);
   }
-});
-
-test("both restore paths preserve unmarked AGY and user changes to a marked server", () => {
+}
+    {
   const managed = transformManagedAgyTaskMcpServer("", true);
   for (const custom of [managed.slice(managed.indexOf("\n") + 1), managed.replace('"ocx"', '"mine"'), managed + "enabled = false\n"]) {
     expect(stripOpencodexConfig(custom)).toBe(custom);
     expect(restoreJournalConfigFields(custom, "", {})).toBe(custom);
   }
-});
+}
+  });
 
 test("a modified owned block refuses all writes", () => {
   expect(restoreJournalConfigFields(injected.replace('name = "OpenCodex"', 'name = "Edited"'), original, journal)).toBeNull();

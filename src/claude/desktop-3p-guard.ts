@@ -1,11 +1,3 @@
-/**
- * Write-path validation for the Desktop 3P model list.
- *
- * The request path has its own guards (anthropic-image-guard.ts); this is the
- * config-output counterpart. A bad entry here ships inside a user-visible config file,
- * so it fails LOUD at the write boundary rather than silently producing a config
- * Desktop rejects or mislabels.
- */
 import type { Desktop3pModelEntry } from "./desktop-3p";
 
 const NAME_PATTERN = /^claude-[a-z0-9-]+$/;

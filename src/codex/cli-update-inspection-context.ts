@@ -41,7 +41,6 @@ export function codexCliUpdateInspectionDepsFromSnapshot(
   };
 }
 
-/** Build the updater's only production inspection context from the Node launcher's proof-bound snapshot. */
 export function codexCliUpdateInspectionDeps(deps: {
   readonly resolveSelectedRuntime?: (deps: ResolveCodexRuntimeDeps) => ResolveCodexRuntimeResult;
 } = {}): CodexCliInstallProvenanceDeps {

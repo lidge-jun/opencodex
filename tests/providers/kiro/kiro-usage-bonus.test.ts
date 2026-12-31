@@ -4,8 +4,8 @@
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { cachedProviderQuotaIsExhausted } from "../../../src/combos/resolve";
-import { sanitizeKiroQuota } from "../../../src/providers/kiro-account-state-disk";
-import { clearKiroAccountUsageState, fetchKiroUsageSnapshot } from "../../../src/providers/kiro-usage";
+import { clearKiroAccountUsageState, sanitizeKiroQuota } from "../../../src/providers/kiro-usage-state";
+import { fetchKiroUsageSnapshot } from "../../../src/providers/kiro-usage";
 
 const realFetch = globalThis.fetch;
 afterEach(() => {

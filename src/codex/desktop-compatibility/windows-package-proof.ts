@@ -80,7 +80,6 @@ export const OPEN_WINDOWS_PACKAGE_FILES = [
   "if($exeStream.Length -lt 1 -or $exeStream.Length -gt 1073741824 -or $manifestStream.Length -lt 1 -or $manifestStream.Length -gt 1048576){throw 'Unexpected package file size'}",
 ].join("\n");
 
-/** Read only after OPEN_WINDOWS_PACKAGE_FILES validated the manifest path and holds it read-locked. */
 const READ_WINDOWS_PACKAGE_MANIFEST = [
   "$manifest=Get-AppxPackageManifest -Package $p.PackageFullName",
   "$entry=@($manifest.Package.Applications.Application|Where-Object {$_.Id -ceq 'App'})",

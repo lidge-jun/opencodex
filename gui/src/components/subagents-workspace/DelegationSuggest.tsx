@@ -1,13 +1,7 @@
-/**
- * Suggest for the delegation model: the user describes the work Codex hands off, one sizing call
- * returns a tier and an effort, and the server picks the cheapest sufficient model among the
- * options this page offers. The proposal is only shown; Use this goes through the page's own
- * delegation save, the same write the model and effort selects make.
- */
 import { useState } from "react";
 import { ROLE_INSTRUCTIONS_EXCERPT_CHARS } from "../../../../src/codex/role-sizing-limits";
 import { readJsonOrThrow } from "../../fetch-json";
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 import { Notice } from "../../ui";
 import { formatNamespacedModelId } from "../../provider-icons";
 import type { RoleProposal } from "../../pages/integrations/LazyCodexRoleAutoAssign";

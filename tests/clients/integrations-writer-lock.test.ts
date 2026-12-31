@@ -1,7 +1,3 @@
-/**
- * The integration writer lock's record, its verdict on a lock it finds, and which files a mutation locks.
- * Contention between real processes: integrations-writer-lock-processes.test.ts.
- */
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import {
   chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync,
@@ -450,7 +446,6 @@ describe("the files a mutation locks", () => {
     const { locks, seams } = recording();
     const opId = store.listOperations("opencode")[0]!.opId;
     const undo = { ...input("opencode"), opId };
-    // A refused undo leaves no home behind.
     expect(await restoreIntegrationCoordinated(undo, { lockSeams: seams })).toMatchObject({ ok: false, reason: "drift_requires_confirm" });
     expect(locks).toEqual([`${path}.lock`]);
     expect(existsSync(dirname(path))).toBe(false);

@@ -4,9 +4,9 @@ import { configuredOutboundFetch, ExplicitProxyExemptedError } from "../../src/l
 import { recordSchema, type ParityRecord } from "../../native/ocx-e2e/schema";
 import { saveConfig } from "../../src/config";
 import { startServer } from "../../src/server";
-import { createResponsesPassthroughAdapter } from "../../src/adapters/openai-responses";
+import { createResponsesPassthroughAdapter } from "../../src/adapters/openai-responses/passthrough";
 import { createTranslatorBudget } from "../../src/lib/translator-budget";
-import { physicalSendGuardInit, sendWithConnectionPolicy } from "../../src/server/responses/fetch-helpers";
+import { physicalSendGuardInit, sendWithConnectionPolicy } from "../../src/server/responses/http-send";
 import { bindUpstreamRequestCompressionConfig } from "../../src/server/responses/request-compression";
 import type { OcxConfig } from "../../src/types";
 import { ownedServiceHomeInspection } from "../helpers/owned-service-home-inspection";

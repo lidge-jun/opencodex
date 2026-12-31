@@ -1,11 +1,4 @@
-/**
- * The inference provider behind a gateway.
- *
- * OpenRouter serves one model through many endpoints and names the one that answered in the
- * response's `provider` field (a display name such as "ModelRun"). When the proxy lets the gateway
- * choose, that field is the only record of which backend served a request, so it is logged beside
- * the served model. It is an observation of the response and is never sent upstream.
- */
+/** The inference provider behind a gateway. */
 import { sanitizeLogMetadataString } from "../lib/redact";
 
 /** Optional log field shared by the live request context, the in-memory row and the durable row. */
@@ -25,11 +18,7 @@ export function inferenceProviderField(source: InferenceProviderFields | undefin
   return inferenceProvider ? { inferenceProvider } : {};
 }
 
-/**
- * Response-side observer an adapter feeds with the gateway's `provider` value. The log layer binds
- * a sink once per physical send, so the value reaches the live attempt and the request row without
- * the adapter knowing about either.
- */
+/** Response-side observer an adapter feeds with the gateway's `provider` value. */
 export interface InferenceProviderObserver {
   observeInferenceProvider(value: unknown): void;
   bindInferenceProviderSink(sink: (inferenceProvider: string) => void): void;

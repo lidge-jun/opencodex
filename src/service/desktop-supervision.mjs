@@ -197,7 +197,6 @@ function windowsRow(row) {
   };
 }
 
-/** One bounded Win32_Process read of a process and its parent. */
 export function windowsProcessPair(pid, execute = run, options = {}) {
   if (!validPid(pid)) throw new Error("invalid pid");
   const resolveSystemDirectory = options.resolveSystemDirectory ?? resolveWindowsSystemDirectory;
@@ -234,7 +233,7 @@ export function inspectDesktopSupervision(deps = {}) {
   const proc = deps.proc ?? procfs;
   const execute = deps.run ?? run;
   const now = deps.now ?? Date.now;
-  const deadline = now() + WINDOWS_INSPECTION_BUDGET_MS;
+  const deadline = Math.min(now() + WINDOWS_INSPECTION_BUDGET_MS, deps.deadlineAt ?? Infinity);
   const readWindowsPair = deps.windowsProcesses
     ?? ((pid, options) => windowsProcessPair(pid, execute, { ...options, resolveSystemDirectory: deps.resolveWindowsSystemDirectory }));
   function identity(pid, parent = false) {
@@ -315,7 +314,6 @@ export function inspectDesktopSupervision(deps = {}) {
   }
 }
 
-/** One operation retains its Desktop veto through inconclusive later probes. */
 export function createSupervisionLatch() {
   let blocked = false;
   return {

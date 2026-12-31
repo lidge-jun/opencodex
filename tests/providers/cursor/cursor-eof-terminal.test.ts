@@ -203,7 +203,6 @@ describe("Cursor clean-EOF terminal gate", () => {
       const terminal = messages.at(-1);
       expect(terminal?.type).toBe("error");
       expect((terminal as { message?: string }).message).toContain("call_open_1");
-      // The deferred call never became a committed tool call.
       expect(messages.some(m => m.type === "tool_call_end")).toBe(false);
       expect(messages.some(m => m.type === "done")).toBe(false);
     });
@@ -226,8 +225,6 @@ describe("Cursor clean-EOF terminal gate", () => {
       stream.respond({ ":status": 200, "content-type": "application/connect+proto" });
       stream.write(Buffer.from(turnEndedFrame()));
       stream.write(Buffer.from(cleanConnectEndFrame()));
-      // Model Cursor's observed shape: the protocol has ended, but the HTTP body has not. The
-      // fallback keeps the pre-fix test bounded; correct code returns well before it fires.
       fallback = setTimeout(() => {
         try { stream.end(); } catch { /* transport already closed */ }
       }, 500);

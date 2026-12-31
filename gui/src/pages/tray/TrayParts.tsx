@@ -2,15 +2,11 @@ import type { ReactNode } from 'react';
 import { IconSettings } from '@tabler/icons-react';
 import { BrandMark } from '../../components/ui-v2/brand-mark';
 import { IconExternal, IconRefresh } from '../../icons';
-import type { TFn } from '../../i18n/shared';
+import type { TFn } from '../../i18n/translation-context';
 
 /** Where the dashboard opens from the popover; the native panel links the same page. */
-export const TRAY_DASHBOARD_HREF = '/?desktop=open#/usage';
+const TRAY_DASHBOARD_HREF = '/?desktop=open#/usage';
 
-/**
- * Connection state as the popover itself observed it: the runtime answered (`up`), could not be
- * reached (`down`), or nothing has come back yet (`loading`). It adds no request of its own.
- */
 export type TrayConnection = 'up' | 'down' | 'loading';
 
 export function TrayHeader({ connection, refreshing, onRefresh, t }: {
@@ -42,11 +38,6 @@ export function TrayAlert({ children, onRetry, t }: { children: ReactNode; onRet
   </p>;
 }
 
-/**
- * Outer tinted frame with an optional title line around an inset body (Application UI card).
- * A group rather than a section: the dashboard's bridge spaces nested sections apart, and a
- * popover has no use for one landmark per card.
- */
 export function TrayCard({ title, label, className, children }: { title?: ReactNode; label?: string; className?: string; children: ReactNode }) {
   return <div className={`tray-card${className ? ` ${className}` : ''}`} role={label ? 'group' : undefined} aria-label={label}>
     {title && <h2 className="tray-card-head">{title}</h2>}

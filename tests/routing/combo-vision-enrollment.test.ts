@@ -104,13 +104,10 @@ describe("combo Vision Sidecar enrollment", () => {
         },
       });
       expect(response?.status).toBe(200);
-      // Exact text-only declaration added; the sibling capability axis survives.
       expect(config.providers?.b?.modelCapabilities).toEqual({
         m2: { contextTier: "long_context", inputModalities: ["text"] },
       });
-      // Untouched member provider gains no declaration.
       expect(config.providers?.a?.modelCapabilities).toBeUndefined();
-      // Request-only field never leaks into the persisted combo.
       expect(config.combos?.mixed).not.toHaveProperty("visionSidecarTargets");
     });
   });
@@ -252,7 +249,6 @@ describe("combo Vision Sidecar enrollment", () => {
         combo: { targets: [{ provider: "b", model: "m2" }] },
       });
       expect(viaCapability?.status).toBe(200);
-      // The operator's declaration is preserved verbatim, never rewritten.
       expect(exactTextOnly.providers?.b?.modelCapabilities).toEqual({ m2: { inputModalities: ["text"] } });
       expect(isModelVisionSidecarConsumer(exactTextOnly.providers!.b!, "m2")).toBe(true);
 

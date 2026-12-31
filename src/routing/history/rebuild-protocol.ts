@@ -1,4 +1,4 @@
-/** Messages between the indexer and its rebuild worker (#6990). Types only. */
+/** Messages between the indexer and its rebuild worker. Types only. */
 
 import type { UsageLogRevision } from "../../usage/log";
 

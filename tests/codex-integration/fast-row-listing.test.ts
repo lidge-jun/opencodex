@@ -4,14 +4,6 @@ import { desktop3pAlias } from "../../src/claude/desktop-3p";
 import { buildAnthropicModelInfos } from "../../src/claude/model-info";
 import type { CatalogModel } from "../../src/codex/catalog";
 
-/**
- * Fast rows on Claude Code discovery (devlog 260904_external_fast_wire/020).
- *
- * The predicate's PRESENCE is the feature gate: the server passes undefined when `fastRows`
- * is off, so a default install publishes nothing. These tests pin that, plus the two
- * properties review found missing from an earlier draft — both loops publish, and a real
- * model always wins its own id.
- */
 
 function routed(id: string, provider = "fixture"): CatalogModel {
   return { provider, id, contextWindow: 200_000, reasoningEfforts: ["low", "high"] } as CatalogModel;
@@ -104,20 +96,12 @@ describe("fast rows on Claude discovery", () => {
   });
 
   test("a real model always wins its own id, in either roster order", () => {
-    // With both `foo` and a real `foo--fast` present, the synthetic id for `foo` IS the real
-    // model's id. The dedupe set alone would let whichever ran first own the row, so the
-    // outcome must not depend on ordering.
-    //
-    // Asserted on display_name, not just the id: counting ids alone cannot tell the REAL
-    // `foo--fast` row apart from a synthetic sibling of `foo`, so a broken implementation
-    // that published the synthetic one in forward order still passed (CodeRabbit, PR #3457).
     const rows = (models: CatalogModel[]) => buildAnthropicModelInfos(
       [], models, AUTO_CONTEXT_OFF, "readable", desktop3pAlias, undefined, undefined, () => true,
     );
     const ownerOf = (models: CatalogModel[]) => rows(models)
       .filter(info => info.id.endsWith("foo--fast"))
       .map(info => info.display_name);
-    // The real model's own row names itself; a synthetic sibling would read "foo (fixture) · Fast".
     expect(ownerOf([routed("foo"), routed("foo--fast")])).toEqual(["foo--fast (fixture)"]);
     expect(ownerOf([routed("foo--fast"), routed("foo")])).toEqual(["foo--fast (fixture)"]);
   });

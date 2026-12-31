@@ -6,7 +6,8 @@ import { forwardLinkRequestHeaders, forwardLinkUpgradeHeaders } from "../../src/
 import { classifyUsageClient, normalizeRecordedClient, usageClientLogContext, usageClientName } from "../../src/usage/client";
 import { MAX_PARTITION_APP_KEYS, MAX_USAGE_APP_NAMES, usageApp, projectUsageApps, usageAppIdentity } from "../../src/usage/app-breakdown";
 import { normalizePersistedUsageRow, readUsageEntries, resetUsageReadCacheForTests, usageLogPath } from "../../src/usage/log";
-import { createUsageSummaryAccumulator, projectUsageSummary, summarizeUsage } from "../../src/usage/summary";
+import { createUsageSummaryAccumulator, projectUsageSummary } from "../../src/usage/summary";
+import { summarizeUsage } from "../helpers/usage-summary";
 import { parseUsageSource } from "../../src/usage/source-filter";
 import { createSourceFacetAccumulator } from "../../src/usage/source-facets";
 import { addFinalRequestLog, addRequestLog, aggregateAttemptUsage, clearRequestLogsForTests, getRequestLogEntries, requestLogEntryFromPersistedUsage, type RequestLogEntry } from "../../src/server/request-log";
@@ -300,7 +301,6 @@ describe("usage client attribution", () => {
       const measured = expected === "reported" || expected === "estimated" ? 1 : 0;
       expect(result.summary[`${expected}Requests`]).toBe(1);
       expect(result.apps[0]?.measuredRequests).toBe(measured);
-      // Model and provider rows count attempt coverage (#9907): one measured attempt meters the row.
       const attemptMeasured = attempts.some(attempt => attempt.usageStatus === "reported" || attempt.usageStatus === "estimated") ? 1 : 0;
       expect(result.models[0]?.measuredRequests).toBe(attemptMeasured);
       expect(result.providers[0]?.measuredRequests).toBe(attemptMeasured);
@@ -384,7 +384,6 @@ describe("usage client attribution", () => {
     expect(usageClientLogContext(new Headers({ "user-agent": "antigravity-tools/4.1" }))).toEqual({ client: "unknown", clientName: "antigravity-tools" });
     expect(classifyUsageClient(new Headers({ "user-agent": "antigravity/hub/" }))).toBe("unknown");
     expect(classifyUsageClient(new Headers({ originator: "codex_cli_rs", "user-agent": "google-genai-sdk/1.30.0" }))).toBe("unknown");
-    // The GenAI SDK prefix alone does not make a self-named caller agy.
     expect(usageClientLogContext(new Headers({ originator: "my-agent", "user-agent": "google-genai-sdk/1.30.0 gl-node/v22.11.0" })))
       .toEqual({ client: "unknown", clientName: "my-agent" });
   });

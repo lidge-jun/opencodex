@@ -70,7 +70,6 @@ describe("ocx v2 model-mode (#8953)", () => {
     expect(await cmdV2(["mode", "v2", "--json"], deps())).toBe(0);
     expect(isMultiAgentV2Enabled()).toBe(false);
 
-    // Once the entry is gone the override is the operator's to turn back on.
     expect(await cmdV2(["model-mode", "ZQ/gpt-6.2-sol", "default", "--json"], deps())).toBe(0);
     expect(await cmdV2(["on", "--json"], deps())).toBe(0);
     expect(isMultiAgentV2Enabled()).toBe(true);

@@ -798,7 +798,6 @@ describe("Nous refresh-intent schema is validated fail-closed", () => {
     test(`an existing intent with ${label} is treated as uncertain (replay refused)`, async () => {
       const token = "schema-corrupt-token";
       writeRawIntent(token, raw);
-      // A corrupt-but-existing intent must block the replay guard, never read as absent.
       expect(nousRefreshIntentBlocksReplay(token)).toBe(true);
     });
   }

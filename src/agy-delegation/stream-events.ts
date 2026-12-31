@@ -1,12 +1,8 @@
-/**
- * Streaming event contract for whole-task Antigravity ACP delegation.
- * Used by `src/agy-delegation/runner.ts`, `src/task-delegation-combo/agy-session-pool.ts`,
- * and MCP `notifications/progress` forwarding.
- */
+/** ACP events shared by the task runner, session pool and MCP progress notifications. */
 import { redactSecretString } from "../lib/redact";
 import type { OcxUsage } from "../types/request";
 
-export type AgyDelegationPhase =
+type AgyDelegationPhase =
   | "initializing"
   | "resuming"
   | "running"
@@ -57,7 +53,7 @@ function sanitizeMetaText(value: unknown): string | undefined {
   return redactSecretString(trimmed).slice(0, MAX_META_TEXT);
 }
 
-export interface ToolUpdateMeta {
+interface ToolUpdateMeta {
   toolCallId?: string;
   title?: string;
   kind?: string;

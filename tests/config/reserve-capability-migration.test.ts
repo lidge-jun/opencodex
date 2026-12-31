@@ -220,8 +220,6 @@ describe("persisted writers carry the one-time migration", () => {
     expect(isCodexReserveEnabled(live)).toBe(false);
   });
 
-  // CodeRabbit on #8788: after the marker, an absent codexReserveEnabled means off, so a live save of
-  // an unrelated setting must not drop a value another process wrote meanwhile.
   for (const [label, file] of [
     ["the migrated value is absent", { codexReserveMigration: MIGRATED }],
     ["the value is explicit", { codexReserveEnabled: false, codexReserveMigration: MIGRATED }],

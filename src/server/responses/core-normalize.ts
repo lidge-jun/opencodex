@@ -168,124 +168,10 @@ export function applyReasoningDisplayPolicy(
  * Apply every route-dependent request mutation against the final selected route.
  * Must run only after subagent fallback has settled the model/provider.
  */
-export async function applyFinalRouteRequestNormalization(args: {
-  parsed: OcxParsedRequest;
-  route: RouteResult;
-  config: OcxConfig;
-  req: Request;
-  logCtx: RequestLogContext;
-  inboundWire: InboundWire;
-  inboundTransport?: "websocket";
-  claudeGoAffinity?: HandleResponsesOptions["claudeGoAffinity"];
-  droidDefaultEffort?: HandleResponsesOptions["droidDefaultEffort"];
-  comboSpeedTiers?: HandleResponsesOptions["comboSpeedTiers"];
-  jevQuotaPacing?: HandleResponsesOptions["jevQuotaPacing"];
-}): Promise<void> {
-  const { parsed, route, config, req, logCtx, inboundWire, inboundTransport } = args;
-  parsed._chatCompletionsInput = inboundWire === "chat";
-  const effortSelector = prepareEffortNormalization(parsed, route);
-  if (applyDroidResponsesReasoningDefault(
-    parsed._rawBody,
-    args.droidDefaultEffort,
-    { provider: route.provider, modelId: route.modelId },
-  )) parsed.options.reasoning = args.droidDefaultEffort;
-
-  // Only Anthropic message routes retain the Codex-facing selector. Other providers must keep
-  // their existing response.model contract even when their public and wire model ids differ.
-  // Request preparation assigns the original client label separately for synthetic turns.
-  const responseModelId = parsed.modelId;
-  const preserveAnthropicResponseModel = route.providerName === "anthropic"
-    || route.provider.adapter === "anthropic";
-  const finalSelectedModelId = route.modelId;
-  const virtualModel = applyOpenAiVirtualModel(parsed, route, logCtx, inboundWire);
-
-  // Apply the routed model id upstream: routing may strip a "<provider>/" namespace.
-  if (route.modelId !== parsed.modelId) {
-    if (parsed._rawBody && typeof parsed._rawBody === "object") {
-      (parsed._rawBody as { model?: string }).model = route.modelId;
-    }
-    parsed.modelId = route.modelId;
-  }
-  // #5221: the parser named the identity sentence from the CLIENT selector, because routing had
-  // not run when it read the body, and only the adapters that build their own system text rename
-  // it afterwards. Settle it on the id this request really sends, here where that id is final —
-  // every dispatch path (passthrough, runTurn, adapter request build) reads the context after
-  // this, and a combo child runs this for its own target.
-  parsed.context = renameRoutedIdentityInContext(parsed.context, route.modelId);
-  // Transport-neutral reliability policy (#875): applies to any Responses
-  // upstream whose final adapter is openai-responses, not only WS turns.
-  const responsesUpstreamStreaming = route.staticPolicy.model.responsesUpstreamStreaming;
-
-  // Preserve the routed destination for Go recognition, then settle the wire before
-  // deriving protocol-scoped affinity. Recognition must not inspect the flipped adapter.
-  const routedProvider = route.provider;
-  const wireProvider = resolveWireProtocolOverride(
-    route.providerName,
-    route.modelId,
-    routedProvider,
-    inboundWire,
-    route.staticPolicy,
-  );
-  route.provider = resolveOpenCodeGoTransport(wireProvider,
-    args.claudeGoAffinity ? args.claudeGoAffinity.sessionLane : getOrAllocateRequestSessionLane(req),
-    routedProvider);
-  parsed._plaintextV2AgentMessages = shouldPreparePlaintextV2AgentMessages({
-    // The client's selector, not the routed id: `multiAgentModeByModel` is keyed by catalog slug.
-    enabled: parsed._plaintextV2Decision === true
-      && isPlaintextV2AgentMessagesEnabledForModel(config, logCtx.requestedModel ?? responseModelId),
-    inboundWire,
-    supportedDestination: supportsPlaintextV2AgentMessages(route.provider),
-    requestBody: parsed._rawBody,
-  });
-  if (parsed._plaintextV2AgentMessages) parsed._plaintextV2EverPrepared = true;
-  applyReasoningDisplayPolicy(parsed, route.provider, inboundWire);
-  if (preserveAnthropicResponseModel) parsed._responseModelId = responseModelId;
-  logCtx.model = virtualModel?.selectedModelId ?? route.modelId;
-  logCtx.provider = route.providerName;
-  logCtx.spendPoolId = route.providerName;
-  // Admission precedes adapter serialization. Reserve the same explicit output cap
-  // the final destination will send, and recompute from the caller on every fallback.
-  const rawBudget = parsed._rawBody && typeof parsed._rawBody === "object"
-    ? (parsed._rawBody as { max_output_tokens?: unknown }).max_output_tokens : undefined;
-  const outputBudget = effectiveOutputBudget(route.provider,
-    route.provider.adapter === "azure" || route.provider.adapter === "azure-openai"
-      ? rawBudget : parsed.options.maxOutputTokens, inboundWire === "anthropic" || inboundWire === "chat");
-  if (typeof outputBudget === "number" && outputBudget > 0) {
-    logCtx.spendOutputCeilingTokens = Math.trunc(outputBudget);
-  }
-  logCtx.providerAdapter = route.provider.adapter;
-  logCtx.routeDecision = route.routeDecision;
-  logCtx.policyEligibility = route.policyEligibility;
-  const requestedAliasSource = logCtx.requestedModel ?? responseModelId;
-  if (route.routeReason === "model-alias" || route.modelId !== requestedAliasSource && requestedAliasSource.includes("/")) logCtx.requestedAlias = requestedAliasSource;
-
-  if (responsesUpstreamStreaming === false && route.provider.adapter === "openai-responses") {
-    parsed.stream = false;
-    if (parsed._rawBody && typeof parsed._rawBody === "object") {
-      (parsed._rawBody as Record<string, unknown>).stream = false;
-    }
-  }
-
-  // Generic Responses clients (e.g. AI-SDK apps) omit `store`, but the canonical
-  // forward Codex backend rejects a native request without an explicit store:false.
-  // Default it only there — every other Responses upstream (key-auth providers and
-  // custom forward gateways) intentionally keeps the omitted-store server-side
-  // default for previous_response_id reuse — and never override an explicit value.
-  if (
-    isCanonicalOpenAiForwardProvider(route.provider)
-    && parsed._rawBody && typeof parsed._rawBody === "object"
-    && (parsed._rawBody as Record<string, unknown>).store === undefined
-  ) {
-    (parsed._rawBody as Record<string, unknown>).store = false;
-  }
-
-  if (parsed._responseModelId !== undefined && parsed._responseModelId !== parsed.modelId) {
-    logCtx.resolvedModel = route.modelId;
-    logCtx.wireModel = route.modelId;
-    logCtx.responseModelEcho = parsed._responseModelId;
-    logCtx.preserveResolvedModelFromRoute = true;
-  }
-
+function applyFinalServiceTier(
+  parsed: OcxParsedRequest, route: RouteResult, config: OcxConfig, logCtx: RequestLogContext, inboundWire: InboundWire,
+  args: Pick<HandleResponsesOptions, "comboSpeedTiers" | "jevQuotaPacing">,
+) {
   // Resolve Fast policy after the final route/wire settles. A1 records the decision on parsed
   // options; the Responses adapter owns the final outbound body write.
   const fastPolicy = fastPolicyForModel(
@@ -352,80 +238,13 @@ export async function applyFinalRouteRequestNormalization(args: {
     logCtx.requestedSpeedLabel = undefined;
   }
 
-  {
-    const guidance = await multiAgentGuidanceText(parsed, {
-      multiAgentGuidanceEnabled: config.multiAgentGuidanceEnabled,
-      codexAccountNamespace: route.codexAccountNamespace,
-      // While the hard lock blocks, a routed request's roster omits native rows.
-      ...hardLockRosterGuidance(config, route),
-      injectionEffort: config.injectionEffort,
-      injectionPrompt: config.injectionPrompt,
-    });
-    if (guidance) {
-      injectDeveloperMessage(parsed, guidance);
-      if (isInjectionDebugEnabled()) {
-        injectionDebugLog(`[opencodex] ${route.modelId}: multi-agent guidance injected (surface=${collabSurface(parsed)}, guidanceEnabled=${multiAgentGuidanceEnabled(config)}, ${guidance.length} chars)`);
-      }
-    } else if (isInjectionDebugEnabled() && collabSurface(parsed) !== null) {
-      injectionDebugLog(`[opencodex] ${route.modelId}: collab surface=${collabSurface(parsed)}, guidance silent (effort=${parsed.options.reasoning ?? "unset"}, injectionModel=${config.injectionModel ?? "unset"})`);
-    }
-    const agyGuidance = await agySubagentDelegationGuidance(parsed, config);
-    if (agyGuidance) injectDeveloperMessage(parsed, agyGuidance);
-  }
+  return modelServiceTierSupport;
+}
 
-  if (config.subagentAnyModel === true) {
-    const { anyModelGuidance } = await import("./any-model-guidance");
-    const guidance = await anyModelGuidance(parsed, logCtx.requestedModel ?? parsed.modelId);
-    if (guidance) {
-      injectDeveloperMessage(parsed, guidance);
-      if (isInjectionDebugEnabled()) {
-        injectionDebugLog(`[opencodex] ${route.modelId}: any-model guidance injected (surface=${collabSurface(parsed)}, ${guidance.length} chars)`);
-      }
-    }
-  }
-
-  {
-    const { applyPinnedEffort } = await import("../effort-policy");
-    const pinned = applyPinnedEffort(parsed, route, config, effortSelector);
-    if (pinned) {
-      logCtx.requestedEffort = pinned.from ? `${pinned.from}->${pinned.to}` : pinned.to;
-      if (isInjectionDebugEnabled()) {
-        injectionDebugLog(`[opencodex] ${route.modelId}: pinned reasoning effort applied (${pinned.from ?? "none"} -> ${pinned.to})`);
-      }
-    }
-  }
-
-  {
-    // Last word on a memory turn's effort: the phase setting is more specific than a provider-wide
-    // pin, and Codex hard-codes the phase effort with no config key of its own.
-    const phase = parsed._memoryModelPhase;
-    if (phase) {
-      const { applyMemoryModelEffort } = await import("./memory-models");
-      const applied = applyMemoryModelEffort(parsed, config, phase);
-      if (applied) {
-        logCtx.requestedEffort = applied.from ? `${applied.from}->${applied.to}` : applied.to;
-        if (isInjectionDebugEnabled()) {
-          injectionDebugLog(`[opencodex] ${route.modelId}: memory ${phase} effort applied (${applied.from ?? "none"} -> ${applied.to})`);
-        }
-      }
-    }
-  }
-
-  {
-    // Before anything reads the model's levels: a new one is settled against this target.
-    const { settleNewReasoningLevel } = await import("../new-reasoning-level");
-    const raw = parsed._rawBody as { reasoning?: unknown } | undefined;
-    const leftOut = settleNewReasoningLevel(route, config, finalSelectedModelId, parsed.options, raw?.reasoning);
-    if (leftOut) {
-      if (raw && Object.keys(raw.reasoning as object).length === 0) delete raw.reasoning;
-      logCtx.requestedEffort = `${leftOut}->none`;
-    } else {
-      // The parser has no name for it, so nothing has recorded what was asked for.
-      const kept = (raw?.reasoning as { effort?: unknown } | null | undefined)?.effort;
-      if (typeof kept === "string" && isNewReasoningLevel(kept)) logCtx.requestedEffort ??= kept;
-    }
-  }
-
+async function clampFinalReasoningEffort(
+  parsed: OcxParsedRequest, route: RouteResult, config: OcxConfig, req: Request, logCtx: RequestLogContext,
+  finalSelectedModelId: string,
+): Promise<void> {
   {
     // Native passthrough keeps its snapshot-owned effort contract, including saved exclusions.
     if (!shouldApplyNativeEffortClamp(route.providerName, route.provider, finalSelectedModelId)) {
@@ -471,6 +290,55 @@ export async function applyFinalRouteRequestNormalization(args: {
       logCtx.requestedEffort = `${logCtx.requestedEffort ?? (rawUltra ? "ultra" : "max")}->${clamped}`;
     }
   }
+}
+
+async function applyFinalReasoningEffort(
+  parsed: OcxParsedRequest, route: RouteResult, config: OcxConfig, req: Request, logCtx: RequestLogContext,
+  inboundWire: InboundWire, finalSelectedModelId: string, effortSelector: ReturnType<typeof prepareEffortNormalization>,
+): Promise<void> {
+  {
+    const { applyPinnedEffort } = await import("../effort-policy");
+    const pinned = applyPinnedEffort(parsed, route, config, effortSelector);
+    if (pinned) {
+      logCtx.requestedEffort = pinned.from ? `${pinned.from}->${pinned.to}` : pinned.to;
+      if (isInjectionDebugEnabled()) {
+        injectionDebugLog(`[opencodex] ${route.modelId}: pinned reasoning effort applied (${pinned.from ?? "none"} -> ${pinned.to})`);
+      }
+    }
+  }
+
+  {
+    // Last word on a memory turn's effort: the phase setting is more specific than a provider-wide
+    // pin, and Codex hard-codes the phase effort with no config key of its own.
+    const phase = parsed._memoryModelPhase;
+    if (phase) {
+      const { applyMemoryModelEffort } = await import("./memory-models");
+      const applied = applyMemoryModelEffort(parsed, config, phase);
+      if (applied) {
+        logCtx.requestedEffort = applied.from ? `${applied.from}->${applied.to}` : applied.to;
+        if (isInjectionDebugEnabled()) {
+          injectionDebugLog(`[opencodex] ${route.modelId}: memory ${phase} effort applied (${applied.from ?? "none"} -> ${applied.to})`);
+        }
+      }
+    }
+  }
+
+  {
+    // Before anything reads the model's levels: a new one is settled against this target.
+    const { settleNewReasoningLevel } = await import("../new-reasoning-level");
+    const raw = parsed._rawBody as { reasoning?: unknown } | undefined;
+    const leftOut = settleNewReasoningLevel(route, config, finalSelectedModelId, parsed.options, raw?.reasoning);
+    if (leftOut) {
+      if (raw && Object.keys(raw.reasoning as object).length === 0) delete raw.reasoning;
+      logCtx.requestedEffort = `${leftOut}->none`;
+    } else {
+      // The parser has no name for it, so nothing has recorded what was asked for.
+      const kept = (raw?.reasoning as { effort?: unknown } | null | undefined)?.effort;
+      if (typeof kept === "string" && isNewReasoningLevel(kept)) logCtx.requestedEffort ??= kept;
+    }
+  }
+
+  await clampFinalReasoningEffort(parsed, route, config, req, logCtx, finalSelectedModelId);
   // Chat ingress cannot strip effort against a provisional policy pick. Apply the
   // concrete target's restriction to BOTH adapter options and the raw wire copy;
   // policy-fallback retains the original body before this attempt-local mutation.
@@ -483,6 +351,159 @@ export async function applyFinalRouteRequestNormalization(args: {
       else raw.reasoning = reasoning;
     }
   }
+}
+
+async function applySubagentGuidance(parsed: OcxParsedRequest, route: RouteResult, config: OcxConfig, logCtx: RequestLogContext): Promise<void> {
+  {
+    const guidance = await multiAgentGuidanceText(parsed, {
+      multiAgentGuidanceEnabled: config.multiAgentGuidanceEnabled,
+      codexAccountNamespace: route.codexAccountNamespace,
+      // While the hard lock blocks, a routed request's roster omits native rows.
+      ...hardLockRosterGuidance(config, route),
+      injectionEffort: config.injectionEffort,
+      injectionPrompt: config.injectionPrompt,
+    });
+    if (guidance) {
+      injectDeveloperMessage(parsed, guidance);
+      if (isInjectionDebugEnabled()) {
+        injectionDebugLog(`[opencodex] ${route.modelId}: multi-agent guidance injected (surface=${collabSurface(parsed)}, guidanceEnabled=${multiAgentGuidanceEnabled(config)}, ${guidance.length} chars)`);
+      }
+    } else if (isInjectionDebugEnabled() && collabSurface(parsed) !== null) {
+      injectionDebugLog(`[opencodex] ${route.modelId}: collab surface=${collabSurface(parsed)}, guidance silent (effort=${parsed.options.reasoning ?? "unset"}, injectionModel=${config.injectionModel ?? "unset"})`);
+    }
+    const agyGuidance = await agySubagentDelegationGuidance(parsed, config);
+    if (agyGuidance) injectDeveloperMessage(parsed, agyGuidance);
+  }
+
+  if (config.subagentAnyModel === true) {
+    const { anyModelGuidance } = await import("./any-model-guidance");
+    const guidance = await anyModelGuidance(parsed, logCtx.requestedModel ?? parsed.modelId);
+    if (guidance) {
+      injectDeveloperMessage(parsed, guidance);
+      if (isInjectionDebugEnabled()) {
+        injectionDebugLog(`[opencodex] ${route.modelId}: any-model guidance injected (surface=${collabSurface(parsed)}, ${guidance.length} chars)`);
+      }
+    }
+  }
+
+}
+
+export async function applyFinalRouteRequestNormalization(args: {
+  parsed: OcxParsedRequest;
+  route: RouteResult;
+  config: OcxConfig;
+  req: Request;
+  logCtx: RequestLogContext;
+  inboundWire: InboundWire;
+  inboundTransport?: "websocket";
+  claudeGoAffinity?: HandleResponsesOptions["claudeGoAffinity"];
+  droidDefaultEffort?: HandleResponsesOptions["droidDefaultEffort"];
+  comboSpeedTiers?: HandleResponsesOptions["comboSpeedTiers"];
+  jevQuotaPacing?: HandleResponsesOptions["jevQuotaPacing"];
+}): Promise<void> {
+  const { parsed, route, config, req, logCtx, inboundWire, inboundTransport } = args;
+  parsed._chatCompletionsInput = inboundWire === "chat";
+  const effortSelector = prepareEffortNormalization(parsed, route);
+  if (applyDroidResponsesReasoningDefault(
+    parsed._rawBody,
+    args.droidDefaultEffort,
+    { provider: route.provider, modelId: route.modelId },
+  )) parsed.options.reasoning = args.droidDefaultEffort;
+
+  // Only Anthropic message routes retain the Codex-facing selector. Other providers must keep
+  // their existing response.model contract even when their public and wire model ids differ.
+  // Request preparation assigns the original client label separately for synthetic turns.
+  const responseModelId = parsed.modelId;
+  const preserveAnthropicResponseModel = route.providerName === "anthropic"
+    || route.provider.adapter === "anthropic";
+  const finalSelectedModelId = route.modelId;
+  const virtualModel = applyOpenAiVirtualModel(parsed, route, logCtx, inboundWire);
+
+  // Apply the routed model id upstream: routing may strip a "<provider>/" namespace.
+  if (route.modelId !== parsed.modelId) {
+    if (parsed._rawBody && typeof parsed._rawBody === "object") {
+      (parsed._rawBody as { model?: string }).model = route.modelId;
+    }
+    parsed.modelId = route.modelId;
+  }
+  // The parser used the client selector before routing. Set the final model identity
+  // here so every dispatch path and each combo child uses its own routed target.
+  parsed.context = renameRoutedIdentityInContext(parsed.context, route.modelId);
+  // Transport-neutral reliability policy (#875): applies to any Responses
+  // upstream whose final adapter is openai-responses, not only WS turns.
+  const responsesUpstreamStreaming = route.staticPolicy.model.responsesUpstreamStreaming;
+
+  // Preserve the routed destination for Go recognition, then settle the wire before
+  // deriving protocol-scoped affinity. Recognition must not inspect the flipped adapter.
+  const routedProvider = route.provider;
+  const wireProvider = resolveWireProtocolOverride(
+    route.providerName,
+    route.modelId,
+    routedProvider,
+    inboundWire,
+    route.staticPolicy,
+  );
+  route.provider = resolveOpenCodeGoTransport(wireProvider,
+    args.claudeGoAffinity ? args.claudeGoAffinity.sessionLane : getOrAllocateRequestSessionLane(req),
+    routedProvider);
+  parsed._plaintextV2AgentMessages = shouldPreparePlaintextV2AgentMessages({
+    enabled: parsed._plaintextV2Decision === true
+      && isPlaintextV2AgentMessagesEnabledForModel(config, logCtx.requestedModel ?? responseModelId),
+    inboundWire,
+    supportedDestination: supportsPlaintextV2AgentMessages(route.provider),
+    requestBody: parsed._rawBody,
+  });
+  if (parsed._plaintextV2AgentMessages) parsed._plaintextV2EverPrepared = true;
+  applyReasoningDisplayPolicy(parsed, route.provider, inboundWire);
+  if (preserveAnthropicResponseModel) parsed._responseModelId = responseModelId;
+  logCtx.model = virtualModel?.selectedModelId ?? route.modelId;
+  logCtx.provider = route.providerName;
+  logCtx.spendPoolId = route.providerName;
+  // Admission precedes adapter serialization. Reserve the same explicit output cap
+  // the final destination will send, and recompute from the caller on every fallback.
+  const rawBudget = parsed._rawBody && typeof parsed._rawBody === "object"
+    ? (parsed._rawBody as { max_output_tokens?: unknown }).max_output_tokens : undefined;
+  const outputBudget = effectiveOutputBudget(route.provider,
+    route.provider.adapter === "azure" || route.provider.adapter === "azure-openai"
+      ? rawBudget : parsed.options.maxOutputTokens, inboundWire === "anthropic" || inboundWire === "chat");
+  if (typeof outputBudget === "number" && outputBudget > 0) {
+    logCtx.spendOutputCeilingTokens = Math.trunc(outputBudget);
+  }
+  logCtx.providerAdapter = route.provider.adapter;
+  logCtx.routeDecision = route.routeDecision;
+  logCtx.policyEligibility = route.policyEligibility;
+  const requestedAliasSource = logCtx.requestedModel ?? responseModelId;
+  if (route.routeReason === "model-alias" || route.modelId !== requestedAliasSource && requestedAliasSource.includes("/")) logCtx.requestedAlias = requestedAliasSource;
+
+  if (responsesUpstreamStreaming === false && route.provider.adapter === "openai-responses") {
+    parsed.stream = false;
+    if (parsed._rawBody && typeof parsed._rawBody === "object") {
+      (parsed._rawBody as Record<string, unknown>).stream = false;
+    }
+  }
+
+  // Canonical Codex forward requires store:false. Other upstreams retain their
+  // server-side default for previous_response_id reuse, and explicit values win.
+  if (
+    isCanonicalOpenAiForwardProvider(route.provider)
+    && parsed._rawBody && typeof parsed._rawBody === "object"
+    && (parsed._rawBody as Record<string, unknown>).store === undefined
+  ) {
+    (parsed._rawBody as Record<string, unknown>).store = false;
+  }
+
+  if (parsed._responseModelId !== undefined && parsed._responseModelId !== parsed.modelId) {
+    logCtx.resolvedModel = route.modelId;
+    logCtx.wireModel = route.modelId;
+    logCtx.responseModelEcho = parsed._responseModelId;
+    logCtx.preserveResolvedModelFromRoute = true;
+  }
+
+  const modelServiceTierSupport = applyFinalServiceTier(parsed, route, config, logCtx, inboundWire, args);
+
+  await applySubagentGuidance(parsed, route, config, logCtx);
+
+  await applyFinalReasoningEffort(parsed, route, config, req, logCtx, inboundWire, finalSelectedModelId, effortSelector);
   recordAttemptRequestedEffort(logCtx);
   logCtx.modelSupportsServiceTier = SERVICE_TIER_ADAPTERS.has(route.provider.adapter)
     ? modelServiceTierSupport

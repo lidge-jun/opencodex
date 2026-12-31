@@ -19,7 +19,7 @@ export function assertTrustedCodexCliAncestry(path: string): void {
 }
 
 type DirectoryIdentity = { dev: number; ino: number; uid: number; mode: number };
-export type CodexCliMutationPaths = ReadonlyMap<string, DirectoryIdentity>;
+type CodexCliMutationPaths = ReadonlyMap<string, DirectoryIdentity>;
 const MAX_PATH_ENTRIES = 16_384;
 
 /** npm can replace more than the two approved packages: validate all existing

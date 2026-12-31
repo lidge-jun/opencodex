@@ -14,7 +14,6 @@ import type { ApiKeyBudgetStatus } from "./runtime";
 
 export type ApiKeyStatus = "active" | "disabled" | "expired";
 
-/** Whether a stored key may be admitted right now. An unreadable expiry fails closed. */
 export function apiKeyStatus(entry: Pick<OcxApiKeyEntry, "disabled" | "expiresAt">, now = Date.now()): ApiKeyStatus {
   if (entry.disabled === true) return "disabled";
   if (entry.expiresAt !== undefined) {
@@ -26,7 +25,7 @@ export function apiKeyStatus(entry: Pick<OcxApiKeyEntry, "disabled" | "expiresAt
 
 const DAY_MS = 86_400_000;
 
-export interface BudgetPeriodBounds {
+interface BudgetPeriodBounds {
   /** First instant counted, or null for a `total` budget. */
   start: number | null;
   /** First instant of the next period, or null for a `total` budget. */
@@ -57,26 +56,16 @@ export function utcDayKey(timestamp: number): string {
   return new Date(timestamp).toISOString().slice(0, 10);
 }
 
-/**
- * The provider identity budgets, buckets and exclusions store. The usage aliases of OpenAI
- * (`chatgpt`, `openai-multi`) are recognized in any case, so `CHATGPT` counts `openai` usage. Any
- * other name keeps its case: the account-label suffix is recognized only as written, so lowercasing
- * here would turn `work-PABCDEF` into a name the next normalization reads as `work`. Keeping the
- * case makes the key stable when a stored key is normalized again. Compare keys with
- * `sameBudgetProvider`, which ignores case.
- */
 export function budgetProviderKey(provider: string): string {
   const name = provider.trim();
   const alias = canonicalUsageProviderLabel(name.toLowerCase());
   return alias !== name.toLowerCase() ? alias : baseProviderLabel(name);
 }
 
-/** Whether two provider names reach the same budget identity, ignoring case. */
 export function sameBudgetProvider(a: string, b: string): boolean {
   return budgetProviderKey(a).toLowerCase() === budgetProviderKey(b).toLowerCase();
 }
 
-/** The model name budgets, buckets and routes are compared under. */
 export function budgetModelKey(model: string): string {
   return model.trim().toLowerCase();
 }
@@ -110,12 +99,6 @@ export interface BudgetExclusion {
   readonly unavailable?: true;
 }
 
-/**
- * Does a budget (or the exclusion it produced) cover this destination?
- *
- * The same grammar as `allowedModels`: a model entry matches the bare model id or the
- * `provider/model` form, so one budget can follow a model everywhere or pin it to one provider.
- */
 export function budgetCoversDestination(
   budget: { readonly provider?: string; readonly model?: string },
   provider: string,
@@ -132,7 +115,7 @@ export function budgetCoversDestination(
   return names(wanted) || (providerKey === "xai" && names(xaiLaneLogicalModel(wanted)));
 }
 
-export type ParsedField<T> = { value: T } | { error: string };
+type ParsedField<T> = { value: T } | { error: string };
 
 /**
  * The read-only fields `GET` adds to a budget. Input ignores them, so a budget read back from a
@@ -182,14 +165,14 @@ export function parseExpiresAtInput(value: unknown): ParsedField<string | undefi
 }
 
 /** Management input for a boolean policy flag. `null` clears it. */
-export function parseFlagInput(field: string, value: unknown): ParsedField<boolean | undefined> {
+function parseFlagInput(field: string, value: unknown): ParsedField<boolean | undefined> {
   if (value === null) return { value: undefined };
   if (typeof value !== "boolean") return { error: field + " must be true, false or null" };
   return { value };
 }
 
 /** Policy fields `POST` and `PATCH /api/keys` accept besides the name. */
-export const API_KEY_POLICY_FIELDS = [
+const API_KEY_POLICY_FIELDS = [
   "allowedProviders",
   "allowedModels",
   "allowMeteredComboTargets",
@@ -198,7 +181,7 @@ export const API_KEY_POLICY_FIELDS = [
   "budgets",
 ] as const;
 
-export type ApiKeyPolicyField = typeof API_KEY_POLICY_FIELDS[number];
+type ApiKeyPolicyField = typeof API_KEY_POLICY_FIELDS[number];
 export type ApiKeyPolicy = Pick<OcxApiKeyEntry, ApiKeyPolicyField>;
 
 /** Management input for a scope list. `null` and `[]` clear it. */

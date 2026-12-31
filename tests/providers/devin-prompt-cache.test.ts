@@ -165,11 +165,9 @@ describe("one catalog read serves the cached chat path", () => {
     expect(requests).toHaveLength(1);
     const outer = fields(requests[0]!);
     const completion = fields(outer.get(8)!.value as Buffer);
-    // #3 is max_newlines, fixed; no context window reaches it.
     expect(completion.get(3)!.value).toBe(128_000n);
     expect(completion.get(2)!.value).toBe(64n);
     expect((outer.get(21)!.value as Buffer).toString()).toBe(uid);
-    // A context fix must not remove prompt caching or replace the chosen model.
     expect(outer.has(13)).toBe(true);
   }
 

@@ -1,18 +1,3 @@
-/**
- * Read-only preview of the native Codex restore (catch-up 010, G-001).
- *
- * Answers "if Codex were switched back to its native path now, which config.toml keys would
- * change, and would the restore refuse first?" by walking `restoreNativeCodexAsync` in its own
- * order with the read-only halves of the same decisions: the home owner check, the external
- * provider courtesy, the recorded service ownership, the history disposition, the journal
- * comparison (`previewJournalRestore`), the removal transform (`previewRemovedCodexConfig`),
- * the provider-table retention and the approved-provider URL restore
- * (`previewApprovedCodexProviderRestore`). It takes no lock and writes nothing. Values never
- * leave this module: a change is a file, a key and add/update/remove.
- *
- * The catalog rows and conversation-history relabel a restore also performs are not config
- * keys and are not listed.
- */
 import { lstatSync } from "node:fs";
 import { basename } from "node:path";
 import { inspectRecordedServiceOwnership, type OwnershipDeps } from "../integrations/native/ownership-preflight";
@@ -29,7 +14,7 @@ import { parseTomlDocument } from "./project-config-warnings";
 import { previewApprovedCodexProviderRestore } from "./provider-routing";
 import { siblingOfLivePort } from "./sibling-start";
 
-export type CodexRestoreOutcome =
+type CodexRestoreOutcome =
   /** The restore would run; `changes` lists what it rewrites (possibly nothing). */
   | "restore"
   | "skipped_sibling"
@@ -42,14 +27,14 @@ export type CodexRestoreOutcome =
   | "provider_evidence_invalid"
   | "unreadable";
 
-export interface CodexRestoreChange {
+interface CodexRestoreChange {
   file: "config.toml" | "opencodex.config.toml";
   /** Root key, `section.key`, or `*` for the whole file. */
   key: string;
   change: "add" | "update" | "remove";
 }
 
-export interface CodexRestorePreview {
+interface CodexRestorePreview {
   outcome: CodexRestoreOutcome;
   changes: CodexRestoreChange[];
   /** Kept `[model_providers.opencodex]` because tagged conversations still need it. */
@@ -99,12 +84,6 @@ const SHOWN_LEAF_KEYS = new Set([
   "request_max_retries", "stream_max_retries", "supports_websockets", "capabilities",
 ]);
 
-/**
- * A config key as a response may show it. Allowlist only: OpenCodex-managed root keys, Codex's
- * own table names, the table ids OpenCodex owns and Codex's fixed leaf vocabulary are shown;
- * every other segment — a provider, profile, project, hook or server name, which can be a user
- * name, an email or a secret of any length — becomes `…`.
- */
 export function displayCodexConfigKey(key: string): string {
   const segments = key.match(/"(?:[^"\\]|\\.)*"|'[^']*'|[^.]+/g) ?? [key];
   if (segments.length === 1) return SHOWN_ROOT_KEYS.has(segments[0]!) ? segments[0]! : "…";

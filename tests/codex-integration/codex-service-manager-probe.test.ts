@@ -30,7 +30,6 @@ let previousCodexHome: string | undefined;
 let previousOpencodexHome: string | undefined;
 let trustedSystem32 = "";
 
-/** A minimal ioreg -a Root reply: the console-user array sits at 0.IOConsoleUsers. */
 const IOREG_ROOT_PLIST = '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><array><dict><key>IOConsoleUsers</key><array/></dict></array></plist>';
 const PLUTIL_EXTRACT_ARGS = ["-extract", "0.IOConsoleUsers", "json", "-o", "-", "-"];
 
@@ -176,7 +175,6 @@ describe("the probe only ever asks", () => {
       stdout: "LoadState=not-found\nActiveState=inactive\nFragmentPath=\nNeedDaemonReload=no\n",
     }));
     inspectServiceManagerInstallation({ run, platform: "linux", home });
-    // LoadState alone cannot say whether the LOADED bytes match the file.
     expect(calls[0].args).toContain("NeedDaemonReload");
   });
 });
@@ -252,7 +250,6 @@ describe("could not ask is not an answer", () => {
     writeFileSync(join(home, "Library", "LaunchAgents", "com.opencodex.proxy.plist"), "<plist/>");
     const { run } = recorder(() => ({ status: 112, stderr: "Could not find domain for user" }));
     const result = inspectServiceManagerInstallation({ run, platform: "darwin", uid: 501, home });
-    // Something is staged to load and we could not see whether it did.
     expect(result.kind).not.toBe("absent");
   });
 
@@ -271,7 +268,6 @@ describe("could not ask is not an answer", () => {
         : { status: 113 }
     ), "[]");
     const result = inspectServiceManagerInstallation({ run, platform: "darwin", uid: 501, home });
-    // The early return the issue reported skipped the second domain entirely.
     expect(calls.filter(c => c.file === "/bin/launchctl").map(c => c.args[1])).toEqual([
       "gui/501/com.opencodex.proxy",
       "user/501/com.opencodex.proxy",
@@ -412,9 +408,6 @@ describe("could not ask is not an answer", () => {
    * reached the bus, which is the opposite conclusion.
    */
   test("a non-zero systemctl status is unknown even though a missing unit exits zero", () => {
-    // Amended for #2114, not deleted: the rule still holds for every non-zero exit whose
-    // stderr does not prove the bus itself was unreachable. The bus-down family is handled
-    // by reading the unit file instead, and is asserted separately below.
     const { run } = recorder(() => ({ status: 1, stderr: "Job for opencodex-proxy.service failed" }));
     expect(inspectServiceManagerInstallation({ run, platform: "linux", home }).kind).toBe("unknown");
   });
@@ -637,8 +630,6 @@ describe("the Windows chain walk", () => {
     }).ownership).toBe("owned");
   });
 
-  // Executable lines captured from the pre-#6441 generator at 10428d0120;
-  // this fixture is independent of the current generator's placeholder gate.
   test.each(["legacy", "fixed"] as const)("a pre-placeholder standalone wrapper with %s backup logging retains ownership", logging => {
     process.env.CODEX_HOME = "C:\\Users\\ws\\.codex";
     process.env.OPENCODEX_HOME = "C:\\Users\\ws\\.opencodex";
@@ -1067,7 +1058,6 @@ describe("the Windows chain walk", () => {
     const result = inspectServiceManagerInstallation({ platform: "win32", home, runRaw, winswStatus: () => "nonexistent", configDir: custom });
     expect(result.kind).toBe("present");
     if (result.kind !== "present") return;
-    // The custom chain's homes win over the default-mirror decoy.
     expect(result.claims[0].homes.codexHome).toBe("C:\\custom\\.codex");
   });
 
@@ -1127,7 +1117,6 @@ describe("the Windows chain walk", () => {
   });
 
   test("a broken link in the chain is unknown, not absence", () => {
-    // Task XML points at a launcher that does not exist.
     const missing = join(home, ".opencodex", "no-such.vbs");
     writeWindowsTask(missing);
     const { runRaw } = recorder(() => ({ status: 1, stderr: "ERROR: The system cannot find the file specified." }));
@@ -1277,8 +1266,6 @@ describe("the Windows chain walk", () => {
     const result = inspectServiceManagerInstallation({ platform: "win32", home, runRaw, winswStatus: () => "started" });
     expect(result.kind).toBe("conflict");
     if (result.kind !== "conflict") return;
-    // The staged scheduler claim is real (not fabricated null homes) and
-    // registered.
     expect(result.claims).toHaveLength(2);
     expect(result.claims[0].backend).toBe("winsw");
     expect(result.claims[1].backend).toBe("scheduler");
@@ -1287,9 +1274,6 @@ describe("the Windows chain walk", () => {
   });
 
   test("a broken scheduler chain alongside WinSW is unknown, not a fabricated conflict", () => {
-    // WinSW is installed and a scheduler task is registered, but the staged
-    // scheduler chain is broken (launcher missing). The probe must not
-    // fabricate a null-homes scheduler claim — it fails closed.
     writeWindowsTask(join(home, ".opencodex", "no-such.vbs"));
     writeWinswXml(home, "C:\\winsw\\.codex", "C:\\winsw\\.opencodex");
     const { runRaw } = recorder(() => ({ status: 0, stdout: windowsTaskXmlFor(join(home, ".opencodex", "no-such.vbs")) }));
@@ -1501,11 +1485,6 @@ describe("ownership refuses what it cannot prove", () => {
     expect(inspectNativeCodexOwnership(own({ run })).ownership).toBe("unknown");
   });
 
-  /**
-   * The counterpart, and the one a refuse-everything design gets wrong: no state
-   * file, no plist, and a domain that does not exist is a FRESH MACHINE. It has
-   * to be usable.
-   */
   test("a fresh headless machine is owned, not refused", () => {
     useHomes();
     const { run } = recorder(() => ({ status: 112, stderr: "Could not find domain for user" }));
@@ -1616,7 +1595,6 @@ describe("systemd probe: the bus is unreachable (#2114)", () => {
     const result = inspectServiceManagerInstallation({ run, platform: "linux", home });
 
     expect(result.kind).toBe("present");
-    // Registration is genuinely unknowable with the bus down; the claim must not invent it.
     expect(result.kind === "present" && result.claims[0]?.definitionPath).toBe(definitionPath);
     expect(result.kind === "present" && result.claims[0]?.homes.codexHome).toBe(join(home, ".codex"));
   });

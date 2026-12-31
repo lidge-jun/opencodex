@@ -653,7 +653,6 @@ describe("GUI/CLI Codex sync backend", () => {
       // sized on one 52.7s observation, and this is what makes the next sizing an observation.
       const prepared = child.stdout.split("\n").find(entry => entry.includes("[sync-race] preparation"));
       if (prepared) console.info(prepared.trim());
-      // The stale ON snapshot wrote nothing: the fixture config is untouched.
       expect(readFileSync(join(raceCodexHome, "config.toml"), "utf8")).toBe(before);
     } finally {
       removeTreeWithRetry(raceRoot);

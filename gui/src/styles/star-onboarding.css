@@ -1,4 +1,3 @@
-/* ── Desktop first-launch star prompt ── */
 .star-onboarding-overlay { align-items: center; }
 .star-onboarding { max-width: 420px; padding: 28px 24px 20px; text-align: center; animation: star-onboarding-in 240ms cubic-bezier(.2, .8, .2, 1) both; }
 .star-onboarding-mark {

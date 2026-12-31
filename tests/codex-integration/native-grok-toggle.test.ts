@@ -10,15 +10,6 @@ import type { OcxConfig } from "../../src/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { repoPath } from "../helpers/repo-root";
 
-/**
- * Route contract for devlog/_fin/260803_integrations_toggle_all/012 (Rev 3).
- *
- * The toggle owns a fenced region of ~/.grok/config.toml and carries no
- * snapshot and no journal — re-enabling regenerates the fence from the current
- * catalog, which IS the undo. What these tests prove is that every reported
- * state is honest: pref light + recheck + post-inspection, never the state the
- * operation intended.
- */
 
 const BEGIN = "# >>> opencodex managed block — do not edit (removed by `ocx stop`) >>>";
 const END = "# <<< opencodex managed block <<<";
@@ -163,8 +154,6 @@ test("enable regenerates the fence with the catalog's aliases", async () => {
   expect(body.changed).toBe(true);
   const content = readConfig();
   expect(content).toContain(BEGIN);
-  // The writer allocates its own `ocx-`-prefixed alias and carries the aliased
-  // model's id verbatim; the context window must survive the trip.
   expect(content).toContain('model = "fast"');
   expect(content).toContain("context_window = 64000");
   expect(content.startsWith("# user only\n")).toBe(true);
@@ -464,7 +453,6 @@ test("a foreign-home install state refuses disable and writes nothing (audit r1 
   expect(body.reason).toBe("home_mismatch");
   expect(body.desiredEnabled).toBe(false);
   expect(String(body.message)).toContain("/foreign/codex-home");
-  // Nothing was written: the fence is still there.
   expect(readConfig()).toContain(BEGIN);
 });
 
@@ -498,8 +486,6 @@ test("a second concurrent PUT gets 409 config_busy and writes nothing", async ()
 });
 
 test("no journal row and no snapshot exist for this toggle", () => {
-  // The module must not touch the file-client bookkeeping at all — a static
-  // check that the imports were never widened (012 §OUT).
   const routeSource = readFileSync(repoPath("src/server/management/native-integration-routes.ts"), "utf8");
   expect(routeSource).not.toMatch(/import[^;]*integrations\/(journal|store|writer)/);
 });

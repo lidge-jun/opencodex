@@ -140,7 +140,8 @@ process snapshots must agree. The target runtime PID, `ocx.pid`, and the PID in
 The attestation secret is never included in supervision evidence. On Windows, `ocx.pid` and `runtime-port.json` must both name the runtime PID; its direct parent must be a live `opencodex-desktop.exe`; both images must have drive-qualified paths, with the runtime matching the Desktop image's sibling `ocx.exe` case-insensitively; parent and child must share a session; and the parent must have been created strictly before the child.
 Two snapshots must agree. Each acquisition is one bounded PowerShell `Win32_Process`
 read of the runtime row and its parent's row, emitted as JSON. Both snapshots share a
-six-second scheduling budget. Before each acquisition, the caller requires at least
+six-second scheduling budget, shortened if the caller supplies an earlier deadline.
+Before each acquisition, the caller requires at least
 250 ms remaining and assigns the PowerShell subprocess a timeout of at most three
 seconds. Synchronous system-directory resolution occurs before that subprocess starts
 and has no separate timeout, so these are not hard wall-clock bounds for the complete
@@ -213,7 +214,7 @@ Update recovery computes the Node install argv (including its backend read) and
 the Bun direct-start runtime provenance before the final mutation authorizer.
 The spawn arguments then use those prepared values; in-memory argv/environment
 formatting is the only allowlisted work between that authorizer and process creation.
-`tests/update/update-home-launcher.test.ts` and `tests/update/update-home-recovery.test.ts`
+tests/update/update-home-launcher.test.ts and tests/update/update-home-recovery.test.ts
 exercise refusal when preparation changes the home observation, plus stable-home starts.
 
 The npm install argv that `updateCommand()` (and the Node launcher's own npm self-update) builds
@@ -295,7 +296,7 @@ filesystem, Windows Installer, the runtime record and the terminal. Every depend
 `headless.ts` is injected; the tests drive it with fixture keys, fake timers and fake runners.
 
 Trust is the GUI updater's. `trust.ts` restates `plugins.updater.pubkey` and its endpoint from
-`desktop/src-tauri/tauri.conf.json`, and `tests/update/update-desktop-headless-release.test.ts` fails when
+`desktop/src-tauri/tauri.conf.json`, and tests/update/update-desktop-headless-release.test.ts fails when
 they differ. `release.ts` takes the feed's `windows-x86_64` entry (a differing
 `windows-x86_64-msi` entry refuses), requires the exact
 `github.com/lidge-jun/opencodex/releases/download/v<version>/OpenCodex-<version>-windows-x64.msi`
@@ -436,7 +437,7 @@ app. `ocx update --plan --json` is unchanged (its key set is exact-match in
 can update headlessly. `--version <v>` (#9395) pins the published version: right after the feed is parsed, any other
 version ends `refused`/`version_mismatch` (exit 1) before a download, on `--check` and on an apply, unless the install is already at that version, which takes the not-newer path (`up-to-date` or `old-runtime-serving`); a Home updating a linked
 Child passes its own version (`src/link/child-desktop-update.ts`). `cli.ts` prints exactly one result document under `--json` for every exit,
-usage, unsupported installation, a busy home and an unexpected throw included; `posix-system.ts` keeps a bounded tail of tool output while draining it. Tests: `tests/update/update-desktop-headless-{targets,archive,macos,linux,contract}.test.ts`.
+usage, unsupported installation, a busy home and an unexpected throw included; `posix-system.ts` keeps a bounded tail of tool output while draining it. Tests: tests/update/update-desktop-headless-{targets,archive,macos,linux,contract}.test.ts.
 
 ## Windows Desktop service runtime
 
@@ -513,7 +514,7 @@ an in-app update stops such a service before the installer runs and the next run
 one-shot `service-resume.json` marker naming the configuration home, and the bundled `ocx service stop`/
 `ocx service start` calls). Out of
 scope: the Codex shim keeps baking the package runtime, and the native (WinSW) backend keeps
-the directly selected runtime. Tests: `tests/service/service-desktop-runtime.test.ts`,
-`tests/service/service-desktop-runtime-admission.test.ts`,
-`tests/windows/windows-service-wrapper-desktop-fallback.test.ts` (runs the wrapper in `cmd.exe`) and
-the probe cases in `tests/codex-integration/codex-service-manager-probe.test.ts`.
+the directly selected runtime. Tests: tests/service/service-desktop-runtime.test.ts,
+tests/service/service-desktop-runtime-admission.test.ts,
+tests/windows/windows-service-wrapper-desktop-fallback.test.ts (runs the wrapper in `cmd.exe`) and
+the probe cases in tests/codex-integration/codex-service-manager-probe.test.ts.

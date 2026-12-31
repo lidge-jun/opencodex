@@ -56,11 +56,8 @@ export function isTimelineModelId(value: unknown): value is string {
   return typeof value === "string" && /^[^/\s]+\/\S+$/.test(value);
 }
 
-/**
- * Pool accounts log as `openai-p<hex6>` (and older rows as `openai-main`/`chatgpt`), so the raw
- * provider would draw one line per account for the same model. The usage summary already folds these
- * through `baseProviderLabel`; the timeline keys on the same label so both views agree.
- */
+// Pool accounts log as `openai-p<hex6>` (and older rows as `openai-main`/`chatgpt`), so the raw provider
+// would draw one line per account for the same model.
 function timelineModelId(provider: string, model: string): string {
   return `${baseProviderLabel(provider)}/${model}`;
 }
@@ -71,10 +68,7 @@ export function normalizeTimelineModelId(id: string): string {
   return timelineModelId(id.slice(0, cut), id.slice(cut + 1));
 }
 
-/**
- * In account grouping the pool suffix is the account when no explicit label was stamped. Codex pool
- * accounts and Anthropic OAuth accounts (`formatAnthropicProviderForLog`) both log that way.
- */
+/** In account grouping the pool suffix is the account when no explicit label was stamped. */
 function poolAccountLabel(provider: string): string | undefined {
   if (baseProviderLabel(provider) === provider) return undefined;
   return provider.match(/-(main|p[a-f0-9]{6})$/)?.[1];

@@ -297,18 +297,6 @@ function extraRoutesFromLog(config: OcxConfig, logCtx: RequestLogContext): strin
   return routes;
 }
 
-/**
- * When Codex sends a pre-turn V2 compaction on the previous model (`model_downshift` or
- * `comp_hash_changed`) and that model returns a pre-output retryable HTTP 429 carrying
- * `Retry-After`, Codex's `RetryPolicy::ServerDirected` stream retry loop sleeps for the
- * entire `Retry-After` window (e.g. hours) instead of immediately falling back to the
- * newly selected model via `should_retry_with_current_model` (#9543).
- *
- * Omitting `Retry-After` on that exact pre-output 429 — only when replay-safe, with zero
- * emitted output, no active compactionRouting override, no routing-profile handoff in
- * progress, and allowed by OCX-11 fallback policy — lets Codex skip sleeping on the
- * previous model and fall back immediately.
- */
 export async function runWithPreTurnCompaction429Fallback(
   req: Request,
   config: OcxConfig,

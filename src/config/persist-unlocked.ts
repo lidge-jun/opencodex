@@ -35,7 +35,6 @@ export function rememberPublishedBytes(error: ConfigWritePublishedError, bytes: 
   publishedBytes.set(error, bytes);
 }
 
-/** The config exactly as the failed save wrote it, whatever the file holds by now. */
 export function publishedConfigOf(error: ConfigWritePublishedError): OcxConfig | undefined {
   const bytes = publishedBytes.get(error);
   const diagnostics = bytes === undefined ? undefined : readQuietly(JSON.parse(bytes) as object);
@@ -175,7 +174,6 @@ export function persistConfigUnlocked(
   let observedPublication = false;
   try {
     if (!unchanged) {
-      // Register every OS-store reference on either side before a removal can land.
       publishCredentialSync(() => atomicWriteFile(configPath, bytes, undefined, {
         // The last step before the bytes become the config: a process that slept until now is refused here.
         beforeRename: () => { assertWriterEpoch(); },
@@ -202,11 +200,6 @@ export function persistConfigUnlocked(
   }
 }
 
-/**
- * Called only on a validated JSON object with a non-string engine. Preserve the
- * original token, including numeric precision, escapes and internal whitespace.
- * Only depth-one delimiters count. Like JSON.parse, the last matching key wins.
- */
 function opaqueEngineJson(raw: string): string {
   let depth = 0, keyStart = 0, valueStart = -1;
   let result: string | undefined;

@@ -2,11 +2,8 @@ import { describe, expect, spyOn, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
 import { runRemoteWorkspaceCommand } from "../../src/cli/remote-workspace";
-import {
-  generateRemoteControlIdentityKeyPair,
-  type RemoteWorkspaceDeviceState,
-  type RemoteWorkspaceDeviceStateStore,
-} from "../../src/remote-control";
+import { generateRemoteControlIdentityKeyPair } from "../../src/remote-control/crypto";
+import type { RemoteWorkspaceDeviceState, RemoteWorkspaceDeviceStateStore } from "../../src/remote-control/workspace-device";
 
 class MemoryStore implements RemoteWorkspaceDeviceStateStore {
   constructor(public state: RemoteWorkspaceDeviceState | null = null) {}

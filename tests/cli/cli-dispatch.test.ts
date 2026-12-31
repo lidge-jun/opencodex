@@ -203,7 +203,6 @@ describe("dispatchCommand exit codes", () => {
       expect(order).toEqual(["catalog", "refresh"]);
       expect(refresh).toHaveBeenCalledTimes(1);
       expect(refresh.mock.calls[0]![1]).toEqual(["mcode", "raycast", "omo", "cline", "commandcode", "dsh", "droid", "opencode", "kilo", "qoder", "qoder-cn", "workbuddy", "workbuddy-ai", "hermes", "t3code", "github-copilot-app", "github-copilot", "gemini-cli"]);
-      // #8287: Pi refreshes through the serving proxy instead of the local fan-out.
       expect(pi).toHaveBeenCalledTimes(1);
     } finally {
       sync.mockRestore(); refresh.mockRestore(); aside.mockRestore(); pi.mockRestore(); log.mockRestore();
@@ -345,13 +344,6 @@ describe("dispatchCommand exit codes", () => {
   });
 });
 
-/**
- * `ocx health` probed once. A proxy that has only just bound can miss a single
- * probe while its event loop is still settling startup work, so health run
- * seconds after a service restart reported "Proxy not healthy" and exited 1 for
- * a proxy that was in fact serving. The stop paths already retry this exact race
- * under SERVICE_STOP_LIVENESS (#764); health did not.
- */
 describe("health retries a just-started proxy", () => {
   test("passes a retry budget to findLiveProxy", async () => {
     const seen: (number | undefined)[] = [];
@@ -382,23 +374,11 @@ describe("health retries a just-started proxy", () => {
   });
 });
 
-/**
- * `handleStart` skipped the configured-port probe whenever the pid file and the
- * runtime-port record were both absent. That absence proves nothing: a
- * fallback-port sibling overwrites both records when it starts and removes them
- * when it stops, so `start` shadowed a healthy configured-port proxy with an
- * ephemeral-port copy and re-pointed client config at the copy.
- *
- * Source-level because the executable path binds real ports and spawns a real
- * child; this pins the one option that decides the behavior, next to the
- * `handleEnsure` call site that already had it right.
- */
 describe("start probes the configured port before shadowing it (source-level)", () => {
   const cliSource = readFileSync(repoPath("src/cli/index.ts"), "utf8");
 
   test("every findProxyOwnerBeforeJournalRecovery call site asks for the probe", () => {
     const calls = cliSource.match(/findProxyOwnerBeforeJournalRecovery\s*\(([^)]*)\)/g) ?? [];
-    // The declaration plus both call sites (handleStart, handleEnsure).
     expect(calls.length).toBeGreaterThanOrEqual(2);
     const invocations = calls.filter(call => !call.includes("options:"));
     expect(invocations.length).toBe(2);
@@ -417,21 +397,17 @@ describe("start probes the configured port before shadowing it (source-level)", 
    * actually routes through it.
    */
   test("the live-owner decision matrix", () => {
-    // Bare start: the #3106 shadow — still refused.
     expect(decideStartWithLiveOwner({ livePort: 10100, requestedPort: undefined, ocxService: undefined }))
       .toBe("refuse");
-    // Explicit port equal to the live proxy's: same conflict — still refused.
     expect(decideStartWithLiveOwner({ livePort: 10100, requestedPort: 10100, ocxService: undefined }))
       .toBe("refuse");
     // Explicit DIFFERENT port, interactive: the sibling request this fix restores.
     expect(decideStartWithLiveOwner({ livePort: 10100, requestedPort: 65301, ocxService: undefined }))
       .toBe("sibling");
-    // Service wrapper keeps its exact stay-out semantics on both port shapes.
     expect(decideStartWithLiveOwner({ livePort: 10100, requestedPort: 10100, ocxService: "1" }))
       .toBe("service-stay-out");
     expect(decideStartWithLiveOwner({ livePort: 10100, requestedPort: 8080, ocxService: "1" }))
       .toBe("service-stay-out");
-    // Only the exact "1" sentinel is service context — "0"/"false" cannot reach stay-out.
     expect(decideStartWithLiveOwner({ livePort: 10100, requestedPort: 8080, ocxService: "0" }))
       .toBe("sibling");
     expect(decideStartWithLiveOwner({ livePort: 10100, requestedPort: undefined, ocxService: "false" }))
@@ -444,7 +420,6 @@ describe("start probes the configured port before shadowing it (source-level)", 
       .toBe("await-parent");
     expect(decideStartWithLiveOwner({ livePort: 10100, livePid: 4242, restartParentPid: 4242, requestedPort: undefined, ocxService: undefined }))
       .toBe("await-parent");
-    // Any other live owner keeps the ordinary table.
     expect(decideStartWithLiveOwner({ livePort: 10100, livePid: 4243, restartParentPid: 4242, requestedPort: 10100, ocxService: undefined }))
       .toBe("refuse");
     expect(decideStartWithLiveOwner({ livePort: 10100, livePid: null, restartParentPid: 4242, requestedPort: 10100, ocxService: undefined }))
@@ -467,15 +442,10 @@ describe("start probes the configured port before shadowing it (source-level)", 
 
   test("handleStart routes its live-owner branch through the shared decision", () => {
     expect(cliSource).toContain("decideStartWithLiveOwner({");
-    // No leftover inline refusal that could bypass the tested decision.
     expect(cliSource).not.toContain("explicitSiblingPort");
   });
 
   test("a sibling start carries its flag into every chooseListenPort call", () => {
-    // The sibling instance must not persist its explicit port into config.port: the
-    // configured-port proxy still owns this home, and `ocx service` bakes config.port.
-    // Both call sites (initial pick and the EADDRINUSE re-pick) have to pass the flag,
-    // or the re-pick path silently regains the old behavior.
     const calls = cliSource.match(/await chooseListenPort(([^)]*))/g) ?? [];
     expect(calls.length).toBe(2);
     for (const call of calls) {
@@ -491,16 +461,6 @@ describe("start probes the configured port before shadowing it (source-level)", 
   });
 });
 
-/**
- * #5004. The pre-bind owner check is not the last chance to notice a live proxy: when it
- * answers "nothing is there" — a stale record, a probe that lost a race, a Windows loopback
- * family split — the start walked on to `chooseListenPort`, found the port busy, and hopped.
- * The hopped instance takes over this home's pid/runtime records and re-points Codex at
- * itself, so the reporter was left with two proxies and an editor talking to the wrong one.
- *
- * The decision is a pure function so the matrix runs here at runtime; the source oracle
- * below pins that `chooseListenPort` asks the port before it walks away from it.
- */
 describe("a busy preferred port never becomes a second proxy (#5004)", () => {
   // INV-START-01 (structure/overview.md).
   const cliSource = readFileSync(repoPath("src/cli/index.ts"), "utf8");
@@ -513,12 +473,9 @@ describe("a busy preferred port never becomes a second proxy (#5004)", () => {
     // An unidentified holder stops the start too: hopping re-points Codex either way, and a
     // silent probe is not proof that the port is free for the taking.
     expect(decideBusyPreferredPort({ ...reported, holderIsOpencodex: false })).toBe("refuse-unidentified-holder");
-    // The service wrapper keeps the stay-out contract decideStartWithLiveOwner gives it.
     expect(decideBusyPreferredPort({ ...reported, holderIsOpencodex: true, ocxService: "1" })).toBe("service-stay-out");
-    // Only the exact "1" sentinel is service context.
     expect(decideBusyPreferredPort({ ...reported, holderIsOpencodex: true, ocxService: "0" })).toBe("refuse-live-proxy");
     expect(decideBusyPreferredPort({ ...reported, holderIsOpencodex: false, ocxService: "1" })).toBe("refuse-unidentified-holder");
-    // No hop happened — the preferred port was obtained.
     expect(decideBusyPreferredPort({ ...reported, selectedPort: 58285, holderIsOpencodex: true })).toBe("hop");
     // `port: 0` asks the OS for a port; nothing was taken from anybody.
     expect(decideBusyPreferredPort({ ...reported, preferredPort: 0, holderIsOpencodex: false })).toBe("hop");
@@ -544,7 +501,6 @@ describe("a busy preferred port never becomes a second proxy (#5004)", () => {
     // One 750ms probe is what produced the duplicate; the guard spends the larger budget.
     expect(fn).toContain("START_OWNERSHIP_LIVENESS");
 
-    // Both refusals preserve the exit code through the caller's lease-cleanup boundary.
     expect(fn).toMatch(/decision === "refuse-live-proxy"[\s\S]{0,400}?StartCommandExit\(1\)/);
     // The refusal text moved into the guidance leaf so a Desktop-supervised holder gets Desktop
     // guidance; the ordinary holder still hears "Use 'ocx stop' first." from the same function.
@@ -589,12 +545,9 @@ describe("a sibling start leaves shared client routing to the live owner", () =>
     // A sibling owns nothing it could tear down, under any launcher.
     expect(decideStartExitTeardown({ sibling: true, recycling: false, ocxService: undefined })).toEqual(none);
     expect(decideStartExitTeardown({ sibling: true, recycling: false, ocxService: "1" })).toEqual(none);
-    // A drain-and-restart keeps everything for the replacement (#563).
     expect(decideStartExitTeardown({ sibling: false, recycling: true, ocxService: undefined })).toEqual(none);
-    // Service context keeps routing and the fence; only the env comes down.
     expect(decideStartExitTeardown({ sibling: false, recycling: false, ocxService: "1" }))
       .toEqual({ revertSystemEnv: true, restoreNativeCodex: false, stripGrokConfig: false });
-    // Only the exact "1" sentinel is service context.
     expect(decideStartExitTeardown({ sibling: false, recycling: false, ocxService: "0" })).toEqual(all);
     expect(decideStartExitTeardown({ sibling: false, recycling: false, ocxService: undefined })).toEqual(all);
   });
@@ -649,7 +602,6 @@ describe("a sibling start leaves shared client routing to the live owner", () =>
     }
     expect(stop).toContain("const stoppingSibling = siblingOfPort !== undefined;");
     expect(stop).toContain("if (teardownNonce || stoppingSibling || (!linkStop && connectedClientSkip)) return;");
-    // #7563 adds a connected client to the same gate; the sibling term is unchanged.
     expect(stop).toContain("const restoreBlocked = ownershipBlocked || inheritedBlocks || nativeRestoreHandledByProxy || stoppingSibling || connectedClientSkip !== null;");
     expect(stop).toContain('if (nativeRestoreHandledByProxy && !stoppingSibling && !connectedClientSkip) record.sharedTeardown = "performed-by-proxy";');
     expect(stop).not.toContain("fetchFn:");
@@ -663,7 +615,6 @@ describe("a sibling start leaves shared client routing to the live owner", () =>
     const managerBranch = stop.slice(stop.indexOf(": stoppingSibling || connectedClientAlreadyStopped ? noServiceStop()"),
       stop.indexOf("record.service = serviceStop;"));
     expect(managerBranch).toMatch(/else claimHandoverBeforeManager\(\);\s+return stopServiceForOcxStop\(\{ receiptNonce: \(\) => teardownNonce, inheritedReceipts: inheritedTeardownProbeCount\(inheritedTeardowns\) \}\);\s+\}\)\(\);/);
-    // The guarded desktop step refuses a manager approval for a sibling before #7771 wiring.
     const guardedSiblingAt = stop.indexOf('if (stoppingSibling && snapshot && snapshot.manager.kind !== "absent") {\n    return approvalChanged(');
     expect(guardedSiblingAt).toBeGreaterThan(siblingAt);
     expect(guardedSiblingAt).toBeLessThan(stop.indexOf("runGuardedManagerStep(snapshot,"));
@@ -676,9 +627,7 @@ describe("a sibling start leaves shared client routing to the live owner", () =>
     // Behavior: the recorded sibling on 10199 is gone, and discovery answered with the owner.
     expect(siblingStopFoundOwner(10100, { port: 10100, source: "config" })).toBe(true);
     expect(siblingStopFoundOwner(10100, { port: 10100, source: "runtime" })).toBe(true);
-    // A configured-port answer is never the sibling's own record, whatever port it names.
     expect(siblingStopFoundOwner(10100, { port: 10150, source: "config" })).toBe(true);
-    // The sibling itself still answering through its record is stopped normally.
     expect(siblingStopFoundOwner(10100, { port: 10199, source: "runtime" })).toBe(false);
     // Nothing answering, or not a sibling record at all: the ordinary stop paths decide.
     expect(siblingStopFoundOwner(10100, null)).toBe(false);
@@ -710,7 +659,6 @@ describe("a sibling start leaves shared client routing to the live owner", () =>
       expect(parseSiblingMarker(raw), String(raw)).toBeNull();
     }
     try {
-      // Unmarked: a replacement env carries no marker, and a stale inherited one is dropped.
       expect(withSiblingMarker({ PATH: "/bin", OCX_SIBLING_OF_PORT: "9", OCX_SIBLING_HANDOFF_NONCE: "stale" })).toEqual({ PATH: "/bin" });
       // The leaf marks only after the supplied one-use verifier accepts both fields.
       const env: Record<string, string | undefined> = { PATH: "/bin", OCX_SIBLING_OF_PORT: "10100", OCX_SIBLING_HANDOFF_NONCE: "one-use" };
@@ -830,20 +778,6 @@ describe("a sibling start leaves shared client routing to the live owner", () =>
 });
 
 describe("logout parses argv before touching the credential store", () => {
-  /**
-   * `ocx logout --json` used to lowercase `--json`, pass it to removeCredential as a provider
-   * name, print "Logged out of --json." and exit 0. A caller that can only see the exit code
-   * got a success for an operation that removed nothing.
-   *
-   * The severity is not "a wasted call". `normalizeAuthStore` copies every top-level key it
-   * finds, so a hand-edited, legacy, or corrupted auth.json carrying a `--json` key would lose
-   * that key's active account -- and the key itself if it was the last account. These
-   * assertions therefore compare the store FILE before and after, which proves the store was
-   * never reached rather than trusting a stubbed function.
-   *
-   * Safe against the developer's real store: `tests/preload.ts` sandboxes HOME and
-   * OPENCODEX_HOME for every invocation, wrapped or bare, so this writes to a temp home.
-   */
   const authPath = (): string => join(getConfigDir(), "auth.json");
   const snapshot = (): string | null => existsSync(authPath()) ? readFileSync(authPath(), "utf8") : null;
 
@@ -919,8 +853,6 @@ describe("logout parses argv before touching the credential store", () => {
   });
 
   test("a provider with no stored credential is not-found, not usage", async () => {
-    // 4 rather than 2: the call was well-formed, the thing simply is not there. Collapsing
-    // those two into one code is what made the account family unscriptable (#2698).
     await seed();
     const result = await runLogout(["gemini", "--json"]);
     expect(result.code).toBe(4);
@@ -948,19 +880,6 @@ describe("logout parses argv before touching the credential store", () => {
 });
 
 describe("logout reports only what it actually did", () => {
-  /**
-   * Two defects an adversarial audit found in the first version of the argv fix, both
-   * reproduced before being fixed.
-   *
-   * The first was the same bug one dash shorter: the parser treated only `--*` as options, so
-   * `ocx logout -j` used `-j` as the provider name. With a `-j` key in the store -- which
-   * `normalizeAuthStore` happily preserves -- that deleted a credential and exited 0.
-   *
-   * The second was a non-atomic read-then-remove. `getAccountSet` followed by
-   * `removeCredential` leaves a window where a concurrent logout removes the same account and
-   * both callers report a removal. `removeCredential` now returns its disposition from inside
-   * the serialized mutation, so only the caller that actually removed something says so.
-   */
   const authPath = (): string => join(getConfigDir(), "auth.json");
   const snapshot = (): string | null => existsSync(authPath()) ? readFileSync(authPath(), "utf8") : null;
 

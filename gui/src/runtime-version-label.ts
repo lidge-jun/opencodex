@@ -1,4 +1,4 @@
-import type { TFn } from "./i18n/shared";
+import type { TFn } from "./i18n/translation-context";
 import { isMismatch, type RuntimeCompatibilitySnapshot } from "./runtime-compatibility";
 
 /** Text and tooltip of the version chip. Two different builds are always shown as two. */

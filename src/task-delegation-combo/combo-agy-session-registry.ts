@@ -1,16 +1,9 @@
-/**
- * Bounded process-local registry linking Responses session lanes to active
- * Antigravity (`agy acp --sandbox`) task-delegation sessions.
- *
- * Also tracks which lanes have switched to AGY so `gpt-compaction-routing.ts`
- * enforces `openai/gpt-6-luna`-only auto-compaction on those lanes without
- * affecting unrelated non-AGY combos.
- */
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { getConfigDir } from "../config/config-dir";
 import { createAgyDelegationSessionPool, type AgyDelegationSessionPool } from "./agy-session-pool";
+import { comboAgyRegistryRuntime } from "./combo-agy-registry-runtime";
 import type { AgyDelegationExecutionMode } from "../agy-delegation/types";
 
 export interface ComboAgyLaneEntry {
@@ -30,10 +23,7 @@ export interface ComboAgyLaneEntry {
 const LANE_CAPACITY = 256;
 const LANE_TTL_MS = 30 * 60 * 1_000;
 
-const activeLanes = new Map<string, ComboAgyLaneEntry>();
-const inFlight = new Set<ComboAgyLaneEntry>();
-const creating = new Set<string>();
-const deferredRetirements = new Map<string, ComboAgyLaneEntry[]>();
+const { activeLanes, inFlight, creating, deferredRetirements } = comboAgyRegistryRuntime;
 
 // Pin an admitted follow-up against idle expiry, never against explicit replacement.
 // A fresh prompt reserves publication until its result can supply a session ID.
@@ -72,7 +62,6 @@ export function claimComboAgyLane(
   return () => { creating.delete(key); };
 }
 
-let sharedPool: AgyDelegationSessionPool | undefined;
 
 function laneMapKey(lane: string, comboId: string, ownerPrincipal: string): string {
   return `${lane}\0${comboId}\0${ownerPrincipal}`;
@@ -92,12 +81,8 @@ function sweepExpired(now: number): void {
 }
 
 export function getComboAgySessionPool(): AgyDelegationSessionPool {
-  sharedPool ??= createAgyDelegationSessionPool();
-  return sharedPool;
-}
-
-export function setComboAgySessionPoolForTests(pool: AgyDelegationSessionPool | undefined): void {
-  sharedPool = pool;
+  comboAgyRegistryRuntime.pool ??= createAgyDelegationSessionPool();
+  return comboAgyRegistryRuntime.pool;
 }
 
 export function lookupComboAgyLane(
@@ -129,7 +114,7 @@ export function rememberComboAgyLane(entry: Omit<ComboAgyLaneEntry, "updatedAt">
     if (oldest === undefined || oldest === key) break;
     activeLanes.delete(oldest);
   }
-  markLaneSwitchedToAgy(entry.lane, entry.ownerPrincipal, now);
+  admitAgyPrompt(entry.lane, entry.ownerPrincipal, () => true);
 }
 
 export function forgetComboAgyLane(lane: string | undefined, comboId?: string, ownerPrincipal?: string): void {
@@ -203,10 +188,6 @@ export function admitAgyPrompt(lane: string | undefined, ownerPrincipal: string,
   }
 }
 
-export function markLaneSwitchedToAgy(lane: string | undefined, ownerPrincipal: string, _now = Date.now()): boolean {
-  return admitAgyPrompt(lane, ownerPrincipal, () => true) === "ok";
-}
-
 export function isLaneSwitchedToAgy(lane: string | undefined, ownerPrincipal: string | undefined, _now = Date.now()): boolean {
   if (!lane || !ownerPrincipal) return false;
   try {
@@ -218,12 +199,4 @@ export function isLaneSwitchedToAgy(lane: string | undefined, ownerPrincipal: st
     // An unreadable history must not silently permit a non-Luna automatic compact.
     return true;
   }
-}
-
-export function resetComboAgySessionRegistryForTests(): void {
-  activeLanes.clear();
-  inFlight.clear();
-  creating.clear();
-  deferredRetirements.clear();
-  sharedPool = undefined;
 }

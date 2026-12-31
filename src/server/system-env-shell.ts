@@ -11,17 +11,6 @@ import { recordOwnedConfigPath } from "../lib/config-ownership";
 import { localAdmissionToken, localInferenceDestination } from "../lib/local-destinations";
 import { clientWriteRefusal } from "../features/kill-switches";
 
-/**
- * Does the opencodex dummy marker belong in the system environment?
- *
- * Keyed on the SAME resolver `ocx claude` uses, so an auto config with no Claude auth
- * also reaches plain `claude` launches — before this, auto-absent users got nothing
- * from auto-connect and the feature looked broken for exactly the people it helps
- * (devlog 260726_claude_auth_auto/035).
- *
- * NOTE this is a SNAPSHOT: the file only changes when this runs (proxy start, `ocx
- * ensure`, or a settings save). `ocx claude` re-resolves live on every launch.
- */
 export type SystemEnvDeps = {
   /** Test seam; production uses the authenticated Node-launcher context. */
   preBunAnthropicSlots?: readonly AnthropicParentEnvSlot[] | null;
@@ -72,11 +61,7 @@ export function systemEnvMarkerMode(config: OcxConfig, deps: SystemEnvDeps = {})
   })).markerMode;
 }
 
-// ---------------------------------------------------------------------------
-// Shell-hook env file: written on inject, sourced by the shell hook in .zshrc.
-// This works for ALL new shells immediately, unlike launchctl setenv which only
-// reaches processes launched directly by launchd (not Terminal.app children).
-// ---------------------------------------------------------------------------
+// Sourced by the .zshrc hook, so it reaches every new shell. launchctl setenv only reaches what launchd starts itself.
 
 export function getShellEnvFilePath(): string {
   return join(getConfigDir(), "claude-env.sh");
@@ -163,13 +148,11 @@ export function removeShellEnvFile(): void {
   try { unlinkSync(getShellEnvFilePath()); } catch { /* already gone */ }
 }
 
-// ---------------------------------------------------------------------------
-// .zshrc hook auto-install: adds a one-liner that sources claude-env.sh.
-// Idempotent — skips if the hook line already exists.
-// ---------------------------------------------------------------------------
 
 const SHELL_HOOK_MARKER = "# opencodex claude-env hook";
 const SHELL_HOOK_LINE = `${SHELL_HOOK_MARKER}\n[ -f ~/.opencodex/claude-env.sh ] && source ~/.opencodex/claude-env.sh`;
+// One character per byte, so the person's own lines come back unchanged in any encoding. The hook is ASCII.
+const ZSHRC_BYTES = "latin1";
 
 export function installShellHook(): { installed: boolean; reason?: string } {
   if (process.platform !== "darwin") return { installed: false, reason: "not macOS" };
@@ -178,10 +161,11 @@ export function installShellHook(): { installed: boolean; reason?: string } {
   const zshrcPath = join(home, ".zshrc");
   try {
     let content = "";
-    try { content = readFileSync(zshrcPath, "utf8"); } catch { /* file doesn't exist yet */ }
+    try { content = readFileSync(zshrcPath, ZSHRC_BYTES); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
     if (content.includes(SHELL_HOOK_MARKER)) return { installed: false, reason: "already installed" };
     const addition = `\n${SHELL_HOOK_LINE}\n`;
-    writeFileSync(zshrcPath, content + addition, { encoding: "utf8", mode: 0o644 });
+    writeFileSync(zshrcPath, content + addition, { encoding: ZSHRC_BYTES, mode: 0o644 });
     return { installed: true };
   } catch (err) {
     return { installed: false, reason: `write failed: ${err instanceof Error ? err.message : String(err)}` };
@@ -194,19 +178,16 @@ export function uninstallShellHook(): { removed: boolean; reason?: string } {
   if (!home) return { removed: false, reason: "no HOME" };
   const zshrcPath = join(home, ".zshrc");
   try {
-    const content = readFileSync(zshrcPath, "utf8");
+    const content = readFileSync(zshrcPath, ZSHRC_BYTES);
     if (!content.includes(SHELL_HOOK_MARKER)) return { removed: false, reason: "not installed" };
-    // Match CR?LF, not LF alone. A .zshrc with CRLF line endings — ordinary on a home
-    // directory an editor or another OS has touched — did not match, so the file was
-    // rewritten unchanged and the caller was told the hook was removed. Reporting success
-    // while the hook still sources on every new shell is the worse of the two failures.
+    // CR?LF, because a .zshrc with CRLF line endings would otherwise stay unchanged while the caller is told that the hook is gone.
     const cleaned = content.replace(/\r?\n?# opencodex claude-env hook\r?\n\[.*claude-env\.sh.*(?:\r?\n)?/g, "\n");
     // Verify instead of assuming: if the marker survives, the block is shaped in a way this
     // pattern does not own, and the honest answer is failure rather than a silent no-op.
     if (cleaned.includes(SHELL_HOOK_MARKER)) {
       return { removed: false, reason: "hook block present but not in the expected shape; remove it manually" };
     }
-    writeFileSync(zshrcPath, cleaned, { encoding: "utf8", mode: 0o644 });
+    writeFileSync(zshrcPath, cleaned, { encoding: ZSHRC_BYTES, mode: 0o644 });
     return { removed: true };
   } catch (error) {
     if (error && typeof error === "object" && (error as { code?: unknown }).code === "ENOENT") {
@@ -216,7 +197,6 @@ export function uninstallShellHook(): { removed: boolean; reason?: string } {
   }
 }
 
-/** Whether a real `claude` executable is discoverable from this process's PATH. */
 export function claudeCodeCliInstalled(pathValue = process.env.PATH): boolean {
   if (!pathValue) return false;
   for (const directory of pathValue.split(delimiter)) {

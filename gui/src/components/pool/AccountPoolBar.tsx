@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { isApiTargetCaptureCurrent, targetFetch } from "../../api";
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 import { useUnifiedPoolCopy } from "../../i18n/unified-pool-copy";
 import {
   getPoolSettings,
@@ -15,7 +15,7 @@ import PoolSettingsDisclosure from "../PoolSettingsDisclosure";
 import CircuitBreakerPill from "./CircuitBreakerPill";
 import "./unified-pool.css";
 
-export interface AccountPoolBarProps {
+interface AccountPoolBarProps {
   apiBase: string;
   targetKey?: string;
   provider: string;

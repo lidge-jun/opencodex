@@ -41,12 +41,7 @@ export function passiveProviderOwnership(provider: OcxProviderConfig | undefined
   });
 }
 
-/**
- * Invalidate both stored and in-flight observations after key-store mutation.
- *
- * The home is captured here rather than read per entry: rows observed under another config
- * home belong to that installation and stay untouched.
- */
+/** Invalidate both stored and in-flight observations after key-store mutation. */
 export function clearPassiveKeyLimits(name?: string, home: string = getConfigDir()): void {
   passiveKeyLimits.clear(home, name);
   for (const [scope, entry] of incarnations) {
@@ -265,10 +260,7 @@ export function listPassiveKeyLimits(config: OcxConfig) {
   return result;
 }
 
-/**
- * Which organization each configured, unpaused key was last seen billing, from its own responses.
- * Reads held evidence only. A key without a current observation has no `organizationId`.
- */
+/** Which organization each configured, unpaused key was last seen billing, from its own responses. */
 export function listPassiveKeyOrganizations(config: OcxConfig, name: string): Array<{ id: string; active: boolean; organizationId?: string }> {
   const provider = config.providers[name];
   if (!provider || provider.disabled || (provider.authMode !== undefined && provider.authMode !== "key")) return [];

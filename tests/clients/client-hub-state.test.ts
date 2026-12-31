@@ -1,18 +1,3 @@
-/**
- * A connected client's hub-state read and its 0600 cache (#4236).
- *
- * The invariant every case here defends is one sentence: when the hub cannot be read, the
- * answer is "unavailable" — never the client's own local provider and login state. That silent
- * degradation is the defect being fixed, and it is invisible in output, because local state
- * renders exactly like hub state. So the cases enumerate every way the read can fail (404 from
- * an old hub, 401, unreachable, non-JSON, malformed JSON, wrong schema, oversized body) and
- * assert the resolution is `cache` or `unavailable` with a reason, with `state` null whenever
- * there is nothing true to show.
- *
- * The owner stamp gets its own case because it is the difference between a stale file and a
- * LIE: after a disconnect and a reconnect to a different hub, an unstamped cache would present
- * the previous hub's providers as this one's.
- */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { lstatSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -137,7 +122,6 @@ describe("fetchHubState", () => {
     const { truncated: _dropped, ...withoutFlag } = hubState();
     const older = await fetchHubState(OWNER.serverUrl, "ocx_data_x", { fetchImpl: jsonFetch(withoutFlag) });
     expect(older.truncated).toBe(false);
-    // A present non-boolean is still refused, like every other field in this contract.
     expect(parseHubStateBody({ ...hubState(), truncated: "yes" })).toBeNull();
   });
 });
@@ -205,7 +189,6 @@ describe("resolveHubState", () => {
     expect(resolved.stateSource).toBe("cache");
     expect(resolved.reason).toBe("the hub is unreachable");
     expect(resolved.ageSeconds).toBe(3600);
-    // Still the HUB's providers. A cache is stale hub state; local state is not hub state.
     expect(resolved.state?.providers[0]?.name).toBe("xai");
   });
 

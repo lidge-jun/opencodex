@@ -8,16 +8,12 @@ export const OPENCODE_PROVIDER_ID = "opencodex";
 export const OPENCODE_CONFIG_SCHEMA = "https://opencode.ai/config.json";
 
 /**
- * Env var carrying the proxy admission key to opencode. The config only ever holds the
- * `{env:...}` reference, so the secret never lands on disk. opencode substitutes it at
- * load time.
+ * Env var carrying the proxy admission key to opencode. The config only ever holds the `{env:...}`
+ * reference, so the secret never lands on disk. opencode substitutes it at load time.
  */
 export const OPENCODE_API_KEY_ENV = "OPENCODEX_OPENCODE_API_KEY";
 
-/**
- * Env var carrying the proxy admission key to Kilo. Independent of OpenCode's
- * so the two clients can keep distinct credentials.
- */
+/** Env var carrying the proxy admission key to Kilo. */
 export const KILO_API_KEY_ENV = "OPENCODEX_KILO_API_KEY";
 export const KILO_API_KEY_ENV_REF = `{env:${KILO_API_KEY_ENV}}`;
 export const KILO_CONFIG_SCHEMA = "https://app.kilo.ai/config.json";
@@ -37,10 +33,9 @@ export const OPENCLAW_API_KEY_ENV = "OPENCODEX_OPENCLAW_API_KEY";
 export const OPENCLAW_API_KEY_ENV_REF = `\${${OPENCLAW_API_KEY_ENV}}`;
 
 /**
- * Placeholder credential for loopback-only clients (Kimi, Pi). A loopback
- * bind needs no real admission key, so we emit the same placeholder the Grok
- * managed block uses rather than a user secret. Pi resolves `apiKey` before
- * building its model list and hides the provider when an env reference is unset.
+ * Placeholder credential for loopback-only clients (Kimi, Pi). A loopback bind needs no real
+ * admission key, so we emit the same placeholder the Grok managed block uses rather than a user
+ * secret.
  */
 export const LOOPBACK_API_KEY_PLACEHOLDER = "opencodex-loopback";
 

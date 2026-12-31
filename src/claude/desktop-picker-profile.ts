@@ -1,11 +1,3 @@
-/**
- * Claude Desktop picker mode: the owned egress profile in Desktop's config library.
- *
- * The profile is an owned standard row named `opencodex-picker` whose file holds only
- * `egressProxyUrl`, pointing Desktop at the dedicated picker CONNECT proxy
- * (`ClaudeInterceptState.pickerProxyPort`). The previous selection is kept in opencodex state
- * (`<configDir>/claude-picker/profile-state.json`), never in Desktop's `_meta.json`.
- */
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
@@ -30,7 +22,7 @@ import { clientWriteRefusal } from "../features/kill-switches";
 // inject a forward-write failure; rollback must still be able to restore the prior bytes.
 const rollbackAtomicWriteFile = atomicWriteFile;
 
-export interface DesktopPickerProfileState { entryId: string; previousAppliedId: string | null }
+interface DesktopPickerProfileState { entryId: string; previousAppliedId: string | null }
 export type DesktopPickerProfileInspection =
   | { kind: "absent" }
   | { kind: "applied"; entryId: string; proxyUrl: string }

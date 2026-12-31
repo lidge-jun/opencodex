@@ -1,20 +1,10 @@
-/**
- * Keyboard shortcuts for the sidebar (components/sidebar-nav.tsx): which modifier the
- * number shortcuts use on this surface, and how a shortcut is written for people.
- */
-
 export function isEditableTarget(target: EventTarget | null): boolean {
   return target instanceof HTMLElement
     && (target.isContentEditable || target.closest("input, textarea, select, [contenteditable]") !== null);
 }
 
-export type ShortcutStyle = "desktop-mac" | "desktop" | "browser-mac" | "browser";
+type ShortcutStyle = "desktop-mac" | "desktop" | "browser-mac" | "browser";
 
-/**
- * Number shortcuts use the platform's command key inside the desktop shell. A browser keeps
- * Cmd/Ctrl+digit for switching its own tabs (a page cannot take it back), so there the
- * dashboard listens on Option/Alt+digit instead.
- */
 export function shortcutStyle(desktopShell: boolean, userAgent = typeof navigator === "undefined" ? "" : navigator.userAgent): ShortcutStyle {
   const mac = /Mac OS X|Macintosh/i.test(userAgent);
   if (desktopShell) return mac ? "desktop-mac" : "desktop";

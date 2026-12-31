@@ -5,7 +5,7 @@ import type { AccountDiagnosticsRow } from "../server/management/account-diagnos
 import { CliUsageError, printData, rejectArgs, runtimeRequest, takeFlag, takeOption, type RuntimeApiDeps } from "./runtime-api";
 import { compactAge, compactDuration, tableLines } from "./table-cells";
 
-export const INSPECT_ACCOUNTS_USAGE = "Usage: ocx inspect accounts --provider <id> [--json]";
+const INSPECT_ACCOUNTS_USAGE = "Usage: ocx inspect accounts --provider <id> [--json]";
 
 interface AccountDiagnostics { provider: string; models: string[] | null; accounts: AccountDiagnosticsRow[] }
 
@@ -15,7 +15,7 @@ function refreshCell(refresh: AccountDiagnosticsRow["lastRefresh"], now: number)
   return `${refresh.ok ? "ok" : `failed${why ? ` (${why})` : ""}`} ${compactAge(refresh.at, now)}`;
 }
 
-export function accountDiagnosticsLines(result: AccountDiagnostics, now: number): string[] {
+function accountDiagnosticsLines(result: AccountDiagnostics, now: number): string[] {
   const accounts = result.accounts ?? [];
   if (accounts.length === 0) return [`No stored account for ${result.provider}. Sign in with: ocx login ${result.provider}`];
   return tableLines(["ACCOUNT", "AUTO SELECT", "MODELS", "STATE", "COOLDOWN", "IN FLIGHT", "LAST REFRESH"], accounts.map(account => {

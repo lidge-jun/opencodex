@@ -93,10 +93,6 @@ describe("createGrokResponsesSparseTerminalBlockRewrite", () => {
   });
 
   test("Grok compatibility trusts missing ids/status only when semantic content is already valid", () => {
-    // The always-on field backfill that follows this rewrite supplies the id,
-    // message status, and annotations. The official Codex SSE parser also
-    // accepts done items that omit id/status, so absence alone is not a
-    // contradiction; malformed values still are.
     const rewrite = createGrokResponsesSparseTerminalBlockRewrite(createTestTranslatorBudget());
     const item = {
       type: "message",
@@ -625,7 +621,6 @@ describe("createResponsesSnapshotBlockRewrite", () => {
     rewrite(dataBlock(ISSUE_FIXTURE.itemAdded)); // same open output_index reused
     rewrite(dataBlock(ISSUE_FIXTURE.delta));
     const out = rewrite(dataBlock(ISSUE_FIXTURE.completed));
-    // Fail closed: the terminal arrives with no injected closing events and no reconstruction.
     expect(typesOf(out)).toEqual(["response.completed"]);
     const terminal = eventsOf(out)[0]!.response as Record<string, unknown>;
     expect(Object.hasOwn(terminal, "output")).toBe(false);
@@ -645,7 +640,6 @@ describe("createResponsesSnapshotBlockRewrite", () => {
     const out = rewrite(dataBlock({ type: "response.completed", response: { id: "r" } }));
     expect(typesOf(out)).toEqual(["response.completed"]);
     const terminal = eventsOf(out)[0]!.response as Record<string, unknown>;
-    // Field backfills still applied, but no output reconstruction.
     expect(terminal.status).toBe("completed");
     expect(Object.hasOwn(terminal, "output")).toBe(false);
   });
@@ -708,7 +702,6 @@ describe("createResponsesSnapshotBlockRewrite", () => {
     rewrite(dataBlock({ ...ISSUE_FIXTURE.itemAdded, output_index: 1 }));
     const fromDelta = rewrite(dataBlock({ ...ISSUE_FIXTURE.delta, output_index: 1, item_id: "msg_1" }));
     const out = [...fromDelta, ...rewrite(dataBlock(ISSUE_FIXTURE.completed))];
-    // Message lifecycle completed; the open function_call blocks only reconstruction.
     expect(typesOf(out)).toContain("response.content_part.added");
     expect(typesOf(out)).toContain("response.output_item.done");
     const terminal = eventsOf(out).find(event => event.type === "response.completed")!;
@@ -716,15 +709,9 @@ describe("createResponsesSnapshotBlockRewrite", () => {
   });
 
   test("a mismatched item_id on output_text.done goes fail-closed instead of double-closing", () => {
-    // #1025 review blocker 2: this used to ignore the foreign done, leave the
-    // item open, and let the terminal synthesize a SECOND output_text.done +
-    // output_item.done — a double close on a stream whose identity model we
-    // just proved wrong. A contradictory item_id now taints, exactly like a
-    // mismatched output_item.done.
     const rewrite = createResponsesSnapshotBlockRewrite();
     rewrite(dataBlock(ISSUE_FIXTURE.itemAdded));
     const foreign = rewrite(dataBlock({ type: "response.output_text.done", item_id: "msg_OTHER", output_index: 0, text: "foreign" }));
-    // The contradictory block itself is forwarded untouched, not swallowed.
     expect(eventsOf(foreign).some(event => event.item_id === "msg_OTHER")).toBe(true);
     rewrite(dataBlock(ISSUE_FIXTURE.delta));
     const out = rewrite(dataBlock(ISSUE_FIXTURE.completed));
@@ -736,11 +723,6 @@ describe("createResponsesSnapshotBlockRewrite", () => {
   });
 
   test("a mismatched item_id on content_part.done also goes fail-closed", () => {
-    // Re-review: fixing output_text.done alone left the sibling terminal open.
-    // A foreign content_part.done was ignored, the item stayed open, and the
-    // completed terminal fabricated the whole closure sequence
-    // (content_part.added → output_text.done → content_part.done →
-    // output_item.done) on a stream whose identity model was already wrong.
     const rewrite = createResponsesSnapshotBlockRewrite();
     rewrite(dataBlock(ISSUE_FIXTURE.itemAdded));
     rewrite(dataBlock({
@@ -760,8 +742,6 @@ describe("createResponsesSnapshotBlockRewrite", () => {
   });
 
   test("a mismatched item_id on a text delta goes fail-closed instead of being dropped", () => {
-    // Reconstructing from only the deltas we accepted would ship a message the
-    // upstream never assembled that way.
     const rewrite = createResponsesSnapshotBlockRewrite();
     rewrite(dataBlock(ISSUE_FIXTURE.itemAdded));
     rewrite(dataBlock({
@@ -807,8 +787,6 @@ describe("createResponsesSnapshotBlockRewrite", () => {
   });
 
   test("an unterminated final block with injections stays separately framed", async () => {
-    // EOF immediately after a complete-but-undelimited block: the injected
-    // closing events must not fuse into one invalid data record.
     const upstream = new ReadableStream<Uint8Array>({
       start(controller) {
         const encoder = new TextEncoder();
@@ -835,7 +813,6 @@ describe("createResponsesSnapshotBlockRewrite", () => {
       item: { type: "message", id: "msg_WRONG", status: "completed", content: [{ type: "output_text", text: "wrong", annotations: [] }] },
     }));
     const out = rewrite(dataBlock(ISSUE_FIXTURE.completed));
-    // Fail closed: no injection, and the wrong item is never reconstructed.
     expect(typesOf(out)).toEqual(["response.completed"]);
     expect(JSON.stringify(out)).not.toContain("msg_WRONG");
     const terminal = eventsOf(out)[0]!.response as Record<string, unknown>;
@@ -913,7 +890,6 @@ describe("relaySseWithBlockRewrite (stream level)", () => {
     );
     chain(dataBlock(ISSUE_FIXTURE.itemAdded));
     const out = chain(dataBlock(ISSUE_FIXTURE.delta));
-    // content_part.added injected first; the delta's payload got the payload rewrite.
     expect(typesOf(out)).toEqual(["response.content_part.added", "response.output_text.delta"]);
     expect(JSON.stringify(out[1])).toContain("hola");
   });

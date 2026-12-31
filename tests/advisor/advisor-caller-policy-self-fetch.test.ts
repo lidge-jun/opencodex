@@ -1,18 +1,3 @@
-/**
- * #7894 round 3: which credential an internal self-fetch presents, and whose paid-combo consent
- * governs it, on the real listener (createServeOptions).
- *
- * Paid consent: on a public bind the secondary loopback listener admits the consult as loopback,
- * and loopback on a public proxy never consents to metered combo targets. A validated self-fetch
- * key is the operator's consent for that key, so a consenting caller and host key must reach a
- * metered target the combo opted into, exactly as a direct request with that key does. The
- * caller's consent and the combo opt-in still bind; an unkeyed loopback caller is still refused.
- *
- * Presented credential: a loopback bind can deliberately leave the installed service-token file
- * (a hub client key) out of this proxy's admission credentials. A destination that requires no
- * admission must not receive a credential this data plane does not recognize, or every
- * consultation and routed helper fails closed; a configured key it does recognize still binds.
- */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

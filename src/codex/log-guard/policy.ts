@@ -10,7 +10,7 @@ type ConfigWithLogGuard = OcxConfig & {
   };
 };
 
-export interface CodexLogGuardPolicyDeps {
+interface CodexLogGuardPolicyDeps {
   load?: () => OcxConfig;
   save?: (config: OcxConfig) => void;
 }
@@ -21,14 +21,7 @@ export function readCodexLogGuardMode(deps: CodexLogGuardPolicyDeps = {}): Codex
   return mode === "compat" || mode === "quiet" ? mode : "off";
 }
 
-/**
- * Persist user intent separately from Codex's logs database.
- *
- * A Codex migration may rebuild the `logs` table and thereby remove our
- * trigger. Keeping intent in OpenCodex config makes that observable as drift
- * rather than silently treating protection as disabled. `off` is explicit so
- * a stale unknown value cannot reactivate protection later.
- */
+/** Persist user intent separately from Codex's logs database. */
 export function writeCodexLogGuardMode(
   mode: CodexLogGuardMode,
   deps: CodexLogGuardPolicyDeps = {},

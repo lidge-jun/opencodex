@@ -2,13 +2,7 @@ import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { posix } from "node:path";
 
-/**
- * Codex desktop-app locations shared by runtime discovery and the exec
- * boundary. Kept in one small module so runtime.ts (selection) and
- * exec-boundary.ts (trust gate) classify the same canonical paths without a
- * module cycle.
- */
-export interface MacCodexAppDeps {
+interface MacCodexAppDeps {
   env?: NodeJS.ProcessEnv;
   platform?: NodeJS.Platform;
   /** Canonicalizer; the exec boundary injects its own so both classify identically. */

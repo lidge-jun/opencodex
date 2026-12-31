@@ -69,13 +69,13 @@ Persistence of thread affinity must, for every key where `isRequestOwnedAffinity
 an anchor for it, never serialize its thread rows (any scope, including model detours) or issuer rows, and
 never adopt a restored row into it. The conversation-state key carries the same prefix, so the predicate
 covers issuer records too. The durable store enforces this in `src/codex/routing/thread-affinity-store.ts`
-([Durable Codex Pool Affinity](codex-pool-affinity.md)); `tests/codex-integration/codex-affinity-request-owned.test.ts`
+([Durable Codex Pool Affinity](codex-pool-affinity.md)); tests/codex-integration/codex-affinity-request-owned.test.ts
 proves it across a flush and restart.
 
 ## Tests
 
-`tests/codex-integration/codex-request-owned-affinity.test.ts`, `tests/codex-integration/reserve-auth-context.test.ts`,
-`tests/responses/compact-transient-alternate.test.ts`, `tests/responses/responses-alternate-main-cancellation.test.ts`.
+tests/codex-integration/codex-request-owned-affinity.test.ts, tests/codex-integration/reserve-auth-context.test.ts,
+tests/responses/compact-transient-alternate.test.ts, tests/responses/responses-alternate-main-cancellation.test.ts.
 
 Automatic stored-account selection checks exact model refusal evidence before dispatch.
 The lookup retains the native-main read exclusion for request-owned callers and profile drains.

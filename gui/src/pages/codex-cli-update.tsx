@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useT, type TFn, type TKey } from "../i18n/shared";
+import { useT, type TFn, type TKey } from "../i18n/translation-context";
 import { SESSION_CHANGED_EVENT } from "../api";
 import { isConnectedRuntime, standaloneApiTargets } from "../api-targets";
 import { ConnectPairingForm } from "../connect-pairing";
@@ -8,12 +8,6 @@ import {
   applyCodexCliUpdate, canApply, codexCliApplyCommand, codexCliStatusCommand, CodexCliUpdateError, newCodexCliRequestId, fetchCodexCliUpdateJob, fetchCodexCliUpdatePlan, isTerminalJob,
   type CodexCliUpdateJobView, type CodexCliUpdatePlanView,
 } from "../codex-cli-update-api";
-
-/*
- * Codex CLI update (#2811): a read-only Check, then one explicitly confirmed Apply of exactly the
- * plan on screen. The server binds the planId, refuses a changed plan and owns the install; this
- * panel never re-plans, never retries an ambiguous result and never reaches another machine.
- */
 
 const POLL_MS = 1500;
 const POLL_READ_FAILURES = 5;

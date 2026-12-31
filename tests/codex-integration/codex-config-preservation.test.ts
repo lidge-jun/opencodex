@@ -34,7 +34,8 @@ const userUrl = "https://fixture.invalid/v1";
 const parse = (text: string) => Bun.TOML.parse(text.replace(/^\uFEFF/, ""));
 
 describe("structural root ownership and multiline preservation", () => {
-  test("preserves AGY ownership through provider-table reinjection and removes the block when disabled", () => {
+  test("injection preserves user edits and removes only journal-owned AGY settings", () => {
+    {
     const plan = (source: string, enabled: boolean) => {
       const result = deriveCodexInjectionPlan(source, {
         config: { ...getDefaultConfig(), agyDelegation: { enabled } },
@@ -50,9 +51,8 @@ describe("structural root ownership and multiline preservation", () => {
     expect(second).toContain("# Managed by opencodex (agy-task MCP)");
     expect(second.match(/\[mcp_servers\.opencodex_agy_task\]/g)).toHaveLength(1);
     expect(plan(second, false)).not.toContain("[mcp_servers.opencodex_agy_task]");
-  });
-
-  test("removes an unchanged generated AGY MCP block after its marker is stripped", () => {
+  }
+    {
     const managed = deriveCodexInjectionPlan('model = "fixture-model"\n', {
       config: { ...getDefaultConfig(), agyDelegation: { enabled: true } },
       routingTarget: { ...target, requiresAdmissionToken: true },
@@ -80,9 +80,8 @@ describe("structural root ownership and multiline preservation", () => {
       injectedConfigFields: captureJournalConfigFields(managed.content, { ...managed, injectedOpenaiBaseUrl: target.baseUrl }),
     });
     expect(edited).toContain('[mcp_servers.opencodex_agy_task]\ncommand = "custom"');
-  });
-
-  test("journal baseline excludes only the marker-owned AGY task MCP block", () => {
+  }
+    {
     const managed = deriveCodexInjectionPlan('model = "fixture-model"\n', {
       config: { ...getDefaultConfig(), agyDelegation: { enabled: true } },
       routingTarget: { ...target, requiresAdmissionToken: true },
@@ -106,9 +105,8 @@ describe("structural root ownership and multiline preservation", () => {
     });
     if (userPlan.kind !== "ok") throw new Error(userPlan.message);
     expect(userPlan.baselineContent).toContain(operatorOwned);
-  });
-
-  test("re-injection preserves edited AGY MCP settings with or without the marker", () => {
+  }
+    {
     const managed = deriveCodexInjectionPlan('model = "fixture-model"\n', {
       config: { ...getDefaultConfig(), agyDelegation: { enabled: true } },
       routingTarget: { ...target, requiresAdmissionToken: true },
@@ -135,6 +133,7 @@ describe("structural root ownership and multiline preservation", () => {
         expect(reinjected.injectedAgyTaskMcp).toBe(false);
       }
     }
+  }
   });
 
   test("rewrites and strips the legacy Windows sibling across case and separator differences", () => {

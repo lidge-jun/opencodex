@@ -75,12 +75,12 @@ import { computeVersionSkew, type VersionSkew } from "./version-skew";
 import { desktopBundleCli, withDesktopSkewRemedy, type DesktopBundleCli } from "./desktop-runtime-skew";
 
 /** Wire version of the resolve document. Bump only on an incompatible shape change. */
-export const RESOLVE_SCHEMA = "ocx-resolve/1";
+const RESOLVE_SCHEMA = "ocx-resolve/1";
 
 /** The port every preferred-port selection in the CLI falls back to. */
-export const RESOLVE_DEFAULT_PORT = 10100;
+const RESOLVE_DEFAULT_PORT = 10100;
 
-export interface ResolveLivenessJson {
+interface ResolveLivenessJson {
   /**
    * "live" when the identity-checked probe found our proxy; "absent-proven" when every
    * recorded and configured endpoint is definitively dead. The third state — unknown —
@@ -154,7 +154,7 @@ export interface ResolveJson {
   restartBundledService?: true;
 }
 
-export type ResolveServiceJson =
+type ResolveServiceJson =
   | { state: "none" }
   | { state: "unknown" }
   | { state: "registered"; backend?: "scheduler" | "native"; runtime: "this-cli" | "other" };
@@ -169,7 +169,7 @@ function sameExecutable(left: string, right: string, platform: NodeJS.Platform):
 }
 
 /** Project the install state onto the wire; the recorded paths themselves are not published. */
-export function resolveServiceJson(
+function resolveServiceJson(
   service: ServiceStateResolution,
   execPath: string,
   platform: NodeJS.Platform = process.platform,
@@ -184,7 +184,7 @@ export function resolveServiceJson(
   };
 }
 
-export type ResolveTakeover =
+type ResolveTakeover =
   | { kind: "supported"; protocolVersion: number; minimumCliVersion: string; token: string }
   | { kind: "blocked"; reason: string; detail: string; minimumCliVersion: string };
 
@@ -193,7 +193,7 @@ export type ResolveTakeover =
  * ownership field, so nothing in it can be read as absence; `error` repeats the stderr line.
  * A shell that keys on the exit status, as the desktop does, can ignore it.
  */
-export interface ResolveFailureJson {
+interface ResolveFailureJson {
   schema: typeof RESOLVE_SCHEMA;
   ok: false;
   reason: "config_unreadable" | "config_invalid" | "discovery_failed" | "liveness_unknown";
@@ -204,7 +204,7 @@ export interface ResolveArgs {
   json: boolean;
 }
 
-export type ResolveParseResult = { ok: true; args: ResolveArgs } | { ok: false; code: 64 };
+type ResolveParseResult = { ok: true; args: ResolveArgs } | { ok: false; code: 64 };
 
 /** Pure argument parser: the only flag is `--json`. */
 export function parseResolveArgs(argv: string[]): ResolveParseResult {
@@ -214,7 +214,7 @@ export function parseResolveArgs(argv: string[]): ResolveParseResult {
   return { ok: true, args: { json: argv.includes("--json") } };
 }
 
-export interface ResolveIo {
+interface ResolveIo {
   configDir?: () => string;
   readDiagnostics?: () => ConfigDiagnostics;
   findLive?: () => Promise<LiveProxy | null>;
@@ -263,7 +263,7 @@ function livenessJson(live: LiveProxy | null): ResolveLivenessJson {
 }
 
 /** Pure shaper: one live verdict plus configuration becomes the wire document. */
-export function buildResolveJson(
+function buildResolveJson(
   config: { port?: number },
   live: LiveProxy | null,
   configHome: string,

@@ -1,18 +1,11 @@
 import { sourceAssignment, splitSourceLines, type SourceLine } from "./toml-source-lines";
 
-/**
- * Pure, ownership-aware edits for Codex's native `[agents]` defaults.
- *
- * This intentionally does not parse and re-serialize the whole TOML document:
- * callers can write the returned content atomically while comments, ordering,
- * unknown keys, and line endings remain untouched. Every value and table that
- * this transform may later remove has its own immediately preceding marker.
- */
+/** Pure, ownership-aware edits for Codex's native `[agents]` defaults. */
 
 export const MANAGED_SUBAGENT_DEFAULT_MARKER = "# Managed by opencodex: native subagent default";
 export const MANAGED_AGENTS_TABLE_MARKER = "# Managed by opencodex: native subagent defaults table";
 
-export type ManagedSubagentDefaultKey =
+type ManagedSubagentDefaultKey =
   | "default_subagent_model"
   | "default_subagent_reasoning_effort";
 
@@ -21,23 +14,16 @@ export interface ManagedSubagentDefaults {
   reasoningEffort?: string;
 }
 
-/**
- * The exact values the last injection wrote under a marker, as recorded in the
- * injection journal. A marker proves only that OpenCodex once wrote the line;
- * this record proves which value it wrote. A marked value that no longer
- * matches it was edited by someone else — the user, or a Codex settings writer
- * that keeps comments — and is adopted as user-owned instead of reverted.
- * Absent (`null`/`undefined`) means no evidence, and the marker alone decides.
- */
+/** The exact values the last injection wrote under a marker, as recorded in the injection journal. */
 export type WrittenSubagentDefaults = Partial<Record<ManagedSubagentDefaultKey, string>>;
 
-export interface ManagedSubagentDefaultsConflict {
+interface ManagedSubagentDefaultsConflict {
   key: ManagedSubagentDefaultKey;
   line: number;
   reason: "user-owned";
 }
 
-export type ManagedSubagentDefaultsTransformResult =
+type ManagedSubagentDefaultsTransformResult =
   | {
       ok: true;
       changed: boolean;
@@ -86,7 +72,6 @@ function dominantEol(lines: readonly SourceLine[]): "\r\n" | "\n" {
   return crlf > 0 && crlf >= lf ? "\r\n" : "\n";
 }
 
-/** Decode a TOML basic-string key body, including Unicode escapes. */
 function decodeTomlBasicKey(body: string): string {
   return body.replace(
     /\\(x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8}|.)/g,
@@ -335,16 +320,7 @@ function userEditedMarkers(
   return stale;
 }
 
-/**
- * Add/update opencodex-owned native subagent defaults, or remove them with
- * `defaults = null`. Unmarked target keys are user-owned: they are retained and
- * returned as conflicts rather than overwritten. Ambiguous TOML is rejected
- * byte-for-byte so callers never have to guess what was changed.
- *
- * `written` is the journal's record of the values the last injection wrote.
- * When supplied, a marked value that differs from it is user-edited: its marker
- * is dropped and the value is treated exactly like any other user-owned key.
- */
+/** Add/update opencodex-owned native subagent defaults, or remove them with `defaults = null`. */
 export function transformManagedSubagentDefaults(
   content: string,
   defaults: ManagedSubagentDefaults | null,

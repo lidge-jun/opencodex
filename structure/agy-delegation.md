@@ -12,7 +12,7 @@
 ## Workspace authorization and process lifecycle
 
 - `src/agy-delegation/workspace.ts` (`validateAuthorizedWorkspace`) requires an absolute directory path without control characters, resolves symlinks and Windows NTFS junctions (`realpath`), rejects filesystem roots, and requires containment within at least one canonicalized entry of `allowedWorkspaces`. Both enrollment and launch require the workspace and its authorization root to be disjoint from `OPENCODEX_HOME` (`getConfigDir()`). On `win32`, `isPathWithinRoot` compares paths case-insensitively and rejects cross-drive paths.
-- `src/agy-delegation/runner.ts` (`runAgyDelegatedTask`) reuses leaf helpers from `src/adapters/agy-acp/` (`binary.ts`, `env.ts`, `process.ts`, `shutdown.ts`, `stderr.ts`, `output-redaction.ts`, `quota-banner.ts`, `error-envelope.ts`, `acp.ts`, `options.ts`):
+- `src/agy-delegation/runner.ts` (`runAgyDelegatedTask`) handles admission, version verification, launch, session driving, cleanup and lock release. It reuses leaf helpers from `src/adapters/agy-acp/` (`binary.ts`, `env.ts`, `process.ts`, `shutdown.ts`, `stderr.ts`, `output-redaction.ts`, `quota-banner.ts`, `error-envelope.ts`, `acp.ts`, `options.ts`):
   - Verifies `agy --version >= 1.5.3` offline in a private temp directory (`createTurnWorkspace` + `agyAcpProbeEnv`).
   - Launches `agy acp --sandbox` directly (`shell: false`, never `--dangerously-skip-permissions`) with `cwd` set to the canonical authorized workspace, `clientCapabilities: {}`, and `mcpServers: []`.
   - Antigravity owns its complete execution loop inside `session/prompt`; `tool_call` updates are counted only as progress heartbeats (`observed.toolCallsObserved`) and never captured as Codex tool calls.
@@ -53,10 +53,4 @@
 
 ## Verification boundaries
 
-- `tests/adapters/agy-delegation-runner.test.ts` covers successful delegation, disabled refusal, workspace/symlink/Windows path boundaries, missing/old CLI, permission refusal, cancellation, timeout, concurrency limits, quota banners, and secret redaction with deterministic fake ACP child streams.
-- `tests/adapters/agy-delegation-streaming-cancel.test.ts` covers ACP streaming events, `session/cancel` propagation, and Orchestrator effort omission.
-- `tests/adapters/agy-subagent-bridge.test.ts` covers subagent guidance, marker-owned `[mcp_servers.opencodex_agy_task]` management, and `invokeAgySubagentTask`.
-- `tests/routing/task-delegation-combo.test.ts` covers GPT-first quota routing, 1-shot JEV fallback, session reuse, and `agy --version` probe integration.
-- `tests/responses/gpt-compaction-routing.test.ts` covers GPT-family classification, bare GPT Combo ID resolution, mixed-combo `agy-acp` exclusion, and `openai/gpt-6-luna` fallback priority.
-- `tests/cli/cli-agy-task.test.ts` covers CLI argument parsing, `agent_consent_required` enforcement, human enable/status/disable flow, and MCP `delegate_antigravity_task` handshake/invocation.
-- `tests/config/agy-delegation-config.test.ts` covers load-time degradation, write-time validation, Windows `binaryPath`, and preservation of `agy_acp_interactive_only` and `agy_acp_local_only`.
+Verification covers workspace authorization, process cleanup, cancellation, streaming, permission refusal, secret redaction, configuration consent and user-owned MCP tables. It also covers task-combo routing, session reuse and automatic compaction boundaries.

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { echoRequestedModel } from "../../src/server/messages-native";
 import { guardNativeMessagesEmptyToolCatalog } from "../../src/server/messages-native-tool-guard";
-import { tapAnthropicSseForLog } from "../../src/server/messages-shared";
+import { tapAnthropicSseForLog } from "../../src/server/messages-sse-relay";
 import { relaySseWithPayloadRewrite } from "../../src/server/sse-payload-rewrite";
 import { createMessagesSseErrorFilter } from "../../src/server/messages-sse-error-filter";
 import { MessagesSseFrameContext, messagesSseFrameHooks } from "../../src/lib/messages-sse-error-presentation";

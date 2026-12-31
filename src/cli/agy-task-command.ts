@@ -1,21 +1,17 @@
 import { realpath, stat } from "node:fs/promises";
-import { isAbsolute } from "node:path";
 import { AGY_ACP_MIN_VERSION, readAgyExecutable } from "../adapters/agy-acp/binary";
 import {
   DEFAULT_DELEGATION_TIMEOUT_MS,
   DEFAULT_MAX_CONCURRENT_TASKS,
-  isExecutionMode,
   MAX_ALLOWED_WORKSPACES,
-  MAX_CONCURRENT_TASKS_LIMIT,
-  MAX_DELEGATION_TIMEOUT_MS,
-  MIN_DELEGATION_TIMEOUT_MS,
   resolveAgyDelegationConfig,
   resolveDelegationBinary,
 } from "../agy-delegation/config";
 import { MAX_TASK_CHARS } from "../agy-delegation/prompt";
-import { clearUnconfirmedDelegationLocks, runAgyDelegatedTask, type AgyDelegationDeps, type AgyDelegationRunOptions, type ClearDelegationLocksResult } from "../agy-delegation/runner";
+import { clearUnconfirmedDelegationLocks, type AgyDelegationDeps, type AgyDelegationRunOptions, type ClearDelegationLocksResult } from "../agy-delegation/runner";
+import { invokeAgySubagentTask } from "../agy-delegation/subagent-bridge";
 import { runTaskDelegationCombo } from "../task-delegation-combo/runner";
-import type { AgyDelegationEffort, AgyDelegationExecutionMode, AgyDelegationTaskRequest, AgyDelegationTaskResult, OcxAgyDelegationConfig } from "../agy-delegation/types";
+import type { AgyDelegationTaskRequest, AgyDelegationTaskResult, OcxAgyDelegationConfig } from "../agy-delegation/types";
 import { isFilesystemRoot, overlapsConfigHome } from "../agy-delegation/workspace";
 import { readConfigDiagnostics } from "../config/diagnostics";
 import { saveConfigPreservingClaudeCode } from "../config/live-reconcile";
@@ -26,303 +22,10 @@ import { agyAcpUnattendedTargetIssues } from "../config/schema/agy-acp-reference
 import type { OcxConfig } from "../types";
 import { isAgentDriven, agentDrivenMarkers } from "./agent-driven";
 
-const VALID_EFFORTS = new Set<AgyDelegationEffort>(["minimal", "low", "medium", "high", "xhigh", "max"]);
+import { parseAgyTaskArgs } from "./agy-task-args";
+export { parseAgyTaskArgs } from "./agy-task-args";
 
-export type ParsedAgyTaskCommand =
-  | { subcommand: "status"; json: boolean }
-  | {
-    subcommand: "enable";
-    workspaces: string[];
-    binaryPath?: string;
-    timeoutMs?: number;
-    maxConcurrent?: number;
-    executionMode?: AgyDelegationExecutionMode;
-    json: boolean;
-  }
-  | { subcommand: "disable"; json: boolean }
-  | {
-    subcommand: "config";
-    addWorkspaces: string[];
-    removeWorkspaces: string[];
-    binaryPath?: string | null;
-    timeoutMs?: number;
-    maxConcurrent?: number;
-    executionMode?: AgyDelegationExecutionMode;
-    json: boolean;
-  }
-  | {
-    subcommand: "run";
-    workspace: string;
-    task?: string;
-    taskStdin: boolean;
-    constraints: string[];
-    acceptanceCriteria: string[];
-    model?: string;
-    reasoningEffort?: AgyDelegationEffort;
-    timeoutMs?: number;
-    mode?: AgyDelegationExecutionMode;
-    comboId?: string;
-    sessionId?: string;
-    json: boolean;
-  }
-  | {
-    subcommand: "mcp";
-    binaryPath?: string;
-    allowedWorkspaces: string[];
-  };
-
-function hasControlChars(value: string): boolean {
-  return /[\x00-\x1f\x7f]/.test(value);
-}
-
-function parseIntArg(raw: string | undefined, min: number, max: number): number | undefined {
-  if (!raw || !/^\d+$/.test(raw)) return undefined;
-  const parsed = Number(raw);
-  return Number.isSafeInteger(parsed) && parsed >= min && parsed <= max ? parsed : undefined;
-}
-
-export function parseAgyTaskArgs(argv: readonly string[]): ParsedAgyTaskCommand | null {
-  const sub = argv[0];
-  if (!sub || sub === "status") {
-    const rest = sub === "status" ? argv.slice(1) : argv;
-    let json = false;
-    for (const arg of rest) {
-      if (arg === "--json" && !json) json = true;
-      else return null;
-    }
-    return { subcommand: "status", json };
-  }
-
-  if (sub === "disable") {
-    let json = false;
-    for (const arg of argv.slice(1)) {
-      if (arg === "--json" && !json) json = true;
-      else return null;
-    }
-    return { subcommand: "disable", json };
-  }
-
-  if (sub === "enable") {
-    const workspaces: string[] = [];
-    let binaryPath: string | undefined;
-    let timeoutMs: number | undefined;
-    let maxConcurrent: number | undefined;
-    let executionMode: AgyDelegationExecutionMode | undefined;
-    let json = false;
-    for (let i = 1; i < argv.length; i++) {
-      const flag = argv[i]!;
-      if (flag === "--json") {
-        if (json) return null;
-        json = true;
-        continue;
-      }
-      const val = argv[++i];
-      if (val === undefined) return null;
-      if (flag === "--workspace") {
-        if (!val.trim() || !isAbsolute(val.trim()) || hasControlChars(val)) return null;
-        workspaces.push(val.trim());
-      } else if (flag === "--agy-bin") {
-        if (binaryPath !== undefined || !val.trim() || !isAbsolute(val.trim()) || hasControlChars(val)) return null;
-        binaryPath = val.trim();
-      } else if (flag === "--timeout-ms") {
-        const parsed = parseIntArg(val, MIN_DELEGATION_TIMEOUT_MS, MAX_DELEGATION_TIMEOUT_MS);
-        if (timeoutMs !== undefined || parsed === undefined) return null;
-        timeoutMs = parsed;
-      } else if (flag === "--max-concurrent") {
-        const parsed = parseIntArg(val, 1, MAX_CONCURRENT_TASKS_LIMIT);
-        if (maxConcurrent !== undefined || parsed === undefined) return null;
-        maxConcurrent = parsed;
-      } else if (flag === "--mode") {
-        if (executionMode !== undefined || !isExecutionMode(val)) return null;
-        executionMode = val;
-      } else {
-        return null;
-      }
-    }
-    return {
-      subcommand: "enable",
-      workspaces,
-      ...(binaryPath ? { binaryPath } : {}),
-      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
-      ...(maxConcurrent !== undefined ? { maxConcurrent } : {}),
-      ...(executionMode ? { executionMode } : {}),
-      json,
-    };
-  }
-
-  if (sub === "config") {
-    const addWorkspaces: string[] = [];
-    const removeWorkspaces: string[] = [];
-    let binaryPath: string | null | undefined;
-    let timeoutMs: number | undefined;
-    let maxConcurrent: number | undefined;
-    let executionMode: AgyDelegationExecutionMode | undefined;
-    let json = false;
-    for (let i = 1; i < argv.length; i++) {
-      const flag = argv[i]!;
-      if (flag === "--json") {
-        if (json) return null;
-        json = true;
-        continue;
-      }
-      const val = argv[++i];
-      if (val === undefined) return null;
-      if (flag === "--add-workspace") {
-        if (!val.trim() || !isAbsolute(val.trim()) || hasControlChars(val)) return null;
-        addWorkspaces.push(val.trim());
-      } else if (flag === "--remove-workspace") {
-        if (!val.trim() || !isAbsolute(val.trim()) || hasControlChars(val)) return null;
-        removeWorkspaces.push(val.trim());
-      } else if (flag === "--agy-bin") {
-        if (binaryPath !== undefined) return null;
-        if (val === "-") {
-          binaryPath = null;
-        } else {
-          if (!val.trim() || !isAbsolute(val.trim()) || hasControlChars(val)) return null;
-          binaryPath = val.trim();
-        }
-      } else if (flag === "--timeout-ms") {
-        const parsed = parseIntArg(val, MIN_DELEGATION_TIMEOUT_MS, MAX_DELEGATION_TIMEOUT_MS);
-        if (timeoutMs !== undefined || parsed === undefined) return null;
-        timeoutMs = parsed;
-      } else if (flag === "--max-concurrent") {
-        const parsed = parseIntArg(val, 1, MAX_CONCURRENT_TASKS_LIMIT);
-        if (maxConcurrent !== undefined || parsed === undefined) return null;
-        maxConcurrent = parsed;
-      } else if (flag === "--mode") {
-        if (executionMode !== undefined || !isExecutionMode(val)) return null;
-        executionMode = val;
-      } else {
-        return null;
-      }
-    }
-    if (
-      addWorkspaces.length === 0
-      && removeWorkspaces.length === 0
-      && binaryPath === undefined
-      && timeoutMs === undefined
-      && maxConcurrent === undefined
-      && executionMode === undefined
-    ) {
-      return null;
-    }
-    return {
-      subcommand: "config",
-      addWorkspaces,
-      removeWorkspaces,
-      ...(binaryPath !== undefined ? { binaryPath } : {}),
-      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
-      ...(maxConcurrent !== undefined ? { maxConcurrent } : {}),
-      ...(executionMode ? { executionMode } : {}),
-      json,
-    };
-  }
-
-  if (sub === "run") {
-    let workspace: string | undefined;
-    let task: string | undefined;
-    let taskStdin = false;
-    const constraints: string[] = [];
-    const acceptanceCriteria: string[] = [];
-    let model: string | undefined;
-    let reasoningEffort: AgyDelegationEffort | undefined;
-    let timeoutMs: number | undefined;
-    let mode: AgyDelegationExecutionMode | undefined;
-    let comboId: string | undefined;
-    let sessionId: string | undefined;
-    let json = false;
-    for (let i = 1; i < argv.length; i++) {
-      const flag = argv[i]!;
-      if (flag === "--json") {
-        if (json) return null;
-        json = true;
-        continue;
-      }
-      if (flag === "--task-stdin") {
-        if (taskStdin || task !== undefined) return null;
-        taskStdin = true;
-        continue;
-      }
-      const val = argv[++i];
-      if (val === undefined) return null;
-      if (flag === "--workspace") {
-        if (workspace !== undefined || !val.trim() || !isAbsolute(val.trim()) || hasControlChars(val)) return null;
-        workspace = val.trim();
-      } else if (flag === "--task") {
-        if (task !== undefined || taskStdin || !val.trim()) return null;
-        task = val;
-      } else if (flag === "--constraint") {
-        if (!val.trim()) return null;
-        constraints.push(val.trim());
-      } else if (flag === "--acceptance") {
-        if (!val.trim()) return null;
-        acceptanceCriteria.push(val.trim());
-      } else if (flag === "--model") {
-        if (model !== undefined || !val.trim() || hasControlChars(val)) return null;
-        model = val.trim();
-      } else if (flag === "--effort") {
-        if (reasoningEffort !== undefined || !VALID_EFFORTS.has(val as AgyDelegationEffort)) return null;
-        reasoningEffort = val as AgyDelegationEffort;
-      } else if (flag === "--timeout-ms") {
-        const parsed = parseIntArg(val, MIN_DELEGATION_TIMEOUT_MS, MAX_DELEGATION_TIMEOUT_MS);
-        if (timeoutMs !== undefined || parsed === undefined) return null;
-        timeoutMs = parsed;
-      } else if (flag === "--mode") {
-        if (mode !== undefined || !isExecutionMode(val)) return null;
-        mode = val;
-      } else if (flag === "--combo") {
-        if (comboId !== undefined || !val.trim() || hasControlChars(val)) return null;
-        comboId = val.trim();
-      } else if (flag === "--session") {
-        if (sessionId !== undefined || !val.trim() || hasControlChars(val)) return null;
-        sessionId = val.trim();
-      } else {
-        return null;
-      }
-    }
-    if (!workspace || (!task && !taskStdin)) return null;
-    if (comboId !== undefined && (model !== undefined || reasoningEffort !== undefined)) return null;
-    return {
-      subcommand: "run",
-      workspace,
-      ...(task !== undefined ? { task } : {}),
-      taskStdin,
-      constraints,
-      acceptanceCriteria,
-      ...(model ? { model } : {}),
-      ...(reasoningEffort ? { reasoningEffort } : {}),
-      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
-      ...(mode ? { mode } : {}),
-      ...(comboId ? { comboId } : {}),
-      ...(sessionId ? { sessionId } : {}),
-      json,
-    };
-  }
-
-  if (sub === "mcp") {
-    let binaryPath: string | undefined;
-    const allowedWorkspaces: string[] = [];
-    for (let i = 1; i < argv.length; i++) {
-      const flag = argv[i]!;
-      const val = argv[++i];
-      if (val === undefined) return null;
-      if (flag === "--agy-bin") {
-        if (binaryPath !== undefined || !val.trim() || !isAbsolute(val.trim()) || hasControlChars(val)) return null;
-        binaryPath = val.trim();
-      } else if (flag === "--allow-workspace") {
-        if (!val.trim() || !isAbsolute(val.trim()) || hasControlChars(val)) return null;
-        allowedWorkspaces.push(val.trim());
-      } else {
-        return null;
-      }
-    }
-    return { subcommand: "mcp", ...(binaryPath ? { binaryPath } : {}), allowedWorkspaces };
-  }
-
-  return null;
-}
-
-export interface AgyTaskCommandDeps {
+interface AgyTaskCommandDeps {
   env?: NodeJS.ProcessEnv;
   configDir?: string;
   readConfig?: () => ReturnType<typeof readConfigDiagnostics>;
@@ -377,6 +80,53 @@ function rejectAgentDrivenMutation(
   return 1;
 }
 
+function printAgyTaskStatus(
+  parsed: Extract<NonNullable<ReturnType<typeof parseAgyTaskArgs>>, { subcommand: "status" }>,
+  readDiag: () => ReturnType<typeof readConfigDiagnostics>, env: NodeJS.ProcessEnv, stdout: (text: string) => void,
+): number {
+  const diag = readDiag();
+  const configUnavailable = diag.source === "fallback" || Boolean(diag.error);
+  const resolved = configUnavailable
+    ? resolveAgyDelegationConfig(undefined)
+    : resolveAgyDelegationConfig(diag.config.agyDelegation);
+  const binary = configUnavailable || resolved.invalidBinaryPath
+    ? undefined
+    : resolveDelegationBinary({ configBinaryPath: resolved.binaryPath, env });
+  const execInfo = binary ? readAgyExecutable(binary) : undefined;
+  const payload = {
+    ...(configUnavailable ? { configUnavailable: true, configError: diag.error ?? "Configuration could not be read safely." } : {}),
+    ...(resolved.invalidBinaryPath ? { invalidBinaryPath: true } : {}),
+    enabled: resolved.enabled,
+    allowedWorkspaces: resolved.allowedWorkspaces,
+    binaryPath: resolved.binaryPath ?? null,
+    resolvedBinary: execInfo?.path ?? null,
+    minAgyVersion: AGY_ACP_MIN_VERSION.join("."),
+    defaultTimeoutMs: resolved.defaultTimeoutMs,
+    maxConcurrentTasks: resolved.maxConcurrentTasks,
+    executionMode: resolved.executionMode,
+    codexMcpConfig: {
+      table: "mcp_servers.opencodex_agy_task",
+      command: "ocx",
+      args: ["agy-task", "mcp"],
+    },
+  };
+  if (parsed.json) {
+    stdout(JSON.stringify(payload));
+  } else if (configUnavailable) {
+    stdout(`Antigravity task delegation: unavailable (${diag.error ?? "Configuration could not be read safely."})`);
+  } else {
+    stdout(`Antigravity task delegation: ${resolved.enabled ? "enabled" : "disabled"}`);
+    stdout(`Allowed workspaces (${resolved.allowedWorkspaces.length}): ${resolved.allowedWorkspaces.length ? resolved.allowedWorkspaces.join(", ") : "(none)"}`);
+    if (resolved.invalidBinaryPath) {
+      stdout("Configured binaryPath is invalid; automatic binary discovery is disabled.");
+    }
+    stdout(`Resolved agy binary: ${execInfo?.path ?? "not found (set config.agyDelegation.binaryPath or OPENCODEX_AGY_BIN)"}`);
+    stdout(`Execution mode: ${resolved.executionMode} | Default timeout: ${resolved.defaultTimeoutMs} ms | Max concurrent: ${resolved.maxConcurrentTasks}`);
+    stdout("Codex config.toml snippet:\n  [mcp_servers.opencodex_agy_task]\n  command = \"ocx\"\n  args = [\"agy-task\", \"mcp\"]");
+  }
+  return configUnavailable ? 1 : 0;
+}
+
 export async function runAgyTaskCommand(argv: readonly string[], deps: AgyTaskCommandDeps = {}): Promise<number> {
   const stdout = deps.stdout ?? (text => console.log(text));
   const stderr = deps.stderr ?? (text => console.error(text));
@@ -407,49 +157,7 @@ export async function runAgyTaskCommand(argv: readonly string[], deps: AgyTaskCo
   const readDiag = deps.readConfig ?? (() => readConfigDiagnostics());
   const save = deps.saveConfig ?? (config => saveConfigPreservingClaudeCode(config));
 
-  if (parsed.subcommand === "status") {
-    const diag = readDiag();
-    const configUnavailable = diag.source === "fallback" || Boolean(diag.error);
-    const resolved = configUnavailable
-      ? resolveAgyDelegationConfig(undefined)
-      : resolveAgyDelegationConfig(diag.config.agyDelegation);
-    const binary = configUnavailable || resolved.invalidBinaryPath
-      ? undefined
-      : resolveDelegationBinary({ configBinaryPath: resolved.binaryPath, env });
-    const execInfo = binary ? readAgyExecutable(binary) : undefined;
-    const payload = {
-      ...(configUnavailable ? { configUnavailable: true, configError: diag.error ?? "Configuration could not be read safely." } : {}),
-      ...(resolved.invalidBinaryPath ? { invalidBinaryPath: true } : {}),
-      enabled: resolved.enabled,
-      allowedWorkspaces: resolved.allowedWorkspaces,
-      binaryPath: resolved.binaryPath ?? null,
-      resolvedBinary: execInfo?.path ?? null,
-      minAgyVersion: AGY_ACP_MIN_VERSION.join("."),
-      defaultTimeoutMs: resolved.defaultTimeoutMs,
-      maxConcurrentTasks: resolved.maxConcurrentTasks,
-      executionMode: resolved.executionMode,
-      codexMcpConfig: {
-        table: "mcp_servers.opencodex_agy_task",
-        command: "ocx",
-        args: ["agy-task", "mcp"],
-      },
-    };
-    if (parsed.json) {
-      stdout(JSON.stringify(payload));
-    } else if (configUnavailable) {
-      stdout(`Antigravity task delegation: unavailable (${diag.error ?? "Configuration could not be read safely."})`);
-    } else {
-      stdout(`Antigravity task delegation: ${resolved.enabled ? "enabled" : "disabled"}`);
-      stdout(`Allowed workspaces (${resolved.allowedWorkspaces.length}): ${resolved.allowedWorkspaces.length ? resolved.allowedWorkspaces.join(", ") : "(none)"}`);
-      if (resolved.invalidBinaryPath) {
-        stdout("Configured binaryPath is invalid; automatic binary discovery is disabled.");
-      }
-      stdout(`Resolved agy binary: ${execInfo?.path ?? "not found (set config.agyDelegation.binaryPath or OPENCODEX_AGY_BIN)"}`);
-      stdout(`Execution mode: ${resolved.executionMode} | Default timeout: ${resolved.defaultTimeoutMs} ms | Max concurrent: ${resolved.maxConcurrentTasks}`);
-      stdout("Codex config.toml snippet:\n  [mcp_servers.opencodex_agy_task]\n  command = \"ocx\"\n  args = [\"agy-task\", \"mcp\"]");
-    }
-    return configUnavailable ? 1 : 0;
-  }
+  if (parsed.subcommand === "status") return printAgyTaskStatus(parsed, readDiag, env, stdout);
 
   if (parsed.subcommand === "enable" || parsed.subcommand === "disable" || parsed.subcommand === "config") {
     if (isAgentDriven(env)) {
@@ -694,7 +402,7 @@ export async function runAgyTaskCommand(argv: readonly string[], deps: AgyTaskCo
   process.on("SIGTERM", onSigTerm);
   process.on("SIGHUP", onHangup);
 
-  const execute = deps.runTask ?? ((req, opts) => runAgyDelegatedTask(req, opts, deps.runnerDeps));
+  const execute = deps.runTask ?? ((req, opts) => invokeAgySubagentTask(req, opts, deps.runnerDeps));
   let result: AgyDelegationTaskResult;
   try {
     result = parsed.comboId

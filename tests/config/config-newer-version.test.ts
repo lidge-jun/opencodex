@@ -87,7 +87,6 @@ test.each([3, 4, 99, 2.5])("version %p is refused by every reader and writer, by
   } finally { for (const spy of spies) spy.mockRestore(); }
   expect(digest()).toBe(before);
   expect(statSync(getConfigPath()).mtimeMs).toBe(mtime);
-  // No backup, recovery copy or temporary file of the refused document either.
   expect(readdirSync(home).filter(name => name.startsWith("config.json")).sort()).toEqual(files.filter(name => name.startsWith("config.json")));
 });
 

@@ -69,7 +69,6 @@ function config(): OcxConfig {
   } as OcxConfig;
 }
 
-/** The operator opt-out: local, user-directed turns only. */
 function restrictedConfig(): OcxConfig {
   const base = config();
   base.providers["antigravity-acp"]!.restrictToLocalInteractive = true;

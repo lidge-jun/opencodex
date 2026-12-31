@@ -79,7 +79,6 @@ test("server.stop(true) waits for the config-dir ACL flight the startup loadConf
       if (refused) break;
       await Bun.sleep(5);
     }
-    // Fail closed: "still pending" is only meaningful once the listener is provably closed.
     expect(refused).toBe(true);
     await Bun.sleep(5);
     expect(stopped).toBe(false);

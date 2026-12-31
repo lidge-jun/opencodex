@@ -43,14 +43,14 @@ const CALLER_POLL_MS = 100;
 /** A plan older than this is not ours to run. */
 const PLAN_MAX_AGE_MS = 5 * 60_000;
 
-export interface DesktopRestartHandoffPlan {
+interface DesktopRestartHandoffPlan {
   schemaVersion: 1;
   /** Pid the helper waits on before acting. */
   callerPid: number;
   createdAtMs: number;
 }
 
-export type HandoffStartOutcome =
+type HandoffStartOutcome =
   | { kind: "started"; helperPid: number; logPath: string }
   | { kind: "failed"; reason: "no_executable" | "plan_write_failed" | "spawn_failed" | "lock_transfer_failed" };
 
@@ -70,15 +70,7 @@ export function handoffLogPath(io: HandoffIo = {}): string {
   return join(io.homeDir ?? getConfigDir(), "desktop-restart-handoff.log");
 }
 
-/**
- * How to re-invoke this CLI as the helper.
- *
- * `process.execPath` alone is not enough, because it differs between running from a
- * checkout, through the installed npm shim, and as a packaged binary. Resolution is
- * explicit and a failure to resolve is a REFUSAL rather than a guess: spawning the
- * wrong interpreter with a path that does not exist produces a helper that exits
- * immediately and an operator who was told the restart was handed off.
- */
+/** How to re-invoke this CLI as the helper. */
 export function resolveHelperCommand(io: HandoffIo = {}): { command: string; args: string[] } | null {
   const execPath = io.execPath ?? process.execPath;
   const argv = io.argv ?? process.argv;
@@ -132,16 +124,9 @@ export function startDesktopRestartHandoff(io: HandoffIo = {}): HandoffStartOutc
   }
   child.unref();
 
-  // Hand the lock over only AFTER a successful spawn. Doing it earlier would strand the
-  // lock on a pid that never came into being, and the next restart would have to wait
-  // out the staleness window for nothing.
-  //
-  // A FAILED transfer is not cosmetic. The lock would still name this process, which is
-  // about to exit, so it reads as stale for the whole helper wait and a concurrent
-  // restart could reclaim it and run a second ladder - the dual-kill the lock exists to
-  // prevent. Reporting failure here is safe because the helper independently refuses to
-  // act unless the lock names IT, so the spawned process becomes a no-op rather than an
-  // unsupervised restart.
+  // Hand the lock over only AFTER a successful spawn. Doing it earlier would strand the lock on a
+  // pid that never came into being, and the next restart would have to wait out the staleness window
+  // for nothing.
   if (!transferDesktopRestartLock(child.pid, io.lock)) {
     return { kind: "failed", reason: "lock_transfer_failed" };
   }
@@ -151,7 +136,7 @@ export function startDesktopRestartHandoff(io: HandoffIo = {}): HandoffStartOutc
 const defaultSpawnHelper = (command: string, args: readonly string[]): { pid?: number | undefined; unref(): void } =>
   spawn(command, [...args], { detached: true, stdio: "ignore", windowsHide: true });
 
-export type HandoffRunOutcome =
+type HandoffRunOutcome =
   | "restarted"
   | "caller_still_running"
   | "plan_unreadable"
@@ -176,7 +161,7 @@ function readPlan(path: string): DesktopRestartHandoffPlan | null {
 }
 
 /** True when the path is inside the opencodex home AND named like a plan this CLI writes. */
-export function isOwnPlanPath(planPath: string, io: HandoffIo = {}): boolean {
+function isOwnPlanPath(planPath: string, io: HandoffIo = {}): boolean {
   const home = io.homeDir ?? getConfigDir();
   let resolvedPlan: string;
   let resolvedHome: string;
@@ -213,7 +198,7 @@ function appendLog(io: HandoffIo, entry: Record<string, unknown>): void {
   }
 }
 
-export interface HandoffRunIo extends HandoffIo {
+interface HandoffRunIo extends HandoffIo {
   restart?: (allowHandoff: false) => { relaunch: "started" | "skipped"; reason?: string; stopped: number[]; surviving: number[] };
   readLockOwner?: () => number | null;
 }

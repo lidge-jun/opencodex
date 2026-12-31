@@ -4,7 +4,7 @@ import type { ComboCodexAccountBinding } from "../../combos/target-provider";
 import type { CodexAuthContext } from "../../codex/auth-context";
 import { targetKey } from "../../combos";
 import { routeConcreteModel, type RouteResult } from "../../router";
-import { admissionMayUseMeteredComboTargets, admissionModelDeniedResponse, AdmissionModelDeniedError, intersectAdmissionModelScopes, projectAdmissionModelDeniedLog, resolveAdmissionModelScope, routeAllowedByScope, type AdmissionModelScope } from "../admission-model-scope";
+import { admissionMayUseMeteredComboTargets, admissionModelDeniedResponse, AdmissionModelDeniedError, projectAdmissionModelDeniedLog, routeAllowedByScope, type AdmissionModelScope } from "../admission-model-scope";
 import type { RequestLogContext } from "../request-log";
 import type { ClientFacingModelLabel } from "../../lib/error-destination";
 import type { HandleResponsesOptions } from "./core-options";
@@ -20,16 +20,6 @@ import {
   jevSubscriptionFallback, jevSubscriptionTargetAllowed,
   type JevSubscriptionExhaustionReceipt,
 } from "../../combos/jev-subscription-fallback";
-
-/** Intersect the caller's admitted scope with the live key on every send. */
-export function createComboKeyScope(config: OcxConfig, liveConfig: OcxConfig, options: Pick<HandleResponsesOptions, "admission" | "admissionScope">) {
-  const admissionScope = options.admissionScope ?? resolveAdmissionModelScope(config, options.admission);
-  const currentAdmissionScope = () => intersectAdmissionModelScopes(admissionScope, resolveAdmissionModelScope(liveConfig, options.admission));
-  const admittedKeyId = options.admission?.kind === "configured" ? options.admission.keyId : undefined;
-  const keyListed = (source: OcxConfig) => admittedKeyId !== undefined && (source.apiKeys ?? []).some(key => key.id === admittedKeyId);
-  const keyListedAtAdmission = keyListed(config);
-  return { admissionScope, currentAdmissionScope, keyRemoved: () => keyListedAtAdmission && !keyListed(liveConfig) };
-}
 
 /** Request-local JEV subscription-fallback admission state, kept out of the main combo loop. */
 export function createJevSubscriptionGate(input: {

@@ -1,0 +1,109 @@
+import { hasElapsedShortWindow, isTerminalShortWindow } from "../../src/codex/quota-types";
+
+export interface QuotaWindowReading {
+  label: string;
+  /** Presentation-only text; identity stays in label. */
+  displayLabel?: string;
+  percent: number;
+  resetAt?: number;
+  scope?: "model";
+  modelId?: string;
+  /** Share of the weekly limit this model family may use ("up to 50% of your weekly limit"). */
+  weeklyAllowancePercent?: number;
+}
+
+export interface AccountQuota {
+  workbuddyCredits?: import("../../src/providers/workbuddy-credit-balance").WorkBuddyCreditBalance;
+  weeklyPercent?: number;
+  fiveHourPercent?: number;
+  /** Codex account API aliases for the same five-hour window. */
+  shortPercent?: number;
+  monthlyPercent?: number;
+  /** Display-only credit counts matching Kiro's pooled and individual percentages. */
+  kiroCreditPools?: import("../../src/providers/quota-types").KiroCreditPools;
+  weeklyResetAt?: number;
+  fiveHourResetAt?: number;
+  shortResetAt?: number;
+  /** Local observation time for the short-window percentage. */
+  shortObservedAt?: number;
+  shortWindowSeconds?: number;
+  monthlyResetAt?: number;
+  customWindows?: QuotaWindowReading[];
+  displayWindows?: QuotaWindowReading[];
+  /** Display-only budgets whose entitlement upstream did not report; never a usage percentage. */
+  unknownBudgetWindows?: { label: string; resetAt?: number }[];
+  creditsUsd?: {
+    used: number;
+    limit: number;
+    remaining: number;
+    percent: number;
+    expiresAt?: number;
+    unlimited?: boolean;
+  };
+  resetCredits?: number;
+  updatedAt: number;
+}
+
+export function quotaAutoRefreshAvailability(quota: AccountQuota | null) {
+  return {
+    fiveHourAvailable: quota?.shortWindowSeconds === 5 * 60 * 60
+      && typeof quota.shortResetAt === "number",
+    weeklyAvailable: typeof quota?.weeklyResetAt === "number",
+  };
+}
+
+export function isThirtyDayOnlyPlan(plan: string | null | undefined): boolean {
+  const normalized = plan?.trim().toLowerCase();
+  return normalized === "go" || normalized === "free";
+}
+
+export function normalizeQuotaForPlan(quota: AccountQuota | null, plan: string | null | undefined): AccountQuota | null {
+  if (!quota) return null;
+  const normalized = quota.shortPercent === undefined && quota.shortResetAt === undefined
+    ? quota
+    : {
+        ...quota,
+        fiveHourPercent: quota.fiveHourPercent ?? quota.shortPercent,
+        fiveHourResetAt: quota.fiveHourResetAt ?? quota.shortResetAt,
+      };
+  if (!isThirtyDayOnlyPlan(plan)) return normalized;
+  return {
+    ...(normalized.kiroCreditPools ? { kiroCreditPools: normalized.kiroCreditPools } : {}),
+    ...(normalized.monthlyPercent !== undefined ? { monthlyPercent: normalized.monthlyPercent } : {}),
+    ...(normalized.monthlyResetAt !== undefined ? { monthlyResetAt: normalized.monthlyResetAt } : {}),
+    ...(normalized.workbuddyCredits !== undefined ? { workbuddyCredits: normalized.workbuddyCredits } : {}),
+    ...(normalized.creditsUsd !== undefined ? { creditsUsd: normalized.creditsUsd } : {}),
+    ...(normalized.resetCredits !== undefined ? { resetCredits: normalized.resetCredits } : {}),
+    updatedAt: normalized.updatedAt,
+  };
+}
+
+export function computeCodexUsageScore(
+  quota: AccountQuota | null | undefined,
+  plan?: string | null,
+  now: number = Date.now(),
+): number | null {
+  if (!quota) return null;
+  const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
+  const shortPercent = finite(quota.fiveHourPercent)
+    ? quota.fiveHourPercent
+    : (finite(quota.shortPercent) ? quota.shortPercent : undefined);
+  const longWindows = isThirtyDayOnlyPlan(plan)
+    ? [quota.monthlyPercent]
+    : [quota.weeklyPercent, quota.monthlyPercent];
+  const knownLong = longWindows.filter(finite);
+  if (knownLong.length === 0) {
+    return isTerminalShortWindow({
+      ...(finite(shortPercent) ? { shortPercent } : {}),
+      ...(finite(quota.fiveHourResetAt ?? quota.shortResetAt)
+        ? { shortResetAt: quota.fiveHourResetAt ?? quota.shortResetAt }
+        : {}),
+      ...(finite(quota.shortObservedAt) ? { shortObservedAt: quota.shortObservedAt } : {}),
+    }, now)
+      ? 100
+      : null;
+  }
+  const values = finite(shortPercent) && !hasElapsedShortWindow(quota.fiveHourResetAt ?? quota.shortResetAt, now)
+    ? [...knownLong, shortPercent] : knownLong;
+  return values.length ? Math.max(...values) : null;
+}

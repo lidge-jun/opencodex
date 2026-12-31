@@ -1,14 +1,3 @@
-/**
- * Management API handlers for Grok quota reset coupons.
- *
- * Exposes inspection and consumption of Grok billing reset coupons via gRPC-Web
- * to Grok ConsumerUiSvc upstream endpoints.
- *
- * Inherits management authentication from requireManagementAuth in management-api.ts.
- * Lazy-loaded by handleGrokCouponRoutesOnDemand to keep startup fast and honor the
- * core-lab boundary contract.
- */
-
 import { rethrowManagementBodyTooLarge, readManagementJsonObject } from "./body";
 import { jsonResponse } from "../auth-cors";
 import { hasHumanDashboardSession } from "./consent-session";
@@ -36,7 +25,7 @@ import {
 } from "../../grok/reset-coupon-ledger";
 
 /** The capability says whether this session may also redeem, and how to get one that may; consume enforces it again. */
-export type GrokResetCouponsResponse = ResetSessionCapability & {
+type GrokResetCouponsResponse = ResetSessionCapability & {
   accountId: string;
   tokens: Array<{
     tokenId: string;
@@ -46,7 +35,7 @@ export type GrokResetCouponsResponse = ResetSessionCapability & {
   remaining: number;
 };
 
-export interface GrokConsumeCouponRequestBody {
+interface GrokConsumeCouponRequestBody {
   accountId?: string;
   tokenId?: string;
   operationId?: string;

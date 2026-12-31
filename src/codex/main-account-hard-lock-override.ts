@@ -1,21 +1,9 @@
 import { validResetAtToMs } from "./quota-types";
 
-/**
- * Window-scoped unlock of the main-account hard lock ("use until 100% for this window").
- *
- * An unlock lives in process memory only. It ends at the window's reset, when the observed main
- * identity changes, when a different reset is observed for its window, or when OpenCodex restarts,
- * whichever comes first; protection then resumes. Nothing is persisted, so nothing can revive an
- * ended unlock.
- *
- * This is a leaf module: quota ingestion and the main identity cache call into it directly, so the
- * transitions it records are active from process start without any registration.
- */
-
 export type MainHardLockWindowKind = "short" | "long";
 export type MainHardLockWindowPeriod = "short" | "weekly" | "monthly";
 
-export interface MainHardLockOverrideEntry {
+interface MainHardLockOverrideEntry {
   window: MainHardLockWindowKind;
   identityKey: string;
   /** Unix ms. Absent when the window's reset was unknown at unlock time. */
@@ -24,7 +12,6 @@ export interface MainHardLockOverrideEntry {
   expiresAt: number;
 }
 
-/** One reset observed for a window, straight from an ingestion source. */
 export interface MainHardLockResetEvidence {
   /** Absent when the source window declares no duration (unclassified). */
   kind?: MainHardLockWindowKind;
@@ -43,14 +30,14 @@ interface StoredOverride {
 const HOUR_MS = 60 * 60_000;
 const DAY_MS = 24 * HOUR_MS;
 /** A hand-off bound for any single unlock; real ones end at their reset long before this. */
-export const MAIN_HARD_LOCK_OVERRIDE_MAX_MS = 31 * DAY_MS;
+const MAIN_HARD_LOCK_OVERRIDE_MAX_MS = 31 * DAY_MS;
 const MAX_LIVE = 4;
 const MAX_TERMINATED = 16;
 
 const overrides = new Map<string, StoredOverride>();
 
 /** Seconds below 1e10, otherwise milliseconds; the same rule the lock uses for reset times. */
-export function mainHardLockResetMs(value: number | undefined): number | undefined {
+function mainHardLockResetMs(value: number | undefined): number | undefined {
   const milliseconds = validResetAtToMs(value);
   return milliseconds !== undefined && milliseconds > 0 ? milliseconds : undefined;
 }
@@ -59,7 +46,7 @@ export function mainHardLockResetMs(value: number | undefined): number | undefin
  * The shortest length the window can have, so every bound derived from it ends an unlock early
  * rather than late: 5 h (or the declared short window), 7 days, 28 days for a monthly window.
  */
-export function mainHardLockWindowMinLengthMs(period: MainHardLockWindowPeriod, shortWindowSeconds?: number): number {
+function mainHardLockWindowMinLengthMs(period: MainHardLockWindowPeriod, shortWindowSeconds?: number): number {
   if (period === "short") {
     return typeof shortWindowSeconds === "number" && Number.isFinite(shortWindowSeconds) && shortWindowSeconds > 0
       ? shortWindowSeconds * 1000 : 5 * HOUR_MS;
@@ -108,14 +95,8 @@ export function observeMainHardLockOverrideIdentity(identityKey: string | undefi
   for (const stored of live()) if (stored.entry.identityKey !== identityKey) terminate(stored, "identity");
 }
 
-/**
- * Record what one fenced main policy observation says about each window's reset, before any merge
- * can retain an older tuple. A known (or pinned) unlock ends on any different reset for its window;
- * an unlock created with an unknown reset pins the first reset of its own window instance, and ends
- * on a later instance or a passed reset. A reset from a window without a declared duration cannot be
- * attributed: it ends every unknown-reset unlock and every known one bound to a different reset, and
- * never pins.
- */
+// A reset from a window without a declared duration cannot be attributed: it ends every
+// unknown-reset unlock and every known one bound to a different reset, and never pins.
 export function observeMainHardLockOverrideReading(
   identityKey: string, evidence: readonly MainHardLockResetEvidence[], now: number,
 ): void {
@@ -192,12 +173,11 @@ export function activeMainHardLockOverrides(
     });
 }
 
-export interface MainHardLockUnlockWindowInput {
+interface MainHardLockUnlockWindowInput {
   kind: MainHardLockWindowKind;
   period: MainHardLockWindowPeriod;
   /** Unix seconds or ms; absent when the reading carries no reset. */
   resetAt?: number;
-  /** Whether the reading has this window at all. */
   observed: boolean;
 }
 

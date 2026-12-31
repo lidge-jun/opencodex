@@ -1622,5 +1622,5 @@ State-changing: no. JSON mode: `payload`.
 | `--json` | boolean | Emit the ocx.unified-quotas/1 payload unchanged. |
 
 - Without --refresh nothing is sent upstream. READ gives the age of each reading.
-- Status is ok, warn from 70% used, critical from 90% and exhausted from 99.5%, or sign in again, paused, read failed or unknown. A spent credit allowance shows critical when a recent routing check says the provider's single API key can still serve. An open or half-open circuit is named beside it.
+- Status is ok, warn at 30% left or less (70% used), critical at 10% left or less (90% used) and exhausted at 0% left (99.5% used), or sign in again, paused, read failed or unknown. A spent credit allowance shows critical when a recent routing check says the provider's single API key can still serve. An open or half-open circuit is named beside it.
 - On a Remote Link Child the Home answers and MACHINE names it; --refresh is refused there. ocx provider quota keeps its own report format.

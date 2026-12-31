@@ -1,8 +1,10 @@
 import type { AtomicWriteHooks } from "../../config/atomic-write";
 import { existsSync, readFileSync, unlinkSync } from "node:fs";
+import { basename } from "node:path";
 import { withConfigMutationLockSync } from "../../config";
 import { atomicWriteFile } from "../../config/atomic-write";
-import { ConfigWriteContentChanged, ConfigWriteLockRefusal, assertConfigWriteDestination, configDigest, publishConfigWriteTarget, recordPublishedCodexProfile, recordPublishedConfigDigest, removeConfigWriteEntry, watchConfigWriteTargets, withConfigWriteLockHeld, type LockHandle } from "../config-write-lock";
+import { NotUtf8Error } from "../../lib/editable-text";
+import { ConfigWriteContentChanged, ConfigWriteLockRefusal, assertConfigWriteDestination, configDigest, publishConfigWrite, publishConfigWriteTarget, recordPublishedCodexProfile, recordPublishedConfigDigest, removeConfigWriteEntry, watchConfigWriteTargets, withConfigWriteLockHeld, type LockHandle } from "../config-write-lock";
 import { CODEX_CONFIG_PATH, CODEX_PROFILE_PATH } from "../paths";
 import { getCodexHome } from "../paths";
 import { assertCodexHomeOwner, codexHomeIsAbsent } from "../codex-home-owner";
@@ -17,10 +19,6 @@ export function beginCodexWriteSection(held: LockHandle): void {
   assertConfigWriteDestination(CODEX_CONFIG_PATH, held);
   watchConfigWriteTargets(held, [CODEX_CONFIG_PATH, CODEX_PROFILE_PATH, JOURNAL_PATH]);
 }
-/**
- * Settle an interrupted injection before anything is decided from the journal. `guarded` runs the write inside the
- * caller's ownership check and its lock. The config lock comes first, as in every other write.
- */
 export function settleInterruptedCodexChange(guarded: <T>(write: () => T) => T = write => write()): CodexChangeState | "busy" {
   if (!codexChangeRecorded()) return "none";
   const locked = withConfigWriteLockHeld(CODEX_CONFIG_PATH, undefined, held => {
@@ -54,17 +52,12 @@ export function removeCodexProfileEntry(held: LockHandle, expected: string | nul
     try { current = readBoundedCodexConfig(CODEX_PROFILE_PATH); }
     catch { return false; }
     if (!isGeneratedCodexProfileFile(CODEX_PROFILE_PATH, current)) { kept = "not_generated"; return false; }
-    if (current !== expected) return false;
+    if (!holdsText(CODEX_PROFILE_PATH, expected)) return false;
     recordPublishedCodexProfile(held, null);
     return true;
   });
   return removed ? "removed" : kept;
 }
-/**
- * The only way the journal goes while another provider owns config.toml. Nothing needs it there, unless something was
- * interrupted: then it can hold the only copy of what was replaced. That has to be taken out first, so this returns why the
- * journal stays, or null. The caller holds the config lock.
- */
 export function removeJournalUnderOtherProvider(held: LockHandle): string | null {
   settleCodexChange(held);
   const stuck = stuckCodexEvidence(true);
@@ -96,7 +89,7 @@ export function cleanExternalProviderJournal(beforeClientWrite?: () => void, hel
   return locked.value;
 }
 /** Where OpenCodex publishes config.toml, or removes the profile; the test seam below names the site. */
-export type CodexConfigPublishSite = "inject" | "journal" | "remove" | "retain" | "compensate" | "profile";
+type CodexConfigPublishSite = "inject" | "journal" | "remove" | "retain" | "compensate" | "profile" | "setting" | "provider";
 let beforeCodexConfigPublishForTests: ((site: CodexConfigPublishSite) => void) | undefined;
 /** Test seam: runs after a writer decided its bytes and immediately before it publishes config.toml or removes the profile. */
 export function setBeforeCodexConfigPublishForTests(hook: typeof beforeCodexConfigPublishForTests): void {
@@ -106,18 +99,13 @@ function readConfigOrNull(path: string): string | null {
   try { return readFileSync(path, "utf-8"); }
   catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; throw error; }
 }
-/** Whether a file holds exactly this text. Bytes that are no text read like U+FFFD, so the bytes are compared. */
-function holdsText(path: string, text: string | null): boolean {
+export function holdsText(path: string, text: string | null): boolean {
   try {
     const bytes = readFileSync(path);
     return text !== null && bytes.equals(Buffer.from(text, "utf-8"));
   }
   catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return text === null; throw error; }
 }
-/**
- * For publishCodexArtifact: write "next", or remove the file for null, only while it still holds "expected". What a
- * write in place can still lose is described below. "published" runs once the file is replaced or gone.
- */
 export function replaceIfUnchanged(
   expected: string | null, next: string | null, { site, published }: { site?: CodexConfigPublishSite; published?: () => void } = {},
 ): (destination: string, hooks: AtomicWriteHooks) => void {
@@ -126,13 +114,22 @@ export function replaceIfUnchanged(
     const validateBeforeRename = (target: string) => {
       if (site) beforeCodexConfigPublishForTests?.(site);
       hooks.validateBeforeRename?.(target);
-      if (!holdsText(target, expected)) throw new ConfigWriteContentChanged();
+      if (!holdsText(target, expected)) throw new ConfigWriteContentChanged(`Codex ${basename(target)} changed while OpenCodex was writing it; nothing was overwritten. Retry the command.`);
     };
     if (next !== null) { atomicWriteFile(destination, next, undefined, { ...hooks, validateBeforeRename, afterRename }); return; }
     validateBeforeRename(destination);
     if (expected !== null) unlinkSync(destination);
     afterRename(destination);
   };
+}
+/** Writes one changed setting, unless somebody saved the file since `expected` was read. */
+export function replaceConfigText(path: string, held: LockHandle, expected: string, next: string): { ok: true; changed: true } | { ok: false; error: string } {
+  try { publishConfigWrite(path, held, replaceIfUnchanged(expected, next, { site: "setting" })); }
+  catch (error) {
+    if (error instanceof ConfigWriteContentChanged) return { ok: false, error: error.message };
+    throw error;
+  }
+  return { ok: true, changed: true };
 }
 /**
  * "published" runs as soon as the file is replaced, because the checks after that can still throw.
@@ -157,7 +154,9 @@ export function publishCodexConfigIfUnchanged(held: LockHandle, site: CodexConfi
     afterTempWrite: tempPath => { progress?.written(tempPath); if (site !== "compensate") withdraw = noteCodexRestorePublication(held, site === "journal"); },
     validateBeforeRename: target => {
       beforeCodexConfigPublishForTests?.(site);
-      if (readConfigOrNull(target) !== expected) throw new ConfigWriteContentChanged();
+      // The same text over other bytes: the file is not UTF-8, and reading it already replaced some of its characters.
+      if (!holdsText(target, expected)) throw readConfigOrNull(target) === expected
+        ? new ConfigWriteContentChanged(new NotUtf8Error("Codex config.toml").message, false) : new ConfigWriteContentChanged();
       hooks.validateBeforeRename?.(target);
     },
     afterRename: target => {

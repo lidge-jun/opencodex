@@ -3,10 +3,10 @@ import { safeVideoFailureCode, safeXaiErrorDetail } from "./xai-upstream-error";
 import { pathToFileURL } from "node:url";
 import type { VideoBridgePlan, VideoCallResult } from "./types";
 import { submitVideoJob, pollVideoJob, type VideoProviderAuth } from "./xai-video-client";
-import { downloadVideoToArtifact, createVideoBudget, type VideoBudget } from "./artifacts";
+import { downloadVideoToArtifact, createVideoBudget } from "./artifacts";
 
 /** Parsed arguments from the model's video_gen tool call. */
-export interface ParsedVideoArgs {
+interface ParsedVideoArgs {
   ok: true;
   prompt: string;
   duration?: number;
@@ -25,14 +25,14 @@ const MAX_POLL_INTERVAL_MS = 15_000;
 const POLL_BACKOFF = 1.5;
 const DEFAULT_VIDEO_TIMEOUT_MS = 300_000; // 5 min
 
-export type SleepFn = (ms: number, signal?: AbortSignal) => Promise<void>;
+type SleepFn = (ms: number, signal?: AbortSignal) => Promise<void>;
 export type PollVideoJobFn = (
   requestId: string,
   auth: VideoProviderAuth,
   signal?: AbortSignal,
 ) => ReturnType<typeof pollVideoJob>;
 
-export function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   if (signal?.aborted) return Promise.reject(new Error("aborted"));
   return new Promise((resolve, reject) => {
     const onAbort = (): void => { clearTimeout(timer); reject(new Error("aborted")); };
@@ -222,5 +222,4 @@ export function buildVideoResult(path: string, prompt: string, model: string): V
   };
 }
 
-export type { VideoBudget };
 export { createVideoBudget };

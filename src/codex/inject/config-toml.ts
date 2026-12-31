@@ -70,8 +70,6 @@ export function observedExternalCodexModelProvider(): string | null {
   return observeDesktopRouting().external;
 }
 
-/** Check the saved provider-table intent against the same bounded ownership snapshot.
- * An old retained table alone does not mean Codex is using that provider. */
 export function observeDesktopRouting(expected?: "root" | "authless" | "compaction"): { external: string | null; pending: boolean } {
   const content = readBoundedCodexConfig(CODEX_CONFIG_PATH);
   const provider = content === null ? null : resolveEffectiveProjectModelProvider(content).provider;
@@ -119,21 +117,7 @@ function hasControlCharacter(value: string): boolean {
   return false;
 }
 
-/**
- * Which label to write, given whatever the config holds.
- *
- * Presentation only, and deliberately separate from identity: routing resolves through the
- * provider id `opencodex` in the root `model_provider` line and the `[model_providers.opencodex]`
- * header, neither of which is derived from this value. So a rename cannot reroute a thread or
- * orphan a row that already names that id (#4810).
- *
- * Every rejected value falls back to the default rather than being emitted or omitted. Codex
- * refuses to load a provider with no name, so writing a blank one would break the whole config
- * file rather than one thread — strictly worse than the branding it was meant to remove. That is
- * also why there is no way to suppress the field: suppression here means choosing a neutral
- * label. A control character or an over-long value is rejected for the same reason, because
- * `tomlString` would faithfully encode something Codex may still reject.
- */
+/** Which label to write, given whatever the config holds. */
 export function resolveCodexProviderDisplayName(configured?: string): string {
   const trimmed = (configured ?? "").trim();
   if (!trimmed) return DEFAULT_CODEX_PROVIDER_DISPLAY_NAME;
@@ -184,19 +168,11 @@ export function buildProviderTableBlockForTarget(
     `requires_openai_auth = ${target.desktopAuthless === true ? "false" : "true"}`,
   ];
   if (target.requiresAdmissionToken) {
-    // codex-cli 0.146+ contract (#2073): env_key sends Authorization: Bearer $VAR and
-    // hard-errors on a missing/empty variable instead of silently omitting auth. It
-    // coexists with requires_openai_auth (env_key wins wire auth; the flag keeps the
-    // login/account UX), and the server substitutes stored main auth for our admission
-    // bearer (#1686), so the modern form is strictly better than the legacy
-    // env_http_headers table this line used to emit.
+    // codex-cli 0.146+ contract: env_key sends Authorization: Bearer $VAR and hard-errors on a
+    // missing/empty variable instead of silently omitting auth.
     lines.push(`env_key = ${tomlString(target.tokenEnv)}`);
   }
   if (supportsWebsockets) lines.push("supports_websockets = true");
-  // Codex defaults explicit Cyber access-program selections to off for any provider id other
-  // than `openai` (openai/codex 708e3e2c70; codex-rs/model-provider-info/src/lib.rs:706-710
-  // @5505daf388). This table is the `opencodex` id, so it opts in. Inline, so the owned span stays
-  // one table with no child header; Codex releases before this field ignore it.
   lines.push(OCX_PROVIDER_CAPABILITIES_LINE);
   return lines.join("\n") + "\n";
 }
@@ -219,16 +195,8 @@ function buildOpenaiBaseUrlLineForTarget(target: CodexRoutingTarget): string {
   return `openai_base_url = ${tomlString(target.baseUrl)}`;
 }
 
-/**
- * Realtime sideband override (codex-rs `experimental_realtime_ws_base_url`), written with the
- * SAME value as `openai_base_url`. Desktop voice creates its WebRTC call through the proxy
- * (`POST /v1/live`, answered under the Pool account the proxy selects) but, since openai/codex
- * 438c9e98d (#35830), joins the sideband at `wss://api.openai.com/v1/live/{callId}` with the
- * app's own login unless this key redirects it. Two accounts, one call: the join 404s. Pointing
- * the key at the proxy sends the join through `GET /v1/live/{callId}` (src/server/live.ts),
- * where the same Pool account is reused. codex-rs turns `http` into `ws` and appends
- * `/live/{callId}` itself; the value must stay the canonical `/v1` root.
- */
+// Realtime sideband override (codex-rs `experimental_realtime_ws_base_url`), written with the SAME
+// value as `openai_base_url`.
 export function buildRealtimeWsBaseUrlLine(target: CodexRoutingTarget): string {
   return `${REALTIME_WS_BASE_URL_KEY} = ${tomlString(target.baseUrl)}`;
 }
@@ -337,20 +305,14 @@ export const ROOT_WEB_SEARCH_KEY = "web_search";
 /** The one value opencodex writes for {@link ROOT_WEB_SEARCH_KEY}. */
 export const ROOT_WEB_SEARCH_DISABLED_LINE = 'web_search = "disabled"';
 
-/** The value {@link ROOT_WEB_SEARCH_DISABLED_LINE} carries, as the journal records it. */
 export const ROOT_WEB_SEARCH_DISABLED_VALUE = "disabled";
 
 export function isRootWebSearchLine(line: string): boolean {
-  // Quoted spellings (including escaped basic keys) name the same key to TOML.
-  // A predicate that matched only the bare
-  // spelling would leave `"web_search" = "live"` in place while inserting our own line, and two
-  // root keys of the same name stop Codex from loading the file at all.
   return rootAssignmentKey(line) === ROOT_WEB_SEARCH_KEY;
 }
 
 /** What an earlier injection recorded about this key, read back from the journal. */
 export interface RootWebSearchJournal {
-  /** The value that injection wrote, or null when it wrote none. */
   injectedValue?: string | null;
   /** The complete user-owned assignment removed (possibly multiline), or null. */
   replacedUserLine?: string | null;
@@ -361,32 +323,9 @@ export interface RootWebSearchOutcome {
   content: string;
   /** The complete user-owned root assignment removed (possibly multiline), or null. */
   replacedUserLine: string | null;
-  /** The value this pass wrote, or null when it wrote none. */
   wroteValue: string | null;
 }
 
-/**
- * Ensure the root `web_search` key follows the web-search sidecar's master switch.
- *
- * Codex reads this key (modes `disabled`/`cached`/`indexed`/`live`) to decide whether its native
- * Responses `web_search` tool is offered at all; `disabled` is the only mode that removes the tool
- * from the model's tool list. An operator who runs an MCP search server instead needs exactly that,
- * because a native tool the client still advertises wins the model's attention away from the MCP
- * one. So the switch is not advisory: while `webSearchSidecar.enabled` is false we own the value.
- *
- * Ownership, both directions:
- * - `disabled` removes EVERY root `web_search` line (ours or the user's) and writes the marker-owned
- *   pair. Two root keys of the same name are invalid TOML, so keeping a user line alongside ours
- *   would stop Codex from loading the file at all — and the operator has just asked for this exact
- *   value. A value the user owned is reported back as `replacedUserLine` so the journal can carry
- *   it, and `ocx restore` additionally replays the snapshot, like every other line this injection
- *   rewrites.
- * - enabled (or unset) removes only the marker-owned pair, so re-enabling the sidecar cannot leave
- *   the native tool switched off — which would silently leave the sidecar with nothing to intercept.
- *   Two further sources of ownership come from the journal: the exact value a recorded injection
- *   wrote, so a line whose marker comment a Codex app reserialize dropped is still ours (#1798), and
- *   the user line that injection removed, which goes back now that nothing owns the key.
- */
 export function ensureRootWebSearchDisabled(
   content: string,
   disabled: boolean,
@@ -480,13 +419,9 @@ export function stripInjectedOpenaiBaseUrl(content: string): string {
   return drop.size ? bom + sourceText(lines.filter((_, index) => !drop.has(index))) : content;
 }
 
-/**
- * Strip every existing `model_provider` line that we must not duplicate: any line set to
- * "opencodex" (wherever it sits — including a previously mis-nested one under a table), plus any
- * ROOT-level model_provider (before the first table) of any value, since we override the global.
- * A `model_provider` legitimately inside a user table/profile with a non-opencodex value is left
- * untouched.
- */
+// Strip every existing `model_provider` line that we must not duplicate: any line set to "opencodex"
+// (wherever it sits — including a previously mis-nested one under a table), plus any ROOT-level
+// model_provider (before the first table) of any value, since we override the global.
 export function stripExistingModelProvider(content: string): string {
   const { bom, lines, rootEnd } = rootSourceLines(content);
   const drop = new Set<number>();
@@ -602,11 +537,6 @@ export function normalizeServiceTier(content: string): string {
 }
 
 export function ensureFastModeFeature(content: string, fastMode?: boolean): string {
-  // Tri-state fast mode (see OcxConfig.fastMode): true forces `fast_mode = true`,
-  // false forces `fast_mode = false`, and undefined leaves the user's config
-  // untouched (no [features] table is added and an existing fast_mode line is
-  // preserved as-is). Table and key matching accept the valid TOML spellings
-  // `[features] # comment`, `["features"]` / `['features']`, and quoted keys.
   if (fastMode === undefined) return content;
   const { bom, lines } = rootSourceLines(content);
   const eol = lines.find(line => line.eol)?.eol || "\n";
@@ -719,22 +649,7 @@ const MANAGED_PROFILE_ROOT_KEYS = new Set([
   "openai_base_url",
 ]);
 
-/**
- * Root keys the previous profile carried that this build does not write.
- *
- * Operators add Codex settings such as `stream_idle_timeout_ms` and
- * `stream_max_retries` to `opencodex.config.toml`. Rebuilding the file from the
- * template dropped them without a word (#8066), so any root key this build does
- * not own is carried over, ahead of the first table. Values that span several
- * lines are copied whole, because one line of a multi-line value would not
- * parse, and every carried assignment keeps its original bytes: nothing is
- * decoded and reserialized, so a 64-bit integer Bun cannot represent survives.
- *
- * A carried root key named like a table the generated profile writes (an inline
- * `features = { ... }` against a generated `[features]`) is dropped: TOML
- * forbids defining the same table twice, and the generated table wins because
- * it carries the settings this build manages.
- */
+/** Root keys the previous profile carried that this build does not write. */
 export function preserveUnmanagedProfileKeys(existing: string | null, generated: string): string {
   if (!existing) return generated;
   const generatedKeys = rootKeysOf(generated);

@@ -1,7 +1,7 @@
 import { enforceAppOwnedMemoryBudget, type RetainedStoreSnapshot } from "../../lib/app-owned-memory";
 import type { UsageSummary } from "../../usage/summary";
 
-export type CachedUsageSummary = UsageSummary & {
+type CachedUsageSummary = UsageSummary & {
   usageIncomplete?: true;
   usageIncompleteReason?: "oversized_rows";
   historyTruncated: boolean;
@@ -12,16 +12,14 @@ export type CachedUsageSummary = UsageSummary & {
   snapshotWindowEnd: number | null;
 };
 
-export interface UsageSummaryCacheEntry {
+interface UsageSummaryCacheEntry {
   revisionKey: string;
   /** path/dev/ino/birthtime only; appends keep this stable. */
   identityKey: string;
   maxReadBytes: number;
-  /** Shape of the cached summary; absent on entries built before coverage counts existed. */
   shapeVersion?: number;
   /** userCostOverlayVersion() when the summary was computed; overlay edits invalidate the entry. */
   overlayVersion: number;
-  /** Local calendar zone used to build day/range buckets. */
   timeZone: string;
   expiresAt: number;
   /** Generation freshness: ignore size/mtime until this instant. */

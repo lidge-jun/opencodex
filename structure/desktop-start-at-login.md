@@ -25,7 +25,7 @@ Unreadable macOS registration or process evidence marks supervision unknown and 
 With an absent plist and matching Desktop install ownership, a stable `none` process probe is a verified supervision failure, provided ownership, install id, and plist absence still match afterward.
 The cases in `tests/fixtures/desktop-login-registration-cases.json` run against both
 implementations (`login_registration::tests` and
-`tests/service/service-desktop-login-registration.test.ts`); a change to either judgment
+tests/service/service-desktop-login-registration.test.ts); a change to either judgment
 must change the fixture and pass both. Every other state is unchecked with its reason in the
 label. Three states are actionable: verified turns Start at Login off, absent registers this
 copy, and a launchd-disabled job of this copy opens Login Items settings, because rewriting the

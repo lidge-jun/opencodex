@@ -62,7 +62,6 @@ export function resetCodexPoolRefreshFailureBackoffForTests(): void {
   nowOverride = undefined;
 }
 
-/** The value a refresh flight captures before it starts, to be handed back on failure. */
 export function codexPoolRefreshFence(accountId: string): string {
   return `${globalFence}:${fenceByAccount.get(accountId) ?? 0}`;
 }
@@ -125,7 +124,6 @@ export function noteCodexPoolRefreshFailure(
   reason: string,
   now = currentNow(),
   fence?: string,
-  // Resolved only when a line is actually written; the caller knows the account's durable label.
   logLabel: (accountId: string) => string = fallbackCodexAccountLogLabel,
 ): { consecutiveFailures: number; cooldownUntil: number; openedWindow: boolean } {
   const existing = backoffByAccount.get(accountId);

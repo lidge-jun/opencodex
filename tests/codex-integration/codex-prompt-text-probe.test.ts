@@ -34,7 +34,6 @@ const VALID_PROBE_OUTPUT = JSON.stringify([{
   content: [{ type: "input_text", text: "<skills_instructions>Skill text.</skills_instructions>" }],
 }]);
 
-/** Mirrors MAX_PROBE_OUTPUT_BYTES, which the probe keeps private. */
 const MAX_PROMPT_SOURCE_BYTES = 8 * 1024 * 1024;
 
 function message(text: string): string {
@@ -88,7 +87,6 @@ function root(): string {
   return path;
 }
 
-/** A throwaway Codex home holding exactly the files a base-prompt case needs. */
 function promptHome(files: Record<string, string>): string {
   const home = root();
   for (const [name, content] of Object.entries(files)) writeFileSync(join(home, name), content, "utf8");
@@ -167,7 +165,6 @@ describe("section extraction", () => {
   });
 
   test("AGENTS.md is found even though it carries no tag of its own", () => {
-    // Codex wraps the body in <INSTRUCTIONS>; the fixture matches live output.
     const raw = message("<skills_instructions>S</skills_instructions># AGENTS.md instructions for /home/u/.codex\n\n<INSTRUCTIONS>\nBe brief.\n</INSTRUCTIONS>");
     const sections = extractSectionsForTests(raw);
     expect(sections.get("skills_instructions")).toBe("S");
@@ -175,8 +172,6 @@ describe("section extraction", () => {
   });
 
   test("malformed JSON yields no sections rather than inventing them", () => {
-    // The caller turns an empty map into a failed read. Returning a populated
-    // map here would have told the user fifteen layers each chose to send nothing.
     expect(extractSectionsForTests("{not json").size).toBe(0);
     expect(extractSectionsForTests("[]").size).toBe(0);
   });
@@ -211,12 +206,10 @@ describe("section extraction", () => {
     );
     const sections = extractSectionsForTests(raw);
     expect(sections.get("__agents_md")).toBe("Be brief.");
-    // The section that follows is its own entry, not swallowed into the doc.
     expect(sections.get("environment_context")).toContain("<cwd>/tmp</cwd>");
   });
 
   test("XML-like prose a user wrote inside AGENTS.md survives", () => {
-    // Stripping tag-shaped blocks before extraction deleted the user's own text.
     const raw = message(
       "# AGENTS.md instructions for /home/u/.codex\n\n<INSTRUCTIONS>\nUse <angle> brackets freely.\n</INSTRUCTIONS>",
     );
@@ -231,9 +224,6 @@ describe("section extraction", () => {
   });
 
   test("the no-directory AGENTS.md header is still extracted", () => {
-    // Upstream emits `# AGENTS.md instructions` with no `for <dir>` when the
-    // working set carries no path (core/src/context.rs). The `for` suffix is
-    // optional in the pattern for exactly this shape.
     const raw = message("# AGENTS.md instructions\n\n<INSTRUCTIONS>\nAnswer tersely.\n</INSTRUCTIONS>");
     expect(extractSectionsForTests(raw).get("__agents_md")).toBe("Answer tersely.");
   });
@@ -248,9 +238,6 @@ describe("section extraction", () => {
   });
 
   test("an unrecognized AGENTS.md header maps to unmapped, not not-rendered", () => {
-    // A header that renders without its INSTRUCTIONS wrapper — a future
-    // upstream shape — must not be reported as "sent nothing": the text exists,
-    // it just cannot be shown. `unmapped` is the honest bucket for that.
     const raw = message("# AGENTS.md instructions for /x\n\nThe whole file inline, no wrapper.");
     const sections = extractSectionsForTests(raw);
     expect(sections.has("__agents_md")).toBe(false);
@@ -263,13 +250,6 @@ describe("section extraction", () => {
   });
 });
 
-/**
- * The base prompt never appears in `codex debug prompt-input`: Codex discards
- * `base_instructions` before rendering it. These cases pin where the answer does
- * come from, and - just as important - every case in which the honest answer is
- * "not this text", because a wrong base prompt shown as sent text is worse than
- * none.
- */
 describe("base prompt", () => {
   test("reads the selected model's published base instructions from the catalog", async () => {
     const home = promptHome({
@@ -292,8 +272,6 @@ describe("base prompt", () => {
       reason: "ok",
       representation: "expanded",
     });
-    // Read before the runtime is resolved: an unusable Codex costs the probe its
-    // rendered layers, never this one.
     expect(result.ok).toBe(false);
   });
 
@@ -319,7 +297,6 @@ describe("base prompt", () => {
 
     const result = await probeWithHome(home);
 
-    // Relative to the config file's own directory, and it is the text Codex sends.
     expect(result.base).toMatchObject({
       text: "Replaced base prompt.",
       reason: "ok",
@@ -367,8 +344,6 @@ describe("base prompt", () => {
   });
 
   test("a malformed row later in the catalog stays unavailable instead of throwing", async () => {
-    // `parseCatalogJson` validates only that `models` is an array, so an
-    // unguarded `candidate.slug` on a null row turns this read into a 500.
     const home = promptHome({
       "config.toml": "model = \"gpt-test\"\n",
       "opencodex-catalog.json": catalogJson([null, "gpt-test", ["gpt-test"], { slug: "other" }]),
@@ -380,8 +355,6 @@ describe("base prompt", () => {
   });
 
   test("a config that parses only as far as the model key is not trusted", async () => {
-    // Codex rejects a malformed config outright. Scraping the readable first lines
-    // would display a base prompt this configuration never sends.
     const home = promptHome({
       "config.toml": "model = \"gpt-test\"\nbroken = [\n",
       "opencodex-catalog.json": catalogJson([{ slug: "gpt-test", base_instructions: "Never sent." }]),
@@ -404,8 +377,6 @@ describe("base prompt", () => {
   });
 
   test("an override that exists but is blank is not effective prompt text", async () => {
-    // Codex rejects this config with "model instructions file is empty", so `ok`
-    // here would claim text for a configuration that does not start.
     const home = promptHome({
       "config.toml": "model = \"gpt-test\"\nmodel_instructions_file = \"blank.md\"\n",
       "blank.md": " \n\t",
@@ -446,8 +417,6 @@ describe("base prompt", () => {
     const result = await probeWithHome(promptHome(files));
 
     expect(result.base).toMatchObject({ text: null, reason, bytes: 0, representation: "unavailable" });
-    // The legacy slot has five coarse reasons, so every base failure collapses to
-    // one of them while the distinguishable answer rides on `base`.
     expect(result.layers["base-instructions"]).toMatchObject({ text: null, reason: "unavailable", bytes: 0 });
   });
 
@@ -822,8 +791,6 @@ describe("unmapped layers", () => {
       if (result.ok) {
         expect(result.layers["personality"]).toMatchObject({ text: null, reason: "unmapped", bytes: 0 });
         expect(result.layers["tools"]).toMatchObject({ text: null, reason: "unmapped", bytes: 0 });
-        // The base prompt keeps its own contract: readable text stays "ok" and an
-        // unexpanded template stays "not-exposed" - never "unmapped".
         expect(result.layers["base-instructions"]).toMatchObject({ text: "Base prompt body.", reason: "ok" });
       }
     } finally {
@@ -894,7 +861,6 @@ describe("runtime resolution and failure classification", () => {
 
     expect(result.ok).toBe(false);
     expect(result.failure?.kind).toBe("command-unsupported");
-    // stderr classifies the failure; it must never be served back in detail.
     expect(result.failure?.detail).not.toContain(marker);
     expect(result.failure?.detail).not.toContain("unrecognized subcommand");
   });

@@ -19,7 +19,7 @@ export const RESTART_WITHHELD_MARKER = "ocx-fanout:restart-withheld:codex-busy";
  * restart flags. restartWithheld is present only when a synced restarting pinned sync printed
  * RESTART_WITHHELD_MARKER. Callers building ocx.sync.fanout/1 output must drop both.
  */
-export type ChildVerdict = { state: "synced" | "skipped" | "failed"; reason: string | null; executable?: "ocx-child"; restartWithheld?: true };
+type ChildVerdict = { state: "synced" | "skipped" | "failed"; reason: string | null; executable?: "ocx-child"; restartWithheld?: true };
 const failure = (reason: string): ChildVerdict => ({ state: "failed", reason });
 const skipped = (reason: string): ChildVerdict => ({ state: "skipped", reason });
 const minimum = parseStrictSemver("2.93.0")!;

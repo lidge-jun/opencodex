@@ -1,4 +1,3 @@
-/** Regression tests for Issue #10175 Gaps 1 & 2 in src/usage/ledger-outgoing.ts. */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
 import * as nodeFs from "node:fs";
 import { tmpdir } from "node:os";
@@ -103,7 +102,6 @@ describe("issue #10175 gap 1: never blindly append a bare line feed on top of an
     try {
       expect(() => moveRows(fd, 0, oldText.length, ledger, 0, false)).toThrow();
       onWrite = null;
-      // The fresh foreign row must NOT have had a bare LF injected into it.
       expect(real.readFileSync(ledger, "utf8").endsWith("\n" + foreign.slice(0, 12))).toBe(true);
       real.appendFileSync(ledger, foreign.slice(12) + "\n");
       // Retry resumes from offset 0: late-1 arrived, late-2 was glued and is written cleanly once.

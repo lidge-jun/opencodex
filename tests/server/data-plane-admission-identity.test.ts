@@ -337,7 +337,6 @@ test("a secret rotated away after the handshake takes no new turn; the replaceme
   expect(rotated()).toContain("response.completed");
 });
 
-/** An attached live sideband relay admitted by `admission`, recording what reached each side. */
 function liveSideband(handler: ReturnType<typeof createWebsocketHandler>, admission: DataPlaneAdmission) {
   const relayed: unknown[] = [];
   const closes: Array<[number, string]> = [];
@@ -540,8 +539,6 @@ describe("resolveDataPlaneAdmissionSecret", () => {
 
   test("resolves the SECOND key to its own id, not the first", () => {
     const config = remoteConfig();
-    // The whole point of the refactor: the id must be the matched entry's, not
-    // whichever entry happens to be first.
     expect(resolveDataPlaneAdmissionSecret("ocx_data_secondsecret", config)).toEqual({
       kind: "configured",
       keyId: "second-key",
@@ -649,7 +646,6 @@ describe("no admission decision changed", () => {
   test("the never-forward-upstream guard still recognizes a configured key", () => {
     const config = remoteConfig();
     expect(isProxyAdmissionSecret("ocx_data_firstsecret", config)).toBe(true);
-    // Legacy 40-hex shape and the other proxy prefixes are unaffected.
     expect(isProxyAdmissionSecret(`ocx_${"a".repeat(40)}`, config)).toBe(true);
     expect(isProxyAdmissionSecret("sk-some-upstream-key", config)).toBe(false);
   });
@@ -748,7 +744,6 @@ describe("loopback binds", () => {
     const previous = process.env.CODEX_HOME;
     process.env.CODEX_HOME = join(home, "not-a-directory-here");
     try {
-      // An unreadable CODEX_HOME is a refusal, never an exception: this runs during model turns.
       expect(contextRelayActivated()).toBe(false);
     } finally {
       if (previous === undefined) delete process.env.CODEX_HOME;
@@ -846,10 +841,6 @@ describe("the Responses WebSocket handshake", () => {
     expect(payload.sessionLaneId).toBe("lane");
   });
 
-  // The phase-2 guard that asserted no telemetry symbols existed yet has served
-  // its purpose and is gone: phase 3 is what adds them, and a guard that must be
-  // deleted by the next commit is a scheduling note, not a test. What survives is
-  // the payload assertion above, which stays true regardless of who consumes it.
 });
 
 

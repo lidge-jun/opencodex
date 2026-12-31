@@ -40,7 +40,7 @@ class LinkListenerPortMismatchError extends Error {
   }
 }
 
-export interface LinkListenerStartContext<T> {
+interface LinkListenerStartContext<T> {
   dispatch: (req: Request, server: Server<T>) => Promise<Response>;
   maxRequestBodySize: number;
   keyFingerprints?: (apiKeyId: string) => readonly string[];
@@ -113,7 +113,6 @@ export interface LinkListenerLifecycle<T> {
   linkHolds(linkId: string): LinkHoldsSummary | null;
   /** The operator's clear of one link's activity holds (D8); never called automatically. */
   clearLinkHolds(linkId: string): ClearHoldsResult;
-  /** Resolves once relayed requests already seen have been checked against activity holds. */
   activityHoldsSettled(): Promise<void>;
   /** Body bytes each link carried since this lifecycle started (#3023); zeros before any traffic. */
   linkTraffic(linkId: string): LinkTrafficCounters;
@@ -248,9 +247,6 @@ export function createLinkListenerLifecycle<T>(deps: LinkListenerDeps = {}): Lin
     captureRouteDefaults();
     const requestedPort = store.listenerPort ?? 0;
     const linkWebsocket = startContext.responsesWebsocket;
-    // The resolved inbound limit (index.ts resolves maxInboundBodyBytes), fixed at bind like the public listener's. The
-    // handler re-resolves the live config per request, so after a live raise without a restart a coded body between the
-    // two limits is accepted but releases no hold until the next bind: the safe direction (the link stays in flight).
     const inboundLimit = startContext.maxRequestBodySize;
     const sessions = createLinkRelaySessions({ peers, acpQuotas, activity, traffic, homeFeatures: () => startContext?.homeFeatures?.() ?? buildPeerFeatures(), connectionGeneration: linkId => startContext?.connectionGeneration?.(linkId),
       catalogServed: served => { for (const listener of catalogServedListeners) listener(served); }, fingerprints: fingerprintsFor,
@@ -263,11 +259,9 @@ export function createLinkListenerLifecycle<T>(deps: LinkListenerDeps = {}): Lin
           const threadId = header || (metadata && typeof metadata.thread_id === "string" ? metadata.thread_id : "");
           try { return threadId ? holds.threadHash(threadId) : null; } catch { return null; }
         };
-        // Every relayed turn reads its upstream only as its client drains (#8601, owner decision 2026-11-16), so a stalled
-        // Child reader holds about one upstream chunk on this Home whether or not the link WebSocket feature is on. Running
-        // marks, and while the feature is on the request-log fields of design 9.1, ride the same observer: the pipeline
-        // reports this request's expanded input and its terminal (src/server/link-turn.ts), through a token header it
-        // removes before anything is forwarded. With the feature off and no marks the observer only asks for paced reads.
+        // Every relayed turn reads its upstream only as its client drains (#8601, owner decision
+        // 2026-11-16), so a stalled Child reader holds about one upstream chunk on this Home whether
+        // or not the link WebSocket feature is on.
         let token: string | null = null;
         const logging = websocketEnabled();
         const tracksMarks = logging || holds.hasMarks(linkId);

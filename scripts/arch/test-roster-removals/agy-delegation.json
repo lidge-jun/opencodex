@@ -1,0 +1,63 @@
+{
+  "removals": [
+    {
+      "name": "OCX_AGY_ACP_DELEGATION startup override > every admitted Antigravity request runs by default and Vibe has an independent opt-out",
+      "reason": "Vibe checks remain and AGY automatic compaction is refused.",
+      "replacedBy": "OCX_AGY_ACP_DELEGATION startup override > automatic compaction and disabled managed subagents stay refused regardless of the raw adapter setting"
+    },
+    {
+      "name": "OCX_AGY_ACP_DELEGATION startup override > the process override never drops saved selectors",
+      "reason": "The managed configuration test compares selectors with the process override on and off.",
+      "replacedBy": "OCX_AGY_ACP_DELEGATION startup override > config selector rules are identical in both modes: decisionModel and unattended selectors stay rejected while AGY combo and subagent targets are allowed"
+    },
+    {
+      "name": "OCX_AGY_ACP_DELEGATION startup override > the saved opt-out rejects and repairs combos and automation selectors",
+      "reason": "The raw adapter opt-out does not disable managed task delegation. The managed routing load tests cover selector repair."
+    },
+    {
+      "name": "antigravity-acp configuration > built-in aliases are refused and repaired only when they select an ACP row",
+      "reason": "Alias repair now tests unattended memory.",
+      "replacedBy": "antigravity-acp configuration > built-in aliases are refused and repaired only when they select an ACP row for unattended memory"
+    },
+    {
+      "name": "antigravity-acp configuration > load repairs only active ACP subagent defaults and auto compaction triggers",
+      "reason": "Enabled task delegation preserves managed subagent defaults.",
+      "replacedBy": "antigravity-acp configuration > load preserves ACP subagent defaults and repairs auto compaction triggers"
+    },
+    {
+      "name": "antigravity-acp configuration > never a combo target, disabled members included",
+      "reason": "AGY Combo targets dispatch through managed delegation.",
+      "replacedBy": "antigravity-acp configuration > allowed as a combo target (delegated via official agy acp --sandbox, never raw proxy)"
+    },
+    {
+      "name": "antigravity-acp configuration > never a subagent fallback, through a prefix, a provider alias, a model alias, a combo or the default provider",
+      "reason": "An operator can enable managed subagent fallback.",
+      "replacedBy": "antigravity-acp configuration > allows ACP in subagent fallback through a prefix, alias, or combo while keeping default-provider resolution intact"
+    },
+    {
+      "name": "antigravity-acp configuration > refuses active ACP subagent defaults and auto compaction while allowing manual use",
+      "reason": "Managed defaults require a separate opt-in.",
+      "replacedBy": "antigravity-acp configuration > requires opt-in for ACP managed subagent defaults while refusing auto compaction and allowing manual compaction"
+    },
+    {
+      "name": "antigravity-acp without the opt-out > combos and automatic selectors may name the provider and survive a load (%s)",
+      "count": 2,
+      "reason": "Load preserves supported managed selectors and repairs unsupported automation.",
+      "replacedBy": "antigravity-acp managed routing with unrestricted raw ACP > only supported managed selectors survive a load (%s)"
+    },
+    {
+      "name": "antigravity-acp without the opt-out > provider field rules hold without the opt-out, and the opt-out must be a boolean",
+      "reason": "Same provider field test in the managed routing group.",
+      "replacedBy": "antigravity-acp managed routing with unrestricted raw ACP > provider field rules hold without the opt-out, and the opt-out must be a boolean"
+    },
+    {
+      "name": "antigravity-acp without the opt-out > restricting one ACP row leaves another open row usable",
+      "reason": "Managed subagent authorization is independent of the raw row.",
+      "replacedBy": "antigravity-acp managed routing with unrestricted raw ACP > a raw ACP row setting cannot authorize managed subagent routing"
+    },
+    {
+      "name": "default policy > %s runs unless the operator opted out",
+      "reason": "The automatic compaction case has dedicated unconditional refusal assertions. The other eight rows still run."
+    }
+  ]
+}

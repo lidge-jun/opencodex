@@ -21,9 +21,7 @@ export interface WindowsInstallationFileRequest {
   readonly path: string;
   readonly maxBytes: number;
   readonly hashOnly?: boolean;
-  /** Validate and hold the path without reading its contents. */
   readonly metadataOnly?: boolean;
-  /** Read at most maxBytes from the start instead of refusing an oversized file. */
   readonly prefixOnly?: boolean;
   /** Same held stream, domain-separated archive/readback comparison. Default remains raw SHA-256. */
   readonly installationDigest?: boolean;
@@ -32,7 +30,7 @@ export interface WindowsInstallationFileRequest {
   /** Refuse aliases unless the held object's normalized DOS name matches the input. */
   readonly requireCanonicalPath?: boolean;
 }
-export interface WindowsInstallationFileIdentity {
+interface WindowsInstallationFileIdentity {
   readonly volumeSerial: string;
   readonly fileId: string;
   readonly size: number;
@@ -48,11 +46,6 @@ export type WindowsInstallationFilesResult =
     | "size-limit" | "read-failed" | "identity-changed" | "inspection-failed" };
 
 type Refusal = Extract<WindowsInstallationFilesResult, { kind: "refused" }>["reason"];
-/**
- * Only these two NTSTATUS values prove that a candidate or its ancestor is absent.
- * STATUS_SHARING_VIOLATION is named apart: another opener holds write or delete access right now
- * (a writer, or a rename into a shared ancestor), which says nothing about identity or layout.
- */
 export function ntCreateFileRefusal(status: number): Refusal {
   switch (status >>> 0) {
     case 0xc0000034: // STATUS_OBJECT_NAME_NOT_FOUND
@@ -65,7 +58,6 @@ export function ntCreateFileRefusal(status: number): Refusal {
   }
 }
 
-/** One observation and whether it reached the caller's finalize callback. */
 export interface WindowsInstallationFilesAttempt {
   readonly result: WindowsInstallationFilesResult;
   readonly finalizeStarted: boolean;
@@ -94,8 +86,6 @@ class InspectionRefusal extends Error {
   constructor(readonly reason: Refusal) { super(reason); }
 }
 const MIB = 1024 * 1024;
-// One native backing, the unchanged production Node bound, and at most twelve
-// bounded text requests. This is an I/O ceiling; hash-only buffers stay empty.
 const MAX_REQUEST_BYTES = MAX_NATIVE_BACKING_BYTES + (128 + 12) * MIB;
 const REPARSE = 0x400;
 const DIRECTORY = 0x10;
@@ -111,7 +101,6 @@ export function setWindowsInstallationFilesOpenedForTests(callback?: () => void)
   openedForTests = callback;
 }
 let readForTests: ((path: string, bytesRead: number) => void) | undefined;
-/** Runs once per request with its streamed content bytes (0 for metadata-only), for read accounting. */
 export function setWindowsInstallationFilesReadForTests(callback?: (path: string, bytesRead: number) => void): void {
   readForTests = callback;
 }
@@ -136,6 +125,8 @@ function components(path: string): { drive: string; names: string[] } | null {
 export async function inspectWindowsInstallationFiles(
   requests: readonly WindowsInstallationFileRequest[],
   finalize?: (files: Extract<WindowsInstallationFilesResult, { kind: "observed" }>["files"]) => boolean | Promise<boolean>,
+  // Internal borrow from the installation authority. Its lock denies a second absolute traversal.
+  staging?: { path: string; handle: bigint },
 ): Promise<WindowsInstallationFilesResult> {
   if (!Array.isArray(requests) || requests.length === 0 || requests.length > 12) {
     return { kind: "refused", reason: "invalid-request" };
@@ -164,7 +155,7 @@ export async function inspectWindowsInstallationFiles(
   // Loading FFI is itself opt-in; importing this module performs no Windows inspection.
   let ffi: typeof import("bun:ffi");
   try { ffi = await import("bun:ffi"); } catch { return { kind: "refused", reason: "native-api-unavailable" }; }
-  return retryWindowsSharingViolations(() => inspectOnce(ffi, requests, parsed as NonNullable<(typeof parsed)[number]>[], finalize));
+  return retryWindowsSharingViolations(() => inspectOnce(ffi, requests, parsed as NonNullable<(typeof parsed)[number]>[], finalize, staging));
 }
 
 // OBJECT_ATTRIBUTES holds raw addresses of the name and its UNICODE_STRING, which keep no buffer alive.
@@ -175,6 +166,7 @@ async function inspectOnce(
   requests: readonly WindowsInstallationFileRequest[],
   parsed: readonly { drive: string; names: string[] }[],
   finalize?: (files: Extract<WindowsInstallationFilesResult, { kind: "observed" }>["files"]) => boolean | Promise<boolean>,
+  staging?: { path: string; handle: bigint },
 ): Promise<WindowsInstallationFilesAttempt> {
   let finalizeStarted = false;
   let kernel: Library<typeof KERNEL_SYMBOLS> | undefined;
@@ -275,9 +267,19 @@ async function inspectOnce(
     };
     const files = requests.map((request, index) => {
       const { drive, names } = parsed[index]!;
-      let parent = root(drive);
-      let key = drive;
-      for (const component of names.slice(0, -1)) {
+      let parent: bigint, key: string, first = 0;
+      if (staging) {
+        const anchor = components(staging.path);
+        if (!anchor || anchor.drive !== drive || names.length <= anchor.names.length
+          || !anchor.names.every((name, i) => names[i] === name)) throw new InspectionRefusal("invalid-request");
+        // This handle belongs to the owner, never to this observation's close set.
+        parent = staging.handle;
+        inspect(parent, true);
+        checkCanonicalPath(parent, staging.path);
+        key = staging.path + "\\";
+        first = anchor.names.length;
+      } else { parent = root(drive); key = drive; }
+      for (const component of names.slice(first, -1)) {
         key += `${component}\\`;
         let handle = directories.get(key);
         if (handle === undefined) {
@@ -288,7 +290,7 @@ async function inspectOnce(
       }
       const handle = relativeOpen(parent, names[names.length - 1]!, Boolean(request.directory));
       const identity = inspect(handle, Boolean(request.directory));
-      if (request.requireCanonicalPath) checkCanonicalPath(handle, request.path);
+      if (staging || request.requireCanonicalPath) checkCanonicalPath(handle, request.path);
       if (!request.metadataOnly && !(request.prefixOnly && !request.hashOnly)
         && identity.size > request.maxBytes) throw new InspectionRefusal("size-limit");
       return { request, handle, identity };
@@ -329,7 +331,7 @@ async function inspectOnce(
       if (!await finalize(observed)) throw new InspectionRefusal("identity-changed");
     }
     for (const file of files) {
-      if (file.request.requireCanonicalPath) checkCanonicalPath(file.handle, file.request.path);
+      if (staging || file.request.requireCanonicalPath) checkCanonicalPath(file.handle, file.request.path);
       if (JSON.stringify(inspect(file.handle, Boolean(file.request.directory))) !== JSON.stringify(file.identity)) {
         throw new InspectionRefusal("identity-changed");
       }

@@ -49,7 +49,6 @@ type SelectionRecord = SelectionRecordBase & ({
   kind: "native" | "unproven";
 });
 
-/** One request's captured identity: caller scope plus its own (and parent) thread. */
 export interface SessionProvenance {
   ownKey: string;
   parentKey?: string;
@@ -188,7 +187,6 @@ function setBounded(key: string, record: SelectionRecord): void {
   }
 }
 
-/** Record this request's own selection. Only writer requests write; a newer capture wins. */
 export function recordSessionSelection(
   provenance: SessionProvenance | undefined, config: OcxConfig, selector: unknown, now = Date.now(),
 ): void {
@@ -225,8 +223,6 @@ export function sessionSelectionFor(
     return { kind: "none" };
   }
   if (record.kind !== "routed") return { kind: record.kind === "native" ? "native" : "none" };
-  // The session was proven routed when this was recorded. Whether that destination still serves
-  // is the caller's decision (proven target, else the configured fallback), not a loss of proof.
   return { kind: "routed", selector: record.selector };
 }
 

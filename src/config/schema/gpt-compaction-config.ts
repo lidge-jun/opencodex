@@ -1,8 +1,4 @@
-/**
- * Pure write-time validator for GPT-only compaction routing rules.
- * Kept separate from `src/config/schema/agy-acp-references.ts` so its import-purity
- * contract and upstream diff stay untouched.
- */
+// Keep provider alias resolution out of the import-pure AGY reference checks.
 import { isAgyAcpProvider } from "./agy-acp-references";
 import { effectiveModelAliases, effectiveProviderAlias } from "../../providers/default-aliases";
 import { resolveProviderSelectorName } from "../../providers/provider-selector";
@@ -95,12 +91,7 @@ function hasExactBareProviderModel(rawConfig: Record<string, unknown>, selector:
       && isRecord(providers[row.provider]) && (providers[row.provider] as Record<string, unknown>).disabled !== true);
 }
 
-/**
- * Validate `compactionRouting.model` when it names a Combo ID (`combo/<id>`, alias, or bare ID).
- * - Automatic compaction combos (`triggers` includes `"auto"`) cannot contain `agy-acp` targets.
- * - Bare Combo IDs (without `combo/` prefix and not matching a public combo alias) must contain
- *   only GPT-family targets.
- */
+/** Automatic compaction excludes AGY targets. Bare combo IDs also require GPT-only targets. */
 export function gptCompactionRoutingConfigError(rawConfig: unknown): string | null {
   if (!isRecord(rawConfig)) return null;
   const compaction = rawConfig.compactionRouting;

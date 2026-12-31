@@ -13,10 +13,8 @@ export interface AntigravityEffortFamilyRow {
 const FAMILY_EFFORTS = ["low", "medium", "high"] as const;
 
 /**
- * The exact wire ids of a complete discovered family: low/medium/high, plus the optional xhigh
- * tier when discovery mapped it (Gemini 4 Hydrogen). Selection projection, public collapse and
- * disabled-tier inheritance all read this list, so an xhigh-only selection or disable carries
- * over to the collapsed base exactly as a low/medium/high one does.
+ * The exact wire ids of a complete discovered family: low/medium/high, plus the optional xhigh tier
+ * when discovery mapped it (Gemini 4 Hydrogen).
  */
 export function antigravityEffortFamilyIds(row: AntigravityEffortFamilyRow): string[] | undefined {
   if (row.custom || row.catalogKind === "custom-model-v1" || !row.antigravityEffortWireModelIds) return undefined;

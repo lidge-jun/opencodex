@@ -23,7 +23,7 @@ import {
 } from "../../src/server/request-log";
 import { rememberPausedTurn } from "../../src/lib/client-error-body";
 import { executeComboResponses } from "../../src/server/responses/core-combo";
-import { publishComboChildTerminalLog } from "../../src/server/responses/core-combo-failure";
+import { publishComboChildTerminalLog } from "../../src/server/responses/combo-failure-log";
 import type { ResponsesTerminalStatus } from "../../src/server/responses/core-options";
 import { createTranslatorBudget } from "../../src/lib/translator-budget";
 import type { OcxConfig } from "../../src/types";

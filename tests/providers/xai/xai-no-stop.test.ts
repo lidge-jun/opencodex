@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createOpenAIChatAdapter, buildOpenAIChatPassthroughRequest } from "../../../src/adapters/openai-chat";
-import { createResponsesPassthroughAdapter } from "../../../src/adapters/openai-responses";
+import { createResponsesPassthroughAdapter } from "../../../src/adapters/openai-responses/passthrough";
 import { PROVIDER_REGISTRY } from "../../../src/providers/registry";
 import { routedProviderConfig } from "../../../src/router";
 import type { OcxParsedRequest, OcxProviderConfig } from "../../../src/types";
@@ -44,8 +44,6 @@ describe("xAI noStopModels", () => {
     expect(xai?.noStopModels).not.toContain("grok-composer-2.5-fast");
   });
 
-  // Live 2026-09-23: `ocx-claude-xai--grok-4.7` + stop_sequences -> 400 "Model grok-4.7 does not
-  // support parameter stop." — the same auto-mode classifier break, one release later.
   test("seed covers grok-4.7", () => {
     const xai = PROVIDER_REGISTRY.find(provider => provider.id === "xai");
     expect(xai?.noStopModels).toContain("grok-4.7");

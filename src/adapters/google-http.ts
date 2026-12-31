@@ -45,7 +45,7 @@ function googleRetryAfterDelayMs(headers: Headers): number | undefined {
   return dateMs === undefined ? undefined : Math.max(0, dateMs - now);
 }
 
-export interface GoogleRetryOptions {
+interface GoogleRetryOptions {
   /** Repair-and-replay structurally invalid 400 bodies (Vertex/Antigravity behavior). */
   repairInvalid400?: boolean;
   toolSchemaProfile?: GoogleToolSchemaProfile;
@@ -85,9 +85,8 @@ async function normalizeFinalGoogleError(label: string, res: Response, request: 
 /**
  * Fetch a Google-family upstream with Kiro-style hardening: per-attempt timeout
  * (`AbortSignal.any([parent, timeout])`), bounded retry on transient status / network errors,
- * `Retry-After` honoring, jittered exponential backoff, and (unless raw mode is used) a
- * classified + redacted final error body. `label` is the provider-facing prefix used in error
- * messages.
+ * `Retry-After` honoring, jittered exponential backoff, and (unless raw mode is used) a classified +
+ * redacted final error body.
  */
 export async function fetchGoogleWithRetry(
   label: string,
@@ -213,10 +212,7 @@ export async function fetchGoogleWithRetry(
         res = replaceGoogleRetryAfter(res);
       }
       if (lastAttempt) return finalGoogleAnswer(label, res, activeRequest, ctx);
-      // Retry-After names the earliest send Google will serve (#7802). The local maximum bounds
-      // only our own backoff; it must not shorten the provider's instruction into a send it
-      // already said it would refuse. An instruction past the shared wait deadline ends with
-      // this upstream answer, Retry-After intact, exactly as fetchWithTransientRetry does.
+      // Retry-After names the earliest send Google will serve.
       const delayMs = retryBackoffDelayMs(attempt, {
         baseDelayMs: GOOGLE_RETRY_BASE_MS,
         maxDelayMs: GOOGLE_RETRY_MAX_MS,
@@ -233,10 +229,8 @@ export async function fetchGoogleWithRetry(
       if (ctx.abortSignal?.aborted) throw err;
       if (err instanceof SendBudgetExhaustedError) {
         if (pendingResponse) {
-          // The ladder had already classified this response as retryable and was about to send
-          // again; the budget refused. Returning the original response is right — it is a real
-          // upstream answer — but it used to leave the log indistinguishable from a request
-          // where no retry was ever eligible (#5044).
+          // The ladder had already classified this response as retryable and was about to send again; the
+          // budget refused.
           ctx.onRecoveryWithheld?.({ reason: "retry-send-budget" });
           const retained = pendingResponse;
           pendingResponse = undefined; // Transfer ownership to the caller/normalizer.
@@ -274,16 +268,7 @@ function replaceGoogleRetryAfter(res: Response, seconds?: string): Response {
   return inheritAccountAutoPauseResponse(res, new Response(res.body, { status: res.status, statusText: res.statusText, headers }));
 }
 
-/**
- * AI Studio direct (`generativelanguage.googleapis.com`) retry wrapper.
- *
- * Direct requests keep the default server error surface — the raw `Provider error <status>:
- * <body>` text the shared Responses path formats — and keep single-shot 400 semantics (no
- * request-shape compatibility replay). The wrapper exists for the failure mode observed in
- * production: AI Studio's transient `503 UNAVAILABLE` "model is currently experiencing high
- * demand" spikes, plus plain rate-limit 429s, both of which previously failed immediately
- * because the default server fetch path only retries connection resets.
- */
+/** AI Studio direct (`generativelanguage.googleapis.com`) retry wrapper. */
 export function fetchDirectGeminiWithRetry(
   request: AdapterRequest,
   ctx: AdapterFetchContext = {},

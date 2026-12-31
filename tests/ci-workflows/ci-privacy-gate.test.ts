@@ -46,21 +46,32 @@ const AGGREGATE_CHILD_DEADLINE_MS = 5_000;
 
 setDefaultTimeout(AGGREGATE_CHILD_DEADLINE_MS + 5_000);
 
+import { planStaticChecks } from "../../scripts/ci/run-static-checks";
+
 const scanners = Object.entries(jobs)
-  .filter(([, job]) => (job.steps ?? []).some(step => step.run?.includes("bun run privacy:scan")))
+  .filter(([, job]) => (job.steps ?? []).some(step =>
+    step.run?.includes("bun run privacy:scan") || step.run?.includes("scripts/ci/run-static-checks.ts"),
+  ))
   .map(([name]) => name)
   .sort();
 
 /** Evaluate a job's checked-in if: condition; these use only ==, !=, && and ||. */
 function selected(job: string, event: string, ci: string): boolean {
-  const step = jobs[job]!.steps!.find(candidate => candidate.run?.includes("bun run privacy:scan"))!;
-  return [jobs[job]!.if, step.if].every(condition => condition === undefined || Boolean(
+  const step = jobs[job]!.steps!.find(candidate =>
+    candidate.run?.includes("bun run privacy:scan") || candidate.run?.includes("scripts/ci/run-static-checks.ts"),
+  )!;
+  const stepRuns = [jobs[job]!.if, step.if].every(condition => condition === undefined || Boolean(
     new Function("github", "needs", "steps", "cancelled", `return (${condition.replace(/^\$\{\{|\}\}$/g, "")});`)(
       { event_name: event, event: { inputs: { lane: "" } } },
-      { changes: { outputs: { ci } } },
+      { changes: { outputs: { ci, run_static: "true" } } },
       { install: { outcome: "success" } },
       () => false,
     )));
+  if (!stepRuns) return false;
+  if (step.run?.includes("scripts/ci/run-static-checks.ts")) {
+    return planStaticChecks({ eventName: event, ciScope: ci === "true", guiChanged: false }).some(s => s.cmd.join(" ") === "bun run privacy:scan");
+  }
+  return true;
 }
 
 describe("the privacy scan selection", () => {

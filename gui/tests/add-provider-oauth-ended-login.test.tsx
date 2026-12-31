@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, useEffect, useRef } from "react";
 import type { Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
-import { useT } from "../src/i18n/shared";
+import { useT } from "../src/i18n/translation-context";
 import { en } from "../src/i18n/en";
 import { OAUTH_LOGIN_POLL_INTERVAL_MS, useAddProviderOAuth } from "../src/components/use-add-provider-oauth";
 import { BROWSER_LOGIN_POLL_ATTEMPTS } from "../src/oauth-login-budget";
@@ -18,11 +19,9 @@ import AddProviderModal from "../src/components/AddProviderModal";
  */
 
 const AUTH_URL = "https://windsurf.test/signin?state=one";
-const globals = ["document", "window", "navigator", "localStorage", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness;
 let win: Window;
 let root: Root | null = null;
-let originalFetch: typeof globalThis.fetch;
 let timeoutSpy: ReturnType<typeof spyOn> | undefined;
 let statusPolls = 0;
 let holdStatus = false;
@@ -61,17 +60,8 @@ function Harness({ targetKey }: { targetKey?: string }) {
 }
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map((k) => [k, Reflect.get(globalThis, k)])) as typeof previous;
-  originalFetch = globalThis.fetch;
-  win = new Window({ url: "http://localhost/" });
-  Object.defineProperty(win.navigator, "language", { configurable: true, value: "en-US" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: win.document },
-    window: { configurable: true, value: win },
-    navigator: { configurable: true, value: win.navigator },
-    localStorage: { configurable: true, value: win.localStorage },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  dom = installDom({ navigatorLanguage: "en-US", saveGlobals: ["fetch"] });
+  win = dom.window;
   statusPolls = 0;
   holdStatus = false;
   heldStatus = [];
@@ -82,7 +72,6 @@ beforeEach(() => {
   ui.manualCodeMsg = "";
   ui.manualCodeOk = true;
   Object.assign(surface, { busy: false, url: "", msg: "" });
-  // The poll interval elapses at once, so a spent budget is reached without waiting minutes.
   const realSetTimeout = globalThis.setTimeout;
   timeoutSpy = spyOn(globalThis, "setTimeout").mockImplementation(((callback: (...args: unknown[]) => void, delay?: number, ...args: unknown[]) => {
     if (delay === OAUTH_LOGIN_POLL_INTERVAL_MS) {
@@ -91,49 +80,47 @@ beforeEach(() => {
     }
     return realSetTimeout(callback, delay, ...args);
   }) as typeof setTimeout);
-  Object.defineProperty(globalThis, "fetch", {
-    configurable: true,
-    value: async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), "http://localhost");
-      const method = init?.method ?? "GET";
-      if (url.pathname === "/api/oauth/login" && method === "POST") {
-        if (holdNextLogin) {
-          holdNextLogin = false;
-          await new Promise<void>((resolve) => { heldLogins.push(resolve); });
+  dom.setFetch((async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(String(input), "http://localhost");
+        const method = init?.method ?? "GET";
+        if (url.pathname === "/api/oauth/login" && method === "POST") {
+          if (holdNextLogin) {
+            holdNextLogin = false;
+            await new Promise<void>((resolve) => { heldLogins.push(resolve); });
+          }
+          return Response.json({ url: AUTH_URL });
         }
-        return Response.json({ url: AUTH_URL });
-      }
-      if (url.pathname === "/api/oauth/login/cancel" && method === "POST") {
-        cancelled.push(String((JSON.parse(String(init?.body ?? "{}")) as { provider?: string }).provider));
-        return Response.json({ ok: true, cancelled: true });
-      }
-      if (url.pathname === "/api/oauth/login/code" && method === "POST") {
-        codePosts.push(JSON.parse(String(init?.body ?? "{}")) as { provider?: string; input?: string });
-        return Response.json({ ok: true });
-      }
-      if (url.pathname === "/api/oauth/status") {
-        statusPolls++;
-        if (holdStatus) await new Promise<void>((resolve) => { heldStatus.push(resolve); });
-        return Response.json({ loggedIn: false });
-      }
-      return Response.json({});
-    },
-  });
+        if (url.pathname === "/api/oauth/login/cancel" && method === "POST") {
+          cancelled.push(String((JSON.parse(String(init?.body ?? "{}")) as { provider?: string }).provider));
+          return Response.json({ ok: true, cancelled: true });
+        }
+        if (url.pathname === "/api/oauth/login/code" && method === "POST") {
+          codePosts.push(JSON.parse(String(init?.body ?? "{}")) as { provider?: string; input?: string });
+          return Response.json({ ok: true });
+        }
+        if (url.pathname === "/api/oauth/status") {
+          statusPolls++;
+          if (holdStatus) await new Promise<void>((resolve) => { heldStatus.push(resolve); });
+          return Response.json({ loggedIn: false });
+        }
+        return Response.json({});
+      }) as typeof fetch);
 });
 
 afterEach(async () => {
   holdStatus = false;
-  for (const release of heldStatus.splice(0)) release();
-  for (const release of heldLogins.splice(0)) release();
-  if (root) {
-    const current = root;
-    await act(async () => { current.unmount(); });
+  try {
+    for (const release of heldStatus.splice(0)) release();
+    for (const release of heldLogins.splice(0)) release();
+    await dom.unmount(root);
+  } finally {
     root = null;
+    try {
+      timeoutSpy?.mockRestore();
+    } finally {
+      await dom.teardown();
+    }
   }
-  timeoutSpy?.mockRestore();
-  for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, value: previous[key] });
-  Object.defineProperty(globalThis, "fetch", { configurable: true, value: originalFetch });
-  await win.happyDOM?.close?.();
 });
 
 async function render(targetKey?: string) {
@@ -173,7 +160,6 @@ test("an old target's late completion leaves the replacement login on the new ta
   expect(surface).toEqual({ busy: true, url: AUTH_URL, msg: en["modal.waitingLogin"] });
 });
 
-
 test("a login whose target moved under the same key resets the surface instead of leaving a dead paste box", async () => {
   holdStatus = true;
   await render("hub-a");
@@ -189,7 +175,6 @@ test("a login whose target moved under the same key resets the surface instead o
   expect(ui).toEqual({ manualCodeMsg: en["prov.targetChanged"], manualCodeOk: false });
   expect(codePosts).toEqual([]);
 });
-
 
 test("a code typed for one Accounts login is cleared before another login or target can take it", async () => {
   const owner = captureApiTarget("shared", "");
@@ -223,7 +208,6 @@ test("a code typed for one Accounts login is cleared before another login or tar
   expect(field().value).toBe("");
   expect(codePosts).toEqual([]);
 });
-
 
 async function renderCatalog(owner: { active: (provider: string) => ApiTargetCapture | undefined; ended: (provider: string) => ApiTargetCapture | undefined }) {
   configureApiTargets(standaloneApiTargets(""));
@@ -272,7 +256,6 @@ test("an Accounts-row login that ended reports an ended login and posts nothing"
   expect(codePosts).toEqual([]);
   expect(win.document.body.textContent).toContain(en["prov.loginExpired"]);
 });
-
 
 test("a cancelled login reports an ended login and posts nothing", async () => {
   holdStatus = true;

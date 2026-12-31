@@ -1,16 +1,9 @@
-/**
- * Use counts for named profile directories.
- *
- * A turn or probe resolves a profile, does asynchronous work, and only then hands the directory to
- * a child process. Without a lease, a removal in between lets that child start on a deleted path, or
- * on the directory of a new profile with the same name. A lease keeps the directory in place until
- * its holder is done, and a directory being created or removed grants no new leases.
- */
+/** Use counts for named profile directories. */
 import type { ChildProcess } from "node:child_process";
 import { isClaudeProfileCurrent, type ClaudeProfileInstance } from "./profile-identity";
 
 /** How long a removal waits for running turns, probes and CLI processes before it gives up. */
-export const PROFILE_RETIRE_TIMEOUT_MS = 10_000;
+const PROFILE_RETIRE_TIMEOUT_MS = 10_000;
 
 export class ClaudeProfileInUseError extends Error {
   constructor(name: string) {
@@ -37,10 +30,7 @@ function releaseLease(dir: string): void {
   for (const wake of waiters ?? []) wake();
 }
 
-/**
- * Hold a profile's directory for the duration of a turn or probe. Returns undefined when the
- * directory is being created or removed, or is no longer the one the profile was resolved from.
- */
+/** Hold a profile's directory for the duration of a turn or probe. */
 export function acquireClaudeProfileLease(profile: ClaudeProfileInstance): Disposable | undefined {
   if (profile.isDefault) return { [Symbol.dispose]() {} };
   const dir = profile.configDir;
@@ -56,10 +46,7 @@ export function acquireClaudeProfileLease(profile: ClaudeProfileInstance): Dispo
   };
 }
 
-/**
- * Record a CLI process started for this profile until it exits. A turn can end while its killed
- * process is still closing, and a kept session outlives its turn, so a lease does not cover either.
- */
+/** Record a CLI process started for this profile until it exits. */
 export function trackClaudeProfileProcess(
   profile: ClaudeProfileInstance,
   child: Pick<ChildProcess, "once" | "pid">,
@@ -104,9 +91,8 @@ function drained(dir: string): Promise<void> {
 }
 
 /**
- * Block a profile directory, wait for its leases and then its processes to end, and run
- * `remove` while it is still blocked. Throws {@link ClaudeProfileInUseError} on timeout, before
- * `remove` has touched anything.
+ * Block a profile directory, wait for its leases and then its processes to end, and run `remove`
+ * while it is still blocked.
  */
 export async function retireClaudeProfileDirectory(
   name: string,

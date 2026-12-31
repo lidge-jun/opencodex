@@ -1,11 +1,3 @@
-/**
- * Configuration rules for the Antigravity ACP provider (plan 080, R2-1).
- *
- * Pure and structural: this module reads the candidate configuration only. It imports no router,
- * routed-config, key store or runtime selection state, so validating a config never reads a
- * credential and never depends on cooldowns or health. An ACP provider is the canonical
- * `antigravity-acp` row (whatever adapter it was saved with) or any row whose adapter is `agy-acp`.
- */
 import { AGY_ACP_DEFAULT_MODEL, AGY_ACP_SEED_MODELS } from "../../providers/registry/agy-acp-models";
 import { aliasTemplateError, expandAliasTemplate } from "../../providers/alias-template";
 import { codexAccountNamespaceForModel } from "../../codex/account-namespace-match";
@@ -15,7 +7,7 @@ import { effectiveModelAliases } from "../../providers/default-aliases";
 import { COMBO_NAMESPACE, preservesPhysicalComboProvider } from "../../combos/identifiers";
 
 export const AGY_ACP_PROVIDER_ID = "antigravity-acp";
-export const AGY_ACP_ADAPTER = "agy-acp";
+const AGY_ACP_ADAPTER = "agy-acp";
 
 type ProviderLike = {
   disabled?: unknown;
@@ -97,12 +89,42 @@ function staticRoutingIds(name: string, provider: ProviderLike): Set<string> {
   return ids;
 }
 
+function addMatchingProviderCandidates(
+  config: ConfigLike, providers: Array<[string, ProviderLike]>, bases: Set<string>,
+  lowerBases: string[], customModels: ReturnType<typeof customModelEntries>, out: Set<string>,
+): void {
+  for (const [name, provider] of providers) {
+    if (provider.disabled === true) continue;
+    const routingIds = staticRoutingIds(name, provider);
+    const catalogIds = customModels.flatMap(row =>
+      row.provider === name && typeof row.modelId === "string" ? [row.modelId] : []);
+    // Reserve catalog-only ACP IDs conservatively without letting other catalogs hide the default.
+    if (isAgyAcpProvider(name, provider)) for (const id of catalogIds) routingIds.add(id);
+    const known = [...new Set([...routingIds, ...catalogIds])];
+    const manual = isRecord(provider.modelAliases) ? provider.modelAliases : {};
+    const modelAliases = Object.fromEntries(Object.entries(manual)
+      .filter((entry): entry is [string, string] => typeof entry[1] === "string"));
+    const assigned = effectiveModelAliases({ defaultModelAliases: config.defaultModelAliases === true }, {
+      modelAliases, defaultAliases: typeof provider.defaultAliases === "boolean" ? provider.defaultAliases : undefined,
+    }, known);
+    const aliases = new Set([...assigned.values()].map(({ alias }) => alias.toLowerCase()));
+    const template = provider.aliasTemplate;
+    if (typeof template === "string" && !aliasTemplateError(template)) {
+      const providerAlias = typeof provider.alias === "string" ? provider.alias.trim() || undefined : undefined;
+      for (const modelId of known) {
+        if (assigned.has(modelId)) continue;
+        const expanded = expandAliasTemplate(template, providerAlias, modelId);
+        // The structural check reserves potential matches even if the live roster has a collision.
+        if ("alias" in expanded) aliases.add(expanded.alias.toLowerCase());
+      }
+    }
+    if ([...bases].some(base => routingIds.has(base)) || lowerBases.some(base => aliases.has(base))) out.add(name);
+  }
+}
+
 /**
- * Every configured provider a model selector could structurally resolve to. Conservative on
- * purpose: a selector the structure cannot place resolves to the default provider, so an
- * unresolved reference is never treated as safely elsewhere. Model aliases map one native id to
- * one alias inside one provider (they never name another alias), so one lookup level is complete.
- * Provider and model aliases compare case-insensitively, as the router does.
+ * Include the default provider when a bare selector has no match. Provider and model
+ * aliases ignore case, and model aliases map directly to native IDs within one provider.
  */
 export function selectorCandidateProviders(config: ConfigLike, selector: string): Set<string> {
   const out = new Set<string>();
@@ -145,33 +167,7 @@ export function selectorCandidateProviders(config: ConfigLike, selector: string)
   const bases = new Set([raw, raw.replace(EFFORT_SUFFIX, "")]);
   const lowerBases = [...bases].map(base => base.toLowerCase());
   const customModels = customModelEntries(config);
-  for (const [name, provider] of providers) {
-    if (provider.disabled === true) continue;
-    const routingIds = staticRoutingIds(name, provider);
-    const catalogIds = customModels.flatMap(row =>
-      row.provider === name && typeof row.modelId === "string" ? [row.modelId] : []);
-    // Reserve catalog-only ACP IDs conservatively without letting other catalogs hide the default.
-    if (isAgyAcpProvider(name, provider)) for (const id of catalogIds) routingIds.add(id);
-    const known = [...new Set([...routingIds, ...catalogIds])];
-    const manual = isRecord(provider.modelAliases) ? provider.modelAliases : {};
-    const modelAliases = Object.fromEntries(Object.entries(manual)
-      .filter((entry): entry is [string, string] => typeof entry[1] === "string"));
-    const assigned = effectiveModelAliases({ defaultModelAliases: config.defaultModelAliases === true }, {
-      modelAliases, defaultAliases: typeof provider.defaultAliases === "boolean" ? provider.defaultAliases : undefined,
-    }, known);
-    const aliases = new Set([...assigned.values()].map(({ alias }) => alias.toLowerCase()));
-    const template = provider.aliasTemplate;
-    if (typeof template === "string" && !aliasTemplateError(template)) {
-      const providerAlias = typeof provider.alias === "string" ? provider.alias.trim() || undefined : undefined;
-      for (const modelId of known) {
-        if (assigned.has(modelId)) continue;
-        const expanded = expandAliasTemplate(template, providerAlias, modelId);
-        // The structural check reserves potential matches even if the live roster has a collision.
-        if ("alias" in expanded) aliases.add(expanded.alias.toLowerCase());
-      }
-    }
-    if ([...bases].some(base => routingIds.has(base)) || lowerBases.some(base => aliases.has(base))) out.add(name);
-  }
+  addMatchingProviderCandidates(config, providers, bases, lowerBases, customModels, out);
   for (const base of bases) {
     for (const [, combo] of comboNamed(base)) for (const p of comboTargetProviders(combo)) out.add(p);
   }
@@ -262,10 +258,6 @@ export function agyAcpUnattendedTargetIssues(config: ConfigLike): AgyAcpConfigIs
   });
 }
 
-/**
- * Unattended selectors (subagent fallback, managed subagent default, automatic compaction, memory
- * phases, shadow-call target) that could resolve to a local ACP provider; shared with Mistral Vibe (ACP).
- */
 export function localAcpUnattendedTargetIssues(
   config: ConfigLike,
   isProvider: (name: string, provider: unknown) => boolean,

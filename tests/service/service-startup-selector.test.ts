@@ -249,7 +249,6 @@ describe.skipIf(!posix)("a service start on Linux and macOS", () => {
     const secrets = { HTTP_PROXY: "http://u:fixture-secret@127.0.0.1:9", HTTPS_PROXY: "http://u:fixture-secret@127.0.0.1:9", ALL_PROXY: "fixture-secret", OPENCODEX_API_AUTH_TOKEN: "fixture-secret",
       http_proxy: "http://u:fixture-secret@127.0.0.1:9", https_proxy: "http://u:fixture-secret@127.0.0.1:9", all_proxy: "fixture-secret" };
     const result = spawnSync("/bin/sh", ["-c", line], { cwd: fx.base, encoding: "utf8", env: { ...process.env, ...secrets } });
-    // The launch line still has them.
     expect(result.stdout).toBe(secrets.HTTPS_PROXY + "\nfixture-secret\n");
     expect(readFileSync(seen, "utf8")).toContain("OCX_START_ID=");
     expect(readFileSync(seen, "utf8")).not.toContain("fixture-secret");

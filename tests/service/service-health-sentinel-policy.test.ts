@@ -197,7 +197,6 @@ describe("service health sentinel policy (#6671)", () => {
     const one = armedPolicy([from + 3_600_000]);
     feedTimeouts(one, from, 1);
     expect(one.requiredUnhealthyMs()).toBe(2 * T.minUnhealthyMs);
-    // Once the clock passes an entry by a full window, it stops counting.
     expect(recentRecoveryCount([from], from + T.recoveryWindowMs, T.recoveryWindowMs)).toBe(0);
   });
 
@@ -244,7 +243,6 @@ describe("service health sentinel policy (#6671)", () => {
     // Three in the window: never again for this process.
     const capped = armedPolicy([from - 180_000, from - 120_000, from - 60_000]);
     expect(feedTimeouts(capped, from, 60).decision?.action).toBe("stand_down");
-    // History older than the window does not count.
     expect(recentRecoveryCount([from - 2 * T.recoveryWindowMs], from, T.recoveryWindowMs)).toBe(0);
   });
 });

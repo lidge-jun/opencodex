@@ -15,10 +15,10 @@ const COMBO_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
 export const DEFAULT_GPT_QUOTA_EXHAUSTED_PERCENT = 95;
 export const DEFAULT_SESSION_IDLE_TTL_MS = 900_000;
-export const MIN_SESSION_IDLE_TTL_MS = 10_000;
-export const MAX_SESSION_IDLE_TTL_MS = 3_600_000;
-export const MAX_TASK_DELEGATION_COMBOS = 32;
-export const MAX_TARGETS_PER_LIST = 16;
+const MIN_SESSION_IDLE_TTL_MS = 10_000;
+const MAX_SESSION_IDLE_TTL_MS = 3_600_000;
+const MAX_TASK_DELEGATION_COMBOS = 32;
+const MAX_TARGETS_PER_LIST = 16;
 
 const gptTargetSchema = z.object({
   provider: z.string().trim().min(1).max(128).refine(
@@ -40,7 +40,7 @@ const agyTargetSchema = z.object({
   costTier: z.enum(COST_TIER_VALUES).optional(),
 }).strict();
 
-export const taskDelegationComboSchema = z.object({
+const taskDelegationComboSchema = z.object({
   gptTargets: z.array(gptTargetSchema).min(1).max(MAX_TARGETS_PER_LIST),
   agyTargets: z.array(agyTargetSchema).min(1).max(MAX_TARGETS_PER_LIST),
   gptQuotaExhaustedPercent: z.number().int().min(1).max(100).optional(),

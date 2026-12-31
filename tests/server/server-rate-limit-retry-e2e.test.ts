@@ -49,7 +49,6 @@ const okChatCompletion = JSON.stringify({
   usage: { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 },
 });
 
-/** POST a non-streaming `/v1/responses` request to the proxy under test. */
 async function postResponses(serverUrl: string, model: string): Promise<Response> {
   return fetch(new URL("/v1/responses", serverUrl), {
     method: "POST",
@@ -108,7 +107,6 @@ describe("server same-target 429 retry (end-to-end)", () => {
       expect(seenBodies).toHaveLength(3);
       expect(seenBodies[0]).toBe(seenBodies[1]);
       expect(seenBodies[1]).toBe(seenBodies[2]);
-      // Same-target replays reuse the ONE built request: full header set identical too.
       expect(seenHeaders).toHaveLength(3);
       expect(seenHeaders[0]).toEqual(seenHeaders[1]);
       expect(seenHeaders[1]).toEqual(seenHeaders[2]);
@@ -375,8 +373,6 @@ describe("server same-target 429 retry (end-to-end)", () => {
       server = startServer(0);
       const res = await postResponses(server.url, "blsc/DeepSeek-V4-Flash");
       expect(res.status).toBe(429);
-      // attempts(1) on the first key + one failover key = 3 sends; a re-armed budget would
-      // have replayed on the second key too (4+ sends).
       expect(sends).toBe(3);
     } finally {
       try {

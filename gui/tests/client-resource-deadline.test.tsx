@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test as bunTest } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, useState } from "react";
 import type { Root } from "react-dom/client";
 import {
@@ -13,35 +14,20 @@ function test(name: string, fn: () => void | Promise<void>): void {
   bunTest(name, fn, { timeout: 30_000 });
 }
 
-const globals = ["document", "window", "navigator", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previousGlobals: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness;
 let testWindow: Window;
-const mountedRoots: Root[] = [];
 
 beforeEach(() => {
   clearClientResourceStoresForTests();
-  previousGlobals = Object.fromEntries(globals.map((key) => [key, Reflect.get(globalThis, key)])) as typeof previousGlobals;
-  testWindow = new Window({ url: "http://localhost/" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  dom = installDom({ omit: ["localStorage"] });
+  testWindow = dom.window;
 });
 
-afterEach(() => {
-  // Unmount before globals restore: a settle microtask firing after restore would
-  // emit into React with window undefined.
-  for (const root of mountedRoots.splice(0)) {
-    act(() => {
-      root.unmount();
-    });
-  }
-  clearClientResourceStoresForTests();
-  testWindow.close();
-  for (const key of globals) {
-    Object.defineProperty(globalThis, key, { configurable: true, value: previousGlobals[key] });
+afterEach(async () => {
+  try {
+    await dom.teardown();
+  } finally {
+    clearClientResourceStoresForTests();
   }
 });
 
@@ -73,10 +59,9 @@ async function mountResource(opts: {
   }
   let root!: Root;
   await act(async () => {
-    root = createRoot(container);
+    root = dom.trackRoot(createRoot(container));
     root.render(<Subscriber />);
   });
-  mountedRoots.push(root);
   return { probe, root, container };
 }
 test("never-settling fetcher settles failed within the deadline", async () => {
@@ -187,10 +172,9 @@ test("owner abort after the deadline fired settles exactly once, as the timeout"
   }
   let root!: Root;
   await act(async () => {
-    root = createRoot(container);
+    root = dom.trackRoot(createRoot(container));
     root.render(<Harness />);
   });
-  mountedRoots.push(root);
   // Let the first key's deadline fire and settle (error — lastAttemptOk starts false)...
   await waitFor(() => probe.current?.error instanceof Error);
   const failedError = probe.current?.error;

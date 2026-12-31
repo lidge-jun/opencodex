@@ -288,7 +288,6 @@ describe("Ollama generation lifecycle", () => {
   });
 
   test("the workflow root survives the internal hop, so its token ceiling is enforced", async () => {
-    // Each fixture reply reports 4 tokens; a root ceiling of 20 is spent within a few requests.
     const statuses = async (root: string | undefined) => {
       resetWorkflowBudgetsForTest();
       saveConfig({ ...loadConfig(), spend: { root: { maxTokens: 20 } } } as OcxConfig);

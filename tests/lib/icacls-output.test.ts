@@ -39,7 +39,6 @@ test("matches in bounded linear time on alternating non-ASCII and ASCII paths", 
 });
 
 test("enforces non-empty same-line gaps, boundary positions, metacharacters, and repeated prefixes", () => {
-  // Empty path or empty output never matches.
   expect(icaclsNamesPath(NOT_FOUND, "")).toBe(false);
   expect(icaclsNamesPath(found(["C:\\plain.json"]), "")).toBe(false);
   expect(icaclsNamesPath("", "")).toBe(false);
@@ -61,7 +60,6 @@ test("enforces non-empty same-line gaps, boundary positions, metacharacters, and
   expect(icaclsNamesPath("prefix\r\n\\config.json", "\uD64D\uAE38\uB3D9\\config.json")).toBe(false);
   expect(icaclsNamesPath("???\\config.json", "\uD64D\uAE38\uB3D9\\config.json")).toBe(true);
 
-  // Non-ASCII-only path requires at least one non-newline character.
   expect(icaclsNamesPath("", "\uD64D\uAE38\uB3D9")).toBe(false);
   expect(icaclsNamesPath("\r\n", "\uD64D\uAE38\uB3D9")).toBe(false);
   expect(icaclsNamesPath("\r", "\uD64D\uAE38\uB3D9")).toBe(false);

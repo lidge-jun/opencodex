@@ -96,7 +96,6 @@ describe("vertex project auto", () => {
   test("honors an explicit regional location", async () => {
     const req = await createGoogleAdapter(vertex("key-a", { location: "us" }))
       .buildRequest({ ...parsed(), stream: false } as OcxParsedRequest, incoming());
-    // The us multi-region uses its regional-endpoint (rep) host.
     expect(req.url).toBe("https://aiplatform.us.rep.googleapis.com/v1/projects/111111111111/locations/us/publishers/google/models/gemini-4-argon:generateContent");
   });
 

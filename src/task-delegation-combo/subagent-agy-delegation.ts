@@ -1,16 +1,3 @@
-/**
- * Direct Codex subagent-thread (`isThreadSpawnRequest`) delegation to the official
- * Antigravity CLI (`agy acp --sandbox`).
- *
- * Contracts:
- * - Intercepts direct `antigravity-acp/<model>` subagent calls and `subagentModelFallback`
- *   rewrites targeting `agy-acp` BEFORE `prepareResponsesTransport` or `localAcpPreflightResponse`.
- * - Never calls the turn-level raw model proxy (`src/adapters/agy-acp/adapter.ts`).
- * - Refuses disabled task delegation before transport, including when the legacy
- *   ACP adapter opt-in would permit unattended turns.
- * - Fails closed on unreadable encrypted Codex V2 `agent_message` payloads and enforces
- *   all Phase 2 multi-layer workspace/session authorization and safe boundary rules.
- */
 import type { OcxComboDefaultEffort, OcxConfig, OcxParsedRequest } from "../types";
 import type { RouteResult } from "../router";
 import { resolveWireProtocolOverride } from "../server/adapter-resolve";
@@ -31,7 +18,7 @@ import { classifyAgyLaneContinuation } from "./combo-agy-handoff";
 import { lookupComboAgyLane } from "./combo-agy-session-registry";
 import type { AgyDelegationSessionPool } from "./agy-session-pool";
 
-export interface DirectSubagentAgyDelegationParams {
+interface DirectSubagentAgyDelegationParams {
   req: Request;
   config: OcxConfig;
   route: RouteResult;

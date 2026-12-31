@@ -38,7 +38,7 @@ import {
   resolveCodexStateDbPath,
 } from "./paths";
 
-export type NativeResidueSurface =
+type NativeResidueSurface =
   | "config"
   | "profile"
   | "catalog"
@@ -48,7 +48,7 @@ export type NativeResidueSurface =
   | "history"
   | "history-backup";
 
-export type NativeRoutedResidueResult =
+type NativeRoutedResidueResult =
   | { kind: "clean" }
   | { kind: "residue"; surface: NativeResidueSurface; path: string }
   | { kind: "indeterminate"; surface: NativeResidueSurface; path: string; reason: string };
@@ -586,10 +586,6 @@ function classifyHistoryDatabase(path: string, budget: RolloutInspectionBudget):
         return indeterminate("history", resolved.path, "history row has no provider metadata");
       }
     }
-    // A bare opencodex row is not proof that OpenCodex owns a reversible transition: it may
-    // belong to any routed provider and has no native target without the backup manifest.
-    // Keep detecting interrupted metadata on native rows, but let the manifest classifier
-    // below be the authority for provenance-backed routed rows.
     const rollouts = classifyReferencedRollouts(
       "history",
       rows

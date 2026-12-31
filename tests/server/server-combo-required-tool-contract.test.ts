@@ -1,3 +1,4 @@
+import { completedNoCall, completedWithCall, completedWithHostedCall } from "../helpers/combo-tool-responses";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -23,17 +24,6 @@ import { createTestTranslatorBudget } from "../helpers/translator-budget";
 import { deliverPassthroughResponse } from "../../src/server/responses/passthrough-delivery";
 import { encryptedInput } from "../helpers/agent-task-recovery";
 
-/**
- * #7456: a Responses combo child that answers a `tool_choice`-required request with a buffered
- * `status: "completed"` body carrying zero call items is a false success. The combo used to
- * accept any 200 before commit, so the client received `completed` with nothing to execute and
- * its agent loop ended silently — the hop machinery was only reachable from a non-OK response.
- *
- * The scope is exactly the safe half of the issue's acceptance criteria: buffered non-streaming
- * successful children, requests that explicitly require a tool, judged before any commit.
- * The streaming sibling now owns terminal judgment after commitment; its control below pins
- * that the buffered fallback never replays visible text.
- */
 
 let testDir = "";
 let previousHome: string | undefined;
@@ -109,51 +99,6 @@ function comboConfig(providers: OcxConfig["providers"]): OcxConfig {
 }
 
 /** A completed buffered Responses body whose output is only a text message. */
-function completedNoCall(model: string, text: string): Record<string, unknown> {
-  return {
-    id: `resp-${model}`,
-    object: "response",
-    status: "completed",
-    model,
-    output: [{
-      id: "msg_a",
-      type: "message",
-      role: "assistant",
-      status: "completed",
-      content: [{ type: "output_text", text, annotations: [] }],
-    }],
-    usage: { input_tokens: 2, output_tokens: 1, total_tokens: 3 },
-  };
-}
-
-/** A completed buffered Responses body whose only output item is a tool call. */
-function completedWithCall(
-  model: string,
-  name: string,
-  itemType: "function_call" | "custom_tool_call" = "function_call",
-): Record<string, unknown> {
-  return {
-    id: `resp-call-${model}`,
-    object: "response",
-    status: "completed",
-    model,
-    output: [{ id: `call_${model}`, type: itemType, name, call_id: `call_${model}`, arguments: "{}" }],
-    usage: { input_tokens: 2, output_tokens: 1, total_tokens: 3 },
-  };
-}
-
-/** A completed buffered Responses body whose only output item is a hosted-tool call. */
-function completedWithHostedCall(model: string, itemType: string): Record<string, unknown> {
-  return {
-    id: `resp-hosted-${model}`,
-    object: "response",
-    status: "completed",
-    model,
-    output: [{ id: `hs_${model}`, type: itemType, status: "completed" }],
-    usage: { input_tokens: 2, output_tokens: 1, total_tokens: 3 },
-  };
-}
-
 const tools = [{ type: "function", name: "shell", parameters: { type: "object" } }];
 
 function requiredRequest(extra: Record<string, unknown> = {}): Request {
@@ -314,7 +259,6 @@ describe("combo required-tool contract on buffered children (#7456)", () => {
       expect(response.status).toBe(503);
       const { error } = await response.json() as { error: { message: string; combo?: unknown } };
       expect(error.message).toContain("attempted targets cannot preserve mandatory tool_choice");
-      // #7965: the same refusal is machine-readable as an unsupported request.
       expect(error.combo).toEqual({ cause: "unsupported", targets: 1, attempted: 1, causes: { unsupported: 1 } });
       expect(sends).toBe(0);
     });

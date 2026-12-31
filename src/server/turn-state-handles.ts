@@ -1,17 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 
-/**
- * Proxy-owned handles for the Codex turn-state token.
- *
- * Codex reads `x-codex-turn-state` from a response (or the WebSocket upgrade) and sends it back on
- * later requests of the same turn, so the upstream can keep the turn on one backend. The client
- * receives a random handle this proxy generates instead of the upstream bytes. Each handle is bound
- * at issuance to the admitted caller, the selected provider and the outbound account, and maps back
- * to the upstream token here, in process memory, only at the physical send of a request with the
- * same binding. A mismatched, unknown or expired handle is not forwarded. The map is bounded (oldest
- * entries are evicted) and entries expire. Handles, tokens and bindings are never logged.
- */
+/** Proxy-owned handles for the Codex turn-state token. */
 
 export const TURN_STATE_HEADER = "x-codex-turn-state";
 /** Where the provider fetch attaches a send's binding on the RequestInit it hands the WebSocket upstream. */
@@ -29,7 +19,6 @@ const byBoundValue = new Map<string, string>();
 type CallerScope = { caller?: string };
 const callerScope = new AsyncLocalStorage<CallerScope>();
 
-/** Run one request (or one WebSocket frame) with its own caller slot. */
 export function runTurnStateCallerScope<T>(run: () => T): T {
   return callerScope.run({}, run);
 }
@@ -42,10 +31,6 @@ export function noteTurnStateCaller(admission: { kind: string; keyId?: string; c
     : admission.kind === "environment" ? `environment:${admission.contextPrincipalId ?? ""}` : admission.kind;
 }
 
-/**
- * The binding of an outbound send: a digest of the admitted caller, the provider name and the account
- * the send goes out as (the ChatGPT account id, or the outbound credential when there is none).
- */
 export function turnStateBinding(providerName: string, headers: Headers): string {
   const account = headers.get("chatgpt-account-id")?.trim() ?? "";
   const credential = account ? "" : headers.get("authorization") ?? "";
@@ -94,7 +79,7 @@ export function issueTurnStateHandle(value: string, binding: string, now = Date.
   return handle;
 }
 
-export type TurnStateResolution = { value: string } | { dropped: "unknown" | "mismatch" };
+type TurnStateResolution = { value: string } | { dropped: "unknown" | "mismatch" };
 
 /**
  * What to forward for an inbound turn-state under `binding`: the upstream token for a live handle
@@ -127,11 +112,6 @@ function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-/**
- * Translate turn-state handles in an outbound send, after admission and routing: the request header
- * and `client_metadata["x-codex-turn-state"]` in a JSON body. The init is returned unchanged when it
- * carries no handle, so ordinary sends keep their exact headers and body bytes.
- */
 export function redeemOutboundTurnState(init: RequestInit | undefined, binding: string): RequestInit | undefined {
   if (!init) return init;
   let next: RequestInit = init;

@@ -3,7 +3,7 @@ import { Database } from "bun:sqlite";
 import { mkdirSync, mkdtempSync} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createKiroAdapter } from "../../../src/adapters/kiro";
+import { createKiroAdapter } from "../../../src/adapters/kiro/adapter";
 import {
   KIRO_ANSWER_DELIVERED_MESSAGE,
   KIRO_COMPLETION_INSTRUCTIONS,
@@ -72,7 +72,6 @@ function parsedWith(messages: unknown[], tools?: unknown[], modelId = "claude-so
 }
 
 function seedKiroCliMetadata(profileArn: string, region: string): void {
-  // Host-resolved layout (issue #710): mirrors resolveKiroCliNativeSessionEntries.
   const dir = process.platform === "win32"
     ? join(tmp, "AppData", "Local", "Kiro-Cli")
     : process.platform === "darwin"
@@ -378,8 +377,6 @@ describe("kiro adapter — buildRequest", () => {
   });
 
   test("a host failure chunk in a coalesced group carries its recovery line beside raw siblings", async () => {
-    // Whitespace and a failed-empty wrapper keep their raw grouping policy; only the chunk that
-    // carries a host failure string is substituted (the exact combination review round 1 named).
     const execTool = { name: "exec", description: "Run JavaScript", freeform: true, parameters: { type: "object" } };
     const failedExecWrapper = "Script failed\nWall time 0.1 seconds\nOutput:\n";
     const hostFailure = "tool `apply_patch` expects a string input";
@@ -483,7 +480,6 @@ describe("kiro adapter — buildRequest", () => {
 
     expect(toolNames).toContain("bash");
     expect(toolNames).not.toContain(KIRO_COMPLETION_TOOL_NAME);
-    // The instructions must go too: they tell the model to call a tool that is no longer offered.
     expect(current.content).not.toContain(KIRO_COMPLETION_TOOL_NAME);
 
     // Control: an unfinished turn still gets the completion contract.
@@ -512,7 +508,6 @@ describe("kiro adapter — buildRequest", () => {
     } as never);
     const current = JSON.parse(body).conversationState.currentMessage.userInputMessage;
 
-    // Real user text keeps its reasoning injection; internal state must not be inferred from it.
     expect(current.content).toContain("<thinking_mode>");
   });
 
@@ -608,16 +603,6 @@ describe("kiro adapter — buildRequest", () => {
     expect(JSON.stringify(disabled)).not.toContain("codex_kiro_final_answer");
   });
 
-  // The private completion tool is enumerated by the shared tool-catalog nudge alongside ordinary
-  // tools, and that nudge tells every listed name to "count a tool call only after its tool result
-  // returns". Nothing returns a result for this one: the adapter converts the call into the turn's
-  // terminal. Without an explicit terminal statement the model reads a deferrable ordinary tool and
-  // keeps working instead of completing, which is measurable as a selection failure (25 completion
-  // calls across 4069 required-mode attempts) and shows up as finished answers delivered as
-  // commentary with more tool calls after them.
-  //
-  // Both injected surfaces have to carry it. The schema description travels with the tool object the
-  // model is choosing between; the prose contract must not contradict it.
   test("the completion tool is advertised as terminal on both injected surfaces", async () => {
     const state = JSON.parse((await createKiroAdapter(provider).buildRequest(
       parsedWith([{ role: "user", content: "hi" }], [bashTool]),
@@ -689,7 +674,6 @@ describe("kiro adapter — buildRequest", () => {
   test("the completion retry message permits a blocking question but still refuses a new task", () => {
     expect(KIRO_COMPLETION_RETRY_MESSAGE).toContain("cannot continue until the user supplies a decision, information, or a clarification");
     expect(KIRO_COMPLETION_RETRY_MESSAGE).toContain(`call ${KIRO_COMPLETION_TOOL_NAME} now with that question as the answer`);
-    // The narrowing must not reopen the loop this message was written to close.
     expect(KIRO_COMPLETION_RETRY_MESSAGE).toContain("Do not solicit a new task");
     expect(KIRO_COMPLETION_RETRY_MESSAGE).toContain("progress-only message");
     // The blanket phrasing is gone, so the model cannot read the narrow rule as a total ban.
@@ -823,7 +807,6 @@ describe("kiro adapter — buildRequest", () => {
     expect(schema.properties.max_lines.minimum).toBeUndefined();
     expect(schema.properties.queries.minItems).toBeUndefined();
     expect(schema.properties.queries.items).toEqual({ type: "string" });
-    // Property names that collide with schema keywords must be kept as properties.
     expect(schema.properties.pattern).toBeDefined();
     expect(schema.properties.pattern.format).toBeUndefined();
     expect(schema.properties.format).toBeDefined();
@@ -831,9 +814,6 @@ describe("kiro adapter — buildRequest", () => {
   });
 
   test("Codex's Responses-only encrypted marker is stripped from v2 collaboration schemas", async () => {
-    // openai/codex 5f4d06ef stamps `encrypted: true` on spawn_agent/send_message/followup_task
-    // `message` properties (issue #85 class). Kiro/Bedrock validators reject unknown keywords, and
-    // the marker only means something to the ChatGPT Responses backend.
     const parameters = {
       type: "object",
       properties: {
@@ -871,7 +851,6 @@ describe("kiro adapter — buildRequest", () => {
     );
     const schema = JSON.parse(body).conversationState.currentMessage.userInputMessage.userInputMessageContext.tools[0].toolSpecification.inputSchema.json;
 
-    // Validation-only applicator keywords Bedrock/Kiro reject must be gone everywhere.
     expect(schema.patternProperties).toBeUndefined();
     expect(schema.propertyNames).toBeUndefined();
     expect(schema.properties.tags.patternProperties).toBeUndefined();
@@ -1634,8 +1613,6 @@ describe("kiro adapter — native and emulated reasoning effort", () => {
     expect(content).not.toContain("<thinking_mode>");
   });
 
-  // issue #543: Claude Code sends a mid-turn steer (queued_command) as text riding the same
-  // user turn as the pending tool_result. Proxy filler must never precede that instruction.
   test("a mid-turn steering message is the current turn without proxy carrier filler", async () => {
     const steer = "STOP editing module A. Use kiro/gpt-5.6-sol instead.";
     const messages = [
@@ -1658,10 +1635,6 @@ describe("kiro adapter — native and emulated reasoning effort", () => {
   });
 
   test("mid-turn steering reaches Kiro identically for opus-5 and opus-4.8", async () => {
-    // The #543 reporter observed opus-4.8 honoring mid-turn steers while opus-5 ignored them on
-    // the same proxy build. Pin that our request construction does not differ between the two
-    // beyond model identity and the native effort field both now carry, so a future model-conditional
-    // regression on this path is caught here rather than in a user's session.
     const steer = "Stop and switch approach now.";
     const messages = [
       { role: "user", content: "Start the task." },
@@ -1686,7 +1659,6 @@ describe("kiro adapter — native and emulated reasoning effort", () => {
         { content: [{ text: "out" }], status: "success", toolUseId: "call-1" },
       ]);
     }
-    // Both carry the same native effort field, and neither gets emulated thinking tags.
     expect(opus5.additionalModelRequestFields).toEqual({ output_config: { effort: "high" } });
     expect(opus48.additionalModelRequestFields).toEqual({ output_config: { effort: "high" } });
     expect(opus48.conversationState.currentMessage.userInputMessage.content).not.toContain("<thinking_mode>");
@@ -1791,13 +1763,6 @@ describe("kiro adapter — per-model context windows (kiro.dev/docs/models)", ()
   });
 });
 
-// The completion contract is charged LAST against MAX_KIRO_INJECTED_INSTRUCTION_CHARS, so a large
-// enough set of earlier injected additions could in principle slice its closing clause mid-sentence
-// and leave the model a truncated instruction. A reservation guard would be dead code -- the two
-// charged inputs (the omission notice and the catalog nudge) are both structurally capped, and the
-// previous unit proved a reservation test can pass with the reservation removed. So pin the property
-// that makes truncation unreachable instead: hostile catalogs at both extremes still deliver the
-// contract COMPLETE. This fails if a future change lets either charged input grow without bound.
 describe("the completion contract survives a hostile tool catalog intact", () => {
   async function injectedSystemText(tools: unknown[]): Promise<string> {
     const { body } = await createKiroAdapter(provider).buildRequest(parsedWith([{ role: "user", content: "hi" }], tools));
@@ -1841,7 +1806,7 @@ describe("the completion contract survives a hostile tool catalog intact", () =>
 
 describe("boundedInjectedInstruction surrogate safety", () => {
   test("a budget cut never ends on a lone high surrogate", async () => {
-    const { boundedInjectedInstructionForTests } = await import("../../../src/adapters/kiro");
+    const { boundedInjectedInstructionForTests } = await import("../../../src/adapters/kiro/payload");
     const { MAX_KIRO_INJECTED_INSTRUCTION_CHARS } = await import("../../../src/adapters/kiro-constants");
     // Place an astral character exactly at the budget boundary.
     const prefix = "가".repeat(MAX_KIRO_INJECTED_INSTRUCTION_CHARS - 1);
@@ -1880,7 +1845,6 @@ describe("kiro code-mode catalog nudge", () => {
     expect(content).toContain("Nothing in the isolate is echoed automatically");
     // Survives Kiro's 16 384-char injected-instruction bound on the real wire prompt.
     expect(content).toContain("Host contract for the nested helpers");
-    // The generic fallback must be gone, not merely accompanied.
     expect(content).not.toContain("If a listed tool exposes nested helpers such as a tools.* API");
   });
 
@@ -1999,7 +1963,6 @@ describe("kiro code-mode exec survives the catalog budget", () => {
 
     expect(names).toContain("exec");
     expect(names).toHaveLength(MAX_KIRO_TOOL_COUNT);
-    // Exactly one loaded tool pays for the reservation, and the notice names it honestly.
     expect(names.filter(name => name.startsWith("loaded_"))).toHaveLength(MAX_KIRO_TOOL_COUNT - 1);
     expect(notice).toContain("loaded_047");
     expect(notice).not.toContain("`exec`");

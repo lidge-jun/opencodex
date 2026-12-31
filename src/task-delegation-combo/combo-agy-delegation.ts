@@ -1,52 +1,34 @@
-/**
- * Combo-to-Antigravity (`agy acp --sandbox`) task delegation bridge.
- *
- * Contracts:
- * - Never routes `/v1/responses` to the turn-level raw model proxy (`src/adapters/agy-acp/adapter.ts`).
- * - Executes strictly through `AgyDelegationSessionPool` (`agy acp --sandbox`) with Antigravity's
- *   own agent loop and built-in tools preserved.
- * - Multi-layer workspace & session authorization never trusts `cwd` strings alone.
- * - Emits standard Responses SSE (`response.output_text.delta` -> `response.completed`) or JSON.
- * - Ensures JEV never calls an exhausted GPT `decisionModel`.
- */
-import { randomUUID } from "node:crypto";
-import { rememberResponseState } from "../responses/state";
-import { responsesUsage } from "../bridge/internal";
-import type { OcxComboDefaultEffort, OcxConfig, OcxUsage } from "../types";
+import type { DataPlaneAdmission } from "../server/auth-cors";
+import type { RouteResult } from "../router";
+import type { RequestExecutionBudget } from "../lib/request-execution-budget";
+import type { OcxUsage } from "../types";
+import { independentJevDecisionProvider } from "./combo-jev-provider";
+import { authorizeComboAgyWorkspaceAndSession } from "./combo-agy-session-auth";
+import type { ExecuteComboAgyDelegationParams, ComboAgyDelegationOutcome } from "./combo-agy-contract";
+import { finishComboAgyDelegation } from "./combo-agy-result";
+import { errorResponse } from "./combo-agy-response";
+import type { OcxComboDefaultEffort, OcxConfig } from "../types";
 import { getCombo, resolveComboId, type NormalizedComboConfig, type NormalizedComboTarget } from "../combos/types";
-import { JEV_PROVIDER_ID, jevDecisionBackendFor, type JevCandidate, type JevDecision } from "../combos/jev";
+import { jevDecisionBackendFor, type JevCandidate, type JevDecision } from "../combos/jev";
 import { resolveJevComboDecision, type ResolveJevComboDecisionOptions } from "../combos/jev-dispatch";
 import { jevQuotaSignalForTarget } from "../combos/jev-quota";
-import { comboDestinationQuotaExhausted, routeComboTargetModel, routeConcreteModel, type RouteResult } from "../router";
-import {
-  isExecutionMode,
-  isExecutionModeAllowed,
-  resolveAgyDelegationConfig,
-} from "../agy-delegation/config";
+import { comboDestinationQuotaExhausted, routeComboTargetModel, routeConcreteModel } from "../router";
 import { isAgyOrchestratorModel } from "../agy-delegation/orchestrator-model";
-import type { AgyDelegationEffort, AgyDelegationExecutionMode, AgyDelegationTaskResult } from "../agy-delegation/types";
-import { validateAuthorizedWorkspace } from "../agy-delegation/workspace";
-import { getConfigDir } from "../config/paths";
+import type { AgyDelegationEffort, AgyDelegationTaskResult } from "../agy-delegation/types";
 import { externalQuotaForDestination, type ExternalGptQuotaSnapshot } from "./gpt-quota";
-import { markProxyError } from "../lib/client-error-body";
-import { markResponseNonReplayable } from "../lib/upstream-retry";
 import { isDeclaredReasoningEffort } from "../reasoning-effort";
-import { contextPrincipalIdOf, isContextPrincipalCurrent, type DataPlaneAdmission } from "../server/auth-cors";
+import { contextPrincipalIdOf, isContextPrincipalCurrent } from "../server/auth-cors";
 import { currentRequestIsLocal } from "../lib/request-peer-scope";
 import { AGY_ACP_DELEGATION } from "../adapters/agy-acp/delegation";
 import { AGY_ACP_LOCAL_ONLY } from "../adapters/agy-acp/policy";
 import { isToolLoopContinuation } from "../server/responses/combo-tool-loop-pin";
 import { captureSendAdmission } from "../server/responses/send-admission";
-import { recordCurrentPhysicalSendUsage, type RequestExecutionBudget, type SingleUseDispatchPermit } from "../lib/request-execution-budget";
+import { recordCurrentPhysicalSendUsage } from "../lib/request-execution-budget";
 import { SEND_BUDGET_EXHAUSTED_CODE } from "../lib/errors";
 import {
   buildStructuredAgyHandoffPrompt,
-  agyResponseMessageId,
   classifyAgyLaneContinuation,
   evaluateComboAgySwitchBoundary,
-  extractRequestedWorkspaceCwd,
-  type ComboAgyActiveSessionHint,
-  type ComboAgySwitchBoundaryKind,
 } from "./combo-agy-handoff";
 import {
   claimComboAgyLane,
@@ -54,28 +36,11 @@ import {
   getComboAgySessionPool,
   lookupComboAgyLane,
   admitAgyPrompt,
-  rememberComboAgyLane,
   type ComboAgyLaneEntry,
 } from "./combo-agy-session-registry";
 import type { AgyDelegationSessionPool } from "./agy-session-pool";
 
 const DECISION_QUOTA_EXHAUSTED_PERCENT = 95;
-
-function errorResponse(
-  status: number,
-  type: string,
-  code: string,
-  message: string,
-  nonReplayable = true,
-): Response {
-  const response = new Response(JSON.stringify({ error: { type, code, message } }), {
-    status,
-    headers: { "content-type": "application/json" },
-  });
-  markProxyError(response);
-  if (nonReplayable) markResponseNonReplayable(response);
-  return response;
-}
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -129,25 +94,6 @@ export function isDecisionModelQuotaExhausted(
   }
 }
 
-function independentJevDecisionProvider(
-  config: OcxConfig,
-  preferredProvider?: string,
-): string | undefined {
-  const providers = config.providers ?? {};
-  const candidates = [preferredProvider, JEV_PROVIDER_ID];
-  for (const name of candidates) {
-    if (!name) continue;
-    const row = Object.hasOwn(providers, name) ? providers[name] : undefined;
-    if (!row || row.disabled === true || row.adapter !== "jev-decision") continue;
-    if (name === JEV_PROVIDER_ID) {
-      const hasKey = typeof row.apiKey === "string" && row.apiKey.trim().length > 0;
-      if (!hasKey) continue;
-    }
-    return name;
-  }
-  return undefined;
-}
-
 /**
  * Resolve a JEV combo decision without ever calling a quota-exhausted GPT `decisionModel`.
  * When `decisionModel` is exhausted, switches to an independent non-exhausted JEV backend
@@ -194,7 +140,7 @@ export function routesToAgy(config: OcxConfig, target: NormalizedComboTarget): b
 }
 
 /** True when the combo contains at least one enabled `antigravity-acp` target. */
-export function comboHasEligibleAgyTarget(
+function comboHasEligibleAgyTarget(
   config: OcxConfig,
   combo: NormalizedComboConfig,
   eligible?: (target: NormalizedComboTarget) => boolean,
@@ -204,363 +150,6 @@ export function comboHasEligibleAgyTarget(
     return eligible ? eligible(target) : true;
   });
 }
-
-export interface WorkspaceAuthResult {
-  ok: true;
-  workspacePath: string;
-  executionMode: AgyDelegationExecutionMode;
-  resolvedDelegationConfig: ReturnType<typeof resolveAgyDelegationConfig>;
-}
-
-export interface WorkspaceAuthFailure {
-  ok: false;
-  code: string;
-  response: Response;
-}
-
-/**
- * Multi-layer authorization for executing a delegated AGY task from a Responses Combo:
- * 1. `agyDelegation.enabled === true`
- * 2. Explicit non-empty `cwd`
- * 3. Real directory existence, `realpath` symlink escape prevention, and `allowedWorkspaces` containment
- * 4. `executionMode` ceiling enforcement
- * 5. Active session owner principal & bound canonical workspace match
- */
-export async function authorizeComboAgyWorkspaceAndSession(params: {
-  config: OcxConfig;
-  body: unknown;
-  headers: Headers;
-  ownerPrincipal: string;
-  activeSession?: ComboAgyActiveSessionHint;
-  configDir?: string;
-  platform?: NodeJS.Platform;
-}): Promise<WorkspaceAuthResult | WorkspaceAuthFailure> {
-  const resolvedDelegationConfig = resolveAgyDelegationConfig(params.config.agyDelegation);
-  if (!resolvedDelegationConfig.enabled) {
-    return {
-      ok: false,
-      code: "agy_delegation_disabled",
-      response: errorResponse(
-        403,
-        "permission_error",
-        "agy_delegation_disabled",
-        "Antigravity task delegation is disabled. Enable `agyDelegation.enabled` and configure `allowedWorkspaces` to run AGY combo targets.",
-      ),
-    };
-  }
-
-  const requested = extractRequestedWorkspaceCwd(params.body, params.headers);
-  if (!requested.cwd) {
-    return {
-      ok: false,
-      code: "agy_workspace_required",
-      response: errorResponse(
-        403,
-        "permission_error",
-        "agy_workspace_required",
-        "A valid workspace `cwd` inside `agyDelegation.allowedWorkspaces` is required to delegate to Antigravity.",
-      ),
-    };
-  }
-
-  const validated = await validateAuthorizedWorkspace(requested.cwd, resolvedDelegationConfig.allowedWorkspaces, {
-    configDir: params.configDir ?? getConfigDir(),
-    platform: params.platform,
-  });
-  if (!validated.ok) {
-    return {
-      ok: false,
-      code: validated.code,
-      response: errorResponse(403, "permission_error", validated.code, validated.message),
-    };
-  }
-
-  const executionMode = requested.executionMode ?? params.activeSession?.executionMode ?? resolvedDelegationConfig.executionMode;
-  if (!isExecutionMode(executionMode)) {
-    return {
-      ok: false,
-      code: "agy_execution_mode_denied",
-      response: errorResponse(
-        403,
-        "permission_error",
-        "agy_execution_mode_denied",
-        `Invalid executionMode "${executionMode}" for Antigravity task delegation.`,
-      ),
-    };
-  }
-  if (!isExecutionModeAllowed(executionMode, resolvedDelegationConfig.executionMode)) {
-    return {
-      ok: false,
-      code: "agy_execution_mode_denied",
-      response: errorResponse(
-        403,
-        "permission_error",
-        "agy_execution_mode_denied",
-        `Requested executionMode "${executionMode}" exceeds the configured ceiling "${resolvedDelegationConfig.executionMode}".`,
-      ),
-    };
-  }
-
-  if (params.activeSession) {
-    if (params.activeSession.ownerPrincipal !== params.ownerPrincipal) {
-      return {
-        ok: false,
-        code: "agy_session_owner_mismatch",
-        response: errorResponse(
-          403,
-          "permission_error",
-          "agy_session_owner_mismatch",
-          "The active Antigravity session belongs to a different principal and cannot be reused.",
-        ),
-      };
-    }
-    const compare = (value: string) => (params.platform ?? process.platform) === "win32" ? value.toLowerCase() : value;
-    if (compare(params.activeSession.workspacePath) !== compare(validated.workspacePath)) {
-      return {
-        ok: false,
-        code: "agy_session_workspace_mismatch",
-        response: errorResponse(
-          403,
-          "permission_error",
-          "agy_session_workspace_mismatch",
-          "The requested workspace does not match the active Antigravity session's bound workspace.",
-        ),
-      };
-    }
-  }
-
-  return {
-    ok: true,
-    workspacePath: validated.workspacePath,
-    executionMode,
-    resolvedDelegationConfig,
-  };
-}
-
-function encodeResponsesPayload(params: {
-  id: string;
-  model: string;
-  text: string;
-  usage: OcxUsage | undefined;
-  stream: boolean;
-  incomplete?: boolean;
-  continuationUnavailable?: boolean;
-  onCompletedPayload?: (payload: Record<string, unknown>) => void;
-}): Response {
-  const createdAt = Math.floor(Date.now() / 1000);
-  const itemId = agyResponseMessageId(params.id);
-  const usageJson = responsesUsage(params.usage);
-  const status = params.incomplete ? "incomplete" : "completed";
-  const messageItem = {
-    id: itemId,
-    type: "message",
-    role: "assistant",
-    status,
-    content: [{ type: "output_text", text: params.text, annotations: [] }],
-  };
-  const completedPayload = {
-    id: params.id,
-    object: "response",
-    created_at: createdAt,
-    status,
-    ...(params.incomplete ? { incomplete_details: { reason: "max_output_tokens" } } : {}),
-    model: params.model,
-    output: [messageItem],
-    ...(params.continuationUnavailable ? { metadata: { agy_continuation: "unavailable" } } : {}),
-    usage: usageJson,
-  };
-  params.onCompletedPayload?.(completedPayload);
-
-  if (!params.stream) {
-    return new Response(JSON.stringify(completedPayload), {
-      status: 200,
-      headers: { "content-type": "application/json" },
-    });
-  }
-
-  let sequenceNumber = 0;
-  const sse = (event: string, data: Record<string, unknown>) =>
-    `event: ${event}\ndata: ${JSON.stringify({ ...data, sequence_number: sequenceNumber++ })}\n\n`;
-  const encoder = new TextEncoder();
-  const stream = new ReadableStream<Uint8Array>({
-    start(controller) {
-      controller.enqueue(encoder.encode(sse("response.created", {
-        type: "response.created",
-        response: { ...completedPayload, status: "in_progress", incomplete_details: null, output: [] },
-      })));
-      controller.enqueue(encoder.encode(sse("response.output_item.added", {
-        type: "response.output_item.added",
-        output_index: 0,
-        item: { ...messageItem, status: "in_progress", content: [] },
-      })));
-      controller.enqueue(encoder.encode(sse("response.content_part.added", {
-        type: "response.content_part.added",
-        item_id: itemId,
-        output_index: 0,
-        content_index: 0,
-        part: { type: "output_text", text: "", annotations: [] },
-      })));
-      if (params.text.length > 0) {
-        controller.enqueue(encoder.encode(sse("response.output_text.delta", {
-          type: "response.output_text.delta",
-          item_id: itemId,
-          output_index: 0,
-          content_index: 0,
-          delta: params.text,
-        })));
-      }
-      controller.enqueue(encoder.encode(sse("response.output_text.done", {
-        type: "response.output_text.done",
-        item_id: itemId,
-        output_index: 0,
-        content_index: 0,
-        text: params.text,
-      })));
-      controller.enqueue(encoder.encode(sse("response.content_part.done", {
-        type: "response.content_part.done",
-        item_id: itemId,
-        output_index: 0,
-        content_index: 0,
-        part: { type: "output_text", text: params.text, annotations: [] },
-      })));
-      controller.enqueue(encoder.encode(sse("response.output_item.done", {
-        type: "response.output_item.done",
-        output_index: 0,
-        item: messageItem,
-      })));
-      controller.enqueue(encoder.encode(sse(`response.${status}`, {
-        type: `response.${status}`,
-        response: completedPayload,
-      })));
-      controller.close();
-    },
-  });
-
-  return new Response(stream, {
-    status: 200,
-    headers: {
-      "content-type": "text/event-stream; charset=utf-8",
-      "cache-control": "no-cache",
-      connection: "keep-alive",
-    },
-  });
-}
-
-function mapDelegationFailure(
-  result: AgyDelegationTaskResult,
-  aborted: boolean,
-  promptAdmitted: boolean,
-): { status: number; retryable: boolean; response: Response; errorCode: string } {
-  const code = result.diagnostics.code || "agy_delegation_failed";
-  const message = result.diagnostics.message || result.summary || "Antigravity task delegation failed.";
-  // Built-in tools can have external effects before the first notification reaches the host.
-  const doNotRetry = promptAdmitted || result.diagnostics.doNotRetry === true || result.status === "partial"
-    || result.diagnostics.retryable === false
-    || result.diagnostics.cleanupUnconfirmed === true || result.completion.partialExecution
-    || result.observed.toolCallsObserved > 0 || result.changedFiles.length > 0;
-
-  if (aborted || result.status === "cancelled" || code === "agy_acp_cancelled" || code === "cancelled") {
-    return {
-      status: 499,
-      retryable: false,
-      errorCode: "client_cancelled",
-      response: errorResponse(499, "cancelled", "client_cancelled", "Request cancelled by client."),
-    };
-  }
-  if (
-    result.status === "login_required"
-    || result.status === "permission_refused"
-    || code === "agy_auth_circuit_open"
-    || code === "agy_acp_auth_required"
-    || code === "agy_access_forbidden"
-    || code === "permission_refused"
-    || code === "agy_permission_refused"
-  ) {
-    const status = result.status === "permission_refused" || code === "agy_access_forbidden" || code.includes("permission") ? 403 : 401;
-    return {
-      status,
-      retryable: false,
-      errorCode: code,
-      response: errorResponse(status, status === 403 ? "permission_error" : "authentication_error", code, message),
-    };
-  }
-  if (
-    result.status === "quota_exhausted"
-    || code === "agy_cooldown_active"
-    || code === "rate_limited"
-    || code === "quota_exhausted"
-    || code === "agy_acp_quota_exhausted"
-  ) {
-    return {
-      status: 429,
-      retryable: !doNotRetry,
-      errorCode: code,
-      response: errorResponse(429, "rate_limit_error", code, message, doNotRetry),
-    };
-  }
-  if (code === "invalid_task_request") {
-    return { status: 400, retryable: false, errorCode: code, response: errorResponse(400, "invalid_request_error", code, message) };
-  }
-  if (result.status === "busy") {
-    const retryable = !doNotRetry;
-    return { status: 503, retryable, errorCode: code, response: errorResponse(503, "server_error", code, message, !retryable) };
-  }
-  if (result.status === "partial") {
-    const detail = [message, "Partial execution. Do not replay the task.", result.summary,
-      result.changedFiles.length ? `Workspace changes: ${result.changedFiles.join(", ")}` : ""].filter(Boolean).join("\n");
-    const denied = result.completion.permissionRefused;
-    const status = denied ? 403 : 502;
-    return { status, retryable: false, errorCode: code, response: errorResponse(status, denied ? "permission_error" : "upstream_error", code, detail) };
-  }
-  if (result.status === "timed_out" || code === "timeout" || code === "agy_acp_timeout") {
-    return {
-      status: 504,
-      retryable: !doNotRetry,
-      errorCode: code,
-      response: errorResponse(504, "timeout_error", code, message, doNotRetry),
-    };
-  }
-  return {
-    status: 502,
-    retryable: !doNotRetry,
-    errorCode: code,
-    response: errorResponse(502, "upstream_error", code, message, doNotRetry),
-  };
-}
-
-export interface ExecuteComboAgyDelegationParams {
-  req: Request;
-  body: unknown;
-  comboId: string;
-  config: OcxConfig;
-  target: Pick<NormalizedComboTarget, "provider" | "model">;
-  targetRoute: Pick<RouteResult, "providerName" | "modelId">;
-  responseModel: string;
-  lane: string | undefined;
-  ownerPrincipal: string;
-  admission?: DataPlaneAdmission;
-  effort?: OcxComboDefaultEffort | null;
-  abortSignal?: AbortSignal;
-  activeSession?: ComboAgyLaneEntry;
-  replacing?: ComboAgyLaneEntry;
-  pool?: AgyDelegationSessionPool;
-  configDir?: string;
-  platform?: NodeJS.Platform;
-  onSuccess?: (info: { model: string; usage?: OcxUsage; responseId: string; sessionId?: string }) => void;
-  sendRefusal?: () => Response | undefined;
-  dispatchPermit?: SingleUseDispatchPermit;
-  sendBudget?: RequestExecutionBudget;
-  onPrompt?: () => void;
-  onFirstOutput?: () => void;
-  replayOwnerKey?: string | null;
-  replayConnectionScope?: import("../responses/state/connection-scope").ConnectionReplayScope;
-  clientThreadId?: string;
-  retainResponseState?: boolean;
-}
-
-export type ComboAgyDelegationOutcome =
-  | { ok: true; incomplete?: boolean; response: Response; responseId: string; sessionId?: string; usage?: OcxUsage; boundaryKind: ComboAgySwitchBoundaryKind }
-  | { ok: false; retryable: boolean; status: number; errorCode: string; response: Response };
 
 /**
  * Execute one Combo turn targeted at `antigravity-acp` via the official
@@ -756,72 +345,7 @@ export async function executeComboAgyDelegation(
   if (promptRefusal) return { ok: false, retryable: false, status: promptRefusal.status, errorCode: "agy_prompt_admission_refused", response: promptRefusal };
   if (result.diagnostics.code === "agy_send_admission_refused") return { ok: false, retryable: false, status: 403, errorCode: result.diagnostics.code, response: errorResponse(403, "permission_error", result.diagnostics.code, "Antigravity prompt admission was refused.") };
 
-  if (result.status !== "completed") {
-    if (reusingSession && promptAdmitted && current && current === params.activeSession && !pool.hasSession(current.delegationSessionId)) {
-      forgetComboAgyLane(params.lane, params.comboId, params.ownerPrincipal);
-    }
-    if (result.status === "partial" && result.completion.stopReason === "max_tokens"
-      && !result.completion.permissionRefused && !result.diagnostics.cleanupUnconfirmed && !params.abortSignal?.aborted) {
-      const responseId = `resp_agy_${randomUUID()}`;
-      const response = encodeResponsesPayload({
-        id: responseId, model: params.responseModel, text: result.summary, usage: result.usage,
-        stream: asRecord(params.body)?.stream === true, incomplete: true, continuationUnavailable: true,
-      });
-      markResponseNonReplayable(response);
-      return { ok: true, incomplete: true, response, responseId, usage: result.usage, boundaryKind: boundary.kind };
-    }
-    const mapped = mapDelegationFailure(result, params.abortSignal?.aborted === true, promptAdmitted);
-    return {
-      ok: false,
-      retryable: mapped.retryable,
-      status: mapped.status,
-      errorCode: mapped.errorCode,
-      response: mapped.response,
-    };
-  }
-
-  const responseId = `resp_agy_${randomUUID()}`;
-  const stream = asRecord(params.body)?.stream === true;
-  // A completed writer must never be retried just because its continuation was superseded.
-  const canPublish = reusingSession ? current === params.activeSession : !current;
-  const sessionId = params.lane && canPublish ? result.sessionId : undefined;
-  const continuationUnavailable = Boolean(params.lane && !sessionId);
-  if (params.lane && sessionId) {
-    rememberComboAgyLane({
-      lane: params.lane,
-      comboId: params.comboId,
-      provider: params.target.provider,
-      model: params.target.model,
-      delegationSessionId: sessionId,
-      workspacePath: auth.workspacePath,
-      ownerPrincipal: params.ownerPrincipal,
-      executionMode: auth.executionMode,
-      lastResponseId: responseId,
-      turn: params.activeSession?.turn,
-    });
-  } else if (result.sessionId) {
-    await pool.closeSession(result.sessionId);
-  }
-  params.onSuccess?.({ model: selectedModel, usage: result.usage, responseId, sessionId: params.lane ? sessionId : undefined });
-  const notice = continuationUnavailable
-    ? "\n\nThis task completed, but its Antigravity session cannot be continued. Do not repeat completed work."
-    : "";
-  const response = encodeResponsesPayload({
-    id: responseId, model: params.responseModel, text: (result.summary ?? "") + notice,
-    usage: result.usage, stream, continuationUnavailable,
-    onCompletedPayload: !continuationUnavailable && params.retainResponseState ? payload => {
-      try {
-        rememberResponseState(params.body, payload, undefined, {
-          force: true, replayOwnerKey: params.replayOwnerKey, connectionScope: params.replayConnectionScope,
-          clientThreadId: params.clientThreadId,
-        });
-      } catch {
-        // A continuation-cache failure must not turn a completed delegated task into a failed response.
-      }
-    } : undefined,
-  });
-  if (continuationUnavailable) markResponseNonReplayable(response);
-  return { ok: true, response, responseId, sessionId, usage: result.usage, boundaryKind: boundary.kind };
+  return finishComboAgyDelegation({ params, result, current, reusingSession, promptAdmitted, pool, auth, selectedModel, boundaryKind: boundary.kind });
 }
 
 /**

@@ -2,13 +2,13 @@ import { isLinkFeatureId } from "./peer-report";
 import { linkCapabilityProof, linkRelayProofMatches, LINK_RELAY_AUTH_VERSION } from "./relay-auth";
 
 export const LINK_OFFER = "x-opencodex-link-offer";
-export const LINK_CAPS = "x-opencodex-link-caps";
-export const LINK_CAPS_PROOF = "x-opencodex-link-caps-proof";
+const LINK_CAPS = "x-opencodex-link-caps";
+const LINK_CAPS_PROOF = "x-opencodex-link-caps-proof";
 export const BASE_AUTH = `relay-auth/${LINK_RELAY_AUTH_VERSION}`;
 export const SUPPORTED_AUTH = [BASE_AUTH] as const;
 export const UNSUPPORTED_REQUIRED = "link_required_capability_unsupported";
 
-export interface ChallengeIdentity {
+interface ChallengeIdentity {
   fingerprint: string;
   keyId: string;
   linkId: string;

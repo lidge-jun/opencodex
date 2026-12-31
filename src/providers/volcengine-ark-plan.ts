@@ -1,14 +1,6 @@
-/**
- * Volcengine Ark subscription plan destination identification (Agent Plan & Coding Plan).
- *
- * Agent Plan (`/api/plan[/v3]`) and Coding Plan (`/api/coding[/v3]`) sit on Ark regional
- * hosts (`ark.<region>.volces.com`), share the same Volcengine AccessKey pair for control-plane
- * OpenAPI usage queries, and do NOT expose an unauthenticated/plan-key `/models` listing
- * (`/api/plan/v3/models` returns 401/404; `/api/coding/v3/models` returns the full PAYG catalog).
- * Pay-as-you-go endpoints (`/api/v3`, `/api/compatible`) are deliberately excluded.
- */
+/** Volcengine Ark subscription plan destination identification (Agent Plan & Coding Plan). */
 
-export type VolcengineArkPlan = "agent" | "coding";
+type VolcengineArkPlan = "agent" | "coding";
 
 const VOLCENGINE_ARK_HOST_RE = /^ark\.[a-z0-9-]+\.volces\.com$/i;
 const VOLCENGINE_DEFAULT_REGION = "cn-beijing";
@@ -30,10 +22,7 @@ function parseArkUrl(baseUrl: string | undefined): URL | null {
   return parsed;
 }
 
-/**
- * Identify whether `baseUrl` points at Volcengine Ark's Agent Plan (`/api/plan*`) or Coding Plan
- * (`/api/coding*`). Pay-as-you-go `/api/v3` and any non-Ark host return `null`.
- */
+/** Identify whether `baseUrl` points at Volcengine Ark's Agent Plan (`/api/plan*`) or Coding Plan (`/api/coding*`). */
 export function volcengineArkPlanForBaseUrl(baseUrl: string | undefined): VolcengineArkPlan | null {
   const parsed = parseArkUrl(baseUrl);
   if (!parsed) return null;

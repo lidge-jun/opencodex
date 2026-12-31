@@ -1,11 +1,3 @@
-/**
- * Replay-overlap detection (#1412): when the client already carries the stored history,
- * prepending the stored copy doubles it, and the doubled turn is stored again.
- *
- * The dangerous failure here is the FALSE SKIP -- dropping history the client did not
- * actually send -- so most of these cases assert that a plausible-looking overlap still
- * expands.
- */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync} from "node:fs";
 import { tmpdir } from "node:os";
@@ -38,7 +30,6 @@ afterEach(() => {
   else process.env["OPENCODEX_HOME"] = priorHome;
 });
 
-/** A completed response whose output carries a provider-issued id. */
 function identifiedResponse(id: string, text: string) {
   return {
     id,
@@ -47,7 +38,6 @@ function identifiedResponse(id: string, text: string) {
   };
 }
 
-/** A completed response whose output carries NO stable identity. */
 function anonymousResponse(id: string, text: string) {
   return {
     id,
@@ -125,9 +115,6 @@ describe("replay overlap: skips a verbatim client-carried history", () => {
 
 describe("replay overlap: refuses to skip without provider-authored evidence", () => {
   test("a client repeating its own message does not authorize a skip", () => {
-    // The decisive case. Stored history is one client message with empty output; the client
-    // legitimately sends that same message again as a NEW occurrence. Content equality alone
-    // would skip here and silently delete the earlier occurrence.
     const first = { id: "resp_repeat", status: "completed", output: [] as unknown[] };
     rememberResponseState({ model: "m", input: "repeat", store: true }, first);
 
@@ -283,9 +270,6 @@ describe("replay overlap: comparison is bounded", () => {
 
 describe("replay overlap: contracts held elsewhere", () => {
   test("the anchor survives a spill round-trip", () => {
-    // Regression: writeResponseSpillDurably rebuilds the payload field by field, so an
-    // anchor threaded everywhere else was still dropped on the way to disk — and a spilled
-    // entry silently stopped being deduplicable.
     setResponseStateByteCapForTests(1024);
     try {
       const big = "e".repeat(4096);

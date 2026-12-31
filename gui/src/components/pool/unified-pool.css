@@ -1,5 +1,5 @@
-/* Shared unified multi-account pool controls. */
-
+/* Component-imported CSS stays in legacy so bridge and Tailwind utilities win. */
+@layer legacy {
 .pool-circuit-pill {
   display: inline-flex;
   align-items: center;
@@ -121,4 +121,6 @@
 .anthropic-routes-box__error {
   color: var(--ocx-danger, var(--red, #b91c1c));
   margin: 0 0 6px;
+}
+
 }

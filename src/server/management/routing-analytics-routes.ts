@@ -1,10 +1,3 @@
-/**
- * Routing analytics API (RI-03): `GET /api/routing-analytics`.
- *
- * Returns source-backed reliability/latency/cost metrics over the
- * request-history index. Read-only; never changes routing behavior.
- */
-
 import {
   ANALYTICS_API_DEFAULT_ROWS,
   ANALYTICS_MAX_ROWS,

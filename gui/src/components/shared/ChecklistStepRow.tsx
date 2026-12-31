@@ -1,7 +1,7 @@
 import { IconCheck } from "../../icons";
 import { Button } from "../ui-v2/button";
 import { StatusPill } from "./StatusPill";
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/class-names";
 
 export interface ChecklistStepItem {
   key: string;
@@ -13,9 +13,6 @@ export interface ChecklistStepItem {
   onOpen: () => void;
 }
 
-/**
- * Accessible progress bar shared by Home Getting Started and Setup Hub checklists.
- */
 export function ChecklistProgressBar({
   labelledBy,
   doneCount,
@@ -48,11 +45,6 @@ export function ChecklistProgressBar({
   );
 }
 
-/**
- * Unified checklist row for Home (`compact` whole-row button) and SetupHub (`detailed`
- * ruled row with status pill and action button). Preserves `li[data-step]` and full
- * keyboard + screen-reader completion semantics (never color/strikethrough only).
- */
 export function ChecklistStepRow({
   step,
   index,

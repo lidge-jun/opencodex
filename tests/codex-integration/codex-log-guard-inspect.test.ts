@@ -443,7 +443,6 @@ describe("Codex Log Guard inspection", () => {
     resetCodexLogGuardInspectionCache();
     const first = inspectCodexLogs({ codexHome: root });
     const second = inspectCodexLogs({ codexHome: root });
-    // Same object identity proves the aggregates did not run a second time.
     expect(second).toBe(first);
 
     // A write must invalidate: a cached answer is never staler than

@@ -100,7 +100,6 @@ function subagentConfig(): OcxConfig {
   return value;
 }
 
-/** Applies the move just before read number `moveAt`, and reports which reads other code can precede. */
 function watch(value: OcxConfig, moveAt: number) {
   let reads = 0;
   let turn = 0;
@@ -121,7 +120,6 @@ function watch(value: OcxConfig, moveAt: number) {
     get: () => decision,
     set(value: RequestLogContext["routeDecision"]) {
       decision = value;
-      // Earlier decisions are for the model the client named, before the fallback replaced it.
       if ("subagentModelFallbackTo" in log) fixedAt = Math.min(fixedAt, reads);
     },
   });
@@ -202,7 +200,6 @@ test.each([
     } else if (accounts === scenario.stays) {
       started = true;
     } else {
-      // The new account may only serve a request whose account was not fixed yet.
       expect({ point, accounts, fixed: started || fixed })
         .toEqual({ point, accounts: scenario.moves ?? "none, because the turn belongs to account a", fixed: false });
     }

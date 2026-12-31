@@ -1,13 +1,3 @@
-/**
- * Subagent bridge for explicit whole-task Antigravity (`agy-acp`) delegation.
- *
- * - `invokeAgySubagentTask`: programmatic facade routing subagent tasks straight
- *   to unmodified `agy acp --sandbox` (with built-in tools intact).
- * - `agySubagentDelegationGuidance`: concise developer hint telling Codex it can
- *   invoke `delegate_antigravity_task` / `delegate_task_combo` for subagent tasks.
- * - `transformManagedAgyTaskMcpServer`: marker-owned `[mcp_servers.opencodex_agy_task]`
- *   management for `~/.codex/config.toml`.
- */
 import type { OcxConfig, OcxParsedRequest } from "../types";
 import { rootSourceLines, sourceText, type SourceLine } from "../codex/toml-source-lines";
 import { resolveAgyDelegationConfig, type ResolvedAgyDelegationConfig } from "./config";
@@ -15,15 +5,15 @@ import { runAgyDelegatedTask, type AgyDelegationDeps } from "./runner";
 import type { AgyDelegationStreamEvent } from "./stream-events";
 import type { AgyDelegationTaskRequest, AgyDelegationTaskResult } from "./types";
 
-export const AGY_DELEGATION_GUIDANCE_OPEN_TAG = "<opencodex_agy_delegation_guidance>";
-export const AGY_DELEGATION_GUIDANCE_CLOSE_TAG = "</opencodex_agy_delegation_guidance>";
+const AGY_DELEGATION_GUIDANCE_OPEN_TAG = "<opencodex_agy_delegation_guidance>";
+const AGY_DELEGATION_GUIDANCE_CLOSE_TAG = "</opencodex_agy_delegation_guidance>";
 
-export const AGY_TASK_MCP_MARKER_LINE = "# Managed by opencodex (agy-task MCP)";
-export const AGY_TASK_MCP_TABLE_HEADER = "[mcp_servers.opencodex_agy_task]";
+const AGY_TASK_MCP_MARKER_LINE = "# Managed by opencodex (agy-task MCP)";
+const AGY_TASK_MCP_TABLE_HEADER = "[mcp_servers.opencodex_agy_task]";
 const AGY_TASK_MCP_BODY = ['command = "ocx"', 'args = ["agy-task", "mcp"]', "tool_timeout_sec = 1800"] as const;
 const LEGACY_AGY_TASK_MCP_BODY = ['command = "ocx"', 'args = ["agy-task", "mcp"]'] as const;
 
-export interface InvokeAgySubagentTaskOptions {
+interface InvokeAgySubagentTaskOptions {
   config: ResolvedAgyDelegationConfig | OcxConfig;
   configDir?: string;
   hostBinaryPath?: string;
@@ -64,11 +54,7 @@ export function invokeAgySubagentTask(
   );
 }
 
-/**
- * Return concise developer guidance advertising whole-task Antigravity delegation
- * when `agyDelegation.enabled` is true on a subagent/collaboration surface or when
- * the delegation MCP tools are declared in the request.
- */
+/** Advertise only declared delegation tools when Antigravity delegation is enabled. */
 export async function agySubagentDelegationGuidance(
   parsed: OcxParsedRequest,
   config: Pick<OcxConfig, "agyDelegation" | "taskDelegationCombos">,
@@ -165,10 +151,10 @@ export function transformManagedAgyTaskMcpServer(content: string, enabled: boole
     if (managed || !isPlainRecord(target) || Object.keys(target).length) return content;
     const marker = lines[i - 1];
     const hasMarker = marker?.structural === true && marker.text.trim() === AGY_TASK_MCP_MARKER_LINE;
+    if (!hasMarker && !journalOwned) return content;
+    const block = managedBlockEnd(lines, i);
+    if (block === null) return content;
     if (enabled) {
-      if (!hasMarker && !journalOwned) return content;
-      const block = managedBlockEnd(lines, i);
-      if (block === null) return content;
       if (block.legacy) {
         const hasChildTable = lines.slice(i + 1).some(candidate => {
           if (!isStructuralTableHeader(candidate)) return false;
@@ -187,9 +173,6 @@ export function transformManagedAgyTaskMcpServer(content: string, enabled: boole
       }
       return content;
     }
-    if (!hasMarker && !journalOwned) return content;
-    const block = managedBlockEnd(lines, i);
-    if (block === null) return content;
     const separator = lines[i - 2];
     const start = hasMarker
       ? (separator?.structural && separator.text === "" && (!block.legacy || lines[i - 3]?.text === "") ? i - 2 : i - 1)

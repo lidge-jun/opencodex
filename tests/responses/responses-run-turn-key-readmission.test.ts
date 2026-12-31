@@ -25,7 +25,6 @@ for (const exhaust of [false, true]) {
     const releaseOwner = acquireOwnedSpendHome();
     const seen: string[] = [];
     const create = ADAPTER_REGISTRY["openai-chat"].create;
-    // Keep the real handler, selection and pacing. Only replace the external turn executor.
     const override = spyOn(ADAPTER_REGISTRY["openai-chat"], "create").mockImplementation((...args) => ({
       ...create(...args),
       async runTurn(_parsed, _incoming, emit) {

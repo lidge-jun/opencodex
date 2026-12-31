@@ -13,22 +13,9 @@ import {
 import { resolveStepToolName } from "./tool-bridge";
 import type { StepFrame } from "./stdio-frames";
 
-/**
- * What the CLI says, and what this peer owes it in return.
- *
- * Every reverse request is ANSWERED, including when no turn is registered or the hold already
- * expired: a dropped reverse request leaves the runtime waiting out its own 60s/120s window with no
- * diagnostic and nothing for the client to act on.
- */
+/** What the CLI says, and what this peer owes it in return. */
 
-/**
- * A reverse request the CLI is waiting on this peer to answer.
- *
- * `permission.request` is allowed only for the owning query's declared catalog. A
- * `sdk_tool.invoke` is deliberately NOT answered here: its result only exists once the
- * client has executed the tool and sent its next request, and answering it is how that result reaches
- * the model inside the query the model is already running.
- */
+/** A reverse request the CLI is waiting on this peer to answer. */
 /**
  * Exported for its regression tests: every reverse request must be ANSWERED, and the tests drive this
  * exact function rather than a mirror of it.
@@ -127,28 +114,12 @@ export function handleReverseRequest(session: StepConversationSession, frame: St
   session.denyPermission(frame, `OpenCodex does not handle ${frame.method ?? "this request"}.`);
 }
 
-/**
- * Map one runtime frame onto the client's event stream.
- *
- * The framed protocol nests the projected message: a frame is `{queryId, message: {...}}` and the
- * event type lives at `message.type`, NOT at `payload.type` the way `step --mode json` prints it.
- * Reading the wrong level makes every turn look idle until it times out, so the nesting is resolved
- * once here and every branch below works off the inner message.
- */
-/**
- * Exported with `handleReverseRequest` for the same reason: the CLI's event vocabulary is the other
- * half of this transport, and the terminal-event mapping had no test at all until the suite pointed
- * out that it was the one thing a fake process must be able to deliver.
- */
+/** Map one runtime frame onto the client's event stream. */
+// Exported with `handleReverseRequest` for the same reason: the CLI's event vocabulary is the other half
+// of this transport, and the terminal-event mapping had no test at all until the suite pointed out that
+// it was the one thing a fake process must be able to deliver.
 
-/**
- * Map one runtime frame onto the client's event stream.
- *
- * The framed protocol nests the projected message: a frame is `{queryId, message: {...}}` and the
- * event type lives at `message.type`, NOT at `payload.type` the way `step --mode json` prints it.
- * Reading the wrong level makes every turn look idle until it times out, so the nesting is resolved
- * once here and every branch below works off the inner message.
- */
+/** Map one runtime frame onto the client's event stream. */
 /**
  * Exported with `handleReverseRequest` for the same reason: the CLI's event vocabulary is the other
  * half of this transport, and the terminal-event mapping had no test at all until the suite pointed

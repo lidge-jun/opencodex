@@ -31,7 +31,6 @@ for (const lane of ["tap", "native-fixture", "native-anthropic"]) for (const sce
     expect(base).toBeDefined();
     const { bytes: baseBytes, ...baseFacts } = base;
     const { bytes: headBytes, ...headFacts } = head;
-    // A cancel now keeps the usage it already received (#7374 review); the base dropped it.
     if (scenario === "cancel" && lane !== "tap") {
       expect(head).toHaveProperty("usage", { inputTokens: 5, outputTokens: 0 });
       expect({ ...headFacts, usage: undefined }).toEqual({ ...baseFacts, usage: undefined });

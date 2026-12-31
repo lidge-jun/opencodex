@@ -23,7 +23,7 @@ export interface ParsedEffortRowId {
 
 export type EffortRowKnownIds = ReadonlySet<string> | ((id: string) => boolean);
 
-export interface EffortRowOptions {
+interface EffortRowOptions {
   knownIds?: EffortRowKnownIds;
   table?: CursorEffortTable | null;
   supportsReasoning?: boolean;
@@ -35,7 +35,7 @@ export function isKnownId(knownIds: EffortRowKnownIds | undefined, id: string): 
     : knownIds?.has(id) === true || knownIds?.has(id.toLowerCase()) === true;
 }
 
-export function effortRowId(baseId: string, effort: string): string {
+function effortRowId(baseId: string, effort: string): string {
   return `${baseId}${EFFORT_ROW_SEPARATOR}${effort}`;
 }
 
@@ -77,7 +77,6 @@ export function knownEffortRowIds(config: OcxConfig): Set<string> {
   return ids;
 }
 
-/** Resolve the installed Private Inference effort table once for the current request. */
 export function loadDetectedCursorEffortTable(): CursorEffortTable | null {
   const privateInference = detectCursorInstalls().find(install => install.build === "private-inference");
   return loadCursorEffortTable(privateInference);
@@ -102,7 +101,6 @@ export function parseEffortRowId(
   return { baseId, effort };
 }
 
-/** Parse one ingress selector against the current config and installed Cursor table. */
 export function parseRequestEffortRowId(id: string, config: OcxConfig): ParsedEffortRowId | null {
   if (config.cursorEffortRows !== true) return null;
   // Ordinary ids carry no separator; bail before the known-id scan and install detection so

@@ -17,7 +17,7 @@ import { readLinkStore } from "./store";
  * What a write would lose that way is kept beside it (setAsideDamaged), because the Home downgrade guard reads the versions.
  */
 export const CHILD_OBSERVATIONS_SCHEMA = "ocx.link.child-observations/1";
-export const CHILD_OBSERVATIONS_MAX_BYTES = 1024 * 1024;
+const CHILD_OBSERVATIONS_MAX_BYTES = 1024 * 1024;
 export type ChildOp = "observe" | "sync" | "restart-codex" | "update";
 /** The persisted slice of a wp3 job item. */
 export interface ChildOperationSummary {
@@ -54,7 +54,7 @@ export interface ChildObservation {
 /** Fields an operation or the Home owns; a fresh observe never overwrites them. Missing in an older file ⇒ null. */
 export const CARRIED_OBSERVATION_FIELDS = ["catalogPulledAt", "catalogPulledEtag", "catalogSyncedEtag", "lastOperation",
   "suppressedTarget", "autoUpdateAttempts", "pendingUpdateRecovery"] as const;
-export interface ChildObservationsFile {
+interface ChildObservationsFile {
   schema: typeof CHILD_OBSERVATIONS_SCHEMA;
   homeCatalog: { etag: string; changedAt: number } | null;
   children: Record<string, ChildObservation>;

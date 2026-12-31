@@ -195,7 +195,6 @@ export function captureUpstreamErrorParsed(
   }
 }
 
-/** Map a terminal Responses error object to the HTTP status we record in /api/logs. */
 export function httpStatusFromTerminalError(error: {
   type?: string;
   code?: string | null;

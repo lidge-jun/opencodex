@@ -106,7 +106,6 @@ describe("qoder adapter", () => {
         content_block: { type: "tool_use", id: "same_call", name } } }) + "\n",
     ]);
     const adapter = createQoderAdapter(provider(), { which: () => "/bin/qoder", spawn: () => child });
-    // Empty names formerly allocated a block and an ID lease under even an 8-byte budget.
     const budget = createTestTranslatorBudget({ maxTurnBytes: 8 });
     const openCall = budget.openCall.bind(budget);
     let openedLeases = 0;
@@ -1194,7 +1193,6 @@ describe("qoder authoritative tool-turn completion", () => {
     expect(events.some(e => e.type === "done")).toBe(false);
   });
 
-  // mcp_get/mcp_call/mcp_list are Qoder's lazy-load discovery wrappers (#8704); they stay undeclared.
   test.each(["mcp__opencodex__undeclared", "excluded", "mcp_get", "mcp_call", "mcp_list"])("undeclared tool before authoritative stop fails closed (%s)", async name => {
     const { spawned, clock, parked, adapter } = setupParkedQoder();
     const events: AdapterEvent[] = [];

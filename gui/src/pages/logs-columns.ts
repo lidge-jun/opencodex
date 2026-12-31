@@ -1,12 +1,7 @@
 import { useCallback, useState } from "react";
-import type { TKey } from "../i18n/shared";
+import type { TKey } from "../i18n/translation-context";
 
-/**
- * Optional columns of the Logs table. Time, status and the provider · model cell always show;
- * these can be hidden from the Columns menu, and the choice is a per-browser convenience kept
- * in localStorage (an unreadable store simply means "all visible").
- */
-export type LogsOptionalColumn = "effort" | "tokens" | "rate" | "cost" | "duration";
+type LogsOptionalColumn = "effort" | "tokens" | "rate" | "cost" | "duration";
 
 export const LOGS_OPTIONAL_COLUMNS: ReadonlyArray<{ key: LogsOptionalColumn; label: TKey }> = [
   { key: "effort", label: "logs.col.effort" },

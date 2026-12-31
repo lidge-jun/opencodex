@@ -220,7 +220,6 @@ test("issuer completion with a superseded credential restores as unknown", () =>
 }));
 
 test("only the last lease flushes and a token from the prior lease is refused", () => withSeededHome(home => {
-  // Remove the seeded binding through the public API before testing a pending bind.
   matrix(home, "clear");
   const db = new Database(join(home, "codex-affinity.sqlite"));
   db.exec("DELETE FROM threads");

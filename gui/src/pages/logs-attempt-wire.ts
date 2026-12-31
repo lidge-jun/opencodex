@@ -1,4 +1,4 @@
-import type { Locale, TFn, TKey } from "../i18n/shared";
+import type { Locale, TFn, TKey } from "../i18n/translation-context";
 import { formatBytes } from "../format-bytes";
 
 /** The per-send wire record a request log attempt carries (#9434); every field may be absent. */
@@ -65,12 +65,8 @@ export function attemptWireSummary(wire: LogAttemptWire | undefined, t: TFn, loc
   return parts.length > 0 ? parts.join(" · ") : null;
 }
 
-export interface RequestTimingRow { key: string; label: string; value: string }
+interface RequestTimingRow { key: string; label: string; value: string }
 
-/**
- * The request-level timing rows, read from the last attempt that recorded a send. A row written
- * before these measurements existed gets none; once any is present, a missing one reads unavailable.
- */
 export function requestTimingRows(
   detail: { requestBody?: { receiveMs?: number }; attempts?: ReadonlyArray<{ ordinal: number; wire?: LogAttemptWire }> },
   t: TFn,

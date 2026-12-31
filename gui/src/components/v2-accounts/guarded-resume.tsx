@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 
 export function GuardedResume({ name, disabled, resume }: {
   name: string; disabled: boolean; resume(): void | Promise<void>;

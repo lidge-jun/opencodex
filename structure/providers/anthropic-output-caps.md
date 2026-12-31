@@ -18,5 +18,5 @@ non-Claude model) keeps 8192.
 The fill is runtime-only and never persisted, so it cannot follow a row that is later retargeted. A row that
 reaches the Anthropic wire only through a per-model `modelAdapters` switch is not filled, because the routed
 row's adapter differs. The routed values also feed Lab behavior reports and the declared-output ceiling.
-`tests/adapters/anthropic/anthropic-output-cap-by-model.test.ts` pins the precedence, the seeded rows and
+tests/adapters/anthropic/anthropic-output-cap-by-model.test.ts pins the precedence, the seeded rows and
 the unknown-id fallback.

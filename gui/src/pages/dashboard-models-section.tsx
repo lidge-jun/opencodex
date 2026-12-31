@@ -1,9 +1,9 @@
 import { type Dispatch, type SetStateAction } from "react";
 import { IconChevron, IconSearch } from "../icons";
-import type { TFn } from "../i18n/shared";
+import type { TFn } from "../i18n/translation-context";
 import { EmptyState } from "../ui";
 import { formatProviderDisplayName } from "../provider-icons";
-import type { ModelInfo } from "./dashboard-shared";
+import type { ModelInfo } from "./dashboard-settings";
 
 export function DashboardModelsSection({
   t,

@@ -42,9 +42,6 @@ describe("OAuth account id collision hardening", () => {
   });
 
   test("distinct identities that collide on the historical 32-bit prefix get distinct slots", async () => {
-    // sha256(account-collision-16138) and sha256(account-collision-28806) both
-    // start with da1e26d2. The historical 8-hex id therefore aliased these
-    // two accounts and made active-account lookup return the wrong credential.
     await saveCredential("anthropic", {
       access: "access-a",
       refresh: "refresh-a",

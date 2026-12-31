@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test as bunTest } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import {
@@ -13,27 +14,20 @@ function test(name: string, fn: () => void | Promise<void>): void {
   bunTest(name, fn, { timeout: 30_000 });
 }
 
-const globals = ["document", "window", "navigator", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previousGlobals: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness;
 let testWindow: Window;
 
 beforeEach(() => {
   clearClientResourceStoresForTests();
-  previousGlobals = Object.fromEntries(globals.map((key) => [key, Reflect.get(globalThis, key)])) as typeof previousGlobals;
-  testWindow = new Window({ url: "http://localhost/" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  dom = installDom({ omit: ["localStorage"] });
+  testWindow = dom.window;
 });
 
-afterEach(() => {
-  clearClientResourceStoresForTests();
-  testWindow.close();
-  for (const key of globals) {
-    Object.defineProperty(globalThis, key, { configurable: true, value: previousGlobals[key] });
+afterEach(async () => {
+  try {
+    await dom.teardown();
+  } finally {
+    clearClientResourceStoresForTests();
   }
 });
 
@@ -74,7 +68,7 @@ test("stores sharing an interval share ONE timer bucket", async () => {
 
   let root!: Root;
   await act(async () => {
-    root = createRoot(container);
+    root = dom.trackRoot(createRoot(container));
     root.render(<Page />);
   });
   await waitFor(() => fetches.a >= 1 && fetches.b >= 1 && fetches.c >= 1);
@@ -103,7 +97,7 @@ test("an interval change moves the store between buckets and empty buckets are d
 
   let root!: Root;
   await act(async () => {
-    root = createRoot(container);
+    root = dom.trackRoot(createRoot(container));
     root.render(<Page pollMs={30} />);
   });
   await waitFor(() => fetches >= 1);
@@ -136,7 +130,7 @@ test("hidden drops the shared timer; visible re-arms it and makes up per store",
 
   let root!: Root;
   await act(async () => {
-    root = createRoot(container);
+    root = dom.trackRoot(createRoot(container));
     root.render(<Page />);
   });
   await waitFor(() => fetches.a >= 1 && fetches.b >= 1);
@@ -178,7 +172,7 @@ test("an opt-out member keeps its bucket alive while hidden, and only it runs", 
 
   let root!: Root;
   await act(async () => {
-    root = createRoot(container);
+    root = dom.trackRoot(createRoot(container));
     root.render(<Page />);
   });
   await waitFor(() => fetches.paused >= 1 && fetches.optOut >= 1);

@@ -6,7 +6,7 @@ import {
   type JevSessionPinConfig,
 } from "../../../src/combos/jev-session-pin-config";
 import { JEV_DECISION_ISSUE_LABEL_KEYS, jevDecisionServiceOptions } from "../combo-workspace-data";
-import { type TKey, useT } from "../i18n/shared";
+import { type TKey, useT } from "../i18n/translation-context";
 import {
   JEV_BACKEND_LABEL_KEYS,
   JEV_DECISION_TIMEOUT_DEFAULT_MS,
@@ -19,7 +19,7 @@ import {
 import type { ModelOption, ProviderOption } from "./combo-workspace-types";
 import { Select } from "../ui";
 
-export type JevDecisionPatch = {
+type JevDecisionPatch = {
   decisionProvider?: string | null;
   decisionModel?: string | null;
   decisionTimeoutMs?: number | null;
@@ -39,11 +39,6 @@ const METHOD_LABEL_KEYS: Record<JevDecisionMethod, TKey> = {
   model: "cws.jev.method.model",
 };
 
-/**
- * "Decision method" for a JEV combo: TypeSafe, a System One-compatible server, or any model
- * opencodex routes. Callers render it only for `strategy: "jev"`. The Test button probes the
- * unsaved selection through POST /api/combos/decision-test; nothing is written.
- */
 export function ComboJevDecisionSection({
   idPrefix,
   apiBase,

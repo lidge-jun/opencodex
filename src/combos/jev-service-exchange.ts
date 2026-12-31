@@ -36,19 +36,19 @@ const JEV_OUTBOUND_DEPENDENCIES = {
 };
 
 /** Every non-applied outcome of one exchange: a local refusal, a transport failure or an invalid answer. */
-export type JevDecisionFailureGate = Exclude<JevDecision["gate"], "apply">;
+type JevDecisionFailureGate = Exclude<JevDecision["gate"], "apply">;
 
 /** Gates a local question builder may return before the exchange sends anything. */
-export type JevDecisionPreparationGate = Extract<JevDecisionFailureGate, "no_choices" | "no_state" | "invalid">;
+type JevDecisionPreparationGate = Extract<JevDecisionFailureGate, "no_choices" | "no_state" | "invalid">;
 
 /**
  * Internal origin of a failed exchange. Public decision gates stay unchanged; this separates
  * row configuration, destination denial, local question refusal and remote answer failures for
  * callers that must decide whether another backend may be tried.
  */
-export type JevDecisionFailureKind = "configuration" | "authorization" | "preparation" | "answer" | "transport";
+type JevDecisionFailureKind = "configuration" | "authorization" | "preparation" | "answer" | "transport";
 
-export interface JevDecisionFailure {
+interface JevDecisionFailure {
   gate: JevDecisionFailureGate;
   kind: JevDecisionFailureKind;
 }

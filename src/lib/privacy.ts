@@ -16,14 +16,6 @@ export function maskedAccountLabel(value: string | null | undefined): string | u
   return maskEmail(value) ?? undefined;
 }
 
-/**
- * Dashboard account label that follows `privacy.maskEmails` (#8286).
- *
- * Masked mode is exactly {@link maskedAccountLabel}. Unmasked mode is the operator's explicit
- * disclosure choice, so it returns the stored address as-is (trimmed) — the same value the
- * unmasked `email` field already carries — and omits only empty, oversized, or control- or
- * format-character values (bidi overrides, zero-width marks) that could not render as one honest label.
- */
 export function accountDisplayLabel(value: string | null | undefined, mask: boolean): string | undefined {
   if (mask) return maskedAccountLabel(value);
   const label = value?.trim();
@@ -62,10 +54,6 @@ function maskWholeAddress(address: string): string {
   return maskEmail(address.slice(0, at).replaceAll("@", "*") + address.slice(at)) ?? address;
 }
 
-/**
- * Mask every address inside a longer text, such as an organization named after its owner's address.
- * `known` is the account's own address. It is masked wherever it occurs, whatever characters it holds.
- */
 export function projectEmailsInText(value: string, mask: boolean, known?: string): string {
   if (!mask) return value;
   const text = known?.includes("@") ? value.replaceAll(known, () => maskWholeAddress(known)) : value;

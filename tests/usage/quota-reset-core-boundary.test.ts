@@ -96,13 +96,6 @@ describe("the poller edge from the composition root stays cheap", () => {
   });
 });
 
-/**
- * A guard nobody attacks is a guard nobody can trust.
- *
- * These synthesize each import form inside a real protected directory and assert the walker
- * sees it, so the guard cannot silently regress into matching only the shapes that happen
- * to exist today. Each case was driven red before being committed green.
- */
 describe("the quota boundary guard cannot be defeated", () => {
   // Load-time edges: the graph walk must follow all three.
   const attacks: Array<[string, string]> = [
