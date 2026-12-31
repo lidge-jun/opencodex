@@ -36,6 +36,26 @@ a missing credential produces no sidecar plan and the request takes the normal r
 | `gemini` | `google_search` grounding on the Antigravity transport | Stored Antigravity OAuth with a discovered project (`ocx login google-antigravity`) | Default model `gemini-3.8-flash`; reasoning selects the matching tier. |
 | `exa` | Exa Search API (non-LLM result digest) | `webSearchSidecar.exaApiKey` | The key is write-only through the management API (never echoed, redacted from logs). No sidecar model applies. |
 
+## Context.dev web search
+
+Set `CONTEXT_DEV_API_KEY` in the environment of the **proxy process** and restart it. A restricted key needs the Data APIs permission `data:execute`. Select **Context.dev** in the dashboard web-search selector, or run:
+
+```sh
+ocx agent sidecar web --backend context-dev --enabled on
+```
+
+This sets `webSearchSidecar.backend` to `context-dev`. A key alone never selects the backend. Ask a routed model with web search enabled to “Search for the Bun HTTP server documentation.” Turn it off with `ocx agent sidecar web --enabled off`. Claude Code can select its own override with `ocx claude config set --web-backend context-dev`. Remove that override with `--web-backend -` to inherit the global selection.
+
+If the current Anthropic backend has a pinned account pool, switch through the dashboard. Select **Context.dev** in the global web-search selector, or select it under the Claude Code web-search override and save. The dashboard clears the pinned pool in the same update.
+
+On a shared proxy, a caller's OpenCodex API key with a provider allowlist must allow `context-dev` as well as its routed model provider. Use `ocx access key set <id-or-name> --allow-provider <provider> --allow-provider context-dev` with the complete list of providers the key should retain. A key with a model allowlist cannot use Context.dev because the search has no model. Keep the model allowlist if the caller needs that restriction.
+
+Each executed search sends the model-generated query (up to 500 UTF-16 code units), web index and five-result limit to `https://api.context.dev/v1/search`, authenticated with the operator's key. Query text can contain details from the conversation. OpenCodex requests no highlights. It keeps up to five valid sources and 1,000 UTF-16 code units of description per result. The routed HTTP and RunTurn loops enforce the per-turn search limit. The standalone search relay and provider-specific passthrough bridges do not dispatch to Context.dev.
+
+Context.dev bills the operator's account. These charges are outside OpenCodex's per-key spend accounting. Context.dev documents authenticated web search at one credit per ten results, rounded up. Organization burst settings can increase the charge. For a credential, credit or permission error, check the key, balance or Data APIs grant. For rate limiting, wait as instructed before searching again. OpenCodex does not retry the paid POST or downgrade to keyless access. [API keys](https://docs.context.dev/account/api-keys) · [Credits](https://docs.context.dev/account/credits) · [Rate limits](https://docs.context.dev/optimization/rate-limits)
+
+The service can retain queries and results and use them for model improvement under its default terms. This integration does not request zero data retention. Context.dev recommends API keys for production. Its terms distinguish incorporating results into an application from offering standalone access to third parties, which requires written agreement. This integration supports the in-turn use case. Terms and privacy policy reviewed December 31, 2026. [Keyless guidance](https://docs.context.dev/keyless) · [Terms §6.3](https://www.context.dev/term) · [Privacy policy](https://www.context.dev/privacy)
+
 ## Web-search sidecar
 
 On listeners that validate data-plane credentials, Codex's standalone search endpoint (`POST /v1/alpha/search`) accepts the same OpenCodex data-plane

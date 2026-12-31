@@ -13,6 +13,7 @@ import { runAnthropicWebSearch } from "../web-search/anthropic-executor";
 import type { AuxiliaryModelSend } from "./request-execution-budget";
 import { runXaiWebSearch, type XaiSearchOptions } from "../web-search/xai-executor";
 import { runGeminiWebSearch } from "../web-search/gemini-executor";
+import { contextDevKey, runContextDevWebSearch } from "../web-search/context-dev-executor";
 import { runExaWebSearch } from "../web-search/exa-executor";
 import type { WebSearchBackendId } from "../web-search/index";
 import { redactSecretString } from "./redact";
@@ -90,6 +91,8 @@ async function executeQuery(plan: SearchConfig, runTurn: boolean, query: string,
         return plan.geminiSidecar
           ? await runGeminiWebSearch(query, plan.geminiSidecar.providerName, plan.geminiSidecar.provider, plan.settings, signal)
           : { text: "", sources: [], error: "gemini backend selected without a resolved Antigravity provider" };
+      case "context-dev":
+        return await runContextDevWebSearch(query, contextDevKey() ?? "", plan.settings.timeoutMs, signal);
       case "exa":
         return plan.exaApiKey
           ? await runExaWebSearch(query, plan.exaApiKey, plan.settings, signal)
@@ -154,7 +157,7 @@ export function createSearchCalls(parsed: OcxParsedRequest, plan: SearchConfig, 
         executedSearchCount++;
         if (outcome.error) failedQueries.add(normalizeQuery(query));
       }
-      results.push({ query, outcome });
+      results.push({ query: plan.backend === "context-dev" && outcome.error ? "[withheld]" : query, outcome });
     }
     const now = Date.now();
     const callArgs: Record<string, unknown> = call.queries.length > 1

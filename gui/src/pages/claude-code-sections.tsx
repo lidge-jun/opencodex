@@ -195,6 +195,7 @@ export function ClaudeCodeSettingsCard({
                   { value: "auto", label: t("dash.backendAuto") },
                   { value: "openai", label: t("dash.backendOpenAI") },
                   { value: "anthropic", label: t("dash.backendAnthropic") },
+                  ...(key === "webSearchSidecar" ? [{ value: "context-dev", label: "Context.dev" }] : []),
                 ]}
                 onChange={value => {
                   // Auto may exist as an empty in-memory draft so the model input
@@ -204,10 +205,9 @@ export function ClaudeCodeSettingsCard({
                     [key]: applySidecarBackendChange(override, value as SidecarSelectValue),
                   });
                 }}
-                label={t("dash.sidecarBackend")}
-                portal
+                label={t("dash.sidecarBackend")} portal
               />
-              <input
+              {backend !== "context-dev" && <input
                 className="input mono"
                 value={override?.model ?? ""}
                 onChange={e => {
@@ -221,8 +221,8 @@ export function ClaudeCodeSettingsCard({
                 list={override ? listId : undefined}
                 aria-label={t("dash.sidecarModel")}
                 autoComplete="off"
-              />
-              {override && (
+              />}
+              {override && backend !== "context-dev" && (
                 <datalist id={listId}>
                   {availableModels.map(m => (
                     <option key={m} value={m} />

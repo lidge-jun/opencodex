@@ -40,6 +40,24 @@ import { isPlainRecord } from "./request-input";
 import type { ManagementContext } from "./context";
 import { readManagementJsonBody, rethrowManagementBodyTooLarge } from "./body";
 
+function searchModelAfterPatch(backend: string, submitted: unknown, current?: string): string | undefined {
+  if (typeof submitted === "string") return submitted || undefined;
+  return backend === "context-dev" ? undefined : current;
+}
+
+function publicSearchSettings(config: OcxConfig) {
+  const ws = config.webSearchSidecar ?? {};
+  return {
+    enabled: ws.enabled !== false,
+    model: ws.backend === "context-dev" ? "" : ws.model ?? "gpt-6-luna",
+    backend: ws.backend,
+    ...(ws.anthropicInstance ? { anthropicInstance: ws.anthropicInstance } : {}),
+    anthropicPool: sidecarAnthropicPoolOptions(config, ws),
+    streamRoutedModelOutput: ws.streamRoutedModelOutput === true,
+    ...(ws.xSearch ? { xSearch: ws.xSearch } : {}),
+  };
+}
+
 async function sidecarVisionResponseSettings(config: OcxConfig): Promise<{
   model: string;
   reasoning: string;
@@ -90,19 +108,10 @@ function publicVisionSidecarSettings(
 export async function handleSidecarSettingsRoutes(ctx: ManagementContext): Promise<Response | null> {
   const { req, url, config, convergeCodexCatalog } = ctx;
   if (url.pathname === "/api/sidecar-settings" && req.method === "GET") {
-    const ws = config.webSearchSidecar ?? {};
     const vision = await sidecarVisionResponseSettings(config);
     const webSearchCandidates = await webSearchCandidateRows(config);
     return jsonResponse({
-      webSearch: {
-        enabled: ws.enabled !== false,
-        model: ws.model ?? "gpt-6-luna",
-        backend: ws.backend,
-        ...(ws.anthropicInstance ? { anthropicInstance: ws.anthropicInstance } : {}),
-        anthropicPool: sidecarAnthropicPoolOptions(config, ws),
-        streamRoutedModelOutput: ws.streamRoutedModelOutput === true,
-        ...(ws.xSearch ? { xSearch: ws.xSearch } : {}),
-      },
+      webSearch: publicSearchSettings(config),
       vision: publicVisionSidecarSettings(config, vision),
       visionModels: vision.models,
       // ALWAYS present: the dashboard treats an omitted list as "no filter" and
@@ -131,10 +140,10 @@ export async function handleSidecarSettingsRoutes(ctx: ManagementContext): Promi
         timeoutMs?: unknown;
       };
     };
-    const WEB_SEARCH_BACKENDS_UNION = ["openai", "anthropic", "xai", "gemini", "exa"] as const;
+    const WEB_SEARCH_BACKENDS_UNION = ["openai", "anthropic", "xai", "gemini", "exa", "context-dev"] as const;
     if (body.webSearch && body.webSearch.backend !== undefined && body.webSearch.backend !== null
       && !WEB_SEARCH_BACKENDS_UNION.includes(body.webSearch.backend as never)) {
-      return jsonResponse({ error: "webSearch.backend must be openai, anthropic, xai, gemini, exa, or null" }, 400);
+      return jsonResponse({ error: "webSearch.backend must be openai, anthropic, xai, gemini, exa, context-dev, or null" }, 400);
     }
     if (body.webSearch?.model !== undefined && typeof body.webSearch.model !== "string") {
       return jsonResponse({ error: "webSearch.model must be a string" }, 400);
@@ -233,9 +242,7 @@ export async function handleSidecarSettingsRoutes(ctx: ManagementContext): Promi
           : submittedBackend === null
             ? "openai"
             : config.webSearchSidecar?.backend ?? "openai";
-        const effectiveModel = typeof body.webSearch.model === "string"
-          ? body.webSearch.model || undefined
-          : config.webSearchSidecar?.model;
+        const effectiveModel = searchModelAfterPatch(effectiveBackend, body.webSearch.model, config.webSearchSidecar?.model);
         if (pairTouched && effectiveModel) {
           const candidates = webEvidence!;
           if (webSearchModelIsRejected(effectiveBackend, effectiveModel, candidates)) {
@@ -243,12 +250,11 @@ export async function handleSidecarSettingsRoutes(ctx: ManagementContext): Promi
           }
         }
         webSearchCandidate = { ...config.webSearchSidecar };
+
         if (body.webSearch.anthropicInstance === null) delete webSearchCandidate.anthropicInstance;
         else if (isAnthropicInstanceId(body.webSearch.anthropicInstance)) webSearchCandidate.anthropicInstance = body.webSearch.anthropicInstance;
-        if (typeof body.webSearch.model === "string") {
-          if (body.webSearch.model === "") delete webSearchCandidate.model;
-          else webSearchCandidate.model = body.webSearch.model;
-        }
+        if (effectiveModel === undefined) delete webSearchCandidate.model;
+        else webSearchCandidate.model = effectiveModel;
         if (body.webSearch.backend === null) delete webSearchCandidate.backend;
         else if (WEB_SEARCH_BACKENDS_UNION.includes(body.webSearch.backend as never)) {
           webSearchCandidate.backend = body.webSearch.backend as typeof WEB_SEARCH_BACKENDS_UNION[number];
@@ -372,20 +378,11 @@ export async function handleSidecarSettingsRoutes(ctx: ManagementContext): Promi
     const codexWebSearch: CodexDesktopSwitchApply = webSearchEnabledChanged
       ? await applyCodexConfigInjection(config)
       : { applied: false, reason: "not_requested", retryable: false };
-    const ws = config.webSearchSidecar ?? {};
     const vision = await sidecarVisionResponseSettings(config);
     const savedWebSearchCandidates = await webSearchCandidateRows(config);
     return jsonResponse({
       ok: true,
-      webSearch: {
-        enabled: ws.enabled !== false,
-        model: ws.model ?? "gpt-6-luna",
-        backend: ws.backend,
-        ...(ws.anthropicInstance ? { anthropicInstance: ws.anthropicInstance } : {}),
-        anthropicPool: sidecarAnthropicPoolOptions(config, ws),
-        streamRoutedModelOutput: ws.streamRoutedModelOutput === true,
-        ...(ws.xSearch ? { xSearch: ws.xSearch } : {}),
-      },
+      webSearch: publicSearchSettings(config),
       codexWebSearch,
       catalogRefreshPending: catalogRefresh ? catalogRefreshIsPending(catalogRefresh) : false,
       vision: publicVisionSidecarSettings(config, vision),

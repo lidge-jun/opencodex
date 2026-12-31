@@ -4,6 +4,8 @@ import { requiresVisionPreprocessing } from "../vision";
 import type { SidecarSettings } from "./executor";
 import type { CodexAuthPolicyConfig } from "../codex/auth-context";
 import { isCodexReserveRequestEligible } from "../codex/loopback-target";
+import { contextDevKey } from "./context-dev-executor";
+import { destinationAllowedByScope, resolveAdmissionModelScope, type AdmissionModelScope } from "../server/admission-model-scope";
 import type { DataPlaneAdmission } from "../server/auth-cors";
 import type { ResolvedOpenAiForwardSidecar } from "../providers/openai-sidecar";
 import { resolveSidecarAuth, resolveAnthropicHelperInstance, withAnthropicHelperRefusal } from "../sidecar/auth";
@@ -128,6 +130,15 @@ export interface SidecarPlan {
   streamRoutedModelOutput: boolean;
 }
 
+function contextDevIsAdmitted(config: OcxConfig, admission: DataPlaneAdmission | undefined, maxSearches: number, inherited?: AdmissionModelScope): boolean {
+  const enabled = config.webSearchSidecar?.enabled;
+  if ((enabled !== undefined && enabled !== true) || !contextDevKey() || !admission) return false;
+  if (admission.kind === "configured" && !config.apiKeys?.some(entry => entry.id === admission.keyId)) return false;
+  const destination = { providerName: "context-dev", modelId: undefined };
+  return Number.isSafeInteger(maxSearches) && maxSearches > 0 && destinationAllowedByScope(inherited, destination)
+    && destinationAllowedByScope(resolveAdmissionModelScope(config, admission), destination);
+}
+
 export function shouldResolveOpenAiWebSearchSidecar(
   config: OcxConfig,
   parsed: OcxParsedRequest,
@@ -153,7 +164,8 @@ export function planWebSearch(
   modelId: string,
   openAiSidecar?: ResolvedOpenAiForwardSidecar,
   options: {
-    admission?: Pick<DataPlaneAdmission, "source">;
+    admission?: DataPlaneAdmission;
+    admissionScope?: AdmissionModelScope;
     codexAuthPolicy?: CodexAuthPolicyConfig;
     providerName?: string;
     routedTransport?: "http" | "runTurn";
@@ -246,6 +258,12 @@ export function planWebSearch(
       stallTimeoutSec,
       streamRoutedModelOutput,
     };
+  }
+
+  if (backend === "context-dev") {
+    if (!contextDevIsAdmitted(config, options.admission, maxSearches, options.admissionScope)) return undefined;
+    return { backend, hostedTool: parsed._webSearch, settings: { model: "", reasoning, timeoutMs, describeImages },
+      maxSearches, routedModelStallTimeoutMs, stallTimeoutSec, streamRoutedModelOutput };
   }
 
   // exa (L9): explicit-only, keyed by the operator-supplied exaApiKey. The KEY never

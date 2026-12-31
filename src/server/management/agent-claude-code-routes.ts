@@ -356,6 +356,10 @@ function validateClaudeWebSearchSidecar(config: OcxConfig, body: ClaudeCodeUpdat
     : submittedBackend === null
       ? config.webSearchSidecar?.backend ?? "openai"
       : stored?.backend ?? config.webSearchSidecar?.backend ?? "openai";
+  if (effectiveBackend === "context-dev") {
+    const inheritsBackend = submittedBackend === null || (submittedBackend === undefined && stored?.backend === undefined);
+    if (!section.model || (inheritsBackend && section.model === stored?.model)) return null;
+  }
   const effectiveModel = section.model === ""
     ? config.webSearchSidecar?.model
     : typeof section.model === "string" ? section.model : stored?.model ?? config.webSearchSidecar?.model;

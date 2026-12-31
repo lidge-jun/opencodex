@@ -250,7 +250,7 @@ export async function executeResponsesSidecars(
   // touching a media provider or committing an Advisor preflight claim.
   const wsPlan = !routedCompaction
     ? planWebSearch(config, parsed, false, route.provider, route.modelId, openAiSidecar, {
-      admission: options.admission, codexAuthPolicy: options.codexAuthPolicy, providerName: route.providerName,
+      admission: options.admission, admissionScope: options.admissionScope, codexAuthPolicy: options.codexAuthPolicy, providerName: route.providerName,
       routedTransport: transportState.adapter.runTurn ? "runTurn" : "http",
     })
     : undefined;
@@ -331,7 +331,7 @@ export async function executeResponsesSidecars(
   // request's cached prefix instead of rewriting it (#7307).
   const summaryWsPlan = routedCompaction && parsed._summaryWebSearch
     ? planWebSearch(config, { ...parsed, _webSearch: parsed._summaryWebSearch }, false, route.provider, route.modelId,
-      openAiSidecar, { admission: options.admission, codexAuthPolicy: options.codexAuthPolicy,
+      openAiSidecar, { admission: options.admission, admissionScope: options.admissionScope, codexAuthPolicy: options.codexAuthPolicy,
         providerName: route.providerName, routedTransport: "http" })
     : undefined;
   delete parsed._summaryWebSearch;

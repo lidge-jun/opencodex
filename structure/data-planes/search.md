@@ -23,6 +23,8 @@ the same scanner consumes synthetic `web_search` and `advisor` calls in worker o
 types remain internal, real client tools retain terminal ownership, and the shared Advisor bounds
 apply without spending the web-search allowance. RunTurn search remains preflight-only for Advisor.
 
+Context.dev runs only within routed HTTP and RunTurn model execution. An explicit selection, server-side `CONTEXT_DEV_API_KEY`, validated admission and destination scope permitting the model-free `context-dev` destination are required. The plan contains no key. The executor reads the key at dispatch, posts only a bounded web query to the fixed HTTPS endpoint, and makes one attempt. The standalone fallback refuses this backend before dispatch. Per-provider passthrough bridges have no Context.dev backend.
+
 ## Serving the relay without ChatGPT auth
 
 `POST /v1/alpha/search` first resolves a non-empty body `model` with `previewRouteModel()`. A route whose

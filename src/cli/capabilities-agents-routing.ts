@@ -189,7 +189,7 @@ export const AGENT_ROUTING_CAPABILITIES: readonly Capability[] = [
   action("agent sidecar", "status [--json]", "Read configured sidecars and candidate models.", {
     mutates: false, json: "payload", routes: [get("/api/sidecar-settings")], details: [] }),
   action("agent sidecar web",
-    "(--list | [--model <id|->] [--backend <openai|anthropic|xai|gemini|exa|->] [--reasoning <level>] [--enabled <on|off>] [--stream-routed-output <on|off>]) [--json]",
+    "(--list | [--model <id|->] [--backend <openai|anthropic|xai|gemini|exa|context-dev|->] [--reasoning <level>] [--enabled <on|off>] [--stream-routed-output <on|off>]) [--json]",
     "List web candidates or change the web sidecar.", {
     mutates: true, json: "payload", routes: [get("/api/sidecar-settings"), put("/api/sidecar-settings")],
     flags: [toggle("--list", "Read candidates only; cannot combine with setting flags."), text("--model", "Model selector; - clears."),

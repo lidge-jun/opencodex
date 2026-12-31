@@ -14,6 +14,11 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
     && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
 }
 
+function applySearchModel(override: { backend?: string; model?: string }, requested: string | undefined) {
+  if (override.backend === "context-dev" || requested === "") delete override.model;
+  else if (requested !== undefined) override.model = requested;
+}
+
 export function prepareClaudeCodePatch(config: OcxConfig, body: Record<string, unknown>) {
   for (const field of ["webSearchSidecar", "visionSidecar"] as const) {
     const section = body[field];
@@ -28,7 +33,7 @@ export function prepareClaudeCodePatch(config: OcxConfig, body: Record<string, u
     // unknown literal would persist a backend the vision resolver reads as
     // unset (review F1's failure mode).
     const allowedBackends = field === "webSearchSidecar"
-      ? ["openai", "anthropic", "xai", "gemini", "exa"]
+      ? ["openai", "anthropic", "xai", "gemini", "exa", "context-dev"]
       : ["openai", "anthropic", "routed"];
     if (section.backend !== undefined && section.backend !== null
       && !allowedBackends.includes(section.backend as string)) {
@@ -49,15 +54,14 @@ export function prepareClaudeCodePatch(config: OcxConfig, body: Record<string, u
     }
     // The per-field validation above guarantees vision only ever carries the two-member
     // union; the cast is the loop's shared-shape compromise, not a wider write path.
-    const requested = section as { enabled?: boolean; backend?: "openai" | "anthropic" | "xai" | "gemini" | "exa" | null; model?: string; anthropicInstance?: AnthropicInstanceId | null };
+    const requested = section as { enabled?: boolean; backend?: "openai" | "anthropic" | "xai" | "gemini" | "exa" | "context-dev" | null; model?: string; anthropicInstance?: AnthropicInstanceId | null };
     const override = { ...next[field] } as NonNullable<OcxClaudeCodeConfig[typeof field]>;
     if (requested.enabled !== undefined) override.enabled = requested.enabled;
     if (requested.anthropicInstance === null) delete override.anthropicInstance;
     else if (isAnthropicInstanceId(requested.anthropicInstance)) override.anthropicInstance = requested.anthropicInstance;
     if (requested.backend === null) delete override.backend;
     else if (requested.backend !== undefined) override.backend = requested.backend as never;
-    if (requested.model === "") delete override.model;
-    else if (requested.model !== undefined) override.model = requested.model;
+    applySearchModel(override, requested.model);
     // Indexed write across the field union collapses to an intersection; runtime
     // validation above already guarantees the per-field shape.
     if (Object.keys(override).length > 0) next[field] = override as never;

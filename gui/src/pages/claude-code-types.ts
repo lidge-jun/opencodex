@@ -1,4 +1,4 @@
-import type { AnthropicPoolOptions, SidecarOverride } from "./claude-manual-env";
+import type { AnthropicPoolOptions, SidecarOverride, VisionOverrideBackend, WebSearchBackend } from "./claude-manual-env";
 
 export interface MapRow {
   id: string;
@@ -76,8 +76,8 @@ export interface ClaudeCodeState {
   effectiveModelEnv: Record<string, string>;
   available: string[];
   aliases: { id: string; display_name: string }[];
-  webSearchSidecar?: SidecarOverride;
-  visionSidecar?: SidecarOverride;
+  webSearchSidecar?: SidecarOverride<WebSearchBackend>;
+  visionSidecar?: SidecarOverride<VisionOverrideBackend>;
   sidecarPools?: { webSearchSidecar: AnthropicPoolOptions; visionSidecar: AnthropicPoolOptions };
   port: number;
 }

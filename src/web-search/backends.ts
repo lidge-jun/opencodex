@@ -22,6 +22,8 @@ import type { SidecarCandidate } from "../sidecar/candidates";
 import { getAccountSet } from "../oauth/store";
 import type { WebSearchBackendId } from "./index";
 
+import { contextDevKey } from "./context-dev-executor";
+
 interface WebSearchBackendDescriptor {
   backend: WebSearchBackendId;
   /** Liveness signal for this backend (auth presence for the shipped two). */
@@ -78,6 +80,11 @@ export const WEB_SEARCH_BACKENDS: readonly WebSearchBackendDescriptor[] = [
       return !!(active.credential as { projectId?: string } | undefined)?.projectId;
     },
     eligibleModel: candidate => candidate.provider === "google-antigravity",
+  },
+  {
+    backend: "context-dev",
+    isActive: () => !!contextDevKey(),
+    eligibleModel: () => false,
   },
   {
     backend: "exa",

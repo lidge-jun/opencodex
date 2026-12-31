@@ -205,6 +205,45 @@ for (const instance of ["anthropic", "anthropic2"] as const) {
   });
 }
 
+test("Context.dev settings survive dashboard disable and re-enable and Claude saves without a model or stored secret", async () => {
+  const previous = process.env.CONTEXT_DEV_API_KEY;
+  process.env.CONTEXT_DEV_API_KEY = "synthetic-context-credential";
+  try {
+    const config = anthropicInstanceConfig();
+    config.webSearchSidecar = { model: "prior-model" };
+    config.claudeCode = { ...config.claudeCode, webSearchSidecar: { model: "prior-claude-model" } };
+    saveConfig(config);
+    const path = "/api/sidecar-settings";
+    const choices = await (await request(config, path)).json();
+    const choice = choices.webSearchModels.find((option: {backend: string}) => option.backend === "context-dev");
+    expect(choice).toMatchObject({ label: "Context.dev", backend: "context-dev", model: "" });
+    for (const patch of [{ backend: choice.backend, model: choice.model }, { enabled: false }, { enabled: true }]) {
+      const response = await request(config, path, { webSearch: patch });
+      expect(response.status).toBe(200);
+      expect(await response.text()).not.toContain("synthetic-context-credential");
+      expect(persisted().webSearchSidecar?.backend).toBe("context-dev");
+      expect(persisted().webSearchSidecar?.model).toBeUndefined();
+      if (patch.enabled !== undefined) expect(persisted().webSearchSidecar?.enabled !== false).toBe(patch.enabled);
+    }
+    expect((await request(config, path, { webSearch: { backend: "context-dev", model: "some-model" } })).status).toBe(400);
+    const inherited = await (await request(config, "/api/claude-code")).json() as ClaudeCodeState;
+    expect((await request(config, "/api/claude-code", claudeCodeSaveBody({ ...inherited, fastMode: true }, []))).status).toBe(200);
+    expect(persisted().fastMode).toBe(true);
+    expect(persisted().claudeCode?.webSearchSidecar).toEqual({ model: "prior-claude-model" });
+    expect((await request(config, "/api/claude-code", { webSearchSidecar: { enabled: false } })).status).toBe(200);
+    expect(persisted().claudeCode?.webSearchSidecar).toEqual({ enabled: false, model: "prior-claude-model" });
+    expect((await request(config, "/api/claude-code", { webSearchSidecar: { model: "new-model" } })).status).toBe(400);
+    expect((await request(config, "/api/claude-code", { webSearchSidecar: { backend: "context-dev" } })).status).toBe(200);
+    const state = await (await request(config, "/api/claude-code")).json() as ClaudeCodeState;
+    expect((await request(config, "/api/claude-code", claudeCodeSaveBody(state, []))).status).toBe(200);
+    expect(persisted().claudeCode?.webSearchSidecar).toEqual({ enabled: false, backend: "context-dev" });
+    expect(JSON.stringify(persisted())).not.toContain("synthetic-context-credential");
+  } finally {
+    if (previous === undefined) delete process.env.CONTEXT_DEV_API_KEY;
+    else process.env.CONTEXT_DEV_API_KEY = previous;
+  }
+});
+
 test("Claude overrides round-trip independently of global pool; clearing never writes A", async () => {
   const config = anthropicInstanceConfig();
   config.webSearchSidecar = { backend: "anthropic", model: "claude-haiku-4-5", anthropicInstance: "anthropic" };
