@@ -3,6 +3,7 @@
 import { providerEgressFetchInit, resolveProviderEgress } from "../../lib/provider-egress";
 import { configuredOutboundFetch } from "../../lib/proxy-env";
 import type { OcxProviderConfig } from "../../types";
+import { isProviderApiKeyPaused } from "../api-key-pause-state";
 import { resolveProviderApiKey } from "../key-store";
 import { markDisplayOnlyQuota, type ProviderQuota } from "../quota-types";
 import { asRecord, normalizePercent, normalizeResetAt, readQuotaJson, REQUEST_TIMEOUT_MS, toFiniteNumber } from "../quota-wire";
@@ -75,7 +76,7 @@ function parseVercelAiGatewayCredits(tokenPass: unknown, balance: number | undef
 }
 
 export async function fetchVercelAiGatewayQuota(provider: string, config: OcxProviderConfig): Promise<ProviderQuotaProbeResult> {
-  if (!isCanonicalVercelAiGatewayBaseUrl(config.baseUrl)) return null;
+  if (!isCanonicalVercelAiGatewayBaseUrl(config.baseUrl) || isProviderApiKeyPaused(config)) return null;
   const apiKey = resolveProviderApiKey(config.apiKey)?.trim();
   if (!apiKey) return null;
   const url = `${VERCEL_AI_GATEWAY_ORIGIN}/v1/credits`;

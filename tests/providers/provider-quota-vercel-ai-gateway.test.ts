@@ -13,9 +13,10 @@ import type { OcxConfig } from "../../src/types";
 
 const originalFetch = globalThis.fetch;
 const config = (baseUrl = "https://ai-gateway.vercel.sh/v1"): OcxConfig => ({
+  port: 0,
   defaultProvider: "vercel-ai-gateway",
   providers: { "vercel-ai-gateway": { adapter: "openai-chat", authMode: "key", baseUrl, apiKey: "vercel-secret" } },
-}) as OcxConfig;
+});
 const credits = (windowHours: number) => ({
   balance: "2.5",
   token_pass: {
@@ -35,17 +36,21 @@ const credits = (windowHours: number) => ({
 beforeEach(() => clearProviderQuotaCache());
 afterEach(() => { globalThis.fetch = originalFetch; clearProviderQuotaCache(); });
 
+function respondWith(handler: (...args: Parameters<typeof fetch>) => Promise<Response>) {
+  globalThis.fetch = Object.assign(handler, { preconnect: originalFetch.preconnect });
+}
+
 async function refresh(body: unknown, status = 200) {
-  globalThis.fetch = (async () => Response.json(body, { status })) as typeof fetch;
+  respondWith(async () => Response.json(body, { status }));
   return (await fetchProviderQuotaReports(config(), true)).reports;
 }
 
 test("Vercel AI Gateway maps the token pass to 5h and monthly rows", async () => {
   const seen: Array<{ url: string; authorization: string | null; redirect?: RequestRedirect }> = [];
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  respondWith(async (input, init) => {
     seen.push({ url: String(input), authorization: new Headers(init?.headers).get("authorization"), redirect: init?.redirect });
     return Response.json(credits(5));
-  }) as typeof fetch;
+  });
   const result = await fetchProviderQuotaReports(config("https://ai-gateway.vercel.sh/v1/"), true);
   expect(seen).toEqual([{ url: "https://ai-gateway.vercel.sh/v1/credits", authorization: "Bearer vercel-secret", redirect: "error" }]);
   expect(result.reports[0]?.source).toBe("vercel-ai-gateway:credits");
@@ -59,7 +64,7 @@ test("Vercel AI Gateway maps the token pass to 5h and monthly rows", async () =>
   expect(result.reports[0]?.quota.customWindows).toBeUndefined();
 
   clearProviderQuotaCache();
-  globalThis.fetch = (async () => Response.json(credits(1))) as typeof fetch;
+  respondWith(async () => Response.json(credits(1)));
   const hourly = await fetchProviderQuotaReports(config("https://ai-gateway.vercel.sh/v1"), true);
   expect(hourly.reports[0]?.quota.fiveHourPercent).toBeUndefined();
   expect(hourly.reports[0]?.quota.customWindows?.[0]).toMatchObject({ label: "Token pass window ($1.00)", percent: 25 });
@@ -137,17 +142,17 @@ test("Vercel AI Gateway clears a paid balance only on confirmed depletion or a h
   expect(await refresh({}, 403)).toEqual([]);
 
   const provider = cfg.providers[cfg.defaultProvider]!;
-  globalThis.fetch = (async () => {
+  respondWith(async () => {
     provider.apiKey = "replacement-key";
     return Response.json(paid);
-  }) as typeof fetch;
+  });
   expect((await fetchProviderQuotaReports(cfg, true)).reports).toEqual([]);
 
   const previousKey = process.env.OCX_TEST_VERCEL_QUOTA_KEY;
   try {
     provider.apiKey = "${OCX_TEST_VERCEL_QUOTA_KEY}";
     process.env.OCX_TEST_VERCEL_QUOTA_KEY = "first-key";
-    globalThis.fetch = (async () => Response.json(paid)) as typeof fetch;
+    respondWith(async () => Response.json(paid));
     expect((await fetchProviderQuotaReports(cfg, true)).reports).toHaveLength(1);
     expect(heldProviderQuotaReports(cfg).reports).toHaveLength(1);
     process.env.OCX_TEST_VERCEL_QUOTA_KEY = "second-key";
@@ -173,13 +178,28 @@ test("Vercel AI Gateway pass exhaustion never ranks keys or contributes pool cap
       { id: "first", key: "first-key" }, { id: "second", key: "second-key" },
     ];
     saveConfig(cfg);
-    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const requests: string[] = [];
+    respondWith(async (_input, init) => {
       const body = credits(5);
-      if (new Headers(init?.headers).get("authorization") === "Bearer first-key") body.token_pass.remaining = "0";
+      const authorization = new Headers(init?.headers).get("authorization") ?? "";
+      requests.push(authorization);
+      if (authorization === "Bearer first-key") body.token_pass.remaining = "0";
       return Response.json(body);
-    }) as typeof fetch;
+    });
+    const paused = provider.apiKeyPool[0]!;
+    for (const pool of [[paused], provider.apiKeyPool]) {
+      const saved = { ...cfg, providers: { [name]: { ...provider, apiKeyPool: pool } } };
+      expect((await fetchProviderQuotaReports(saved, true)).reports).toEqual([]);
+    }
+    expect(requests).toEqual([]);
+    const duplicate = { ...provider, apiKeyPool: [paused, { id: "available", key: paused.key }] };
+    expect((await fetchProviderQuotaReports({ ...cfg, providers: { [name]: duplicate } }, true)).reports).toHaveLength(1);
+    expect(requests).toEqual(["Bearer vercel-secret"]);
+    requests.length = 0;
+    clearProviderQuotaCache();
     const rows = await fetchProviderApiKeyQuotas(cfg, name, true);
     expect(rows.map(row => row.quota?.monthlyPercent)).toEqual([undefined, 100, 20]);
+    expect(requests.sort()).toEqual(["Bearer first-key", "Bearer second-key"]);
     expect(selectProactiveApiKey(cfg, name)?.apiKey).toBe("first-key");
     const { reports } = await fetchProviderQuotaReports(cfg, true);
     expect(reports[0]?.quota.monthlyPercent).toBe(100);
@@ -226,10 +246,10 @@ test("Vercel AI Gateway never sends the key to a lookalike or non-HTTPS host", a
   const seen: string[] = [];
   const withUser = new URL("https://ai-gateway.vercel.sh/v1");
   withUser.username = "fixture";
-  globalThis.fetch = (async (input: RequestInfo | URL) => {
+  respondWith(async input => {
     seen.push(String(input));
     return Response.json(credits(5));
-  }) as typeof fetch;
+  });
   for (const url of [
     "https://ai-gateway.vercel.sh.attacker.example/v1", "http://ai-gateway.vercel.sh/v1", "https://ai-gateway.vercel.sh:444/v1",
     "https://ai-gateway.vercel.sh/V1", "https://ai-gateway.vercel.sh/v1?x=1", "https://ai-gateway.vercel.sh/v1#fragment",
