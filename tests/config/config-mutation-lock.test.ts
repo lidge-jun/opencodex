@@ -504,6 +504,22 @@ test("a live Claude save preserves independent disk edits and intentional clears
   saveConfigPreservingClaudeCode(live);
   expect(loadConfig().claudeCode).toEqual({ tierModels: expected.tierModels, model: "local" });
   expect(live.claudeCode).toEqual(loadConfig().claudeCode);
+
+  for (const key of ["cliModelVisibility", "desktopModelVisibility"] as const) {
+    const initial = { mode: "include" as const, routes: ["custom/a"] };
+    saveConfig({ ...config(), claudeCode: { [key]: initial } });
+    const client = loadConfig();
+    armClaudeCodeBaseline(client);
+    mutatePersistedConfig(disk => {
+      disk.claudeCode![key] = { ...initial, mode: "exclude" };
+      return { changed: true, value: undefined };
+    });
+    const selection = { ...initial, routes: ["custom/b"] };
+    client.claudeCode![key] = selection;
+    saveConfigPreservingClaudeCode(client);
+    expect(loadConfig().claudeCode?.[key]).toEqual(selection);
+    expect(client.claudeCode?.[key]).toEqual(selection);
+  }
 });
 
 test("management API maps config mutation lock contention to retryable 503", async () => {

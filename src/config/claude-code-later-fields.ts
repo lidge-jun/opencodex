@@ -33,8 +33,11 @@ export function withLaterClaudeCodeFields(
   const before = record(baseline) ?? {};
   const next = structuredClone(live) as ConfigRecord;
   const skipped = new Set(["tierModels"]);
-  // A choice validated as a unit must not acquire a different backend or account during rebasing.
-  for (const key of ["webSearchSidecar", "visionSidecar", "subagentModelForce", "desktopProfile"]) {
+  const atomicSelections = [
+    "webSearchSidecar", "visionSidecar", "subagentModelForce", "desktopProfile",
+    "cliModelVisibility", "desktopModelVisibility",
+  ] satisfies (keyof OcxClaudeCodeConfig)[];
+  for (const key of atomicSelections) {
     if (!equal(next[key], before[key])) skipped.add(key);
   }
   if (next.authModeMigratedAt && !disk.authModeMigratedAt) skipped.add("authModeMigratedAt");
