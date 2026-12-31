@@ -2382,7 +2382,7 @@ test("responsesSseToChatCompletionsSse emits error frame on response.failed (no 
 
   const text = await new Response(stream).text();
   expect(text).toContain('"error"');
-  expect(text).toContain("The provider failed to complete the request.");
+  expect(text).toContain("The provider returned an error before the response was complete.");
   expect(text).not.toContain("[error]");
   expect(text).not.toContain("data: [DONE]");
 
@@ -2735,7 +2735,7 @@ test("streaming /v1/chat/completions does not clean-DONE after response.failed",
     });
     expect(response.status).toBe(200);
     const text = await response.text();
-    expect(text).toContain("The provider failed to complete the request.");
+    expect(text).toContain("The provider returned an error before the response was complete.");
     expect(text).toContain('"error"');
     expect(text).not.toContain("[error]");
     expect(text).not.toContain("data: [DONE]");

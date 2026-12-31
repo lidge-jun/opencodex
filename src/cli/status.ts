@@ -567,7 +567,7 @@ export async function collectRemoteHubStatus(
     if (allowNetwork && live) {
       const localOrigin = `http://${probeHostname(live.hostname)}:${live.port}`;
       localRelayFetchImpl = ((_, init) => (options.fetchImpl ?? fetch)(localOrigin + "/v1/hub-state", {
-        method: "GET", redirect: "manual", signal: init?.signal, headers: { Accept: "application/json" },
+        method: "GET", redirect: "manual", proxy: false, signal: init?.signal, headers: { Accept: "application/json" },
       })) as typeof fetch;
     }
   }

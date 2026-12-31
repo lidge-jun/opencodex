@@ -87,6 +87,9 @@ function accept(socket: Socket, id: string, steerId = "s1") {
 function complete(socket: Socket, id: string, extra: Frame = {}) {
   socket.emit({ type: "response.completed", response: { id, status: "completed", output: [], ...extra } });
 }
+function registerReplayStore() {
+  resetAppOwnedMemoryForTests(); registerRetainedStore({ id: "native_control_replay", category: "continuation", snapshot: nativeControlReplayRetainedStoreSnapshot, evictOldest: () => 0 });
+}
 beforeEach(() => {
   nextId = 0; fallbackCalls = 0;
   savedProxy = Object.fromEntries(proxyKeys.map(key => [key, process.env[key]]));
@@ -329,13 +332,12 @@ test("native controls obey configured inbound and reconstructed outbound body li
 const largeInput = () => [{ role: "user", content: Array.from({ length: 30_000 }, () => ({ type: "input_text", text: "x" })) }];
 const charged = () => requestContainerBudget.metrics().charged;
 
-test("a large steering frame that does not fit is refused alone, and the running turn goes on", async () => {
+test("a large steering frame refused beside another lease gets retry advice, and the running turn goes on", async () => {
   const { ws, socket, send, sent, id } = await begin();
   const steer = { type: "response.steer", previous_response_id: id, input: largeInput() };
   const others = requestContainerBudget.tryCharge(MAX_ACTIVE_REQUEST_CONTAINERS)!;
   try {
     send(steer);
-    // A small frame is never counted, so it still goes through.
     send({ type: "response.steer", previous_response_id: id, input: "small" });
   } finally { others.release(); }
   const refusals = sent.filter(frame => frame.type === "error");
@@ -353,8 +355,7 @@ test("a large steering frame that does not fit is refused alone, and the running
   socket.emit({ type: "response.created", response: { id: "successor", previous_response_id: id, output: [] } });
   expect(charged()).toBeGreaterThanOrEqual(30_000);
   complete(socket, "successor");
-  await waitFor(() => !ws.data.nativeControl);
-  await waitFor(() => charged() === 0);
+  await waitFor(() => !ws.data.nativeControl && charged() === 0);
   expect(ws.data.nativeControlTurn).toBeUndefined();
   expect(sent.at(-1)).toMatchObject({ type: "response.completed", response: { id: "successor" } });
 });
@@ -388,7 +389,7 @@ test("a large steering frame that the channel rejects returns its charge at once
   expect(ws.data.nativeControl).toBeDefined();
 });
 
-test("a large continuation that does not fit can be sent again, and is counted until the turn ends", async () => {
+test("a large continuation is refused for its own turn without retry advice and beside another turn with retry advice", async () => {
   const { ws, socket, send, sent, id } = await begin();
   send({ type: "response.steer", previous_response_id: id, input: "keep files" });
   accept(socket, id);
@@ -396,20 +397,28 @@ test("a large continuation that does not fit can be sent again, and is counted u
   const stub = { type: "function_call_output", call_id: "call-1" };
   socket.emit({ type: "response.steer.pending", steer: { id: "s1", previous_response_id: id }, reason: "waiting_for_required_input", required_input: [stub] });
   const next = { type: "response.create", model: "gpt-5.5", previous_response_id: id, input: [{ ...stub, output: "saved" }, ...largeInput()] };
-  const others = requestContainerBudget.tryCharge(MAX_ACTIVE_REQUEST_CONTAINERS)!;
+  const own = requestContainerBudget.tryCharge(MAX_ACTIVE_REQUEST_CONTAINERS - 1_000, ws.data.nativeControlTurn!)!;
+  try {
+    send(next);
+    expect(sent.at(-1)).toMatchObject({ type: "error", status: 413, error: { type: "invalid_request_error", code: "inbound_body_too_large" }, headers: {} });
+    expect(sent.at(-1)?.headers?.["retry-after"]).toBeUndefined();
+    expect(socket.frames).toHaveLength(2); expect(ws.data.nativeControl).toBeDefined();
+    expect(charged()).toBe(MAX_ACTIVE_REQUEST_CONTAINERS - 1_000);
+    send(next);
+    expect(sent.at(-1)).toMatchObject({ type: "error", status: 413, error: { code: "inbound_body_too_large" } });
+  } finally { own.release(); }
+  const others = requestContainerBudget.tryCharge(MAX_ACTIVE_REQUEST_CONTAINERS - 1_000)!;
   try { send(next); } finally { others.release(); }
-  expect(sent.at(-1)).toMatchObject({ type: "error", status: 503, error: { code: "server_busy" } });
+  expect(sent.at(-1)).toMatchObject({ type: "error", status: 503, error: { type: "server_error", code: "server_busy" }, headers: { "retry-after": "5" } });
   expect(socket.frames).toHaveLength(2);
   expect(charged()).toBe(0);
 
   send(next);
   await waitFor(() => socket.frames.length === 3);
-  expect(charged()).toBeGreaterThanOrEqual(30_000);
-  expect(charged()).toBeLessThan(31_000);
+  expect(charged()).toBeGreaterThanOrEqual(30_000); expect(charged()).toBeLessThan(31_000);
   socket.emit({ type: "response.created", response: { id: "r2", previous_response_id: id, output: [] } });
   complete(socket, "r2");
-  await waitFor(() => !ws.data.nativeControl);
-  await waitFor(() => charged() === 0);
+  await waitFor(() => !ws.data.nativeControl && charged() === 0);
 });
 
 test("closing the socket returns the charge of an accepted steering frame", async () => {
@@ -421,24 +430,33 @@ test("closing the socket returns the charge of an accepted steering frame", asyn
 });
 
 test("a large new create on a steering socket is counted once, as its own turn", async () => {
-  const { ws, send, id } = await begin();
+  const { ws, socket, send, sent, id } = await begin({ input: largeInput() });
+  const held = charged();
+  expect(held).toBeWithin(30_000, 31_000);
+  const own = requestContainerBudget.tryCharge(MAX_ACTIVE_REQUEST_CONTAINERS - held, ws.data.nativeControlTurn!)!;
+  try {
+    send({ type: "response.create", model: "gpt-5.5", previous_response_id: id, input: [...largeInput(), ...largeInput()] });
+    await waitFor(() => sent.some(frame => frame.type === "error"));
+    expect(sent.at(-1)).toMatchObject({ type: "error", status: 503, error: { type: "server_error", code: "server_busy" }, headers: { "retry-after": "5" } });
+    send({ type: "response.steer", previous_response_id: id, input: largeInput() });
+    expect(sent.at(-1)).toMatchObject({ type: "error", status: 413, error: { code: "inbound_body_too_large" } });
+    expect(sent.at(-1)?.headers).toEqual({});
+    expect(socket.frames).toHaveLength(1);
+  } finally { own.release(); }
+  expect(charged()).toBe(held);
+  send({ type: "response.steer", previous_response_id: id, input: "small" });
+  expect(socket.frames.slice(1).map(frame => frame.input)).toEqual(["small"]);
+  ws.data.cancel?.();
+  await waitFor(() => charged() === 0);
   send({ type: "response.create", model: "gpt-5.5", input: largeInput() });
-  await waitFor(() => Socket.all.length === 2 || charged() > 0);
-  expect(charged()).toBeGreaterThanOrEqual(30_000);
-  expect(charged()).toBeLessThan(31_000);
-  expect(id).toBeDefined();
+  await waitFor(() => charged() >= 30_000);
+  expect(charged()).toBe(held);
   ws.data.cancel?.();
   await waitFor(() => charged() === 0);
 });
 
 test("replay journals share the application-owned memory budget", () => {
-  resetAppOwnedMemoryForTests();
-  registerRetainedStore({
-    id: "native_control_replay",
-    category: "continuation",
-    snapshot: nativeControlReplayRetainedStoreSnapshot,
-    evictOldest: () => 0,
-  });
+  registerReplayStore();
   let first: NativeSteeringReplay | undefined;
   try {
     first = new NativeSteeringReplay("x".repeat(200), () => {});
@@ -451,13 +469,7 @@ test("replay journals share the application-owned memory budget", () => {
 });
 
 test("injection journals share the same pinned control replay accounting", () => {
-  resetAppOwnedMemoryForTests();
-  registerRetainedStore({
-    id: "native_control_replay",
-    category: "continuation",
-    snapshot: nativeControlReplayRetainedStoreSnapshot,
-    evictOldest: () => 0,
-  });
+  registerReplayStore();
   let steering: NativeSteeringReplay | undefined;
   let injection: NativeInjectionReplay | undefined;
   try {
@@ -481,13 +493,7 @@ test("injection journals share the same pinned control replay accounting", () =>
 });
 
 test("reclaimable app-owned stores demote to admit a steering journal", () => {
-  resetAppOwnedMemoryForTests();
-  registerRetainedStore({
-    id: "native_control_replay",
-    category: "continuation",
-    snapshot: nativeControlReplayRetainedStoreSnapshot,
-    evictOldest: () => 0,
-  });
+  registerReplayStore();
   const cacheRows = [{ bytes: 300, at: 1 }];
   registerRetainedStore({
     id: "cache",
@@ -514,13 +520,7 @@ test("reclaimable app-owned stores demote to admit a steering journal", () => {
 });
 
 test("a raised memory budget still caps the aggregate pinned steering journals", () => {
-  resetAppOwnedMemoryForTests();
-  registerRetainedStore({
-    id: "native_control_replay",
-    category: "continuation",
-    snapshot: nativeControlReplayRetainedStoreSnapshot,
-    evictOldest: () => 0,
-  });
+  registerReplayStore();
   configureAppOwnedMemoryBudget(4096 * 1024 * 1024);
   const replays: NativeSteeringReplay[] = [];
   try {

@@ -228,7 +228,7 @@ export async function runtimeRequest<T = unknown>(
   let text: string;
   let receivedHeaders = false;
   try {
-    response = await fetchImpl(`${baseUrl}${path.startsWith("/") ? path : `/${path}`}`, { ...init, headers, signal });
+    response = await fetchImpl(`${baseUrl}${path.startsWith("/") ? path : `/${path}`}`, { ...init, headers, signal, proxy: false });
     receivedHeaders = true;
     text = await response.text();
   } catch (error) {

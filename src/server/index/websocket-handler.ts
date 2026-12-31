@@ -1,10 +1,11 @@
 import { markLocalRequestLogRefusal } from "../request-log";
 import { requestContainerBudget, RequestContainerCapacityError, UNCHARGED_REQUEST_CONTAINERS } from "../request-container-budget";
-import { REQUEST_CONTAINER_RETRY_SECONDS, requestContainerCapacityResponse } from "../inbound-body-admission";
+import { requestContainerCapacityResponse } from "../inbound-body-admission";
 import { nativeSteeringUnavailableReason, nativeResponseControlMode, type NativeResponseControl } from "../responses/native-response-control";
 import { proxyErrorCode } from "../../lib/client-error-body";
 import { NativeInjectionChannel } from "../responses/native-injection";
-import { NativeSteeringChannel, NativeSteeringError } from "../responses/native-steering";
+import { NativeSteeringChannel } from "../responses/native-steering";
+import { admitNativeControlFrame } from "./native-control-admission";
 import { createNativeSteeringLogObserver } from "../responses/native-steering-log";
 import { reasoningArchiveErrorResponse } from "../responses/reasoning-archive-error";
 import { captureAdmissionPolicy } from "../capture-admission-policy";
@@ -268,53 +269,7 @@ export function createWebsocketHandler(
           return;
         }
         if (frame.type === "response.inject" || frame.type === "response.steer" || (frame.type === "response.create" && ws.data.nativeControl)) {
-          // Only a create with a previous response can continue the running turn. Any other one is a new turn and is
-          // charged as such below.
-          const charge = ws.data.nativeControl && (frame.type !== "response.create" || frame.previous_response_id != null)
-            ? requestContainerBudget.tryCharge(containers) : undefined;
-          if (charge === null) {
-            // Only this frame is refused. The turn it belongs to keeps running, and the client can send the frame again.
-            const busy = new RequestContainerCapacityError();
-            sendJsonFrame(ws, buildWsErrorFrame(503, { type: "server_error", code: busy.code, message: busy.message },
-              new Headers({ "Retry-After": String(REQUEST_CONTAINER_RETRY_SECONDS) })));
-            return;
-          }
-          let accepted = false;
-          try {
-            // Remote Link sockets never carry native control (design T4 1.1); the link wrapper has
-            // already re-checked this frame's authorization before it reached the shared handler.
-            if (ws.data.nativeControlDisabled && frame.type !== "response.create") throw new NativeSteeringError("native_control_unavailable_on_link", "Native response control is unavailable on a Remote Link WebSocket.");
-            if (frame.type === "response.inject") {
-              if (!ws.data.nativeControl?.inject) throw new NativeSteeringError("injection_not_supported", "Native injection is disabled or unavailable on this route.");
-              ws.data.nativeControl.inject(frame);
-              accepted = true;
-              ws.data.responsesActivity?.acceptResults(frame.input);
-              return;
-            }
-            if (frame.type === "response.steer") {
-              if (!ws.data.nativeControl) throw new NativeSteeringError("steering_not_supported", ws.data.nativeSteeringUnavailable ?? "Native steering transport is unavailable; the route may be unsupported or using HTTP fallback.");
-              ws.data.nativeControl.steer(frame);
-              accepted = true;
-              return;
-            }
-            if (ws.data.nativeControl?.continue(frame)) {
-              accepted = true;
-              ws.data.responsesActivity?.acceptResults(frame.input);
-              return;
-            }
-          } catch (error) {
-            sendJsonFrame(ws, buildWsErrorFrame(400, {
-              type: "invalid_request_error",
-              code: error instanceof NativeSteeringError ? error.code : "native_steering_error",
-              message: error instanceof NativeSteeringError ? error.message : "Native steering transport failed; delivery may be unknown. Do not automatically replay input.",
-            }));
-            return;
-          } finally {
-            // A steered turn can run for hours, so its frames count as they arrive.
-            if (accepted) noteSettledRequestBytes(rawBytes);
-            if (charge && accepted && ws.data.nativeControlTurn) ws.data.nativeControlTurn.attach(charge);
-            else charge?.release();
-          }
+          if (admitNativeControlFrame(ws, frame, containers, rawBytes)) return;
         }
         if (frame.type === "response.processed") return; // ack — no-op
         if (frame.type === "response.cancel") {
@@ -453,7 +408,7 @@ export function createWebsocketHandler(
             // Before any refusal below: the frame is parsed by now, whether or not the turn runs.
             const bodyHolder = requestBodyFactsHolder(req);
             turnAdmissionLease.attach({ release: () => noteSettledRequestBytes(rawBytes + handledRequestBytes(bodyHolder)) });
-            const charge = requestContainerBudget.tryCharge(containers);
+            const charge = requestContainerBudget.tryCharge(containers, turnAdmissionLease);
             if (!charge) {
               restoreTurnState();
               markLocalRequestLogRefusal(logCtx, "server_busy");

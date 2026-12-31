@@ -121,6 +121,7 @@ function clientHealthDeps(postResponse: Response) {
     deps: {
       fetchImpl: (async (input: string | URL | Request, init?: RequestInit) => {
         const url = String(input);
+        expect(init).toMatchObject({ proxy: false });
         if (url.endsWith("/healthz")) {
           const challenge = new Headers(init?.headers).get(LOCAL_ATTESTATION_CHALLENGE_HEADER)!;
           return new Response(JSON.stringify({

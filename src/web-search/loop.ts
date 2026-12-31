@@ -3,8 +3,7 @@ import { anthropicDeclaredTools } from "../adapters/anthropic-tool-catalog";
 import { bindAnthropicReplay, type AnthropicReplaySnapshot } from "../adapters/anthropic-replay";
 import { anthropicSearchAssistantContent } from "./anthropic-history";
 import type { IncomingMeta } from "../adapters/base";
-import type { AdapterEvent, OcxMessage, OcxParsedRequest, OcxProviderOpaqueToolCallMetadata, OcxThinkingContent } from "../types";
-import { cloneProviderOpaqueToolCallMetadata } from "../responses/provider-opaque-metadata";
+import type { AdapterEvent, OcxMessage, OcxParsedRequest, OcxProviderOpaqueToolCallMetadata } from "../types";
 import { isTruncatedStopReason } from "../responses/truncated-stop-reason";
 import { emptyCompletionRetryFailedEvent } from "../server/responses/empty-completion-guard";
 import { analyzeTerminalTurn, buildContinuationRequest } from "../server/responses/terminal-guard";
@@ -29,7 +28,7 @@ import { LoopError } from "../server/responses/sidecar-loop-error";
 import { consumeSearch, type SearchEvents } from "../lib/sidecar-model-stream";
 import { runSidecarToolLoop } from "../lib/sidecar-response";
 import { iterationContent, canExecuteTools, type ToolContinuation } from "../lib/sidecar-tool-loop";
-import { createSearchCalls, forcedAnswerNudge, forcedAnswerRetryNudge, type SearchCall, type SearchConfig } from "../lib/sidecar-search";
+import { createSearchCalls, forcedAnswerNudge, forcedAnswerRetryNudge, searchRoundMessages, type SearchCall, type SearchConfig } from "../lib/sidecar-search";
 
 function parseQueries(argsBuf: string): string[] {
   try {
@@ -219,25 +218,9 @@ function createSearchHistory(deps: WebSearchLoopDeps, messages: OcxMessage[]) {
       && advisorToolAllowed(iterParsed, declaredAdvisor);
     return createAdvisorCallResolver(iterParsed, deps.advisor?.coolingDown() ? "cooldown" : syntheticAdvisorAllowed, parsed.context.tools);
   }
-  async function* runAdvisorCall(call: SearchCall, precedingThinking: OcxThinkingContent[], appendAssistant: boolean, signal: AbortSignal): AsyncGenerator<AdapterEvent> {
+  async function* runAdvisorCall(call: SearchCall, signal: AbortSignal): AsyncGenerator<AdapterEvent> {
     const advisor = deps.advisor;
     if (!advisor) throw new LoopError(502, "advisor call arrived without an advisor sidecar");
-    if (appendAssistant) messages.push({
-      role: "assistant",
-      content: [
-        ...precedingThinking,
-        {
-          type: "toolCall" as const,
-          id: call.id,
-          name: ADVISOR_TOOL_NAME,
-          arguments: call.question === undefined ? {} : { question: call.question },
-          ...(cloneProviderOpaqueToolCallMetadata(call.providerMetadata)
-            ? { providerMetadata: cloneProviderOpaqueToolCallMetadata(call.providerMetadata) }
-            : {}),
-        },
-      ],
-      timestamp: Date.now(),
-    });
     const consultParsed: OcxParsedRequest = {
       ...parsed,
       context: { ...parsed.context, messages },
@@ -446,13 +429,15 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
     async *execute(split, prepared) {
       const preserveAnthropicHistory = prepared.responseAdapter.name === "anthropic";
       if (preserveAnthropicHistory) appendAnthropicHistory(split, messages);
-      const thinking = preserveAnthropicHistory ? [] : iterationContent(split.passthrough, "web-search");
-      for (const [index, call] of split.calls.entries()) {
+      else {
+        const content = iterationContent(split.passthrough, "web-search", split.streamedPassthroughCount, split.commentaryBreaks);
+        messages.push(...searchRoundMessages(content, split.calls));
+      }
+      for (const call of split.calls) {
         turn.outputStarted = true;
-        const prefix = index === 0 ? thinking : [];
         if (call.kind === "staleAdvisor") messages.push(deps.advisor!.unavailableCallResult(call.id));
-        else if (call.kind === "advisor") yield* history.runAdvisorCall(call, prefix, !preserveAnthropicHistory, signal);
-        else yield* search.runSearchCall(call, prefix, !preserveAnthropicHistory);
+        else if (call.kind === "advisor") yield* history.runAdvisorCall(call, signal);
+        else yield* search.runSearchCall(call);
       }
       if (split.calls.some(call => call.kind === "advisor")) yield { type: "assistant_boundary" };
     },
