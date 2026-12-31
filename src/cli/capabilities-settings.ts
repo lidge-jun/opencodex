@@ -26,7 +26,7 @@ export const SETTINGS_CAPABILITIES: readonly Capability[] = [
       text("--classifier-stage1", "Stage-1 fast-screen route (provider/model or native); - clears."),
       text("--classifier-effort", "Stage-2/default classifier effort (none..max); - clears."),
       text("--classifier-stage1-effort", "Stage-1 classifier effort (none..max); - clears."), text("--blocked-skills", "Comma-separated names; - clears."),
-      text("--web-model", "Model ID; - clears."), text("--web-backend", "openai, anthropic, xai, gemini, exa or -."), text("--vision-model", "Model ID; - clears."),
+      text("--web-model", "Model ID; - clears."), text("--web-backend", "openai, anthropic, xai, gemini, exa, context-dev or -."), text("--vision-model", "Model ID; - clears."),
       text("--vision-backend", "openai, anthropic or -."), text("--first-party", "on or off; must be the only setting."),
       text("--tier-model", "opus, sonnet, haiku or fable =model, repeatable; - as the model clears. Must be the only setting."),
       toggle("--yes", "Save the --tier-model change. Without it the change is only shown."), jsonFlag("Emit the result as JSON.")],

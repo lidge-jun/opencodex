@@ -229,7 +229,7 @@ State-changing: yes. JSON mode: `payload`.
 | `--classifier-stage1-effort` | string | Stage-1 classifier effort (none..max); - clears. |
 | `--blocked-skills` | string | Comma-separated names; - clears. |
 | `--web-model` | string | Model ID; - clears. |
-| `--web-backend` | string | openai, anthropic, xai, gemini, exa or -. |
+| `--web-backend` | string | openai, anthropic, xai, gemini, exa, context-dev or -. |
 | `--vision-model` | string | Model ID; - clears. |
 | `--vision-backend` | string | openai, anthropic or -. |
 | `--first-party` | string | on or off; must be the only setting. |
@@ -585,7 +585,7 @@ State-changing: yes. JSON mode: `payload`.
 | `--classifier-stage1-effort` | string | Stage-1 classifier effort (none..max); - clears. |
 | `--blocked-skills` | string | Comma-separated names; - clears. |
 | `--web-model` | string | Model ID; - clears. |
-| `--web-backend` | string | openai, anthropic, xai, gemini, exa or -. |
+| `--web-backend` | string | openai, anthropic, xai, gemini, exa, context-dev or -. |
 | `--vision-model` | string | Model ID; - clears. |
 | `--vision-backend` | string | openai, anthropic or -. |
 | `--first-party` | string | on or off; must be the only setting. |

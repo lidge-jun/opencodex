@@ -1,3 +1,4 @@
+import type { OcxWebSearchSidecarConfig } from "../../../src/types/web-search-sidecar";
 import type { AnthropicPoolOptions, SidecarOverride, VisionOverrideBackend, WebSearchBackend } from "./claude-manual-env";
 
 export interface MapRow {
@@ -78,6 +79,7 @@ export interface ClaudeCodeState {
   aliases: { id: string; display_name: string }[];
   webSearchSidecar?: SidecarOverride<WebSearchBackend>;
   visionSidecar?: SidecarOverride<VisionOverrideBackend>;
+  globalWebSearchBackend?: OcxWebSearchSidecarConfig["backend"];
   sidecarPools?: { webSearchSidecar: AnthropicPoolOptions; visionSidecar: AnthropicPoolOptions };
   port: number;
 }

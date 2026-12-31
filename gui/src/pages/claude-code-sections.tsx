@@ -180,7 +180,7 @@ export function ClaudeCodeSettingsCard({
         const titleKey = key === "webSearchSidecar" ? "claude.webSearchSidecar" : "claude.visionSidecar";
         const hintKey = key === "webSearchSidecar" ? "claude.webSearchSidecarHint" : "claude.visionSidecarHint";
         const listId = `claude-sidecar-models-${key}`;
-        const backend = override?.backend ?? state.sidecarPools?.[key]?.backend;
+        const backend = override?.backend ?? (key === "webSearchSidecar" ? state.globalWebSearchBackend : state.sidecarPools?.[key]?.backend);
         return (
           <div className="setting-row claudecode-sidecar-row" key={key}>
             <div className="setting-label setting-copy">

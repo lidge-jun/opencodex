@@ -105,8 +105,9 @@ test("Claude draft derives mixed note immediately, keeps unset omitted, and clea
 });
 
 test("Claude inherits an Anthropic backend and can set only its pool without materializing a backend", async () => {
-  const initial: ClaudeCodeState = { ...claude, webSearchSidecar: undefined, visionSidecar: undefined,
-    sidecarPools: { webSearchSidecar: { backend: "anthropic", mixed: false, available: ["anthropic2"] },
+  const initial: ClaudeCodeState = { ...claude, globalWebSearchBackend: "anthropic",
+    webSearchSidecar: { backend: "context-dev" }, visionSidecar: undefined,
+    sidecarPools: { webSearchSidecar: { backend: "context-dev", mixed: false, available: ["anthropic2"] },
       visionSidecar: { backend: "openai", mixed: false, available: ["anthropic2"] } },
   };
   let current = initial;
@@ -116,6 +117,11 @@ test("Claude inherits an Anthropic backend and can set only its pool without mat
     return <ClaudeCodeSettingsCard state={state} availableModels={[]} autoCompactOptions={[]} onStateChange={setState} />;
   }
   await mount(<Harness />);
+  const backend = host.querySelector<HTMLButtonElement>(`button[aria-label="${en["dash.sidecarBackend"]}"]`)!;
+  const model = () => host.querySelector<HTMLInputElement>('input[list="claude-sidecar-models-webSearchSidecar"]');
+  expect(model()).toBeNull();
+  await pick(backend, en["dash.backendAuto"]);
+  expect(model()?.disabled).toBe(false);
   expect(pools()).toHaveLength(1);
   await pick(pools()[0]!, en["sidecar.poolB"]);
   expect(claudeCodeSaveBody(current, []).webSearchSidecar)

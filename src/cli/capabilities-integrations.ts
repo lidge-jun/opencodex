@@ -116,7 +116,7 @@ export const INTEGRATION_CAPABILITIES: readonly Capability[] = [
       text("--classifier-stage1", "Stage-1 fast-screen route (provider/model or native); - clears."),
       text("--classifier-effort", "Stage-2/default classifier effort (none..max); - clears."),
       text("--classifier-stage1-effort", "Stage-1 classifier effort (none..max); - clears."), text("--blocked-skills", "Comma-separated names; - clears."),
-      text("--web-model", "Model ID; - clears."), text("--web-backend", "openai, anthropic, xai, gemini, exa or -."), text("--vision-model", "Model ID; - clears."),
+      text("--web-model", "Model ID; - clears."), text("--web-backend", "openai, anthropic, xai, gemini, exa, context-dev or -."), text("--vision-model", "Model ID; - clears."),
       text("--vision-backend", "openai, anthropic or -."), text("--first-party", "on or off; must be the only setting."), jsonFlag()],
     details: ["At least one setting is required. --first-party must be set alone and writes Claude settings immediately.",
       "--native-passthrough checks support on the running proxy before sending the settings update.",

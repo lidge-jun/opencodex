@@ -862,7 +862,7 @@ Los adaptadores RunTurn también utilizan el sidecar de búsqueda configurado. L
 | Campo | Tipo | Predeterminado | Descripción |
 | --- | --- | --- | --- |
 | `enabled?` | `boolean` | encendido cuando usable | Interruptor maestro. Cuando false, OpenCodex deja de interceptar `web_search` Y la integración Codex escribe `web_search = "disabled"` en `~/.codex/config.toml`. |
-| `backend?` | `"openai" \| "anthropic" \| "xai" \| "gemini" \| "exa" \| "context-dev"` | `openai` | La selección explícita tiene prioridad; si se omite, se usa `openai`. `anthropic` y `xai` se ejecutan solo cuando están configurados explícitamente; `gemini` y `exa` permanecen reservados hasta que sus ejecutores naveguen. |
+| `backend?` | `"openai" \| "anthropic" \| "xai" \| "gemini" \| "exa" \| "context-dev"` | `openai` | Si se omite, se usa `openai`. Context.dev requiere `CONTEXT_DEV_API_KEY` en el entorno del proceso del proxy. [Configuración y tratamiento de datos](/es/guides/sidecars/#búsqueda-web-con-contextdev). |
 | `model?` | `string` | backend-dependiente | `gpt-6-luna` para OpenAI, `claude-sonnet-5` para Anthropic o `grok-4.6` para xAI. `gpt-5.4-mini` explícito heredado migra al inicio. |
 | `exaApiKey?` | `string` | Ninguno | Clave de operador para el backend `exa`. Solo escritura: las lecturas de administración nunca devuelven el valor almacenado. |
 | `xSearch?` | `object` | omitido | Opt-in exclusivo de xAI para el `x_search` alojado: `enabled`, matrices mutuamente excluyentes `allowedXHandles` / `excludedXHandles` (máximo 20), y `fromDate` / `toDate` en ISO (`YYYY-MM-DD`). |

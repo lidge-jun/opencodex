@@ -44,7 +44,9 @@ Set `CONTEXT_DEV_API_KEY` in the environment of the **proxy process** and restar
 ocx agent sidecar web --backend context-dev --enabled on
 ```
 
-This sets `webSearchSidecar.backend` to `context-dev`. A key alone never selects the backend. Ask a routed model with web search enabled to “Search for the Bun HTTP server documentation.” Turn it off with `ocx agent sidecar web --enabled off`. Claude Code can select its own override with `ocx claude config set --web-backend context-dev`. Remove that override with `--web-backend -` to inherit the global selection.
+This sets `webSearchSidecar.backend` to `context-dev`. A key alone never selects the backend. Ask a routed model with web search enabled to “Search for the Bun HTTP server documentation.” Claude Code can select its own backend with `ocx claude config set --web-backend context-dev`. The `--web-backend -` option clears only the backend and preserves any Claude Code activation override.
+
+To turn search off for both the proxy and Claude Code, select **Use main setting** in the Claude Code web-search settings and save. Then run `ocx agent sidecar web --enabled off`. An active Claude Code override takes precedence over the global switch.
 
 If the current Anthropic backend has a pinned account pool, switch through the dashboard. Select **Context.dev** in the global web-search selector, or select it under the Claude Code web-search override and save. The dashboard clears the pinned pool in the same update.
 
