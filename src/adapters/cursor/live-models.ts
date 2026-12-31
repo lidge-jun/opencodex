@@ -19,7 +19,7 @@ const CURSOR_MODEL_DISCOVERY_MAX_BYTES = 4 * 1024 * 1024;
 type CursorUsableModelsFetcher = (opts: CursorUsableModelsOptions) => Promise<CursorUsableModelsResult>;
 let cursorUsableModelsFetcherForTests: CursorUsableModelsFetcher | null = null;
 
-export interface CursorUsableModelsOptions {
+interface CursorUsableModelsOptions {
   apiKey: string;
   baseUrl?: string;
   clientVersion?: string;
@@ -29,7 +29,7 @@ export interface CursorUsableModelsOptions {
   fetch?: typeof globalThis.fetch;
 }
 
-export type CursorUsableModelsResult =
+type CursorUsableModelsResult =
   | { ok: true; models: string[]; maxModeModels?: string[] }
   | { ok: false; error: "auth" | "http" | "policy" | "transport" | "timeout" | "decode" | "empty" | "too_large"; detail?: string };
 

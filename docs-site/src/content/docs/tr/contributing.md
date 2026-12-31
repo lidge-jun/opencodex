@@ -210,23 +210,19 @@ yükselten çekme istekleri açıklamada aşağıdakilerin tümünü sağlamalı
 - **Belirtilmiş bir bakım sahibi.** Temel URL, kimlik doğrulama veya katalog
   sözleşmesi değiştiğinde önayarı kimin güncelleyeceğini ve bir kesintinin nasıl
   bildirileceğini belirtin.
-- **Alıntılanabilir bir doğrulama tarihi.** `src/providers/free-directory.ts`
-  içindeki `lastVerified` işleyişine benzer şekilde birincil kaynağı ve
-  denetlendiği tarihi kaydedin. Doğrulanmamış bir satırdaki tarih, kimsenin
-  üretmediği bir kaynağı iddia eder.
+- **Alıntılanabilir bir doğrulama tarihi.** Birincil kaynağı ve denetlendiği tarihi
+  kaydedin. Doğrulanmamış bir kayıt için tarih eklemek, kimsenin üretmediği bir
+  kaynağı iddia eder.
 
 Kendi hizmetlerini ekleyen katkıda bulunanlar memnuniyetle karşılanır ve mevcut
 önayarların birkaçı bu şekilde gelmiştir. İnceleyenlerin bunu tartabilmesi için
 çekme isteği açıklamasında bağlılığı açıklayın; bağlılık bir ret nedeni değildir
 ve kanıt çıtasını da düşürmez.
 
-Kanıt eksik olduğunda dürüst yer, kurallı kayıt defteri yerine
-`src/providers/free-directory.ts` içindeki bir referans satırıdır. Dizin
-satırları açık bir `verification` derecesi (`official`, `primary`, `unverified`)
-taşır ve etkisizdir: Kullanıcılar özel OpenAI uyumlu akış üzerinden hizmete yine
-de ulaşabilirken, opencodex arkasında duramayacağı bir önayarın tanıtımını
-yapmaktan kaçınır. Yukarıdaki kanıtlar oluştuktan sonra satırı kayıt defterine
-yükseltin.
+Kanıt eksik olduğunda, yukarıdaki kanıtlar tamamlanana kadar sağlayıcıyı kurallı
+kayıt defterinin dışında tutun: Kullanıcılar özel OpenAI uyumlu akış üzerinden
+hizmete yine de ulaşabilirken, opencodex arkasında duramayacağı bir önayarın
+tanıtımını yapmaktan kaçınır.
 
 ## Adaptör ekleme
 

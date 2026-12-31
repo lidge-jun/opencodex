@@ -183,7 +183,7 @@ export function findInlineTableEnd(text: string, openIdx: number): number {
   return -1;
 }
 
-export interface InlineEntry { keyStart: number; valueStart: number; valueEnd: number }
+interface InlineEntry { keyStart: number; valueStart: number; valueEnd: number }
 
 /** Locate a top-level assignment while skipping complete (possibly multiline) values. */
 export function findTomlAssignment(text: string, key: string): InlineEntry | null {

@@ -13,10 +13,10 @@
  */
 
 export const ENSURE_READY_TIMEOUT_MS = 40_000;
-export const ENSURE_EXITED_CHILD_TIMEOUT_MS = 8_000;
+const ENSURE_EXITED_CHILD_TIMEOUT_MS = 8_000;
 const POLL_MS = 150;
 
-export interface LiveProxyWaitOptions<T> {
+interface LiveProxyWaitOptions<T> {
   find: () => Promise<T | null>;
   timeoutMs: number;
   /** Return false to stop polling early; one observation is always made first. */

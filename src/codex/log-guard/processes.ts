@@ -8,7 +8,7 @@ import {
   type ProcessSnapshot,
 } from "../app-server-processes";
 
-export interface CodexWriterProcess {
+interface CodexWriterProcess {
   pid: number;
   commandLine: string;
 }
@@ -17,7 +17,7 @@ export type CodexWriterProcessCheck =
   | { state: "ok"; processes: CodexWriterProcess[] }
   | { state: "unknown"; reason: "enumeration_failed" };
 
-export interface CodexWriterProcessIo {
+interface CodexWriterProcessIo {
   platform?: NodeJS.Platform;
   getuid?: () => number | undefined;
   listSnapshots?: () => ProcessSnapshot[];

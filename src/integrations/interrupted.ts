@@ -19,7 +19,7 @@ import { createIntegrationStateStore, type IntegrationStateStore } from "./store
 import { recoverIntegrationCoordinated, type CoordinatedIntegrationOptions } from "./writer";
 import { defaultIntegrationWriterLockSeams, type IntegrationWriterLockSeams } from "./writer-lock";
 
-export interface InterruptedRecoveryInput {
+interface InterruptedRecoveryInput {
   /** Read only when there is something to recover. */
   config: () => OcxConfig;
   env?: NodeJS.ProcessEnv;
@@ -35,7 +35,7 @@ const BOUNDED_LOCK_WAIT_MS = 2_000;
 /** A bounded recovery begins no further change after this. Securing the store on Windows can take long for each one. */
 const BOUNDED_BEGIN_MS = 5_000;
 
-export interface UnsettledIntegration {
+interface UnsettledIntegration {
   /** The name of an integration, which can be one that only a newer version has. */
   readonly client: string;
   readonly reason: string;

@@ -23,7 +23,9 @@ try {
   await writeFile(entry, `
     import { createRoot } from "react-dom/client";
     import { QuotaSummaryChips } from "../../src/components/quota-summary-bar/QuotaSummaryBar";
-    const t = key => ({ "quotaSummary.openAccounts": "Open account management", "quotaSummary.critical": "90%+ used" })[key] ?? key;
+    import { en } from "../../src/i18n/en";
+    import { interpolate } from "../../src/i18n/translation-context";
+    const t = (key, vars) => interpolate(en[key], vars);
     const rows = Array.from({ length: 8 }, (_, i) => ({
       provider: "fixture-" + i, label: i === 7 ? "Provider with a particularly long configured display name" : i ? "Provider " + i : "opencode go", severity: i === 7 ? "ok" : "critical",
       headline: { id: "weekly", label: "Weekly limit", percent: i === 7 ? 31 : 90, severity: i === 7 ? "ok" : "critical" },

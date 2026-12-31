@@ -86,8 +86,14 @@ test("enterprise decimal balance retains half-percent rounding in the dashboard"
   const report = await fetchWorkBuddyQuota("workbuddy-ai", credential);
   expect(report).toMatchObject({ quota: { workbuddyCredits: { remaining: 0.715 } } });
   const rows = buildQuotaSummary(freshQuotaReportsFromResponse([report]), provider => provider);
-  expect(formatQuotaPercent(rows[0]?.headline.percent)).toBe("29%");
+  expect(await dashboardShare(rows[0]?.headline.percent)).toBe("72% left");
+  expect(rows[0]?.headline.suggestionPercent).toBe(29);
 });
+
+async function dashboardShare(percent: number | undefined) {
+  const { DICTS, interpolate } = await import("../../gui/src/i18n/translation-context");
+  return formatQuotaPercent(percent, (key, vars) => interpolate(DICTS.en[key], vars));
+}
 
 test("enterprise fallback keeps exact metadata for quoted meter values", async () => {
   const percent = async (credit: unknown) => {
@@ -97,12 +103,13 @@ test("enterprise fallback keeps exact metadata for quoted meter values", async (
     credential.workbuddy!.enterpriseId = "fixture-team";
     const report = await fetchWorkBuddyQuota("workbuddy-ai", credential);
     const wire = JSON.parse(JSON.stringify(report));
-    return [wire.quota.workbuddyCredits.exact, formatQuotaPercent(buildQuotaSummary(freshQuotaReportsFromResponse([wire]), p => p)[0]?.headline.percent)];
+    const window = buildQuotaSummary(freshQuotaReportsFromResponse([wire]), p => p)[0]?.headline;
+    return [wire.quota.workbuddyCredits.exact, await dashboardShare(window?.percent), window?.suggestionPercent];
   };
-  expect(await percent("0.00499999999999995")).toEqual([{ total: "1", remaining: "0.99500000000000005" }, "0%"]);
-  expect(await percent("0.005")).toEqual([{ total: "1", remaining: "0.995" }, "1%"]);
-  expect(await percent("2")).toEqual([{ total: "1", remaining: "0" }, "100%"]);
-  expect(await percent(5e-324)).toEqual([undefined, "0%"]);
+  expect(await percent("0.00499999999999995")).toEqual([{ total: "1", remaining: "0.99500000000000005" }, "100% left", 0]);
+  expect(await percent("0.005")).toEqual([{ total: "1", remaining: "0.995" }, "100% left", 1]);
+  expect(await percent("2")).toEqual([{ total: "1", remaining: "0" }, "0% left", 100]);
+  expect(await percent(5e-324)).toEqual([undefined, "100% left", 0]);
 });
 function stubSummary(value: unknown) {
   globalThis.fetch = (async (input, init) => {

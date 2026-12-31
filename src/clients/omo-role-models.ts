@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { atomicWriteFileNoFollowUnclaimed } from "../config/atomic-write";
 import { assertIntegrationWriteOwnership } from "../integrations/config-io";
+import { editableText, NotUtf8Error } from "../lib/editable-text";
 import { hasJsoncComments, parseJsonc } from "../lib/jsonc";
 
 export type OmoRoleModelsState =
@@ -73,8 +74,9 @@ function load(path: string): Loaded {
     if (!opened.isFile() || !current.isFile() || opened.dev !== current.dev || opened.ino !== current.ino) {
       return { kind: "invalid" };
     }
-    text = readFileSync(fd, "utf8");
+    text = editableText(readFileSync(fd), path);
   } catch (error) {
+    if (error instanceof NotUtf8Error) return { kind: "invalid" };
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return { kind: "absent" };
     if ((error as NodeJS.ErrnoException).code === "ELOOP") return { kind: "invalid" };
     throw error;

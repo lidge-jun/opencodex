@@ -24,14 +24,14 @@ interface PathIdentity {
   readonly ino: bigint;
 }
 
-export interface NativeMainAuthTempScrubTestSeam {
+interface NativeMainAuthTempScrubTestSeam {
   /** Test-only race seam. Production never supplies this callback. */
   beforeOpen?: (path: string) => void;
   /** Test-only removal-failure seam. Production never supplies this callback. */
   beforeUnlink?: (path: string) => void;
 }
 
-export interface NativeMainAuthTempScrubResult {
+interface NativeMainAuthTempScrubResult {
   scrubbed: number;
 }
 

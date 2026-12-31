@@ -6,7 +6,7 @@
  * `ocx` daemon without changing persisted `LinkStore` records on disk.
  */
 
-export interface EphemeralChildConfigProjection {
+interface EphemeralChildConfigProjection {
   readonly port: number;
   readonly runtimeRole?: "standalone" | null | undefined;
   readonly ephemeralChild: true;

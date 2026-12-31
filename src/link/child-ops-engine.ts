@@ -6,12 +6,11 @@ import { CHILD_JOB_SCHEMA, type ChildJob, type ChildJobItem, type ChildOp, type 
 import { runObserveItem, runRestartCodexItem, runSyncItem, runUpdateItem } from "./child-ops-runners";
 import type { LinkRecord } from "./store";
 
-export { CHILD_JOB_SCHEMA } from "./child-ops-types";
-export const CHILD_OPS_CONCURRENCY = 3;
+const CHILD_OPS_CONCURRENCY = 3;
 /** Update items run one at a time across the engine; each also takes one of the CHILD_OPS_CONCURRENCY places. */
-export const CHILD_OPS_UPDATE_CONCURRENCY = 1;
-export const CHILD_JOB_RETENTION_MS = 60 * 60 * 1000;
-export const CHILD_JOB_RETENTION_COUNT = 32;
+const CHILD_OPS_UPDATE_CONCURRENCY = 1;
+const CHILD_JOB_RETENTION_MS = 60 * 60 * 1000;
+const CHILD_JOB_RETENTION_COUNT = 32;
 /** The CLI's job validator keeps strings up to this length; a longer hint would make the whole document unreadable. */
 const HINT_MAX = 256;
 
@@ -19,7 +18,7 @@ const HINT_MAX = 256;
 export interface ChildOpRequest { op: ChildOp; linkIds: readonly string[] | "all"; restart: ChildRestart; trigger: ChildTrigger; ignoreActivity?: true }
 export type SubmitRefusal = "link_not_found" | "link_not_home_initiated" | "link_operation_in_progress" | "no_eligible_links";
 export type SubmitResult = { ok: true; job: ChildJob } | { ok: false; code: SubmitRefusal; linkId: string | null };
-export interface ChildJobHold { jobId: string; op: ChildOp; state: "queued" | "running" }
+interface ChildJobHold { jobId: string; op: ChildOp; state: "queued" | "running" }
 
 export interface ChildOpsEngine {
   /** Synchronous admission: locks are taken before it returns, so a DELETE racing it sees them. */
@@ -39,7 +38,7 @@ export interface ChildOpsEngine {
   settled(): Promise<void>;
 }
 
-export interface ChildOpsEngineOptions {
+interface ChildOpsEngineOptions {
   runners?: Partial<Record<ChildOp, ItemRunner>>;
   jobId?: () => string;
   /** Default and maximum CHILD_OPS_CONCURRENCY. */
@@ -52,7 +51,7 @@ const iso = (env: ChildOpsEnv): string => new Date(env.now()).toISOString();
 const strictVersion = (value: string | undefined): value is string => typeof value === "string" && value.length <= 128 && parseStrictSemver(value) !== null;
 
 /** 010's persisted slice; called after finishedAt is set. A version the cache would refuse ("unknown") is left out. */
-export function summarize(job: ChildJob, item: ChildJobItem): ChildOperationSummary {
+function summarize(job: ChildJob, item: ChildJobItem): ChildOperationSummary {
   return { op: job.op, jobId: job.jobId, state: item.state, reason: item.reason, finishedAt: item.finishedAt!,
     ...(strictVersion(item.fromVersion) ? { fromVersion: item.fromVersion } : {}),
     ...(strictVersion(item.toVersion) ? { toVersion: item.toVersion } : {}) };

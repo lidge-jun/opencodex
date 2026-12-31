@@ -19,7 +19,7 @@ export interface SuppressedTextToolCallScan {
   escape: boolean;
 }
 
-export interface DrainTextToolCallsResult {
+interface DrainTextToolCallsResult {
   readonly text: string;
   readonly pending: string;
   readonly calls: readonly DrainedTextToolCall[];

@@ -267,7 +267,7 @@ const CANONICAL_ONLY_INPUT_ITEM_TYPES: ReadonlySet<string> = new Set([
 ]);
 
 /** Remove OpenAI-private input items. */
-export function isCanonicalOnlyInputItem(item: unknown): boolean {
+function isCanonicalOnlyInputItem(item: unknown): boolean {
   return isPlainObject(item)
     && typeof item.type === "string" && CANONICAL_ONLY_INPUT_ITEM_TYPES.has(item.type);
 }

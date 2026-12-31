@@ -2,6 +2,7 @@
 // `quota_exhausted`, `unavailable`, `error`) for `Grok Build (ACP)` (`grok-acp`).
 import { getConfigDir } from "../../config/paths";
 import { markDisplayOnlyQuota, type ProviderQuota, type ProviderQuotaWindow } from "../../providers/quota-types";
+import { usedPercentFromFraction } from "../../providers/quota-unified/types";
 import type { OcxProviderConfig } from "../../types";
 import { ACP_AUTH_REQUIRED } from "../acp-core/framing";
 import {
@@ -27,11 +28,11 @@ import { grokProfileStore, launchForGrokProfile } from "./profiles";
 import { disabledFeatures } from "../../features/kill-switches";
 import { disabledProviderMessage } from "../../features/provider-kill-switch";
 
-export type GrokAcpQuotaStatus = "ok" | "needs_login" | "not_eligible" | "unavailable" | "error";
+type GrokAcpQuotaStatus = "ok" | "needs_login" | "not_eligible" | "unavailable" | "error";
 
-export type GrokAcpQuotaSource = "grok_usage_json" | "grok_billing_credits";
+type GrokAcpQuotaSource = "grok_usage_json" | "grok_billing_credits";
 
-export interface GrokAcpQuotaBucket {
+interface GrokAcpQuotaBucket {
   id: string;
   window: "five_hour" | "weekly" | "monthly" | "other";
   /** 0 (exhausted) to 1 (untouched). */
@@ -39,7 +40,7 @@ export interface GrokAcpQuotaBucket {
   resetAtMs?: number;
 }
 
-export interface GrokAcpQuotaGroup {
+interface GrokAcpQuotaGroup {
   family: "grok" | "other";
   name: string;
   buckets: GrokAcpQuotaBucket[];
@@ -58,7 +59,7 @@ export interface UnifiedGrokAcpQuota {
   detail?: string;
 }
 
-export type GrokAcpErrorKind = "not_eligible" | "needs_login" | "quota_exhausted" | "protocol";
+type GrokAcpErrorKind = "not_eligible" | "needs_login" | "quota_exhausted" | "protocol";
 
 const NOT_ELIGIBLE_MARKERS = [
   "eligibility check failed",
@@ -160,9 +161,7 @@ export function classifyGrokAcpError(
   if (!input) return "protocol";
   const raw = flattenDetailRaw(input);
   const dataStatus = extractStructuredHttpStatus(input.data);
-  if (dataStatus === 407 || PROXY_AUTH_407_RE.test(raw)) {
-    return "protocol";
-  }
+  if (dataStatus === 407 || PROXY_AUTH_407_RE.test(raw)) return "protocol";
   const text = raw.replaceAll("proxy authentication", "");
   if (NOT_ELIGIBLE_MARKERS.some(marker => text.includes(marker))) {
     return "not_eligible";
@@ -228,7 +227,7 @@ function parseCents(value: unknown): number | undefined {
   return undefined;
 }
 
-export interface ParsedGrokUsage {
+interface ParsedGrokUsage {
   groups: GrokAcpQuotaGroup[];
   quota: ProviderQuota;
 }
@@ -289,7 +288,7 @@ export function parseGrokUsageOutput(rawInput: string | unknown, nowMs = Date.no
     const limitCents = parseCents(billingConfig.monthlyLimit);
     const usedCents = parseCents(billingConfig.used);
     if (limitCents !== undefined && usedCents !== undefined && limitCents > 0) {
-      const usedPercent = clampPercent((usedCents / limitCents) * 100);
+      const usedPercent = clampPercent((usedCents * 100) / limitCents);
       if (usedPercent === undefined) return null;
       const resetAtMs = parseResetAtMs(billingConfig.billingPeriodEnd);
       const remainingFraction = Math.max(0, Math.min(1, 1 - usedPercent / 100));
@@ -362,7 +361,7 @@ export function parseGrokUsageOutput(rawInput: string | unknown, nowMs = Date.no
       buckets.push({ id, window, remainingFraction, ...(resetAtMs !== undefined ? { resetAtMs } : {}) });
       customWindows.push({
         label: window === "weekly" ? `${name} (Weekly)` : window === "monthly" ? `${name} (Monthly)` : name,
-        percent: (1 - remainingFraction) * 100,
+        percent: usedPercentFromFraction(remainingFraction),
         ...(resetAtMs !== undefined ? { resetAt: resetAtMs } : {}),
       });
     }
@@ -402,7 +401,7 @@ const DEFAULT_QUOTA_BUDGET_MS = 20_000;
 
 /** Run a bounded, profile-isolated `grok usage --json` quota probe. */
 /** True when JSON output proves the CLI executed a model turn (`num_turns > 0`). */
-export function isModelTurnUsageOutput(rawInput: string | unknown): boolean {
+function isModelTurnUsageOutput(rawInput: string | unknown): boolean {
   let rootValue: unknown = rawInput;
   if (typeof rawInput === "string") {
     const trimmed = rawInput.trim();

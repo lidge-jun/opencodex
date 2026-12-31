@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { createResponsesPassthroughAdapter } from "../../src/adapters/openai-responses";
+import { createResponsesPassthroughAdapter } from "../../src/adapters/openai-responses/passthrough";
 import { modelCapabilitiesConfigError, sanitizeModelCapabilitiesForLoad } from "../../src/config/provider-validation";
 import { resolveWireProtocolOverride } from "../../src/server/adapter-resolve";
 import { captureRouteStaticPolicy, routeModel } from "../../src/router";

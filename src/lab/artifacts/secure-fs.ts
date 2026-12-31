@@ -38,7 +38,7 @@ export class ArtifactFsError extends Error {
   }
 }
 
-export function harnessFailure(message: string, code = "harness_failure"): never {
+function harnessFailure(message: string, code = "harness_failure"): never {
   throw new ArtifactFsError(code, message);
 }
 
@@ -53,7 +53,7 @@ type ArtifactIoMode = "dirfd" | "win32_pinned";
 
 let artifactIoMode: ArtifactIoMode | null = null;
 
-export function assertDigestName(digest: string): string {
+function assertDigestName(digest: string): string {
   if (!isSha256Hex(digest)) harnessFailure("artifact digest must be lowercase sha256 hex");
   if (digest.includes("/") || digest.includes("\\") || digest.includes(":") || digest.includes("..")) {
     harnessFailure("artifact digest must not contain path separators");
@@ -241,13 +241,13 @@ export function closeTrustedArtifactDir(dir: TrustedArtifactDir): void {
   }
 }
 
-export interface StoredArtifactBytes {
+interface StoredArtifactBytes {
   digest: string;
   bytes: Uint8Array;
   byteCount: number;
 }
 
-export interface ReadArtifactOptions {
+interface ReadArtifactOptions {
   expectedByteCount?: number;
   contentDigest?: (bytes: Uint8Array) => string;
 }
@@ -453,24 +453,5 @@ export function deleteArtifactBytes(dir: TrustedArtifactDir, digest: string): vo
     if (isRawMissingError(err)) return;
     if (err instanceof ArtifactFsError) throw err;
     harnessFailure(`artifact delete failed: ${err instanceof Error ? err.message : String(err)}`);
-  }
-}
-
-export function artifactExists(dir: TrustedArtifactDir, digest: string): boolean {
-  revalidateDir(dir);
-  assertDigestName(digest);
-  try {
-    const fd = openAtDir(dir, digestFileName(digest), openFlags(O_RDONLY, true));
-    try {
-      const stats = fstatSync(fd);
-      assertRegularFileStats(stats, "artifact exists");
-      return true;
-    } finally {
-      closeSync(fd);
-    }
-  } catch (err) {
-    if (isMissingArtifactError(err)) return false;
-    if (err instanceof ArtifactFsError) throw err;
-    harnessFailure(`artifact exists check failed: ${err instanceof Error ? err.message : String(err)}`);
   }
 }

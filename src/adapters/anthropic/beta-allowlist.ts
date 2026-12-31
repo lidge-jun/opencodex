@@ -4,7 +4,7 @@
  */
 
 import { ANTHROPIC_BETA_BODY_PAIRS } from "./beta-body-pairs";
-export { CONTEXT_MANAGEMENT_BETA, THINKING_BINDING_BETA } from "./beta-body-pairs";
+export { CONTEXT_MANAGEMENT_BETA } from "./beta-body-pairs";
 
 /** Where the native lane sends: Anthropic's own API, or an Anthropic-compatible third party. */
 export type AnthropicProviderClass = "first-party" | "compatible";
@@ -69,7 +69,7 @@ const ALLOWLISTS: Readonly<Record<AnthropicProviderClass, ReadonlyMap<string, st
 /** A caller header longer than this is not parsed at all and counts as dropped. */
 const MAX_CALLER_BETA_HEADER_CHARS = 2048;
 
-export interface AllowlistedAnthropicBetas {
+interface AllowlistedAnthropicBetas {
   /** Allowlisted values in this file's spelling, first-seen order, no duplicates. */
   betas: string[];
   /** Whether any non-empty caller value was left out. */

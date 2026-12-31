@@ -296,7 +296,7 @@ export function prepareUpstreamRequestBody(
   return canonical ? prepareBody(body as string, canonical.encoding, canonical.size, signal) : undefined;
 }
 
-/** Compatibility alias retained for existing callers (`fetch-helpers.ts`, NanoGPT admission tests). */
+/** Compatibility alias retained for existing callers (`http-send.ts`, NanoGPT admission tests). */
 export const prepareNanoGptRequestBody = prepareUpstreamRequestBody;
 
 async function prepareBody(

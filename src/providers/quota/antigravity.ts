@@ -5,7 +5,8 @@ import { ProviderOutboundPolicyError, providerOutboundPost, providerRedirectErro
 import { readBoundedResponseBytes } from "../../lib/bounded-body";
 import { getValidAccessToken } from "../../oauth";
 import { getAccountCredential, getAccountSet, getCredential } from "../../oauth/store";
-import { asRecord, normalizePercent, normalizeResetAt, QUOTA_RESPONSE_MAX_BYTES, readQuotaJson, REQUEST_TIMEOUT_MS, toFiniteNumber } from "../quota-wire";
+import { asRecord, normalizeResetAt, QUOTA_RESPONSE_MAX_BYTES, readQuotaJson, REQUEST_TIMEOUT_MS, toFiniteNumber } from "../quota-wire";
+import { usedPercentFromFraction } from "../quota-unified/types";
 import { antigravityEvidence, report, type ProviderQuotaReport } from "./report-cache";
 import { captureAntigravityQuotaReceipt, decisionQuotaSinkActive } from "../../lib/decision-quota-sink";
 import { antigravityDecisionWindows } from "../quota-decision-publication";
@@ -80,13 +81,8 @@ function classifyAntigravityFamily(modelId: string, modelInfo: Record<string, un
 
 function antigravityUsedPercent(quotaInfo: Record<string, unknown>): number | undefined {
   const target = asRecord(quotaInfo.remaining) ?? quotaInfo;
-  const remaining = normalizePercent(toFiniteNumber(target.remainingFraction) !== undefined
-    ? toFiniteNumber(target.remainingFraction)! * 100
-    : toFiniteNumber(target.remainingPercentage) !== undefined
-      ? toFiniteNumber(target.remainingPercentage)! * 100
-      : undefined);
-  if (remaining === undefined) return undefined;
-  return normalizePercent(100 - remaining);
+  const fraction = toFiniteNumber(target.remainingFraction) ?? toFiniteNumber(target.remainingPercentage);
+  return fraction === undefined ? undefined : usedPercentFromFraction(fraction);
 }
 
 /** Gem/Cla windows from a `fetchAvailableModels` body; shared by the provider and account probes. */

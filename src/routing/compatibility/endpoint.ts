@@ -7,7 +7,7 @@ function normalizeBasePath(pathname: string): string {
   return trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
 }
 
-export interface EndpointFingerprintParts {
+interface EndpointFingerprintParts {
   scheme: "http" | "https";
   host: string;
   port: number;

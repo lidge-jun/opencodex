@@ -13,7 +13,7 @@ import {
 import { withStubbedProviderFetch } from "../helpers/catalog-provider-fetch";
 import type { OcxConfig } from "../../src/types";
 import { gatherRoutedModelsForCatalogGather } from "../../src/codex/catalog/routed-gather";
-import { CatalogGatherBusyError } from "../../src/codex/catalog/provider-fetch";
+import { CatalogGatherBusyError } from "../../src/codex/catalog/routed-gather";
 
 const originalFetch = globalThis.fetch;
 

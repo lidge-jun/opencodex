@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { fetchSubjectDetail } from "./compatibility-matrix-api";
-import { subjectProtocolPair, type SubjectProtocolPair } from "./compatibility-matrix-shared";
+import { subjectProtocolPair, type SubjectProtocolPair } from "./compatibility-matrix-evidence";
 
 const SUBJECT_DETAIL_LIMIT = 200;
 const DETAIL_CONCURRENCY = 6;

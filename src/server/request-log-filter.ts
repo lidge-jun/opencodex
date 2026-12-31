@@ -7,14 +7,14 @@ import { matchesClassifierStage, parseClassifierStageFilter } from "../usage/cla
 export const MAX_LOG_SIZE = 2000;
 
 /** `protocolMode=none` selects rows with no observed protocol trace. */
-export const REQUEST_LOG_PROTOCOL_MODE_NONE = "none";
+const REQUEST_LOG_PROTOCOL_MODE_NONE = "none";
 
 /**
  * Whether a row matches a `protocolMode` query value: the final trace mode, or `none` for a row
  * without a trace. An unrecognised value matches nothing rather than being ignored, for the
  * reason #2704 gives for `model`.
  */
-export function matchesProtocolMode(entry: Pick<RequestLogEntry, "protocolTrace">, mode: string): boolean {
+function matchesProtocolMode(entry: Pick<RequestLogEntry, "protocolTrace">, mode: string): boolean {
   if (mode === REQUEST_LOG_PROTOCOL_MODE_NONE) return entry.protocolTrace === undefined;
   return isDeliveryMode(mode) && entry.protocolTrace?.mode === mode;
 }

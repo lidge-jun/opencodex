@@ -58,10 +58,9 @@ For adding an account with exhausted quota and finishing its deferred validation
 
 ### Providers overview pool capacity
 
-For Codex login in Pool mode, the Providers overview shows a configured-weight estimate of the
-pool's used capacity rather than presenting one arbitrary account as the provider total. The same
-row also shows the current effective account's raw quota percentage, so you can distinguish the
-pool estimate from the account that a new request would use.
+For Codex login in Pool mode, the Providers overview estimates the percentage of capacity left
+across the pool using the configured account weights. The same row shows the remaining quota
+for the account that would handle the next request.
 
 When reset information is available, the overview shows the next reset time and the capacity that
 reset is expected to recover as `+N% pool capacity`. **Incomplete coverage** means one or more pool
@@ -887,15 +886,14 @@ are on the [API-key catalog](/guides/api-key-catalog/) page. Its sections:
 
 ### RunAPI
 
-[RunAPI](https://runapi.host/register?aff=5RJC) is a Standard sponsor; the link keeps its
-referral parameter. Select **RunAPI** in **Add provider** or run `ocx provider add runapi` and
-enter a RunAPI API key. The preset uses the base URL `https://runapi.host/v1` with OpenAI Chat
-Completions, and live `/v1/models` discovery lists the models your key can use; the preset pins
-no model list and no default model. RunAPI is a unified gateway to 200+ models from OpenAI,
-Anthropic, Google, xAI, DeepSeek, Alibaba, Moonshot and others, billed pay-as-you-go. It supports
-OpenAI Chat Completions, OpenAI Responses and Anthropic Messages, varying by model. A provider
-saved with the earlier `https://runapi.co/v1` base URL keeps that endpoint; change its base URL
-to `https://runapi.host/v1` to follow the preset.
+[RunAPI](https://runapi.host) is a unified gateway to 200+ models from OpenAI,
+Anthropic, Google, xAI, DeepSeek, Alibaba, Moonshot and others, billed pay-as-you-go. Select
+**RunAPI** in **Add provider** or run `ocx provider add runapi` and enter a RunAPI API key. The
+preset uses the base URL `https://runapi.host/v1` with OpenAI Chat Completions, and live
+`/v1/models` discovery lists the models your key can use; the preset pins no model list and no
+default model. It supports OpenAI Chat Completions, OpenAI Responses and Anthropic Messages,
+varying by model. A provider saved with the earlier `https://runapi.co/v1` base URL keeps that
+endpoint; change its base URL to `https://runapi.host/v1` to follow the preset.
 
 ### CometAPI
 
@@ -939,9 +937,7 @@ dashboard or `custom` in `ocx init` and enter the base URL. See the
 [Configuration reference](/reference/configuration/) for every provider field
 (`headers`, `noReasoningModels`, `noVisionModels`, `models`, …).
 
-JembatanAI appears in the free-provider directory under `signup-credit` for its
-[one-time trial per Telegram account](https://jembatanai.com/en/pricing.html).
-To configure it manually, use the base URL and model ID from the
+To configure JembatanAI manually, use the base URL and model ID from the
 [JembatanAI API guide](https://jembatanai.com/en/docs.html) with a key that
 [permits gateway use](https://jembatanai.com/en/terms.html).
 
@@ -1020,10 +1016,10 @@ canonical `openai` provider rejects provider reviewer fields and has no panel. F
 
 ## Rate limits in the providers overview
 
-The **Rate limits** section of the Providers overview shows live utilization
-bars refreshed from each provider's own usage/billing endpoint when one exists.
-The bars show how much of a window (5-hour, weekly, monthly, or
-provider-specific) is already consumed.
+In the Providers overview, **Rate limits** shows how much quota remains in each 5-hour, weekly,
+monthly or provider-specific window. A full bar reads `100% left`. It shrinks with use and is
+empty at `0% left` when the quota is exhausted. Readings come from the provider's usage or
+billing endpoint when available.
 
 Providers with a live probe: OpenAI/Codex, Anthropic, xAI, Cursor, Kimi,
 Google Antigravity, OpenCode Go, OpenRouter, DeepSeek, ClinePass, Z.AI, MiniMax,
@@ -1047,7 +1043,7 @@ the same response.
 `https://api.kimi.com/coding/v1` endpoint read `/usages`. API-key providers on the regional
 `https://api.kimi.ai/coding/v1` endpoint read `/usages` from that same origin; account login
 stays on `api.kimi.com`. Plans that report
-`usages.limit_month_total` (or `monthTotal`) show a monthly utilization bar, with
+`usages.limit_month_total` (or `monthTotal`) show a bar for the remaining monthly quota, with
 `limit_month_code` (or `monthCode`) as the fallback when total usage is unavailable.
 The `used_ratio` / `usedRatio` fraction must be in `[0, 1]` before conversion to a consumed
 percentage; invalid ratios are ignored. Empty or unusable `usages` containers do not hide
@@ -1058,8 +1054,8 @@ windows remain separate, and an absent monthly window is not shown as 0%.
 **Abliteration credits.** A provider of any name whose `baseUrl` is
 `https://api.abliteration.ai` or `https://api.abliteration.ai/v1` reads
 `GET https://api.abliteration.ai/v1/credits` with its active key as a Bearer token and does not
-follow redirects. `total_credits` minus `total_usage` is the remaining USD balance, shown as a
-credits bar of consumed spend. An account with no credits shows no bar. A rejected key clears the
+follow redirects. `total_credits` minus `total_usage` is the remaining USD balance. The bar shows
+the percentage of credits left. An account with no credits shows no bar. A rejected key clears the
 row; `503 credit_balance_unavailable`, 408, and 429 keep the last reading.
 
 **bf16.ai balance and concurrency.** A provider of any name whose `baseUrl` is
@@ -1072,9 +1068,9 @@ and 429. Those two statuses, 5xx errors and replies without a valid balance keep
 
 **OpenCode Go quota.** The canonical `opencode-go` preset reads
 `GET https://opencode.ai/zen/go/v1/usage` with the configured key as a Bearer token and
-does not follow redirects. The response's rolling, weekly, and monthly `percent` values are
-already-consumed utilization: rolling maps to the 5-hour bar, while weekly and monthly keep
-their matching bars. OpenCodex does not reconstruct dollar caps from local usage logs, and a
+does not follow redirects. The rolling, weekly, and monthly `percent` values report consumption.
+The dashboard shows the remaining share for each window, with the rolling value on the 5-hour
+bar. OpenCodex does not reconstruct dollar caps from local usage logs, and a
 provider using a non-canonical `baseUrl` is never sent the key for this probe. Chat models
 that Go publishes with no monthly allowance stay eligible after those shared windows are spent:
 `beam-contributor`, `iceman-contributor-free`, `muse-ember-1.1-free`, and `subq-savant-1.4-free`.
@@ -1088,9 +1084,9 @@ runs against the region the provider points at:
 
 Authentication differs by region: `api.z.ai` takes the key as a Bearer token, while
 `open.bigmodel.cn` expects the key directly in `Authorization` with no scheme prefix and
-rejects a Bearer header. The response's `limits` rows fill the utilization bars:
-`TOKENS_LIMIT` / `CREDIT_LIMIT` rows with `unit` 3 / `number` 5 fill the 5-hour bar and
-`unit` 6 / `number` 1 the weekly bar.
+rejects a Bearer header. The dashboard uses the response's `limits` rows to show remaining quota.
+`TOKENS_LIMIT` / `CREDIT_LIMIT` rows with `unit` 3 / `number` 5 supply the 5-hour bar and
+those with `unit` 6 / `number` 1 supply the weekly bar.
 
 `TIME_LIMIT` rows are **not** model quota and are ignored. They are the shared monthly
 MCP call allowance for Web Search, Web Reader, and Zread, so treating them as a model

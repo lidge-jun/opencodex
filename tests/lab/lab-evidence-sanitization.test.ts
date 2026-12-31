@@ -2,12 +2,10 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync} from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import {
-  loadLiveCaseAuthority,
-  observationFromConformanceResult,
-  observationFromLiveResult,
-  runLiveScenario,
-} from "../../src/lab";
+import { loadLiveCaseAuthority } from "../../src/lab/live/manifest";
+import { observationFromConformanceResult } from "../../src/lab/observe/from-conformance";
+import { observationFromLiveResult } from "../../src/lab/observe/from-live";
+import { runLiveScenario } from "../../src/lab/live/executor";
 import { discoverScenarios, loadCaseAuthority } from "../../src/lab/conformance/manifest";
 import { runScenario } from "../../src/lab/conformance/executor";
 import { sanitizeDiagnostic, truncateUtf8 } from "../../src/lab/artifacts/sanitize";

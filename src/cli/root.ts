@@ -39,7 +39,7 @@ export interface CliHead {
   resolveArgs?: ResolveArgs;
 }
 
-export function parseCliHead(argv: string[]): CliHead {
+function parseCliHead(argv: string[]): CliHead {
   const command = argv[0];
   const args = argv;
   // Codex owns its forwarded grammar; wrapper documentation is `ocx help codex`.

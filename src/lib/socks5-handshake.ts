@@ -25,7 +25,7 @@ const SOCKS5_DOMAIN = 0x03;
 const SOCKS5_SUCCESS = 0x00;
 
 /** RFC 1929 credentials decoded from the proxy URL, each bounded to one length byte. */
-export interface Socks5Credentials {
+interface Socks5Credentials {
   username?: Uint8Array;
   password?: Uint8Array;
 }
@@ -54,12 +54,12 @@ export function socks5Credentials(proxy: URL): Socks5Credentials {
  * Bytes read past a step stay queued in the transport's reader; the handshake never
  * touches the socket itself.
  */
-export interface Socks5HandshakeReader {
+interface Socks5HandshakeReader {
   write(bytes: Uint8Array): void;
   readExact(bytes: number, signal?: AbortSignal): Promise<Uint8Array>;
 }
 
-export interface Socks5Target {
+interface Socks5Target {
   host: string;
   port: number;
 }

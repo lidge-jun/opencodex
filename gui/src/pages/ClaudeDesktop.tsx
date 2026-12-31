@@ -4,7 +4,7 @@ import { LANE_PAGE, defaultCollapsedFamilies, laneView, rowStartsOpen } from "./
 import { makeCollapseStore, toggleInSet } from "./collapse-store";
 import { IconChevron } from "../icons";
 import { EmptyState, Notice, Select } from "../ui";
-import { LOCALES, useI18n, type TFn, type TKey } from "../i18n/shared";
+import { LOCALES, useI18n, type TFn, type TKey } from "../i18n/translation-context";
 import { formatContextWindow } from "../intl-formatters";
 import { readJsonIfOk, readJsonOrThrow } from "../fetch-json";
 import { readSessionListCacheEntry, writeSessionListCacheEntry } from "../session-list-cache";

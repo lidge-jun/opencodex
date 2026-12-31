@@ -1,5 +1,5 @@
-import { useT, type TKey } from "../../i18n/shared";
-import { cn } from "../../lib/utils";
+import { useT, type TKey } from "../../i18n/translation-context";
+import { cn } from "../../lib/class-names";
 
 export type AdvisorMcpClientId =
   | "workbuddy"

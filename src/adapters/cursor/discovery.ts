@@ -1,30 +1,31 @@
 import {
   CANONICAL_EFFORT_SUFFIXES,
   cursorModelEffortLadder,
-  cursorModelHasEffortTiers,
   cursorWireModelIdWithEffort,
-  CURSOR_THINKING_MODEL_IDS,
 } from "./effort-map";
 import { cursorUmbrellaRows, parseCursorVariantId } from "./catalog";
+import {
+  CURSOR_CONTEXT_1M,
+  CURSOR_CONTEXT_200K,
+  CURSOR_CONTEXT_256K,
+  CURSOR_CONTEXT_262K,
+  CURSOR_CONTEXT_272K,
+  CURSOR_CONTEXT_500K,
+  CURSOR_CONTEXT_GEMINI,
+} from "./catalog-capabilities";
+import { evictOldestMapEntries, normalizeCursorIdentityScope, touchLruMapEntry } from "./bounded-map";
 
-export interface CursorModelInfo {
+interface CursorModelInfo {
   id: string;
   contextWindow?: number;
   supportsReasoningEffort?: boolean;
   inputModalities?: string[];
 }
 
-export const CURSOR_DEFAULT_CONTEXT_WINDOW = 128_000;
+const CURSOR_DEFAULT_CONTEXT_WINDOW = 128_000;
 
-const CURSOR_REASONING_EFFORTS = ["low", "medium", "high"] as const;
 const CURSOR_DEFAULT_INPUT_MODALITIES = ["text", "image"] as const;
-const CONTEXT_1M = 1_000_000;
-const CONTEXT_GEMINI = 1_048_576;
-const CONTEXT_272K = 272_000;
-const CONTEXT_262K = 262_144;
-const CONTEXT_256K = 256_000;
-const CONTEXT_200K = 200_000;
-export const CURSOR_OBSERVED_CONTEXT_WINDOW_MAX_ENTRIES = 2_048;
+const CURSOR_OBSERVED_CONTEXT_WINDOW_MAX_ENTRIES = 2_048;
 
 /** Process-local ceilings from `ConversationTokenDetails.maxTokens` on live checkpoints. */
 const observedCursorContextWindows = new Map<string, number>();
@@ -35,7 +36,7 @@ interface CursorContextWindowOptions {
 }
 
 function normalizeObservedWindowKey(modelId: string, identityScope?: string): string {
-  return `${identityScope?.trim() || "local"}\0${modelId.trim().toLowerCase()}`;
+  return `${normalizeCursorIdentityScope(identityScope)}\0${modelId.trim().toLowerCase()}`;
 }
 
 export function recordObservedCursorContextWindow(
@@ -46,16 +47,11 @@ export function recordObservedCursorContextWindow(
   if (!modelId.trim()) return;
   if (typeof maxTokens !== "number" || !Number.isFinite(maxTokens) || maxTokens <= 0) return;
   const key = normalizeObservedWindowKey(modelId, options.identityScope);
-  observedCursorContextWindows.delete(key);
-  observedCursorContextWindows.set(key, Math.floor(maxTokens));
-  while (observedCursorContextWindows.size > CURSOR_OBSERVED_CONTEXT_WINDOW_MAX_ENTRIES) {
-    const oldest = observedCursorContextWindows.keys().next().value;
-    if (oldest === undefined) break;
-    observedCursorContextWindows.delete(oldest);
-  }
+  touchLruMapEntry(observedCursorContextWindows, key, Math.floor(maxTokens));
+  evictOldestMapEntries(observedCursorContextWindows, CURSOR_OBSERVED_CONTEXT_WINDOW_MAX_ENTRIES);
 }
 
-export function observedCursorContextWindow(
+function observedCursorContextWindow(
   modelId: string,
   options: Pick<CursorContextWindowOptions, "identityScope"> = {},
 ): number | undefined {
@@ -68,16 +64,16 @@ export function resetObservedCursorContextWindowsForTests(): void {
 
 function inferCursorContextWindowHeuristic(modelId: string): number {
   const id = modelId.trim().toLowerCase();
-  if (id.includes("1m")) return CONTEXT_1M;
-  if (id.startsWith("gemini-")) return CONTEXT_1M;
-  if (id === "glm-5.3" || id === "glm-5.2") return CONTEXT_1M;
-  // 260902: every Fable is a 1M model; catch live spellings the seed does not carry.
-  if (id.includes("fable")) return CONTEXT_1M;
-  if (id.startsWith("gpt-5.6-")) return CONTEXT_1M;
-  if (id.startsWith("gpt-5") || id === "gpt-5-codex") return CONTEXT_272K;
-  if (id.startsWith("grok-4.5") || id.startsWith("grok-4.6") || id.startsWith("grok-4.7")) return 500_000;
-  if (id.startsWith("grok-")) return CONTEXT_256K;
-  if (id.includes("claude")) return CONTEXT_200K;
+  if (id.includes("1m")) return CURSOR_CONTEXT_1M;
+  if (id.startsWith("gemini-")) return CURSOR_CONTEXT_1M;
+  if (id === "glm-5.3" || id === "glm-5.2") return CURSOR_CONTEXT_1M;
+  // Every Fable is a 1M model; catch live spellings the seed does not carry.
+  if (id.includes("fable")) return CURSOR_CONTEXT_1M;
+  if (id.startsWith("gpt-5.6-")) return CURSOR_CONTEXT_1M;
+  if (id.startsWith("gpt-5") || id === "gpt-5-codex") return CURSOR_CONTEXT_272K;
+  if (id.startsWith("grok-4.5") || id.startsWith("grok-4.6") || id.startsWith("grok-4.7")) return CURSOR_CONTEXT_500K;
+  if (id.startsWith("grok-")) return CURSOR_CONTEXT_256K;
+  if (id.includes("claude")) return CURSOR_CONTEXT_200K;
   return CURSOR_DEFAULT_CONTEXT_WINDOW;
 }
 
@@ -100,7 +96,7 @@ function normalizeInputModalities(input: string[] | undefined): string[] {
   return values.length > 0 ? [...new Set(values)] : [...CURSOR_DEFAULT_INPUT_MODALITIES];
 }
 
-export function normalizeCursorModels(models: readonly CursorModelInfo[]): CursorModelInfo[] {
+function normalizeCursorModels(models: readonly CursorModelInfo[]): CursorModelInfo[] {
   const byId = new Map<string, CursorModelInfo>();
   for (const model of models) {
     const id = model.id.trim();
@@ -144,17 +140,17 @@ export function isCursorModelAvailableForAccount(modelId: string, liveIds: reado
 }
 
 /** Codex-facing id for Cursor's auto-router. Always kept in the catalog even when live discovery omits it. */
-export const CURSOR_AUTO_MODEL_ID = "auto";
+const CURSOR_AUTO_MODEL_ID = "auto";
 
 /** Cursor Router's public optimization modes (cost -> intelligence Pareto frontier). */
-export const CURSOR_ROUTING_LEVELS = ["cost", "balance", "intelligence"] as const;
+const CURSOR_ROUTING_LEVELS = ["cost", "balance", "intelligence"] as const;
 export type CursorRoutingLevel = typeof CURSOR_ROUTING_LEVELS[number];
 
 /**
  * Codex cannot render Cursor's model-specific parameter control, so expose each optimization mode
  * as a first-class routed model next to the backwards-compatible `cursor/auto` entry.
  */
-export const CURSOR_ROUTER_MODEL_IDS = [
+const CURSOR_ROUTER_MODEL_IDS = [
   CURSOR_AUTO_MODEL_ID,
   ...CURSOR_ROUTING_LEVELS.map(level => `${CURSOR_AUTO_MODEL_ID}-${level}`),
 ] as const;
@@ -170,9 +166,9 @@ export const CURSOR_NO_VISION_MODELS = [
 ] as const;
 
 /** Wire id Cursor Connect expects for the auto-router (GetUsableModels returns `default`, not `auto`). */
-export const CURSOR_AUTO_WIRE_MODEL_ID = "default";
+const CURSOR_AUTO_WIRE_MODEL_ID = "default";
 
-export interface CursorWireModelSelection {
+interface CursorWireModelSelection {
   modelId: string;
   routingLevel?: CursorRoutingLevel;
 }
@@ -191,26 +187,26 @@ export function cursorWireModelSelection(modelId: string): CursorWireModelSelect
   return { modelId: normalized };
 }
 
-export function cursorCodexToWireModelId(modelId: string): string {
+function cursorCodexToWireModelId(modelId: string): string {
   return cursorWireModelSelection(modelId).modelId;
 }
 
 /** Synthetic ultra/big-context picker marker. */
-export const CURSOR_ULTRA_1M_MODEL_IDS: ReadonlySet<string> = new Set([
+const CURSOR_ULTRA_1M_MODEL_IDS: ReadonlySet<string> = new Set([
   "kimi-k3-1m",
 ]);
 
 const CURSOR_ULTRA_1M_SUFFIX = "-1m";
 
 /** Resolve a synthetic ultra marker id to its wire base, or undefined for ordinary ids. */
-export function cursorUltraBaseModelId(modelId: string): string | undefined {
+function cursorUltraBaseModelId(modelId: string): string | undefined {
   const normalized = modelId.startsWith("cursor/") ? modelId.slice("cursor/".length) : modelId;
   if (!CURSOR_ULTRA_1M_MODEL_IDS.has(normalized)) return undefined;
   return normalized.slice(0, -CURSOR_ULTRA_1M_SUFFIX.length);
 }
 
 /** Cursor-native wire models keep server-side conversation state reliably. */
-export function isCursorNativeWireModel(modelId: string): boolean {
+function isCursorNativeWireModel(modelId: string): boolean {
   const wire = cursorCodexToWireModelId(modelId).trim().toLowerCase();
   const bare = stripCursorEffortSuffix(wire);
   if (bare === CURSOR_AUTO_WIRE_MODEL_ID || bare === CURSOR_AUTO_MODEL_ID) return true;
@@ -258,7 +254,7 @@ export function cursorCheckpointModelAffinityId(modelId: string): string {
   return stripCursorEffortSuffix(withoutPrefix);
 }
 
-export function isCursorRouterModelId(modelId: string): boolean {
+function isCursorRouterModelId(modelId: string): boolean {
   return (CURSOR_ROUTER_MODEL_IDS as readonly string[]).includes(modelId);
 }
 
@@ -286,49 +282,41 @@ export function filterCursorConfiguredModelsByLiveDiscovery<T extends { id: stri
  * the capability marks the regular VARIANT quarantined, the bare slug routes the healthy thinking
  * variant, and the base row stays in the seed.
  */
-export const CURSOR_KNOWN_UNCALLABLE_MODEL_IDS: ReadonlySet<string> = new Set([]);
+const CURSOR_KNOWN_UNCALLABLE_MODEL_IDS: ReadonlySet<string> = new Set([]);
 
 /** Cursor products that are NOT a dimension of any capability base. */
-export const CURSOR_PRODUCT_MODELS: readonly (CursorModelInfo & { displayName: string })[] = [
-  { id: "claude-4.5-haiku", displayName: "Claude Haiku 4.5", contextWindow: CONTEXT_200K },
-  { id: "composer-1", displayName: "Composer 1", contextWindow: CONTEXT_200K },
-  { id: "composer-2.5", displayName: "Composer 2.5", contextWindow: CONTEXT_200K },
-  { id: "gemini-2.5-flash", displayName: "Gemini 2.5 Flash", contextWindow: CONTEXT_GEMINI },
-  { id: "gemini-3-flash", displayName: "Gemini 3 Flash", contextWindow: CONTEXT_GEMINI },
-  { id: "gemini-3-pro", displayName: "Gemini 3 Pro", contextWindow: CONTEXT_GEMINI },
-  { id: "gemini-3-pro-image-preview", displayName: "Gemini 3 Pro Image", contextWindow: CONTEXT_200K },
-  { id: "gemini-3.1-pro", displayName: "Gemini 3.1 Pro", contextWindow: CONTEXT_GEMINI },
-  { id: "gemini-3.5-flash", displayName: "Gemini 3.5 Flash", contextWindow: CONTEXT_200K },
-  { id: "gpt-5-codex", displayName: "GPT-5 Codex", contextWindow: CONTEXT_272K },
-  { id: "gpt-5-mini", displayName: "GPT-5 Mini", contextWindow: CONTEXT_272K },
-  { id: "gpt-5.1-codex", displayName: "GPT-5.1 Codex", contextWindow: CONTEXT_272K },
-  { id: "kimi-k2.7-code", displayName: "Kimi K2.7 Code", contextWindow: CONTEXT_262K },
+const CURSOR_PRODUCT_MODELS: readonly (CursorModelInfo & { displayName: string })[] = [
+  { id: "claude-4.5-haiku", displayName: "Claude Haiku 4.5", contextWindow: CURSOR_CONTEXT_200K },
+  { id: "composer-1", displayName: "Composer 1", contextWindow: CURSOR_CONTEXT_200K },
+  { id: "composer-2.5", displayName: "Composer 2.5", contextWindow: CURSOR_CONTEXT_200K },
+  { id: "gemini-2.5-flash", displayName: "Gemini 2.5 Flash", contextWindow: CURSOR_CONTEXT_GEMINI },
+  { id: "gemini-3-flash", displayName: "Gemini 3 Flash", contextWindow: CURSOR_CONTEXT_GEMINI },
+  { id: "gemini-3-pro", displayName: "Gemini 3 Pro", contextWindow: CURSOR_CONTEXT_GEMINI },
+  { id: "gemini-3-pro-image-preview", displayName: "Gemini 3 Pro Image", contextWindow: CURSOR_CONTEXT_200K },
+  { id: "gemini-3.1-pro", displayName: "Gemini 3.1 Pro", contextWindow: CURSOR_CONTEXT_GEMINI },
+  { id: "gemini-3.5-flash", displayName: "Gemini 3.5 Flash", contextWindow: CURSOR_CONTEXT_200K },
+  { id: "gpt-5-codex", displayName: "GPT-5 Codex", contextWindow: CURSOR_CONTEXT_272K },
+  { id: "gpt-5-mini", displayName: "GPT-5 Mini", contextWindow: CURSOR_CONTEXT_272K },
+  { id: "gpt-5.1-codex", displayName: "GPT-5.1 Codex", contextWindow: CURSOR_CONTEXT_272K },
+  { id: "kimi-k2.7-code", displayName: "Kimi K2.7 Code", contextWindow: CURSOR_CONTEXT_262K },
 ];
 
 /**
  * Real upstream wire ids that LOOK like a dimension of a cataloged base but are served as their own
  * catalog row by Cursor, so they stay rows rather than folding into a base.
  */
-export const CURSOR_REAL_ID_EXCEPTIONS: readonly (CursorModelInfo & { displayName: string })[] = [
-  { id: "claude-4-sonnet-1m", displayName: "Claude Sonnet 4 (1M)", contextWindow: CONTEXT_1M },
-  { id: "gpt-5-fast", displayName: "GPT-5 Fast", contextWindow: CONTEXT_272K },
-  { id: "composer-2.5-fast", displayName: "Composer 2.5 Fast", contextWindow: CONTEXT_200K },
+const CURSOR_REAL_ID_EXCEPTIONS: readonly (CursorModelInfo & { displayName: string })[] = [
+  { id: "claude-4-sonnet-1m", displayName: "Claude Sonnet 4 (1M)", contextWindow: CURSOR_CONTEXT_1M },
+  { id: "gpt-5-fast", displayName: "GPT-5 Fast", contextWindow: CURSOR_CONTEXT_272K },
+  { id: "composer-2.5-fast", displayName: "Composer 2.5 Fast", contextWindow: CURSOR_CONTEXT_200K },
 ];
-
-/** Picker labels for the auto-router rows, which have no capability record. */
-const CURSOR_ROUTER_DISPLAY_NAMES: Readonly<Record<string, string>> = {
-  auto: "Auto",
-  "auto-cost": "Auto (Cost)",
-  "auto-balance": "Auto (Balanced)",
-  "auto-intelligence": "Auto (Intelligence)",
-};
 
 /**
  * The published Cursor row set. Windows and effort ladders come from the capability record; the two
  * lists below carry the ids that have no capability record, each with its own label and window.
  */
 export const CURSOR_STATIC_MODELS: readonly CursorModelInfo[] = normalizeCursorModels([
-  ...CURSOR_ROUTER_MODEL_IDS.map(id => ({ id, contextWindow: CONTEXT_200K, supportsReasoningEffort: false })),
+  ...CURSOR_ROUTER_MODEL_IDS.map(id => ({ id, contextWindow: CURSOR_CONTEXT_200K, supportsReasoningEffort: false })),
   ...cursorUmbrellaRows().map(row => ({
     id: row.id,
     contextWindow: row.window,
@@ -337,22 +325,6 @@ export const CURSOR_STATIC_MODELS: readonly CursorModelInfo[] = normalizeCursorM
   ...CURSOR_PRODUCT_MODELS,
   ...CURSOR_REAL_ID_EXCEPTIONS,
 ]);
-
-/** Picker labels for providers.cursor.modelDisplayNames. */
-export function cursorModelDisplayNames(): Record<string, string> {
-  const labels: (readonly [string, string])[] = [
-    ...CURSOR_ROUTER_MODEL_IDS.map(id => [id, CURSOR_ROUTER_DISPLAY_NAMES[id] ?? id] as const),
-    ...cursorUmbrellaRows().map(row => [row.id, row.displayName] as const),
-    ...CURSOR_PRODUCT_MODELS.map(model => [model.id, model.displayName] as const),
-    ...CURSOR_REAL_ID_EXCEPTIONS.map(model => [model.id, model.displayName] as const),
-  ];
-  return Object.fromEntries(labels.filter(([, label]) => isCursorBrandedLabel(label)));
-}
-
-/** A label Cursor itself brands with its name, e.g. "Cursor Grok 4.6". */
-export function isCursorBrandedLabel(label: string): boolean {
-  return /^cursor\b/i.test(label.trim());
-}
 
 export function cursorModelIds(models: readonly CursorModelInfo[] = CURSOR_STATIC_MODELS): string[] {
   return normalizeCursorModels(models).map(model => model.id);

@@ -120,7 +120,7 @@ const timing: NativePrincipalTiming = {
 /** A worker may remain in FFI after a caller expires; its slot belongs to closure, not the caller. */
 export function createWindowsNativePrincipalLookup(
   createWorker: () => Worker = () => spawnWorker(
-    new URL("./windows-native-principal-worker.ts", import.meta.url).href, "windows-native-principal-worker"),
+    () => new URL("./windows-native-principal-worker.ts", import.meta.url).href, "windows-native-principal-worker"),
 ): (timeoutMs: number, clock?: NativePrincipalTiming) => Promise<NativeWindowsPrincipal | null> {
   let active: { result: Promise<NativeWindowsPrincipal | null> } | null = null;
   const start = () => {

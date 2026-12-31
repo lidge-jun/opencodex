@@ -1,6 +1,6 @@
 import { buildModelSelectOptions } from "../components/shared/model-picker-options";
 import { SettingRow } from "../components/shared/SettingRow";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { Select } from "../ui";
 import type { ClaudeClassifierEffort, ClaudeCodeState } from "./claude-code-types";
 

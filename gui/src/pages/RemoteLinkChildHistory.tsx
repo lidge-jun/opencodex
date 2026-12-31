@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactElement } from "react";
 import { Button } from "@/components/ui-v2/button";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { Banner } from "../components/v2-startup/primitives";
 import { getChildJob, settleOrAbort, type ChildJobView } from "../remote-link-child-ops-api";
 import { LinkApiError, type LinkRowWire } from "../remote-link-api";

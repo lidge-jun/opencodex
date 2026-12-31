@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { accountSwitchRequest, fetchTrayJson, parseTrayUsage, filterUsage, measuredTotals, parseAccounts, providerSources, quotaWindows, relativeReset, resetTimestamp } from '../src/pages/tray-data';
-import type { CompanionSettings } from '../src/pages/usage-companion-utils';
+import type { CompanionSettings } from '../src/pages/companion-timeline';
 import { readFileSync } from 'node:fs';
 
 describe('tray data', () => {

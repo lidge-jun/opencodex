@@ -176,7 +176,7 @@ function spendImmediateRecheck(key: string): void {
   while (spentImmediateRechecks.size > 32) spentImmediateRechecks.delete(spentImmediateRechecks.values().next().value!);
 }
 
-export interface MainHardLockRecoveryOptions {
+interface MainHardLockRecoveryOptions {
   /**
    * A passed-reset recheck or a startup kick: read now instead of waiting for the local backoff,
    * once per passed reset, still honouring server backoff, identity fencing, pause, quarantine,
@@ -380,7 +380,7 @@ export function setCodexPoolQuotaTokenResolverForTests(
   };
 }
 
-export function tryAcquireNativeMainPrimeLease(): AdmissionLease | null {
+function tryAcquireNativeMainPrimeLease(): AdmissionLease | null {
   return tryAcquireNativeMainProfileClaim();
 }
 

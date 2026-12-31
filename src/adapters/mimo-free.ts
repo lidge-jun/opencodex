@@ -10,13 +10,13 @@ import { createAdapterPhysicalSend } from "./physical-send";
 import { SendBudgetExhaustedError } from "../lib/upstream-retry";
 
 const BOOTSTRAP_URL = "https://api.xiaomimimo.com/api/free-ai/bootstrap";
-export const MIMO_CHAT_URL = "https://api.xiaomimimo.com/api/free-ai/openai/chat";
+const MIMO_CHAT_URL = "https://api.xiaomimimo.com/api/free-ai/openai/chat";
 
 /**
  * Anti-abuse gate: the free chat endpoint returns 403 "Illegal access" unless
  * a system message contains this exact string as a substring.
  */
-export const MIMO_SYSTEM_MARKER =
+const MIMO_SYSTEM_MARKER =
   "You are MiMoCode, an interactive CLI tool that helps users with software engineering tasks.";
 
 // Chrome-like User-Agent required by the upstream anti-abuse gate.
@@ -56,7 +56,7 @@ function isCanonicalMimoFreeEndpoint(baseUrl: string): boolean {
 
 /** Anonymous per-install client id for the bootstrap `client` field. */
 let cachedClientId: string | null = null;
-export function getMimoClientId(): string {
+function getMimoClientId(): string {
   if (cachedClientId) return cachedClientId;
   const dir = getConfigDir();
   const file = join(dir, "mimo-client-id");
@@ -77,11 +77,6 @@ export function getMimoClientId(): string {
   } catch { /* persist best-effort; still usable for this process */ }
   cachedClientId = fresh;
   return fresh;
-}
-
-/** Test hook: clear the in-process client-id cache (file state is the test's concern). */
-export function resetMimoClientIdCache(): void {
-  cachedClientId = null;
 }
 
 function parseJwtExp(jwt: string): number {
@@ -171,7 +166,7 @@ function awaitForCaller(shared: Promise<string>, signal?: AbortSignal): Promise<
   });
 }
 
-export async function getMimoJwt(signal?: AbortSignal): Promise<string> {
+async function getMimoJwt(signal?: AbortSignal): Promise<string> {
   if (cachedJwt && Date.now() < jwtExpiresAt - JWT_EXPIRY_BUFFER_MS) {
     return cachedJwt;
   }
@@ -195,7 +190,7 @@ export async function getMimoJwt(signal?: AbortSignal): Promise<string> {
 }
 
 /** Idempotently prepend the MiMo anti-abuse system marker if it is not already present. */
-export function injectMimoSystemMarker(body: unknown): unknown {
+function injectMimoSystemMarker(body: unknown): unknown {
   if (!body || typeof body !== "object") return body;
   const parsed = body as Record<string, unknown>;
   const messages = parsed["messages"];

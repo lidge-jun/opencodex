@@ -5,18 +5,18 @@ import {
   type PersistedUsageEntry,
 } from "../../usage/log";
 
-export const PASSIVE_PRODUCTION_DEFAULT_LIMIT = 50;
+const PASSIVE_PRODUCTION_DEFAULT_LIMIT = 50;
 export const PASSIVE_PRODUCTION_MAX_LIMIT = 200;
-export const PASSIVE_PRODUCTION_MAX_SCAN_ROWS = 2_000;
+const PASSIVE_PRODUCTION_MAX_SCAN_ROWS = 2_000;
 
-export type PassiveProductionOutcome =
+type PassiveProductionOutcome =
   | "success"
   | "client_cancel"
   | "route_error"
   | "environmental"
   | "unknown";
 
-export interface PassiveRouteSignalV1 {
+interface PassiveRouteSignalV1 {
   schemaVersion: 1;
   subjectId: string;
   source: "production_usage_v1";
@@ -28,7 +28,7 @@ export interface PassiveRouteSignalV1 {
   httpStatus?: number;
 }
 
-export interface PassiveProductionSummaryV1 {
+interface PassiveProductionSummaryV1 {
   schemaVersion: 1;
   subjectId: string;
   verificationStatus: "not_verification";
@@ -95,7 +95,7 @@ function signalFor(entry: PersistedUsageEntry, attempt: PersistedUsageAttempt): 
   };
 }
 
-export function derivePassiveProductionSignals(
+function derivePassiveProductionSignals(
   entries: readonly PersistedUsageEntry[],
   subjectId: string,
   limit?: number,

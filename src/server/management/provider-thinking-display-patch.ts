@@ -1,6 +1,6 @@
 import type { OcxProviderConfig } from "../../types";
 import { thinkingDisplayConfigError } from "../../config/provider-validation";
-import { isPlainRecord } from "./shared";
+import { isPlainRecord } from "./request-input";
 
 type ThinkingDisplay = NonNullable<OcxProviderConfig["thinkingDisplay"]>;
 

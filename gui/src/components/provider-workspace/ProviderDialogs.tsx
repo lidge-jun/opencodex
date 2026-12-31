@@ -1,5 +1,5 @@
 import { useEffect, useRef, type RefObject } from "react";
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 import { isTopmostOverlayLayer } from "../overlay-layers";
 
 function useEscapeToCancel(layer: RefObject<HTMLElement | null>, onCancel: () => void, enabled = true): void {
@@ -63,7 +63,7 @@ export function UnsavedLeaveDialog({
         <p>{t("pws.unsavedLeaveBody")}</p>
         <div className="dialog-actions">
           <button type="button" className="btn btn-ghost" onClick={onCancel}>{t("common.cancel")}</button>
-          <button type="button" className="btn btn-ghost" onClick={onDiscard}>{t("pws.discardSettings")}</button>
+          <button type="button" className="btn btn-danger" onClick={onDiscard}>{t("pws.discardSettings")}</button>
           <button type="button" className="btn btn-primary" onClick={onSave} disabled={saving}>
             {saving ? t("pws.saving") : t("pws.saveSettings")}
           </button>

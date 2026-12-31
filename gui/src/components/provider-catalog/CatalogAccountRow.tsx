@@ -2,7 +2,7 @@
  * One Accounts-tab login row with unified single-row anatomy:
  * fixed icon slot | flexible identity column | flush-right action cluster.
  */
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 import { LoginHint } from "../login-url-block";
 import { ProviderIcon } from "../provider-workspace/ProviderRail";
 import { shouldShowLoginHint, type CatalogLoginHint } from "./login-hint-visibility";

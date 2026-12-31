@@ -15,7 +15,7 @@ export const OCX_WASM_BRAIN_ENV = "OCX_WASM_BRAIN";
 export const OCX_WASM_BRAIN_REQUIRE_ENV = "OCX_WASM_BRAIN_REQUIRE";
 export const OCX_CORE_WASM_PATH_ENV = "OCX_CORE_WASM_PATH";
 
-export interface OcxCoreBrainDiagnostics {
+interface OcxCoreBrainDiagnostics {
   readonly backend: OcxCoreBackend;
   readonly abiVersion: number;
   readonly wasmEnabled: boolean;

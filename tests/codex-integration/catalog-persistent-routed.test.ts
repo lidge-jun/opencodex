@@ -2,63 +2,56 @@ import { expect, test } from "bun:test";
 import { applyProviderConfigHints } from "../../src/codex/catalog/model-hints";
 import { deriveEntry } from "../../src/codex/catalog/derive-entry";
 import { upstreamNativeEntry } from "../../src/codex/catalog/metadata";
-import { clampCatalogModelsToObservedCodexSupport, clampEntryToCodexSupportedEfforts, supportedCodexReasoningEffortsFromObservedCatalog, versionForPersistentCatalogClamp } from "../../src/codex/catalog/effort";
-import { macCodexAppBundles } from "../../src/codex/mac-app-bundle";
-import { handleModelRoutes } from "../../src/server/management/model-routes";
-import type { OcxConfig } from "../../src/types";
+import {
+  catalogEntryEfforts, clampCatalogModelsToObservedCodexSupport, supportedCodexReasoningEffortsFromObservedCatalog,
+} from "../../src/codex/catalog/effort";
 
-function row(id: string, opted: boolean) {
+function row(opted: boolean) {
+  const id = "gpt-6.3-astra";
   const provider = { adapter: "openai-chat" as const, modelReasoningEfforts: opted ? { [id]: ["low", "high", "persistent"] } : {} };
   const model = applyProviderConfigHints("example", provider, { provider: "example", id });
-  return deriveEntry(upstreamNativeEntry("gpt-6.3-astra"), `example/${id}`, "Example", 1, model);
+  return deriveEntry(upstreamNativeEntry(id), `example/${id}`, "Example", 1, model);
 }
 
-test("routed Persistent needs explicit opt-in and a pinned native budget", () => {
-  const opted = row("gpt-6.3-astra", true);
-  const ordinary = row("gpt-6.3-astra", false);
-  const unknown = row("unknown-model", true);
-  expect(opted.supported_reasoning_levels?.map(level => level.effort)).toContain("persistent");
-  expect(Object.keys(opted.model_messages as object).sort()).toEqual(["persistent_instructions", "persistent_turn_budget"]);
-  expect(opted.default_reasoning_level).not.toBe("persistent");
-  expect(opted.supports_reasoning_effort_updates).toBeUndefined();
-  for (const entry of [ordinary, unknown]) expect(entry.supported_reasoning_levels?.map(level => level.effort)).not.toContain("persistent");
-  clampEntryToCodexSupportedEfforts(opted, new Set(["low", "high"]));
-  expect(opted.supported_reasoning_levels?.map(level => level.effort)).not.toContain("persistent");
-});
-
-test("macOS bundle candidates include system and user Codex apps in order", () => {
-  expect(macCodexAppBundles({ env: { HOME: "/Users/test" } })).toEqual([
-    "/Applications/ChatGPT.app", "/Applications/Codex.app",
-    "/Users/test/Applications/ChatGPT.app", "/Users/test/Applications/Codex.app",
-  ]);
-});
-
-test("per-model settings save Persistent without making it the default", async () => {
-  const config: OcxConfig = { port: 10100, defaultProvider: "example", modelCacheTtlMs: 60_000,
-    providers: { example: { adapter: "openai-chat", baseUrl: "https://example.invalid/v1", liveModels: false, models: ["gpt-6.3-astra"] } } };
-  const url = new URL("http://127.0.0.1:10100/api/model-settings");
-  let saved: OcxConfig | undefined;
-  const response = await handleModelRoutes({ version: "test", url, config,
-    req: new Request(url, { method: "PUT", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ provider: "example", modelId: "gpt-6.3-astra", reasoningEfforts: ["high", "persistent", "low"] }) }),
-    deps: { saveConfigPreservingClaudeCode: value => { saved = structuredClone(value); } },
-    convergeCodexCatalog: async () => ({ status: "committed", changed: true, degraded: false, notices: [] }) as never,
-    syncClaudeAgentDefsBestEffort: async () => {},
-  });
-  expect(response?.status).toBe(200);
-  expect(saved?.providers.example?.modelReasoningEfforts?.["gpt-6.3-astra"]).toEqual(["low", "high", "persistent"]);
-});
-
 test("a newer desktop bundle keeps opted-in Persistent when the configured CLI predates it", () => {
-  const olderLadder = { models: [{ slug: "gpt-6.2-sol", supported_reasoning_levels: [{ effort: "medium" }] }] };
-  const keptVersion = versionForPersistentCatalogClamp("0.173.0", "0.180.0-alpha.5.1");
-  const kept = supportedCodexReasoningEffortsFromObservedCatalog(olderLadder, keptVersion)!;
-  const entry = row("gpt-6.3-astra", true);
-  clampCatalogModelsToObservedCodexSupport([entry], kept, keptVersion);
-  expect(entry.supported_reasoning_levels?.map(level => level.effort)).toContain("persistent");
-  const oldVersion = versionForPersistentCatalogClamp("0.173.0", null);
-  const old = supportedCodexReasoningEffortsFromObservedCatalog(olderLadder, oldVersion)!;
-  const stripped = row("gpt-6.3-astra", true);
-  clampCatalogModelsToObservedCodexSupport([stripped], old, oldVersion);
-  expect(stripped.supported_reasoning_levels?.map(level => level.effort)).not.toContain("persistent");
+  const catalog = { models: [{ slug: "gpt-6.2-sol", supported_reasoning_levels: [{ effort: "low" }, { effort: "high" }] }] };
+  const desktop = "/Applications/Codex.app";
+  const userDesktop = "/Users/test/Applications/Codex.app";
+  function project(cli: string | null, app: string, version: string, mode?: "alternate" | "missing" | "probe") {
+    const supported = supportedCodexReasoningEffortsFromObservedCatalog(mode === "missing" ? null : catalog, cli);
+    const entry = row(true);
+    const ordinary = row(false);
+    const custom = { slug: "example/custom", supported_reasoning_levels: [{ effort: "high" }, { effort: "future" }] };
+    const priorDefault = entry.default_reasoning_level;
+    const messages = structuredClone(entry.model_messages);
+    expect(catalogEntryEfforts(entry)).toContain("persistent");
+    clampCatalogModelsToObservedCodexSupport([entry, ordinary, custom], supported, cli, {
+      platform: "darwin",
+      env: { HOME: "/Users/test", OPENCODEX_HOME: mode === "alternate" ? "/fixture" : undefined },
+      commandCandidates: mode === "probe" ? () => ["/fixture/codex"] : undefined,
+      readFileSync(path) {
+        if (path === `${app}/Contents/Resources/codex-cli/codex-package.json`) return JSON.stringify({ version });
+        if (path.startsWith("/Applications/ChatGPT.app/")) return '{"version":"0.173.0"}';
+        if (path.startsWith("/Users/test/Applications/ChatGPT.app/")) return "{";
+        throw new Error("ENOENT");
+      },
+    });
+    expect(catalogEntryEfforts(ordinary)).not.toContain("persistent");
+    expect(entry.default_reasoning_level).toBe(priorDefault);
+    expect(entry.model_messages).toEqual(messages);
+    expect(supported?.has("persistent")).toBe(mode === "missing" ? undefined : cli === "0.177.0");
+    return { persistent: catalogEntryEfforts(entry).includes("persistent"), future: catalogEntryEfforts(custom).includes("future") };
+  }
+  expect(project("0.177.0", desktop, "0.173.0")).toEqual({ persistent: true, future: true });
+  expect(project("0.173.0", desktop, "0.177.0-alpha.1")).toEqual({ persistent: false, future: true });
+  expect(project("0.173.0", desktop, "0.180.0-bad..version")).toEqual({ persistent: false, future: true });
+  for (const mode of ["alternate", "probe"] as const) {
+    expect(project("0.173.0", desktop, "0.180.0", mode)).toEqual({ persistent: false, future: true });
+  }
+  expect(project(null, desktop, "0.180.0", "missing")).toEqual({ persistent: true, future: false });
+  for (const cli of [null, "0.137.0", "0.138.0-alpha.1"]) {
+    expect(project(cli, desktop, "0.180.0")).toEqual({ persistent: false, future: false });
+  }
+  expect(project("0.173.0", desktop, "0.180.0-alpha.5.1")).toEqual({ persistent: true, future: true });
+  expect(project("0.138.0", userDesktop, "0.177.0")).toEqual({ persistent: true, future: true });
 });

@@ -160,41 +160,6 @@ function cleanParam(str: string): string {
   return str.trim().toLowerCase().replaceAll("-", "_").replace(/[^a-z0-9_]+$/gi, "").replace(/^[^a-z0-9_]+/gi, "");
 }
 
-const KNOWN_NON_EFFORT_PARAMS = new Set([
-  "temperature",
-  "top_p",
-  "top_k",
-  "max_tokens",
-  "max_completion_tokens",
-  "max_output_tokens",
-  "min_tokens",
-  "stop",
-  "stop_sequences",
-  "presence_penalty",
-  "frequency_penalty",
-  "repetition_penalty",
-  "logit_bias",
-  "logprobs",
-  "top_logprobs",
-  "seed",
-  "tools",
-  "tool_choice",
-  "functions",
-  "function_call",
-  "response_format",
-  "stream",
-  "stream_options",
-  "user",
-  "service_tier",
-  "modalities",
-  "prediction",
-  "parallel_tool_calls",
-  "messages",
-  "prompt",
-  "n",
-  "best_of",
-]);
-
 const GENERIC_PARAM_WORDS = new Set([
   "request",
   "requests",

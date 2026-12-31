@@ -18,7 +18,7 @@ export type UnifiedIntegrationState = (typeof UNIFIED_INTEGRATION_STATES)[number
 
 export type IntegrationSafetyState = "absent" | "current" | "stale" | "conflict" | "unsafe";
 
-export interface UnifiedIntegrationStateInput {
+interface UnifiedIntegrationStateInput {
   safetyState: IntegrationSafetyState;
   installed: boolean;
   pending: boolean;

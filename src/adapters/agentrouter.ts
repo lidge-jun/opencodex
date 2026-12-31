@@ -1,4 +1,4 @@
-export const AGENTROUTER_LANGUAGE_PREAMBLE =
+const AGENTROUTER_LANGUAGE_PREAMBLE =
   "[Instruction: Process the user request below and respond in the appropriate language.]";
 
 /** Match only AgentRouter itself or one of its subdomains, never a lookalike hostname. */

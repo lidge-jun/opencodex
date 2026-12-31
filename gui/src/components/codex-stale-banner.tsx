@@ -1,4 +1,4 @@
-import { useI18n } from "../i18n/shared";
+import { useI18n } from "../i18n/translation-context";
 import type { CodexRestartController } from "../use-codex-restart";
 import type { AppServerStateOutcome } from "../codex-app-server-state";
 import type { Ref } from "react";

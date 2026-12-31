@@ -1,10 +1,10 @@
-import type { TFn, TKey } from "../../i18n/shared";
+import type { TFn, TKey } from "../../i18n/translation-context";
 import { IconAlert, IconBoxes, IconCheck, IconChevron } from "../../icons";
 import type { ConfiguredProviderSummary, ProviderDiscoverySummary } from "../../models-groups";
 import { ProviderFastRow } from "../../pages/models-fast-row";
 import { DiscoveryDependencyHint, EmptyProviderHint } from "../../pages/models-provider-hints";
 import { CustomModelsSummary, InfoHint } from "../../pages/models-settings-panel";
-import { PAGE } from "../../pages/models-shared";
+import { PAGE } from "../../pages/model-options";
 import { EmptyState, Switch } from "../../ui";
 
 interface ModelsProviderFiltersProps {

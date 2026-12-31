@@ -1,4 +1,4 @@
-import type { TFn } from "../i18n/shared";
+import type { TFn } from "../i18n/translation-context";
 import { readJsonIfOk } from "../fetch-json";
 import { isLocalTargetCheckFailure } from "../api";
 

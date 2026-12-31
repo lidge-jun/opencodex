@@ -215,7 +215,10 @@ mock.module("node:child_process", () => ({ ...processTools,
 try {
   const { runUpdate } = await import(process.env.FIXTURE_UPDATE_MODULE ?? "../../src/update/index");
   await runUpdate();
-} catch {
+} catch (error) {
+  const code = error && typeof error === "object" && "code" in error && error.code ? ` (code=${String(error.code)})` : "";
+  const detail = error instanceof Error ? `${error.stack ?? error.message}${code}` : String(error);
+  process.stderr.write(`UPDATE_FIXTURE_THROWN: ${detail}\n`);
   trace.push({ phase: "thrown" });
   process.exitCode = 73;
 }

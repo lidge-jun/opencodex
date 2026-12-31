@@ -4,6 +4,7 @@
  */
 import { MAX_PROFILE_LABEL_LENGTH, normalizeOptionalProfileLabel, ProfileLabelError } from "../adapters/acp-core/profile-metadata";
 import { validAcpProfileName } from "../adapters/acp-core/profiles";
+import { remainingPercentFromUsed } from "../providers/quota-unified/types";
 import { formatColumns, isoTime } from "./account-table";
 import {
   accountJsonFailure, AccountNotFoundError, AccountOperationError, accountUsage, reportAccountSelectorError,
@@ -140,22 +141,29 @@ export function checkedLabel(value: string | undefined, maxLength = MAX_PROFILE_
   return label;
 }
 
-/** Percentages used, with reset times, from the shared provider quota shape. */
+/** Remaining percentages, with reset times, from the shared provider quota shape. */
 export function quotaText(value: unknown): string {
   if (!isRecord(value)) return "-";
   const parts: string[] = [];
   const add = (label: string, percent: unknown, resetAt: unknown): void => {
     if (typeof percent !== "number" || !Number.isFinite(percent)) return;
+    const left = remainingPercentFromUsed(percent);
+    if (left === null) return;
     const reset = isoTime(resetAt);
-    parts.push(`${label} ${Math.round(percent)}% used${reset === "-" ? "" : ` (resets ${reset})`}`);
+    parts.push(`${label} ${left}% left${reset === "-" ? "" : ` (resets ${reset})`}`);
   };
   add("5h", value.fiveHourPercent, value.fiveHourResetAt);
   add("weekly", value.weeklyPercent, value.weeklyResetAt);
   add("monthly", value.monthlyPercent, value.monthlyResetAt);
   for (const window of records(value.customWindows)) add(cell(window.displayLabel ?? window.label), window.percent, window.resetAt);
   const usd = value.creditsUsd;
-  if (isRecord(usd) && typeof usd.used === "number" && typeof usd.limit === "number") {
-    parts.push(`credits $${usd.used.toFixed(2)} of $${usd.limit.toFixed(2)}`);
+  if (isRecord(usd) && typeof usd.limit === "number") {
+    const rem = typeof usd.remaining === "number"
+      ? usd.remaining
+      : typeof usd.used === "number"
+        ? Math.max(0, usd.limit - usd.used)
+        : undefined;
+    if (rem !== undefined) parts.push(`credits $${rem.toFixed(2)} of $${usd.limit.toFixed(2)} left`);
   }
   return parts.join(", ") || "-";
 }

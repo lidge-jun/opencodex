@@ -10,7 +10,7 @@ const POLICY_PROBE_TIMEOUT_MS = 2_000;
 
 export type ClaudeDesktopPolicyState = "present" | "absent" | "unknown" | "not_applicable";
 
-export interface ClaudeDesktopPolicyProbeResult {
+interface ClaudeDesktopPolicyProbeResult {
   readonly status: number | null;
   /** Kept inside the probe boundary; diagnostics never return or log it. */
   readonly stdout: string;
@@ -18,12 +18,12 @@ export interface ClaudeDesktopPolicyProbeResult {
   readonly spawnFailed: boolean;
 }
 
-export type ClaudeDesktopPolicyProbeRunner = (
+type ClaudeDesktopPolicyProbeRunner = (
   file: string,
   args: readonly string[],
 ) => ClaudeDesktopPolicyProbeResult;
 
-export type ClaudeDesktopPolicyAsyncProbeRunner = (
+type ClaudeDesktopPolicyAsyncProbeRunner = (
   file: string,
   args: readonly string[],
 ) => Promise<ClaudeDesktopPolicyProbeResult>;
@@ -67,7 +67,7 @@ const defaultPolicyProbeRunner: ClaudeDesktopPolicyProbeRunner = (file, args) =>
  * so `spawnFailed` stays false or diagnostics conflate "did not start" with
  * "ran too long".
  */
-export function classifyExecFileProbeResult(
+function classifyExecFileProbeResult(
   error: (Error & { readonly code?: number | string; readonly killed?: boolean }) | null,
   stdout: Uint8Array | undefined,
 ): ClaudeDesktopPolicyProbeResult {
@@ -146,7 +146,7 @@ export function probeClaudeDesktopPolicy(
 }
 
 /** Non-blocking variant for the long-lived server request path. */
-export async function probeClaudeDesktopPolicyAsync(
+async function probeClaudeDesktopPolicyAsync(
   options: Omit<ClaudeDesktopPolicyProbeOptions, "run"> & { readonly run?: ClaudeDesktopPolicyAsyncProbeRunner } = {},
 ): Promise<ClaudeDesktopPolicyState> {
   const platform = options.platform ?? process.platform;
@@ -177,7 +177,7 @@ export async function probeClaudeDesktopPolicyAsync(
 
 const POLICY_CACHE_TTL_MS = 30_000;
 
-export function createCachedClaudeDesktopPolicyProbe(
+function createCachedClaudeDesktopPolicyProbe(
   probe: () => Promise<ClaudeDesktopPolicyState>,
   ttlMs = POLICY_CACHE_TTL_MS,
   now = performance.now,

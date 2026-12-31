@@ -61,6 +61,11 @@ function createHandoff(record) {
   return handoff;
 }
 
+/** After an unknown outcome the staged package can be the only complete copy. */
+const stageLeftNote = (stage, unknown) => "Left the staging folder of this update in place. " + (unknown
+  ? "Keep it until ocx start works again, because it can hold the only complete copy: "
+  : "Delete it by hand once no OpenCodex process runs from it: ") + basename(stage);
+
 export async function activatePreparedNpmUpdate({ prepared, request, stopRuntime, resumeRuntime, standDown, swap, maxReprepares = 2 }) {
   for (const hook of [stopRuntime, resumeRuntime, swap]) if (typeof hook !== "function") throw new TypeError("activation needs stopRuntime, resumeRuntime and swap");
   if (!Number.isInteger(maxReprepares) || maxReprepares < 0 || maxReprepares > MAX_REPREPARES) throw new RangeError("maxReprepares must be 0 to " + MAX_REPREPARES);
@@ -153,10 +158,11 @@ export async function activatePreparedNpmUpdate({ prepared, request, stopRuntime
     if (record.displaced) result = { ...result, ok: false, phase: "double-fault", rolledBack: false, error: record.displaced };
     // It could not even set its own stage up, nor remove what it had made.
     if (typeof result.stageRetained === "string") stagesRetained.push(result.stageRetained);
+    const unknown = result.threw || result.phase === "double-fault";
     // The transaction removes its own stage unless the outcome is unknown.
     if (record.transactionStage && mayExist(record.transactionStage)) {
       stagesRetained.push(record.transactionStage);
-      note(record.options, "Left the staging folder of this update in place. Delete it by hand once no OpenCodex process runs from it: " + basename(record.transactionStage));
+      note(record.options, stageLeftNote(record.transactionStage, unknown));
     }
     if (result.rolledBack === true) rolledBack = true;
     if (result.ok === true) { release(); return outcome({ ok: true, version: handoff.version, swap: result }); }
@@ -167,9 +173,7 @@ export async function activatePreparedNpmUpdate({ prepared, request, stopRuntime
       if (ended) return ended;
       continue;
     }
-    // After an unknown outcome the staged package can be the only complete copy.
-    const keep = (result.threw || result.phase === "double-fault") && record.stagedPackage === handoff.stagedPackage;
-    if (keep) stagesRetained.push(retainStage(record)); else release();
+    if (unknown && record.stagedPackage === handoff.stagedPackage) stagesRetained.push(retainStage(record)); else release();
     return end({ phase: "swap", reason: "swap-failed", error: result.error ?? "the package was not replaced" }, { live: "unknown", swap: result });
   }
 }

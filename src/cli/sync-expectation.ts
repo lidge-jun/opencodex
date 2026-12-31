@@ -13,7 +13,7 @@ export const SYNC_EXPECTATION_USAGE_EXIT = 2;
 const LINK_ID = /^lnk_[0-9a-f]{16}$/;
 const FLAGS = ["--expect-link", "--expect-hub-key"] as const;
 
-export type ParsedSyncExpectation =
+type ParsedSyncExpectation =
   | { ok: true; expectation?: ClientSyncExpectation }
   | { ok: false; message: string };
 

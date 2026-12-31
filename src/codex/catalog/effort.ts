@@ -1,54 +1,29 @@
 import { hasOrdinaryNativeOpenAiRow } from "./control-plane";
 import { isCodexControlPlaneModel } from "../control-plane-models";
-import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
-import { delimiter, dirname, join, resolve } from "node:path";
-import { atomicWriteFile, expandUserPath, getConfigDir, websocketsEnabled } from "../../config";
-import { CODEX_CONFIG_PATH, CODEX_MODELS_CACHE_PATH, DEFAULT_CATALOG_PATH, readRootTomlString, resolveCodexConfigPath } from "../paths";
-import { clearModelCache, DEFAULT_MODEL_CACHE_TTL_MS, getFreshCached, getStaleCached, isModelsFetchCoolingDown, markModelsFetchFailure, setCached } from "../model-cache";
-import { buildModelsRequest, resolveModelsAuthToken } from "../../oauth";
-import type { OcxConfig, OcxProviderConfig } from "../../types";
+import type { OcxProviderConfig } from "../../types";
 import { exportDefaultReasoningEffort, exportReasoningEfforts } from "../../clients/config-export/reasoning-metadata";
-import { modelInList } from "../../types";
-import { canonicalizeListedReasoningLevels, CODEX_REASONING_LEVELS, codexEffortRank, configuredReasoningEfforts, isNewReasoningLevel, keepReasoningLevels, modelRecordValue, type CodexReasoningLevel } from "../../reasoning-effort";
-import { getModelMetadata, getModelMetadataCaseInsensitive, listModelMetadata, resolveMetadataProvider } from "../../generated/model-metadata";
-import { enrichProviderFromRegistry, shouldCaseFoldMetadataModelId } from "../../providers/derive";
-import { getProviderRegistryEntry } from "../../providers/registry";
-import { applyProviderContextCap, providerContextCap, resolveUnknownRoutedContextWindow } from "../../providers/context-cap";
+import { canonicalizeListedReasoningLevels, CODEX_REASONING_LEVELS, codexEffortRank, isNewReasoningLevel, keepReasoningLevels, type CodexReasoningLevel } from "../../reasoning-effort";
+import { applyProviderContextCap, resolveUnknownRoutedContextWindow } from "../../providers/context-cap";
 import { clampAutoCompactTokenLimit } from "../../providers/auto-compact-budget";
-import { routedSlug, slugEquals, slugsEquivalent } from "../../providers/slug-codec";
-import { CODEX_GPT5_IDENTITY_LINE } from "../../adapters/identity";
-import { filterCursorConfiguredModelsByLiveDiscovery } from "../../adapters/cursor/discovery";
-import { fetchCursorUsableModels } from "../../adapters/cursor/live-models";
-import { isCanonicalOpenAiForwardProvider, OPENAI_API_PROVIDER_ID, OPENAI_CODEX_PROVIDER_ID } from "../../providers/openai-tiers";
-import {
-  COMBO_NAMESPACE,
-  comboModelId,
-  getCombo,
-  listComboIds,
-  targetKey,
-} from "../../combos";
-import type { NormalizedComboConfig } from "../../combos/types";
-import { providerDestinationResolvedError } from "../../lib/destination-policy";
+import { slugsEquivalent } from "../../providers/slug-codec";
+import { isCanonicalOpenAiForwardProvider, OPENAI_CODEX_PROVIDER_ID } from "../../providers/openai-tiers";
+import { COMBO_NAMESPACE } from "../../combos";
 import { redactSecretString, redactUserPath } from "../../lib/redact";
-import upstreamModelsSnapshot from "../data/upstream-models.json";
-
-
+import { readBoundedRegularFileSync } from "../../lib/bounded-file-read";
+import { parseStrictSemver } from "../../lib/strict-semver";
+import { macCodexAppBundles } from "../mac-app-bundle";
 import { generatedModelMetadata, readCatalog, readCodexCatalogPath } from "./parsing";
 import type { CatalogModel, RawEntry } from "./parsing";
 import { UPSTREAM_NATIVE_ENTRIES } from "./metadata";
 import { nativeModelSupportsPersistent, repairPersistentLevel } from "./persistent-reasoning";
 import { applyConfiguredUltraFast, clearComboServiceTiers } from "./configured-tiers";
-import { nativeOpenAiCapabilitySourceSlug, SELF_DESCRIBED_NATIVE_OPENAI_MODELS, NATIVE_GPT63_ASTRA_MODEL, NATIVE_RESERVE_MODEL } from "./native-models";
+import { nativeOpenAiCapabilitySourceSlug, SELF_DESCRIBED_NATIVE_OPENAI_MODELS, NATIVE_RESERVE_MODEL } from "./native-models";
 import { isReserveCatalogProjection } from "./reserve";
 import { loadBundledCatalogObservation } from "./bundled";
 import type { BundledCatalogDeps, ReadonlyRawCatalog } from "./bundled";
-import { macCodexAppBundles } from "../mac-app-bundle";
 import {
   codexVersionSupportsCustomEfforts,
   codexVersionSupportsPersistent,
-  compareCodexVersions,
   formatClampLogLines,
   formatRuntimeLogLine,
   displayCodexRuntimePath,
@@ -423,38 +398,6 @@ export function supportedCodexReasoningEffortsFromObservedCatalog(
   return efforts;
 }
 
-/** Newer of two Codex versions. A null side does not outrank a known version. */
-export function preferNewerCodexVersion(observed: string | null, other: string | null): string | null {
-  return compareCodexVersions(other, observed) > 0 ? other : observed;
-}
-
-function desktopCodexPackageVersion(): string | null {
-  if (process.platform !== "darwin") return null;
-  for (const bundle of macCodexAppBundles({})) {
-    const path = bundle + "/Contents/Resources/codex-cli/codex-package.json";
-    try {
-      if (!existsSync(path)) continue;
-      const parsed = JSON.parse(readFileSync(path, "utf8")) as { version?: unknown };
-      if (typeof parsed.version === "string" && parsed.version.trim()) return parsed.version.trim();
-    } catch {
-      // An unreadable desktop bundle is not a version observation.
-    }
-  }
-  return null;
-}
-
-/**
- * Version catalog writers use before deleting Persistent.
- * A configured CLI can be older than the desktop app that loads the same catalog file.
- * Alternate homes set OPENCODEX_HOME and keep the observed version, so fixtures stay isolated.
- */
-export function versionForPersistentCatalogClamp(
-  observed: string | null,
-  desktopVersion: string | null = process.env.OPENCODEX_HOME ? null : desktopCodexPackageVersion(),
-): string | null {
-  return preferNewerCodexVersion(observed, desktopVersion);
-}
-
 export function codexSupportedReasoningEfforts(deps: BundledCatalogDeps = {}): ReadonlySet<string> | null {
   const { observedCatalog, observedVersion } = deps.observedCatalog !== undefined ? deps : loadBundledCatalogObservation(deps);
   return supportedCodexReasoningEffortsFromObservedCatalog(observedCatalog ?? null, observedVersion);
@@ -593,12 +536,34 @@ export function namesNewLevel(entry: RawEntry): boolean {
     || levels.some(level => isNewReasoningLevel((level as { effort?: unknown } | null)?.effort));
 }
 
-/** Apply an already-observed runtime ladder without probing, logging, or writing diagnostics. */
+const MAX_PACKAGE_MANIFEST_BYTES = 64 * 1024;
+
+function desktopSupportsPersistent(deps: BundledCatalogDeps): boolean {
+  if ((deps.platform ?? process.platform) !== "darwin" || (deps.env ?? process.env).OPENCODEX_HOME
+    || deps.commandCandidates || deps.execFileSync || deps.execFile || deps.configDir) return false;
+  return macCodexAppBundles(deps).some(bundle => {
+    const path = `${bundle}/Contents/Resources/codex-cli/codex-package.json`;
+    try {
+      const json = deps.readFileSync ? deps.readFileSync(path, "utf8")
+        : readBoundedRegularFileSync(path, MAX_PACKAGE_MANIFEST_BYTES).toString("utf8");
+      const version = parseStrictSemver(JSON.parse(json)?.version);
+      return version !== null && codexVersionSupportsPersistent(version.raw);
+    } catch {
+      return false;
+    }
+  });
+}
+
 export function clampCatalogModelsToObservedCodexSupport(
   models: RawEntry[],
   supported: ReadonlySet<string> | null,
   version: string | null = null,
+  deps: BundledCatalogDeps = {},
 ): ObservedCatalogEffortClamp {
+  if (supported?.size && !supported.has("persistent") && codexVersionSupportsCustomEfforts(version)
+    && parseStrictSemver(version) && desktopSupportsPersistent(deps)) {
+    supported = new Set(supported).add("persistent");
+  }
   // Without an observation only new names are in question: a Codex older than 0.138.0 cannot load a
   // catalog that has one, so an unknown version gets none (#10031). Everything else stays as it is.
   if (!supported && (codexVersionSupportsCustomEfforts(version) || !models.some(namesNewLevel))) return { removedEfforts: [], affectedModels: [] };
@@ -662,20 +627,13 @@ export function clampCatalogModelsToObservedCodexSupport(
 
 export function clampCatalogModelsToCodexSupport(models: RawEntry[], deps: BundledCatalogDeps = {}): RawEntry[] {
   const observation = deps.observedCatalog !== undefined ? deps : loadBundledCatalogObservation(deps);
-  const fixture = Boolean(deps.commandCandidates || deps.execFileSync || deps.execFile || deps.configDir);
-  const persistentVersion = fixture
-    ? (observation.observedVersion ?? null)
-    : versionForPersistentCatalogClamp(observation.observedVersion ?? null);
-  const supported = supportedCodexReasoningEffortsFromObservedCatalog(
-    observation.observedCatalog ?? null,
-    persistentVersion,
-  );
+  const supported = codexSupportedReasoningEfforts(observation);
   if (!supported) {
     if (!deps.commandCandidates) persistEffortClamp(null, { configDir: deps.configDir });
-    clampCatalogModelsToObservedCodexSupport(models, null, persistentVersion);
+    clampCatalogModelsToObservedCodexSupport(models, null, observation.observedVersion ?? null);
     return models;
   }
-  const clamp = clampCatalogModelsToObservedCodexSupport(models, supported, persistentVersion);
+  const clamp = clampCatalogModelsToObservedCodexSupport(models, supported, observation.observedVersion ?? null, deps);
 
   let runtimePath = "codex";
   let runtimeVersion: string | null = null;

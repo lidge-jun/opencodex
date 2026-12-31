@@ -4,7 +4,7 @@ import { readJsonIfOk } from "../../fetch-json";
 import { confirmAction } from "../../action-dialogs";
 import { createBoundedFetch } from "../../bounded-fetch";
 import { startVisibilityPoll } from "../../visibility-poll";
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 import { IconLock } from "../../icons";
 import { Select } from "../../ui";
 import { isCatalogProviderId } from "../../provider-icons";

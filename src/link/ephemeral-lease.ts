@@ -110,7 +110,7 @@ export function findLeaseRecord(store: LinkStore, instanceId: string): LinkRecor
 }
 
 export type EphemeralIssueRefusal = "generation_stale" | "generation_exists" | "link_exists" | "lease_limit";
-export type EphemeralIssuePlan = { ok: true; prior: LinkRecord | null } | { ok: false; code: EphemeralIssueRefusal };
+type EphemeralIssuePlan = { ok: true; prior: LinkRecord | null } | { ok: false; code: EphemeralIssueRefusal };
 
 /**
  * What issuing generation for instanceId does to this store: create, replace its prior record, or refuse. A plain
@@ -133,7 +133,7 @@ export function planEphemeralIssue(store: LinkStore, instanceId: string, generat
   return { ok: true, prior: prior ?? null };
 }
 
-export interface LeaseSweepDeps {
+interface LeaseSweepDeps {
   readStore: () => LinkStore;
   writeStore: (store: LinkStore) => void;
   /** An unfinished removal (its retirement receipt) owns this link; the sweep leaves it to that removal. */

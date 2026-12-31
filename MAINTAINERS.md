@@ -101,8 +101,8 @@ when a maintainer steps down.
   `liveModels`), terms of service and operating legal entity, resale or routing authorization for
   aggregators, a named maintenance owner, and a citable verification date. Contributor affiliation
   with the service is disclosed, not disqualifying, and it does not lower the evidence bar. When the
-  evidence is incomplete, prefer an inert `src/providers/free-directory.ts` reference row over a
-  canonical registry entry.
+  evidence is incomplete, keep the provider out of the canonical registry until primary-source
+  verification exists.
 - Security-sensitive and release-related changes should be reviewed by both maintainers when
   practical.
 - Integration uses pull requests, including urgent maintainer repairs. The PR-only ruleset

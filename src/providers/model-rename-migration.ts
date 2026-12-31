@@ -386,7 +386,7 @@ function isRegistryResidue(
   return publishes(seed[field], rename.from) && publishes(saved, rename.to);
 }
 
-export interface ModelRenameProjection {
+interface ModelRenameProjection {
   config: OcxConfig;
   changed: boolean;
   warnings: string[];

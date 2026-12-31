@@ -15,7 +15,7 @@ import { saveCodexAccountCredential } from "../../src/codex/account-store";
 import { clearAccountQuota, getAccountQuota, getMainPolicyQuota, setAccountQuotaFromParsed } from "../../src/codex/quota";
 import { clearCodexUpstreamHealth, clearThreadAccountMap, getCodexUpstreamHealth } from "../../src/codex/routing";
 import { isReplayRefusalResponse, replayRefusalResponse } from "../../src/lib/upstream-retry";
-import { clearPoolRotationState } from "../../src/codex/pool-rotation";
+import { clearPoolRotationState } from "../../src/oauth/pool-kernel";
 import { createTranslatorBudget } from "../../src/lib/translator-budget";
 import { captureConfigGeneration } from "../../src/lib/state-store-sweeper";
 import { parseRequest } from "../../src/responses/parser";

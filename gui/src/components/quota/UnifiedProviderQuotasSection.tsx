@@ -1,5 +1,4 @@
 import { useUnifiedQuotaCopy } from "../../i18n/unified-quota-copy";
-import { quotaDisplayModeForProvider } from "../../quota/unified-model";
 import { useUnifiedQuotaSnapshot } from "../../quota/use-quota-clock";
 import { QuotaRefreshControl } from "./QuotaRefreshControl";
 import { UnifiedQuotaCard } from "./UnifiedQuotaCard";
@@ -42,7 +41,6 @@ export function UnifiedProviderQuotasSection({
           <UnifiedQuotaCard
             key={provider.provider}
             provider={provider}
-            displayMode={quotaDisplayModeForProvider(provider.provider)}
           />
         ))}
       </div>

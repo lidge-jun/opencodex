@@ -8,8 +8,7 @@ import {
 } from "../usage/log-conversation-id";
 
 export {
-  claudeSessionUserId, LOG_CONVERSATION_ID_INPUT_MAX, LOG_CONVERSATION_ID_LEN,
-  logConversationQueryCandidates, normalizeLogConversationId, unwrapLogConversationQuery,
+  claudeSessionUserId, LOG_CONVERSATION_ID_INPUT_MAX, normalizeLogConversationId, unwrapLogConversationQuery,
 } from "../usage/log-conversation-id";
 
 /** Match live rows using the same lookup keys as the history index. */
@@ -147,7 +146,7 @@ export function promotePromptCacheKeySession(
  * Hermes Agent session affinity header for log correlation (#330).
  * Kept separate from runtime/session identities so it cannot affect lanes or routing.
  */
-export function conversationIdFromHermesHeader(headers: Headers): string | undefined {
+function conversationIdFromHermesHeader(headers: Headers): string | undefined {
   return normalizeLogConversationId(headers.get("x-hermes-conversation-id"));
 }
 
@@ -166,7 +165,7 @@ export function nativeLogConversationIdFromHeaders(headers: Headers): string | u
   );
 }
 
-export interface LogConversationSlot {
+interface LogConversationSlot {
   conversationId?: string;
   conversationIdIsHermesFallback?: boolean;
 }
@@ -214,7 +213,7 @@ export function conversationIdFromClaudeCacheKey(
   return normalizeLogConversationId(trimmed);
 }
 
-export interface ConversationLogTotals {
+interface ConversationLogTotals {
   requests: number;
   totalTokens: number;
   estimatedCostUsd: number;

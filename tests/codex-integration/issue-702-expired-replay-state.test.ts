@@ -4,8 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { saveConfig } from "../../src/config";
 import {
-  noteSubagentModelFailure,
-  resetSubagentModelFallbackStateForTests,
+  noteSubagentModelFailure, resetSubagentModelFallbackStateForTests,
   setSubagentQuotaPrimeForTests,
 } from "../../src/codex/subagent-model-fallback";
 import {
@@ -24,7 +23,8 @@ import { aggregateTelemetryForDay } from "../../src/telemetry/aggregate";
 import { ownedServiceHomeInspection } from "../helpers/owned-service-home-inspection";
 import type { OcxConfig } from "../../src/types";
 import { readRecentUsageEntries } from "../../src/usage/log";
-import { computeEntryCost, summarizeUsage } from "../../src/usage/summary";
+import { computeEntryCost } from "../../src/usage/summary";
+import { summarizeUsage } from "../helpers/usage-summary";
 import { codexHeaders, encryptedInput } from "../helpers/agent-task-recovery";
 import { fakeChatGptJwt } from "../helpers/fake-chatgpt-jwt";
 import { installIsolatedCodexHome, type IsolatedCodexHome } from "../helpers/isolated-codex-home";

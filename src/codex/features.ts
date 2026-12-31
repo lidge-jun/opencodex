@@ -5,8 +5,10 @@ import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { AtomicWriteResidualTempError, AtomicWriteSecretResidualError, atomicWriteFile, getConfigDir } from "../config";
 import { atomicWriteFileNoFollowUnclaimed } from "../config/atomic-write";
+import { configNotReadable, editableText } from "../lib/editable-text";
 import { ConfigWriteContentChanged, ConfigWriteDestinationChanged, assertNativeConfigWriteDestination, runConfigWriteChild, withConfigWriteRecovery, publishConfigWrite, configWriteLockFailureMessage, withConfigWriteLock, withConfigWriteLockHeld, type LockHandle } from "./config-write-lock";
 import { settleCodexChangeBeforeEdit } from "./change-record";
+import { holdsText, replaceConfigText } from "./inject/config-write-section";
 import { codexHomeIsAbsent } from "./codex-home-owner";
 import { forgetEphemeralSecretPath } from "../lib/windows-secret-acl";
 import { resolveCodexHomeDir } from "./home";
@@ -69,18 +71,13 @@ export function activeCodexConfigPath(): string {
 function readConfigText(configPath?: string): string | null {
   const path = configPath ?? activeCodexConfigPath();
   try {
-    if (!existsSync(path)) return null;
-    return readFileSync(path, "utf8");
+    return editableText(readFileSync(path), path);
   } catch {
     return null;
   }
 }
 
-/**
- * One edit's answer: either the replacement content or a refusal. `next` equal
- * to the input is a no-change result — the helper compares before writing, so
- * an edit never has to spell "unchanged" differently.
- */
+/** `next` equal to the input means no change: the helper compares before it writes. */
 type TomlEditOutcome = { next: string } | { error: string };
 
 // Previously every writer in this file read outside any lock and renamed over the whole file — a
@@ -96,15 +93,14 @@ function editCodexConfigToml(
   const locked = withConfigWriteLockHeld(path, heldConfigWriteLock, (held): ConfigEditResult => {
     const unsettled = settleCodexChangeBeforeEdit(held);
     const content = readConfigText(path);
-    if (content === null) return { ok: false, error: `config.toml not readable at ${path}` };
+    if (content === null) return configNotReadable(path);
     const outcome = edit(content);
     if ("error" in outcome) return { ok: false, error: outcome.error };
     if (outcome.next === content) return { ok: true, changed: false };
     if (unsettled) return { ok: false, error: unsettled };
     const off = removing ? null : clientWriteRefusal();
     if (off) return { ok: false, error: off, retryable: false };
-    publishConfigWrite(path, held, (destination, hooks) => atomicWriteFile(destination, outcome.next, undefined, hooks));
-    return { ok: true, changed: true };
+    return replaceConfigText(path, held, content, outcome.next);
   });
   if (!locked.ok) return { ok: false, error: configWriteLockFailureMessage(locked), ...(locked.error === "unsafe" ? { retryable: false } : {}) };
   return locked.value;
@@ -242,10 +238,7 @@ export function isDefaultModeRequestUserInputEnabled(configPath?: string): boole
   return tomlBoolInBody(features, DEFAULT_MODE_REQUEST_USER_INPUT_FEATURE_KEY) === true;
 }
 
-/**
- * Whether either spelling of the [agents] limit is present, including invalid
- * values. Keep the exported compatibility name; migrations must remove both.
- */
+/** Either spelling of the [agents] limit, invalid values included: a migration must remove both. */
 export function hasAgentsMaxThreads(configPath?: string): boolean {
   const content = readConfigText(configPath);
   if (content === null) return false;
@@ -346,11 +339,7 @@ export function v1ChildLimitToV2TotalLimit(childLimit: number): number {
   return childLimit + 1;
 }
 
-/**
- * Inverse of `v1ChildLimitToV2TotalLimit`. A V2 total of 1 means "root only, no
- * children", which has no representable legacy child count >= 1, so it clamps to 1
- * rather than writing 0 and tripping upstream's `>= 1` validation.
- */
+/** A V2 total of 1 means root only, which no legacy child count >= 1 can say. It clamps to 1, because upstream rejects 0. */
 export function v2TotalLimitToV1ChildLimit(totalLimit: number): number {
   if (!isTranslatableV2TotalLimit(totalLimit)) {
     throw new RangeError(`v2 total limit out of translatable range: ${totalLimit}`);
@@ -524,11 +513,7 @@ function getV2StringField(key: string, configPath?: string): string | null {
   return decodeTomlStringToken(features.slice(entry.valueStart, entry.valueEnd).trim());
 }
 
-/**
- * A table body scanner that skips complete TOML values before recognizing the
- * next header. Unlike the legacy line scanner, bracket-shaped prose inside a
- * multi-line string cannot truncate the table.
- */
+/** Skips complete TOML values before the next header, so bracket-shaped prose in a multi-line string cannot truncate the table. */
 function tomlTableBodyForStringFields(content: string, header: string): string | null {
   const escaped = escapeRegExp(header);
   const match = new RegExp(`^\\s*\\[${escaped}\\]\\s*(?:#.*)?$`, "m").exec(content);
@@ -726,7 +711,7 @@ export function setMultiAgentModeHintText(value: string | null, configPath?: str
 export const MODE_HINT_CAPABILITY_CACHE_MAX_ENTRIES = 8;
 export const modeHintCapabilityCache = new Map<string, boolean | null>();
 
-export function rememberModeHintCapability(cacheKey: string, capability: boolean | null): void {
+function rememberModeHintCapability(cacheKey: string, capability: boolean | null): void {
   modeHintCapabilityCache.delete(cacheKey);
   modeHintCapabilityCache.set(cacheKey, capability);
   while (modeHintCapabilityCache.size > MODE_HINT_CAPABILITY_CACHE_MAX_ENTRIES) {
@@ -1072,7 +1057,7 @@ function applyConfigEditsAtomically(
   beforeNative: string | null = null,
 ): ConfigEditResult {
   const content = readConfigText(path);
-  if (content === null) return { ok: false, error: `config.toml not readable at ${path}` };
+  if (content === null) return configNotReadable(path);
   const tempPath = `${path}.ocx-migration.${process.pid}.${++migrationEditSeq}`;
   // An inner residual temp (AtomicWriteResidualTempError) keeps its
   // destination-keyed memo: fail-closed while the residual exists.
@@ -1093,7 +1078,7 @@ function applyConfigEditsAtomically(
       ...hooks,
       validateBeforeRename: target => {
         hooks.validateBeforeRename?.(target);
-        if (readConfigText(target) !== content) throw new ConfigWriteContentChanged();
+        if (!holdsText(target, content)) throw new ConfigWriteContentChanged();
       },
     }));
     return { ok: true, changed: true };
@@ -1113,7 +1098,7 @@ function applyConfigEditsAtomically(
   }
 }
 
-export type MultiAgentV2TransitionResult =
+type MultiAgentV2TransitionResult =
   | { ok: true; changed: boolean; threadLimit: number | null }
   | { ok: false; error: string; retryable?: boolean };
 
@@ -1169,7 +1154,7 @@ export function transitionMultiAgentV2(
   const unsettled = settleCodexChangeBeforeEdit(held);
   if (unsettled) return { ok: false, error: unsettled };
   const original = readConfigText(path);
-  if (original === null) return { ok: false, error: `config.toml not readable at ${path}` };
+  if (original === null) return configNotReadable(path);
   const preflightError = transitionConfigError(original, options.threadLimit !== undefined);
   if (preflightError) return { ok: false, error: preflightError };
   const beforeEnabled = isMultiAgentV2Enabled(path);

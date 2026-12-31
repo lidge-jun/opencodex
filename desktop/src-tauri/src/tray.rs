@@ -441,9 +441,8 @@ pub(crate) fn render_title(settings: &Value, usage: &Value, quotas: &Value) -> O
         .unwrap_or("tokens");
     let visible_summary = crate::companion_usage::filtered_summary(usage, settings);
     let summary = visible_summary.as_ref().unwrap_or(&Value::Null);
-    let limiting = limiting_quota(quotas, settings);
     // A template writes its own words around {quotaPercent}, so that stays the consumed share.
-    let quota = limiting.map(|(_, percent)| percent);
+    let quota = limiting_quota(quotas, settings);
     let template = settings
         .get("menuBarTemplate")
         .and_then(Value::as_str)
@@ -455,12 +454,9 @@ pub(crate) fn render_title(settings: &Value, usage: &Value, quotas: &Value) -> O
                 .and_then(crate::companion_usage::integer),
         ),
         "cost" => formatting::cost(summary.get("estimatedCostUsd").and_then(Value::as_f64)),
-        "quota" => match limiting {
-            Some((provider, used)) if formatting::shows_quota_left(provider) => {
-                formatting::quota_left(used)
-            }
-            _ => format_percent(quota),
-        },
+        "quota" => quota
+            .map(formatting::quota_left)
+            .unwrap_or_else(|| "—".into()),
         "none" if template.is_none() => return None,
         "none" => String::new(),
         _ => formatting::tokens(
@@ -524,10 +520,10 @@ pub(crate) fn render_title(settings: &Value, usage: &Value, quotas: &Value) -> O
     }
 }
 
-/// The provider with the highest consumed share and that share, in report order on a tie.
-fn limiting_quota<'a>(value: &'a Value, settings: &Value) -> Option<(&'a str, f64)> {
+/// The highest consumed share across visible providers, in report order on a tie.
+fn limiting_quota(value: &Value, settings: &Value) -> Option<f64> {
     let reports = value.get("reports")?.as_array()?;
-    let mut limiting: Option<(&str, f64)> = None;
+    let mut limiting: Option<f64> = None;
     for report in reports {
         let provider = crate::companion_usage::text(report, "provider");
         if crate::companion_usage::hidden(settings, provider) {
@@ -557,8 +553,8 @@ fn limiting_quota<'a>(value: &'a Value, settings: &Value) -> Option<(&'a str, f6
             .into_iter()
             .filter(|value| value.is_finite() && *value >= 0.0);
         if let Some(pressure) = measured.reduce(f64::max) {
-            if limiting.is_none_or(|(_, highest)| pressure > highest) {
-                limiting = Some((provider, pressure));
+            if limiting.is_none_or(|highest| pressure > highest) {
+                limiting = Some(pressure);
             }
         }
     }
@@ -661,7 +657,10 @@ mod tests {
         );
         let settings = json!({"settings":{"menuBarMetric":"quota","hiddenProviders":["hidden"]}});
         let quotas = json!({"reports":[{"provider":"hidden","quota":{"weeklyPercent":99}}, {"provider":"visible","quota":{"weeklyPercent":75}}]});
-        assert_eq!(render_title(&settings, &usage, &quotas), Some("75%".into()));
+        assert_eq!(
+            render_title(&settings, &usage, &quotas),
+            Some("25% left".into())
+        );
     }
 
     #[test]
@@ -674,12 +673,12 @@ mod tests {
         ]});
         assert_eq!(
             render_title(&settings, &json!({}), &quotas),
-            Some("95%".into())
+            Some("5% left".into())
         );
     }
 
     #[test]
-    fn quota_title_shows_what_is_left_when_codex_is_the_limiting_provider() {
+    fn quota_title_shows_what_is_left_for_every_limiting_provider() {
         let quota = json!({"settings":{"menuBarMetric":"quota"}});
         let codex = |used: f64| {
             json!({"reports":[
@@ -691,12 +690,15 @@ mod tests {
         assert_eq!(title(0.0), "100% left");
         assert_eq!(title(90.0), "10% left");
         assert_eq!(title(100.0), "0% left");
-        // The most-used window still decides: another provider ahead of Codex reads as used.
+        // The most-used window still decides, and every provider reads as what is left.
         let other = json!({"reports":[
             {"provider":"openai","quota":{"weeklyPercent":90}},
             {"provider":"kimi","quota":{"weeklyPercent":95}}
         ]});
-        assert_eq!(render_title(&quota, &json!({}), &other), Some("95%".into()));
+        assert_eq!(
+            render_title(&quota, &json!({}), &other),
+            Some("5% left".into())
+        );
         // No reading is unknown, never "100% left".
         let missing = json!({"reports":[{"provider":"openai","quota":{"weeklyPercent":null}}]});
         assert_eq!(render_title(&quota, &json!({}), &missing), Some("—".into()));

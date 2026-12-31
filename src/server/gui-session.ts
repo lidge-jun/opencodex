@@ -45,14 +45,14 @@ export interface GuiPairingGrantRecord {
   desktopBinding?: string;
 }
 
-export interface PairingAttemptContext {
+interface PairingAttemptContext {
   ingress: "public" | "hub-management";
   peerAddress: string | null;
   tailscaleUser: string | null;
   browserOrigin: string;
 }
 
-export type PairingAttemptResult =
+type PairingAttemptResult =
   | { allowed: true }
   | { allowed: false; retryAfterSeconds: number; reason: "grant" | "source" | "capacity" };
 type PairingAttemptRefusal = Extract<PairingAttemptResult, { allowed: false }>;
@@ -67,17 +67,17 @@ export interface GuiSessionRequestContext {
   now?: number;
 }
 
-export type GuiSessionAdmission =
+type GuiSessionAdmission =
   | { ok: true; principal: "gui-session"; session: GuiSessionRecord }
   | { ok: false; reason: "missing" | "expired" | "server-origin" | "peer" | "browser-origin" | "csrf" };
 
 export const LOOPBACK_GUI_SESSION_TTL_MS = 5 * 60_000;
 export const REMOTE_GUI_SESSION_TTL_MS = 12 * 60 * 60_000;
 export const GUI_PAIRING_GRANT_TTL_MS = 5 * 60_000;
-export const GUI_SESSION_LIMIT = 128;
-export const GUI_PAIRING_GRANT_LIMIT = 128;
-export const GUI_PAIRING_GRANT_RATE_LIMIT = 8;
-export const GUI_PAIRING_GRANT_RATE_WINDOW_MS = 60_000;
+const GUI_SESSION_LIMIT = 128;
+const GUI_PAIRING_GRANT_LIMIT = 128;
+const GUI_PAIRING_GRANT_RATE_LIMIT = 8;
+const GUI_PAIRING_GRANT_RATE_WINDOW_MS = 60_000;
 
 const pairingGrantCreations = new WeakMap<GuiSessionState, number[]>();
 const pairingSourceAttempts = new WeakMap<GuiSessionState, Map<string, { failures: number; windowStartedAt: number }>>();

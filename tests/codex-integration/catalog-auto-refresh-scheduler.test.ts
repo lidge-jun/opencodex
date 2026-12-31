@@ -21,7 +21,7 @@ import * as bundled from "../../src/codex/catalog/bundled";
 import * as entitlements from "../../src/codex/model-entitlements";
 import * as appServerProcesses from "../../src/codex/app-server-processes";
 import * as managementConvergence from "../../src/codex/management-convergence";
-import * as managementShared from "../../src/server/management/shared";
+import * as managementShared from "../../src/server/management/model-discovery";
 import { DEFAULT_CATALOG_PATH } from "../../src/codex/paths";
 import {
   CATALOG_AUTO_REFRESH_MIN_INTERVAL_MS,

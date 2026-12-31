@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import type { TKey } from "../i18n/shared";
+import type { TKey } from "../i18n/translation-context";
 
 type LogsOptionalColumn = "effort" | "tokens" | "rate" | "cost" | "duration";
 

@@ -1,5 +1,3 @@
-import type { EvidenceLayer } from "../constants";
-
 export type LabAutomationLayer =
   | "protocol_conformance"
   | "live_route_compatibility"
@@ -64,7 +62,7 @@ export type LabAutomationRunState =
   | "cancelled"
   | "abandoned";
 
-export type LabAutomationRunTrigger = "scheduled" | "manual";
+type LabAutomationRunTrigger = "scheduled" | "manual";
 
 export interface LabAutomationRunRecordV1 {
   runId: string;
@@ -91,7 +89,7 @@ export interface LabAutomationRunRecordV1 {
   modelId?: string;
 }
 
-export interface LabAutomationRouteRefV1 {
+interface LabAutomationRouteRefV1 {
   providerName: string;
   modelId: string;
 }
@@ -143,18 +141,5 @@ export class LabAutomationError extends Error {
     readonly code: string,
   ) {
     super(message);
-  }
-}
-
-export function evidenceLayerToAutomationLayer(layer: EvidenceLayer): LabAutomationLayer | null {
-  switch (layer) {
-    case "protocol_conformance":
-      return "protocol_conformance";
-    case "live_route_compatibility":
-      return "live_route_compatibility";
-    case "task_effectiveness":
-      return "task_effectiveness";
-    default:
-      return null;
   }
 }

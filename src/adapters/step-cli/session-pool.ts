@@ -1,4 +1,4 @@
-import { StepCliSession, StepSessionError, type StepSessionDeps, type StepSessionEvent, type StepSessionHandlers, type StepSessionOptions } from "./session";
+import { StepCliSession, StepSessionError, type StepSessionDeps, type StepSessionHandlers, type StepSessionOptions } from "./session";
 
 const MAX_SESSIONS_PER_HOME = 8;
 const MAX_SESSIONS_PER_PRINCIPAL = 4;
@@ -24,7 +24,7 @@ export interface StepHeldTool {
   readonly catalogKey: string;
 }
 
-export interface StepSessionPoolOptions {
+interface StepSessionPoolOptions {
   openCodexHome: string;
   buildOptions: () => StepSessionOptions;
   idleTimeoutMs: number;
@@ -224,6 +224,3 @@ export class StepSessionPool implements StepConversationHost {
     if (failed) throw new StepSessionError("StepCode emergency process cleanup failed.", "step_cli_cleanup_failed");
   }
 }
-
-export { StepSessionError };
-export type { StepSessionEvent, StepSessionHandlers };

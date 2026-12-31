@@ -10,7 +10,7 @@ import {
   stripRoutedIdentity,
 } from "../../src/adapters/identity";
 import { createOpenAIChatAdapter } from "../../src/adapters/openai-chat";
-import { createResponsesPassthroughAdapter } from "../../src/adapters/openai-responses";
+import { createResponsesPassthroughAdapter } from "../../src/adapters/openai-responses/passthrough";
 import { parseRequest } from "../../src/responses/parser";
 import type { OcxConfig, OcxProviderConfig, OcxTextContent } from "../../src/types";
 import { handleResponses } from "../../src/server/responses/core";

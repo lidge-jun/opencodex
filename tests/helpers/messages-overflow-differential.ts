@@ -21,7 +21,7 @@ function replaceOnce(source: string, needle: string, replacement: string): strin
 {
   const existing = base ? new Set(git("ls-tree", "-r", "--name-only", "72e80d280", "--", "src").trim().split("\n")) : new Set<string>();
   const changed = base ? git("diff", "--name-only", "72e80d280", "--", "src").trim().split("\n").filter(path => existing.has(path))
-    : ["src/server/claude-messages.ts", "src/server/claude-native-passthrough.ts", "src/claude/outbound.ts", "src/server/messages-native.ts", "src/protocols/encoders/messages.ts"];
+    : ["src/server/claude-messages.ts", "src/server/claude-native-passthrough.ts", "src/claude/outbound.ts", "src/server/messages-native.ts", "src/protocols/encoders/messages.ts", "src/protocols/encoders/messages-response.ts"];
   const overlays = new Map<string, string>();
   for (const path of changed) {
     let source = base ? git("show", `72e80d280:${path}`) : readFileSync(repoPath(path), "utf8");
@@ -60,7 +60,7 @@ function replaceOnce(source: string, needle: string, replacement: string): strin
       source = replaceOnce(source, "\n  const overflow = !replayRefusal && messagesOverflowPresentation((legacy.error as Rec).message);",
         '\n  globalThis.__messagesOverflowRecord("native-http", legacyOverflow);\n  const overflow = !replayRefusal && messagesOverflowPresentation((legacy.error as Rec).message);');
     }
-    if (path === "src/protocols/encoders/messages.ts" && !base) {
+    if (path === "src/protocols/encoders/messages-response.ts" && !base) {
       source = replaceOnce(source,
         '  const status = isError ? collectedMessagesErrorStatus(translatedError) : 200;',
         '  const status = isError ? collectedMessagesErrorStatus(translatedError) : 200;\n  globalThis.__messagesOverflowRecord("direct-collector", isError && translatedError?.code === "context_length_exceeded");');

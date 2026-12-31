@@ -2,6 +2,7 @@ import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { atomicWriteFileNoFollowUnclaimed } from "../config/atomic-write";
 import { assertIntegrationWriteOwnership } from "../integrations/config-io";
+import { editableText } from "../lib/editable-text";
 import { encodeBasicString, findInvalidCharacter } from "./prompt-layers/encoding";
 import { dominantEol } from "./prompt-layers/toml-edit";
 import { isDeclaredReasoningEffort } from "../reasoning-effort";
@@ -132,6 +133,13 @@ export function listCodexAgentRoleModels(codexHome: string): CodexAgentRoleModel
   });
 }
 
+/** Codex refuses a role file that is not UTF-8 too. */
+function roleTextToEdit(role: string, path: string): string {
+  const bytes = readFileSync(path);
+  try { return editableText(bytes, `${role}.toml`); }
+  catch (error) { throw new AgentRoleModelError("invalid_role_file", (error as Error).message); }
+}
+
 /**
  * Codex refuses a role file that is not valid TOML. Editing one anyway could turn a role that
  * Codex rejects into one it loads, so both the original and the edited document must parse.
@@ -170,7 +178,7 @@ export function planCodexAgentRoleModel(
   if (!lstatSync(path).isFile()) {
     throw new AgentRoleModelError("unsafe_target", `${role}.toml is not a regular file; edit it where it points`);
   }
-  const before = readFileSync(path, "utf8");
+  const before = roleTextToEdit(role, path);
   assertValidRoleToml(role, before, "before");
   const withModel = model === undefined
     ? before

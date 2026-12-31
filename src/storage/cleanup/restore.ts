@@ -91,7 +91,7 @@ function parseTrashManifest(raw: string): TrashManifest | null {
   }
 }
 
-export function resolveTrashStageDir(
+function resolveTrashStageDir(
   trashId: string,
   codexHome: string,
 ): { ok: true; stageDir: string; id: string } | { ok: false; error: RestoreErrorCode } {

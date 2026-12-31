@@ -24,7 +24,7 @@ export type SecretRepairOutcome =
   | "unknown-state"
   | "failed";
 
-export interface SecretRepairOptions {
+interface SecretRepairOptions {
   /**
    * The file was just refused with EPERM or EACCES. A host without a native permission read cannot
    * see the owner and needs this fact as well as an empty list before it tries the repair.

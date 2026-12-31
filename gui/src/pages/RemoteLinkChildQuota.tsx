@@ -1,7 +1,8 @@
 import type { ReactElement } from "react";
+import { usedPercentFromFraction } from "../quota/unified-model";
 import QuotaBarRow from "../components/quota/QuotaBarRow";
 import { StateBadge } from "../components/v2-startup/primitives";
-import { type TKey, useT } from "../i18n/shared";
+import { type TKey, useT } from "../i18n/translation-context";
 import { formatRelativeTime, relativeTimeLabelsFromT } from "../provider-workspace/usage";
 import type { ChildQuotaBucketView, ChildQuotaView } from "../remote-link-child-ops-api";
 
@@ -14,11 +15,6 @@ const STATUS_KEYS: Record<Exclude<ChildQuotaView["status"], "ok">, TKey> = {
 
 /** The first provider ocx-child reports; any other one shows the name the Child sent. */
 const PROVIDER_NAMES: Record<string, string> = { antigravity: "Antigravity" };
-
-/** 1 - 0.8 is a hair under 0.2, which the shared bar would floor to 19% used and show as 81% left. */
-function usedPercent(remainingFraction: number): number {
-  return Math.round((1 - remainingFraction) * 1e8) / 1e6;
-}
 
 function windowLabel(bucket: ChildQuotaBucketView, t: ReturnType<typeof useT>): string {
   if (bucket.window === "five_hour") return t("quota.fiveHourLimit");
@@ -54,8 +50,8 @@ export function RemoteLinkChildQuota({ quota }: { quota: ChildQuotaView }): Reac
               {group.buckets.length === 0 && <span className="text-[12px] leading-4 text-fg-muted">{t("remoteLinkQuota.noLimits")}</span>}
               {group.buckets.map((bucket, position) => {
                 const label = windowLabel(bucket, t);
-                return <QuotaBarRow key={`${position}:${bucket.id}`} displayMode="remaining" className="[&_.uq-row-head]:flex-wrap! [&_.uq-row-head]:gap-y-0!"
-                  window={{ id: bucket.id, kind: "custom", label, usedPercent: usedPercent(bucket.remainingFraction), resetAt: bucket.resetAtMs ?? undefined }} />;
+                return <QuotaBarRow key={`${position}:${bucket.id}`} className="[&_.uq-row-head]:flex-wrap! [&_.uq-row-head]:gap-y-0!"
+                  window={{ id: bucket.id, kind: "custom", label, usedPercent: usedPercentFromFraction(bucket.remainingFraction), resetAt: bucket.resetAtMs ?? undefined }} />;
               })}
             </li>
           ))}

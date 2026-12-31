@@ -19,7 +19,7 @@ export function clampAutoCompactTokenLimit(
   return Math.min(...candidates);
 }
 
-export type AutoCompactBudgetValidationOptions = Readonly<{
+type AutoCompactBudgetValidationOptions = Readonly<{
   /** PATCH accepts null for whole-map and per-key deletion. */
   allowTombstones?: boolean;
   /** The canonical ChatGPT provider accepts only exact supported native ids. */

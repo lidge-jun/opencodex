@@ -2,7 +2,7 @@ import { useCallback, useState } from "react";
 import { useDataSurface } from "../data-surface";
 import { formatTokens } from "../format-tokens";
 import { formatOptionalPct } from "../intl-formatters";
-import { useI18n } from "../i18n/shared";
+import { useI18n } from "../i18n/translation-context";
 import { formatProviderDisplayName } from "../provider-icons";
 import type { UsageReadMetadata } from "../usage-summary-resource";
 import { Notice } from "../ui";

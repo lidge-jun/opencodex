@@ -22,7 +22,7 @@ const PLACEHOLDERS = new Set(["unknown", "0.0.0"]);
  * differ but do not order under strict semver. The desktop shell reads this field to
  * keep a takeover from silently downgrading a newer runtime.
  */
-export type VersionRelation =
+type VersionRelation =
   | "match"
   | "cli-newer"
   | "proxy-newer"

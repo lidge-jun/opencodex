@@ -23,7 +23,7 @@ export const orchestratedEntryReview: UpdateReviewTable = {
       "import { buildOrchestratedPlan, type PlanInputs } from \"./orchestrated-plan\";", // read-only: construct plan from observations
       "import { inspectLiveOrchestratedIdentity, orchestratedProbeOptions } from \"./orchestrated-live-identity\";", // read-only: inspect live serving identity and bound retries
       "import { planUpdateRuntimeHandling } from \"./runtime-ownership.mjs\";", // read-only: classify runtime ownership
-      "import { isUpdateInFlight } from \"./sync-update-mutex\";", // read-only: inspect update mutex
+      "import { isUpdateInFlight } from \"./sync-update-mutex.mjs\";", // read-only: inspect update mutex
       "import { createOrchestratedResultChannel, encodeOrchestratedExpect, type OrchestratedExpect } from \"./orchestrated-session.mjs\";", // encode child expectation; result channel (rows in update-review-orchestrated-child.ts)
       "import { waitForOrchestratedChild } from \"./orchestrated-child.mjs\";", // read-only: observe own update child completion
       "import { classifyOrchestratedOutcome, type Outcome } from \"./orchestrated-outcome.mjs\";", // read-only: classify observed outcome

@@ -35,12 +35,12 @@ import { clientFacingModelLabel, type ClientFacingModelLabel } from "../lib/erro
 import { registerTurn, unregisterTurn, type ActiveTurnLease } from "./lifecycle";
 import { containsGeminiCredential, geminiNativeReasoningFields, geminiSseTransform, readGeminiText, validateGeminiObject, GEMINI_NATIVE_MAX_BYTES, GEMINI_NATIVE_ERROR_CODE, unwrapGeminiResponse, wrapGeminiRequest } from "./gemini-native-wire";
 
-export const GEMINI_NATIVE_PROVIDER = "google-antigravity";
+const GEMINI_NATIVE_PROVIDER = "google-antigravity";
 class NativeWorkflowSendDenied extends Error {}
 class NativeRequestBodyTimeout extends Error {}
 class NativeConfigurationInvalid extends Error {}
 class NativeModelUnavailable extends Error {}
-export function geminiNativeError(status: number, message: string, reason?: string): Response {
+function geminiNativeError(status: number, message: string, reason?: string): Response {
   const { error } = geminiErrorBody(status, message);
   return Response.json({ error: { ...error, ...(reason ? { details: [{ reason }] } : {}) } }, { status });
 }

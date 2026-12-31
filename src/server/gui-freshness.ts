@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 // The proxy answers, the page loads, and every feature added since the last build is simply absent —
 // which reads as the feature being broken rather than unbuilt.
-export interface GuiBundleFreshness {
+interface GuiBundleFreshness {
   /** Absolute path of the served bundle, or null when no bundle was found. */
   bundlePath: string | null;
   /** Newest mtime under the bundle, in epoch milliseconds. */
@@ -24,7 +24,7 @@ const IGNORED_DIRECTORIES = new Set(["node_modules", ".git", ".vite", ".cache"])
  * cost a predictable amount rather than stalling the command that reports on it. Hitting the bound
  * yields the newest value seen so far, which can only make the comparison more conservative.
  */
-export function newestModifiedMs(root: string, maxEntries = 20_000): number | null {
+function newestModifiedMs(root: string, maxEntries = 20_000): number | null {
   if (!existsSync(root)) return null;
   let newest: number | null = null;
   let seen = 0;

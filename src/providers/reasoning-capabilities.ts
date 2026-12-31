@@ -14,11 +14,7 @@ import {
   isLegacyCapabilityRow,
   legacyCapabilities,
 } from "./declared-model-capabilities";
-export {
-  RESPONSE_COMPATIBILITY_CAPABILITY_FIELDS,
-  type ResponseCompatibilityCapability,
-  declaredModelCapabilities,
-} from "./declared-model-capabilities";
+export { RESPONSE_COMPATIBILITY_CAPABILITY_FIELDS, declaredModelCapabilities } from "./declared-model-capabilities";
 
 /** Read a Responses compatibility declaration only from the exact model id. */
 export function exactModelCapability(

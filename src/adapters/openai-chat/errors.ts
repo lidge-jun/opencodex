@@ -60,7 +60,7 @@ export interface OpenAIChatError {
   metadata?: unknown;
 }
 
-export function safeUpstreamRequestId(metadata: unknown): string | undefined {
+function safeUpstreamRequestId(metadata: unknown): string | undefined {
   if (metadata === null || typeof metadata !== "object" || Array.isArray(metadata)) return undefined;
   const record = metadata as Record<string, unknown>;
   const value = record.request_id ?? record.requestId;

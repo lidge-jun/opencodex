@@ -50,7 +50,7 @@ providers guide.
   the source and needs a terminal `y` or `--accept-antigravity-risk` (always the flag with
   `--stdin`), and refuses agent- or CI-driven runs.
 
-Coverage: `tests/server/account-import.test.ts` and
-`tests/server/account-import-project-fallback.test.ts` (fakes for validation, probe and upsert;
-no live calls). The acknowledgement: `tests/oauth/oauth-antigravity-risk.test.ts`,
-`tests/cli/cli-account-login-options.test.ts` and `gui/tests/provider-account-import.test.tsx`.
+Coverage: tests/server/account-import.test.ts and
+tests/server/account-import-project-fallback.test.ts (fakes for validation, probe and upsert;
+no live calls). The acknowledgement: tests/oauth/oauth-antigravity-risk.test.ts,
+tests/cli/cli-account-login-options.test.ts and gui/tests/provider-account-import.test.tsx.
