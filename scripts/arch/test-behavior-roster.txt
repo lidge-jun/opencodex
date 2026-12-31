@@ -29919,6 +29919,12 @@
 # an uninstall stopped after deleting the owner marker (#8093)
 1	a process that cached the ownership earlier is refused, listed and new paths alike
 1	the rerun's cleanup records a file the snapshot lacks, and never adopts an existing one
+# an unknown output limit uses the provider's own request default
+1	a larger default replaces the 32000 stand-in, up to half the context window
+1	a saved row without the field inherits the registry default only at the registry's destination
+1	a small default never lowers the stand-in, and a known limit wins either way
+1	it stays a request default: no client is told the model has a known limit
+1	only the clients that must name a number change, and none gets the internal field
 # an unknown service-ownership fence is retryable (#2108)
 1	a foreign owner is a fact, not a question — it never retries
 1	a host that stays unaskable stops being asked

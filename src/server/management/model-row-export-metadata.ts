@@ -1,3 +1,6 @@
+import { hasOwnProvider } from "../../config/provider-name";
+import { getProviderRegistryEntry } from "../../providers/registry";
+import { registryOwnsRoutedTransport } from "../../providers/registry/transport";
 import { enrichProviderFromRegistry } from "../../providers/derive";
 import { reasoningCapabilitiesFromConfig } from "../../providers/reasoning-capabilities";
 import { modelRecordValue } from "../../reasoning-effort";
@@ -9,6 +12,14 @@ import {
   knownToolsSupport,
   type EffectiveModelExportMetadata,
 } from "../../clients/config-export/contracts";
+
+export function providerDefaultMaxOutputTokens(config: OcxConfig, name: string): number | undefined {
+  if (!hasOwnProvider(config.providers, name)) return undefined;
+  const provider = config.providers[name]!;
+  if (provider.defaultMaxOutputTokens !== undefined) return provider.defaultMaxOutputTokens;
+  const entry = getProviderRegistryEntry(name);
+  return entry && registryOwnsRoutedTransport(entry, provider) ? entry.defaultMaxOutputTokens : undefined;
+}
 
 /** The stored-override fields a custom row carries, exactly as `config.customModels` writes them. */
 interface CustomRowOverrideSource {

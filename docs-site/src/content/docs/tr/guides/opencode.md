@@ -159,7 +159,7 @@ yapılandırmanızı tam olarak eskisi gibi okur.
 yazılır; bildirmediğinde tüm `limit` bloğu atlanır ve opencode kendi
 varsayılanlarını korur.
 
-Çıktı sınırı, katalogdaki veya oluşturulan meta verilerdeki bilinen model sınırını kullanır. Yalnızca sınır bilinmiyorsa `32000` kullanılır. Çıktı sınırı her zaman bağlam penceresiyle sınırlanır; `32000` altındaki bilinen sınırlar da korunur.
+Çıktı sınırı, katalogdaki veya oluşturulan meta verilerdeki bilinen model sınırını kullanır. Sınır bilinmiyorsa önce `defaultMaxOutputTokens` bağlam penceresinin aşağı yuvarlanmış yarısıyla sınırlanır, ardından bu değer ile `32000` arasından büyük olan seçilir. Çıktı sınırı her zaman bağlam penceresiyle sınırlanır; `32000` altındaki bilinen sınırlar da korunur.
 
 `opencodex` sağlayıcı bloğu her başlatmada yeniden oluşturulur, bu nedenle
 içinde yapılan model başına ince ayarlar hayatta kalmaz. Bunun yerine özel
