@@ -8,6 +8,7 @@ import { capturePoolQuotaWriter, readCodexAccountRecord, saveCodexAccountCredent
 import { applyAccountQuotaFromUpstreamHeaders, clearAccountQuota, flushQuotaObservationsForTests, getAccountQuota, getAccountQuotaHistory, hasCurrentMainShortWindowAbsence, hasCurrentPoolShortWindowAbsence, parseUsageQuota, peekAccountQuotaHistory, poolQuotaRefreshObservedAt, poolWhamPolicyObservation, recentPoolActivationSamples, setAccountQuotaFromParsed, settleQuotaPersistenceForTests } from "../../src/codex/quota";
 import type { WhamUsageResponse } from "../../src/codex/quota-types";
 import { codexQuotaHasFreshUsage } from "../../src/codex/quota-observation-freshness";
+import { drainQuotaPersistence } from "../../src/codex/quota-persistence";
 import { atomicWriteFileAsync } from "../../src/config";
 import { setWindowsHardeningForTests } from "../../src/config/atomic-write";
 import { flushConfigDirHardeningForTests, withConfigDirHardeningSettled } from "../../src/config/paths";
@@ -540,12 +541,44 @@ describe("Codex quota snapshot writes on Windows", () => {
     observe(10);
     await until(() => writes.size === 1);
     clearAccountQuota("pool-a");
+    const drained = drainQuotaPersistence(home);
     child.resolve();
-    await settleQuotaPersistenceForTests();
-    expect(existsSync(join(home, FILE))).toBe(false);
+    let restored = false;
+    for (let tick = 0; tick < 2_000; tick++) {
+      await Promise.resolve();
+      restored ||= existsSync(join(home, FILE)) && !!snapshot()["pool-a"];
+    }
+    expect(restored).toBe(false);
+    await drained;
+    expect(Object.keys(snapshot())).toEqual(["pool-b"]);
+    const savedWrites = writes.size;
     advance(250);
     await settleQuotaPersistenceForTests();
     expect(Object.keys(snapshot())).toEqual(["pool-b"]);
+
+    expect(writes.size).toBe(savedWrites);
+    const held = Promise.withResolvers<void>();
+    asyncIcacls(async () => { await held.promise; return ok; });
+    setAccountQuotaFromParsed("pool-b", { weeklyPercent: 42 });
+    observe(15);
+    await until(() => writes.size > savedWrites);
+    const other = mkdtempSync(join(tmpdir(), "ocx-quota-remap-"));
+    homes.push(other);
+    process.env.OPENCODEX_HOME = other;
+    setAccountQuotaFromParsed("pool-b", { weeklyPercent: 75 });
+    setAccountQuotaFromParsed("only-b", { weeklyPercent: 90 });
+    clearAccountQuota("pool-a");
+    held.resolve();
+    await drainQuotaPersistence(home);
+    expect(snapshot()).toEqual({ "pool-b": expect.objectContaining({ weeklyPercent: 42 }) });
+    advance(250);
+    await settleQuotaPersistenceForTests();
+    const current = JSON.parse(readFileSync(join(other, FILE), "utf8"));
+    expect(current.quotas).toEqual({
+      "pool-b": expect.objectContaining({ weeklyPercent: 75 }),
+      "only-b": expect.objectContaining({ weeklyPercent: 90 }),
+    });
+    expect(snapshot()).toEqual({ "pool-b": expect.objectContaining({ weeklyPercent: 42 }) });
   });
 
   test("uninstall still knows the file", async () => {

@@ -6,6 +6,7 @@ import { withConfigDirHardeningSettled } from "../config/paths";
 import { trackBackgroundWork } from "../lib/background-work";
 import { recordOwnedConfigPath } from "../lib/config-ownership";
 import { validResetAtToMs, type StoredAccountQuota } from "./quota-types";
+import { MAIN_CODEX_ACCOUNT_ID } from "./account-id";
 import type { CodexQuotaHistory } from "./quota-history";
 import { RESET_AT_FIELDS, withoutInvalidResetTimes, withoutRetiredCodexQuota } from "./quota-parse";
 import {
@@ -39,7 +40,13 @@ let persistTimer: ReturnType<typeof setTimeout> | null = null;
 let persistStartedAt: number | null = null;
 /** The chain of snapshot writes, one at a time; settles even when admission times out. */
 let persistWrite: Promise<void> = Promise.resolve();
-const pendingByHome = new Map<string, { write: Promise<void>; json: string }>();
+interface PendingSnapshot {
+  write: Promise<void>;
+  json: string;
+  generation: number;
+  started?: boolean;
+}
+const pendingByHome = new Map<string, PendingSnapshot>();
 
 export async function drainQuotaPersistence(dir: string): Promise<void> {
   while (pendingByHome.has(dir)) await pendingByHome.get(dir)?.write;
@@ -47,7 +54,31 @@ export async function drainQuotaPersistence(dir: string): Promise<void> {
 
 /** Bumped by every clear so a save that still holds the cleared rows writes nothing. */
 let persistGeneration = 0;
-export function dropRunningQuotaSave(): void { persistGeneration += 1; }
+export function invalidateQuotaSaves(accountId?: string): boolean {
+  const previous = persistGeneration++;
+  if (!accountId) return false;
+  for (const [dir, pending] of pendingByHome) {
+    if (pending.generation !== previous) continue;
+    const file: QuotaDiskFile = JSON.parse(pending.json);
+    delete file.quotas[accountId];
+    delete file.poolShortWindowEvidence?.[accountId];
+    delete file.poolTopologyUnknownAt?.[accountId];
+    delete file.history?.accounts[accountId];
+    if (accountId === MAIN_CODEX_ACCOUNT_ID) delete file.mainPolicyQuota;
+    const json = JSON.stringify(file) + "\n";
+    if (pending.started) queueSnapshot(dir, json);
+    else {
+      pending.json = json;
+      pending.generation = persistGeneration;
+    }
+  }
+  return pendingByHome.get(getConfigDir())?.generation === persistGeneration;
+}
+
+function queueSnapshot(dir: string, json: string): void {
+  pendingByHome.set(dir, { json, generation: persistGeneration, write: enqueueQuotaWrite(dir) });
+}
+
 /** Test seam: wait for a fired persistence callback's admitted write. */
 export function settleQuotaPersistenceForTests(): Promise<void> { return persistWrite; }
 
@@ -141,7 +172,7 @@ export function schedulePersistAccountQuotas(): void {
     persistStartedAt = null;
     const dir = getConfigDir();
     try {
-      pendingByHome.set(dir, { json: quotaSnapshotJSON(), write: enqueueQuotaWrite(dir, persistGeneration) });
+      queueSnapshot(dir, quotaSnapshotJSON());
     } catch {
       // Serialization failures are best-effort just like disk failures.
     }
@@ -169,11 +200,13 @@ function quotaSnapshotJSON(): string {
   return `{"history":${quotaHistory.diskJSON()},${JSON.stringify(body).slice(1)}\n`;
 }
 
-function enqueueQuotaWrite(dir: string, generation: number): Promise<void> {
+function enqueueQuotaWrite(dir: string): Promise<void> {
   const path = join(dir, QUOTA_CACHE_FILENAME);
   const write: Promise<void> = persistWrite.then(async () => {
     const pending = pendingByHome.get(dir);
-    if (pending?.write !== write || generation !== persistGeneration) return;
+    if (pending?.write !== write || pending.generation !== persistGeneration) return;
+    pending.started = true;
+    const generation = pending.generation;
     const asynchronous = await withConfigDirHardeningSettled(dir, () => {
       if (generation !== persistGeneration) return false;
       if (!windowsHardeningApplies()) {

@@ -29,7 +29,7 @@ import {
   recordWindowAbsence, replaceMainPolicyQuota, retractShortWindowAbsence, revokeShortOnlyProof,
   type PolicyUsageWindow, type QuotaObservationEvidence,
 } from "./quota-state";
-import { clearQuotaPersistence, dropRunningQuotaSave, hydrateAccountQuotasFromDisk, schedulePersistAccountQuotas, settleQuotaPersistenceForTests } from "./quota-persistence";
+import { clearQuotaPersistence, invalidateQuotaSaves, hydrateAccountQuotasFromDisk, schedulePersistAccountQuotas, settleQuotaPersistenceForTests } from "./quota-persistence";
 
 export { codexQuotaWindowForPlan, mainPolicyResetEvidenceFromHeaders, normalizeUsagePercent, parseUpstreamQuotaHeaders, withoutRetiredCodexQuota };
 export { isRetiredCodexSparkModel, mainPolicyResetEvidenceFromWham } from "./quota-parse";
@@ -428,7 +428,7 @@ function forgetCodexQuotaBaseline(accountId?: string): void {
 }
 
 export function clearAccountQuota(accountId?: string): void {
-  dropRunningQuotaSave();
+  const pendingForHome = invalidateQuotaSaves(accountId);
   clearDecisionAccountQuotas("codex", accountId);
   if (!accountId || accountId === MAIN_CODEX_ACCOUNT_ID) clearDecisionAccountQuotas("codex-main");
   if (!accountId || accountId === MAIN_CODEX_ACCOUNT_ID) forgetMainAccountUsage();
@@ -438,7 +438,7 @@ export function clearAccountQuota(accountId?: string): void {
     accountQuota.delete(accountId);
     clearShortOnlyProofs(accountId);
     if (accountId === MAIN_CODEX_ACCOUNT_ID) replaceMainPolicyQuota(null);
-    schedulePersistAccountQuotas();
+    if (!pendingForHome) schedulePersistAccountQuotas();
     forgetCodexQuotaBaseline(accountId);
     return;
   }
