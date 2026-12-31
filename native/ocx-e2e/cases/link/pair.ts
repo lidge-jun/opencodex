@@ -196,16 +196,21 @@ export class Child {
 
   /** Links the machine and starts its relay. Returns the exit code. */
   async attach(name: string) {
-    this.port = await allocateLoopbackPort();
-    const tunnelPort = await allocateLoopbackPort();
-    this.link = await this.home.issue(name, tunnelPort);
-    this.tunnel = new Tunnel(tunnelPort, () => this.home.listenerPort);
+    this.tunnel = new Tunnel(await allocateLoopbackPort(), () => this.home.listenerPort);
+    await this.tunnel.open();
+    this.link = await this.home.issue(name, this.tunnel.port);
     this.tunnel.secret = this.link.key;
     this.tunnel.linkId = this.link.linkId;
-    await this.tunnel.open();
     const credential = join(this.homes.tmp, "credential");
     writeFileSync(credential, JSON.stringify({ apiKeyId: this.link.apiKeyId, key: this.link.key }), { mode: 0o600 });
-    const code = await this.starter(["attach", "--link-id", this.link.linkId, "--tunnel-port", String(tunnelPort), "--listen-port", String(this.port), "--key-stdin"], credential);
+    let code: number | null, lost: boolean, attempts = 0;
+    // A picked port is free only until something else gets it. An attach refused for that picks another one, as in the Rust tests.
+    do {
+      this.port = await allocateLoopbackPort();
+      const told = this.printed.length;
+      code = await this.starter(["attach", "--link-id", this.link.linkId, "--tunnel-port", String(this.tunnel.port), "--listen-port", String(this.port), "--key-stdin"], credential);
+      lost = code !== 0 && this.printed.slice(told).includes("child_port_busy");
+    } while (lost && ++attempts < 3);
     rmSync(credential);
     if (code !== 0) this.refusal = this.printed.replaceAll(this.link.key, "[link key]").trim();
     else await this.findRelay();

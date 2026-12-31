@@ -16,8 +16,15 @@ to let it through with `rethrowRequestContainerCapacity`. The admitted turn then
 `maxDistinctChildren` again, as it does for a full body queue. On a WebSocket a refused frame does not become the first turn.
 A frame that steers or continues a running native turn is charged before it reaches the control channel. Its charge is
 attached to the running turn when the channel accepts it, and a refusal leaves that turn running. These charges add up
-until the turn ends, so only the first large frame of a turn is sure to fit when no other request is running. A valid
-`response.inject` stays below the counted size. tests/responses/ws-native-steering.test.ts covers these frames.
+until the turn ends, so only the first large frame of a turn is sure to fit when no other request is running. The budget
+tracks a running turn's own charge through `tryCharge(containers, owner)`: `fitsWithoutOthers` decides whether the frame
+could fit once every other turn released its charge. If it could, the refusal is the retryable 503 `server_busy` with
+`Retry-After: 5`. If the turn alone would still exceed the limit, the frame is refused with 413 `inbound_body_too_large`
+without `Retry-After`; the running turn stays intact so the client can reduce the frame or cancel, and retrying it
+unchanged cannot succeed. A valid `response.inject` stays below the counted size.
+A `response.create` naming an earlier response checks capacity before it can supersede the active turn.
+Only a continuation that the channel recognizes counts against that turn. A refused replacement leaves the old turn available for steering.
+tests/responses/ws-native-steering.test.ts covers these frames, including both refusal outcomes.
 tests/server/inbound-container-budget.test.ts covers the routes, the release on every ending and the refusal.
 
 The size of one request is limited separately, by `MAX_JSON_BODY_CONTAINERS` in `src/lib/json-container-count.ts`.
