@@ -417,7 +417,7 @@ async function classifyHealthzDetailed(
  */
 export function isMissingInterfaceAddress(hostname: string | undefined, addresses: readonly string[]): boolean {
   const address = canonicalAddress((hostname ?? "").trim().replace(/^\[(.*)\]$/, "$1"));
-  return isIP(address) !== 0 && recoveryLoopbackFamily(address) === null && !isWildcardHostname(address)
+  return isIP(address) !== 0 && recoveryLoopbackFamily(address) === null && !isWildcardHostname(address.split("%")[0])
     && !address.startsWith("::ffff:") && addresses.length > 0 && !addresses.includes(address);
 }
 

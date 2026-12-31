@@ -6,6 +6,7 @@ import { dispatchCommand, type CliDispatchDeps } from "../../src/cli/dispatch";
 import { startupOwnershipRefusal } from "../../src/cli/start-owner-fence";
 import { clientStartupRefusalMessage } from "../../src/client/state";
 import { getPidPath, getRuntimePortPath } from "../../src/config/process-state";
+import { interfaceAddresses } from "../../src/server/interface-addresses";
 import {
   SERVICE_REFUSAL_BACKOFF, isPacedStartRefusal, serviceRefusalDelayMs, waitBeforeServiceRefusalExit,
 } from "../../src/service/start-refusal-backoff";
@@ -64,6 +65,11 @@ test("the wait is recorded, logged once, and still happens when the record canno
   writeFileSync(blocker, "");
   for (let i = 0; i < 2; i++) await waitBeforeServiceRefusalExit({ ...io, path: join(blocker, "service-start-refusals.json") });
   expect(slept.slice(-2)).toEqual([SERVICE_REFUSAL_BACKOFF.maxMs, SERVICE_REFUSAL_BACKOFF.maxMs]);
+  await waitBeforeServiceRefusalExit({
+    ...io, path: join(blocker, "service-start-refusals.json"), refusal: startupOwnershipRefusal("address-unavailable"),
+    startAddressesFn: () => ["192.0.2.77"], interfaceAddressesFn: () => ["192.0.2.77"],
+  });
+  expect(slept.at(-1)).toBe(900_000);
 });
 
 test("the Node launcher keeps the same record without the config module", async () => {
@@ -95,11 +101,11 @@ async function addressWait(refusal: string, arrivesAfter: number, startAddresses
 }
 
 /** The real reader: the configured hostname and the one in the runtime record. */
-function seedHome(hostname: string, recorded: string): void {
+function seedHome(hostname: string, recorded: string, recordedPort = 10100): void {
   const home = scratch();
   process.env.OPENCODEX_HOME = home;
   writeFileSync(join(home, "config.json"), JSON.stringify({ port: 10100, hostname, providers: {}, defaultProvider: "openai" }));
-  writeFileSync(join(home, "runtime-port.json"), JSON.stringify({ pid: 4242, port: 10100, hostname: recorded }));
+  writeFileSync(join(home, "runtime-port.json"), JSON.stringify({ pid: 4242, port: recordedPort, hostname: recorded }));
 }
 
 test("a start refused for a missing address waits only until the address is there", async () => {
@@ -122,6 +128,23 @@ test("a missing recorded address keeps the pace although the configured one is t
   seedHome("192.0.2.77", "192.0.2.78");
   const { slept } = await addressWait(startupOwnershipRefusal("address-unavailable"), 0);
   expect(slept).toEqual(Array(8).fill(5_000));
+  seedHome("[FE80::1%en0]", "fe80::1%4", 10101);
+  const path = join(scratch(), "service-start-refusals.json");
+  writeFileSync(path, JSON.stringify({ count: 3, lastAt: 1_000 }));
+  const ticks: number[] = [];
+  const link = (scopeid: number) => ({
+    address: "fe80::1", family: "IPv6" as const, scopeid, internal: false,
+    netmask: "ffff:ffff:ffff:ffff::", cidr: "fe80::1/64", mac: "00:00:00:00:00:00",
+  });
+  await waitBeforeServiceRefusalExit({
+    path, refusal: startupOwnershipRefusal("address-unavailable"), now: () => 2_000,
+    sleep: async ms => { ticks.push(ms); }, log: () => {},
+    interfaceAddressesFn: () => interfaceAddresses(() => {
+      if (ticks.length === 1) throw new Error("unreadable");
+      return { en1: [link(3)], en0: ticks.length >= 3 ? [link(2)] : [], en2: ticks.length >= 4 ? [link(4)] : [] };
+    }),
+  });
+  expect(ticks).toEqual([5_000, 5_000, 5_000, 5_000]);
 });
 
 test("addresses that cannot be read keep the whole wait", async () => {

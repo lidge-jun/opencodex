@@ -53,18 +53,15 @@ function readStartAddresses(): (string | undefined)[] | null {
   return source === "fallback" ? null : [config.hostname, readRuntimePort()?.hostname];
 }
 
-/**
- * A missing address comes back by itself once the VPN or the network is up. Sleep `delayMs`, but look
- * at every first step whether the proxy's address is there and end once it is.
- */
-async function sleepUntilAddressIsThere(delayMs: number, io: ServiceRefusalBackoffIo): Promise<void> {
+async function sleepUntilAddressIsThere(delayMs: number, io: ServiceRefusalBackoffIo, recorded: boolean): Promise<void> {
   const sleep = io.sleep ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
+  if (!recorded) return sleep(delayMs);
   let addresses: (string | undefined)[] | null = null;
   try { addresses = (io.startAddressesFn ?? readStartAddresses)(); } catch { /* keep the whole wait */ }
   if (!addresses) return sleep(delayMs);
   for (let leftMs = delayMs; leftMs > 0; leftMs -= SERVICE_REFUSAL_BACKOFF.firstMs) {
     await sleep(Math.min(SERVICE_REFUSAL_BACKOFF.firstMs, leftMs));
-    // Both addresses have to be there: the next start is refused for either, and ending early for one would loop.
+    // A missing address in either record would trigger another refusal on the next start.
     const present = (io.interfaceAddressesFn ?? interfaceAddresses)();
     if (present.length > 0 && !addresses.some(address => isMissingInterfaceAddress(address, present))) {
       (io.log ?? console.error)("The proxy's address is on this computer now; exiting so the service manager starts again.");
@@ -74,8 +71,10 @@ async function sleepUntilAddressIsThere(delayMs: number, io: ServiceRefusalBacko
 }
 
 export async function waitBeforeServiceRefusalExit(io: ServiceRefusalBackoffIo = {}): Promise<number> {
+  let recorded = false;
   return waitBeforeRefusedServiceExit({
-    write: atomicWriteFile, ...io, path: io.path ?? serviceRefusalStatePath(),
-    ...(ADDRESS_REFUSAL.test(io.refusal ?? "") ? { sleep: (ms: number) => sleepUntilAddressIsThere(ms, io) } : {}),
+    ...io, path: io.path ?? serviceRefusalStatePath(),
+    write: (path, text) => { atomicWriteFile(path, text); recorded = true; },
+    ...(ADDRESS_REFUSAL.test(io.refusal ?? "") ? { sleep: (ms: number) => sleepUntilAddressIsThere(ms, io, recorded) } : {}),
   });
 }
