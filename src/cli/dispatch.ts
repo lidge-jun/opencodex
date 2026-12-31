@@ -59,7 +59,7 @@ export interface CliDispatchDeps {
   spawnDetached: (argv: readonly string[]) => void;
   handleStart: () => Promise<void>;
   /** Test seam: the pacing a refused service start waits out (src/service/start-refusal-backoff.ts). */
-  waitBeforeServiceRefusalExit?: () => Promise<unknown>;
+  waitBeforeServiceRefusalExit?: (io: { refusal?: string }) => Promise<unknown>;
   handleStop: (approval?: StopApproval) => Promise<StopOutcome>;
   inspectDesktopSupervision?: typeof inspectDesktopSupervision;
   handleEnsure: (options?: { existingIsSuccess?: boolean }) => Promise<boolean>;
@@ -109,9 +109,9 @@ function desiredStateRefusal(desired: Extract<HomeIntegrationResult, { ok: false
 }
 
 /** A service manager restarts a refused start within seconds; as a service, pace it (src/service/start-refusal-backoff.ts). */
-async function paceServiceStartRefusal(deps: CliDispatchDeps): Promise<void> {
+async function paceServiceStartRefusal(deps: CliDispatchDeps, refusal?: string): Promise<void> {
   if (!process.env.OCX_SERVICE) return;
-  await (deps.waitBeforeServiceRefusalExit ?? (await import("../service/start-refusal-backoff")).waitBeforeServiceRefusalExit)();
+  await (deps.waitBeforeServiceRefusalExit ?? (await import("../service/start-refusal-backoff")).waitBeforeServiceRefusalExit)({ refusal });
 }
 
 const commandRunners: Record<string, CommandRunner> = {
@@ -135,7 +135,7 @@ const commandRunners: Record<string, CommandRunner> = {
     } catch (error) {
       if (!(await import("../service/start-refusal-backoff")).isPacedStartRefusal(error)) throw error;
       console.error(`❌ ${error.message}`);
-      await paceServiceStartRefusal(deps);
+      await paceServiceStartRefusal(deps, error.message);
       return 1;
     }
     return Number(process.exitCode ?? 0);

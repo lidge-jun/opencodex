@@ -30,7 +30,7 @@ import { sanitizeNonReplayableUpstreamError } from "./non-replayable-error";
 import { applyReplayRefusalClientHeaders, applyTerminalRefusalClientHeaders, hasExplicitClientReplayVeto, isAutomaticReplayBlocked, isReplayRefusalCode, withheldReplayStatus, isNonReplayableResponse, observedReplayRefusalCode, replayRefusalBodyVerdict, replayRefusalEvent } from "../../lib/upstream-retry";
 import { isCanonicalOpenAiForwardProvider } from "../../providers/openai-tiers";
 import { currentTurnToolBridgeMaps, guardEmptyToolCatalogEvents, guardEmptyToolCatalogStream } from "../../lib/empty-tool-catalog";
-import { bindBufferedCompactionFailure, guardCompactionSummary } from "../../responses/compaction-summary";
+import { bindBufferedCompactionFailure, guardCompactionSummary, usesTextOnlyCompaction } from "../../responses/compaction-summary";
 import { settleAnthropicPerMessageEffort } from "../../adapters/anthropic/per-message-effort";
 import { adapterResponseSpendObserver } from "./request-spend";
 
@@ -91,7 +91,7 @@ export async function deliverAdapterResponse(
   const { routedCompaction } = sidecarState;
   const adapterName = transportState.activeAdapter.name;
   const vertexCompaction = routedCompaction && adapterName === "google" && route.provider.googleMode === "vertex";
-  const summaryPolicy = vertexCompaction ? "vertex" : routedCompaction && adapterName === "anthropic" ? "anthropic" : undefined;
+  const summaryPolicy = vertexCompaction ? "vertex" : routedCompaction && usesTextOnlyCompaction(adapterName) ? "text-only" : undefined;
   const stallTimeoutSec = () => providerStallTimeoutSec(config, responsesTimeoutProvider(options, route.provider));
   const bodyInactivityMs = resolveStallTimeoutMs(stallTimeoutSec(), { localUpstream });
   const upstreamRequestsStream = parsed.stream || isCanonicalOpenAiForwardProvider(route.provider);
@@ -211,7 +211,7 @@ export async function deliverAdapterResponse(
           firstEvents: recoveredEvents,
           inboundWire: options.inboundWire,
           adapterName: transportState.activeAdapter.name,
-          maxAutoContinuations: 1,
+          reaskAnnouncements: route.provider.terminalContinuationGuard,
           continuation: next => fetchTerminalGuardContinuation(next, undefined, !parsed.stream),
           continuationSends,
           onHiddenUsage,
@@ -374,7 +374,7 @@ export async function deliverAdapterResponse(
           inboundWire: options.inboundWire,
           bufferedBudget: translatorBudget,
           adapterName: transportState.activeAdapter.name,
-          maxAutoContinuations: 1,
+          reaskAnnouncements: route.provider.terminalContinuationGuard,
           continuation: next => fetchTerminalGuardContinuation(next, undefined, !parsed.stream),
           continuationSends,
           onHiddenUsage,

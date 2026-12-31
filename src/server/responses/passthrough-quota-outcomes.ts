@@ -11,7 +11,7 @@ import { wasPermanentAccountRefusal } from "../../oauth/account-auto-pause";
 import { isCanonicalOpenAiForwardProvider } from "../../providers/openai-tiers";
 import { isXaiGrokOAuth } from "../../providers/xai-privacy-mode";
 import type { OcxProviderConfig } from "../../types";
-import { sanitizePassthroughHeaders } from "../relay";
+import { sanitizePassthroughHeaders } from "../relay-passthrough-headers";
 import { codexDenialOutcomeMeta, codexForwardTerminalOutcomeRecorder, codexQuotaOutcomeMeta, isFixedCodexAccount, shouldDeferCodexResetDerivedCooldown, shouldRetryCodexPoolAccountQuota, usesCodexForwardPoolAuth } from "./core-codex-account";
 import { consumeComboFailure } from "./core-combo-failure";
 import type { ResponsesAdmissionState, ResponsesRequestContext } from "./core-options";

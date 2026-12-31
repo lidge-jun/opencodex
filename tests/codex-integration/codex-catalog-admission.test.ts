@@ -26,6 +26,7 @@ import { removeTreeWithRetry } from "../helpers/remove-tree";
 const CONDITIONAL_SOURCE_ROLES = [
   "active-catalog-merge",
   "bundled-catalog-template",
+  "desktop-cli-manifest",
   "hashed-backup-fallback",
   "legacy-backup-fallback",
   "models-cache-fallback",

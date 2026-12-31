@@ -1,4 +1,4 @@
-import type { AdapterEvent, OcxParsedRequest, OcxThinkingContent, OcxAssistantContentPart } from "../types";
+import type { AdapterEvent, OcxMessagePhase, OcxParsedRequest, OcxThinkingContent, OcxAssistantContentPart } from "../types";
 import type { IterationResponse } from "./sidecar-model";
 import { isTruncatedStopReason } from "../responses/truncated-stop-reason";
 
@@ -7,31 +7,42 @@ export const liveTypes = new Set<AdapterEvent["type"]>([
   "thinking_signature", "redacted_thinking", "kiro_redacted_reasoning",
 ]);
 
-export function iterationContent(events: AdapterEvent[], mode: "web-search" | "image-bridge"): OcxThinkingContent[];
-export function iterationContent(events: AdapterEvent[], mode: "runTurn"): OcxAssistantContentPart[];
-export function iterationContent(events: AdapterEvent[], mode: "web-search" | "image-bridge" | "runTurn"): OcxAssistantContentPart[] {
+export function iterationContent(events: AdapterEvent[], mode: "image-bridge"): OcxThinkingContent[];
+export function iterationContent(events: AdapterEvent[], mode: "web-search" | "runTurn", streamed: number,
+  commentaryBreaks?: ReadonlySet<number>): OcxAssistantContentPart[];
+export function iterationContent(events: AdapterEvent[], mode: "web-search" | "image-bridge" | "runTurn", streamed = 0,
+  commentaryBreaks?: ReadonlySet<number>): OcxAssistantContentPart[] {
   const parts: OcxAssistantContentPart[] = [];
   let text = "";
+  let phase: OcxMessagePhase | undefined;
   let thinking = "";
   let signature: string | undefined;
   let rawReasoning = "";
   const flushText = () => {
-    if (!text) return;
-    parts.push({ type: "text", text });
+    if (mode === "web-search" ? text.trim() : text) parts.push({ type: "text", text });
     text = "";
+    phase = undefined;
+  };
+  const appendThinking = (part: OcxThinkingContent) => {
+    const previous = parts.at(-1);
+    if (streamed > 0 && previous?.type === "thinking" && !previous.signature && !previous.redacted && !part.signature) {
+      previous.thinking += "\n" + part.thinking;
+    } else {
+      parts.push(part);
+    }
   };
   const flushVisible = () => {
     if (!thinking && !signature) return;
-    parts.push({ type: "thinking", thinking, ...(signature ? { signature } : {}) });
+    appendThinking({ type: "thinking", thinking, ...(signature ? { signature } : {}) });
     thinking = "";
     signature = undefined;
   };
   const flushRaw = () => {
     if (!rawReasoning) return;
-    parts.push({ type: "thinking", thinking: rawReasoning });
+    appendThinking({ type: "thinking", thinking: rawReasoning });
     rawReasoning = "";
   };
-  for (const e of events) {
+  for (const [index, e] of events.entries()) {
     if (mode === "web-search" && signature !== undefined && e.type !== "thinking_signature" && e.type !== "heartbeat") flushVisible();
     if (e.type === "text_delta" && e.anthropicThinkingSignature) {
       flushText();
@@ -54,9 +65,13 @@ export function iterationContent(events: AdapterEvent[], mode: "web-search" | "i
       flushVisible();
       flushRaw();
       parts.push({ type: "thinking", thinking: "", redacted: [e.data] });
-    } else if (mode === "runTurn" && e.type === "text_delta") {
+    } else if (e.type === "text_delta" && (mode === "runTurn" || index < streamed)) {
       flushVisible();
       flushRaw();
+      if (index < streamed && (commentaryBreaks?.has(index) || (e.phase !== undefined && phase !== e.phase))) {
+        flushText();
+        phase = e.phase;
+      }
       text += e.text;
     }
   }

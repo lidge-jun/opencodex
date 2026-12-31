@@ -299,6 +299,11 @@ interactive shell that later runs `ocx account list`. Configure the service's
 proxy setting or environment, then restart it; changing variables in another
 terminal does not update an already running service.
 
+No proxy receives the requests that `ocx` commands send to OpenCodex on this machine, link tunnels
+included; `NO_PROXY` does not have to list it. The exception is `ocx catalog pull` with a loopback HTTP
+URL, which is refused while `HTTP_PROXY` applies to it. Requests to a remote Hub still use the proxy
+that applies to its address.
+
 An unset `proxy` leaves inherited proxy variables unchanged. An explicit HTTP(S)
 proxy URL fills `HTTP_PROXY` and `HTTPS_PROXY` only where they are unset.
 `"proxy": "auto"` reads Windows static WinINET or macOS static HTTP/HTTPS
@@ -418,6 +423,16 @@ Any proxy admission secret placed in those provider headers is removed before fo
 A `0.0.0.0` bind exposes the proxy and configured provider access to the LAN. Use it only on trusted
 networks with a strong token.
 :::
+
+If `hostname` is a specific IP address, startup can fail with `address-unavailable` while a VPN is
+connecting. The background service normally checks every 5 seconds during its retry wait. It retries
+early once both the configured and last recorded addresses are available. A scoped IPv6 address must
+return on the specified interface. If the service cannot save its retry count, it waits 15 minutes.
+If the address will not return, change `hostname`. For a stale runtime record, first confirm that no
+OpenCodex proxy is running for this home, then delete the two files named in the message.
+The service reads both addresses once before waiting. Changing `hostname` or deleting a stale record
+takes effect on the next start, after the current wait ends. To retry immediately after either change,
+run `ocx service restart`.
 
 ### Local clients that cannot receive the token
 
@@ -780,17 +795,20 @@ Codex app-servers are running, the proxy logs a restart hint and records `reload
 in its auto-refresh status. Run `ocx sync --restart-codex` when ready to restart those sessions.
 Automatic refresh never restarts them.
 
-Only a background refresh that updates the local Codex catalog also updates client integrations. With
+When you save model or provider changes that refresh the catalog through the dashboard or management API,
+OpenCodex schedules a client update about half a second after the last save. This works even if the Codex
+catalog stays the same or `catalogAutoRefresh` is off.
+
+Scheduled refreshes update client integrations only when they change the local Codex catalog. With
 the Codex integration turned off, the default refresh of a standalone instance or a hub leaves client
 settings as they are. To update them, run `ocx system sync` while the proxy is running. It updates
 every client whose integration is turned on and leaves Codex files unchanged. You can also set
 `"enabled": true`.
 
-When such a refresh changes the served set, OpenCodex also updates client integrations
-it has already written: an existing Grok Build block, the Claude Desktop gateway profile it
+Both kinds of automatic updates refresh only integrations OpenCodex has already written: an existing Grok Build block, the Claude Desktop gateway profile it
 applied (only while that profile is still selected and unedited, keeping its static, hybrid or
 discovery mode), and the owned blocks of file integrations such as OpenCode, Kilo, Pi, omo and
-Aside. It never connects a client for the first time, never refreshes Cline (stop Cline and
+Aside. It never connects a client for the first time, skips Gentle Shell and Cline (stop Cline and
 run `ocx sync` instead), and skips local clients on a hub without the loopback listener. A
 client it could not refresh is counted in the proxy log; `ocx sync` retries it.
 
@@ -996,9 +1014,10 @@ images/files, assistant messages and paired tool results keep their usual handli
 to readable portable checkpoints and to plaintext checkpoints beginning with Codex's summary prefix.
 Decoded OpenCodex checkpoints retain their existing continuation guidance.
 A routed summary request (Codex `compaction_trigger`) gets the same historical framing as the
-ordinary request before it. After a decoded OpenCodex checkpoint, the Anthropic Messages route
-also repeats that request's continuation guidance, so the summary keeps the ordinary request's prompt-cache prefix; its
-appended summary prompt still tells the model to summarize and not continue. Client-side
+ordinary request before it. After a decoded OpenCodex checkpoint, the Anthropic Messages
+and OpenAI Chat Completions routes repeat the ordinary request's continuation guidance to
+preserve the prompt prefix. The appended prompt still asks the model to summarize the
+conversation without continuing the task. Client-side
 summarizer turns using Codex's standard compaction prompt bypass framing. Framing is a prompt
 instruction, so model behavior can vary.
 

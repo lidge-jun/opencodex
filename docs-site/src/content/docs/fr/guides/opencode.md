@@ -142,7 +142,7 @@ Rien à annuler — aucun fichier de configuration généré n'est écrit sous `
 `limit.context` n’est écrit que lorsque le catalogue fournit une fenêtre de contexte faisant autorité. Dans le cas
 contraire, le bloc `limit` entier est omis et opencode conserve ses propres valeurs par défaut.
 
-La limite de sortie utilise le maximum connu du modèle dans le catalogue ou les métadonnées générées. La valeur `32000` ne sert que de repli si cette limite est inconnue. La limite est toujours plafonnée à la fenêtre de contexte, et les limites connues inférieures à `32000` sont conservées.
+La limite de sortie utilise le maximum connu du modèle dans le catalogue ou les métadonnées générées. Si la limite est inconnue, on plafonne d’abord `defaultMaxOutputTokens` à la moitié de la fenêtre de contexte (arrondie à l’entier inférieur), puis on retient le maximum entre cette valeur et `32000`. La limite est toujours plafonnée à la fenêtre de contexte, et les limites connues inférieures à `32000` sont conservées.
 
 Le bloc fournisseur `opencodex` est régénéré à chaque lancement, donc des ajustements par modèle y sont apportés
 ne survivra pas. Conservez plutôt les entrées personnalisées sous votre propre clé de fournisseur.

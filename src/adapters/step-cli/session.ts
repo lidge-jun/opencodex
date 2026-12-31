@@ -371,7 +371,7 @@ export class StepCliSession {
     stdin.write(encodeStepFrame(frame, STEP_MAX_FRAME_BYTES));
   }
 
-  #send(id: string, method: string, payload?: unknown, timeoutMs?: number): Promise<StepFrame> {
+  #send(id: string, method: string, payload?: unknown, timeoutMs?: number, onWrite?: () => void): Promise<StepFrame> {
     if (this.#closed) return Promise.reject(new StepSessionError("StepCode session is closed."));
     let pending!: PendingRequest;
     const timer = this.#setTimer(() => {
@@ -388,6 +388,7 @@ export class StepCliSession {
       this.#clearTimer(timer as never);
       return Promise.reject(error instanceof Error ? error : new Error(String(error)));
     }
+    onWrite?.();
     return promise;
   }
 
@@ -442,20 +443,18 @@ export class StepCliSession {
     maxThinkingTokens: number | undefined;
     sdkTools: readonly unknown[];
     streamingInput: boolean;
-  }): Promise<{ queryId: string; sessionId: string }> {
+  }, onWrite?: () => void): Promise<{ queryId: string; sessionId: string }> {
     const response = await this.#send(this.#nextId(), "query.start", {
       streamingInput: options.streamingInput,
       options: {
         ...(options.model ? { model: options.model } : {}),
-        ...(typeof options.maxThinkingTokens === "number"
-          ? { maxThinkingTokens: options.maxThinkingTokens }
-          : {}),
+        ...(typeof options.maxThinkingTokens === "number" ? { maxThinkingTokens: options.maxThinkingTokens } : {}),
         permissionMode: "default",
         hasPermissionCallback: true,
         includePartialMessages: true,
         sdkTools: options.sdkTools,
       },
-    });
+    }, undefined, onWrite);
     const payload = (response.payload ?? {}) as Record<string, unknown>;
     if (typeof payload.sessionId === "string") this.#sessionId = payload.sessionId;
     const queryId = typeof payload.queryId === "string" ? payload.queryId : undefined;

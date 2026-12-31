@@ -36,8 +36,8 @@ ChatGPT authentication failure never falls through to the paid OpenAI provider; 
 The bounded multipart input accepts one nonempty file up to 25,000,000 bytes within a 32 MiB
 body, required model, and optional prompt, language and JSON/text response format. Unknown or
 duplicate scalar fields fail. Subscription requests use the compatibility identifier gpt-4o-transcribe and send no model upstream; the keyed API also accepts gpt-transcribe, gpt-4o-mini-transcribe and whisper-1.
-gpt-transcribe alone takes repeated keywords[] and languages[] (at most 100 each) and refuses the singular language. Responses retain text and a code-only languages array when the upstream reports one.
-An extensionless upload is named and typed from its audio signature, because Bun's multipart parser drops the part Content-Type; unknown bytes keep the .webm name. Manual redirects, capped response reads and linked cancellation
+gpt-transcribe and gemini-transcribe-1 take repeated keywords[] and languages[] (at most 100 each); gpt-transcribe refuses the singular language, and gemini-transcribe-1 refuses prompt. `src/server/audio-gemini.ts` sends gemini-transcribe-1 as inline `generateContent` audio with the key of an enabled AI Studio row on Google's own host, applies the same key scope, and turns a blocked or cut transcript into a 502. Responses retain text and a code-only languages array when the upstream reports one.
+An extensionless upload is named and typed from its audio signature, because Bun's multipart parser drops the part Content-Type; unknown bytes keep the .webm name, while HEIF, AVIF and Canon raw photos are refused before dispatch. Manual redirects, capped response reads and linked cancellation
 keep credentials and audio content out of redirects, request logs and durable storage.
 tests/server/audio-transcriptions.test.ts exercises the real ingress and synthetic upstream;
 tests/server/api-key-attribution.test.ts uses multipart fixtures for the HTTP auth matrix.
@@ -544,9 +544,9 @@ default and require an explicit `thinking:{type:"disabled"}` to stop.
 
 The native Chat path retains provider-native file/audio blocks. When a request instead needs
 Chat-to-Responses projection, `src/chat/inbound.ts` rejects recognized audio/file content
-before it can become empty text. The one exception is a `file` part carrying inline base64
-bytes in a `user` message: that projection builds an `input_file` block and the bytes survive
-to any wire with a counterpart. `src/responses/inline-document.ts` checks the base64 alphabet
+before it can become empty text. User audio passes only to the routes the [adapter contract](../adapters/registry.md#untranslated-input-media)
+names. The other exception is a `file` part carrying inline base64 bytes in a `user` message: that
+projection builds an `input_file` block and the bytes survive to any wire with a counterpart. `src/responses/inline-document.ts` checks the base64 alphabet
 and quantum/padding lengths without decoding the payload; valid unpadded bytes remain valid,
 while malformed one-character or incomplete padded encodings follow the explicit refusal.
 The same part in a `system`, `developer`, `assistant` or
@@ -556,8 +556,8 @@ also return an explicit error; their call/result pairing is not implemented by t
 Modern `tool` images continue through the existing following-user carrier. These errors state
 an OpenCodex conversion limit, not a provider capability claim. Final Responses-to-adapter
 admission follows the [registry contract](../adapters/registry.md#untranslated-input-media).
-The opposite Responses-to-Chat direction supports inline WAV/MP3 audio under the same
-contract; this Chat-to-Responses projection still has no lossless audio carrier.
+On those routes this projection turns inline WAV/MP3 user audio into an `input_audio` block (Google
+sends it on as `inline_data`); the opposite Responses-to-Chat direction supports it under the same contract.
 Canonical Responses identity sanitation and narrowly scoped pre-output combo recovery follow [request-local target compatibility](../runtime.md#request-local-target-compatibility); other adapter contracts remain unchanged.
 
 Shared response-log retention and native SSE inspection pacing follow the [bounded inspection contract](../transports/byte-accounting.md#response-log-inspection); other subsystem behavior remains unchanged.

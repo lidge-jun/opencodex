@@ -26,6 +26,9 @@ Orca [initializes the Codex app server](https://github.com/stablyai/orca/blob/33
 with the name `orca_desktop`. That exact originator or a versioned `orca_desktop/` user agent
 identifies `orca` in Logs, Usage and the app filter. Conflicting recognized signatures stay
 `unknown`. Orca has its own app counter, separate from the three native Codex clients.
+Where the picker can read facets, it waits for the proxy to advertise Orca, GOAT
+and T3 Code individually before enabling their filters. The last valid response
+for that proxy and session determines support during a refresh or a failed read.
 Historical `clientName` hints alone cannot establish the original pair of headers and never
 reclassify an old row.
 
@@ -58,11 +61,13 @@ A completed JEV decision stays on the parent usage row when the post-decision co
 recheck refuses, is cancelled or throws. Responses, translated Chat and translated Messages each finalize that row through
 their HTTP request logger.
 
-The admitted `POST /v1/alpha/search` route sets `requestKind` to `alpha_search` before dispatch.
-The recent ring, ledger and history retain only this fixed value. It adds no URL, query or body.
-Other routes, including model turns with a hosted search tool, omit the field. Never infer it
-from model identity, missing usage or the shape of a legacy row. Covered by
-tests/server/server-search.test.ts and tests/usage/request-history-index.test.ts.
+The recent request log, usage ledger and history retain two explicit `requestKind` values.
+The admitted `POST /v1/alpha/search` route sets `alpha_search` for standalone searches.
+`src/server/chat-completions.ts` sets `advisor` for an internal consultation only after the
+[Advisor capability](advisor.md#recursion-fence-server-owned-authority), registered policy,
+and any supplied scope and credential pass validation. Only the fixed label is recorded.
+Direct chat to the same model, other sidecars and turns with a hosted search tool omit the
+field. Unknown values are dropped and older rows remain unmarked.
 
 Request-log rows and usage.jsonl rows carry `requestBody` (#3023): `wireBytes` as received, the `encoding` (`identity`, `zstd`, `gzip` or `deflate`), `decodedBytes`, and `receiveMs`, the reader's read, decode and parse time (#9434). `readBoundedJsonRequestBody` in `src/server/request-decompress.ts` records them in `src/server/request-body-facts.ts` once a body was read and decoded in full, into a holder keyed by the Request; `src/server/admitted-http-turn.ts` binds the holder of the request it hands to the handler to that turn's log context, so every admitted JSON data route records it and a route that reads no JSON body records nothing. `src/usage/request-body.ts` validates the field on every write and read; a row without it, or with a malformed one, keeps every other field, and a reader that predates the field drops it because `src/usage/log.ts` rebuilds rows from known fields. `/api/logs` and `ocx logs --json` show it as part of the row. Coverage: tests/usage/request-body-log.test.ts.
 

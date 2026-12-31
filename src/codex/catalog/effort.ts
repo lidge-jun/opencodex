@@ -1,46 +1,21 @@
 import { hasOrdinaryNativeOpenAiRow } from "./control-plane";
 import { isCodexControlPlaneModel } from "../control-plane-models";
-import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
-import { delimiter, dirname, join, resolve } from "node:path";
-import { atomicWriteFile, expandUserPath, getConfigDir, websocketsEnabled } from "../../config";
-import { CODEX_CONFIG_PATH, CODEX_MODELS_CACHE_PATH, DEFAULT_CATALOG_PATH, readRootTomlString, resolveCodexConfigPath } from "../paths";
-import { clearModelCache, DEFAULT_MODEL_CACHE_TTL_MS, getFreshCached, getStaleCached, isModelsFetchCoolingDown, markModelsFetchFailure, setCached } from "../model-cache";
-import { buildModelsRequest, resolveModelsAuthToken } from "../../oauth";
-import type { OcxConfig, OcxProviderConfig } from "../../types";
+import type { OcxProviderConfig } from "../../types";
 import { exportDefaultReasoningEffort, exportReasoningEfforts } from "../../clients/config-export/reasoning-metadata";
-import { modelInList } from "../../types";
-import { canonicalizeListedReasoningLevels, CODEX_REASONING_LEVELS, codexEffortRank, configuredReasoningEfforts, isNewReasoningLevel, keepReasoningLevels, modelRecordValue, type CodexReasoningLevel } from "../../reasoning-effort";
-import { getModelMetadata, getModelMetadataCaseInsensitive, listModelMetadata, resolveMetadataProvider } from "../../generated/model-metadata";
-import { enrichProviderFromRegistry, shouldCaseFoldMetadataModelId } from "../../providers/derive";
-import { getProviderRegistryEntry } from "../../providers/registry";
-import { applyProviderContextCap, providerContextCap, resolveUnknownRoutedContextWindow } from "../../providers/context-cap";
+import { canonicalizeListedReasoningLevels, CODEX_REASONING_LEVELS, codexEffortRank, isNewReasoningLevel, keepReasoningLevels, type CodexReasoningLevel } from "../../reasoning-effort";
+import { applyProviderContextCap, resolveUnknownRoutedContextWindow } from "../../providers/context-cap";
 import { clampAutoCompactTokenLimit } from "../../providers/auto-compact-budget";
-import { routedSlug, slugEquals, slugsEquivalent } from "../../providers/slug-codec";
-import { CODEX_GPT5_IDENTITY_LINE } from "../../adapters/identity";
-import { filterCursorConfiguredModelsByLiveDiscovery } from "../../adapters/cursor/discovery";
-import { fetchCursorUsableModels } from "../../adapters/cursor/live-models";
-import { isCanonicalOpenAiForwardProvider, OPENAI_API_PROVIDER_ID, OPENAI_CODEX_PROVIDER_ID } from "../../providers/openai-tiers";
-import {
-  COMBO_NAMESPACE,
-  comboModelId,
-  getCombo,
-  listComboIds,
-  targetKey,
-} from "../../combos";
-import type { NormalizedComboConfig } from "../../combos/types";
-import { providerDestinationResolvedError } from "../../lib/destination-policy";
+import { slugsEquivalent } from "../../providers/slug-codec";
+import { isCanonicalOpenAiForwardProvider, OPENAI_CODEX_PROVIDER_ID } from "../../providers/openai-tiers";
+import { COMBO_NAMESPACE } from "../../combos";
 import { redactSecretString, redactUserPath } from "../../lib/redact";
-import upstreamModelsSnapshot from "../data/upstream-models.json";
-
-
+import { localCatalogEfforts } from "./desktop-efforts";
 import { generatedModelMetadata, readCatalog, readCodexCatalogPath } from "./parsing";
 import type { CatalogModel, RawEntry } from "./parsing";
 import { UPSTREAM_NATIVE_ENTRIES } from "./metadata";
 import { nativeModelSupportsPersistent, repairPersistentLevel } from "./persistent-reasoning";
 import { applyConfiguredUltraFast, clearComboServiceTiers } from "./configured-tiers";
-import { nativeOpenAiCapabilitySourceSlug, SELF_DESCRIBED_NATIVE_OPENAI_MODELS, NATIVE_GPT63_ASTRA_MODEL, NATIVE_RESERVE_MODEL } from "./native-models";
+import { nativeOpenAiCapabilitySourceSlug, SELF_DESCRIBED_NATIVE_OPENAI_MODELS, NATIVE_RESERVE_MODEL } from "./native-models";
 import { isReserveCatalogProjection } from "./reserve";
 import { loadBundledCatalogObservation } from "./bundled";
 import type { BundledCatalogDeps, ReadonlyRawCatalog } from "./bundled";
@@ -412,9 +387,9 @@ export function supportedCodexReasoningEffortsFromObservedCatalog(
     const levels = Array.isArray(model.supported_reasoning_levels) ? model.supported_reasoning_levels : [];
     for (const level of levels) {
       const effort = (level as { effort?: unknown })?.effort;
-      if (typeof effort === "string") efforts.add(effort);
+      if (typeof effort === "string" && effort.trim()) efforts.add(effort);
     }
-    if (typeof model.default_reasoning_level === "string") efforts.add(model.default_reasoning_level);
+    if (typeof model.default_reasoning_level === "string" && model.default_reasoning_level.trim()) efforts.add(model.default_reasoning_level);
   }
   if (!efforts.size) return null;
   if (codexVersionSupportsPersistent(version)) efforts.add("persistent");
@@ -559,12 +534,13 @@ export function namesNewLevel(entry: RawEntry): boolean {
     || levels.some(level => isNewReasoningLevel((level as { effort?: unknown } | null)?.effort));
 }
 
-/** Apply an already-observed runtime ladder without probing, logging, or writing diagnostics. */
 export function clampCatalogModelsToObservedCodexSupport(
   models: RawEntry[],
   supported: ReadonlySet<string> | null,
   version: string | null = null,
+  deps?: BundledCatalogDeps,
 ): ObservedCatalogEffortClamp {
+  if (deps) supported = localCatalogEfforts(supported, version, deps);
   // Without an observation only new names are in question: a Codex older than 0.138.0 cannot load a
   // catalog that has one, so an unknown version gets none (#10031). Everything else stays as it is.
   if (!supported && (codexVersionSupportsCustomEfforts(version) || !models.some(namesNewLevel))) return { removedEfforts: [], affectedModels: [] };
@@ -634,7 +610,7 @@ export function clampCatalogModelsToCodexSupport(models: RawEntry[], deps: Bundl
     clampCatalogModelsToObservedCodexSupport(models, null, observation.observedVersion ?? null);
     return models;
   }
-  const clamp = clampCatalogModelsToObservedCodexSupport(models, supported, observation.observedVersion ?? null);
+  const clamp = clampCatalogModelsToObservedCodexSupport(models, supported, observation.observedVersion ?? null, deps);
 
   let runtimePath = "codex";
   let runtimeVersion: string | null = null;

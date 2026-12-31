@@ -461,7 +461,7 @@ function supervisorHarness(overrides: Partial<ClientLinkSupervisorDeps> = {}) {
     linkKey: () => LINK_KEY,
     inspectLoopbackListener: async (_port, pid) => ({ kind: ssh.live().some(item => item.child.pid === pid) ? "match" : "mismatch", elapsedMs: 1 }),
     fetchImpl: (async (input, init) => {
-      probes.push({ url: String(input), keyed: new Headers(init?.headers).get("x-opencodex-api-key") === LINK_KEY, cache: init?.cache });
+      expect(init).toMatchObject({ proxy: false }); probes.push({ url: String(input), keyed: new Headers(init?.headers).get("x-opencodex-api-key") === LINK_KEY, cache: init?.cache });
       if (view.readyz === "refused") throw Object.assign(new Error("Unable to connect"), { code: "ConnectionRefused" });
       return new Response(view.readyzBody, { status: view.readyz });
     }) as typeof fetch,

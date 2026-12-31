@@ -258,6 +258,7 @@ export async function* consumeMedia(turn: ModelTurn, prepared: IterationResponse
 export interface SearchEvents {
   events: AdapterEvent[];
   streamedPassthroughCount: number;
+  commentaryBreaks?: ReadonlySet<number>;
   anthropicReplay?: AnthropicReplaySnapshot;
   resolveAdvisorCall?: ReturnType<typeof createAdvisorCallResolver>;
 }
@@ -276,6 +277,7 @@ export async function* consumeSearch(turn: ModelTurn, prepared: IterationRespons
   const events: AdapterEvent[] = [];
   let liveWindowOpen = deps.streamRoutedModelOutput === true;
   let streamedPassthroughCount = 0;
+  let commentaryBreaks: Set<number> | undefined;
   let anthropicReplay: AnthropicReplaySnapshot | undefined;
   let releaseCapture: (() => void) | undefined;
   const cooling = deps.advisor?.coolingDown() === true;
@@ -307,8 +309,11 @@ export async function* consumeSearch(turn: ModelTurn, prepared: IterationRespons
         if (anthropicReplay) replaySnapshots.add(anthropicReplay);
       }
       if (event.type === "heartbeat") yield event;
-      else if (event.type === "text_delta" && event.phase === "commentary" && !event.anthropicThinkingSignature) { turn.outputStarted = true; yield event; }
-      else {
+      else if (event.type === "text_delta" && event.phase === "commentary" && !event.anthropicThinkingSignature) {
+        if (liveWindowOpen && events.at(-1)?.type === "text_delta") (commentaryBreaks ??= new Set()).add(streamedPassthroughCount);
+        turn.outputStarted = true;
+        yield event;
+      } else {
         liveWindowOpen &&= liveTypes.has(event.type);
         if (liveWindowOpen) {
           turn.outputStarted = true;
@@ -339,5 +344,5 @@ export async function* consumeSearch(turn: ModelTurn, prepared: IterationRespons
     throw new LoopError(502, `Provider stream error: ${error instanceof Error ? error.message : String(error)}`);
   } finally { releaseCapture?.(); }
   validateTerminal(turn, events, prepared.response);
-  return { streamedPassthroughCount, events, anthropicReplay, resolveAdvisorCall: prepared.resolveAdvisorCall };
+  return { streamedPassthroughCount, commentaryBreaks, events, anthropicReplay, resolveAdvisorCall: prepared.resolveAdvisorCall };
 }

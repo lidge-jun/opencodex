@@ -87,6 +87,7 @@ export interface ChatCompletionsStreamFailure {
   contract?: ClientErrorContract;
   proxyAuthored?: boolean;
   replayVeto?: ChatReplayVeto;
+  sourceStatus?: number;
   code?: string | null;
   type?: string;
   status?: number;
@@ -146,6 +147,17 @@ function legacyChatCompletionsStreamErrorPayload(
   };
 }
 
+const GENERIC_FAILURE_CODES = new Set(["", "server_error", "upstream_error", "upstream_server_error"]);
+const GENERIC_FAILURE_TYPES = new Set(["", "server_error", "upstream_error", "api_error", "error"]);
+
+// The legacy verdict infers status from text and may collapse a specific refusal into a generic 502.
+function isRepeatableStreamFailure(details: ChatCompletionsStreamFailure | undefined, code: string | null): boolean {
+  const status = details?.sourceStatus ?? details?.status;
+  return !details?.replayVeto && (status === undefined || status >= 500)
+    && GENERIC_FAILURE_TYPES.has(details?.type ?? "")
+    && GENERIC_FAILURE_CODES.has(details?.code ?? "") && GENERIC_FAILURE_CODES.has(code ?? "");
+}
+
 export function chatCompletionsStreamErrorPayload(message: string, details?: ChatCompletionsStreamFailure, streamed = true) {
   const refusalCode = isReplayRefusalCode(details?.code) ? details.code : undefined;
   if (refusalCode || details?.replayVeto === true) {
@@ -171,6 +183,7 @@ export function chatCompletionsStreamErrorPayload(message: string, details?: Cha
   const error = legacy.payload.error as { message: string; type: string; code: string | null };
   const payload: Rec = details?.proxyAuthored ? legacy.payload : ownedChatErrorPayload({
     status: verdict.status, type: error.type, code: error.code, contract: details?.contract,
+    brokeMidStream: streamed && isRepeatableStreamFailure(details, error.code),
     evidence: { status: verdict.status, type: error.type, code: error.code ?? undefined, message },
   });
   if (streamed && details?.replayVeto === "preserve_error") payload.retryable = false;
@@ -214,8 +227,8 @@ export function chatCompletionsFailedResponse(error: Rec, retryable?: unknown, s
     return { message, details: { code, replayVeto: retryable === false || error.retryable === false } };
   }
   const explicitVeto = (retryable === false || error.retryable === false) && !isTerminalRefusalCode(code) && code !== "translation_buffer_limit";
+  const reportedStatus = typeof error.status === "number" ? error.status : sourceStatus;
   if (explicitVeto) {
-    const reportedStatus = typeof error.status === "number" ? error.status : sourceStatus;
     if ((reportedStatus === undefined || reportedStatus === 403)
       && proxyMessagePresentation(proxyErrorContext, message, { type, code }) === "scope") {
       return { message, details: { code, type, status: 403, replayVeto: "preserve_error" } };
@@ -235,6 +248,7 @@ export function chatCompletionsFailedResponse(error: Rec, retryable?: unknown, s
     message,
     details: {
       code,
+      sourceStatus: reportedStatus,
       ...(code === "translation_buffer_limit"
         ? { status: 502, type: "upstream_error" }
         // A terminal refusal code is a 400-class verdict; inferring status from its wording

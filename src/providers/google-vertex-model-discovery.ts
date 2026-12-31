@@ -331,7 +331,7 @@ export function buildVertexProviderModelsRequest(
 
 type VertexPublisherModelListing =
   | { ok: true; value: unknown }
-  | { ok: false; reason: "incomplete"; diagnostic: string };
+  | { ok: false; reason: "incomplete"; diagnostic: string; httpStatus?: number };
 
 /** Wrap a discovery response so the bytes actually read from its body can be counted. */
 export function countDiscoveryResponseBytes(response: Response): { response: Response; bytes: () => number } {
@@ -381,8 +381,8 @@ export async function collectVertexPublisherModelPages(
   let bytes = limits.firstPageBytes ?? new TextEncoder().encode(JSON.stringify(firstValue)).byteLength;
   const seenTokens = new Set<string>();
   const signal = limits.signal ?? vertexDiscoveryDeadline();
-  const incomplete = (diagnostic: string): VertexPublisherModelListing =>
-    ({ ok: false, reason: "incomplete", diagnostic: `${diagnostic} after ${seenTokens.size + 1} page(s) and ${rows.length} row(s)` });
+  const incomplete = (diagnostic: string, httpStatus?: number): VertexPublisherModelListing =>
+    ({ ok: false, reason: "incomplete", httpStatus, diagnostic: `${diagnostic} after ${seenTokens.size + 1} page(s) and ${rows.length} row(s)` });
 
   while (token !== undefined) {
     if (token === null) return incomplete("returned a malformed nextPageToken");
@@ -398,7 +398,7 @@ export async function collectVertexPublisherModelPages(
       const response = await fetchPage(pageUrl.toString(), signal);
       if (!response.ok) {
         try { void response.body?.cancel().catch(() => undefined); } catch { /* best effort */ }
-        return incomplete(`page request failed with HTTP ${response.status}`);
+        return incomplete(`page request failed with HTTP ${response.status}`, response.status);
       }
       const counted = countDiscoveryResponseBytes(response);
       const read = await readBoundedDiscoveryJson(counted.response, maxBytes - bytes);

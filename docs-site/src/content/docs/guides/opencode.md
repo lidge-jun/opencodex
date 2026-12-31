@@ -236,7 +236,7 @@ Nothing to undo — no generated config file is written under `~/.opencodex`. Ru
 `limit.context` is written only when the catalog reports an authoritative context window; when it
 does not, the whole `limit` block is omitted and opencode keeps its own defaults.
 
-Output limits use the model’s known maximum from catalog or generated metadata. Only unknown limits fall back to `32000`. The output limit is always clamped to the context window, including known limits below `32000`.
+Output limits use the model’s known maximum from catalog or generated metadata. For an unknown limit, first cap the provider’s `defaultMaxOutputTokens` at half the context window (rounded down), then take the larger of that value and `32000`. The output limit is always clamped to the context window, including known limits below `32000`.
 
 Known input limits are also carried and clamped to context; unknown input limits are omitted.
 CLI export, dashboard export, managed refresh and the launcher share the effective metadata.

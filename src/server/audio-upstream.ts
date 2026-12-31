@@ -33,7 +33,6 @@ import type { RequestLogContext } from "./request-log";
 import { authorizationCredential } from "../lib/authorization-scheme";
 import { nativeMainRefreshFailureResponse } from "./responses/codex-auth-error";
 
-export const TRANSCRIPTION_MODEL = "gpt-4o-transcribe";
 /** Codex's GPT-Live default since openai/codex b05266d61b (core/src/realtime_conversation.rs). */
 export const LIVE_AUDIO_MODEL = "gpt-live-1.1-codex";
 
@@ -74,6 +73,8 @@ export interface AudioUpstream {
   authContext?: CodexAuthContext;
   recordOutcome?: (status: number | "timeout" | "connect_error") => void;
   release: () => void;
+  /** Sends over the provider's own proxy route; without it the process-wide route applies. */
+  send?: (url: string, init: RequestInit) => Promise<Response>;
 }
 
 export interface AudioUpstreamOptions {
