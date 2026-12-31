@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { clearAccountQuota, setAccountQuotaFromParsed, settleQuotaPersistenceForTests } from "../../src/codex/quota";
@@ -178,28 +178,45 @@ test("server.stop(true) resolves promptly when no flight is in progress", async 
   const path = join(testDir, "codex-quota-cache.json");
   const entered = Promise.withResolvers<void>();
   const resume = Promise.withResolvers<void>();
+  const other = mkdtempSync(join(testDir, "remapped-"));
+  const otherPath = join(other, "codex-quota-cache.json");
+  const resumeOther = Promise.withResolvers<void>();
   const harden = windowsAcl.hardenSecretPathAsync;
   const spy = spyOn(windowsAcl, "hardenSecretPathAsync").mockImplementation(async (target, options) => {
     if (target.startsWith(path + ".ocx.")) {
       entered.resolve();
       await resume.promise;
     }
+    if (target.startsWith(otherPath + ".ocx.")) await resumeOther.promise;
     return harden(target, options);
   });
   setWindowsHardeningForTests(true);
   try {
     setAccountQuotaFromParsed("pool-a", { weeklyPercent: 37 });
     await entered.promise;
-    process.env.OPENCODEX_HOME = mkdtempSync(join(testDir, "remapped-"));
+    const queue = async (weeklyPercent: number) => {
+      const previous = settleQuotaPersistenceForTests();
+      setAccountQuotaFromParsed("pool-a", { weeklyPercent });
+      await Bun.sleep(300);
+      expect(settleQuotaPersistenceForTests()).not.toBe(previous);
+    };
+    await queue(48);
+    process.env.OPENCODEX_HOME = other;
+    await queue(59);
     const stopping = owner.stop(true);
     expect(await Promise.race([stopping.then(() => "stopped"), Bun.sleep(100).then(() => "pending")])).toBe("pending");
     expect(heldHomeId(testDir)).not.toBeNull();
     resume.resolve();
     await stopping;
-    expect(JSON.parse(readFileSync(path, "utf8")).quotas["pool-a"].weeklyPercent).toBe(37);
+    expect(JSON.parse(readFileSync(path, "utf8")).quotas["pool-a"].weeklyPercent).toBe(48);
+    resumeOther.resolve();
+    await settleQuotaPersistenceForTests();
+    expect(JSON.parse(readFileSync(otherPath, "utf8")).quotas["pool-a"].weeklyPercent).toBe(59);
+    for (const dir of [testDir, other]) expect(readdirSync(dir).filter(name => name.endsWith(".tmp"))).toEqual([]);
     expect(heldHomeId(testDir)).toBeNull();
   } finally {
     resume.resolve();
+    resumeOther.resolve();
     await settleQuotaPersistenceForTests();
     await owner.stop(true);
     process.env.OPENCODEX_HOME = testDir;
