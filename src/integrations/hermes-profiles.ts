@@ -19,7 +19,7 @@
 import { lstatSync, readdirSync, type BigIntStats } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { hermesHomeDir } from "../clients/config-export";
+import { hermesHomeDir } from "../clients/config-export-paths";
 import { createIntegrationStateStore, type IntegrationStateStore } from "./store";
 import type { ResolvedIntegrationPaths } from "./registry";
 

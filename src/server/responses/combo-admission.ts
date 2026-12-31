@@ -188,7 +188,7 @@ function createComboMuseToolEligibility(args: ComboIngressBase, mutable: { force
         forcedChoiceTargets.add(targetKey(target));
         return false;
       }
-      return provider.adapter === "openai-chat" ? chatCanPreserveMandatoryToolChoice(body, provider, modelId)
+      return provider.adapter === "openai-chat" ? carriesCompactionTrigger(body) || chatCanPreserveMandatoryToolChoice(body, provider, modelId)
         : provider.adapter !== "openai-responses" || !isMetaAiResponsesDestination(buildResponsesTransport(provider, { headers: req.headers }).url);
     } catch { return true; }
   };

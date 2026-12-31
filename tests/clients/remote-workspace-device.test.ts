@@ -89,7 +89,10 @@ describe("remote workspace device enrollment", () => {
       pairingCode: "AAAA-BBBB-CCCC",
       roots: [{ path: root }],
       store,
-      fetchImpl: async () => Response.json({ error: "invalid or expired" }, { status: 401 }),
+      fetchImpl: async (_input, init) => {
+        expect(init).toMatchObject({ proxy: false });
+        return Response.json({ error: "invalid or expired" }, { status: 401 });
+      },
     })).rejects.toThrow("invalid or expired");
     expect(store.state).toBeNull();
   });

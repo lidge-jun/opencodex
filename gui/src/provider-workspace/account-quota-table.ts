@@ -1,6 +1,7 @@
 import { hasNonEmptyOverageAfterLimit, isTerminalShortWindow, resetAtToMs, type CodexSpendableCredits } from "../../../src/codex/quota-types";
 import { isModelQuotaWindow, isQuotaPercentExhausted } from "../quota/unified-model";
-import { isThirtyDayOnlyPlan, type QuotaWindowReading } from "../codex-quota-scoring";
+import { accountQuotaFromReport } from "./report";
+import { isThirtyDayOnlyPlan, type AccountQuota, type QuotaWindowReading } from "../codex-quota-scoring";
 import { formatRemainingTime } from "../intl-formatters";
 
 type PoolWindow = "fiveHour" | "weekly";
@@ -120,6 +121,8 @@ export interface QuotaTableAccount {
   banned?: { message?: string; pausedAt?: number; statusCode?: number };
   health?: { status: string; reason?: string };
   quota?: QuotaLike | null;
+  /** Keep quota for status calculation when the detail row renders all the meters together. */
+  quotaInDetails?: boolean;
   quotaUnavailable?: boolean;
   probe?: { status: string; latencyMs?: number };
 }
@@ -142,6 +145,18 @@ export interface QuotaTableRow {
   cells: Partial<Record<PoolKey, Partial<Record<PoolWindow, PoolCell>>>>;
   /** Scarce pools whose soonest reset among usable accounts belongs to this row. */
   next: PoolKey[];
+}
+
+/** Omit only meters the pool columns already show. Preserve failed readings beside the last known limits. */
+export function accountQuotaDetails({ account, cells }: QuotaTableRow): { uncoveredQuota?: AccountQuota | null } | null {
+  if (account.quotaInDetails && account.banned) return null;
+  if (!account.quota || Object.keys(cells).length === 0) return {};
+  const uncoveredQuota = accountQuotaFromReport({ quota: {
+    ...account.quota,
+    customWindows: uncoveredWindows(account.quota.customWindows),
+    ...(cells.subscription ? { fiveHourPercent: undefined, fiveHourResetAt: undefined, weeklyPercent: undefined, weeklyResetAt: undefined } : {}),
+  } });
+  return uncoveredQuota || account.quotaUnavailable ? { uncoveredQuota } : null;
 }
 
 interface QuotaTable {
@@ -262,7 +277,7 @@ const USABLE: ReadonlySet<AccountFlag> = new Set(["ok", "slow", "stale", "warnin
 export function buildQuotaTable(accounts: readonly QuotaTableAccount[], now = Date.now(), strategy?: string): QuotaTable {
   const rows: QuotaTableRow[] = accounts.map(account => {
     const cells: QuotaTableRow["cells"] = {};
-    if (account.quota) {
+    if (account.quota && !account.quotaInDetails) {
       for (const pool of QUOTA_POOLS) {
         const readings = pool.read(account.quota);
         const cell: Partial<Record<PoolWindow, PoolCell>> = {};

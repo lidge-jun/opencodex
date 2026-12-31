@@ -4,6 +4,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync 
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { atomicWriteFile } from "../config/atomic-write";
 import { getConfigDir } from "../config/paths";
+import { directIfLoopback } from "../lib/loopback-request";
 import { workspaceSecretFileExists, workspaceSecretPermissions, type WorkspaceSecretPermissions } from "./workspace-secret-store";
 import {
   generateRemoteControlIdentityKeyPair,
@@ -300,8 +301,7 @@ export async function pairRemoteWorkspaceDevice(options: PairRemoteWorkspaceDevi
   const capabilities = remoteWorkspaceCapabilitiesForCommandRunner(commandRunner, options.capabilities);
   const deviceIdentity = generateRemoteControlIdentityKeyPair();
   const response = await (options.fetchImpl ?? fetch)(new URL("/remote-workspace/pair", `${hubUrl}/`), {
-    method: "POST",
-    redirect: "error",
+    method: "POST", redirect: "error", ...directIfLoopback(hubUrl),
     signal: AbortSignal.timeout(PAIR_TIMEOUT_MS),
     headers: { "content-type": "application/json", accept: "application/json" },
     body: JSON.stringify({

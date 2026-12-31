@@ -102,7 +102,7 @@ window. When it does not, both fields are omitted for that model and Pi applies
 its own defaults;
 `ocx export` prints how many rows fell into that case.
 
-Çıktı sınırı, katalogdaki veya oluşturulan meta verilerdeki bilinen model sınırını kullanır. Yalnızca sınır bilinmiyorsa `32000` kullanılır. Çıktı sınırı her zaman bağlam penceresiyle sınırlanır; `32000` altındaki bilinen sınırlar da korunur.
+Çıktı sınırı, katalogdaki veya oluşturulan meta verilerdeki bilinen model sınırını kullanır. Sınır bilinmiyorsa önce `defaultMaxOutputTokens` bağlam penceresinin aşağı yuvarlanmış yarısıyla sınırlanır, ardından bu değer ile `32000` arasından büyük olan seçilir. Çıktı sınırı her zaman bağlam penceresiyle sınırlanır; `32000` altındaki bilinen sınırlar da korunur.
 
 `cost` bilerek atlanır: dört fiyat alanının tamamını gerektirir ve opencodex yönlendirilen modellerin fiyatlarını bilmez. Sıfır yazmak bütün modellerin ücretsiz olduğunu yanlış biçimde belirtirdi.
 

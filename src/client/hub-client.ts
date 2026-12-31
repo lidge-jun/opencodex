@@ -4,6 +4,7 @@ import { MAX_HUB_STATE_BYTES, parseHubStateBody, type HubStateDTO } from "../rem
 import { MAX_HUB_USAGE_BYTES, parseHubUsage, type HubUsageReport } from "../remote/hub-usage";
 import { readBoundedResponseBytes } from "../lib/bounded-body";
 import { clearableDeadline } from "../lib/abort";
+import { directIfLoopback } from "../lib/loopback-request";
 import type { Desktop3pModelEntry } from "../claude/desktop-3p";
 import { assertDesktop3pModelsValid } from "../claude/desktop-3p-guard";
 import {
@@ -97,8 +98,7 @@ async function fetchBounded(
   const headerDeadline = timeoutScope === "headers" ? clearableDeadline(timeout) : null;
   try {
     const response = await fetchImpl(url, {
-      ...init,
-      redirect: "manual",
+      ...init, ...directIfLoopback(url), redirect: "manual",
       signal: headerDeadline?.signal ?? AbortSignal.timeout(timeout),
     });
     headerDeadline?.clear();

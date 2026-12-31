@@ -1,12 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { absoluteClientPath, ClientPathError } from "../../src/clients/client-path";
+import { absoluteClientPath, ClientPathError, piAgentDir } from "../../src/clients/client-path";
 import {
-  clineConfigPath, commandCodeUserHome, dshHomeDir, mcodeHomeDir, ompAgentDir,
-  omoAgentDir, openclawConfigPath, piAgentDir, primeAgentDir, qoderConfigPath,
+  clineConfigPath, commandCodeUserHome, dshHomeDir, mcodeHomeDir,
+  omoAgentDir, openclawConfigPath, primeAgentDir, qoderConfigPath,
   zcodeHomeDir, zcodeProviderStorePath,
 } from "../../src/clients/config-export";
+import { ompAgentDir } from "../../src/clients/config-export-paths";
 import { agentHomeDir } from "../../src/clients/config-export/agent-clients";
 import { gentleShellPaths } from "../../src/clients/gentle-shell-path";
 

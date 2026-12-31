@@ -64,7 +64,7 @@ import {
 } from "./google-antigravity-wire";
 import { summarizeGoogleWireShape } from "./google-wire-shape";
 import { usageFromGemini } from "./google-usage";
-import { compileGoogleWireBody } from "./google-wire-compiler";
+import { compileGoogleWireBody, googleRequestBody } from "./google-wire-compiler";
 import type {
   GoogleToolSchemaLossReport,
   GoogleToolSchemaProfile,
@@ -659,7 +659,7 @@ export function createGoogleAdapter(provider: OcxProviderConfig): ProviderAdapte
         };
         headers["User-Agent"] = antigravityUserAgentForWireModel(wireModelId);
         headers["Authorization"] = `Bearer ${token}`;
-        return { url, method: "POST", headers, body: JSON.stringify(envelope) };
+        return { url, method: "POST", headers, ...googleRequestBody(envelope, parsed.options.reasoning) };
       }
 
       if (isProviderApiKeyPaused(provider)) throw new ProviderApiKeyPausedError();
@@ -712,7 +712,7 @@ export function createGoogleAdapter(provider: OcxProviderConfig): ProviderAdapte
           adcAuthority = await getVertexAccessTokenWithAuthority({ markerAccount, signal: incoming?.abortSignal, beforeSend: beforeCredentialSend });
           headers["Authorization"] = `Bearer ${adcAuthority.token}`;
         }
-        const request = { url, method: "POST", headers, body: JSON.stringify(compiled.body) };
+        const request = { url, method: "POST", headers, ...googleRequestBody(compiled.body, parsed.options.reasoning) };
         if (adcAuthority) bindVertexRequestAuthority(request, url, headers["Authorization"]!, { source: adcAuthority.source, generation: adcAuthority.generation, markerAccount: adcAuthority.markerAccount });
         else if (apiKey && ambientAuthority) {
           bindVertexRequestAuthority(request, url, apiKey, { ambientKey: ambientAuthority });
@@ -746,7 +746,7 @@ export function createGoogleAdapter(provider: OcxProviderConfig): ProviderAdapte
       if (Array.isArray((compiled.body as { contents?: unknown[] }).contents)) {
         applyAntigravityThoughtSignatureFallback(routedModelId, (compiled.body as { contents: unknown[] }).contents);
       }
-      return { url, method: "POST", headers, body: JSON.stringify(compiled.body) };
+      return { url, method: "POST", headers, ...googleRequestBody(compiled.body, parsed.options.reasoning) };
     },
 
     async *parseStream(response: Response, budget: TranslatorBudget): AsyncGenerator<AdapterEvent> {

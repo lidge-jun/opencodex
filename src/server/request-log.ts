@@ -906,10 +906,14 @@ export function recordAttemptRequestedEffort(logCtx: RequestLogContext): void {
   }
 }
 
+const reasoningStringFields = new Set([
+  "reasoning_effort", "reasoning.effort", "thinking.type", "configuration_update", "thinkingLevel", "model", "effort",
+]);
+
 /** Copy the adapter's exact outbound reasoning parameter into the durable request log. */
 export function recordAdapterReasoning(
   logCtx: RequestLogContext,
-  request: AdapterRequest,
+  request: AdapterRequest | Pick<AdapterRequest, "reasoningLog">,
 ): void {
   if (logCtx.activeAttempt && sealedCredentialRefusals.has(logCtx.activeAttempt)) return;
   delete logCtx.effectiveEffort;
@@ -929,29 +933,24 @@ export function recordAdapterReasoning(
   try {
     const raw: unknown = request.reasoningLog;
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return;
-    const reasoning = raw as Record<string, unknown>;
-    if (typeof reasoning.effectiveEffort !== "string" || !reasoning.effectiveEffort
-      || (reasoning.wireField !== "reasoning_effort"
-        && reasoning.wireField !== "reasoning.enabled"
-        && reasoning.wireField !== "reasoning.effort"
-        && reasoning.wireField !== "thinking_budget"
-        && reasoning.wireField !== "thinking.type" && reasoning.wireField !== "configuration_update")
-      || !isValidReasoningWireValue(reasoning.wireField, reasoning.wireValue)) {
+    const { effectiveEffort, wireField, wireValue } = raw as Record<string, unknown>;
+    if (typeof effectiveEffort !== "string" || !effectiveEffort) return;
+    if (wireField === undefined && wireValue === undefined && effectiveEffort === "default") {
+      logCtx.effectiveEffort = effectiveEffort;
+      if (attempt) attempt.effectiveEffort = effectiveEffort;
       return;
     }
-
-    const effectiveEffort = redactSecretString(reasoning.effectiveEffort).slice(0, 64);
-    const wireValue = typeof reasoning.wireValue === "string"
-      ? redactSecretString(reasoning.wireValue).slice(0, 64)
-      : reasoning.wireValue;
-    logCtx.effectiveEffort = effectiveEffort;
-    logCtx.reasoningWireField = reasoning.wireField;
-    logCtx.reasoningWireValue = wireValue;
-    if (attempt) {
-      attempt.effectiveEffort = effectiveEffort;
-      attempt.reasoningWireField = reasoning.wireField;
-      attempt.reasoningWireValue = wireValue;
-    }
+    if (typeof wireField !== "string" || !isValidReasoningWireValue(wireField, wireValue)) return;
+    if (wireField === "thinking_budget" ? typeof wireValue !== "number"
+      : wireField === "reasoning.enabled" ? typeof wireValue !== "boolean"
+      : typeof wireValue !== "string" || !reasoningStringFields.has(wireField)) return;
+    const fields = {
+      effectiveEffort: redactSecretString(effectiveEffort).slice(0, 64),
+      reasoningWireField: wireField,
+      reasoningWireValue: typeof wireValue === "string" ? redactSecretString(wireValue).slice(0, 64) : wireValue,
+    };
+    Object.assign(logCtx, fields);
+    if (attempt) Object.assign(attempt, fields);
   } catch {
     // Request logging is best-effort and must not affect request delivery.
   }

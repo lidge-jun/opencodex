@@ -220,7 +220,10 @@ export function UsageSourcePicker({ apiBase, filter, onClient, onDevice, deviceL
   const devices: SourceDevice[] = deviceLocked ? (filter ? [filter.device] : []) : selectedDevice && !available.some(item => sameDevice(item, selectedDevice)) ? [...available, selectedDevice] : available;
   const visibleClients = SOURCE_CLIENTS.filter(client => visible(`${clientLabel(client)} ${appDetail(client)}`));
   const visibleDevices = devices.filter(device => visible(deviceLabel(device)));
-  const selectedClientVisible = !!filter && visibleClients.includes(filter.client);
+  const unsupportedByRoster = roster.identity === identity ? roster.unsupportedApps : undefined;
+  const unsupportedApps = facetsAllowed ? unsupportedByRoster ?? rosterDependentApps : undefined;
+  const focusClient = filter && visibleClients.includes(filter.client)
+    ? filter.client : visibleClients.find(client => !unsupportedApps?.has(client));
   const selectedDeviceVisible = !!filter && visibleDevices.some(item => sameDevice(filter.device, item));
   return <Select.Popup open={open} onOpenChange={next => { setOpen(next); if (!next) setResult({ key: "" }); else setSearch(""); }}
     label={t("usageV2.source")} initialFocusRef={input} maxHeight={700} className="ui-v2 overflow-auto rounded-panel bg-raised p-3 text-[13px] text-fg shadow-lg ring-1 ring-line" onKeyDown={onSourceKeyDown}
@@ -230,8 +233,8 @@ export function UsageSourcePicker({ apiBase, filter, onClient, onDevice, deviceL
         <div className="flex justify-between px-2 text-fg-muted"><span>{t("usageV2.apps")}</span><span>{t("usageV2.last30")}</span></div>
         {visibleClients.map(client => {
           const selected = filter?.client === client;
-          const unsupported = !selected && roster.identity === identity && roster.unsupportedApps?.has(client);
-          return <button key={client} type="button" role="radio" aria-checked={selected} tabIndex={selected || (!selectedClientVisible && visibleClients[0] === client) ? 0 : -1} onClick={() => onClient(client)} disabled={unsupported} className={cn("flex w-full items-center gap-3 rounded-control px-2 py-1.5 text-left hover:bg-surface focus-visible:outline-2 focus-visible:outline-highlight disabled:cursor-not-allowed disabled:opacity-50", selected && "bg-surface")}>
+          const unsupported = !selected && unsupportedApps?.has(client);
+          return <button key={client} type="button" role="radio" aria-checked={selected} tabIndex={focusClient === client ? 0 : -1} onClick={() => onClient(client)} disabled={unsupported} className={cn("flex w-full items-center gap-3 rounded-control px-2 py-1.5 text-left hover:bg-surface focus-visible:outline-2 focus-visible:outline-highlight disabled:cursor-not-allowed disabled:opacity-50", selected && "bg-surface")}>
             <span className="shrink-0 text-fg-muted">{appMark(client)}</span><span className="min-w-0 flex-1"><span className="block">{clientLabel(client)}</span>{appDetail(client) && <span className="block text-xs text-fg-muted">{appDetail(client)}</span>}</span>
             <span className="text-fg-muted tabular-nums">{count(data.facets?.apps[client])}</span>{selected && <IconCheck width={16} height={16} aria-hidden="true" />}
           </button>;

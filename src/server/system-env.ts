@@ -442,7 +442,7 @@ export async function cleanStaleSystemEnv(): Promise<CleanupResult> {
     // reverted the record on every start and made the "another instance owns env" guard above
     // unreachable.
     const response = await fetch(`${trackedHealthzOrigin(tracking)}/healthz`, {
-      signal: AbortSignal.timeout(1_000),
+      proxy: false, signal: AbortSignal.timeout(1_000),
     });
     if (response.ok) return { cleaned: false, reason: "proxy still alive" };
   } catch {

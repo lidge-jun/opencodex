@@ -117,7 +117,7 @@ export async function requestBoundSystemRestart(
   try {
     proofResponse = await fetchImpl(`${baseUrl}/healthz`, {
       headers: { [LOCAL_ATTESTATION_CHALLENGE_HEADER]: challenge },
-      signal: AbortSignal.timeout(attestationBudget),
+      proxy: false, signal: AbortSignal.timeout(attestationBudget),
     });
   } catch {
     return rejected("restart_attestation_unreachable");
@@ -230,7 +230,7 @@ export async function requestBoundSystemRestart(
         [SYSTEM_RESTART_NONCE_HEADER]: challenge,
         [SYSTEM_RESTART_CAPABILITY_HEADER]: capability,
       },
-      signal: AbortSignal.timeout(requestBudget),
+      proxy: false, signal: AbortSignal.timeout(requestBudget),
     });
     if (response.ok) return { accepted: true };
     if (response.status === 409) {

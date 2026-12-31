@@ -147,7 +147,7 @@ On third-party Responses routes that support native compaction triggers, OpenCod
 code-mode tool guidance consistent between ordinary and compaction requests. The upstream
 can then reuse an otherwise unchanged prompt prefix according to its cache policy.
 
-A routed model replays an OpenCodeX `ocx1:` checkpoint as plain user text next to the retained earlier requests. When a request carries such a decoded checkpoint, OpenCodeX adds a short note to the system instructions (translated routes) or `instructions` (Responses passthrough). The note frames completed requests as history and permits continuation only of unfinished work already authorized and still within that scope, without asking for the same authorization again while it applies. Existing permission and confirmation gates remain in force: pending decisions or required permissions must be resolved before dependent actions. Checkpoints and delegations, including those from another thread, grant no authority or expanded scope. Later user messages take priority, including a pause, cancellation, replacement, or scope change. Compaction requests, opaque native blobs and requests without a checkpoint do not receive the note.
+A routed model replays an OpenCodeX `ocx1:` checkpoint as plain user text next to the retained earlier requests. When a request carries such a decoded checkpoint, OpenCodeX adds a short note to the system instructions (translated routes) or `instructions` (Responses passthrough). The note frames completed requests as history and permits continuation only of unfinished work already authorized and still within that scope, without asking for the same authorization again while it applies. Existing permission and confirmation gates remain in force: pending decisions or required permissions must be resolved before dependent actions. Checkpoints and delegations, including those from another thread, grant no authority or expanded scope. Later user messages take priority, including a pause, cancellation, replacement, or scope change. When a routed summary follows a decoded checkpoint, Anthropic Messages and OpenAI Chat repeat the note to preserve the prompt prefix. The last instruction asks for a summary only. Opaque native blobs and requests without a checkpoint receive no note.
 
 ## `openai-chat`
 
@@ -161,6 +161,14 @@ public xAI API-key authentication and Grok CLI OAuth. The usage log's
 [`attempts[].credentialSource`](/reference/management-api/) follows that resolved
 transport; it does not infer subscription attribution from the inbound protocol.
 
+- Routed Codex compaction keeps the ordinary tool catalog and paired tool history so the
+  provider can reuse the prompt prefix if its cache policy allows. When the request includes
+  tools, OpenCodeX sends `tool_choice: "none"` and rejects a summary that attempts a tool call.
+  Vision models receive the original image history on the first attempt. After a size refusal,
+  OpenCodeX can retry with text notes in place of user or tool-result images that precede a
+  nonempty assistant `final_answer`. Pending images stay in the vision request. If no images
+  qualify, OpenCodeX skips this retry. Text-only routes use notes for eligible images from
+  the first attempt.
 - Converts internal messages to OpenAI roles; maps tools to `{type:"function", function:{…}}` and
   `tool_choice` (`auto`/`none`/`required` or a named function).
 - **Tool-result images** ride in a follow-up user vision message (`image_url` parts) released once
@@ -505,8 +513,11 @@ endpoint. The `tokenlab` provider uses the same endpoint-bound pin for `claude-*
 TokenLab declares for Chat and Messages only, on `https://api.tokenlab.sh/v1/messages`.
 Command Code supports forwarding `prompt_cache_key`; this is separate
 from the OAuth adapter's session header and does not guarantee a provider cache hit.
-The OAuth `command-code` preset streams `/v1/generate` as NDJSON. MiMo tool-call
-markup echoed by the gateway as text is removed when it duplicates a real call. Markup
+The OAuth `command-code` preset streams `/v1/generate` as NDJSON. If the stream ends
+before a finish event or reports a connection failure, the proxy reports an error. Clients
+can distinguish a partial answer from a completed turn and must respect any retry veto.
+
+MiMo tool-call markup echoed by the gateway as text is removed when it duplicates a real call. Markup
 after ordinary prose, including a marker split across later deltas of the same text block,
 is held and removed only if a native call carries the same content. Otherwise it is
 released as text and never restored as a call. It waits only while a native call it could
@@ -669,10 +680,13 @@ Use `liveModels: false` for a static catalog; Settings can switch between the tw
   upstream 400; message-only terminal paths infer 403 (permission class). The restriction itself
   is Google's — the proxy does not route around it.
 - System prompt → `systemInstruction`; messages → `contents[]` (assistant → `model`); tools →
-  `functionDeclarations`. Data-URL images → `inline_data`. WAV and MP3 audio → `inline_data`
-  (`audio/wav`, `audio/mp3`), except for Claude models on Antigravity, which keep the text marker. A
-  tool result flagged as an error is sent as `functionResponse.response.error`, Google's documented key
-  for a failed call; other results use `response.result`.
+  `functionDeclarations`. Data-URL images → `inline_data`. WAV and MP3 audio in user messages →
+  `inline_data` (`audio/wav`, `audio/mp3`), except for Claude models on Antigravity, where it is
+  refused. Audio in a tool result is refused. A Chat Completions request carries user audio here only
+  with a directly selected model: a routing policy, or a combo without `capabilityPolicy: "union"`,
+  refuses it first, and a union combo skips its Google targets for any audio request. A tool result
+  flagged as an error is sent as `functionResponse.response.error`, Google's documented key for a failed call; other results use
+  `response.result`.
 - Vertex project endpoints use `aiplatform.googleapis.com` for `global`,
   `aiplatform.us.rep.googleapis.com` and `aiplatform.eu.rep.googleapis.com` for the `us` and `eu`
   multi-regions, and `<location>-aiplatform.googleapis.com` for a region such as `us-central1`.
@@ -1074,9 +1088,11 @@ compatibility pair: `agent.v1.AgentService/RunSSE` for server output and
 - A unified diff sent to `apply_patch` is converted to a Codex patch when its file lines have the Git
   form `--- a/name` and `+++ b/name`, with `/dev/null` for an added or deleted file. A date after such
   a name, as `diff -u` writes it, is ignored, and file mode changes in such a diff are left out.
-  - A diff with only plain file names, such as `--- old.txt` and `+++ new.txt`, is not converted. Do
-    not mix both forms in one diff: the changes to a file with plain names are then left out or read as
-    an edit of the file before it.
+  - Cursor leaves the entire diff unchanged if a file name appears on the wrong side or the file
+    lines disagree with `diff --git`, a rename, or a new or deleted file mode. Codex can then reject
+    the patch before changing any files.
+  - Use Git prefixes throughout. Plain names such as `--- old.txt` and `+++ new.txt` prevent conversion.
+    A deletion can use `--- old.txt` if `diff --git a/old.txt b/old.txt` confirms the name.
   - One file that is binary, copied, or renamed without text changes keeps the whole diff from being
     converted.
   - A diff of several files without `diff --git` lines is usually still split correctly when the line

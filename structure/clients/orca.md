@@ -2,7 +2,10 @@
 
 `gui/src/pages/integrations/OrcaRoute.tsx` shows a shared Codex route when the local
 launcher is unavailable. Otherwise the card and tab expose the same next-launch switch.
-Switching modes leaves a running process alone.
+Switching modes leaves a running process alone. A missing endpoint (404) also
+keeps the shared route. Other failed or malformed reads hide the controls and
+offer a read-only retry. After a save, both views use the same resource to read
+the current preference so a delayed reply cannot overwrite a newer setting.
 
 The management handler is
 `src/server/management/orca-routes.ts`. GET and PUT `/api/orca/route` read and save the
@@ -27,6 +30,9 @@ launch. Foreign directories and extra commands are refused. Listing the
 route or changing the preference never builds or launches the helper. Compiled
 standalone builds, which have no source entry point, retain the shared route.
 
+Both detection and launch use `src/clients/orca/route.ts` to find the native
+executable in the fixed per-user npm prefix. The nested platform package takes
+precedence over its sibling installation. A missing executable disables launch.
 The helper delegates to the native npm Codex executable, drops its private PATH entry
 and adds per-process endpoint overrides only for an Orca stdio initialization.
 The short-lived `orca` client alone receives the display projection in
@@ -34,6 +40,7 @@ The short-lived `orca` client alone receives the display projection in
 type and value. Concurrent reads share an in-flight quota lookup in the
 launching proxy's home and require the same loopback port. `orca_desktop` chat, unrelated
 clients, RPC errors, unrecognized limits and oversize lines stay byte-transparent.
-The projection uses only fresh, capacity-weighted routable windows. It rounds
-down to the integer shown in the dashboard, preserves credit and plan metadata
-and omits a shared reset timestamp.
+The projection uses only fresh, capacity-weighted routable windows. Orca reads
+`usedPercent` even when another surface shows remaining capacity. The projection
+rounds usage down below 99.5% and reports 100% used at or above that cutoff.
+It preserves credit and plan metadata and omits a shared reset timestamp.

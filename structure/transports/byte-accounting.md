@@ -368,7 +368,7 @@ and processing failure. Buffered bridging keeps ciphertext charged through outpu
 releases all source leases on success or failure. Output retention remains independently charged.
 tests/responses/compaction-event-ownership.test.ts covers those transitions and unrelated owners.
 
-Translated media admission follows the [final-adapter input contract](../adapters/registry.md#untranslated-input-media). Supported inline WAV/MP3 audio is admitted on the Chat wire, and in user content on the Codex (App Server) wire, and charged by decoded payload size at the conservative 256-bytes-per-token proxy; remote or unsupported media and wires without a lossless carrier are refused. Native raw passthrough remains separate.
+Translated media admission follows the [final-adapter input contract](../adapters/registry.md#untranslated-input-media). Supported inline WAV/MP3 audio is admitted on the Chat wire, and in user content on the Codex (App Server) and Google wires (not Claude on Antigravity), and charged by decoded payload size at the conservative 256-bytes-per-token proxy; remote or unsupported media and wires without a lossless carrier are refused. Native raw passthrough remains separate.
 Canonical Responses identity sanitation and narrowly scoped pre-output combo recovery follow [request-local target compatibility](../runtime.md#request-local-target-compatibility); other adapter contracts remain unchanged.
 
 Hosted Responses image display uses the allocation-free JSON byte counter to admit retained
@@ -497,7 +497,8 @@ Native steering generation overrides, explicit public-API eligibility and the co
 
 ## Durable spill admission
 
-The response snapshot writer encodes selected entries as UTF-8 buffers and joins them with the version-2 JSON envelope; hashing, disk comparison, and atomic write use those bytes directly so a wide character in one entry never forces a snapshot-sized UTF-16 string during a flush, while entry and total budgets still count serialized entry bytes in the same order.
+The response snapshot writer reserves space for spill stubs and tombstones first. It writes UTF-8 entries backwards into a shared buffer so newest-first admission preserves map order in the version-2 JSON payload and the persisted ID list. Exact serialized entry bytes determine both caps, excluding the envelope and separators. Hashing, disk comparison and atomic writes use only the completed payload slice.
+The initial allocation ignores resident size estimates above either cap. Those residents still qualify if their measured bytes fit. When space runs short, the writer doubles the buffer or grows it to fit the next entry, whichever is larger, up to the total budget plus framing. A small underestimate no longer reserves the entire budget. Repeated growth can copy the initialized suffix several times, with both buffers live during each copy. Stale estimates within the caps can still leave unused space.
 
 `src/responses/state/spill-codec.ts` encodes compressible 128 KiB–16 MiB spill payloads
 in self-contained JSON envelopes `{ "ocxSpillCodec": "zstd/1", "decodedBytes", "data" }`

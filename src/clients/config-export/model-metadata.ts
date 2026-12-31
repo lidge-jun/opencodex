@@ -17,9 +17,13 @@ export function authoritativeContextWindow(contextWindow: number | undefined): n
   return undefined;
 }
 
-/** Known model output limit, with a schema-required fallback, clamped to context. */
+/** A provider default can raise the required fallback only where it leaves half the window for input. */
 export function outputBudgetFor(context: number, model: OpencodeCatalogModel): number {
-  return knownOutputBudget(context, model) ?? Math.min(SCHEMA_REQUIRED_OUTPUT_BUDGET, context);
+  const known = knownOutputBudget(context, model);
+  if (known !== undefined) return known;
+  const requestDefault = authoritativeContextWindow(model.defaultMaxTokens) ?? 0;
+  const fallback = Math.max(SCHEMA_REQUIRED_OUTPUT_BUDGET, Math.min(requestDefault, Math.floor(context / 2)));
+  return Math.min(fallback, context);
 }
 
 /** Known model output limit without the schema stand-in, clamped to context. */

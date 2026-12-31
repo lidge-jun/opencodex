@@ -12,7 +12,7 @@ import { hasVisibleAssistantText, scanEventsForWebSearch } from "./loop";
 import { guardEmptyCompletionEventStream } from "../server/responses/empty-completion-guard";
 import { jsonUtf8Bytes } from "../lib/json-byte-size";
 import { iterationContent, liveTypes } from "../lib/sidecar-tool-loop";
-import { createSearchCalls, forcedAnswerNudge, forcedAnswerRetryNudge } from "../lib/sidecar-search";
+import { createSearchCalls, forcedAnswerNudge, forcedAnswerRetryNudge, searchRoundMessages } from "../lib/sidecar-search";
 
 export function runTurnWebSearchIterationLimit(maxSearches: number): number {
   return maxSearches + 3;
@@ -111,6 +111,7 @@ async function* collectIteration(source: AsyncIterable<AdapterEvent>, deps: RunT
     terminal: AdapterEvent;
     split: ReturnType<typeof scanEventsForWebSearch>;
     replayEvents: AdapterEvent[];
+    streamedCount: number;
   } | undefined> {
   const { abortSignal, plan } = deps;
   const events: AdapterEvent[] = [];
@@ -154,7 +155,7 @@ async function* collectIteration(source: AsyncIterable<AdapterEvent>, deps: RunT
   const split = scanEventsForWebSearch(events);
   const terminal = terminals[0];
   const replayEvents = split.passthrough.slice(streamedCount);
-  return { split, terminal, replayEvents };
+  return { split, terminal, replayEvents, streamedCount };
 }
 
 function needsForcedRecovery(split: ReturnType<typeof scanEventsForWebSearch>, parsed: OcxParsedRequest, retries: number) {
@@ -256,10 +257,11 @@ export async function* runTurnWebSearchLoop(
       for (const event of replayEvents) {
         if (event.type === "text_delta" && event.anthropicThinkingSignature) yield event;
       }
-      const content = iterationContent(split.passthrough, "runTurn");
-      for (const [callIndex, call] of split.calls.entries()) {
+      const content = iterationContent(split.passthrough, "runTurn", collected.streamedCount);
+      for (const message of searchRoundMessages(content, split.calls)) appendMessage(message);
+      for (const call of split.calls) {
         if (abortSignal?.aborted) { yield abortEvent(); return; }
-        yield* search.runSearchCall(call, callIndex === 0 ? content : []);
+        yield* search.runSearchCall(call);
       }
       if (abortSignal?.aborted) {
         yield abortEvent();

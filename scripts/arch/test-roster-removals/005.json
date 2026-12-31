@@ -41,6 +41,7 @@
     {"name":"toSyncResponse > maps skipped","reason":"deleted unreachable dead module src/server/management/sync-response.ts (0 production callers)"},
     {"name":"trusted route keeps scratch until stderr-failed child closes, then cleans it","reason":"deleted unreachable dead src/lab/fabric/* and src/lib/fabric-task-* modules (0 production callers)"},
     {"name":"versioned compatibility manifests > every bundled manifest is schema-valid and uniquely identified","reason":"deleted unreachable dead modules src/compatibility/{index,openai-responses,opengateway-responses}.ts (0 production callers)"},
-    {"name":"versioned compatibility manifests > every manifest is pinned to the route its subject names","reason":"deleted unreachable dead modules src/compatibility/{index,openai-responses,opengateway-responses}.ts (0 production callers)"}
+    {"name":"versioned compatibility manifests > every manifest is pinned to the route its subject names","reason":"deleted unreachable dead modules src/compatibility/{index,openai-responses,opengateway-responses}.ts (0 production callers)"},
+    {"name":"Command Code provider > emits a fallback done when the stream ends without a finish event","reason":"renamed: a stream without a finish event was cut off and now ends in an error, checked for text, an empty body and tool calls","replacedBy":"Command Code reports a stream that ends after %s without a finish event as truncated"}
   ]
 }

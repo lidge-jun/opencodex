@@ -191,12 +191,15 @@ test("raw decision windows retain invalid reset evidence instead of display norm
   expect(Number.isNaN(rows[0]?.resetAt)).toBe(true);
 });
 
-for (const [tier, plan] of [["default_claude_ultra", "ultra"], ["claude_ultra", "ultra"],
+for (const [tier, plan, organizationType] of [
+  ["default_claude_ai", "pro", "claude_pro"], ["default_claude_ai", "team", "claude_team"],
+  ["default_claude_ai", undefined], ["default_claude_max_5x", "max_5x", "claude_max"],
+  ["default_claude_ultra", "ultra"], ["claude_ultra", "ultra"],
   ["Ultra", "ultra"], ["claude_max_20x", "max_20x"], ["default_claude_max_20x", "max_20x"],
-  ["default_claude_max_5x", "max_5x"], ["default_claude_future_tier", "default_claude_future_tier"]]) {
+  ["default_claude_future_tier", "default_claude_future_tier", "claude_pro"]]) {
   test(`profile accepts display tier ${tier} without assigning entitlements`, async () => {
     globalThis.fetch = (async () => Response.json({ account: { uuid: "synthetic-account" },
-      organization: { rate_limit_tier: tier } })) as typeof fetch;
+      organization: { rate_limit_tier: tier, organization_type: organizationType } })) as typeof fetch;
     expect((await resolveAnthropicAccountIdentity("synthetic-profile-bearer"))?.plan).toBe(plan);
   });
 }

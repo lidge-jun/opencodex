@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { handleAdvisorRoutes, parseAdvisorSettingsPatch } from "../../src/server/management/advisor-routes";
+import { handleAdvisorRoutes } from "../../src/server/management/advisor-routes";
+import { parseAdvisorSettingsPatch } from "../../src/server/management/advisor-settings-patch";
 import { handleCompanionRoutes } from "../../src/server/management/companion-routes";
 import type { ManagementApiDeps, ManagementContext } from "../../src/server/management/context";
 import type { OcxConfig } from "../../src/types";
 import { advisorActivityStore } from "../../src/advisor/activity";
-
 /**
  * One complete `ManagementContext` for the route tests. Direct dispatch means the untrusted
  * admin-token case (`trustedLoopbackIngress: false`, no GUI session), and the two required

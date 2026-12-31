@@ -107,7 +107,7 @@ export const ACCESS_REMOTE_CAPABILITIES: readonly Capability[] = [
     details: ["Resolves a unique ID/name from the pinned management roster and sends only id/name. Duplicate-ID ambiguity is refused; no plaintext, scope clear, rotation or deletion is involved.",
       "Name follows existing trimmed nonempty64-unit/control-character rules. Resolution is not revision CAS; API-key root alias shares the operation."] },
   { command: ["access", "audio", "transcribe"],
-    usage: "ocx access audio transcribe <file> --model <gpt-4o-transcribe|gpt-4o-mini-transcribe|whisper-1> --api-key-stdin [--json]",
+    usage: "ocx access audio transcribe <file> --model <gpt-4o-transcribe|gpt-4o-mini-transcribe|whisper-1|gpt-transcribe|gemini-transcribe-1> --api-key-stdin [--json]",
     summary: "Transcribe an explicitly chosen bounded audio file with a supplied data key.", routes: [],
     flags: [{ name: "--model", value: "string", summary: "Required supported transcription model; no silent model fallback.", required: true },
       { name: "--api-key-stdin", value: "boolean", summary: "Required bounded explicit data key on piped stdin; no management/enrolled-key substitution.", required: true },

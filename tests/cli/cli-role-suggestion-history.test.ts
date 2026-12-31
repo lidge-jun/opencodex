@@ -208,7 +208,7 @@ describe("CLI role suggestions preserve bounded whole-batch history", () => {
 
   test.each([false, true])("a real role refusal reports and preserves the restorable prefix (json=%s)", async json => {
     const proposals = seed(3);
-    writeFileSync(mirrorPath, '{\n // keep this comment\n "[codex]": {"agents": {}}\n}\n');
+    writeFileSync(mirrorPath, '{\n // keep this comment\n "[codex]": {"agents": []}\n}\n');
     const transport = runtime(proposals, { before: role => { if (role === "role-1") unlinkSync(rolePath(role)); } });
     const result = await invoke(transport.deps, json);
     expect(result.exit).toBe(4);
@@ -221,12 +221,12 @@ describe("CLI role suggestions preserve bounded whole-batch history", () => {
     if (json) {
       expect(result.receipt).toMatchObject({ complete: false, batch: changes[0]!.batch,
         applied: [{ role: "role-0", model: "a/after", effort: "low" }], unconfirmedRole: "role-1",
-        unattemptedRoles: ["role-2"], omoJsoncNotWritten: [{ role: "role-0", status: "skipped_comments" }] });
+        unattemptedRoles: ["role-2"], omoJsoncNotWritten: [{ role: "role-0", status: "invalid" }] });
     } else {
       expect(result.stdout).toContain("Confirmed writes: role-0.");
       expect(result.stdout).toContain("Write not confirmed for role-1; it may have been saved. Not attempted: role-2.");
       expect(result.stdout).toContain(`Recorded history batch: ${changes[0]!.batch}`);
-      expect(result.stdout).toContain("role-0: omo.jsonc not written (skipped_comments)");
+      expect(result.stdout).toContain("role-0: omo.jsonc not written (invalid)");
     }
     await restoreBatch(changes);
     expect(roleText("role-0")).toBe(original);
