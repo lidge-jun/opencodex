@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { useT, type TKey } from "../i18n/shared";
+import { useT, type TKey } from "../i18n/translation-context";
 import type { FirstPartyPreview } from "./claude-first-party-preview";
 
 const CHANGE_KEYS: Record<FirstPartyPreview["changes"][number]["change"], TKey> = {

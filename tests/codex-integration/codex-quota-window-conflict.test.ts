@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { detectWeeklyWindowConflicts } from "../../src/codex/quota-window-conflict";
 import type { QuotaHistorySample } from "../../src/codex/quota-history";
-import { DICTS, LOCALES } from "../../gui/src/i18n/shared";
+import { DICTS, LOCALES } from "../../gui/src/i18n/translation-context";
 
 const H = 3_600_000;
 const D = 24 * H;

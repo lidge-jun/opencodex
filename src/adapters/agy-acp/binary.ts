@@ -110,7 +110,7 @@ export type AgyVersionProbe =
   | { ok: false; reason: "too_old"; version: string }
   | { ok: false; reason: "unreadable" };
 
-export type RunVersion = (binary: string) => Promise<string | undefined>;
+type RunVersion = (binary: string) => Promise<string | undefined>;
 
 const WINDOWS_EXECUTABLE = /\.(?:com|exe|bat|cmd)$/i;
 

@@ -13,10 +13,6 @@ export function recordDesktopRequest(): void {
   state.requestCount++;
 }
 
-export function recordDesktopError(): void {
-  state.errorCount++;
-}
-
 export function getDesktopHealth(): { lastRequestAt: string | null; requestCount: number; errorCount: number } {
   return {
     lastRequestAt: state.lastRequestAt !== null ? new Date(state.lastRequestAt).toISOString() : null,

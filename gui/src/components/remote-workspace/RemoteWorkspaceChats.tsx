@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type DragEvent, type ReactNode } from "react";
 import { IconArrowDown, IconChevron, IconGrip, IconX } from "../../icons";
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 import { Notice } from "../../ui";
 import { EVENT_TKEY, PROFILE_LABEL, STATUS_TKEY, type RemoteDevice, type RemoteSession } from "./types";
 import { MAX_PANES, minLayoutWidth, openPane, paneIds, parseLayout, reconcileLayout, removePane, resizeSplit, splitPane, type PaneLayout, type SplitEdge } from "./split-layout";

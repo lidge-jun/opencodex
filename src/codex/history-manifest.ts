@@ -24,7 +24,7 @@ export interface CodexHistoryBackupManifest {
   entries: Record<string, CodexHistoryBackupEntry>;
 }
 
-export type CodexHistoryManifestValidation =
+type CodexHistoryManifestValidation =
   | { readonly ok: true; readonly manifest: CodexHistoryBackupManifest }
   | { readonly ok: false; readonly reason: "foreign-database" }
   | {
@@ -68,7 +68,7 @@ function legacyCodexHistoryPathIdentity(path: string): string {
  * Windows paths are case-insensitive for this contract; other platforms keep
  * the resolved path's case.
  */
-export function codexHistoryStateDbIdentity(path: string): string {
+function codexHistoryStateDbIdentity(path: string): string {
   return codexHistoryPathIdentity(path);
 }
 

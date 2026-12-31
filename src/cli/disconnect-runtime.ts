@@ -23,7 +23,7 @@ function isHandledRestartOwner(value: string | undefined): value is RestartOwner
  * (src/lib/local-management-attestation.ts createLocalAttestationSecret), so a new process at a
  * reused pid has a different one.
  */
-export interface RuntimeGeneration {
+interface RuntimeGeneration {
   pid: number;
   port: number;
   hostname?: string;
@@ -37,7 +37,7 @@ type DisconnectClientState =
   | { kind: "connected" }
   | { kind: "invalid" | "mismatched"; reason: string };
 
-export interface DisconnectRuntimeDeps {
+interface DisconnectRuntimeDeps {
   /** Liveness that separates a confirmed absence from a probe that could not decide. */
   observe: () => Promise<
     | { kind: "live"; live: { pid: number | null; port: number; role?: string } }

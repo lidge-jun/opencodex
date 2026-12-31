@@ -1,7 +1,7 @@
 import { useCallback } from "react";
 import { StatusPill } from "../components/shared/StatusPill";
 import { useDataSurface } from "../data-surface";
-import { useT, type TKey } from "../i18n/shared";
+import { useT, type TKey } from "../i18n/translation-context";
 import { loadConnections, type ConnectionObserved, type ConnectionView } from "./integrations/connections-api";
 
 const OBSERVED_KEYS: Record<ConnectionObserved, TKey> = {

@@ -28,7 +28,7 @@ import {
   isAnthropicAccountPoolEnabled,
   resolveAnthropicAccountForSession,
 } from "../../src/oauth/anthropic-routing";
-import { clearPoolRotationState } from "../../src/codex/pool-rotation";
+import { clearPoolRotationState } from "../../src/oauth/pool-kernel";
 import { getAccountSet, saveCredential, setActiveAccount } from "../../src/oauth/store";
 import { clearAccountQuotaCache, setCachedProviderAccountQuotaForTests } from "../../src/providers/quota";
 import type { OcxConfig } from "../../src/types";

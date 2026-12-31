@@ -73,7 +73,7 @@ const MAX_PENDING_REQUESTS = 32;
 const MAX_MODEL_LIST_PAGES = 4;
 const MAX_STDERR_BYTES = 64 * 1024;
 
-export interface CodexAppServerClientOptions {
+interface CodexAppServerClientOptions {
   binary: string;
   profile: Pick<CodexAppServerProfile, "name" | "codexHome">;
   provider?: Pick<OcxProviderConfig, "proxy" | "noProxy">;
@@ -85,7 +85,7 @@ export interface CodexAppServerClientOptions {
   reap?: (child: CodexAppServerChild) => Promise<void>;
 }
 
-export type RpcNotificationHandler = (method: string, params: unknown) => void;
+type RpcNotificationHandler = (method: string, params: unknown) => void;
 
 interface PendingRequest {
   readonly resolve: (value: unknown) => void;

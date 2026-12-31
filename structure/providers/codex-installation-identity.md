@@ -55,7 +55,7 @@ and `x-codex-exclude-stream-fields`, to the canonical destination only. These re
 backend from echoing the tool catalog and per-item usage attribution, and from sending delta sequence
 numbers or preliminary reasoning ciphertext. No canonical-path consumer reads those fields; sequence
 numbers are validated only when present. Destinations OpenCodex does not operate never receive the
-headers (`tests/codex-integration/codex-metadata-integrity.test.ts`).
+headers (tests/codex-integration/codex-metadata-integrity.test.ts).
 For an object with a nonblank string `installation_id`, including one already matching the selected
 identity, turn-metadata JSON is canonicalized and escapes every code unit outside
 printable ASCII: `JSON.stringify` escapes U+0000–U+001F (with short forms such as `\n` and
@@ -81,7 +81,7 @@ apply the same identity to HTTP headers and a cloned client-metadata map. The se
 `src/server/responses/codex-ws-request.ts`; WebSocket preparation preserves these existence gates.
 The inbound `buildResponsesWsData` contract in `src/server/ws-bridge.ts` keeps the observational usage client separate from the admitted replay principal. `src/server/index/serve-options.ts` passes both; client classification never grants replay authority.
 For an unidentified loopback WebSocket, the upgrade also mints a separate opaque replay scope bound to its own thread. `src/server/index/websocket-handler.ts` retains it only for that socket and releases it before cancelling on close. It grants no credential, history or notes authority; keyed callers retain the durable principal path. The [Responses replay contract](../transports/responses.md) defines its memory-only retention and refusal boundaries.
-An inbound `response.cancel` aborts the active turn locally and invalidates its frame ownership; an idle cancellation is a no-op. Later turns retain the socket and acquire their own cancellation state. `tests/responses/ws-capacity-reclamation.test.ts` exercises cancellation during an upstream stream.
+An inbound `response.cancel` aborts the active turn locally and invalidates its frame ownership; an idle cancellation is a no-op. Later turns retain the socket and acquire their own cancellation state. tests/responses/ws-capacity-reclamation.test.ts exercises cancellation during an upstream stream.
 Cancellation before the first accepted response frame also prevents a later write on that socket from settling the cancelled turn's [quota attribution](../dashboard-and-usage.md#upstream-key-account-attribution).
 `src/server/responses/codex-ws-pool.ts` includes immutable outgoing headers and account in its reuse
 identity. `src/server/ws-bridge.ts` isolates explicit Pool header overrides as well.
@@ -96,7 +96,7 @@ The same restoration runs on every later physical send of one turn: the 401 refr
 `refreshPoolForwardAuth`/`refreshNativeMainForwardAuth` and the alternate-account rebuild in
 `src/server/responses/core-codex-account.ts` reapply the permit after their credential
 materialization, so a rebuilt header set cannot silently drop the caller fingerprint or derive
-the wrong account's installation identity. `tests/responses/pool-retry-client-metadata.test.ts`
+the wrong account's installation identity. tests/responses/pool-retry-client-metadata.test.ts
 pins both physical sends for quota failover and 401 replay.
 Native compact in `src/server/responses/compact.ts` projects the body per physical send, so a quota
 failover uses the newly selected account ID. Alternate construction reports identity failures as
@@ -144,17 +144,17 @@ failure as helper unavailability, allowing an independent native Messages route 
 Caller-forward Messages applies [Auto at Standard](../transports/responses.md#routed-service-tier-capability)
 to a copy of the request body. The caller's authentication and identity headers remain unchanged.
 `src/codex/affinity-debug.ts` reports only process-local keyed equality tags, never raw identities.
-The regression contracts are in `tests/codex-integration/codex-installation-id.test.ts`,
-`tests/codex-integration/codex-installation-wire.test.ts`,
-`tests/codex-integration/codex-installation-acl.test.ts` and
-`tests/responses/codex-installation-failover.test.ts`; auxiliary wire coverage is in
-`tests/codex-integration/codex-installation-sidecars.test.ts`. Native Messages fallback is covered by
-`tests/claude-integration/claude-installation-helper.test.ts`.
+The regression contracts are in tests/codex-integration/codex-installation-id.test.ts,
+tests/codex-integration/codex-installation-wire.test.ts,
+tests/codex-integration/codex-installation-acl.test.ts and
+tests/responses/codex-installation-failover.test.ts; auxiliary wire coverage is in
+tests/codex-integration/codex-installation-sidecars.test.ts. Native Messages fallback is covered by
+tests/claude-integration/claude-installation-helper.test.ts.
 Authenticated live and frame contracts are covered by
-`tests/codex-integration/codex-installation-live-http.test.ts` and
-`tests/codex-integration/codex-installation-live-ws.test.ts`; compact empty-header and turn-size
-contracts are covered by `tests/responses/codex-installation-compact-empty.test.ts` and
-`tests/responses/codex-installation-turn-limit.test.ts`.
+tests/codex-integration/codex-installation-live-http.test.ts and
+tests/codex-integration/codex-installation-live-ws.test.ts; compact empty-header and turn-size
+contracts are covered by tests/responses/codex-installation-compact-empty.test.ts and
+tests/responses/codex-installation-turn-limit.test.ts.
 
 The Claude bridge carries its private pool identity through Codex selection; see [Claude affinity](../data-planes/inbound-compat.md#claude-affinity-at-final-go-dispatch).
 

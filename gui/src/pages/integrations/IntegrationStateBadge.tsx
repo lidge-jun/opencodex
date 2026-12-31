@@ -1,5 +1,5 @@
 import { StatusPill, type StatusPillTone } from "../../components/shared/StatusPill";
-import { useT, type TKey } from "../../i18n/shared";
+import { useT, type TKey } from "../../i18n/translation-context";
 import type { UnifiedIntegrationState } from "../../../../src/integrations/unified-state";
 import type { IntegrationState } from "./integration-api";
 

@@ -7,12 +7,12 @@ const MAX_DISPATCHER_BYTES = 64 * 1024;
 const MAX_DISPATCHER_DEPTH = 4;
 
 /** Thrown by the default reader when a dispatcher is larger than the inspection bound. */
-export class DispatcherTooLargeError extends Error {}
+class DispatcherTooLargeError extends Error {}
 
 /** Returns a dispatcher's full text; throws when it cannot be read completely. */
 export type ReadDispatcherFn = (path: string) => string;
 
-export type BatchDispatcherVerdict =
+type BatchDispatcherVerdict =
   | { preservesEmptyArguments: true }
   | { preservesEmptyArguments: false; reason: "powershell_hop" | "unreadable" | "incomplete" | "indirect_launch" };
 

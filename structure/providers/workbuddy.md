@@ -66,14 +66,14 @@ optional expiry; the existing refresh and stale-state controls apply to it.
 
 ## Verification
 
-`tests/oauth/workbuddy-login.test.ts` covers login, identity, cancellation, refresh, response
-bounds and store normalization. `tests/adapters/workbuddy-adapter.test.ts` covers destination
+tests/oauth/workbuddy-login.test.ts covers login, identity, cancellation, refresh, response
+bounds and store normalization. tests/adapters/workbuddy-adapter.test.ts covers destination
 pinning, account headers, tool schemas/names, streaming and turn continuity.
-`tests/providers/workbuddy-provider.test.ts` exercises catalog account isolation,
+tests/providers/workbuddy-provider.test.ts exercises catalog account isolation,
 buffered and streamed Responses requests, and persisted one-shot 401 renewal with synthetic
-accounts. `tests/providers/workbuddy-quota.test.ts` covers balance parsing, expiry, failures,
+accounts. tests/providers/workbuddy-quota.test.ts covers balance parsing, expiry, failures,
 account isolation, refresh and the display-only routing boundary.
-`gui/tests/workbuddy-credits.test.tsx` covers the account/provider panels and malformed payloads.
+gui/tests/workbuddy-credits.test.tsx covers the account/provider panels and malformed payloads.
 These fixtures do not establish live account entitlement or vendor channel acceptance.
 
 Protocol reference: [Magpie WorkBuddy plugin](https://github.com/magpie-community/plugins/tree/e7f65641df820dfd715c0d2241f99f2092e4efb1/packages/workbuddy).

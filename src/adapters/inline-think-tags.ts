@@ -24,7 +24,7 @@ function surrogateSafeCut(text: string, cut: number): number {
   return atCut >= 0xd800 && atCut <= 0xdbff ? cut - 1 : cut;
 }
 
-export interface InlineThinkTagOptions {
+interface InlineThinkTagOptions {
   /** Keep scanning for further think blocks after the first one closes. */
   interleaved?: boolean;
 }
@@ -198,7 +198,7 @@ export class InlineThinkTagParser {
 }
 
 /** Visible-content splitter the openai-chat adapter holds for the life of one response. */
-export interface InlineThinkContentSplitter {
+interface InlineThinkContentSplitter {
   feed(text: string): AdapterEvent[];
   flush(): AdapterEvent[];
   dispose(): void;

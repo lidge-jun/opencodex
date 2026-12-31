@@ -116,8 +116,8 @@ export interface CatalogDiscovery {
   proposed?: ResolvedCodexRuntime;
 }
 
-export const PERSIST_FILE = "codex-runtime.json";
-export const CLAMP_PERSIST_FILE = "codex-runtime-clamp.json";
+const PERSIST_FILE = "codex-runtime.json";
+const CLAMP_PERSIST_FILE = "codex-runtime-clamp.json";
 export const PATH_MISSING_REASON = "path does not exist";
 /** Probe rejection when the selected command cannot even be spawned. */
 export const CODEX_PROGRAM_NOT_FOUND_REASON = "program not found (ENOENT)";

@@ -76,7 +76,7 @@ export function splitChatContentEvents(content: unknown, provider: OcxProviderCo
   }
 }
 
-export interface ReasoningDetailSegment {
+interface ReasoningDetailSegment {
   key: string;
   text: string;
 }

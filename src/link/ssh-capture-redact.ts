@@ -17,7 +17,7 @@
  * other line counts, as it would at LogLevel=ERROR.
  */
 
-export type SshLineLevel = "debug" | "verbose" | "error";
+type SshLineLevel = "debug" | "verbose" | "error";
 
 export interface SanitizedSshLine {
   /** Fixed rule id, or "unrecognized". */

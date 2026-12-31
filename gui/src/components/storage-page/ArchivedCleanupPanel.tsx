@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Locale, TFn } from "../../i18n/shared";
+import type { Locale, TFn } from "../../i18n/translation-context";
 import { formatBytes } from "../../format-bytes";
 import {
   CLEANUP_PRESETS,

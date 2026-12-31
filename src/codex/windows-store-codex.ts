@@ -14,7 +14,7 @@ const WINDOWS_STORE_CODEX_MAX_STDOUT_BYTES = 32 * 1024;
 const WINDOWS_DRIVE_PATH = /^[A-Za-z]:\\/;
 const WINDOWS_STORE_FULL_NAME = /^OpenAI\.Codex_[A-Za-z0-9._-]+_2p2nqsd0c76g0$/;
 
-export interface WindowsStoreCodexDiscoveryDeps {
+interface WindowsStoreCodexDiscoveryDeps {
   platform?: NodeJS.Platform;
   signal?: AbortSignal;
   discoverWindowsStoreCodex?: () => string | null;
@@ -36,7 +36,7 @@ function hasMockedDiscoverySeams(deps: WindowsStoreCodexDiscoveryDeps): boolean 
   );
 }
 
-export type WindowsStoreCodexExecAsync = (
+type WindowsStoreCodexExecAsync = (
   file: string,
   args: string[],
   options: {

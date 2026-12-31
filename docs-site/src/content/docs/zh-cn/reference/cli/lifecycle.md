@@ -291,6 +291,8 @@ ocx service uninstall
 
 Unix 自动修复只刷新私有 wrapper，绝不重写包管理器启动器，也不迁移旧的就地 shim。Windows 上，完成的外部更新覆盖 shim 后，下一个普通 `ocx` 命令会备份稳定的新启动器并恢复 shim。仍在变化的启动器保持不动，稍后重试。`ocx status`、`ocx doctor`、`ocx codex-shim status`、`ocx system codex-cli-update check` 及其保留命名空间中的无效调用都不触发这项修复。修复失败只发出警告，不改变请求命令的退出状态；手动修复：`ocx codex-shim install`。将 `codexShimAutoRestore` 设为 `false`，或为进程设置 `OPENCODEX_CODEX_SHIM_AUTO_RESTORE=0`，即可关闭自动修复。
 
+如果 Windows 批处理文件在 `call codex.cmd` 后停止执行，请在另一个命令提示符中运行 `ocx codex-shim install`。该命令会替换有问题的修订版 1 包装脚本，并保留已保存的启动器。自动修复会等到在该脚本之外运行命令时再执行。
+
 | 子命令 | 操作 |
 | --- | --- |
 | `install` | 安装 shim（或在过期时修复）。 |

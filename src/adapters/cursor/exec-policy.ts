@@ -1,10 +1,10 @@
 import type { OcxProviderConfig } from "../../types";
 import type { CursorClientMessage } from "./types";
 
-export type CursorNativeExecMode = "off" | "codex-sandbox" | "on";
+type CursorNativeExecMode = "off" | "codex-sandbox" | "on";
 
 /** Codex permissions template marker, e.g. "`sandbox_mode` is `danger-full-access`". */
-export const CURSOR_SANDBOX_FULL_ACCESS_RE = /sandbox_mode[^\n]{0,80}danger-full-access/i;
+const CURSOR_SANDBOX_FULL_ACCESS_RE = /sandbox_mode[^\n]{0,80}danger-full-access/i;
 
 /**
  * Config-owner-selected policy; explicit mode wins, legacy boolean maps to "on". `nativeLocalExec:
@@ -41,25 +41,7 @@ export function effectiveCursorNativeExecAllow(provider: OcxProviderConfig, requ
   return mode === "on";
 }
 
-export const CURSOR_EXEC_CASES_DENIED = [
-  "readArgs",
-  "lsArgs",
-  "grepArgs",
-  "writeArgs",
-  "deleteArgs",
-  "shellArgs",
-  "shellStreamArgs",
-  "diagnosticsArgs",
-  "mcpArgs",
-  "fetchArgs",
-  "recordScreenArgs",
-  "computerUseArgs",
-  "unknownExecCase",
-] as const;
-
-export type CursorDeniedExecCase = (typeof CURSOR_EXEC_CASES_DENIED)[number];
-
-export function cursorExecDeniedMessage(execCase: string): string {
+function cursorExecDeniedMessage(execCase: string): string {
   return [
     `Cursor legacy mock transport cannot execute ${execCase}.`,
     "Production Cursor requests use the live protobuf native exec bridge.",

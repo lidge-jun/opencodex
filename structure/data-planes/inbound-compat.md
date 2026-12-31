@@ -5,7 +5,7 @@ Native Chat/Messages and Claude passthrough use the
 local JSON inactivity is independent of header arrival and total generation; public JSON defaults
 retain their previous allowance. No disabled header clock detaches client cancellation. Gemini `/v1beta` uses the shared dispatcher with an [optional source-preserving Antigravity leg](gemini-native.md).
 
-Thinking enablement is separate from strength: `src/responses/schema.ts` accepts the OCX `reasoning.enabled` boolean and `src/responses/parser.ts` retains it as `options.thinkingEnabled`, independently of `options.reasoning`. Chat `thinking.type` and Anthropic `thinking.type` preserve this choice through their inbound translators; the existing Anthropic disabled-effort sentinel remains for legacy destinations. `src/clients/reasoning-controls.ts` decodes effort-only client aliases for declared toggle-only models before strength caps run. Route fallback restores the original choice alongside effort in `src/server/effort-policy.ts`; a cleared strength list does not clear a thinking switch. Regression coverage lives in `tests/responses/responses-parser.test.ts`, `tests/responses/chat-inbound-reasoning-none.test.ts`, `tests/claude-integration/claude-inbound.test.ts`, and `tests/codex-integration/effort-policy.test.ts`.
+Thinking enablement is separate from strength: `src/responses/schema.ts` accepts the OCX `reasoning.enabled` boolean and `src/responses/parser.ts` retains it as `options.thinkingEnabled`, independently of `options.reasoning`. Chat `thinking.type` and Anthropic `thinking.type` preserve this choice through their inbound translators; the existing Anthropic disabled-effort sentinel remains for legacy destinations. `src/clients/reasoning-controls.ts` decodes effort-only client aliases for declared toggle-only models before strength caps run. Route fallback restores the original choice alongside effort in `src/server/effort-policy.ts`; a cleared strength list does not clear a thinking switch. Regression coverage lives in tests/responses/responses-parser.test.ts, tests/responses/chat-inbound-reasoning-none.test.ts, tests/claude-integration/claude-inbound.test.ts, and tests/codex-integration/effort-policy.test.ts.
 
 The names used for these paths (native, translated, legacy bridge) and the declared per-feature
 dispositions are owned by [Protocol Paths](protocol-paths.md). The Ollama-compatible `/api/*` routes are owned by [Ollama-Compatible Inbound](ollama-inbound.md).
@@ -39,8 +39,8 @@ duplicate scalar fields fail. Subscription requests use the compatibility identi
 gpt-transcribe alone takes repeated keywords[] and languages[] (at most 100 each) and refuses the singular language. Responses retain text and a code-only languages array when the upstream reports one.
 An extensionless upload is named and typed from its audio signature, because Bun's multipart parser drops the part Content-Type; unknown bytes keep the .webm name. Manual redirects, capped response reads and linked cancellation
 keep credentials and audio content out of redirects, request logs and durable storage.
-`tests/server/audio-transcriptions.test.ts` exercises the real ingress and synthetic upstream;
-`tests/server/api-key-attribution.test.ts` uses multipart fixtures for the HTTP auth matrix.
+tests/server/audio-transcriptions.test.ts exercises the real ingress and synthetic upstream;
+tests/server/api-key-attribution.test.ts uses multipart fixtures for the HTTP auth matrix.
 
 `src/server/audio-upstream.ts` is also where a configured key's model and provider scope is
 applied, once for every audio surface that resolves through it: the model it is handed is the one
@@ -53,8 +53,8 @@ Both live paths treat a request that names no model the same way. The native pat
 model, name no destination at all. On the external path a call-create session without a model, `/v1/realtime/calls` without a session and a Realtime standalone socket without a query model are unnamed too, and a binding stores no model for them.
 A key carrying a model list is refused for every unnamed destination rather than admitted against an assumed default, while a provider-only scope and an unscoped key are
 unchanged, on both join credentials described under streaming audio. Coverage lives in
-`tests/server/api-key-scope-audio.test.ts`, `tests/server/api-key-scope-live.test.ts` and
-`tests/server/server-live-existing-call.test.ts`.
+tests/server/api-key-scope-audio.test.ts, tests/server/api-key-scope-live.test.ts and
+tests/server/server-live-existing-call.test.ts.
 
 ## Streaming audio
 
@@ -75,9 +75,9 @@ freshly; keyed provider replacement fails unless its credential digest still mat
 The registry is per server, holds at most 1024 entries for 30 minutes and is cleared on shutdown.
 It does not proxy WebRTC media or execute delegation requests. Frameless defaults to Codex's gpt-live-1.1-codex (`resolveLiveAudioModel` in `src/server/audio-upstream.ts`); gpt-live-1 and gpt-live-1.1 alias the -codex models for call-create sessions and Frameless standalone sockets, and the resolved name is the one a key scope judges and the binding records; Realtime standalone queries pass unchanged.
 Only a session the proxy synthesizes gets a voice, chosen after the upstream resolves: marin for a keyed API relay, cove for ChatGPT, matching openai/codex.
-`src/server/audio-live-sessions.ts` relays the public GPT-Live session API (`POST /v1/live/sessions`, `WS /v1/live/sessions`, `WS /v1/live/sessions/<alias>/attach`) only to the API-key provider, refuses SIP, judges scope on `session.model` (a fresh socket is unnamed), and binds the returned id to the creating key; `tests/server/audio-live-sessions.test.ts`. Dictation and Frameless event formats remain
-separate. Coverage lives in `tests/server/audio-client.test.ts`,
-`tests/server/audio-dictation.test.ts` and `tests/server/live-call-bindings.test.ts`.
+`src/server/audio-live-sessions.ts` relays the public GPT-Live session API (`POST /v1/live/sessions`, `WS /v1/live/sessions`, `WS /v1/live/sessions/<alias>/attach`) only to the API-key provider, refuses SIP, judges scope on `session.model` (a fresh socket is unnamed), and binds the returned id to the creating key; tests/server/audio-live-sessions.test.ts. Dictation and Frameless event formats remain
+separate. Coverage lives in tests/server/audio-client.test.ts,
+tests/server/audio-dictation.test.ts and tests/server/live-call-bindings.test.ts.
 
 A native sideband join (`/v1/live/<id>`, `/v1/realtime/calls/<id>`, `/v1/realtime?call_id=<id>`)
 is authenticated as whoever owns the call. A call `handleLive` created was negotiated under the
@@ -89,8 +89,8 @@ a Codex thread, or Codex Desktop when its renderer owns the call, both arriving 
 Direct passthrough, never the proxy admission secret, and falls back to Pool selection only when the
 caller presents none. The id registry is process-local, holds ids only, keeps at most 1024 for six
 hours, and evicts oldest first; a restart, expiry or eviction makes a created call look
-caller-owned to a later rejoin. Coverage lives in `tests/server/live-native-calls.test.ts` and
-`tests/server/server-live-existing-call.test.ts`.
+caller-owned to a later rejoin. Coverage lives in tests/server/live-native-calls.test.ts and
+tests/server/server-live-existing-call.test.ts.
 
 Translated Claude timeline reminders use the Chat adapter's
 [chronological instruction ordering](../providers/chat-compat.md#chronological-in-conversation-instructions)
@@ -174,7 +174,7 @@ keepalives. They preserve connection liveness without adding a Chat completion c
 usage, or claiming semantic progress; see the
 [heartbeat contract](../transports/streaming-health.md#heartbeat-and-stall-deadline).
 Chat-to-Responses traffic that lands on `api.meta.ai` inherits the same 64-character tool-name
-aliasing as native Responses; see [`responses.md`](../transports/responses.md). At the final OpenAI-operated Responses serializer only, trusted Chat ingress sets omitted function `strict` to `false` (including legacy `functions`); explicit booleans and parameter schemas survive. The bridge, shared IR, native Responses, hosted tools, Chat destinations, and third-party Responses keep their defaults. Regression: `tests/responses/chat-inbound-tool-strict-defaults.test.ts`.
+aliasing as native Responses; see [`responses.md`](../transports/responses.md). At the final OpenAI-operated Responses serializer only, trusted Chat ingress sets omitted function `strict` to `false` (including legacy `functions`); explicit booleans and parameter schemas survive. The bridge, shared IR, native Responses, hosted tools, Chat destinations, and third-party Responses keep their defaults. Regression: tests/responses/chat-inbound-tool-strict-defaults.test.ts.
 
 On that bridge, `src/chat/inbound.ts` decides where a `system` or `developer` message lands by
 where the caller wrote it. A leading block, before any conversational item exists, becomes
@@ -188,7 +188,7 @@ the batch drains, or until the next user or assistant turn, so the pair the Kiro
 Google mappers require to stay adjacent is never split. Placement on the wire is then owned by
 [chronological in-conversation instructions](../providers/chat-compat.md#chronological-in-conversation-instructions),
 which also decides which role that slot carries. Regression coverage is in
-`tests/responses/chat-inbound-developer-position.test.ts`, which compares the final upstream body
+tests/responses/chat-inbound-developer-position.test.ts, which compares the final upstream body
 on the native Chat route, a combo route and the Responses endpoint.
 
 The direct SSE relay accepts CR, LF and CRLF across arbitrary transport chunk boundaries while retaining at most
@@ -241,7 +241,7 @@ and per-request `x-client-request-id` under their original names, and additional
 `session_id` from the first present alias, `session-id` then `thread-id`, when safe, using the
 [precedence and validation rules above](#http-caller-conversation-identity). Missing conversation
 identity stays missing; a shared prefix/cache key is not converted into a session. The direct-mode
-outbound contract is covered by `tests/responses/chat-conversation-affinity.test.ts`. A promoted
+outbound contract is covered by tests/responses/chat-conversation-affinity.test.ts. A promoted
 caller `x-session-id` arrives at this bridge already as `session_id` (see above).
 This transport contract does not prove a client's emission, Pool selection stability or cache hits.
 
@@ -258,8 +258,8 @@ A Hermes-derived log id is marked `conversationIdIsHermesFallback` (in memory, n
 it before routing so pre-dispatch refusals stay correlated; `assignNativeLogConversationId` lets any later
 native id replace it — `prepareResponsesRequest` resolution and the Cursor conversation backfills in
 `run-turn-execution.ts`, `sidecar-execution.ts` and `request-transport.ts` — while a caller-owned
-pre-populated id (routed Claude) is kept. Covered by `tests/usage/request-log-conversation.test.ts` and
-`tests/responses/chat-conversation-affinity.test.ts`.
+pre-populated id (routed Claude) is kept. Covered by tests/usage/request-log-conversation.test.ts and
+tests/responses/chat-conversation-affinity.test.ts.
 
 ## Chat streaming client with a JSON upstream result
 
@@ -351,7 +351,7 @@ request-history id as `x-opencodex-request-id`, exposed through CORS. JSON, SSE,
 and logged pre-handler refusals share the final history row's id; caller and upstream ids cannot
 replace it. Unlogged auth, origin, drain and active-turn refusals receive no correlation id.
 Stream headers identify the eventual row, not completed persistence.
-`tests/responses/chat-request-id-endpoint.test.ts` covers this boundary.
+tests/responses/chat-request-id-endpoint.test.ts covers this boundary.
 
 The Messages HTTP boundary in `src/server/index/serve-options.ts` publishes its generated
 request-log id in both `request-id` and `x-opencodex-request-id`. Native, translated, streamed,
@@ -366,8 +366,8 @@ without a request-log owner, and count_tokens, receive no OCX correlation id.
 The proxy correlation headers remain exposed through CORS alongside other existing names.
 The [Messages error and header contract](error-detail.md#messages-error-bodies-and-headers)
 also covers buffered errors, literal type/code rendering and original collector evidence.
-`tests/claude-integration/messages-request-id-endpoint.test.ts` covers the protocol boundary;
-`tests/claude-integration/messages-request-id-headers.test.ts` covers header and stream identity.
+tests/claude-integration/messages-request-id-endpoint.test.ts covers the protocol boundary;
+tests/claude-integration/messages-request-id-headers.test.ts covers header and stream identity.
 Responses retains its existing custom-header contract.
 
 ## Claude context rejection
@@ -455,13 +455,13 @@ Claude Code enables its message-threads beta only against first-party Anthropic,
 OpenCodex through the first-party intercept. A threaded request carries a `thread` object; a
 `continue` sends only the messages after `previous_message_id` and may leave `system` and `tools`
 to the thread Anthropic stores. `src/server/claude-messages.ts` forwards the request unchanged on
-native passthrough (stripping `content-encoding` and `proxy-connection` after inbound body decoding and normalizing `claudeCode.anthropicBaseUrl` through `src/claude/intercept/upstream-relay-url.ts` so endpoint suffixes or `/v1` do not form double-path 404s; `src/claude/inbound-debug.ts` records only closed `threadType` and boolean `hasPreviousMessageId` without raw IDs). On the managed native Messages lane (`src/server/messages-native.ts`), `normalizeNativeCacheControlScope` in `src/server/messages-shared.ts` drops `cache_control.scope: "global"` from any breakpoint that follows a narrower breakpoint in evaluation order (`tools` -> `system` -> `messages`, then top-level `cache_control`), leaving valid leading global breakpoints untouched. Weekly reserve steering skips threaded requests. On the translated path, the
+native passthrough (stripping `content-encoding` and `proxy-connection` after inbound body decoding and normalizing `claudeCode.anthropicBaseUrl` through `src/claude/intercept/upstream-relay-url.ts` so endpoint suffixes or `/v1` do not form double-path 404s; `src/claude/inbound-debug.ts` records only closed `threadType` and boolean `hasPreviousMessageId` without raw IDs). On the managed native Messages lane (`src/server/messages-native.ts`), `normalizeNativeCacheControlScope` in `src/server/messages-request-normalization.ts` drops `cache_control.scope: "global"` from any breakpoint that follows a narrower breakpoint in evaluation order (`tools` -> `system` -> `messages`, then top-level `cache_control`), leaving valid leading global breakpoints untouched. Weekly reserve steering skips threaded requests. On the translated path, the
 handler answers any `thread` object with the 400 from `src/claude/message-threads.ts`, whose
 `error.details.error_code` is `thread_unsupported_request` and whose request-log error code is
 `claude_thread_unsupported`. A translated `count_tokens` request with a `thread` object gets the
 same 400, because counting the delta would undercount the conversation. Claude Code then resends
 the full turn and keeps that model stateless for the session. Translating the delta would drop the task,
-instructions and earlier turns without an error. Auto Mode 2-stage classifier routing (`src/claude/classifier-routing.ts`, `tests/claude-integration/claude-classifier-routing.test.ts`) detects tool-free security-monitor system prompts strictly from `body.system`, separating Stage 1 (`stop_sequences: ["</block>"]`, `max_tokens < 8192`, optional `classifierStage1` / `"native"` / `classifierStage1Effort`) from Stage 2 (`classifierModel` / `classifierFallbacks` / `classifierEffort`) and keeping classifier requests off weekly reserve downgrades. Without `classifierStage1`, Stage 1 uses `classifierModel`, then the first nonempty `classifierFallbacks` entry; without either, it retains the original model. The Messages ingress retains the detected stage independently of model overrides, including on failure after detection; see [classifier stage attribution](../usage-client-attribution.md#classifier-stage-attribution).
+instructions and earlier turns without an error. Auto Mode 2-stage classifier routing (`src/claude/classifier-routing.ts`, tests/claude-integration/claude-classifier-routing.test.ts) detects tool-free security-monitor system prompts strictly from `body.system`, separating Stage 1 (`stop_sequences: ["</block>"]`, `max_tokens < 8192`, optional `classifierStage1` / `"native"` / `classifierStage1Effort`) from Stage 2 (`classifierModel` / `classifierFallbacks` / `classifierEffort`) and keeping classifier requests off weekly reserve downgrades. Without `classifierStage1`, Stage 1 uses `classifierModel`, then the first nonempty `classifierFallbacks` entry; without either, it retains the original model. The Messages ingress retains the detected stage independently of model overrides, including on failure after detection; see [classifier stage attribution](../usage-client-attribution.md#classifier-stage-attribution).
 
 ## Shared inbound Chat image recognition
 
@@ -506,7 +506,7 @@ is produced only at the final Google adapter boundary and does not alter the ing
 A translated Chat turn keeps the controls the caller sent. The Chat ingress pins
 `store:false` for every `openai-responses` route and strips nothing else: the
 sampling and output-cap restrictions that the canonical ChatGPT backend requires are
-applied at the final outgoing body in `src/adapters/openai-responses.ts`, gated on
+applied at the final outgoing body in `src/adapters/openai-responses/passthrough.ts`, gated on
 `isCanonicalOpenAiForwardProvider`, which additionally requires `authMode: "forward"`
 and the canonical base URL.
 
@@ -580,7 +580,7 @@ Managed native Messages retain a coherent observed CLI identity bundle only for 
 
 ### Native Chat thinking continuation
 
-`src/adapters/openai-chat/reasoning-replay.ts` repairs assistant history missing `reasoning_content` before native serialization. Caller-supplied nonempty text wins and is exempt from the cached-replay cutoff. The native lane honors the same preserve/placeholder policy as translated Chat; absent preserve declarations recognize DeepSeek Flash/Pro families and Reflection/Stealth families (`isReflectionThinkingModel`). Explicit preserve lists (including `[]`) remain authoritative, and an explicit placeholder list can disable fabricated placeholders while allowing original cached reasoning. While DeepSeek models require reasoning replay for tool-enabled requests, Reflection and Stealth families require continuous reasoning replay across all prior assistant turns even when tools are absent (`hasTools: false`), synthesizing the whitespace placeholder `[" "]` when placeholder is enabled. Cached reasoning lookups in both `planNativeChatReasoningReplay` and translated `messagesToChatFormat` share `createReasoningReplayBudget()`, capping expanded cached replay per request at `REASONING_REPLAY_MAX_TOTAL_BYTES` (4 MiB of JSON-escaped UTF-8 bytes, memoized per unique cached text); once exhausted, later cache hits fall back to the configured placeholder (or omit reasoning when placeholders are disabled) rather than expanding deduplicated blobs into an oversized payload. Upstream reasoning capture in `src/server/chat-native-reasoning.ts` extracts thinking from both `reasoning_content` and `reasoning` across SSE stream deltas and buffered choices. In `src/adapters/openai-chat/passthrough.ts`, passthrough body sizing measures `baseBytes` unconditionally against `maxSerializedBytes - replayPlan.serializedBytes` via `jsonUtf8Bytes(transformedBody(), ...)`. For changed replays, it reserves `baseBytes + replayPlan.serializedBytes` as transient `request_copies` against the remaining translator budget before serializing the body, releasing the reservation in `finally`. Exceeding either limit returns HTTP 413 `translation_buffer_limit` (`TranslatorBudgetExceededError("request_copies", maxSerializedBytes)`); caller-supplied history is never silently truncated. Key rotation and retry rebuild and charge the request after releasing the previous body, preserving scope and normal replay behavior within budget. Model-contract evidence and compatibility policy: Verification date: 2026-10-25. The Reflection/Stealth family default is a defensive compatibility fallback policy based on observed vendor behavior: live testing against Vercel AI Gateway (`reflection-beam`, 2026-10-23) observed rejection of tool-free multi-turn requests with HTTP 400. Because this destination-specific observation is not a vendor guarantee across all possible stealth or reflection hosts, OpenCodex applies this heuristic as a fallback policy while providing explicit operator overrides via `preserveReasoningContentModels` and `requiresReasoningPlaceholderModels`. Continuous CI verification exercises hermetic local fixtures in `tests/responses/chat-native-reasoning-scope.test.ts` (pinning multi-turn non-tool replay, `reasoning` delta capture, and passthrough size checks) without live network requests.
+`src/adapters/openai-chat/reasoning-replay.ts` repairs assistant history missing `reasoning_content` before native serialization. Caller-supplied nonempty text wins and is exempt from the cached-replay cutoff. The native lane honors the same preserve/placeholder policy as translated Chat; absent preserve declarations recognize DeepSeek Flash/Pro families and Reflection/Stealth families (`isReflectionThinkingModel`). Explicit preserve lists (including `[]`) remain authoritative, and an explicit placeholder list can disable fabricated placeholders while allowing original cached reasoning. While DeepSeek models require reasoning replay for tool-enabled requests, Reflection and Stealth families require continuous reasoning replay across all prior assistant turns even when tools are absent (`hasTools: false`), synthesizing the whitespace placeholder `[" "]` when placeholder is enabled. Cached reasoning lookups in both `planNativeChatReasoningReplay` and translated `messagesToChatFormat` share `createReasoningReplayBudget()`, capping expanded cached replay per request at `REASONING_REPLAY_MAX_TOTAL_BYTES` (4 MiB of JSON-escaped UTF-8 bytes, memoized per unique cached text); once exhausted, later cache hits fall back to the configured placeholder (or omit reasoning when placeholders are disabled) rather than expanding deduplicated blobs into an oversized payload. Upstream reasoning capture in `src/server/chat-native-reasoning.ts` extracts thinking from both `reasoning_content` and `reasoning` across SSE stream deltas and buffered choices. In `src/adapters/openai-chat/passthrough.ts`, passthrough body sizing measures `baseBytes` unconditionally against `maxSerializedBytes - replayPlan.serializedBytes` via `jsonUtf8Bytes(transformedBody(), ...)`. For changed replays, it reserves `baseBytes + replayPlan.serializedBytes` as transient `request_copies` against the remaining translator budget before serializing the body, releasing the reservation in `finally`. Exceeding either limit returns HTTP 413 `translation_buffer_limit` (`TranslatorBudgetExceededError("request_copies", maxSerializedBytes)`); caller-supplied history is never silently truncated. Key rotation and retry rebuild and charge the request after releasing the previous body, preserving scope and normal replay behavior within budget. Model-contract evidence and compatibility policy: Verification date: 2026-10-25. The Reflection/Stealth family default is a defensive compatibility fallback policy based on observed vendor behavior: live testing against Vercel AI Gateway (`reflection-beam`, 2026-10-23) observed rejection of tool-free multi-turn requests with HTTP 400. Because this destination-specific observation is not a vendor guarantee across all possible stealth or reflection hosts, OpenCodex applies this heuristic as a fallback policy while providing explicit operator overrides via `preserveReasoningContentModels` and `requiresReasoningPlaceholderModels`. Continuous CI verification exercises hermetic local fixtures in tests/responses/chat-native-reasoning-scope.test.ts (pinning multi-turn non-tool replay, `reasoning` delta capture, and passthrough size checks) without live network requests.
 
 `src/server/chat-native-reasoning.ts` records upstream JSON and fragmented SSE reasoning under all parallel call ids, separately for each choice. Replay requires a sanitized `thread-id`, `session_id` or `session-id` and the existing exact provider/destination/adapter/model/credential scope. The native send rebinds that scope before every request build, including key rotation. Missing identity, a serialized scope and call ID over 4 KiB, a restarted/expired/evicted cache, per-request cached replay budget exhaustion, and another route receive only the configured placeholder (or omit reasoning when placeholders are disabled); they never recover another conversation's raw text. SSE capture retains at most 256 KiB and 64 calls within the translator budget and releases on terminal/error/cancellation. Unfinished tool streams cannot seed replay. This leaves the native wire and response fields intact.
 
@@ -595,6 +595,6 @@ is never a bearer, never admitted, and never forwarded: the request fetch handle
 it. The dual_header `x-openai-agent-assertion` is outside `FORWARD_HEADERS` and blocked from
 `forwardClientHeaders`. It is carried only for canonical-forward Direct when the outbound Bearer is
 the caller's original one, and is dropped under a pool override. Coverage:
-`tests/server/agent-assertion-auth.test.ts` and `tests/responses/agent-assertion-routes.test.ts`.
+tests/server/agent-assertion-auth.test.ts and tests/responses/agent-assertion-routes.test.ts.
 
 Chat upstream error responses use [the owned client-body contract](error-detail.md#client-error-bodies-chat). Native and translated local refusals retain producer provenance; upstream-derived failures select fixed wording. Undeclared-tool refusals share one fixed sentence without the tool name across Chat, Messages and Responses. Choice error normalization preserves all other ordinary relay fields.

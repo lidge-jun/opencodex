@@ -10,7 +10,7 @@ import {
   SetBlobResultSchema,
   type KvServerMessage,
 } from "./gen/agent_pb";
-import { clientBytes } from "./native-exec-common";
+import { clientBytes } from "./native-exec-wire";
 import {
   CURSOR_BLOB_MAX_TOTAL_BYTES,
   DEFAULT_BLOB_LIMITS,
@@ -34,7 +34,6 @@ import {
 export {
   CURSOR_BLOB_MAX_TOTAL_BYTES,
   cursorBlobServeIntegrityOk,
-  type CursorBlobMetrics,
   type CursorBlobRequestScopeToken,
 };
 
@@ -305,10 +304,6 @@ export function pinCursorBlobIdsForCheckpoint(
   }
   reconcileBlobClassAccountingAndEnforce();
   return true;
-}
-
-export function hasCursorBlob(blobId: Uint8Array): boolean {
-  return getBlob(blobKey(blobId)) !== undefined;
 }
 
 export function cursorBlobMetrics(): CursorBlobMetrics {

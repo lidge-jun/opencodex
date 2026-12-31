@@ -127,6 +127,6 @@ never reaches the client. Codes: `vibe_acp_unavailable` (503), `vibe_acp_auth_re
   process overrides apply at admission without rewriting config. `ocx login mistral-vibe-acp` prints the Vibe sign-in instruction and `ocx init` asks
   no key question.
 
-Tests: `tests/adapters/vibe-acp-lifecycle.test.ts`, `tests/adapters/vibe-acp-adapter.test.ts`, `tests/adapters/vibe-acp-pool-and-profiles.test.ts`,
-`tests/server/server-vibe-acp.test.ts`, the Vibe block of `tests/config/agy-acp-config.test.ts`, and
-`gui/tests/vibe-acp-provider-workspace.test.ts`.
+Tests: tests/adapters/vibe-acp-lifecycle.test.ts, tests/adapters/vibe-acp-adapter.test.ts, tests/adapters/vibe-acp-pool-and-profiles.test.ts,
+tests/server/server-vibe-acp.test.ts, the Vibe block of tests/config/agy-acp-config.test.ts, and
+gui/tests/vibe-acp-provider-workspace.test.ts.

@@ -1,8 +1,8 @@
 import { IconInfo } from "../icons";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { navigateHash } from "../hash-routing";
 import type { ProviderDiscoverySummary } from "../models-groups";
-import { discoveryFailureLabel } from "./models-shared";
+import { discoveryFailureLabel } from "./model-options";
 
 export function EmptyProviderHint({
   liveModels,

@@ -1,4 +1,4 @@
-import type { Locale } from "./i18n/shared";
+import type { Locale } from "./i18n/translation-context";
 import { cachedNumberFormat } from "./intl-formatters";
 
 const UNITS = ["B", "KiB", "MiB", "GiB", "TiB"] as const;

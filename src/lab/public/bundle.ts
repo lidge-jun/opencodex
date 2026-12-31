@@ -11,12 +11,12 @@ import {
 import { PublicEvidenceValidationError, validatePublicEvidenceRecord } from "./validate";
 
 export const MAX_PUBLIC_BUNDLE_BYTES = 2 * 1024 * 1024;
-export const MAX_PUBLIC_BUNDLE_RECORDS = 256;
-export const MAX_PUBLIC_BUNDLE_ARTIFACTS = 16;
-export const MAX_PUBLIC_ARTIFACT_BYTES = 256 * 1024;
-export const MAX_PUBLIC_ARTIFACT_BYTES_TOTAL = 1024 * 1024;
+const MAX_PUBLIC_BUNDLE_RECORDS = 256;
+const MAX_PUBLIC_BUNDLE_ARTIFACTS = 16;
+const MAX_PUBLIC_ARTIFACT_BYTES = 256 * 1024;
+const MAX_PUBLIC_ARTIFACT_BYTES_TOTAL = 1024 * 1024;
 
-export interface PublicEvidenceContentInput {
+interface PublicEvidenceContentInput {
   records: PublicEvidenceRecordV1[];
   artifacts: PublicArtifactV1[];
   createdDayUtc: string;
@@ -167,10 +167,6 @@ export function canonicalPublicEvidenceContent(
   return { canonical, normalized };
 }
 
-export function hasCanonicalPublicEvidenceOrder(input: PublicEvidenceContentInput): boolean {
-  return canonicalPublicEvidenceContent(input).canonical;
-}
-
 function buildFromNormalizedContent(
   normalized: PublicEvidenceContentInput,
   publisherInput: PublicPublisherV1,
@@ -203,15 +199,4 @@ export function expectedPublicBundleIdentityFromNormalized(
 ): { bundleId: string; bundleDigest: string } {
   const rebuilt = buildFromNormalizedContent(normalized, publisher);
   return { bundleId: rebuilt.bundleId, bundleDigest: rebuilt.bundleDigest };
-}
-
-export function expectedPublicBundleIdentity(bundle: PublicEvidenceBundleUnsignedV1): { bundleId: string; bundleDigest: string } {
-  return expectedPublicBundleIdentityFromNormalized(
-    normalizePublicEvidenceContent({
-      records: bundle.records,
-      artifacts: bundle.artifacts,
-      createdDayUtc: bundle.createdDayUtc,
-    }),
-    bundle.publisher,
-  );
 }

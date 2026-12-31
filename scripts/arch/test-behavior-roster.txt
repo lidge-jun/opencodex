@@ -26595,9 +26595,15 @@
 # Windows child policy
 1	installer/pack have no deadline, active-process cap, abort kill, or kill-on-close
 # Windows codex.cmd self-overwrite protection (#10128)
+1	a grouped CMD launch beyond the header is refreshed while both top-level variants stay untouched
+1	a short read cannot hide the grouped CMD launch or authorize repair after early EOF
+1	an unrecognized ending or a changed long CMD wrapper defers automatic repair
+1	auto-restore waits for a grouped revision-1 CMD wrapper to finish before upgrading it
 1	autoRestoreCodexShim never overwrites an obsolete codex.cmd while invoked from codex.cmd
 1	codexCommandCanBypass accepts both current and pre-#10128 revision-1 codex.cmd templates
+1	install replaces a grouped revision-1 CMD wrapper once and keeps the backing launcher
 1	new codex.cmd template scopes OCX_CODEX_CMD_SHIM=1 to ensure and launches codex at top-level :run_codex
+1	only the grouped revision-1 CMD launch needs an upgrade
 # Windows coding-agent empty argv (native receiver)
 1	a dispatcher-only install is refused before anything is spawned
 1	a turn with the dispatcher first on PATH launches the native executable and delivers both empty values
@@ -42855,7 +42861,17 @@
 1	a copy table that only English has is added to the other locales
 1	a key that a copy table and a domain module both define stops the fix
 1	a prefix in two domains is an error, and the longest prefix wins
+1	a returned function keeps its lexical bindings, including hoisted helpers
+1	branch returns agree on their child or fall back to the wrapper
+1	child paths, local table prefixes and literal overrides keep their source in spread order
+1	only the declared binding supplies keys across redeclarations and destructuring
+1	ownership follows returned values and ignores unused scopes
+1	recursive table lookups cannot poison a later spread or another export
+1	repeated spreads reuse shapes without retaining a caller prefix or position
 1	reports a file over the size limit
+1	returns respect switch scopes, loops and overriding finally blocks
+1	the checker attributes copy errors without calling unrelated exports
+1	the checker reports the child of a composed table for invalid and missing translations
 1	this repository follows its own layout in every locale
 # icacls executable authority
 1	default runners resolve icacls from the trusted System32 path, not PATH

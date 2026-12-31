@@ -5,7 +5,7 @@ import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, useLayoutEffect, useState } from "react";
 import type { Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
-import { useT } from "../src/i18n/shared";
+import { useT } from "../src/i18n/translation-context";
 import { spendableGrant, useAnthropicResetGrants, type AnthropicResetGrantSnapshot } from "../src/hooks/useAnthropicResetGrants";
 import { AnthropicGrantBadge, AnthropicResetGrantModal } from "../src/components/provider-workspace/AnthropicResetGrants";
 

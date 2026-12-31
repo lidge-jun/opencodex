@@ -92,17 +92,15 @@ import type { OcxProviderTransport } from "../providers/xai-transport";
 import type { RouteResult } from "../router";
 import type { OcxComboSpeedTier, OcxConfig, OcxProviderConfig } from "../types";
 import { comboBlocksSpeedTier, routeComboSpeedTiers } from "../combos/speed";
-import { fetchWithHeaderTimeout, physicalSendObserverInit, providerFetch, safeHostLabel, sendWithConnectionPolicy } from "./responses/fetch-helpers";
+import { fetchWithHeaderTimeout } from "./responses/header-timeout";
+import { physicalSendObserverInit, sendWithConnectionPolicy } from "./responses/http-send";
+import { providerFetch } from "./responses/provider-fetch";
+import { safeHostLabel } from "./responses/upstream-host";
 import { adoptAttemptWire } from "./responses/attempt-wire-marks";
 import { isLocalUpstream } from "../lib/local-upstream";
 import { resolveConnectTimeoutMs, resolveJsonBodyReadTimeoutMs } from "../stall-timeout";
 import { linkAbortSignal } from "./responses";
-import {
-  noteProviderAttemptSend,
-  recordKeyWireAttemptUsage,
-  recordFirstOutput,
-  type RequestLogContext,
-} from "./request-log";
+import { noteProviderAttemptSend, recordKeyWireAttemptUsage, recordFirstOutput, type RequestLogContext } from "./request-log";
 import { recordKeyAttemptFailure } from "./request-log-key-failure";
 import { chatResponseHasUndeclaredToolCalls, UNDECLARED_CHAT_TOOL_MESSAGE, jsonCompletionSse, nativeChatSse, structuredError, usageFromChat } from "./chat-native-sse";
 import { beginInferenceAttempt, type InferenceAttempt } from "./inference/attempt";
@@ -214,7 +212,7 @@ function chatCompletionJson(value: unknown): Rec | null {
   return value;
 }
 
-export interface HandleNativeChatOptions {
+interface HandleNativeChatOptions {
   req: Request;
   config: OcxConfig;
   logCtx: RequestLogContext;
@@ -232,7 +230,7 @@ export type NativeChatFinishLog = (
   closeReason?: "non_stream" | "terminal" | "client_cancel",
 ) => void;
 
-export interface NativeChatExecution extends HandleNativeChatOptions {
+interface NativeChatExecution extends HandleNativeChatOptions {
   comboSpeedTiers?: readonly OcxComboSpeedTier[];
   finishLog: NativeChatFinishLog;
   sendBudget?: RequestExecutionBudget;

@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { Button } from "@/components/ui-v2/button";
-import { cn } from "@/lib/utils";
-import { useT } from "../i18n/shared";
+import { cn } from "@/lib/class-names";
+import { useT } from "../i18n/translation-context";
 import { EmptyState, Notice } from "../ui";
 import { Select } from "../ui";
 import {

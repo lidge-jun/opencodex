@@ -12,7 +12,7 @@ import { validateDevinApiBaseUrl } from '../../../oauth/devin/api-base.js';
 
 const DEFAULT_HOST = 'https://server.codeium.com';
 
-export interface MintedUserJwt {
+interface MintedUserJwt {
   jwt: string;
   /** Unix epoch seconds when the JWT expires. */
   expiresAt: number;

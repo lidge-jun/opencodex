@@ -3,7 +3,7 @@ import { EmptyState, Select, Switch } from "../ui";
 import {
   updateReasonLabel,
   type UpdateChannel,
-} from "./dashboard-shared";
+} from "./dashboard-settings";
 import type { useDashboardData } from "./use-dashboard-data";
 import { shadowSourceModelLabel } from "./shadow-call-source";
 import SubagentSurfaceWarningModal from "../components/SubagentSurfaceWarningModal";

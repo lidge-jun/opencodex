@@ -1,10 +1,10 @@
 import { signalWithTimeout } from "../lib/abort";
 import { validateTelemetryPayloadV1, type TelemetryPayloadV1 } from "./contract";
 
-export const TELEMETRY_COLLECTOR_ENDPOINT = "https://telemetry.opencodex.me/v1/events";
-export const TELEMETRY_SEND_TIMEOUT_MS = 10_000;
-export const TELEMETRY_DEFAULT_RETRY_AFTER_MS = 15 * 60 * 1000;
-export const TELEMETRY_RETRY_JITTER_MS = 5 * 60 * 1000;
+const TELEMETRY_COLLECTOR_ENDPOINT = "https://telemetry.opencodex.me/v1/events";
+const TELEMETRY_SEND_TIMEOUT_MS = 10_000;
+const TELEMETRY_DEFAULT_RETRY_AFTER_MS = 15 * 60 * 1000;
+const TELEMETRY_RETRY_JITTER_MS = 5 * 60 * 1000;
 const MAX_RETRY_AFTER_MS = 7 * 86_400_000;
 
 export interface TelemetrySendOptions {
@@ -25,7 +25,7 @@ export interface TelemetrySendResult {
 /**
  * Parse an HTTP `Retry-After` header value (delta-seconds or HTTP-date) into milliseconds.
  */
-export function parseRetryAfterMs(headerValue: string | null | undefined, now = Date.now()): number | null {
+function parseRetryAfterMs(headerValue: string | null | undefined, now = Date.now()): number | null {
   if (typeof headerValue !== "string") return null;
   const trimmed = headerValue.trim();
   if (!trimmed) return null;
@@ -39,25 +39,19 @@ export function parseRetryAfterMs(headerValue: string | null | undefined, now = 
   return Math.min(targetMs - now, MAX_RETRY_AFTER_MS);
 }
 
-let testOverrides: TelemetrySendOptions | null = null;
-
-export function setTelemetrySenderOverridesForTests(overrides: TelemetrySendOptions | null): void {
-  testOverrides = overrides;
-}
-
 export async function sendTelemetryPayload(
   payload: TelemetryPayloadV1,
   options: TelemetrySendOptions = {},
 ): Promise<TelemetrySendResult> {
-  const now = options.now ?? testOverrides?.now ?? Date.now();
+  const now = options.now ?? Date.now();
   const validated = validateTelemetryPayloadV1(payload, now);
   if (!validated.ok) {
     return { ok: false, error: validated.error };
   }
-  const endpoint = options.endpoint ?? testOverrides?.endpoint ?? TELEMETRY_COLLECTOR_ENDPOINT;
-  const fetchImpl = options.fetch ?? testOverrides?.fetch ?? globalThis.fetch;
-  const timeoutMs = options.timeoutMs ?? testOverrides?.timeoutMs ?? TELEMETRY_SEND_TIMEOUT_MS;
-  const parentSignal = options.signal ?? testOverrides?.signal;
+  const endpoint = options.endpoint ?? TELEMETRY_COLLECTOR_ENDPOINT;
+  const fetchImpl = options.fetch ?? globalThis.fetch;
+  const timeoutMs = options.timeoutMs ?? TELEMETRY_SEND_TIMEOUT_MS;
+  const parentSignal = options.signal;
 
   const deadline = signalWithTimeout(timeoutMs, parentSignal);
   try {

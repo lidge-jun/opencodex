@@ -4,7 +4,7 @@ import { mock } from "bun:test";
 import { existsSync, writeFileSync } from "node:fs";
 import { syncGrokConfig } from "../../src/grok/sync";
 import { injectGrokConfig } from "../../src/grok/inject";
-import { fetchAllModels } from "../../src/server/management/shared";
+import { fetchAllModels } from "../../src/server/management/model-discovery";
 
 const entered = process.env.OCX_TEST_GROK_ENTERED_FILE;
 const release = process.env.OCX_TEST_GROK_RELEASE_FILE;

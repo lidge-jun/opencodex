@@ -7,7 +7,7 @@ import { resolveProviderHeaders } from "../providers/provider-header-resolve";
 
 export { DSH_ACCOUNT_DEFAULT_MESSAGES_URL, resolveDshAccountMessagesUrl } from "../providers/dsh-account-destination";
 
-export const DSH_ACCOUNT_RESERVED_HEADERS = new Set([
+const DSH_ACCOUNT_RESERVED_HEADERS = new Set([
   "x-dsh-auth-token",
   "anthropic-version",
   "authorization",

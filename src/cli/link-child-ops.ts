@@ -211,7 +211,7 @@ export async function runLinkCheck(args: string[], deps: LinkCheckDeps, request:
   return submitChildJob({ op: "observe", linkIds: all ? "all" : linkIds }, !noWait, deps, request);
 }
 
-export function parseChildOpArgs(verb: LinkChildVerb, args: string[], usage: string):
+function parseChildOpArgs(verb: LinkChildVerb, args: string[], usage: string):
   { body: { op: LinkChildVerb; linkIds: string[] | "all"; restart?: "app-server" | "codex"; ignoreActivity?: true }; wait: boolean } {
   takeJsonFlag(args);
   const noWait = takeFlag(args, "--no-wait");

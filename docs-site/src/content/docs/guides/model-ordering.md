@@ -12,7 +12,7 @@ alphabetical order for routed models that share the same priority.
 Codex's models-manager sorts picker-visible catalog entries by `priority` in ascending order. It
 discards the catalog array order, so moving an entry earlier in a generated JSON array does not move
 it earlier in the picker. The implementation records this constraint directly in
-`src/codex/catalog/sync.ts`.
+`src/codex/catalog/build-entries.ts`.
 
 opencodex therefore controls featured placement by assigning lower priorities, not by relying on
 array position. Unless noted otherwise, the fixed priorities and worked example below describe a
@@ -27,9 +27,9 @@ Without complete-picker ordering or a saved preset, the relevant no-selector pri
 
 | Catalog entry | Priority | Source |
 | --- | ---: | --- |
-| `subagentModels[i]` | `i` (`0` through `15`) | The featured rank map in `src/codex/catalog/sync.ts` |
+| `subagentModels[i]` | `i` (`0` through `15`) | The featured rank map in `src/codex/catalog/build-entries.ts` |
 | Other routed models | `5`, or `16` with more than five featured models | `routedNaturalPriority` in `src/codex/catalog/subagent-roster.ts` |
-| Non-featured routed models listed in `modelPickerOrder` | `1000 + i` | Display-only picker rank in `src/codex/catalog/sync.ts` |
+| Non-featured routed models listed in `modelPickerOrder` | `1000 + i` | Display-only picker rank in `src/codex/catalog/build-entries.ts` |
 | Native GPT slugs without a featured list | `sourcePriority` (fallback `9`) | Shared native source-priority resolver |
 | Unselected native models while a featured list exists | `featured.length + 100 + sourcePriority` | Shared native source-priority resolver |
 
@@ -52,7 +52,7 @@ in the main picker and callable by their exact id.
 
 All ordinary routed models share one priority, so they need a tie-breaker. Before catalog entries are
 built, `gatherRoutedModels()` sorts the routed model list by provider name and then by model id, both
-alphabetically (`src/codex/catalog/provider-fetch.ts`).
+alphabetically (`src/codex/catalog/routed-gather.ts`).
 
 This means neither of these configuration details changes the final order:
 
@@ -61,7 +61,7 @@ This means neither of these configuration details changes the final order:
 
 `orderForSubagents()` then uses a stable sort to move configured featured picks to the front in the
 same order as `subagentModels`. Non-featured models keep the provider/id alphabetical relative order
-established earlier (`src/codex/catalog/sync.ts`). The featured rank is also converted to
+established earlier (`src/codex/catalog/build-entries.ts`). The featured rank is also converted to
 priorities from `0` when entries are built, so Codex's priority sort preserves that leading
 sequence.
 
@@ -69,7 +69,7 @@ sequence.
 
 `selectedModels` and `disabledModels` decide which routed models are exposed; they are not ordering
 controls. `filterCatalogVisibleModels()` converts both selections to `Set` lookups and filters the
-gathered list without using the arrays as ranks (`src/codex/catalog/provider-fetch.ts`).
+gathered list without using the arrays as ranks (`src/codex/catalog/model-visibility.ts`).
 
 As a result, reordering `selectedModels` or `disabledModels` has no effect on picker position. It can
 only change whether a model is included.

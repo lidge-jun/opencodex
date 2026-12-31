@@ -1,4 +1,4 @@
-export type CursorClaudeSpelling = "anthropic" | "version-first";
+type CursorClaudeSpelling = "anthropic" | "version-first";
 
 export interface NormalizedCursorClaudeId {
   /** The sole key used by CURSOR_CAPABILITIES and pricing metadata. */

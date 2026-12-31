@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { estimateKiroWireTokens, KIRO_LATIN_WIRE_EXPANSION, kiroCjkCount } from "../../../src/adapters/kiro/usage";
 import { estimateTokens } from "../../../src/lib/token-estimate";
-import { createKiroAdapter } from "../../../src/adapters/kiro";
+import { createKiroAdapter } from "../../../src/adapters/kiro/adapter";
 import { encodeMessage } from "../../../src/lib/eventstream-decoder";
 import type { OcxParsedRequest, OcxProviderConfig } from "../../../src/types";
 import { withTestTranslatorBudget } from "../../helpers/translator-budget";

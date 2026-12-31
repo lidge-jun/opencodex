@@ -512,7 +512,7 @@ test("an explicit first-party pause keeps its appeal URL and drops a non-plain l
 
 test("resume clears the appeal and repeat bans log availability once per account without the URL or account ID", async () => {
   const { fetchGoogleWithRetry } = await import("../../src/adapters/google-http");
-  const { providerFetch } = await import("../../src/server/responses/fetch-helpers");
+  const { providerFetch } = await import("../../src/server/responses/provider-fetch");
   const name = "google-antigravity";
   const f = await oauthFixture(name, config => ccaProvider(config, name));
   const warn = spyOn(console, "warn").mockImplementation(() => {});

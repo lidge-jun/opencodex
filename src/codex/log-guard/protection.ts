@@ -113,10 +113,10 @@ const SQL_BY_MODE: Record<Exclude<CodexLogGuardMode, "off">, string> = {
   quiet: QUIET_TRIGGER_SQL,
 };
 
-export type CodexLogGuardObservedMode = CodexLogGuardMode | "collision";
-export type CodexLogGuardProtectionState = "off" | "active" | "drifted" | "unsupported" | "unknown";
+type CodexLogGuardObservedMode = CodexLogGuardMode | "collision";
+type CodexLogGuardProtectionState = "off" | "active" | "drifted" | "unsupported" | "unknown";
 
-export interface CodexLogGuardProtectionSummary {
+interface CodexLogGuardProtectionSummary {
   desiredMode: CodexLogGuardMode;
   observedMode: CodexLogGuardObservedMode;
   state: CodexLogGuardProtectionState;
@@ -126,7 +126,7 @@ export type CodexLogGuardStatus = CodexLogGuardInspection & {
   protection: CodexLogGuardProtectionSummary;
 };
 
-export type CodexLogGuardMutationError =
+type CodexLogGuardMutationError =
   | "unsupported_schema"
   | "codex_running"
   | "process_enumeration_failed"

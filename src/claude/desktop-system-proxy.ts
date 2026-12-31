@@ -30,9 +30,9 @@ import { inspectDesktopPickerProfile, type DesktopPickerProfileInspection } from
  * proxy surfaces it never prints the proxy value, which can carry credentials.
  */
 
-export const FIRST_PARTY_API_HOST = "api.anthropic.com";
+const FIRST_PARTY_API_HOST = "api.anthropic.com";
 
-export type DesktopSystemProxyVerdict = "no-proxy" | "bypassed" | "conflict" | "pac" | "auto-detect" | "unreadable";
+type DesktopSystemProxyVerdict = "no-proxy" | "bypassed" | "conflict" | "pac" | "auto-detect" | "unreadable";
 
 export type DesktopSystemProxyAssessment =
   | { kind: "not-applicable" }
@@ -43,7 +43,7 @@ export type DesktopSystemProxyAssessment =
     autoDetectAlsoOn: boolean;
   };
 
-export type DesktopFirstPartySettingsState = "applied" | "stale" | "off";
+type DesktopFirstPartySettingsState = "applied" | "stale" | "off";
 
 export interface DesktopSystemProxyInput {
   platform: NodeJS.Platform;

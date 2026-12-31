@@ -422,8 +422,6 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
   "src/update/deb-ownership.ts": [
     'import { spawnSync } from "node:child_process";',
   ],
-  // Pre-mutation admission mutex and read-only inspection re-export.
-  "src/update/sync-update-mutex.ts": ['export * from "./sync-update-mutex.mjs";'],
   // Read-only construction and comparison of protected home paths.
   "src/update/test-home-guard.mjs": ['import { basename, dirname, join, resolve } from "node:path";'],
   "src/update/ownership-transaction.ts": [
@@ -545,33 +543,53 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     // Read-only: whether the previous package can read the user state as it is.
     "import { previousPackageMayReturn } from \"./npm-state-snapshot.mjs\";"
   ],
+  "src/update/state-config-validation.mjs": [
+    'import { fail, KNOWN_ADAPTERS } from "./state-restore-contracts.mjs";',
+  ],
+  "src/update/state-file-operations.mjs": [
+    'import { spawnSync } from "node:child_process";',
+    'import { chmodSync, closeSync, fsyncSync, lstatSync, mkdirSync, openSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";',
+    'import { basename, dirname, join, resolve, toNamespacedPath } from "node:path";',
+    'import { icaclsNamesPath } from "../lib/icacls-output.mjs";',
+    'import { trustedWindowsSystemDirectory } from "../service/desktop-supervision.mjs";',
+  ],
+  "src/update/state-restore-merge.mjs": [
+    'import { PRE_CONTRACT_HOME } from "./pre-contract-stores.mjs";',
+    'import { fail, HOME_ID, PROVIDER_FIELDS_SAFE_TO_ADD, ROUTING_TOP_LEVEL_FIELDS, KNOWN_ADAPTERS } from "./state-restore-contracts.mjs";',
+    'import { validateConfigShape, validNoProxyValue, validProxyValue } from "./state-config-validation.mjs";',
+    'import { assertProviderReferences, normalizeLegacyManifest, validateManifestRows } from "./state-restore-validation.mjs";',
+  ],
+  "src/update/state-restore-validation.mjs": [
+    'import { ownerRecordIdentities, sameDirectoryIdentity, withoutVerbatimPrefix } from "./directory-identity.mjs";',
+    'import { join } from "node:path";',
+    'import { PRE_CONTRACT_HOME } from "./pre-contract-stores.mjs";',
+    'import { RESTORABLE_STATE_STORES } from "./state-snapshot-registry.mjs";',
+    'import { fail, STATE_KINDS, STATE_ROLLBACKS } from "./state-restore-contracts.mjs";',
+    'import { sha256 } from "./state-file-operations.mjs";',
+  ],
   "src/update/state-snapshot.mjs": [
-    "import { createHash, randomUUID } from \"node:crypto\";",
-    "import { chmodSync, closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from \"node:fs\";",
-    "import { spawnSync } from \"node:child_process\";",
-    "import { spawnSync } from \"node:child_process\";",
-    "import { basename, dirname, isAbsolute, join, relative, resolve, sep, toNamespacedPath } from \"node:path\";",
-    // Text only: whether the output of icacls names a path.
-    "import { icaclsNamesPath } from \"../lib/icacls-output.mjs\";",
-    "import { trustedWindowsSystemDirectory } from \"../service/desktop-supervision.mjs\";",
+    'import { applyWindowsPrivateAcl, sha256, syncDirectoryChain, writeStateFile } from "./state-file-operations.mjs";',
+    "import { randomUUID } from \"node:crypto\";",
+    "import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, rmdirSync } from \"node:fs\";",
+    "import { basename, dirname, isAbsolute, join, resolve, sep } from \"node:path\";",
     "import { parseUpdateContract } from \"./state-compatibility.mjs\";",
     "import { PRE_CONTRACT_READS } from \"./pre-contract-stores.mjs\";",
     "import { RESTORABLE_STATE_STORES, SNAPSHOT_COMPLETE_FILENAME, SNAPSHOT_FENCE_FILENAME, SNAPSHOT_MANIFEST_FILENAME, SNAPSHOT_RECEIPT_FILENAME } from \"./state-snapshot-registry.mjs\";",
   ],
   "src/update/state-restore.mjs": [
-    "import { createHash, randomUUID } from \"node:crypto\";",
-    "import { chmodSync, closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from \"node:fs\";",
-    "import { spawnSync } from \"node:child_process\";",
-    "import { basename, dirname, isAbsolute, join, resolve, sep, toNamespacedPath } from \"node:path\";",
-    // Text only: whether the output of icacls names a path.
-    "import { icaclsNamesPath } from \"../lib/icacls-output.mjs\";",
-    "import { trustedWindowsSystemDirectory } from \"../service/desktop-supervision.mjs\";",
+    'import { sha256, syncDirectory, writeStateFile } from "./state-file-operations.mjs";',
+    'import { fail, HOME_ID, MAX_FILE_BYTES, ROOT_NAMES, SAFE_ID } from "./state-restore-contracts.mjs";',
+    'import { mergeProtectedConfig, mergeStateManifest } from "./state-restore-merge.mjs";',
+    'import { currentFormat, currentStoreIsIncompatible, entryFor, normalizeLegacyManifest, validateChildGroup, validateCurrentHome, validateManifestRows } from "./state-restore-validation.mjs";',
+    'import { validateConfigShape } from "./state-config-validation.mjs";',
+    "import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, unlinkSync } from \"node:fs\";",
+    "import { basename, dirname, isAbsolute, join, resolve, sep } from \"node:path\";",
+    "import { homedir } from \"node:os\";",
     "import { PRE_CONTRACT_HOME } from \"./pre-contract-stores.mjs\";",
     "import { RESTORABLE_STATE_STORES, SNAPSHOT_FENCE_FILENAME, SNAPSHOT_RECEIPT_FILENAME } from \"./state-snapshot-registry.mjs\";",
-    "import { ownerRecordIdentities, readDirectoryIdentities, sameDirectoryIdentity, withoutVerbatimPrefix } from \"./directory-identity.mjs\";",
+    "import { readDirectoryIdentities } from \"./directory-identity.mjs\";",
     "import { readSnapshotManifest, snapshotPath } from \"./state-snapshot.mjs\";",
   ],
-  // Read-only: directory identities of a Codex home ownership record, through stat or one bounded PowerShell query.
   "src/update/directory-identity.mjs": [
     "import { statSync } from \"node:fs\";",
     "import { tmpdir } from \"node:os\";",

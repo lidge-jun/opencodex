@@ -45,16 +45,17 @@ export function sensitiveModule(module: string): boolean {
 // This keeps the policy boundary active while admitting only the reviewed Node
 // primitives used by these synchronous leaves.
 const trustedStateImports = new Map([
+  ["src/update/state-file-operations.mjs", new Set([
+    "node:child_process:spawnSync", "node:fs:chmodSync", "node:fs:closeSync", "node:fs:fsyncSync", "node:fs:lstatSync",
+    "node:fs:mkdirSync", "node:fs:openSync", "node:fs:renameSync", "node:fs:statSync", "node:fs:writeFileSync",
+  ])],
   ["src/update/state-snapshot.mjs", new Set([
-    "node:crypto:createHash", "node:crypto:randomUUID", "node:fs:chmodSync", "node:fs:closeSync", "node:fs:existsSync",
-    "node:fs:fsyncSync", "node:fs:lstatSync", "node:fs:mkdirSync", "node:fs:openSync", "node:fs:readFileSync",
-    "node:fs:readdirSync", "node:fs:renameSync", "node:fs:rmSync", "node:fs:rmdirSync", "node:fs:statSync", "node:fs:writeFileSync",
-    "node:child_process:spawnSync",
+    "node:crypto:randomUUID", "node:fs:existsSync", "node:fs:lstatSync", "node:fs:mkdirSync",
+    "node:fs:readFileSync", "node:fs:readdirSync", "node:fs:realpathSync", "node:fs:rmSync", "node:fs:rmdirSync",
   ])],
   ["src/update/state-restore.mjs", new Set([
-    "node:crypto:createHash", "node:crypto:randomUUID", "node:fs:chmodSync", "node:fs:closeSync", "node:fs:existsSync",
-    "node:fs:fsyncSync", "node:fs:lstatSync", "node:fs:mkdirSync", "node:fs:openSync", "node:fs:readFileSync",
-    "node:fs:renameSync", "node:fs:statSync", "node:fs:unlinkSync", "node:fs:writeFileSync", "node:child_process:spawnSync",
+    "node:fs:existsSync", "node:fs:lstatSync", "node:fs:readFileSync", "node:fs:readdirSync",
+    "node:fs:realpathSync", "node:fs:unlinkSync",
   ])],
 ]);
 const text = (node: ts.Node) => node.getText().replace(/\s+/g, " ");

@@ -1,7 +1,7 @@
 /** Static Cursor model capability table, context-window constants, and effort clamping. */
 
 export type CursorVariantKind = "regular" | "thinking" | "fast" | "thinkingFast";
-export type CursorThinkingOrder = "thinking-then-effort" | "effort-then-thinking" | "bare";
+type CursorThinkingOrder = "thinking-then-effort" | "effort-then-thinking" | "bare";
 
 export interface CursorVariantSpec {
   readonly levels: readonly string[];
@@ -9,7 +9,7 @@ export interface CursorVariantSpec {
   readonly quarantined?: boolean;
 }
 
-export interface CursorCapability {
+interface CursorCapability {
   readonly variants: Partial<Record<CursorVariantKind, CursorVariantSpec>>;
   readonly defaultVariant: CursorVariantKind;
   readonly displayName: string;
@@ -27,7 +27,7 @@ export const CURSOR_CONTEXT_1M = 1_000_000;
 /** Gemini publishes the exact power-of-two window, not a rounded 1M. */
 export const CURSOR_CONTEXT_GEMINI = 1_048_576;
 /** Meta publishes 1,048,576 for both Muse Spark 1.3 tiers. */
-export const CURSOR_CONTEXT_MUSE = 1_048_576;
+const CURSOR_CONTEXT_MUSE = 1_048_576;
 
 const FULL = ["low", "medium", "high", "xhigh", "max"] as const;
 const LMHX = ["low", "medium", "high", "xhigh"] as const;

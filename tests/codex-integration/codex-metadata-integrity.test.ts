@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { FORWARD_HEADERS, createResponsesPassthroughAdapter as createResponsesPassthroughAdapterProduction } from "../../src/adapters/openai-responses";
+import { FORWARD_HEADERS, createResponsesPassthroughAdapter as createResponsesPassthroughAdapterProduction } from "../../src/adapters/openai-responses/passthrough";
 import { headersForCodexAuthContext } from "../../src/codex/auth-context";
 import { buildResponsesTransport } from "../../src/adapters/openai-responses/transport";
 import {

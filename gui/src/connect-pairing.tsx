@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import type { ApiTarget } from "./api-targets";
-import { useT } from "./i18n/shared";
+import { useT } from "./i18n/translation-context";
 import { PairingError, submitConnectPairing } from "./connect-pairing-transport";
 import { useCopyFeedback } from "./components/use-copy-feedback";
 import { Button } from "@/components/ui-v2/button";

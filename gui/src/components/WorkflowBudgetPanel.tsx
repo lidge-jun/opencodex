@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { createBoundedFetch } from "../bounded-fetch";
 import { clampNumberDraft } from "../clamp-draft";
-import { requireJson } from "../pages/dashboard-shared";
+import { requireJson } from "../pages/dashboard-settings";
 import { Button } from "./ui-v2/button";
 import { HelpTip } from "./shared/HelpDisclosure";
 import { useHelpDisclosure } from "./shared/use-help-disclosure";

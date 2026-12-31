@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ReactNode } from "react";
-import { DICTS, I18nContext, interpolate, type TFn } from "../src/i18n/shared";
+import { DICTS, I18nContext, interpolate, type TFn } from "../src/i18n/translation-context";
 import {
   buildMatrixRows,
   filterMatrixRowsByProtocol,
@@ -9,7 +9,7 @@ import {
   subjectProtocolPair,
   type SubjectProtocolPair,
   type VerdictDto,
-} from "../src/pages/compatibility-matrix-shared";
+} from "../src/pages/compatibility-matrix-evidence";
 import { ProtocolPairStatus } from "../src/pages/compatibility-protocol-filter";
 import { EMPTY_PROTOCOL_PAIR, type ProtocolPairFilter } from "../src/protocol-deep-links";
 

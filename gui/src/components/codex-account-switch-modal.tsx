@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef } from "react";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { IconAlert } from "../icons";
-import type { CodexAccountEntry } from "./codex-account-pool-types";
+import type { CodexAccountEntry } from "../hooks/useCodexAccountPool";
 import type { CodexAccountModeState } from "../codex-multi-state";
-import { computeCodexUsageScore } from "../codex-quota-utils";
+import { computeCodexUsageScore } from "../codex-quota-scoring";
 
 export function CodexAccountSwitchModal({
   confirm,

@@ -75,14 +75,14 @@ Formatted quota errors retain [their upstream-code provenance](responses-combo-b
 through lifecycle wrappers; a reflected quota message on a 400/422 response does not authorize a
 candidate hop merely because formatting serialized it as `insufficient_quota` or its text mentions a free-tier single-request cap.
 
-Coverage: `tests/routing/routing-policy-dispatch-scope.test.ts` exercises real request preparation,
+Coverage: tests/routing/routing-policy-dispatch-scope.test.ts exercises real request preparation,
 normalization and configured subagent selection with synthetic dispatch. It also covers recovery,
-alias collisions, redirects, bounded traces and virtual models. `tests/routing/routing-policy-fallback.test.ts`
+alias collisions, redirects, bounded traces and virtual models. tests/routing/routing-policy-fallback.test.ts
 pins request snapshots, terminal responses, cancellation, credential handoff and attempt accounting.
 It also covers shadow-intercepted policy routes: candidate traversal, upstream failover, exhaustion
 to the client-facing 400, and isolation carry onto the retried candidate.
-`tests/responses/responses-direct-chat-tool-choice.test.ts` exercises the real endpoint's pre-send
+tests/responses/responses-direct-chat-tool-choice.test.ts exercises the real endpoint's pre-send
 Chat refusal, unchanged hosted/MCP selectors and tool declarations, and native MCP output on Responses fallback.
 It also runs a shadow-intercepted request through the real endpoint to a compatible policy candidate.
-`tests/adapters/translator-budget-lifetime.test.ts` distinguishes a local refusal from identical
+tests/adapters/translator-budget-lifetime.test.ts distinguishes a local refusal from identical
 upstream wire bytes through both lifetime wrappers followed by combo failure rebuilding, including the tool-specific identity and exactly-once release of leases and translator accounting.

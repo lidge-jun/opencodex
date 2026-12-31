@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { interceptReasonKey } from "../pages/claude-code-first-party";
 
 const FAILED_REASON = "failed";

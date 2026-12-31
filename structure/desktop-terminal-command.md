@@ -80,4 +80,4 @@ The launcher's SIGINT/SIGTERM/SIGHUP forwarders (`src/lib/launcher-signal-forwar
 installed before the Desktop target or the Bun child is spawned. A signal that arrives once the
 child has started, even before `spawn()` returns, therefore reaches that child; it cannot kill the
 launcher by default action and orphan the child while the sync mutex stays held.
-`tests/cli/ocx-launcher-desktop-handoff.test.ts` exercises refusal and restored-target handoff.
+tests/cli/ocx-launcher-desktop-handoff.test.ts exercises refusal and restored-target handoff.

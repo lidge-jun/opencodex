@@ -711,7 +711,7 @@ export function setMultiAgentModeHintText(value: string | null, configPath?: str
 export const MODE_HINT_CAPABILITY_CACHE_MAX_ENTRIES = 8;
 export const modeHintCapabilityCache = new Map<string, boolean | null>();
 
-export function rememberModeHintCapability(cacheKey: string, capability: boolean | null): void {
+function rememberModeHintCapability(cacheKey: string, capability: boolean | null): void {
   modeHintCapabilityCache.delete(cacheKey);
   modeHintCapabilityCache.set(cacheKey, capability);
   while (modeHintCapabilityCache.size > MODE_HINT_CAPABILITY_CACHE_MAX_ENTRIES) {
@@ -1098,7 +1098,7 @@ function applyConfigEditsAtomically(
   }
 }
 
-export type MultiAgentV2TransitionResult =
+type MultiAgentV2TransitionResult =
   | { ok: true; changed: boolean; threadLimit: number | null }
   | { ok: false; error: string; retryable?: boolean };
 

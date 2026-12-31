@@ -26,23 +26,12 @@ import {
 } from "./ocx-wasm-protocol";
 
 export {
-  DEFAULT_FAILURE_THRESHOLD, DEFAULT_HALF_OPEN_MAX_PROBES, DEFAULT_MAX_BUFFERED_CHUNKS, DEFAULT_MAX_FAILOVERS,
-  DEFAULT_MAX_SSE_EVENT_BYTES, DEFAULT_MAX_SSE_FRAME_BYTES, DEFAULT_OPEN_TIMEOUT_MS, DEFAULT_SUCCESS_THRESHOLD,
-  MAX_SAFE_JS_INTEGER, OCX_CORE_ABI_VERSION, SIGN_IN_VERDICT_TTL_MS, createDefaultCircuitConfig, createDefaultCircuitSnapshot,
-  type AbiError, type AbiResponse, type CircuitAdmissionDecision, type CircuitAdmissionReason, type CircuitAvailability,
-  type CircuitBreakerConfig, type CircuitBreakerSnapshot, type CircuitOutcome, type CircuitState, type CircuitTransitionResult,
-  type FailOverAfter429Result, type LoadOcxCoreBridgeOptions, type ModelFamily, type OcxCoreBackend, type OcxCoreBridge,
-  type PersistedCircuitBreakerSnapshot, type PoolAccount, type PoolSelectionDecision, type PoolSelectionRequest,
-  type ProtocolCommitDecision, type ProtocolCommitReason, type ProtocolDecodeSseRequest, type ProtocolDecodeSseResponse,
-  type ProtocolEvaluateTurnRequest, type ProtocolEvaluateTurnResponse, type ProtocolSealReason, type ProtocolSseRecord,
-  type ProtocolTerminalKind, type ProtocolTurnEventInput, type QuotaBucket, type QuotaGroup, type QuotaSource,
-  type QuotaStatus, type QuotaTarget, type QuotaWindow, type SelectionReason, type SelectionStrategy, type SkipReason,
-  type SkippedAccount, type UnifiedAccountQuota,
+  MAX_SAFE_JS_INTEGER, OCX_CORE_ABI_VERSION, createDefaultCircuitConfig, createDefaultCircuitSnapshot, type AbiResponse,
+  type CircuitBreakerConfig, type CircuitBreakerSnapshot, type ModelFamily, type OcxCoreBackend, type OcxCoreBridge,
+  type PoolAccount, type PoolSelectionDecision, type PoolSelectionRequest, type QuotaGroup, type UnifiedAccountQuota,
 } from "./ocx-wasm-contract";
-export { classifyModelFamily, parseStrictUtcMs } from "./ocx-wasm-quota";
+export { parseStrictUtcMs } from "./ocx-wasm-quota";
 export { restoreCircuitSnapshot, toPersistedCircuitSnapshot } from "./ocx-wasm-circuit";
-export { failOverPoolAfter429, selectPoolAccount } from "./ocx-wasm-pool";
-export { decodeSseChunksFallback, inspectBodyReplayVetoFallback } from "./ocx-wasm-protocol";
 
 export function parseAntigravityUsageOutput(stdout: string, source: QuotaSource): AbiResponse<{ groups: QuotaGroup[] }> {
   return parseQuotaImpl(stdout, source);

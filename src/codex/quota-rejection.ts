@@ -17,10 +17,10 @@ const SCOPED_EXHAUSTION_CODE_VALUES = [
   "organization_usage_limit_exceeded",
 ] as const;
 
-export type CodexScopedExhaustionCode =
+type CodexScopedExhaustionCode =
   (typeof SCOPED_EXHAUSTION_CODE_VALUES)[number];
 
-export type CodexPreStreamRejectionKind =
+type CodexPreStreamRejectionKind =
   | "reset-eligible-exhaustion"
   | "scoped-quota-exhaustion"
   | "generic-rate-limit"

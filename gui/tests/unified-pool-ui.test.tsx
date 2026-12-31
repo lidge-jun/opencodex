@@ -10,7 +10,7 @@ import AnthropicAccountPoolSettings from "../src/components/provider-workspace/A
 import ProviderAuthPanel from "../src/components/provider-workspace/ProviderAuthPanel";
 import type { ProviderAuthHandlers } from "../src/components/provider-workspace/types";
 import { LanguageProvider } from "../src/i18n/provider";
-import { LOCALES } from "../src/i18n/shared";
+import { LOCALES } from "../src/i18n/translation-context";
 import { UNIFIED_POOL_COPY_KEYS, unifiedPoolCopy } from "../src/i18n/unified-pool-copy";
 import type { WorkspaceItem } from "../src/provider-workspace/catalog";
 

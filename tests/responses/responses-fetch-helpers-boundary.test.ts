@@ -3,7 +3,9 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createScanner, LanguageVariant, SyntaxKind } from "typescript/unstable/ast";
-import { fetchWithHeaderTimeout, providerFetch, sendWithConnectionPolicy, storedPoolReplayDispatchNotifier } from "../../src/server/responses/fetch-helpers";
+import { fetchWithHeaderTimeout } from "../../src/server/responses/header-timeout";
+import { providerFetch } from "../../src/server/responses/provider-fetch";
+import { sendWithConnectionPolicy } from "../../src/server/responses/http-send";
 import { createResponsesSendBudget } from "../../src/server/responses/request-send-budget";
 import { createSidecarSendBudget } from "../../src/server/responses/sidecar-send-budget";
 import { buildOpenAIChatPassthroughRequest, createOpenAIChatAdapter } from "../../src/adapters/openai-chat";
@@ -12,10 +14,11 @@ import type { OcxParsedRequest, OcxProviderConfig } from "../../src/types";
 import { repoRoot as resolveRepoRoot } from "../helpers/repo-root";
 import { createPhysicalSendReporter, createRequestExecutionBudget } from "../../src/lib/request-execution-budget";
 import { errorDestinationLabel, SendBudgetExhaustedError } from "../../src/lib/upstream-retry";
-import { physicalSendAccounting } from "../../src/server/responses/deferred-send-reporter";
+import { adapterSupportExecutor } from "../../src/lib/executor-physical-send-receipt";
+import { physicalSendAccounting, storedPoolReplayDispatchNotifier } from "../../src/server/responses/deferred-send-reporter";
 
 const repoRoot = resolveRepoRoot();
-const helperPath = resolve(repoRoot, "src/server/responses/fetch-helpers.ts");
+const transportModules = ["provider-fetch", "header-timeout", "http-send", "upstream-host"];
 
 test("deferred accounting rejects reuse before counting an already consumed reservation", () => {
   const budget = createRequestExecutionBudget();
@@ -251,7 +254,10 @@ function expectRuntimeImportBoundary(source: string): string[] {
 
 describe("Responses fetch-helper import boundary", () => {
   test("loads only transport-owned runtime dependencies", () => {
-    expect(expectRuntimeImportBoundary(readFileSync(helperPath, "utf8"))).toEqual([
+    const imports = transportModules.flatMap(name =>
+      expectRuntimeImportBoundary(readFileSync(resolve(repoRoot, "src/server/responses", name + ".ts"), "utf8")));
+    const internal = new Set(transportModules.map(name => "./" + name));
+    expect([...new Set(imports.filter(name => !internal.has(name)))].sort()).toEqual([
       // Import-free receipt shared with adapter-owned dispatch.
       "../../lib/executor-physical-send-receipt",
       "../../lib/outbound-credential-registry",
@@ -334,22 +340,19 @@ describe("Responses fetch-helper import boundary", () => {
 });
 
 describe("storedPoolReplayDispatchNotifier", () => {
-  function pacedExecutor(options: { pacing: () => Promise<void> }) {
+  function pacedExecutor(pacing: () => Promise<void>, onStoredPool401ReplayDispatched?: () => void) {
     const sends: string[] = [];
-    const unpaced = Object.assign(
-      async (input: Parameters<typeof globalThis.fetch>[0]) => {
-        sends.push(String(input));
-        return new Response("ok");
-      },
-      { preconnect: () => {} },
-    );
-    const wrapped = Object.assign(
-      async (input: Parameters<typeof globalThis.fetch>[0], init?: RequestInit) => {
-        await options.pacing();
-        return unpaced(input, init);
-      },
-      { preconnect: () => {}, waitForPacing: options.pacing, unpacedFetch: unpaced },
-    );
+    const fetch = async (input: Parameters<typeof globalThis.fetch>[0]) => {
+      sends.push(String(input));
+      return new Response("ok");
+    };
+    const wrapped = providerFetch({ adapter: "openai-responses", baseUrl: "https://example.test", fetch }, undefined, {
+      httpOnly: true,
+      onPhysicalDispatch: onStoredPool401ReplayDispatched
+        ? storedPoolReplayDispatchNotifier({ kind: "stored" }, { onStoredPool401ReplayDispatched })
+        : undefined,
+    });
+    wrapped.waitForPacing = async () => { await pacing(); return undefined; };
     return { wrapped, sends };
   }
 
@@ -359,8 +362,7 @@ describe("storedPoolReplayDispatchNotifier", () => {
     // caller signalling at its own call site would spend the budget for a request that never
     // reached the network.
     let dispatched = 0;
-    const executor = pacedExecutor({ pacing: () => Promise.reject(new Error("pacing closed")) });
-    const notifier = storedPoolReplayDispatchNotifier(executor.wrapped, () => { dispatched += 1; });
+    const executor = pacedExecutor(() => Promise.reject(new Error("pacing closed")), () => { dispatched += 1; });
 
     await expect(fetchWithHeaderTimeout(
       "https://example.test/v1/responses",
@@ -368,7 +370,7 @@ describe("storedPoolReplayDispatchNotifier", () => {
       new AbortController().signal,
       1_000,
       false,
-      notifier,
+      executor.wrapped,
     )).rejects.toThrow("pacing closed");
 
     expect(executor.sends).toEqual([]);
@@ -379,13 +381,10 @@ describe("storedPoolReplayDispatchNotifier", () => {
     let dispatched = 0;
     let paced = 0;
     const order: string[] = [];
-    const executor = pacedExecutor({
-      pacing: async () => { paced += 1; order.push("pacing"); },
-    });
-    const notifier = storedPoolReplayDispatchNotifier(executor.wrapped, () => {
-      dispatched += 1;
-      order.push("dispatch");
-    });
+    const { wrapped: notifier, sends } = pacedExecutor(
+      async () => { paced += 1; order.push("pacing"); },
+      () => { dispatched += 1; order.push("dispatch"); },
+    );
 
     const response = await fetchWithHeaderTimeout(
       "https://example.test/v1/responses",
@@ -415,11 +414,14 @@ describe("storedPoolReplayDispatchNotifier", () => {
     );
     expect(dispatched).toBe(1);
     expect(paced).toBe(2);
+    expect(sends).toEqual(["https://example.test/v1/responses", "https://example.test/v1/responses"]);
   });
 
   test("returns the executor untouched when there is nothing to notify", () => {
-    const executor = pacedExecutor({ pacing: async () => {} });
-    expect(storedPoolReplayDispatchNotifier(executor.wrapped, undefined)).toBe(executor.wrapped);
+    const { wrapped } = pacedExecutor(async () => {});
+    expect(adapterSupportExecutor(wrapped)).toBe(wrapped);
+    const observed = pacedExecutor(async () => {}, () => { throw new Error("unexpected inference dispatch"); });
+    expect(adapterSupportExecutor(observed.wrapped)).not.toBe(observed.wrapped);
   });
 
   // The header deadline that cut large local-model prompts: resolveConnectTimeoutMs hands a
@@ -461,12 +463,15 @@ describe("storedPoolReplayDispatchNotifier", () => {
   test.each([false, true])("notification failure releases the slot (pre-acquired=%s)", async preAcquired => {
     let releases = 0, sends = 0;
     const slot = { leased: true, bodyTracked: false, released: false, release() { releases += 1; } };
-    const execute = Object.assign(async () => new Response("unexpected"), {
-      preconnect() {},
-      waitForPacing: async () => slot,
-      fetchWithPacingSlot: async () => { sends += 1; return new Response("unexpected"); },
+    const fetch = async () => { sends++; return new Response("unexpected"); };
+    const notifier = providerFetch({ adapter: "openai-responses", baseUrl: "https://example.test", fetch }, undefined, {
+      httpOnly: true,
+      pacingSlot: slot,
+      pacingSlotAcquired: !preAcquired,
+      onPhysicalDispatch: storedPoolReplayDispatchNotifier({ kind: "stored" }, {
+        onStoredPool401ReplayDispatched() { throw new Error("notification failed"); },
+      }),
     });
-    const notifier = storedPoolReplayDispatchNotifier(execute, () => { throw new Error("notification failed"); });
     await expect((async () => preAcquired
       ? notifier.fetchWithPacingSlot!(slot, "https://example.test")
       : notifier("https://example.test"))()).rejects.toThrow("notification failed");

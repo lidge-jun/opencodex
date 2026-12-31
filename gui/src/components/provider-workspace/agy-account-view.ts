@@ -1,6 +1,6 @@
 import type { AccountPoolStrategy } from "../../../../src/providers/account-pool/selector";
 import type { QuotaWindowKind, UnifiedAccountQuota } from "../../../../src/providers/quota-unified/types";
-import type { TKey } from "../../i18n/shared";
+import type { TKey } from "../../i18n/translation-context";
 
 export type AgyAccount = {
   name: string;

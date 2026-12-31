@@ -1,6 +1,6 @@
 // Shared labels and formatting for where a model's price came from.
-import { LOCALES, getActiveLocale, type TFn, type TKey } from "../i18n/shared";
-import type { ModelRowPrice } from "../pages/models-shared";
+import { LOCALES, getActiveLocale, type TFn, type TKey } from "../i18n/translation-context";
+import type { ModelRowPrice } from "../pages/model-options";
 import { MAX_RATE, RATE_FIELDS, type ModelCost } from "./model-price-cost";
 
 export type PriceSourceId = ModelRowPrice["source"] | "unknown";

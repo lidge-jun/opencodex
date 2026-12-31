@@ -7,7 +7,7 @@ import {
   type CodexClientProcessList,
 } from "./native-profile-processes";
 
-export type RoutingAdoption = "not-applicable" | "adopted" | "pending-client-restart" | "unknown";
+type RoutingAdoption = "not-applicable" | "adopted" | "pending-client-restart" | "unknown";
 
 export interface RoutingAdoptionEvidence {
   adoption: RoutingAdoption;
@@ -16,7 +16,7 @@ export interface RoutingAdoptionEvidence {
   observedClients: number;
 }
 
-export interface CollectRoutingAdoptionOptions {
+interface CollectRoutingAdoptionOptions {
   routingKind: CodexRoutingKind;
   platform?: NodeJS.Platform;
   listClients?: () => CodexClientProcessList;
@@ -25,7 +25,7 @@ export interface CollectRoutingAdoptionOptions {
 }
 
 /** Infer whether running Codex clients had an opportunity to read the injected opencodex-local route. */
-export function deriveRoutingAdoption(inputs: {
+function deriveRoutingAdoption(inputs: {
   routingKind: CodexRoutingKind;
   injectedAtMs: number | null;
   clients: ReadonlyArray<{ pid: number; startedAtMs: number | null }>;

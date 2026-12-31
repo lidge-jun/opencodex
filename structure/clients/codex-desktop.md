@@ -43,13 +43,13 @@ the CLI cannot verify the SSH step, Unix listeners are excluded from its generic
 The response retains the pre-signal classifier reading and reports the SSH and local
 outcomes independently.
 
-`tests/codex-integration/codex-app-server-restart-service.test.ts` and
-`tests/clients/desktop-app-restart.test.ts` cover the decision.
+tests/codex-integration/codex-app-server-restart-service.test.ts and
+tests/clients/desktop-app-restart.test.ts cover the decision.
 
 Under the test preload's `OCX_TEST_HOME_GUARD=1`,
 `src/codex/desktop-app-restart.ts` skips real restart without an injected executor.
 `src/cli/restart-scope.ts` reports that skip. `NODE_ENV=test` alone does not control
-this boundary. `tests/clients/desktop-app-restart.test.ts` covers the contract.
+this boundary. tests/clients/desktop-app-restart.test.ts covers the contract.
 The same function refuses with the `selection_mutation_busy` skipped reason while a cli-update
 worker holds admission through installer termination and readback: refusal precedes the restart lock, discovery, any app
 quit and the handoff, and a lock-acquisition throw still releases the shared gate. See the
@@ -79,7 +79,7 @@ Activation reads the final non-empty JSON line after trimming a BOM or preceding
 The process probe and activation each use a fixed PowerShell script. They decode package inputs
 from base64-encoded UTF-8 JSON in the child environment.
 The process probe resolves current-user ownership by limited-query process-token SID with creation-time PID binding and keeps `GetOwner` only as the unreadable-token fallback; its output format and probe budget are unchanged.
-`tests/clients/desktop-compatibility-launch.test.ts` covers restart integration and the
+tests/clients/desktop-compatibility-launch.test.ts covers restart integration and the
 real Windows parser/COM service without launching the user's app.
 
 ## Certificate persistence
@@ -107,7 +107,7 @@ cmdlet in a session pays module discovery, which a cold profile turns into the w
 Both write the same blob format; neither puts secrets on a command
 line or falls back to plaintext. CurrentUser protects against other OS identities, not
 another process using the same credentials.
-`tests/clients/desktop-compatibility-authority.test.ts` covers persistence, refusal,
+tests/clients/desktop-compatibility-authority.test.ts covers persistence, refusal,
 a real Windows DPAPI round trip with synthetic data, a PowerShell-written key opening
 in-process, and the helper's cmdlet-free script on every platform.
 
@@ -139,8 +139,8 @@ Machine-session changes discard pending consent and disable actions until fresh 
 The startup-setting child synchronously aborts its own in-flight operation on a machine-session
 change and rejects late completions by generation. An interrupted preference operation stays
 uncertain until a fresh settings GET, independently of refreshed certificate authorization.
-`gui/tests/desktop-compatibility-panel.test.tsx` and
-`tests/server/management-desktop-compatibility-routes.test.ts` cover the UI and real Desktop grant
+gui/tests/desktop-compatibility-panel.test.tsx and
+tests/server/management-desktop-compatibility-routes.test.ts cover the UI and real Desktop grant
 boundary for both loopback-issued and locally paired sessions.
 
 `ocx gui pair --desktop --origin <dashboard-origin>` uses the attested runtime and private-home
@@ -226,7 +226,7 @@ clears its observation and outputs, and excludes that stream from refresh. A fai
 activation identity check also invalidates the current trial. A verification result from an
 older binding or generation cannot invalidate a newer trial. Resuming correction requires
 another matched exhaustion observation and explicit activation; native cache refresh remains unconfirmed.
-Native identity verification also binds an opaque reader-local credential generation from a stable file-stat/content snapshot. Replacement, token rotation and A-to-B-to-A restoration invalidate pending identity checks and response correction; they require a fresh observation runtime. Neither credential hashes nor tokens appear in public status. `tests/clients/desktop-compatibility-native-identity.test.ts` exercises delayed verification and build-check races with synthetic auth files.
+Native identity verification also binds an opaque reader-local credential generation from a stable file-stat/content snapshot. Replacement, token rotation and A-to-B-to-A restoration invalidate pending identity checks and response correction; they require a fresh observation runtime. Neither credential hashes nor tokens appear in public status. tests/clients/desktop-compatibility-native-identity.test.ts exercises delayed verification and build-check races with synthetic auth files.
 Fresh identity checks, generation changes, unknown schemas and elapsed deadlines refuse
 correction. `usage-sse-controller.ts` preserves event metadata and original sequence IDs;
 records over its default 256 KiB cap pass through unchanged until the record delimiter,
@@ -258,7 +258,7 @@ between two ticks, and a read that finishes under another generation is discarde
 protected observations and later exhaustion do not end the policy; observation, Stop, an identity,
 package or routing change, and the certificate deadline do. The correction remains account-wide:
 GPT turns submitted while it is active still reach the exhausted account and fail upstream.
-`tests/clients/desktop-compatibility-routed-capacity.test.ts` covers the policy.
+tests/clients/desktop-compatibility-routed-capacity.test.ts covers the policy.
 
 `routing-binding.ts` records the server's actual bound data/companion ports. Shutdown
 unregisters only its matching owner. `routing-preflight.ts` verifies bounded native root

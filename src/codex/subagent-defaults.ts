@@ -5,7 +5,7 @@ import { sourceAssignment, splitSourceLines, type SourceLine } from "./toml-sour
 export const MANAGED_SUBAGENT_DEFAULT_MARKER = "# Managed by opencodex: native subagent default";
 export const MANAGED_AGENTS_TABLE_MARKER = "# Managed by opencodex: native subagent defaults table";
 
-export type ManagedSubagentDefaultKey =
+type ManagedSubagentDefaultKey =
   | "default_subagent_model"
   | "default_subagent_reasoning_effort";
 
@@ -17,13 +17,13 @@ export interface ManagedSubagentDefaults {
 /** The exact values the last injection wrote under a marker, as recorded in the injection journal. */
 export type WrittenSubagentDefaults = Partial<Record<ManagedSubagentDefaultKey, string>>;
 
-export interface ManagedSubagentDefaultsConflict {
+interface ManagedSubagentDefaultsConflict {
   key: ManagedSubagentDefaultKey;
   line: number;
   reason: "user-owned";
 }
 
-export type ManagedSubagentDefaultsTransformResult =
+type ManagedSubagentDefaultsTransformResult =
   | {
       ok: true;
       changed: boolean;

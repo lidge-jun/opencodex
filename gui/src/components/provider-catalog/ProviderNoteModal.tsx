@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef } from "react";
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 import { IconX } from "../../icons";
 import { ProviderIcon } from "../provider-workspace/ProviderRail";
 

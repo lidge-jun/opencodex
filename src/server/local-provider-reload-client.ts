@@ -25,7 +25,7 @@ export type LocalProviderReloadResult =
   | { kind: "reloaded" }
   | { kind: "unavailable"; reason: "invalid-name" | "unattested-target" | "runtime-mismatch" | "attestation" | "capability" | "transport" | "rejected" };
 
-export interface LocalProviderReloadDeps {
+interface LocalProviderReloadDeps {
   fetchImpl?: typeof fetch;
   readRuntime?: (pid: number) => RuntimePortState | null;
   createNonce?: () => string;

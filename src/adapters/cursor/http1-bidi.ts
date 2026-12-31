@@ -21,7 +21,7 @@ const CURSOR_HTTP1_APPEND_TIMEOUT_MS = 30_000;
 const CURSOR_HTTP1_APPEND_RESPONSE_MAX_BYTES = 64 * 1024;
 const CURSOR_HTTP1_ERROR_BODY_MAX_BYTES = 16 * 1024;
 
-export interface CursorHttp1BidiCallbacks {
+interface CursorHttp1BidiCallbacks {
   onCommitted(): void;
   onResponseHeaders?(headers: Headers): void;
   onData(chunk: Uint8Array): void;
@@ -31,7 +31,7 @@ export interface CursorHttp1BidiCallbacks {
   onReceiveError?(error: Error): void;
 }
 
-export interface CursorHttp1BidiOptions {
+interface CursorHttp1BidiOptions {
   baseUrl: string;
   token: string;
   clientVersion: string;

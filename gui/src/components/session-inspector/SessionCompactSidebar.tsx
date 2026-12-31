@@ -1,7 +1,7 @@
 import { useState } from "react";
-import { useI18n, type TFn } from "../../i18n/shared";
+import { useI18n, type TFn } from "../../i18n/translation-context";
 import { IconChevron, IconPanelLeft, IconSearch } from "../../icons";
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/class-names";
 import { sessionRows } from "./tree-layout";
 import { relativeAgeParts, type SessionSummary } from "./api";
 

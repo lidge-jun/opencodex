@@ -1,7 +1,7 @@
 import ClaudeInterceptStart from "./ClaudeInterceptStart";
 import { interceptReasonKey } from "../pages/claude-code-first-party";
 import { useState } from "react";
-import { useI18n, type TKey } from "../i18n/shared";
+import { useI18n, type TKey } from "../i18n/translation-context";
 import { readJsonOrThrow } from "../fetch-json";
 import { Notice } from "../ui";
 

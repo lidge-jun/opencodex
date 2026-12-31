@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { LOCALES } from "../src/i18n/shared";
+import { LOCALES } from "../src/i18n/translation-context";
 import {
   formatUnifiedQuotaCopy,
   UNIFIED_QUOTA_LOCALES,

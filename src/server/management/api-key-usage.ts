@@ -17,11 +17,11 @@ import { scanUsageLedgerCooperatively } from "../../usage/ledger-scanner";
  * config entries share an id there IS no per-key total, and an optional marker
  * next to `requests7d: 7` invites a consumer to render the 7 anyway.
  */
-export type ApiKeyUsage =
+type ApiKeyUsage =
   | { ambiguous: true }
   | { ambiguous?: false; requests7d: number; totalRequests: number; lastUsedAt?: string };
 
-export interface ApiKeyUsageSnapshot {
+interface ApiKeyUsageSnapshot {
   rollup: Map<string, ApiKeyUsage>;
   historyTruncated?: true;
   /** Positive evidence of skipped oversized rows; absence is not a completeness guarantee. */
@@ -37,7 +37,7 @@ export interface ApiKeyUsageSnapshot {
   attributionSince?: string;
 }
 
-export interface ApiKeyUsageAccumulator {
+interface ApiKeyUsageAccumulator {
   add(entry: PersistedUsageEntry): void;
   snapshot(): ApiKeyUsageSnapshot;
   readonly oldestRecent: number | null;
@@ -147,36 +147,6 @@ const ROLLUP_CACHE_TTL_MS = 60_000;
 export function clearApiKeyUsageCacheForTests(): void {
   rollupCache = null;
   rollupFlights.clear();
-}
-
-/**
- * Reads the durable usage snapshot the way /api/usage does, then rolls it up.
- *
- * Never throws: an unreadable snapshot yields empty rollups and no
- * `attributionSince`. Key management working matters more than usage numbers
- * being present, and the GUI already treats an absent field as "no data".
- */
-export function cacheApiKeyUsageFromSnapshot(
-  entries: PersistedUsageEntry[],
-  configuredIds: string[],
-  identityKey: string,
-  lastSeenSize: number,
-  truncated: boolean,
-  maxReadBytes: number | undefined,
-  now: number = Date.now(),
-): ApiKeyUsageSnapshot {
-  const idsKey = JSON.stringify([configuredIds, maxReadBytes]);
-  const rolled = {
-    ...rollupApiKeyUsage(entries, configuredIds, now),
-    ...(truncated ? { historyTruncated: true as const } : {}),
-  };
-  rollupCache = {
-    revisionKey: `${identityKey}|${idsKey}`,
-    expiresAt: now + ROLLUP_CACHE_TTL_MS,
-    lastSeenSize,
-    snapshot: rolled,
-  };
-  return rolled;
 }
 
 /** Seed the API-key cache from the accumulator already fed by `/api/usage`. */

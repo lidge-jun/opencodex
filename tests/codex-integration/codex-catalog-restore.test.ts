@@ -106,7 +106,7 @@ describe("Codex catalog restore", () => {
       mkdirSync(client);
       writeFileSync(join(client, "opencodex-catalog.json"), restarted.stdout);
       const synced = runScript(client, opencodexHome, `
-        import { invalidateCodexModelsCache } from "./src/codex/catalog/sync";
+        import { invalidateCodexModelsCache } from "./src/codex/catalog/retained-sync";
         invalidateCodexModelsCache({ allowWhenDesiredDisabled: true });
       `);
       expect(synced.status).toBe(0);

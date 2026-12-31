@@ -59,7 +59,7 @@ const CURSOR_TRANSPORT_DISABLED_MESSAGE = [
   "Production Cursor requests use live transport when a Cursor access token is configured.",
 ].join(" ");
 
-export function safeCursorTransportError(err: unknown, sizeContext?: CursorSizeContext): string {
+function safeCursorTransportError(err: unknown, sizeContext?: CursorSizeContext): string {
   if (err instanceof CursorTransportDisabledError) return CURSOR_TRANSPORT_DISABLED_MESSAGE;
   if (err instanceof CursorMissingCredentialError) {
     return "Cursor live transport is enabled, but no Cursor access token is configured. Set provider.apiKey or OPENCODEX_CURSOR_TEST_TOKEN.";
@@ -203,7 +203,7 @@ export function remintCursorTurnRequest(input: {
   return next;
 }
 
-export type CursorTurnRecoveryDecision =
+type CursorTurnRecoveryDecision =
   | { action: "echo_retry"; retryText: string; diagnostic: "envelope-echo-retry" | "routing-commentary-retry" }
   | { action: "overflow_remint" }
   | { action: "invalid_arg_remint" }

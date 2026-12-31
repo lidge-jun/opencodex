@@ -10,11 +10,11 @@ import { agyCatalogSelection, launchForProfile } from "./profiles";
 import { runAgyCommand } from "./usage";
 
 type DiscoveredModel = { id: string; agyThoughtLevels: AgyThoughtLevels };
-export type AgyDiscoveryResult =
+type AgyDiscoveryResult =
   | { ok: true; models: DiscoveredModel[] }
   | { ok: false; reason: "provider" | "network" | "invalid_response"; error: string };
-export type AgyDiscoveryProviderEgress = Pick<OcxProviderConfig, "proxy" | "noProxy">;
-export interface AgyDiscoveryDeps {
+type AgyDiscoveryProviderEgress = Pick<OcxProviderConfig, "proxy" | "noProxy">;
+interface AgyDiscoveryDeps {
   resolveBinary?: () => string | undefined;
   probeVersion?: (binary: string, env: Record<string, string>, cwd: string) => Promise<AgyVersionProbe>;
   spawn?: AgyAcpSpawn;
@@ -46,7 +46,7 @@ export function catalogIds(options: unknown): string[] {
   return [...ids];
 }
 
-export const MAX_CATALOG_MODEL_PROBES = 64;
+const MAX_CATALOG_MODEL_PROBES = 64;
 type CatalogTimings = { stepMs: number; loopMs: number; outerMs: number; cleanupMs: number };
 // Reserve five seconds of the 60-second discovery cap for process-tree reaping.
 const defaultTimings: CatalogTimings = { stepMs: 10_000, loopMs: 45_000, outerMs: 55_000, cleanupMs: 2_000 };

@@ -8,7 +8,7 @@ import type { SingleUseDispatchPermit } from "../../lib/request-execution-budget
 import type { AdapterEvent, OcxParsedRequest, OcxProviderConfig } from "../../types";
 import type { IncomingMeta, ProviderAdapter } from "../base";
 import { selectPoolAccount, type AccountPoolStrategy } from "../../providers/account-pool/selector";
-import { VIBE_ACP_IDENTITY_URL, vibeAcpFailure, type VibeAcpFailureCode, type VibeErrorEvent } from "./acp";
+import { VIBE_ACP_IDENTITY_URL, vibeAcpFailure } from "./acp";
 import { VIBE_ACP_INSTALL_HINT, readVibeAcpExecutable, resolveVibeAcpBinary } from "./binary";
 import { vibeAcpPolicyRefusal } from "./policy";
 import {
@@ -40,9 +40,6 @@ import {
 } from "./process";
 import { readVibeAcpSettings } from "./settings";
 import { driveVibeTurnAttempt, type VibeAttemptResult } from "./turn-driver";
-
-export { VIBE_ACP_IDENTITY_URL, vibeAcpFailure };
-export type { VibeAcpFailureCode, VibeErrorEvent };
 
 const TURN_TIMEOUT_MS = 10 * 60 * 1000;
 const KILL_GRACE_MS = 2_000;

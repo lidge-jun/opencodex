@@ -11,7 +11,7 @@ import {
   formatClientDeliveryRate,
 } from "../src/client-delivery-live-format";
 import { LIVE_REQUEST_TIMEOUT_MS, UpstreamGenerationPanel } from "../src/components/protocols/ActiveRequestProgress";
-import type { TFn } from "../src/i18n/shared";
+import type { TFn } from "../src/i18n/translation-context";
 
 let dom: DomHarness;
 let testWindow: Window;

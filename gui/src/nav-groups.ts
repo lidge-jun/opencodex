@@ -1,5 +1,5 @@
 import type { Page } from "./app-routing";
-import type { TKey } from "./i18n/shared";
+import type { TKey } from "./i18n/translation-context";
 import { IconActivity, IconBot, IconBoxes, IconCodex, IconGrid, IconList, IconMonitor, IconPlug, IconRoute, IconServer, IconStar } from "./icons";
 
 export type NavGroupId =

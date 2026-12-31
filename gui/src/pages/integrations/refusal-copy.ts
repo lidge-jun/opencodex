@@ -1,4 +1,4 @@
-import type { TKey } from "../../i18n/shared";
+import type { TKey } from "../../i18n/translation-context";
 import { IntegrationApiError, type IntegrationRefusalEnvelope } from "./integration-api";
 import { NativeApiError, type NativeRefusalEnvelope } from "./native-api";
 import type { AsideProfileOutcome } from "./aside-profile-contract";

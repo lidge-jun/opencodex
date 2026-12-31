@@ -234,7 +234,7 @@ describe("models manual price commands", () => {
       expect(capability?.routes).toEqual([{ method, path: "/api/providers/{provider}/model-costs" }]);
       expect(capability?.mutates).toBe(mutates);
       expect(MANAGEMENT_ROUTES.find(route => route.method === method && route.path === "/api/providers/{provider}/model-costs")).toMatchObject({
-        module: "server/management/model-routes", mutates, mechanism: "regex",
+        module: "server/management/model-catalog-routes", mutates, mechanism: "regex",
       });
     }
   });

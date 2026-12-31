@@ -25,7 +25,7 @@ import {
 import { isValidCodexAccountNamespaceTarget } from "../../codex/account-namespace-match";
 import { isCodexAccountPriorityKey } from "../../codex/account-priority";
 import { isCodexAccountAutoSwitchThresholdKey, parseCodexAutoSwitchThreshold } from "../../codex/account-auto-switch";
-import { parseAccountPriority } from "../../codex/pool-rotation";
+import { parseAccountPriority } from "../../oauth/pool-kernel";
 import { credentialGroupIssues } from "../../routing/identity-domains";
 import { providerDestinationConfigError } from "../../lib/destination-policy";
 import { providerEgressConfigError } from "../../lib/provider-egress";
