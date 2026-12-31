@@ -139,7 +139,7 @@ requested model and alias, and every attempt's target), the bundled Codex catalo
 `openai-model` header in `src/server/responses/passthrough-delivery.ts`), and again in `addRequestLog`,
 `normalizeUsageEntry` and hydration through `modelIdentityLogFields`; anything else is not recorded. Relayed
 WebSocket model headers use the same rule with the requested model as the known id.
-`sanitizePassthroughHeaders` in `src/server/relay.ts` applies the rule to the relayed `openai-model` and
+`sanitizePassthroughHeaders` in `src/server/relay-passthrough-headers.ts` applies the rule to the relayed `openai-model` and
 `x-codex-safety-buffering-faster-model` headers itself, so no passthrough branch (redirects, error
 statuses, JSON answered as JSON or re-framed as SSE) can relay an unknown value. The passthrough passes it
 the route's ids plus the models the user configured for the selected provider (`models`,

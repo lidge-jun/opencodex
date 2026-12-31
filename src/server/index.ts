@@ -138,13 +138,12 @@ export {
 } from "./request-log";
 export {
   consumeForInspection,
-  codexSafetyBufferingFilterOptions,
   relaySseWithFailedTail,
   relaySseWithHeartbeat,
   relayWithAbort,
   responseWithDeferredRequestLog,
-  sanitizePassthroughHeaders,
 } from "./relay";
+export { codexSafetyBufferingFilterOptions, sanitizePassthroughHeaders } from "./relay-passthrough-headers";
 import {
   assertServerAuthConfig,
   corsHeaders,

@@ -22,8 +22,8 @@ import {
   relaySseWithHeartbeat,
   relayWithAbort,
   responseWithDeferredRequestLog,
-  sanitizePassthroughHeaders,
 } from "../relay";
+import { sanitizePassthroughHeaders } from "../relay-passthrough-headers";
 import {
   assertServerAuthConfig,
   corsHeaders,
