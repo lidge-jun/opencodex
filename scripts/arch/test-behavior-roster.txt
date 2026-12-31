@@ -2987,6 +2987,7 @@
 1	a classified child failure keeps its verdict without displacing the formatter's own refusals
 2	a clean completion with %s that misses a required tool stays on the first Combo target
 1	a cleanup conflict retains the connection, credential and pending disconnect evidence
+1	a cleared cache falls back to the saved rows, so a setting saved meanwhile applies to the reported limits
 1	a client abort before the image reader attaches cancels the untouched upstream body
 1	a client abort before the search reader attaches cancels the untouched upstream body
 1	a client abort during image body reading maps to 499 and cancels upstream
@@ -3178,6 +3179,7 @@
 1	a custom-home owner discovered through the registry vetoes shared writes end to end
 1	a custom-model deletion from a newer disk snapshot wins over a stale edit to that row
 1	a damaged count of dropped attempts does not stop the request history
+1	a damaged file is ignored as a whole and replaced by the next answer
 1	a damaged intent file blocks the stored token and not the one that replaces it
 1	a damaged journal names its recovery step; a force revoke still goes through
 1	a damaged record while another process has the lock is a refusal, not a crash
@@ -4128,6 +4130,7 @@
 1	a provider proxy route resolved by the egress authority is refused the same way
 1	a provider row whose name looks like a secret does not hide the listener of a newer file
 1	a provider that answers with the stored credential ends the exchange at once
+1	a provider that is off after a restart keeps its models and their limits
 2	a provider that refuses a result which is not stored yet does not bring the older credential back (%s)
 1	a provider with more than one registered account has no single-account projection
 1	a provider with no custom models is a no-op that leaves the array identical
@@ -5101,6 +5104,7 @@
 1	after a pidfile replacement the link stays blocked until the original and the replacement are both gone
 1	after a reboot the same pid, argv and start tick do not match the recorded process
 1	after a reload that replaced its record, a watch only observes: no signal, and no pidfile removal when the process ends
+6	after a restart, an answer of %s
 1	after a set-aside the recommended ocx restore works the first time and keeps the user's own profile
 1	after a six-minute outage the tunnel is back within a minute of the Home returning
 3	after adoption the affinity field is protected against %s
@@ -5787,6 +5791,7 @@
 1	another CLI cannot pin, clear or replace a tentative selection before rollback
 1	another admitted caller cannot inherit a recovered prefix
 1	another alias does not wait
+1	another destination never sees the rows, and a new answer replaces them
 1	another machine's address is never bound (#8318)
 1	another principal, any edited byte, a foreign key and malformed input do not open
 1	another process add and remove invalidates the old generation even when final count is zero
@@ -8595,6 +8600,7 @@
 1	model_selector matcher accepts only GET local Desktop surfaces and classifies catalog kinds
 1	model_selector refresh for local Desktop surfaces is rewritten and ccr/cowork stream untouched
 1	model_selector rows land on cc only, without the template's notices or version gates
+1	models from the settings stay beside the saved rows, also one added while the provider is away
 1	modern scope counts ignore server totals and unknown metadata, preserving recent ordered duplicates
 1	modules that tests import from outside src are in the real graph
 1	monthly usage falls back to used_credits over monthly_limit, and clamps
