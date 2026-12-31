@@ -29,7 +29,11 @@ impl TestLedger {
 
 impl Drop for TestLedger {
     fn drop(&mut self) {
-        for path in [self.path(), self.0.join(HOME_LOCK_FILE)] {
+        for path in [
+            self.path(),
+            self.0.join(HOME_LOCK_FILE),
+            self.0.join(overflow::FILE),
+        ] {
             let _ = fs::remove_file(path);
         }
         if let Err(e) = fs::remove_dir(&self.0)
@@ -511,6 +515,8 @@ fn zero_send_refusals_leave_space_for_sends_and_usage() {
 
     state.record_request(sent);
     state.record_request(usage.clone());
+    assert!(state.usage_writer.flush_bounded(Duration::from_secs(5)));
+    assert_eq!(state.usage_overflow(), (true, 0));
     state.record_request(usage);
     assert!(state.usage_writer.flush_bounded(Duration::from_secs(5)));
     assert_eq!(state.usage_write_failures(), 3);
@@ -524,6 +530,15 @@ fn zero_send_refusals_leave_space_for_sends_and_usage() {
     assert_eq!(saved.summary.requests, 3);
     assert_eq!(saved.summary.sends, 1);
     assert_eq!(saved.summary.total_tokens, 3);
+    let restarted = HostState::new(HostConfig::default(), ledger.0.clone(), "test".into(), 0);
+    restarted.acquire_home_lock().unwrap();
+    let restored = restarted.summarize_usage();
+    assert_eq!(
+        (restored.requests, restored.sends, restored.total_tokens),
+        (4, 1, 6)
+    );
+    assert_eq!(restarted.usage_overflow(), (true, 1));
+    restarted.release_home_lock();
 }
 
 #[test]
@@ -595,8 +610,27 @@ fn opaque_records_can_exceed_the_native_replay_limit_within_the_pending_budget()
     assert_eq!(writer.failures(), 0);
 }
 
-#[test]
-fn existing_history_over_the_append_limit_keeps_serving_live_usage() {
+async fn assert_full_ledger(state: &HostState, summarized: u64) {
+    use http_body_util::BodyExt;
+
+    for response in [
+        crate::management::handle_logs(state),
+        crate::management::handle_usage(state, &"/api/usage".parse().unwrap()),
+    ] {
+        let data = response.into_body().collect().await.unwrap().to_bytes();
+        let body: serde_json::Value = serde_json::from_slice(&data).unwrap();
+        assert_eq!(body["usageLedgerFull"], true);
+        assert_eq!(body["usagePersistenceWarning"], true);
+        if summarized == 0 {
+            assert!(body.get("usageSummaryOnlyRequests").is_none());
+        } else {
+            assert_eq!(body["usageSummaryOnlyRequests"], summarized);
+        }
+    }
+}
+
+#[tokio::test]
+async fn full_ledger_keeps_accounting_totals_across_repeated_restarts() {
     let ledger = TestLedger::new();
     let previous = super::tests::row("saved");
     let data = format!("{}\n", serde_json::to_string(&previous).unwrap());
@@ -612,6 +646,8 @@ fn existing_history_over_the_append_limit_keeps_serving_live_usage() {
     ));
     state.acquire_home_lock().unwrap();
     assert_eq!(state.summarize_usage().requests, 1);
+    assert_eq!(state.usage_overflow(), (true, 0));
+    assert_full_ledger(&state, 0).await;
     for id in ["first", "second"] {
         state.record_request(super::tests::row(id));
     }
@@ -620,8 +656,90 @@ fn existing_history_over_the_append_limit_keeps_serving_live_usage() {
     assert!(state.usage_persistence_warning());
     let live = state.summarize_usage();
     assert_eq!((live.requests, live.total_tokens), (3, 9));
+    assert_full_ledger(&state, 2).await;
     state.release_home_lock();
+    for _ in 0..2 {
+        let next = HostState::new(HostConfig::default(), ledger.0.clone(), "test".into(), 0);
+        next.acquire_home_lock().unwrap();
+        assert!(next.usage_persistence_warning());
+        assert_eq!(next.usage_overflow(), (true, 2));
+        assert_full_ledger(&next, 2).await;
+        assert_eq!(next.summarize_usage().requests, 3);
+        assert_eq!(next.summarize_usage().total_tokens, 9);
+        assert_eq!(
+            next.summarize_usage_range(UsageRange::Days7).0.total_tokens,
+            9
+        );
+        let (count, rows) = next.snapshot_logs();
+        assert_eq!((count, rows.len()), (3, 1));
+        assert_eq!(rows[0].request_id, "saved");
+        next.release_home_lock();
+    }
+    let snapshot = fs::read_to_string(ledger.0.join(overflow::FILE)).unwrap();
+    assert!(!snapshot.contains("first") && !snapshot.contains("second"));
+    assert!(!snapshot.contains("requestId") && !snapshot.contains("model"));
     assert_eq!(fs::read_to_string(ledger.path()).unwrap(), data);
+}
+
+#[test]
+fn a_ledger_lock_held_through_flush_preserves_accounting_across_restart() {
+    let ledger = TestLedger::new();
+    let create = || HostState::new(HostConfig::default(), ledger.0.clone(), "test".into(), 0);
+    let host = create();
+    host.acquire_home_lock().unwrap();
+    let locked = crate::usage_store::open_usage_log(&ledger.path()).unwrap();
+    locked.try_lock().unwrap();
+    host.record_request(super::tests::row("locked"));
+    assert!(host.usage_writer.flush_bounded(Duration::from_secs(5)));
+    assert_eq!(host.usage_write_failures(), 1);
+    assert_eq!(host.usage_overflow(), (false, 1));
+    drop(locked);
+    assert_eq!(fs::metadata(ledger.path()).unwrap().len(), 0);
+    host.release_home_lock();
+
+    let next = create();
+    next.acquire_home_lock().unwrap();
+    assert_eq!(next.usage_overflow(), (false, 1));
+    assert!(next.usage_persistence_warning());
+    assert_eq!(next.summarize_usage().total_tokens, 3);
+    assert!(next.snapshot_logs().1.is_empty());
+    next.release_home_lock();
+}
+
+#[test]
+fn queue_refusals_share_one_bounded_overflow_snapshot() {
+    let ledger = TestLedger::new();
+    let create = || HostState::new(HostConfig::default(), ledger.0.clone(), "test".into(), 0);
+    let host = create();
+    host.acquire_home_lock().unwrap();
+    host.usage_writer.shared.queue().pending_requests = USAGE_WRITER_QUEUE_CAP;
+    for id in ["first", "second"] {
+        host.record_request(super::tests::row(id));
+        assert!(host.usage_writer.flush_bounded(Duration::from_secs(5)));
+    }
+    host.usage_writer.shared.queue().pending_requests = 0;
+    host.record_request(super::tests::row("recovered"));
+    assert!(host.usage_writer.flush_bounded(Duration::from_secs(5)));
+    host.release_home_lock();
+    let next = create();
+    next.acquire_home_lock().unwrap();
+    assert_eq!(next.usage_overflow(), (false, 2));
+    assert_eq!(next.summarize_usage().requests, 3);
+    assert_eq!(next.summarize_usage().total_tokens, 9);
+    assert_eq!(next.snapshot_logs().1.len(), 1);
+    next.release_home_lock();
+}
+
+#[test]
+fn invalid_overflow_is_never_silently_replaced() {
+    let ledger = TestLedger::new();
+    let path = ledger.0.join(overflow::FILE);
+    for bytes in [b"{".to_vec(), vec![b' '; 32 * 1024 + 1]] {
+        fs::write(&path, &bytes).unwrap();
+        let host = HostState::new(HostConfig::default(), ledger.0.clone(), "test".into(), 0);
+        assert!(host.acquire_home_lock().is_err());
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+    }
 }
 
 #[test]

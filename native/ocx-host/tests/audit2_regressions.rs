@@ -396,7 +396,7 @@ async fn p1_h6_mid_stream_reset_with_buffered_terminal_preserves_usage() {
 }
 
 #[test]
-fn startup_checks_combo_target_model_bytes_without_echoing_the_value() {
+fn combo_selection_skips_only_oversized_targets_and_preserves_order() {
     let config = |model: &str| {
         json!({
             "providers": {"p1": {"baseUrl": "http://127.0.0.1:9001/v1"}},
@@ -404,7 +404,8 @@ fn startup_checks_combo_target_model_bytes_without_echoing_the_value() {
                 "empty": {"targets": []},
                 "pair": {"strategy": "priority", "targets": [
                     {"provider": "p1", "model": "first"},
-                    {"provider": "p1", "model": model}
+                    {"provider": "p1", "model": model},
+                    {"provider": "p1", "model": "last"}
                 ]}
             }
         })
@@ -417,11 +418,14 @@ fn startup_checks_combo_target_model_bytes_without_echoing_the_value() {
         exact
     );
     for oversized in [format!("{exact} "), "界".repeat(342)] {
-        let err = HostConfig::parse_and_validate(&config(&oversized)).unwrap_err();
-        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+        let cfg = HostConfig::parse_and_validate(&config(&oversized)).unwrap();
+        let plan = cfg.resolve_model("combo/pair").unwrap();
         assert_eq!(
-            err.to_string(),
-            r#"combos["pair"].targets[1].model exceeds 1024 UTF-8 bytes"#
+            plan.targets
+                .iter()
+                .map(|t| t.model.as_str())
+                .collect::<Vec<_>>(),
+            ["first", "last"]
         );
     }
 }

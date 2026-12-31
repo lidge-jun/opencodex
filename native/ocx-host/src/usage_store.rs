@@ -15,8 +15,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::combo_cooldown::days_from_civil;
 use crate::state::{MAX_IN_MEMORY_LOGS, RequestLogEntry, UsageSummary};
 
-const DAY_MS: i64 = 86_400_000;
-const RETAINED_DAYS: i64 = 30;
+pub(crate) const DAY_MS: i64 = 86_400_000;
+pub(crate) const RETAINED_DAYS: i64 = 30;
 /// Serialized UTF-8 bytes per request, excluding the LF, on both write and replay.
 pub(crate) const MAX_RELOAD_LINE_BYTES: usize = 4 * 1024 * 1024;
 pub(crate) const PERSISTENCE_GAP: &str = r#"{"usagePersistenceWarning":true}"#;
@@ -184,6 +184,19 @@ pub(crate) struct LogStore {
 }
 
 impl LogStore {
+    pub(crate) fn restore_summary(
+        &mut self,
+        summary: &UsageSummary,
+        days: &BTreeMap<i64, UsageSummary>,
+    ) {
+        self.total_count = self.total_count.saturating_add(summary.requests);
+        merge(&mut self.summary, summary);
+        for (&day, part) in days {
+            merge(self.days.entry(day).or_default(), part);
+        }
+        self.persistence_warning |= summary.requests > 0;
+    }
+
     pub(crate) fn record(
         &mut self,
         entry: RequestLogEntry,
@@ -352,7 +365,7 @@ pub fn terminate_unterminated_tail(file: &mut File) -> io::Result<bool> {
     Ok(true)
 }
 
-fn accumulate_usage(summary: &mut UsageSummary, entry: &RequestLogEntry) {
+pub(crate) fn accumulate_usage(summary: &mut UsageSummary, entry: &RequestLogEntry) {
     summary.requests = summary.requests.saturating_add(1);
     summary.attempt_count = summary
         .attempt_count

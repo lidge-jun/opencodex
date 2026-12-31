@@ -411,14 +411,6 @@ impl HostConfig {
                     format!("unsupported in ocx-host M1: combo '{id}' waitForCooldownMs > 0"),
                 ));
             }
-            for (index, target) in c.targets.iter().enumerate() {
-                check_model_size(&target.model).map_err(|err| {
-                    io::Error::new(
-                        io::ErrorKind::InvalidInput,
-                        format!("combos[{id:?}].targets[{index}].{err}"),
-                    )
-                })?;
-            }
         }
         Ok(())
     }
@@ -513,7 +505,9 @@ impl HostConfig {
             .ok_or_else(|| format!("unknown combo '{combo_id}'"))?;
         let mut targets = Vec::with_capacity(combo.targets.len());
         for entry in &combo.targets {
-            check_model_size(&entry.model)?;
+            if entry.model.len() > MAX_MODEL_BYTES {
+                continue;
+            }
             let provider = self.providers.get(&entry.provider).ok_or_else(|| {
                 format!(
                     "combo '{combo_id}' references unknown provider '{}'",

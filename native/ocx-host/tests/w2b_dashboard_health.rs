@@ -434,8 +434,14 @@ async fn usage_overflow_warning_survives_restart_without_a_phantom_request() {
     let usage = get_admin_json(server.port(), "/api/usage").await;
     assert_eq!(logs["usagePersistenceWarning"], true);
     assert_eq!(usage["usagePersistenceWarning"], true);
-    assert_eq!(logs["total"], 2);
-    assert_eq!(usage["summary"]["totalTokens"], 20);
+    for reply in [&logs, &usage] {
+        assert_eq!(reply["usageSummaryOnlyRequests"], 2);
+        assert!(reply.get("usageLedgerFull").is_none());
+    }
+    assert_eq!(logs["total"], 4);
+    assert_eq!(logs["logs"].as_array().unwrap().len(), 2);
+    assert_eq!(usage["summary"]["totalTokens"], 42);
+    assert_eq!(usage["summary"]["sends"], 4);
     let ledger = fs::read_to_string(home.dir.join("usage.jsonl")).unwrap();
     assert_eq!(ledger.lines().count(), 3);
     assert!(!ledger.contains("omitted-"));

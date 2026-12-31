@@ -214,7 +214,14 @@ pub fn handle_system_memory(state: &HostState) -> Response<RespBody> {
 }
 
 fn usage_response(state: &HostState, mut body: Value) -> Response<RespBody> {
-    if state.usage_persistence_warning() {
+    let (full, summarized) = state.usage_overflow();
+    if full {
+        body["usageLedgerFull"] = Value::Bool(true);
+    }
+    if summarized > 0 {
+        body["usageSummaryOnlyRequests"] = summarized.into();
+    }
+    if full || summarized > 0 || state.usage_persistence_warning() {
         body["usagePersistenceWarning"] = Value::Bool(true);
     }
     json_response(StatusCode::OK, &body)

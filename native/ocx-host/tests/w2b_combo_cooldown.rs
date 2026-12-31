@@ -59,6 +59,36 @@ async fn post_turn(port: u16, model: &str) -> (StatusCode, hyper::HeaderMap, Val
 }
 
 #[tokio::test]
+async fn an_oversized_first_target_does_not_block_host_startup_or_the_fallback() {
+    let home = TestHome::new("combo_oversize");
+    let skipped = Arc::new(AtomicUsize::new(0));
+    let valid = Arc::new(AtomicUsize::new(0));
+    let p1 = upstream(Arc::clone(&skipped), 0, None).await;
+    let p2 = upstream(Arc::clone(&valid), 0, None).await;
+    let mut cfg = make_host_config(p1, p2);
+    let combo = cfg.combos.get_mut("fast").unwrap();
+    combo.targets[0].model = "界".repeat(342);
+    let mut invalid = combo.clone();
+    invalid.alias = None;
+    invalid.targets.truncate(1);
+    cfg.combos.insert("invalid".into(), invalid);
+    let server = spawn_host(&home, cfg).await;
+
+    let (bad, _, response) = post_turn(server.port(), "combo/invalid").await;
+    assert_eq!(bad, StatusCode::BAD_REQUEST);
+    assert!(!response.to_string().contains('界'));
+    assert_eq!(skipped.load(Ordering::SeqCst), 0);
+    assert_eq!(valid.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        post_turn(server.port(), "combo-fast").await.0,
+        StatusCode::OK
+    );
+    assert_eq!(skipped.load(Ordering::SeqCst), 0);
+    assert_eq!(valid.load(Ordering::SeqCst), 1);
+    server.shutdown().await;
+}
+
+#[tokio::test]
 async fn x1_failed_combo_target_is_skipped_on_the_next_turn_and_retried_after_expiry() {
     let home = TestHome::new("w2b_x1");
     let p1_hits = Arc::new(AtomicUsize::new(0));

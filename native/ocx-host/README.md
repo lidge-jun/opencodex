@@ -3,12 +3,24 @@
 The native host preserves accounting history in `usage.jsonl` under its home
 directory. The in-memory request list can evict old rows, but the ledger never
 rolls over automatically. The writer refuses an append that would exceed
-128 MiB including its newline. Smaller rows may still fit. The host continues
-serving and counting requests in memory, so a restart can lose totals for rows
-that never reached disk. Each serialized JSON row must also fit the 4 MiB
-replay limit, excluding the newline. A larger row counts toward live usage,
-raises a warning and queues a best-effort gap marker. A fresh file cannot
-fix oversized rows. Check the size of the source fields in that case.
+128 MiB including its newline. Smaller rows may still fit. Each serialized
+row must fit the 4 MiB replay limit, excluding its newline. The host keeps
+serving when the ledger fills. On both authenticated management endpoints
+(`/api/logs` and `/api/usage`), `usageLedgerFull: true` means the ledger
+reached the hard cap or an accounting row could not fit. It stays visible
+across restarts until the operator rotates the ledger and its checkpoint.
+
+If a row with sends or usage exceeds a file, row or queue limit, or fails
+before the append starts (including lock contention), the home-owning
+writer saves its counts in `usage-overflow.json`. This separate
+checkpoint holds cumulative and last-30-day UTC counters only, up to 32 KiB.
+It contains no request IDs, model names, account details or message text.
+Each update replaces the prior checkpoint atomically. At startup the host
+adds these counters to replayed rows once. Both endpoints report
+`usageSummaryOnlyRequests` for the whole home, including when the selected
+usage window is shorter. These requests count in `total` on `/api/logs`
+without creating synthetic log entries. The host refuses an unreadable,
+malformed, unsupported or oversized checkpoint. Preserve it for recovery.
 
 The last 16 MiB is reserved for rows with upstream sends or usage. A local
 refusal with neither, including a policy attempt with zero sends, cannot
@@ -30,9 +42,12 @@ rows during a burst of local refusals. The native writer trims unused encoding
 capacity before counting the row and its separate request ID. If writes stall,
 accounting rows alone can reach 16 MiB before 4,096 entries, even with plenty
 of disk space. A separate slot holds a warning when records are dropped.
-A later successful flush drains accepted rows only. It does not retry dropped
-rows or restore their totals after restart. Reduce incoming traffic while
-the writer catches up and reconcile any gap against independent records.
+The writer coalesces counters for accounting rows refused by the queue.
+It never retries a request row. Zero-send refusals without usage have no
+checkpoint counters. Checkpoints do not include ambiguous I/O failures:
+the original line might already be replayable. A crash before a flush or
+a storage failure can still lose unconfirmed data. Reconcile any discrepancy
+against independent records before resuming traffic.
 The native ledger writes its own gap markers. Custom `spawn_with_sink`
 callbacks receive only caller records. The writer's `failures()` counter
 includes refused rows, write errors and expired flush waits.
@@ -60,12 +75,10 @@ The 1,024-byte routing limit includes the provider prefix and slash.
 The dashboard keeps longer model selectors visible but marks them disabled.
 Shorten the configured selector before using it with the native host.
 
-Check each combo target's `model` in `config.json`, including fallback targets.
-The native host now checks every target model ID at startup. Previously the
-check ran only when a request used the combo. An ID over 1,024 UTF-8 bytes,
-including whitespace, prevents startup. The error identifies the combo and
-zero-based target index. Set that field to a valid provider model ID within
-the limit before restarting.
+During combo selection the native host skips targets whose `model` exceeds
+1,024 UTF-8 bytes, including whitespace. Other targets retain their configured
+order. A combo with no usable targets returns HTTP 400 before any upstream
+request. This leaves the host and unrelated routes available.
 
 An embedder can reuse a drained state with local records only if it owned
 the home and every queued write had completed without failure when ownership
@@ -104,14 +117,15 @@ may already have been refused.
    finish, restore storage access or free space elsewhere and recheck. If
    still blocked, keep traffic stopped and the ledger in place. Do not kill
    the writer, delete the lock file or start a competing host.
-4. Copy the complete ledger to a protected, unused archive path outside the
-   active home. Verify its byte count and checksum against the original.
-   Compare request counts and token totals from the archived rows with the
+4. Copy the complete ledger and any `usage-overflow.json` together to a
+   protected, unused archive location outside the active home. Verify each
+   file's byte count and checksum against the original. Compare request counts
+   and token totals from the archived rows plus the checkpoint summary with the
    saved live summary before restarting. Exclude warning markers. Reconcile
    differences with independent accounting records and retain any unresolved
    discrepancy. A warning cannot reconstruct a refused row.
 5. Only after verifying the archive and accounting for any differences, move
-   the original out of the active path. Otherwise keep the original in place
+   both files out of the active home together. Otherwise keep them in place
    and traffic stopped. Restart with the same home. The first successful append
    creates a fresh `usage.jsonl`. Confirm the new row persists and check the
    warning again. The APIs report only the new ledger's history. Retain the
@@ -120,6 +134,7 @@ may already have been refused.
 ## Before a downgrade
 
 Save the live summary and `usagePersistenceWarning` and reconcile against
-the archived ledger as above before rolling back. Older readers skip the
+the archived ledger as above before rolling back. Older versions ignore
+`usage-overflow.json` and cannot restore its counts. Older readers skip the
 gap marker and report a skipped-line warning. The marker represents missing
 history and contributes no usage. Keep it in the archive.

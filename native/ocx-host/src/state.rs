@@ -1,5 +1,6 @@
 use std::collections::VecDeque;
 use std::fs::{self, OpenOptions};
+#[cfg(test)]
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -19,6 +20,12 @@ use crate::usage_store::{
     encode_usage_entry,
 };
 pub use crate::usage_store::{now_iso8601_utc, unix_now_ms};
+
+mod ledger;
+mod overflow;
+#[cfg(test)]
+use ledger::{acquire_usage_lock, append_usage_line};
+use overflow::Overflow;
 
 /// P1-S2: Upper bound on retained in-memory request log rows (FIFO eviction).
 pub const MAX_IN_MEMORY_LOGS: usize = 2000;
@@ -122,8 +129,8 @@ pub struct RequestLogEntry {
     pub spend: Option<SpendSummary>,
 }
 
-#[derive(Debug, Clone, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UsageSummary {
     pub requests: u64,
     pub attempt_count: u64,
@@ -147,6 +154,7 @@ enum UsageLine {
 struct UsageWriterQueue {
     lines: VecDeque<(UsageLine, Option<Arc<fs::File>>)>,
     gap_admitted: bool,
+    overflow_queued: bool,
     home: Option<Arc<fs::File>>,
     retired: bool,
     pending_requests: usize,
@@ -170,6 +178,7 @@ impl UsageWriterQueue {
 }
 
 struct UsageWriterShared {
+    overflow: Option<Arc<Overflow>>,
     queue: Mutex<UsageWriterQueue>,
     work_cv: Condvar,
     done_cv: Condvar,
@@ -192,80 +201,7 @@ pub struct UsageLogWriter {
     max_line_bytes: usize,
 }
 
-fn acquire_usage_lock(
-    mut attempt: impl FnMut() -> Result<(), fs::TryLockError>,
-) -> std::io::Result<()> {
-    let deadline = Instant::now() + Duration::from_millis(32);
-    for delay_ms in [1, 2, 4, 8, 16] {
-        match attempt() {
-            Err(fs::TryLockError::WouldBlock) => {
-                let remaining = deadline.saturating_duration_since(Instant::now());
-                if remaining.is_zero() {
-                    break;
-                }
-                thread::sleep(Duration::from_millis(delay_ms).min(remaining));
-            }
-            result => return result.map_err(Into::into),
-        }
-    }
-    attempt().map_err(Into::into)
-}
-
-/// Keep the lock across framing, the size check and append. An older writer may
-/// ignore advisory locks, so never truncate to a previously observed file length.
-fn append_usage_line(
-    file: &mut fs::File,
-    line: &str,
-    kind: UsageKind,
-    zero_send_limit: u64,
-    limit: u64,
-) -> std::io::Result<()> {
-    acquire_usage_lock(|| file.try_lock())?;
-    let length = file.metadata()?.len();
-    let limit = match kind {
-        UsageKind::Accounting => limit,
-        UsageKind::Gap if needs_size_warning(length, zero_send_limit) => return Ok(()),
-        UsageKind::Gap | UsageKind::ZeroSend => zero_send_limit.min(limit),
-    };
-    let full = || match kind {
-        UsageKind::ZeroSend => std::io::Error::other("usage log zero-send byte limit reached"),
-        _ => std::io::Error::other("usage log byte limit reached"),
-    };
-    if length >= limit {
-        return Err(full());
-    }
-    crate::usage_store::terminate_unterminated_tail(file)?;
-    let available = limit.saturating_sub(file.metadata()?.len());
-    if line.len() as u64 >= available {
-        return Err(full());
-    }
-    writeln!(file, "{line}")
-}
-
 impl UsageLogWriter {
-    fn spawn(home_dir: PathBuf) -> Self {
-        Self::spawn_with_limits(home_dir, ZERO_SEND_LIMIT, MAX_USAGE_FILE_BYTES)
-    }
-
-    fn spawn_with_limits(home_dir: PathBuf, zero_send_limit: u64, limit: u64) -> Self {
-        let mut dir_created = false;
-        Self::spawn_with_typed_sink(move |request_id, line, kind| {
-            if !dir_created {
-                fs::create_dir_all(&home_dir).map_err(|err| {
-                    format!("failed to create usage.jsonl dir for request_id={request_id}: {err}")
-                })?;
-                dir_created = true;
-            }
-            let path = home_dir.join("usage.jsonl");
-            let mut file = crate::usage_store::open_usage_log(&path).map_err(|err| {
-                format!("failed to open usage.jsonl for request_id={request_id}: {err}")
-            })?;
-            append_usage_line(&mut file, line, kind, zero_send_limit, limit).map_err(|err| {
-                format!("failed to write usage.jsonl for request_id={request_id}: {err}")
-            })
-        })
-    }
-
     /// An opaque sink receives only admitted caller records. Inspect failures()
     /// for drops. Only the native ledger owns the gap-marker format.
     pub fn spawn_with_sink<F>(mut sink: F) -> Self
@@ -280,11 +216,19 @@ impl UsageLogWriter {
         writer
     }
 
-    pub(crate) fn spawn_with_typed_sink<F>(mut sink: F) -> Self
+    pub(crate) fn spawn_with_typed_sink<F>(sink: F) -> Self
+    where
+        F: FnMut(&str, &str, UsageKind) -> Result<(), String> + Send + 'static,
+    {
+        Self::spawn_worker(None, sink)
+    }
+
+    fn spawn_worker<F>(overflow: Option<Arc<Overflow>>, mut sink: F) -> Self
     where
         F: FnMut(&str, &str, UsageKind) -> Result<(), String> + Send + 'static,
     {
         let shared = Arc::new(UsageWriterShared {
+            overflow,
             queue: Mutex::new(UsageWriterQueue::default()),
             work_cv: Condvar::new(),
             done_cv: Condvar::new(),
@@ -306,6 +250,9 @@ impl UsageLogWriter {
                                 .unwrap_or_else(|e| e.into_inner());
                         }
                         if let Some(entry) = q.lines.pop_front() {
+                            if matches!(entry.0, UsageLine::Gap) {
+                                q.overflow_queued = false;
+                            }
                             (entry, q.lines.is_empty())
                         } else {
                             q.worker_exited = true;
@@ -326,6 +273,13 @@ impl UsageLogWriter {
                     }) {
                         worker_shared.write_failures.fetch_add(1, Ordering::Relaxed);
                         diagnostics::emit(msg);
+                    }
+                    if item.1.is_some()
+                        && let Some(overflow) = &worker_shared.overflow
+                        && let Err(err) = overflow.persist()
+                    {
+                        worker_shared.write_failures.fetch_add(1, Ordering::Relaxed);
+                        diagnostics::emit(format!("usage overflow checkpoint failed: {err}"));
                     }
                     drop(item);
                     let mut q = worker_shared.queue();
@@ -372,18 +326,19 @@ impl UsageLogWriter {
 
     /// Return both strings intact on refusal. Admission alone does not confirm persistence.
     pub fn try_enqueue_line(&self, id: String, line: String) -> Result<(), (String, String)> {
-        match self.admit(UsageLine::Request(id, line, UsageKind::Accounting)) {
+        match self.admit(UsageLine::Request(id, line, UsageKind::Accounting), None) {
             Ok(()) => Ok(()),
             Err(UsageLine::Request(id, line, _)) => Err((id, line)),
             Err(UsageLine::Gap) => unreachable!("only a caller record was submitted"),
         }
     }
 
+    #[cfg(test)]
     fn enqueue(&self, item: UsageLine) {
-        let _ = self.admit(item);
+        let _ = self.admit(item, None);
     }
 
-    fn admit(&self, item: UsageLine) -> Result<(), UsageLine> {
+    fn admit(&self, item: UsageLine, entry: Option<&RequestLogEntry>) -> Result<(), UsageLine> {
         {
             let mut q = self.shared.queue();
             let active = !q.shutdown && !q.retired && !q.worker_exited;
@@ -400,10 +355,16 @@ impl UsageLogWriter {
                 self.shared.work_cv.notify_one();
                 return Ok(());
             }
-            if active && !q.gap_admitted {
+            let captured = active
+                && q.home.is_some()
+                && entry
+                    .zip(self.shared.overflow.as_ref())
+                    .is_some_and(|(row, overflow)| overflow.record(row));
+            if active && (!q.gap_admitted || (captured && !q.overflow_queued)) {
                 let home = q.home.clone();
                 q.lines.push_back((UsageLine::Gap, home));
                 q.gap_admitted = true;
+                q.overflow_queued = true;
                 q.enqueued_seq = q.enqueued_seq.saturating_add(1);
                 self.shared.work_cv.notify_one();
             }
@@ -634,6 +595,9 @@ impl HostState {
                 "requests already recorded; use a fresh HostState to start serving",
             ));
         }
+        if let Some(overflow) = &self.usage_writer.shared.overflow {
+            overflow.restore(&mut logs)?;
+        }
         *current = logs;
         self.usage_writer.set_home(Some(file));
         Ok(())
@@ -706,6 +670,14 @@ impl HostState {
 
     pub fn usage_write_failures(&self) -> u64 {
         self.usage_writer.write_failures()
+    }
+
+    pub(crate) fn usage_overflow(&self) -> (bool, u64) {
+        self.usage_writer
+            .shared
+            .overflow
+            .as_ref()
+            .map_or((false, 0), |overflow| overflow.status())
     }
 
     pub fn usage_persistence_warning(&self) -> bool {
@@ -801,8 +773,8 @@ impl HostState {
             }
             None => UsageLine::Gap,
         };
+        let _ = self.usage_writer.admit(item, Some(&entry));
         store.record(entry, unix_now_ms(), bytes, MAX_RETAINED_LOG_BYTES);
-        self.usage_writer.enqueue(item);
     }
 
     pub async fn flush_usage_log_bounded(&self, timeout: Duration) -> bool {
