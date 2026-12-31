@@ -1,3 +1,4 @@
+import { createDesktopReadSigner } from "../desktop-binding";
 import { runtimeHealth } from "../runtime-capabilities";
 import { expectedBuildRefusal } from "../expected-build";
 import { CAPABILITIES_PROOF_HEADER, capabilitiesProof } from "../../lib/runtime-capability-proof";
@@ -270,9 +271,8 @@ export function createServeOptions(ctx: ServeOptionsContext) {
     packageTreeIntegrity,
     readinessGate,
     deps,
-    port,
   } = ctx;
-  void port;
+  const signRead = createDesktopReadSigner(config, packageTreeIntegrity, localAttestationSecret);
   const requestMetrics = metricsExportEnabled(config)
     ? createRequestMetricsOwner(Date.now() / 1000, cachedKiroQuotaMetricRows) : undefined;
   const requestMetricsLogContext = requestMetrics ? { requestMetricsRecorder: requestMetrics } : {};
@@ -775,9 +775,7 @@ export function createServeOptions(ctx: ServeOptionsContext) {
           return withManagementCors(new Response(bytes, { status: reply.status, headers }), req, config);
         }
         if (mgmtResponse && readProof) {
-          const headers = new Headers(mgmtResponse.headers);
-          headers.set(LOCAL_ATTESTATION_PROOF_HEADER, readProof);
-          const signed = new Response(mgmtResponse.body, { status: mgmtResponse.status, statusText: mgmtResponse.statusText, headers });
+          const signed = await signRead(req, mgmtResponse, readProof, requestServer, requestServer === ctx.server, packageTreeStatus.ok);
           return withManagementCors(signed, req, config);
         }
         if (mgmtResponse) return withManagementCors(mgmtResponse, req, config);

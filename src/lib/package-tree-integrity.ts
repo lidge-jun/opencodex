@@ -16,7 +16,7 @@ type PackageTreeIntegrityStatus =
   | { readonly ok: false; readonly reason: "package_tree_replaced" | "package_tree_unreadable" };
 
 export interface PackageTreeIntegrityGuard {
-  status(): PackageTreeIntegrityStatus;
+  status(fresh?: boolean): PackageTreeIntegrityStatus;
   installedVersion?(): string | undefined;
   /**
    * Permanently disarms the guard: cancels any pending restart timer and
@@ -240,8 +240,9 @@ export function createPackageTreeIntegrityGuard(
       resetRestartTimer();
       notified = true;
     },
-    status(): PackageTreeIntegrityStatus {
+    status(fresh = false): PackageTreeIntegrityStatus {
       const at = now();
+      if (fresh) lastOkAt = null;
       if (lastOkAt !== null && at - lastOkAt < PACKAGE_TREE_RECHECK_MS) return { ok: true };
       const current = observe();
       if (boot === null || current === null) {
