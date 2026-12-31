@@ -85,7 +85,7 @@ function commandNames(name: string): string[] {
 }
 
 /** The shell-local bin directory that fnm creates for one interactive shell. */
-export function isFnmMultishellPath(path: string, posixPaths: boolean): boolean {
+function isFnmMultishellPath(path: string, posixPaths: boolean): boolean {
   const normalized = (posixPaths
     ? posix.normalize(path)
     : win32.normalize(path).replace(/\\/g, "/")).toLowerCase();

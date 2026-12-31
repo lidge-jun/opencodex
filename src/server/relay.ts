@@ -7,7 +7,6 @@ import {
   isCyberPolicyCode,
   isTerminalRefusalCode,
   recognizedUpstreamError,
-  responsesCompletionError,
 } from "../lib/errors";
 import { redactSecretString } from "../lib/redact";
 import { isTranslatorBudgetExceededError } from "../lib/translator-budget";
@@ -68,10 +67,6 @@ import {
   createTerminalStatusTracker,
 } from "./relay-sse-policy";
 export {
-  terminalStatusFromSsePayload,
-  isFirstOutputSsePayload,
-  firstOutputFromParsed,
-  terminalStatusFromParsed,
   createTerminalStatusTracker,
 } from "./relay-sse-policy";
 
@@ -117,7 +112,7 @@ const FAILED_TAIL_FALLBACK_PAYLOAD = JSON.stringify({
   },
 });
 
-export type InspectionCounters = {
+type InspectionCounters = {
   frameBufferHighWaterBytes: number;
   completedItemsMaxCount: number;
   frameCapOverflows: number;
@@ -296,7 +291,7 @@ export function refusalFailedTailFrame(
   );
 }
 
-export type SseTerminalOutputBoundary = {
+type SseTerminalOutputBoundary = {
   feed(chunk: Uint8Array): Uint8Array;
   finish(): Uint8Array;
   terminalSeen(): boolean;
@@ -326,7 +321,7 @@ export class SseAggregateLimitError extends Error {
   }
 }
 
-export type SseTerminalOutputBoundaryOptions = CodexSafetyBufferingFilterOptions & {
+type SseTerminalOutputBoundaryOptions = CodexSafetyBufferingFilterOptions & {
   /** Optional raw bytes admitted before the first terminal; omitted keeps streaming behavior. */
   maxInputBytes?: number;
   /** Optional client-facing bytes emitted through the first terminal. */
@@ -652,28 +647,6 @@ export function relaySseWithFailedTail(
       reader.cancel(reason).catch(() => {});
     },
   }, pacedQueuingStrategy(body)));
-}
-
-export { nextSseBlock, sseDataPayload } from "./sse-payload-rewrite";
-
-export function completedResponseFromSsePayload(payload: string): { id?: unknown; output?: unknown; status?: unknown } | null {
-  if (payload === "[DONE]") return null;
-  try {
-    const json = JSON.parse(payload) as { type?: unknown; response?: unknown };
-    return completedResponseFromParsedEvent(json);
-  } catch {
-    return null;
-  }
-}
-
-export function completedResponseFromParsedEvent(
-  json: unknown,
-): { id?: unknown; output?: unknown; status?: unknown } | null {
-  if (!json || typeof json !== "object" || Array.isArray(json)
-    || (json as { type?: unknown }).type !== "response.completed" || responsesCompletionError(json) != null) return null;
-  const response = (json as { response?: unknown }).response;
-  if (!response || typeof response !== "object" || Array.isArray(response)) return null;
-  return response as { id?: unknown; output?: unknown; status?: unknown };
 }
 
 export function trackSseForRequestLog(
@@ -1361,7 +1334,7 @@ export function createSseInspector(handlers: SseInspectorHandlers): SseInspector
   };
 }
 
-export type InspectionDrainBounds = { ms: number; bytes: number };
+type InspectionDrainBounds = { ms: number; bytes: number };
 
 export type InspectionConsumerOptions = {
   clientGoneSignal?: AbortSignal;
@@ -1616,7 +1589,7 @@ export function consumeForResponseLogMetadata(
  * body makes the caller (Codex) double-decode / truncate → "stream error" on every gpt passthrough.
  * Drop encoding + hop-by-hop headers; relay everything else (content-type, etc.) verbatim.
  */
-export const CODEX_SAFETY_BUFFERING_HEADERS = [
+const CODEX_SAFETY_BUFFERING_HEADERS = [
   "x-codex-safety-buffering-enabled",
   "x-codex-safety-buffering-faster-model",
 ] as const;
@@ -1655,7 +1628,7 @@ export function codexSafetyBufferingFilterOptions(
 }
 
 /** Model ids a passthrough route knows, for the relayed model headers. */
-export interface PassthroughHeaderOptions extends CodexSafetyBufferingFilterOptions {
+interface PassthroughHeaderOptions extends CodexSafetyBufferingFilterOptions {
   knownModels?: readonly string[];
   provider?: string;
 }

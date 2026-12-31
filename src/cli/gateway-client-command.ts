@@ -16,7 +16,7 @@ import { CliUsageError, RuntimeApiError, printData, rejectArgs, runCliAction, ta
 
 type GatewayClientVerb = "connect" | "disconnect" | "status";
 
-export interface GatewayClientCommandDeps extends RuntimeApiDeps {
+interface GatewayClientCommandDeps extends RuntimeApiDeps {
   /** Local-fallback seams; production reads the real home and config. */
   context?: () => GatewayClientContext;
   loadConfig?: typeof loadConfig;

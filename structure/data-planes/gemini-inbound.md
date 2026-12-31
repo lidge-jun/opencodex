@@ -80,7 +80,7 @@ and a Chat tool call's `extra_content` comes back as the part's `thoughtSignatur
 non-string value is dropped. `:countTokens` is served with model-discovery admission and the key's model scope
 (unknown or out-of-scope model 404), and because it reads and decodes a body it also holds the shared inbound-body
 allowance (`runAdmittedBodyWork`, `isGeminiBodyPath`) until its answer settles, without a turn slot; a saturated
-allowance answers the Google-shaped 503 (`tests/server/gemini-count-tokens-admission.test.ts`): the body (`contents`/`systemInstruction`/`tools`, or
+allowance answers the Google-shaped 503 (tests/server/gemini-count-tokens-admission.test.ts): the body (`contents`/`systemInstruction`/`tools`, or
 `generateContentRequest`) is read under the inbound limit, projected with the same codec onto Chat, decoded with
 `chatConversationToIr` and estimated with `estimateInputTokens`; the answer is `{ totalTokens }` and nothing goes
 upstream. A body the Chat projection refuses (for example `fileData`, or no messages) is a 400. Model resources
@@ -88,7 +88,7 @@ add `inputTokenLimit` (configured provider max input, provider context-window ov
 custom model context window, then generated model metadata) and `outputTokenLimit` (configured
 provider maximum, then generated metadata) only when known, and list `countTokens` among
 `supportedGenerationMethods`. `$alt=sse` is accepted as `alt=sse`; `STATUS_NAMES` follows the google.rpc
-HTTP mapping, including 405 as `UNIMPLEMENTED`. Coverage: `tests/server/server-gemini-inbound-fidelity.test.ts`.
+HTTP mapping, including 405 as `UNIMPLEMENTED`. Coverage: tests/server/server-gemini-inbound-fidelity.test.ts.
 
 ## Interactions API
 
@@ -164,14 +164,14 @@ cancel answers 400 for an owned interaction (nothing runs in the background) and
 
 ## Coverage
 
-`tests/server/server-gemini-inbound.test.ts` (list and lookup, SSE and JSON-array streams, buffered
+tests/server/server-gemini-inbound.test.ts (list and lookup, SSE and JSON-array streams, buffered
 answers on `/v1beta` and `/v1`, `x-goog-api-key` and `?key=` admission, tool calls, errors, 501 and
-405, `/v1/models` unchanged), `tests/server/server-gemini-interactions-inbound.test.ts` and
-`tests/responses/responses-gemini-interactions-codec.test.ts` (Interactions create, stream vocabulary,
-refusals, by-id answers, chaining and ownership), `tests/server/gemini-interactions-store.test.ts` (owner
-isolation, TTL, caps, eviction, roster), `tests/server/gemini-native-paths.test.ts` (classifier, methods, near misses),
-`tests/responses/responses-gemini-codec.test.ts` (request and
+405, `/v1/models` unchanged), tests/server/server-gemini-interactions-inbound.test.ts and
+tests/responses/responses-gemini-interactions-codec.test.ts (Interactions create, stream vocabulary,
+refusals, by-id answers, chaining and ownership), tests/server/gemini-interactions-store.test.ts (owner
+isolation, TTL, caps, eviction, roster), tests/server/gemini-native-paths.test.ts (classifier, methods, near misses),
+tests/responses/responses-gemini-codec.test.ts (request and
 response mapping, streaming translation), plus the Ollama tests that pin the shared bridge.
 
-`tests/server/server-agy-acp.test.ts` exercises labeled and interactive turns on both generation
+tests/server/server-agy-acp.test.ts exercises labeled and interactive turns on both generation
 methods and both Interactions aliases using the fake `agy` fixture.

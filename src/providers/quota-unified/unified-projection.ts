@@ -71,7 +71,7 @@ import { projectOpenAiPrepaidBalance } from "./openai-prepaid-projection";
 
 export const UNIFIED_QUOTA_SCHEMA = "ocx.unified-quotas/1" as const;
 
-export type UnifiedQuotaWindowKind =
+type UnifiedQuotaWindowKind =
   | "five_hour"
   | "weekly"
   | "monthly"
@@ -79,7 +79,7 @@ export type UnifiedQuotaWindowKind =
   | "model_family"
   | "custom";
 
-export type AntigravityModelFamilyId = "gemini" | "claude_gpt" | "other";
+type AntigravityModelFamilyId = "gemini" | "claude_gpt" | "other";
 
 export interface UnifiedQuotaWindow {
   id: string;
@@ -99,13 +99,13 @@ export interface UnifiedQuotaWindow {
   creditPair?: { used: number; limit: number };
 }
 
-export interface UnifiedAntigravityGroup {
+interface UnifiedAntigravityGroup {
   id: AntigravityModelFamilyId;
   label: string;
   windows: UnifiedQuotaWindow[];
 }
 
-export interface UnifiedProviderExtensions {
+interface UnifiedProviderExtensions {
   antigravityGroups?: UnifiedAntigravityGroup[];
   claudeExtraUsage?: "enabled" | "disabled" | "exhausted";
   codexWindows?: {
@@ -175,7 +175,7 @@ export interface UnifiedQuotaSnapshot {
   passiveKeyLimits: UnifiedPassiveKeyLimit[];
 }
 
-export interface UnifiedQuotaProjectionOptions {
+interface UnifiedQuotaProjectionOptions {
   /** Narrow output to one configured provider id. */
   provider?: string;
   /** Explicitly trigger upstream refresh (ignored inside passive reads). */
@@ -196,9 +196,7 @@ function clampPercent(value: number): number {
   return Math.max(0, Math.min(100, value));
 }
 
-function remainingFromUsed(usedPercent: number): number {
-  return remainingPercentFromUsed(usedPercent) ?? 0;
-}
+function remainingFromUsed(usedPercent: number): number { return remainingPercentFromUsed(usedPercent) ?? 0; }
 
 function classifyAntigravityFamily(label: string, modelId?: string): AntigravityModelFamilyId {
   const haystack = `${label} ${modelId ?? ""}`;

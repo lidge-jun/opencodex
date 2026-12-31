@@ -6,8 +6,7 @@ import { routedSlug, slugEquivalenceKey } from "../../providers/slug-codec";
 import { COMBO_NAMESPACE } from "../../combos";
 import { hasOcxComboAuthorship, hasOcxRoutedAuthorship, reapplyRetainedComboDescription, ROUTED_DESCRIPTION_PREFIX } from "./ownership";
 import {
-  CODEX_CUSTOM_MODEL_CATALOG_KIND,
-  CODEX_PROVIDER_MODEL_CATALOG_KIND,
+  CODEX_CUSTOM_MODEL_CATALOG_KIND, CODEX_PROVIDER_MODEL_CATALOG_KIND,
   applyMultiAgentMode,
   applyNativeOpenAiContextOverride,
   catalogModelSlug,
@@ -31,7 +30,8 @@ import {
 import { resetBundledCatalogCacheForTests } from "./bundled";
 import { isMultiAgentV2Enabled } from "../features";
 import { clampedDefaultEffort, ensureUltraReasoningLevel, isGpt56NativeSlug } from "./effort";
-import { clearGatherRoutedModelsInflight, lastDropWarnSignature } from "./provider-fetch";
+import { clearGatherRoutedModelsInflight } from "./routed-gather";
+import { lastDropWarnSignature } from "./model-visibility";
 import {
   accountSelectorShadowCollisionWarnings,
   clearLastComboCatalogOmissions,

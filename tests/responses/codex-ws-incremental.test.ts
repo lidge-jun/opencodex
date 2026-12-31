@@ -8,7 +8,7 @@ import { setCodexWsReuseAcrossTurns } from '../../src/config/codex-ws-reuse-sett
 import { slimCodexHistoryJson } from '../../src/server/responses/history-slim';
 import { codexWsUpstreamFetch } from '../../src/server/responses/ws-upstream';
 import { codexWsPool } from '../../src/server/responses/codex-ws-pool';
-import { providerFetch, codexWsAdmittedCaller } from '../../src/server/responses/fetch-helpers';
+import { providerFetch, codexWsAdmittedCaller } from '../../src/server/responses/provider-fetch';
 import { resolveContextPrincipal } from '../../src/server/auth-cors';
 import { bindUpstreamHistorySlimConfig } from '../../src/server/responses/history-slim';
 beforeEach(() => { enable(false); enable(true); setCodexWsReuseAcrossTurns(true); });

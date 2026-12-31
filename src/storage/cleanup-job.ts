@@ -1,9 +1,6 @@
 import { resolveCodexHomeDir } from "../codex/home";
-import {
-  executeArchivedCleanup,
-  type CleanupResult,
-  type ExecuteCleanupOptions,
-} from "./cleanup";
+import { executeArchivedCleanup, type ExecuteCleanupOptions } from "./cleanup/execute";
+import type { CleanupResult } from "./cleanup/types";
 import {
   resetStorageMutationCoordinatorForTests,
   setStorageMutationCoordinatorTestHooks,
@@ -11,7 +8,7 @@ import {
   type StorageMutationCoordinatorTestHooks,
 } from "./storage-mutation-coordinator";
 
-export type CleanupJobTestHooks = StorageMutationCoordinatorTestHooks;
+type CleanupJobTestHooks = StorageMutationCoordinatorTestHooks;
 
 export function setArchivedCleanupJobTestHooks(hooks: CleanupJobTestHooks | null): void {
   setStorageMutationCoordinatorTestHooks(hooks);

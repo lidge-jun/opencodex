@@ -13,7 +13,7 @@ const CONNECTION_BUDGET_MS = 750;
 const MAX_RESPONSE_BYTES = 8_512;
 /** An `unsupported` unknown is a platform's structural lack of live-image binding, not conflicting evidence. */
 export type DesktopRecoveryEvidence = { kind: "none" | "recovering" | "stopped" | "unknown"; unsupported?: boolean };
-export interface RecoveryEndpoint { pid: number; port: number }
+interface RecoveryEndpoint { pid: number; port: number }
 interface RecoveryAnswer { pid: number; instance: string; state: "recovering" | "stopped" | "unknown"; home: string | null }
 
 /** Rust's Windows canonicalizer uses the verbatim prefix; Node's normalizer does not. */

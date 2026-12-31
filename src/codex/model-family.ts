@@ -1,6 +1,6 @@
 import type { SizingTier } from "./role-sizing";
 
-export interface ModelFamily {
+interface ModelFamily {
   /** Vendor line plus class word; ids sharing it differ only by version or route. */
   readonly series: string;
   readonly tier: SizingTier;

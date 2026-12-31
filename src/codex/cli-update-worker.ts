@@ -18,6 +18,7 @@ export interface CodexCliUpdateWorkerRunMessage {
   readonly channel?: CodexCliUpdateChannel;
   /** Frozen allowlisted launcher snapshot; never supplemented from ambient env. */
   readonly snapshot: CodexCliUpdateInspectionSnapshot;
+  readonly desktopDashboard?: true;
   /** Process-wide selection gate cell (see cli-update-selection-gate). */
   readonly gate: SharedArrayBuffer;
   /** Per-job cancel/commit fence cell. */
@@ -34,7 +35,7 @@ export function createCodexCliWorkerCommitWindow(message: Pick<CodexCliUpdateWor
 }
 
 /** Async half of cancellation; the fence CAS is the synchronous half. */
-export interface CodexCliUpdateWorkerCancelMessage {
+interface CodexCliUpdateWorkerCancelMessage {
   readonly type: "cancel";
   readonly requestId?: string;
   readonly jobId?: string;
@@ -64,6 +65,7 @@ function isRunMessage(data: unknown): data is CodexCliUpdateWorkerRunMessage {
     && (o.planId === undefined || typeof o.planId === "string")
     && (o.channel === undefined || o.channel === "latest")
     && (o.snapshot === null || (typeof o.snapshot === "object" && !Array.isArray(o.snapshot)))
+    && (o.desktopDashboard === undefined || (o.desktopDashboard === true && o.snapshot === null))
     && isSharedBuffer(o.gate)
     && o.gate.byteLength >= Int32Array.BYTES_PER_ELEMENT * 2
     && isSharedBuffer(o.fence) && o.fence.byteLength >= Int32Array.BYTES_PER_ELEMENT * 3
@@ -124,17 +126,17 @@ if (typeof Bun !== "undefined" && Bun.isMainThread === false
       // this realm; they are transport for the job, never snapshot fields.
       if (message.env?.CODEX_HOME) process.env.CODEX_HOME = message.env.CODEX_HOME;
       if (message.env?.OPENCODEX_HOME) process.env.OPENCODEX_HOME = message.env.OPENCODEX_HOME;
-      const inspectionDeps = codexCliUpdateInspectionDepsFromSnapshot(message.snapshot);
-      if (message.operation === "plan") {
-        const plan = withoutCommandWhileUpdateIsOpen(await createCodexCliUpdatePlan({
-          channel: message.channel ?? "latest",
-          inspectionDeps,
-        }), codexCliUpdateRecoveryBlocksAdmission(undefined, true));
-        self.postMessage({
-          type: "done", requestId: message.requestId, jobId: message.jobId,
-          operation: "plan", plan,
-        } satisfies CodexCliUpdateWorkerReply);
-      } else {
+      const run = async (inspectionDeps: ReturnType<typeof codexCliUpdateInspectionDepsFromSnapshot>): Promise<CodexCliUpdateWorkerReply> => {
+        if (message.operation === "plan") {
+          const plan = withoutCommandWhileUpdateIsOpen(await createCodexCliUpdatePlan({
+            channel: message.channel ?? "latest",
+            inspectionDeps,
+          }), codexCliUpdateRecoveryBlocksAdmission(undefined, true));
+          return {
+            type: "done", requestId: message.requestId, jobId: message.jobId,
+            operation: "plan", plan,
+          };
+        }
         if (typeof message.planId !== "string") throw new Error("cli_update_worker_missing_plan_id");
         const result = await applyCodexCliUpdate(message.planId, {
           inspectionDeps,
@@ -143,11 +145,17 @@ if (typeof Bun !== "undefined" && Bun.isMainThread === false
           commitWindow: createCodexCliWorkerCommitWindow(message),
           retainExecution: owner => lifetime.retain(owner),
         });
-        self.postMessage({
+        return {
           type: "done", requestId: message.requestId, jobId: message.jobId,
           operation: "apply", result,
-        } satisfies CodexCliUpdateWorkerReply);
+        };
+      };
+      let reply: CodexCliUpdateWorkerReply | undefined;
+      if (message.desktopDashboard && message.snapshot === null && process.platform === "win32") {
+        const { withWindowsDesktopSelection } = await import("./cli-update-windows-desktop");
+        reply = await withWindowsDesktopSelection(run);
       }
+      self.postMessage(reply ?? await run(codexCliUpdateInspectionDepsFromSnapshot(message.snapshot)));
     } catch (error) {
       if (error instanceof WindowsCliToolchainCleanupError) lifetime.retain(error.acquisition);
       self.postMessage({

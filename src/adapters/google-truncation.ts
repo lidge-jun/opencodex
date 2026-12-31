@@ -18,7 +18,7 @@ export function googleModeLabel(mode: string | undefined): string {
   return mode === "vertex" ? "Vertex AI" : mode === "cloud-code-assist" ? "Antigravity" : "Gemini API";
 }
 
-export function googleTruncationErrorMessage(label: string, reason?: string): string {
+function googleTruncationErrorMessage(label: string, reason?: string): string {
   const suffix = reason ? ` (${redactSecretString(reason).slice(0, 160)})` : "";
   return `${label} response truncated upstream before the turn completed${suffix}`;
 }

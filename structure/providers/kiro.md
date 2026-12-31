@@ -52,7 +52,7 @@ and only inside the two dedicated `Kiro-Cli` folders (`%LOCALAPPDATA%` and `Prog
 their base is a fully qualified drive path. A short name is never resolved from `PATH` or from the
 shared POSIX bin directories (`~/.local/bin`, `/usr/local/bin`, `/opt/homebrew/bin`), where an
 unrelated `kiro` such as the Kiro IDE launcher can live. Coverage:
-`tests/providers/kiro/kiro-windows-cli-executable-path.test.ts`.
+tests/providers/kiro/kiro-windows-cli-executable-path.test.ts.
 
 ## Forced-login credential rollback
 
@@ -108,7 +108,7 @@ fields. `isKiroAccountProfileRefusal` applies the same rule to combo failure tex
 `Kiro invalid request: ...` prose or a JSON body, with or without the `Provider error 400: ` frame).
 It is only consulted when the adapter the failed combo leg resolved is `kiro` (see
 [combo failover](../transports/responses-failover.md)); coverage is
-`tests/providers/kiro/kiro-refusal.test.ts` and `tests/server/server-kiro-refusal-e2e.test.ts`. `src/providers/kiro-usage.ts` records monthly exhaustion only for the sent
+tests/providers/kiro/kiro-refusal.test.ts and tests/server/server-kiro-refusal-e2e.test.ts. `src/providers/kiro-usage.ts` records monthly exhaustion only for the sent
 credential generation and login identity, independently of quota observation time. A
 completed response from that same live credential clears an older verdict after disk
 hydration. Suspension is a process-local quarantine; rate refusals use a short cooldown.
@@ -122,7 +122,7 @@ overage disabled. A pooled request (`kiroPreferAccountFailover`) still retries i
 on a burst 429 whose stated delay is at most 5 seconds; it waits that delay itself, outside the
 process-wide throttle gate, so requests on other accounts do not queue behind it. A monthly or overage refusal, a longer
 delay, or a second 429 hands off to rotation without that retry.
-`tests/providers/kiro/kiro-usage-bonus.test.ts` and `tests/providers/kiro/kiro-pooled-throttle.test.ts`
+tests/providers/kiro/kiro-usage-bonus.test.ts and tests/providers/kiro/kiro-pooled-throttle.test.ts
 cover both halves.
 Reactive account rotation is presence-driven even when a proactive preference switch is
 off. Pre-dispatch exclusion of an already refused account requires effective proactive
@@ -220,7 +220,7 @@ from the Anthropic Messages wire carry `_anthropicInbound`
 for them: its text names Codex-only concepts (code mode, neighboring-agent tool bans) that a
 Claude Code or Claude Desktop turn does not have, and every such client sends its own tool rules.
 A non-Claude model routed from that surface therefore drops the nudge too, while the same model
-keeps it on the Codex surface. Coverage: `tests/providers/kiro/kiro-tool-catalog.test.ts`.
+keeps it on the Codex surface. Coverage: tests/providers/kiro/kiro-tool-catalog.test.ts.
 
 ## Kiro Responses text controls
 
@@ -313,8 +313,8 @@ comes from `output_config.format`) is a contract the CodeWhisperer wire has no r
 - A call to whichever private tool the turn did not advertise is a protocol error, never a client
   tool call.
 
-Coverage: `tests/providers/kiro/kiro-structured-output.test.ts`, `tests/providers/kiro/kiro-structured-output-strict.test.ts` and
-`tests/server/server-kiro-structured-output-e2e.test.ts`.
+Coverage: tests/providers/kiro/kiro-structured-output.test.ts, tests/providers/kiro/kiro-structured-output-strict.test.ts and
+tests/server/server-kiro-structured-output-e2e.test.ts.
 
 > Decision record: [ADR-8071](../decisions/ADR-8071-kiro-structured-output-emulation.md)
 
@@ -335,7 +335,7 @@ The retry instruction (`KIRO_COMPLETION_RETRY_MESSAGE`) therefore states that or
 not reached the user and asks for an already complete reply to be resubmitted unchanged through
 the completion tool, rather than telling the model to continue an existing task, which it read as
 the user's next message and answered with "no active task to continue" in place of the real answer.
-Coverage: `tests/providers/kiro/kiro-completion-retry-wording.test.ts`.
+Coverage: tests/providers/kiro/kiro-completion-retry-wording.test.ts.
 When `completionMode === "required"`, `buildRequest` snapshots an explicit allowlist of Kiro-consumed fields (`modelId`, `previousResponseId`, `context`, `stream`, `options`, `_kiroAuthContext`, `_providerContinuation.kiro`, `_anthropicInbound`, `_structuredOutput`, and `_structuredOutputConformance`) for the bounded retry, keeping request-scoped runtime handles (such as `_acpResumeOwner`, `_advisorGuard`, and `_compactionRetention`) out of `structuredClone` and leaving the original request intact.
 
 A turn can carry a real tool call and the private completion call together, in either order.
@@ -345,16 +345,16 @@ answer is held until the stream ends and is never relayed, so the drop is invisi
 only the model's ordinary prose and reasoning, released as commentary with the tool call, precede
 the tool. A second completion call, a completion call while `disabled`, and a malformed completion
 stay protocol errors.
-Coverage: `tests/providers/kiro/kiro-single-final.test.ts`,
-`tests/providers/kiro/kiro-completion-with-real-tools.test.ts` and
-`tests/server/server-kiro-completion-e2e.test.ts`.
+Coverage: tests/providers/kiro/kiro-single-final.test.ts,
+tests/providers/kiro/kiro-completion-with-real-tools.test.ts and
+tests/server/server-kiro-completion-e2e.test.ts.
 
 ## Content-filter stops
 
 A `metadataEvent` `stopReason` of `CONTENT_FILTERED` or `GUARDRAIL_INTERVENED` is mapped in every completion mode (`disabled`, `required`, and the bounded `text_fallback` retry) before any empty-stream or fallback classification. For Claude models it is the model's own safety classifier, deterministic for that context, so the adapter ends the turn with the non-retryable `content_filter` incomplete and never starts a completion retry. Claude outbound renders it as `stop_reason: "refusal"`; Responses delivers a terminal `response.failed` with `invalid_prompt` (`src/bridge/terminal-refusal.ts`); the empty-completion guard passes it through. Text that streamed before the filter is not promoted to a final answer. A validated final answer and a real tool call keep their precedence over the stop. When the bounded retry is the attempt that gets filtered, neither attempt produced an accepted answer, so the first attempt's held progress is released (retry text normally supersedes it) and the retry's partial text follows as commentary.
 
 Kiro attaches `stopDetails.refusal` (`category`, `explanation`) to the stop. `src/adapters/kiro-events.ts` reads it leniently, so a malformed shape drops only the details, and bounds both fields. The incomplete message carries them: `Kiro stopped with CONTENT_FILTERED, category BIO: <explanation>`. Before this, a tool-less turn (`disabled` mode carries no content when refused) fell through to the replay-safe `empty_kiro_stream`, which Claude clients saw as a retryable 502 overload. A stream with no content and no stop reason is still `empty_kiro_stream` and stays retryable.
-Coverage: `tests/providers/kiro/kiro-content-filter.test.ts` and `tests/server/server-kiro-refusal-e2e.test.ts`.
+Coverage: tests/providers/kiro/kiro-content-filter.test.ts and tests/server/server-kiro-refusal-e2e.test.ts.
 
 `src/adapters/kiro-retry.ts` names exhausted-budget destinations only through the [bounded error-label contract](../data-planes/error-detail.md#client-error-bodies-chat); the shared constructor removes configured URL userinfo, path, query and fragment. It uses the configured executor for every generation send and may try the existing `q.{region}.amazonaws.com` host once after a canonical-host HTTP 502/503/504 before output, subject to the same send budget. Reset, 429, alternate, and completion-fallback sends wait for a pacing slot; only the first send is pre-paid. Kiro web-search turns are paced as well. A header deadline before the physical-send receipt maps to HTTP 504. A POST header deadline after the receipt maps to the [terminal replay refusal](../data-planes/replay-refusals.md). Caller cancellation remains an abort. Final HTTP 5xx text is fixed for clients, and opt-in provider diagnostics carry only closed-set status and classification codes.
 
@@ -362,7 +362,7 @@ When a first Kiro stream needs a completion fallback, the fallback response's no
 body is read through the shared display-safe bounded reader with the attempt's abort signal.
 The adapter emits an error with the upstream status and does not emit a successful completion.
 A body that exceeds the reader's limit is cancelled and cannot contribute unbounded text to
-the error message. Coverage: `tests/providers/kiro/kiro-fallback-error-body.test.ts`.
+the error message. Coverage: tests/providers/kiro/kiro-fallback-error-body.test.ts.
 
 ## Kiro reasoning round-trip (`signature`)
 
@@ -372,7 +372,7 @@ arrives on `signature`, holding the `.KTR~~…` value verbatim, which is what ev
 models sent. The event's `text` field is not absent — every captured GPT-5.6 frame left a literal
 `"..."` placeholder there, which the adapter forwards as a `reasoning_raw_delta` — but it never
 carries model reasoning, so `signature` is the only field worth replaying
-(`tests/providers/kiro/kiro-reasoning-roundtrip.test.ts`).
+(tests/providers/kiro/kiro-reasoning-roundtrip.test.ts).
 Their `additionalModelRequestFieldsSchema` (`ListAvailableModels`) accepts only
 `reasoning.effort` with `additionalProperties: false` — there is no display/summary opt-in, so this
 is the only reasoning these models can return, and all three select that native field
@@ -415,7 +415,7 @@ so `ultra` reaches `buildKiroPayload`. For models in `KIRO_NATIVE_EFFORT_FIELDS`
 folds it to native `max` before validating and emitting the wire field. Models outside the table
 keep the emulated path: `kiroThinkingBudget` has no `ultra` entry, so the request is sent without
 a reasoning signal. Other unsupported values still fail native validation.
-`tests/providers/kiro/kiro-pinned-effort-ultra.test.ts` covers the pin forms and client surfaces.
+tests/providers/kiro/kiro-pinned-effort-ultra.test.ts covers the pin forms and client surfaces.
 
 The split is operator-visible. A `minimal` request reaches the seven and Sonnet 5.6 as emulated thinking
 block with no error, while the same request to Opus 5, Opus 5.5 or a native GPT model is a 400
@@ -460,7 +460,7 @@ positive value overwrites an earlier one.
 When no usable context percentage is available, `src/adapters/kiro/usage.ts` estimates the
 walked payload using the shared CJK classifier, including both UTF-16 units of supplementary Han.
 Kiro's wire expansion applies only to the non-CJK bucket, and the payload adds entry framing.
-`tests/providers/kiro/kiro-wire-estimate.test.ts` covers the wire estimate and streamed context
+tests/providers/kiro/kiro-wire-estimate.test.ts covers the wire estimate and streamed context
 usage when supplementary Han is mixed with other scripts.
 
 Spend arrives in `meteringEvent` as **credits, not tokens**. Kiro token usage stays estimated
@@ -481,9 +481,9 @@ validated provider-state path as `messageMetadataEvent`. Unknown event types pro
 `debugProviderDiagnostic` entries containing only the event-type length, never the raw header or payload.
 The final usage row records summed request spend across billed physical sends; sealed attempt
 rows preserve per-serving-account spend in `src/usage/log.ts`.
-Coverage: `tests/providers/kiro/kiro-metering-events.test.ts`,
-`tests/providers/kiro/kiro-metering-usage.test.ts`, and
-`tests/server/server-kiro-completion-e2e.test.ts`.
+Coverage: tests/providers/kiro/kiro-metering-events.test.ts,
+tests/providers/kiro/kiro-metering-usage.test.ts, and
+tests/server/server-kiro-completion-e2e.test.ts.
 
 ## Image count limits
 

@@ -40,9 +40,9 @@ export const CODEX_TEXT_GUARDED_BUDGET_POLICY: RequestExecutionBudgetPolicy = {
   maxTargetTransitions: 1,
 };
 
-export const REQUEST_BUDGET_POLICY_VERSION = "guarded-v1";
+const REQUEST_BUDGET_POLICY_VERSION = "guarded-v1";
 
-export type BudgetDenial =
+type BudgetDenial =
   | "total-exhausted"
   | "base-allowance-exhausted"
   | "final-recovery-spent"
@@ -271,7 +271,7 @@ interface SameTargetRecoveryScope {
   reservationPrefix: string;
   reservationSequence: number;
 }
-export interface BoundedSameTargetRecovery {
+interface BoundedSameTargetRecovery {
   readonly workflowCountObserved: boolean;
   /** Reserve an additional same-target send within the fixed, shared recovery grant. */
   reserve(): DispatchDecision;

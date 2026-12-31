@@ -553,7 +553,7 @@ function normalizeMoonshotToolParameters(
   return isXaiObjectSchema(normalized) ? normalized : rooted;
 }
 
-export function toolsToChatFormat(
+function toolsToChatFormat(
   parsed: OcxParsedRequest,
   provider: OcxProviderConfig,
   registry: OpenAIChatToolNameRegistry = createOpenAIChatToolNameRegistry(parsed.context.tools),

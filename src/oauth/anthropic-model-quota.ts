@@ -1,6 +1,6 @@
 /** Model-scoped passive quota evidence. Reimplemented from documented behavior, not ported code. */
 import { credentialGeneration, getAccountCredential } from "./store";
-import { getCachedProviderAccountQuota } from "../providers/quota/account-cache";
+import { getCachedProviderAccountQuota } from "../providers/quota/quota-state-slot";
 import type { ProviderQuota, ProviderQuotaWindow } from "../providers/quota-types";
 import type { AnthropicInstanceId } from "../providers/anthropic-instance-id";
 import type { GenerationContext } from "../lib/state-store-sweeper";

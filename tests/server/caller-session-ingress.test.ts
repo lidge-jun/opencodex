@@ -2,7 +2,7 @@ import { describe, expect, spyOn, test } from "bun:test";
 import * as callerIdentity from "../../src/server/caller-session-identity";
 import * as lifecycle from "../../src/server/lifecycle";
 import * as bodyAdmission from "../../src/server/inbound-body-admission";
-import * as timeouts from "../../src/server/responses/fetch-helpers";
+import * as timeouts from "../../src/server/responses/header-timeout";
 import { sessionLaneIdFromRequest } from "../../src/server/request-log-conversation";
 import { ACCESS, PROXY_KEY, reserveIngressFixture } from "../helpers/reserve-ingress-fixture";
 

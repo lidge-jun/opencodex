@@ -304,7 +304,7 @@ Bunlar npm'in genel klasöründe paketin yanında bulunur; Windows'ta genellikle
 | Klasör | Oluşturan | Yapılacak işlem |
 | --- | --- | --- |
 | `.opencodex-<random>` | Doğrudan `npm install -g` sırasında paketi değiştiren npm | İçinden OpenCodex işlemi çalışmadığında silin. |
-| `.ocx-staging-<timestamp>` | OpenCodex güncelleyicisinin hazırlık kurulumu | İşaretli ve yarım saatten eski klasör bildirilir ama silinmez. İçinden OpenCodex işlemi çalışmadığında elle silin. `.ocx-update-owner.json` işareti yoksa kökeni doğrulanmamıştır: yarım kalan güncelleme de aynı öneki kullanan başka bir şey de oluşturmuş olabilir. Silmeden önce OpenCodex'e ait olduğunu doğrulayın. |
+| `.ocx-staging-<timestamp>` | OpenCodex güncelleyicisinin hazırlık kurulumu | İşaretli ve yarım saatten eski klasör bildirilir ama silinmez. `ocx start` çalışıyorsa ve klasörün içinden OpenCodex işlemi çalışmıyorsa elle silin. `.ocx-update-owner.json` işareti yoksa kökeni doğrulanmamıştır: yarım kalan güncelleme de aynı öneki kullanan başka bir şey de oluşturmuş olabilir. Silmeden önce OpenCodex'e ait olduğunu doğrulayın. |
 | `.ocx-backup-<timestamp>` | Güncelleyicinin önceki sürüm kopyası | Bırakın; yeni sürüm sağlıklı başlayınca otomatik silinir, başlamazsa geri yüklenir. Ayarlarınız geri yüklenemediyse siz [dosyaları düzeltene](#if-an-update-could-not-put-your-settings-back) kadar kalır. |
 | `.ocx-lkg-<version>` | Güncelleyicinin son çalışan sürüm kopyası | Bırakın. Bir sonraki başarılı güncelleme bunun yerine yenisini koyar |
 | `.ocx-failed-<id>` | Başlamadığı için geri alınan yeni sürüm | Silebilirsiniz. Bir sonraki başarılı güncelleme bunu kaldırır |
@@ -315,7 +315,8 @@ engellemez. OpenCodex ana dizinindeki `backups/update-<id>` klasöründe tamamla
 bkz. [Güncelleme ayarlarınızı geri yükleyemediyse](#if-an-update-could-not-put-your-settings-back). Ancak artıklar disk tüketir ve birikirse sonraki hazırlık `ENOSPC`
 ile başarısız olabilir. Güncelleyici sonraki güncellemelerde de bunları yerinde
 bırakır; sahiplik işaretini kontrol edip yarım saatten eski işaretli klasörleri
-bildirir. Yalnızca içinden OpenCodex işlemi çalışmadığını doğruladıktan sonra silin.
+bildirir. Yalnızca `ocx start` komutunun çalıştığını ve içinden OpenCodex işlemi
+çalışmadığını doğruladıktan sonra silin.
 
 Bir klasör silinemiyorsa içinden çalışan işlem kalmış olabilir. Windows oturumunu
 kapatmak veya yeniden başlatmak kilidi serbest bırakır.

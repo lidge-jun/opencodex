@@ -1,11 +1,11 @@
 import type { ReactNode } from "react";
-import type { Locale, TFn } from "../../i18n/shared";
+import type { Locale, TFn } from "../../i18n/translation-context";
 import { formatTokens } from "../../format-tokens";
 import { formatEstimatedUsdValue as formatUsdEstimate } from "../../intl-formatters";
 import { formatProviderDisplayName } from "../../provider-icons";
 import { modelLabel } from "../../model-display";
 import { IconSearch } from "../../icons";
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/class-names";
 import {
   coverageOrUnknown, tokenTotalOrUnknown, cacheHitRateTitle, formatOptionalPct, formatOptionalTokens, formatPct, hasThroughput, throughputTitle,
   type UsageApp, type UsageModel, type UsageProvider, type UsageSummaryTotals,

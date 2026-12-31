@@ -9,7 +9,7 @@ import { CodexAccountPoolCards } from "../src/components/codex-account-pool-card
 import { CodexAccountPoolMainCard } from "../src/components/codex-account-pool-main-card";
 import type { CodexAccountEntry } from "../src/hooks/useCodexAccountPool";
 import { en } from "../src/i18n/en";
-import { I18nContext, interpolate, type TFn } from "../src/i18n/shared";
+import { I18nContext, interpolate, type TFn } from "../src/i18n/translation-context";
 
 const t: TFn = (key, vars) => interpolate(en[key], vars);
 

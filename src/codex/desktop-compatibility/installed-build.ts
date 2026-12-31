@@ -143,8 +143,3 @@ export function createInstalledBuildProbe(query: (signal: AbortSignal) => Promis
     async close(): Promise<void> { closed = true; identity = null; build = null; revision++; controller?.abort(); await pending; },
   };
 }
-
-export async function isAssessedDesktopInstalled(): Promise<boolean> {
-  const probe = createInstalledBuildProbe();
-  try { return await probe.check(); } finally { await probe.close(); }
-}

@@ -1,8 +1,8 @@
 # Protocol Paths
 How a request on one public inference API reaches an upstream wire, in shared vocabulary. The
 transport behavior of each ingress stays owned by [Inbound Compatibility Surfaces](inbound-compat.md)
-and [Responses transport](../transports/responses.md); this doc owns the names, the declared
-feature dispositions and the baseline those docs are measured against.
+and [Responses transport](../transports/responses.md); this doc owns the names and declared
+feature dispositions those docs are measured against.
 ## Vocabulary and leaf modules
 
 `src/protocols/contract.ts` defines the three public protocols (`responses`, `chat`,
@@ -25,11 +25,11 @@ or trace reports cannot disagree. `nativeMessagesDeclineReason` in
 `src/server/messages-native-eligibility.ts` does the same for the managed native Messages lane
 (below).
 
-`contract.ts`, `src/protocols/features.ts`, `src/protocols/baseline.ts`,
+`contract.ts`, `src/protocols/features.ts`,
 `src/protocols/path.ts`, `src/protocols/dto.ts`, `src/protocols/plan.ts`, `src/protocols/guard.ts` and
 `src/protocols/shadow.ts` are leaf modules: the dashboard imports them directly, so they import
 nothing but each other and the type-only compatibility vocabulary in
-`src/compatibility/manifest.ts`. `tests/responses/protocol-contract.test.ts` reads their import
+`src/compatibility/manifest.ts`. tests/responses/protocol-contract.test.ts reads their import
 specifiers and fails on anything else.
 
 `src/protocols/path.ts` turns an ingress lane (`native` or `bridge`) and the final adapter's
@@ -57,20 +57,8 @@ bridge path, and the `reject` guard refuses the same features on both.
 The current-code claims follow the translators: `chatCompletionsToResponsesBody` in
 `src/chat/inbound.ts` copies an explicit field list without `n`, `logprobs`, `logit_bias`,
 `seed`, `audio` or `prediction`, and `src/claude/inbound.ts` drops `top_k` and maps a thinking
-budget to an effort tier. `tests/responses/protocol-features.test.ts` pins them. These are
+budget to an effort tier. tests/responses/protocol-features.test.ts pins them. These are
 declared claims, not Lab evidence, and never imply a verified verdict.
-
-## Baseline
-
-`src/protocols/baseline.ts` holds eighteen cells — three ingresses, three protocol upstreams,
-streaming on and off — each with the path an eligible single-provider route takes today and the
-path the protocol-first-class work targets. Today Chat to Chat and Responses to Responses are
-native, Chat and Messages reach a Responses upstream through their codec directly, and every
-other Chat or Messages pair (including Messages to a proxy-managed Anthropic key) travels through
-`responses-internal`; every routed Chat or Messages path streams internally and folds for a
-non-streaming client. No target cell contains `responses-internal`. `current` describes the
-default configuration, with every rollout switch off.
-`tests/responses/protocol-baseline.test.ts` pins both sides.
 
 ## Plan and trace shapes
 
@@ -100,8 +88,8 @@ one. `/api/logs` spreads the entry and accepts `protocolMode`
 (`native | translated | legacy-bridge | blocked | none`) in `src/server/request-log-filter.ts`;
 an unknown value matches nothing. The dashboard renders it with
 `gui/src/components/protocols/` (a row badge and a detail-dialog section) and filters by mode
-client-side in `gui/src/pages/logs-filter.ts`. `tests/responses/protocol-trace.test.ts` and
-`tests/usage/request-log-protocol-trace.test.ts` pin derivation, persistence and the filter. A translating native ingress can suppress the trace: see [Ollama-Compatible Inbound](ollama-inbound.md#protocol-trace).
+client-side in `gui/src/pages/logs-filter.ts`. tests/responses/protocol-trace.test.ts and
+tests/usage/request-log-protocol-trace.test.ts pin derivation, persistence and the filter. A translating native ingress can suppress the trace: see [Ollama-Compatible Inbound](ollama-inbound.md#protocol-trace).
 
 ## Planner and preview
 
@@ -112,7 +100,7 @@ paths through `path.ts`, its feature effects, and whether `reject` would refuse 
 (`feature-unrepresentable`). Features preserved by every eligible candidate are guaranteed; those
 preserved by only some are partial. A disabled surface blocks every candidate with
 `surface-disabled`; an unroutable selector has no candidates and reports `unknown-model`. The
-planner never selects a provider. `tests/responses/protocol-plan.test.ts` covers it.
+planner never selects a provider. tests/responses/protocol-plan.test.ts covers it.
 
 `buildProtocolPlanSnapshot` in `src/protocols/plan-snapshot.ts` builds that snapshot from config
 without side effects. Combo and policy selectors are expanded from their configured targets through
@@ -128,7 +116,7 @@ combo loop judges them; policy candidates keep `combo-or-policy-route`. With
 before the lane existed. Messages
 caller-forward passthrough depends on the caller's own credential, so it is reported as
 `caller-credential-required` and never assumed. The OpenCode Go session-lane transport is not
-modelled. `tests/responses/protocol-plan-snapshot.test.ts` pins the no-side-effect property against
+modelled. tests/responses/protocol-plan-snapshot.test.ts pins the no-side-effect property against
 combo selection state.
 
 ## Shadow plan
@@ -153,7 +141,7 @@ caller-forward Messages passthrough (the plan reports `caller-credential-require
 compared. A disagreement adds `planMismatch: true`, which `isProtocolTraceV1` accepts only as
 `true`, so rows without it stay valid. Any throw in recording or comparison is swallowed and the
 observed trace is returned unchanged. The Responses ingress records no input and is not compared,
-and the dashboard does not render the field. `tests/responses/protocol-shadow-plan.test.ts` pins
+and the dashboard does not render the field. tests/responses/protocol-shadow-plan.test.ts pins
 match, mismatch, switch-off and throw safety.
 
 ## Provider wire summary
@@ -173,7 +161,7 @@ model is listed when its source is not `provider-default` or its adapter differs
 provider's. The list is sorted, capped at `PROTOCOL_PROVIDER_OVERRIDE_LIMIT` (64) and marked
 `modelOverridesTruncated` past it. Prefix pins cannot be enumerated, so only a listed model they
 match appears. No credential, base URL or header leaves the module. The shape and its validator,
-`isProtocolProviderSummaryV1`, live in the leaf `dto.ts`. `tests/server/protocol-provider-summary.test.ts`
+`isProtocolProviderSummaryV1`, live in the leaf `dto.ts`. tests/server/protocol-provider-summary.test.ts
 covers the source mapping, the cap, the 404 and the parameter bounds.
 
 ## Source envelope, codecs and guard
@@ -184,10 +172,10 @@ first `features()` call and caches them, and hands out `freshBody()` copies, eac
 `structuredClone` charged under `request_copies`. Candidate checks use the uncharged `readBody()`. Each native Chat or Messages child applies Auto to its own copy in place.
 On a failed response or exception, `releaseBody(copy)` needs that same object to return its charge before the next target takes a copy. The original body remains unchanged.
 
-`src/protocols/codecs/{chat,messages,responses}.ts` are named entry points over the existing
-translators — `chatToResponsesBody` is `chatCompletionsToResponsesBody`,
-`messagesToResponsesTranslation` is `anthropicToResponsesTranslation`, `responsesToIr` is
-`parseRequest` — plus each protocol's feature scanner. They add no behavior; the Chat and
+`src/protocols/codecs/{chat,messages}.ts` are named entry points over the existing
+translators — `chatToResponsesBody` is `chatCompletionsToResponsesBody` and
+`messagesToResponsesTranslation` is `anthropicToResponsesTranslation` — plus each protocol's
+feature scanner. They add no behavior; the Chat and
 Messages ingresses call the bridge through them.
 
 `checkRepresentable` in `src/protocols/guard.ts` judges a request path the caller computed with
@@ -208,8 +196,8 @@ error shape (Chat `invalid_request_error` / `unsupported_feature`; Anthropic
 final log row with no upstream send. Under the default `legacy` policy the guard does not run and the would-be loss appears only as the trace's
 `featureEffects`; a Messages combo-model request still builds an envelope, as a replay source, when some provider enables `managedMessagesNative`. The Messages envelope's features are
 fixed at the bridge entry mark, before an effort override rewrites `thinking`.
-`tests/responses/protocol-envelope.test.ts`, `tests/responses/protocol-guard.test.ts` and
-`tests/responses/protocol-ingress-guard.test.ts` pin them.
+tests/responses/protocol-envelope.test.ts, tests/responses/protocol-guard.test.ts and
+tests/responses/protocol-ingress-guard.test.ts pin them.
 
 ## Direct client encoders
 
@@ -227,7 +215,7 @@ converters' own helpers, exported from `src/chat/outbound.ts` and `src/claude/ou
 `chatCompletionsFailedResponse`, `chatCompletionsIncompleteOutcome`,
 `anthropicIncompleteOutcome`, `anthropicFailedStatus`, `isContextOverflowError`, the message snapshot, the web-search pair),
 so the frames a client receives are the converters' frames. A fold is the encoded stream read by
-the existing collector. Messages terminal errors use the shared overflow verdict for their code as well as their status: definite generic-coded refusals carry `context_length_exceeded` even when marked retryable; the deterministic undeclared-tool refusal keeps its code. Producer-marked reader exceptions retain transport classification even when their text contains overflow wording; `tests/claude-integration/messages-error-normalization.test.ts` checks that they do not acquire a context-overflow code. `tests/responses/protocol-direct-encoders-messages.test.ts` checks stream/fold parity for all four generic codes, plus an `upstream_error` type variant. The original adapter evidence and proxy/transport metadata still reach the [owned Messages formatter](error-detail.md#messages-error-bodies-and-headers). Only producer-marked watchdog/EOF terminals retain local Chat wording; upstream copies of their reason or message follow [client error normalization](error-detail.md#client-error-bodies-chat). Explicit incomplete reasons use the [shared normalization contract](../transports/responses-wire-shapes.md#adapter-incomplete-reasons) before the writers classify the outcome.
+the existing collector. Messages terminal errors use the shared overflow verdict for their code as well as their status: definite generic-coded refusals carry `context_length_exceeded` even when marked retryable; the deterministic undeclared-tool refusal keeps its code. Producer-marked reader exceptions retain transport classification even when their text contains overflow wording; tests/claude-integration/messages-error-normalization.test.ts checks that they do not acquire a context-overflow code. tests/responses/protocol-direct-encoders-messages.test.ts checks stream/fold parity for all four generic codes, plus an `upstream_error` type variant. The original adapter evidence and proxy/transport metadata still reach the [owned Messages formatter](error-detail.md#messages-error-bodies-and-headers). Only producer-marked watchdog/EOF terminals retain local Chat wording; upstream copies of their reason or message follow [client error normalization](error-detail.md#client-error-bodies-chat). Explicit incomplete reasons use the [shared normalization contract](../transports/responses-wire-shapes.md#adapter-incomplete-reasons) before the writers classify the outcome.
 
 Deliberate equivalences, pinned by the parity tests: a Chat function call is delivered as one
 complete tool-call chunk when it completes, as the converter always did; Messages streams
@@ -332,12 +320,12 @@ tool-result errors, images, documents and `tool_reference` markers, and thinking
 the translator does, decoded as the parser does) plus the native replay map. The Google adapter still sends no
 thinking text on either lane, only call-bound `thoughtSignature`s.
 
-`tests/responses/protocol-chat-ir-parity.test.ts` holds the decoder to the bridge over a fixture
+tests/responses/protocol-chat-ir-parity.test.ts holds the decoder to the bridge over a fixture
 corpus, refusals included, and pins routing evidence and feature effects;
-`tests/responses/protocol-antigravity-direct-eligibility.test.ts` pins the rule and the plan;
-`tests/responses/protocol-antigravity-direct-chat.test.ts` sends the same Chat request on both
+tests/responses/protocol-antigravity-direct-eligibility.test.ts pins the rule and the plan;
+tests/responses/protocol-antigravity-direct-chat.test.ts sends the same Chat request on both
 lanes to a fake Cloud Code Assist upstream and requires the same wire body, the same answer and
-the `chat -> ir -> other` trace. `tests/responses/protocol-messages-ir-parity.test.ts` and
+the `chat -> ir -> other` trace. tests/responses/protocol-messages-ir-parity.test.ts and
 `protocol-antigravity-direct-messages.test.ts` do the same for Messages.
 
 ## Native Chat candidates in combos
@@ -376,7 +364,7 @@ probe uses the bridge's credential-free affinity headers, existing plan and auth
 short-lived selection lease; uncertain admission keeps the bridge. Without a runnable plan search alone
 does not decline native Messages. `count_tokens` and the planner lack runtime facts and remain conservative.
 
-Failover combos reuse this lane for eligible concrete Anthropic children, including key-auth compatible endpoints, through the existing `core-combo-native.ts` source/dispatcher seam. OAuth remains first-party only. Only strict failover without a default effort qualifies; policy/JEV/other strategies and bridge-only rewrites retain the bridge. The shared executor inherits the combo's attempt, target budget, prepaid permit and gated callbacks, opening no second tracker/final row. Key source system/messages/tools/cache markers retain the native allowlist, image/tool-id safety; explicit operator TTL wins, otherwise TTL-less combo breakpoints stay unchanged. OAuth keeps its preamble/metadata/tool transformations. Counts/previews still decline logical combos without picking accounts. A source declaring a tool the translated body drops with no out-of-body lane (`hasNativeOnlyTool` in `src/claude/inbound-content-options.ts`: `bash_*`, `text_editor_*`, ...; unrestricted `web_search_*` stays portable, while `web_fetch_*` and a domain- or location-restricted `web_search_*` stay portable only to a first-party Anthropic bridge child; a typed `advisor_*` declaration rides that lane too but is optional, so it never makes a child unpickable) makes every translated child unpickable under any `unrepresentable` policy, so a refused native child surfaces its own failure instead of continuing without the tool; non-combo translated routes are unchanged. [Commit boundaries](../transports/responses-combo-boundaries.md) own failover and preserve upstream read evidence before OAuth framing; `tests/claude-integration/messages-native-combo.test.ts` covers the boundary and mocked prefix preservation, not live cache-hit metrics.
+Failover combos reuse this lane for eligible concrete Anthropic children, including key-auth compatible endpoints, through the existing `core-combo-native.ts` source/dispatcher seam. OAuth remains first-party only. Only strict failover without a default effort qualifies; policy/JEV/other strategies and bridge-only rewrites retain the bridge. The shared executor inherits the combo's attempt, target budget, prepaid permit and gated callbacks, opening no second tracker/final row. Key source system/messages/tools/cache markers retain the native allowlist, image/tool-id safety; explicit operator TTL wins, otherwise TTL-less combo breakpoints stay unchanged. OAuth keeps its preamble/metadata/tool transformations. Counts/previews still decline logical combos without picking accounts. A source declaring a tool the translated body drops with no out-of-body lane (`hasNativeOnlyTool` in `src/claude/inbound-content-options.ts`: `bash_*`, `text_editor_*`, ...; unrestricted `web_search_*` stays portable, while `web_fetch_*` and a domain- or location-restricted `web_search_*` stay portable only to a first-party Anthropic bridge child; a typed `advisor_*` declaration rides that lane too but is optional, so it never makes a child unpickable) makes every translated child unpickable under any `unrepresentable` policy, so a refused native child surfaces its own failure instead of continuing without the tool; non-combo translated routes are unchanged. [Commit boundaries](../transports/responses-combo-boundaries.md) own failover and preserve upstream read evidence before OAuth framing; tests/claude-integration/messages-native-combo.test.ts covers the boundary and mocked prefix preservation, not live cache-hit metrics.
 
 With the switch on, a declined route re-marks its bridge entry with the decline reason (after
 any `effort-row` / `fast-row`), so the trace says why the bridge was taken; with it off nothing is
@@ -399,7 +387,7 @@ message (`clear_at` other than `never`); the scope check does not rely on that r
 in such a message are always checked, and only a permanent removal withdraws a declaration.
 Ordinary custom schemas, arguments and historical tool
 results remain opaque. Provider-only and unrestricted admissions retain their existing scope.
-`tests/claude-integration/messages-native-scope.test.ts` covers refusal with zero upstream sends
+tests/claude-integration/messages-native-scope.test.ts covers refusal with zero upstream sends
 and byte-preserving allowed tool definitions through both credential lanes. Temporary declarations append to checker-owned lists instead of copying
 the accumulated prefix, so collection work is linear in the declarations visited. Permanent
 replacement, withdrawal and denied-shadow checks remain unchanged; this is not a request-size
@@ -450,8 +438,8 @@ metadata session component across token refresh and an eligible account switch, 
 `metadata.user_id.device_id` per serving account UUID. Pooled accounts use the native builder and
 shared Anthropic routing policy. Traffic without a genuine client identity derives deterministic
 per-conversation (or per-credential fallback) session ids.
-`tests/adapters/anthropic/anthropic-client-identity.test.ts` and
-`tests/claude-integration/messages-native-oauth.test.ts` cover header continuity through refresh
+tests/adapters/anthropic/anthropic-client-identity.test.ts and
+tests/claude-integration/messages-native-oauth.test.ts cover header continuity through refresh
 and account switch, destination isolation, bounded parsing and credential exclusion.
 
 OAuth. Behind `managedMessagesNativeOAuth`, which `resolveProtocolSettings` treats as off unless
@@ -526,18 +514,18 @@ translated lane answers (`message_start.message.model` in the first 64 KiB); exp
 [declared-tool guard](../transports/responses-wire-shapes.md#declared-tool-membership-by-inbound-wire). Upstream errors answer in Anthropic shape with the translated lane's status
 policy (transient 5xx as 529, replay refusals kept non-retryable), with [Messages error normalization](error-detail.md#messages-error-bodies-and-headers). `count_tokens` estimates the
 body the builder would send when the route is eligible, and sends nothing.
-`tests/adapters/anthropic/anthropic-messages-passthrough.test.ts`,
-`tests/adapters/anthropic/anthropic-beta-allowlist.test.ts`,
-`tests/adapters/anthropic/anthropic-beta-body-pairs.test.ts`,
-`tests/adapters/anthropic/anthropic-messages-passthrough-oauth.test.ts`,
-`tests/responses/protocol-opaque-state.test.ts`,
-`tests/responses/messages-native-oauth-eligibility.test.ts`,
-`tests/claude-integration/messages-native-oauth.test.ts`,
-`tests/claude-integration/messages-native-opaque-state.test.ts`,
-`tests/responses/messages-native-eligibility.test.ts`,
-`tests/responses/messages-native-bridge-policy.test.ts`,
-`tests/claude-integration/messages-native.test.ts` and
-`tests/claude-integration/messages-native-decline-trace.test.ts` pin the builder, the rule, the
+tests/adapters/anthropic/anthropic-messages-passthrough.test.ts,
+tests/adapters/anthropic/anthropic-beta-allowlist.test.ts,
+tests/adapters/anthropic/anthropic-beta-body-pairs.test.ts,
+tests/adapters/anthropic/anthropic-messages-passthrough-oauth.test.ts,
+tests/responses/protocol-opaque-state.test.ts,
+tests/responses/messages-native-oauth-eligibility.test.ts,
+tests/claude-integration/messages-native-oauth.test.ts,
+tests/claude-integration/messages-native-opaque-state.test.ts,
+tests/responses/messages-native-eligibility.test.ts,
+tests/responses/messages-native-bridge-policy.test.ts,
+tests/claude-integration/messages-native.test.ts and
+tests/claude-integration/messages-native-decline-trace.test.ts pin the builder, the rule, the
 lane, the decline trace, the beta allowlist, opaque state and OAuth.
 
 ## Settings
@@ -573,14 +561,14 @@ live config never serves a state the file does not hold. Closing Messages writes
 and responsible for the auth-mode migration sentinel); a binary older than `apiSurfaces` reads only
 `claudeCode.enabled`, so a downgrade after a close stays closed. Opening writes only the explicit
 surface value, so after a downgrade the older reader decides, and it errs closed. The resulting
-upgrade/rollback matrix is `tests/claude-integration/messages-surface-matrix.test.ts`; the route
-contract is `tests/server/protocol-settings-route.test.ts`.
+upgrade/rollback matrix is tests/claude-integration/messages-surface-matrix.test.ts; the route
+contract is tests/server/protocol-settings-route.test.ts.
 
 `src/config/schema/config-schema.ts` keeps `apiSurfaces` raw on purpose: degrading a mistyped
 `enabled` to absence would turn it into "inherit" and could reopen a surface, so the resolver
 fails closed instead. `protocols` is a strict optional object that degrades to absence when
 malformed, which is safe because each of its defaults is the conservative one.
-`tests/config/protocol-settings.test.ts` covers both.
+tests/config/protocol-settings.test.ts covers both.
 
 ## CLI
 
@@ -594,7 +582,7 @@ and checks feature names and the inbound against the leaf vocabulary; switch nam
 dependency are validated by the route, so the two cannot drift. Nothing invokes `ocx api policy`
 implicitly. The three are declared as `api` capabilities in `src/cli/capabilities.ts`, so the
 routes carry no exemption in `src/server/management/route-registry.ts`; the capability mutation
-check reads the registry's `mutates`, so the read-only plan POST is not a write. `tests/cli/cli-api-protocols.test.ts` pins the requests, the usage errors and that every
+check reads the registry's `mutates`, so the read-only plan POST is not a write. tests/cli/cli-api-protocols.test.ts pins the requests, the usage errors and that every
 protocol route is verbed.
 
 Chat direct encoders and collectors share [the owned client-body contract](error-detail.md#client-error-bodies-chat). A response-scoped verdict sink crosses the lifetime wrapper explicitly, preserving collector decisions from the original failure.

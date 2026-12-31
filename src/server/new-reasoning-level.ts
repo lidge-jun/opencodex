@@ -8,7 +8,7 @@ import type { OcxConfig, OcxProviderConfig } from "../types";
 interface Target { providerName: string; provider: OcxProviderConfig; modelId: string }
 
 /** What is known about a reasoning level that this version of OpenCodex has no name for (#10031). */
-export type NewLevelVerdict = "listed" | "not-listed" | "unknown";
+type NewLevelVerdict = "listed" | "not-listed" | "unknown";
 
 // Codex passes a level it learned from one model on to the next model, so a level must be checked
 // against the model that receives it.

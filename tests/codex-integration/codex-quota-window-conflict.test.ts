@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { detectWeeklyWindowConflicts } from "../../src/codex/quota-window-conflict";
 import type { QuotaHistorySample } from "../../src/codex/quota-history";
-import { DICTS, LOCALES } from "../../gui/src/i18n/shared";
+import { DICTS, LOCALES } from "../../gui/src/i18n/translation-context";
 
 const H = 3_600_000;
 const D = 24 * H;
@@ -191,8 +191,8 @@ describe("the conflict reaches the dashboard and CLI without free text (#8574)",
     const { en } = await import("../../gui/src/i18n/en");
     const t = ((key: string, vars: Record<string, string> = {}) => (en as Record<string, string>)[key]!.replace(/\{(\w+)\}/g, (_, name) => vars[name] ?? "")) as never;
     const text = weeklyWindowConflictText(conflict, t, "en-US")!;
-    expect(text).toContain("100% →");
-    expect(text).toContain("24% →");
+    expect(text).toContain("0% left →");
+    expect(text).toContain("76% left →");
     expect(text).toContain("response-header");
     expect(text).toContain("wham");
     expect(text).toContain("may not restore the full allowance");

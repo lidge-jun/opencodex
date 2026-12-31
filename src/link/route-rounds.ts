@@ -34,20 +34,20 @@ export const ROUTE_PROBE_MS = 10_000;
  */
 export const READY_PROOF_MS = 30_000;
 /** One correlated trigger at most. */
-export const PROOF_ATTEMPT_MS = 15_000;
+const PROOF_ATTEMPT_MS = 15_000;
 /** Between the end of one failed trigger and the next. */
-export const PROOF_RETRY_MS = 2_000;
+const PROOF_RETRY_MS = 2_000;
 /** SIGTERM to SIGKILL, and SIGKILL to giving up on observing a stopped candidate's exit. */
 export const CANDIDATE_KILL_GRACE_MS = 2_000;
 /** The ssh client check, and how long an unsupported answer stands. */
-export const CLIENT_CHECK_MS = 5_000;
-export const CLIENT_RECHECK_MS = 10 * 60_000;
+const CLIENT_CHECK_MS = 5_000;
+const CLIENT_RECHECK_MS = 10 * 60_000;
 // The Child's whole effective config: enrollment accepts up to the runner maximum (#8380), so a
 // Child that enrolled with a large config must also pass this step on every route.
 const CONFIG_MAX_BYTES = SSH_MAX_OUTPUT_BYTES;
 const CATALOG_MAX_BYTES = 4 * 1024 * 1024;
 
-export type RouteBlock = "ssh_client_unsupported" | "stop_unconfirmed";
+type RouteBlock = "ssh_client_unsupported" | "stop_unconfirmed";
 
 export interface LinkRouteStatus {
   routes: Array<{ name: string; eligibleAt: number | null; lastOutcome: { class: RouteOutcomeClass; at: number } | null }>;
@@ -57,7 +57,7 @@ export interface LinkRouteStatus {
 }
 
 /** What the supervisor lends a round. Every call is synchronous except the runner. */
-export interface RouteRoundHost {
+interface RouteRoundHost {
   runner: Pick<SshRunner, "run">;
   now(): number;
   random(): number;
@@ -127,7 +127,7 @@ interface LinkRoutes {
 
 type ClientState = { kind: "unknown" } | { kind: "checking"; abort: AbortController; epoch: number } | { kind: "ok" } | { kind: "unsupported"; at: number };
 
-export interface RouteRounds {
+interface RouteRounds {
   isMultiRoute(record: LinkRecord): boolean;
   /** Start a round for a due attempt. False when the link is not multi-route. */
   begin(record: LinkRecord): boolean;

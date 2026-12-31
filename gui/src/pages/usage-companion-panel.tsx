@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { confirmAction } from "../action-dialogs";
-import { useI18n } from "../i18n/shared";
+import { useI18n } from "../i18n/translation-context";
 import { hostOs } from "../lib/desktop-shell";
 import { Button } from "@/components/ui-v2/button";
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/class-names";
 import { UsageCompanionChart } from "./usage-companion-chart";
 import { CompanionCard, CompanionInstall, CompanionModels, CompanionSettingsForm, type InstallOs } from "./usage-companion-sections";
 import {
@@ -14,7 +14,7 @@ import {
   type CompanionSettings,
   type CompanionSettingsResponse,
   type UsageTimeline,
-} from "./usage-companion-utils";
+} from "./companion-timeline";
 
 interface CompanionProvider {
   provider: string;

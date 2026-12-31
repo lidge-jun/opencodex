@@ -111,7 +111,7 @@ import {
   toolChoiceToGeminiToolConfig,
 } from "./google-messages";
 
-export function maxOutputTokensForGoogleModel(modelId: string): number | undefined {
+function maxOutputTokensForGoogleModel(modelId: string): number | undefined {
   const lower = modelId.toLowerCase().trim();
   if (lower.startsWith("gemini")) {
     // Pro tops out one token below the flash/other Gemini ceiling; both are documented values.
@@ -122,7 +122,7 @@ export function maxOutputTokensForGoogleModel(modelId: string): number | undefin
   return undefined;
 }
 
-export function clampGoogleMaxOutputTokens(
+function clampGoogleMaxOutputTokens(
   modelId: string,
   requestedTokens?: number,
 ): number | undefined {

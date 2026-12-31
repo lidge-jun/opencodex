@@ -23,7 +23,7 @@ export function continuationFor(ref: StepConversationRef, sessionId: string | un
 /** A `data:` URL split into the base64 payload and media type StepCode's image block expects. */
 
 /** A `data:` URL split into the base64 payload and media type StepCode's image block expects. */
-export function parseInlineImageDataUrl(imageUrl: string): { data: string; mimeType: string } | undefined {
+function parseInlineImageDataUrl(imageUrl: string): { data: string; mimeType: string } | undefined {
   const match = /^data:([^;,]+);base64,(.+)$/s.exec(imageUrl);
   if (!match) return undefined;
   return { mimeType: match[1]!, data: match[2]! };

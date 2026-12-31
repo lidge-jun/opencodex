@@ -23,7 +23,7 @@ import {
 } from "./tool-bridge";
 
 export type { SpawnFn } from "../coding-agent/turn";
-export type CodeBuddyAdapterDeps = CodingAgentDeps;
+type CodeBuddyAdapterDeps = CodingAgentDeps;
 
 const CODEBUDDY_MCP_SERVER_PATH = fileURLToPath(new URL("./mcp-server.ts", import.meta.url));
 

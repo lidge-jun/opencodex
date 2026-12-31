@@ -9,7 +9,7 @@ import type { CodexAuthContext } from "../../src/codex/auth-context";
 import { clearAccountQuota } from "../../src/codex/quota";
 import { clearAccountNeedsReauth, markAccountNeedsReauth } from "../../src/codex/account-runtime-state";
 import { clearCodexUpstreamHealth, clearThreadAccountMap } from "../../src/codex/routing";
-import { clearPoolRotationState } from "../../src/codex/pool-rotation";
+import { clearPoolRotationState } from "../../src/oauth/pool-kernel";
 import { linkRouteAllowed, UPSTREAM_ACCOUNT_PATH } from "../../src/link/routes";
 import { resolveDataPlaneAdmissionSecret, type DataPlaneAdmission } from "../../src/server/auth-cors";
 import {

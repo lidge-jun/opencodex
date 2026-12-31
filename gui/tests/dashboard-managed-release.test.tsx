@@ -3,9 +3,9 @@ import { Window } from "happy-dom";
 import { renderToStaticMarkup } from "react-dom/server";
 import { en } from "../src/i18n/en";
 import { LanguageProvider } from "../src/i18n/provider";
-import { interpolate } from "../src/i18n/shared";
+import { interpolate } from "../src/i18n/translation-context";
 import { DashboardDialogs } from "../src/pages/dashboard-dialogs";
-import type { UpdateCheckData } from "../src/pages/dashboard-shared";
+import type { UpdateCheckData } from "../src/pages/dashboard-settings";
 
 const managed: UpdateCheckData = {
   currentVersion: "2.95.0", latestVersion: "2.96.0", channel: "latest", installer: "source",

@@ -3,14 +3,11 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { atomicWriteFile } from "../config";
 import { atomicWriteFileNoFollow } from "../config/atomic-write";
-import { assertConfigWriteDestination, publishConfigWrite, withConfigWriteLock, type ConfigWriteLockOutcome } from "../codex/config-write-lock";
+import { assertConfigWriteDestination, ConfigWriteContentChanged, publishConfigWrite, retryHint, withConfigWriteLock, type ConfigWriteLockOutcome, type LockHandle } from "../codex/config-write-lock";
 import { applyEol, dominantEol, isLoopbackHostname, providerBaseHost } from "../codex/inject";
-import {
-  grokDefaultReasoningEffort,
-  grokReasoningEffortOption,
-  sanitizeGrokReasoningEfforts,
-} from "./effort";
+import { grokDefaultReasoningEffort, grokReasoningEffortOption, sanitizeGrokReasoningEfforts } from "./effort";
 import { clientWriteRefusal } from "../features/kill-switches";
+import { editableText, readFileBytesOrNull, sameFileBytes } from "../lib/editable-text";
 
 export interface GrokInjectModel {
   id: string;
@@ -91,11 +88,7 @@ export function grokManagedBlockPresent(grokHome?: string): boolean {
   }
 }
 
-/**
- * A TOML key segment as it may be spelled in a table header: bare, basic string, or literal
- * string. All three spellings of the same key address the SAME table, so both segments of a
- * `[model.<alias>]` header must be canonicalized before comparison.
- */
+/** A key may be bare, a basic string or a literal string. All three address the same table, so headers are compared canonically. */
 const KEY_SEGMENT = String.raw`(?:[A-Za-z0-9_-]+|"(?:[^"\\]|\\.)*"|'[^']*')`;
 const DOTTED_KEY = String.raw`${KEY_SEGMENT}(?:[ \t]*\.[ \t]*${KEY_SEGMENT})*`;
 const TABLE_HEADER_LINE = new RegExp(
@@ -268,10 +261,7 @@ function tomlContainerDepthAfterLine(line: string, initialDepth: number): number
   return depth;
 }
 
-/**
- * Find real table headers and assignment-eligible lines while excluding arrays, inline tables,
- * comments, and multi-line strings. Offsets remain exact because `view` is length-preserving.
- */
+/** Skips arrays, inline tables, comments and multi-line strings. Offsets stay exact because `view` keeps the length. */
 function analyzeTomlStructure(content: string): TomlStructure {
   const view = tomlStructuralView(content);
   const headers: TomlTableHeader[] = [];
@@ -974,7 +964,13 @@ function copyBackupOnce(configPath: string, backupPath: string): void {
 
 function errorResult(action: string, error: unknown): GrokInjectResult {
   const detail = error instanceof Error ? error.message : String(error);
-  return { ok: false, changed: false, message: `Could not ${action} Grok config: ${detail}` };
+  return { ok: false, changed: false, ...retryHint(error), message: `Could not ${action} Grok config: ${detail}` };
+}
+
+function publishGrok(configPath: string, held: LockHandle, expected: Buffer | null, output: string, backupPath?: string): void {
+  const check = (path: string) => { if (!sameFileBytes(path, expected)) throw new ConfigWriteContentChanged("Grok config.toml changed while OpenCodex was writing it; nothing was overwritten. Retry the command."); };
+  if (backupPath) { const destination = assertConfigWriteDestination(configPath, held); check(destination); copyBackupOnce(destination, backupPath); }
+  publishConfigWrite(configPath, held, (target, hooks) => atomicWriteFile(target, output, undefined, { ...hooks, validateBeforeRename: path => { hooks.validateBeforeRename?.(path); check(path); } }));
 }
 
 export function buildGrokManagedBlock(
@@ -1119,7 +1115,7 @@ export function injectGrokConfig(
     const removed = stripGrokConfig({ ...(opts.grokHome !== undefined ? { grokHome: opts.grokHome } : {}) });
     const cleanup = removed.changed
       ? " Removed the previously generated block, which pointed at a loopback address."
-      : "";
+      : removed.ok ? "" : ` A previously generated block may remain. ${removed.message}`;
     return {
       ok: true, // a deliberate policy skip, not a failure — it must never block startup
       changed: removed.changed,
@@ -1135,8 +1131,8 @@ export function injectGrokConfig(
   const backupPath = join(grokHome, "config.toml.bak-opencodex");
   try {
     const locked = withConfigWriteLock(configPath, (held): GrokInjectResult => {
-      const configExisted = existsSync(configPath);
-      const rawContent = configExisted ? readFileSync(configPath, "utf8") : "";
+      const rawBytes = readFileBytesOrNull(configPath), configExisted = rawBytes !== null;
+      const rawContent = rawBytes !== null ? editableText(rawBytes, configPath) : "";
       const eol = dominantEol(rawContent);
       const originalContent = applyEol(rawContent, "\n");
       const originalRegion = findManagedRegion(originalContent);
@@ -1261,14 +1257,12 @@ export function injectGrokConfig(
             try {
               hooks.validateBeforeRename?.(destination);
               if (!refreshOnly.admit() || !lstatSync(configPath).isFile()
-                || readFileSync(configPath, "utf8") !== rawContent) throw new Error();
+                || !sameFileBytes(configPath, rawBytes)) throw new Error();
             } catch { throw new GrokRefreshOnlyRefusal(); }
           },
         }));
       } else {
-        const destination = assertConfigWriteDestination(configPath, held);
-        if (configExisted && (!region || orphans.length > 0)) copyBackupOnce(destination, backupPath);
-        publishConfigWrite(configPath, held, (target, hooks) => atomicWriteFile(target, output, undefined, hooks));
+        publishGrok(configPath, held, rawBytes, output, configExisted && (!region || orphans.length > 0) ? backupPath : undefined);
       }
       return {
         ok: true,
@@ -1304,7 +1298,7 @@ export function stripGrokConfig(opts: { grokHome?: string } = {}): GrokInjectRes
 
   try {
     const locked = withConfigWriteLock(configPath, (held): GrokInjectResult => {
-      const rawContent = readFileSync(configPath, "utf8");
+      const rawBytes = readFileSync(configPath), rawContent = editableText(rawBytes, configPath);
       const eol = dominantEol(rawContent);
       const content = applyEol(rawContent, "\n");
       const originalRegion = findManagedRegion(content);
@@ -1383,9 +1377,7 @@ export function stripGrokConfig(opts: { grokHome?: string } = {}): GrokInjectRes
           new Set(orphans.map(orphan => orphan.alias).filter(alias => alias !== "")),
         );
       }
-      const destination = assertConfigWriteDestination(configPath, held);
-      if (orphanCount > 0) copyBackupOnce(destination, join(grokHome, "config.toml.bak-opencodex"));
-      publishConfigWrite(configPath, held, (target, hooks) => atomicWriteFile(target, applyEol(stripped, eol), undefined, hooks));
+      publishGrok(configPath, held, rawBytes, applyEol(stripped, eol), orphanCount > 0 ? join(grokHome, "config.toml.bak-opencodex") : undefined);
 
       return {
         ok: true,

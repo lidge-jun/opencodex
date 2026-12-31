@@ -7,7 +7,7 @@ import { loadConfig } from "../../config";
 import { jsonResponse } from "../auth-cors";
 import { readManagementJsonBody, rethrowManagementBodyTooLarge } from "./body";
 import type { ManagementContext } from "./context";
-import { isPlainRecord } from "./shared";
+import { isPlainRecord } from "./request-input";
 
 export async function currentPickerController(): Promise<DesktopPickerController | null> {
   const { getClaudePickerController } = await import("../../claude/intercept/runtime");

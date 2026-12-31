@@ -6,7 +6,7 @@ import {
   type RuntimeApiDeps,
 } from "./runtime-api";
 
-export const API_KEY_STDIN_FLAG = "--api-key-stdin";
+const API_KEY_STDIN_FLAG = "--api-key-stdin";
 /** Room for a pasted Google service account document, which the key endpoint also accepts. */
 const MAX_KEY_BYTES = 64 * 1024;
 const KEYS_PATH = "/api/providers/keys";

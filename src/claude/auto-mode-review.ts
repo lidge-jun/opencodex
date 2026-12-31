@@ -2,11 +2,11 @@ import { DANGEROUS_TOOL_USE_BETA } from "../adapters/anthropic/beta-body-pairs";
 import { addProtocolEntryReason } from "../protocols/trace";
 
 /** Response header naming a route that will not return an Auto mode review verdict. */
-export const AUTO_MODE_REVIEW_HEADER = "x-opencodex-auto-mode-review";
-export const AUTO_MODE_REVIEW_UNAVAILABLE = "unavailable";
+const AUTO_MODE_REVIEW_HEADER = "x-opencodex-auto-mode-review";
+const AUTO_MODE_REVIEW_UNAVAILABLE = "unavailable";
 
 /** The lane that declined to forward the review, named in the one-time proxy log line. */
-export type AutoModeReviewLane = "translated" | "native";
+type AutoModeReviewLane = "translated" | "native";
 
 export function requestsAutoModeReview(betaHeader: string | null | undefined, body: unknown): boolean {
   if (body !== null && typeof body === "object" && !Array.isArray(body) && Object.hasOwn(body, "safeguards")) return true;
@@ -43,8 +43,4 @@ export function withAutoModeReviewHeader(response: Response, logCtx: object): Re
     /* immutable headers: the trace reason and the proxy log still report it */
   }
   return response;
-}
-
-export function resetAutoModeReviewWarningsForTest(): void {
-  warnedLanes.clear();
 }

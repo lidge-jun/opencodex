@@ -14,7 +14,8 @@ import { isCanonicalOpenAiForwardProvider } from "../../providers/openai-tiers-d
 import type { OcxComboSpeedTier, OcxConfig, OcxParsedRequest, OcxProviderConfig } from "../../types";
 import type { OcxJevQuotaPacingPlan } from "../../types/request";
 import type { AdapterRequest } from "../../adapters/base";
-import type { PhysicalHeaderGuard, WireSend } from "./fetch-helpers";
+import type { PhysicalHeaderGuard } from "./http-send";
+import type { WireSend } from "./provider-fetch";
 import { CodexAutoSpeedDispatchError } from "./codex-auth-error";
 import { codexRequestDispatchGuard } from "./codex-daybreak-wire";
 

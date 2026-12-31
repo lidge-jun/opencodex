@@ -1,6 +1,6 @@
 import { useId, useState, type ReactNode } from "react";
-import { useT } from "../../i18n/shared";
-import { cn } from "@/lib/utils";
+import { useT } from "../../i18n/translation-context";
+import { cn } from "@/lib/class-names";
 import { iconButton } from "./classes";
 import { QuestionIcon } from "./HelpDisclosure";
 

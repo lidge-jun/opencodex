@@ -22,7 +22,7 @@ import { disableResponsesRequestTimeout } from "../responses";
 import { withRequestLogId } from "./startup-warnings";
 import type { OllamaRouteDeps } from "./ollama-routes";
 
-export type GeminiRouteDeps = OllamaRouteDeps;
+type GeminiRouteDeps = OllamaRouteDeps;
 
 /** Move the Gemini credential onto the proxy's dedicated header and drop it from the URL. */
 function withProxyCredential(req: Request, url: URL): Request {

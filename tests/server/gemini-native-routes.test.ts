@@ -12,7 +12,7 @@ import { sharedSpendLedger } from "../../src/lib/spend-reservation-ledger";
 import { estimateTokens } from "../../src/lib/token-estimate";
 import { startServer } from "../../src/server";
 import { getRequestLogEntries } from "../../src/server/request-log";
-import { decodeTokPerSecondResult } from "../../src/server/management/shared";
+import { decodeTokPerSecondResult } from "../../src/server/management/request-log-metrics";
 import { nativeGeminiDestination } from "../../src/server/gemini-native-catalog";
 import type { OcxConfig } from "../../src/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";

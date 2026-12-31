@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { planStaticChecks } from "../../scripts/ci/run-static-checks";
+import { computeCiSliceHashes } from "../../scripts/ci/slice-reuse.mjs";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { repoPath } from "../helpers/repo-root";
 
@@ -28,8 +29,19 @@ const commands = (change?: Change) => {
     .map(spec => spec.cmd.slice(0, 3).join(" "));
 };
 
-const ALWAYS = ["bun run privacy:scan", "bun run structure:check"];
-const SCOPED = ["bun x tsc", "bun x tsc", "bun run typecheck", "bun x tsc", "bun run check:i18n", "bun run check:test-roster", "bun run check:arch", "bun run check:state-registry", "bun run skill:surface:check"];
+const ANTI_BLOAT = [
+  "bun run check:lint", "bun run check:function-budgets", "bun run check:ratchets", "bun run check:source-oracles",
+  "bun run check:test-quality", "bun run check:vague-modules", "bun run check:unused-exports",
+];
+const ALWAYS = ["bun run privacy:scan", "bun run structure:check", "bun scripts/file-size-ratchet.ts", ...ANTI_BLOAT];
+const PR_ALWAYS = [
+  "bun run privacy:scan", "bun run structure:check", "bun scripts/file-size-ratchet.ts",
+  "bun run check:baseline-tamper", "bun run check:comments", ...ANTI_BLOAT,
+];
+const SCOPED = [
+  "bun x tsc", "bun x tsc", "bun run typecheck", "bun x tsc",
+  "bun run check:i18n", "bun run check:test-roster", "bun run check:arch", "bun run check:state-registry", "bun run skill:surface:check",
+];
 
 describe("the static job", () => {
   test("starts on every pull request and lane, and names the job that release evidence requires", () => {
@@ -41,9 +53,9 @@ describe("the static job", () => {
   test("a documentation change is scanned, and a code change gets every check", () => {
     const runnerStep = jobs.static!.steps.find(step => step.run?.includes("scripts/ci/run-static-checks.ts"));
     expect(runnerStep).toBeDefined();
-    expect(commands({ ci: "false" })).toEqual(ALWAYS);
-    expect(commands()).toEqual([...ALWAYS, ...SCOPED]);
-    expect(commands({ gui: "true" })).toEqual([...ALWAYS, ...SCOPED, "bun run lint:gui"]);
+    expect(commands({ ci: "false" })).toEqual(PR_ALWAYS);
+    expect(commands()).toEqual([...PR_ALWAYS, ...SCOPED]);
+    expect(commands({ gui: "true" })).toEqual([...PR_ALWAYS, ...SCOPED, "bun run lint:gui"]);
     expect(commands({ event: "workflow_dispatch", ci: "false", gui: "true" })).toEqual([...ALWAYS, ...SCOPED, "bun run lint:gui"]);
   });
 
@@ -108,6 +120,53 @@ describe("the static job", () => {
     } finally {
       removeTreeWithRetry(directory);
     }
+  });
+
+  test("wires bypass-proof anti-bloat gates, stacked base override, React Doctor gate, and base-bound slice reuse", () => {
+    const stackedBase = "a".repeat(40);
+    const stacked = planStaticChecks({ eventName: "pull_request", ciScope: true, guiChanged: true, baseRef: stackedBase });
+    for (const id of ["test-roster", "baseline-tamper", "comments", "function-budgets"]) {
+      expect(stacked.find(spec => spec.id === id)?.cmd.slice(-2), id).toEqual(["--base", stackedBase]);
+    }
+    const docsPr = planStaticChecks({ eventName: "pull_request", ciScope: false, guiChanged: false, baseRef: stackedBase });
+    for (const id of ["file-size", "baseline-tamper", "comments", "lint-root", "function-budgets", "ratchets", "source-oracles", "test-quality", "vague-modules", "unused-exports"]) {
+      expect(docsPr.map(spec => spec.id), `docs-only PR includes ${id}`).toContain(id);
+    }
+    const trustedTamper = jobs.static!.steps.find(step => step.name === "Guard baselines from trusted base");
+    expect(trustedTamper).toBeDefined();
+    expect(trustedTamper!.if).toContain("github.event_name == 'pull_request'");
+    expect(trustedTamper!.run).toContain("git rev-parse --verify 'HEAD^1^{commit}'");
+    expect(trustedTamper!.run).toContain('git archive "$BASE_SHA" -- scripts/check-baseline-tamper.ts scripts/lib/repo-snapshot.ts scripts/git-repository-env.ts');
+    expect(trustedTamper!.run).toContain('cd "$TRUSTED_DIR" && bun -e');
+    const releaseTestsStep = jobs.gates!.steps.find(step => step.name === "Test release evidence, history and docs deployment");
+    expect(releaseTestsStep?.run).toBe("node --test .github/scripts/*.test.cjs .github/workflows/deploy-docs.test.cjs");
+    const filterStep = jobs.changes!.steps.find(step => step.uses?.startsWith("dorny/paths-filter@"));
+    const filters = Bun.YAML.parse(String(filterStep?.with?.filters ?? "")) as Record<string, string[]>;
+    for (const path of [".oxlintrc.json", "bunfig.toml", "scripts/ratchets.json", "tests/fixtures/file-size-baseline.json", "custom-baseline.json", "sub/my-ratchet.json"]) {
+      expect(filters.ci!.some(pattern => new Bun.Glob(pattern).match(path)), path).toBe(true);
+    }
+    for (const step of jobs.static!.steps) {
+      expect((step as { "continue-on-error"?: unknown })["continue-on-error"], step.name).toBeUndefined();
+      expect(step.run ?? "", step.name).not.toContain("|| true");
+    }
+    const doctorStep = jobs.gates!.steps.find(step => step.name === "React Doctor (scoped GUI gate)");
+    expect(doctorStep).toBeDefined();
+    expect((doctorStep as { "continue-on-error"?: unknown })["continue-on-error"]).toBeUndefined();
+    expect(doctorStep!.if).toContain("github.event_name == 'pull_request'");
+    expect(doctorStep!.if).toContain("needs.changes.outputs.gui == 'true'");
+    expect(doctorStep!.run).toContain("react-doctor@0.9.11");
+    expect(doctorStep!.run).toContain('git rev-parse \'HEAD^1^{commit}\'');
+    expect(doctorStep!.run).not.toContain("|| true");
+    const reactDoctorWf = load("react-doctor.yml");
+    const rdCheckout = reactDoctorWf.jobs["react-doctor"]!.steps.find(step => step.uses?.startsWith("actions/checkout@"));
+    expect(rdCheckout?.with?.["persist-credentials"]).toBe(false);
+    for (const step of reactDoctorWf.jobs["react-doctor"]!.steps) {
+      expect((step as { "continue-on-error"?: unknown })["continue-on-error"]).toBeUndefined();
+    }
+    const tree = [{ mode: "100644", type: "blob", sha: "1".repeat(40), path: "scripts/ratchets.json" }];
+    const h1 = computeCiSliceHashes(tree, { baseParentSha: "a".repeat(40) }).static!.hash;
+    const h2 = computeCiSliceHashes(tree, { baseParentSha: "b".repeat(40) }).static!.hash;
+    expect(h1).not.toBe(h2);
   });
 });
 

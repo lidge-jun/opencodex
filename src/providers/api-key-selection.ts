@@ -153,7 +153,7 @@ export function resolveCurrentProviderApiKeyTransport(
 }
 
 type SelectionMutation<T> = { changed: boolean; value: T; selectionChanged?: boolean };
-export type ProviderApiKeyCommit<T> =
+type ProviderApiKeyCommit<T> =
   | { status: "committed"; provider: OcxProviderConfig; value: T }
   | { status: "superseded"; provider: OcxProviderConfig }
   | { status: "unavailable" };

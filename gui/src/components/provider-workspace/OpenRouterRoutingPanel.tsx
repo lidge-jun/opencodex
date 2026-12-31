@@ -11,7 +11,7 @@ import {
 } from "motion/react";
 import { isApiTargetCaptureCurrent, targetFetch } from "../../api";
 import { formatTokens } from "../../format-tokens";
-import { useI18n, useT, type TKey } from "../../i18n/shared";
+import { useI18n, useT, type TKey } from "../../i18n/translation-context";
 import { IconArrowUp, IconCheck, IconGrip, IconPencil, IconPlus, IconTrash, IconX } from "../../icons";
 import {
   cheapestPrices,
@@ -37,7 +37,7 @@ import { OPENROUTER_ENDPOINTS_PATH } from "../../../../src/providers/openrouter-
 import type { ProviderUpdateCallback, ProviderUpdatePatch, WorkspaceItem } from "./types";
 
 /** The same lazily loaded feature bundle the segmented controls use (drag + layout projection). */
-const loadMotionFeatures = () => loadChunk(() => import("../ui-v2/segment-thumb-features"), { part: "segment-thumb-features" }).then(mod => mod.default);
+const loadMotionFeatures = () => loadChunk(() => import("../ui-v2/layout-motion"), { part: "segment-thumb-features" }).then(mod => mod.draggableMotion);
 
 /** Critically damped (no overshoot), ~0.35 s response: the default for anything the UI moves. */
 const SETTLE: Transition = { type: "spring", bounce: 0, duration: 0.35 };

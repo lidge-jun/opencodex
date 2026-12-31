@@ -11,15 +11,15 @@ import {
 import { DEFAULT_SUBAGENT_MODELS } from "../config/subagent-models";
 import type { OcxConfig } from "../types";
 
-export type HubStateConfigView = Pick<OcxConfig, "providers" | "subagentModels" | "claudeCode" | "hub">;
+type HubStateConfigView = Pick<OcxConfig, "providers" | "subagentModels" | "claudeCode" | "hub">;
 
 /** A login summary row as `oauthLoginSummary()` returns it; extra fields are never read. */
-export interface HubStateLoginRow {
+interface HubStateLoginRow {
   provider: string;
   loggedIn: boolean;
 }
 
-export function hubSubagentRoster(config: Pick<OcxConfig, "subagentModels">): string[] {
+function hubSubagentRoster(config: Pick<OcxConfig, "subagentModels">): string[] {
   return uncappedSubagentRoster(config).slice(0, MAX_HUB_STATE_SUBAGENT_MODELS);
 }
 

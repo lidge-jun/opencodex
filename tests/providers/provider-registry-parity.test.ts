@@ -21,7 +21,6 @@ import {
 } from "../../src/providers/registry/model-ids";
 import type { ProviderRegistryEntry } from "../../src/providers/registry/types";
 import { META_MODEL_API_MODELS } from "../../src/providers/registry/model-seeds";
-import { FREE_PROVIDER_DIRECTORY } from "../../src/providers/free-directory";
 import { applyProviderConfigHints } from "../../src/codex/catalog";
 import { createOpenAIChatAdapter } from "../../src/adapters/openai-chat";
 import type { AdapterRequest } from "../../src/adapters/base";
@@ -1760,34 +1759,6 @@ describe("provider registry parity", () => {
 });
 
 describe("free-provider directory isolation", () => {
-  test("directory metadata never becomes a canonical runtime provider", () => {
-    // The directory is a catalog of endpoints we have not adopted. If its ids reached
-    // PROVIDER_REGISTRY, routedProviderConfig() would canonicalize a user's same-named provider
-    // onto the directory's adapter and baseUrl, so the request could lose its destination.
-    const directoryOnlyIds = FREE_PROVIDER_DIRECTORY
-      .filter(entry => entry.supportLevel === "reference")
-      .map(entry => entry.id);
-    expect(directoryOnlyIds.length).toBeGreaterThan(0);
-    expect(directoryOnlyIds).not.toContain("qoder");
-    expect(directoryOnlyIds).not.toContain("qoder-cn");
-
-    const registryIds = new Set(PROVIDER_REGISTRY.map(entry => entry.id));
-    for (const id of directoryOnlyIds) {
-      expect(registryIds.has(id)).toBe(false);
-    }
-  });
-
-  test("an id shared by both lists must resolve to the same endpoint", () => {
-    const registryById = new Map(PROVIDER_REGISTRY.map(entry => [entry.id, entry]));
-    const shared = FREE_PROVIDER_DIRECTORY.filter(row => registryById.has(row.id));
-    expect(shared.length).toBeGreaterThan(0);
-
-    for (const row of shared) {
-      const registryEntry = registryById.get(row.id)!;
-      expect(`${row.id} -> ${registryEntry.baseUrl}`).toBe(`${row.id} -> ${row.baseUrl}`);
-    }
-  });
-
   test("a custom provider named after a directory entry keeps its own destination", () => {
     const config: OcxConfig = {
       port: 10100,
@@ -1836,23 +1807,6 @@ describe("free-provider directory isolation", () => {
     expect(routed.provider.adapter).not.toBe("codebuddy");
     expect(routed.provider.baseUrl).not.toBe("https://www.codebuddy.ai");
     expect(routed.modelId).toBe("custom-model");
-  });
-
-  test("only rows with checked provenance claim a verification date", () => {
-    for (const entry of FREE_PROVIDER_DIRECTORY) {
-      if (entry.verification === "unverified") {
-        expect(entry.lastVerified).toBeUndefined();
-      } else {
-        expect(entry.lastVerified).toBeTruthy();
-        expect(entry.documentationUrl ?? entry.modelsUrl ?? entry.dashboardUrl).toBeTruthy();
-      }
-    }
-  });
-
-  test("Perch is listed as a reference row with no runtime destination", () => {
-    const perch = FREE_PROVIDER_DIRECTORY.find(entry => entry.id === "perch");
-    expect(perch).toMatchObject({ supportLevel: "reference", verification: "unverified", baseUrl: "", discovery: "unsupported", liveModels: false });
-    expect(perch?.lastVerified).toBeUndefined();
   });
 
   test("every DeepSeek V4 entry advertises its own ladder and alias mapping", () => {

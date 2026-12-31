@@ -3,7 +3,7 @@ import { accountUsage } from "./account-usage";
 
 const USAGE = "Usage: ocx account import-orca --source <orca-data-directory> --registry <orca-data.json> [--apply] [--json]";
 
-export interface OrcaImportCommandDeps {
+interface OrcaImportCommandDeps {
   importAccounts?: typeof importOrcaAccounts;
 }
 

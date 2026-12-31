@@ -7,7 +7,7 @@ export const BROWSER_LAUNCH_FAILED_NOTICE =
 // The OAuth controller does not await `onAuth`, so a CLI login cannot simply await the launcher
 // there: the flow continues, and on a callback-server provider the very next thing it does is draw a
 // readline prompt.
-export interface BrowserLaunchReport {
+interface BrowserLaunchReport {
   /** Adopt a launch already in flight. Its failure is reported once, when it settles. */
   track(launch: Promise<OpenUrlResult>): void;
   settled(): Promise<void>;

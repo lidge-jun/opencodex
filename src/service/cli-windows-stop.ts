@@ -33,7 +33,7 @@ import {
 } from "./windows-service-stop";
 import { WINDOWS_STOP_CAPS } from "./windows-stop-budget";
 
-export interface WindowsServiceStopCommandIo {
+interface WindowsServiceStopCommandIo {
   ownsSharedTeardown?: () => boolean;
   claim?: typeof claimPendingTeardown;
   stopTracked?: typeof stopTrackedProxyForServiceCommand;

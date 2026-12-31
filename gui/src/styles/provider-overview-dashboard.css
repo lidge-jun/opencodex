@@ -122,7 +122,7 @@
 
 .pws-dashboard-row {
   display: grid;
-  grid-template-columns: 22px 1fr auto auto;
+  grid-template-columns: 22px minmax(0, 1fr) auto auto;
   align-items: center;
   gap: 8px;
   padding: 6px 6px;
@@ -310,14 +310,14 @@
 
 @container provider-workspace (max-width: 920px) {
   .pws-dashboard-columns {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 14px;
   }
 }
 
 @media (max-width: 900px) {
   .pws-dashboard-columns {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 14px;
   }
 }

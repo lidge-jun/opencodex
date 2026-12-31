@@ -7,7 +7,8 @@
  */
 import { describe, expect, test } from "bun:test";
 import { repoPath } from "../helpers/repo-root";
-import { fetchWithHeaderTimeout, providerFetch } from "../../src/server/responses/fetch-helpers";
+import { fetchWithHeaderTimeout } from "../../src/server/responses/header-timeout";
+import { providerFetch } from "../../src/server/responses/provider-fetch";
 import { fetchWithAttemptDeadline } from "../../src/lib/upstream-retry";
 import { fetchWithHeaderDeadline } from "../../src/server/claude-messages";
 import { fetchGoogleWithRetry } from "../../src/adapters/google-http";

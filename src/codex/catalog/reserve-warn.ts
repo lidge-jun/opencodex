@@ -3,7 +3,7 @@ import { isEffectiveCodexReserve } from "../loopback-target";
 import { NATIVE_RESERVE_MODEL } from "./native-models";
 
 /** Why an opted-in install still gets no Luna Reserve row. */
-export type ReserveCatalogSuppressionReason =
+type ReserveCatalogSuppressionReason =
   | "no-canonical-openai-provider"
   | "account-picker-disabled"
   | "no-account-namespaces"
@@ -21,7 +21,7 @@ type ReserveSuppressionConfig = Pick<
   | "codexAccountPickerEnabled"
 >;
 
-export interface ReserveSuppressionInput {
+interface ReserveSuppressionInput {
   /** Already resolved by the caller; passed in so this module stays off the metadata graph. */
   includeAccountBoundNativeOpenAi: boolean;
   mainSelectors: readonly string[];

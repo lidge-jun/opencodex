@@ -5,15 +5,15 @@ import { act, createRef, useEffect, useRef } from "react";
 import type { Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
 import KiroDeviceLoginDialog from "../src/components/KiroDeviceLoginDialog";
-import { kiroVerificationLink } from "../src/kiro-device-login-helpers";
+import { kiroVerificationLink } from "../src/kiro-device-authorization";
 import { useKiroDeviceLogin } from "../src/components/use-kiro-device-login";
 import ProviderAuthPanel from "../src/components/provider-workspace/ProviderAuthPanel";
 import type { WorkspaceItem } from "../src/provider-workspace/catalog";
 import type { ProviderAuthHandlers } from "../src/components/provider-workspace/types";
 import { en } from "../src/i18n/en";
 import { chooseOption, selectTrigger } from "./helpers/custom-select";
-import { interpolate, type TFn } from "../src/i18n/shared";
-import { oauthLabel } from "../src/pages/providers-shared";
+import { interpolate, type TFn } from "../src/i18n/translation-context";
+import { oauthLabel } from "../src/pages/provider-auth";
 import { useProvidersOAuth } from "../src/pages/use-providers-oauth";
 import {
   finalizeKiroDeviceFlow, readKiroDeviceStatus, subscribeKiroDeviceFinal,

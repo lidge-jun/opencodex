@@ -182,7 +182,7 @@ test("history and pool windows are lazy reads with conflict recovery and empty s
   expect(details.textContent).toContain("No recorded quota readings");
   reply = () => Response.json(usage(63));
   await click(button("Refresh", details));
-  expect(details.textContent).toContain("63% used");
+  expect(details.textContent).toContain("37% left");
   reply = () => Response.json({ rows: [], generatedAt: Date.now(), coverage: { configured: 0, comparable: 0 },
     observed: { cyclicGapsMinutes: [] }, hypothetical: { kind: "hypothetical", executes: false, activationSemantics: "unverified", suggestedAdjacentGapMinutes: null } });
   await click(button("Pool windows"));
@@ -201,8 +201,8 @@ test("a new roster with the same id retires in-flight quota history", async () =
   reply = () => Response.json(usage(12));
   await click(host.querySelector(".codex-auth-actions-row button:last-child")!);
   await act(async () => { finish(Response.json(usage(76))); });
-  expect(details.textContent).toContain("12% used");
-  expect(details.textContent).not.toContain("76% used");
+  expect(details.textContent).toContain("88% left");
+  expect(details.textContent).not.toContain("24% left");
 });
 
 test("a conflicting or inconsistent policy never becomes an off switch or a confirmed save", async () => {
@@ -227,7 +227,7 @@ test("pool diagnostics separate comparable observations and hypothetical spacing
   reply = () => Response.json(payload);
   await click(button("Pool windows"));
   expect(host.textContent).toContain("2 of 2 accounts");
-  expect(host.textContent).toContain("53% used");
+  expect(host.textContent).toContain("47% left");
   expect(host.textContent).toContain("90, 210");
   expect(host.textContent).toContain("Hypothetical spacing: 150 min. No activation is scheduled.");
   payload.hypothetical.executes = true;

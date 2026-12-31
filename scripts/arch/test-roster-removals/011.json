@@ -1,0 +1,9 @@
+{
+  "removals": [
+    {
+      "name": "issue #950 — reasoning replay cache bounds > oldest valid entries are evicted when their combined size exceeds 256 KiB",
+      "reason": "The plaintext replay cache now counts unique UTF-8 text per scope and evicts by access order at 4 MiB.",
+      "replacedBy": "issue #950 — reasoning replay cache bounds > shared aliases retain their byte charge until the last eviction at 4 MiB"
+    }
+  ]
+}

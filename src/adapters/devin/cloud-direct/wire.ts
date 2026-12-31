@@ -6,7 +6,7 @@
 
 import * as zlib from 'zlib';
 
-export function encodeVarint(value: number | bigint): Buffer {
+function encodeVarint(value: number | bigint): Buffer {
   const v0 = BigInt(value);
   // Reject negatives at the boundary.
   if (v0 < 0n) {
@@ -22,7 +22,7 @@ export function encodeVarint(value: number | bigint): Buffer {
   return Buffer.from(bytes);
 }
 
-export function encodeTag(fieldNum: number, wire: number): Buffer {
+function encodeTag(fieldNum: number, wire: number): Buffer {
   return encodeVarint((fieldNum << 3) | wire);
 }
 
@@ -39,12 +39,6 @@ export function encodeVarintField(fieldNum: number, v: number | bigint): Buffer 
   return Buffer.concat([encodeTag(fieldNum, 0), encodeVarint(v)]);
 }
 
-export function encodeFixed64Field(fieldNum: number, v: number): Buffer {
-  const b = Buffer.alloc(8);
-  b.writeDoubleLE(v, 0);
-  return Buffer.concat([encodeTag(fieldNum, 1), b]);
-}
-
 export function encodeTimestampBody(): Buffer {
   const now = Date.now();
   const seconds = Math.floor(now / 1000);
@@ -55,7 +49,7 @@ export function encodeTimestampBody(): Buffer {
   ]);
 }
 
-export function decodeVarint(buf: Buffer, offset: number): [bigint, number] {
+function decodeVarint(buf: Buffer, offset: number): [bigint, number] {
   let res = 0n;
   let shift = 0n;
   let i = offset;
@@ -68,7 +62,7 @@ export function decodeVarint(buf: Buffer, offset: number): [bigint, number] {
   throw new Error('truncated varint');
 }
 
-export interface ProtoField {
+interface ProtoField {
   num: number;
   wire: number;
   /** varint → bigint, fixed → 8/4 byte Buffer, length-delim → payload Buffer. */
@@ -133,7 +127,7 @@ export function frameConnectStream(body: Buffer, compress = true): Buffer {
   return Buffer.concat([header, payload]);
 }
 
-export interface ConnectFrame {
+interface ConnectFrame {
   flags: number;
   /** Decompressed payload (gzip handled here if flags & 0x01). */
   payload: Buffer;

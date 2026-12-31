@@ -21,15 +21,15 @@ import { linkDir } from "./paths";
 import { ALIAS_LOCK_WAIT_MS } from "./alias-lock";
 import { isSshAlias } from "./ssh-argv";
 
-export type OperationKind = "enroll" | "revoke";
+type OperationKind = "enroll" | "revoke";
 export type OperationState = "open" | "committed" | "failed_clean" | "residual" | "unknown";
 export type EnrollEffect = "plant" | "key_issued" | "link_recorded" | "child_enrolled" | "relay_verified";
 export type RevokeEffect = "remote_cleanup" | "key_revoked" | "record_removed";
-export type OperationEffect = EnrollEffect | RevokeEffect;
+type OperationEffect = EnrollEffect | RevokeEffect;
 
-export interface EffectMark { effect: OperationEffect; phase: "intent" | "done"; at: string }
+interface EffectMark { effect: OperationEffect; phase: "intent" | "done"; at: string }
 
-export interface EnrollReservation {
+interface EnrollReservation {
   linkId: string;
   apiKeyId: string;
   /** Chosen by the Child; recorded before the first Home effect, null until then. */
@@ -381,7 +381,7 @@ function suspendingRevoke(journal: OperationsJournal, linkId: string, isLive: (o
 }
 
 /** The revoke that keeps a link down: its id, whether it is open (the process died) or unknown, and since when. */
-export interface LinkSuspension { operationId: string; state: "open" | "unknown"; since: string }
+interface LinkSuspension { operationId: string; state: "open" | "unknown"; since: string }
 
 /** Like linkSuspendedByRevoke, naming the revoke; null when the link is not suspended or the journal is unreadable. */
 export function revokeSuspendingLink(path: string, linkId: string): LinkSuspension | null {

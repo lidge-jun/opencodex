@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MainHardLockBanner } from "../src/components/main-hard-lock-banner";
+import { DICTS, I18nContext, interpolate } from "../src/i18n/translation-context";
 import { LanguageProvider } from "../src/i18n/provider";
 
 test("blocked windows display their individual limits and actions", () => {
@@ -9,8 +10,15 @@ test("blocked windows display their individual limits and actions", () => {
     { kind: "long" as const, period: "weekly" as const, state: "blocked" as const, percent: 99, threshold: 98 },
   ] };
   const html = renderToStaticMarkup(<LanguageProvider><MainHardLockBanner policy={policy} apiBase="" onChanged={async () => true} /></LanguageProvider>);
-  expect(html).toContain("98% / limit 98%");
+  expect(html).toContain("2% left · Limit 98%");
   expect(html).toContain("Use until 100%");
+  const taiwan = renderToStaticMarkup(
+    <I18nContext.Provider value={{ locale: "zh-TW", setLocale: () => {}, t: (key, vars) => interpolate(DICTS["zh-TW"][key], vars) }}>
+      <MainHardLockBanner policy={policy} apiBase="" onChanged={async () => true} />
+    </I18nContext.Provider>,
+  );
+  expect(taiwan).toContain("剩餘 2% · 限額 98%");
+  expect(taiwan).not.toContain("切換閾值");
   expect(html).toContain("reset time unknown");
 });
 
@@ -132,7 +140,7 @@ test("ready and unknown windows remain visible", async () => {
 });
 
 test("monthly blocked windows use the monthly label", async () => {
-  await interact([{ ...long, period: "monthly" }], async ({ host }) => { expect(host.textContent).toContain("Monthly 99% / limit 98%"); });
+  await interact([{ ...long, period: "monthly" }], async ({ host }) => { expect(host.textContent).toContain("Monthly 1% left · Limit 98%"); });
 });
 
 test("changing the window invalidates an unknown-reset confirmation", async () => {

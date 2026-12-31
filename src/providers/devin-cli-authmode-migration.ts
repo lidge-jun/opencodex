@@ -5,7 +5,7 @@
 import { DEVIN_DEFAULT_API_SERVER } from "../oauth/devin/api-base";
 import type { OcxConfig } from "../types";
 
-export interface DevinCliAuthModeProjection {
+interface DevinCliAuthModeProjection {
   config: OcxConfig;
   changed: boolean;
   warnings: string[];

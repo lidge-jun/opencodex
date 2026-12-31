@@ -14,7 +14,7 @@ If root or physical admission refuses after token seeding, the observer immediat
 Root-table eviction preserves active leases, any unexpired send or child counts, and exhausted
 durable spend. Only an idle root with no remaining windowed history and no exhausted spend is
 reusable; when none is safe, a new root is refused before insertion. Count history remains
-process-local, and live limit changes do not reset it. `tests/lib/workflow-budget.test.ts`
+process-local, and live limit changes do not reset it. tests/lib/workflow-budget.test.ts
 pins partial-history retention, empty-root reuse, saturation, window expiry and limit changes.
 Observe-only reports reconcile those starts once; already-sent legacy reports remain recorded.
 The confirmed same-account gated-model ladder owns one non-renewable allowance of seven retries
@@ -23,10 +23,10 @@ producer held across its fetch; root and token refusals retain the last upstream
 Daybreak account retries commit the permit after the final credential and cancellation checks, at the HTTP send or WebSocket create frame. Transient retries after a pre-output overload also charge only when the transport starts. A local refusal releases the unused booking. Once transport starts, its send remains charged even if the response is lost.
 Ordinary reservation refunds do not replenish this allowance. The exception does not increase
 the ordinary parent's send or target-change allowances.
-`tests/responses/responses-workflow-send-ceiling.test.ts` covers both spend modes and retry helpers.
+tests/responses/responses-workflow-send-ceiling.test.ts covers both spend modes and retry helpers.
 Every new inbound WebSocket inference turn admits its root before dispatch and attaches the workflow
 lease to its active turn. Terminal output or cancellation releases that lease; sequential frames
-retain the same physical-send window. `tests/responses/responses-websocket-workflow-ceiling.test.ts`
+retain the same physical-send window. tests/responses/responses-websocket-workflow-ceiling.test.ts
 starts with an unseen root and verifies its ceiling and lease cleanup in both spend modes.
 
 Native steering and injection keep that same turn lease across saved-result continuations.
@@ -40,7 +40,7 @@ hook, so a continuation on a recovered socket is admitted the same way as on the
 successor reserves a fresh token seed before claiming its root slot, priced on the exact
 reconstructed successor frame, never reusing the opening input estimate. The reporter resolves
 the selected candidate's spend identity at physical admission for both initial and successor
-sends; `tests/responses/responses-workflow-send-ceiling.test.ts` covers that pairing.
+sends; tests/responses/responses-workflow-send-ceiling.test.ts covers that pairing.
 An explicit successor
 `max_output_tokens` replaces its output reservation (null removes it); when the wire omits that
 field, the caller's existing local output reservation remains, including canonical-backend stripping.
@@ -52,7 +52,7 @@ The request log retains that refusal's HTTP status rather than mapping the faile
 It never falls back to HTTP or replays the initial request.
 The same known local refusal reaches the response stream when no continuation pacing hook is installed.
 The tracker carries each new denial's reason and spend detail into that response without recording the refusal event twice.
-`tests/responses/ws-native-continuation-send-budget.test.ts` covers both native modes and spend
+tests/responses/ws-native-continuation-send-budget.test.ts covers both native modes and spend
 policies, repeated sends, cancellation before dispatch, control frames, unconfigured long chains,
 per-leg hook coverage and successor-estimate refusals.
 
@@ -60,8 +60,8 @@ Workflow refusals constructed inside native Messages keep the Anthropic `{ type:
 envelope, HTTP status, local-refusal header and its CORS exposure. Projection preserves process-local proxy
 provenance, workflow presentation scope and any non-replayable marker. This applies both when the spend observer records the denial and
 when the request's physical limit refuses before the root observer can record it; the latter still names
-an exhausted live root accurately. `tests/responses/responses-spend-contract-c.test.ts` covers both paths.
-`tests/claude-integration/messages-sse-workflow-refusal.test.ts` pins the approved bound and unbound spend messages.
+an exhausted live root accurately. tests/responses/responses-spend-contract-c.test.ts covers both paths.
+tests/claude-integration/messages-sse-workflow-refusal.test.ts pins the approved bound and unbound spend messages.
 
 ## Prepaid initial sends
 
@@ -95,15 +95,15 @@ Native Chat includes only its owning prepaid send in its initial ladder and conf
 the final HTTP receipt; local egress refusal leaves it refundable. Initial-ladder receipts close their
 own external booking with `assumeCharge`; later sends reserve their own capacity instead of settling
 another owner's pending booking. Cleanup cannot refund real work. Detached judge budgets and leases stay separate.
-`tests/responses/responses-first-send-reservation.test.ts` and
-`tests/responses/responses-dispatch-receipt.test.ts` pin these boundaries.
+tests/responses/responses-first-send-reservation.test.ts and
+tests/responses/responses-dispatch-receipt.test.ts pin these boundaries.
 
 `src/server/responses/sidecar-send-budget.ts` binds hosted search, image and video model sends to the shared request ledger. Generic HTTP/WS receipts settle a prepaid permit or reserve a fresh send, including for reset retries and later tool rounds. A refusal or cancellation before dispatch leaves the booking refundable.
 The default guarded policy starts with three base sends and one recovery-only send. Before the first direct hosted model send, ingress sizes the base allowance from bounded model rounds, request-wide 429 retries and the transport’s per-dispatch retry bound. Search also includes its forced-answer retry, optional empty-completion retry and applicable thinking-signature recovery. Explicit and Combo caps and the separate credential recovery reserve still apply.
 Adapter-owned `fetchResponse` and `runTurn` receive the live ledger and report their own sends. The current iteration adapter determines who settles the send after rotation. Hosted tool execution itself leaves the model booking untouched.
 A credential hop stays pending until guarded dispatch. Generic receipts consume its permit, while adapters claim it through their budget view. Iteration cleanup releases an unsent hop once. If an asynchronous runTurn producer still owns the hop, producer settlement releases it and clears its matching pending reference.
 For adapter-owned fetch sidecars, the guarded inference executor publishes the first send. The adapter reports subsequent sends. Zed account lookup and token exchange use a separate provider-policy executor. Hosted search preserves it across the pacing deadline wrapper, and hosted media selects the unpaced executor with its own support binding. Preparation borrows any live pre-acquired concurrency lease without transferring it to a support response body. Inference transfers the lease to its response body, or reacquires capacity if the lease has already been released. Attempt cleanup releases an unused lease when preparation fails or is cancelled. Only admitted completions publish an attempt and charge a send.
-`tests/responses/responses-sidecar-usage.test.ts` covers one- and two-send caps for generic hosted search and media. The reservation, producer and WS tests in `tests/responses/` cover settlement and release without expanding explicit caps.
+tests/responses/responses-sidecar-usage.test.ts covers one- and two-send caps for generic hosted search and media. The reservation, producer and WS tests in `tests/responses/` cover settlement and release without expanding explicit caps.
 
 The optional Anthropic-hosted Advisor on translated Messages turns is withheld from the first
 send whose selected target has an applicable captured root, identity or pool token ceiling or has
@@ -124,7 +124,7 @@ it returns false. Without that query, enforced spend still withholds optional wo
 has no snapshot, the query lazily freezes shared numeric ceilings for the factory ledger or
 legacy/foreign holder. Derived scopes and adapter views retain the same query owner and snapshot.
 Querying does not install a spend observer, promote a holder or change main-model accounting.
-`tests/responses/responses-first-send-spend-policy.test.ts` covers these holder forms, that separation and
+tests/responses/responses-first-send-spend-policy.test.ts covers these holder forms, that separation and
 live policy changes in both directions. Its key-rotation wire cases also cover target-dependent
 authoritative queries on main, web-search and named-tool turns: replacement ceilings withhold the
 hosted tool, replay and beta; an earlier withholding is never undone by an unlimited replacement.
@@ -146,7 +146,7 @@ Withholding removes both declaration and Advisor replay. Other completed exchang
 validated run retain their original anchor, order and destination restrictions.
 Optional turns keep their other tools and the separately budgeted
 [proxy Advisor](../advisor.md#claude-codes-typed-advisor-server-tool).
-`tests/claude-integration/claude-translated-advisor-tool.test.ts` checks the wire, accounting, admitted identity and captured policy changes.
+tests/claude-integration/claude-translated-advisor-tool.test.ts checks the wire, accounting, admitted identity and captured policy changes.
 
 ## Auxiliary search inference
 
@@ -231,7 +231,7 @@ the WS attempt and its HTTP fallback. See [cache-miss spend admission](upload-re
 accepted booking remains charged even though no physical send occurred.
 The existing `refundableAdapterDispatchBudget` view stays available to direct Antigravity search;
 its legacy already-settled-hop replacement still requires a fresh admitted reservation.
-`tests/responses/responses-hosted-send-unsent-hop.test.ts` covers real Vertex hosted-search queued
+tests/responses/responses-hosted-send-unsent-hop.test.ts covers real Vertex hosted-search queued
 cancellation, search/image/video pre-dispatch failure, dispatched cancellation and transition admission.
 Letting both layers charge is how one physical send became two charges, and how a
 spent allowance answered a 429 with a synthetic error instead of the rate limit it was recovering
@@ -259,9 +259,9 @@ uses the guarded profile's shared reserve and existing hop-permit settlement.
 
 What must not happen is a ladder that charges and then returns through a path that neither confirms
 nor releases. That is not a lost send; it is a send the request never made, spending an allowance a
-later recovery in the same request then cannot have. `tests/lib/execution-budget-permits.test.ts`
+later recovery in the same request then cannot have. tests/lib/execution-budget-permits.test.ts
 pins the settlement rule and every ladder shape against exactly that, and
-`tests/responses/responses-core-modules.test.ts` pins the adapter view's live delegation.
+tests/responses/responses-core-modules.test.ts pins the adapter view's live delegation.
 
 Shared response-log retention and native SSE inspection pacing follow the [bounded inspection contract](byte-accounting.md#response-log-inspection); other subsystem behavior remains unchanged.
 
@@ -295,7 +295,7 @@ Azure's opt-in `minMaxOutputTokens` and the minimum of 16 for translated Message
 are resolved by `src/adapters/output-budget.ts` for both serialization and spend admission. Final Responses route
 normalization reserves the effective explicit output cap; Combo prepayment computes it for
 each concrete target before booking. Neither path changes the caller-owned cap or carries
-one target's floor to the next. `tests/responses/responses-spend-anchor.test.ts` checks
+one target's floor to the next. tests/responses/responses-spend-anchor.test.ts checks
 both Azure aliases, direct and Combo dispatch, refusal below the floor and wire-time reservation.
 
 The request's send budget bounds how many times it may reach upstream; the spend ledger bounds
@@ -310,7 +310,7 @@ at the terminal frame. `executeComboResponses` therefore passes each child `onBr
 the combo sets `usageFromBridge` and `usage` on its own context; a binding that came earlier waits
 for the commit, and a child that fails or never commits forwards nothing. Without that, the row
 and the settlement would read the usage back off the bridged Responses wire, which carries no
-`providerCredits` and derives its input count from the context checkpoint. Native Responses children publish raw usage and `usageWireParsed` through the committed terminal callback before parent settlement, including terminals arriving after the commit copy. Their client-facing preflight leaves usage collection to the original inspector, including when it converts a zero-output terminal into a retryable failure. If selection already committed a keepalive head, the outer log tap also leaves usage to that raw observer once the selected native response is known; it still records terminal and error metadata. On zero-output exhaustion, the child log supplies settlement usage and the synthesized client terminal supplies only delivery metadata to the log tap. `tests/responses/responses-combo-estimated-usage-spend.test.ts` covers both relay modes, early and late terminals, actual usage, the durable journal and the next HTTP admission.
+`providerCredits` and derives its input count from the context checkpoint. Native Responses children publish raw usage and `usageWireParsed` through the committed terminal callback before parent settlement, including terminals arriving after the commit copy. Their client-facing preflight leaves usage collection to the original inspector, including when it converts a zero-output terminal into a retryable failure. If selection already committed a keepalive head, the outer log tap also leaves usage to that raw observer once the selected native response is known; it still records terminal and error metadata. On zero-output exhaustion, the child log supplies settlement usage and the synthesized client terminal supplies only delivery metadata to the log tap. tests/responses/responses-combo-estimated-usage-spend.test.ts covers both relay modes, early and late terminals, actual usage, the durable journal and the next HTTP admission.
 
 On native SSE failover, the failed terminal's reported usage settles the send that produced it. After an account switch, usage belongs to the replacement send. Earlier sends without usage stay unresolved. The next target reports its usage independently.
 
@@ -372,21 +372,21 @@ Downgrade does not preserve canonical cross-alias aggregation or promise the all
 would have computed for the same traffic without an upgrade. Keep the current journal and salt;
 restoring an older copy omits subsequent spend. Re-upgrade applies current provider self-bindings and explicit mappings
 to the original balances that survived ordinary old-version retention. There is no launch fence,
-wrapper enrollment or reconciliation command. `tests/lib/spend-contract-c.test.ts` uses the complete
+wrapper enrollment or reconciliation command. tests/lib/spend-contract-c.test.ts uses the complete
 frozen 2.80.0 reader in `tests/fixtures/spend-ledger-2-80-0.ts.txt` for this contract.
 
 Unpublished experimental journals containing `pool-current` aliases or `poolContinuity` bindings
 are excluded from contract C, including later checkpoints that retain those opaque aliases. The
 reader ignores the deprecated bindings but preserves original balances and send targets as
 unbound history; it neither converts nor immediately deletes them. Ordinary durable retention
-applies. `tests/lib/spend-experimental-history.test.ts` covers replay, compaction and expiry.
+applies. tests/lib/spend-experimental-history.test.ts covers replay, compaction and expiry.
 
 Compaction retains valid accounting even after a corrupt complete record. Configured admission
 remains refused while corruption is recorded in the live ledger; replay of the clean compacted
 journal restores enforcement, matching the shipped behavior. Complete final invalid JSON values
 such as `null` are corruption. An unparseable torn final line retains the existing conservative
 replay rule. Storage/corruption refusals use `workflow_spend_undurable`; unsafe-file and ownership
-errors remain storage failures. `tests/lib/spend-corruption-compat.test.ts` checks these boundaries. A newer build can add a record that older ones skip by writing `"ignorable": true`, a positive integer `v` and a new `kind`. The flag promises that no total depends on the record. Replay skips it without counting corruption, and compaction drops it. Every other unrecognized record is still corruption. That includes any version of a kind that moves a counter (`reserve`, `dispatch`, `settle`, `lost`, `abandon`, `forget`, `drop`, `checkpoint`), flagged or not, because an unreadable one is spend this build cannot see. `tests/lib/spend-ignorable-records.test.ts` checks both sides.
+errors remain storage failures. tests/lib/spend-corruption-compat.test.ts checks these boundaries. A newer build can add a record that older ones skip by writing `"ignorable": true`, a positive integer `v` and a new `kind`. The flag promises that no total depends on the record. Replay skips it without counting corruption, and compaction drops it. Every other unrecognized record is still corruption. That includes any version of a kind that moves a counter (`reserve`, `dispatch`, `settle`, `lost`, `abandon`, `forget`, `drop`, `checkpoint`), flagged or not, because an unreadable one is spend this build cannot see. tests/lib/spend-ignorable-records.test.ts checks both sides.
 
 An ordinary observe-only reservation whose first write failed keeps bounded in-memory repair
 metadata until it resolves or is evicted. Before reporting dispatch or terminal usage, the ledger
@@ -442,9 +442,9 @@ Within a fixed policy epoch, every live enforced request retains at least one no
 seed. For normal send capacity M and largest admitted physical limit Lmax, retained sends are
 bounded by M × Lmax, with no overflow scope allocation. Legacy or experimental over-cap history
 is retained and can prevent new seeds; lowering policy limits does not erase existing accounting.
-`tests/lib/spend-seed-overflow.test.ts` covers capacity, delayed reports, persistence and finalization.
+tests/lib/spend-seed-overflow.test.ts covers capacity, delayed reports, persistence and finalization.
 Unconfigured traffic keeps ordinary record shapes and capacity omission behavior; it does not
-create seed instrumentation or identity checkpoints. `tests/lib/spend-zero-config-compat.test.ts`
+create seed instrumentation or identity checkpoints. tests/lib/spend-zero-config-compat.test.ts
 compares exact bytes with the shipped reader for equal pool inputs.
 
 Budget reservations retain their exact durable proof until their own dispatch/report confirms
@@ -452,7 +452,7 @@ them. A later reservation does not confirm an earlier pending send. Refunds remo
 send and original pool, and releasing an older permit preserves the latest surviving target.
 Legacy direct charges still infer dispatch from a later charge and leave their newest booking
 open. Report order updates terminal attribution; unrelated pending reservations remain independent.
-`tests/lib/spend-pool-continuity.test.ts` covers reversed child reports and exact-pool cancellation.
+tests/lib/spend-pool-continuity.test.ts covers reversed child reports and exact-pool cancellation.
 
 Once the image-context summary dispatches, the original 413 and the pinned sends in that recovery
 flow settle from their own receipts, including usage reported in HTTP failures. Each such receipt
@@ -467,7 +467,7 @@ the crash, and the torn-tail rule says it is not: a send can dispatch and die be
 record lands. It would also reset a ceiling that had already fired, and an exhausted scope
 staying exhausted across a restart is the whole reason this store is on disk. Both are journaled,
 so a second restart has nothing to redo.
-`tests/responses/responses-spend-ledger-wiring.test.ts` pins the
+tests/responses/responses-spend-ledger-wiring.test.ts pins the
 booking, the settlement split, the refund, a ceiling that refuses a dispatch rather than
 describing it afterwards, and the restart.
 
@@ -477,7 +477,7 @@ including full tracking capacity or a duplicate send id; the log uses the existi
 workflow refusal reason. Requests without an applicable ceiling remain observe-only. Enforced reports use their live seed and retain already-started liability without a new
 capacity admission. Observe-only reports keep the shipped permissive behavior, including omitted
 bookings at capacity.
-`tests/responses/responses-spend-capacity-guard.test.ts` covers these boundaries.
+tests/responses/responses-spend-capacity-guard.test.ts covers these boundaries.
 
 The default policy still sets no token ceiling on any scope, so an unconfigured install accounts
 and reports without refusing. An operator turns enforcement on with the `spend` section in
@@ -540,8 +540,8 @@ warns once at startup when the state directory resolves inside iCloud Drive, a F
 folder, Desktop/Documents with iCloud Desktop & Documents sync detected, or Desktop/Documents
 while Google Drive for desktop is present (`GoogleDrive-*` under CloudStorage, or DriveFS),
 and it refuses
-nothing on that basis. `tests/lib/spend-ledger-file-journal.test.ts` pins the refusal shape, and
-`tests/lib/synced-state-location.test.ts` pins the classification.
+nothing on that basis. tests/lib/spend-ledger-file-journal.test.ts pins the refusal shape, and
+tests/lib/synced-state-location.test.ts pins the classification.
 
 The journal survives an ordinary process restart once its writes reached the filesystem. It does
 not claim host power-loss durability: the append path does not fsync each record, so power loss can

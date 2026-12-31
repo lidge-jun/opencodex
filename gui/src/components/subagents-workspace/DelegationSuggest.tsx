@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { ROLE_INSTRUCTIONS_EXCERPT_CHARS } from "../../../../src/codex/role-sizing-limits";
 import { readJsonOrThrow } from "../../fetch-json";
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 import { Notice } from "../../ui";
 import { formatNamespacedModelId } from "../../provider-icons";
 import type { RoleProposal } from "../../pages/integrations/LazyCodexRoleAutoAssign";

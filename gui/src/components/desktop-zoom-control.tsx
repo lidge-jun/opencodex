@@ -1,5 +1,5 @@
 import { IconMinus, IconPlus } from "../icons";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import type { ZoomAction } from "../lib/desktop-zoom";
 
 interface DesktopZoomControlProps {

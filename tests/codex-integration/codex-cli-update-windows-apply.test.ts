@@ -16,7 +16,8 @@ import { clearPersistedCodexRuntime } from "../../src/codex/runtime";
 import { restartCodexDesktopApp } from "../../src/codex/desktop-app-restart";
 import { recoverWindowsCodexCliInstallations } from "../../src/codex/cli-update-windows-apply";
 import { windowsNpmExecutionArgs } from "../../src/codex/windows-npm-execution";
-import { CodexRemoteWorkspaceRuntimeFactory, RemoteWorkspaceCoordinator } from "../../src/remote-control";
+import { CodexRemoteWorkspaceRuntimeFactory } from "../../src/remote-control/workspace-codex-runtime";
+import { RemoteWorkspaceCoordinator } from "../../src/remote-control/workspace-coordinator";
 import { createWindowsApplyFixtures, native, WINDOWS_APPLY_BUDGET_MS, fixtureCleanupProven, type WorkerFixtureReply, write } from "../helpers/codex-cli-windows-apply-fixture";
 
 const { liveFixtureRoots, fixture, approved } = createWindowsApplyFixtures();

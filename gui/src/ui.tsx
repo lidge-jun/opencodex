@@ -1,14 +1,19 @@
 /* Shared UI primitives built on the design-system classes in styles.css. */
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { I18nContext } from "./i18n/translation-context";
+import { EN_CATALOG } from "./i18n/loader";
 import { createPortal } from "react-dom";
 import { IconCheck, IconAlert } from "./icons";
 import { IconChevron } from "./icons";
 import { computeSelectMenuStyle } from "./select-position";
-import { cn } from "./lib/utils";
+import { cn } from "./lib/class-names";
 
 // showLabel renders text inside the button and drops aria-label for Label-in-Name; title stays opt-in to avoid duplicate SR announcements.
 export function Switch({ on, mixed, onClick, disabled, busy, label, showLabel = false, title, describedBy }: { on: boolean; mixed?: boolean; onClick: () => void; disabled?: boolean; /** A save is running; the switch stays focusable and the caller ignores a second write. */ busy?: boolean; label?: string; showLabel?: boolean; title?: string; /** Id of visible text that explains the control. */ describedBy?: string }) {
   const labeled = showLabel && !!label;
+  const i18n = useContext(I18nContext);
+  const stateKey = on ? "startup.enabled" : "startup.disabled";
+  const accessibleLabel = label ?? (i18n && i18n.locale !== "en" ? i18n.t(stateKey) : EN_CATALOG[stateKey].toLowerCase());
   // ARIA switches are binary. Controls that can represent a mixed bulk selection
   // retain toggle-button semantics for all three states.
   const triState = mixed !== undefined;
@@ -19,7 +24,7 @@ export function Switch({ on, mixed, onClick, disabled, busy, label, showLabel = 
       role={triState ? undefined : "switch"}
       aria-checked={triState ? undefined : on}
       aria-pressed={triState ? (mixed ? "mixed" : on) : undefined}
-      aria-label={labeled ? undefined : (label ?? (on ? "enabled" : "disabled"))}
+      aria-label={labeled ? undefined : accessibleLabel}
       aria-describedby={describedBy}
       aria-busy={busy}
       title={title}>
@@ -32,12 +37,12 @@ export function Switch({ on, mixed, onClick, disabled, busy, label, showLabel = 
 /** Shared presentation tone for success, degraded success, and failure notices. */
 export type NoticeTone = "ok" | "warn" | "err";
 
-export function Notice({ tone, children }: { tone: NoticeTone; children: ReactNode }) {
+export function Notice({ tone, role = "status", children }: { tone: NoticeTone; role?: "status" | "alert"; children: ReactNode }) {
   // `warn` is degraded-but-not-failed: the action happened, something adjacent
   // did not. It must not render as the clean success the user did not get.
   const toneClass = tone === "ok" ? "notice-ok" : tone === "warn" ? "notice-warn" : "notice-err";
   return (
-    <div className={`notice ${toneClass}`} role="status">
+    <div className={`notice ${toneClass}`} role={role}>
       {tone === "ok" ? <IconCheck /> : <IconAlert />}
       <span>{children}</span>
     </div>
@@ -455,50 +460,4 @@ export function EmptyState({ icon, title, children, className, style }: { icon?:
   );
 }
 
-/* Hover/focus tooltip — styled replacement for the native `title` attribute. */
-export function Tooltip({ content, children, side = "top", maxWidth = 280, as: Trigger = "button", triggerClassName, triggerStyle }: {
-  content: ReactNode;
-  children: ReactNode;
-  side?: "top" | "bottom" | "left" | "right";
-  maxWidth?: number;
-  as?: "button" | "span";
-  triggerClassName?: string;
-  triggerStyle?: CSSProperties;
-}) {
-  const [open, setOpen] = useState(false);
-  const tipId = useId();
-  const timer = useRef<number | null>(null);
-
-  const show = () => {
-    if (timer.current !== null) window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => setOpen(true), 150);
-  };
-  const hide = () => {
-    if (timer.current !== null) { window.clearTimeout(timer.current); timer.current = null; }
-    setOpen(false);
-  };
-  useEffect(() => () => { if (timer.current !== null) window.clearTimeout(timer.current); }, []);
-
-  return (
-    <Trigger
-      {...(Trigger === "button" ? { type: "button" } : { tabIndex: 0 })}
-      className={cn("ocx-tooltip", triggerClassName)}
-      onMouseEnter={show}
-      onMouseLeave={hide}
-      onFocus={show}
-      onBlur={hide}
-      onKeyDown={event => {
-        if (event.key === "Escape") hide();
-      }}
-      aria-describedby={open ? tipId : undefined}
-      style={{ display: "inline", border: 0, background: "transparent", padding: 0, margin: 0, color: "inherit", font: "inherit", cursor: "inherit", ...triggerStyle }}
-    >
-      {children}
-      {open && (
-        <span id={tipId} className={`ocx-tooltip-bubble ocx-tooltip-bubble--${side}`} role="tooltip" style={{ maxWidth }}>
-          {content}
-        </span>
-      )}
-    </Trigger>
-  );
-}
+export { Tooltip } from "./components/Tooltip";

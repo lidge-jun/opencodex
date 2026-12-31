@@ -42,7 +42,7 @@ Some adapters share another adapter's routed-tool semantics while retaining inde
   That profile is the first credentialless one: it omits `tokenEnv`, the CLI reads the operator's
   own Claude Code sign-in, and the turn neither requires nor injects an API key. The proxy-safety
   controls are set per invocation, through CLI arguments and the child environment, and
-  `tests/providers/claude-cli-adapter.test.ts` pins them: `--tools ""`, `--strict-mcp-config`,
+  tests/providers/claude-cli-adapter.test.ts pins them: `--tools ""`, `--strict-mcp-config`,
   `--setting-sources ""`, `--no-session-persistence` for stateless replay, no permission bypass, a folded prompt staged
   in a 0600 per-turn file and passed as `--system-prompt-file` rather than as a world-readable
   argument, and a child environment that carries no inherited `ANTHROPIC_*` value.
@@ -170,11 +170,11 @@ The shared `src/adapters/coding-agent/turn.ts` calls the synchronous `IncomingMe
   `mapAcpUsage` and `mapAcpUsageUpdate` in `src/adapters/agy-acp/acp.ts` map ACP prompt usage (`inputTokens`, `outputTokens`, `cachedReadTokens`, `cachedWriteTokens`, `thoughtTokens`) and mid-turn `usage_update` snapshots (`used`/`usage`) onto `OcxUsage`, folding Antigravity CLI's exclusive `inputTokens` with `cachedReadTokens` and `cachedWriteTokens` into the canonical inclusive `OcxUsage.inputTokens` contract so tool-use turns keep mid-turn context counts, final prompt replies supersede provisional updates, and downstream cache-hit, cost, and Responses accounting stay aligned. `src/adapters/agy-acp/transcript-usage.ts` then raises only the terminal `contextTotalTokens` checkpoint to an estimate of the whole client request (plus this turn's output) when a resumed or clipped ACP session reports less; `inputTokens` and cache counters stay the CLI's own, so request logs, cost and quota are unchanged. An automatic compaction refusal (not delegated) names `/compact` and `compactionRouting` with `"auto"` in its `triggers` instead of the API-key advice.
   Headless browser-unavailable authentication failures map to the fixed login-required response; child error text is discarded. `src/adapters/agy-acp/recovery.ts` classifies mid-turn RPC errors (and error/fatal stderr lines via `src/adapters/agy-acp/stderr.ts`) without exposing child text: transient transport refusals and overloads can retry before output on the same login in a fresh child; RPC quota exhaustion maps to fixed HTTP 429 `agy_acp_quota_exhausted` carrying only a strictly validated RFC 3339 reset timestamp when present; corrupted thinking/thought signatures retire the poisoned session ID in a bounded FIFO registry so subsequent turns open `session/new` instead of looping on `session/resume`. `src/adapters/agy-acp/idle-resume.ts` tracks cleanly idle-reclaimed live sessions (live timeout or `MAX_LIVE` eviction) in a bounded in-memory registry so a cold `session/resume` suppresses `agy`'s false `"stopped due to server restart"` notice and prepends a neutral one-shot clarification on that resumed turn only without masking crashes or forced stops. A bounded stderr line scanner detects known harness failures without exposing child output, fails the turn and retires the child; an idle failure forces a cold resume. Prompt errors, timeouts and caller cancellation do not retain the affected child. Caller cancellation waits up to 1.5 seconds for prompt settlement before forced process-tree cleanup. Tracked child process trees also have a synchronous best-effort force-kill fallback (`src/adapters/agy-acp/shutdown.ts`): it is the `agy-acp-sessions` async cleanup's incomplete handler and a process-exit handler, never ahead of that cleanup. A tracked id is forgotten when its leader exits or its reap is confirmed, so the fallback never signals a group or PID number the system could have recycled.
   The terminal event is published after cleanup settles. Coverage:
-  `tests/adapters/agy-acp-adapter.test.ts`, `tests/adapters/agy-acp-protocol.test.ts`,
-  `tests/adapters/agy-acp-policy.test.ts`, `tests/adapters/agy-acp-builtin-permission.test.ts`,
-  `tests/adapters/agy-acp-recovery.test.ts`, `tests/adapters/agy-acp-idle-resume.test.ts`,
-  `tests/config/agy-acp-config.test.ts`,
-  `tests/server/server-agy-acp.test.ts` covers all three HTTP surfaces and frame-local automatic compaction.
+  tests/adapters/agy-acp-adapter.test.ts, tests/adapters/agy-acp-protocol.test.ts,
+  tests/adapters/agy-acp-policy.test.ts, tests/adapters/agy-acp-builtin-permission.test.ts,
+  tests/adapters/agy-acp-recovery.test.ts, tests/adapters/agy-acp-idle-resume.test.ts,
+  tests/config/agy-acp-config.test.ts,
+  tests/server/server-agy-acp.test.ts covers all three HTTP surfaces and frame-local automatic compaction.
   Explicit local task delegation (`src/agy-delegation/`, `ocx agy-task`) reuses the leaf binary, env, process, redaction, and ACP framing modules separately from `adapter.ts` and leaves these provider routing restrictions unchanged; see [Explicit Antigravity Task Delegation](../agy-delegation.md).
 - `devin` is direct for a related reason. It streams Cognition's
   `ApiServerService/GetChatMessage` over Connect-RPC from `runTurn` with hand-written protobuf
@@ -298,7 +298,7 @@ content-empty assistant message items sent to `api.kimi.com/coding/v1/responses`
 nonempty annotations, unknown parts/fields, reasoning and tools are retained. A same-input `item_reference` keeps its target message, even
 when empty, so filtering cannot create a dangling reference. Independent
 reasoning/call/result items, caller-owned raw history and other destinations are unchanged.
-`tests/adapters/openai/openai-empty-assistant-history.test.ts` covers both final wires.
+tests/adapters/openai/openai-empty-assistant-history.test.ts covers both final wires.
 
 ## Moonshot `$ref`-with-siblings normalization
 
@@ -328,8 +328,8 @@ Chat self-fetches (Advisor, routed vision and role sizing). Chat validates the e
 capability and live registration before setting those options. Request JSON and the vision
 recursion header carry no provenance. With prompt caching enabled, the relocated caller prefix
 receives an explicit breakpoint. The option applies only to translated OAuth requests.
-`tests/adapters/anthropic/anthropic-oauth-caller-system-shape.test.ts` covers default and opt-in
-request shapes. `tests/adapters/anthropic/anthropic-oauth-internal-system-wire.test.ts` covers
+tests/adapters/anthropic/anthropic-oauth-caller-system-shape.test.ts covers default and opt-in
+request shapes. tests/adapters/anthropic/anthropic-oauth-internal-system-wire.test.ts covers
 proxy-originated wire placement and caller-supplied provenance lookalikes.
 
 ## Truncated tool finalization
@@ -447,8 +447,8 @@ length before any scan, and nothing is decoded on the request path. Input admiss
 skips the guard and forwards the original body), the guard refuses on its refusal, both Chat conversions (`chatBodyVideoRefusal`)
 refuse before they build or serialize anything, and the Gemini `inline_data` and translated-Chat
 `video_url` builders send its `mime` and canonical `base64`. Rounds 4–6 of the review on #9131
-each found a different consumer reading a data URL its own way; `tests/lib/media-data-url.test.ts`
-holds the decoder to a strict decode-and-re-encode oracle and `tests/adapters/video-input-guard.test.ts`
+each found a different consumer reading a data URL its own way; tests/lib/media-data-url.test.ts
+holds the decoder to a strict decode-and-re-encode oracle and tests/adapters/video-input-guard.test.ts
 checks every consumer against the decoder over seeded mutations.
 
 The `google` wire carries decoded-valid inline video and the YouTube and Files API URIs that
@@ -467,7 +467,7 @@ Cursor/Kiro usage estimate serializes the messages, and its routing catch return
 before the protocol check. Those Chat refusals are `ChatUnsupportedInputModalityError` and reach
 the client as 400 `unsupported_input_modality` too. The builder refusal is not marked
 non-replayable: nothing was sent, and the marker would stop the combo loop before it reads the hop
-code (`tests/responses/responses-combo-video-hop.test.ts`). The Gemini and Chat builders no longer
+code (tests/responses/responses-combo-video-hop.test.ts). The Gemini and Chat builders no longer
 write a video text marker.
 
 `src/adapters/input-media-guard.ts` guards adapters created by the registry after effective
@@ -492,12 +492,12 @@ upstream token formula; base64 inflation is not charged, and the scanner and gua
 the payload. The combo checks charge tool-result audio for an `anthropic` wire as its text marker,
 because that adapter does not send the clip.
 
-`tests/adapters/openai/openai-chat-audio.test.ts` covers user and tool-result audio mapping;
-`tests/adapters/video-input-guard.test.ts` covers each video carrier and refusal through registered
-adapters. `tests/adapters/adapter-input-media-guard.test.ts` covers hook ordering, refusal positions and
-raw passthrough; `tests/responses/chat-media-translation.test.ts` reaches the real HTTP
+tests/adapters/openai/openai-chat-audio.test.ts covers user and tool-result audio mapping;
+tests/adapters/video-input-guard.test.ts covers each video carrier and refusal through registered
+adapters. tests/adapters/adapter-input-media-guard.test.ts covers hook ordering, refusal positions and
+raw passthrough; tests/responses/chat-media-translation.test.ts reaches the real HTTP
 translation boundary and verifies that supported audio is forwarded while unsupported media
-sends no upstream request; `tests/server/input-admission.test.ts` covers decoded-byte charging.
+sends no upstream request; tests/server/input-admission.test.ts covers decoded-byte charging.
 Canonical Responses identity sanitation and narrowly scoped pre-output combo recovery follow [request-local target compatibility](../runtime.md#request-local-target-compatibility); other adapter contracts remain unchanged.
 
 Shared response-log retention and native SSE inspection pacing follow the [bounded inspection contract](../transports/byte-accounting.md#response-log-inspection); other subsystem behavior remains unchanged.
@@ -527,7 +527,7 @@ parts append to mapper-owned arrays; text-only runs join once at their boundary 
 structured transition. Accumulation does not re-copy its growing prefix. The signed send reuses
 the initially mapped history; signature-withheld retries still build their separate variant.
 This is linear accumulation, not a global request-memory or execution-time bound.
-`tests/providers/devin-chat-wire-fixes.test.ts` covers these boundaries and protobuf fields #7,
+tests/providers/devin-chat-wire-fixes.test.ts covers these boundaries and protobuf fields #7,
 #9 and #10. This normalization addresses duplicate consecutive tool prompts, not every
 upstream `invalid_argument`.
 
@@ -550,4 +550,4 @@ refusal preserves the previous response for the caller, including Retry-After.
 Cancellation releases internally owned pending responses; a returned response
 is no longer owned by the retry loop. No account, model, deadline, retry budget
 or concurrency limit changes. The saturated five-response regression is in
-`tests/adapters/google/google-retry-held-lease.test.ts`.
+tests/adapters/google/google-retry-held-lease.test.ts.

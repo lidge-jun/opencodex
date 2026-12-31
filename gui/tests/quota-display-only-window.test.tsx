@@ -11,7 +11,7 @@ import { createRoot, type Root } from "react-dom/client";
 import QuotaBars from "../src/components/QuotaBars";
 import { en } from "../src/i18n/en";
 import { LanguageProvider } from "../src/i18n/provider";
-import { interpolate, type TFn } from "../src/i18n/shared";
+import { interpolate, type TFn } from "../src/i18n/translation-context";
 import { accountQuotaFromReport } from "../src/provider-workspace/report";
 
 let testWindow: Window;
@@ -36,7 +36,7 @@ async function mount(quota: unknown, layout: "stacked" | "compact"): Promise<HTM
   root = createRoot(host as unknown as HTMLElement);
   await act(async () => {
     root!.render(<LanguageProvider>
-      <QuotaBars quota={accountQuotaFromReport({ quota })} threshold={80} t={t} layout={layout} />
+      <QuotaBars quota={accountQuotaFromReport({ quota })} t={t} layout={layout} />
     </LanguageProvider>);
   });
   return host as unknown as HTMLElement;
@@ -51,7 +51,7 @@ test("the stacked account bar shows Fable's own percent, its weekly share and th
   const rows = [...host.querySelectorAll(".quota-stacked-row")];
   expect(rows.map(row => row.querySelector(".quota-stacked-limit")?.textContent)).toEqual([en["quota.fiveHourLimit"], en["quota.weeklyLimit"], "Fable"]);
   const fable = rows[2]!;
-  expect(fable.querySelector(".quota-stacked-used")?.textContent).toBe("4% used");
+  expect(fable.querySelector(".quota-stacked-used")?.textContent).toBe("96% left");
   expect(fable.querySelector(".quota-window-share")?.textContent).toBe("Up to 50% of your weekly limit");
   const tag = fable.querySelector(".quota-window-inactive");
   expect(tag?.textContent).toBe(en["quota.notInEffect"]);
@@ -84,7 +84,7 @@ test("unknown budget rows retain identity when a different window disappears", a
   expect(previous?.textContent).toContain("Vibe budget");
   await act(async () => {
     root!.render(<LanguageProvider>
-      <QuotaBars quota={{ unknownBudgetWindows: [vibe], updatedAt: Date.now() }} threshold={80} t={t} layout="stacked" />
+      <QuotaBars quota={{ unknownBudgetWindows: [vibe], updatedAt: Date.now() }} t={t} layout="stacked" />
     </LanguageProvider>);
   });
   expect(host.querySelector(".quota-stacked-row")).toBe(previous!);

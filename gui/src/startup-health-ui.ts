@@ -1,5 +1,5 @@
-import type { TKey } from "./i18n/shared";
-import type { StartupHealthData } from "./pages/startup-shared";
+import type { TKey } from "./i18n/translation-context";
+import type { StartupHealthData } from "./pages/startup-status";
 
 interface StartupRiskDetail {
   desktop?: Pick<NonNullable<StartupHealthData["desktop"]>, "owned" | "supervisor">;

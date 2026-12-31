@@ -11,14 +11,14 @@ import type { OcxConfig } from "../types";
 
 /** Opt-in auto-redemption of a Codex reset credit shortly before it expires. */
 
-export interface ResetCreditAutoRedeemSettings {
+interface ResetCreditAutoRedeemSettings {
   enabled: boolean;
   leadTimeMinutes: number;
 }
 
-export const DEFAULT_LEAD_TIME_MINUTES = 10;
-export const MIN_LEAD_TIME_MINUTES = 1;
-export const MAX_LEAD_TIME_MINUTES = 60;
+const DEFAULT_LEAD_TIME_MINUTES = 10;
+const MIN_LEAD_TIME_MINUTES = 1;
+const MAX_LEAD_TIME_MINUTES = 60;
 
 export function resolveResetCreditAutoRedeemSettings(config: Pick<OcxConfig, "resetCreditAutoRedeem">): ResetCreditAutoRedeemSettings {
   const raw = config.resetCreditAutoRedeem;
@@ -37,7 +37,7 @@ export interface ResetCredit {
   id?: string;
 }
 
-export interface AutoRedeemPlan {
+interface AutoRedeemPlan {
   /** Stable identity of the credit being protected. */
   grantedAt: string;
   expiresAt: string;
@@ -71,7 +71,7 @@ export function planAutoRedeem(now: number, credits: readonly ResetCredit[], set
   return best;
 }
 
-export function creditStillPresent(credits: readonly ResetCredit[], plan: Pick<AutoRedeemPlan, "grantedAt" | "expiresAt">): boolean {
+function creditStillPresent(credits: readonly ResetCredit[], plan: Pick<AutoRedeemPlan, "grantedAt" | "expiresAt">): boolean {
   return credits.some(c => c.granted_at === plan.grantedAt && c.expires_at === plan.expiresAt);
 }
 
@@ -79,7 +79,7 @@ export function creditStillPresent(credits: readonly ResetCredit[], plan: Pick<A
  * The id has to come from the pre-dispatch read. A named plan whose id is no longer on that
  * credit must not be sent: `null` means stand down. `undefined` means the fresh credit is unnamed.
  */
-export function confirmedAutoRedeemCreditId(credits: readonly ResetCredit[], plan: Pick<AutoRedeemPlan, "grantedAt" | "expiresAt" | "creditId">): string | undefined | null {
+function confirmedAutoRedeemCreditId(credits: readonly ResetCredit[], plan: Pick<AutoRedeemPlan, "grantedAt" | "expiresAt" | "creditId">): string | undefined | null {
   const rows = credits.filter(c => c.granted_at === plan.grantedAt && c.expires_at === plan.expiresAt);
   if (plan.creditId !== undefined) return isCodexResetCreditId(plan.creditId) && rows.some(c => c.id === plan.creditId) ? plan.creditId : null;
   return rows.find(c => isCodexResetCreditId(c.id))?.id;
@@ -91,7 +91,7 @@ export function confirmedAutoRedeemCreditId(credits: readonly ResetCredit[], pla
  * redeemer stands down. A consume that names its `creditId` does not use this check. A replay
  * that cannot name one, including a journal entry written before ids were stored, still does.
  */
-export function olderCreditPrecedes(credits: readonly ResetCredit[], plan: Pick<AutoRedeemPlan, "grantedAt" | "expiresAt">): boolean {
+function olderCreditPrecedes(credits: readonly ResetCredit[], plan: Pick<AutoRedeemPlan, "grantedAt" | "expiresAt">): boolean {
   const planned = Date.parse(plan.grantedAt);
   if (!Number.isFinite(planned)) return true;
   // Fail closed: an equal grant time has no known tie-breaker, and a grant time that does not
@@ -153,7 +153,7 @@ export function hashAccountKey(accountId: string): string {
   return createHash("sha256").update(accountId).digest("hex").slice(0, 12);
 }
 
-export interface AutoRedeemDeps {
+interface AutoRedeemDeps {
   accountId: string;
   settings: () => ResetCreditAutoRedeemSettings;
   /** Fresh upstream read of the credit list; throws on auth/transport failure. */
@@ -172,7 +172,7 @@ export interface AutoRedeemDeps {
   idleRecheckMs?: number;
 }
 
-export type AutoRedeemOutcome =
+type AutoRedeemOutcome =
   | { kind: "disabled" }
   | { kind: "nothing-to-protect" }
   | { kind: "scheduled"; dueAt: number }
@@ -182,7 +182,7 @@ export type AutoRedeemOutcome =
   /** The cause is set when a newer build wrote the journal. */
   | { kind: "error"; message: string; cause?: StateStoreForwardFormatError };
 
-export interface ResetCreditAutoRedeemer {
+interface ResetCreditAutoRedeemer {
   tick(): Promise<AutoRedeemOutcome>;
   start(): void;
   stop(): void;

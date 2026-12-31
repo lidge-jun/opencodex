@@ -15,7 +15,7 @@ export const GUI_PAIR_CAPABILITY_TTL_MS = 10_000;
 
 const BASE64URL_256 = /^[A-Za-z0-9_-]{43}$/;
 
-export type ExpectedGuiPairPid =
+type ExpectedGuiPairPid =
   | { kind: "absent" }
   | { kind: "invalid" }
   | { kind: "present"; pid: number };

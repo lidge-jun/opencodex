@@ -20,9 +20,9 @@
 
 export const MIN_FIXED_BUN_VERSION: string | null = "1.4.0";
 
-export type StreamMode = "auto" | "legacy-tee" | "eager-relay";
+type StreamMode = "auto" | "legacy-tee" | "eager-relay";
 
-export const STREAM_MODES: readonly StreamMode[] = ["auto", "legacy-tee", "eager-relay"];
+const STREAM_MODES: readonly StreamMode[] = ["auto", "legacy-tee", "eager-relay"];
 
 export function isStreamMode(value: unknown): value is StreamMode {
   return typeof value === "string" && (STREAM_MODES as readonly string[]).includes(value);
@@ -60,7 +60,7 @@ export function bunHasAsyncPullCancelFix(
   return cmp !== null && cmp >= 0;
 }
 
-export type EagerRelayDecision = {
+type EagerRelayDecision = {
   useEagerRelay: boolean;
   reason: "config-legacy" | "config-eager" | "auto-fixed-runtime" | "auto-known-bad";
 };

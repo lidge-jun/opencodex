@@ -5,7 +5,7 @@ import { validatesRestoredValue } from "./command-code-restored-schema";
 
 /** MiMo tool-call markup on the Command Code /v1/generate stream. */
 
-export const TOOL_CALL_MARKER = "<tool_call>";
+const TOOL_CALL_MARKER = "<tool_call>";
 /** A held block larger than this is released as text rather than buffered further. */
 export const MAX_HELD_TOOL_TEXT_BYTES = 64 * 1024;
 
@@ -17,7 +17,7 @@ export interface CommandCodeDeclaredTool {
 }
 export type CommandCodeDeclaredTools = ReadonlyMap<string, CommandCodeDeclaredTool>;
 
-export type ToolCallMarkup =
+type ToolCallMarkup =
   | { name: string; kind: "raw"; value: string }
   | { name: string; kind: "params"; values: Record<string, string> };
 

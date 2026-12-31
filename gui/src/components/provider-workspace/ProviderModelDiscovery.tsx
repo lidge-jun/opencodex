@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 import { IconRefresh } from "../../icons";
 
 interface ArrivalRow { id: string; at: string; state?: string }

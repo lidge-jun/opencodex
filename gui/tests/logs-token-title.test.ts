@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { TFn } from "../src/i18n/shared";
+import type { TFn } from "../src/i18n/translation-context";
 import { tokensTitle } from "../src/pages/logs-token-title";
 
 const labels: Record<string, string> = {

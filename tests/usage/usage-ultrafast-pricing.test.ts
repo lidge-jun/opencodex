@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { costResult, requestLogDto } from "../../src/server/management/shared";
+import { costResult } from "../../src/server/management/request-log-metrics";
+import { requestLogDto } from "../../src/server/management/request-log-dto";
 import type { RequestLogEntry } from "../../src/server/request-log";
 import type { AttemptTierOutcome } from "../../src/types";
 import { estimateAttemptCost, estimateComboCost, estimateRequestCost, serviceTierContext } from "../../src/usage/cost";

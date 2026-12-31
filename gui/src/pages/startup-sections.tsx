@@ -1,12 +1,12 @@
 import { Fragment, type ReactNode } from "react";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { CommandLineIcon, ComputerSettingsIcon, LaptopIcon, ServerStack01Icon } from "@hugeicons/core-free-icons";
-import { useI18n, type TKey } from "../i18n/shared";
+import { useI18n, type TKey } from "../i18n/translation-context";
 import { confirmAction } from "../action-dialogs";
 import { desktopBadgeKey, desktopManagesStartup, desktopSupervisionFailed, startupPresentation, startupRiskDetailKey } from "../startup-health-ui";
 import { IconAlert, IconCheck, IconChevron, IconInfo, IconTerminal } from "../icons";
 import { Button } from "@/components/ui-v2/button";
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/class-names";
 import { OptionCard } from "../components/v2-startup/option-card";
 import { Banner, CommandRow, HelpButton, HelpRegion, IconTile, StateBadge, type Tone } from "../components/v2-startup/primitives";
 import { useHelp } from "../components/v2-startup/use-help";
@@ -14,12 +14,12 @@ import type {
   StartupHealthData,
   StartupInstallAction,
   TrayStatusData,
-} from "./startup-shared";
+} from "./startup-status";
 import {
   PROTECTION_KEYS,
   STATUS_KEYS,
   SUMMARY_KEYS,
-} from "./startup-shared";
+} from "./startup-status";
 
 const hugeIcon = (icon: typeof ServerStack01Icon) => <HugeiconsIcon icon={icon} size={18} strokeWidth={1.8} aria-hidden="true" />;
 

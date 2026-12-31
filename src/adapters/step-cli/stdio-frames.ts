@@ -8,7 +8,7 @@ export const STEP_LENGTH_PREFIX_BYTES = 4;
 /** The runtime rejects a length prefix below this; a smaller value can never carry `{}`. */
 const STEP_MIN_FRAME_BYTES = 2;
 
-export type StepFrameKind = "request" | "response" | "event";
+type StepFrameKind = "request" | "response" | "event";
 
 export interface StepProtocolErrorPayload {
   readonly code: string;
@@ -31,7 +31,7 @@ export interface StepFrame {
   readonly error?: StepProtocolErrorPayload;
 }
 
-export type StepProtocolViolationCode =
+type StepProtocolViolationCode =
   | "PROTOCOL_VIOLATION"
   | "FRAME_TOO_LARGE"
   | "FRAME_TOO_SMALL"

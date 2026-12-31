@@ -20,8 +20,8 @@ every account quota this Home already holds. GOAT owns the decoder
   exactly `GET` and `HEAD` of this one path (`linkChildAdminReadAllowed` in
   `src/client/link-management-relay.ts`, #8999) and for nothing else under the relay prefix. The
   token never leaves the Child; the relay sends the link key. Coverage:
-  `tests/clients/client-link-relay.test.ts` (admitted reads, refused paths, methods, queries, origins and
-  raw request targets) and `tests/server/quota-pool-relay.test.ts` (HEAD on the Home's link route).
+  tests/clients/client-link-relay.test.ts (admitted reads, refused paths, methods, queries, origins and
+  raw request targets) and tests/server/quota-pool-relay.test.ts (HEAD on the Home's link route).
 - Hub client: `/api/machine/hub-relay/api/quota-pool` goes to the Hub's
   [passive management relay](remote-link.md#hub-transport-relay) with the caller's management
   credential. The same read is available to the scoped lease. The relay accepts a single
@@ -80,7 +80,7 @@ and untagged account reports retain their existing mapping. Anthropic normalizat
 display-only provenance; account decision reads exclude such quotas, and the account cache does not
 persist them without provenance.
 
-`tests/server/quota-pool-relay.test.ts` reads the route on the Home, over the link relay and over
+tests/server/quota-pool-relay.test.ts reads the route on the Home, over the link relay and over
 the hub relay against a pool account with an expired token and an empty provider-report cache. It
 fails on any fetch, process spawn or file write inside the read, on any change to the Home's files,
 and unless the Codex `pooled` windows are still computed from the account rows.

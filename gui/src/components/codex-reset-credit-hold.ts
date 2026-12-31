@@ -1,5 +1,5 @@
 import type { ResetCreditRequest } from "./codex-account-pool-handlers";
-import type { CodexResetCredit } from "./codex-account-pool-utils";
+import type { CodexResetCredit } from "./codex-reset-credits";
 
 export type ResetCreditHold = ResetCreditRequest & { accountReceipt?: string; credit?: CodexResetCredit };
 

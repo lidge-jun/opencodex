@@ -59,7 +59,7 @@ import type { AdmissionLease } from "../lib/admission";
 import { codexAccountSelectionForTurn } from "./lifecycle";
 import { codexModelAvailabilityErrorResponse, codexSidecarPoolErrorResponse } from "./responses/codex-auth-error";
 
-export type ImagesEndpoint = "generations" | "edits";
+type ImagesEndpoint = "generations" | "edits";
 
 function assertImagesUpstreamAuthorization(headers: Headers, config: OcxConfig): void {
   const authorization = headers.get("authorization")?.trim() ?? "";
@@ -80,7 +80,7 @@ const IMAGES_UPSTREAM_TIMEOUT_MS = 300_000;
  */
 export const IMAGES_RESPONSE_MAX_BYTES = 100 * 1024 * 1024;
 
-export const XAI_EDIT_MAX_REQUEST_BYTES = 100 * 1024 * 1024;
+const XAI_EDIT_MAX_REQUEST_BYTES = 100 * 1024 * 1024;
 
 interface ImageResponseBytesOptions {
   signal?: AbortSignal;
@@ -132,7 +132,7 @@ export async function readImageResponseBytes(
  */
 export const IMAGES_USAGE_MAX_JSON_BYTES = MAX_RESPONSE_LOG_INSPECTION_BYTES;
 
-export type ImageResponseUsageObservation =
+type ImageResponseUsageObservation =
   | { usage: OcxUsage }
   | { totalTokens: number };
 
@@ -198,7 +198,7 @@ function isXaiEditSourceUrl(value: string, start: number): boolean {
   }
 }
 
-export function collectXaiEditSources(
+function collectXaiEditSources(
   obj: Record<string, unknown>,
   limits: { maxDecodedBytesPerImage: number; maxAggregateEncodedBytes: number } = {
     maxDecodedBytesPerImage: MAX_DECODED_BYTES_PER_IMAGE,

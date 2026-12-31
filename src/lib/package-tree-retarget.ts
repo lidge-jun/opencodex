@@ -28,7 +28,7 @@ export interface PackageTreeRetargetOptions {
   readVersion?: (root: string) => string | undefined;
 }
 
-export interface PackageTreeRetargetWatch {
+interface PackageTreeRetargetWatch {
   settledVersion(): string | undefined;
   dispose(): void;
 }

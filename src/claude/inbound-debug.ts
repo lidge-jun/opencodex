@@ -17,7 +17,7 @@ import { isClaudeDebugEnabled } from "../lib/debug-settings";
 import { retainedUtf8Bytes, truncateRetainedUtf8 } from "../lib/admission";
 import { enforceAppOwnedMemoryBudget } from "../lib/app-owned-memory";
 
-export interface ClaudeInboundDebugEntry {
+interface ClaudeInboundDebugEntry {
   /** Monotonic capture id — unique even when several entries share Date.now(). */
   id: number;
   at: number;

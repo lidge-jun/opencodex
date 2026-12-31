@@ -7,8 +7,6 @@ import {
 } from "./conformance/digest";
 
 export { fixtureDigest, scenarioManifestDigest, suiteManifestDigest, jcsStringify };
-export { jcsEqual } from "./conformance/jcs";
-
 /** Domain-separated SHA-256: UTF-8(domain) || NUL || payload. */
 export function domainHash(domain: string, payload: Uint8Array | string): string {
   const hash = createHash("sha256");
@@ -18,7 +16,7 @@ export function domainHash(domain: string, payload: Uint8Array | string): string
   return hash.digest("hex");
 }
 
-export const LAB_DOMAIN = {
+const LAB_DOMAIN = {
   event: "ocx-lab:event:v1",
   subject: "ocx-lab:subject:v1",
   claimSourceManifest: "ocx-lab:claim-source-manifest:v1",

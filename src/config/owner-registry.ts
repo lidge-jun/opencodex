@@ -105,7 +105,7 @@ export function registerOwnerRegistryHome(home: string): void {
   } catch { /* discovery aid only */ }
 }
 
-export interface OwnerRegistryRead {
+interface OwnerRegistryRead {
   homes: string[];
   /**
    * The listing or the validated result hit a bound before every pointer could be
