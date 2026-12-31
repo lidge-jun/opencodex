@@ -53,11 +53,7 @@ function routeSupportsPersistent(route: string, config: OcxConfig): boolean {
   return destination !== undefined && destinationSupportsPersistent(destination);
 }
 
-/**
- * The base of a synthetic `<selector>--persistent` id, or null. A selector that names a real model
- * keeps winning, and the base's route must run Persistent, so the marker never reroutes a model.
- * A Fast base (`<selector>--fast`) is judged by its bare model and returned with `--fast` kept.
- */
+/** Real ids take precedence. Check the destination's effort ladder but leave synthetic --fast for ingress. */
 export function decodeClaudePersistentSelector(
   model: string,
   config: OcxConfig,
@@ -75,11 +71,7 @@ export function decodeClaudePersistentSelector(
   return routeSupportsPersistent(resolveInboundModel(fastRow?.baseId ?? base, cc), config) ? base : null;
 }
 
-/**
- * True when picking `<baseId>--persistent` really selects Persistent on that listed row. A Fast base
- * must also reach the model the row names: a real model can own the `--fast` id, and a model-map
- * entry can send the bare model elsewhere.
- */
+// A real model can own the Fast id, or modelMap can redirect its bare model.
 export function persistentRowSelectable(baseId: string, config: OcxConfig): boolean {
   if (decodeClaudePersistentSelector(persistentSelectorId(baseId), config) !== baseId) return false;
   if (!baseId.endsWith("--fast")) return true;
