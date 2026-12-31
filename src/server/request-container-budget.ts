@@ -19,14 +19,8 @@ interface RequestContainerMetrics { charged: number; peak: number; refused: numb
 
 export function createRequestContainerBudget(capacity: number = MAX_ACTIVE_REQUEST_CONTAINERS) {
   const state: RequestContainerMetrics = { charged: 0, peak: 0, refused: 0 };
-  /** Containers currently charged to one owner, such as a running turn's lease. */
   const ownerCharges = new WeakMap<object, number>();
   return {
-    /**
-     * Null when it does not fit. A new request that is alone always fits, but a running turn's
-     * own earlier charges still count against its next frame; `fitsWithoutOthers` tells the two
-     * refusals apart.
-     */
     tryCharge(containers: number, owner?: object): AdmissionLease | null {
       if (containers <= UNCHARGED_REQUEST_CONTAINERS) return { release() {} };
       if (state.charged > 0 && state.charged + containers > capacity) {
@@ -49,10 +43,6 @@ export function createRequestContainerBudget(capacity: number = MAX_ACTIVE_REQUE
         },
       };
     },
-    /**
-     * True when a frame of `containers` fits once every charge not owned by `owner` releases.
-     * A frame that is alone always fits, so an owner holding no charge can always wait.
-     */
     fitsWithoutOthers(containers: number, owner?: object): boolean {
       if (containers <= UNCHARGED_REQUEST_CONTAINERS) return true;
       const own = owner ? ownerCharges.get(owner) ?? 0 : 0;

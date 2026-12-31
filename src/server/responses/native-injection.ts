@@ -226,7 +226,6 @@ export class NativeInjectionChannel implements NativeResponseControl {
   private recordTerminal(): void {
     if (this.terminal && !this.terminalRecorded) { this.replay?.observe(this.terminal); this.terminalRecorded = true; }
   }
-  /** True when `continue(frame)` would deliver it as the running turn's continuation; reads state only. */
   willContinue(frame: Frame): boolean {
     return Boolean(this.send && !this.finished && this.currentId && this.terminal && frame.previous_response_id === this.currentId);
   }
