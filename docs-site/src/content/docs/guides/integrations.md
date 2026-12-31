@@ -270,8 +270,8 @@ DSH 0.1.7+ hot reloads `[id=llm-pi-ai].config.providers.opencodex` from each pro
 `cordis.patch.yml`. You can enable and refresh the two profiles independently.
 
 **If the patch is missing**, Desktop checks `profiles/desktop/package.json` under `$DSH_HOME`.
-The TUI checks that file, `profiles/dsh-tui/package.json` and the Desktop patch. If any exists, Apply refuses
-to use legacy settings. Start the corresponding app once. If its profile still lacks a patch, create
+The TUI checks that file, `profiles/dsh-tui/package.json` and the Desktop patch. Apply uses legacy settings
+only if it can confirm all three are absent. Start the corresponding app once. If its profile still lacks a patch, create
 `cordis.patch.yml` in that profile with `[]` as its contents. Leave existing patches intact.
 
 If the Desktop patch and manifest are missing, Desktop can use `llm-pi-ai.providers.opencodex`

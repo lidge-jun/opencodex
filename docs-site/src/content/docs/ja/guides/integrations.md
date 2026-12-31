@@ -50,7 +50,7 @@ modelProfile:
 
 管理対象の統合には **DSH 0.1.0-rc.6** 以降が必要です。Desktop には `dsh`、TUI には `dsh-tui` を選びます。DSH 0.1.7 以降は各プロファイルの `cordis.patch.yml` から `[id=llm-pi-ai].config.providers.opencodex` をホットリロードします。各プロファイルは個別に有効化、更新できます。
 
-パッチがない場合、Desktop は `$DSH_HOME` 配下の `profiles/desktop/package.json` を確認します。TUI はこのファイルと `profiles/dsh-tui/package.json` の両方を確認します。確認対象のファイルが 1 つでもあると Apply は拒否されます。該当するアプリを一度起動し、それでもパッチがなければ、そのプロファイルに内容が `[]` の `cordis.patch.yml` を作成してください。
+パッチがない場合、Desktop は `$DSH_HOME` 配下の `profiles/desktop/package.json` を確認します。TUI はこのファイル、`profiles/dsh-tui/package.json`、Desktop パッチを確認します。すべてが存在しないと確認できる場合にのみ旧設定を使います。確認対象のファイルが 1 つでもあると Apply は拒否されます。該当するアプリを一度起動し、それでもパッチがなければ、そのプロファイルに内容が `[]` の `cordis.patch.yml` を作成してください。
 
 Desktop のパッチとマニフェストがない場合、Desktop は `$DSH_HOME/settings.yaml` の `llm-pi-ai.providers.opencodex` を使えます。Desktop と TUI の両方のプロファイルにパッチもマニフェストもない場合に限り、TUI は `$DSH_HOME/settings.yaml` を使います。連携を無効にすると、このファイルに空のマップ `providers: {}` が残ることがあります。共有ブロックを同時に管理できる統合は 1 つだけです。もう一方の統合が同じブロックを対象にすると `conflict` が表示されます。
 

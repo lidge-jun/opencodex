@@ -50,7 +50,7 @@ modelProfile:
 
 관리형 연동에는 **DSH 0.1.0-rc.6** 이상이 필요합니다. Desktop은 `dsh`, TUI는 `dsh-tui`를 선택하세요. DSH 0.1.7 이상은 각 프로필의 `cordis.patch.yml`에서 `[id=llm-pi-ai].config.providers.opencodex` 변경 사항을 즉시 반영합니다. 두 프로필을 각각 활성화하고 새로 고칠 수 있습니다.
 
-패치가 없으면 Desktop은 `$DSH_HOME` 아래의 `profiles/desktop/package.json`을 확인합니다. TUI는 이 파일과 `profiles/dsh-tui/package.json`을 모두 확인합니다. 확인 대상 파일이 하나라도 있으면 Apply를 거부합니다. 해당 앱을 한 번 실행하세요. 그래도 패치가 없으면 해당 프로필에 내용이 `[]`인 `cordis.patch.yml`을 만드세요.
+패치가 없으면 Desktop은 `$DSH_HOME` 아래의 `profiles/desktop/package.json`을 확인합니다. TUI는 이 파일과 `profiles/dsh-tui/package.json`, Desktop 패치를 확인합니다. 모두 없다고 확인할 수 없으면 기존 설정을 사용하지 않습니다. 확인 대상 파일이 하나라도 있으면 Apply를 거부합니다. 해당 앱을 한 번 실행하세요. 그래도 패치가 없으면 해당 프로필에 내용이 `[]`인 `cordis.patch.yml`을 만드세요.
 
 Desktop 패치와 매니페스트가 없으면 Desktop은 `$DSH_HOME/settings.yaml`의 `llm-pi-ai.providers.opencodex`를 사용할 수 있습니다. Desktop과 TUI 프로필 모두 패치와 매니페스트가 없을 때만 TUI가 `$DSH_HOME/settings.yaml` 파일을 사용합니다. 연동을 끄면 이 파일에 빈 맵 `providers: {}`가 남을 수 있습니다. 공유 블록은 한 번에 하나의 연동만 관리할 수 있습니다. 다른 연동이 같은 블록을 대상으로 삼으면 `conflict`가 표시됩니다.
 

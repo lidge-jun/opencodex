@@ -37,7 +37,7 @@ Les modèles GJC dotés d'une échelle d'effort de raisonnement prise en charge 
 
 Les intégrations nécessitent **DSH 0.1.0-rc.6** ou une version ultérieure. Choisissez `dsh` pour Desktop ou `dsh-tui` pour la TUI. Depuis la version 0.1.7, DSH recharge à chaud `[id=llm-pi-ai].config.providers.opencodex` depuis le fichier `cordis.patch.yml` de chaque profil. Vous pouvez activer et actualiser les deux profils séparément.
 
-Si le patch manque, Desktop recherche `profiles/desktop/package.json` sous `$DSH_HOME`. La TUI recherche ce fichier ainsi que `profiles/dsh-tui/package.json`. La présence d’un seul des fichiers recherchés bloque l’action **Appliquer**. Lancez une fois l’application concernée. Si le patch manque toujours, créez dans ce profil un fichier `cordis.patch.yml` contenant `[]`.
+Si le patch manque, Desktop recherche `profiles/desktop/package.json` sous `$DSH_HOME`. La TUI vérifie ce fichier, `profiles/dsh-tui/package.json` et le patch Desktop. Si elle ne peut pas confirmer leur absence, **Appliquer** refuse la configuration héritée. Lancez une fois l’application concernée. Si le patch manque toujours, créez dans ce profil un fichier `cordis.patch.yml` contenant `[]`.
 
 Si le correctif et le manifeste Desktop manquent, Desktop peut utiliser `llm-pi-ai.providers.opencodex` dans `$DSH_HOME/settings.yaml`. La TUI utilise `$DSH_HOME/settings.yaml` uniquement si aucun des deux profils n’a de correctif ni de manifeste. La désactivation peut laisser une table vide `providers: {}` dans ce fichier. Une seule intégration à la fois peut gérer le bloc commun. Si l’autre intégration cible ce bloc, elle signale un conflit (`conflict`).
 

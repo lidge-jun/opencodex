@@ -415,7 +415,7 @@ DSH 0.1.7+ imports `$DSH_HOME/settings.yaml` into the first profile it starts an
 Desktop (`dsh`) and TUI (`dsh-tui`) independently manage the hot-reloaded provider in `profiles/desktop/cordis.patch.yml` and
 `profiles/dsh-tui/cordis.patch.yml` respectively. A home patch would replace the whole `llm-pi-ai` config.
 For a missing patch, `registry.ts` and `target.ts` refuse Apply if the profile has `package.json`. TUI also checks Desktop’s
-manifest and patch. Either requires an explicit TUI patch. Disable can leave an empty `providers: {}` map in the legacy file. Only one client may own `llm-pi-ai.providers.opencodex` in `settings.yaml`. A missing block keeps its owner until Disable succeeds. A pending peer write reserves its target, or blocks the peer if its target cannot be identified.
+manifest and patch. TUI falls back only when both patches and both manifests are confirmed missing. A failed check, non-file or dangling link blocks fallback. Disable can leave an empty `providers: {}` map in the legacy file. Only one client may own `llm-pi-ai.providers.opencodex` in `settings.yaml`. A missing block keeps its owner until Disable succeeds. A pending peer write reserves its target, or blocks the peer if its target cannot be identified.
 `merge.ts` keeps a sequence root. `IntegrationTarget.sourcePreservingYaml` targets `[id=llm-pi-ai].config.providers.opencodex`.
 The patcher preserves the row’s position, dash and indentation, supports only `[]` in flow style and removes created selector-only rows.
 Writes lock `settings.yaml.lock` then the profile’s `package.json.lock` and recheck the profile after each revalidation await.

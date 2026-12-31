@@ -141,7 +141,7 @@ export interface IntegrationClientSpec {
      * remedy rather than silently writing the config file.
      */
     missingStore?: {
-      readsStore: (storePath: string, statKind: (path: string) => string) => boolean;
+      readsStore: (storePath: string, io: Pick<IntegrationIO, "statKind" | "lstatKind">) => boolean;
       /**
        * The document the client writes into a new store. Creating the store with exactly this is
        * the remedy, and it is published on its own so a surface that localizes the remedy text
@@ -317,9 +317,12 @@ function dshIntegration(id: "dsh" | "dsh-tui"): IntegrationClientSpec {
       lockFile: manifest,
       // DSH imports settings.yaml into the first profile to start, then renames it.
       missingStore: {
-        readsStore: (store, statKind) => statKind(manifest(store)) === "file"
-          || (tui && ["package.json", basename(store)].some(file =>
-            statKind(join(dirname(dirname(store)), DSH_DESKTOP_PROFILE, file)) === "file")),
+        readsStore: (store, io) => {
+          if (!tui) return io.statKind(manifest(store)) === "file";
+          const desktop = join(dirname(dirname(store)), DSH_DESKTOP_PROFILE, basename(store));
+          return [store, manifest(store), desktop, manifest(desktop)].some(path =>
+            io.statKind(path) !== "missing" || (io.lstatKind && io.lstatKind(path) !== "missing"));
+        },
         emptyDocument: "[]",
         remedy: tui
           ? "Start DSH TUI once to create its `dsh-tui` profile, then create or repair its `cordis.patch.yml` containing `[]` and enable the integration again."

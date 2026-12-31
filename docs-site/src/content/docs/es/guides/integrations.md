@@ -199,7 +199,7 @@ Ambos fragmentos se construyen a partir de los metadatos del modelo canónico ef
 
 Las integraciones requieren **DSH 0.1.0-rc.6** o posterior. Elija `dsh` para Desktop o `dsh-tui` para la TUI. DSH 0.1.7+ recarga en caliente `[id=llm-pi-ai].config.providers.opencodex` desde el archivo `cordis.patch.yml` de cada perfil. Puede activar y actualizar los perfiles por separado.
 
-Si falta el parche, Desktop comprueba si existe `profiles/desktop/package.json` en `$DSH_HOME`. La TUI comprueba ese archivo y `profiles/dsh-tui/package.json`. Si encuentra alguno de los archivos que comprueba, se rechaza la operación Aplicar. Inicie la aplicación correspondiente una vez. Si aún falta el parche en el perfil, cree allí `cordis.patch.yml` con el contenido `[]`.
+Si falta el parche, Desktop comprueba si existe `profiles/desktop/package.json` en `$DSH_HOME`. La TUI también comprueba ese archivo, `profiles/dsh-tui/package.json` y el parche de Desktop. Si no puede confirmar que faltan todos, Aplicar rechaza la configuración antigua. Inicie la aplicación correspondiente una vez. Si aún falta el parche en el perfil, cree allí `cordis.patch.yml` con el contenido `[]`.
 
 Si faltan el parche y el manifiesto de Desktop, Desktop puede usar `llm-pi-ai.providers.opencodex` en `$DSH_HOME/settings.yaml`. La TUI solo usa `$DSH_HOME/settings.yaml` si ninguno de los dos perfiles tiene parche ni manifiesto. Al desactivar la integración, puede quedar un mapa vacío `providers: {}` en ese archivo. Solo una integración a la vez puede administrar el bloque compartido. Si la otra intenta usar ese bloque, indica un conflicto (`conflict`).
 

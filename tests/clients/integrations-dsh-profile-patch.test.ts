@@ -593,6 +593,19 @@ describe("DSH TUI profile patch", () => {
     expect(readStore()).toBe(TEMPLATE);
     expect(store.readRecords()["dsh-tui"]).toBeUndefined();
     await rm(storePath());
+    const io = defaultIntegrationIO(store);
+    const failed = tuiInput({ io: { ...io, statKind: path => path === storePath() ? "failed" : io.statKind(path) } });
+    expect(applyIntegration(failed)).toMatchObject({ ok: false, reason: "superseded_store" });
+    mkdirSync(storePath());
+    expect(applyIntegration(tuiInput())).toMatchObject({ ok: false, reason: "superseded_store" });
+    await rm(storePath(), { recursive: true });
+    if (process.platform !== "win32") {
+      symlinkSync("missing-patch", storePath());
+      expect(applyIntegration(tuiInput())).toMatchObject({ ok: false, reason: "superseded_store" });
+      await rm(storePath());
+    }
+    expect(readFileSync(settingsPath(), "utf8")).toBe(original);
+    expect(store.readRecords()["dsh-tui"]).toBeUndefined();
     expect(applyIntegration(tuiInput())).toMatchObject({ ok: true, changed: true });
     expect(store.readRecords()["dsh-tui"]?.configPath).toBe(settingsPath());
     expect(disableIntegration(tuiInput())).toMatchObject({ ok: true, changed: true });

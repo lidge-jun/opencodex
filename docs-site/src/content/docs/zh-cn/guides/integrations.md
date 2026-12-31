@@ -50,7 +50,7 @@ modelProfile:
 
 托管集成需要 **DSH 0.1.0-rc.6** 或更高版本。Desktop 请选择 `dsh`，TUI 请选择 `dsh-tui`。DSH 0.1.7 及以上版本会从各自配置目录的 `cordis.patch.yml` 热重载 `[id=llm-pi-ai].config.providers.opencodex`。两个集成可以独立启用和刷新。
 
-缺少补丁时，Desktop 会检查 `$DSH_HOME` 下的 `profiles/desktop/package.json`。TUI 会检查该文件和 `profiles/dsh-tui/package.json`。只要检查范围内有任一文件存在，Apply 就会拒绝写入。请先启动一次对应的应用。如果仍缺少补丁，请在对应的配置目录中创建内容为 `[]` 的 `cordis.patch.yml`。
+缺少补丁时，Desktop 会检查 `$DSH_HOME` 下的 `profiles/desktop/package.json`。TUI 会检查该文件、`profiles/dsh-tui/package.json` 和 Desktop 补丁。只有确认这些文件都不存在时，才会使用旧版设置。只要检查范围内有任一文件存在，Apply 就会拒绝写入。请先启动一次对应的应用。如果仍缺少补丁，请在对应的配置目录中创建内容为 `[]` 的 `cordis.patch.yml`。
 
 如果 Desktop 的补丁和清单都不存在，Desktop 可以使用 `$DSH_HOME/settings.yaml` 中的 `llm-pi-ai.providers.opencodex`。仅当 Desktop 和 TUI 两个配置文件均无补丁和清单时，TUI 才使用 `$DSH_HOME/settings.yaml`。禁用集成后，该文件中可能会保留空映射 `providers: {}`。同一时间只能有一个集成管理这个共享配置块。另一个集成尝试管理同一配置块时会报告 `conflict`。
 

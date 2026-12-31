@@ -38,7 +38,7 @@ Desteklenen akıl yürütme düzeylerine sahip GJC modelleri, GJC'nin düzey se�
 
 Yönetilen entegrasyonlar için **DSH 0.1.0-rc.6** veya üzeri gerekir. Desktop için `dsh`, TUI için `dsh-tui` seçin. DSH 0.1.7 ve üzeri, her profilin `cordis.patch.yml` dosyasındaki `[id=llm-pi-ai].config.providers.opencodex` değişikliklerini çalışırken yeniden yükler. Profilleri ayrı ayrı etkinleştirebilir ve yenileyebilirsiniz.
 
-Yama yoksa Desktop, `$DSH_HOME` altında `profiles/desktop/package.json` dosyasını denetler. TUI hem bu dosyayı hem de `profiles/dsh-tui/package.json` dosyasını denetler. Denetlenen dosyalardan biri bile varsa Uygula işlemi reddedilir. İlgili uygulamayı bir kez başlatın. Yama hâlâ yoksa o profilde `[]` içeren bir `cordis.patch.yml` oluşturun.
+Yama yoksa Desktop, `$DSH_HOME` altında `profiles/desktop/package.json` dosyasını denetler. TUI bu dosyayı, `profiles/dsh-tui/package.json` dosyasını ve Desktop yamasını denetler. Yalnızca hepsinin eksik olduğu doğrulanırsa eski ayarları kullanır. Denetlenen dosyalardan biri bile varsa Uygula işlemi reddedilir. İlgili uygulamayı bir kez başlatın. Yama hâlâ yoksa o profilde `[]` içeren bir `cordis.patch.yml` oluşturun.
 
 Desktop yaması ve bildirimi yoksa Desktop `$DSH_HOME/settings.yaml` içindeki `llm-pi-ai.providers.opencodex` bölümünü kullanabilir. TUI, `$DSH_HOME/settings.yaml` dosyasını yalnızca her iki profilde de yama ve bildirim dosyası yoksa kullanır. Entegrasyon devre dışı bırakıldığında dosyada boş bir `providers: {}` eşlemesi kalabilir. Paylaşılan bölümü aynı anda yalnızca bir entegrasyon yönetebilir. Diğer entegrasyon aynı bölümü hedeflerse `conflict` bildirir.
 
