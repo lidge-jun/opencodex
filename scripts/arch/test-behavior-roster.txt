@@ -9887,6 +9887,7 @@
 1	real-listener workflow CORS retains its existing exposed refusal header
 1	reaps a pidfile only after an exact Linux argv match
 1	reaps only a dead owner's exact Linux tunnel and drops a stale pidfile
+2	reasoning between streamed texts keeps its place, as the client replays it: %s
 1	reasoning capability patches preserve false and independently delete or validate axes
 1	reasoning envelope itself participates in pre-invocation quota stripping
 1	reasoning items without opaque content or a summary add no thinking block
@@ -10698,6 +10699,7 @@
 1	settled first-party rollback reports a settle timeout as incomplete without running
 1	settlement checks claim state and identity and never replaces a terminal result
 1	several lines for the alias pass when they all carry the pinned key, as legacy files hold them
+1	several searches of one round share one assistant message, as the next turn replays them
 1	shadow captures source thinking settings before an effort directive removes them
 1	shadow-call rerouting cannot carry the main ChatGPT credential to a custom forward route
 1	shared JSON-to-SSE serializer assigns tool indices and charges positive retained output
@@ -11112,7 +11114,9 @@
 1	terminateStorageWorker is joinable and idempotent across callers
 4	termination %s preserves actual-close ownership
 1	text and ordinary tool calls remain byte-identical
+1	text before a search that never reached the client stays out of the history
 3	text fallback retains the current fetch header budget %s
+1	text streamed before a search is in the history of the next iteration, as the next turn replays it
 1	text that exceeds the same 64 MiB budget still cannot seed a delta
 1	text, small media, remote references and ambiguous audio stay literal
 3	the %s head awaits async shim preflight before becoming dispatchable

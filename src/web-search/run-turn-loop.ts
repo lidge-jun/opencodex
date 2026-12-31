@@ -111,6 +111,7 @@ async function* collectIteration(source: AsyncIterable<AdapterEvent>, deps: RunT
     terminal: AdapterEvent;
     split: ReturnType<typeof scanEventsForWebSearch>;
     replayEvents: AdapterEvent[];
+    streamedCount: number;
   } | undefined> {
   const { abortSignal, plan } = deps;
   const events: AdapterEvent[] = [];
@@ -154,7 +155,7 @@ async function* collectIteration(source: AsyncIterable<AdapterEvent>, deps: RunT
   const split = scanEventsForWebSearch(events);
   const terminal = terminals[0];
   const replayEvents = split.passthrough.slice(streamedCount);
-  return { split, terminal, replayEvents };
+  return { split, terminal, replayEvents, streamedCount };
 }
 
 function needsForcedRecovery(split: ReturnType<typeof scanEventsForWebSearch>, parsed: OcxParsedRequest, retries: number) {
@@ -256,7 +257,8 @@ export async function* runTurnWebSearchLoop(
       for (const event of replayEvents) {
         if (event.type === "text_delta" && event.anthropicThinkingSignature) yield event;
       }
-      for (const message of searchRoundMessages(iterationContent(split.passthrough, "runTurn"), split.calls)) appendMessage(message);
+      const content = iterationContent(split.passthrough, "runTurn", collected.streamedCount);
+      for (const message of searchRoundMessages(content, split.calls)) appendMessage(message);
       for (const call of split.calls) {
         if (abortSignal?.aborted) { yield abortEvent(); return; }
         yield* search.runSearchCall(call);
