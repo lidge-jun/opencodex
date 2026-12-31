@@ -6,6 +6,7 @@ import { getConfigDir } from "../config/paths";
 import { assertNotRealHomeUnderTest } from "../lib/test-home-guard";
 import { oauthCredentialSlot } from "../oauth/credential-siblings";
 import { peekAuthStore } from "../oauth/store";
+import { resolveProviderModelDiscovery } from "../providers/model-discovery";
 import { routedProviderConfig } from "../providers/routed-config";
 import { encodeRoutedModelId } from "../providers/slug-codec";
 import type { OcxProviderConfig } from "../types";
@@ -33,7 +34,9 @@ export function liveRosterDestination(provider: string, prov: OcxProviderConfig)
     const account = signIn ? peekAuthStore()[oauthCredentialSlot(provider)]?.activeAccountId : null;
     if (account === undefined) return undefined;
     const baseUrl = prov.baseUrl.trim().replace(/\/+$/, "");
-    return createHash("sha256").update(JSON.stringify([baseUrl, account])).digest("hex");
+    const profile = prov.modelDiscovery?.profile && resolveProviderModelDiscovery(provider, prov).profile;
+    const destination = profile ? [baseUrl, account, profile] : [baseUrl, account];
+    return createHash("sha256").update(JSON.stringify(destination)).digest("hex");
   } catch { return undefined; }
 }
 

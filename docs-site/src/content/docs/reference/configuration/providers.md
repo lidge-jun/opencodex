@@ -71,6 +71,24 @@ Per 1M tokens: $1.00 input, $0.05 cached input, $1.25 cache write (30 minutes), 
 
 ## Context windows on custom providers
 
+If your gateway lists models by `slug` and reports total context in `context_window`, set this
+block on the custom provider in `config.json`.
+
+```json
+{ "modelDiscovery": { "profile": "codex-catalog" } }
+```
+
+OpenCodex adds a fixed `client_version` to the usual models request. This works with custom
+`openai-chat`, `openai-responses` and `anthropic` HTTP providers using key or local access.
+Presets keep their own discovery rules. Omit `profile` for standard discovery.
+
+Each entry in `models` needs an exact, nonblank `slug`. Set `skipInvalidRows: true` in the same
+block to skip malformed IDs. Only a positive safe integer `context_window` supplies a window.
+For example, a reported 500,000 tokens gives a default compaction limit of 450,000 before other
+limits apply. A smaller manual limit still wins. Instructions and visibility fields are ignored.
+`GET /api/models` shows the source in `capabilitySources.contextWindow`. Without a usable
+window or another source, it reports `unknown` and Codex uses the 128k fallback.
+
 When a custom provider omits a model's context window, OpenCodex can infer it from the bundled
 model metadata. This is off by default: set `inferContextWindow: true` on the provider to turn it
 on. Without it, a model with no window uses the enabled Context cap as its window, then the 128k
@@ -374,7 +392,7 @@ Providers can expose a built-in shorthand, such as `agy` for `google-antigravity
 | `defaultModel?` | `string` | Model used when this provider is selected without an explicit model. |
 | `models?` | `string[]` | Seed/fallback model list. With `liveModels: false`, a nonempty `models` list is followed by `retainModels`; an empty or omitted `models` list instead seeds `defaultModel` (if configured), then `retainModels`, removing duplicate ids in first-seen order. |
 | `liveModels?` | `boolean` | Fetch the live catalog on start/sync (default `true`). Custom providers use `${baseUrl}/models`; built-ins may use a registry URL and filter. |
-| `modelDiscovery?` | `{ skipInvalidRows?: boolean }` | Live-discovery compatibility for a gateway whose `/models` listing contains malformed rows. By default one invalid row rejects the whole listing, and the warning names the first invalid row and how many rows are invalid. With `skipInvalidRows: true`, rows that are not objects or whose id is missing, not a string, empty or otherwise invalid are skipped instead, and a one-time warning reports how many were skipped, never their contents. The response-size and row-count limits still count every received row; deduplication, provider filters and id-prefix stripping apply to the rows that remain. If rows were skipped and none remains, the listing is still rejected rather than treated as an empty catalog. Applies to OpenAI-style listings; provider-specific parsers keep their own rules. Unrelated to the top-level `modelDiscovery` block, which stores new-model policy state. |
+| `modelDiscovery?` | `{ profile?: "codex-catalog", skipInvalidRows?: boolean }` | Set `profile` only for [Codex catalog discovery](#context-windows-on-custom-providers). Live-discovery compatibility for a gateway whose `/models` listing contains malformed rows. By default one invalid row rejects the whole listing, and the warning names the first invalid row and how many rows are invalid. With `skipInvalidRows: true`, rows that are not objects or whose id is missing, not a string, empty or otherwise invalid are skipped instead, and a one-time warning reports how many were skipped, never their contents. The response-size and row-count limits still count every received row; deduplication, provider filters and id-prefix stripping apply to the rows that remain. If rows were skipped and none remains, the listing is still rejected rather than treated as an empty catalog. Applies to OpenAI-style listings; provider-specific parsers keep their own rules. Unrelated to the top-level `modelDiscovery` block, which stores new-model policy state. |
 | `selectedModels?` | `string[]` | Catalog allowlist after discovery. Non-empty exposes only those ids; empty or omitted exposes all discovered models. |
 | `retainModels?` | `string[]` | Ids kept in the catalog even when live discovery omits them. They need not be repeated in `models`. Empty or omitted keeps today's behavior. |
 | `embeddingModels?` | `string[]` | Exact native ids this provider may serve at `POST /v1/embeddings`. They are left out of chat catalogs and cannot be chat or combo targets. |

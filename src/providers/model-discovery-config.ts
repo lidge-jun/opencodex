@@ -1,7 +1,7 @@
 import type { OcxProviderConfig } from "../types";
 
 /** Keys a `providers.<name>.modelDiscovery` block may carry. */
-const PROVIDER_MODEL_DISCOVERY_KEYS = new Set(["skipInvalidRows"]);
+const PROVIDER_MODEL_DISCOVERY_KEYS = new Set(["profile", "skipInvalidRows"]);
 
 /** Validate a provider's `modelDiscovery` block at the management write boundary. */
 export function providerModelDiscoveryConfigError(value: unknown): string | null {
@@ -11,7 +11,10 @@ export function providerModelDiscoveryConfigError(value: unknown): string | null
   }
   const record = value as Record<string, unknown>;
   if (Object.keys(record).some(key => !PROVIDER_MODEL_DISCOVERY_KEYS.has(key))) {
-    return "modelDiscovery accepts only skipInvalidRows";
+    return "modelDiscovery accepts only profile and skipInvalidRows";
+  }
+  if (record.profile !== undefined && record.profile !== "codex-catalog") {
+    return 'modelDiscovery.profile must be "codex-catalog"';
   }
   if (record.skipInvalidRows !== undefined && typeof record.skipInvalidRows !== "boolean") {
     return "modelDiscovery.skipInvalidRows must be a boolean";

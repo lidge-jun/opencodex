@@ -172,7 +172,7 @@ async function processProviderTestResponse(
   const extracted = ccaModels
     ? undefined
     : googleNative
-    ?? (Array.isArray(listing.value) || Array.isArray(record?.data)
+    ?? (discovery.profile || Array.isArray(listing.value) || Array.isArray(record?.data)
       ? extractProviderModelItems(listing.value, discovery)
       : extractModelEnvelopeRows(listing.value, discovery.maxModels, ["models"]));
   if (extracted && !extracted.ok) {
