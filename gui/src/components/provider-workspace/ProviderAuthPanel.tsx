@@ -32,8 +32,8 @@ import { AccountProbeButton, AccountProbeResultLine } from "./AccountProbe";
 import { ACCOUNT_PROBE_PROVIDERS, useAccountProbe } from "../../hooks/useAccountProbe";
 import { AccountQuotaTable } from "./AccountQuotaTable";
 import QuotaLiveRefreshSetting from "../QuotaLiveRefreshSetting";
+import { accountQuotaDetails } from "../../provider-workspace/account-quota-table";
 import { accountQuotaFromReport } from "../../provider-workspace/report";
-import { uncoveredWindows } from "../../provider-workspace/account-quota-table";
 import { GrokCouponBadge, GrokResetCouponModal } from "./GrokResetCoupons";
 import { AnthropicGrantBadge, AnthropicResetGrantModal } from "./AnthropicResetGrants";
 import type { CodexAccountPoolController } from "../../hooks/useCodexAccountPool";
@@ -692,9 +692,11 @@ export default function ProviderAuthPanel({
               <AccountQuotaTable
                 accounts={accounts.map(account => {
                   const probe = accountProbe.entries[account.id];
+                  const planLabel = isAnthropicPool ? anthropicSubscriptionLabel(account.plan) : undefined;
                   return {
-                    id: account.id, label: oauthAccountDisplayLabel(accounts, account, t), plan: account.plan,
-                    planLabel: isAnthropicPool ? anthropicSubscriptionLabel(account.plan) : undefined,
+                    id: account.id, label: oauthAccountDisplayLabel(accounts, account, t),
+                    plan: isAnthropicPool && !planLabel ? null : account.plan, planLabel,
+                    quotaInDetails: isAnthropicPool,
                     active: account.active, paused: account.paused === true, needsReauth: accountShowsReauth(account),
                     verifyRequired: account.needsReauthReason === "verify_account",
                     ...(account.paused && account.pauseDetails?.reason === "account_permission_denied" ? { banned: {
@@ -792,14 +794,7 @@ export default function ProviderAuthPanel({
                     </button>
                   </>;
                   const healthSummary = isAnthropicPool ? null : formatOAuthHealthSummary(t, item.name, account.id, account.health);
-                  const covered = Object.keys(row.cells).length > 0;
-                  // Windows the pool columns already show are not repeated; anything else (per-model
-                  // rows, monthly, credits) still renders here so the list drops no reading.
-                  const rest = covered && row.account.quota ? accountQuotaFromReport({ quota: {
-                    ...row.account.quota,
-                    customWindows: uncoveredWindows(row.account.quota.customWindows),
-                    ...(row.cells.subscription ? { fiveHourPercent: undefined, fiveHourResetAt: undefined, weeklyPercent: undefined, weeklyResetAt: undefined } : {}),
-                  } }) : null;
+                  const details = accountQuotaDetails(row);
                   const appealUrl = account.paused ? normalizeCloudCodeAppealUrl(account.pauseEvidence?.appealUrl) : undefined;
                   const probeEntry = probeEnabled ? accountProbe.entries[account.id] : undefined;
                   const threshold = isAnthropicPool && account.autoSwitchThresholdOverride !== undefined
@@ -835,10 +830,10 @@ export default function ProviderAuthPanel({
                         onChange={value => authHandlers.onAccountThreshold!(item.name, account, value)}
                       />
                     ),
-                    (!covered || rest || account.quotaUnavailable) && (
+                    details && (
                       <ProviderAccountQuota key="quota" quotaMode={account.quotaMode} quota={account.quota}
                         quotaUnavailable={account.quotaUnavailable} quotaPending={account.quotaPending} quotaFailure={account.quotaFailure}
-                        quotaReadAt={account.quotaReadAt} uncoveredQuota={covered ? rest : undefined} />
+                        quotaReadAt={account.quotaReadAt} uncoveredQuota={details.uncoveredQuota} />
                     ),
                   ].filter(Boolean);
                   return { account: accountCell, actions, details: parts };

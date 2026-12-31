@@ -84,6 +84,10 @@
 .aqt-detail p {
   margin: 0;
 }
+.aqt-detail .quota-stacked-used {
+  min-inline-size: 9ch;
+  text-align: end;
+}
 /* Controls stay pinned to the right edge while the pool columns scroll under them. */
 .aqt-actions-cell {
   position: sticky;
