@@ -22,7 +22,8 @@ process environment variables.
 SOCKS4 is rejected instead of being advertised as a working transport.
 
 Most `ocx` commands do not activate this configuration; those that sync models (`src/codex/sync.ts`) do.
-Without it, Bun applies an inherited HTTP proxy to loopback requests too. A request to OpenCodex on this
+Without it, Bun applies an inherited HTTP proxy to loopback requests too, unless the inherited `NO_PROXY`
+or `no_proxy` matches the address. A request to OpenCodex on this
 machine carries admin or data keys and therefore sets `proxy: false`, or uses `directLocalHttpFetch`.
 Where the address may also be a remote Hub, `directIfLoopback` in `src/lib/loopback-request.ts` decides
 per URL and leaves a remote one on the environment's route. `tests/lib/loopback-request.test.ts` runs
