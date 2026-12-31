@@ -3,12 +3,11 @@ import { TranslatorBudgetExceededError, type TranslatorBudget } from "../../lib/
 import type { AdapterEvent, OcxProviderConfig, OcxUsage } from "../../types";
 import { createInlineThinkContentSplitter } from "../inline-think-tags";
 
-export function stopReasonFor(finishReason: unknown): "max_tokens" | "content_filter" | undefined {
-  return finishReason === "length"
-    ? "max_tokens"
-    : finishReason === "content_filter"
-      ? "content_filter"
-      : undefined;
+export function stopReasonFor(finishReason: unknown, summary: boolean, legacyCall: boolean) {
+  if (finishReason === "length") return "max_tokens";
+  if (finishReason === "content_filter") return "content_filter";
+  if (summary && (legacyCall || finishReason === "tool_calls" || finishReason === "function_call")) return "tool_use";
+  return undefined;
 }
 
 export function reasoningTextFrom(record: Record<string, unknown>): string | undefined {

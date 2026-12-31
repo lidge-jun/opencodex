@@ -12,7 +12,7 @@ import type { HandleResponsesOptions } from "../../src/server/responses/core-opt
 import { createAnthropicAdapter } from "../../src/adapters/anthropic";
 import { createTranslatorBudget, releaseTranslatedEvent, retainTranslatedEvent } from "../../src/lib/translator-budget";
 import { guardCompactionSummary } from "../../src/responses/compaction-summary";
-import { handleResponses } from "../../src/server/responses/core";
+import { handleResponses, handleResponsesCompact } from "../../src/server/responses";
 import { COMPACT_PROMPT, decodeCompactionSummary } from "../../src/responses/compaction";
 import { COMPACTION_IMAGE_NOTE } from "../../src/responses/compaction-images";
 import type { AdapterEvent, OcxConfig, OcxParsedRequest } from "../../src/types";
@@ -601,14 +601,53 @@ describe("Anthropic compaction through Responses delivery", () => {
     expect(summary!.tools).toEqual(ordinary!.tools);
     expect(summary!.tool_choice).toBe("none");
     expect(ordinary!.tool_choice).toBe("auto");
+
+    const limited = config("openai-chat");
+    limited.providers.custom!.autoToolChoiceOnlyModels = ["claude-sonnet-4-6"];
+    const required = { ...body(false), tool_choice: "required" };
+    const summaryOnly = await send(required, limited);
+    expect((await summaryOnly.json()).status).toBe("completed");
+    expect(sent[2]!.tool_choice).toBe("none");
+    const generation = await send({ ...required, input: body(false, false).input }, limited);
+    expect(generation.status).toBe(400);
+    expect(sent).toHaveLength(3);
+
+    limited.combos = { summary: { targets: [{ provider: "custom", model: "claude-sonnet-4-6" }] } };
+    const combo = await send({ ...required, model: "combo/summary" }, limited);
+    expect(await combo.json()).toMatchObject({ status: "completed", output: [{ type: "compaction" }] });
+    expect(sent[3]!.tool_choice).toBe("none");
   });
 
   test("Chat tool calls cannot become a compaction item when the provider ignores none", async () => {
-    globalThis.fetch = (async () => Response.json({ choices: [{ finish_reason: "tool_calls", message: {
-      role: "assistant", content: "unfinished", tool_calls: [{ type: "function", id: "call-1",
-        function: { name: "read", arguments: "{}" } }],
-    } }] })) as typeof fetch;
-    const response = await send(body(false), config("openai-chat"));
-    expect(await response.json()).toMatchObject({ status: "failed", output: [], error: { code: "compaction_invalid_summary" } });
+    const call = { name: "read", arguments: "{}" };
+    for (const [finish_reason, fields] of [
+      ["tool_calls", { tool_calls: [{ type: "function", id: "call-1", index: 0, function: call }] }],
+      ["function_call", { function_call: call }],
+      ["stop", { function_call: call }],
+      ["tool_calls", {}],
+      ["function_call", {}],
+    ] as const) {
+      const message = { role: "assistant", content: "unfinished", ...fields };
+      globalThis.fetch = (async () => Response.json({ choices: [{ finish_reason, message }] })) as typeof fetch;
+      const response = await send(body(false), config("openai-chat"));
+      expect(await response.json()).toMatchObject({ status: "failed", output: [], error: { code: "compaction_invalid_summary" } });
+
+      const compact = await handleResponsesCompact(new Request("http://localhost/v1/responses/compact", {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body(false, false)),
+      }), config("openai-chat"), { model: "", provider: "" });
+      expect(compact.status).toBe(502);
+      expect(await compact.json()).toMatchObject({ error: { code: "upstream_server_error", message: expect.stringContaining("without tool calls") } });
+
+      const frames = [{ delta: message }, { delta: {}, finish_reason }];
+      globalThis.fetch = (async () => new Response(
+        frames.map(choice => `data: ${JSON.stringify({ choices: [choice] })}\n\n`).join("") + "data: [DONE]\n\n",
+        { headers: { "content-type": "text/event-stream" } },
+      )) as typeof fetch;
+      const text = await (await send(body(true), config("openai-chat"))).text();
+      expect(text).toContain('"type":"response.failed"');
+      expect(text).toContain("compaction_invalid_summary");
+      expect(text).not.toContain('"type":"compaction"');
+      expect(text).not.toContain('"type":"function_call"');
+    }
   });
 });

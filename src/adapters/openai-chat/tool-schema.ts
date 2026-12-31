@@ -617,10 +617,7 @@ export function toolsToChatFormatForProvider(
     const nextFunction: Record<string, unknown> = { ...functionDef, parameters };
     // strict: true plus a flattened schema is rejected by Gemini-in-the-pool routers.
     if (azureChat) delete nextFunction.strict;
-    return {
-      ...tool,
-      function: nextFunction,
-    };
+    return { ...tool, function: nextFunction };
   });
 }
 
