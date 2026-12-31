@@ -477,7 +477,7 @@
   "src/server/audio-dictation.ts::createDictationFrameValidator/anonymous": {"lines":33,"branches":54},
   "src/server/audio-live.ts::handleExternalLive": {"lines":82,"branches":52},
   "src/server/bare-upstream-error.ts::bareUpstreamError": {"lines":50,"branches":48},
-  "src/server/chat-completions.ts::handleChatCompletionsWithBudget": {"lines":608,"branches":303},
+  "src/server/chat-completions.ts::handleChatCompletionsWithBudget": {"lines":607,"branches":301},
   "src/server/chat-native-sse.ts::nativeChatSse": {"lines":358,"branches":3},
   "src/server/chat-native-sse.ts::nativeChatSse/processBlock": {"lines":121,"branches":51},
   "src/server/chat-native.ts::runNativeChatAttempt": {"lines":724,"branches":194},

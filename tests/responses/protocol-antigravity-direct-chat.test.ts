@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { noteSubagentModelFailure, resetSubagentModelFallbackStateForTests } from "../../src/codex/subagent-model-fallback";
 import { saveConfig } from "../../src/config";
 import { saveCredential } from "../../src/oauth/store";
 import { clearGenericFailoverHealth } from "../../src/oauth/generic-account-failover";
@@ -63,6 +64,7 @@ beforeEach(async () => {
 afterEach(() => {
   releaseSpendHome?.();
   releaseSpendHome = undefined;
+  resetSubagentModelFallbackStateForTests();
   clearGenericFailoverHealth();
   globalThis.fetch = originalFetch;
   if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
@@ -203,6 +205,24 @@ describe("Antigravity direct lane through the Chat ingress", () => {
       });
     });
   }
+
+  test("user audio survives a subagent fallback that leaves the direct lane", async () => {
+    const config = { ...antigravityConfig(true), subagentModelFallback: ["google-antigravity/gemini-3.7-flash"] } as OcxConfig;
+    config.providers["google-antigravity"]!.models!.push("gemini-3.7-flash");
+    saveConfig(config);
+    noteSubagentModelFailure("google-antigravity/gemini-3.8-flash", "429 rate limit exceeded", config);
+    const requestId = `agy-direct-audio-${crypto.randomUUID()}`;
+    const response = await handleChatCompletions(new Request("http://localhost/v1/chat/completions", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-openai-subagent": "collab_spawn" },
+      body: JSON.stringify({ model: "google-antigravity/gemini-3.8-flash", messages: [
+        { role: "user", content: [{ type: "input_audio", input_audio: { data: "YWJj", format: "wav" } }] },
+      ] }),
+    }), config, { model: "", provider: "" }, { requestId, start: Date.now() });
+    expect({ status: response.status, text: await response.text() }).toMatchObject({ status: 200 });
+    expect(JSON.parse(upstreamBodies[0]!).request.contents[0].parts).toEqual([{ inline_data: { mime_type: "audio/wav", data: "YWJj" } }]);
+    expect(JSON.parse(upstreamBodies[0]!).model).toContain("gemini-3.7-flash");
+  });
 
   test("a declined request names the reason and keeps the bridge", async () => {
     // The sidecar is off so the hosted tool is simply dropped on the bridge: the case is about the
