@@ -8,7 +8,11 @@ import {
 
 function row(opted: boolean) {
   const id = "gpt-6.3-astra";
-  const provider = { adapter: "openai-chat" as const, modelReasoningEfforts: opted ? { [id]: ["low", "high", "persistent"] } : {} };
+  const provider = {
+    adapter: "openai-chat" as const,
+    baseUrl: "https://example.test/v1",
+    modelReasoningEfforts: opted ? { [id]: ["low", "high", "persistent"] } : undefined,
+  };
   const model = applyProviderConfigHints("example", provider, { provider: "example", id });
   return deriveEntry(upstreamNativeEntry(id), `example/${id}`, "Example", 1, model);
 }
