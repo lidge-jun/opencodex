@@ -118,11 +118,8 @@ interface OwnedChatErrorOptions {
  * failed midway and the step may be repeated. Clients match on "provider returned an error".
  */
 const STREAM_BROKEN_MESSAGE = "The provider returned an error before the response was complete.";
-const REPEATABLE_STREAM_CODES: ReadonlySet<string> = new Set(["", "server_error", "upstream_error", "upstream_server_error"]);
-/** Only a generic provider failure: a specific code, such as `missing_tool_result`, comes back on every repeat. */
-export function isRepeatableStreamFailure(details?: { code?: string | null; replayVeto?: unknown }): boolean {
-  return !details?.replayVeto && REPEATABLE_STREAM_CODES.has(details?.code ?? "");
-}
+const TRUNCATED_STREAM_MESSAGE = "upstream stream ended without a terminal signal — possible truncation";
+
 export function ownedChatErrorPayload(options: OwnedChatErrorOptions) {
   const { status, evidence } = options;
   const type = OPENAI_ERROR_TYPES.get(options.type ?? "") ?? (status === 401 ? "authentication_error" : status === 403 ? "permission_error" : status === 429 ? "rate_limit_error" : status >= 500 ? "server_error" : "invalid_request_error");
@@ -130,10 +127,11 @@ export function ownedChatErrorPayload(options: OwnedChatErrorOptions) {
   const fixedMessage = options.contract === undefined
     && code !== "cyber_policy" && code !== "context_length_exceeded" ? fixedProxyErrorMessage(evidence.message) : undefined;
   const condition = classifyUpstreamCondition(evidence) ?? "upstream_failed";
+  const streamMessage = evidence.message === TRUNCATED_STREAM_MESSAGE ? TRUNCATED_STREAM_MESSAGE : STREAM_BROKEN_MESSAGE;
   const message = actionableRefusalMessage(evidence, code, options.contract)
     ?? (options.contract ? CLIENT_ERROR_CONTRACTS[options.contract] : undefined) ?? fixedMessage
     ?? LOCAL_CHAT_ERROR_MESSAGES.get(options.localReason ?? "") ?? CODE_MESSAGES.get(code ?? "")
-    ?? (options.brokeMidStream && condition === "upstream_failed" ? STREAM_BROKEN_MESSAGE : upstreamConditionMessage(condition, options.providerId));
+    ?? (options.brokeMidStream && condition === "upstream_failed" ? streamMessage : upstreamConditionMessage(condition, options.providerId));
   return { error: { message, type, param: null, code } };
 }
 const ACTIONABLE_REFUSALS: ReadonlyMap<string, string> = new Map([
@@ -264,7 +262,6 @@ const PROXY_FIXED_MESSAGES: ReadonlyMap<string, string> = literalMap([
   "upstream stream stalled without meaningful progress",
   "routed provider emitted a client tool call outside the current request's explicit tool catalog",
   "upstream stream ended before a terminal frame (truncated response)",
-  "upstream stream ended without a terminal signal — possible truncation",
   COMMAND_CODE_DECISION_MODEL_MESSAGE,
   AGY_FORCED_TOOL_CHOICE_MESSAGE,
   ...DISABLED_PROVIDER_MESSAGES,
