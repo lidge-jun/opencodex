@@ -15,7 +15,8 @@ import { restorePlaintextV2AgentMessageCalls } from "../../responses/plaintext-v
 import { isBodyNonPersistable, rememberResponseState } from "../../responses/state";
 import { recordSessionInspectorAdapterRequest } from "../../session-inspector/request-log-hook";
 import { CODE_MODE_EXEC_TOOL_NAME } from "../../types";
-import { codexSafetyBufferingFilterOptions, createTerminalStatusTracker } from "../relay";
+import { createTerminalStatusTracker } from "../relay";
+import { codexSafetyBufferingFilterOptions } from "../relay-passthrough-headers";
 import { recordAdapterReasoning, recordAttemptCredentialSource, sealRequestAttemptIdentity } from "../request-log";
 import { failedTerminalUsage } from "../request-log-payload";
 import { imageGenToolCallAliases } from "../responses-image-gen-repair";

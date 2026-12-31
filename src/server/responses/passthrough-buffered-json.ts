@@ -1,6 +1,7 @@
 import { formatErrorResponse, type ResponsesTerminalStatus } from "../../bridge";
 import { hasExplicitClientReplayVeto, markResponseNonReplayable, replayRefusalVerdict } from "../../lib/upstream-retry";
-import { markPreinspectedJsonResponse, sanitizePassthroughHeaders } from "../relay";
+import { markPreinspectedJsonResponse } from "../relay";
+import { sanitizePassthroughHeaders } from "../relay-passthrough-headers";
 import { httpStatusFromTerminalError, inspectResponseLogSsePayloadParsed, recordKeyWireAttemptUsage, usageFromResponsesPayload } from "../request-log";
 import { createHostedImageDisplayRewrite, isLocalCodexImageClient } from "../responses-hosted-image-display";
 import type { BufferedFailedCompletion, BufferedResponsesSseFailure } from "./buffered-sse-json";

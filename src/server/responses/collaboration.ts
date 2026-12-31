@@ -94,8 +94,8 @@ import {
   markNativePassthroughSseResponse,
   relaySseWithFailedTail,
   relayWithAbort,
-  sanitizePassthroughHeaders,
 } from "../relay";
+import { sanitizePassthroughHeaders } from "../relay-passthrough-headers";
 import { hasResponsesItemIdRepair, relaySseWithResponsesItemIdRepair } from "../responses-item-id-repair";
 import type { EffectiveSubagentModel, EffectiveSubagentRoster, SpawnAgentSurface } from "../../codex/catalog";
 import type { TranslatorBudget } from "../../lib/translator-budget";
