@@ -1,5 +1,5 @@
 import { normalizeRecordedClient, type UsageClient } from "../../../src/usage/client";
-import type { TFn } from "../i18n/shared";
+import type { TFn } from "../i18n/translation-context";
 import { clientIconClass } from "../client-icon";
 import { Tooltip } from "../ui";
 

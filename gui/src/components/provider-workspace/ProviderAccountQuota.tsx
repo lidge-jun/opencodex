@@ -1,5 +1,5 @@
 import { parseQuotaFailureCode } from "../../../../src/providers/quota-types";
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 import { accountQuotaFromReport } from "../../provider-workspace/report";
 import { formatRelativeTime, relativeTimeLabelsFromT } from "../../provider-workspace/usage";
 import { ProviderCapacityQuota } from "./ProviderCapacityQuota";

@@ -1,4 +1,4 @@
-import { parseAccountPoolStrategy, parseCodexAccountPoolStrategy } from "../../codex/pool-rotation";
+import { parseAccountPoolStrategy, parseCodexAccountPoolStrategy } from "../../oauth/pool-kernel";
 import { ConfigMutationLockError } from "../../config/mutation-lock";
 import { reconcileLiveStateStores } from "../../lib/state-store-registrations";
 import { parseAnthropicModelRoutes } from "../../oauth/anthropic-model-routes";
@@ -13,7 +13,7 @@ import { persistAnthropicPoolPatch, writeAnthropicPoolSettings } from "./anthrop
 import { readManagementJsonBodyOr } from "./body";
 import type { ManagementContext } from "./context";
 import { commitPoolPatch } from "./provider-patch-transaction";
-import { isPlainRecord } from "./shared";
+import { isPlainRecord } from "./request-input";
 
 type PoolSettings = typeof import("../../oauth/pool-settings-capability");
 type ApiKeyPool = typeof import("../../providers/account-pool/unified-pool-contract");

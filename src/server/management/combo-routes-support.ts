@@ -47,7 +47,7 @@ import { notifyLiveConfigObservers, reconcileLiveStateStores } from "../../lib/s
 
 import { isAllowedRequestOrigin, jsonResponse, providerManagementConfigError, publicProviderBaseUrl, safeConfigDTO } from "../auth-cors";
 
-import { isPlainRecord, parseDebugLogQuery, tokPerSecondResult, unavailableCostReason, costResult, requestLogDto, stripRegistryOnlyStaticHeaders, fetchAllModels } from "./shared";
+import { isPlainRecord } from "./request-input";
 
 import type { ManagementContext } from "./context";
 import { adoptStoredCombos, adoptStoredRows, adoptStoredWorkspace, comboRevision, usableHere, usedAsStored } from "./combo-takeover";

@@ -73,7 +73,7 @@ import { isAllowedRequestOrigin, jsonResponse, providerManagementConfigError, pu
 
 
 
-import { isPlainRecord, parseDebugLogQuery, tokPerSecondResult, unavailableCostReason, costResult, requestLogDto, stripRegistryOnlyStaticHeaders, fetchAllModels } from "./shared";
+import { isPlainRecord } from "./request-input";
 
 
 import { effectiveModelReasoningEfforts, inheritedModelReasoningEfforts, listManagementModelRows, loadExportModels, previewExportSnapshot, refreshProviderDiscovery } from "./model-rows";

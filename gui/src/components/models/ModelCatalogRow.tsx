@@ -1,7 +1,7 @@
-import type { TFn } from "../../i18n/shared";
+import type { TFn } from "../../i18n/translation-context";
 import { IconPencil } from "../../icons";
 import { modelLabel } from "../../model-display";
-import { fmtK, reasoningLevelLabel, type ModelRow } from "../../pages/models-shared";
+import { fmtK, reasoningLevelLabel, type ModelRow } from "../../pages/model-options";
 import { formatProviderDisplayName } from "../../provider-icons";
 import { Switch } from "../../ui";
 import { ModelBadges } from "./ModelBadges";

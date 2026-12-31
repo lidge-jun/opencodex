@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { setFetchCursorUsableModelsForTests } from "../../../src/adapters/cursor/live-models";
-import { fetchProviderModels } from "../../../src/codex/catalog/provider-fetch";
+import { fetchProviderModels } from "../../../src/codex/catalog/provider-models";
 import { clearModelCache, providerCacheGenerations } from "../../../src/codex/model-cache";
 import type { OcxProviderConfig } from "../../../src/types";
 

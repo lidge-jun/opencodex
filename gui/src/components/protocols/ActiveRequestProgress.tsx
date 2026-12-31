@@ -6,7 +6,7 @@ import {
 } from "../../../../src/usage/client-delivery-live";
 import type { ClientDeliveryFacts } from "../../../../src/usage/client-delivery";
 import { IconX } from "../../icons";
-import { useI18n, type TFn } from "../../i18n/shared";
+import { useI18n, type TFn } from "../../i18n/translation-context";
 import {
   clientDeliveryLiveRequestUrl,
   clientDeliveryModeLabelKey,

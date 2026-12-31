@@ -4,7 +4,7 @@ import {
   type LinkErrorCode, type LinkJoinDenied, type LinkProbeView, type LinkResidual, type LinkRowWire, type LinkWireState, type RemoteLinkStatusWire,
 } from "../remote-link-api";
 import { IconPlus, IconRefresh, IconTrash } from "../icons";
-import { type TKey, useT } from "../i18n/shared";
+import { type TKey, useT } from "../i18n/translation-context";
 import { isStandaloneRuntime, standaloneApiTargets } from "../api-targets";
 import { ConnectPairingForm } from "../connect-pairing";
 import FallbackPanel from "../components/FallbackPanel";

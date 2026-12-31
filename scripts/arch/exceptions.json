@@ -3,10 +3,6 @@
     "Phase 1.2-W4": "Merge test files and delete dead code. Each file listed here is deleted, or wired in if it is still wanted."
   },
   "exceptions": [
-    { "path": "gui/src/i18n/vision-reasoning-labels.ts", "issue": "Phase 1.2-W4", "owner": "lidge-jun", "expiresAt": "2027-01-25" },
-    { "path": "gui/src/pages/logs-model-filter.ts", "issue": "Phase 1.2-W4", "owner": "lidge-jun", "expiresAt": "2027-01-25" },
-    { "path": "gui/src/pages/logs-surface-filter.ts", "issue": "Phase 1.2-W4", "owner": "lidge-jun", "expiresAt": "2027-01-25" },
-    { "path": "gui/src/pages/logs-surface-keydown.ts", "issue": "Phase 1.2-W4", "owner": "lidge-jun", "expiresAt": "2027-01-25" },
     { "path": "src/update/signed-supply.mjs", "issue": "Phase 1.2-W4", "owner": "lidge-jun", "expiresAt": "2027-01-25" },
     { "path": "src/update/trust-root.json", "issue": "Phase 1.2-W4", "owner": "lidge-jun", "expiresAt": "2027-01-25" },
     { "path": "src/update/update-bounded-json.mjs", "issue": "Phase 1.2-W4", "owner": "lidge-jun", "expiresAt": "2027-01-25" },

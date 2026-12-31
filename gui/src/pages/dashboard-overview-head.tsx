@@ -1,6 +1,6 @@
 import { DashboardEngineSelection } from "./dashboard-engine-selection";
 import { IconAlert, IconChevron } from "../icons";
-import { type TKey, useT } from "../i18n/shared";
+import { type TKey, useT } from "../i18n/translation-context";
 import { subagentSurfaceModes } from "../subagent-surface";
 import { formatTokens } from "../format-tokens";
 import { formatUptime } from "../formatUptime";
@@ -9,7 +9,7 @@ import type { useDashboardData } from "./use-dashboard-data";
 import { UsageIncompleteNotice } from "../components/usage-incomplete-notice";
 import { SegmentedControl } from "@/components/ui-v2/segmented-control";
 import { HelpButton } from "@/components/v2-proxy/settings-layout";
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/class-names";
 
 type Dash = ReturnType<typeof useDashboardData>;
 

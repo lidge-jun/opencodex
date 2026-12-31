@@ -16,7 +16,7 @@ import { materializeCodexUpstreamAuth, resolveCodexAuthContext } from "../../src
 import { MAIN_CODEX_ACCOUNT_ID } from "../../src/codex/account-id";
 import { clearAccountNeedsReauth } from "../../src/codex/account-runtime-state";
 import { getCodexAccountCredential, readCodexAccountRecord, saveCodexAccountCredential } from "../../src/codex/account-store";
-import { clearPoolRotationState } from "../../src/codex/pool-rotation";
+import { clearPoolRotationState } from "../../src/oauth/pool-kernel";
 import { clearAccountQuota, getAccountQuota, updateAccountQuota } from "../../src/codex/quota";
 import {
   clearCodexUpstreamHealth, clearThreadAccountMap, getEffectiveActiveCodexAccountId,

@@ -1,6 +1,7 @@
 import { closeSync, constants as fsConstants, existsSync, fstatSync, openSync, readSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { atomicWriteFileAsync, getConfigDir } from "../config";
+import { createAtomicSnapshotWriter, windowsHardeningApplies } from "../config/atomic-write";
 import { withConfigDirHardeningSettled } from "../config/paths";
 import { trackBackgroundWork } from "../lib/background-work";
 import { recordOwnedConfigPath } from "../lib/config-ownership";
@@ -19,6 +20,9 @@ const QUOTA_DISK_MAX_AGE_MS = 6 * 60 * 60_000;
 const QUOTA_PERSIST_DEBOUNCE_MS = 250;
 /** Match the reset ledger's maximum deferral under sustained quota observations. */
 const QUOTA_PERSIST_MAX_DEFERRAL_MS = 1_000;
+const quotaSnapshot = createAtomicSnapshotWriter(() => {
+  console.warn("[codex-quota] A private temporary snapshot may remain beside the quota cache. Verify ownership before removal.");
+});
 
 type QuotaDiskFile = {
   version: 1;
@@ -155,10 +159,14 @@ export function schedulePersistAccountQuotas(): void {
         ...(Object.keys(shortEvidence).length > 0 ? { poolShortWindowEvidence: shortEvidence } : {}),
         ...(Object.keys(topologyUnknownAt).length > 0 ? { poolTopologyUnknownAt: topologyUnknownAt } : {}),
         ...(mainPolicyQuota ? { mainPolicyQuota } : {}),
-        history: quotaHistory.serialize(),
       };
+      const json = `{"history":${quotaHistory.diskJSON()},${JSON.stringify(body).slice(1)}\n`;
+      if (!windowsHardeningApplies()) {
+        quotaSnapshot.write(path, json);
+        return null;
+      }
       recordOwnedConfigPath(dir, path); // the asynchronous writer does not do this itself
-      return `${JSON.stringify(body)}\n`;
+      return json;
     });
     // icacls must not hold the event loop, so the write is asynchronous and waits for the one before
     // it: an older snapshot can then never replace a newer one. It stays outside the callback above,
@@ -185,6 +193,7 @@ export function clearQuotaPersistence(): void {
   }
   persistStartedAt = null;
   try {
+    quotaSnapshot.reset();
     const path = join(getConfigDir(), QUOTA_CACHE_FILENAME);
     if (existsSync(path)) unlinkSync(path);
   } catch {

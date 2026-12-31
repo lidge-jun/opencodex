@@ -124,7 +124,7 @@ the call sites only check the slot. No body copy, stream wrapper, timer or Lab a
 `src/adapters/openai-responses/passthrough.ts` reports each build in order through
 `up.edit.history`, `up.edit.pairing`, `up.edit.destination`, `up.edit.tools`, `up.edit.compaction`
 and `up.edit.finalize`. The last snapshot is the object about to be serialized.
-`src/server/responses/fetch-helpers.ts` reports `up.request` after admission and HTTP body coding.
+`src/server/responses/http-send.ts` reports `up.request` after admission and HTTP body coding.
 `src/server/index/serve-options.ts` hands the final Responses, Chat and Messages POST responses to
 `down.events` before Bun sends them.
 

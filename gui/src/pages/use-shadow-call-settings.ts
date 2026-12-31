@@ -1,8 +1,8 @@
 import { useCallback, useState } from "react";
 import { createBoundedFetch } from "../bounded-fetch";
 import { readJsonIfOk } from "../fetch-json";
-import type { TFn } from "../i18n/shared";
-import { shadowCallSaveErrorKey, type ShadowCallData } from "./models-shared";
+import type { TFn } from "../i18n/translation-context";
+import { shadowCallSaveErrorKey, type ShadowCallData } from "./model-options";
 
 /** Load and persist the Models workspace's shadow-call settings. */
 export function useShadowCallSettings({

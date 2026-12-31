@@ -34,7 +34,7 @@ const CATALOG_WRITE_SERIALIZATION_IMPORT_PROLOGUE = `
     import { withCatalogWriteSerialization } from "./src/codex/catalog-write-serialization.ts";
 `;
 const CATALOG_SYNC_IMPORT_PROLOGUE = `
-    const { syncCatalogModels } = await import("./src/codex/catalog/sync.ts");
+    const { syncCatalogModels } = await import("./src/codex/catalog/retained-sync.ts");
 `;
 const sandboxes: Sandbox[] = [];
 

@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { TFn } from "../../i18n/shared";
+import type { TFn } from "../../i18n/translation-context";
 import { readJsonIfOk } from "../../fetch-json";
 import type { BoundedFetch } from "../../bounded-fetch";
 import type { ProviderModelGroup } from "../../models-groups";
 import { editModelAlias, editProviderAlias } from "../../pages/models-alias-editing";
-import { readCollapsedProviders, writeCollapsedProviders, type ModelRow } from "../../pages/models-shared";
+import { readCollapsedProviders, writeCollapsedProviders, type ModelRow } from "../../pages/model-options";
 import { readModelsTab, selectModelsTab, type ModelsTab } from "../../pages/models-tab";
 import type { CustomModelDialogTarget } from "../models/CustomModelDialog";
 import {

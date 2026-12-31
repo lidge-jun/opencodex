@@ -26,7 +26,7 @@ import {
   sweepExpiredProviderAccountQuotaRows,
 } from "../../../src/providers/quota";
 import { getAccountSet, saveCredential, setActiveAccount } from "../../../src/oauth/store";
-import { clearPoolRotationState } from "../../../src/codex/pool-rotation";
+import { clearPoolRotationState } from "../../../src/oauth/pool-kernel";
 import { removeTreeWithRetry } from "../../helpers/remove-tree";
 import { settleAccountQuotaPersistForTests } from "../../../src/providers/account-quota-disk";
 import type { OcxConfig } from "../../../src/types";

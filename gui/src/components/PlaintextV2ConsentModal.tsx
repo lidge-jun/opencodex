@@ -1,5 +1,5 @@
 import { useCallback, useId, useRef, useState } from "react";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { IconAlert } from "../icons";
 import { useManagedDialog } from "./shared/use-managed-dialog";
 

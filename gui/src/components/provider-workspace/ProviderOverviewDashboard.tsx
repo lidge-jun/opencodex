@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { useT, useI18n } from "../../i18n/shared";
+import { useT, useI18n } from "../../i18n/translation-context";
 import { IconAlert, IconChevron, IconRefresh } from "../../icons";
 import type { WorkspaceSections, WorkspaceItem } from "../../provider-workspace/catalog";
 import {

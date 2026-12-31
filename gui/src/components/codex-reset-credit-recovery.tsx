@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import type { ResetCreditHold } from "./codex-reset-credit-hold";
 
 const RESET_CREDIT_OUTCOME_GUIDE = "https://opencodex.me/reference/management-api/#check-a-previous-credit-redemption";

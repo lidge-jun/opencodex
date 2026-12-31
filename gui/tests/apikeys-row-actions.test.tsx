@@ -5,7 +5,7 @@ import { act } from "react";
 import type { Root } from "react-dom/client";
 import ApiKeysWorkspace, { type ApiKeysWorkspaceProps } from "../src/components/apikeys-workspace/ApiKeysWorkspace";
 import { LanguageProvider } from "../src/i18n/provider";
-import type { ApiEndpointInfo, RevealKeyResult } from "../src/pages/api-keys-utils";
+import type { ApiEndpointInfo, RevealKeyResult } from "../src/pages/api-key-policy";
 
 // The key table's own row actions: a delete that is visible without hovering
 // and confirms in place, and a key that reveals its full value on click.

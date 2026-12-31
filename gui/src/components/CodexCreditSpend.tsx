@@ -1,5 +1,5 @@
 import { useId } from "react";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import type { CreditSpendSummary } from "../codex-credit-spend";
 import "../styles/codex-credits.css";
 

@@ -9,7 +9,7 @@ import { effectiveModelReasoningEfforts, inheritedModelReasoningEfforts } from "
 import { isConfigWriteRefusal } from "../../config/write-refusal";
 import { hasOwnProvider, isValidProviderName } from "../../config";
 import { isValidModelDiscoveryModelId } from "../../providers/model-discovery-limits";
-import { isPlainRecord } from "./shared";
+import { isPlainRecord } from "./request-input";
 import { readManagementJsonBody, rethrowManagementBodyTooLarge } from "./body";
 import type { CatalogDisposition } from "../../codex/convergence-types";
 import type { OcxConfig, OcxProviderConfig } from "../../types";

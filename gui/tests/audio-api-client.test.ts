@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { AUDIO_FILE_MAX_BYTES, AudioApiError, LIVE_SESSION_UPDATE, audioSocketProtocols, connectLiveAudio, transcribeAudio } from "../src/audio-api-client";
 import { resetApiAuthFetchForTests } from "../src/api";
-import { isAudioApiInfo, type AudioApiInfo } from "../src/pages/api-keys-utils";
+import { isAudioApiInfo, type AudioApiInfo } from "../src/pages/api-key-policy";
 import { audioSocketExample, audioUploadExample } from "../src/audio-api-examples";
 
 const originalFetch = globalThis.fetch;

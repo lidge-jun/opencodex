@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { StatusPill, type StatusPillTone } from "../shared/StatusPill";
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/class-names";
 
 export type HubBadge = { tone: "done" | "todo" | "optional"; label: string };
 

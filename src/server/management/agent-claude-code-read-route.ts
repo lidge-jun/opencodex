@@ -6,7 +6,7 @@ import { jsonResponse } from "../auth-cors";
 import { type ManagementContext } from "./context";
 import { interceptStatus } from "./claude-intercept-routes";
 import { sidecarAnthropicPoolOptions, sidecarOptionsAuth } from "./web-search-sidecar-options";
-import { fetchInitializedModels as fetchAllModels } from "./shared";
+import { fetchInitializedModels as fetchAllModels } from "./model-discovery";
 
 async function buildClaudeCodeReadBase(ctx: ManagementContext, launchOnly: boolean) {
   const { config } = ctx;

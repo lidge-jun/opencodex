@@ -10,12 +10,8 @@ import { join } from "node:path";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { applyRoutedModelPickerPreset, buildCatalogEntries } from "../../src/codex/catalog/build-entries";
 import { SPAWN_PRIORITY_FIELD } from "../../src/codex/catalog/subagent-roster";
-import {
-  buildCatalogEntriesFromObservedState,
-  effectiveSubagentRoster,
-  MAX_SPAWN_AGENT_MODEL_OVERRIDES,
-  orderForModelPicker,
-} from "../../src/codex/catalog/sync";
+import { buildCatalogEntriesFromObservedState, orderForModelPicker } from "../../src/codex/catalog/build-entries";
+import { effectiveSubagentRoster, MAX_SPAWN_AGENT_MODEL_OVERRIDES } from "../../src/codex/catalog/subagent-roster";
 import type { CatalogModel } from "../../src/types";
 
 

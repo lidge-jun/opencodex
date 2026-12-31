@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { primeCodexPoolQuotas } from "../../codex/auth-api";
-import { clearGatherRoutedModelsInflight } from "../../codex/catalog/provider-fetch";
+import { clearGatherRoutedModelsInflight } from "../../codex/catalog/routed-gather";
 import { clearModelCache } from "../../codex/model-cache";
 import { clearThreadAccountMap } from "../../codex/routing";
 import {
@@ -46,7 +46,7 @@ import {
 import { upsertProvider } from "./provider-upsert";
 import { dispatchManagementRoute } from "./route-dispatcher";
 import { shadowInterceptProviderDependency } from "./shadow-call-validation";
-import { isPlainRecord, stripRegistryOnlyStaticHeaders } from "./shared";
+import { isPlainRecord, stripRegistryOnlyStaticHeaders } from "./request-input";
 
 async function replaceProviders({ req, config, deps, convergeCodexCatalog }: ManagementContext): Promise<Response> {
   let rawBody: unknown;

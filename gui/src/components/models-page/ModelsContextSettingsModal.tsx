@@ -1,5 +1,5 @@
 import { useEffect, useRef, type ReactNode } from "react";
-import type { TFn } from "../../i18n/shared";
+import type { TFn } from "../../i18n/translation-context";
 import { Notice, Select } from "../../ui";
 import { formatProviderDisplayName } from "../../provider-icons";
 import { ownRecordValue } from "../../own-record-value";

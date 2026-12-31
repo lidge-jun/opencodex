@@ -1,4 +1,4 @@
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 
 export function ResponsesReasoningReplayControl({ checked, onChange }: {
   checked: boolean; onChange: (checked: boolean) => void;

@@ -5,7 +5,7 @@ import {
 } from "../../routing/history/indexer";
 import { decodeHistoryCursor, InvalidCursorError } from "../../routing/history/cursor";
 import { requestLogEntryFromPersistedUsage } from "../request-log";
-import { publicLogUsage, requestLogDto } from "./shared";
+import { publicLogUsage, requestLogDto } from "./request-log-dto";
 import { historyResponse } from "./history-response";
 import { jsonResponse } from "../auth-cors";
 import type { ManagementContext } from "./context";

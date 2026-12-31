@@ -67,7 +67,7 @@ import {
   codexModelEntitlementStateForAccount,
 } from "../../codex/model-entitlements";
 import { resolveAdmittedCodexModelEntitlements } from "../../codex/model-entitlement-admission";
-import { CatalogGatherBusyError } from "../../codex/catalog/provider-fetch";
+import { CatalogGatherBusyError } from "../../codex/catalog/routed-gather";
 import {
   registerCodexWebSocket,
   tryReserveCodexWebSocket,

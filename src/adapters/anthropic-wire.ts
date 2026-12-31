@@ -967,7 +967,7 @@ export function messagesToAnthropicFormat(
   // Newer Anthropic models reject assistant-tail histories as prefill:
   // "This model does not support assistant message prefill. The conversation must end with a user message."
   // previous_response_id expansion with empty new input, interrupted-turn replay, and web-search sidecar
-  // first iterations can all reach this; Kiro uses the same "(continue)" nudge precedent (src/adapters/kiro.ts:283).
+  // first iterations can all reach this; Kiro uses the same "(continue)" nudge precedent.
   if (messages.length === 0) {
     messages.push({ role: "user", content: "(continue)" });
   } else if ((messages[messages.length - 1] as { role?: string }).role === "assistant") {

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useModelVisibility } from "../use-model-visibility";
 import { clientCatalogRefreshFailures, type ClientCatalogRefreshFailure, type ProviderModelMap } from "../model-visibility";
-import { collectDisabledNamespaced, type ModelRow } from "../pages/models-shared";
+import { collectDisabledNamespaced, type ModelRow } from "../pages/model-options";
 import { rowVisibilityTarget, savedRowVisible } from "../model-visibility-rows";
 
 export interface ProviderModelVisibility {

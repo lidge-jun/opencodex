@@ -1,4 +1,4 @@
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 import { Notice } from "../../ui";
 import type { RaycastInstall } from "./integration-api";
 

@@ -20,7 +20,7 @@ import {
   type SubjectListItemDto,
   type VerdictDto,
   type VerdictQueryFilters,
-} from "./compatibility-matrix-shared";
+} from "./compatibility-matrix-evidence";
 
 const PAGE_LIMIT = 50;
 const MAX_PAGES = 200;

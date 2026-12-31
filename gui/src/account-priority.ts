@@ -1,4 +1,4 @@
-import type { TFn } from "./i18n/shared";
+import type { TFn } from "./i18n/translation-context";
 
 export const ACCOUNT_PRIORITY_PRESETS: readonly number[] = [2, 1, 0, -1, -2] as const;
 

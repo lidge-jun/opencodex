@@ -9,8 +9,8 @@ import { RemoveConfirmDialog, UnsavedLeaveDialog } from "../components/provider-
 import type { AddProviderIntent } from "../components/provider-workspace/ProviderWorkspaceShell";
 import type { AccountLoginRow, AccountLoginStatus } from "../components/provider-catalog/ProviderCatalog";
 import type { CatalogLoginHint } from "../components/provider-catalog/login-hint-visibility";
-import type { ProvidersConfig } from "./providers-shared";
-import { oauthLabel } from "./providers-shared";
+import type { ProvidersConfig } from "./provider-auth";
+import { oauthLabel } from "./provider-auth";
 import type { CodexAccountMutationCompletion } from "../codex-account-mutation";
 import type { OAuthLoginCaptureOwner } from "../components/use-add-provider-oauth";
 

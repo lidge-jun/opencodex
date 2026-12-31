@@ -351,7 +351,7 @@ describe("ocx opencode proxy model catalog", () => {
     delete process.env[ENV_KEY];
     clearModelCache(PROVIDER);
     try {
-      const { fetchAllModels } = await import("../../src/server/management/shared");
+      const { fetchAllModels } = await import("../../src/server/management/model-discovery");
       const cliModels = await fetchAllModels(config);
       const cliIds = cliModels.filter(m => m.provider === PROVIDER).map(m => m.id).sort();
       expect(cliIds).toEqual(["static-fallback"]);

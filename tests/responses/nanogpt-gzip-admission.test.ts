@@ -7,7 +7,8 @@ import { saveConfig } from "../../src/config";
 import { clearKeyCooldowns, forgetApiKeyRotationCursor } from "../../src/providers/key-failover";
 import { handleChatCompletions } from "../../src/server/chat-completions";
 import { handleResponses } from "../../src/server/responses";
-import { providerFetch, sendWithConnectionPolicy } from "../../src/server/responses/fetch-helpers";
+import { providerFetch } from "../../src/server/responses/provider-fetch";
+import { sendWithConnectionPolicy } from "../../src/server/responses/http-send";
 import {
   NANOGPT_AUTO_COMPRESSION_MIN_BYTES, prepareNanoGptRequestBody, setUpstreamRequestCompressionForTests,
 } from "../../src/server/responses/request-compression";

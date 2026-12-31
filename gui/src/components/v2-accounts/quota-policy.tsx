@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { confirmAction } from "../../action-dialogs";
 import { isApiTargetCaptureCurrent, type ApiTargetCapture } from "../../api";
 import type { CodexAccountEntry } from "../../hooks/useCodexAccountPool";
-import { useT, type TKey } from "../../i18n/shared";
+import { useT, type TKey } from "../../i18n/translation-context";
 import { displayAccountId } from "../../lib/privacy";
 import { Switch } from "../../ui";
 import { QuotaConflict, quotaRequest, record } from "./quota-request";
