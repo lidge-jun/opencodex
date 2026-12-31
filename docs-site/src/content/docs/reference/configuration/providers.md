@@ -71,52 +71,27 @@ Per 1M tokens: $1.00 input, $0.05 cached input, $1.25 cache write (30 minutes), 
 
 ## Context windows on custom providers
 
-If your gateway lists models by `slug` and reports total context in `context_window`, set this
-block on the custom provider in `config.json`.
+If your gateway lists models by `slug` and reports total context in `context_window`, add this block to the custom provider in `config.json`.
 
 ```json
 { "modelDiscovery": { "profile": "codex-catalog" } }
 ```
 
-OpenCodex adds a fixed `client_version` to the usual models request. This works with custom
-`openai-chat`, `openai-responses` and `anthropic` HTTP providers using key or local access.
-Presets keep their own discovery rules. Omit `profile` for standard discovery.
+OpenCodex adds a fixed `client_version` to the usual models request for custom `openai-chat`, `openai-responses` and `anthropic` HTTP providers using key or local access. Presets keep their own rules. Omit `profile` for standard discovery.
 
-Each entry in `models` needs an exact, nonblank `slug`. Set `skipInvalidRows: true` in the same
-block to skip malformed IDs. Only a positive safe integer `context_window` supplies a window.
-For example, a reported 500,000 tokens gives a default compaction limit of 450,000 before other
-limits apply. A smaller manual limit still wins. Instructions and visibility fields are ignored.
-`GET /api/models` shows the source in `capabilitySources.contextWindow`. Without a usable
-window or another source, it reports `unknown` and Codex uses the 128k fallback.
+Each entry in `models` needs an exact, nonblank `slug`. Set `skipInvalidRows: true` in the same block to skip malformed IDs. Only a positive safe integer `context_window` supplies a window. A reported 500,000 tokens gives a default compaction limit of 450,000 before other limits apply. Remote instructions and visibility fields are ignored.
 
-When a custom provider omits a model's context window, OpenCodex can infer it from the bundled
-model metadata. This is off by default: set `inferContextWindow: true` on the provider to turn it
-on. Without it, a model with no window uses the enabled Context cap as its window, then the 128k
-compatibility fallback. With it, the order is: discovered/configured limits (the smaller wins),
-Azure metadata, model-ID metadata, enabled Context cap as the window, then 128k. An enabled
-Context cap still limits the result. Built-in providers keep their existing behavior and ignore the flag.
-
-`GET /api/providers` includes `inferContextWindow` only when configured, preserving both `true` and
-`false`. To change it, `PATCH /api/providers?name=<provider>` accepts `true`, `false`, or `null` to
-clear the setting and restore the default-off behavior; other types return `400`. Omitting it keeps
-the current setting. A same-name `POST /api/providers` also keeps an omitted setting, including
-`false` and any change committed while the save was validating. A submitted boolean wins, including
-`false`, even if the stored value is `true`.
+`GET /api/models` shows the source in `capabilitySources.contextWindow`. The smaller of the reported and configured limits wins. When both are missing, OpenCodex checks Azure metadata, then bundled model metadata if you enable `inferContextWindow`, then the enabled **Context cap**. Without any of these, the source is `unknown` and Codex uses 128k. An enabled cap always limits the result.
 
 ```json
 { "providers": { "my-relay": { "adapter": "anthropic", "baseUrl": "https://relay.example/v1", "inferContextWindow": true } } }
 ```
 
-Original-vendor API tables take precedence over aggregator tables. Exact IDs are preferred;
-case and dot/hyphen variants are accepted only when unambiguous. Unknown IDs, floating `~` aliases
-and conflicting matches are not guessed. OpenAI API windows do not describe Codex subscription
-limits. An inferred window affects Codex's compaction budget and other connected clients' catalogs,
-including Claude long-context selection, but is recorded separately from asserted routing capacity.
+Inference is off by default. Built-in providers ignore the flag. `GET /api/providers` includes `inferContextWindow` only when configured. `PATCH /api/providers?name=<provider>` accepts `true`, `false`, or `null` to clear it. Other types return `400`. Omission on PATCH or same-name POST keeps the current setting, including `false` and changes committed during validation. A submitted boolean wins.
 
-A matching model ID does **not** verify your relay's actual capacity. If it serves less than the
-vendor window, set `modelContextWindows` or the provider's **Context cap** before using long sessions.
-OpenCodex does not enable a cap automatically or probe the model. Successful smaller requests do not
-prove the full inferred window works. Existing configured windows remain in control.
+Inference prefers original-vendor API tables over aggregators and exact IDs over unambiguous case or dot/hyphen variants. It skips unknown IDs, floating `~` aliases and conflicting matches. OpenAI API windows do not describe Codex subscription limits. Estimates affect compaction and connected client catalogs, including Claude long-context selection. They remain separate from asserted routing capacity.
+
+A matching ID or a successful small request cannot verify the relay's capacity. OpenCodex does not probe the model or enable a cap automatically. If your relay serves less than the vendor window, set `modelContextWindows` or the provider's **Context cap** before using long sessions.
 
 ## Initial model selection
 

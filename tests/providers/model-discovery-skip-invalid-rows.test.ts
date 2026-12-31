@@ -4,8 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as configStore from "../../src/config";
 import { flushConfigDirHardeningForTests } from "../../src/config/paths";
-import { buildCatalogEntries, gatherRoutedModels } from "../../src/codex/catalog";
-import { filterCatalogVisibleModels } from "../../src/codex/catalog/model-visibility";
+import { buildCatalogEntries, filterCatalogVisibleModels, gatherRoutedModels } from "../../src/codex/catalog";
 import { clearModelCache, getProviderDiscoveryStatus } from "../../src/codex/model-cache";
 import { extractProviderModelItems, resolveProviderModelDiscovery } from "../../src/providers/model-discovery";
 import { CODEX_ROSTER_DISCOVERY_CLIENT_VERSION } from "../../src/providers/model-discovery-limits";
@@ -350,6 +349,9 @@ describe("initial model selection for a newly registered provider (#7910)", () =
       for (const id of ["reported", "manual", "unknown"]) {
         expect(catalog.rows.find(row => row.id === id)).toMatchObject({ capabilitySources: { contextWindow: id } });
       }
+      const providers = new URL("http://localhost/api/providers");
+      const saved = await handleManagementAPI(new ManagementRequest(providers, {}), providers, catalog.config, {});
+      expect(await saved?.json()).toContainEqual(expect.objectContaining({ name: "gateway", modelDiscovery }));
       const probe = new URL("http://localhost/api/providers/test?name=gateway");
       const result = await handleManagementAPI(new ManagementRequest(probe, { method: "POST" }), probe, catalog.config, {});
       expect(await result?.json()).toMatchObject({ ok: true, models: 3 });
