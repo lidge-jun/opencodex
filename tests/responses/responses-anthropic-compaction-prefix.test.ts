@@ -639,15 +639,17 @@ describe("Anthropic compaction through Responses delivery", () => {
       expect(await compact.json()).toMatchObject({ error: { code: "upstream_server_error", message: expect.stringContaining("without tool calls") } });
 
       const frames = [{ delta: message }, { delta: {}, finish_reason }];
-      globalThis.fetch = (async () => new Response(
-        frames.map(choice => `data: ${JSON.stringify({ choices: [choice] })}\n\n`).join("") + "data: [DONE]\n\n",
-        { headers: { "content-type": "text/event-stream" } },
-      )) as typeof fetch;
-      const text = await (await send(body(true), config("openai-chat"))).text();
-      expect(text).toContain('"type":"response.failed"');
-      expect(text).toContain("compaction_invalid_summary");
-      expect(text).not.toContain('"type":"compaction"');
-      expect(text).not.toContain('"type":"function_call"');
+      for (const trailing of ["data: [DONE]\n\n", 'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n']) {
+        globalThis.fetch = (async () => new Response(
+          frames.map(choice => `data: ${JSON.stringify({ choices: [choice] })}\n\n`).join("") + trailing,
+          { headers: { "content-type": "text/event-stream" } },
+        )) as typeof fetch;
+        const text = await (await send(body(true), config("openai-chat"))).text();
+        expect(text).toContain('"type":"response.failed"');
+        expect(text).toContain("compaction_invalid_summary");
+        expect(text).not.toContain('"type":"compaction"');
+        expect(text).not.toContain('"type":"function_call"');
+      }
     }
   });
 });

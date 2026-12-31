@@ -3,10 +3,14 @@ import { TranslatorBudgetExceededError, type TranslatorBudget } from "../../lib/
 import type { AdapterEvent, OcxProviderConfig, OcxUsage } from "../../types";
 import { createInlineThinkContentSplitter } from "../inline-think-tags";
 
-export function stopReasonFor(finishReason: unknown, summary: boolean, legacyCall: boolean) {
+export function chatToolAttempt(finishReason: unknown, message?: Record<string, unknown>): boolean {
+  return message?.function_call != null || finishReason === "tool_calls" || finishReason === "function_call";
+}
+
+export function stopReasonFor(finishReason: unknown, summary: boolean, attemptedTool: boolean) {
   if (finishReason === "length") return "max_tokens";
   if (finishReason === "content_filter") return "content_filter";
-  if (summary && (legacyCall || finishReason === "tool_calls" || finishReason === "function_call")) return "tool_use";
+  if (summary && attemptedTool) return "tool_use";
   return undefined;
 }
 

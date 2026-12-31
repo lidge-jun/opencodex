@@ -37,7 +37,7 @@ import {
   invalidToolCallsEvent,
   reasoningDetailSegmentsFrom,
   reasoningTextFrom,
-  stopReasonFor,
+  chatToolAttempt, stopReasonFor,
   unnamedToolCallEvent,
   usageFromOpenAIChat,
 } from "./openai-chat/response-events";
@@ -342,7 +342,7 @@ export function createOpenAIChatAdapter(provider: OcxProviderConfig): ProviderAd
       };
       let pendingUsage: OcxUsage | undefined;
       let finishReason: string | undefined;
-      let sawUserFacingOutput = false, sawLegacyCall = false;
+      let sawUserFacingOutput = false, sawSummaryCall = false;
       // MiniMax-style structured reasoning: each stream chunk repeats a detail's full text-so-far, so
       // deltas are derived by prefix-diffing per segment key.
       const reasoningDetailTracker = createReasoningDetailSnapshotTracker(budget);
@@ -373,7 +373,7 @@ export function createOpenAIChatAdapter(provider: OcxProviderConfig): ProviderAd
         if (payload === "[DONE]") {
           yield* emitContent(inlineThink.flush());
           if ((yield* flushToolCalls()) === "terminate") return "terminate";
-          const stopReason = stopReasonFor(finishReason, request.summary, sawLegacyCall);
+          const stopReason = stopReasonFor(finishReason, request.summary, sawSummaryCall);
           yield { type: "done", usage: pendingUsage, ...(stopReason ? { stopReason } : {}) };
           return "terminate";
         }
@@ -413,8 +413,8 @@ export function createOpenAIChatAdapter(provider: OcxProviderConfig): ProviderAd
           return yield* terminateWithError(event);
         }
         const delta = choice.delta;
+        if (request.summary && chatToolAttempt(choice.finish_reason, delta)) sawSummaryCall = true;
         if (delta) {
-          if (request.summary && delta.function_call != null) sawLegacyCall = true;
           const detailSegments = reasoningDetailsOptIn ? reasoningDetailSegmentsFrom(delta) : [];
           if (detailSegments.length > 0) {
             for (const segment of detailSegments) {
@@ -626,7 +626,7 @@ export function createOpenAIChatAdapter(provider: OcxProviderConfig): ProviderAd
           return;
         }
         if ((yield* flushToolCalls(sawFinish)) === "terminate") return; // A cut stream never synthesizes a bare call.
-        const stopReason = stopReasonFor(finishReason, request.summary, sawLegacyCall);
+        const stopReason = stopReasonFor(finishReason, request.summary, sawSummaryCall);
         yield { type: "done", usage: pendingUsage, ...(stopReason ? { stopReason } : {}) };
       } catch (error) {
         closeToolCalls();
@@ -762,7 +762,7 @@ export function createOpenAIChatAdapter(provider: OcxProviderConfig): ProviderAd
         const references = reconcileStructuredToolCalls(structuredCalls, answerText, /(?:^|[/-])mimo-v2(?:\.|$)/i.test(request.modelId ?? ""));
         structuredCalls.forEach((call, index) => { call.delta.arguments = references[index]!.argumentsText; });
         reconcileStandaloneBareToolCallEvents(events, contentStart, contentEnd, references, budget, request.modelId, freeformTools, name => toolNames.restore(name));
-        const stopReason = stopReasonFor(choice.finish_reason, request.summary, msg.function_call != null);
+        const stopReason = stopReasonFor(choice.finish_reason, request.summary, chatToolAttempt(choice.finish_reason, msg));
         events.push({
           type: "done",
           usage,
