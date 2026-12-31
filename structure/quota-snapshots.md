@@ -100,8 +100,9 @@ It inspects at most 1,024 directory entries. A matching name, an incomplete scan
 a failed read-open probe on a disposable empty file selects ordinary writes before
 staging any history. The probe and the data-bearing inode are separate. A matching
 name never authorizes reading or removing the file. A busy directory or a concurrent
-writer can therefore temporarily prevent cloning. A failed preflight or native clone
-backs off for one minute on the same target. No retry timer runs.
+writer can therefore temporarily prevent cloning. After a failed preflight or native clone,
+the writer defers cloning for up to one minute on that target. Resetting the writer,
+saving an ineligible snapshot or failing the full write clears the delay. No retry timer runs.
 All full-write fallbacks use the ordinary sequence suffix, including during cooldown.
 This preserves the filename budget even when a symlink resolves to a long basename.
 
