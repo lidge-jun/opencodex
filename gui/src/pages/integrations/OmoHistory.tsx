@@ -294,6 +294,9 @@ function PointDialog({ apiBase, point, at, route, later, describe, onClose, onFi
     } catch {
       return warn(t("integrations.lazycodexRoles.history.failed"));
     }
+    window.dispatchEvent(new window.CustomEvent(`lazycodex-roles-restored:${apiBase}`, {
+      detail: preview.roles.roles.filter(row => row.status === "change").map(row => row.role),
+    }));
     onFinish(null);
   };
 

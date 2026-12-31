@@ -439,21 +439,39 @@ test("Apply all keeps each role's omo.jsonc warning until its mirror succeeds", 
     sizingModel: "sizer",
     proposals: roles.map(row => ({ ...row, status: "proposed", proposedModel: "new", proposedEffort: "low" })),
   });
-  const outcomes = ["invalid", "write_failed", "skipped_comments", "written", "written"];
+  const outcomes = ["invalid", "write_failed", "skipped_comments", "written", "written", "invalid", "invalid", "written"];
+  const before = { model: "old", effort: "high" };
+  const change = { role: "alpha", path: "alpha.toml", before, after: { model: "new", effort: "low" } };
+  const historyFetch = globalThis.fetch;
+  globalThis.fetch = (async (input, init) => {
+    const url = String(input);
+    if (url.endsWith("/history")) return json({ points: [{ batch: "one", at: "2026-01-01", changes: [change] }] });
+    if (url.endsWith("/history/restore/preview")) return json({
+      batch: "one", fingerprint: "preview", canApply: true, omoJsonc: { status: "change" },
+      roles: [{ ...change, current: change.after, target: before, status: "change" },
+        { role: "delta", path: "delta.toml", current: change.after, target: change.after, status: "unchanged" }],
+    });
+    if (url.endsWith("/history/restore")) {
+      Object.assign(roles[0]!, before);
+      return json({ ok: true, restores: "one" });
+    }
+    return historyFetch(input, init);
+  }) as typeof fetch;
   putResponse = request => {
     const row = roles.find(r => request.url.endsWith("/" + r.role))!;
     const status = outcomes.shift();
-    row.model = "new";
-    row.effort = "low";
+    Object.assign(row, request.body);
     if (status === "written") row.omoJsoncModel = "new";
     return json({ batch: "batch-one", omoJsonc: { status } });
   };
+  const { default: History } = await import("../src/pages/integrations/OmoHistory");
   const [{ createRoot }, { LanguageProvider }, { default: RoleModels }] = await Promise.all([
     import("react-dom/client"), import("../src/i18n/provider"), import("../src/pages/integrations/LazyCodexRoleModels"),
   ]);
   await act(async () => {
     root = createRoot(container);
-    root.render(<LanguageProvider><RoleModels apiBase={apiBase} active /></LanguageProvider>);
+    root.render(<LanguageProvider><RoleModels apiBase={apiBase} active />
+      <History apiBase={apiBase} active rows={[]} loading={false} failed={false} refresh={() => {}} onDelete={() => {}} /></LanguageProvider>);
   });
   await act(async () => { buttonByText("Auto-assign")!.click(); });
   await act(async () => { buttonByText("Apply all")!.click(); });
@@ -462,9 +480,28 @@ test("Apply all keeps each role's omo.jsonc warning until its mirror succeeds", 
   expect(writes()[3]!.body).toEqual({ model: "new", effort: "low", batch: "batch-one" });
   expect(container.textContent).toContain("[codex].agents.alpha");
   expect(container.textContent).toContain("beta now runs on new · low, but omo.jsonc could not be written.");
-  await act(async () => { buttonByText("Retry omo.jsonc")!.click(); });
+  await act(async () => { buttons().find(button => button.textContent === "Retry omo.jsonc" && button.closest("tr")?.textContent?.includes("beta"))!.click(); });
   expect(writes().at(-1)!.url).toBe(apiBase + "/api/codex-agent-roles/beta");
   expect(container.textContent).toContain("delta now runs on new · low, but omo.jsonc could not be written.");
   expect(container.textContent).not.toContain("beta now runs on new · low, but omo.jsonc could not be written.");
   expect(container.textContent).toContain("[codex].agents.alpha");
+  const alpha = () => container.querySelector("tbody tr")!;
+  async function pick(index: number, label: string) {
+    await act(async () => alpha().querySelectorAll<HTMLButtonElement>('[role="combobox"]')[index]!.click());
+    const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(item => item.textContent?.trim() === label);
+    await act(async () => option!.click());
+    await act(async () => alpha().querySelector<HTMLButtonElement>("button.btn-primary")!.click());
+  }
+  await pick(1, "Inherit effort");
+  await pick(0, "gpt-5.6-sol");
+  expect(writes().at(-1)!.body).toEqual({ model: "gpt-5.6-sol", effort: null });
+  expect(container.textContent).toContain("[codex].agents.alpha");
+  await act(async () => buttonByText("Restore this point…")!.click());
+  await act(async () => buttonByText("Restore")!.click());
+  expect(container.textContent).not.toContain("[codex].agents.alpha");
+  expect(alpha().textContent).toContain("old · high");
+  expect(alpha().textContent).not.toContain("Retry omo.jsonc");
+  expect(container.textContent).toContain("delta now runs on new · low");
+  await pick(0, "gpt-5.6-sol");
+  expect(writes().at(-1)!.body).toEqual({ model: "gpt-5.6-sol" });
 });

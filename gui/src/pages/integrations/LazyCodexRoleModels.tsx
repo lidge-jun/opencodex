@@ -34,7 +34,8 @@ function mirrorNotice(status: string | undefined): TKey | undefined {
   return "integrations.lazycodexRoles.omoFailed";
 }
 
-function recordRoleResult(previous: RoleResult[], next: RoleResult): RoleResult[] {
+function recordRoleResult(previous: RoleResult[], next: RoleResult | Set<string>): RoleResult[] {
+  if (next instanceof Set) return previous.filter(item => !next.has(item.role));
   return [...previous.filter(item => item.role !== next.role && item.tone !== "ok"), next];
 }
 
@@ -76,6 +77,21 @@ export default function LazyCodexRoleModels({ apiBase, active }: { apiBase: stri
   }, [apiBase, t]);
 
   const resourceKey = `lazycodex-role-models:${apiBase}`;
+  useLayoutEffect(() => {
+    const eventName = `lazycodex-roles-restored:${apiBase}`;
+    const restored = (event: Event) => {
+      const roles = new Set((event as CustomEvent<string[]>).detail);
+      const retain = <T,>(values: Record<string, T>) =>
+        Object.fromEntries(Object.entries(values).filter(([role]) => !roles.has(role)));
+      reportResult(roles);
+      setDrafts(retain);
+      setEffortDrafts(retain);
+      setMirrorRetries(retain);
+      setPendingReconcile(retain);
+    };
+    window.addEventListener(eventName, restored);
+    return () => window.removeEventListener(eventName, restored);
+  }, [apiBase]);
   const resource = useDataSurface<RoleModels>(resourceKey, [apiBase], load, {
     isEmpty: data => data.roles.length === 0,
     enabled: active,
@@ -151,7 +167,7 @@ export default function LazyCodexRoleModels({ apiBase, active }: { apiBase: stri
       reportResult(notice
         ? { role, tone: "warn", text: t(notice, { role, model: picked }) }
         : { role, tone: "ok", text: t("integrations.lazycodexRoles.saved", { role, model: picked }) });
-      const mirrorFailed = omoStatus === "write_failed";
+      const mirrorFailed = omoStatus === "write_failed" || omoStatus === "invalid";
       const keepOnFailure = <T,>(current: Record<string, T>, value: T): Record<string, T> => {
         const { [role]: _previous, ...rest } = current;
         return mirrorFailed ? { ...rest, [role]: value } : rest;
