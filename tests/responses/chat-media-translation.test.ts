@@ -153,6 +153,12 @@ test("real HTTP translation carries audio and refuses media the Chat wire cannot
   const upstream = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(request) {
     sends++;
     received = await request.json() as Record<string, unknown>;
+    if (request.url.includes("enerateContent")) {
+      const answer = { candidates: [{ content: { role: "model", parts: [{ text: "ok" }] }, finishReason: "STOP" }] };
+      return request.url.endsWith("alt=sse")
+        ? new Response(`data: ${JSON.stringify(answer)}\n\n`, { headers: { "Content-Type": "text/event-stream" } })
+        : Response.json(answer);
+    }
     return Response.json({
       id: "chat_fixture", object: "chat.completion", model: "model",
       choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }],
@@ -163,14 +169,17 @@ test("real HTTP translation carries audio and refuses media the Chat wire cannot
   try {
     saveConfig({
       port: 0, defaultProvider: "gateway",
-      providers: { gateway: { ...provider, baseUrl: `${upstream.url.toString().replace(/\/$/, "")}/v1`, allowPrivateNetwork: true } },
+      providers: {
+        gateway: { ...provider, baseUrl: `${upstream.url.toString().replace(/\/$/, "")}/v1`, allowPrivateNetwork: true },
+        gemini: { ...provider, adapter: "google", baseUrl: upstream.url.origin, allowPrivateNetwork: true },
+      },
     } as OcxConfig);
     server = startServer(0);
-    const post = (part: unknown) => fetch(new URL("/v1/responses", server!.url), {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ model: "gateway/model", stream: false, input: [{ type: "message", role: "user", content: [part] }] }),
-      signal: AbortSignal.timeout(10000),
+    const send = (path: string, body: unknown) => fetch(new URL(path, server!.url), {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(10000),
     });
+    const post = (part: unknown, model = "gateway/model") =>
+      send("/v1/responses", { model, stream: false, input: [{ type: "message", role: "user", content: [part] }] });
 
     const audio = await post({ type: "input_audio", audio_url: "data:audio/wav;base64,YWJj" });
     expect(audio.status).toBe(200);
@@ -192,6 +201,18 @@ test("real HTTP translation carries audio and refuses media the Chat wire cannot
       expect(body.error.message).not.toContain("AAAA");
     }
     expect(sends).toBe(1);
+
+    const chatAudio = { type: "input_audio", input_audio: { data: "YWJj", format: "wav" } };
+    for (const request of [
+      () => post({ type: "input_audio", audio_url: "data:audio/wav;base64,YWJj" }, "gemini/model"),
+      () => send("/v1/chat/completions", { model: "gemini/model", messages: [{ role: "user", content: [chatAudio] }] }),
+    ]) {
+      const response = await request();
+      expect(response.status).toBe(200);
+      expect(JSON.stringify(await response.json())).toContain("ok");
+      expect(received?.contents).toEqual([{ role: "user", parts: [{ inline_data: { mime_type: "audio/wav", data: "YWJj" } }] }]);
+    }
+    expect(sends).toBe(3);
   } finally {
     await server?.stop(true);
     await upstream.stop(true);
