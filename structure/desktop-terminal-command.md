@@ -23,7 +23,8 @@ On macOS and Linux every private path must be user-owned without extended ACLs, 
 On Windows `desktop/src-tauri/src/cli_command_windows/private_acl.rs` accepts the user or Administrators as owner
 (an elevated launch creates files owned by Administrators) and entries for the user, SYSTEM and Administrators.
 The root must have a protected DACL. It may also hold read-only entries of other accounts, such as the one the
-Codex sandbox adds to profile folders, because everything Desktop creates in it gets a protected DACL of its own.
+Codex sandbox adds to profile folders, because everything Desktop creates in it gets a protected DACL of its own
+and a new data file is opened without sharing until then.
 Any other owner, write access or deny entry refuses with `private-acl-unsafe`, the account and the `icacls`
 command that clears it.
 Atomic replacement flushes and closes its write handle before publishing the new file by rename,

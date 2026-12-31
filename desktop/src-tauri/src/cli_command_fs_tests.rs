@@ -275,6 +275,17 @@ fn failed_open_after_lock_acquisition_releases_lock() {
 
 #[cfg(windows)]
 #[test]
+fn new_file_admits_no_other_handle_until_its_writer_closes() {
+    let t = Temp::new();
+    let path = t.0.join("record");
+    let writer = new_file(&path, 0o600).unwrap();
+    assert!(fs::File::open(&path).is_err());
+    drop(writer);
+    fs::File::open(&path).unwrap();
+}
+
+#[cfg(windows)]
+#[test]
 fn lock_guard_windows_explicit_release_allows_second_handle_to_relock() {
     let t = Temp::new();
     let s = t.store();
