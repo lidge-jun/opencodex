@@ -127,3 +127,22 @@ test("Claude inherits an Anthropic backend and can set only its pool without mat
   expect(claudeCodeSaveBody(current, []).webSearchSidecar)
     .toEqual({ backend: null, model: "", anthropicInstance: "anthropic2" });
 });
+
+test("Auto inheriting Context.dev can clear a retained model and preserve activation", async () => {
+  const initial: ClaudeCodeState = { ...claude, globalWebSearchBackend: "context-dev",
+    webSearchSidecar: { enabled: false, backend: "openai", model: "gpt-5" },
+  };
+  let current = initial;
+  function Harness() {
+    const [state, setState] = useState(initial);
+    useLayoutEffect(() => { current = state; }, [state]);
+    return <ClaudeCodeSettingsCard state={state} availableModels={[]} autoCompactOptions={[]} onStateChange={setState} />;
+  }
+  await mount(<Harness />);
+  await pick(host.querySelector<HTMLButtonElement>(`button[aria-label="${en["dash.sidecarBackend"]}"]`)!, en["dash.backendAuto"]);
+  expect(host.querySelector('input[list="claude-sidecar-models-webSearchSidecar"]')).toBeNull();
+  const clear = () => [...host.querySelectorAll("button")].find(button => button.textContent === en["advisor.modelClear"]);
+  await act(async () => { clear()!.click(); });
+  expect(claudeCodeSaveBody(current, []).webSearchSidecar).toEqual({ backend: null, model: "", enabled: false });
+  expect(clear()).toBeUndefined();
+});

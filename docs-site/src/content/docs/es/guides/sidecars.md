@@ -35,7 +35,7 @@ Configura `CONTEXT_DEV_API_KEY` en el entorno del proceso del proxy y reinícial
 
 Si Anthropic tiene un grupo de cuentas fijado, selecciona **Context.dev** en el panel, en la configuración global de búsqueda web o en la de Claude Code, y guarda el cambio. El panel elimina la selección del grupo en la misma actualización.
 
-Cuando el proxy valida la clave de OpenCodex, su lista de proveedores permitidos debe incluir `context-dev` y el proveedor del modelo enrutado. En ese caso, las claves con una lista de modelos permitidos no pueden usar Context.dev porque la búsqueda no tiene modelo.
+Cuando el proxy valida una clave de OpenCodex, si la clave tiene una lista de proveedores permitidos, esa lista debe incluir `context-dev` y el proveedor del modelo enrutado. Si la clave tiene una lista de modelos permitidos, no puede usar Context.dev porque la búsqueda no tiene modelo.
 
 Durante un turno, el proxy envía la consulta del modelo a `https://api.context.dev/v1/search` y solicita cinco resultados del índice web. La consulta puede incluir información de la conversación. Context.dev cobra los créditos a la cuenta del operador. Estos cargos quedan fuera de la contabilidad de gastos por clave de OpenCodex. Las condiciones y la política de privacidad permiten conservar consultas y resultados y utilizarlos para mejorar modelos. Esta integración solo admite búsquedas autenticadas durante turnos HTTP y RunTurn. La ruta independiente `/v1/alpha/search` y los puentes de proveedores no envían consultas a Context.dev. [Guía y políticas del servicio](/guides/sidecars/#contextdev-web-search)
 

@@ -207,6 +207,11 @@ export function ClaudeCodeSettingsCard({
                 }}
                 label={t("dash.sidecarBackend")} portal
               />
+              {backend === "context-dev" && !override?.backend && override?.model && (
+                <button type="button" className="btn" onClick={() => onStateChange({
+                  ...state, [key]: { ...override, model: "" },
+                })}>{t("advisor.modelClear")}</button>
+              )}
               {backend !== "context-dev" && <input
                 className="input mono"
                 value={override?.model ?? ""}
