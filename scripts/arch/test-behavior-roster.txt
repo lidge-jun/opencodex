@@ -54782,7 +54782,7 @@
 1	post-rename failure carries publication through the atomic writer
 1	rollback restores descriptors, absent fields, nested aliases, and pending deletion intent
 1	rollback restores provider insertion order after persistence deletes and re-adds a key
-7	save failure restores the provider and routing for %j
+8	save failure restores the provider and routing for %j
 2	standalone PATCH %j rolls back before side effects and retries
 # provider POST durable atomicity
 1	a failed save of a new provider removes the unpublished row and restores discovery lists
