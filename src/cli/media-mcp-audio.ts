@@ -2,9 +2,9 @@ import { isAbsolute } from "node:path";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { signalWithTimeout } from "../lib/abort";
-import { AUDIO_SIGNATURE_BYTES, geminiAudioType } from "../lib/audio-format";
-import { selfFetchAdmissionToken } from "../lib/local-destinations";
+import { geminiAudioType } from "../lib/audio-format";
 import { GEMINI_TRANSCRIPTION_MODEL, LIST_FIELD_MODELS } from "../lib/transcription-models";
+import { apiKeyStatus } from "../server/api-key-budgets/policy";
 import { readAudioFile } from "./access-audio-input";
 import { readBoundedDataJson, redactSelectedKey, type DataClientDeps } from "./access-data-client";
 import { failed, mediaProxyConfig, mediaProxyTarget } from "./media-mcp-target";
@@ -43,15 +43,16 @@ export function registerTranscribeTool(server: McpServer, models: string[], deps
     let failure = "The audio file could not be read. Nothing was sent.";
     try {
       const file = await readAudioFile(input.path, signal);
-      // The path comes from a model: nothing that is not audio may leave this machine through it.
-      if (!geminiAudioType(new Uint8Array(await file.slice(0, AUDIO_SIGNATURE_BYTES).arrayBuffer()))) {
+      // The path comes from a model: a photo, document or other file must not leave this machine through it.
+      if (!await geminiAudioType(file)) {
         return failed("The file is not a supported audio format. Nothing was sent.");
       }
       failure = "This OpenCodex home has no running local proxy. Nothing was sent.";
       const config = mediaProxyConfig();
       if (typeof config === "string") return failed(config);
-      // The transcription route asks for a key even on loopback, so its usage stays attributable.
-      const key = selfFetchAdmissionToken(config, { requiresAdmissionToken: false });
+      // The transcription route asks for a key even on loopback, so its usage stays attributable. A token
+      // in this process's environment may not be the one the proxy was started with, so it is not used.
+      const key = config.apiKeys?.find(entry => entry.key.trim() && apiKeyStatus(entry) === "active")?.key.trim();
       if (!key) return failed("Transcription needs an active OpenCodex API key. Ask the user to run: ocx access key create");
       const target = await mediaProxyTarget(config, deps, signal);
       if (typeof target === "string") return failed(target);

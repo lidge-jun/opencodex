@@ -232,7 +232,9 @@ not route a model through the router: `/v1/images/generations`, `/v1/images/edit
 `/v1/audio/transcriptions` and `/v1/audio/transcriptions/stream`, `/v1/live`,
 `/v1/realtime/calls`, the standalone realtime WebSocket routes, and the non-account-qualified
 branch of `/v1/alpha/search`. Their dispatch remains with the endpoint owners in
-`src/server/index/serve-options.ts`.
+`src/server/index/serve-options.ts`. One model is an exception: `gemini-transcribe-1` on
+`/v1/audio/transcriptions` uses a Google provider's key, so `src/server/audio-gemini.ts` applies that
+provider's route and refuses the request when the route is unusable.
 
 ## Provider diagnostic outbound safety
 

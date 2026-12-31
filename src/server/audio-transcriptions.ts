@@ -182,7 +182,7 @@ async function transcribeAdmitted(
     const request = gemini ? await geminiTranscriptionRequest(relay, input) : await openAiTranscriptionRequest(req, relay, input);
     if (request instanceof Response) return request;
     const { url, headers, body: requestBody } = request;
-    const upstream = await fetch(url, { method: "POST", headers, body: requestBody, signal: signal.signal, redirect: "manual" });
+    const upstream = await (relay.send ?? fetch)(url, { method: "POST", headers, body: requestBody, signal: signal.signal, redirect: "manual" });
     outcome = upstream.status;
     noteArrivedRejection(relay.authContext, upstream.status);
     const detach = cancelBodyOnAbort(upstream.body, signal.signal);

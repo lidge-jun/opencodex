@@ -29,6 +29,7 @@ const previousToken = process.env.OPENCODEX_API_AUTH_TOKEN;
 let home = "";
 let codex: IsolatedCodexHome;
 let captured: Request[];
+let routes: unknown[];
 let respond: (req: Request) => Response | Promise<Response>;
 let server: ReturnType<typeof startServer> | undefined;
 
@@ -79,6 +80,7 @@ beforeEach(() => {
   resetMainCodexAccountIdentityTrackingForTests();
   resetLifecycleDrainStateForTests();
   captured = [];
+  routes = [];
   respond = () => Response.json({ text: "synthetic transcript" });
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = new Request(input, init);
@@ -89,6 +91,7 @@ beforeEach(() => {
     }
     if (new URL(req.url).hostname === "generativelanguage.googleapis.com") {
       captured.push(req);
+      routes.push((init as { proxy?: unknown } | undefined)?.proxy);
       return respond(req);
     }
     throw new Error("Unexpected non-fixture outbound request");
@@ -558,24 +561,28 @@ describe("gpt-transcribe fields and upload naming", () => {
 
 describe("gemini-transcribe-1", () => {
   const WAV = new Uint8Array(Buffer.from("RIFF\0\0\0\0WAVEfmt ", "latin1"));
-  const ask = (extra: Array<[string, string]> = [], content = WAV) => {
+  const upload = (extra: Array<[string, string]> = [], content = WAV) => {
     const data = new FormData();
     data.append("file", new File([content], "sample"));
     data.append("model", "gemini-transcribe-1");
     for (const [name, value] of extra) data.append(name, value);
-    return request(data);
+    return data;
   };
+  const ask = (...input: Parameters<typeof upload>) => request(upload(...input));
+  /** The route without a server restart, for cases that differ only in their configuration. */
+  const askWith = (cfg: OcxConfig) => handleAudioTranscriptions(new Request("http://localhost/v1/audio/transcriptions", { method: "POST", body: upload() }),
+    cfg, { model: "unknown", provider: "unknown" }, { kind: "configured", keyId: "audio-client", source: "bearer" });
   const answer = (parts: unknown[], finishReason = "STOP") =>
     Response.json({ candidates: [{ content: { role: "model", parts }, finishReason }], usageMetadata: { totalTokenCount: 9 } });
-  function saveGemini(extra: Partial<OcxConfig["providers"][string]> = {}, key: Partial<NonNullable<OcxConfig["apiKeys"]>[number]> = {}): void {
+  function geminiConfig(extra: Partial<OcxConfig["providers"][string]> = {}, key: Partial<NonNullable<OcxConfig["apiKeys"]>[number]> = {}): OcxConfig {
     const cfg = config();
     cfg.providers.google = { adapter: "google", baseUrl: "https://generativelanguage.googleapis.com", apiKey: "fixture-gemini-key", authMode: "key", ...extra };
     Object.assign(cfg.apiKeys![0]!, key);
-    saveConfig(cfg);
+    return cfg;
   }
 
   test("sends inline audio with its options to the Gemini API key and returns the joined transcript", async () => {
-    saveGemini();
+    saveConfig(geminiConfig());
     respond = () => answer([
       { audioTranscription: { text: "annyeong", languageCode: "ko" } }, { audioTranscription: { text: " hello ", languageCode: "en" } },
       { audioTranscription: { text: "again", languageCode: "en" } },
@@ -593,11 +600,28 @@ describe("gemini-transcribe-1", () => {
     });
 
     respond = () => answer([{ text: "plain " }, { text: "text" }]);
-    const text = await ask([["language", "ko"], ["response_format", "text"]], new Uint8Array([0xff, 0xf1, 0x50, 0x80]));
-    expect(await text.text()).toBe("plain text");
-    const body = await captured[1]!.json() as { contents: Array<{ parts: Array<{ inlineData: { mimeType: string } }> }>; generationConfig: unknown };
-    expect(body.contents[0]!.parts[0]!.inlineData.mimeType).toBe("audio/aac");
-    expect(body.generationConfig).toEqual({ audioTranscriptionConfig: { languageCodes: ["ko"] } });
+    const tagged = (...frame: number[]) => new Uint8Array([0x49, 0x44, 0x33, 4, 0, 0, 0, 0, 1, 2, ...new Array(130).fill(0), ...frame]);
+    for (const [content, mimeType] of [
+      [new Uint8Array([0xff, 0xf1, 0x50, 0x80]), "audio/aac"], [tagged(0xff, 0xf1, 0x50, 0x80), "audio/aac"],
+      [tagged(0xff, 0xfb, 0x90, 0x00), "audio/mpeg"], [tagged(), "audio/mpeg"],
+    ] as const) {
+      const text = await ask([["language", "ko"], ["response_format", "text"]], content);
+      expect(await text.text()).toBe("plain text");
+      const body = await captured.at(-1)!.json() as { contents: Array<{ parts: Array<{ inlineData: { mimeType: string } }> }>; generationConfig: unknown };
+      expect(body.contents[0]!.parts[0]!.inlineData.mimeType).toBe(mimeType);
+      expect(body.generationConfig).toEqual({ audioTranscriptionConfig: { languageCodes: ["ko"] } });
+    }
+  });
+
+  test("reaches Google over the provider's own proxy settings", async () => {
+    respond = () => answer([{ text: "routed" }]);
+    for (const [extra, route] of [
+      [{}, undefined], [{ proxy: "http://127.0.0.1:9" }, "http://127.0.0.1:9/"], [{ proxy: "direct" }, false],
+      [{ proxy: "http://127.0.0.1:9", noProxy: "googleapis.com" }, false],
+    ] as const) {
+      expect(await (await askWith(geminiConfig(extra))).json()).toEqual({ text: "routed" });
+      expect(routes.at(-1)).toBe(route);
+    }
   });
 
   test("refuses before sending without a usable Gemini key, key scope, field or format", async () => {
@@ -605,32 +629,29 @@ describe("gemini-transcribe-1", () => {
       expect(response.status).toBe(status);
       expect(await response.text()).toContain(message);
     };
-    await refused(400, "requires an enabled Google Gemini API-key provider", await ask());
+    await refused(400, "requires an enabled Google Gemini API-key provider", await askWith(config()));
     for (const extra of [{ disabled: true }, { googleMode: "vertex" as const }, { baseUrl: "https://gemini.example.invalid" }]) {
-      saveGemini(extra);
-      await server?.stop(true);
-      server = undefined;
-      await refused(400, "requires an enabled Google Gemini API-key provider", await ask());
+      await refused(400, "requires an enabled Google Gemini API-key provider", await askWith(geminiConfig(extra)));
     }
-    saveGemini({}, { allowedProviders: ["openai-apikey"] });
-    await server?.stop(true);
-    server = undefined;
-    expect((await ask()).status).toBe(403);
-    saveGemini();
-    await server?.stop(true);
-    server = undefined;
+    await refused(400, "Check its proxy and noProxy settings", await askWith(geminiConfig({ proxy: "ftp://127.0.0.1:9" })));
+    expect((await askWith(geminiConfig({}, { allowedProviders: ["openai-apikey"] }))).status).toBe(403);
+    saveConfig(geminiConfig());
     await refused(400, "takes keywords[] instead of prompt", await ask([["prompt", "terms"]]));
     await refused(400, "not both", await ask([["language", "ko"], ["languages[]", "en"]]));
-    await refused(400, "takes WAV", await ask([], new TextEncoder().encode("not audio at all")));
+    for (const content of ["not audio at all", "\0\0\0\x18ftypheic", "\0\0\0\x1cftypavif"]) {
+      await refused(400, "takes WAV", await ask([], new TextEncoder().encode(content)));
+    }
     expect(captured).toHaveLength(0);
   });
 
   test("a transcript Gemini cut short or blocked is an error, not a result", async () => {
-    saveGemini();
+    saveConfig(geminiConfig());
     for (const [reply, reason] of [
       [() => answer([{ text: "first half" }], "MAX_TOKENS"), "(MAX_TOKENS)"],
       [() => Response.json({ promptFeedback: { blockReason: "SAFETY" } }), "(SAFETY)"],
+      [() => Response.json({ candidates: [], promptFeedback: { blockReason: "SAFETY" } }), "(SAFETY)"],
       [() => Response.json({}), "missing text"],
+      [() => Response.json({ candidates: [] }), "missing text"],
     ] as const) {
       respond = reply;
       const response = await ask();

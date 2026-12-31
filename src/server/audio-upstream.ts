@@ -73,6 +73,8 @@ export interface AudioUpstream {
   authContext?: CodexAuthContext;
   recordOutcome?: (status: number | "timeout" | "connect_error") => void;
   release: () => void;
+  /** Sends over the provider's own proxy route; without it the process-wide route applies. */
+  send?: (url: string, init: RequestInit) => Promise<Response>;
 }
 
 export interface AudioUpstreamOptions {

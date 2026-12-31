@@ -48,14 +48,14 @@ function writeOriginGuard(home: string, port: number): string {
   return guard;
 }
 
-async function connectStdioClient(home: string, port: number, models: string[]): Promise<Client> {
+async function connectStdioClient(home: string, port: number, models: string[], env: Record<string, string> = {}): Promise<Client> {
   const guard = writeOriginGuard(home, port);
   const client = new Client({ name: "test-media", version: "1" });
   const modelArgs = models.flatMap(model => ["--model", model]);
   await client.connect(new StdioClientTransport({
     command: process.execPath,
     args: ["--preload", guard, repoPath("src/cli.ts"), "media", "mcp", ...modelArgs],
-    env: { HOME: home, OPENCODEX_HOME: home, CODEX_HOME: join(home, "codex") },
+    env: { HOME: home, OPENCODEX_HOME: home, CODEX_HOME: join(home, "codex"), ...env },
     stderr: "inherit",
   }));
   return client;
@@ -245,7 +245,13 @@ test("transcribe_audio needs no model from the caller and sends only real audio 
     const notes = join(home, "notes.wav");
     writeFileSync(audio, Buffer.from("RIFF\0\0\0\0WAVEfmt ", "latin1"));
     writeFileSync(notes, "private notes, not audio");
-    client = await connectStdioClient(home, proxy.port, ["gemini-transcribe-1", "gpt-4o-transcribe"]);
+    const memo = join(home, "memo.m4a");
+    const photo = join(home, "photo.m4a");
+    writeFileSync(memo, "\0\0\0\x20ftypM4A ");
+    writeFileSync(photo, "\0\0\0\x18ftypheic");
+    client = await connectStdioClient(home, proxy.port, ["gemini-transcribe-1", "gpt-4o-transcribe"], {
+      OPENCODEX_API_AUTH_TOKEN: "token-the-proxy-does-not-know",
+    });
     expect((await client.listTools()).tools.map(tool => tool.name).sort()).toEqual(["list_media_models", "transcribe_audio"]);
     expect(client.getInstructions()).toContain("transcribe_audio");
     const call = async (args: Record<string, unknown>) => JSON.stringify(await client!.callTool({ name: "transcribe_audio", arguments: args }));
@@ -253,7 +259,7 @@ test("transcribe_audio needs no model from the caller and sends only real audio 
     expect(await call({ path: audio })).toContain("ocx access key create");
     save([{ id: "media", name: "media", key: "ocx_data_media_test_client", createdAt: "2026-12-31T00:00:00Z" }]);
     expect(await call({ path: "meeting.wav" })).toContain("absolute path");
-    expect(await call({ path: notes })).toContain("Nothing was sent");
+    for (const path of [notes, photo]) expect(await call({ path })).toContain("not a supported audio format. Nothing was sent");
     expect(await call({ path: join(home, "missing.wav") })).toContain("Nothing was sent");
     expect(await call({ path: audio, model: "gpt-4o-transcribe", keywords: ["AC-42"] })).toContain("does not take keywords");
     expect(posts).toHaveLength(0);
@@ -263,9 +269,9 @@ test("transcribe_audio needs no model from the caller and sends only real audio 
       key: "ocx_data_media_test_client", authorization: null,
       fields: { file: 16, model: "gemini-transcribe-1", "languages[]": "ko", "keywords[]": "AC-42" },
     }]);
-    const refused = await call({ path: audio, model: "gpt-4o-transcribe", language: "ko" });
+    const refused = await call({ path: memo, model: "gpt-4o-transcribe", language: "ko" });
     expect(refused).toContain("HTTP 400. requires an enabled Google Gemini");
-    expect(posts[1]!.fields).toEqual({ file: 16, model: "gpt-4o-transcribe", language: "ko" });
+    expect(posts[1]!.fields).toEqual({ file: 12, model: "gpt-4o-transcribe", language: "ko" });
   } finally {
     await client?.close();
     await proxy.stop(true);

@@ -1,6 +1,8 @@
 /** Gemini Transcribe over `generateContent`, for the standalone transcription route. */
 import { formatErrorResponse } from "../bridge";
-import { AUDIO_SIGNATURE_BYTES, geminiAudioType } from "../lib/audio-format";
+import { geminiAudioType } from "../lib/audio-format";
+import { markEgressTransparentExecutor, providerEgressSendInit } from "../lib/provider-egress";
+import { configuredOutboundFetch } from "../lib/proxy-env";
 import { GEMINI_TRANSCRIPTION_MODEL } from "../lib/transcription-models";
 import { isProviderApiKeyPaused, ProviderApiKeyPausedError } from "../providers/api-key-pause-state";
 import { resolveProviderApiKey } from "../providers/key-store";
@@ -14,6 +16,7 @@ import { providerCapabilityRefusal } from "./provider-capability-refusal";
 import type { RequestLogContext } from "./request-log";
 
 const GEMINI_API = "https://generativelanguage.googleapis.com";
+const outboundFetch = markEgressTransparentExecutor(((input, init) => configuredOutboundFetch(input, init)) as typeof fetch);
 
 /** The built-in row wins; a custom row counts only when its key already goes to Google's own API. */
 function geminiKeyProvider(config: OcxConfig): [string, OcxProviderConfig] | undefined {
@@ -42,22 +45,31 @@ export function resolveGeminiAudioUpstream(
   const [providerName, provider] = row;
   const denial = admissionScopeDenial(config, admission, GEMINI_TRANSCRIPTION_MODEL, { providerName, modelId: GEMINI_TRANSCRIPTION_MODEL });
   if (denial) return denial;
+  let egress: ReturnType<typeof providerEgressSendInit>;
+  try {
+    egress = providerEgressSendInit({ providerName, provider }, outboundFetch, GEMINI_API);
+  } catch {
+    return formatErrorResponse(400, "invalid_request_error", "The Google provider's proxy cannot be used. Check its proxy and noProxy settings, and NO_PROXY in the environment.");
+  }
   const headers = new Headers(resolveProviderHeaders(provider.headers));
   headers.set("x-goog-api-key", apiKey);
   headers.set("content-type", "application/json");
   log.provider = providerName;
-  return { providerName, providerBaseUrl: GEMINI_API, headers: Object.fromEntries(headers), keyed: true, release: () => {} };
+  return {
+    providerName, providerBaseUrl: GEMINI_API, headers: Object.fromEntries(headers), keyed: true, release: () => {},
+    send: (url, init) => outboundFetch(url, { ...init, ...egress }),
+  };
 }
 
 export async function geminiTranscriptionRequest(
   relay: AudioUpstream,
   input: { file: File; language?: string; languages: string[]; keywords: string[] },
 ): Promise<{ url: string; headers: Headers; body: string } | Response> {
-  const bytes = Buffer.from(await input.file.arrayBuffer());
-  const mimeType = geminiAudioType(bytes.subarray(0, AUDIO_SIGNATURE_BYTES));
+  const mimeType = await geminiAudioType(input.file);
   if (!mimeType) {
     return formatErrorResponse(400, "invalid_request_error", `${GEMINI_TRANSCRIPTION_MODEL} takes WAV, MP3, M4A, FLAC, Ogg, WebM, AAC or AIFF audio`);
   }
+  const bytes = Buffer.from(await input.file.arrayBuffer());
   const languageCodes = input.language === undefined ? input.languages : [input.language];
   return {
     url: `${relay.providerBaseUrl}/v1beta/models/${GEMINI_TRANSCRIPTION_MODEL}:generateContent`,
@@ -80,14 +92,14 @@ const record = (value: unknown): Record<string, unknown> =>
 /** The transcript in the shape the OpenAI path returns, or the reason it is missing or cut short. */
 export function geminiTranscript(payload: unknown): { text: string; languages?: Array<{ code: string }> } | { error: string } {
   const root = record(payload);
-  const candidate = Array.isArray(root.candidates) ? record(root.candidates[0]) : undefined;
-  const reason = candidate ? candidate.finishReason : record(root.promptFeedback).blockReason;
+  const candidate = record(Array.isArray(root.candidates) ? root.candidates[0] : undefined);
+  const reason = record(root.promptFeedback).blockReason ?? candidate.finishReason;
   // A cut transcript looks like a whole one to the caller, so it is an error and not a result.
   if (reason !== undefined && reason !== "STOP") {
     const code = typeof reason === "string" && /^[A-Z_]{1,64}$/.test(reason) ? ` (${reason})` : "";
     return { error: `Gemini stopped before the transcript was complete${code}` };
   }
-  if (!candidate) return { error: "Audio upstream response is missing text" };
+  if (reason === undefined && candidate.content === undefined) return { error: "Audio upstream response is missing text" };
   const content = record(candidate.content);
   const segments: string[] = [];
   const codes = new Set<string>();
