@@ -4,10 +4,10 @@ import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, type ReactNode } from "react";
 import type { Root } from "react-dom/client";
 import { clearClientResourceStoresForTests } from "../src/client-resource";
+import { writeHomeUsageCache } from "../src/home-session-cache";
 import { LanguageProvider } from "../src/i18n/provider";
 import Home from "../src/pages/Home";
 
-const DESKTOP_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) OpenCodexDesktop/2.100.6";
 const BROWSER_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0 Safari/537.36";
 let dom: DomHarness | null = null;
 let win: Window;
@@ -40,14 +40,6 @@ const PROTECTED_STARTUP = {
     installShim: "ocx shim install",
     restoreNative: "ocx restore",
   },
-};
-
-const STALE_STARTUP = {
-  ...PROTECTED_STARTUP,
-  status: "at-risk",
-  rebootSafe: false,
-  protection: "none",
-  diagnosticStale: true,
 };
 
 const PROFILE_STATUS = {
@@ -199,10 +191,15 @@ function sessionStorageDump(): string {
 
 test("Home warm refresh renders full ready state immediately while fetches stay pending and stores no secrets", async () => {
   const apiBase = "http://home-warm";
-  globalThis.fetch = fullMockFetch();
+  globalThis.fetch = fullMockFetch({ onPath: path => path === "/api/usage" ? Response.json({
+    summary: { requests: 42, totalTokens: 12_500 },
+    usageLedgerFull: true, usageSummaryOnlyRequests: 3, unrelated: "private-usage-field",
+  }) : undefined });
   const first = await mount(<Home apiBase={apiBase} navigate={() => {}} onReloadCodex={() => {}} reloadingCodex={false} />);
   expect(first.textContent).toContain("Everything is running");
   expect(first.textContent).toContain("3 of 3 done");
+  expect(first.textContent).toContain("The usage ledger is full");
+  expect(first.textContent).toContain("Some requests appear only in usage totals");
 
   // Simulate full browser reload / revisit: unmount + drop all in-memory stores.
   await unmount();
@@ -217,6 +214,8 @@ test("Home warm refresh renders full ready state immediately while fetches stay 
   expect(reloaded.textContent).toContain("2h 5m");
   expect(reloaded.textContent).toContain("42");
   expect(reloaded.textContent).toContain("12.5K");
+  expect(reloaded.textContent).toContain("The usage ledger is full");
+  expect(reloaded.textContent).toContain("Some requests appear only in usage totals");
   expect(reloaded.textContent).toContain("@jun-dev");
   expect(reloaded.textContent).toContain("#2 of 50");
   expect(reloaded.textContent).toContain("3 of 3 done");
@@ -229,9 +228,26 @@ test("Home warm refresh renders full ready state immediately while fetches stay 
   expect(fill?.style.transform).toBe("scaleX(1)");
 
   const dumped = sessionStorageDump();
+  expect(dumped).not.toContain("private-usage-field");
   expect(dumped).not.toContain("sk-secret-value-12345");
   expect(dumped).not.toContain("sk-ant-secret-99999");
   expect(dumped).not.toContain("secret-upstream-token-payload");
+});
+
+test("Home keeps a cached ledger warning through a legacy read error and clears it on recovery", async () => {
+  const apiBase = "http://home-ledger";
+  writeHomeUsageCache(apiBase, { summary: { requests: 42, totalTokens: 12_500 }, usageLedgerFull: true });
+  globalThis.fetch = fullMockFetch({ onPath: path => path === "/api/usage" ? Response.json({ error: "read_failed" }) : undefined });
+  const home = <Home apiBase={apiBase} navigate={() => {}} onReloadCodex={() => {}} reloadingCodex={false} />;
+  const failed = await mount(home);
+  expect(failed.textContent).toContain("The usage ledger is full");
+  expect(failed.textContent).toContain("12.5K");
+  await unmount();
+  clearClientResourceStoresForTests();
+  globalThis.fetch = fullMockFetch();
+  const recovered = await mount(home);
+  expect(recovered.textContent).not.toContain("The usage ledger is full");
+  expect(sessionStorageDump()).not.toContain("usageLedgerFull");
 });
 
 test("aborted background revalidation keeps caches, apiBase isolates them, and corrupt JSON is ignored", async () => {

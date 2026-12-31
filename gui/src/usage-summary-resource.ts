@@ -2,15 +2,23 @@
 export interface UsageReadMetadata {
   usageIncomplete?: true;
   usageIncompleteReason?: "oversized_rows";
+  usageLedgerFull?: true;
+  usageSummaryOnlyRequests?: number;
 }
 
 export function readUsageMetadata(value: unknown): UsageReadMetadata {
-  if (!value || typeof value !== "object" || !("usageIncomplete" in value) || value.usageIncomplete !== true) return {};
-  return {
-    usageIncomplete: true,
-    ...("usageIncompleteReason" in value && value.usageIncompleteReason === "oversized_rows"
-      ? { usageIncompleteReason: "oversized_rows" as const } : {}),
-  };
+  const metadata: UsageReadMetadata = {};
+  if (!value || typeof value !== "object" || Array.isArray(value)) return metadata;
+  if ("usageIncomplete" in value && value.usageIncomplete === true) {
+    metadata.usageIncomplete = true;
+    if ("usageIncompleteReason" in value && value.usageIncompleteReason === "oversized_rows") {
+      metadata.usageIncompleteReason = "oversized_rows";
+    }
+  }
+  if ("usageLedgerFull" in value && value.usageLedgerFull === true) metadata.usageLedgerFull = true;
+  const count = "usageSummaryOnlyRequests" in value ? value.usageSummaryOnlyRequests : undefined;
+  if (typeof count === "number" && Number.isInteger(count) && count > 0) metadata.usageSummaryOnlyRequests = count;
+  return metadata;
 }
 
 /** Older daemons returned this failure as HTTP 200; never admit that envelope as usage data. */

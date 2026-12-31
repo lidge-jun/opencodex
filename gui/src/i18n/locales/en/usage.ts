@@ -1,5 +1,7 @@
 export const usage = {
   "usage.incomplete": "Some usage records could not be included. Counts, dates, and rankings reflect readable records only.",
+  "usage.ledgerFull": "The usage ledger is full. New request details may not be saved.",
+  "usage.summaryOnly": "Some requests appear only in usage totals. They have no detailed log entries.",
   "usage.nonReadInput": "Non-read input",
   "usage.averageDuration": "Average duration",
   "usage.metricCoverage": "{measured} / {total} requests",

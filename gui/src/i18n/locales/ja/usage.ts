@@ -2,6 +2,8 @@ import type { usage as source } from "../en/usage";
 
 export const usage: Record<keyof typeof source, string> = {
   "usage.incomplete": "一部の使用履歴を集計できませんでした。回数、日付、順位は読み取れる記録のみを反映しています。",
+  "usage.ledgerFull": "使用量の記録ファイルが満杯です。新しいリクエストの詳細が保存されないことがあります。",
+  "usage.summaryOnly": "一部のリクエストは使用量の合計にのみ含まれ、詳細ログはありません。",
   "usage.nonReadInput": "キャッシュ読み取り以外の入力",
   "usage.averageDuration": "平均所要時間",
   "usage.metricCoverage": "{measured} / {total} リクエスト",

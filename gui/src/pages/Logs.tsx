@@ -38,6 +38,7 @@ import {
   type LogEntry,
 } from "../components/logs-page/logs-entry-model";
 import { useLogsFeed } from "../components/logs-page/use-logs-feed";
+import { UsageIncompleteNotice } from "../components/usage-incomplete-notice";
 import {
   LogRowModelCell,
   LogRowRateCell,
@@ -184,6 +185,7 @@ export default function Logs({ apiBase }: { apiBase: string }) {
             failedInView={failedInView}
             t={t}
           />
+          <UsageIncompleteNotice data={feed.usageMetadata} />
           <LogsFilterBar
             filters={filters}
             options={filterOptions}

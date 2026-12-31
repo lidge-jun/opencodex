@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { hashLogConversationQuery } from "../../log-conversation-id";
 import { readSessionListCache, writeSessionListCache } from "../../session-list-cache";
+import { readUsageMetadata, type UsageReadMetadata } from "../../usage-summary-resource";
 import {
   normalizeClientDeliveryLiveSnapshot,
   type ClientDeliveryLiveSnapshot,
@@ -85,11 +86,13 @@ export function useLogsFeed(apiBase: string) {
   const cachedLogs = validCachedLogs(readSessionListCache<LogEntry[]>(resourceKey));
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [prevResourceKey, setPrevResourceKey] = useState(resourceKey);
+  const [usageMetadata, setUsageMetadata] = useState<UsageReadMetadata>();
   const [activeRequests, setActiveRequests] = useState<ClientDeliveryLiveSnapshot[]>(EMPTY_ACTIVE);
   const [liveDetail, setLiveDetail] = useState<ClientDeliveryLiveSnapshot | null>(null);
   const [filterClockNow, setFilterClockNow] = useState(() => Date.now());
   if (prevResourceKey !== resourceKey) {
     setPrevResourceKey(resourceKey);
+    setUsageMetadata(undefined);
     setActiveRequests(EMPTY_ACTIVE);
     setLiveDetail(null);
   }
@@ -212,6 +215,8 @@ export function useLogsFeed(apiBase: string) {
         ? mergeLogDelta(poll.rows, incoming) : incoming;
       if (!isCurrent()) throw signal.reason ?? new DOMException("Obsolete log request", "AbortError");
       logPollRef.current = { key: resourceKey, cursor: parsed.cursor, rows: next };
+      const metadata = readUsageMetadata(body);
+      setUsageMetadata(metadata.usageLedgerFull || metadata.usageSummaryOnlyRequests ? metadata : undefined);
       const live = (parsed.active ?? [])
         .map(normalizeClientDeliveryLiveSnapshot)
         .filter((item): item is ClientDeliveryLiveSnapshot => item !== undefined);
@@ -258,6 +263,7 @@ export function useLogsFeed(apiBase: string) {
     setFilters,
     resourceKey,
     cachedLogs,
+    usageMetadata,
     autoRefresh,
     setAutoRefresh,
     activeRequests,

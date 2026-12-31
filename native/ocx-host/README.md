@@ -10,6 +10,10 @@ serving when the ledger fills. On both authenticated management endpoints
 reached the hard cap or an accounting row could not fit. It stays visible
 across restarts until the operator rotates the ledger and its checkpoint.
 
+The dashboard overview and request logs show separate warnings when the ledger
+is full and when some requests have only summary totals. The latter warning
+covers the whole home, even when you are viewing a shorter time range.
+
 If a row with sends or usage exceeds a file, row or queue limit, or fails
 before the append starts (including lock contention), the home-owning
 writer saves its counts in `usage-overflow.json`. This separate

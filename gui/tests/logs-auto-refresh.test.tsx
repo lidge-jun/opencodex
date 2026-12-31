@@ -28,12 +28,6 @@ const sampleLog = {
   },
 };
 
-const updatedLog = {
-  ...sampleLog,
-  requestId: "req-2",
-  model: "gpt-updated",
-};
-
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -214,7 +208,10 @@ test("Logs: malformed polls preserve cursor/cache, back off, and explicit retry 
     if (!url.includes("/api/logs")) return jsonResponse({ timeZone: "UTC" });
     urls.push(url);
     if (failing) return jsonResponse({ logs: [], cursor: "poison", reset: "false" });
-    return jsonResponse(cursorLogEnvelope(PROXY_NOW, url.includes("cursor=") ? [] : [sampleLog], "good"));
+    return jsonResponse({
+      ...cursorLogEnvelope(PROXY_NOW, url.includes("cursor=") ? [] : [sampleLog], "good"),
+      ...(urls.length === 1 ? { usageLedgerFull: true } : {}),
+    });
   }) as typeof fetch;
   const { root, container } = await mountLogs();
   try {
@@ -226,6 +223,7 @@ test("Logs: malformed polls preserve cursor/cache, back off, and explicit retry 
     expect(urls).toHaveLength(count);
     await advanceSilentRefresh(14000);
     expect(container.textContent).toContain("Could not load request logs.");
+    expect(container.textContent).toContain("The usage ledger is full");
     expect(visibleRequestIds(container)).toEqual(["req-1"]);
     expect(urls.slice(1).every(url => url.includes("cursor=good"))).toBe(true);
     expect(JSON.parse(sessionStorage.getItem("ocx.logs.list.v1:http://localhost")!)).toHaveLength(1);
@@ -234,6 +232,7 @@ test("Logs: malformed polls preserve cursor/cache, back off, and explicit retry 
     await flushMicrotasks();
     expect(urls.at(-1)).toBe("http://localhost/api/logs?limit=2000");
     expectTableLoaded(container, "gpt-test");
+    expect(container.textContent).not.toContain("The usage ledger is full");
   } finally {
     await act(async () => { root.unmount(); });
   }
@@ -245,10 +244,15 @@ test("Logs: A to B to A and remount start without a cached cursor", async () => 
     const url = String(input);
     if (!url.includes("/api/logs")) return jsonResponse({ timeZone: "UTC" });
     urls.push(url);
+    if (url.startsWith("http://native/")) return jsonResponse({
+      ...proxyLogEnvelope(PROXY_NOW, []), total: 2,
+      usageLedgerFull: true, usageSummaryOnlyRequests: 2, usagePersistenceWarning: true,
+    });
     const name = url.startsWith("http://proxy-a/") ? "a" : "b";
-    return jsonResponse(cursorLogEnvelope(PROXY_NOW, url.includes("cursor=") ? [] : [
-      { ...sampleLog, requestId: name },
-    ], `cursor-${name}`));
+    return jsonResponse({
+      ...cursorLogEnvelope(PROXY_NOW, url.includes("cursor=") ? [] : [{ ...sampleLog, requestId: name }], `cursor-${name}`),
+      ...(name === "a" ? { usageSummaryOnlyRequests: 1 } : {}),
+    });
   }) as typeof fetch;
   const first = await mountLogs("http://proxy-a");
   try {
@@ -261,7 +265,12 @@ test("Logs: A to B to A and remount start without a cached cursor", async () => 
       await advanceSilentRefresh();
       expect(urls[start]).toBe(`http://proxy-${name}/api/logs?limit=2000`);
       expect(visibleRequestIds(first.container)).toEqual([name]);
+      expect(first.container.textContent?.includes("Some requests appear only in usage totals")).toBe(name === "a");
     }
+    await renderLogsAt(first.root, "http://native");
+    expect(visibleRequestIds(first.container)).toEqual([]);
+    expect(first.container.textContent).toContain("The usage ledger is full");
+    expect(first.container.textContent).toContain("Some requests appear only in usage totals");
   } finally {
     await act(async () => { first.root.unmount(); });
   }

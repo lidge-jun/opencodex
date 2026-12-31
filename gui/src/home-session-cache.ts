@@ -1,4 +1,5 @@
 import { usageSessionSnapshot } from "./api";
+import { readUsageMetadata, type UsageReadMetadata } from "./usage-summary-resource";
 import type { ManagementHealth } from "./lib/proxy-health";
 import {
   clearSessionListCache,
@@ -16,7 +17,7 @@ export interface HomeConfigSummary {
   providerCount: number;
 }
 
-export interface HomeUsageSummary {
+export interface HomeUsageSummary extends UsageReadMetadata {
   summary: {
     requests: number;
     totalTokens: number;
@@ -245,6 +246,7 @@ function parseHomeUsage(value: unknown): HomeUsageSummary | null {
   const totalTokens = finiteNonNegative(value.summary.totalTokens);
   if (requests === null && totalTokens === null) return null;
   return {
+    ...readUsageMetadata(value),
     summary: {
       requests: requests ?? 0,
       totalTokens: totalTokens ?? 0,
