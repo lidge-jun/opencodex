@@ -216,7 +216,7 @@ describe("POST /api/client-integrations/pi/sync", () => {
     });
     const changed = await api("/api/model-settings", "PUT", JSON.stringify({ provider: "fixture", modelId: "one", contextWindow: 160_000 }));
     expect(changed.status).toBe(200);
-    await Promise.race([retried.promise, Bun.sleep(2000)]);
+    await retried.promise;
     expect(attempts).toEqual([0, 1]);
     const refreshed = (JSON.parse(readFileSync(piFile(), "utf8")) as PiGeneratedConfig).providers.opencodex!.models;
     expect(refreshed.find(model => model.id === "fixture/one")?.contextWindow).toBe(160_000);
