@@ -11705,6 +11705,7 @@
 1	total-only zero wire usage stays reported measured zero through log and summary
 1	touching an unknown restored issuer extends its durable lifetime
 1	transaction-qualified removal rejects malformed and duplicate guards while preserving ordinary syntax
+1	transcribe_audio needs no model from the caller and sends only files that start like audio, with a configured key
 1	transient 502 without Retry-After -> fallback Retry-After 2 on the 529 response
 1	transient detour commit preserves binding after pause expires
 1	transient failure detours a restored pin while retaining its owner
@@ -41564,6 +41565,11 @@
 1	a save after the last comparison is not overwritten or removed
 1	an edit made in between is never lost, and the state says that something is left
 1	the first file is put back
+# gemini-transcribe-1
+1	a transcript Gemini cut short or blocked is an error, not a result
+1	reaches Google over the provider's own proxy settings
+1	refuses before sending without a usable Gemini key, key scope, field or format
+1	sends inline audio with its options to the Gemini API key and returns the joined transcript
 # generated model metadata stays in sync with its source
 1	regenerating reproduces the committed file byte for byte
 # generated operating-skill chapter contract
