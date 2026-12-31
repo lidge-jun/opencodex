@@ -302,6 +302,7 @@ export type CatalogRequiredSourceRole = "catalog-target-selection";
 
 export type CatalogConditionalSourceRole =
   | "bundled-catalog-template"
+  | "desktop-cli-manifest"
   | "active-catalog-merge"
   | "hashed-backup-fallback"
   | "legacy-backup-fallback"

@@ -34,6 +34,7 @@ function alreadySet(p: RoleProposal): boolean {
 export default function LazyCodexRoleAutoAssign({
   apiBase,
   saveCounts,
+  hasWarning,
   reconciling,
   retryRefresh,
   roles,
@@ -42,6 +43,7 @@ export default function LazyCodexRoleAutoAssign({
 }: {
   apiBase: string;
   saveCounts: Record<string, number>;
+  hasWarning: (role: string) => boolean;
   reconciling: Record<string, "pending" | "failed">;
   retryRefresh: () => void;
   roles: readonly Pick<RoleProposal, "role" | "model" | "effort">[];
@@ -158,7 +160,7 @@ export default function LazyCodexRoleAutoAssign({
               </button>
             </Notice>
           )}
-          {summary && <Notice tone="ok">{summary}</Notice>}
+          {summary && <Notice tone={proposals.some(p => hasWarning(p.role)) ? "warn" : "ok"}>{summary}</Notice>}
           <ul className="lazycodex-auto-assign-list">
             {proposals.map(proposal => (
               <li key={proposal.role} aria-label={t("integrations.lazycodexRoles.auto.proposalFor", { role: proposal.role })}>
@@ -194,7 +196,7 @@ export default function LazyCodexRoleAutoAssign({
                 {proposal.status === "proposed" && (
                   <div className="lazycodex-auto-assign-action">
                     {applied[proposal.role]
-                      ? <span className="badge badge-green">{t("integrations.lazycodexRoles.auto.applied")}</span>
+                      ? <span className={hasWarning(proposal.role) ? "badge badge-amber" : "badge badge-green"}>{t("integrations.lazycodexRoles.auto.applied")}</span>
                       : alreadySet(proposal)
                         ? <span className="badge badge-muted">{t("integrations.lazycodexRoles.auto.alreadySet")}</span>
                         : (

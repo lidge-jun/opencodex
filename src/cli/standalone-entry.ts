@@ -23,7 +23,7 @@ if (args.length === 2 && args[0] === "advisor" && args[1] === "mcp"
         ready = undefined;
         throw error;
       }),
-    });
+    }, "cli");
   } catch (error) {
     const { runCliAction } = await import("./runtime-api");
     process.exitCode = await runCliAction(async () => { throw error; });

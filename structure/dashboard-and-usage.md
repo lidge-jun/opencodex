@@ -553,9 +553,10 @@ enabling it takes effect without a restart.
   never throws into the quota write that triggered it. `src/codex/quota.ts` and `src/providers/quota.ts`
   reach it only through a lazy import, because both are statically reachable from `src/server/responses/core.ts`.
   A probe-bound report may carry a private credential digest (`keyReportCredentialIds` in
-  `src/providers/quota/report-cache.ts`); only opted-in producers (today Mistral) bind it, reset identity
-  uses it instead of `apiKeyPoolEntryId`, and cached rows re-validate against the current credential and
-  destination; passive reads use literal or environment keys without publishing evidence and withhold keychain-backed rows. Queued reset observations recheck the report owner, credential, account and global and provider invalidation epochs in a passive read immediately before observation. Others keep identity byte for byte.
+  `src/providers/quota/report-cache.ts`). Producers such as Mistral and Vercel AI Gateway opt in with
+  `bindCredential`. Reset identity uses the digest instead of `apiKeyPoolEntryId`. Publication and cache
+  reuse check the current credential and destination, including key changes behind an unchanged reference.
+  Passive reads use literal or environment keys without publishing evidence and withhold keychain-backed rows. Queued reset observations recheck the report owner, credential, account and global and provider invalidation epochs in a passive read immediately before observation. Others keep identity byte for byte.
 - `src/quota/reset-seen-store.ts` keeps a durable already-notified ledger; the observer claims a reset there
   before dispatch, so each reset is attempted at most once across restarts and racing observers, and a failed
   delivery is not retried. `src/quota/reset-sinks.ts` delivers to a webhook or local command, each best-effort and isolated.

@@ -130,10 +130,21 @@ describe.skipIf(process.platform === "win32")("container image at work", () => {
     const child = Bun.spawn(withPort(CMD, port), { cwd: app, env: environment(), stdout: "pipe", stderr: "pipe" });
     children.push(child);
     const output = Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()]).then(parts => parts.join(""));
+    // The released port can belong to another fixture until this child binds and publishes its PID.
+    const ownsListener = () => {
+      try { return readFileSync(join(home, "ocx.pid"), "utf8").trim() === String(child.pid); }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+        throw error;
+      }
+    };
     let served = false;
     const until = Date.now() + DEADLINE;
     while (!served && child.exitCode === null && Date.now() < until) {
-      served = await directLocalHttpFetch(`http://127.0.0.1:${port}/readyz`).then(response => response.ok, () => false);
+      if (ownsListener()) {
+        const response = await directLocalHttpFetch(`http://127.0.0.1:${port}/readyz`).catch(() => null);
+        served = !!response?.ok && (await response.json()).pid === child.pid;
+      }
       if (!served) await Bun.sleep(50);
     }
     return { port, served, async stop() { if (child.exitCode === null) child.kill("SIGTERM"); return { code: await child.exited, output: await output }; } };

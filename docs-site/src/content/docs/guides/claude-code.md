@@ -47,6 +47,9 @@ a later OpenCodex profile. Updating the profile does not grant model access or c
 In the Claude Code tab, select an Opus, Sonnet, Haiku or Fable default and **Save**.
 These `claudeCode.tierModels` defaults are passed to new `ocx claude` launches. They do not
 change the currently selected main model, reasoning effort or Desktop family assignments.
+Saving tier defaults keeps independent changes made since the proxy loaded its settings,
+such as a separate `ocx config set claudeCode.compactGuidance true`. The dashboard replaces
+all four known tier defaults together. Use `ocx claude config set --tier-model` to edit one.
 
 Applications that launch `claude` directly do not receive the `ocx` launcher's environment.
 After saving, choose **Preview Claude settings**, review the `ANTHROPIC_DEFAULT_*_MODEL`

@@ -239,7 +239,7 @@ describe("omo (Codex / LazyCodex) role restore points", () => {
     const first = await save("explorer", { model: "a/two" });
     if (legacy) dropOmoBefore();
     const mirror = files().omo;
-    writeFileSync(omoPath, mirror.replace("{", "{ // mine"));
+    writeFileSync(omoPath, "[]");
     await save("explorer", { model: "a/three" });
     writeFileSync(omoPath, mirror);
     const plan = (await preview(first)).body;
@@ -320,12 +320,22 @@ describe("omo (Codex / LazyCodex) role restore points", () => {
 
   test("omo.jsonc with comments stays as it is while the role files are restored, and the plan says so", async () => {
     const [first] = await threeSaves();
+    const commented = files().omo.replace('"model": "a/three"', '"model": /* mine */ "a/three"');
+    writeFileSync(omoPath, commented);
+    const plan = (await preview(first)).body;
+    expect(plan.omoJsonc.status).toBe("invalid");
+    expect((await restore(first, plan.fingerprint)).status).toBe(200);
+    expect(files()).toEqual({ ...ORIGINAL, omo: commented });
+  });
+
+  test("a comment in omo.jsonc survives a restore of its values", async () => {
+    const [first] = await threeSaves();
     const commented = files().omo.replace("{", "{ // mine");
     writeFileSync(omoPath, commented);
     const plan = (await preview(first)).body;
-    expect(plan.omoJsonc.status).toBe("skipped_comments");
+    expect(plan.omoJsonc.status).toBe("change");
     expect((await restore(first, plan.fingerprint)).status).toBe(200);
-    expect(files()).toEqual({ ...ORIGINAL, omo: commented });
+    expect(files()).toEqual({ ...ORIGINAL, omo: ORIGINAL.omo.replace("{", "{ // mine") });
   });
 
   test("the CLI previews by default, asks again before replacing an outside edit, and needs --yes to remove", async () => {

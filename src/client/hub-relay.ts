@@ -1,5 +1,6 @@
 import { stripMachineAuthHeaders } from "./machine-auth";
 import { homeUnreachableBody } from "./home-unreachable";
+import { directIfLoopback } from "../lib/loopback-request";
 import {
   HUB_RELAY_ENROLLMENT_ID_HEADER, HUB_RELAY_ENROLLMENT_PROOF_HEADER, HUB_RELAY_PROOF_TIME_HEADER, HUB_RELAY_READ_PREFIX,
   hubRelayBootstrapAllowed, hubRelayLogoutAllowed, hubRelayReadAllowed,
@@ -303,7 +304,7 @@ export async function relayHubManagementRequest(
     upstream = await (deps.fetchImpl ?? fetch)(destination, {
       method,
       headers,
-      ...(body ? { body } : {}),
+      ...(body ? { body } : {}), ...directIfLoopback(destination),
       redirect: "manual",
       signal,
     });
