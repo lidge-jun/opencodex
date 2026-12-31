@@ -4,13 +4,13 @@ import { isThreadSpawnRequest, isThreadSpawnTurnMetadata } from "../../server/ef
 import { detectMemoryModelPhase } from "../../server/responses/memory-models";
 import { readClaudeCliSettings } from "./account-profiles";
 
-export const OCX_CLAUDE_CLI_DELEGATION_ENV = "OCX_CLAUDE_CLI_DELEGATION";
+const OCX_CLAUDE_CLI_DELEGATION_ENV = "OCX_CLAUDE_CLI_DELEGATION";
 export const CLAUDE_CLI_INTERACTIVE_ONLY = "claude_cli_interactive_only";
 export const CLAUDE_CLI_LOCAL_ONLY = "claude_cli_local_only";
 
-export type ClaudeDelegationEnvState = "allow" | "restrict" | "unset";
+type ClaudeDelegationEnvState = "allow" | "restrict" | "unset";
 
-export interface ClaudeCliPolicySignals {
+interface ClaudeCliPolicySignals {
   headers?: Headers;
   body?: unknown;
   inboundTransport?: "websocket";

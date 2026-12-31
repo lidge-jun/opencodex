@@ -1,4 +1,4 @@
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 import type { AccountProbeController, AccountProbeEntry, AccountProbeStatus } from "../../hooks/useAccountProbe";
 
 function statusBadgeClass(status: AccountProbeStatus): string {

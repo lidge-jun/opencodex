@@ -27,7 +27,7 @@ export interface ProfileMetadataEntry {
   emailObservedAtMs?: number;
 }
 
-export type ProfileMetadataMap = Record<string, ProfileMetadataEntry>;
+type ProfileMetadataMap = Record<string, ProfileMetadataEntry>;
 
 const CONTROL_CHARS_RE = /[\u0000-\u001F\u007F]/g;
 

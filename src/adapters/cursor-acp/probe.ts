@@ -32,9 +32,9 @@ const STATUS_TIMEOUT_MS = 15_000;
 const MODELS_TIMEOUT_MS = 20_000;
 const REAP_TIMEOUT_MS = 5_000;
 
-export type CursorAuthStatus = "authenticated" | "unauthenticated" | "unknown";
+type CursorAuthStatus = "authenticated" | "unauthenticated" | "unknown";
 
-export interface CursorStatusResult {
+interface CursorStatusResult {
   status: CursorAuthStatus;
   email?: string;
 }
@@ -58,7 +58,7 @@ export function parseCursorStatus(output: string): CursorStatusResult {
   return { status: "unknown" };
 }
 
-export interface CursorCliModel {
+interface CursorCliModel {
   id: string;
   name: string;
   isDefault: boolean;
@@ -168,11 +168,11 @@ export async function runCursorCliCommand(
   }
 }
 
-export type CursorDiscoveryResult =
+type CursorDiscoveryResult =
   | { ok: true; version: string; models: CursorCliModel[]; auth: CursorStatusResult }
   | { ok: false; reason: "provider" | "network" | "invalid_response"; error: string };
 
-export interface CursorDiscoveryDeps {
+interface CursorDiscoveryDeps {
   resolveBinary?: () => string | undefined;
   probeVersion?: (binary: string, run: (path: string) => Promise<string | undefined>) => Promise<CursorVersionProbe>;
   createWorkspace?: () => Promise<CursorTurnWorkspace>;

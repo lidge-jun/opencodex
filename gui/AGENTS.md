@@ -25,7 +25,7 @@ This file applies to `gui/` and inherits the repository-wide rules in `/AGENTS.m
   - `bun run check:i18n --compare-ref origin/dev` proves that a move changed no key and no value. It does not
     compare code that formats texts, such as `interpolate`, and it runs the locale modules and the loader of that ref.
   - When adding a language, also add it to `GUI_LOCALES` in `scripts/lib/i18n-layout.ts` and wire it in
-    `src/i18n/shared.ts`, `loader.ts` and `catalogs.ts`.
+    `src/i18n/translation-context.ts`, `loader.ts` and `catalogs.ts`.
 - Render copy with `useT()` / `t("key")` or `<Trans k="key" cmd="..." />` for `{cmd}` chips.
 - **Allowed literals without i18n keys** (see `.eslint/i18n-allowlist.ts`):
   - **Company / product names** (e.g. OpenAI, Anthropic, GitHub, Codex).

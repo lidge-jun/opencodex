@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { en, type TKey } from "../src/i18n/en";
-import { interpolate, type Vars } from "../src/i18n/shared";
+import { interpolate, type Vars } from "../src/i18n/translation-context";
 import { failureDetailLabel } from "../src/pages/logs-failure-summary";
 import { FAILURE_DETAIL_CODES } from "../../src/lib/failure-detail";
 

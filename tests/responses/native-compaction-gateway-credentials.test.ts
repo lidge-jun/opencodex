@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { clearAccountNeedsReauth, clearAccountQuota } from "../../src/codex/auth-api";
 import { clearCodexUpstreamHealth, clearThreadAccountMap } from "../../src/codex/routing";
-import { clearPoolRotationState } from "../../src/codex/pool-rotation";
+import { clearPoolRotationState } from "../../src/oauth/pool-kernel";
 import { clearPoolRecoveryState } from "../../src/routing/probe-lease";
 import { setAccountQuotaFromParsed } from "../../src/codex/quota";
 import { codexPoolAffinityKey } from "../../src/codex/auth-context";

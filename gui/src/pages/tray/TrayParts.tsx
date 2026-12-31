@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { IconSettings } from '@tabler/icons-react';
 import { BrandMark } from '../../components/ui-v2/brand-mark';
 import { IconExternal, IconRefresh } from '../../icons';
-import type { TFn } from '../../i18n/shared';
+import type { TFn } from '../../i18n/translation-context';
 
 /** Where the dashboard opens from the popover; the native panel links the same page. */
 const TRAY_DASHBOARD_HREF = '/?desktop=open#/usage';

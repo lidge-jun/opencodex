@@ -25,7 +25,7 @@ export function apiKeyStatus(entry: Pick<OcxApiKeyEntry, "disabled" | "expiresAt
 
 const DAY_MS = 86_400_000;
 
-export interface BudgetPeriodBounds {
+interface BudgetPeriodBounds {
   /** First instant counted, or null for a `total` budget. */
   start: number | null;
   /** First instant of the next period, or null for a `total` budget. */
@@ -115,7 +115,7 @@ export function budgetCoversDestination(
   return names(wanted) || (providerKey === "xai" && names(xaiLaneLogicalModel(wanted)));
 }
 
-export type ParsedField<T> = { value: T } | { error: string };
+type ParsedField<T> = { value: T } | { error: string };
 
 /**
  * The read-only fields `GET` adds to a budget. Input ignores them, so a budget read back from a
@@ -165,14 +165,14 @@ export function parseExpiresAtInput(value: unknown): ParsedField<string | undefi
 }
 
 /** Management input for a boolean policy flag. `null` clears it. */
-export function parseFlagInput(field: string, value: unknown): ParsedField<boolean | undefined> {
+function parseFlagInput(field: string, value: unknown): ParsedField<boolean | undefined> {
   if (value === null) return { value: undefined };
   if (typeof value !== "boolean") return { error: field + " must be true, false or null" };
   return { value };
 }
 
 /** Policy fields `POST` and `PATCH /api/keys` accept besides the name. */
-export const API_KEY_POLICY_FIELDS = [
+const API_KEY_POLICY_FIELDS = [
   "allowedProviders",
   "allowedModels",
   "allowMeteredComboTargets",
@@ -181,7 +181,7 @@ export const API_KEY_POLICY_FIELDS = [
   "budgets",
 ] as const;
 
-export type ApiKeyPolicyField = typeof API_KEY_POLICY_FIELDS[number];
+type ApiKeyPolicyField = typeof API_KEY_POLICY_FIELDS[number];
 export type ApiKeyPolicy = Pick<OcxApiKeyEntry, ApiKeyPolicyField>;
 
 /** Management input for a scope list. `null` and `[]` clear it. */

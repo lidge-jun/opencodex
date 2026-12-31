@@ -16,7 +16,7 @@ import type { ExportModel } from "../../clients/config-export";
 import { jsonResponse } from "../auth-cors";
 import type { ManagementContext } from "./context";
 
-export interface HermesRequestScope {
+interface HermesRequestScope {
   profile: HermesProfile;
   store: IntegrationStateStore;
   env: NodeJS.ProcessEnv;
@@ -26,13 +26,13 @@ export interface HermesRequestScope {
   assertBoundary: () => void;
 }
 
-export interface HermesScopeBase {
+interface HermesScopeBase {
   store: IntegrationStateStore;
   env?: NodeJS.ProcessEnv;
   home?: string;
 }
 
-export const HERMES_PROFILES_PATH = "/api/client-integrations/hermes/profiles";
+const HERMES_PROFILES_PATH = "/api/client-integrations/hermes/profiles";
 const HERMES_CLIENT_PATH = "/api/client-integrations/hermes";
 const HISTORY_PATHS = [
   "/api/client-integrations/journal",

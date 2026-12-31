@@ -25,7 +25,7 @@ try {
     const { createTranslatorBudget } = await import("../../src/lib/translator-budget");
     const { createMessagesSseErrorFilter, filterMessagesSseErrors } = await import("../../src/server/messages-sse-error-filter");
     const { relaySseWithPayloadRewrite } = await import("../../src/server/sse-payload-rewrite");
-    const { tapAnthropicSseForLog } = await import("../../src/server/messages-shared");
+    const { tapAnthropicSseForLog } = await import("../../src/server/messages-sse-relay");
     const budget = createTranslatorBudget(); cleanup = () => budget.dispose();
     const filter = createMessagesSseErrorFilter();
     await ready();

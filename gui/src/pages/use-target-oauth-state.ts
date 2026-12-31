@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState, type Dispatch, type SetStateAction } from "react";
-import type { OAuthStatus } from "./providers-shared";
+import type { OAuthStatus } from "./provider-auth";
 
 type OAuthSnapshot = { target: object; providers: string[]; status: Record<string, OAuthStatus> };
 

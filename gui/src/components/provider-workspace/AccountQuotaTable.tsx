@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { useI18n, useT, type Locale, type TFn, type TKey } from "../../i18n/shared";
+import { useI18n, useT, type Locale, type TFn, type TKey } from "../../i18n/translation-context";
 import { useQuotaClock } from "../../quota/use-quota-clock";
 import { QuotaBarRow } from "../quota/QuotaBarRow";
 import { QuotaRefreshControl } from "../quota/QuotaRefreshControl";

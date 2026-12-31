@@ -51,7 +51,7 @@ stored selection, `null` clears it, and an object replaces it. The selection is 
 same field-scoped config mutation as the profile. A supplied replacement or clear compares the
 selection again inside that mutation; a concurrent visibility edit during discovery returns 409.
 An omitted selection preserves the latest persisted value. `GET /api/claude-desktop` (`buildClaudeDesktopState` in
-`src/server/management/shared.ts`) returns the selection,
+`src/server/management/claude-desktop-state.ts`) returns the selection,
 a per-model `visible` flag, and `listed`, the rows the next apply writes. `GET
 /api/claude-desktop/status` returns `appliedModels`, the selected profile's on-disk names and labels,
 read through the verified library reader. This nullable list does not prove which models the

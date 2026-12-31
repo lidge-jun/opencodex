@@ -15,21 +15,20 @@ import {
   MAX_CODEX_IMAGES, MAX_CODEX_TOTAL_MEDIA_BYTES, type NativeMedia,
 } from "./media";
 export {
-  CodexAppServerInputError, MAX_CODEX_AUDIO_BYTES, MAX_CODEX_IMAGE_BYTES, MAX_CODEX_IMAGES,
-  MAX_CODEX_TOTAL_MEDIA_BYTES, type CodexInputRefusalCode,
+  CodexAppServerInputError, MAX_CODEX_AUDIO_BYTES, MAX_CODEX_IMAGE_BYTES,
 } from "./media";
 
 type Segment = string | NativeMedia;
 
 /** UTF-8 text budget of one turn. History beyond it is dropped oldest first. */
-export const MAX_CODEX_PROMPT_BYTES = 180_000;
+const MAX_CODEX_PROMPT_BYTES = 180_000;
 
 /**
  * The thread id is assigned after the child starts, so the pre-spawn check measures the frame with
  * a placeholder this long and keeps a margin. The exact frame is measured again before it is written.
  */
 export const CODEX_THREAD_ID_PLACEHOLDER_BYTES = 512;
-export const CODEX_FRAME_SAFETY_MARGIN_BYTES = 64 * 1024;
+const CODEX_FRAME_SAFETY_MARGIN_BYTES = 64 * 1024;
 export const MAX_CODEX_PRE_SPAWN_FRAME_BYTES = MAX_APP_SERVER_FRAME_BYTES - CODEX_FRAME_SAFETY_MARGIN_BYTES;
 
 export interface CodexTurnPlan {

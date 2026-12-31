@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { useI18n, type TKey } from "../../i18n/shared";
+import { useI18n, type TKey } from "../../i18n/translation-context";
 import { formatRemainingTime } from "../../intl-formatters";
 import { classifyQuotaTier, remainingPercentFromUsed, usedPercentFromFraction } from "../../quota/unified-model";
 import { formatResetFuture } from "../../quota/bar-model";

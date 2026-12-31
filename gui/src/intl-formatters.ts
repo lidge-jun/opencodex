@@ -1,4 +1,4 @@
-import type { TFn } from "./i18n/shared";
+import type { TFn } from "./i18n/translation-context";
 
 const numberFormatters = new Map<string, Intl.NumberFormat>();
 

@@ -2,7 +2,7 @@ import type { LabAutomationRunRecordV1, LabAutomationStateV1 } from "./types";
 import { LAB_AUTOMATION_HARD_MAX } from "./constants";
 import { LabAutomationError } from "./types";
 
-export interface LabAutomationRunsPage {
+interface LabAutomationRunsPage {
   items: LabAutomationRunRecordV1[];
   hasMore: boolean;
   nextCursor?: string;

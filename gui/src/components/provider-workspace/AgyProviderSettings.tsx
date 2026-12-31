@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { useT, type TKey } from "../../i18n/shared";
+import { useT, type TKey } from "../../i18n/translation-context";
 import { formatProviderDisplayName } from "../../provider-icons";
 import { Switch } from "../../ui";
 import { useRenderTargetCapture } from "../../use-render-target-capture";

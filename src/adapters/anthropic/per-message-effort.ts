@@ -113,7 +113,7 @@ export function shareAnthropicPerMessageEffortTurn(parsed: OcxParsedRequest): vo
   parsed._perMessageEffort ??= { builds: 0, generation: KEY_GENERATION };
 }
 
-export interface PerMessageEffortBuild {
+interface PerMessageEffortBuild {
   provider: OcxProviderConfig;
   parsed: OcxParsedRequest;
   incoming?: IncomingMeta;

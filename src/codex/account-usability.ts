@@ -54,7 +54,7 @@ export interface CodexAccountUsabilityOptions {
   explicitAccountSelector?: boolean;
 }
 
-export type CodexAccountUnusableReason =
+type CodexAccountUnusableReason =
   | "already_attempted"
   | "model_not_entitled"
   | "pool_only"

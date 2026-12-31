@@ -45,7 +45,7 @@ const ELIGIBILITY_REASONS = ["windows", "unsupported_platform", "foreground", "s
 type UpdateRestartEligibilityReason = (typeof ELIGIBILITY_REASONS)[number];
 
 /** Carries only a closed reason code across the eligibility/transport boundary. */
-export class UpdateRestartEligibilityError extends Error {
+class UpdateRestartEligibilityError extends Error {
   constructor(readonly reason: UpdateRestartEligibilityReason) { super("Update restart eligibility refused"); }
 }
 export type UpdateRestartResult = { ok: true; live: LiveProxy }
@@ -160,7 +160,7 @@ export async function runUpdateRestart(candidate: UpdateRestartCandidate, deadli
 }
 
 /** Sanitized, actionable text for each terminal update-restart code; it claims only what that phase proved. */
-export function describeUpdateRestartFailure(code: string, reason?: UpdateRestartEligibilityReason): string {
+function describeUpdateRestartFailure(code: string, reason?: UpdateRestartEligibilityReason): string {
   if (reason && (code === "update_restart_eligibility_failed" || code === "update_restart_stop_failed")) {
     const action = (() => {
       switch (reason) {
@@ -271,7 +271,7 @@ export function standalone(target: UpdateRestartCandidate["target"], deadlineAt:
 
 /** Production composition keeps stop/start side effects out of cli/index.ts. */
 /** Verify the new runtime record, its own proof, and an exact reread after attestation. */
-export async function observeUpdateRestartReplacement(candidate: UpdateRestartCandidate, deadline: number, childPid: number,
+async function observeUpdateRestartReplacement(candidate: UpdateRestartCandidate, deadline: number, childPid: number,
   deps: { findLive: typeof findLiveProxy; readRuntime: typeof readRuntimePort; attest: typeof observeAttestedUpdateReplacement } =
     { findLive: findLiveProxy, readRuntime: readRuntimePort, attest: observeAttestedUpdateReplacement }): Promise<LiveProxy | null> {
   const live = await deps.findLive({ deadlineAt: deadline, attempts: 1 });

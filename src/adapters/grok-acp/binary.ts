@@ -9,7 +9,6 @@ import {
   createAcpVersionProbeCache,
   parseNumericVersionToken,
   readAcpExecutable,
-  type AcpExecutable,
 } from "../acp-core/binary";
 import { extractAcpAgentIdentityFields } from "../acp-core/framing";
 import { createAcpProcessRegistry, trackAcpChild, type AcpChildProcess } from "../acp-core/process";
@@ -29,19 +28,18 @@ export function trackGrokProcess(child: AcpChildProcess): () => void {
   return trackAcpChild(child, grokProcessRegistry);
 }
 
-export const GROK_ACP_DEFAULT_BIN = "grok";
+const GROK_ACP_DEFAULT_BIN = "grok";
 export const GROK_ACP_BIN_ENV = "OPENCODEX_GROK_ACP_BIN";
 /** Default stdio ACP launch args: enforces default permission mode and disables shared interactive leader collision. */
 export const GROK_ACP_DEFAULT_ARGS = ["--permission-mode", "default", "agent", "--no-leader", "stdio"] as const;
-export const MAX_GROK_VERSION_OUTPUT_LENGTH = 4096;
+const MAX_GROK_VERSION_OUTPUT_LENGTH = 4096;
 
 export const GROK_ACP_INSTALL_HINT =
   "Install Grok Build CLI (`grok`) and sign in with `grok login`, or set OPENCODEX_GROK_ACP_BIN to an absolute path.";
 
-export const GROK_NON_GROK_BINARY_MESSAGE =
+const GROK_NON_GROK_BINARY_MESSAGE =
   "This executable does not appear to be Grok Build (`grok`). Point Grok Build (ACP) at the `grok` binary.";
 
-export type { AcpExecutable as GrokExecutable };
 export { readAcpExecutable as readGrokExecutable };
 
 /** Extract a numeric version token from output such as `grok 1.0.116 (d45bc0d81417) [stable]`. */
@@ -50,7 +48,7 @@ export function parseGrokVersion(output: string): string | undefined {
 }
 
 /** True when `--version` output clearly belongs to a standalone Cursor binary rather than Grok Build. */
-export function isStandaloneCursorVersionOutput(output: string): boolean {
+function isStandaloneCursorVersionOutput(output: string): boolean {
   const lower = output.toLowerCase();
   return lower.includes("cursor") && !lower.includes("grok");
 }
@@ -106,7 +104,7 @@ export type GrokVersionProbe =
   | { ok: true; version: string }
   | { ok: false; reason: "not_grok" | "unreadable"; message: string; version?: string };
 
-export type RunGrokVersion = (binary: string) => Promise<string | undefined>;
+type RunGrokVersion = (binary: string) => Promise<string | undefined>;
 
 const versionCache = createAcpVersionProbeCache<GrokVersionProbe>();
 

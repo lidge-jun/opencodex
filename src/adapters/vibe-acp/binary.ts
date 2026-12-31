@@ -8,10 +8,10 @@ import { accessSync, constants, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join } from "node:path";
 
-export const VIBE_ACP_BIN_ENV = "OPENCODEX_VIBE_ACP_BIN";
-export const VIBE_ACP_COMMAND = "vibe-acp";
-export const VIBE_ACP_COMMANDS = ["vibe-acp", "mistral-vibe-acp"] as const;
-export const VIBE_ACP_BINARY_NAME_PATTERN = /^(?:mistral-)?vibe-acp(?:\.exe|\.cmd)?$/i;
+const VIBE_ACP_BIN_ENV = "OPENCODEX_VIBE_ACP_BIN";
+const VIBE_ACP_COMMAND = "vibe-acp";
+const VIBE_ACP_COMMANDS = ["vibe-acp", "mistral-vibe-acp"] as const;
+const VIBE_ACP_BINARY_NAME_PATTERN = /^(?:mistral-)?vibe-acp(?:\.exe|\.cmd)?$/i;
 export const VIBE_ACP_INSTALL_HINT = "Install Mistral Vibe (`uv tool install mistral-vibe`), sign in once by running `vibe`, or set OPENCODEX_VIBE_ACP_BIN to the absolute path of vibe-acp.";
 
 /** True when a discovered path basename matches an ACP-speaking Mistral Vibe executable. */

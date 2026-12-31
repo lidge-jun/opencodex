@@ -1,5 +1,5 @@
-import type { TFn } from "../../i18n/shared";
-import { fmtK, reasoningLevelLabel, type ModelRow } from "../../pages/models-shared";
+import type { TFn } from "../../i18n/translation-context";
+import { fmtK, reasoningLevelLabel, type ModelRow } from "../../pages/model-options";
 import PriceSourceChip from "../PriceSourceChip";
 
 interface ModelBadgesProps {

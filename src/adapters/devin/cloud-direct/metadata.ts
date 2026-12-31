@@ -42,7 +42,7 @@ export function normalizeDevinSessionToken(apiKey: string): string {
   return BARE_JWT_PATTERN.test(trimmed) ? `${DEVIN_SESSION_TOKEN_PREFIX}${trimmed}` : apiKey;
 }
 
-export interface MetadataInput {
+interface MetadataInput {
   /** Persistent api_key from OAuth (`devin-session-token$<JWT>`). */
   apiKey: string;
   /** Fresh user_jwt from GetUserJwt. */

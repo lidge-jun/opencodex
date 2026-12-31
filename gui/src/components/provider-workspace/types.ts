@@ -3,7 +3,7 @@ import type { QuotaFailureCode, QuotaUnknownReason } from "../../../../src/provi
 import type { AccountPauseEvidence } from "../../../../src/types/account-auto-pause";
 import type { OpenRouterProviderRouting } from "../../../../src/providers/openrouter-routing-contract";
 import type { WorkspaceItem } from "../../provider-workspace/catalog";
-import type { AccountQuota } from "../../codex-quota-utils";
+import type { AccountQuota } from "../../codex-quota-scoring";
 import type { BrowserLaunch } from "../../oauth-browser-launch";
 import type { ApiTargetCapture } from "../../api";
 

@@ -16,7 +16,7 @@ import { buildOrchestratedPlan, type PlanInputs } from "./orchestrated-plan";
 import { inspectLiveOrchestratedIdentity, orchestratedProbeOptions } from "./orchestrated-live-identity";
 import type { ServingIdentity } from "./orchestrated-identity";
 import { planUpdateRuntimeHandling } from "./runtime-ownership.mjs";
-import { isUpdateInFlight } from "./sync-update-mutex";
+import { isUpdateInFlight } from "./sync-update-mutex.mjs";
 import { createOrchestratedResultChannel, encodeOrchestratedExpect, type OrchestratedExpect } from "./orchestrated-session.mjs";
 import { waitForOrchestratedChild } from "./orchestrated-child.mjs";
 import { classifyOrchestratedOutcome, type Outcome } from "./orchestrated-outcome.mjs";

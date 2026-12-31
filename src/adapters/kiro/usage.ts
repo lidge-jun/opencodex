@@ -17,7 +17,7 @@ export function userContentText(content: string | OcxContentPart[]): string {
   return content.map(p => (p.type === "text" || p.type === "document" ? p.text : "")).filter(Boolean).join("\n");
 }
 
-export function usageContentText(content: string | OcxContentPart[]): string {
+function usageContentText(content: string | OcxContentPart[]): string {
   if (typeof content === "string") return content;
   return content
     .map(p => {
@@ -28,17 +28,17 @@ export function usageContentText(content: string | OcxContentPart[]): string {
     .filter(Boolean)
     .join("\n");
 }
-export function serializeForUsage(value: unknown): string {
+function serializeForUsage(value: unknown): string {
   try { return JSON.stringify(value); } catch { return String(value); }
 }
-export function currentTurnUsageMessages(messages: OcxMessage[]): OcxMessage[] {
+function currentTurnUsageMessages(messages: OcxMessage[]): OcxMessage[] {
   return messages.slice(messages.map(m => m.role).lastIndexOf("assistant") + 1).filter(m => m.role !== "assistant");
 }
 export function kiroPayloadMessages(parsed: OcxParsedRequest): OcxMessage[] {
   return parsed.context.messages;
 }
 
-export function messageUsageText(msg: OcxMessage): string {
+function messageUsageText(msg: OcxMessage): string {
   switch (msg.role) {
     case "user":
     case "developer":
@@ -55,7 +55,7 @@ export function messageUsageText(msg: OcxMessage): string {
   }
 }
 
-export function messageLogText(msg: OcxMessage): string {
+function messageLogText(msg: OcxMessage): string {
   if (msg.role !== "assistant") return messageUsageText(msg);
   return msg.content.map(part => {
     if (part.type === "text") return part.text;
@@ -64,7 +64,7 @@ export function messageLogText(msg: OcxMessage): string {
   }).filter(Boolean).join("\n");
 }
 
-export function estimateKiroImageTokens(image: KiroImage): number {
+function estimateKiroImageTokens(image: KiroImage): number {
   const dimensions = sniffImageDimensions(image.source.bytes);
   if (dimensions) {
     return Math.max(256, Math.ceil(dimensions.width * dimensions.height / 750));
@@ -92,7 +92,7 @@ export function estimateKiroWireTokens(text: string, modelId: string): number {
 }
 
 /** Structural cost of one conversation entry, in tokens. */
-export const KIRO_ENTRY_FRAMING_TOKENS = 27;
+const KIRO_ENTRY_FRAMING_TOKENS = 27;
 
 /** Multiplier reconciling the LATIN text estimate with what the wire charges for that same text. */
 export const KIRO_LATIN_WIRE_EXPANSION = 1.2;
@@ -132,7 +132,7 @@ export function estimateKiroPayloadInputTokens(payload: Record<string, unknown>,
     + entries.length * KIRO_ENTRY_FRAMING_TOKENS;
 }
 
-export function shouldCountStablePromptOverhead(parsed: OcxParsedRequest): boolean {
+function shouldCountStablePromptOverhead(parsed: OcxParsedRequest): boolean {
   return !parsed.previousResponseId && !parsed.context.messages.some(m => m.role === "assistant");
 }
 

@@ -44,7 +44,7 @@ import { SENSITIVE_KEY_PATTERN } from "../lib/redact";
 
 const CREDENTIAL_FIELD = /(?:key|token|secret|password|passwd|credential|cookie|authorization)$/i;
 /** How long an incomplete set is trusted before its sources are read again. */
-export const INCOMPLETE_RETRY_MS = 30_000;
+const INCOMPLETE_RETRY_MS = 30_000;
 
 export interface ConfiguredCredentials {
   readonly complete: boolean;

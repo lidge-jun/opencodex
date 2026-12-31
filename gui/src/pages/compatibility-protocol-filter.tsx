@@ -1,9 +1,9 @@
 import { PROTOCOLS, type Protocol } from "../../../src/protocols/contract";
 import { protocolHopLabel } from "../components/protocols/protocol-labels";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { Select } from "../ui";
 import type { ProtocolPairFilter } from "../protocol-deep-links";
-import { protocolFilterActive, type ProtocolPairEvidence } from "./compatibility-matrix-shared";
+import { protocolFilterActive, type ProtocolPairEvidence } from "./compatibility-matrix-evidence";
 import type { SubjectProtocolPairs } from "./compatibility-protocol-pairs";
 
 function useProtocolName() {

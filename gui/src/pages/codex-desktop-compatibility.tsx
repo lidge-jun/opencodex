@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useI18n } from "../i18n/shared";
+import { useI18n } from "../i18n/translation-context";
 import { createBoundedFetch, type BoundedFetch } from "../bounded-fetch";
 import { CompatibilityApiError, CompatibilitySetupError, readCompatibilityCertificate, readCompatibilityRuntime, readCompatibilitySnapshot, runCompatibilityAction, runCompatibilitySetup, syncRoutedRuntime,
   type CompatibilityAction, type CompatibilitySnapshot } from "../desktop-compatibility-api";

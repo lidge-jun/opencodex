@@ -1,7 +1,7 @@
-import type { TFn, TKey } from "../i18n/shared";
+import type { TFn, TKey } from "../i18n/translation-context";
 import type { StorageLike } from "./collapse-store";
 import type { SubagentSurfaceMode } from "../subagent-surface";
-import { fmtK } from "./models-shared";
+import { fmtK } from "./model-options";
 
 export const SETTINGS_OPEN_KEY = "ocx.models.settingsOpen.v1";
 

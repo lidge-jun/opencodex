@@ -4,7 +4,7 @@ import { isCodexAccountUsable } from "../account-usability";
 import { isCacheAffinityEnabled, isUnknownUsage } from "./selection";
 
 /** Does a healthy bound account keep its conversation when quota re-evaluation looks at it? */
-export function retainsBoundAccountForQuota(
+function retainsBoundAccountForQuota(
   config: OcxConfig,
   selectionOptions?: CodexAccountUsabilityOptions,
 ): boolean {

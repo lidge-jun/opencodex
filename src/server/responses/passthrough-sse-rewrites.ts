@@ -33,7 +33,8 @@ import { createUndeclaredToolCallGuardBlockRewrite, currentTurnWireToolCatalogBo
 import { composeSseBlockRewrites, composeSsePayloadRewrites, payloadRewriteAsBlockRewrite, type SseBlockRewrite } from "../sse-payload-rewrite";
 import { createComboRequiredToolStreamGuard } from "./combo-required-tool-stream";
 import { createEstimatedUsagePayloadRewrite } from "./estimated-usage";
-import { fetchWithHeaderTimeout, providerFetch } from "./fetch-helpers";
+import { fetchWithHeaderTimeout } from "./header-timeout";
+import { providerFetch } from "./provider-fetch";
 import type { NativeTerminalReplayHttpEdits } from "./native-terminal-replay";
 import { rewriteNonRetryableFailurePayload } from "./non-replayable-error";
 import { checkOutboundBodySize, describeOutboundBodyRefusal } from "./outbound-body-guard";

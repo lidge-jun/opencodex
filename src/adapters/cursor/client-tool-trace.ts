@@ -9,11 +9,9 @@ import {
 } from "./client-tool-trace-eval";
 
 export {
-  classifyDeclaredStage, classifyWireStage, evaluateCursorClientToolTraceStep, snapshotCursorClientToolIngress,
-  type ActiveCursorClientToolTraceTurn, type CursorClientToolDeclaredStage, type CursorClientToolRelayStage,
-  type CursorClientToolReturnStage, type CursorClientToolTraceEntry, type CursorClientToolTraceEvaluateInput,
-  type CursorClientToolTraceIngress, type CursorClientToolTraceReason, type CursorClientToolTraceView,
-  type CursorClientToolWireStage, type CursorDeclaredToolMeta, type CursorNestedToolAvailability,
+  evaluateCursorClientToolTraceStep, snapshotCursorClientToolIngress,
+  type ActiveCursorClientToolTraceTurn,
+  type CursorClientToolTraceIngress, type CursorClientToolTraceView,
   type CursorWireToolMeta,
 } from "./client-tool-trace-eval";
 

@@ -20,7 +20,7 @@ import {
  * request, and a gate still blocked after this leaves a real answer -- retained recovery or a
  * manual-recovery requirement -- where waiting cannot help, which is what the draining error says.
  */
-export const MAIN_ACCOUNT_POLICY_BINDING_WAIT_MS = 15_000;
+const MAIN_ACCOUNT_POLICY_BINDING_WAIT_MS = 15_000;
 
 /**
  * Repoll interval for the one window where the settle promise is already resolved and the gate
@@ -30,7 +30,7 @@ export const MAIN_ACCOUNT_POLICY_BINDING_WAIT_MS = 15_000;
  */
 const MAIN_ACCOUNT_POLICY_BINDING_REPOLL_MS = 25;
 
-export interface MainAccountPolicyBindingWait {
+interface MainAccountPolicyBindingWait {
   /** Ends the wait with the signal's reason, as an aborted request must. */
   signal?: AbortSignal;
   /** Overrides {@link MAIN_ACCOUNT_POLICY_BINDING_WAIT_MS} for a bounded focused test. */

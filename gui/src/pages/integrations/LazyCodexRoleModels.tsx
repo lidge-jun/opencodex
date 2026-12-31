@@ -4,7 +4,7 @@ import { InlineEmptyState, RetryNotice } from "../../components/shared/FeedbackB
 import { buildModelSelectOptions } from "../../components/shared/model-picker-options";
 import { useDataSurface } from "../../data-surface";
 import { readJsonOrThrow } from "../../fetch-json";
-import { useT, type TKey } from "../../i18n/shared";
+import { useT, type TKey } from "../../i18n/translation-context";
 import { Notice, Select, type SelectOption } from "../../ui";
 import LazyCodexRoleAutoAssign, { type SavedRole } from "./LazyCodexRoleAutoAssign";
 

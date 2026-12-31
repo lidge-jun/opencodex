@@ -89,7 +89,7 @@ const STRING_KEYWORDS = [
 const BOOLEAN_KEYWORDS = ["deprecated", "nullable", "readOnly", "uniqueItems", "writeOnly"] as const;
 const textEncoder = new TextEncoder();
 
-export interface CodeBuddyMcpToolDefinition {
+interface CodeBuddyMcpToolDefinition {
   name: string;
   description: string;
   inputSchema: Record<string, unknown>;
@@ -428,7 +428,7 @@ function directCodeBuddyAlias(wireName: string): string | undefined {
 }
 
 /** Produce a deterministic MCP-safe alias while retaining a readable prefix. */
-export function codeBuddyToolAlias(wireName: string, used = new Set<string>()): string {
+function codeBuddyToolAlias(wireName: string, used = new Set<string>()): string {
   const direct = directCodeBuddyAlias(wireName);
   if (direct && !used.has(direct)) {
     used.add(direct);

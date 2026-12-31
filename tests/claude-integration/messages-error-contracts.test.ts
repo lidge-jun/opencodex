@@ -164,7 +164,7 @@ const ingressProducerRows: [string, number, string[]][] = [
   ["src/protocols/codecs/messages-ir.ts", 9, ["tool_result requires tool_use_id", "tool_use requires id and name", "MALFORMED_REASONING_SIGNATURE", "OpenCodex reasoning continuity cannot be replayed as an Anthropic signature", "each message must be an object", "unsupported message role: unsupported", "request body must be a JSON object", "model is required", "messages must be a non-empty array"]],
   ["src/claude/inbound-content-options.ts", 2, ["tool_choice.tool requires a name", "Restricted web search cannot be forced on a translated route without an available search declaration"]],
   ["src/claude/inbound-model-options.ts", 1, ["Unknown Claude Desktop alias; reapply the Desktop profile from the connected hub"]],
-  ["src/server/messages-shared.ts", 1, ["tool_use block has an empty id", "tool_result block has an empty tool_use_id"]],
+  ["src/server/messages-request-normalization.ts", 1, ["tool_use block has an empty id", "tool_result block has an empty tool_use_id"]],
   ["src/server/claude-messages.ts", 1, ["Invalid JSON body"]],
 ];
 test("C1/C2 ingress constructors have explicit producer rows and local identity", async () => {

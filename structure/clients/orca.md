@@ -19,7 +19,7 @@ starts the fixed per-user Orca executable only when no instance is running. A pr
 child environment selects the private Codex helper ahead of the user's PATH and carries the
 local inference port or direct mode. It never changes the system PATH or shortcuts.
 
-On explicit launch, `src/clients/orca/helper.ts` builds the packaged
+On explicit launch, `src/clients/orca/launcher-build.ts` builds the packaged
 `src/clients/orca/app-server.ts` with the running Bun executable. It stages the
 result under the proxy home and publishes it in the managed `orca-launcher`
 directory. A failed build leaves the previous file untouched and stops the

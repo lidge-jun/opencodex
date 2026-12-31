@@ -13,8 +13,8 @@ import {
 } from "../../src/providers/request-pacing";
 import { BOUNDED_BODY_MAX_BYTES } from "../../src/lib/bounded-body";
 import { retainPacedRetryResponse } from "../../src/lib/upstream-retry";
-import { providerFetch } from "../../src/server/responses/fetch-helpers";
-import { fetchWithHeaderTimeout } from "../../src/server/responses/fetch-helpers";
+import { providerFetch } from "../../src/server/responses/provider-fetch";
+import { fetchWithHeaderTimeout } from "../../src/server/responses/header-timeout";
 import { requestPacingOverloadResponse } from "../../src/server/responses/pacing-overload";
 import { readAttemptWire } from "../../src/server/responses/attempt-wire-marks";
 import type { OcxProviderConfig } from "../../src/types";

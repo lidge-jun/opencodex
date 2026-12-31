@@ -10,7 +10,6 @@ import type {
 } from "../events/types";
 import {
   buildInvalidationIndex,
-  isEventExcluded,
   usableClaims,
   usableObservations,
   type InvalidationIndex,
@@ -21,7 +20,7 @@ import {
   type ScenarioRequirements,
 } from "./verification";
 
-export interface ProjectionKey {
+interface ProjectionKey {
   subjectId: string;
   evidenceLayer: string;
   suiteId: string;
@@ -49,7 +48,7 @@ export function claimKeyString(subjectId: string, capability: string): string {
   return componentKey([subjectId, capability]);
 }
 
-export interface DerivedVerdict {
+interface DerivedVerdict {
   key: ProjectionKey;
   verdict: CompatibilityVerdict;
   asOf: number;
@@ -60,14 +59,14 @@ export interface DerivedVerdict {
   notes: string[];
 }
 
-export interface ClaimState {
+interface ClaimState {
   key: string;
   current: ClaimSnapshotEvent | null;
   corruption?: string;
   unusable?: boolean;
 }
 
-export interface ProjectVerdictsOptions {
+interface ProjectVerdictsOptions {
   asOf?: number;
   index?: InvalidationIndex;
   unusableObservationIds?: Set<string>;
@@ -470,5 +469,3 @@ export function excludeEventIds(index: InvalidationIndex): Set<string> {
   for (const id of index.invalidatedBy.keys()) out.add(id);
   return out;
 }
-
-export { isEventExcluded };

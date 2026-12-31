@@ -12,7 +12,7 @@
 import { sep } from "node:path";
 
 /** Bounded subprocess options. A hung probe must never wedge `ocx sync`. */
-export interface DesktopAppExecOptions {
+interface DesktopAppExecOptions {
   timeout?: number;
   windowsHide?: boolean;
   env?: NodeJS.ProcessEnv;

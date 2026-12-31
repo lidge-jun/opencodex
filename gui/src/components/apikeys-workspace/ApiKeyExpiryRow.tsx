@@ -1,7 +1,7 @@
 import { useId, useState } from "react";
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 import { formatMediumDateTime } from "../../intl-formatters";
-import type { ApiKeyEntry, ApiKeyPolicyPatch, ApiKeyPolicySaveFailure, ApiKeyPolicySaveResult } from "../../pages/api-keys-utils";
+import type { ApiKeyEntry, ApiKeyPolicyPatch, ApiKeyPolicySaveFailure, ApiKeyPolicySaveResult } from "../../pages/api-key-policy";
 import ApiKeyPolicySaveError from "./ApiKeyPolicySaveError";
 
 /** `YYYY-MM-DD` of a local calendar day, as a date input reads and writes it. */

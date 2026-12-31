@@ -1,7 +1,7 @@
 import type { ReactElement } from "react";
 import { CommandRow } from "../components/v2-startup/primitives";
 import { useCopyFeedback } from "../components/use-copy-feedback";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 
 /** The link a connected Child reports in `/api/machine/status`. */
 export interface ChildLinkView { linkId: string; home: string | null }

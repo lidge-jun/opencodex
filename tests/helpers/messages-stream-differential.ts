@@ -31,10 +31,9 @@ if (mode === "--generate-base") {
 const { acquireOwnedSpendHome } = await import("./owned-spend-home");
 const { saveCredential } = await import("../../src/oauth/store");
 const { saveConfig } = await import("../../src/config");
-const { handleClaudeMessages } = await import("../../src/server/claude-messages");
+const { handleClaudeMessages, tapAnthropicSseForLog } = await import("../../src/server/claude-messages");
 const { clearKeyCooldowns } = await import("../../src/providers/key-failover");
 const { getRequestLogEntries } = await import("../../src/server/request-log");
-const { tapAnthropicSseForLog } = await import("../../src/server/messages-shared");
 const sentinel = "zq7Vb2LmN4pX9tR1sK8wD3fH6jY0cA5e";
 const ev = (name: string, data: object) => `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`;
 const error = (type: string, message: string) => ev("error", { type: "error", error: { type, message }, request_id: sentinel });

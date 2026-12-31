@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { TFn, TKey } from "../../i18n/shared";
+import type { TFn, TKey } from "../../i18n/translation-context";
 import { Select, Switch, Tooltip } from "../../ui";
 import { IconInfo } from "../../icons";
 import { subagentSurfaceModes, type SubagentSurfaceMode } from "../../subagent-surface";

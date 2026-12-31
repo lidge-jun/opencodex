@@ -1,7 +1,7 @@
 import type { DeliveryMode, ProtocolHop } from "../../../../src/protocols/contract";
 import type { ProtocolTraceHop, ProtocolTraceV1 } from "../../../../src/protocols/dto";
 import type { FeatureDisposition } from "../../../../src/protocols/features";
-import type { TFn, TKey } from "../../i18n/shared";
+import type { TFn, TKey } from "../../i18n/translation-context";
 
 export const PROTOCOL_MODE_KEYS: Record<DeliveryMode, TKey> = {
   native: "logs.protocol.mode.native",

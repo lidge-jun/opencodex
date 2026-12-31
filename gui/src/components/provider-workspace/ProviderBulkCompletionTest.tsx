@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { confirmAction } from "../../action-dialogs";
 import { readJsonOrThrow } from "../../fetch-json";
-import { useI18n, useT } from "../../i18n/shared";
+import { useI18n, useT } from "../../i18n/translation-context";
 import { putModelVisibility } from "../../model-visibility";
 import type { CompletionTestResult, ProbeGate } from "./ProviderCompletionTest";
 

@@ -1,8 +1,8 @@
 import { useId, useState, type ReactNode } from "react";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { HelpCircleIcon } from "@hugeicons/core-free-icons";
-import { useT } from "../../i18n/shared";
-import { cn } from "@/lib/utils";
+import { useT } from "../../i18n/translation-context";
+import { cn } from "@/lib/class-names";
 
 export function SettingsSection({ id, title, lede, children, className }: {
   id: string;

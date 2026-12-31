@@ -60,8 +60,6 @@ import {
   type AgyTurnParams,
 } from "./turn-protocol";
 
-export type { AgyTurnParams };
-
 const CANCEL_SETTLE_MS = 3_000;
 
 function goLiveAgy(ctx: AgyTurnCtx, pending: string): LiveAgy | undefined {

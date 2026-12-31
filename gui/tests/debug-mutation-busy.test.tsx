@@ -5,7 +5,7 @@ import { act } from "react";
 import type { Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
 import Debug from "../src/pages/Debug";
-import type { DebugSettings } from "../src/pages/debug-shared";
+import type { DebugSettings } from "../src/pages/debug-streams";
 
 let dom: DomHarness;
 let testWindow: Window;

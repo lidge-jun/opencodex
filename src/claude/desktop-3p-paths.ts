@@ -31,14 +31,14 @@ function joinForPlatform(platform: NodeJS.Platform, ...parts: string[]): string 
   return platform === "win32" ? win32.join(...parts) : posix.join(...parts);
 }
 
-export interface DesktopPathInputs {
+interface DesktopPathInputs {
   env: Record<string, string | undefined>;
   platform: NodeJS.Platform;
   home: string;
 }
 
 /** Electron `app.getPath("userData")`: per-platform appData + productName ("Claude"). */
-export function resolveElectronUserData(inputs: DesktopPathInputs): string {
+function resolveElectronUserData(inputs: DesktopPathInputs): string {
   const { env, platform, home } = inputs;
   if (platform === "win32") {
     const appData = env.APPDATA?.trim();
@@ -50,7 +50,7 @@ export function resolveElectronUserData(inputs: DesktopPathInputs): string {
 }
 
 /** Desktop's userData root, mirroring `GE()` branch for branch. */
-export function resolveUserDataDir(inputs: DesktopPathInputs): string {
+function resolveUserDataDir(inputs: DesktopPathInputs): string {
   const explicit = inputs.env.CLAUDE_USER_DATA_DIR?.trim();
   // Desktop calls app.setPath("userData", CLAUDE_USER_DATA_DIR) at startup, so this
   // path is used verbatim — notably WITHOUT the "-3p" suffix.

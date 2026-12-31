@@ -1,4 +1,4 @@
-import type { Locale, TFn, TKey } from "../i18n/shared";
+import type { Locale, TFn, TKey } from "../i18n/translation-context";
 import { formatBytes } from "../format-bytes";
 
 /** The per-send wire record a request log attempt carries (#9434); every field may be absent. */

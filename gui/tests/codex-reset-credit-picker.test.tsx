@@ -7,12 +7,12 @@ import { captureApiTarget, configureApiTargets, resetApiAuthFetchForTests, targe
 import { apiTargetIdentity, standaloneApiTargets, targetsFromMachineStatus } from "../src/api-targets";
 import CodexAccountPool from "../src/components/CodexAccountPool";
 import { CodexAccountResetModal } from "../src/components/codex-account-reset-modal";
-import { usableResetCredits, type CodexResetCredit } from "../src/components/codex-account-pool-utils";
+import { usableResetCredits, type CodexResetCredit } from "../src/components/codex-reset-credits";
 import { redeemResetCredit } from "../src/components/codex-account-pool-handlers";
 import type { CodexAccountEntry, CodexAccountPoolController } from "../src/hooks/useCodexAccountPool";
 import { LanguageProvider } from "../src/i18n/provider";
 import { en } from "../src/i18n/en";
-import type { TFn } from "../src/i18n/shared";
+import type { TFn } from "../src/i18n/translation-context";
 
 /**
  * OpenAI reset-credit picker: usable credits ordered by expiry, the earliest preselected,
@@ -471,7 +471,7 @@ test("a sign-in that cannot spend sees why before confirming, and nothing is pos
 });
 
 /** Shared-modal checks for the modern account pool. */
-const enT = (async () => (await import("../src/i18n/shared")))();
+const enT = (async () => (await import("../src/i18n/translation-context")))();
 async function renderModal(props: Partial<Parameters<typeof CodexAccountResetModal>[0]>) {
   const { createRoot } = await import("react-dom/client");
   const account = poolAccount("pool-a", "a@example.test");

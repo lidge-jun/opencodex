@@ -6,7 +6,7 @@ import { INTEGRATION_MARKS } from "../../components/integration-marks";
 import { StatusPill, type StatusPillTone } from "../../components/shared/StatusPill";
 import { useDataSurface } from "../../data-surface";
 import { navigateHash } from "../../hash-routing";
-import { useT, type TKey } from "../../i18n/shared";
+import { useT, type TKey } from "../../i18n/translation-context";
 import { loadGatewayClientOverview } from "./gateway-clients-api";
 
 const clients: readonly { id: GatewayClientId; label: TKey }[] = [

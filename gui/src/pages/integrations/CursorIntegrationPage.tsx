@@ -5,7 +5,7 @@ import { DataSurfaceSkeleton } from "../../components/data-surface";
 import { StatusPill } from "../../components/shared/StatusPill";
 import { formatTokens } from "../../format-tokens";
 import { navigateHash } from "../../hash-routing";
-import { useI18n, useT, type TKey } from "../../i18n/shared";
+import { useI18n, useT, type TKey } from "../../i18n/translation-context";
 import { Notice } from "../../ui";
 import { formatRelativeTime, relativeTimeLabelsFromT } from "../../provider-workspace/usage";
 import { loadCursorIntegrationStatus, loadCursorLocalInstaller, type CursorIntegrationStatus, type CursorLocalInstaller } from "./cursor-api";

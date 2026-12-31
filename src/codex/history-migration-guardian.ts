@@ -3,11 +3,11 @@ import { resolveCodexHistoryJobTarget, runCodexHistoryJob } from "./history-job"
 
 /** Daemon-side retry for the one-time Design-B history metadata restoration. */
 
-export interface HistoryMigrationGuardianHandle {
+interface HistoryMigrationGuardianHandle {
   stop(): void;
 }
 
-export interface HistoryMigrationGuardianDeps {
+interface HistoryMigrationGuardianDeps {
   migrateFn?: () => ReturnType<typeof migrateHistoryToOpenai>
     | Promise<ReturnType<typeof migrateHistoryToOpenai>>;
   log?: Pick<Console, "log">;

@@ -1,11 +1,11 @@
 /** Bounds diagnostic retention, never the bytes delivered to the caller. */
 export const MAX_RESPONSE_LOG_INSPECTION_BYTES = 32 * 1024 * 1024;
-export const MAX_NON_JSON_ERROR_INSPECTION_BYTES = 8 * 1024;
+const MAX_NON_JSON_ERROR_INSPECTION_BYTES = 8 * 1024;
 const INSPECTION_BLOCK_BYTES = 64 * 1024;
 
-export type ResponseLogBodyEnd = "eof" | "read_error" | "cancel";
+type ResponseLogBodyEnd = "eof" | "read_error" | "cancel";
 
-export interface ResponseLogBodyOptions {
+interface ResponseLogBodyOptions {
   json: boolean;
   inspectionSource?: string;
   inspect: (text: string) => void;

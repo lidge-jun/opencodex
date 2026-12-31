@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/class-names";
 import { IconTile, StateBadge, Tag, type Tone } from "./primitives";
 
 export function OptionCard({ icon, title, term, tag, badge, children, actions, option }: {

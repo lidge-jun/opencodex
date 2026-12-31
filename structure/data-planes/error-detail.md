@@ -178,7 +178,7 @@ or the outbound credential when there is none). The mapping lives in process mem
 entries, six-hour expiry). Each request and each WebSocket `response.create` frame runs in its own caller
 scope (`runTurnStateCallerScope`, opened by the server's `fetch` wrapper and the frame handler), which
 `admissionFields` in `src/server/auth-cors.ts` fills. A handle is redeemed only at the physical send in
-`src/server/responses/fetch-helpers.ts`, after admission and routing: the outbound header and
+`src/server/responses/http-send.ts`, after admission and routing: the outbound header and
 `client_metadata["x-codex-turn-state"]` map back to the token when the send's binding matches, and are
 removed otherwise, with the fixed service-log flag `turn_state_binding_mismatch` for a mismatch. The WS
 upstream receives the same binding on its init, and the exchange issues handles with it; without a
@@ -497,7 +497,7 @@ registering the terminal error. Successful buffered
 passthrough retains guarded usage accounting, then returns its original body before error
 inspection or serialization.
 
-`src/server/messages-native-tool-guard.ts`, `src/server/messages-shared.ts` and
+`src/server/messages-native-tool-guard.ts`, `src/server/messages-sse-relay.ts` and
 `src/server/sse-payload-rewrite.ts` carry complete-frame construction identity.
 Native combo replay evidence is collected before framing transforms; if a transform fails before preflight, complete output or opaque frames and an unfinished raw frame prevent replay. A complete empty message prelude and ping remain replayable. The accounting tap remains the owner of stream outcomes and error presentation; after an error it conservatively marks a long unfinished frame as followed, bounding repeated tail inspection.
 Native and passthrough Messages SSE apply error-response normalization after echo, guard,

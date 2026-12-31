@@ -1,8 +1,8 @@
 import type { ReactNode } from "react";
 import { IconChevron } from "../../icons";
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 import { modelLabel } from "../../model-display";
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/class-names";
 
 interface Props {
   chosen: string[];

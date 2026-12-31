@@ -13,7 +13,7 @@ import { serialized } from "./link-enrollment";
 import { exactBody, fail, knownHostsFile, readStoreFor, runnerFor, writeStoreFor, type LinkRouteState } from "./link-route-state";
 
 const LINK_ID = /^lnk_[0-9a-f]{16}$/;
-export const ROUTE_PROBE_TIMEOUT_MS = 15_000;
+const ROUTE_PROBE_TIMEOUT_MS = 15_000;
 
 type Edit =
   | { op: "add"; route: string; position?: number }
