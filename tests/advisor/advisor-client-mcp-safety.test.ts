@@ -1150,7 +1150,10 @@ describe("Advisor client MCP safety", () => {
     expect(JSON.parse(readFileSync(join(newDir, "settings.json"), "utf8")).mcpServers[ADVISOR_MCP_SERVER_NAME]).toBeDefined();
   });
   test("deselecting a client whose config cannot be parsed queues its recorded entry and reports it", () => {
-    const { dir, opts } = clientFixture("deselect-malformed", "commandcode");
+    const home = tempHome("ocx-advisor-deselect-malformed-");
+    const configDir = join(home, ".opencodex");
+    const dir = join(home, "commandcode");
+    const opts = { homeDir: home, configDir, env: { COMMANDCODE_CONFIG_DIR: dir } };
     expect(mountAdvisorMcpForClient("commandcode", opts).ok).toBe(true);
     const mcpPath = join(dir, "mcp.json");
     const valid = readFileSync(mcpPath, "utf8");
