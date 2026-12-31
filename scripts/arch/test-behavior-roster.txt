@@ -558,6 +558,7 @@
 3	Claude retired overrides stay disabled without changing healthy globals (enabled: %s)
 1	Claude runtime keeps the CLI on the Hub and emits its answer
 1	Claude saved overrides and Responses-only preferences migrate without changing unrelated models
+1	Claude settings preserve later sibling fields while applying the requested tier scope
 1	Claude sidecar enabled writes reject non-booleans without changing config
 1	Claude sidecar overrides round-trip, partially update, clear, and reject unknown backends
 2	Claude streaming=%s receives an actionable account verification 403
@@ -3642,6 +3643,7 @@
 1	a listener that cannot prove this home's attestation secret is sent no token and keeps its wrappers
 1	a listener whose stop rejects still stops the rest and still returns the directory
 1	a listing sibling at its cap does not displace an active account with room
+1	a live Claude save preserves independent disk edits and intentional clears
 1	a live OpenCodex owner is still found and never released
 1	a live PID that now names another process no longer holds the lock; the recorded process still does
 1	a live connection scope never reaches the snapshot file
