@@ -130,7 +130,7 @@ function prepareDiscoveryRequest(
   const fresh = getFreshCached(name, ttlMs, Date.now(), catalogAuthority);
   if (fresh) return observed(withConfiguredRetention(withVertexDefaultSeed(applyHints(fresh))), "authoritative");
   if (isModelsFetchCoolingDown(name, undefined, undefined, catalogAuthority)) {
-    const status = getProviderDiscoveryStatus(name);
+    const status = session.canPublish() ? getProviderDiscoveryStatus(name) : undefined;
     return observed(discoveryFallbackRows(status?.status === "failed" ? status : undefined).models, "degraded");
   }
   if (effectiveGoogleMode(name, prov) === "vertex" && !apiKey) {

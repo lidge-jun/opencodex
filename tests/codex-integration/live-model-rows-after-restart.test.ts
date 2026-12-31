@@ -2,6 +2,8 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { captureDiscoveryPublication, providerDiscoverySession } from "../../src/codex/catalog/discovery-session";
+import { discoverHttpModels } from "../../src/codex/catalog/http-discovery";
 import { captureProviderGather } from "../../src/codex/catalog/gather-capture";
 import { fetchProviderModelsWithAuth } from "../../src/codex/catalog/provider-models";
 import { clearModelCache, getProviderDiscoveryStatus, getProviderLiveModelCount, getStaleCached } from "../../src/codex/model-cache";
@@ -55,7 +57,15 @@ const REPORTED = { "glow-30b": 264_192, "glow-7b": 32_768 };
 test("a provider that is off after a restart keeps its models and their limits", async () => {
   expect(await listed(config(), on)).toEqual(REPORTED);
   restart();
+  const auth = { observed: true, apiKey: "fixture-key" };
+  const resolver = { kind: "observed" as const, resolve: () => auth };
+  const provider = withEngine(config({ models: ["manual"] }), off).providers[NAME]!;
+  const captured = captureProviderGather(NAME, provider, resolver);
+  const older = providerDiscoverySession(captured, 0, undefined, captureDiscoveryPublication(captured));
   expect(await listed(config(), off)).toEqual(REPORTED);
+  const resumed = await discoverHttpModels(older, auth, resolver, false, undefined, undefined);
+  expect(resumed.contentRevision).toBe("superseded");
+  expect(resumed.models.map(row => row.id)).toEqual(["manual"]);
   expect(getStaleCached(NAME)).toBeNull();
   expect(getProviderLiveModelCount(NAME)).toBeUndefined();
   // Within the failure cooldown the provider is not asked again.
