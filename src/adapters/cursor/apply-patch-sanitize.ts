@@ -215,7 +215,9 @@ function unquoteGitPath(path: string): string {
 }
 
 function parseDiffGitPaths(line: string, headers: ReadonlyMap<string, string>): { a: string; b: string } | undefined {
-  const quoted = /^diff --git "a\/(.+)" "b\/(.+)"$/.exec(line);
+  const quoted = /^diff --git "a\/(.+)" "b\/(.+)"$/.exec(line)
+    ?? /^diff --git "a\/([^"]+)" b\/([^"]+)$/.exec(line)
+    ?? /^diff --git a\/([^"]+) "b\/([^"]+)"$/.exec(line);
   if (quoted) return { a: unquoteGitPath(quoted[1]), b: unquoteGitPath(quoted[2]) };
   const prefix = "diff --git a/";
   if (!line.startsWith(prefix)) return undefined;

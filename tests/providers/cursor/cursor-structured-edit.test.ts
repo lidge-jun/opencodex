@@ -708,13 +708,13 @@ describe("translateStructuredEditCall", () => {
   });
 
   test("unquotes a git path with spaces", () => {
-    for (const name of ["my file.txt", "dir b/x", "sub b/dir b/end.txt"]) {
-      for (const quoted of [true, false]) {
-        const side = (prefix: string) => quoted ? `"${prefix}/${name}"` : `${prefix}/${name}`;
-        const patch = [`diff --git ${side("a")} ${side("b")}`, `--- ${side("a")}`, `+++ ${side("b")}`, "@@ -1 +1 @@", "-hello", "+HELLO"];
-        expect(sanitizeCodexApplyPatch(patch.join("\n"))).toBe(
-          ["*** Begin Patch", `*** Update File: ${name}`, "@@", "-hello", "+HELLO", "*** End Patch"].join("\n"),
-        );
+    for (const name of ["a.txt", "my file.txt", "dir b/x", "sub b/dir b/end.txt"]) {
+      const a = `a/${name}`, b = `b/${name}`, body = "@@ -1 +1 @@\n-hello\n+HELLO";
+      for (const [from, to, old, next] of [[a, b, a, b], [`"${a}"`, `"${b}"`, `"${a}"`, `"${b}"`], [`"${a}"`, b, a, b], [a, `"${b}"`, a, b]]) {
+        const patch = `diff --git ${from} ${to}\n--- ${old}\n+++ ${next}\n${body}`;
+        expect(sanitizeCodexApplyPatch(patch)).toBe(`*** Begin Patch\n*** Update File: ${name}\n@@\n-hello\n+HELLO\n*** End Patch`);
+        const mismatch = patch.replace(from === a ? b : a, from === a ? "b/other" : "a/other");
+        expect(sanitizeCodexApplyPatch(mismatch)).toBe(mismatch);
       }
     }
   });
