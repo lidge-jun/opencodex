@@ -102,7 +102,6 @@ export {
 } from "./quota/account-cache";
 export { fetchAntigravityUsageQuota, isCanonicalAntigravityQuotaUrl, setAntigravityAccountQuotaTransportForTests } from "./quota/antigravity";
 export { parseZaiQuotaLimits, providerApiKeyQuotaMode } from "./quota/vendor-probes-key";
-export { parseOllamaCloudBalance, parseOllamaCloudQuota } from "./quota/vendor-probes-ollama";
 export { parseXaiCreditsResponse } from "./quota/vendor-probes-oauth";
 
 registerCodexQuotaReader({
