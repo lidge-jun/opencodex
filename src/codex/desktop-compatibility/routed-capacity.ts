@@ -11,8 +11,7 @@ export function routedCapacityFromReports(config: Pick<OcxConfig, "providers">, 
   return Object.entries(config.providers).some(([name, provider]) => {
     if (provider.disabled === true || isBuiltInChatGptForwardProvider(name, provider)) return false;
     const report = reports.find(report => report.provider === name);
-    const vercelCredits = (!report || isDisplayOnlyQuota(report.quota))
-      && registryEntryForProviderDestination(provider)?.id === "vercel-ai-gateway";
+    const vercelCredits = report?.source === "vercel-ai-gateway:credits" && isDisplayOnlyQuota(report.quota);
     if (report && !vercelCredits) return !cachedProviderQuotaIsExhausted(report.quota, now);
     if ((provider.authMode ?? "key") !== "key" || !provider.apiKey?.trim()) return false;
     if (provider.apiKeyPool?.length && !provider.apiKeyPool.some(entry => entry.key === provider.apiKey && !entry.disabled)) return false;
@@ -20,7 +19,8 @@ export function routedCapacityFromReports(config: Pick<OcxConfig, "providers">, 
       const route = routedProviderConfig(name, provider);
       const key = route.apiKey?.trim();
       return (route.authMode ?? "key") === "key" && !!key && key !== "N/A" && !key.startsWith("<")
-        && (vercelCredits || providerApiKeyQuotaMode(name, route) === "unsupported");
+        && (registryEntryForProviderDestination(route)?.id === "vercel-ai-gateway"
+          || providerApiKeyQuotaMode(name, route) === "unsupported");
     } catch { return false; }
   });
 }

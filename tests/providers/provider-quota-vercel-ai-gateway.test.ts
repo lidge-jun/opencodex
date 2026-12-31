@@ -207,7 +207,13 @@ test("Vercel AI Gateway pass exhaustion never ranks keys or contributes pool cap
       expect(capacity({ ...active, apiKeyPool: [{ id: "paused", key: active.apiKey!, disabled: true }] })).toBe(false);
     }
     const measured = { ...reports[0]!, quota: { monthlyPercent: 100, updatedAt: now } };
-    expect(routedCapacityFromReports(config(), [measured], now)).toBe(false);
+    for (const saved of [active, { ...active, baseUrl: "https://ai-gateway.vercel.sh" }, { ...active, adapter: "openai-responses" as const }]) {
+      const builtIn = { providers: { [name]: saved } };
+      expect(routedCapacityFromReports(builtIn, [], now)).toBe(true);
+      expect(routedCapacityFromReports(builtIn, exhausted, now)).toBe(true);
+      expect(routedCapacityFromReports(builtIn, [measured], now)).toBe(false);
+      expect(routedCapacityFromReports({ providers: { [name]: { ...saved, apiKey: undefined } } }, [], now)).toBe(false);
+    }
   } finally {
     clearKeyCooldowns();
     if (previous === undefined) delete process.env.OPENCODEX_HOME;
