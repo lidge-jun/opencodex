@@ -485,8 +485,8 @@ adapter is selected after a failed attempt.
 The effective Responses wire, including both Azure aliases, is excluded: it forwards the
 original body and leaves native media acceptance to its upstream. This exception does not
 claim that every Responses model supports every attachment. Native Chat also keeps its
-existing wire; only an actual Chat-to-Responses projection rejects audio/file blocks before
-losing them. Legacy function-result images fail explicitly because that projection does not
+existing wire; only an actual Chat-to-Responses projection rejects the audio/file blocks
+it has no carrier for before losing them. Legacy function-result images fail explicitly because that projection does not
 implement legacy call/result pairing. Modern tool-image carriers are unchanged.
 
 `src/server/responses/input-admission.ts` charges supported inline audio by decoded payload
