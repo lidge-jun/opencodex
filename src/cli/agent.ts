@@ -316,7 +316,7 @@ function proposalAlreadySet(proposal: CodexRoleProposal): boolean {
     && (proposal.proposedEffort == null || proposal.proposedEffort === proposal.effort);
 }
 
-const OMO_JSONC_NOT_WRITTEN = new Set(["skipped_comments", "invalid", "write_failed"]);
+const OMO_JSONC_NOT_WRITTEN = new Set(["invalid", "write_failed"]);
 
 async function suggestRoles(args: string[], wantsJson: boolean, deps: RuntimeApiDeps): Promise<void> {
   const model = takeOption(args, "--model");
@@ -433,12 +433,9 @@ async function roles(argv: string[], deps: RuntimeApiDeps): Promise<void> {
     { method: "PUT", body: JSON.stringify(effort !== undefined ? { model, effort } : { model }) },
     deps,
   );
-  const omo = result.omoJsonc?.status;
   printData(result, wantsJson, [
     `${role}: ${model}${effort ? ` (${effort})` : ""} (role TOML ${result.toml?.status ?? "unknown"})`,
-    omo === "skipped_comments"
-      ? "omo.jsonc: not written, because it contains comments that a rewrite would lose."
-      : `omo.jsonc: ${omo ?? "unknown"}`,
+    `omo.jsonc: ${result.omoJsonc?.status ?? "unknown"}`,
   ]);
 }
 

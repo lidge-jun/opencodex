@@ -1227,11 +1227,11 @@ describe("headless GUI parity CLI", () => {
   test("agent roles suggest --apply names each role whose omo.jsonc mirror was not written", async () => {
     const proposals = {
       sizingModel: "gpt-5.5",
-      proposals: ["explorer", "reviewer", "planner", "worker"].map(role => ({
+      proposals: ["explorer", "reviewer", "planner"].map(role => ({
         role, model: null, effort: null, status: "proposed", tier: "standard", effortIntent: "measured", proposedModel: "a/mid", proposedEffort: null,
       })),
     };
-    const mirror: Record<string, string> = { explorer: "written", reviewer: "write_failed", planner: "invalid", worker: "skipped_comments" };
+    const mirror: Record<string, string> = { explorer: "written", reviewer: "write_failed", planner: "invalid" };
     const runtime = fakeRuntime(req => req.method === "POST"
       ? proposals
       : { ok: true, toml: { status: "written" }, omoJsonc: { status: mirror[new URL(req.url).pathname.split("/").pop()!] } });
@@ -1247,16 +1247,14 @@ describe("headless GUI parity CLI", () => {
     } finally {
       logSpy.mockRestore();
     }
-    expect(output).toContain("Applied 4 of 4 roles.");
+    expect(output).toContain("Applied 3 of 3 roles.");
     expect(output).toContain("reviewer: omo.jsonc not written (write_failed)");
     expect(output).toContain("planner: omo.jsonc not written (invalid)");
-    expect(output).toContain("worker: omo.jsonc not written (skipped_comments)");
     expect(output).not.toContain("explorer: omo.jsonc");
-    expect(json.applied).toHaveLength(4);
+    expect(json.applied).toHaveLength(3);
     expect(json.omoJsoncNotWritten).toEqual([
       { role: "reviewer", status: "write_failed" },
       { role: "planner", status: "invalid" },
-      { role: "worker", status: "skipped_comments" },
     ]);
   });
 

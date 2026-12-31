@@ -258,7 +258,7 @@ function putMember(source: JsonSource, path: readonly string[], value: unknown):
   const existing = memberOf(container, key);
   if (existing) {
     const { start, end } = existing.value;
-    if (commentsIn(source, { start: existing.keyStart, end })) throw new UnsupportedLayoutError();
+    if (commentsIn(source, existing.value)) throw new UnsupportedLayoutError();
     const rendered = oneLine && existing.value.members !== null ? compact(nested) : render(nested, lineIndent(text, existing.keyStart), unit, eol);
     return text.slice(0, start) + rendered + text.slice(end);
   }

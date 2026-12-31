@@ -15,8 +15,8 @@ interface RoleRow {
   omoJsoncModel: string | null;
 }
 
-type OmoFileState = "absent" | "comments" | "invalid" | "present";
-type OmoWriteStatus = "written" | "unchanged" | "absent" | "skipped_comments" | "invalid" | "write_failed";
+type OmoFileState = "absent" | "invalid" | "unreadable" | "present";
+type OmoWriteStatus = "written" | "unchanged" | "absent" | "invalid" | "write_failed";
 
 interface RoleModels {
   detected: boolean;
@@ -29,7 +29,6 @@ interface RoleModels {
 
 const OMO_WRITE_NOTICE: Partial<Record<OmoWriteStatus, TKey>> = {
   absent: "integrations.lazycodexRoles.omoAbsent",
-  skipped_comments: "integrations.lazycodexRoles.omoComments",
   invalid: "integrations.lazycodexRoles.omoInvalid",
   write_failed: "integrations.lazycodexRoles.omoFailed",
 };
@@ -194,7 +193,7 @@ export default function LazyCodexRoleModels({ apiBase, active }: { apiBase: stri
   return (
     <section id="lazycodex-role-models" className="lazycodex-role-models" aria-labelledby="lazycodex-role-models-title">
       <h4 id="lazycodex-role-models-title">{t("integrations.lazycodexRoles.title")}</h4>
-      {data.omoJsonc?.state === "comments" && <Notice tone="warn">{t("integrations.lazycodexRoles.omoCommentsState")}</Notice>}
+      {data.omoJsonc?.state === "invalid" && <Notice tone="warn">{t("integrations.lazycodexRoles.omoInvalidState")}</Notice>}
       {result && <Notice tone={result.tone}>{result.text}</Notice>}
       {data.roles.length === 0 ? (
         <InlineEmptyState variant="legacy-sub">{t("integrations.lazycodexRoles.empty")}</InlineEmptyState>

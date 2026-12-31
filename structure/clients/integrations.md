@@ -502,13 +502,13 @@ reports LazyCodex installed, `src/clients/omo-role-models.ts`
 mirrors a dashboard or `ocx agent roles set` pick into `[codex].agents.<role>.model` of
 `~/.omo/omo.jsonc`, which LazyCodex 5.1.1 and later reads. The home is resolved the way omo
 resolves it: `HOME`, then `USERPROFILE`, then the OS home. This write has no ownership record,
-snapshot, or journal. It changes the role's `model` when the request carries one (an effort-only save keeps it, and creates an absent entry only to hold `reasoning`) and, when the request carries an effort, its `reasoning` (Codex `none` becomes `off`; a level LazyCodex lacks, such as `ultra`, removes a stale `reasoning`; an effort of JSON `null` removes `reasoning` along with the role file's `model_reasoning_effort`; a model-only save keeps it), and leaves every other key as it
-was, re-serialized with the file's indentation, line endings, and BOM.
+snapshot, or journal. It changes the role's `model` when the request carries one (an effort-only save keeps it, and creates an absent entry only to hold `reasoning`) and, when the request carries an effort, its `reasoning` (Codex `none` becomes `off`; a level LazyCodex lacks, such as `ultra`, removes a stale `reasoning`; an effort of JSON `null` removes `reasoning` along with the role file's `model_reasoning_effort`; a model-only save keeps it). `planOmoRoles` edits those members in the text of the file through
+`src/integrations/json-source.ts` and compares the parsed result with the intended document. All other text stays, comments included.
 
 It never creates the file and never writes one it would damage: a missing file reports
 `absent`, a document that is not an object or whose `[codex]`, `[codex].agents`, or role entry is
-not an object or a comment-free document with more than one leading BOM reports `invalid`; a file containing any `//` or block comment reports
-`skipped_comments`, because re-serializing JSONC would drop those comments. The management
+not an object, or a document with more than one leading BOM reports `invalid`. So does an edited member that is written
+twice, or one to be removed with a comment between its key and value. The management
 response carries that status and the dashboard shows it; the role TOML write described in
 [subagents](../subagents.md#per-role-model-pins) is not rolled back by a skipped mirror.
 The loader binds validation and reading to one file descriptor and rejects a path whose
