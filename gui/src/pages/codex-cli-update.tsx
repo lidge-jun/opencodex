@@ -65,7 +65,8 @@ function sessionLabel(plan: CodexCliUpdatePlanView, t: TFn): string {
 
 function jobAdvice({ status, reason }: CodexCliUpdateJobView): TKey | undefined {
   if (!reason) return;
-  if (status === "refused" && (reason === "permission_check_timeout" || PROCESS_BLOCKS.has(reason))) return REFUSAL[reason];
+  if (status === "refused" && reason === "permission_check_timeout") return REFUSAL[reason];
+  if ((status === "refused" || status === "not_applied") && PROCESS_BLOCKS.has(reason)) return REFUSAL[reason];
   return REASON_WITH_ADVICE.has(reason) ? REFUSAL[reason] : undefined;
 }
 
