@@ -209,6 +209,7 @@ export const api: Record<keyof typeof source, string> = {
   "api.clientConfig.clineDownloaded": "{filename}을 다운로드했습니다. 아직 설정은 바뀌지 않았습니다. settings와 catalog는 서로 다른 Cline 파일에 넣어야 합니다.",
   "api.clientConfig.copilotReferenceWarning": "이 JSON은 참고용입니다. SQLite 데이터베이스(data.db)에 병합하거나 이 파일로 데이터베이스를 교체하지 마세요. 대신 관리형 연동을 사용하세요.",
   "api.clientConfig.copilotDownloaded": "{filename} 다운로드 완료. {warning}",
+  "api.clientConfig.dshTuiWarning": "settings.yaml은 한 번만 가져오는 이전 형식입니다. 기존 프로필에는 DSH TUI 연동을 사용하세요.",
   "api.clientConfig.copy": "설정 복사",
   "api.clientConfig.download": "다운로드",
   "api.clientConfig.loading": "클라이언트 설정 생성 중…",

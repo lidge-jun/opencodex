@@ -69,7 +69,7 @@ describe("ocx sync fans out to enabled native clients and owned file integration
     expect(fn).toContain("grokIntegrationEnabled(config)");
     expect(fn).toContain("claudeDesktopIntegrationEnabled(config)");
     expect(fn).toContain('catalogRefreshClientIds(unattended ? "unattended" : "serverSync")');
-    expect(catalogRefreshClientIds("serverSync")).toEqual(["mcode", "pi", "aside", "raycast", "omo", "cline", "commandcode", "dsh", "droid", "opencode", "kilo", "qoder", "qoder-cn", "workbuddy", "workbuddy-ai", "hermes", "t3code", "github-copilot-app", "github-copilot", "gemini-cli"]);
+    expect(catalogRefreshClientIds("serverSync")).toEqual(["mcode", "pi", "aside", "raycast", "omo", "cline", "commandcode", "dsh", "dsh-tui", "droid", "opencode", "kilo", "qoder", "qoder-cn", "workbuddy", "workbuddy-ai", "hermes", "t3code", "github-copilot-app", "github-copilot", "gemini-cli"]);
     expect(fn).toContain("refreshOwnedCatalogIntegrations");
     expect(fn.match(/catch \(error\)/g)?.length).toBe(2);
     expect(fn).toContain("nativeContextLimits(latest)");
@@ -918,7 +918,7 @@ test("the direct ocx sync command refreshes owned clients including OpenCode and
   // Command Code joined this fan-out with its integration: a sync must refresh its
   // provider block too, or the client keeps a stale catalog until the next apply.
   expect(command).toContain('catalogRefreshClientIds("cliSync")');
-  expect(catalogRefreshClientIds("cliSync")).toEqual(["mcode", "raycast", "omo", "cline", "commandcode", "dsh", "droid", "opencode", "kilo", "qoder", "qoder-cn", "workbuddy", "workbuddy-ai", "hermes", "t3code", "github-copilot-app", "github-copilot", "gemini-cli"]);
+  expect(catalogRefreshClientIds("cliSync")).toEqual(["mcode", "raycast", "omo", "cline", "commandcode", "dsh", "dsh-tui", "droid", "opencode", "kilo", "qoder", "qoder-cn", "workbuddy", "workbuddy-ai", "hermes", "t3code", "github-copilot-app", "github-copilot", "gemini-cli"]);
   expect(command).toContain("refreshPiThroughServer");
   expect(command).toContain("refreshAsideProfilesThroughServer");
   expect(command.indexOf("syncModelsToCodex")).toBeLessThan(command.indexOf("refreshOwnedCatalogIntegrations"));

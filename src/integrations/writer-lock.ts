@@ -11,11 +11,34 @@
  *
  * Contract and field list: structure/clients/integration-writer-lock.md.
  */
+import { basename, dirname } from "node:path";
 import { randomUUID } from "node:crypto";
-import { closeSync, existsSync, linkSync, lstatSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, linkSync, lstatSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { readBoundedRegularFileSync } from "../lib/bounded-file-read";
 import { holderPidMayBeAlive, observeRecordedHolder, selfHolderIdentity, type ProcessHolderIo } from "../lib/process-holder.mjs";
 import { machineIdentity, writtenOnThisMachine } from "./writer-lock-machine";
+
+function directoryEntryKey(file: string): string | null {
+  try {
+    const { dev, ino } = statSync(dirname(file), { bigint: true });
+    return `${dev}:${ino}:${basename(file)}`;
+  } catch {
+    return null;
+  }
+}
+
+export function lockKey(file: string): string {
+  return directoryEntryKey(file) ?? file;
+}
+
+/** A missing directory may be a temporarily disconnected link to the other home. */
+export function mayShareFile(left: string, right: string): boolean {
+  if (left === right) return true;
+  if (basename(left) !== basename(right)) return false;
+  const a = directoryEntryKey(left);
+  const b = directoryEntryKey(right);
+  return a === null || b === null || a === b;
+}
 
 const LOCK_DEADLINE_MS = 2_000;
 const LOCK_DELAYS_MS = [20, 40, 80, 160, 200] as const;

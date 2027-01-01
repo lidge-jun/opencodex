@@ -104,7 +104,7 @@ export interface OverviewSources {
   nativeSettled: boolean;
 }
 
-const FILE_LABEL_KEY: Record<FileIntegrationClientId, TKey> = {
+export const FILE_LABEL_KEY: Record<FileIntegrationClientId, TKey> = {
   opencode: "integrations.tab.opencode",
   pi: "integrations.tab.pi",
   "gentle-shell": "integrations.tab.gentleShell",
@@ -114,6 +114,7 @@ const FILE_LABEL_KEY: Record<FileIntegrationClientId, TKey> = {
   kimi: "integrations.tab.kimi",
   gajae: "integrations.tab.gajae",
   dsh: "integrations.tab.dsh",
+  "dsh-tui": "integrations.tab.dshTui",
   mcode: "integrations.tab.mcode",
   zcode: "integrations.tab.zcode",
   commandcode: "integrations.tab.commandcode",

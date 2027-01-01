@@ -207,6 +207,7 @@ export const api = {
   "api.clientConfig.clineDownloaded": "Downloaded {filename}. Nothing changed yet; settings and catalog belong in two separate Cline files.",
   "api.clientConfig.copilotReferenceWarning": "JSON for reference only. Never merge it into the SQLite database (data.db) or use it to replace the database. Use the managed integration instead.",
   "api.clientConfig.copilotDownloaded": "Downloaded {filename}. {warning}",
+  "api.clientConfig.dshTuiWarning": "Legacy settings.yaml export for one-time import. For an existing profile, use the DSH TUI integration.",
   "api.clientConfig.copy": "Copy config",
   "api.clientConfig.download": "Download",
   "api.clientConfig.loading": "Building client config…",

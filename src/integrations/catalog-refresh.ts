@@ -11,7 +11,7 @@ import {
 import { clientWriteRefusal } from "../features/kill-switches";
 
 const CATALOG_REFRESH_CLIENTS: readonly IntegrationClientId[] = [
-  "mcode", "pi", "aside", "raycast", "omo", "cline", "commandcode", "dsh", "droid",
+  "mcode", "pi", "aside", "raycast", "omo", "cline", "commandcode", "dsh", "dsh-tui", "droid",
   "opencode", "kilo", "qoder", "qoder-cn", "workbuddy", "workbuddy-ai", "gentle-shell", "hermes", "t3code",
   "github-copilot-app",
   "github-copilot",

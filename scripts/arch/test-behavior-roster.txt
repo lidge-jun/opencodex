@@ -19130,6 +19130,16 @@
 1	the declared empty patch is the document the remedy text names
 1	two llm-pi-ai rows are ambiguous, so nothing is written
 1	without a Desktop profile the legacy settings file is still the target
+# DSH TUI profile patch
+1	a manually removed legacy block must release its record before the peer can claim or undo
+1	a missing TUI patch refuses either manifest but a Desktop patch alone permits reversible legacy writes
+1	a missing TUI patch refuses either manifest or a Desktop patch and permits legacy writes without profiles
+1	a missing home link does not free the shared file or allow a profile to orphan it
+1	an interrupted legacy write reserves the file until its owner settles it
+1	catalog refresh and undo preserve the Desktop patch and its history
+1	dsh-tui writes the TUI profile patch and leaves the Desktop profile alone
+1	legacy overwrite binds peer ownership even when adopting identical bytes
+1	restoring a legacy operation after the TUI profile owns the integration is refused
 # DSH coordinated mutations
 1	a real settings.yaml.lock contender becomes the typed coordinated busy error
 1	an installed home with no settings locks, creates owner-only settings, and locks an apply no-op
