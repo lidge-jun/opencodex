@@ -35,7 +35,7 @@ export function agyFailure(code: AcpFailureCode, detail?: string): AgyErrorEvent
 }
 
 export function agyStartupDrop(): AgyErrorEvent {
-  return retryableStartupError({ ...agyFailure("agy_acp_unavailable", "Temporary connection failure. Please try again in 3s."), retryable: true });
+  return retryableStartupError({ ...agyFailure("agy_acp_unavailable", "Temporary connection failure. Please try again in 3s."), retryable: true, retryAfterSeconds: 3 });
 }
 
 export function emitAgyVersionFailure(version: Exclude<AgyVersionProbe, { ok: true }>, emit: (event: AdapterEvent) => void): void {

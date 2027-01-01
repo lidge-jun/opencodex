@@ -6,7 +6,8 @@ import { clearKeptSessionsForTests } from "../../src/adapters/agy-acp/adapter";
 import { createTurnWorkspace } from "../../src/adapters/agy-acp/process";
 import { isProxyError, proxyErrorCode } from "../../src/lib/client-error-body";
 import { createRequestExecutionBudget } from "../../src/lib/request-execution-budget";
-import { resolveClientRetryAfter } from "../../src/lib/retry-after";
+import { localAgentUnavailableResponse } from "../../src/server/responses/local-agent-failure";
+import { chatUserAudioAdapter, inputMediaRefusal } from "../../src/adapters/input-media-guard";
 import type { AcpToolBridge } from "../../src/adapters/acp-core/parked-mcp";
 import type { OcxMessage } from "../../src/types";
 
@@ -233,11 +234,14 @@ test("persistent AGY handshake drops have fixed 503 retry advice without a send"
   expect([h.spawned, sendBudget.used]).toEqual([2, 0]);
   const failure = terminal(h)[0];
   if (failure?.type !== "error") throw new Error("Expected a startup error");
-  expect(failure).toMatchObject({ status: 503, code: "agy_acp_unavailable" });
+  expect(failure).toMatchObject({ status: 503, code: "agy_acp_unavailable", retryAfterSeconds: 3 });
   expect(isProxyError(failure)).toBe(true);
   expect(proxyErrorCode(failure)).toBe("agy_acp_unavailable");
   expect(failure.message).not.toContain("private");
-  expect(resolveClientRetryAfter({ status: failure.status!, message: failure.message })).toBe("3");
+  const response = localAgentUnavailableResponse({
+    stream: (async function* () { yield failure; })(), empty: false, error: failure, replayUnsafe: false,
+  }, "agy-acp", {});
+  expect([response?.status, response?.headers.get("retry-after")]).toEqual([503, "3"]);
 });
 
 test("AGY abort interrupts transient startup backoff without retrying", async () => {
@@ -253,8 +257,13 @@ test("AGY abort interrupts transient startup backoff without retrying", async ()
 });
 
 test("AGY forwards audio only for an advertised prompt capability", async () => {
+  const route = { provider: { adapter: "agy-acp", baseUrl: "https://agent.example" }, modelId: "gemini" };
+  expect(chatUserAudioAdapter(route, false)).toBe("agy-acp");
+  expect(chatUserAudioAdapter(route, true)).toBeUndefined();
   for (const audio of [false, true]) {
     const request = parsed();
+    request._rawBody = { input: [{ role: "user", content: [{ type: "input_audio", audio_url: "data:audio/wav;base64,UklGRg==" }] }] };
+    expect(inputMediaRefusal(request, "agy-acp")).toBeUndefined();
     request.context.messages = [{ role: "user", timestamp: 0, content: [{ type: "audio", format: "wav", data: "UklGRg==", text: "[audio]" }] }];
     const h = await run(script((frame, api) => {
       if (frame.method !== "initialize") return;

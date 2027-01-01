@@ -27,7 +27,7 @@ function googleCarriesUserAudio(provider: OcxProviderConfig | undefined, modelId
  * both the Chat ingress and the adapter boundary admit audio from this list, and a wire listed
  * without one would drop the clip in silence.
  */
-const USER_AUDIO_WIRES = ["openai-chat", "codex-app-server", "google"] as const satisfies readonly AdapterWire[];
+const USER_AUDIO_WIRES = ["openai-chat", "codex-app-server", "google", "agy-acp"] as const satisfies readonly AdapterWire[];
 type UserAudioWire = typeof USER_AUDIO_WIRES[number];
 
 function userAudioWire(wire: string, provider: OcxProviderConfig | undefined, modelId: string): UserAudioWire | undefined {
