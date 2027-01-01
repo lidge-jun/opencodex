@@ -312,7 +312,7 @@ describe("grok-acp error classification and quota probe", () => {
 });
 
 async function checkToolEof(fakeBin: string, configDir: string) {
-  for (const ending of ["newline", "failed", "abort", "eof"]) {
+  for (const ending of ["newline", "failed", "abort", "truncated", "eof"]) {
     const abort = new AbortController();
     const pool = createAcpSessionPool();
     const events: AdapterEvent[] = [];
@@ -332,6 +332,7 @@ async function checkToolEof(fakeBin: string, configDir: string) {
             const last = ending === "failed" ? { sessionUpdate: "tool_call_update", toolCallId: "t", status: "failed" } : update;
             (h.child.stdout as PassThrough).write(JSON.stringify(frameFor(last)));
           }
+          if (ending === "truncated") (h.child.stdout as PassThrough).write('{"jsonrpc":');
           if (ending === "abort") abort.abort();
           queueMicrotask(() => h.close());
         }
@@ -343,7 +344,7 @@ async function checkToolEof(fakeBin: string, configDir: string) {
     expect(pool.size()).toBe(0);
     expect(reaped).toBe(1);
     if (ending === "abort") expect(events).toEqual([]);
-    else if (ending === "failed") expect(events).toMatchObject([{ type: "error", code: "grok_acp_protocol" }]);
+    else if (ending === "failed" || ending === "truncated") expect(events).toMatchObject([{ type: "error", code: "grok_acp_protocol" }]);
     else expect(events).toMatchObject([
       { type: "tool_call_start", name: "read_file" }, { type: "tool_call_delta", arguments: '{"path":"a.ts"}' },
       { type: "tool_call_end" }, { type: "done", stopReason: "tool_use", endTurn: false },

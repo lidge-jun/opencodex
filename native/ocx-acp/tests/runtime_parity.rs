@@ -39,6 +39,7 @@ rl.on("line", line => {
     update({sessionUpdate:"tool_call",toolCallId:"sibling",status:"failed",name:"mcp_opencodex_Read",rawInput:{path:"d"}});
     update({sessionUpdate:"tool_call",toolCallId:"denied",status:"failed",name:"mcp_opencodex_Read",rawInput:{path:"reject"},content:[{type:"text",text:"error"}]});
     send({id:promptId,result:{stopReason:"cancelled"}});
+    update({sessionUpdate:"usage_update",used:55});
     update({sessionUpdate:"tool_call",toolCallId:"after",status:"failed",name:"mcp_opencodex_Read",rawInput:{path:"reject"}});
     return setTimeout(()=>update({sessionUpdate:"tool_call",toolCallId:"third",name:"call_mcp_tool",rawInput:{ServerName:"opencodex",ToolName:"Read",Arguments:{path:"c"}}}),5);
   }
@@ -411,6 +412,7 @@ async fn capture_validates_calls_and_drains_siblings_after_cancel() {
         .await
         .unwrap();
     assert_eq!(outcome.stop_reason, ocx_acp::TurnStopReason::ToolUse);
+    assert_eq!(outcome.usage.unwrap().context_total_tokens, Some(55));
     assert_eq!(events, outcome.events);
     assert_eq!(
         events

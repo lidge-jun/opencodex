@@ -144,7 +144,7 @@ function groupMessages(messages: readonly OcxMessage[]): InputGroup[] {
 function retainMessages(groups: InputGroup[], maxTextBytes: number, selected?: Set<OcxMessage>): Segment[][] {
   const newest = groups.length - 1;
   const lastUser = groups.findLastIndex(group => group.role === "user");
-  const anchor = lastUser < 0 ? newest : lastUser;
+  const anchor = lastUser < 0 || (groups[newest]!.role === "developer" && groups.slice(lastUser + 1).some(group => group.atomic)) ? newest : lastUser;
   const kept = new Map<number, Segment[]>();
   let remaining = maxTextBytes;
   let imageSlots = MAX_CODEX_IMAGES;

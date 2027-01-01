@@ -173,6 +173,7 @@ function attachGrokTurnListeners(ctx: GrokTurnCtx): void {
       for (const frame of flushed.frames) { handleGrokFrame(ctx, frame); if (ctx.settled) return; }
     }
     if (ctx.aborted) { ctx.settled = true; ctx.detachListeners(); ctx.resolveTurn(); return; }
+    if (flushed.overflow || flushed.invalidLines) return failGrok(ctx, "grok_acp_protocol", "Grok Build (ACP) emitted an invalid final frame.");
     if (ctx.batcher.getPending()) return finishGrokDone(ctx, "tool_use", false);
     failFromClassifiedError(ctx, { stderr: ctx.stderrTail });
   };

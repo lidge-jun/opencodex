@@ -415,14 +415,15 @@ impl<'a> TurnState<'a> {
             Some("tool_call" | "tool_call_update")
         ) {
             self.capture_call(update, writer).await?;
-        } else if self.capture_deadline.is_some() && self.pending.is_none() {
-            return Ok(());
         }
         if let Some(usage) = map_acp_usage_update(update, self.provisional_usage.as_ref()) {
             self.provisional_usage = Some(usage.clone());
             let ev = TurnEvent::Usage(usage);
             on_event(&ev);
             self.events.push(ev);
+            return Ok(());
+        }
+        if self.capture_deadline.is_some() && self.pending.is_none() {
             return Ok(());
         }
         if self.suppress_false_restart && is_false_server_restart_notice(update) {

@@ -218,7 +218,7 @@ describe("codex-app-server dynamic tools", () => {
     refused(await child.run({ ...responses([invocation, result, developer]), _currentInputMessageStart: 1 }));
     for (const task of [user, developer]) {
       const next = peer([terminal()]);
-      const history = responses([{ role: "user", content: "look up" }, invocation, result, task]);
+      const history = responses([{ role: "user", content: "question".repeat(12500) }, invocation, { ...result, output: "found".repeat(40000) }, task]);
       expect(await next.run(history)).toEqual([{ type: "done" }]);
       expect(next.spawns()).toBe(1);
       const input = next.frames.find(frame => frame.method === "turn/start")!.params.input;

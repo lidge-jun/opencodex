@@ -39,10 +39,36 @@ fn redact(raw: &str) -> String {
 #[derive(Default)]
 struct Channel {
     pending: String,
+    scheme: String,
     checked: usize,
 }
 
 impl Channel {
+    fn masked(&self) -> String {
+        if self.scheme.is_empty() {
+            return redact(&self.pending);
+        }
+        let masked = redact(&format!("{}{}", self.scheme, self.pending));
+        masked
+            .strip_prefix(&self.scheme)
+            .unwrap_or(&masked)
+            .to_owned()
+    }
+
+    fn consume(&mut self, n: usize) {
+        // Keep the emitted URL scheme for userinfo matching across chunks.
+        let prefix = &self.pending[..n];
+        if let Some((_, tail)) = prefix.rsplit_once(|c: char| !c.is_ascii_alphabetic()) {
+            self.scheme.clear();
+            self.scheme.push_str(tail);
+        } else {
+            self.scheme.push_str(prefix);
+        }
+        self.scheme.truncate(32);
+        self.pending.drain(..n);
+        self.checked = 0;
+    }
+
     fn ready(&mut self) -> usize {
         let raw = &self.pending;
         let live = max_live_secret_len();
@@ -58,7 +84,7 @@ impl Channel {
         if limit == 0 {
             return 0;
         }
-        let safe = redact(raw);
+        let safe = self.masked();
         let common = common_head(raw, &safe).min(limit);
         let prefix = &raw[..raw.floor_char_boundary(common)];
         // A quoted value may continue across a delta. Advance through complete
@@ -278,19 +304,14 @@ impl Output {
         }
         for (i, n) in offsets.into_iter().enumerate() {
             if n > 0 {
-                let channel = &mut self.channels[i];
-                channel.pending.drain(..n);
-                channel.checked = 0;
+                self.channels[i].consume(n);
             }
         }
         events
     }
 
     pub(super) fn finish(&mut self) -> Vec<TurnEvent> {
-        let mut channels = self
-            .channels
-            .each_ref()
-            .map(|c| MaskedChannel::new(&c.pending));
+        let mut channels = self.channels.each_ref().map(MaskedChannel::new);
         let mut events = Vec::new();
         for span in self.order.drain(..) {
             let text = channels[span.channel].take(span.len);
@@ -314,10 +335,10 @@ struct MaskedChannel<'a> {
 }
 
 impl<'a> MaskedChannel<'a> {
-    fn new(raw: &'a str) -> Self {
+    fn new(channel: &'a Channel) -> Self {
         Self {
-            raw,
-            safe: redact(raw),
+            raw: &channel.pending,
+            safe: channel.masked(),
             source: 0,
             target: 0,
             end: 0,
@@ -523,6 +544,7 @@ mod tests {
         let fixture = "Q".repeat(43);
         for value in [
             format!("Bearer {fixture}"),
+            format!("postgres://user:{fixture}@db.example/test"),
             format!("ocxrw_{fixture}"),
             format!("ocx_session_{fixture}"),
             format!("access_token: {fixture}"),
