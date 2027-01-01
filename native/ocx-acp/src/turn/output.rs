@@ -20,6 +20,10 @@ static MULTILINE_FIELD: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?i)\b(?:access|refresh|id)[_-]?token["']?[ \t]*[:=]"#).unwrap()
 });
 
+static JSON_FIELD: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#""(?:[^"\\\r\n]|\\[^\r\n]){1,128}"[ \t\r\n]{0,64}:[ \t\r\n]{0,64}"#).unwrap()
+});
+
 fn redact(raw: &str) -> String {
     let masked = redact_text(raw);
     let local = LOCAL.replace_all(&masked, replacement());
@@ -63,6 +67,13 @@ impl Channel {
         let boundary = MULTILINE_FIELD
             .find(&prefix[..boundary])
             .map_or(boundary, |m| m.start());
+        // Field names can be escaped. Keep their source line when JSON whitespace
+        // crosses a newline, including while a long quoted value is still incomplete.
+        let boundary = JSON_FIELD
+            .find_iter(raw)
+            .take_while(|field| field.start() < boundary)
+            .find(|field| field.as_str().contains(['\n', '\r']))
+            .map_or(boundary, |field| field.start());
         let prefix = &prefix[..boundary];
         let line = prefix.rfind('\n').map_or(0, |i| i + 1);
         let end = prefix[line..]
@@ -436,6 +447,29 @@ mod tests {
                 TurnEvent::TextDelta(redact(second)),
             ]
         );
+    }
+
+    #[test]
+    fn multiline_fields_keep_the_label_until_the_value_is_masked() {
+        for value in ["fixture-value".to_owned(), "word ".repeat(1500)] {
+            let before = "ordinary output.\n".repeat(200);
+            let field = format!("{{\"password\":\n\"{value}\"}}\n");
+            let after = "ordinary suffix.\n".repeat(200);
+            let full = format!("{before}{field}{after}");
+            let mut output = Output::default();
+            let split = before.len() + field.len() - 3;
+            let mut events = output.push(TurnEvent::TextDelta(full[..split].into()));
+            events.extend(output.push(TurnEvent::TextDelta(full[split..].into())));
+            events.extend(output.finish());
+            let actual = events
+                .into_iter()
+                .map(|event| match event {
+                    TurnEvent::TextDelta(text) => text,
+                    _ => panic!("unexpected channel"),
+                })
+                .collect::<String>();
+            assert_eq!(actual, redact(&full));
+        }
     }
 
     #[test]

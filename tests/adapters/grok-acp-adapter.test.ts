@@ -311,6 +311,46 @@ describe("grok-acp error classification and quota probe", () => {
   });
 });
 
+async function checkToolEof(fakeBin: string, configDir: string) {
+  for (const ending of ["newline", "failed", "abort", "eof"]) {
+    const abort = new AbortController();
+    const pool = createAcpSessionPool();
+    const events: AdapterEvent[] = [];
+    let reaped = 0;
+    const adapter = createGrokAcpAdapter(makeProvider(), {
+      resolveBinary: () => fakeBin, probeVersion: async () => ({ ok: true, version: "1.0.116" }),
+      configDir, profileName: "default", sessionPool: pool, reap: async () => { reaped++; },
+      spawn: () => createFakeAcpChild((frame, h) => {
+        const sessionId = "s-eof";
+        if (frame.method === "initialize") h.emitStdout({ jsonrpc: "2.0", id: frame.id, result: {} });
+        else if (frame.method === "session/new") h.emitStdout({ jsonrpc: "2.0", id: frame.id, result: { sessionId } });
+        else if (frame.method === "session/prompt") {
+          const update = { sessionUpdate: "tool_call", toolCallId: "t", name: "mcp__opencodex__read_file", rawInput: { path: "a.ts" } };
+          const frameFor = (update: unknown) => ({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update } });
+          if (ending !== "eof") h.emitStdout(frameFor(update));
+          if (ending === "failed" || ending === "eof") {
+            const last = ending === "failed" ? { sessionUpdate: "tool_call_update", toolCallId: "t", status: "failed" } : update;
+            (h.child.stdout as PassThrough).write(JSON.stringify(frameFor(last)));
+          }
+          if (ending === "abort") abort.abort();
+          queueMicrotask(() => h.close());
+        }
+      }).child,
+    });
+    const parsed = makeParsed({ modelId: "auto", _acpResumeOwner: { key: "eof", signal: new AbortController().signal } });
+    parsed.context.tools = [{ name: "read_file", description: "read", parameters: { type: "object" } }];
+    await adapter.runTurn!(parsed, makeIncoming({ abortSignal: abort.signal }), event => events.push(event));
+    expect(pool.size()).toBe(0);
+    expect(reaped).toBe(1);
+    if (ending === "abort") expect(events).toEqual([]);
+    else if (ending === "failed") expect(events).toMatchObject([{ type: "error", code: "grok_acp_protocol" }]);
+    else expect(events).toMatchObject([
+      { type: "tool_call_start", name: "read_file" }, { type: "tool_call_delta", arguments: '{"path":"a.ts"}' },
+      { type: "tool_call_end" }, { type: "done", stopReason: "tool_use", endTurn: false },
+    ]);
+  }
+}
+
 describe("createGrokAcpAdapter end-to-end ACP turns", () => {
   const modelOption = [{
     id: "model", name: "Model", category: "model", type: "select", currentValue: "grok-4.7",
@@ -330,6 +370,9 @@ describe("createGrokAcpAdapter end-to-end ACP turns", () => {
     let lastSpawnEnv: Record<string, string> | undefined;
     let lastSpawnArgs: string[] | undefined;
 
+    const switchOptions = (currentValue: string) => [{
+      ...modelOption[0], currentValue, options: [...modelOption[0]!.options].reverse(),
+    }];
     const spawn: AcpSpawnFn = (_bin, args, opts) => {
       spawnCount++;
       lastSpawnEnv = opts.env;
@@ -345,46 +388,10 @@ describe("createGrokAcpAdapter end-to-end ACP turns", () => {
             },
           });
         } else if (frame.method === "session/new") {
-          h.emitStdout({
-            jsonrpc: "2.0",
-            id: frame.id,
-            result: {
-              sessionId: "grok-sess-1",
-              configOptions: [
-                {
-                  id: "model",
-                  name: "Model",
-                  category: "model",
-                  type: "select",
-                  currentValue: "grok-4.6",
-                  options: [
-                    { value: "grok-4.6", name: "Grok 4.6" },
-                    { value: "grok-4.7", name: "Grok 4.7" },
-                  ],
-                },
-              ],
-            },
-          });
+          const configOptions = switchOptions("grok-4.6");
+          h.emitStdout({ jsonrpc: "2.0", id: frame.id, result: { sessionId: "grok-sess-1", configOptions } });
         } else if (frame.method === "session/set_config_option") {
-          h.emitStdout({
-            jsonrpc: "2.0",
-            id: frame.id,
-            result: {
-              configOptions: [
-                {
-                  id: "model",
-                  name: "Model",
-                  category: "model",
-                  type: "select",
-                  currentValue: "grok-4.7",
-                  options: [
-                    { value: "grok-4.6", name: "Grok 4.6" },
-                    { value: "grok-4.7", name: "Grok 4.7" },
-                  ],
-                },
-              ],
-            },
-          });
+          h.emitStdout({ jsonrpc: "2.0", id: frame.id, result: { configOptions: switchOptions("grok-4.7") } });
         } else if (frame.method === "session/prompt") {
           for (const update of [{ sessionUpdate: "usage_update", used: 900 }, { sessionUpdate: "config_option_update",
             configOptions: [{ id: "model", type: "select", currentValue: "grok-4.7", options: [{ value: "grok-4.7", name: "Grok" }] }] }]) {
@@ -465,6 +472,7 @@ describe("createGrokAcpAdapter end-to-end ACP turns", () => {
     const fakeBin = join(dir, "grok");
     writeFileSync(fakeBin, "#!/bin/sh\n", { mode: 0o755 });
 
+    await checkToolEof(fakeBin, dir);
     const runWithRpcError = async (rpcError: { code: number; message: string }) => {
       const adapter = createGrokAcpAdapter(makeProvider(), {
         resolveBinary: () => fakeBin,
@@ -517,16 +525,8 @@ describe("createGrokAcpAdapter end-to-end ACP turns", () => {
           if (frame.method === "initialize") {
             h.emitStdout({ jsonrpc: "2.0", id: frame.id, result: { agentInfo: { name: "grok" } } });
           } else if (frame.method === "session/new") {
-            h.emitStdout({
-              jsonrpc: "2.0",
-              id: frame.id,
-              result: {
-                sessionId: "s-cap",
-                configOptions: [
-                  { id: "model", name: "Model", category: "model", type: "select", currentValue: "grok-4.7", options: [{ value: "grok-4.7", name: "Grok 4.7" }] },
-                ],
-              },
-            });
+            const configOptions = [{ ...modelOption[0], options: modelOption[0]!.options.slice(0, 1) }];
+            h.emitStdout({ jsonrpc: "2.0", id: frame.id, result: { sessionId: "s-cap", configOptions } });
           } else if (frame.method === "session/prompt") {
             h.emitStdout({ jsonrpc: "2.0", id: 99, method: "session/request_permission", params: { toolCallId: "tc-1" } });
             h.emitStdout({ jsonrpc: "2.0", id: frame.id, result: { stopReason: "cancelled" } });

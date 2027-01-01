@@ -383,7 +383,11 @@ impl CaptureBatch {
         Ok(json!({"name":"opencodex","command":command,"args":[path],"env":[]}))
     }
 
-    pub fn collect(&mut self, call: &serde_json::Map<String, Value>) -> bool {
+    pub fn collect(
+        &mut self,
+        call: &serde_json::Map<String, Value>,
+        awaiting_cancel: bool,
+    ) -> bool {
         let Some(id) = call
             .get("toolCallId")
             .and_then(Value::as_str)
@@ -392,7 +396,17 @@ impl CaptureBatch {
             return false;
         };
         let status = call.get("status").and_then(Value::as_str);
-        if status == Some("failed") || (status == Some("cancelled") && !self.cancelled) {
+        let cancelled_sibling = awaiting_cancel
+            && self.cancelled
+            && !self.seen.contains(id)
+            && call.get("sessionUpdate").and_then(Value::as_str) == Some("tool_call")
+            && !call.contains_key("error")
+            && !call.contains_key("content")
+            && !call.contains_key("rawOutput")
+            && call.contains_key("rawInput");
+        if (status == Some("failed") && !cancelled_sibling)
+            || (status == Some("cancelled") && !self.cancelled)
+        {
             self.names.remove(id);
             self.seen.insert(id.into());
             self.calls

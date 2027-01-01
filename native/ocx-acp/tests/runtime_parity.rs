@@ -36,7 +36,10 @@ rl.on("line", line => {
       return process.stdout.write(JSON.stringify(reply),()=>process.exit(0));
     }
     update({sessionUpdate:"tool_call",toolCallId:"second",status:"cancelled",name:"mcp_opencodex_Read",rawInput:{path:"b"}});
+    update({sessionUpdate:"tool_call",toolCallId:"sibling",status:"failed",name:"mcp_opencodex_Read",rawInput:{path:"d"}});
+    update({sessionUpdate:"tool_call",toolCallId:"denied",status:"failed",name:"mcp_opencodex_Read",rawInput:{path:"reject"},content:[{type:"text",text:"error"}]});
     send({id:promptId,result:{stopReason:"cancelled"}});
+    update({sessionUpdate:"tool_call",toolCallId:"after",status:"failed",name:"mcp_opencodex_Read",rawInput:{path:"reject"}});
     return setTimeout(()=>update({sessionUpdate:"tool_call",toolCallId:"third",name:"call_mcp_tool",rawInput:{ServerName:"opencodex",ToolName:"Read",Arguments:{path:"c"}}}),5);
   }
   if(method!=="session/prompt") return;
@@ -415,7 +418,13 @@ async fn capture_validates_calls_and_drains_siblings_after_cancel() {
             .filter(|e| matches!(e, TurnEvent::ToolCall { .. }))
             .cloned()
             .collect::<Vec<_>>(),
-        [("first", "a"), ("second", "b"), ("third", "c")].map(|(id, path)| TurnEvent::ToolCall {
+        [
+            ("first", "a"),
+            ("second", "b"),
+            ("sibling", "d"),
+            ("third", "c")
+        ]
+        .map(|(id, path)| TurnEvent::ToolCall {
             id: id.into(),
             name: "Read".into(),
             arguments: json!({"path":path})
@@ -426,12 +435,8 @@ async fn capture_validates_calls_and_drains_siblings_after_cancel() {
     let server = &opened[0]["params"]["mcpServers"][0];
     assert_eq!(server["command"], env!("CARGO_BIN_EXE_ocx-acp-capture-mcp"));
     assert_eq!(server["name"], "opencodex");
-    assert!(
-        server["args"][0]
-            .as_str()
-            .unwrap()
-            .ends_with("client-tools.json")
-    );
+    let path = server["args"][0].as_str().unwrap();
+    assert!(path.ends_with("client-tools.json"));
     assert!(!outcome.workspace_dir.exists());
     assert_eq!(runtime.kept_session_count().await, 0);
     let disabled = &opened[0]["params"]["_meta"]["antigravity"]["disabledTools"];

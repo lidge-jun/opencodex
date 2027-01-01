@@ -442,7 +442,10 @@ impl<'a> TurnState<'a> {
         writer: &mut TurnWriter<'_>,
     ) -> Result<(), AcpError> {
         if let Some(batch) = &mut self.input.capture
-            && batch.collect(call)
+            && batch.collect(
+                call,
+                self.capture_deadline.is_some() && self.pending.is_some(),
+            )
         {
             let sid = self
                 .session_id
