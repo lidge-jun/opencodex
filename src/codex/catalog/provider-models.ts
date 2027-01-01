@@ -43,6 +43,7 @@ import type {
 import { fetchM365CopilotCatalog } from "./m365-copilot-models";
 import { applyProviderConfigHints, catalogHintsFromModelsApiItem, withVisionSidecarInput } from "./model-hints";
 import { captureProviderGather } from "./gather-capture";
+import { discoveredAcpInputModalities } from "./provider-input-modalities";
 import type { OAuthAccessSnapshot } from "../../oauth";
 import {
   captureDiscoveryPublication, configuredProviderModelIds, providerDiscoverySession,
@@ -257,7 +258,7 @@ async function discoverCursorAcp(session: DiscoverySession): Promise<ProviderMod
     const { discoverCursorAcpModels } = await import("../../adapters/cursor-acp/probe");
     const live = await discoverCursorAcpModels({ proxy: prov.proxy, noProxy: prov.noProxy, apiKey: prov.apiKey });
     if (live.ok) {
-      const rows = live.models.map(model => ({ id: model.id, provider: name }));
+      const rows = live.models.map(model => ({ id: model.id, provider: name, ...discoveredAcpInputModalities(model) }));
       if (!publishCache(rows)) return supersededSuccess(project(rows));
       markProviderDiscoveryOk(name, rows.length);
       return observed(project(rows), "authoritative");
@@ -288,7 +289,9 @@ async function discoverAgyAcp(session: DiscoverySession): Promise<ProviderModels
     });
     if (agyCatalogSelection(metadataConfigDir)?.authority !== authority) return observed(configured, "degraded", false);
     if (live.ok) {
-      const rows = live.models.map(model => ({ ...model, provider: name }));
+      const rows = live.models.map(model => ({
+        id: model.id, provider: name, agyThoughtLevels: model.agyThoughtLevels, ...discoveredAcpInputModalities(model),
+      }));
       if (!publishCache(rows, authority)) return supersededSuccess(project(rows));
       markProviderDiscoveryOk(name, rows.length);
       return observed(project(rows), "authoritative");

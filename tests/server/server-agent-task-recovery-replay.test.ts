@@ -113,7 +113,7 @@ test("an HTTP turn on the same thread neither claims nor consumes a socket's ret
     expect(response.status).toBe(200);
     await response.text();
     expect(observed).toBeDefined();
-    expect(observed!._acpResumeOwner).toBeUndefined();
+    expect(observed!._acpResumeOwner?.key).not.toBe(owner.key);
     expect(claimedOverHttp).toBeUndefined();
     expect(removals).toBe(0);
     expect(connection.lifetime.signal.aborted).toBe(false);

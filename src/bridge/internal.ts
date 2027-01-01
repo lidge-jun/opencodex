@@ -16,7 +16,7 @@ import {
   type OcxErrorPayload,
 } from "../lib/errors";
 import { redactSecretString } from "../lib/redact";
-import { proxyErrorPresentation, rememberProxyErrorMessage, UNDECLARED_TOOL_CALL_MESSAGE } from "../lib/client-error-body";
+import { proxyErrorPresentation, rememberOwnedFailure, rememberProxyErrorMessage, UNDECLARED_TOOL_CALL_MESSAGE } from "../lib/client-error-body";
 import { formatRetryAfterAdvice } from "../lib/retry-delay";
 import { usageDisplayTotalTokens } from "../usage/totals";
 
@@ -203,6 +203,7 @@ export function adapterFailureFromEvent(event: Extract<AdapterEvent, { type: "er
   if (presentation !== undefined && proxyErrorContext) {
     rememberProxyErrorMessage(proxyErrorContext, error.message, { status: httpStatus, type: error.type, code: error.code, presentation });
   }
+  if (proxyErrorContext) rememberOwnedFailure(proxyErrorContext, event, error.message, { status: httpStatus, type: error.type, code: error.code });
   return { httpStatus, error };
 }
 

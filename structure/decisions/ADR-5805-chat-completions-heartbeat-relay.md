@@ -20,3 +20,8 @@
   changing content, tools, usage, terminal behavior, cancellation, or upstream stall detection. A
   client's separate semantic-progress watchdog may still expire, which is intentional because a
   keepalive proves connection liveness rather than model progress.
+- Amendment (2027-01-01): a heartbeat no longer opens the assistant role, and after 20 s without a
+  chunk it also carries one chunk with an empty `delta`. The OpenAI Node accumulator and the pi-ai
+  Chat consumer that Aside ships both accept that chunk and add nothing to the message. It helps
+  clients that time raw chunks. It does not reset Aside's own 300 s idle timer, which counts
+  text, thinking and tool events only, so a longer silence still needs real progress from the adapter.

@@ -38,6 +38,10 @@ retries and streaming `runTurn` delivery. Each `runTurn` adapter owns its transp
 validation, POST carry and PATCH rules below, and is independent of the stall budget.
 tests/providers/coding-agent-turn-timeout.test.ts covers default, configured, disabled and cancelled turns.
 The proxy applies the provider stall budget to ordinary streaming `runTurn` delivery.
+A local agent adapter (ACP, `codex-app-server`, `step-cli` and the coding-agent CLIs) ends its own turn
+on a wall clock and can be silent until then. When neither the provider nor the global setting
+names a budget, `localAgentStallTimeoutSec` in `src/server/responses/local-agent-failure.ts` uses the
+longer of 600 s and `turnTimeoutMs`, plus 30 s, so that clock reports first and the wait stays finite.
 Buffered `runTurn` has no provider stall watchdog.
 
 The image/video bridge in `src/images/loop.ts` uses 200 seconds for either omitted model budget.

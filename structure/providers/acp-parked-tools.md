@@ -75,3 +75,19 @@ refusal.
 
 Tests: tests/adapters/acp-parked-mcp.test.ts and tests/adapters/acp-parked-mcp-edges.test.ts, against the agent in
 `tests/fixtures/acp-parked-mcp/agent.ts`.
+
+## HTTP ACP conversation ownership
+
+`src/server/responses/replay-owner.ts` decides whether an HTTP turn may keep or resume a local CLI session
+(`_acpResumeOwner`). Authority is the caller's context principal. Without one, a loopback admission gets a random
+process-local namespace, and only when `src/lib/request-peer-scope.ts` recorded the request as local. A tunnel or
+reverse proxy that relays a remote client therefore gets no owner. The namespace is not a principal: it grants no
+replay, history or data-plane authority, and WebSocket turns keep their connection scope.
+
+The conversation is `thread-id`. Chat and Responses clients that send none may name it with `session-id`,
+`session_id`, `x-session-id`, `x-session-affinity`, `x-opencode-session`, `x-conversation-id` or a `prompt_cache_key`
+that is not a shared cohort, in that order, up to 256 characters. These names never become a Codex thread: strict
+replay and lineage still read `thread-id` alone. Messages turns and turns that name only a parent thread get no
+session owner, because subagents share those values. Internal helper calls get none either. Explicit continuation selectors keep their
+fresh path. Adapters still match the exact history before they reuse a session.
+tests/server/http-acp-affinity.test.ts covers the sources, caller isolation and live reuse.

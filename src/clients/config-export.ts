@@ -587,12 +587,12 @@ function buildPiClientConfig(ctx: ExportContext, options: PiExportOptions = {}):
 
 // Pi's export options, shared by `ocx export --client pi` and the managed contribution so the two never
 // drift apart at the first refresh. omo uses the same options: senpi documents both keys in its
-// models.json `compat` block (docs/models.md, docs/custom-provider.md).
+// models.json `compat` block (docs/models.md, docs/custom-provider.md). Aside's daemon reads both too.
 const PI_EXPORT_OPTIONS: PiExportOptions = { sendSessionAffinityHeaders: true, foldDeveloperRole: true };
 const PI_NATIVE_SELECTOR_OPTIONS: PiExportOptions = { ...PI_EXPORT_OPTIONS, rawNestedModelIds: true, omitNativeInCodexDirect: true };
-// Prime and Aside run the Pi runtime and read the same models.json, so they need Pi's developer-role
-// statement: without it they send their system prompt as `developer`, which DashScope and Moonshot reject
-// with a 400. Session affinity stays Pi's alone (eb8cc9ab73).
+// Prime runs the Pi runtime and reads the same models.json, so it needs Pi's developer-role statement:
+// without it the system prompt goes out as `developer`, which DashScope and Moonshot reject with a 400.
+// Prime's support for the session-affinity key is unverified, so it is left out.
 const PI_DEVELOPER_ROLE_OPTIONS: PiExportOptions = { foldDeveloperRole: true };
 
 /** Do not let provider-controlled catalog text become an environment lookup. */
@@ -821,7 +821,7 @@ function buildPrimeContribution(ctx: ExportContext): ManagedContribution {
 // Aside is the strongest case yet for reusing Pi's builder, because the evidence is a live file rather
 // than a package manifest.
 function buildAsideContribution(ctx: ExportContext): ManagedContribution {
-  const doc = buildPiClientConfig(ctx, PI_DEVELOPER_ROLE_OPTIONS);
+  const doc = buildPiClientConfig(ctx, PI_EXPORT_OPTIONS);
   return singleFragment("aside", ["providers", OPENCODE_PROVIDER_ID], doc.providers[OPENCODE_PROVIDER_ID]);
 }
 
@@ -1052,7 +1052,7 @@ export const EXPORT_CLIENTS: Record<ExportClientId, ExportClientSpec> = {
     destination: env => asideConfigPath(env),
     apiKeyEnv: "",
     exportHint: "Aside reads a non-secret placeholder from models.json; loopback needs no key.",
-    build: ctx => buildPiClientConfig(ctx, PI_DEVELOPER_ROLE_OPTIONS),
+    build: ctx => buildPiClientConfig(ctx, PI_EXPORT_OPTIONS),
     format: "json",
     summarize: summarizePi,
     buildContribution: buildAsideContribution,

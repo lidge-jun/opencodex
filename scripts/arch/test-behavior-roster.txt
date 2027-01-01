@@ -3560,6 +3560,7 @@
 7	a key-probe report is not published when the provider becomes %s
 1	a keyed caller's bridged search is restored on its next turn
 1	a keyed loopback upgrade issues no connection scope and retains durable replay after close
+1	a keyless local client keeps one ACP owner per session it names
 1	a keyless loopback caller gets its own search back, isolated from keyed callers and other conversations (#9455)
 1	a keyless loopback caller neither restores nor shares a bridged search
 2	a kill after Cursor ended the session keeps the new token and asks for a login, by %s
@@ -4406,6 +4407,7 @@
 1	a request cancelled during the post-decision recheck keeps its usage and sends nothing
 1	a request carrying the header is tagged grok; one without is not
 1	a request refused beside a config file from a later build names the cause, never the server's text
+1	a request that names no conversation of its own stays without an ACP owner
 1	a request-scoped Responses config uses the managed Ultra Fast policy at dispatch
 1	a required publisher key ACL timeout names ETIMEDOUT in its message
 1	a required publisher key SID lookup failure names EACLIDENTITY in its message
@@ -4582,6 +4584,7 @@
 1	a search body that names no model cannot satisfy a model list
 1	a search body that stalls after headers retains the total 504 deadline
 1	a search rate limit leaves a cooled pool account eligible for its next quota probe
+1	a second Chat turn of a named session continues the live ACP child
 1	a second Home write cannot change the policy an admitted apply is reconciling
 1	a second acquisition during a live callback is typed busy, not blocked
 1	a second admitted caller on one credential, account and thread gets a full upload
@@ -11617,6 +11620,7 @@
 1	the same owner, an unreadable identity or another PID space keeps the lock
 1	the same provider and key in another config home neither reads nor retires this home's rows
 1	the same session marker is isolated by authenticated principal
+1	the same session name never crosses an API key, keyless or forwarded caller
 1	the same when only the access token was replaced
 1	the sandbox pins client homes and hands the real Claude directory to the guard
 1	the saved runtime must still report a compatible ladder at authorization
@@ -45660,6 +45664,13 @@
 1	matches all three fixed Rust vectors
 1	rejects method, path, query, origin, PID, expiry and replay
 1	verifies original bytes and the cached digest, and rejects encoding
+# local agent failures reach the client
+1	a generic code passes its text only with the proxy's mark
+1	a later failure keeps its code and text in the stream, its status when buffered, and its code in the log
+1	a non-retryable start 503 carries no retry advice
+4	a start 503 keeps its status, code and Retry-After (%s, stream %p)
+1	another provider cannot borrow an agent's code, and Claude's sign-in text never quotes the CLI
+1	the default silence budget outlasts the agent's own turn clock and stays finite
 # local bundle builds
 1	a failing format does not destroy the formats that build
 1	a failing format is retried verbosely so the bundler's own stderr surfaces
@@ -55769,6 +55780,12 @@
 # provider-supplied progress text reaches the terminal escaped (#8436)
 1	ordinary progress text still prints as one prefixed line
 1	the browser flow escapes progress text and keeps the URL it was given intact
+# provider-wide input modalities
+2	%s discovery evidence sits between operator and registry declarations
+1	Aside receives image support and session headers, and never a modality its schema rejects
+1	a saved row without modalities publishes the registry default, and noVisionModels keeps a model text-only
+1	operator declarations outrank the registry default, and the narrower one wins
+1	provenance names who declared the provider-wide list
 # provider-wide modality write admission
 1	management rejects malformed value $index
 1	omission and every supported modality remain valid, with editor round-trip

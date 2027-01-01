@@ -241,12 +241,40 @@ export function carryProxyErrorContext(source: object, target: object): void {
   let presentations = proxyMessagePresentations.get(source);
   if (!presentations) { presentations = new Map(); proxyMessagePresentations.set(source, presentations); }
   proxyMessagePresentations.set(target, presentations);
+  let verdicts = ownedVerdicts.get(source);
+  if (!verdicts) { verdicts = new Map(); ownedVerdicts.set(source, verdicts); }
+  ownedVerdicts.set(target, verdicts);
 }
 export function hasProxyErrorMessage(context: object | undefined, message: string, fields: ProxyErrorMessageFields): boolean {
   return context !== undefined && proxyMessages.get(context)?.get(message)?.has(errorFields(fields)) === true;
 }
 export function proxyMessagePresentation(context: object | undefined, message: string, fields: ProxyErrorMessageFields): ProxyErrorPresentation | undefined {
   return context === undefined ? undefined : proxyMessagePresentations.get(context)?.get(message)?.get(errorFields(fields));
+}
+/**
+ * An error event whose status, code and text this process wrote. A code alone is no proof: an HTTP
+ * provider can send any code, so only the code that built the event may mark it.
+ */
+const ownedFailures = new WeakMap<object, { clientMessage?: string }>();
+export function markOwnedFailure<T extends object>(event: T, clientMessage?: string): T {
+  ownedFailures.set(event, clientMessage === undefined ? {} : { clientMessage });
+  return event;
+}
+interface OwnedFailureVerdict { status: number; message: string }
+const ownedVerdicts = new WeakMap<object, Map<string, OwnedFailureVerdict>>();
+const verdictKey = (message: string, fields: ProxyErrorMessageFields) => JSON.stringify([message, fields.type ?? null, fields.code ?? null]);
+/** Keep the status `response.failed` cannot carry, for the Chat projection of the same request. */
+export function rememberOwnedFailure(context: object, event: object, message: string, fields: { status: number; type?: string; code?: string | null }): void {
+  const owned = ownedFailures.get(event);
+  if (!owned) return;
+  const clientMessage = owned.clientMessage ?? message;
+  let verdicts = ownedVerdicts.get(context);
+  if (!verdicts) { verdicts = new Map(); ownedVerdicts.set(context, verdicts); }
+  verdicts.set(verdictKey(message, fields), { status: fields.status, message: clientMessage });
+  rememberProxyErrorMessage(context, clientMessage, fields);
+}
+export function ownedFailureVerdict(context: object | undefined, message: string, fields: ProxyErrorMessageFields): OwnedFailureVerdict | undefined {
+  return context === undefined ? undefined : ownedVerdicts.get(context)?.get(verdictKey(message, fields));
 }
 // These complete sentences contain only proxy literals, including each recognized reason.
 const PROXY_FIXED_MESSAGES: ReadonlyMap<string, string> = literalMap([

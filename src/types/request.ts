@@ -528,6 +528,8 @@ export type AdapterEvent =
       /** Proxy-internal permission to consider API-key recovery; never serialized. */
       apiKeyRecovery?: true;
       retryable?: boolean;
+      /** Proxy-internal, never serialized: whole seconds a client should wait after a pre-output 503. */
+      retryAfterSeconds?: number;
       /**
        * Proxy-internal, never serialized: the upstream failed the turn before producing text or a
        * tool call, so the opt-in empty-completion guard may replay the identical request once.
