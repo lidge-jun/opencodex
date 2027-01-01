@@ -9,15 +9,16 @@ const binary = "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.
 type Thread = { id: string; name: string; source: string; preview: string; createdAt: number };
 type Call = (method: string, params: object) => Promise<{ thread: Thread; data: { id: string; items: { type: string }[] }[] }>;
 
-export async function desktopRpc<T>(signal: AbortSignal, run: (call: Call) => Promise<T>) {
+export async function desktopRpc<T>(signal: AbortSignal, run: (call: Call) => Promise<T>, executable = binary) {
   signal.throwIfAborted();
-  const child = spawn(binary, ["app-server"], {
+  const child = spawn(executable, ["app-server"], {
     cwd: CODEX_HOME, env: { HOME: homedir(), CODEX_HOME, PATH: "/usr/bin:/bin" }, stdio: ["pipe", "pipe", "ignore"],
   });
-  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
-  child.on("error", () => child.stdout.destroy());
-  child.stdin.on("error", () => child.kill());
-  const stop = () => { child.kill(); };
+  const reader = createInterface({ input: child.stdout });
+  const lines = reader[Symbol.asyncIterator]();
+  const stop = () => { reader.close(); child.kill(); };
+  child.on("error", () => reader.close());
+  child.stdin.on("error", stop);
   signal.addEventListener("abort", stop, { once: true });
   const timer = setTimeout(stop, 15000);
   let seq = 0;

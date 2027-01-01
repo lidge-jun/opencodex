@@ -1402,7 +1402,7 @@ function writeFinalRequestLog(
   const protocolTrace = protocolTraceForRequest(logCtx, logCtx.attempts);
   // Projected before any writer (an injected one too): the row keeps only proxy-owned error facts.
   reportCommittedTerminalCooldown(logCtx, meta, attempts, effectiveStatus);
-  finishTitleAttempt(logCtx, effectiveStatus);
+  finishTitleAttempt(logCtx, effectiveStatus, meta?.terminalStatus);
   addLog(projectErrorDetail({
     requestId,
     ...requestKindField(logCtx.requestKind),

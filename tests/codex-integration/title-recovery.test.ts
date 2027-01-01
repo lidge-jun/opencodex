@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { fallbackName } from "../../src/codex/title-recovery-rpc";
+import { desktopRpc, fallbackName } from "../../src/codex/title-recovery-rpc";
+import { requestTurnMetadata } from "../../src/server/responses/hard-lock-session-provenance";
 import { finishTitleAttempt, observeTitleAttempt, titleListeners } from "../../src/server/title-recovery-events";
 import type { OcxConfig } from "../../src/types";
 
@@ -29,6 +30,47 @@ test("only successful identified desktop requests can schedule a first-turn chec
   finishTitleAttempt(ctx, 200);
   expect(events).toEqual([candidate]);
 });
+
+test("only title recovery tolerates per-send Desktop tracing differences", () => {
+  const config = {} as OcxConfig;
+  const ctx = { provider: "", model: "", client: "codex_desktop" as const };
+  const events: unknown[] = [];
+  titleListeners.set(config, event => events.push(event));
+  const key = "x-codex-turn-metadata";
+  const headers = new Headers({ [key]: JSON.stringify({ ...metadata, sampling_request_id: "wire", predecessor_response_ids: ["a"] }) });
+  const send = (frame: string) => {
+    const request = { ...body, client_metadata: { [key]: frame } };
+    const parsed = requestTurnMetadata(request, headers);
+    expect(parsed).toBeNull();
+    observeTitleAttempt(config, ctx, request, parsed, headers);
+    finishTitleAttempt(ctx, 200);
+  };
+  send("{");
+  for (const diff of [{ thread_id: turnId }, { turn_id: threadId }, { request_kind: "other" }, { subagent_kind: "task" }, { extra: true }]) {
+    send(JSON.stringify({ ...metadata, ...diff }));
+  }
+  expect(events).toEqual([]);
+  send(JSON.stringify({ ...metadata, sampling_request_id: "frame", predecessor_response_ids: [] }));
+  expect(events).toEqual([candidate]);
+});
+
+test("HTTP 200 cannot override a failed or incomplete turn", () => {
+  const config = {} as OcxConfig;
+  const events: unknown[] = [];
+  titleListeners.set(config, event => events.push(event));
+  for (const observedTerminalStatus of ["failed", "incomplete", "completed"] as const) {
+    const ctx = { provider: "", model: "", client: "codex_desktop" as const, observedTerminalStatus };
+    observeTitleAttempt(config, ctx, body, metadata, new Headers());
+    finishTitleAttempt(ctx, 200, "completed");
+    observeTitleAttempt(config, ctx, body, metadata, new Headers());
+    finishTitleAttempt(ctx, 200, "failed");
+  }
+  expect(events).toEqual([candidate]);
+});
+
+test("a missing Desktop executable releases the pending RPC", async () => {
+  await expect(desktopRpc(new AbortController().signal, async () => {}, "/missing/codex")).rejects.toThrow();
+}, 2000);
 
 test("verify the oldest turn even when prompts are identical", async () => {
   const thread = { id: threadId, source: "vscode", preview: excerpt, name: excerpt, createdAt: Date.now() / 1000 };
