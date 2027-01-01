@@ -9,6 +9,7 @@ import { USAGE_LEDGER_MAX_ROW_BYTES } from "../../src/usage/ledger-layout";
 import { appendUsageEntry, readUsageEntries, resetUsageReadCacheForTests, usageLogPath, type PersistedUsageAttempt, type PersistedUsageEntry } from "../../src/usage/log";
 import { normalizeUsageEntryForTest } from "../../src/usage/log-normalize";
 import { createUsageSummaryAccumulator, usageAttributions } from "../../src/usage/summary";
+import { dayCountForAllRange } from "../../src/usage/summary-contract";
 import { summarizeUsage } from "../helpers/usage-summary";
 import { requestLogEntryFromPersistedUsage } from "../../src/server/request-log";
 import { costResult } from "../../src/server/management/request-log-metrics";
@@ -321,6 +322,9 @@ test("all-range history has one bucket per local calendar day, including dayligh
   };
   expect(dates(new Date(2027, 0, 1, 12), new Date(2027, 0, 1, 13))).toEqual(["2027-01-01"]);
   expect(dates(new Date(2027, 0, 1, 23, 59), new Date(2027, 0, 2, 0, 1))).toEqual(["2027-01-01", "2027-01-02"]);
+  // Timestamps outside the Date range, as a damaged log row can hold them.
+  expect(dayCountForAllRange(-8_640_000_000_000_001, NOW)).toBe(366);
+  expect(dayCountForAllRange(8_640_000_000_000_001, NOW)).toBe(1);
   const previousTimeZone = process.env.TZ;
   process.env.TZ = "America/New_York";
   try {
