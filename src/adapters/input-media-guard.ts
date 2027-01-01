@@ -16,7 +16,7 @@ export class UnsupportedInputModalityError extends Error {
  * Gemini takes WAV and MP3 as inline_data. Claude on Antigravity gets an Anthropic message, which
  * has no audio block; its wire id decides, because a discovered picker id can leave `claude-` out.
  */
-function googleCarriesUserAudio(provider: OcxProviderConfig | undefined, modelId: string): boolean {
+export function googleCarriesUserAudio(provider: OcxProviderConfig | undefined, modelId: string): boolean {
   return provider?.googleMode !== "cloud-code-assist"
     || !/^claude-/i.test(resolveAntigravityEffortWireModel(modelId, undefined, provider.baseUrl).wireModelId);
 }

@@ -35545,6 +35545,7 @@
 1	a rung the member has, an unknown ladder, or an empty ladder are left alone
 1	a rung the member lacks snaps to its highest rung at or below
 # combo capabilityPolicy: request filtering
+1	a Google member takes declared user audio, but not tool-output audio or a Claude model
 1	a Messages member's context fit is judged on the audio marker, not the bytes
 1	a member with an unknown adapter does not fail the whole combo
 1	a request without an image never filters

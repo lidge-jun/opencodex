@@ -683,8 +683,8 @@ Use `liveModels: false` for a static catalog; Settings can switch between the tw
   `functionDeclarations`. Data-URL images → `inline_data`. WAV and MP3 audio in user messages →
   `inline_data` (`audio/wav`, `audio/mp3`), except for Claude models on Antigravity, where it is
   refused. Audio in a tool result is refused. A Chat Completions request carries user audio here only
-  with a directly selected model: a routing policy, or a combo without `capabilityPolicy: "union"`,
-  refuses it first, and a union combo skips its Google targets for any audio request. A tool result
+  with a directly selected model or from a [union combo](/guides/combos/) whose Google target declares
+  audio input: a routing policy, or a combo without `capabilityPolicy: "union"`, refuses it first. A tool result
   flagged as an error is sent as `functionResponse.response.error`, Google's documented key for a failed call; other results use
   `response.result`.
 - Vertex project endpoints use `aiplatform.googleapis.com` for `global`,

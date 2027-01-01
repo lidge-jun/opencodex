@@ -1,4 +1,5 @@
 import { nativeContextLimits } from "../codex/catalog/metadata";
+import { googleCarriesUserAudio } from "../adapters/input-media-guard";
 import { effectiveAdapterContract } from "../adapters/registry";
 import { getModelMetadataCaseInsensitive, resolveMetadataProvider } from "../generated/model-metadata";
 import { errorDestinationText, providerErrorDestinationLabel } from "../lib/error-destination";
@@ -9,7 +10,7 @@ import { checkComboTargetInputAdmission, estimateInputTokens } from "../server/r
 import type { OcxComboTarget, OcxConfig, OcxParsedRequest, OcxProviderConfig } from "../types";
 import { requiresVisionPreprocessing } from "../vision/plan";
 import { customRowInputModalities } from "../vision/eligibility";
-import { comboRequestHasAudioInput, comboRequestHasDirectAudioInput, comboRequestHasImageInput } from "./request";
+import { comboRequestAudio, comboRequestHasImageInput } from "./request";
 import { jevDecisionBackendFor } from "./jev";
 import { isDecisionsEndpoint } from "./jev-decision-contract";
 import { targetKey, type NormalizedComboConfig } from "./types";
@@ -37,14 +38,20 @@ type ComboCapabilityConfig = Pick<OcxConfig, "providers" | "customModels" | "pro
 
 type ComboVisionProbe = (route: ComboTargetRoute, parsed: OcxParsedRequest) => Promise<boolean>;
 
-function comboTargetAcceptsAudio(config: ComboCapabilityConfig, route: ComboTargetRoute | undefined, directAudio: boolean): boolean {
+function comboTargetAcceptsAudio(
+  config: ComboCapabilityConfig,
+  route: ComboTargetRoute | undefined,
+  audio: ReturnType<typeof comboRequestAudio>,
+): boolean {
   if (!route) return false;
   const { provider, providerName, modelId } = route;
   const wire = effectiveAdapterContract(provider.adapter).wire;
   // Messages has no audio block. Tool-output audio replays there as a short text marker
   // (anthropic-wire, #10067), so it is servable; only audio the user attached directly is not.
-  if (wire === "anthropic") return !directAudio;
-  if (wire !== "openai-chat" && wire !== "openai-responses") return false;
+  if (wire === "anthropic") return !audio.direct;
+  // Google takes the clips of user messages, and refuses those of a tool result.
+  if (wire === "google" ? audio.toolOutput || !googleCarriesUserAudio(provider, modelId)
+    : wire !== "openai-chat" && wire !== "openai-responses") return false;
   const declared = Object.hasOwn(provider.modelCapabilities ?? {}, modelId)
     ? provider.modelCapabilities?.[modelId]?.inputModalities : undefined;
   const modalities = declared ?? customRowInputModalities(config, providerName, modelId)
@@ -178,8 +185,8 @@ export async function comboCapabilityGate(
 ): Promise<ComboCapabilityGate> {
   if (combo.capabilityPolicy !== "union") return OPEN_GATE;
   const hasImage = comboRequestHasImageInput(body);
-  const hasAudio = comboRequestHasAudioInput(body);
-  const directAudio = hasAudio && comboRequestHasDirectAudioInput(body);
+  const audio = comboRequestAudio(body);
+  const hasAudio = audio.direct || audio.toolOutput;
   const parsed = parseComboInput(body);
   const contextInput = parsed?._compactionRequest ? undefined : parsed;
   if (!hasImage && !hasAudio && !contextInput) return OPEN_GATE;
@@ -194,7 +201,7 @@ export async function comboCapabilityGate(
     if (!isAdmitted(target, resolved, parsed)) continue;
     hasAdmittedTarget = true;
     if (judged.has(key)) continue;
-    if (hasAudio && !comboTargetAcceptsAudio(config, resolved, directAudio)) continue;
+    if (hasAudio && !comboTargetAcceptsAudio(config, resolved, audio)) continue;
     const context = comboTargetContextFit(config, contextInput, resolved);
     if (estimatedInputTokens === undefined && context.estimatedTokens !== undefined) {
       estimatedInputTokens = context.estimatedTokens;
