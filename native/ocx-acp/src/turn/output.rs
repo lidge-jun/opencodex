@@ -64,25 +64,32 @@ impl Channel {
             .rfind(char::is_whitespace)
             .map(|i| i + candidate[i..].chars().next().unwrap().len_utf8())
             .unwrap_or(0);
-        let lower = candidate[..cut].to_ascii_lowercase();
-        let danger = [
+        // Keep an unfinished credential label only at the split boundary.
+        // A completed phrase such as "keyboard shortcuts" can stream normally.
+        let trimmed = candidate[..cut].trim_end();
+        let word = trimmed.rsplit(char::is_whitespace).next().unwrap_or("");
+        let lower = word.to_ascii_lowercase();
+        if [
             "bearer",
             "basic",
             "authorization",
             "cookie",
-            "private key",
             "token",
             "secret",
             "password",
             "credential",
+            "credentials",
             "passwd",
             "passphrase",
             "key",
         ]
         .iter()
-        .filter_map(|p| lower.find(p))
-        .min();
-        danger.unwrap_or(cut)
+        .any(|label| lower.trim_end_matches(':').ends_with(label))
+        {
+            trimmed.len() - word.len()
+        } else {
+            cut
+        }
     }
 }
 
@@ -309,7 +316,7 @@ mod tests {
     #[test]
     fn markdown_does_not_hold_back_later_output_until_the_turn_ends() {
         let mut output = Output::default();
-        let list = "- **Overview**: this is ordinary text.\n".repeat(128);
+        let list = "Keyboard shortcuts\n- **Overview**: this is ordinary text.\n".repeat(128);
         let mut events = output.push(TurnEvent::TextDelta(list.clone()));
         assert!(!events.is_empty());
         events.extend(output.push(TurnEvent::TextDelta("Bearer ".into())));
