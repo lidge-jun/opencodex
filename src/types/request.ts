@@ -502,6 +502,8 @@ export type AdapterEvent =
       /** Native opaque compaction ciphertext returned by a Responses backend. */
       compactionEncryptedContent?: string;
       stopReason?: string;
+      /** Google STOP, distinct from unknown or absent finish reasons. */
+      googleStop?: true;
       endTurn?: boolean;
       providerState?: OcxProviderContinuationState;
     }

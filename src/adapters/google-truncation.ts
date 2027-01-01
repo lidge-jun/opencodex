@@ -46,6 +46,11 @@ export function googleStopReason(finishReason: string | undefined): "max_tokens"
   return finishReason !== undefined && GOOGLE_CONTENT_FILTER_FINISHES.has(finishReason) ? "content_filter" : undefined;
 }
 
+/** An unrecognized finish can lack a stopReason too. Only a tool-free STOP permits browser recovery. */
+export function googleStopMetadata(finishReason: string | undefined, toolCallsStarted: number): { googleStop?: true } {
+  return finishReason === "STOP" && toolCallsStarted === 0 ? { googleStop: true } : {};
+}
+
 /** A prompt Google refused before generating: non-retryable, naming only the closed reason enum. */
 export function googlePromptBlockedEvent(label: string, blockReason: string, usage?: OcxUsage): Extract<AdapterEvent, { type: "error" }> {
   const reason = /^[A-Z_]{1,40}$/.test(blockReason) ? blockReason : "OTHER";

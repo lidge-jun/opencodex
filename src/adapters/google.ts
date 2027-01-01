@@ -50,7 +50,7 @@ import { readDisplaySafeErrorPayloadText } from "./upstream-http-error";
 import {
   googleModeLabel,
   googlePromptBlockedEvent,
-  googleStopReason,
+  googleStopMetadata, googleStopReason,
   isGoogleTruncatedTurn,
   vertexTruncationErrorEvent,
 } from "./google-truncation";
@@ -1031,7 +1031,7 @@ export function createGoogleAdapter(provider: OcxProviderConfig): ProviderAdapte
         yield {
           type: "done",
           usage: pendingUsage,
-          ...(stopReason ? { stopReason } : {}),
+          ...(stopReason ? { stopReason } : googleStopMetadata(lastFinishReason, toolCallsStarted)),
         };
       } catch (error) {
         if (!isTranslatorBudgetExceededError(error)) throw error;
@@ -1252,7 +1252,7 @@ export function createGoogleAdapter(provider: OcxProviderConfig): ProviderAdapte
       events.push({
         type: "done",
         usage,
-        ...(stopReason ? { stopReason } : {}),
+        ...(stopReason ? { stopReason } : googleStopMetadata(finishReason, toolCallsStarted)),
       });
       return finish(events);
     },

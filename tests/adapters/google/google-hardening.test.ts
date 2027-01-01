@@ -337,8 +337,8 @@ describe("google provider hardening", () => {
       );
 
       expect(streamEvents.some(event => event.type === "error")).toBe(false);
-      expect(streamEvents.at(-1)?.type).toBe("done");
-      expect(responseEvents).toEqual([{ type: "done", usage: undefined }]);
+      expect(streamEvents.at(-1)).toMatchObject({ type: "done", googleStop: true });
+      expect(responseEvents).toEqual([{ type: "done", googleStop: true, usage: undefined }]);
     }
   });
 

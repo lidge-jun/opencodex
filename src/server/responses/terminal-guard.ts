@@ -65,6 +65,21 @@ class MarkerReader {
 
 const ENDS_TEXT: ReadonlySet<AdapterEvent["type"]> = new Set(["tool_call_start", "web_search_call_begin", "done", "incomplete", "error"]);
 
+function isBrowserStop(event: Extract<AdapterEvent, { type: "done" }>, adapter: string | undefined, pending: boolean): boolean {
+  if (adapter !== "google") return event.stopReason === "end_turn";
+  // Only STOP can start recovery. Once requested, an empty reply cannot silently complete the turn.
+  return pending ? !isTruncatedStopReason(event.stopReason) : event.googleStop === true;
+}
+
+// Google participates only in browser recovery. The plan heuristic remains opt-in for Chat.
+export function defaultTerminalGuard(adapter: string, wire: InboundWire, parsed: OcxParsedRequest): boolean {
+  return adapter === "anthropic" || (adapter === "google" && wire === "responses" && hasCurrentBrowserResult(parsed));
+}
+
+function isBrowserTurn(adapter: string | undefined, parsed: OcxParsedRequest): boolean {
+  return (adapter === "anthropic" || adapter === "google") && hasCurrentBrowserResult(parsed);
+}
+
 function hasCurrentBrowserResult(parsed: OcxParsedRequest): boolean {
   for (let i = parsed.context.messages.length - 1; i >= 0; i--) {
     const message = parsed.context.messages[i];
@@ -160,8 +175,8 @@ export class HostedBrowserTurn {
   private awaitingAnswer = false;
   readonly active: boolean;
 
-  constructor(parsed: OcxParsedRequest, adapterName: string, enabled = false) {
-    this.active = enabled && adapterName === "anthropic" && hasCurrentBrowserResult(parsed);
+  constructor(parsed: OcxParsedRequest, private readonly adapterName: string, enabled = false) {
+    this.active = enabled && isBrowserTurn(adapterName, parsed);
   }
 
   beginIteration(): void {
@@ -184,7 +199,7 @@ export class HostedBrowserTurn {
   }
 
   owesAnswer(terminal: AdapterEvent | undefined): boolean {
-    return this.completion !== undefined && terminal?.type === "done" && terminal.stopReason === "end_turn"
+    return this.completion !== undefined && terminal?.type === "done" && isBrowserStop(terminal, this.adapterName, this.awaitingAnswer)
       && (this.completion.matched || this.awaitingAnswer) && !this.completion.hasAnswer;
   }
 
@@ -416,6 +431,10 @@ export function mergeUsage(first: OcxUsage | undefined, second: OcxUsage | undef
   };
 }
 
+function supportsPlanGuard({ adapterName, reaskAnnouncements }: GuardedEventStreamOptions): boolean {
+  return reaskAnnouncements !== false && (adapterName === "anthropic" || adapterName === "openai-chat");
+}
+
 // Forward adapter events and re-ask only short, suspicious no-tool completions. Retention is bounded
 // per turn; tools or overflow disable analysis without truncating output.
 export async function* guardTerminalEventStream(options: GuardedEventStreamOptions): AsyncGenerator<AdapterEvent> {
@@ -425,8 +444,9 @@ export async function* guardTerminalEventStream(options: GuardedEventStreamOptio
   let sendsBeforeLeg = 0;
   let accumulatedUsage: OcxUsage | undefined;
   let source: AsyncIterable<AdapterEvent> = options.firstEvents;
-  const browserTurn = options.adapterName === "anthropic" && (options.inboundWire ?? "responses") === "responses"
-    && maxContinuations > 0 && hasCurrentBrowserResult(parsed);
+  const browserTurn = (options.inboundWire ?? "responses") === "responses"
+    && maxContinuations > 0 && isBrowserTurn(options.adapterName, parsed);
+  const allowPlan = supportsPlanGuard(options);
   let awaitingBrowserAnswer = false;
   const continuationSent = (): boolean => continuations > 0
     && (options.continuationSends === undefined || options.continuationSends() > sendsBeforeLeg);
@@ -436,8 +456,8 @@ export async function* guardTerminalEventStream(options: GuardedEventStreamOptio
     const seen: AdapterEvent[] = [];
     let retainedContentChars = 0;
     let retainedText = "";
-    let analysisEnabled = (options.adapterName === "anthropic" && continuations < maxContinuations)
-      || (options.adapterName === "openai-chat" && maxContinuations > 0);
+    let analysisEnabled = (browserTurn || allowPlan) && maxContinuations > 0
+      && (continuations < maxContinuations || options.adapterName === "openai-chat");
     let terminalSeen = false;
     for await (const event of browser ? releaseAtEnd(source, browser) : source) {
       if (isTerminalGuardPassthroughOnly(event)) {
@@ -447,18 +467,17 @@ export async function* guardTerminalEventStream(options: GuardedEventStreamOptio
       browser = yield* releaseBefore(event, browser);
       if (event.type === "done") {
         terminalSeen = true;
-        const recoverBrowser: boolean = browser !== undefined && event.stopReason === "end_turn"
+        const recoverBrowser: boolean = browser !== undefined && isBrowserStop(event, options.adapterName, awaitingBrowserAnswer)
           && (browser.matched || awaitingBrowserAnswer) && !browser.hasAnswer;
         // Never re-ask twice or rebuild from partial history after a retention overflow.
         if (recoverBrowser && (awaitingBrowserAnswer || !analysisEnabled)) {
           yield { ...BROWSER_ANSWER_MISSING, usage: mergeUsage(accumulatedUsage, event.usage, continuationSent()) };
           return;
         }
-        const analysis = analysisEnabled && options.reaskAnnouncements !== false && !browser?.matched && !awaitingBrowserAnswer
-          ? analyzeTerminalTurn(parsed, seen)
-          : { decision: "pass" as const };
+        const retryPlan = allowPlan && analysisEnabled && !browser?.matched && !awaitingBrowserAnswer
+          && analyzeTerminalTurn(parsed, seen).decision === "continue";
         const normalStop = event.stopReason !== "max_tokens" && event.stopReason !== "content_filter";
-        if (normalStop && (recoverBrowser || analysis.decision === "continue") && continuations < maxContinuations) {
+        if (normalStop && (recoverBrowser || retryPlan) && continuations < maxContinuations) {
           accumulatedUsage = mergeUsage(accumulatedUsage, event.usage, continuationSent());
           continuations += 1;
           awaitingBrowserAnswer = recoverBrowser;
@@ -479,7 +498,7 @@ export async function* guardTerminalEventStream(options: GuardedEventStreamOptio
           }
           break;
         }
-        if (normalStop && analysis.decision === "continue" && options.adapterName === "openai-chat") {
+        if (normalStop && retryPlan && options.adapterName === "openai-chat") {
           yield { type: "error", status: 502, code: "terminal_continuation_failed",
             message: "Provider announced work again without calling a tool", errorType: "server_error",
             usage: mergeUsage(accumulatedUsage, event.usage, continuationSent()) };
