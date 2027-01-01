@@ -372,7 +372,7 @@ export function relaySseWithBlockRewrite(
         // reached. This also handles block rewrites that intentionally drop an
         // event without parking the client stream.
         for (;;) {
-          let read: ReadableStreamReadResult<Uint8Array>;
+          let read: Awaited<ReturnType<typeof reader.read>>;
           try {
             read = await reader.read();
           } catch (error) {
