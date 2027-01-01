@@ -1,7 +1,8 @@
 import type { OcxApiKeyBudget } from "./api-key-policy";
 
 export interface ProviderSpendPolicy {
-  providerSpendLimits?: Array<{ provider: string; period: OcxApiKeyBudget["period"]; limitUsd: number }>;
+  /** null is a load-only deny-all marker. The write schema rejects it. */
+  providerSpendLimits?: Array<{ provider: string; period: OcxApiKeyBudget["period"]; limitUsd: number }> | null;
 }
 
 /** One scope's token ceiling. */

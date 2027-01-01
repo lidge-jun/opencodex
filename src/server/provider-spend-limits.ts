@@ -8,6 +8,8 @@ import { spentNothing } from "../usage/entry-cost";
 import { ApiKeyBudgetStore } from "./api-key-budgets/store";
 
 type Limits = OcxConfig["providerSpendLimits"];
+// Copied with an attempt when a combo finalizes, but never serialized into usage or client logs.
+export const spendRoute = Symbol("spendRoute");
 let active: { home: string; store: ApiKeyBudgetStore; failed: boolean } | undefined;
 
 export function closeProviderSpend(): void {
@@ -21,20 +23,21 @@ function ledger() {
   const home = getConfigDir();
   if (active?.home === home) return active;
   closeProviderSpend();
-  const store = ApiKeyBudgetStore.open(home, join(home, "provider-spend.sqlite"), { create: true });
+  const store = ApiKeyBudgetStore.open(home, join(home, "provider-spend.sqlite"), { create: true, storeId: "provider-spend" });
   if (!store) throw new Error("Provider spend store unavailable");
   active = { home, store, failed: false };
   return active;
 }
 
 export function providerSpendExclusions(limits: Limits, now = Date.now()): BudgetExclusion[] | undefined {
+  if (limits === null) return [{ budgetId: "provider-invalid", resetsAt: null, unavailable: true }];
   if (!limits?.length) {
     if (active) closeProviderSpend();
     return undefined;
   }
   const excluded: BudgetExclusion[] = [];
   for (const { provider, period, limitUsd } of limits) {
-    const key = budgetProviderKey(provider).toLowerCase();
+    const key = budgetProviderKey(provider);
     const { start, resetsAt } = budgetPeriodBounds(period, now);
     const rule = { provider: key, budgetId: "provider-" + period, resetsAt };
     try {
@@ -43,7 +46,7 @@ export function providerSpendExclusions(limits: Limits, now = Date.now()): Budge
         excluded.push({ ...rule, unavailable: true });
         continue;
       }
-      const rows = store.buckets(key, start === null ? null : utcDayKey(start));
+      const rows = store.buckets(key.toLowerCase(), start === null ? null : utcDayKey(start));
       if (rows.some(row => row.unpricedRequests > 0)) excluded.push({ ...rule, unavailable: true });
       else if (rows.reduce((sum, row) => sum + row.costMicroUsd, 0) / 1e6 >= limitUsd) excluded.push(rule);
     } catch {
@@ -61,8 +64,11 @@ export function recordProviderSpend(entry: PersistedUsageEntry, routedProvider?:
     const row = routedProvider ? { ...entry, routedProvider } : entry;
     const increments = pricedUsageIncrements(row, "").map((part, index) => {
       const attempt = row.attempts?.[index];
-      const missing = attempt ? !attempt.usage && !spentNothing(attempt) : !row.usage && row.status < 400;
-      return { ...part, keyId: part.provider.toLowerCase(), model: "",
+      const route = attempt && (attempt as { [spendRoute]?: string })[spendRoute];
+      const provider = route ? budgetProviderKey(route) : part.provider;
+      const missing = attempt ? !attempt.usage && !spentNothing(attempt)
+        : !row.usage && (row.status < 400 || (row.spend?.sends ?? 0) > 0);
+      return { ...part, provider, keyId: provider.toLowerCase(), model: "",
         unpricedRequests: missing ? 1 : part.unpricedRequests };
     });
     for (const group of row.droppedAttempts ?? []) {

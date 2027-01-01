@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { configSchema } from "../../src/config/schema/config-schema";
-import { loadConfig, saveConfig } from "../../src/config";
+import { getConfigPath, loadConfig, saveConfig, validateConfigCandidate } from "../../src/config";
+import { addFinalRequestLog, beginRequestAttempt, recordAttemptCredentialSource } from "../../src/server/request-log";
 import { startServer } from "../../src/server";
 import { destinationAllowedByScope, resolveAdmissionModelScope } from "../../src/server/admission-model-scope";
 import { closeProviderSpend, providerSpendExclusions, recordProviderSpend } from "../../src/server/provider-spend-limits";
@@ -11,6 +12,7 @@ import { persistUsageRow } from "../../src/server/request-log-usage-row";
 import type { PersistedUsageEntry } from "../../src/usage/log";
 import { computeEntryCost } from "../../src/usage/summary";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
+import { fakeChatGptJwt } from "../helpers/fake-chatgpt-jwt";
 
 const previous = process.env.OPENCODEX_HOME;
 const previousCodex = process.env.CODEX_HOME;
@@ -35,6 +37,124 @@ function row(requestId: string): PersistedUsageEntry {
 }
 const limits = [{ provider: "openai", period: "month" as const, limitUsd: 10 }];
 const db = () => join(home, "provider-spend.sqlite");
+
+test("malformed limits preserve the listener and credentials but close admission", () => {
+  saveConfig({ port: 12789, defaultProvider: "custom", providers: {
+    custom: { adapter: "openai-chat", baseUrl: "https://example.test/v1", disabled: true, models: ["gpt-test"] },
+  }, apiKeys: [{ id: "local-key", name: "test", key: "ocx_" + "a".repeat(48), createdAt: new Date().toISOString() }] });
+  const file = getConfigPath();
+  const raw = JSON.parse(readFileSync(file, "utf8"));
+  for (const invalid of [[{ ...limits[0], limitUsd: 0 }], null, "bad"]) {
+    const text = JSON.stringify({ ...raw, providerSpendLimits: invalid });
+    writeFileSync(file, text);
+    const loaded = loadConfig();
+    expect(loaded.port).toBe(12789);
+    expect(loaded.providers.custom).toBeDefined();
+    expect(loaded.apiKeys?.[0]?.id).toBe("local-key");
+    expect(validateConfigCandidate(loaded).ok).toBeFalse();
+    expect(destinationAllowedByScope(resolveAdmissionModelScope(loaded, undefined), { providerName: "custom" })).toBeFalse();
+    expect(readFileSync(file, "utf8")).toBe(text);
+  }
+});
+
+test("provider names resembling account suffixes do not block another provider", () => {
+  const config = { providerSpendLimits: [{ ...limits[0], provider: "work-PABCDEF" }] };
+  resolveAdmissionModelScope(config, undefined);
+  recordProviderSpend({ ...row("case"), provider: "work-PABCDEF", model: "unknown-price" });
+  const scope = resolveAdmissionModelScope(config, undefined);
+  expect(destinationAllowedByScope(scope, { providerName: "work-PABCDEF" })).toBeFalse();
+  expect(destinationAllowedByScope(scope, { providerName: "work" })).toBeTrue();
+});
+
+test("a local refusal is free but a cancelled standalone send leaves cost unknown", () => {
+  providerSpendExclusions(limits);
+  const ctx = { provider: "openai", model: "gpt-5.5", standaloneSent: false };
+  addFinalRequestLog("local", Date.now(), ctx, 403);
+  expect(providerSpendExclusions(limits)).toEqual([]);
+  ctx.standaloneSent = true;
+  addFinalRequestLog("cancel", Date.now(), ctx, 499);
+  expect(providerSpendExclusions(limits)?.[0]?.unavailable).toBeTrue();
+});
+
+test("combo attempts charge the resolved route, not a lookalike provider", () => {
+  const rules = ["openai", "openai-work"].map(provider => ({ ...limits[0], provider, limitUsd: 0.000001 }));
+  providerSpendExclusions(rules);
+  const attempt = beginRequestAttempt(1, "openai-work", "gpt-5.5", "openai-responses");
+  recordAttemptCredentialSource(attempt, "openai", { adapter: "openai-responses" });
+  Object.assign(attempt, { sendCount: 1, status: 200, usageStatus: "reported", usage: row("usage").usage });
+  addFinalRequestLog("combo", Date.now(), { provider: "combo", model: "mix", requestedModel: "mix", comboId: "mix", attempts: [attempt] }, 200);
+  expect(providerSpendExclusions(rules)?.map(rule => rule.provider)).toEqual(["openai"]);
+  recordProviderSpend({ ...row("direct"), provider: "openai-work" });
+  expect(providerSpendExclusions(rules)?.map(rule => rule.provider)).toEqual(["openai", "openai-work"]);
+});
+
+test("a hosted search timeout after dispatch blocks the next call before dispatch", async () => {
+  saveConfig({ port: 0, hostname: "127.0.0.1", defaultProvider: "openai", openaiProviderTierVersion: 2,
+    providers: { openai: { adapter: "openai-responses", baseUrl: "https://chatgpt.com/backend-api/codex",
+      authMode: "forward", codexAccountMode: "direct" } }, providerSpendLimits: limits });
+  const original = globalThis.fetch;
+  let sends = 0;
+  const server = startServer(0);
+  try {
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : input);
+      if (url.hostname !== "chatgpt.com" || !url.pathname.endsWith("/alpha/search")) return original(input, init);
+      sends++;
+      throw new DOMException("deadline", "TimeoutError");
+    }) as typeof fetch;
+    const request = () => original(new URL("/v1/alpha/search", server.url), {
+      method: "POST", headers: { "content-type": "application/json", "chatgpt-account-id": "acct-123",
+        authorization: "Bearer " + fakeChatGptJwt({ chatgpt_account_id: "acct-123" }) },
+      body: JSON.stringify({ model: "gpt-test", query: "test" }),
+    });
+    const first = await request();
+    expect(first.status).toBe(504);
+    await first.body?.cancel();
+    expect(providerSpendExclusions(limits)?.[0]?.unavailable).toBeTrue();
+    const second = await request();
+    expect(second.status).toBe(403);
+    expect(await second.json()).toMatchObject({ error: { code: "key_budget_usage_unavailable" } });
+    expect(sends).toBe(1);
+  } finally {
+    globalThis.fetch = original;
+    await server.stop(true);
+  }
+});
+
+test("a paid HTTP call exhausts the shared limit across proxy restarts", async () => {
+  let hits = 0;
+  const upstream = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch() {
+    hits++;
+    return Response.json({ id: "chatcmpl-demo", object: "chat.completion", model: "gpt-5.5",
+      choices: [{ index: 0, message: { role: "assistant", content: "OK" }, finish_reason: "stop" }],
+      usage: { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 } });
+  } });
+  const rules = [{ ...limits[0], provider: "demo", limitUsd: 0.000001 }];
+  let server: ReturnType<typeof startServer> | undefined;
+  try {
+    saveConfig({ port: 0, hostname: "127.0.0.1", defaultProvider: "demo", providerSpendLimits: rules, providers: {
+      demo: { adapter: "openai-chat", authMode: "key", apiKey: "synthetic", allowPrivateNetwork: true,
+        baseUrl: new URL("/v1", upstream.url).href, models: ["gpt-5.5"] },
+    } });
+    server = startServer(0);
+    const call = (path: string, input: object) => fetch(new URL(path, server!.url), {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ model: "demo/gpt-5.5", ...input }),
+    });
+    const first = await call("/v1/chat/completions", { messages: [{ role: "user", content: "hi" }] });
+    expect(first.status).toBe(200);
+    await first.text();
+    await server.stop(true);
+    closeProviderSpend();
+    server = startServer(0);
+    const second = await call("/v1/responses", { input: "hi" });
+    expect(second.status).toBe(403);
+    expect(await second.json()).toMatchObject({ error: { code: "key_budget_exceeded" } });
+    expect(hits).toBe(1);
+  } finally {
+    await server?.stop(true);
+    await upstream.stop(true);
+  }
+});
 
 test("off by default and malformed limits are rejected", () => {
   expect(resolveAdmissionModelScope({}, undefined)).toBeUndefined();

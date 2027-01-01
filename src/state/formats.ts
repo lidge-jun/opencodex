@@ -181,6 +181,7 @@ export const STATE_STORE_FORMATS: readonly StateStoreFormat[] = Object.freeze([
   derived("routing-history", "routing-history.sqlite", "src/routing/history/schema.ts", { format: 5 }),
   derived("routing-history-kept", "routing-history-v*.sqlite", "src/routing/history/index-files.ts", { format: 5, minReader: 1 }),
   authoritative("api-key-budgets", "api-key-budgets.sqlite", "src/server/api-key-budgets/store.ts"),
+  authoritative("provider-spend", "provider-spend.sqlite", "src/server/provider-spend-limits.ts"),
   authoritative("api-key-budgets-unwritten", "api-key-budgets.unwritten.json", "src/server/api-key-budgets/runtime.ts"),
   authoritative("api-key-budgets-migration", "api-key-budgets.migration.json", "src/server/api-key-budgets/runtime.ts"),
   derived("api-key-cooldowns", "api-key-cooldowns.json", "src/providers/api-key-cooldown-store.ts"),

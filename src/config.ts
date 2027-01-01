@@ -253,9 +253,19 @@ function loadConfigUnobserved(): OcxConfig {
     sanitizeCreditPriceForLoad(parsed);
     sanitizeBatchAccessForLoad(parsed);
     sanitizeCapabilityDeclarationsForLoad(parsed);
+    // Keep listener and credential settings intact even when a hand-edited policy is invalid.
+    const invalidLimits = !configSchema.shape.providerSpendLimits.safeParse(parsed?.providerSpendLimits).success;
+    if (invalidLimits) {
+      console.warn("[config] Invalid providerSpendLimits. Budgeted routes are blocked until the policy is corrected.");
+      delete parsed.providerSpendLimits;
+    }
+    const loadedConfig = (candidate: OcxConfig) => {
+      if (invalidLimits) candidate.providerSpendLimits = null;
+      return normalizeApiKeyIds(candidate);
+    };
     const result = configSchema.safeParse(parsed);
     if (result.success) {
-      const config = normalizeApiKeyIds(result.data as OcxConfig);
+      const config = loadedConfig(result.data as OcxConfig);
       warnInheritedFastWireConflicts(configPath, config);
       warnDegradedTopLevelOptIns(parsed, config);
       warnDegradedHostname(parsed, config);
@@ -293,7 +303,7 @@ function loadConfigUnobserved(): OcxConfig {
     const retryResult = configSchema.safeParse(merged);
     if (retryResult.success) {
       warnConfigRepaired(configPath, result.error);
-      const config = normalizeApiKeyIds(retryResult.data as OcxConfig);
+      const config = loadedConfig(retryResult.data as OcxConfig);
       warnInheritedFastWireConflicts(configPath, config);
       warnDegradedTopLevelOptIns(parsed, config);
       warnDegradedHostname(parsed, config);
@@ -324,7 +334,7 @@ function loadConfigUnobserved(): OcxConfig {
     if (salvaged) {
       {
         warnDroppedConfigSections(configPath, salvaged.dropped, salvaged.issues);
-        const config = normalizeApiKeyIds(salvaged.parsed);
+        const config = loadedConfig(salvaged.parsed);
         warnInheritedFastWireConflicts(configPath, config);
         warnDegradedTopLevelOptIns(parsed, config);
         warnDegradedHostname(parsed, config);

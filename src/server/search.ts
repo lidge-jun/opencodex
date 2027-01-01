@@ -224,9 +224,11 @@ export async function handleSearch(
   const linkedSignal = signalWithTimeout(timeoutMs, req.signal);
   const sidecarExit = sidecarEnter("search");
   let upstreamResponse: Response | undefined;
+  let dispatched = false;
   try {
     upstream.beforeDispatch?.();
     const send = codexAccountFetch(codexLogAccountId(upstream.authContext), { config });
+    dispatched = true;
     upstreamResponse = await send(url, {
       method: "POST",
       headers,
@@ -257,11 +259,7 @@ export async function handleSearch(
     }
 
     if (observed.oversized) {
-      return formatErrorResponse(
-        502,
-        "upstream_error",
-        `search response too large (exceeded ${SEARCH_RESPONSE_MAX_BYTES} bytes)`,
-      );
+      return formatErrorResponse(502, "upstream_error", `search response too large (exceeded ${SEARCH_RESPONSE_MAX_BYTES} bytes)`);
     }
     const relayHeaders: Record<string, string> = {};
     const contentType = upstreamResponse.headers.get("content-type");
@@ -277,11 +275,13 @@ export async function handleSearch(
       return formatErrorResponse(503, "server_busy", err.message);
     }
     if (req.signal.aborted) {
+      logCtx.standaloneSent = dispatched;
       upstream.releaseProbeLease?.();
       return formatErrorResponse(499, "client_closed_request", "search request canceled by client");
     }
     const policyRefusal = openAiSidecarCreditRefusal(err);
     if (policyRefusal) return cooldownErrorResponse(policyRefusal, Date.now(), accountNamespace);
+    logCtx.standaloneSent = dispatched;
     if (linkedSignal.signal.aborted || (err instanceof Error && err.name === "TimeoutError")) {
       upstream.recordOutcome?.("timeout");
       return formatErrorResponse(504, "upstream_error", "search upstream timed out");
