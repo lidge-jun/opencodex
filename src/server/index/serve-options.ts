@@ -1190,7 +1190,8 @@ export function createServeOptions(ctx: ServeOptionsContext) {
             throw error;
           }
           return withRequestLogId(
-            withCors(responseWithDeferredRequestLog(response, requestId, start, logCtx), req, policy),
+            // Buffered native SSE can finalize the request before returning JSON.
+            withCors(logged ? response : responseWithDeferredRequestLog(response, requestId, start, logCtx), req, policy),
             requestId, true,
           );
         }, { requestId, start, logCtx });
