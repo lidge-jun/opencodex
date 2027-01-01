@@ -15,12 +15,7 @@ function isThinkingToggleType(value: string | undefined): value is "enabled" | "
   return value === "enabled" || value === "disabled" || value === "adaptive";
 }
 
-export function chatReasoningRequestFields(
-  reasoningLog: AdapterRequest["reasoningLog"],
-  requested: unknown,
-  body: Record<string, unknown>,
-): Pick<AdapterRequest, "reasoningLog" | "reasoningOmitted"> {
-  if (reasoningLog) return { reasoningLog };
+export function chatOmittedReasoningFields(requested: unknown, body: Record<string, unknown>): Pick<AdapterRequest, "reasoningOmitted"> {
   return requested !== undefined
     && [body.reasoning_effort, body.reasoning, body.thinking, body.thinking_budget].every(v => v === undefined)
     ? { reasoningOmitted: true } : {};

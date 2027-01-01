@@ -9,14 +9,13 @@ import { useSidebarUpdateBadge } from "./components/use-sidebar-update-badge";
 import { SidebarRailFoot } from "./components/sidebar-rail-foot";
 import { DesktopStarOnboarding } from "./components/desktop-star-onboarding";
 import { TelemetryConsentCard } from "./components/telemetry-consent-card";
-import { IconMenu, IconPower, IconX, IconRefresh } from "./icons";
+import { IconMenu, IconGlobe, IconPower, IconX, IconRefresh } from "./icons";
 import { groupForPage, visibleGroupPages } from "./nav-groups";
 import { SidebarNav } from "./components/sidebar-nav";
 import { SectionSwitcher } from "./components/SectionSwitcher";
-import { useT, type TKey } from "./i18n/translation-context";
-import { Notice, ToastNotice, type NoticeTone } from "./ui";
-import { SidebarLanguagePicker } from "./components/sidebar-language-picker";
+import { useT, LOCALES, localeDisplayName, type Locale, type TKey } from "./i18n/translation-context";
 import { useSidebarLanguage } from "./reply-label-settings";
+import { Notice, Select, ToastNotice, type NoticeTone } from "./ui";
 import { bootstrapApiSession, configureApiTargets, DEVICE_PROOF_CHANGED_EVENT, hasApiSession, hasRememberedDashboardDevice, installApiAuthFetch, logoutApiSession, SESSION_CHANGED_EVENT, SESSION_UNAVAILABLE_EVENT, TARGET_CHANGED_EVENT } from "./api";
 import { apiBaseForPlane, apiTargetIdentity, ClientStateChangedError, discoverApiTargets, isConnectedRuntime, runtimeRoleFromDocument, standaloneApiTargets, type ApiTargets } from "./api-targets";
 import { createTargetDiscovery } from "./api-target-lifecycle";
@@ -35,7 +34,7 @@ import { zoomManagedOn } from "./lib/desktop-zoom";
 import { useSidebarCollapse } from "./use-sidebar-collapse";
 import { useDesktopZoom } from "./use-desktop-zoom";
 import { DesktopZoomControl } from "./components/desktop-zoom-control";
-import { ThemeSwitch, type ThemeMode } from "./components/theme-switch";
+import { ThemeSwitch, type ThemeMode as Theme } from "./components/theme-switch";
 import { ProxyControls } from "./components/ui-v2/proxy-controls";
 import { BrandMark } from "./components/ui-v2/brand-mark";
 import { MainTopStrip, SidebarTopStrip } from "./components/app-titlebar";
@@ -46,7 +45,6 @@ import { useRuntimeCompatibility } from "./use-runtime-compatibility";
 import { watchMacTitlebarMetrics, windowChromeHandlers } from "./lib/window-chrome";
 import { installHostVisibilityAttribute } from "./host-visibility";
 
-type Theme = ThemeMode;
 
 const PAGE_TKEY: Record<Page, TKey> = {
   home: "shellV2.navHome",
@@ -228,8 +226,7 @@ export default function App() {
   const machineBase = apiBaseForPlane("machine", targets);
   const sharedBase = apiBaseForPlane("shared", targets);
   const sharedTarget = apiTargetIdentity(targets);
-  const selectLanguage = useSidebarLanguage(sharedBase, sharedTarget.key,
-    { settled: targetsSettled, targetError, connected: targets.connected, sessionReady: sharedSessionReady });
+  const { locale, setLocale } = useSidebarLanguage(sharedBase, sharedTarget.key, { settled: targetsSettled, targetError, connected: targets.connected, sessionReady: sharedSessionReady });
 
   const remoteWorkspaceAvailable = useRemoteWorkspaceAvailability(sharedBase, sharedTarget.key, sharedSessionReady, page);
   // The sidebar row that owns this page, and the members its switcher may offer.
@@ -504,7 +501,18 @@ export default function App() {
     <>
       {/* Display preferences share one row: the language picker, then the theme orb. */}
       <div className="sidebar-pref-row">
-        <SidebarLanguagePicker onSelect={selectLanguage} />
+        <div className="lang-toggle">
+          <IconGlobe aria-hidden />
+          <Select
+            value={locale}
+            options={LOCALES.map(l => ({ value: l.code, label: localeDisplayName(l.code) }))}
+            onChange={v => setLocale(v as Locale)}
+            label={t("lang.label")}
+            placement="right"
+            portal={false}
+            style={{ flex: 1, minWidth: 0, width: "100%" }}
+          />
+        </div>
         {themeSwitch}
       </div>
       <SidebarGithubRow

@@ -4,7 +4,7 @@ import { clientDeliveryField, type ClientDeliveryFacts } from "./client-delivery
 import { inferenceProviderField, type InferenceProviderFields } from "./inference-provider";
 import { validProviderCost } from "./provider-cost";
 import { normalizePriceReferenceSnapshot, type PersistedPriceReferenceSnapshot } from "./price-reference-snapshot";
-import { attemptWireField, type AttemptWire } from "./attempt-wire";
+import { attemptSendFields, type AttemptSendFields } from "./attempt-wire";
 import type { FailureDetail } from "../lib/failure-detail";
 import {
   boundedModelIdentity,
@@ -195,7 +195,7 @@ export function usageAttemptCount(entry: Pick<PersistedUsageEntry, "attempts" | 
   return entry.attempts || dropped > 0 ? (entry.attempts?.length ?? 0) + dropped : undefined;
 }
 
-export interface PersistedUsageAttempt extends InferenceProviderFields {
+export interface PersistedUsageAttempt extends InferenceProviderFields, AttemptSendFields {
   /** Set when the ledger row had no room for every attempt. The usage then has no price of its own. */
   merged?: FoldedUsageAttempts;
   ordinal: number;
@@ -239,7 +239,6 @@ export interface PersistedUsageAttempt extends InferenceProviderFields {
   effectiveEffort?: string;
   reasoningWireField?: string;
   reasoningWireValue?: string | number | boolean;
-  reasoningOmitted?: boolean;
   /** Adapter-produced tier fact for this physical attempt; absent on pre-B0 rows. */
   tierOutcome?: AttemptTierOutcome;
   /**
@@ -247,8 +246,6 @@ export interface PersistedUsageAttempt extends InferenceProviderFields {
    * size, counters, close code, versions).
    */
   codexWsStage?: CodexWsStageRecord;
-  /** #9434: transport, pacing wait, time to headers or first event, and bytes of the send that served it. */
-  wire?: AttemptWire;
   /** What this attempt delivered, as five bounded counts. */
   deliverySummary?: AttemptDeliverySummary;
   /** How far this attempt's exchange got and why it failed, in the shared vocabulary. */
@@ -812,18 +809,23 @@ function normalizeUsageAttempt(raw: unknown): PersistedUsageAttempt | null {
     ...(isLabRouteSubjectId(attempt.labRouteSubjectId)
       ? { labRouteSubjectId: attempt.labRouteSubjectId }
       : {}),
-    ...cappedStringField("requestedEffort", attempt.requestedEffort),
-    ...cappedStringField("effectiveEffort", attempt.effectiveEffort),
-    ...cappedStringField("reasoningWireField", attempt.reasoningWireField),
+    ...(typeof attempt.requestedEffort === "string" && attempt.requestedEffort
+      ? { requestedEffort: capMetadataString(attempt.requestedEffort) }
+      : {}),
+    ...(typeof attempt.effectiveEffort === "string" && attempt.effectiveEffort
+      ? { effectiveEffort: capMetadataString(attempt.effectiveEffort) }
+      : {}),
+    ...(typeof attempt.reasoningWireField === "string" && attempt.reasoningWireField
+      ? { reasoningWireField: capMetadataString(attempt.reasoningWireField) }
+      : {}),
     ...(isValidReasoningWireValue(attempt.reasoningWireField, attempt.reasoningWireValue)
       ? typeof attempt.reasoningWireValue === "string"
         ? { reasoningWireValue: capMetadataString(attempt.reasoningWireValue) }
         : { reasoningWireValue: attempt.reasoningWireValue }
       : {}),
-    ...(attempt.reasoningOmitted === true ? { reasoningOmitted: true } : {}),
     ...(tierOutcome ? { tierOutcome } : {}),
     ...(codexWsStage ? { codexWsStage } : {}),
-    ...attemptWireField(attempt.wire),
+    ...attemptSendFields(attempt.wire, attempt.reasoningOmitted),
     ...inferenceProviderField(attempt),
     ...(deliverySummary ? { deliverySummary } : {}),
     ...normalizeRequestFailureAttribution(attempt),
@@ -912,10 +914,6 @@ export function normalizedAttempts(raw: unknown): PersistedUsageAttempt[] {
 const MAX_METADATA_STRING_LEN = 64;
 function capMetadataString(s: string): string {
   return s.length > MAX_METADATA_STRING_LEN ? s.slice(0, MAX_METADATA_STRING_LEN) : s;
-}
-
-function cappedStringField<K extends string>(key: K, value: unknown): Partial<Record<K, string>> {
-  return typeof value === "string" && value ? { [key]: capMetadataString(value) } as Partial<Record<K, string>> : {};
 }
 
 /** Served and resolved models on a row use the shared model-identity bound (src/lib/model-identity.ts). */

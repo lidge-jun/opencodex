@@ -69,6 +69,7 @@ export function useReplyLabelLanguage(target: ApiTargetCapture, ready: boolean) 
 type HubState = { settled: boolean; targetError: unknown; connected: boolean; sessionReady: boolean };
 
 export function useSidebarLanguage(apiBase: string, targetKey: string, hub: HubState) {
+  const { locale } = useI18n();
   const ready = hub.settled && !hub.targetError && (!hub.connected || hub.sessionReady);
-  return useReplyLabelLanguage(useRenderTargetCapture(apiBase, targetKey), ready);
+  return { locale, setLocale: useReplyLabelLanguage(useRenderTargetCapture(apiBase, targetKey), ready) };
 }

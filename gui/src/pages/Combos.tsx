@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ReplyLabelSetting } from "../components/route-board/ReplyLabelSetting";
 import { WorkspaceSuggestions } from "../components/route-board/WorkspaceSuggestions";
 import ComboWorkspace from "../components/ComboWorkspace";
 import { comboVisionSidecarTargets } from "../combo-capabilities";
@@ -24,8 +23,7 @@ import { withFetchDeadline } from "../bounded-fetch";
 import { comboLoadOrder, type CachedCombosPage } from "../combo-load-order";
 import { clearSessionListCache, readSessionListCacheEntry, writeSessionListCacheEntry } from "../session-list-cache";
 import { RetryNotice } from "../components/shared/FeedbackBanner";
-import { type NoticeTone } from "../ui";
-import { CombosShellBanners } from "./combos-shell-banners";
+import { Notice, type NoticeTone } from "../ui";
 import { catalogRefreshPending } from "../provider-workspace/model-inventory";
 import { useT } from "../i18n/translation-context";
 import { useDataSurface } from "../data-surface";
@@ -164,7 +162,6 @@ function seedCombosCachedAt(cacheKey: string): number | null {
 
 type CombosProps = {
   apiBase: string;
-  targetKey?: string;
   active?: boolean;
   /** Reports the combo count up to the tab strip. */
   onCountChange?: (count: number) => void;
@@ -175,7 +172,7 @@ export default function Combos(props: CombosProps) {
   return <CombosPage key={props.apiBase} {...props} />;
 }
 
-function CombosPage({ apiBase, targetKey, active = true, onCountChange }: CombosProps) {
+function CombosPage({ apiBase, active = true, onCountChange }: CombosProps) {
   const t = useT();
   const cacheKey = `ocx.combos.workspace.v4:${apiBase}`;
   const unknownStateKey = `ocx.combos.unknown.v1:${apiBase}`;
@@ -846,15 +843,32 @@ function CombosPage({ apiBase, targetKey, active = true, onCountChange }: Combos
 
   return (
     <div className="combos-workspace-shell">
-      <CombosShellBanners outcomeUnknown={unknownLatched} status={status} loadFailed={state.showError}
-        onVerify={() => { void verifiedRefresh(); }} />
+      {unknownLatched && (
+        <div className="combos-workspace-shell-banner">
+          <RetryNotice
+            message={t("cws.saveOutcomeUnknownBanner")}
+            onRetry={() => { void verifiedRefresh(); }}
+            retryLabel={t("common.retry")}
+            tone="warn"
+          />
+        </div>
+      )}
+      {status && (
+        <div className="combos-workspace-shell-banner">
+          <Notice tone={status.tone}>{status.message}</Notice>
+        </div>
+      )}
+      {state.showError && (
+        <div className="combos-workspace-shell-banner">
+          <Notice tone="err">{t("cws.loadFailed")}</Notice>
+        </div>
+      )}
       {/* Revalidation is silent by design: existing combos stay visible, and the
           shell announces the in-flight refresh to assistive tech only. */}
       <div className="combos-workspace-shell-body" aria-busy={state.refreshing}>
         <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">
           {state.refreshing ? t("common.loading") : ""}
         </span>
-        {active && <ReplyLabelSetting apiBase={apiBase} targetKey={targetKey} />}
         <ComboWorkspace
           apiBase={apiBase}
           routingRevision={data?.routingRevision}

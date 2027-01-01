@@ -1,10 +1,14 @@
 import { describe, expect, test } from "bun:test";
+import { createOpenAIChatAdapter } from "../../src/adapters/openai-chat";
 import { replyLabel, replyLabelLocales } from "../../src/combos/reply-label";
 import { recordAdapterReasoning, recordAttemptRequestedEffort } from "../../src/server/request-log";
 import { strip } from "../../src/server/responses/reply-label-history";
+import type { OcxProviderConfig } from "../../src/types";
+import { normalizedAttempts } from "../../src/usage/log";
+import { createTestTranslatorBudget } from "../helpers/translator-budget";
 
 describe("reply label effort", () => {
-  test("effort text distinguishes sent, routed and missing effort, and an omission describes only the send that dropped it", () => {
+  test("effort text distinguishes sent, routed and missing effort, and an omission describes only the send that dropped it", async () => {
     for (const locale of replyLabelLocales) {
       for (const kind of ["combo", "JEV Auto", "route"] as const) {
         const make = (a: Parameters<typeof replyLabel>[3]) => replyLabel(locale, kind, "GPT-6.2 Sol", a);
@@ -64,5 +68,19 @@ describe("reply label effort", () => {
     recordAdapterReasoning(provider, { reasoningLog: { effectiveEffort: "default" } });
     expect(defaulted.reasoningWireField).toBeUndefined();
     expect(replyLabel("en", "JEV Auto", "GPT-6.2 Sol", { ...defaulted, sendCount: 1 })).toEndWith("Effort not reported`");
+    const row = { ordinal: 1, provider: "p", model: "m", adapter: "openai-chat", status: 200, durationMs: 1, sendCount: 1, usageStatus: "reported" };
+    expect(normalizedAttempts([{ ...row, requestedEffort: "low", reasoningOmitted: true }])).toEqual([
+      expect.objectContaining({ requestedEffort: "low", reasoningOmitted: true }),
+    ]);
+    expect(normalizedAttempts([{ ...row, reasoningOmitted: "true" }])[0]).not.toHaveProperty("reasoningOmitted");
+    const chat = async (extra: Partial<OcxProviderConfig>) => await createOpenAIChatAdapter({ adapter: "openai-chat", baseUrl: "https://example.test/v1", ...extra })
+      .buildRequest({ modelId: "m", context: { messages: [{ role: "user", content: "hi", timestamp: 0 }] }, stream: false,
+        options: { reasoning: "high" } }, { headers: new Headers(), translatorBudget: createTestTranslatorBudget() });
+    const dropped = await chat({ noReasoningModels: ["m"] });
+    expect(dropped.reasoningOmitted).toBe(true);
+    expect(dropped.reasoningLog).toBeUndefined();
+    const carried = await chat({});
+    expect(carried.reasoningLog).toEqual({ effectiveEffort: "high", wireField: "reasoning_effort", wireValue: "high" });
+    expect(carried).not.toHaveProperty("reasoningOmitted");
   });
 });

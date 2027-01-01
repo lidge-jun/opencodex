@@ -97,12 +97,11 @@ import {
   nextRequestLogId,
   recordFirstOutput,
   type RequestLogContext,
-  type RequestLogEntry,
 } from "../request-log";
 import { sessionLaneIdFromRequest } from "../request-log-conversation";
 import { mintConnectionReplayScope, releaseConnectionReplayScope } from "../../responses/state/connection-scope";
 import { captureReplyLabel } from "../responses/reply-labels";
-import { onceFinalRequestLog } from "./native-passthrough-log";
+import type { FinalRequestLogMeta } from "../inference/final-log";
 import { responseWithDeferredRequestLog } from "../relay";
 import { proxyErrorCode } from "../../lib/client-error-body";
 import { createRequestMetricsOwner } from "../request-metrics";
@@ -1144,7 +1143,12 @@ export function createServeOptions(ctx: ServeOptionsContext) {
         };
         if (req.headers.get("x-opencodex-grok") === "1") logCtx.surface = "grok";
         const label = captureReplyLabel(req, requestId, config, admission, logCtx);
-        const finalizeNativePassthroughLog = onceFinalRequestLog(requestId, start, logCtx, label.record);
+        let logged = false;
+        const finalizeNativePassthroughLog = (status: number, meta: FinalRequestLogMeta) => {
+          if (logged) return;
+          logged = true;
+          addFinalRequestLog(requestId, start, logCtx, status, meta, label.record);
+        };
         const sessionReq = withCallerSessionIdentity(withGrokSessionIdentity(req), admission);
         // Capture at authentication: runAdmittedHttpTurn can wait for body capacity first (#7859).
         const advisorAdmissionPolicy = captureAdmissionPolicy(config, admission);
@@ -1185,8 +1189,9 @@ export function createServeOptions(ctx: ServeOptionsContext) {
             );
             throw error;
           }
+          const loggedResponse = responseWithDeferredRequestLog(response, requestId, start, logCtx, label.record);
           return withRequestLogId(
-            withCors(label.decorate(responseWithDeferredRequestLog(response, requestId, start, logCtx, label.record)), req, policy),
+            withCors(label.decorate(loggedResponse), req, policy),
             requestId, true,
           );
         }, { requestId, start, logCtx });
@@ -1416,7 +1421,7 @@ export function createServeOptions(ctx: ServeOptionsContext) {
         let liveRequestFinalized = false;
         const finalizeLiveRequest = (
           status: number,
-          meta?: Pick<RequestLogEntry, "terminalStatus" | "closeReason">,
+          meta?: FinalRequestLogMeta,
         ): void => {
           if (liveRequestFinalized) return;
           liveRequestFinalized = true;
