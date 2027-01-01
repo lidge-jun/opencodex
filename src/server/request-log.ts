@@ -53,6 +53,7 @@ import type { RequestSpendSettlement } from "./responses/request-spend";
 import type { AdapterTierMetadata } from "../providers/fastwire";
 import { UPSTREAM_RESET_REPLAY_REFUSED_CODE } from "../lib/upstream-retry";
 import { redactSecretString, sanitizeLogMetadataString } from "../lib/redact";
+import { finishTitleAttempt } from "./title-recovery-events";
 import { persistUsageRow, routedProviderField, type RoutedProviderLogField } from "./request-log-usage-row";
 export { logAccountNamespaceRoute } from "./request-log-usage-row";
 export { registerCommittedTerminalCooldownHandler } from "./request-log-committed-terminal";
@@ -1401,6 +1402,7 @@ function writeFinalRequestLog(
   const protocolTrace = protocolTraceForRequest(logCtx, logCtx.attempts);
   // Projected before any writer (an injected one too): the row keeps only proxy-owned error facts.
   reportCommittedTerminalCooldown(logCtx, meta, attempts, effectiveStatus);
+  finishTitleAttempt(logCtx, effectiveStatus);
   addLog(projectErrorDetail({
     requestId,
     ...requestKindField(logCtx.requestKind),

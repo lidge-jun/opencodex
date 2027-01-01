@@ -31,6 +31,7 @@ import { mainHardLockFallbackCallerCheck } from "./core-auth";
 import { clientCancelledResponse, ComboMeteredConsentRequiredError, ComboModelChangeRefusedError, ComboRouteRefusal, ComboToolTargetQuotaExhaustedError, ComboToolTargetUnavailableError, comboUnavailable, decodeRequestErrorResponse } from "./core-errors";
 import { previewXaiOauthWireModel } from "./core-normalize";
 import type { HandleResponsesOptions, ResponsesRequestContext } from "./core-options";
+import { observeTitleAttempt } from "../title-recovery-events";
 import { captureSessionProvenance, recordSessionSelection, requestTurnMetadata } from "./hard-lock-session-provenance";
 import { hardLockSideRerouteForResponses } from "./hard-lock-side-reroute";
 import { applyMainHardLockFallbackOverride } from "./main-hard-lock-routing";
@@ -112,6 +113,11 @@ async function readIngressBodyAndProvenance(
     ? captureSessionProvenance(req, config, options, body) : undefined;
   rememberSessionInspectorIngress(logCtx, req.headers, () => hardLockProvenance?.metadata ?? requestTurnMetadata(body, req.headers, options.inboundTransport), promotedSessionId);
   recordSessionSelection(hardLockProvenance, config, (body as { model?: unknown } | null)?.model);
+  if (config.titleRecovery?.enabled === true && options.admission?.kind === "loopback"
+    && typeof originalSelector === "string" && inboundWire === "responses" && !options.comboAttempt) {
+    observeTitleAttempt(config, logCtx, originalSelector,
+      requestTurnMetadata(body, req.headers, options.inboundTransport), req.headers);
+  }
   if (!concreteSelection && !options.compactionRoutingOverride && inboundWire === "responses") {
     options.compactionRoutingOverride = applyCompactionRoutingOverride(body, req.headers, config, { endpoint: "responses", transport: options.inboundTransport });
   }

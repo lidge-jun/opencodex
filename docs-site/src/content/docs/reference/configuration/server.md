@@ -1255,6 +1255,31 @@ proxy after editing `config.json` by hand. Dashboard saves apply immediately.
 
 ## Shadow calls
 
+### Recover Desktop titles on macOS
+
+Set `"titleRecovery": { "enabled": true }` in the local proxy configuration and restart
+OpenCodex to opt in. The default is off. This requires an IPv4 loopback listener,
+the ChatGPT app in /Applications with its bundled Codex app server, and access to
+the local Codex session index and Desktop logs. Stop any separate title recovery
+helper before enabling it.
+
+OpenCodex checks for a cancelled Desktop helper request, a matching timeout in
+the Desktop log and a single new fallback name in the session index. A supplied
+parent ID must match. Without a parent ID, the association relies on timing and
+the thread preview. Ambiguous events are skipped. After at least 45 seconds and
+a later successful local Responses request, the proxy submits up to 160 characters
+of the fallback name as a fresh title request through the original helper model.
+Normal routing and costs apply. Only the original model selector is reused, not
+the conversation history or its provider affinity. A pending job expires after
+about 30 minutes or on shutdown.
+
+The proxy briefly launches the bundled app server to read the name and apply
+the result. It checks for edits again before writing. The app server has no
+conditional rename operation, so a simultaneous edit in the last instant can
+still be overwritten. Changes to Desktop log formats may prevent recovery.
+
+### Configure helper routing
+
 Codex uses small helper models for tasks such as titles and commit messages. Enable
 `shadowCallIntercept` to redirect recognized source-model prefixes to another configured model. The
 replacement keeps the request's configured reasoning effort. The dashboard lists the sources the
