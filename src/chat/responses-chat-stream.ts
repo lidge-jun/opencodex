@@ -16,6 +16,7 @@ import {
   type ChatCompletionsStreamFailure,
 } from "./outbound-errors";
 import { chatCompletionsUsage, chunkBase, completionId, dataFrame, isRec, type Rec } from "./outbound-wire";
+import { ChatIdleKeepalive } from "./idle-keepalive";
 import { reasoningDetailEntriesForItem } from "./reasoning-details";
 
 const INFERRED_TERMINAL_EVENTS = new Set(["response.completed", "response.incomplete", "response.failed"]);
@@ -37,6 +38,7 @@ export class ResponsesChatStream {
   private readonly encoder = new TextEncoder();
   private readonly id = completionId();
   private readonly created = Math.floor(Date.now() / 1000);
+  private readonly keepalive: ChatIdleKeepalive;
   private readonly upstreamAbort = new AbortController();
   private readonly queuedLiveFrameBytes: number[] = [];
   private readonly budget: TranslatorBudget;
@@ -61,6 +63,7 @@ export class ResponsesChatStream {
     private readonly opts: StreamOptions,
   ) {
     this.budget = opts.translatorBudget;
+    this.keepalive = new ChatIdleKeepalive(this.id, model, this.created);
     this.refusals = createChatRefusalLedger(this.budget);
     this.tools = new ChatToolCallLedger(this.budget, () => this.ensureRole(), delta => this.emitDelta(delta));
     this.iterator = decodeServerSentEvents(upstream, { signal: this.upstreamAbort.signal, translatorBudget: this.budget });
@@ -88,6 +91,7 @@ export class ResponsesChatStream {
       payload.service_tier = this.serviceTier;
     }
     const serialized = dataFrame(payload);
+    this.keepalive.noteChunk();
     if (!this.terminalBatch) {
       this.enqueue(this.encoder.encode(serialized));
       return;
@@ -231,8 +235,7 @@ export class ResponsesChatStream {
       case "response.created":
         return this.ensureRole();
       case "response.heartbeat":
-        this.ensureRole();
-        return this.enqueue(this.encoder.encode(": opencodex heartbeat\n\n"));
+        return this.enqueue(this.encoder.encode(this.keepalive.beat()));
       case "response.output_text.delta":
         return this.textDelta("content", data.delta);
       case "response.reasoning_summary_text.delta":
@@ -248,7 +251,8 @@ export class ResponsesChatStream {
       case "response.output_item.done":
         return this.outputItem(data, eventName === "response.output_item.done");
       case "response.function_call_arguments.delta":
-        return this.tools.argumentDelta(data);
+        this.tools.argumentDelta(data);
+        return this.keepalive.relayIdleChunk(chunk => this.enqueue(this.encoder.encode(chunk)));
       case "response.function_call_arguments.done":
         return this.tools.argumentsDone(data);
       case "response.completed":

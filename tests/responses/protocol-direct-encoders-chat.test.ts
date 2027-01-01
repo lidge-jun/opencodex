@@ -1,6 +1,6 @@
 import type { FailureVerdictSink } from "../../src/chat/failure-verdict";
 import { ownedChatErrorResponse } from "../../src/chat/outbound";
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test, setSystemTime } from "bun:test";
 import { bridgeToResponsesSSE } from "../../src/bridge";
 import {
   collectChatCompletion,
@@ -485,6 +485,7 @@ describe("direct Chat encoder stream lifecycle", () => {
   });
 
   test("wire-silence heartbeats reach the client as the converter's SSE comments", async () => {
+    let silenceMs = 0;
     // Only the beat timer is driven; relayed/first-output hooks must ignore the keepalives.
     const ticks: (() => void)[] = [];
     const timers = {
@@ -503,11 +504,16 @@ describe("direct Chat encoder stream lifecycle", () => {
       }
       const text = new Response(encode(quiet())).text();
       await Bun.sleep(5);
-      for (let i = 0; i < 3; i++) for (const tick of ticks) tick();
-      release?.();
-      return normalizeFrames(await text);
+      setSystemTime(new Date(Date.now() + silenceMs));
+      try {
+        for (let i = 0; i < 3; i++) for (const tick of ticks) tick();
+        release?.();
+        return normalizeFrames(await text);
+      } finally {
+        setSystemTime();
+      }
     };
-    const legacy = await run(events => {
+    const legacyRun = () => run(events => {
       const translatorBudget = createTestTranslatorBudget();
       return responsesSseToChatCompletionsSse(
         bridgeToResponsesSSE(events, "internal/model", undefined, undefined, undefined, undefined, 1_000, {
@@ -519,15 +525,54 @@ describe("direct Chat encoder stream lifecycle", () => {
     });
     const relayed: unknown[] = [];
     let firstOutputs = 0;
-    const direct = await run(events => encodeChatCompletionSse(events, {
+    const directRun = () => run(events => encodeChatCompletionSse(events, {
       ...directOptions(), heartbeatMs: 1_000, timers,
       hooks: { onRelayed: observation => { relayed.push(observation); }, onFirstOutput: () => { firstOutputs++; } },
     }));
 
+    const legacy = await legacyRun();
+    const direct = await directRun();
     expect(direct).toEqual(legacy);
     const keepalives = direct.filter(frame => typeof frame === "object" && frame !== null && "keepalive" in frame);
     expect(keepalives).toEqual([{ keepalive: ": opencodex heartbeat" }, { keepalive: ": opencodex heartbeat" }]);
     expect(relayed).toHaveLength(direct.length - keepalives.length);
     expect(firstOutputs).toBe(1);
+
+    relayed.length = 0;
+    silenceMs = 25_000;
+    const afterSilence = await directRun();
+    expect(afterSilence).toEqual(await legacyRun());
+    const idleChunks = afterSilence.filter(frame => JSON.stringify(frame).includes('"delta":{},"finish_reason":null'));
+    expect(idleChunks).toHaveLength(1);
+    expect(relayed).toHaveLength(afterSilence.length - keepalives.length - idleChunks.length);
+  });
+
+  test("tool arguments buffered for a long time still produce idle chunks and one complete call", async () => {
+    const start = Date.now();
+    async function* slowArguments(): AsyncGenerator<AdapterEvent> {
+      yield { type: "tool_call_start", id: "call_1", name: "write_file" };
+      for (let second = 1; second <= 45; second++) {
+        setSystemTime(new Date(start + second * 1_000));
+        yield { type: "tool_call_delta", arguments: second === 1 ? '{"text":"' : second === 45 ? '"}' : "x" };
+      }
+      yield { type: "tool_call_end" };
+      yield { type: "done", usage };
+    }
+    const collect = async (stream: ReadableStream<Uint8Array>) => {
+      try { return normalizeFrames(await new Response(stream).text()); } finally { setSystemTime(); }
+    };
+    const translatorBudget = createTestTranslatorBudget();
+    const legacy = await collect(responsesSseToChatCompletionsSse(
+      bridgeToResponsesSSE(slowArguments(), "internal/model", undefined, undefined, undefined, undefined, 1_000, {
+        translatorBudget, enforceDeclaredToolNames: false,
+      }), "client-model", { translatorBudget }));
+    const direct = await collect(encodeChatCompletionSse(slowArguments(), directOptions()));
+    for (const frames of [legacy, direct]) {
+      const texts = frames.map(frame => JSON.stringify(frame));
+      expect(texts.filter(text => text.includes('"delta":{},"finish_reason":null'))).toHaveLength(2);
+      const calls = texts.filter(text => text.includes("tool_calls") && text.includes("write_file"));
+      expect(calls).toHaveLength(1);
+      expect(calls[0]).toContain("x".repeat(43));
+    }
   });
 });

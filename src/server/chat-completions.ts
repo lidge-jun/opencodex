@@ -33,7 +33,7 @@ import { normalizeChatImageParts } from "../chat/image-parts";
 import { chatHasInstructionImage } from "../adapters/claude-cli/instruction-images";
 import { codexTurnRawRefusal } from "../adapters/codex-app-server/raw-media";
 import { chatUserAudioAdapter } from "../adapters/input-media-guard";
-import { isCodexAppServerRefusalCode } from "./responses/codex-app-server-refusal";
+import { isLocalAgentRefusalCode } from "./responses/local-agent-failure";
 import { AGY_ACP_INTERACTIVE_ONLY, AGY_ACP_LOCAL_ONLY, isUnattendedAgyAcpHttpTurn } from "../adapters/agy-acp/policy";
 import { CLAUDE_CLI_INTERACTIVE_ONLY, CLAUDE_CLI_LOCAL_ONLY } from "../adapters/claude-cli/delegation";
 import {
@@ -821,8 +821,8 @@ async function handleChatCompletionsWithBudget(
     ) {
       classified.code = upstreamCode;
       classified.type = "permission_error";
-    } else if (userAudioAdapter === "codex-app-server" && isProxyError(upstream) && isCodexAppServerRefusalCode(upstreamCode)) {
-      classified.code = upstreamCode;
+    } else if (isLocalAgentRefusalCode(upstream, upstreamCode, userAudioAdapter)) {
+      classified.code = upstreamCode ?? null;
     } else if (upstreamCode === UNDECLARED_TOOL_CALL_ERROR_CODE) {
       // The guard's deterministic refusal keeps its wire identity — same code the
       // streamed `response.failed` frame and the Anthropic surface carry.

@@ -33,6 +33,7 @@ import {
   positiveSafeInteger,
 } from "./discovery-metadata";
 import type { ProviderModelsApiItem } from "./discovery-metadata";
+import { captureRegistryInputModalities, registryInputModalities } from "./provider-input-modalities";
 import { boundModelInput, configuredAutoCompactTokenLimit, routedMaxOutputTokens } from "./model-bounds";
 
 export { configuredAutoCompactTokenLimit, routedMaxOutputTokens } from "./model-bounds";
@@ -156,7 +157,12 @@ export function withVisionSidecarInput(
   provider: OcxProviderConfig | undefined,
   enabled = true,
 ): CatalogModel {
-  if (!enabled || !provider || !isModelVisionSidecarConsumer(provider, model.id)) return model;
+  if (!enabled || !provider || !isModelVisionSidecarConsumer({
+    noVisionModels: provider.noVisionModels,
+    modelInputModalities: provider.modelInputModalities,
+    modelCapabilities: provider.modelCapabilities,
+    inputModalities: provider.inputModalities ?? registryInputModalities(model.provider, provider, model.id) as string[] | undefined,
+  }, model.id)) return model;
   const modalities = model.inputModalities ?? ["text"];
   return modalities.includes("image") ? model
     : copyReasoningHintSource(model, { ...model, inputModalities: [...modalities, "image"] });
@@ -167,6 +173,7 @@ const capturedHeadroomPolicies = new WeakMap<OcxProviderConfig, boolean>();
 const capturedModelPolicies = new WeakMap<OcxProviderConfig, ReturnType<typeof prepareModelPolicy>>();
 
 export function captureCatalogModelPolicy(name: string, provider: OcxProviderConfig): void {
+  captureRegistryInputModalities(name, provider);
   capturedHeadroomPolicies.set(provider, registryEntryForProviderDestination(provider)?.reserveReasoningOutputHeadroom === true);
   capturedModelPolicies.set(provider, prepareModelPolicy({
     providerName: name,
@@ -255,6 +262,12 @@ export function hostedSearchType(staticPolicy: ReturnType<typeof catalogModelPol
   return staticPolicy.model.responsesWebSearchContentTypes === false
     && ["openai-responses", "azure", "azure-openai"].includes(staticPolicy.model.adapter)
     ? "text" as const : undefined;
+}
+
+/** The modalities a custom row inherits from its provider when it declares none of its own. */
+export function inheritedInputModalities(name: string, prov: OcxProviderConfig, modelId: string): string[] | undefined {
+  const inherited = catalogModelPolicy(name, prov, modelId).model.inputModalities ?? registryInputModalities(name, prov, modelId);
+  return inherited ? [...inherited] : undefined;
 }
 
 function reasoningHints(prov: OcxProviderConfig, model: CatalogModel, staticPolicy: ReturnType<typeof catalogModelPolicy>) {
@@ -382,6 +395,7 @@ export function applyProviderConfigHints(
   // The resolver owns exact capability precedence and legacy exact/colon-family/case-fold fallback.
   // Removing an exact capability row therefore returns this projection to legacy-map inference.
   const resolvedModalities = staticPolicy.model.inputModalities ?? model.inputModalities
+    ?? registryInputModalities(name, prov, model.id)
     ?? (azureMetadata?.input ? modelInputModalities({ id: model.id, input_modalities: azureMetadata.input }, undefined) : undefined);
   const inputModalities = resolvedModalities ? [...resolvedModalities] : undefined;
   const reasoning = reasoningHints(prov, model, staticPolicy);

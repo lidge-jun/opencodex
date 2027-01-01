@@ -7,7 +7,8 @@ import { captureVertexEnvironmentKey } from "./vertex-environment-authority";
 import { assertProviderDestinationAllowed } from "../lib/destination-policy";
 import { redactSecretString, redactUrlForLog } from "../lib/redact";
 import { assertProviderAvailable, PROVIDER_REGISTRY, registryEntryForProviderDestination, withoutRegistryStaticHeaderCopies } from "./registry";
-import { applyDirectReasoningEffortContracts, hasLegacyClinePassReasoningEfforts, registryInputModalitiesForDestination } from "./derive";
+import { applyDirectReasoningEffortContracts, hasLegacyClinePassReasoningEfforts } from "./derive";
+import { destinationVisionDefaults } from "./destination-vision";
 import { cloneFastWire } from "./fastwire";
 import { fastSwitchOff } from "./fast-opt-in";
 import {
@@ -126,14 +127,12 @@ export function routedProviderConfig(providerName: string, provider: OcxProvider
     // one model opts in through `modelAdapters` — a Volcengine Coding Plan config saved on Chat, for
     // instance.
     const destination = registryEntryForProviderDestination(provider);
-    const inputModalities = provider.inputModalities === undefined
-      ? registryInputModalitiesForDestination(providerName, provider) : undefined;
     const headers = withoutRegistryStaticHeaderCopies(registryEntry, provider);
     const { headers: _savedHeaders, ...rest } = provider;
     return withAnthropicModelOutputCaps(snapshotVertexEnvironment({
       ...rest,
       ...(headers ? { headers } : {}),
-      ...(inputModalities ? { inputModalities } : {}),
+      ...destinationVisionDefaults(providerName, provider),
       apiKey: usableResolvedApiKey(provider.apiKey),
       ...(destination?.modelReasoningEfforts ? {
         modelReasoningEfforts: mapFill(destination.modelReasoningEfforts, provider.modelReasoningEfforts)[0],

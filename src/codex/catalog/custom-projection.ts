@@ -29,6 +29,7 @@ import {
   configuredReasoningSummarySupport,
   routedMaxOutputTokens,
   withVisionSidecarInput,
+  inheritedInputModalities,
 } from "./model-hints";
 import { withCanonicalOpenAiForwardAuthDefault } from "./gather-capture";
 import { boundModelInput } from "./model-bounds";
@@ -254,7 +255,10 @@ function projectCustomModel(cm: CustomModel, projection: RoutedModelProjection, 
   const effectiveProvider = enrichedByName.get(cm.provider) ?? rawProvider;
   const limits = customLimits(cm, rawProvider, projection);
   const base = customRow(cm, rawProvider, effectiveProvider, limits);
-  const merged = inheritCapabilities(cm, base, replaced);
+  const replacedRow = inheritCapabilities(cm, base, replaced);
+  const inheritedModalities = replacedRow.inputModalities === undefined && effectiveProvider
+    ? inheritedInputModalities(cm.provider, effectiveProvider, cm.modelId) : undefined;
+  const merged = inheritedModalities ? { ...replacedRow, inputModalities: inheritedModalities } : replacedRow;
   const customProviderHints = effectiveProvider
     && (replaced?.webSearchToolType === undefined
       || (merged.contextWindow === undefined && canInferVendorContext(cm.provider, effectiveProvider)))
