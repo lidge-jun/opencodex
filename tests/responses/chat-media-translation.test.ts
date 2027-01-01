@@ -171,8 +171,15 @@ test("real HTTP translation carries audio and refuses media the Chat wire cannot
       port: 0, defaultProvider: "gateway",
       providers: {
         gateway: { ...provider, baseUrl: `${upstream.url.toString().replace(/\/$/, "")}/v1`, allowPrivateNetwork: true },
-        gemini: { ...provider, adapter: "google", baseUrl: upstream.url.origin, allowPrivateNetwork: true },
+        gemini: {
+          ...provider, adapter: "google", baseUrl: upstream.url.origin, allowPrivateNetwork: true,
+          modelInputModalities: { model: ["text", "audio"] },
+        },
       },
+      combos: { pair: {
+        capabilityPolicy: "union", strategy: "failover",
+        targets: [{ provider: "gateway", model: "model" }, { provider: "gemini", model: "model" }],
+      } },
     } as OcxConfig);
     server = startServer(0);
     const send = (path: string, body: unknown) => fetch(new URL(path, server!.url), {
@@ -203,16 +210,17 @@ test("real HTTP translation carries audio and refuses media the Chat wire cannot
     expect(sends).toBe(1);
 
     const chatAudio = { type: "input_audio", input_audio: { data: "YWJj", format: "wav" } };
-    for (const request of [
-      () => post({ type: "input_audio", audio_url: "data:audio/wav;base64,YWJj" }, "gemini/model"),
-      () => send("/v1/chat/completions", { model: "gemini/model", messages: [{ role: "user", content: [chatAudio] }] }),
-    ]) {
+    for (const request of ["gemini/model", "combo/pair"].flatMap(model => [
+      () => post({ type: "input_audio", audio_url: "data:audio/wav;base64,YWJj" }, model),
+      () => send("/v1/chat/completions", { model, messages: [{ role: "user", content: [chatAudio] }] }),
+    ])) {
+      received = undefined;
       const response = await request();
       expect(response.status).toBe(200);
       expect(JSON.stringify(await response.json())).toContain("ok");
       expect(received?.contents).toEqual([{ role: "user", parts: [{ inline_data: { mime_type: "audio/wav", data: "YWJj" } }] }]);
     }
-    expect(sends).toBe(3);
+    expect(sends).toBe(5);
   } finally {
     await server?.stop(true);
     await upstream.stop(true);

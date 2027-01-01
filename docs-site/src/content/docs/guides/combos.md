@@ -1270,7 +1270,9 @@ and have the combo pick per request instead:
 - **Audio.** A target must declare audio input and use a wire that can carry it. Union Chat
   requests can include inline WAV or MP3 audio. If none of the targets can take the audio, the
   proxy returns HTTP 400 without dropping it. Audio returned by a tool does not exclude an Anthropic
-  target: that target receives a short text note in place of the clip.
+  target: that target receives a short text note in place of the clip. A Google target takes the audio
+  of user messages, except for Claude models on Antigravity, and is skipped if a tool returned audio.
+  Gemini models are not listed with audio input, so declare it in `modelCapabilities`.
 - **Context.** Before picking, the proxy applies the check each combo target's own admission makes
   ([context-window refusals](#context-window-refusals)): the input estimate, with its 1.1× margin,
   must fit the target's input limit, and that estimate plus the output reserve must fit its window.
