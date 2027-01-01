@@ -220,25 +220,15 @@ describe("Responses request identity handoff", () => {
   }, { timeout: SERVER_BUDGET_MS });
 
   test("binds the same generated request id on a streaming terminal", async () => {
-    let releaseTerminal!: () => void;
+    const terminalGate = Promise.withResolvers<void>();
     let terminalReleased = false;
-    const terminalGate = new Promise<void>(resolve => {
-      releaseTerminal = () => {
-        terminalReleased = true;
-        resolve();
-      };
-    });
-    const createdPayload = JSON.stringify({
-      type: "response.created",
-      response: { id: "resp_request_identity_sse", object: "response", status: "in_progress", output: [] },
-    });
+    const base = { id: "resp_request_identity_sse", object: "response", output: [] };
+    const createdPayload = JSON.stringify({ type: "response.created", response: { ...base, status: "in_progress" } });
     const completedPayload = JSON.stringify({
       type: "response.completed",
       response: {
-        id: "resp_request_identity_sse",
-        object: "response",
+        ...base,
         status: "completed",
-        output: [],
         usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 },
       },
     });
@@ -247,7 +237,8 @@ describe("Responses request identity handoff", () => {
       new ReadableStream<Uint8Array>({
         async start(controller) {
           controller.enqueue(encoder.encode(`event: response.created\ndata: ${createdPayload}\n\n`));
-          await terminalGate;
+          await terminalGate.promise;
+          terminalReleased = true;
           controller.enqueue(encoder.encode(`event: response.completed\ndata: ${completedPayload}\n\n`));
           controller.close();
         },
@@ -263,10 +254,18 @@ describe("Responses request identity handoff", () => {
       const first = await reader.read();
       expect(new TextDecoder().decode(first.value)).toContain("response.created");
       expect(terminalReleased).toBe(false);
-      releaseTerminal();
+      terminalGate.resolve();
       while (!(await reader.read()).done) { /* drain */ }
       expect(getRequestLogEntries().filter(entry => entry.requestId === requestId)).toHaveLength(1);
       expect(readUsageEntries().filter(entry => entry.requestId === requestId)).toHaveLength(1);
+
+      // The same upstream terminal can also be buffered into a single JSON response.
+      const buffered = await harness.request({ stream: false });
+      const bufferedId = buffered.headers.get("x-opencodex-request-id");
+      expect(bufferedId).not.toBe(requestId);
+      expect(await buffered.json()).toMatchObject({ status: "completed", usage: { total_tokens: 2 } });
+      expect(readUsageEntries().filter(entry => entry.requestId === bufferedId)).toHaveLength(1);
+      expect(getRequestLogEntries().filter(entry => entry.requestId === bufferedId)).toHaveLength(1);
     } finally {
       await stopPoolRetryHarness(harness);
     }
