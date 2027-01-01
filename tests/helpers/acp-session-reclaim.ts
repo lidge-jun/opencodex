@@ -62,7 +62,7 @@ async function assertRecordsAnHTTPGuardBeforeAnotherPromptIsAdmitted() {
           return { dir, tmp: dir, remove: async () => rmSync(dir, { recursive: true, force: true }) };
         },
         spawn: (() => children[spawned++] as unknown as AgyAcpChild) as AgyAcpSpawn,
-        reap: async target => {
+        reap: async (target: AgyAcpChild) => {
           if (target === children[1]) { cleanupStarted(); await cleanupGate; }
           (target as unknown as FakeAgyChild).finishExit();
         },
@@ -120,8 +120,8 @@ async function assertDoesNotExceedMaxSessionsWhenARetainedTurnIsStill() {
       resolveBinary: () => process.execPath, probeVersion: async () => ({ ok: true as const, version: "1.6.4" }),
       createTempWorkspace: async (): Promise<TurnWorkspace> => { const dir = join(root, `turn-${turnDir++}`); mkdirSync(dir); return { dir, tmp: dir, remove: async () => rmSync(dir, { recursive: true, force: true }) }; },
       spawn: (() => children[spawned++] as unknown as AgyAcpChild) as AgyAcpSpawn,
-      reap: async child => (child as unknown as FakeAgyChild).finishExit(),
-      runGit: async cwd => { const index = workspaces.indexOf(cwd); if (index === 0 && prompted[0]) { gitStarted(); await gitGate; } return null; },
+      reap: async (child: AgyAcpChild) => (child as unknown as FakeAgyChild).finishExit(),
+      runGit: async (cwd: string) => { const index = workspaces.indexOf(cwd); if (index === 0 && prompted[0]) { gitStarted(); await gitGate; } return null; },
       limiter: createAgyDelegationLimiter(),
     };
     try {

@@ -500,6 +500,7 @@ async function assertRespectsGptQuotaExhaustedPercentOverNearlyExhaustedForwards
           durationMs: 1,
       }),
       reclaimIdle: async () => false,
+      reclaimIdleOverlapping: async () => false,
       closeSession: async (id: string) => { closedIds.push(id); return true; },
       closeAll: async () => {},
     };
