@@ -53,6 +53,34 @@ Only the in-process self-fetch (`selfFetchAdmissionToken`) skips an inactive key
   still accepts such a key, so a lease dropped while the key is inactive stays dropped when the key
   is enabled again ([Hub transport relay](remote-link.md#hub-transport-relay)).
 
+## Shared provider limits
+
+Set `providerSpendLimits` in config.json to share an estimated USD limit across local
+callers and every configured proxy key. For example:
+
+```json
+{
+  "providerSpendLimits": [
+    { "provider": "openai", "period": "month", "limitUsd": 50 },
+    { "provider": "anthropic", "period": "week", "limitUsd": 10 }
+  ]
+}
+```
+
+Use the routed provider ID. Periods are UTC day, Monday-based week, month or total.
+Every applicable rule must allow the route, including the caller's own key policies.
+The default is off. From the first enabled admission, finalized usage is grouped by
+provider and UTC day in `provider-spend.sqlite` in the config directory. It does not import
+older logs. Removing all rules pauses collection and preserves recorded totals.
+
+This is a soft threshold on local cost estimates. A request can cross it, and requests
+already in flight may finish. There is no billing API lookup or reservation of future cost.
+Each attempt counts toward its own provider. Unpriced reported usage or an unmeasured
+successful attempt blocks that provider for the period. A storage failure blocks configured
+routes. An incomplete write marker persists across restarts and requires reconciliation.
+The existing admission scope returns HTTP 403 with `key_budget_exceeded` or
+`key_budget_usage_unavailable`. Traffic outside the proxy is invisible to these limits.
+
 ## Budgets
 
 A budget (`OcxApiKeyBudget` in `src/types/api-key-policy.ts`) has a metric (`usd`, `tokens` or

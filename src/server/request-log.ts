@@ -861,7 +861,7 @@ export function addRequestLog(entry: RequestLogEntry) {
       ...(entry.conversationStateScrub === "account-change"
         ? { conversationStateScrub: "account-change" }
         : {}),
-    });
+    }, entry.routedProvider);
   } catch {
     /* request logging must never fail a user request */
   }

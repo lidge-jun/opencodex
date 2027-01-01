@@ -7,6 +7,7 @@ import type { OcxApiKeyEntry, OcxConfig } from "../types";
 import { markLocalRefusalNonReplayable } from "../lib/upstream-retry";
 import { budgetCoversDestination, type BudgetExclusion } from "./api-key-budgets/policy";
 import { apiKeyBudgetExclusions } from "./api-key-budgets/runtime";
+import { providerSpendExclusions } from "./provider-spend-limits";
 import { xaiOauthFastLogicalModel } from "../providers/xai-fast-model";
 
 /** Per-admission-key model and provider scope. */
@@ -78,14 +79,16 @@ export function admissionModelScopeOf(
  * policy carries the caller's own.
  */
 export function resolveAdmissionModelScope(
-  config: Pick<OcxConfig, "apiKeys">,
+  config: Pick<OcxConfig, "apiKeys" | "providerSpendLimits">,
   admission: DataPlaneAdmission | undefined,
   options: { budgets?: boolean } = {},
 ): AdmissionModelScope | undefined {
   const entry = admission?.kind === "configured"
     ? (config.apiKeys ?? []).find(key => key.id === admission.keyId) : undefined;
   const entryOptions = admission?.callerPolicy ? { ...options, budgets: false } : options;
-  return intersectAdmissionModelScopes(entry ? admissionModelScopeOf(entry, entryOptions) : undefined, admission?.callerPolicy?.modelScope);
+  const caller = intersectAdmissionModelScopes(entry ? admissionModelScopeOf(entry, entryOptions) : undefined, admission?.callerPolicy?.modelScope);
+  const excluded = options.budgets === false ? undefined : providerSpendExclusions(config.providerSpendLimits);
+  return excluded?.length ? intersectAdmissionModelScopes(caller, { providers: [], models: [], excluded }) : caller;
 }
 
 export function intersectAdmissionModelScopes(a: AdmissionModelScope | undefined, b: AdmissionModelScope | undefined): AdmissionModelScope | undefined {
