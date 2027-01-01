@@ -9,7 +9,7 @@ stay on that page.
 
 For subscription account rotation, see [`reset-near-weighted`](/reference/configuration/providers/#reset-near-weighted) for the Codex and Anthropic OAuth pools. API-key pools use their own [key selection settings](/reference/configuration/providers/).
 
-opencodex ships 132 built-in presets: 107 key-based, 19 OAuth, five local, and one default
+opencodex ships 133 built-in presets: 108 key-based, 19 OAuth, five local, and one default
 ChatGPT-forward preset. The dashboard's **Add provider** picker opens a key provider's dashboard,
 validates the key where the provider can check one, and stores it. Notable entries:
 
@@ -148,6 +148,7 @@ region-pinned EU routes, is at [opper.ai/models](https://opper.ai/models). Opper
 | OpenLux | `https://api.openlux.ai/v1` |
 | NotHoly | `https://api.notholy.com/v1` |
 | AIGROW | `https://aigrow.gg/v1` |
+| BuildItOmi (Arka API) | `https://api.builditomi.com/v1` |
 | OpenGateway | `https://apis.opengateway.ai/v1` |
 | GitLab Duo | `https://cloud.gitlab.com/ai/v1/proxy/openai/v1` |
 | Cloudflare AI Gateway | `https://gateway.ai.cloudflare.com/v1/{account-id}/{gateway}/anthropic` |
@@ -455,6 +456,16 @@ without a JSON `response_format`, and `claude-opus-5.6` and `claude-sonnet-5.6` 
 `temperature`, `top_p` and a forced `tool_choice`, which the service refuses for them. See the
 [AIGROW guide](https://aigrow.gg/ai-api/guide); its [terms](https://aigrow.gg/terms) and
 [privacy policy](https://aigrow.gg/privacy) apply to requests sent to this service.
+
+**BuildItOmi (Arka API)** serves BuildItOmi's own Arka models and is operated by SahooTek. Create an
+[API key](https://arka.builditomi.com/keys), then select **BuildItOmi (Arka API)** in `ocx init` or the
+dashboard's **Add provider** picker, or run `ocx provider add builditomi`, and give it the key directly
+or as the reference `${BUILDITOMI_API_KEY}`. The preset sends every client through Chat Completions at
+`https://api.builditomi.com/v1`. Live discovery reads `GET /v1/models`, which rejects an invalid
+key with `401`. `arka-1.3-max` is the default. `reasoning_effort` is sent as `low`, `medium`,
+`high` or `xhigh`. See the [Arka docs](https://arka.builditomi.com/docs); BuildItOmi's
+[terms](https://builditomi.com/terms) and [privacy policy](https://builditomi.com/privacy) apply to
+requests sent to this service.
 
 The provider editor also accepts an optional `inputModalities` fallback: a nonempty array containing
 `text`, `image`, `audio`, or `video`. Exact per-model declarations take precedence. Invalid values

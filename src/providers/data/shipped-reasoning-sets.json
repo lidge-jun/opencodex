@@ -115,6 +115,9 @@
     "zai-org/GLM-5.3": [["high,low,max",{"none":"none"},null]],
     "zai-org/GLM-5.3-Fast": [["high,low,max",{"none":"none"},null]]
   },
+  "builditomi": {
+    "*": [["high,low,medium,xhigh",null,null]]
+  },
   "cheapaimodel": {
     "deepseek-v4-1-flash": [["high,low,max",{"high":"high","low":"low","max":"max","medium":"high","none":"none","xhigh":"high"},null]]
   },
