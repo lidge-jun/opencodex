@@ -86,6 +86,7 @@ test("a keyless local client keeps one ACP owner per session it names", async ()
   // A routing-profile retry copies headers that already hold the promoted prompt_cache_key.
   expect(await ownerKey({ "x-session-affinity": "tab-1", session_id: "my-app" }, "/v1/responses", { input: "hi", prompt_cache_key: "my-app" })).toBe(session);
   expect(await ownerKey({ session_id: "tab-1" }, "/v1/responses", { input: "hi", prompt_cache_key: "tab-1" })).toBe(session);
+  expect(await ownerKey({ "session-id": "tab-1", "x-session-affinity": "tab-2" }, "/v1/responses", { input: "hi", prompt_cache_key: "tab-1" })).toBe(session);
   expect(await ownerKey({ session_id: "tab-2" })).not.toBe(session);
   const thread = await ownerKey({ "thread-id": "thread-1", session_id: "tab-1" });
   expect(thread).toBeDefined();

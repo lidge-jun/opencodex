@@ -64,6 +64,8 @@ describe("provider-wide input modalities", () => {
     expect(["glm-5v-turbo", "glm-4.7"].map(id => requiresVisionPreprocessing(renamed, routed, id, "mine"))).toEqual([false, true]);
     const operator = config("codebuddy-cn", { inputModalities: ["text", "image"], noVisionModels: ["glm-5v-turbo"] });
     expect(declaredModelInputModalities(operator, "codebuddy-cn", "glm-4.7")).toEqual(["text"]);
+    Object.assign(operator.providers["codebuddy-cn"]!, { adapter: "openai-chat", baseUrl: "https://relay.example/v1" });
+    expect(declaredModelInputModalities(operator, "codebuddy-cn", "glm-4.7")).toEqual(["text", "image"]);
     expect([renamedRows["glm-5v-turbo"], renamedRows["glm-4.7"]]).toEqual([["text", "image"], ["text"]]);
   });
 

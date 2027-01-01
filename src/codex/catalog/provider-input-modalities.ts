@@ -1,7 +1,7 @@
 import { registryInputModalitiesForDestination } from "../../providers/derive";
 import { registryEntryForProviderDestination } from "../../providers/registry/catalog";
 import { withoutBlindModelImageInput } from "../../providers/resolved-model-policy-merge";
-import { getProviderRegistryEntry } from "../../providers/registry";
+import { getProviderRegistryEntry, providerMatchesRegistryTransport } from "../../providers/registry";
 import type { OcxProviderConfig } from "../../types";
 import { modelInputModalities } from "./discovery-metadata";
 
@@ -29,7 +29,8 @@ export function registryInputModalities(name: string, provider: OcxProviderConfi
 
 /** The operator's provider-wide list for one model, limited by the saved and the registry's text-only lists as in routing. */
 export function operatorInputModalities(name: string, provider: OcxProviderConfig, modelId: string): readonly string[] | undefined {
-  const textOnly = [...(getProviderRegistryEntry(name)?.noVisionModels ?? []), ...(provider.noVisionModels ?? [])];
+  const entry = providerMatchesRegistryTransport(name, provider) ? getProviderRegistryEntry(name) : undefined;
+  const textOnly = [...(entry?.noVisionModels ?? []), ...(provider.noVisionModels ?? [])];
   return withoutBlindModelImageInput(provider.inputModalities, textOnly, modelId);
 }
 

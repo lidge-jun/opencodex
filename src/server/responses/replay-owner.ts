@@ -72,8 +72,10 @@ export function httpAcpClientScope(
   // Ingress writes a promoted prompt_cache_key into session_id, where it would outrank the client's own
   // headers. It is recomputed here because retries copy the headers without saying what was promoted.
   const promoted = cacheKey && options.admission ? principalScopedSessionId(cacheKey, options.admission) : undefined;
-  const named = CLIENT_SESSION_HEADERS.map(name => clientSession(headers.get(name)))
-    .find(value => value !== undefined && value !== promoted);
+  const named = CLIENT_SESSION_HEADERS.map(name => {
+    const value = clientSession(headers.get(name));
+    return name === "session_id" && value === promoted ? undefined : value;
+  }).find(value => value !== undefined);
   return { loopback, session: named ?? cacheKey };
 }
 
