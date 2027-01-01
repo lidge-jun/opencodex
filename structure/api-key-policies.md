@@ -42,7 +42,7 @@ Only the in-process self-fetch (`selfFetchAdmissionToken`) skips an inactive key
   30-second sweep while one is open. Once the key is disabled, expired or deleted, or the secret the
   socket presented was rotated away, the socket stops relaying and both sides close with 4401
   `api key revoked`. A call carrying only upstream traffic can therefore run up to 30 seconds past
-  the revocation. Loopback and environment-token sockets are not tracked. The admission at the
+  the revocation. Loopback and environment-token sockets skip key revocation checks. The admission at the
   upgrade follows the [live sideband handshake](runtime.md#live-sideband-handshake).
 - A link proves itself with its key's fingerprints, and `keyFingerprints` in
   `src/server/index/optional-listeners.ts` returns none for a key that is not active. Its link
@@ -72,6 +72,12 @@ Every applicable rule must allow the route, including the caller's own key polic
 The default is off. From the first enabled admission, finalized usage is grouped by
 provider and UTC day in `provider-spend.sqlite` in the config directory. It does not import
 older logs. Removing all rules pauses collection and preserves recorded totals.
+
+Set `"stopLiveStreams": true` on a rule to close matching Live and Realtime sidebands
+across all admission paths with code 4403 when that rule is exhausted or its cost is
+unavailable. The relay checks at connection, after local settlements and every 30 seconds.
+Another request can trigger closure even while the socket is idle. Usage only reported
+at session end cannot trigger an earlier cutoff. This option does not interrupt HTTP streams.
 
 This is a soft threshold on local cost estimates. A request can cross it, and requests
 already in flight may finish. There is no billing API lookup or reservation of future cost.

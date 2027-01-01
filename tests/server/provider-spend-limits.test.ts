@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { createLiveSidebandAdmissionWatch } from "../../src/server/index/live-sideband-admission";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -40,6 +41,34 @@ function row(requestId: string): PersistedUsageEntry {
 }
 const limits = [{ provider: "openai", period: "month" as const, limitUsd: 10 }];
 const db = () => join(home, "provider-spend.sqlite");
+
+for (const mode of ["exhausted", "unpriced", "disabled", "below"] as const) {
+  test(`quiet sidebands after provider settlement: ${mode}`, async () => {
+    const rules = [{ ...limits[0], limitUsd: mode === "below" ? 10 : 0.000001, stopLiveStreams: mode !== "disabled" }];
+    providerSpendExclusions(rules);
+    const watch = createLiveSidebandAdmissionWatch({ providerSpendLimits: rules });
+    const closed: unknown[] = [];
+    const socket = (liveProvider: string, kind: string) => ({
+      data: { liveProvider, admission: { kind } }, readyState: 1,
+      close(code: number, reason: string) { closed.push([liveProvider, kind, code, reason]); },
+    } as unknown as Parameters<typeof watch.track>[0]);
+    const clients = [socket("openai", "loopback"), socket("openai", "configured"),
+      socket("other", "configured"), socket("openai", "environment"), socket("openai", "loopback")];
+    try {
+      clients.forEach(watch.track);
+      watch.untrack(clients[4]);
+      expect(closed).toEqual([]);
+      const charge = row("parallel");
+      recordProviderSpend(mode === "unpriced" ? { ...charge, model: "unknown-price" } : charge);
+      await Promise.resolve();
+      const reason = mode === "unpriced" ? "budget unavailable" : "provider budget exhausted";
+      expect(closed).toEqual(mode === "below" || mode === "disabled" ? [] :
+        ["loopback", "configured", "environment"].map(kind => ["openai", kind, 4403, reason]));
+    } finally {
+      clients.forEach(watch.untrack);
+    }
+  });
+}
 
 test("malformed limits preserve the listener and credentials but close admission", () => {
   saveConfig({ port: 12789, defaultProvider: "custom", providers: {

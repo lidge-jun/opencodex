@@ -11,5 +11,6 @@ export const spendFields = {
     provider: z.string().trim().min(1).max(256),
     period: z.enum(["day", "week", "month", "total"]),
     limitUsd: z.number().min(0.000001).max(1e9),
+    stopLiveStreams: z.boolean().optional(),
   }).strict()).max(128).optional(),
 };

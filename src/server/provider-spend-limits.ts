@@ -8,6 +8,25 @@ import { spentNothing } from "../usage/entry-cost";
 import { ApiKeyBudgetStore } from "./api-key-budgets/store";
 
 type Limits = OcxConfig["providerSpendLimits"];
+const spendListeners = new Set<() => void>();
+let pending = false;
+
+export function watchProviderSpend(listener: () => void): () => void {
+  spendListeners.add(listener);
+  return () => { spendListeners.delete(listener); };
+}
+
+// Notify outside the ledger write. Closing a socket may itself finalize a usage row.
+function notifySettlement(): void {
+  if (pending || !spendListeners.size) return;
+  pending = true;
+  queueMicrotask(() => {
+    pending = false;
+    for (const listener of spendListeners) {
+      try { listener(); } catch { console.warn("[provider-spend] Live budget check failed"); }
+    }
+  });
+}
 // Copied with an attempt when a combo finalizes, but never serialized into usage or client logs.
 export const spendRoute = Symbol("spendRoute");
 let active: { home: string; store: ApiKeyBudgetStore; failed: boolean } | undefined;
@@ -85,4 +104,5 @@ export function recordProviderSpend(entry: PersistedUsageEntry, routedProvider?:
       console.warn("[provider-spend] Could not persist the accounting gap. Review usage before restarting.");
     }
   }
+  notifySettlement();
 }
