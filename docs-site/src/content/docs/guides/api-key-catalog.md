@@ -461,8 +461,8 @@ without a JSON `response_format`, and `claude-opus-5.6` and `claude-sonnet-5.6` 
 [API key](https://arka.builditomi.com/keys), then select **BuildItOmi (Arka API)** in `ocx init` or the
 dashboard's **Add provider** picker, or run `ocx provider add builditomi`, and give it the key directly
 or as the reference `${BUILDITOMI_API_KEY}`. The preset sends every client through Chat Completions at
-`https://api.builditomi.com/v1`. Live discovery reads `GET /v1/models`, which rejects a missing or
-invalid key with `401`. `arka-1.3-max` is the default. `reasoning_effort` is sent as `low`, `medium`,
+`https://api.builditomi.com/v1`. Live discovery reads `GET /v1/models`, which rejects an invalid
+key with `401`. `arka-1.3-max` is the default. `reasoning_effort` is sent as `low`, `medium`,
 `high` or `xhigh`. See the [Arka docs](https://arka.builditomi.com/docs); BuildItOmi's
 [terms](https://builditomi.com/terms) and [privacy policy](https://builditomi.com/privacy) apply to
 requests sent to this service.
