@@ -11,7 +11,7 @@ export function selectVibeModel(modelId: string, raw: unknown):
   | { target?: VibeModel; switchRequired: boolean }
   | { error: "vibe_acp_model_unproven" | "vibe_acp_model_not_offered" } {
   const requested = wireModelId(modelId);
-  if (requested === "vibe") return { switchRequired: false };
+  if (requested === "vibe" || requested === "mistral-vibe-cli") return { switchRequired: false };
   const found = findAcpConfigSelector(parseAcpConfigOptions(raw) ?? [], "model");
   if (!found.ok) return { error: "vibe_acp_model_unproven" };
   const match = matchAcpSelectValue(found.selector.values, [requested]);

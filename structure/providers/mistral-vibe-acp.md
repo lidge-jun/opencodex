@@ -54,7 +54,7 @@ the Mistral API or any other route. The row is keyless (`authKind: "key"`, `keyO
 - `acp.ts` delegates JSON-RPC 2.0 frame builders, classification, and bounded `NdjsonLineDecoder` streaming (8 MiB
   per line, 64 MiB per turn) to `src/adapters/acp-core/framing.ts`. Each attempt runs `initialize`
   with empty client capabilities, then starts a session and confirms any explicit model selection before
-  dispatch. The default `vibe` selector leaves the agent's configured model in place. The shared ACP replay
+  dispatch. Both `vibe` and `mistral-vibe-cli` select the agent's configured default model. The shared ACP replay
   builder preserves system instructions, document text and supported inline attachments. The adapter
   accepts leading banners, drains stdout after exit, emits periodic heartbeats and maps reported usage.
   A tool-enabled request requires an HTTP MCP bridge and confirmed catalog discovery. The client receives

@@ -189,6 +189,9 @@ async function protocolTurn(options: {
 }
 
 async function assertModelSelection() {
+  const configured = await protocolTurn({ modelId: "mistral-vibe-acp/mistral-vibe-cli" });
+  expect(configured.methods).toEqual(["initialize", "session/new", "session/prompt"]);
+  expect(configured.events.at(-1)?.type).toBe("done");
   const modelId = "mistral-vibe-acp/second";
   const selected = await protocolTurn({ modelId, current: "first" });
   expect(selected.methods).toEqual(["initialize", "session/new", "session/set_config_option", "session/prompt"]);
