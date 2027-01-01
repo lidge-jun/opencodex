@@ -286,6 +286,28 @@ fn append(out: &mut Vec<AcpPromptBlock>, block: AcpPromptBlock) {
     }
 }
 
+fn reserve_required(groups: &mut [Group], mut remaining: usize) -> Result<usize, AcpError> {
+    let mut flexible = Vec::new();
+    for group in groups.iter_mut().filter(|group| group.priority >= 7) {
+        remaining = remaining.checked_sub(2).ok_or_else(invalid_size)?;
+        if group.tool {
+            remaining = remaining.checked_sub(group.cost).ok_or_else(invalid_size)?;
+        } else {
+            flexible.push(group);
+        }
+    }
+    flexible.sort_unstable_by_key(|group| group.cost);
+    let count = flexible.len();
+    for (index, group) in flexible.into_iter().enumerate() {
+        let share = remaining / (count - index);
+        if group.cost > share && !group.clip(share) {
+            return Err(invalid_size());
+        }
+        remaining -= group.cost;
+    }
+    Ok(remaining)
+}
+
 fn fit(groups: &mut [Group], budget: usize) -> Result<Vec<AcpPromptBlock>, AcpError> {
     let needed = groups
         .iter()
@@ -294,9 +316,11 @@ fn fit(groups: &mut [Group], budget: usize) -> Result<Vec<AcpPromptBlock>, AcpEr
         .saturating_sub(2);
     let mut result = Vec::new();
     if needed > budget {
-        let mut order = (0..groups.len()).collect::<Vec<_>>();
+        let mut order = (0..groups.len())
+            .filter(|&i| groups[i].priority < 7)
+            .collect::<Vec<_>>();
         order.sort_unstable_by_key(|&i| std::cmp::Reverse((groups[i].priority, i)));
-        let mut remaining = budget.saturating_sub(NOTICE.len() + 100);
+        let mut remaining = reserve_required(groups, budget.saturating_sub(NOTICE.len() + 100))?;
         let mut dropped = 0;
         let mut dropped_tools = 0;
         for i in order {
@@ -304,11 +328,10 @@ fn fit(groups: &mut [Group], budget: usize) -> Result<Vec<AcpPromptBlock>, AcpEr
             let room = remaining.saturating_sub(2);
             if group.cost <= room || (group.priority >= 6 && group.clip(room)) {
                 remaining = room - group.cost;
-            } else if group.priority >= 7
-                || group
-                    .blocks
-                    .iter()
-                    .any(|b| !matches!(b, AcpPromptBlock::Text { .. }))
+            } else if group
+                .blocks
+                .iter()
+                .any(|b| !matches!(b, AcpPromptBlock::Text { .. }))
             {
                 return Err(invalid_size());
             } else {
@@ -401,4 +424,39 @@ fn fence_body(body: &str) -> String {
         out.push_str(line);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn large_user_and_header_share_space_with_an_intact_tool_batch() {
+        let large = "x".repeat(300 * 1024);
+        for (system, user) in [
+            ("instructions", large.as_str()),
+            (large.as_str(), "question"),
+            (large.as_str(), large.as_str()),
+        ] {
+            let messages = [
+                ChatMessage::user(format!("question-start {user} question-end")),
+                ChatMessage::assistant("read"),
+                ChatMessage::tool("read-result"),
+            ];
+            let system = format!("system-start {system} system-end");
+            let replay = Replay {
+                messages: &messages,
+                system: Some(&system),
+                prefix: None,
+                caps: PromptCapabilities::default(),
+                budget: prompt_budget_bytes(None, None),
+            };
+            let frame = replay.frame(&JsonRpcId::Number(1), "fixture").unwrap();
+            let prompt = frame["params"]["prompt"][0]["text"].as_str().unwrap();
+            assert!(prompt.len() <= replay.budget);
+            assert!(prompt.contains("[System]\nsystem-start "));
+            assert!(prompt.contains(" system-end\n\n[User]\nquestion-start "));
+            assert!(prompt.ends_with(" question-end\n\n[Assistant]\nread\n\n[Tool]\nread-result"));
+        }
+    }
 }
