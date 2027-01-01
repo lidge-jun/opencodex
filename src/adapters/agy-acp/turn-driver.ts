@@ -25,9 +25,11 @@ import {
   agyChangedLogin,
   agyFailure,
   agyInvalidRequest,
+  agyStartupDrop,
 } from "./errors";
 import { idleReclaimedAgySessions } from "./idle-resume";
-import { parseConfigOptions } from "./options";
+import type { AgyHandoff } from "./parked-tools";
+import { parseConfigOptions, proveModel } from "./options";
 import { AcpTurnOutput } from "./output-redaction";
 import { AgyAcpCleanupError, agySpawnCreatedNoProcess, type AgyAcpChild } from "./process";
 import { launchForProfile } from "./profiles";
@@ -51,6 +53,7 @@ import {
   checkSelectedThinking,
   failAgyTurn,
   handleAgyFrame,
+  listenForAgyTools,
   onAgyReply,
   retireCurrentSession,
   sendAgyRequest,
@@ -67,6 +70,9 @@ function goLiveAgy(ctx: AgyTurnCtx, pending: string): LiveAgy | undefined {
   if (!parseConfigOptions(ctx.lastConfigOptions)) return undefined;
   ctx.detachTurn();
   const seen = ctx.batcher.allSeenIds();
+  const refuseIdle = () => ctx.bridge?.failPending("The prompt has finished.");
+  refuseIdle();
+  ctx.bridge?.setBatchHandler(refuseIdle);
   let configOptions = ctx.lastConfigOptions;
   const parked = parkLiveAcpChild({
     child: ctx.child,
@@ -87,16 +93,18 @@ function goLiveAgy(ctx: AgyTurnCtx, pending: string): LiveAgy | undefined {
       }
     },
     onGone: () => {
+      ctx.bridge?.close();
       if (ctx.sessionId) idleReclaimedAgySessions.remove(ctx.profileKey, ctx.sessionId);
     },
   });
-  if (parked.isGone()) return undefined;
+  if (parked.isGone()) { parked.detach(); return undefined; }
   const liveHandle: LiveAgy = {
-    child: ctx.child, stderrState: ctx.stderrState, nextId: ctx.nextId,
+    child: ctx.child, stderrState: ctx.stderrState, nextId: ctx.nextId, toolBridge: ctx.bridge, supportsResume: ctx.supportsResume,
     get configOptions() { return configOptions; },
     set configOptions(value: unknown) { configOptions = value; },
+    allowsAudio: ctx.allowsAudio, allowsEmbeddedContext: ctx.allowsEmbeddedContext,
     allowsImage: ctx.allowsImage, toolsKey: ctx.turn.toolsKey, executableIdentity: ctx.turn.executableIdentity,
-    profileKey: ctx.profileKey, seen, claim: parked.claim, release: parked.release,
+    profileKey: ctx.profileKey, seen, claim: parked.claim, release: () => parked.release().finally(() => ctx.bridge?.close()),
   };
   ctx.stderrState.onFailure = action => {
     if (action === "fail_and_retire" && ctx.sessionId) retireAgySession(ctx.sessionId);
@@ -125,17 +133,20 @@ async function keepAfterAgyEndTurn(ctx: AgyTurnCtx): Promise<LiveAgy | undefined
 
 async function keepAfterAgyCancel(ctx: AgyTurnCtx, callId: string, terminal: AdapterEvent): Promise<void> {
   const { turn } = ctx;
+  let cancelledReply = false;
   const settlement = await waitForCancelSettlement({
     child: ctx.child, sessionId: ctx.sessionId!, promptId: ctx.promptIdSent, promptReplied: ctx.promptReplied,
     initialTail: ctx.pump.takeBuffer(), settleMs: CANCEL_SETTLE_MS, abortSignal: turn.incoming.abortSignal,
     registerExternalStop: stop => { ctx.stopCancelSettlement = stop; },
     onFrame: frame => {
+      if (frame.id === ctx.promptIdSent && frame.result) cancelledReply = true;
       const p = frame.params as { sessionId?: unknown; update?: Record<string, unknown> } | undefined;
       const u = p?.sessionId === ctx.sessionId ? p?.update : undefined;
       if (u?.sessionUpdate === "config_option_update") ctx.lastConfigOptions = u.configOptions;
       // Same-step siblings: agy announces them as failed once cancelled; capture(u, true) accepts them.
       if (
-        u && (u.sessionUpdate === "tool_call" || u.sessionUpdate === "tool_call_update")
+        u && (!cancelledReply || u.status === "failed" || u.status === "cancelled")
+        && (u.sessionUpdate === "tool_call" || u.sessionUpdate === "tool_call_update")
         && typeof u.toolCallId === "string" && u.toolCallId !== ctx.batcher.getPending()?.id
         && !ctx.batcher.batchIds.has(u.toolCallId) && !ctx.batcher.rejectedToolCalls.has(u.toolCallId)
       ) {
@@ -189,6 +200,8 @@ function finishAgyTurn(
   ctx.settled = true;
   ctx.replayAbort.abort();
   ctx.cancelWaitCleanup();
+  ctx.detachTurn();
+  ctx.bridge?.setBatchHandler(undefined);
   clearTimeout(ctx.turnTimer);
   const { turn } = ctx;
   turn.incoming.abortSignal?.removeEventListener("abort", ctx.onAbort);
@@ -206,7 +219,7 @@ function finishAgyTurn(
       : keepEndTurn ? keepAfterAgyEndTurn(ctx).then(lv => { endLive = lv; endTurnReapedOk = true; })
       : aborted && !ctx.spawnFailed ? turn.reap(ctx.child, true).then(() => turn.workspace.remove())
       : turn.cleanup(turn.workspace, ctx.spawnFailed ? undefined : ctx.child)
-  ).catch(error => {
+  ).finally(() => { if (!endLive) ctx.bridge?.close(); }).catch(error => {
     if (!refusal || !(error instanceof AgyAcpCleanupError)) throw error;
   });
   if (!keepFor && !keepEndTurn) try { ctx.child.stdout?.destroy(); } catch { /* already closed */ }
@@ -325,10 +338,11 @@ function createAgyTurnCtx(
 
   const ctx: AgyTurnCtx = {
     turn, owner: turn.toolOwner.login ? turn.parsed._acpResumeOwner : undefined, profileKey,
-    systemKey: systemKeyOf(turn.parsed), child, live, resumeFrom, supportsResume: Boolean(live),
+    systemKey: systemKeyOf(turn.parsed), child, live, resumeFrom, bridge: live?.toolBridge, supportsResume: live?.supportsResume ?? Boolean(live),
     promptReplied: false, startNewSession: () => {}, outstanding: new Map(), nextId: live?.nextId ?? 1,
     detachTurn: () => {}, cancelWaitCleanup: () => {}, stopCancelSettlement: () => {}, settled: false,
     replayAbort: new AbortController(), replayPreparing: false, spawnFailed: false, stderrState,
+    allowsAudio: live?.allowsAudio === true, allowsEmbeddedContext: live?.allowsEmbeddedContext === true,
     systemOnSession: false, allowsImage: live?.allowsImage ?? false, lastConfigOptions: live?.configOptions,
     configState: [], modelSetterPending: false, fixedThinking: false, prompting: false, emittedText: "",
     sawNonWhitespaceText: false, refusedBuiltinPermission: false, suppressFalseRestartNotice: false,
@@ -390,6 +404,15 @@ export async function driveAgyTurn(turn: AgyTurnParams): Promise<void> {
     turn.emit(agyFailure("agy_acp_unavailable", AGY_INSTALL_HINT));
     return;
   }
+  return runAgyChild(turn, child, profileKey, resumeFrom);
+}
+
+export function continueAgyChild(turn: AgyTurnParams, resume: ResumeFrom & { live: LiveAgy }, handoff: AgyHandoff) {
+  return runAgyChild(turn, resume.live.child, resume.profileKey, resume, handoff);
+}
+
+function runAgyChild(turn: AgyTurnParams, child: AgyAcpChild, profileKey: string, resumeFrom?: ResumeFrom, handoff?: AgyHandoff): Promise<void> {
+  const live = resumeFrom?.live;
   const stderrState: StderrState = live?.stderrState ?? { onFailure: () => {}, failed: false };
   let resolveTurn!: () => void;
   let rejectTurn!: (error: unknown) => void;
@@ -404,6 +427,11 @@ export async function driveAgyTurn(turn: AgyTurnParams): Promise<void> {
     else failAgyTurn(ctx, "agy_acp_harness_failed");
   };
 
+  const lostStream = (reason: string) => {
+    const startup = [...ctx.outstanding.values()].some(kind => kind === "initialize" || kind === "session/new");
+    if (startup && !turn.sent.count && !ctx.stderrState.failed) return ctx.finish(agyStartupDrop());
+    failAgyTurn(ctx, "agy_acp_protocol", reason);
+  };
   const streams = attachRawTurnStreams({
     child,
     isLiveReuse: Boolean(live),
@@ -411,21 +439,37 @@ export async function driveAgyTurn(turn: AgyTurnParams): Promise<void> {
     pump: ctx.pump,
     abortSignal: turn.incoming.abortSignal,
     onAbort: ctx.onAbort,
+    onHeartbeat: () => turn.emit({ type: "heartbeat" }),
     onChildError: error => {
       ctx.spawnFailed = agySpawnCreatedNoProcess(child, error);
       failAgyTurn(ctx, "agy_acp_unavailable", AGY_INSTALL_HINT);
     },
     onMissingStreams: () => failAgyTurn(ctx, "agy_acp_unavailable", AGY_INSTALL_HINT),
-    onUnexpectedClose: code => failAgyTurn(ctx, "agy_acp_protocol", `exited before answering${typeof code === "number" ? `, exit code ${code}` : ""}`),
-    onUnexpectedStdoutEnd: () => failAgyTurn(ctx, "agy_acp_protocol", "stdout ended before answering"),
+    onUnexpectedClose: code => lostStream(`exited before answering${typeof code === "number" ? `, exit code ${code}` : ""}`),
+    onUnexpectedStdoutEnd: () => lostStream("stdout ended before answering"),
     onStderrData: createHarnessFailureScanner(action => { stderrState.failed = true; stderrState.onFailure(action); }),
   });
   ctx.detachTurn = streams.detach;
   if (!streams.hasStreams) return finished;
 
   if (turn.incoming.abortSignal?.aborted) ctx.onAbort();
-  else if (live && ctx.resumeFrom) onAgyReply(ctx, "session/resume", { sessionId: ctx.resumeFrom.sessionId, configOptions: live.configOptions }, undefined);
+  else if (handoff?.promptId !== undefined && live && ctx.resumeFrom) {
+    ctx.sessionId = ctx.resumeFrom.sessionId;
+    ctx.configState = parseConfigOptions(live.configOptions) ?? [];
+    ctx.fixedThinking = handoff.fixedThinking;
+    ctx.deliveredTools = true;
+    ctx.prompting = true;
+    ctx.promptIdSent = handoff.promptId;
+    ctx.outstanding.set(handoff.promptId, "prompt");
+    const proof = proveModel(ctx.configState, "selected", turn.requested);
+    if (proof.ok) ctx.target = proof.target;
+    listenForAgyTools(ctx);
+    for (const frame of handoff.frames) {
+      if (ctx.settled) break;
+      handleAgyFrame(ctx, frame);
+    }
+  } else if (live && ctx.resumeFrom) onAgyReply(ctx, "session/resume", { sessionId: ctx.resumeFrom.sessionId, configOptions: live.configOptions }, undefined);
   else sendAgyRequest(ctx, "initialize", id => initializeFrame(id, turn.clientVersion));
 
-  await finished;
+  return finished;
 }

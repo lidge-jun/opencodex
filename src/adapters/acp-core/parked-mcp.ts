@@ -8,13 +8,13 @@ import type { OcxToolResultMessage } from "../../types";
 import { featureDisabled } from "../../features/kill-switches";
 import {
   ACP_METHOD_NOT_FOUND,
-  UnsupportedAcpMediaError,
+  createAcpMediaCollector,
+  type AcpPromptBlock,
   buildJsonRpcResultFrame,
   buildPermissionCancelledFrame,
   buildPermissionSelectedFrame,
   classifyAcpFrame,
   mintAcpToolCallId,
-  parseAcpInlineImage,
   type JsonRpcFrame,
   type JsonRpcId,
 } from "./framing";
@@ -53,7 +53,7 @@ export interface AcpParkedCall {
 }
 
 export interface AcpMcpToolResult {
-  content: ({ type: "text"; text: string } | { type: "image"; data: string; mimeType: string })[];
+  content: AcpPromptBlock[];
   isError?: true;
 }
 
@@ -75,6 +75,7 @@ export interface AcpToolBridge {
   /** Entry for the mcpServers list of session/new, session/resume or session/load. Holds the token. */
   readonly mcpServer: { type: "http"; name: string; url: string; headers: { name: string; value: string }[] };
   hasTool(name: string): boolean;
+  catalogRead(): boolean;
   /** Receives new calls in batches. Without a handler, calls stay queued for the next one. */
   setBatchHandler(handler: ((calls: readonly AcpParkedCall[]) => void) | undefined): void;
   /** Told when the agent gives up a call that a batch handler already received. */
@@ -168,6 +169,15 @@ interface OpenCall {
   finish: (reply?: JsonRpcFrame) => void;
 }
 
+function initializeReply(id: JsonRpcId, params: unknown, name: string): JsonRpcFrame {
+  const wanted = isRecord(params) ? params.protocolVersion : undefined;
+  return buildJsonRpcResultFrame(id, {
+    protocolVersion: MCP_PROTOCOL_VERSIONS.find(version => version === wanted) ?? MCP_PROTOCOL_VERSIONS[0],
+    capabilities: { tools: {} },
+    serverInfo: { name, version: "1.0.0" },
+  });
+}
+
 /** Open a tool endpoint for one ACP session. Close it when that session's agent process is gone. */
 export function openAcpToolBridge(options: AcpToolBridgeOptions): AcpToolBridge {
   if (didRunOptionalShutdownHooks()) throw new Error("The proxy is shutting down.");
@@ -190,6 +200,7 @@ export function openAcpToolBridge(options: AcpToolBridgeOptions): AcpToolBridge 
   let batchTimer: ReturnType<typeof setTimeout> | undefined;
   let batchStartedAt: number | undefined;
   let closed = false;
+  let catalogRead = false;
 
   const queued = (): OpenCall[] => Array.from(open.values()).filter(entry => !entry.surfaced);
 
@@ -323,16 +334,12 @@ export function openAcpToolBridge(options: AcpToolBridgeOptions): AcpToolBridge 
   };
 
   const answerRequest = (id: JsonRpcId, method: string, params: unknown): JsonRpcFrame => {
-    if (method === "initialize") {
-      const wanted = isRecord(params) ? params.protocolVersion : undefined;
-      return buildJsonRpcResultFrame(id, {
-        protocolVersion: MCP_PROTOCOL_VERSIONS.find(version => version === wanted) ?? MCP_PROTOCOL_VERSIONS[0],
-        capabilities: { tools: {} },
-        serverInfo: { name: options.serverName, version: "1.0.0" },
-      });
-    }
+    if (method === "initialize") return initializeReply(id, params, options.serverName);
     if (method === "ping") return buildJsonRpcResultFrame(id, {});
-    if (method === "tools/list") return buildJsonRpcResultFrame(id, { tools });
+    if (method === "tools/list") {
+      catalogRead = true;
+      return buildJsonRpcResultFrame(id, { tools });
+    }
     return rpcError(id, ACP_METHOD_NOT_FOUND, "Method not found");
   };
 
@@ -415,6 +422,7 @@ export function openAcpToolBridge(options: AcpToolBridgeOptions): AcpToolBridge 
       headers: [{ name: "Authorization", value: "Bearer " + token }],
     },
     hasTool: name => toolNames.has(name),
+    catalogRead: () => catalogRead,
     setBatchHandler(handler) {
       batchHandler = handler;
       if (!handler) cancelBatch();
@@ -460,20 +468,15 @@ export function acpAgentSupportsHttpMcp(agentCapabilities: unknown): boolean {
   return isRecord(mcp) && mcp.http === true && !featureDisabled("parked-mcp");
 }
 
-/** Convert a client tool result. Throws UnsupportedAcpMediaError for an image that is not inline. */
-export function acpMcpToolResult(message: OcxToolResultMessage): AcpMcpToolResult {
+export function acpMcpToolResult(
+  message: OcxToolResultMessage,
+  capabilities: { allowsImage?: boolean; allowsAudio?: boolean; allowsEmbeddedContext?: boolean } = {},
+  collector = createAcpMediaCollector({
+    allowImages: capabilities.allowsImage, allowAudio: capabilities.allowsAudio, allowEmbeddedContext: capabilities.allowsEmbeddedContext,
+  }),
+): AcpMcpToolResult {
   const parts = typeof message.content === "string" ? [{ type: "text" as const, text: message.content }] : message.content;
-  const content: AcpMcpToolResult["content"] = [];
-  for (const part of parts) {
-    if (part.type === "text" || part.type === "document") {
-      content.push({ type: "text", text: part.text });
-    } else if (part.type === "image") {
-      const image = parseAcpInlineImage(part.imageUrl);
-      if (!image) throw new UnsupportedAcpMediaError("ACP requires inline base64 image attachments.");
-      content.push({ type: "image", data: image.base64, mimeType: image.mediaType });
-    }
-  }
-  return { content, ...(message.isError ? { isError: true } : {}) };
+  return { content: parts.map(collector.collect), ...(message.isError ? { isError: true } : {}) };
 }
 
 /** Answer session/request_permission for a call that will wait on the bridge. */

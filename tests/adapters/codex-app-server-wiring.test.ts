@@ -7,6 +7,7 @@ import {
   CODEX_APP_SERVER_IDENTITY_URL,
   removeCodexAppServerProfile,
 } from "../../src/adapters/codex-app-server/index";
+import { ensureCodexAppServerProfile, selectCodexAppServerProfile } from "../../src/adapters/codex-app-server/profiles";
 import { createRegisteredAdapter, getAdapterDefinition } from "../../src/adapters/registry";
 import { buildInitProviders } from "../../src/cli/init";
 import { sanitizeAgyAcpForLoad } from "../../src/config/load-degrade";
@@ -310,7 +311,7 @@ describe("codex-app-server live wiring", () => {
       .toMatchObject({ label: null, email: null });
   });
 
-  test("enforces D8 structurally in config combos and non-replayable preflight (P1-3)", () => {
+  test("enforces D8 structurally in config combos and non-replayable preflight (P1-3)", async () => {
     const comboIssues = codexAppServerConfigIssues({
       providers: {
         "codex-app-server": { adapter: "codex-app-server", baseUrl: CODEX_APP_SERVER_IDENTITY_URL, authMode: "key", keyOptional: true },
@@ -337,6 +338,24 @@ describe("codex-app-server live wiring", () => {
     } as Parameters<typeof codexAppServerPreflightResponse>[0]);
     expect(preflight?.status).toBe(403);
     expect(isNonReplayableResponse(preflight!)).toBe(true);
+    const previous = process.env.OPENCODEX_HOME;
+    try {
+      process.env.OPENCODEX_HOME = configDir;
+      const profile = await ensureCodexAppServerProfile("local");
+      selectCodexAppServerProfile("local");
+      const check = () => codexAppServerPreflightResponse({
+        adapterName: "codex-app-server", provider: undefined, requestHeaders: new Headers(), forwardHeaders: new Headers(),
+        body: {}, comboAttempt: false, internalDecisionCall: true, subagentFallback: false, logCtx: { provider: "", model: "" },
+      });
+      expect(check()?.status).toBe(403);
+      writeFileSync(join(profile.codexHome, "auth.json"), JSON.stringify({ auth_mode: "apikey" }));
+      expect(check()).toBeUndefined();
+      writeFileSync(join(profile.codexHome, "auth.json"), JSON.stringify({ auth_mode: "chatgpt" }));
+      expect(check()?.status).toBe(403);
+    } finally {
+      if (previous === undefined) delete process.env.OPENCODEX_HOME;
+      else process.env.OPENCODEX_HOME = previous;
+    }
   });
 
   test("prevents stale email revival on concurrent probe removal, manual deletion, and hides raw paths (P1-4, P1-5)", async () => {

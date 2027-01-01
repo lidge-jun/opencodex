@@ -6,15 +6,21 @@
 import type { SingleUseDispatchPermit } from "../../lib/request-execution-budget";
 import { SendBudgetExhaustedError } from "../../lib/upstream-retry";
 import { debugProviderDiagnostic } from "../../lib/debug";
-import type { AdapterEvent, OcxParsedRequest, OcxProviderConfig } from "../../types";
+import type { AdapterEvent, OcxParsedRequest, OcxProviderConfig, OcxUsage } from "../../types";
 import type { IncomingMeta } from "../base";
+import { EXIT_DRAIN_MS } from "../coding-agent/turn-support";
+import { resolveAcpPromptBudgetBytes } from "../acp-core/budget";
+import { wireModelId, buildSetConfigOptionFrame, mapAcpUsage, mapAcpUsageUpdate, parseAcpAgentCapabilities, UnsupportedAcpMediaError } from "../acp-core/framing";
+import type { AcpToolBridge } from "../acp-core/parked-mcp";
+import { openVibeTools } from "./client-tools";
+import { confirmedVibeModel, selectVibeModel, type VibeModel } from "./model";
+import { vibePromptLine } from "./prompt";
 import { writeJsonRpcFrame } from "../acp-core/turn-io";
 import {
   MAX_ACP_LINE_BYTES,
   MAX_ACP_TOTAL_BYTES,
   NdjsonLineDecoder,
   VIBE_RETRYING_NOTIFICATION_METHOD,
-  buildVibePrompt,
   classifyVibeError,
   extractVibe429ResetAtMs,
   extractVibeIdentity,
@@ -25,7 +31,6 @@ import {
   permissionCancelledFrame,
   sessionCancelFrame,
   sessionNewFrame,
-  sessionPromptFrame,
   VIBE_ACP_IDENTITY_URL,
   vibeAcpFailure,
   sessionUpdateEvent,
@@ -46,6 +51,7 @@ import {
   type VibeProfileLaunchSpec,
 } from "./profiles";
 import {
+  cleanupVibeAttempt,
   ensureVibeExitHook,
   trackVibeAcpChild,
   vibeProcessRegistry,
@@ -55,9 +61,8 @@ import {
 } from "./process";
 
 const CANCEL_SETTLE_MS = 3_000;
-const MAX_STDERR_BYTES = 64 * 1024;
 
-type PendingKind = "initialize" | "session/new" | "prompt";
+type PendingKind = "initialize" | "session/new" | "set_model" | "prompt";
 
 export interface VibeAttemptResult {
   terminalEvent?: AdapterEvent;
@@ -101,6 +106,12 @@ interface VibeAttemptCtx {
   decoder: NdjsonLineDecoder;
   nextId: number;
   sessionId?: string;
+  capabilities?: ReturnType<typeof parseAcpAgentCapabilities>;
+  model?: VibeModel;
+  bridge?: AcpToolBridge;
+  prompting: boolean;
+  exited?: boolean;
+  usage?: OcxUsage;
   settled: boolean;
   cancelling: boolean;
   emittedOutput: boolean;
@@ -108,9 +119,9 @@ interface VibeAttemptCtx {
   sawToolActivity: boolean;
   allowanceExhausted: boolean;
   resetAtMs?: number;
-  stderrBytes: number;
   permitConsumedOrOwned: boolean;
   outcome?: { event?: AdapterEvent; error?: unknown };
+  deadline?: ReturnType<typeof setTimeout>;
   timers: ReturnType<typeof setTimeout>[];
   resolveTurn: () => void;
   onAbort: () => void;
@@ -123,26 +134,6 @@ function emptyAttemptResult(cleanupConfirmed: boolean, terminalEvent?: AdapterEv
   };
 }
 
-// Cleanup controls whether another profile can run. It must never replace an already settled answer.
-async function cleanupVibeAttempt(
-  reap: (child: VibeAcpChild) => Promise<void>,
-  workspace: VibeTurnWorkspace,
-  child?: VibeAcpChild,
-): Promise<boolean> {
-  let confirmed = true;
-  if (child?.pid !== undefined) {
-    // Windows taskkill needs a live leader; an exited PID cannot prove tree cleanup.
-    if (process.platform === "win32" && (child.exitCode != null || child.signalCode != null)) {
-      confirmed = false;
-    } else {
-      try { await reap(child); } catch { confirmed = false; }
-    }
-  }
-  try { await workspace.remove(); } catch { confirmed = false; }
-  if (!confirmed) console.warn("Mistral Vibe (ACP) cleanup could not be confirmed.");
-  return confirmed;
-}
-
 function finishAttempt(ctx: VibeAttemptCtx, result: { event?: AdapterEvent; error?: unknown }): void {
   if (ctx.settled) return;
   ctx.settled = true;
@@ -151,7 +142,9 @@ function finishAttempt(ctx: VibeAttemptCtx, result: { event?: AdapterEvent; erro
 }
 
 function failAttempt(ctx: VibeAttemptCtx, code: VibeAcpFailureCode, detail?: string): void {
-  finishAttempt(ctx, { event: vibeAcpFailure(code, detail) });
+  const event = vibeAcpFailure(code, detail);
+  if (ctx.usage) event.usage = ctx.usage;
+  finishAttempt(ctx, { event });
 }
 
 function sendVibeRequest(ctx: VibeAttemptCtx, kind: PendingKind, build: (id: JsonRpcId) => Record<string, unknown>): void {
@@ -160,14 +153,29 @@ function sendVibeRequest(ctx: VibeAttemptCtx, kind: PendingKind, build: (id: Jso
   if (!writeJsonRpcFrame(ctx.child, build(id))) failAttempt(ctx, "vibe_acp_protocol", "request pipe closed");
 }
 
-function sendVibePrompt(ctx: VibeAttemptCtx): void {
+function prepareVibePrompt(ctx: VibeAttemptCtx): void {
+  void sendVibePrompt(ctx).catch(error => finishAttempt(ctx, { error }));
+}
+
+async function sendVibePrompt(ctx: VibeAttemptCtx): Promise<void> {
   if (ctx.settled || !ctx.sessionId) return;
   const { params } = ctx;
   const promptId = ctx.nextId++;
-  const line = `${JSON.stringify(sessionPromptFrame(promptId, ctx.sessionId, buildVibePrompt(params.parsed)))}\n`;
-  if (Buffer.byteLength(line, "utf8") > MAX_ACP_LINE_BYTES) {
-    return failAttempt(ctx, "vibe_acp_protocol", "prompt exceeds the frame limit");
+  let line: string;
+  try {
+    line = await vibePromptLine(params.parsed, promptId, ctx.sessionId, {
+      signal: params.incoming.abortSignal,
+      budgetBytes: resolveAcpPromptBudgetBytes(params.provider, wireModelId(params.parsed.modelId)),
+      allowEmbeddedContext: ctx.capabilities?.allowsEmbeddedContext,
+      allowImages: ctx.capabilities?.allowsImage === true, allowAudio: ctx.capabilities?.allowsAudio === true,
+      tools: Boolean(ctx.bridge),
+    });
+  } catch (error) {
+    if (ctx.settled || ctx.cancelling) return;
+    if (error instanceof UnsupportedAcpMediaError) return failAttempt(ctx, "unsupported_input_modality", error.message);
+    return failAttempt(ctx, "vibe_acp_protocol");
   }
+  if (ctx.settled || ctx.cancelling || ctx.exited) return;
   const refuse = (error: unknown): void => finishAttempt(ctx, { error });
   const targetKey = `${VIBE_ACP_IDENTITY_URL}#${params.launchSpec.name}`;
   let permit = params.preReservedPermit;
@@ -187,7 +195,7 @@ function sendVibePrompt(ctx: VibeAttemptCtx): void {
     permit = decision?.permit;
   }
   const canDispatch = (): boolean => {
-    if (ctx.settled || ctx.cancelling) return false;
+    if (ctx.settled || ctx.cancelling || ctx.exited) return false;
     if (params.incoming.abortSignal?.aborted) { ctx.onAbort(); return false; }
     if (isCurrentVibeProfile(params.launchSpec)) return true;
     failAttempt(ctx, "vibe_acp_unavailable", "selected profile changed");
@@ -214,6 +222,7 @@ function sendVibePrompt(ctx: VibeAttemptCtx): void {
       });
       if (!canDispatch()) return;
       noteVibePoolSelection(params.launchSpec.name, params.configDir, params.manualSelection);
+      ctx.prompting = true;
       ctx.outstanding.set(promptId, "prompt");
       const stdin = ctx.child.stdin;
       if (!stdin || stdin.destroyed || stdin.writableEnded) return failAttempt(ctx, "vibe_acp_protocol", "prompt pipe closed");
@@ -222,8 +231,38 @@ function sendVibePrompt(ctx: VibeAttemptCtx): void {
       refuse(error);
     }
   };
-  const sending = permit?.execute ? permit.execute(dispatch) : dispatch();
-  void sending.catch(refuse).finally(() => permit?.release());
+  try {
+    await (permit?.execute ? permit.execute(dispatch) : dispatch());
+  } finally {
+    permit?.release();
+  }
+}
+
+function captureVibeTools(ctx: VibeAttemptCtx, events: AdapterEvent[]): void {
+  if (ctx.cancelling || ctx.settled || ctx.exited) return;
+  ctx.sawToolActivity = true;
+  if (!ctx.prompting || !ctx.sessionId || !isCurrentVibeProfile(ctx.params.launchSpec)) return failAttempt(ctx, "vibe_acp_protocol");
+  ctx.emittedOutput = true;
+  for (const event of events) {
+    if (ctx.cancelling || ctx.settled) return;
+    ctx.params.emit(event);
+  }
+  if (ctx.cancelling || ctx.settled) return;
+  finishAttempt(ctx, { event: { type: "done", stopReason: "tool_use", ...(ctx.usage && { usage: ctx.usage }) } });
+  writeJsonRpcFrame(ctx.child, sessionCancelFrame(ctx.sessionId));
+}
+
+function startVibeSession(ctx: VibeAttemptCtx, result: Record<string, unknown>): void {
+  if (result.protocolVersion !== 1) return failAttempt(ctx, "vibe_acp_protocol", "unsupported protocol version");
+  ctx.capabilities = parseAcpAgentCapabilities(result.agentCapabilities);
+  try {
+    ctx.bridge = openVibeTools(ctx.params.parsed, result.agentCapabilities, events => captureVibeTools(ctx, events));
+  } catch {
+    return failAttempt(ctx, "vibe_acp_tool_catalog", "Check the tool definitions and HTTP MCP support, or set tool_choice to none.");
+  }
+  sendVibeRequest(ctx, "session/new", id => sessionNewFrame(id, ctx.params.workspace.dir, {
+    mcpServers: ctx.bridge ? [ctx.bridge.mcpServer] : [],
+  }));
 }
 
 function onVibeResponse(
@@ -236,8 +275,8 @@ function onVibeResponse(
   if (!kind) return;
   ctx.outstanding.delete(id);
   const { params } = ctx;
+  if (ctx.cancelling) return finishAttempt(ctx, {});
   if (error) {
-    if (kind === "prompt" && ctx.cancelling) return finishAttempt(ctx, {});
     const failure = classifyVibeError(error);
     if (failure === "auth_required") {
       if (isCurrentVibeProfile(params.launchSpec)) recordVibeProfileAuthRequired(params.launchSpec.name, { now: params.nowFn(), configDir: params.configDir });
@@ -248,32 +287,47 @@ function onVibeResponse(
       ctx.resetAtMs = extractVibe429ResetAtMs(error, params.nowFn());
       return failAttempt(ctx, "vibe_acp_allowance_exhausted");
     }
-    const code = typeof error.code === "number" && Number.isSafeInteger(error.code) ? `, code ${error.code}` : "";
-    return failAttempt(ctx, "vibe_acp_protocol", `${kind} failed${code}`);
+    if (kind === "set_model") return failAttempt(ctx, "vibe_acp_model_unproven");
+    return failAttempt(ctx, "vibe_acp_protocol", `${kind} failed`);
   }
   const r = result && typeof result === "object" ? result as Record<string, unknown> : {};
+  if (ctx.sessionId && r.sessionId !== undefined && r.sessionId !== ctx.sessionId) return failAttempt(ctx, "vibe_acp_protocol");
   const reportedIdentity = extractVibeIdentity(r);
   if (reportedIdentity && isCurrentVibeProfile(params.launchSpec)) {
     recordVibeProfileIdentity(params.launchSpec.name, reportedIdentity, params.configDir, params.nowFn());
   }
-  if (kind === "initialize") {
-    if (r.protocolVersion !== 1) return failAttempt(ctx, "vibe_acp_protocol", "unsupported protocol version");
-    return sendVibeRequest(ctx, "session/new", reqId => sessionNewFrame(reqId, params.workspace.dir));
+  if (kind === "initialize") return startVibeSession(ctx, r);
+  if (kind === "set_model") {
+    if (!ctx.model || !confirmedVibeModel(ctx.model, r.configOptions)) return failAttempt(ctx, "vibe_acp_model_unproven");
+    return prepareVibePrompt(ctx);
   }
   if (kind === "session/new") {
     if (typeof r.sessionId !== "string" || r.sessionId.length === 0 || r.sessionId.length > 512) {
       return failAttempt(ctx, "vibe_acp_protocol", "session/new returned no session");
     }
     ctx.sessionId = r.sessionId;
+    if (ctx.bridge && (!ctx.bridge.catalogRead() || ctx.bridge.oldestPendingAt() !== undefined)) {
+      return failAttempt(ctx, "vibe_acp_tool_catalog", "The agent did not load the client tool catalog. Use tool_choice none to proceed without tools.");
+    }
     if (params.incoming.abortSignal?.aborted) return ctx.onAbort();
-    return sendVibePrompt(ctx);
+    const selected = selectVibeModel(params.parsed.modelId, r.configOptions);
+    if ("error" in selected) return failAttempt(ctx, selected.error);
+    ctx.model = selected.target;
+    const target = selected.target;
+    if (selected.switchRequired && target) {
+      return sendVibeRequest(ctx, "set_model", req => buildSetConfigOptionFrame(req, ctx.sessionId!, target.id, target.value));
+    }
+    return prepareVibePrompt(ctx);
   }
+  ctx.usage = mapAcpUsage(r.usage) ?? ctx.usage;
   const stopReason = r.stopReason;
   if (stopReason === "end_turn" || stopReason === "max_tokens") {
     if (isCurrentVibeProfile(params.launchSpec)) recordVibeProfileSuccess(params.launchSpec.name, { now: params.nowFn(), configDir: params.configDir });
-    return finishAttempt(ctx, { event: stopReason === "max_tokens" ? { type: "done", stopReason: "max_tokens" } : { type: "done" } });
+    return finishAttempt(ctx, { event: {
+      type: "done", ...(stopReason === "max_tokens" && { stopReason }), ...(ctx.usage && { usage: ctx.usage }),
+    } });
   }
-  if (stopReason === "cancelled") return ctx.cancelling ? finishAttempt(ctx, {}) : failAttempt(ctx, "vibe_acp_protocol", "the agent cancelled the turn");
+  if (stopReason === "cancelled") return failAttempt(ctx, "vibe_acp_protocol", "the agent cancelled the turn");
   if (stopReason === "refusal") return failAttempt(ctx, "vibe_acp_refused");
   if (stopReason === "max_turn_requests") return failAttempt(ctx, "vibe_acp_turn_limit");
   failAttempt(ctx, "vibe_acp_protocol", "unknown stop reason");
@@ -292,13 +346,14 @@ function handleVibeFrame(ctx: VibeAttemptCtx, frame: ClassifiedFrame): void {
     }
     return;
   }
-  if (frame.method === VIBE_RETRYING_NOTIFICATION_METHOD && ctx.sessionId && !ctx.cancelling) {
+  if (!ctx.sessionId || ctx.cancelling) return;
+  if (frame.method === VIBE_RETRYING_NOTIFICATION_METHOD && ctx.prompting) {
     const retrying = parseVibeRetryingNotification(frame.params, ctx.sessionId);
     if (!retrying) return;
     debugProviderDiagnostic("vibe-acp", "retrying", { category: retrying.category });
     if (
       retrying.category === "rate_limited"
-      && !ctx.emittedOutput && !ctx.sawPermissionRequest && !ctx.sawToolActivity
+      && !ctx.emittedOutput && !ctx.sawPermissionRequest && !ctx.sawToolActivity && ctx.bridge?.oldestPendingAt() === undefined
       && ctx.params.canEarlyFailoverOnRateLimit()
     ) {
       ctx.allowanceExhausted = true;
@@ -308,25 +363,31 @@ function handleVibeFrame(ctx: VibeAttemptCtx, frame: ClassifiedFrame): void {
     }
     return;
   }
-  if (frame.method === "session/update" && ctx.sessionId && !ctx.cancelling) {
-    if (isVibeToolActivityUpdate(frame.params, ctx.sessionId)) { ctx.sawToolActivity = true; return; }
-    const event = sessionUpdateEvent(frame.params, ctx.sessionId);
-    if (!event) return;
-    if (
-      event.type === "text_delta" || event.type === "thinking_delta"
-      || event.type === "tool_call_start" || event.type === "tool_call_delta" || event.type === "tool_call_end"
-    ) {
-      ctx.emittedOutput = true;
-    }
-    ctx.params.emit(event);
+  if (frame.method !== "session/update") return;
+  const p = frame.params as { sessionId?: unknown; update?: Record<string, unknown> } | undefined;
+  if (p?.sessionId !== ctx.sessionId || !p.update) return;
+  const update = p.update;
+  if (update.sessionUpdate === "config_option_update") {
+    if (ctx.model && !confirmedVibeModel(ctx.model, update.configOptions)) return failAttempt(ctx, "vibe_acp_model_switched");
+    ctx.params.emit({ type: "heartbeat" });
+    return;
   }
+  if (isVibeToolActivityUpdate(frame.params, ctx.sessionId)) { ctx.sawToolActivity = true; return; }
+  if (!ctx.prompting) return;
+  if (update.sessionUpdate === "usage_update") {
+    ctx.usage = mapAcpUsageUpdate(update, ctx.usage) ?? ctx.usage;
+    ctx.params.emit({ type: "heartbeat" });
+    return;
+  }
+  const event = sessionUpdateEvent(frame.params, ctx.sessionId);
+  if (!event) return;
+  ctx.emittedOutput = true;
+  ctx.params.emit(event);
 }
 
 function attachVibeChildListeners(ctx: VibeAttemptCtx): void {
   const { child, params } = ctx;
-  child.stdout?.on("data", (chunk: string | Buffer) => {
-    if (ctx.settled) return;
-    const batch = ctx.decoder.push(chunk);
+  const consume = (batch: ReturnType<NdjsonLineDecoder["push"]>): void => {
     if (batch.overflow === "total") return failAttempt(ctx, "vibe_acp_protocol", "output limit exceeded");
     if (batch.overflow === "line") return failAttempt(ctx, "vibe_acp_protocol", "line limit exceeded");
     for (const [index, frame] of batch.frames.entries()) {
@@ -335,12 +396,15 @@ function attachVibeChildListeners(ctx: VibeAttemptCtx): void {
       if (ctx.settled) return;
     }
     if (batch.invalidLines > 0) return failAttempt(ctx, "vibe_acp_protocol", "non-JSON output");
+  };
+  child.stdout?.on("data", (chunk: string | Buffer) => {
+    if (!ctx.settled) consume(ctx.decoder.push(chunk));
   });
-  child.stderr?.on("data", (chunk: string | Buffer) => {
-    ctx.stderrBytes = Math.min(MAX_STDERR_BYTES, ctx.stderrBytes + chunk.length);
-  });
+  child.stderr?.resume();
   child.on("error", () => failAttempt(ctx, "vibe_acp_unavailable", VIBE_ACP_INSTALL_HINT));
-  child.on("exit", () => {
+  const close = (): void => {
+    if (ctx.settled) return;
+    consume(ctx.decoder.flush());
     if (ctx.settled) return;
     if (ctx.cancelling) return finishAttempt(ctx, {});
     failAttempt(
@@ -348,6 +412,14 @@ function attachVibeChildListeners(ctx: VibeAttemptCtx): void {
       ctx.decoder.hasSeenFrame() ? "vibe_acp_protocol" : "vibe_acp_unavailable",
       ctx.decoder.hasSeenFrame() ? "vibe-acp exited before the turn finished" : VIBE_ACP_INSTALL_HINT,
     );
+  };
+  child.once("close", close);
+  child.once("exit", () => {
+    if (!ctx.settled) {
+      ctx.exited = true;
+      clearTimeout(ctx.deadline);
+      ctx.timers.push(setTimeout(close, EXIT_DRAIN_MS));
+    }
   });
   params.incoming.abortSignal?.addEventListener("abort", ctx.onAbort, { once: true });
 }
@@ -365,7 +437,10 @@ export async function driveVibeTurnAttempt(params: VibeAttemptParams): Promise<V
 
   let childEnv: Record<string, string>;
   try {
-    childEnv = vibeAcpEnv(workspace, params.provider, params.hostEnv, { profileDir: launchSpec.profileDir });
+    childEnv = vibeAcpEnv(workspace, params.provider, params.hostEnv, {
+      profileDir: launchSpec.profileDir,
+      clientTools: Boolean(params.parsed.context.tools?.length && params.parsed.options.toolChoice !== "none"),
+    });
   } catch (error) {
     releaseUnused();
     const cleanupConfirmed = await cleanupVibeAttempt(reap, workspace);
@@ -395,9 +470,9 @@ export async function driveVibeTurnAttempt(params: VibeAttemptParams): Promise<V
   const finished = new Promise<void>(resolve => { resolveTurn = resolve; });
   const ctx: VibeAttemptCtx = {
     params, child, outstanding: new Map(),
-    decoder: new NdjsonLineDecoder({ maxLineBytes: MAX_ACP_LINE_BYTES, maxTotalBytes: MAX_ACP_TOTAL_BYTES, allowLeadingBanners: false }),
-    nextId: 1, settled: false, cancelling: false, emittedOutput: false, sawPermissionRequest: false,
-    sawToolActivity: false, allowanceExhausted: false, stderrBytes: 0, permitConsumedOrOwned: false,
+    decoder: new NdjsonLineDecoder({ maxLineBytes: MAX_ACP_LINE_BYTES, maxTotalBytes: MAX_ACP_TOTAL_BYTES, allowLeadingBanners: true }),
+    nextId: 1, prompting: false, settled: false, cancelling: false, emittedOutput: false, sawPermissionRequest: false,
+    sawToolActivity: false, allowanceExhausted: false, permitConsumedOrOwned: false,
     timers: [], resolveTurn,
     onAbort: () => {
       if (ctx.settled || ctx.cancelling) return;
@@ -410,11 +485,19 @@ export async function driveVibeTurnAttempt(params: VibeAttemptParams): Promise<V
   attachVibeChildListeners(ctx);
   if (incoming.abortSignal?.aborted) ctx.onAbort();
   else {
-    ctx.timers.push(setTimeout(() => failAttempt(ctx, "vibe_acp_timeout"), params.turnTimeoutMs));
+    ctx.deadline = setTimeout(() => failAttempt(ctx, "vibe_acp_timeout"), params.turnTimeoutMs);
     sendVibeRequest(ctx, "initialize", id => initializeFrame(id, params.clientVersion));
   }
 
+  const heartbeat = setInterval(() => {
+    if (!ctx.settled && !ctx.cancelling) params.emit({ type: "heartbeat" });
+  }, 15_000);
+  heartbeat.unref?.();
   await finished;
+  clearInterval(heartbeat);
+  clearTimeout(ctx.deadline);
+  if (ctx.bridge?.oldestPendingAt() !== undefined) ctx.sawToolActivity = true;
+  ctx.bridge?.close();
   permitConsumedOrOwned = ctx.permitConsumedOrOwned;
   releaseUnused();
   for (const timer of ctx.timers) clearTimeout(timer);

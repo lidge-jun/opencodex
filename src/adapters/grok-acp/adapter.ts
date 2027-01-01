@@ -3,6 +3,10 @@
  * process-tree reaping + synchronous exit-time process registry, supervised parked/live session
  * reuse via `createAcpSessionPool`, and capture-only client-tool hook surface (`AcpCaptureHooks`).
  */
+import { mkdtemp } from "node:fs/promises";
+import { join } from "node:path";
+import { resolveAcpPromptBudgetBytes } from "../acp-core/budget";
+import { stageCursorClientTools, type StagedCursorTools } from "../cursor-acp/client-tools";
 import { getConfigDir } from "../../config/paths";
 import type { AdapterEvent, OcxParsedRequest, OcxProviderConfig } from "../../types";
 import type { IncomingMeta, ProviderAdapter } from "../base";
@@ -52,6 +56,7 @@ const REAP_TIMEOUT_MS = 5_000;
 
 const defaultSessionPool = createAcpSessionPool({
   shutdownKey: "grok-acp-sessions",
+  includeToolCallsAnchor: true,
   onShutdownIncomplete: () => grokProcessRegistry.killAll(),
 });
 
@@ -132,7 +137,9 @@ async function releaseAbortedResume(
   resumed: AcpResumeCandidate | undefined,
   workspace?: AcpTurnWorkspace,
 ): Promise<void> {
-  if (resumed?.live) await resumed.live.release().catch(() => { /* best-effort live release */ });
+  if (resumed?.live) {
+    try { await resumed.live.release(); } catch { return; }
+  }
   const ws = workspace ?? resumed?.workspace;
   if (ws) await ws.remove().catch(() => { /* best-effort workspace removal */ });
 }
@@ -144,7 +151,7 @@ async function prepareGrokExecution(
   emit: (event: AdapterEvent) => void,
   profile: GrokProfileLaunchSpec,
   resumed: AcpResumeCandidate | undefined,
-): Promise<{ workspace: AcpTurnWorkspace; childEnv: Record<string, string> } | undefined> {
+): Promise<{ workspace: AcpTurnWorkspace; childEnv: Record<string, string>; tools: StagedCursorTools } | undefined> {
   let workspace: AcpTurnWorkspace;
   if (resumed) {
     workspace = resumed.workspace;
@@ -165,7 +172,19 @@ async function prepareGrokExecution(
     return undefined;
   }
   if (incoming.abortSignal?.aborted) { await releaseAbortedResume(resumed, workspace); return undefined; }
-  return { workspace, childEnv };
+  let tools: StagedCursorTools;
+  try {
+    const writeCatalog = !resumed?.live;
+    const tmp = writeCatalog && resumed && parsed.context.tools?.length && parsed.options.toolChoice !== "none"
+      ? await mkdtemp(join(workspace.tmp, "turn-")) : workspace.tmp;
+    tools = await stageCursorClientTools(parsed, tmp, { writeCatalog, providerLabel: GROK_ACP_DISPLAY_NAME });
+  } catch {
+    await releaseAbortedResume(resumed, workspace);
+    emit(grokErrorEvent("grok_acp_tool_catalog", "The client tool catalog could not be prepared for Grok Build (ACP)."));
+    return undefined;
+  }
+  if (incoming.abortSignal?.aborted) { await releaseAbortedResume(resumed, workspace); return undefined; }
+  return { workspace, childEnv, tools };
 }
 
 async function runGrokTurn(
@@ -234,6 +253,7 @@ async function runGrokTurn(
     executableIdentity: executable.identity, resumed, allowUnprovenModel: rt.deps.allowUnprovenModel ?? false,
     clientVersion: rt.deps.clientVersion ?? "2.100.0", turnTimeoutMs: rt.turnTimeoutMs,
     liveTtlMs: rt.deps.liveTtlMs, resumeTtlMs: rt.deps.resumeTtlMs,
+    tools: prepared.tools, budgetBytes: resolveAcpPromptBudgetBytes(rt.provider, requestedModel),
     pool: rt.pool, captureHooks: rt.deps.captureHooks, reap: rt.reap,
   });
 }

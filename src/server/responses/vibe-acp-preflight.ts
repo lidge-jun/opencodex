@@ -1,4 +1,5 @@
 import { codexAppServerTurnPolicyRefusal } from "../../adapters/codex-app-server/policy";
+import { getCodexAppServerProfile, getSelectedCodexAppServerProfile, type CodexAppServerProfile } from "../../adapters/codex-app-server/profiles";
 import { vibeAcpPolicyRefusal } from "../../adapters/vibe-acp/policy";
 import { disabledProviderRefusal, FEATURE_DISABLED_CODE, type DisabledProviderRefusal } from "../../features/provider-kill-switch";
 import { markProxyError, rememberProxyErrorMessage } from "../../lib/client-error-body";
@@ -39,8 +40,18 @@ export function codexAppServerPreflightResponse(input: PreflightInput): Response
     || input.policyRoute === true
     || input.internalDecisionCall === true;
   if (!automated) return undefined;
+  let profile: CodexAppServerProfile | undefined;
+  if (!input.comboAttempt) {
+    try {
+      const selected = getSelectedCodexAppServerProfile();
+      if (selected) profile = getCodexAppServerProfile(selected);
+    } catch {
+      profile = undefined;
+    }
+  }
   const refusal = codexAppServerTurnPolicyRefusal({
-    authKind: "siwc",
+    authKind: profile?.authKind ?? "unknown",
+    profileName: profile?.name,
     selectionMode: "pool_failover",
     triggeredBy: "error_failover",
     allowOpenAiCodexPoolFallback: input.comboAttempt === true,

@@ -1,17 +1,17 @@
+import { MAX_ACP_PROMPT_BYTES } from "../../src/adapters/acp-core/prompt";
 /** Pure ACP framing, option matching, the Gemini proof and process/workspace lifetime (plan 080). */
 import { afterEach, describe, expect, test } from "bun:test";
 import { EventEmitter } from "node:events";
 import { mkdtempSync, mkdirSync, realpathSync, statSync, writeFileSync, chmodSync, renameSync, symlinkSync, utimesSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { posix, join } from "node:path";
-import { ACP_TRUNCATION_NOTICE, acpPromptBlocks, acpTerminal, buildAcpPrompt, classifyFrame, MAX_ACP_PROMPT_BYTES, permissionCancelledFrame } from "../../src/adapters/agy-acp/acp";
+import { ACP_TRUNCATION_NOTICE, acpPromptBlocks, acpTerminal, buildAcpPrompt, classifyFrame, permissionCancelledFrame } from "../../src/adapters/agy-acp/acp";
 import { matchValue, parseConfigOptions, proveModel } from "../../src/adapters/agy-acp/options";
 import { AcpTurnOutput } from "../../src/adapters/agy-acp/output-redaction";
 import { agyInstallCandidates, clearAgyVersionCacheForTests, isAgyExecutable, parseAgyVersion, probeAgyVersion, resolveAgyBinary, versionAtLeast } from "../../src/adapters/agy-acp/binary";
 import { createTurnWorkspace, reapProcessTree, type AgyAcpChild } from "../../src/adapters/agy-acp/process";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import type { OcxParsedRequest } from "../../src/types";
-
 /** Windows makes no symbolic link to a file without a special right. */
 const canSymlink = (() => {
   const probe = mkdtempSync(join(tmpdir(), "ocx-agy-symlink-probe-"));
@@ -74,7 +74,7 @@ describe("frames", () => {
         systemPrompt: ["系统指令 ".repeat(400)],
         messages: [
           { role: "user", content: "最早的问题 " + "甲".repeat(30_000) },
-          { role: "assistant", content: [{ type: "text", text: "中间分析 😀" + "乙".repeat(35_000) + "😀" }] },
+          { role: "assistant", content: [{ type: "text", text: "中间分析 😀" + "乙".repeat(65_000) + "😀" }] },
           { role: "user", content: "上一轮请求" },
           { role: "assistant", content: [{ type: "text", text: "上一轮方案" }] },
           { role: "developer", content: "<model_switch>switched to antigravity-acp/gemini-4-neon</model_switch>" },
@@ -124,7 +124,7 @@ describe("frames", () => {
     const clippedTogether = {
       context: {
         messages: [
-          { role: "user", content: "U1_" + "x".repeat(88_900) },
+          { role: "user", content: "U1_" + "x".repeat(MAX_ACP_PROMPT_BYTES / 2 - 1100) },
           {
             role: "assistant",
             content: [
@@ -134,7 +134,7 @@ describe("frames", () => {
           },
           { role: "toolResult", toolCallId: "a", content: "HEAD_A\n" + "a".repeat(10_000) + "\nTAIL_A" },
           { role: "toolResult", toolCallId: "b", content: "HEAD_B\n" + "b".repeat(1_700) + "\nTAIL_B" },
-          { role: "user", content: "U2_" + "y".repeat(88_900) },
+          { role: "user", content: "U2_" + "y".repeat(MAX_ACP_PROMPT_BYTES / 2 - 1100) },
         ],
       },
     } as unknown as OcxParsedRequest;
@@ -151,7 +151,7 @@ describe("frames", () => {
     const omittedTogether = {
       context: {
         messages: [
-          { role: "user", content: "U1_" + "x".repeat(89_750) },
+          { role: "user", content: "U1_" + "x".repeat(MAX_ACP_PROMPT_BYTES / 2 - 250) },
           {
             role: "assistant",
             content: [
@@ -161,7 +161,7 @@ describe("frames", () => {
           },
           { role: "toolResult", toolCallId: "a", content: "a".repeat(10_000) },
           { role: "toolResult", toolCallId: "b", content: "b".repeat(200) },
-          { role: "user", content: "U2_" + "y".repeat(89_750) },
+          { role: "user", content: "U2_" + "y".repeat(MAX_ACP_PROMPT_BYTES / 2 - 250) },
         ],
       },
     } as unknown as OcxParsedRequest;
@@ -195,7 +195,6 @@ describe("frames", () => {
     expect(priorityOutput).toContain("[result id=a]\nRES_HEAD");
     expect(priorityOutput).toContain("RES_TAIL");
 
-    // Oversized fallback prefix (> 175,904 bytes) must never push prefix + body past MAX_ACP_PROMPT_BYTES.
     const hugePrefix = "p".repeat(MAX_ACP_PROMPT_BYTES - 500);
     const smallPrompt = { context: { messages: [{ role: "user", content: "x".repeat(5_000) }] } } as unknown as OcxParsedRequest;
     const tightBlocks = acpPromptBlocks(smallPrompt, false, hugePrefix);
@@ -227,7 +226,7 @@ describe("frames", () => {
     const output = buildAcpPrompt(hugeArgsCall, false);
     expect(Buffer.byteLength(output, "utf8")).toBeLessThanOrEqual(MAX_ACP_PROMPT_BYTES);
     expect(output).toContain("PROSE_HEAD_");
-    expect(output).toContain("[call exec id=a]\n");
+    expect(output).toContain("[call exec id=a]\n" + JSON.stringify({ payload: "ARG_HEAD_" + "g".repeat(40_000) + "_ARG_TAIL" }));
     expect(output).toContain("[call stat id=b]\n{\"path\":\"README.md\"}");
     expect(output).toContain("[result id=a]\nRES_A_");
     expect(output).toContain("[result id=b]\nRES_B_OK");
@@ -1007,12 +1006,12 @@ describe("ACP model discovery", () => {
     expect(await readAgyCatalog(agy(true), "/tmp")).toEqual({
       ok: true,
       models: [
-        { id: "gemini-4-neon", agyThoughtLevels: { efforts: [], current: undefined } },
-        { id: "claude-sonnet-5-5", agyThoughtLevels: { efforts: [], current: undefined } },
+        { id: "gemini-4-neon", inputModalities: ["text"], agyThoughtLevels: { efforts: [], current: undefined } },
+        { id: "claude-sonnet-5-5", inputModalities: ["text"], agyThoughtLevels: { efforts: [], current: undefined } },
       ],
     });
     expect(await readAgyCatalog(agy(false), "/tmp"))
-      .toEqual({ ok: true, models: [{ id: "claude-sonnet-5-5", agyThoughtLevels: { efforts: [], current: undefined } }] });
+      .toEqual({ ok: true, models: [{ id: "claude-sonnet-5-5", inputModalities: ["text"], agyThoughtLevels: { efforts: [], current: undefined } }] });
 
     const auth = fakeChild(req => JSON.stringify({ jsonrpc: "2.0", id: req.id, error: { code: -32000, message: "SECRET_CHILD_DETAIL" } }));
     const authRes = readAgyCatalog(auth, "/tmp");

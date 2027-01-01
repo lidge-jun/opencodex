@@ -102,6 +102,7 @@ export const CODEX_APP_SERVER_ARGS = [
   "-c", 'model_provider="openai"',
   "-c", 'web_search="disabled"',
   "-c", "features.shell_tool=false",
+  "-c", "features.apply_patch_freeform=false",
   "-c", "features.unified_exec=false",
   "-c", "features.view_image=false",
   "-c", "features.multi_agent=false",

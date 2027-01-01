@@ -1,4 +1,4 @@
-/** Capture-only MCP client-tool bridge for Antigravity CLI (`agy acp`). */
+import type { AcpParkedCall } from "../acp-core/parked-mcp";
 import { requiresToolCall, type AdapterEvent, type OcxParsedRequest } from "../../types";
 import { debugProviderDiagnostic } from "../../lib/debug";
 import { buildCodeBuddyToolBridge, CODEBUDDY_MCP_SERVER_NAME, CODEBUDDY_MCP_TOOL_PREFIX } from "../codebuddy/tool-bridge";
@@ -40,7 +40,19 @@ function fillMissingArrayItems(value: unknown): unknown {
   return copy;
 }
 
-/** Stage client tools into the capture-only MCP server with Gemini schema completion and canonical ordering. */
+function resolvePermission(raw: unknown, names: ReadonlyMap<string, unknown>, lazyNames: ReadonlyMap<string, unknown>) {
+  const call = raw as { name?: unknown; mcpServerName?: unknown; rawInput?: { ServerName?: unknown; ToolName?: unknown } } | undefined;
+  if (typeof call?.name !== "string") return;
+  if (call.mcpServerName !== undefined && call.mcpServerName !== CODEBUDDY_MCP_SERVER_NAME) return;
+  const lazy = call.name === LAZY_MCP_TOOL_NAME;
+  if ((lazy || call.rawInput?.ServerName !== undefined) && call.rawInput?.ServerName !== CODEBUDDY_MCP_SERVER_NAME) return;
+  const name = lazy ? call.rawInput?.ToolName : call.name;
+  if (typeof name !== "string") return;
+  const tool = lazy && lazyNames.has(name) ? name : names.has(name) ? name.slice(`mcp_${CODEBUDDY_MCP_SERVER_NAME}_`.length) : undefined;
+  return tool ? { server: CODEBUDDY_MCP_SERVER_NAME, tool } : undefined;
+}
+
+/** Both transports expose the same ordered catalog and completed Gemini schemas. */
 export async function stageClientTools(parsed: OcxParsedRequest, tmp: string) {
   const { request, declared } = reduceCodeModeCatalog(parsed, {
     providerLabel: "Antigravity CLI (ACP)",
@@ -64,8 +76,8 @@ export async function stageClientTools(parsed: OcxParsedRequest, tmp: string) {
   ]));
 
   const servers: AcpMcpServerSpec[] = [];
+  const tools = orderedTools.map(tool => ({ ...tool, inputSchema: fillMissingArrayItems(tool.inputSchema) as Record<string, unknown> }));
   if (names.size) {
-    const tools = orderedTools.map(tool => ({ ...tool, inputSchema: fillMissingArrayItems(tool.inputSchema) }));
     servers.push(await stageCodeBuddyMcpServer(tools, tmp));
   }
 
@@ -85,18 +97,23 @@ export async function stageClientTools(parsed: OcxParsedRequest, tmp: string) {
       input = envelope.Arguments === undefined ? {} : envelope.Arguments;
     }
     if (!tool || !input || typeof input !== "object" || Array.isArray(input)) return undefined;
-    const args = { ...(input as Record<string, unknown>) };
+    return { id: call.toolCallId, events: toolEvents(tool, input as Record<string, unknown>) };
+  }
+
+  function toolEvents(tool: { wire: string; schema: Record<string, unknown> }, input: Record<string, unknown>, id?: string) {
+    const args = { ...input };
     const props = tool.schema.properties;
     if (!(props && typeof props === "object" && Object.hasOwn(props, "toolSummary"))) delete args.toolSummary;
-    const { events } = buildCapturedToolEvents(tool.wire, args);
-    return { id: call.toolCallId, events };
+    return buildCapturedToolEvents(tool.wire, args, id).events;
+  }
+
+  function parkedEvents(call: AcpParkedCall) {
+    return toolEvents(lazyNames.get(call.name)!, call.arguments, call.callId);
   }
 
   const instruction = names.size ? [
-    'The user is working in the Codex App project. Always use the tools of the "opencodex" MCP server for all local file, directory, and command work on that project; never call built-in file or command tools (such as read_file, write_file, edit_file, or run_command), because your own temporary directory is separate and built-in local tool permissions are denied.',
-    'Call independent client tools together in one step (for example several reads or searches); their results will appear in the conversation history. Continue from actual results; report command output and changes you have verified.',
-    'This is a replay of the same App conversation. Apply the latest user request to the preceding proposal. A clear go-ahead authorizes that proposal within its scope; preserve host approvals and sandbox limits.',
-    'Tool calls and results are execution records. Use the actual outputs and exit codes. When the requested work and checks are complete, return the result and end the turn. Repeat a check only if something changed or the result left a specific question unanswered.',
+    "Use mcp_opencodex_* directly for host work. They run in the client's runtime, including its browser and filesystem. Built-ins such as read_file and run_command use an empty sandbox and are disabled.",
+    "Call independent client tools together in one step. Respect host approvals and report only verified results.",
     ...(declared !== undefined ? [
       `The client declared ${declared} tools, more than this bridge can list. Only its code-mode exec tool${bridge.tools.length > 1 ? " and wait" : ""} is listed here: call every other helper inside exec as tools.<name>(...) and discover the available helpers from ALL_TOOLS.`,
     ] : []),
@@ -104,5 +121,5 @@ export async function stageClientTools(parsed: OcxParsedRequest, tmp: string) {
     JSON.stringify(Array.from(names, ([alias, tool]) => [tool.wire, alias])),
   ].join("\n") : "";
 
-  return { servers, instruction, required: bridge.requireToolCall, capture };
+  return { servers, instruction, required: bridge.requireToolCall, capture, parkedEvents, permissionIdentity: (raw: unknown) => resolvePermission(raw, names, lazyNames), http: { serverName: CODEBUDDY_MCP_SERVER_NAME, tools } };
 }

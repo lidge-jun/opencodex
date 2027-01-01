@@ -1,8 +1,9 @@
+import { MAX_ACP_PROMPT_BYTES } from "../../src/adapters/acp-core/prompt";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ACP_TRUNCATION_NOTICE, acpPromptBlocks, buildAcpPrompt, MAX_ACP_PROMPT_BYTES, type AcpPromptStats } from "../../src/adapters/agy-acp/acp";
+import { ACP_TRUNCATION_NOTICE, acpPromptBlocks, buildAcpPrompt, type AcpPromptStats } from "../../src/adapters/agy-acp/acp";
 import { clearKeptSessionsForTests, createAgyAcpAdapter } from "../../src/adapters/agy-acp/adapter";
 import { stageClientTools } from "../../src/adapters/agy-acp/client-tools";
 import {
@@ -15,7 +16,6 @@ import { runWithRequestPeer } from "../../src/lib/request-peer-scope";
 import type { AdapterEvent, OcxParsedRequest, OcxTool } from "../../src/types";
 import { FakeChild, methods, parsed, provider, run, script, terminal, type Frame } from "../fixtures/agy-acp/harness";
 import { useAgyDefaultHome } from "../helpers/agy-default-home";
-
 useAgyDefaultHome();
 
 afterEach(() => clearKeptSessionsForTests());
@@ -281,7 +281,7 @@ describe("Prompt-cache stability and Issue #9344 long-conversation verification"
   test("Issue #9344: long tool-heavy conversation preserves follow-up turn under replay clipping and sends delta on live reuse", () => {
     const filler = Array.from({ length: 15 }, (_, i) => [
       { role: "assistant" as const, content: [{ type: "toolCall" as const, id: `c${i}`, name: "shell_command", arguments: { i } }] },
-      { role: "toolResult" as const, toolCallId: `c${i}`, toolName: "shell_command", isError: false, content: `TOOL_OUT_${i}_` + "x".repeat(16_000) },
+      { role: "toolResult" as const, toolCallId: `c${i}`, toolName: "shell_command", isError: false, content: `TOOL_OUT_${i}_` + "x".repeat(20_000) },
     ]).flat();
     const longRequest = {
       context: {
