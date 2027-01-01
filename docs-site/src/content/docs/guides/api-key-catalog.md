@@ -9,7 +9,7 @@ stay on that page.
 
 For subscription account rotation, see [`reset-near-weighted`](/reference/configuration/providers/#reset-near-weighted) for the Codex and Anthropic OAuth pools. API-key pools use their own [key selection settings](/reference/configuration/providers/).
 
-opencodex ships 132 built-in presets: 107 key-based, 19 OAuth, five local, and one default
+opencodex ships 133 built-in presets: 108 key-based, 19 OAuth, five local, and one default
 ChatGPT-forward preset. The dashboard's **Add provider** picker opens a key provider's dashboard,
 validates the key where the provider can check one, and stores it. Notable entries:
 
@@ -148,6 +148,7 @@ region-pinned EU routes, is at [opper.ai/models](https://opper.ai/models). Opper
 | OpenLux | `https://api.openlux.ai/v1` |
 | NotHoly | `https://api.notholy.com/v1` |
 | AIGROW | `https://aigrow.gg/v1` |
+| Ainestra Cloud | `https://api.ainestracloud.com/v1` |
 | OpenGateway | `https://apis.opengateway.ai/v1` |
 | GitLab Duo | `https://cloud.gitlab.com/ai/v1/proxy/openai/v1` |
 | Cloudflare AI Gateway | `https://gateway.ai.cloudflare.com/v1/{account-id}/{gateway}/anthropic` |
@@ -455,6 +456,19 @@ without a JSON `response_format`, and `claude-opus-5.6` and `claude-sonnet-5.6` 
 `temperature`, `top_p` and a forced `tool_choice`, which the service refuses for them. See the
 [AIGROW guide](https://aigrow.gg/ai-api/guide); its [terms](https://aigrow.gg/terms) and
 [privacy policy](https://aigrow.gg/privacy) apply to requests sent to this service.
+
+**Ainestra Cloud** is a pay-as-you-go multi-model AI API gateway at
+`https://api.ainestracloud.com/v1`. Create an API key at [ainestracloud.com](https://ainestracloud.com),
+then select **Ainestra Cloud** in `ocx init` or the dashboard's **Add provider** picker, or run
+`ocx provider add ainestra`, passing the key directly or as `${AINESTRA_API_KEY}`. The preset
+routes every client through Chat Completions (`deepseek-v4-pro` is the default, alongside
+`gpt-6.3-astra`, `gpt-6-sol`, `gpt-5.6-sol`, `glm-5.2` and `kimi-k3`). Live discovery reads
+`GET /v1/models`, which requires a valid Bearer key (returning `401` on invalid keys), lists the
+chat models enabled on your single-group or multi-group key (including `<route_slug>/<model>`
+prefixes), and filters out non-chat image, video, music, 3D, embedding and speech rows. See the
+[Ainestra Cloud docs](https://docs.ainestracloud.com/en/getting-started/overview/); its
+[terms](https://ainestracloud.com/terms/) and [privacy policy](https://ainestracloud.com/privacy/)
+apply to requests sent to this service.
 
 The provider editor also accepts an optional `inputModalities` fallback: a nonempty array containing
 `text`, `image`, `audio`, or `video`. Exact per-model declarations take precedence. Invalid values

@@ -1,10 +1,18 @@
-import { expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { adapterDefinitions } from "../../src/adapters/registry";
-import { deriveProviderPresets, providerConfigSeed } from "../../src/providers/derive";
+import { gatherRoutedModels } from "../../src/codex/catalog";
+import { clearModelCache } from "../../src/codex/model-cache";
+import { buildModelsRequest } from "../../src/oauth";
+import { KEY_LOGIN_PROVIDERS, validateApiKey } from "../../src/oauth/key-providers";
+import { deriveInitProviders, deriveProviderPresets, providerConfigSeed } from "../../src/providers/derive";
 import { isCanonicalOpenRouterTarget } from "../../src/providers/openrouter-routing-contract";
 import * as registry from "../../src/providers/registry";
 import { REGISTRY_FIELD_MODEL_ID_ROLES } from "../../src/providers/registry/model-ids";
+import { routeModel } from "../../src/router";
+import { resolveWireProtocolOverride } from "../../src/server/adapter-resolve";
+import type { OcxConfig, OcxProviderConfig } from "../../src/types";
+import { withStubbedProviderFetch } from "../helpers/catalog-provider-fetch";
 import { repoPath } from "../helpers/repo-root";
 
 const read = (file: string) => readFileSync(repoPath("data/providers", file), "utf8");
@@ -13,9 +21,9 @@ const digest = (value: unknown) => Bun.SHA256.hash(JSON.stringify(value, (_, v) 
   v === isCanonicalOpenRouterTarget ? "openrouter-canonical" : v), "hex");
 
 test("registry, dashboard and config seeds retain every ordered field and canonical guard", () => {
-  expect(digest(registry.PROVIDER_REGISTRY)).toBe("c7295ed01d573b5f0737c727a889327e46a0fa08aa134e5fcfe57dc5ced8c4ca");
-  expect(digest(deriveProviderPresets())).toBe("85aafac11581a8ad03183576960bb4506f709aa312cee66ec47afdb97041b6ac");
-  expect(digest(registry.PROVIDER_REGISTRY.map(providerConfigSeed))).toBe("6848b019072b74442acaeed0ba2a6cca202ca8e8d8f6b988b7c5cea548d5b277");
+  expect(digest(registry.PROVIDER_REGISTRY)).toBe("5c2d77acb29d2e1b8b00a7ec0377597d174723042da1ee273cb5cb47a24c7d3d");
+  expect(digest(deriveProviderPresets())).toBe("d2538ebd40d605dcb22d3d4d908a84941cc8d83c49bc366638267d9a92d872df");
+  expect(digest(registry.PROVIDER_REGISTRY.map(providerConfigSeed))).toBe("4c31ac0b28320c808d3aeab13d0cbbf1cd6009739714fbdb0c26345b562d83f2");
   expect(registry.getProviderRegistryEntry("openrouter")?.modelServiceTierCapabilityBaseUrlGuard).toBe(isCanonicalOpenRouterTarget);
   expect(deriveProviderPresets().filter(p => p.sponsor).map(p => p.id)).toEqual(["cometapi"]);
 });
@@ -73,4 +81,96 @@ test("internal model-variant fast wires are invalid even on unavailable presets"
   cursor.fastWire.kind = "model-variant";
   cursor.adapter = "future-wire";
   expect(() => loadProviderRegistry(data)).toThrow();
+});
+
+describe("Ainestra Cloud provider", () => {
+  const originalFetch = globalThis.fetch;
+  const baseUrl = "https://api.ainestracloud.com/v1";
+  const dashboardUrl = "https://ainestracloud.com";
+  const models = ["deepseek-v4-pro", "gpt-6.3-astra", "gpt-6-sol", "gpt-5.6-sol", "glm-5.2", "kimi-k3"] as const;
+
+  const entry = () => {
+    const row = registry.PROVIDER_REGISTRY.find(candidate => candidate.id === "ainestra");
+    if (!row) throw new Error("missing Ainestra Cloud preset");
+    return row;
+  };
+  const config = (overrides: Partial<OcxProviderConfig> = {}): OcxConfig => withStubbedProviderFetch({
+    port: 10100,
+    defaultProvider: "ainestra",
+    providers: { ainestra: { ...providerConfigSeed(entry()), apiKey: "test-key", ...overrides } },
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    clearModelCache("ainestra");
+  });
+
+  test("is offered by ocx provider add, ocx init and the dashboard picker without sponsor status or referral params", () => {
+    expect(deriveInitProviders().find(row => row.id === "ainestra")).toMatchObject({
+      label: "Ainestra Cloud", kind: "key", adapter: "openai-chat", baseUrl,
+    });
+    const preset = deriveProviderPresets().find(row => row.id === "ainestra");
+    expect(preset).toMatchObject({ auth: "key", adapter: "openai-chat", baseUrl, dashboardUrl });
+    expect(new URL(preset!.dashboardUrl!).search).toBe("");
+    expect(preset?.sponsor).toBeUndefined();
+    expect(KEY_LOGIN_PROVIDERS.ainestra?.defaultModel).toBe("deepseek-v4-pro");
+  });
+
+  test("seeds the OpenAI-compatible chat models with live discovery on", () => {
+    expect(config().providers.ainestra!).toMatchObject({
+      adapter: "openai-chat", baseUrl, defaultModel: "deepseek-v4-pro", liveModels: true,
+    });
+    expect(entry().models).toEqual([...models]);
+  });
+
+  test.each(models)("%s routes over Chat with its upstream id unchanged across all inbounds", model => {
+    const cfg = config();
+    const route = routeModel(cfg, `ainestra/${model}`);
+    expect(route.modelId).toBe(model);
+    expect(route.provider).toMatchObject({ adapter: "openai-chat", baseUrl });
+    for (const inbound of ["responses", "chat", "anthropic"] as const) {
+      expect(resolveWireProtocolOverride("ainestra", model, cfg.providers.ainestra!, inbound).adapter).toBe("openai-chat");
+    }
+  });
+
+  test("preserves multi-group <route_slug>/<model> identifiers and custom destinations unchanged", () => {
+    const route = routeModel(config(), "ainestra/glm/glm-5.2");
+    expect(route.modelId).toBe("glm/glm-5.2");
+    expect(route.provider).toMatchObject({ adapter: "openai-chat", baseUrl });
+    const custom = config({ baseUrl: "https://relay.example.test/v1" });
+    expect(routeModel(custom, "ainestra/custom-model").provider.baseUrl).toBe("https://relay.example.test/v1");
+  });
+
+  test("lists single-group and multi-group chat models while filtering out non-chat media and embedding rows", async () => {
+    let requests = 0;
+    const ids = [
+      "deepseek-v4-pro", "glm/glm-5.2", "gpt-5.6-sol", "3d/deepseek-v4-pro", "tts/gpt-5.6-sol",
+      "image-25-sr/gpt-image-2.6-sunburst", "video/kling-v3-pro", "music/flowmusic-v1",
+      "3d/tripo-h-v3.1-text-to-3d", "3d/trellis", "audio/gpt-4o-mini-tts", "tts-1", "text-embedding-3-large",
+    ];
+    globalThis.fetch = (async (input, init) => {
+      requests++;
+      expect(String(input)).toBe(`${baseUrl}/models`);
+      expect(new Headers(init?.headers).get("authorization")).toBe("Bearer test-key");
+      expect(init?.body ?? undefined).toBeUndefined();
+      return Response.json({ object: "list", data: ids.map(id => ({ id, object: "model", owned_by: "ainestra" })) });
+    }) as typeof fetch;
+    const routed = (await gatherRoutedModels(config())).filter(row => row.provider === "ainestra");
+    expect(requests).toBe(1);
+    expect(routed.map(row => row.id).sort()).toEqual([
+      "3d/deepseek-v4-pro", "deepseek-v4-pro", "glm/glm-5.2", "gpt-5.6-sol", "tts/gpt-5.6-sol",
+    ]);
+  });
+
+  test("validates a key against the authenticated model list and separates rejection from an outage", async () => {
+    expect(buildModelsRequest(config().providers.ainestra!, "test-key", "ainestra").url).toBe(`${baseUrl}/models`);
+    for (const [status, expected] of [[200, true], [401, false], [503, "unknown"]] as const) {
+      globalThis.fetch = (async (input, init) => {
+        expect(String(input)).toBe(`${baseUrl}/models`);
+        expect(new Headers(init?.headers).get("authorization")).toBe("Bearer test-key");
+        return new Response(status === 200 ? JSON.stringify({ object: "list", data: [] }) : null, { status });
+      }) as typeof fetch;
+      expect(await validateApiKey("ainestra", KEY_LOGIN_PROVIDERS.ainestra!, "test-key")).toBe(expected);
+    }
+  });
 });
