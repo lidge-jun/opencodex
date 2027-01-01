@@ -643,8 +643,19 @@ describe("one catalog read serves the cached chat path", () => {
     for (const principal of ["principal-a", "principal-b"]) {
       await sendTurn({ messages: [{ role: "user", content: "shared", timestamp: 1 }], headers: conversation("one-name"), principal });
     }
+    const acpSignal = new AbortController().signal;
+    for (const key of ["http-owner-a", "http-owner-a", "http-owner-b"]) {
+      const events: AdapterEvent[] = [];
+      await adapter.runTurn!({
+        modelId: "swe-2-high", stream: true, options: { maxOutputTokens: 64 },
+        _acpResumeOwner: { key, signal: acpSignal },
+        context: { messages: [{ role: "user", content: "keyless http", timestamp: 1 }] },
+      }, { headers: new Headers(), translatorBudget: createTranslatorBudget(), abortSignal: AbortSignal.timeout(3_000) },
+      event => { events.push(event); });
+      expect(events.at(-1)?.type).toBe("done");
+    }
 
-    const [affA, affB, pA1, pA2, pB, anon1, anon2, namedA, namedB] = sentCascades();
+    const [affA, affB, pA1, pA2, pB, anon1, anon2, namedA, namedB, acpA1, acpA2, acpB] = sentCascades();
     const [tAffA, tAffB, tPA1, tPA2, tPB] = sentTrajectories();
 
     expect(affA).not.toBe(affB);
@@ -653,7 +664,9 @@ describe("one catalog read serves the cached chat path", () => {
     expect(pB).not.toBe(pA1);
     expect(tPB).not.toBe(tPA1);
     expect(anon1).not.toBe(anon2);
-    expect(new Set([affA, affB, pA1, pB, anon1, anon2, namedA, namedB]).size).toBe(8);
+    expect(acpA2).toBe(acpA1);
+    expect(acpB).not.toBe(acpA1);
+    expect(new Set([affA, affB, pA1, pB, anon1, anon2, namedA, namedB, acpA1, acpB]).size).toBe(10);
     expect(tAffA).not.toBe(tAffB);
   });
 });

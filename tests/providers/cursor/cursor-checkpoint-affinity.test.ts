@@ -162,6 +162,28 @@ describe("Cursor checkpoint reuse with session affinity and principal isolation"
     expect(threadIsoReqs[1]!.conversationId).not.toBe(threadIsoReqs[0]!.conversationId);
     expect(threadIsoReqs[1]!.continuationMode).toBe("full-replay");
     expect(threadIsoReqs[1]!.checkpointBytes).toBeUndefined();
+
+    clearCursorCheckpointsForTests();
+    clearCursorThreadContinuityForTests();
+    const acpOwnerReqs: CursorRunRequest[] = [];
+    const acpCkpt = makeCheckpointBytes("acp-http-owner");
+    const signal = new AbortController().signal;
+    await runAdapterTurn(
+      { modelId: "cursor/gpt-5.6-sol", stream: false, options: {}, _acpResumeOwner: { key: "loopback-sess-a", signal }, context: { messages: [firstMsg] } },
+      new Headers(), acpOwnerReqs, acpCkpt, "ok",
+    );
+    await runAdapterTurn(
+      { modelId: "cursor/gpt-5.6-sol", stream: false, options: {}, _acpResumeOwner: { key: "loopback-sess-a", signal }, context: { messages: followMsgs } },
+      new Headers(), acpOwnerReqs, acpCkpt, "ok",
+    );
+    await runAdapterTurn(
+      { modelId: "cursor/gpt-5.6-sol", stream: false, options: {}, _acpResumeOwner: { key: "loopback-sess-b", signal }, context: { messages: followMsgs } },
+      new Headers(), acpOwnerReqs, acpCkpt, "ok",
+    );
+    expect(acpOwnerReqs[1]!.continuationMode).toBe("checkpoint");
+    expect(acpOwnerReqs[1]!.checkpointBytes).toEqual(acpCkpt);
+    expect(acpOwnerReqs[2]!.continuationMode).toBe("full-replay");
+    expect(acpOwnerReqs[2]!.checkpointBytes).toBeUndefined();
   });
 
   test("keeps same-opening sessions isolated and evicts adopted checkpoints after a failed turn", async () => {

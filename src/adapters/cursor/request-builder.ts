@@ -126,12 +126,15 @@ function cursorConversationIdFromClientThread(threadId: string, identityScope?: 
 export function cursorConversationIdentityScope(parsed: OcxParsedRequest): string {
   const base = normalizeCursorIdentityScope(parsed._cursorIdentityScope);
   const principal = parsed._admissionPrincipalId?.trim() || parsed._reasoningReplayScope?.clientPrincipalId?.trim();
-  if (!principal) return base;
+  const owner = parsed._acpResumeOwner;
+  const acpOwner = !principal && owner && !owner.signal.aborted && owner.key ? `acp:${owner.key}` : undefined;
+  const caller = principal ?? acpOwner;
+  if (!caller) return base;
   return createHash("sha256")
     .update("ocx:cursor:principal-scope:")
     .update(base)
     .update("\0")
-    .update(principal)
+    .update(caller)
     .digest("hex")
     .slice(0, 16);
 }

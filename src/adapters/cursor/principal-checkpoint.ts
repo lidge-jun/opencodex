@@ -8,7 +8,9 @@ function cursorPrincipalOwner(parsed: OcxParsedRequest): string | undefined {
   const session = scope?.clientThreadId.trim() || null;
   const principal = parsed._admissionPrincipalId?.trim() || scope?.clientPrincipalId?.trim();
   if (principal) return JSON.stringify(["principal", principal, session]);
-  return scope?.keylessLoopback === true && session ? JSON.stringify(["loopback", session]) : undefined;
+  if (scope?.keylessLoopback === true && session) return JSON.stringify(["loopback", session]);
+  const owner = parsed._acpResumeOwner;
+  return owner && !owner.signal.aborted && owner.key ? JSON.stringify(["acp-owner", owner.key]) : undefined;
 }
 
 /** Fingerprint of the visible reply, comparable between the emitted stream and the client's replay. */

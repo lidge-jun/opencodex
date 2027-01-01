@@ -23,6 +23,8 @@ function devinOwnerScope(parsed: OcxParsedRequest): string[] | undefined {
   if (principal) return ["principal", principal];
   const scope = parsed._reasoningReplayScope;
   if (scope?.keylessLoopback === true) return ["loopback"];
+  const owner = parsed._acpResumeOwner;
+  if (owner && !owner.signal.aborted && owner.key) return ["acp-owner", owner.key];
   if (scope !== undefined) return undefined;
   return ["direct"];
 }
@@ -44,6 +46,8 @@ function conversationIdentity(parsed: OcxParsedRequest, headers: Headers, verifi
   if (session) return ["standalone", session];
   if (headers.has("x-codex-parent-thread-id")) return undefined;
   if (parsed._clientThreadId) return ["standalone", parsed._clientThreadId];
+  const owner = parsed._acpResumeOwner;
+  if (owner && !owner.signal.aborted && owner.key) return ["acp-owner", owner.key];
   if (!verifiedOwner) return undefined;
   const opening = parsed.context.messages.find(message => message.role === "user");
   return opening ? ["opening", digest([parsed._reasoningReplayScope?.clientThreadId ?? promoted ?? null, opening.content])] : undefined;
@@ -58,7 +62,7 @@ export function claimDevinTrajectory(
 ): DevinTrajectoryClaim {
   const ownerScope = devinOwnerScope(parsed);
   if (!ownerScope) return { cascadeId: allocateCascadeId(), release() {} };
-  const verifiedOwner = ownerScope[0] === "principal" || ownerScope[0] === "loopback";
+  const verifiedOwner = ownerScope[0] !== "direct";
   const identity = conversationIdentity(parsed, headers, verifiedOwner);
   if (!identity) return { cascadeId: allocateCascadeId(), release() {} };
   const unretained = (): DevinTrajectoryClaim =>
