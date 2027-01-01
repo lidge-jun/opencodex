@@ -213,7 +213,10 @@ function finishAgyTurn(
 
   void reaped.finally(() => {
     if (!aborted && !turn.incoming.abortSignal?.aborted && terminal) {
-      if (terminal.type !== "error" || terminal.code !== AGY_ACP_QUOTA_EXHAUSTED_CODE) {
+      if (terminal.type === "error" && terminal.code === AGY_ACP_QUOTA_EXHAUSTED_CODE) {
+        ctx.invalidEnvelope.finish();
+        ctx.quotaBanner.finishAsQuotaExhausted();
+      } else {
         ctx.invalidEnvelope.flush();
         ctx.quotaBanner.flush();
       }

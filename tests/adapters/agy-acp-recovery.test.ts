@@ -150,6 +150,7 @@ describe("Antigravity ACP recovery end-to-end turn handling", () => {
     clearKeptSessionsForTests();
     const result = await run(script((frame, api) => {
       if (frame.method !== "session/prompt") return;
+      api.notify({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "⚠ Applied the first change" } });
       api.batch([{
         jsonrpc: "2.0",
         id: frame.id,
@@ -169,6 +170,9 @@ describe("Antigravity ACP recovery end-to-end turn handling", () => {
       message: expect.stringContaining("2026-12-15T20:30:00Z"),
     }]);
     expect(JSON.stringify(result.events)).not.toContain("SECRET_INTERNAL_DETAIL");
+    expect(result.events.filter(event => event.type === "text_delta")).toEqual([
+      { type: "text_delta", text: "⚠ Applied the first change" },
+    ]);
     expect(isAgySessionRetired("s1")).toBe(false);
   });
 

@@ -282,7 +282,9 @@ export class PoolTurnProtocol {
     if (classified.kind === "rate_limit_429") {
       this.guardError = "rate_limit_429";
       this.resetAtMs = classified.resetAtMs;
-      finish("quota_exhausted", AGY_ACP_QUOTA_EXHAUSTED_CODE, AGY_ACP_QUOTA_EXHAUSTED_MESSAGE);
+      this.stream.invalidEnvelope.finish();
+      this.stream.quotaBanner.finishAsQuotaExhausted();
+      finish("quota_exhausted", AGY_ACP_QUOTA_EXHAUSTED_CODE, AGY_ACP_QUOTA_EXHAUSTED_MESSAGE, true);
       return;
     }
     const codeNum = typeof error.code === "number" && Number.isSafeInteger(error.code) ? error.code : undefined;

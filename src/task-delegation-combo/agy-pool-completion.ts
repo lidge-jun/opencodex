@@ -201,7 +201,8 @@ export async function completePoolTurn(
       ...(outcome.stopReason ? { stopReason: outcome.stopReason } : {}),
       agentReportedOutcome: classifyAgentReportedOutcome(outcome.outputText),
       permissionRefused,
-      partialExecution: status === "partial",
+      partialExecution: status === "partial" || (status !== "completed"
+        && (outcome.outputText.trim().length > 0 || gitDiff.changedFiles.length > 0 || gitDiff.headChanged)),
       independentlyVerified: false,
     },
     agentReported: extractAgentReport(outcome.outputText),

@@ -331,8 +331,10 @@ async function assertCarriesAPartialStdoutFrameFromIdleDrainIntoA() {
   }
 }
 
-async function assertQuotaFailureAfterActivityForbidsRetry(activity: "permission" | "tool" | "text") {
+async function assertQuotaFailureAfterActivityForbidsRetry(activity: "permission" | "tool" | "text" | "buffered text" | "banner") {
   try {
+    const bufferedText = "⚠️ Applied the first change";
+    const banner = "⚠ Individual quota reached";
     const root = createTestRoot("ocx-agy-permission-quota-"); const workspace = join(root, "workspace"); const configDir = join(root, "config");
     mkdirSync(workspace); mkdirSync(configDir);
     const child = new FakeAgyChild(); let buffer = "";
@@ -346,8 +348,8 @@ async function assertQuotaFailureAfterActivityForbidsRetry(activity: "permission
         else if (frame.method === "session/prompt") {
           if (activity === "permission") child.emitFrame({ jsonrpc: "2.0", method: "session/request_permission", id: "permission-1", params: {} });
           else child.emitFrame({ jsonrpc: "2.0", method: "session/update", params: {
-            sessionId: "permission-quota", update: activity === "text"
-              ? { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Applied the first change" } }
+            sessionId: "permission-quota", update: activity !== "tool"
+              ? { sessionUpdate: "agent_message_chunk", content: { type: "text", text: activity === "banner" ? banner : activity === "buffered text" ? bufferedText : "Applied the first change" } }
               : { sessionUpdate: "tool_call", toolCallId: "write", title: "Write file" },
           } });
           child.emitFrame({ jsonrpc: "2.0", id: frame.id, error: { code: -32603, message: "Request failed", data: { status: 429 } } });
@@ -363,7 +365,11 @@ async function assertQuotaFailureAfterActivityForbidsRetry(activity: "permission
       );
       expect(result.status).toBe("quota_exhausted");
       expect(result.observed.toolCallsObserved).toBe(activity === "tool" ? 1 : 0);
-      expect(result.diagnostics).toMatchObject({ retryable: false, doNotRetry: true });
+      expect(result.diagnostics.retryable).toBe(activity === "banner");
+      if (activity !== "banner") expect(result.diagnostics.doNotRetry).toBe(true);
+      if (activity === "buffered text") expect(result.summary).toBe(bufferedText);
+      if (activity === "banner") expect(result.summary).not.toContain(banner);
+      expect(result.completion.partialExecution).toBe(activity === "text" || activity === "buffered text");
       expect(guards.checkAdmission().allowed).toBe(false);
     } finally { await pool.closeAll(); }
   } finally {
@@ -434,6 +440,6 @@ export async function assertAcpModelChanges() {
   await assertAcceptsTheModelACPSelectedWhenAFollowUpSupplies();
   await assertInheritsTheLatestModeAfterWorkspaceValidationAndSendsOnly();
   await assertCarriesAPartialStdoutFrameFromIdleDrainIntoA();
-  for (const activity of ["permission", "tool", "text"] as const) await assertQuotaFailureAfterActivityForbidsRetry(activity);
+  for (const activity of ["permission", "tool", "text", "buffered text", "banner"] as const) await assertQuotaFailureAfterActivityForbidsRetry(activity);
   await assertFailsClosedWhenTheConfiguredDefaultModeIsNotOffered();
 }
