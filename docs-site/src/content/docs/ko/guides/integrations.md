@@ -16,7 +16,8 @@ Windows에서 절대 경로가 필요한 오버라이드는 드라이브 문자(
 | OpenClaw | `~/.openclaw/openclaw.json` | JSON5 | 실행 중인 게이트웨이에 즉시 | `OPENCODEX_OPENCLAW_API_KEY` |
 | Kimi Code | `~/.kimi-code/config.toml` | TOML | 재시작 또는 `/reload` 시 | 루프백 자리표시자 |
 | gjc | `~/.gjc/agent/models.yml` | YAML | 새 세션 또는 `/model` 열 때 | 비밀 정보가 아닌 루프백 자리표시자 |
-| DeepSeek Harness (DSH) | `$DSH_HOME/profiles/desktop/cordis.patch.yml` (기본값 `~/.dsh/profiles/desktop/cordis.patch.yml`); DSH Desktop이 이 profile을 만들기 전에는 `$DSH_HOME/settings.yaml` | YAML | 즉시 다시 읽음 | 비밀 정보가 아닌 루프백 bearer 자리표시자 |
+| DeepSeek Harness Desktop (`dsh`) | `$DSH_HOME/profiles/desktop/cordis.patch.yml` (기본값 `~/.dsh/profiles/desktop/cordis.patch.yml`) | YAML | 즉시 다시 읽음 | 비밀 정보가 아닌 루프백 bearer 자리표시자 |
+| DeepSeek Harness TUI (`dsh-tui`) | `$DSH_HOME/profiles/dsh-tui/cordis.patch.yml` (기본값 `~/.dsh/profiles/dsh-tui/cordis.patch.yml`) | YAML | 즉시 다시 읽음 | 비밀 정보가 아닌 루프백 bearer 자리표시자 |
 | MiniMax Code | `~/.minimax/config.yaml` | YAML | 새 세션 또는 모델 선택기 열 때 | 루프백 자리표시자 |
 | Prime Agent | `~/.prime/agent/models.json` | JSON | 새 세션에서 | 루프백 자리표시자 |
 | ZCode | `~/.zcode/v2/provider_config.json` (schemaVersion 1); 레거시 대체 경로: `~/.zcode/v2/config.json` | JSON | 재시작 시 | 루프백 자리표시자 |
@@ -43,9 +44,21 @@ modelProfile:
 
 지원되는 추론 강도 단계가 있는 GJC 모델은 `reasoning: true`, `thinking.levels`, `compat.supportsReasoningEffort`를 내보내 GJC에서 강도를 선택할 수 있게 합니다. 네이티브 Codex 모델은 카탈로그에 단계가 없어도 표준 단계를 내보냅니다. 알려진 단계가 없는 모델은 이 필드들을 생략합니다. `none`은 강도를 보내지 않고 `ultra`는 전송 시 `max`로 바뀌므로 선택지에서 제외합니다. 모델 옵션을 갱신하려면 연동을 새로 고치세요.
 
-관리형 OpenCode 연동은 `provider.opencodex`(opencode V1)와 `providers.opencodex`(opencode V2) 두 조각을 소유합니다. 두 블록 모두 선언된 모델별 추론 선택지와 기본값을 같은 내용으로 가집니다. 레거시 블록은 모델 options의 기본값과 변형 맵으로, V2 블록은 모델 settings와 네이티브 변형 배열로 표현하며 둘 다 기록하고 동기화합니다. 두 블록은 같은 프로바이더와 모델 ID를 가리키고 opencode V2는 이를 프로바이더 항목 하나로 병합합니다. Apply, Refresh, Disable, Restore는 두 조각 모두에 작용하며 다른 프로바이더, 에이전트, 단축키, MCP 항목은 유지됩니다. 이 모델 정의는 Kilo 내보내기와 `ocx opencode` 런처와 같은 유효 정규 모델 메타데이터에서 만들어집니다. 명시적 사용자 지정 오버라이드는 항상 우선하고 비워 둔 단계는 그대로 유지되며, 단계나 기본값을 지어내지 않습니다. 신뢰할 수 있는 컨텍스트 한도는 출력 한도와 함께 전달됩니다. 출력은 알려진 값(명시적 또는 카탈로그 메타데이터)이 우선하고, 알려지지 않았으면 스키마 필수 32000 폴백(컨텍스트로 상한)이 사용되며, 신뢰할 수 있는 컨텍스트가 없으면 limit 블록 전체가 생략됩니다. 기능, 강도 단계, 기본값, 선택적 입력 한도는 알려진 경우에만 기록됩니다. V2 블록의 네이티브 capabilities 객체에는 알려진 tools 값이 필요해서 도구 지원 여부를 알 수 없으면 일부만 쓰지 않고 객체 전체를 생략하며, 레거시 쪽 모달리티 선언은 그대로 남습니다. 단계를 지어내는 대신 제어만 기록합니다. V2 블록은 항상 명시적인 변형 배열을 가지며 선언이 없으면 비어 있는데, 생략하면 OpenCode가 low/medium/high를 합성하기 때문입니다. 고정된 추론은 알려졌지만 조절 가능한 단계가 없는 모델에는 선택 가능한 강도 대신 비활성 전용 억제가 기록됩니다. 레거시 OpenCode 블록과 Kilo 모두 클라이언트가 그냥 생성했을 각 단계 ID를 전부 비활성화합니다. 어느 쪽도 선택 가능한 강도를 추가하지 않습니다. 선택 가능한 변형(모델 자신의 단계가 `none`을 선언한 경우의 `none` 포함)은 알려진 경우에 기록되는 기본 추론 강도를 덮어쓸 수 있습니다. 클라이언트가 무엇을 선택하든 프록시의 업스트림 고정 정책은 계속 실제 요청에 적용됩니다.
+관리형 OpenCode 연동은 `provider.opencodex`(opencode V1)와 `providers.opencodex`(opencode V2) 두 조각을 소유합니다. 두 블록 모두 선언된 모델별 추론 선택지와 기본값을 같은 내용으로 가집니다. 레거시 블록은 모델 options의 기본값과 변형 맵으로, V2 블록은 모델 settings와 네이티브 변형 배열로 표현하며 둘 다 기록하고 동기화합니다. 두 블록은 같은 프로바이더와 모델 ID를 가리키고 opencode V2는 이를 프로바이더 항목 하나로 병합합니다. Apply, Refresh, Disable, Restore는 두 조각 모두에 작용하며 다른 프로바이더, 에이전트, 단축키, MCP 항목은 유지됩니다. 이 모델 정의는 Kilo 내보내기와 `ocx opencode` 런처와 같은 유효 정규 모델 메타데이터에서 만들어집니다. 명시적 사용자 지정 오버라이드는 항상 우선하고 비워 둔 단계는 그대로 유지되며, 단계나 기본값을 지어내지 않습니다. 신뢰할 수 있는 컨텍스트 한도는 출력 한도와 함께 전달됩니다. 출력은 알려진 값(명시적 또는 카탈로그 메타데이터)이 우선하고, 알려지지 않았으면 스키마 필수 폴백 값 `min(context, max(32000, min(defaultMaxOutputTokens, floor(context / 2))))`이 사용되며, 신뢰할 수 있는 컨텍스트가 없으면 limit 블록 전체가 생략됩니다. 기능, 강도 단계, 기본값, 선택적 입력 한도는 알려진 경우에만 기록됩니다. V2 블록의 네이티브 capabilities 객체에는 알려진 tools 값이 필요해서 도구 지원 여부를 알 수 없으면 일부만 쓰지 않고 객체 전체를 생략하며, 레거시 쪽 모달리티 선언은 그대로 남습니다. 단계를 지어내는 대신 제어만 기록합니다. V2 블록은 항상 명시적인 변형 배열을 가지며 선언이 없으면 비어 있는데, 생략하면 OpenCode가 low/medium/high를 합성하기 때문입니다. 고정된 추론은 알려졌지만 조절 가능한 단계가 없는 모델에는 선택 가능한 강도 대신 비활성 전용 억제가 기록됩니다. 레거시 OpenCode 블록과 Kilo 모두 클라이언트가 그냥 생성했을 각 단계 ID를 전부 비활성화합니다. 어느 쪽도 선택 가능한 강도를 추가하지 않습니다. 선택 가능한 변형(모델 자신의 단계가 `none`을 선언한 경우의 `none` 포함)은 알려진 경우에 기록되는 기본 추론 강도를 덮어쓸 수 있습니다. 클라이언트가 무엇을 선택하든 프록시의 업스트림 고정 정책은 계속 실제 요청에 적용됩니다.
 
-관리형 DSH 지원의 최저 호환 버전은 **DSH 0.1.0-rc.6**입니다. **DSH 0.1.7 이상**은 Desktop 프로필 패치인 `$DSH_HOME/profiles/desktop/cordis.patch.yml`에서 라우트를 읽고 파일 변경을 즉시 반영합니다. Desktop 프로필과 패치가 있으면 OpenCodex는 `[id=llm-pi-ai].config.providers.opencodex` 행만 기록합니다. `$DSH_HOME/profiles/desktop/package.json`은 있지만 `cordis.patch.yml`이 없으면 Apply를 거부합니다. `[]`(DSH가 새 프로필에 기록하는 빈 패치)가 들어 있는 `cordis.patch.yml`을 만든 뒤 연동을 다시 켜세요. Desktop 프로필이 없을 때만 `$DSH_HOME/settings.yaml`의 `llm-pi-ai.providers.opencodex`를 대신 사용합니다. Apply와 Refresh는 해당 부분을 교체하고, Disable은 그 부분만 제거하며, Restore는 기록된 스냅샷을 되돌립니다. 이 작업은 사용자의 기본 모델이나 네이티브 `deepseek-official` 프로바이더를 바꾸지 않습니다. 관리형 DSH 연동은 현재 루프백 전용이며 실제 자격 증명을 기록하지 않습니다.
+**DeepSeek Harness (DSH)**
+
+관리형 연동에는 **DSH 0.1.0-rc.6** 이상이 필요합니다. Desktop은 `dsh`, TUI는 `dsh-tui`를 선택하세요. DSH 0.1.7 이상은 각 프로필의 `cordis.patch.yml`에서 `[id=llm-pi-ai].config.providers.opencodex` 변경 사항을 즉시 반영합니다. 두 프로필을 각각 활성화하고 새로 고칠 수 있습니다.
+
+패치가 없으면 Desktop은 `$DSH_HOME` 아래의 `profiles/desktop/package.json`을 확인합니다. TUI는 이 파일과 `profiles/dsh-tui/package.json`, Desktop 패치를 확인합니다. TUI는 세 파일이 모두 없다고 확인된 경우에만 기존 설정을 사용합니다. 해당 앱을 한 번 실행하세요. 그래도 패치가 없으면 해당 프로필에 내용이 `[]`인 `cordis.patch.yml`을 만드세요.
+
+Desktop 패치와 매니페스트가 없으면 Desktop은 `$DSH_HOME/settings.yaml`의 `llm-pi-ai.providers.opencodex`를 사용할 수 있습니다. Desktop과 TUI 프로필 모두 패치와 매니페스트가 없을 때만 TUI가 `$DSH_HOME/settings.yaml` 파일을 사용합니다. 연동을 끄면 이 파일에 빈 맵 `providers: {}`가 남을 수 있습니다. 공유 블록은 한 번에 하나의 연동만 관리할 수 있습니다. 다른 연동이 같은 블록을 대상으로 삼으면 `conflict`가 표시됩니다.
+
+`settings.yaml`의 블록을 관리하는 동안 패치가 생기면 Apply가 `superseded_store`를 반환합니다. 블록을 소유한 연동에서 Disable을 실행하고 삭제에 성공한 경우에만 프로필을 활성화하세요. `conflict` 또는 `unsafe`가 나오면 중단하고 표시된 파일을 확인하세요. DSH가 이미 블록을 프로필로 가져왔다면 관리를 맡기 전에 해당 항목을 검토하세요.
+
+블록을 직접 삭제하면 대시보드에 연동이 꺼진 것으로 표시돼도 OpenCodex에 소유 기록이 남을 수 있습니다. 중단된 작업부터 마무리하세요. 소유자가 Desktop이면 `ocx client off dsh`를, TUI이면 `ocx client off dsh-tui`를 실행합니다. 명령이 성공한 뒤 다른 연동을 켜세요. 소유 기록을 해제하거나 중단된 작업을 마칠 때는 디렉터리 링크를 포함해 원래 `DSH_HOME` 경로를 사용하세요.
+
+Apply와 Refresh는 관리되는 YAML 블록만 수정합니다. Apply와 Refresh는 기본 모델과 `deepseek-official`을 유지합니다. Restore는 파일 전체를 교체합니다. 파일이 변경된 경우 Restore는 확인을 요청하고 현재 파일을 백업한 후 교체합니다. 이후 변경 사항이 사라질 수 있습니다. 두 연동은 루프백 전용이며 실제 자격 증명을 기록하지 않습니다.
 
 MiniMax Code는 `MINIMAX_DATA_DIR`, 다음으로 `MAVIS_DATA_DIR`를 확인한 뒤 기본값 `~/.minimax`를 사용합니다. 관리형 블록은 `custom_provider.opencodex`만 소유합니다. `defaultModel`, 선택된 MiniMax 자격 증명 출처, MiniMax 로그인은 바꾸지 않습니다. 연결 후 MCode에서 `custom_provider:opencodex/<provider/model>` 항목을 선택하세요. 연동을 새로 고치면 모델별로 신뢰할 수 있는 컨텍스트 창과 추론 강도 선택지도 갱신합니다. 알 수 없는 기능은 생략하고 MCode 세션이 소유한 현재 강도는 유지합니다.
 
@@ -83,7 +96,13 @@ CLI의 `ocx integration client enable|disable --client <id>`는 대시보드 토
 
 Orca의 **사용량 → 컴퓨터**에서 **로컬** 표시가 붙은 컴퓨터를 선택하세요. 활성 워크스페이스가 원격 컴퓨터라면 로컬 프록시가 켜져 있어도 그 원격 컴퓨터의 사용률이 표시될 수 있습니다.
 
+Orca와 OpenCodex는 사용률을 갱신하는 시점이 다릅니다. Orca에서 Codex 사용량을 새로고침한 뒤 같은 기간의 수치를 비교하세요. Orca의 사용률이 20%라면 남은 한도는 80%입니다.
+
+OpenCodex를 업데이트할 때 Orca가 열려 있었다면 작업을 마치고 Orca를 완전히 종료한 뒤 **Orca 실행**을 눌러 새 실행기를 적용하세요.
+
 Windows x64에서 npm이나 소스 코드로 OpenCodex를 실행 중이면 **라우트 → Orca** 또는 개요의 Codex 옆 **Orca** 카드에서 프록시를 켜거나 끌 수 있습니다. 진행 중인 작업을 마치고 Orca를 완전히 종료한 뒤 **Orca 실행**을 누르세요. 설정은 이 버튼으로 다음에 열 때 적용되며 실행 중인 세션은 그대로 유지됩니다.
+
+설정을 확인할 수 없으면 카드나 탭에서 **재시도**를 누르세요. 설정을 바꾸거나 Orca를 실행하지 않고 저장된 값을 다시 읽습니다.
 
 **Orca 실행**을 누르면 OpenCodex가 내장 Bun으로 `<OPENCODEX_HOME>/orca-launcher/`에 전용 실행기를 만듭니다. 기존 실행기를 교체할 때는 여유 공간이 약 350MB 필요합니다. 단독 실행 파일로 배포된 OpenCodex는 Codex 설정을 공유합니다.
 
@@ -149,7 +168,7 @@ Aside는 선택한 프로필 하나에 같은 미리 보기와 확인 흐름을 
 
 ## 실제로 예상해야 할 동작
 
-**형식은 대체로 보존되지 않습니다.** 적용 과정에서 설정을 파싱하고 다시 기록하므로 JSON의 형식이 달라질 수 있습니다. OpenCode, OpenClaw, OMP, DSH, Hermes, Kimi Code, Gemini CLI는 예외입니다. OpenCode, OpenClaw, Gemini CLI에서는 opencodex가 관리하는 항목만 바뀌고 주석과 키 순서는 유지됩니다. YAML 기록기는 관리하는 부분만 수정합니다. OMP와 Hermes는 `providers.opencodex`를, DSH는 Desktop 패치의 `[id=llm-pi-ai].config.providers.opencodex`를 수정합니다. Desktop 프로필이 없을 때만 DSH는 `settings.yaml`의 `llm-pi-ai.providers.opencodex`를 사용합니다. 다른 프로바이더의 주석과 형식은 바이트 단위로 보존합니다. 정확한 원본 범위를 안전하게 찾을 수 없으면 작업을 거부합니다. Kimi Code 기록기는 `config.toml`에서 자신의 `[providers.opencodex]`와 `[models."opencodex/…"]` 테이블만 교체해 주석과 `[[hooks]]` 테이블을 보존하며, 이 테이블이 다른 방식으로 작성되어 있으면 거부합니다. 다른 클라이언트에서 이전 파일 바이트가 필요하면 Restore를 사용하세요. 스냅샷은 원본 그대로의 사본입니다. 단, GitHub Copilot Desktop App은 예외입니다. Undo는 관리 대상 프로바이더와 모델 행만 복원하므로, 데이터베이스 전체를 복구하려면 SQLite 백업을 따로 만들어 두세요.
+**형식은 대체로 보존되지 않습니다.** 적용 과정에서 설정을 파싱하고 다시 기록하므로 JSON의 형식이 달라질 수 있습니다. OpenCode, OpenClaw, OMP, DSH, Hermes, Kimi Code, Gemini CLI는 예외입니다. OpenCode, OpenClaw, Gemini CLI에서는 opencodex가 관리하는 항목만 바뀌고 주석과 키 순서는 유지됩니다. YAML 기록기는 관리하는 부분만 수정합니다. OMP와 Hermes는 `providers.opencodex`를, DSH는 선택한 프로필 패치의 `[id=llm-pi-ai].config.providers.opencodex` 또는 기존 `settings.yaml`의 `llm-pi-ai.providers.opencodex`를 수정합니다. 다른 프로바이더의 주석과 형식은 바이트 단위로 보존합니다. 정확한 원본 범위를 안전하게 찾을 수 없으면 작업을 거부합니다. Kimi Code 기록기는 `config.toml`에서 자신의 `[providers.opencodex]`와 `[models."opencodex/…"]` 테이블만 교체해 주석과 `[[hooks]]` 테이블을 보존하며, 이 테이블이 다른 방식으로 작성되어 있으면 거부합니다. 다른 클라이언트에서 이전 파일 바이트가 필요하면 Restore를 사용하세요. 스냅샷은 원본 그대로의 사본입니다. 단, GitHub Copilot Desktop App은 예외입니다. Undo는 관리 대상 프로바이더와 모델 행만 복원하므로, 데이터베이스 전체를 복구하려면 SQLite 백업을 따로 만들어 두세요.
 
 **값을 충실히 다시 쓸 수 없다면 스위치가 거부합니다.** 왕복 변환은 이 형식에서 실제로 쓰는 값 종류를 지원합니다. 예를 들어 사용 가능한 파서가 정확히 다시 읽을 수 없는 `inf` 또는 `nan`을 사용한 TOML 파일은 변경된 값을 성공으로 간주해 기록하지 않고 적용을 멈추며 이유를 알립니다. 파일 이름이 표시되고 디스크는 바뀌지 않습니다. 파일을 직접 편집하는 것은 계속 가능하며 자동 재작성만 거부합니다.
 
@@ -288,7 +307,7 @@ LazyCodex가 감지되면 omo 탭의 **omo (Codex / LazyCodex)** 섹션에서 `$
 
 `PUT /api/codex-agent-roles/{role}`에서 `model`을 생략하면 역할 파일의 `model` 고정과 omo.jsonc의 `model`을 그대로 둡니다. 따라서 고정이 없는 역할은 모델을 계속 상속하면서 강도만 바뀌거나 지워집니다. 대시보드는 이런 행에 강도만 담은 요청을 보내며, omo.jsonc에 그 역할의 항목이 없으면 LazyCodex가 지원하는 강도를 저장할 때에 한해 `reasoning`만 담은 항목을 만듭니다. 저장은 모델 고정을 지우지 않으므로 `null` 모델은 400 `invalid_model`로 거부됩니다. `model`과 `effort`가 모두 없는 요청은 역할 파일이나 omo.jsonc를 읽기 전에 400 `empty_update`로 거부됩니다. `ocx agent roles set`은 항상 모델을 받습니다.
 
-`~/.omo/omo.jsonc`가 없으면 새로 만들지 않습니다. 주석이 있으면 저장할 때 주석이 사라지므로 파일을 건드리지 않습니다. 이때는 값을 직접 설정하세요. 미러를 건너뛰어도 역할 파일 저장은 취소되지 않습니다. 역할 파일은 저장됐지만 omo.jsonc 쓰기에 실패하면 그 행의 버튼이 **omo.jsonc 다시 시도**로 바뀌고, **추론 강도 상속**으로 해제한 경우(`null`)를 포함해 같은 강도 선택을 다시 보냅니다. 재시도가 성공하기 전까지는 그 역할에서 강도를 바꾸지 않는 다음 **저장**이나 **자동 배정**의 **적용**도 대기 중인 선택을 함께 보냅니다. 강도를 직접 고르면 그 값이 우선합니다.
+`~/.omo/omo.jsonc`가 없으면 새로 만들지 않습니다. 저장할 때는 파일 안에서 그 값만 바꾸므로 주석, 키 순서, 서식은 그대로 남습니다. 형식이 올바르지 않거나, 바꿀 키가 두 번 있거나, 지울 키의 이름과 값 사이에 주석이 있으면 파일을 바꾸지 않고 그 사실을 알립니다. 이때는 해당 항목을 직접 고치세요. 미러를 건너뛰어도 역할 파일 저장은 취소되지 않습니다. 역할 파일은 저장됐지만 omo.jsonc 쓰기에 실패하면 그 행의 버튼이 **omo.jsonc 다시 시도**로 바뀌고, **추론 강도 상속**으로 해제한 경우(`null`)를 포함해 같은 강도 선택을 다시 보냅니다. 재시도가 성공하기 전까지는 그 역할에서 강도를 바꾸지 않는 다음 **저장**이나 **자동 배정**의 **적용**도 대기 중인 선택을 함께 보냅니다. 강도를 직접 고르면 그 값이 우선합니다.
 
 **자동 배정**은 필요한 능력과 추론 강도를 판정한 역할 가운데 선택된 모델의 강도 단계 목록이 비어 있지 않은 모든 역할에 추론 강도를 제안하며, **적용**, **모두 적용** 또는 `ocx agent roles suggest --apply`는 그 역할의 `model_reasoning_effort` 값을 추가하거나 바꿉니다. 강도는 선택된 모델 자체의 단계에서 정하며, 가장 낮은 단계, 기본 단계, 기본보다 한 단계 높은 단계, 가장 높은 단계 중 하나입니다. 단계 목록이 비어 있으면 강도를 제안하지 않고(`proposedEffort: null`), 적용할 때 `effort`를 보내지 않아 기존 강도 고정을 그대로 둡니다. `null` 제안은 고정값을 지우지 않습니다.
 

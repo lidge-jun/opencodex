@@ -12,7 +12,7 @@ import { updateProcessAllowlist } from "./update-process-allowlist";
 
 const files = ["bin/ocx.mjs", "src/update/index.ts", "src/update/job.ts", "src/update/job-update-tray.ts",
   "src/update/job-supervised-restart.ts", "src/update/job-pinned-start.ts", "src/update/job-windows-restart.ts",
-  "src/update/state-snapshot.mjs", "src/update/state-restore.mjs", "src/update/activation-journal.mjs", "src/update/lkg.mjs"];
+  "src/update/state-snapshot.mjs", "src/update/state-restore.mjs", "src/update/state-file-operations.mjs", "src/update/state-config-validation.mjs", "src/update/state-restore-contracts.mjs", "src/update/state-restore-merge.mjs", "src/update/state-restore-validation.mjs", "src/update/activation-journal.mjs", "src/update/lkg.mjs"];
 const compact = (node: ts.Node) => node.getText().replace(/\s+/g, " ");
 
 function isMutationEntryRefusal(node: ts.CallExpression): boolean {
@@ -45,7 +45,7 @@ export function standaloneCoreReviewMatches(file: string, sourceText: string): b
 // These exemptions support the known-pattern lint; they do not establish that
 // all possible JavaScript capability acquisition or effect sites are covered.
 const boundaryModules = new Set(["src/update/mutation-guard.mjs", "src/update/guarded-runtime-ops.ts", "src/update/guarded-tray-ops.ts"]);
-const stateLeaves = new Set(["src/update/state-snapshot.mjs", "src/update/state-restore.mjs"]);
+const stateLeaves = new Set(["src/update/state-snapshot.mjs", "src/update/state-restore.mjs", "src/update/state-file-operations.mjs"]);
 const statePrimitiveNames = new Set(["chmodSync", "closeSync", "existsSync", "fsyncSync", "lstatSync", "mkdirSync", "openSync",
   "readFileSync", "readdirSync", "renameSync", "rmSync", "rmdirSync", "statSync", "unlinkSync", "writeFileSync", "spawnSync"]);
 /** Outside its import, a state primitive may only be the callee of a call, which stateCallAllowed then judges: an alias would escape that review. */
@@ -57,87 +57,74 @@ function stateCallAllowed(node: ts.CallExpression, file: string): boolean {
   if (!stateLeaves.has(file) || !ts.isIdentifier(node.expression)) return false;
   const name = node.expression.text, context = contextOf(node);
   const allowedContexts = {
-    "src/update/state-snapshot.mjs": {
-      chmodSync: new Set(["writeExclusiveDurable", "writeReplaceDurable"]),
-      closeSync: new Set(["syncDirectory", "writeExclusiveDurable", "writeReplaceDurable"]),
-      existsSync: new Set(["createStateSnapshot", "settleRecordedSnapshot"]),
-      fsyncSync: new Set(["syncDirectory", "writeExclusiveDurable", "writeReplaceDurable"]),
-      lstatSync: new Set(["ensureRegular", "safeJoin", "applyWindowsPrivateAcl", "createStateSnapshot"]),
-      mkdirSync: new Set(["createStateSnapshot"]),
-      openSync: new Set(["syncDirectory", "writeExclusiveDurable", "writeReplaceDurable"]),
-      readFileSync: new Set(["readReaderEvidence", "readExisting", "nextSequence", "readSnapshotManifest"]),
-      readdirSync: new Set(["expandPattern", "nextSequence", "pruneSnapshots"]),
-      renameSync: new Set(["writeExclusiveDurable", "writeReplaceDurable"]),
-      rmSync: new Set(["discardSnapshot", "createStateSnapshot"]),
-      rmdirSync: new Set(["pruneSnapshots"]),
+    "src/update/state-file-operations.mjs": {
+      chmodSync: new Set(["writeStateFile"]),
+      closeSync: new Set(["syncDirectory", "writeStateFile"]),
+      fsyncSync: new Set(["syncDirectory", "writeStateFile"]),
+      lstatSync: new Set(["applyWindowsPrivateAcl"]),
+      mkdirSync: new Set(["writeStateFile"]),
+      openSync: new Set(["syncDirectory", "writeStateFile"]),
+      renameSync: new Set(["writeStateFile"]),
       statSync: new Set(["applyWindowsPrivateAcl"]),
-      writeFileSync: new Set(["writeExclusiveDurable", "writeReplaceDurable"]),
+      writeFileSync: new Set(["writeStateFile"]),
       spawnSync: new Set(["applyWindowsPrivateAcl"]),
     },
+    "src/update/state-snapshot.mjs": {
+      existsSync: new Set(["createStateSnapshot", "settleRecordedSnapshot"]),
+      lstatSync: new Set(["ensureRegular", "safeJoin", "createStateSnapshot"]),
+      mkdirSync: new Set(["createStateSnapshot"]),
+      readFileSync: new Set(["readReaderEvidence", "readExisting", "nextSequence", "readSnapshotManifest"]),
+      readdirSync: new Set(["expandPattern", "nextSequence", "pruneSnapshots"]),
+      rmSync: new Set(["discardSnapshot", "createStateSnapshot"]),
+      rmdirSync: new Set(["pruneSnapshots"]),
+    },
     "src/update/state-restore.mjs": {
-      chmodSync: new Set(["writeAtomic"]),
-      closeSync: new Set(["syncDirectory", "writeAtomic"]),
       existsSync: new Set(["preserveLive"]),
-      fsyncSync: new Set(["syncDirectory", "writeAtomic"]),
-      lstatSync: new Set(["safeJoin", "applyWindowsPrivateAcl", "readRegular", "interruptedSnapshot"]),
+      lstatSync: new Set(["safeJoin", "readRegular", "interruptedSnapshot"]),
       readdirSync: new Set(["interruptedSnapshot"]),
-      mkdirSync: new Set(["writeAtomic"]),
-      openSync: new Set(["syncDirectory", "writeAtomic"]),
       readFileSync: new Set(["readRegular", "sourceEntry", "readCurrentManifest"]),
-      renameSync: new Set(["writeAtomic"]),
-      statSync: new Set(["applyWindowsPrivateAcl"]),
       unlinkSync: new Set(["restoreState"]),
-      writeFileSync: new Set(["writeAtomic"]),
-      spawnSync: new Set(["applyWindowsPrivateAcl"]),
     },
   }[file];
   if (!allowedContexts?.[name]?.has(context)) return false;
   const line = node.getSourceFile().getLineAndCharacterOfPosition(node.getStart()).line + 1;
   const allowedLines = {
+    "src/update/state-file-operations.mjs": {
+      chmodSync: [96], closeSync: [17, 99], fsyncSync: [15, 98], lstatSync: [43], mkdirSync: [89], openSync: [15, 93],
+      renameSync: [100], statSync: [80], writeFileSync: [97], spawnSync: [59, 66, 73],
+    },
     "src/update/state-snapshot.mjs": {
-      chmodSync: [96, 108], closeSync: [77, 99, 109], existsSync: [385, 589], fsyncSync: [73, 97, 108],
-      lstatSync: [42, 55, 59, 190, 382], mkdirSync: [386, 414], openSync: [72, 92, 107],
-      readFileSync: [173, 174, 259, 268, 498, 499, 500], readdirSync: [158, 267, 306],
-      renameSync: [101, 110], rmSync: [286, 288, 289, 391, 463], rmdirSync: [316], statSync: [227],
-      writeFileSync: [95, 108], spawnSync: [206, 213, 220],
+      lstatSync: [41, 54, 58, 287], mkdirSync: [291, 319],
+      readFileSync: [130, 131, 164, 173, 403, 404, 405], readdirSync: [115, 172, 211],
+      rmSync: [191, 193, 194, 296, 368], rmdirSync: [221], existsSync: [290, 494],
     },
     "src/update/state-restore.mjs": {
-      chmodSync: [175], closeSync: [103, 178], existsSync: [542], fsyncSync: [101, 177],
-      lstatSync: [81, 85, 123, 189, 1182], readdirSync: [1183, 1198], mkdirSync: [169], openSync: [101, 172], readFileSync: [195],
-      renameSync: [179], statSync: [160], unlinkSync: [1132], writeFileSync: [176],
-      spawnSync: [139, 146, 153],
+      lstatSync: [33, 37, 56, 403], readdirSync: [404, 419], readFileSync: [62],
+      existsSync: [102], unlinkSync: [353],
     },
   }[file]?.[name] ?? [];
   if (!allowedLines.includes(line)) return false;
   const exactCalls: Set<string> | undefined = {
-    "src/update/state-snapshot.mjs": {
+    "src/update/state-file-operations.mjs": {
       chmodSync: new Set(["chmodSync(temp, mode & 0o7777)"]),
-      mkdirSync: new Set(["mkdirSync(attemptDir, { recursive: true, mode: 0o700 })", "mkdirSync(dirname(target), { recursive: true, mode: 0o700 })"]),
       openSync: new Set(["openSync(path, \"r\")", "openSync(temp, \"wx\", mode)"]),
-      rmSync: new Set(["rmSync(join(dir, SNAPSHOT_RECEIPT_FILENAME), { force: true })", "rmSync(join(dir, name), { recursive: true, force: true })", "rmSync(dir, { recursive: true, force: true })",
-        "rmSync(attemptDir, { recursive: true, force: true })",
-        "rmSync(join(attemptDir, \"files\"), { recursive: true, force: true })"]),
-      rmdirSync: new Set(["rmdirSync(dir)"]),
+      mkdirSync: new Set(["mkdirSync(dirname(path), { recursive: true, mode: 0o700 })"]),
       renameSync: new Set(["renameSync(temp, path)"]),
+      writeFileSync: new Set(["writeFileSync(fd, bytes)"]),
       spawnSync: new Set([
         "spawnSync(executable(name), args, { encoding: \"utf8\", timeout: remaining, windowsHide: true, stdio: [\"ignore\", \"pipe\", \"pipe\"] })",
         "spawnSync(executable(\"icacls.exe\"), [targetPath, \"/findsid\", `*${sid}`], { encoding: \"utf8\", timeout: remaining, windowsHide: true, stdio: [\"ignore\", \"pipe\", \"pipe\"] })",
         "spawnSync(executable(\"icacls.exe\"), [targetPath, \"/remove:g\", `*${sid}`], { encoding: \"utf8\", timeout: remaining, windowsHide: true, stdio: [\"ignore\", \"pipe\", \"pipe\"] })",
       ]),
-      writeFileSync: new Set(["writeFileSync(fd, bytes)"]),
+    },
+    "src/update/state-snapshot.mjs": {
+      mkdirSync: new Set(["mkdirSync(attemptDir, { recursive: true, mode: 0o700 })", "mkdirSync(dirname(target), { recursive: true, mode: 0o700 })"]),
+      rmSync: new Set(["rmSync(join(dir, SNAPSHOT_RECEIPT_FILENAME), { force: true })", "rmSync(join(dir, name), { recursive: true, force: true })", "rmSync(dir, { recursive: true, force: true })",
+        "rmSync(attemptDir, { recursive: true, force: true })", "rmSync(join(attemptDir, \"files\"), { recursive: true, force: true })"]),
+      rmdirSync: new Set(["rmdirSync(dir)"]),
     },
     "src/update/state-restore.mjs": {
-      chmodSync: new Set(["chmodSync(temp, mode & 0o7777)"]),
-      mkdirSync: new Set(["mkdirSync(dirname(path), { recursive: true, mode: 0o700 })"]),
-      openSync: new Set(["openSync(path, \"r\")", "openSync(temp, \"wx\", mode)"]),
-      renameSync: new Set(["renameSync(temp, path)"]),
       unlinkSync: new Set(["unlinkSync(targetPath)"]),
-      writeFileSync: new Set(["writeFileSync(fd, bytes)"]),
-      spawnSync: new Set([
-        "spawnSync(executable(name), args, { encoding: \"utf8\", timeout: remaining, windowsHide: true, stdio: [\"ignore\", \"pipe\", \"pipe\"] })",
-        "spawnSync(executable(\"icacls.exe\"), [targetPath, \"/findsid\", `*${sid}`], { encoding: \"utf8\", timeout: remaining, windowsHide: true, stdio: [\"ignore\", \"pipe\", \"pipe\"] })",
-        "spawnSync(executable(\"icacls.exe\"), [targetPath, \"/remove:g\", `*${sid}`], { encoding: \"utf8\", timeout: remaining, windowsHide: true, stdio: [\"ignore\", \"pipe\", \"pipe\"] })",
-      ]),
     },
   }[file]?.[name];
   if (exactCalls && !exactCalls.has(compact(node))) return false;

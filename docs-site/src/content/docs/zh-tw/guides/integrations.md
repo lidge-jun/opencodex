@@ -16,7 +16,8 @@ description: 從儀表板把 opencodex 連接到 OpenCode、Pi、OMP、Hermes、
 | OpenClaw | `~/.openclaw/openclaw.json` | JSON5 | 立即，在執行中的 gateway 上 | `OPENCODEX_OPENCLAW_API_KEY` |
 | Kimi Code | `~/.kimi-code/config.toml` | TOML | 重新啟動時，或 `/reload` | loopback 佔位符 |
 | gjc | `~/.gjc/agent/models.yml` | YAML | 新 sessions，或當你開啟 `/model` 時 | non-secret loopback placeholder |
-| DeepSeek Harness (DSH) | `$DSH_HOME/profiles/desktop/cordis.patch.yml`（預設 `~/.dsh/profiles/desktop/cordis.patch.yml`）；DSH Desktop 建立該 profile 之前為 `$DSH_HOME/settings.yaml` | YAML | 熱重載 | 非秘密的 loopback bearer 佔位符 |
+| DeepSeek Harness Desktop (`dsh`) | `$DSH_HOME/profiles/desktop/cordis.patch.yml`（預設 `~/.dsh/profiles/desktop/cordis.patch.yml`） | YAML | 熱重載 | 非秘密的 loopback bearer 佔位符 |
+| DeepSeek Harness TUI (`dsh-tui`) | `$DSH_HOME/profiles/dsh-tui/cordis.patch.yml`（預設 `~/.dsh/profiles/dsh-tui/cordis.patch.yml`） | YAML | 熱重載 | 非秘密的 loopback bearer 佔位符 |
 | MiniMax Code | `~/.minimax/config.yaml` | YAML | 新 sessions，或開啟模型選擇器後 | loopback 佔位符 |
 | Prime Agent | `~/.prime/agent/models.json` | JSON | 新 sessions | loopback 佔位符 |
 | ZCode | `~/.zcode/v2/provider_config.json` (schemaVersion 1)；舊版備援路徑：`~/.zcode/v2/config.json` | JSON | 重新啟動時 | loopback 佔位符 |
@@ -31,13 +32,19 @@ description: 從儀表板把 opencodex 連接到 OpenCode、Pi、OMP、Hermes、
 
 具有受支援推理強度階梯的 GJC 模型會匯出 `reasoning: true`、`thinking.levels` 與 `compat.supportsReasoningEffort`，讓 GJC 提供強度選擇。原生 Codex 模型即使未在目錄中列出階梯，也會取得標準階梯。沒有已知階梯的模型會省略這些欄位；`none` 不傳送強度，`ultra` 在傳輸時會折疊成 `max`，因此不會列為選項。重新整理整合即可更新模型選項。
 
-受管理 DSH 支援的相容性下限是 **DSH 0.1.0-rc.6**。DSH 0.1.7 及以上版本從
-`$DSH_HOME/profiles/desktop/cordis.patch.yml` 中的 `[id=llm-pi-ai].config.providers.opencodex` 列讀取 provider 路由。
-Desktop profile 與補丁都存在時，OpenCodex 只寫入該列。若 `$DSH_HOME/profiles/desktop/package.json` 存在但缺少 `cordis.patch.yml`，Apply 會拒絕執行：請建立內容為 `[]` 的 `cordis.patch.yml`（DSH 為新 profile 寫入的空補丁），然後重新啟用整合；僅在沒有 Desktop profile 時，才使用
-`$DSH_HOME/settings.yaml` 中的 `llm-pi-ai.providers.opencodex`：Apply 與 Refresh 會取代該片段，Disable 只移除該片段，
-Restore 則放回已記錄的快照。DSH 會熱重載 provider 變更。這些操作不會改動使用者的
-預設模型，也不會改動原生 `deepseek-official` provider。受管理 DSH 整合目前僅支援
-loopback，而且絕不會寫入真實憑證。
+**DeepSeek Harness (DSH)**
+
+受管理的整合需要 **DSH 0.1.0-rc.6** 或更新版本。Desktop 請選擇 `dsh`，TUI 請選擇 `dsh-tui`。DSH 0.1.7 及以上版本會從各自設定檔目錄的 `cordis.patch.yml` 熱重載 `[id=llm-pi-ai].config.providers.opencodex`。兩個整合可以分別啟用與重新整理。
+
+缺少補丁時，Desktop 會檢查 `$DSH_HOME` 下的 `profiles/desktop/package.json`。TUI 會檢查該檔案、`profiles/dsh-tui/package.json` 和 Desktop 補丁。TUI 只在確認這三個檔案都不存在時使用舊版設定。請先啟動一次對應的應用程式。如果仍缺少補丁，請在對應的設定檔目錄中建立內容為 `[]` 的 `cordis.patch.yml`。
+
+如果 Desktop 的修補檔和資訊清單都不存在，Desktop 可以使用 `$DSH_HOME/settings.yaml` 中的 `llm-pi-ai.providers.opencodex`。只有在 Desktop 和 TUI 兩個設定檔都沒有修補檔和資訊清單時，TUI 才會使用 `$DSH_HOME/settings.yaml`。停用整合後，該檔案中可能會保留空對應表 `providers: {}`。同一時間只能有一個整合管理這個共用區塊。另一個整合嘗試管理同一區塊時會回報 `conflict`。
+
+如果補丁出現時整合仍管理著 `settings.yaml` 中的區塊，Apply 會傳回 `superseded_store`。請對擁有該區塊的整合執行 Disable，確認移除成功後再啟用對應的設定檔。如果傳回 `conflict` 或 `unsafe`，請停止操作並檢查提示中的檔案。如果 DSH 已將區塊匯入設定檔，請在接管前先檢查該項目。
+
+手動刪除設定區塊後，儀表板可能顯示整合已關閉，但 OpenCodex 仍保留歸屬紀錄。請先完成中斷的操作。若區塊由 Desktop 管理，請執行 `ocx client off dsh`，若由 TUI 管理，請執行 `ocx client off dsh-tui`。等指令成功後再啟用另一個整合。解除歸屬紀錄或完成中斷的操作時，請使用原本的 `DSH_HOME` 路徑，包含指向目錄的連結。
+
+Apply 與 Refresh 只修改受管理的 YAML 區塊。Apply 與 Refresh 會保留預設模型和 `deepseek-official`。Restore 會取代整個檔案。如果檔案已變更，Restore 會要求確認，並在取代前備份目前的檔案。快照之後的編輯可能會遺失。兩個整合都只支援 loopback，且不會寫入真實憑證。
 
 MiniMax Code 依序遵循 `MINIMAX_DATA_DIR`、`MAVIS_DATA_DIR`，最後才回退到
 `~/.minimax`。其受管理區塊只擁有 `custom_provider.opencodex`，不會變更
@@ -146,7 +153,7 @@ Aside 會對一次選取的單一設定檔使用相同的預覽與確認流程�
 
 ## 誠實的預期
 
-**格式通常不會被保留。** 套用會解析設定並重新寫出，所以 JSON 可能被重新格式化。OpenCode、OpenClaw、OMP、DSH、Hermes、Kimi Code 與 Gemini CLI 是例外：OpenCode、OpenClaw 與 Gemini CLI 只變更 opencodex 管理的條目，註解與鍵順序保持不變。OMP 與 Hermes 的 YAML writer 只修補 `providers.opencodex`。DSH 在 Desktop profile 存在時修補 `$DSH_HOME/profiles/desktop/cordis.patch.yml` 中的 `[id=llm-pi-ai].config.providers.opencodex` 列；僅在沒有該 profile 時，才修補 `$DSH_HOME/settings.yaml` 中的 `llm-pi-ai.providers.opencodex`。這些 writer 逐位元組保留無關的 provider 註解與格式。如果無法安全地識別那個確切的來源範圍，操作會拒絕執行。Kimi Code 的 writer 只取代 `config.toml` 中自己的 `[providers.opencodex]` 與 `[models."opencodex/…"]` 表格，保留註解與 `[[hooks]]` 表格；若這些表格以其他方式寫入，則拒絕執行。對其他客戶端，當你需要先前的檔案位元組時請使用 Restore：快照是逐字的副本，但 GitHub Copilot Desktop App 例外：它的 Undo 只還原受管理的供應商與模型資料列；如需還原整個資料庫，請另外備份 SQLite 資料庫。
+**格式通常不會被保留。** 套用會解析設定並重新寫出，所以 JSON 可能被重新格式化。OpenCode、OpenClaw、OMP、DSH、Hermes、Kimi Code 與 Gemini CLI 是例外：OpenCode、OpenClaw 與 Gemini CLI 只變更 opencodex 管理的條目，註解與鍵順序保持不變。OMP 與 Hermes 的 YAML writer 只修補 `providers.opencodex`。DSH 只修補所選設定檔補丁中的 `[id=llm-pi-ai].config.providers.opencodex` 或舊版 `settings.yaml` 中的 `llm-pi-ai.providers.opencodex`。這些 writer 逐位元組保留無關的 provider 註解與格式。如果無法安全地識別那個確切的來源範圍，操作會拒絕執行。Kimi Code 的 writer 只取代 `config.toml` 中自己的 `[providers.opencodex]` 與 `[models."opencodex/…"]` 表格，保留註解與 `[[hooks]]` 表格；若這些表格以其他方式寫入，則拒絕執行。對其他客戶端，當你需要先前的檔案位元組時請使用 Restore：快照是逐字的副本，但 GitHub Copilot Desktop App 例外：它的 Undo 只還原受管理的供應商與模型資料列；如需還原整個資料庫，請另外備份 SQLite 資料庫。
 
 **如果某個值無法忠實重寫，開關會拒絕執行。** 往返覆蓋這些格式在實務上會用到的值種類；當它做不到時——例如使用 `inf` 或 `nan` 的 TOML 檔案，我們可用的 parser 無法準確讀回——套用會停止並說明，而不是寫入被改動的值然後宣稱成功。你會看到檔案被指名，磁碟上沒有任何東西被移動。手動編輯那個檔案仍然有效；只有我們的自動重寫會拒絕。
 
@@ -158,7 +165,7 @@ TOML 日期與時間值也會阻止自動重寫：合併步驟會將這些帶有
 
 **Kimi Code 無法持有環境變數參考，** 所以它的設定攜帶的是 `opencodex-loopback` 佔位符而非金鑰。絕不會有任何真實憑證被寫入任何客戶端設定。
 
-**對 `ocx opencode` 而言，launcher 的 provider 區塊勝出。** 那個 launcher 透過 `OPENCODE_CONFIG_CONTENT` 注入 `provider.opencodex`，比磁碟上相同的條目優先——你其餘的 opencode 設定仍照常套用。launcher 寫入的區塊與匯出使用相同的生效規範模型中繼資料（已知能力與推論選項），未知值不會被捏造；僅輸出上限在未知時使用 schema 必需的 32000 後備值（按 context 截斷）。當你直接啟動 `opencode` 時，這裡的開關才是關鍵。
+**對 `ocx opencode` 而言，launcher 的 provider 區塊勝出。** 那個 launcher 透過 `OPENCODE_CONFIG_CONTENT` 注入 `provider.opencodex`，比磁碟上相同的條目優先——你其餘的 opencode 設定仍照常套用。launcher 寫入的區塊與匯出使用相同的生效規範模型中繼資料（已知能力與推論選項），未知值不會被捏造；僅輸出上限在未知時使用 schema 必需的後備值 `min(context, max(32000, min(defaultMaxOutputTokens, floor(context / 2))))`。當你直接啟動 `opencode` 時，這裡的開關才是關鍵。
 
 ## 從終端機
 
@@ -253,7 +260,7 @@ ocx integration client restore --op <operation-id>
 
 在 `PUT /api/codex-agent-roles/{role}` 中省略 `model` 時，角色檔案中的 `model` 固定值與 omo.jsonc 中的 `model` 都維持原樣，因此沒有固定模型的角色會繼續繼承模型，只變更或清除推理強度。儀表板會為這樣的列傳送只包含推理強度的請求；若 omo.jsonc 中沒有該角色的項目，只有儲存 LazyCodex 支援的推理強度等級時，才會建立只包含 `reasoning` 的項目。儲存絕不會移除模型固定值，因此 `null` 模型會以 400 `invalid_model` 被拒絕；既沒有 `model` 也沒有 `effort` 的請求會在讀取角色檔案或 omo.jsonc 之前以 400 `empty_update` 被拒絕。`ocx agent roles set` 一律需要指定模型。
 
-若 `~/.omo/omo.jsonc` 不存在，不會建立它。若其中含有註解，儲存會刪除這些註解，因此不會變更該檔案，請手動設定該值。略過鏡像不會復原角色檔案的儲存。若角色檔案已儲存但 omo.jsonc 寫入失敗，該列的按鈕會變成 **重試 omo.jsonc**，重新傳送相同的推理強度選擇，包括透過 **繼承推理強度** 進行的清除（`null`）。在重試成功之前，該角色之後任何不變更推理強度的 **儲存** 或 **自動指派** 的 **套用**，都會一併傳送這個待處理的選擇；明確選擇的推理強度會取代它。
+若 `~/.omo/omo.jsonc` 不存在，不會建立它。儲存時只會變更檔案文字中的這些值，因此註解、鍵的順序與格式都會保留。若檔案格式無效、要變更的鍵重複出現，或要刪除的鍵在名稱與值之間有註解，則不會變更檔案並會顯示訊息；此時請手動編輯該項目。略過鏡像不會復原角色檔案的儲存。若角色檔案已儲存但 omo.jsonc 寫入失敗，該列的按鈕會變成 **重試 omo.jsonc**，重新傳送相同的推理強度選擇，包括透過 **繼承推理強度** 進行的清除（`null`）。在重試成功之前，該角色之後任何不變更推理強度的 **儲存** 或 **自動指派** 的 **套用**，都會一併傳送這個待處理的選擇；明確選擇的推理強度會取代它。
 
 **自動指派** 會為每個已評估、且所選模型的推理強度等級清單不為空的角色提出推理強度；**套用**、**全部套用** 或 `ocx agent roles suggest --apply` 會插入或取代該角色的 `model_reasoning_effort`。推理強度取自所選模型本身的等級：最低等級、預設等級、比預設高一級，或最高等級。等級清單為空時不會提出推理強度（`proposedEffort: null`）；此時 **套用** 會省略 `effort`，保留既有的固定強度。`null` 提案絕不會清除固定的推理強度。
 

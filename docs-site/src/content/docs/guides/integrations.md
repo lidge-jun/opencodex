@@ -16,7 +16,8 @@ file, and removes it again. Each client below has its own switch:
 | OpenClaw | `~/.openclaw/openclaw.json` | JSON5 | immediately, on a running gateway | `OPENCODEX_OPENCLAW_API_KEY` |
 | Kimi Code | `~/.kimi-code/config.toml` | TOML | on restart, or `/reload` | loopback placeholder |
 | gjc | `~/.gjc/agent/models.yml` | YAML | new sessions, or when you open `/model` |non-secret loopback placeholder |
-| DeepSeek Harness (DSH) | `$DSH_HOME/profiles/desktop/cordis.patch.yml` (default `~/.dsh/profiles/desktop/cordis.patch.yml`); `$DSH_HOME/settings.yaml` until DSH Desktop creates that profile | YAML | hot reload | non-secret loopback bearer placeholder |
+| DeepSeek Harness Desktop (`dsh`) | `$DSH_HOME/profiles/desktop/cordis.patch.yml` (default `~/.dsh/profiles/desktop/cordis.patch.yml`) | YAML | hot reload | non-secret loopback bearer placeholder |
+| DeepSeek Harness TUI (`dsh-tui`) | `$DSH_HOME/profiles/dsh-tui/cordis.patch.yml` (default `~/.dsh/profiles/dsh-tui/cordis.patch.yml`) | YAML | hot reload | non-secret loopback bearer placeholder |
 | MiniMax Code | `~/.minimax/config.yaml` | YAML | new sessions, or after opening the model picker | loopback placeholder |
 | Prime Agent | `~/.prime/agent/models.json` | JSON | new sessions | loopback placeholder |
 | ZCode | `~/.zcode/v2/provider_config.json` (schemaVersion 1); legacy fallback: `~/.zcode/v2/config.json` | JSON | on restart | loopback placeholder |
@@ -246,9 +247,10 @@ providers, agents, keybinds, and MCP entries stay untouched.
 Both fragments are built from the effective canonical model metadata — as are the Kilo export and
 the `ocx opencode` launcher. An explicit custom override always wins, and a ladder you cleared to
 empty stays empty; a reasoning ladder or default is never invented for a model that declares none.
-An authoritative context limit is carried with an output budget beside it: a known output value —
-explicit or from catalog metadata — wins, otherwise the schema-required 32000 fallback clamped to
-the context, and without an authoritative context the whole limit block is omitted. Capabilities,
+When the context window is known, the export includes an output budget. An explicit or catalog
+output limit wins. Otherwise the export caps `defaultMaxOutputTokens` at half the window
+(rounded down), takes the larger of that value and 32000, and clamps the result to the window. Without a known context
+window the export omits the entire limit block. Capabilities,
 effort ladders, defaults, and an optional input limit appear only when known; the V2 block's
 native capabilities object requires a known tools value, so when tool support is unknown it is
 omitted entirely rather than written partially, and the legacy modality declarations stand.
@@ -262,18 +264,32 @@ default — `none` included, offered only when the model's own declared ladder c
 the client selects, the proxy's pinned upstream reasoning policy still governs the request that
 leaves it.
 
-Managed DSH support has a compatibility floor of **DSH 0.1.0-rc.6**. DSH 0.1.7+ reads provider
-routes from `[id=llm-pi-ai].config.providers.opencodex` in the Desktop profile patch,
-`$DSH_HOME/profiles/desktop/cordis.patch.yml`, which DSH hot reloads. OpenCodex writes that row when the Desktop profile and its patch exist. If
-`$DSH_HOME/profiles/desktop/package.json` exists but `cordis.patch.yml` is missing, Apply refuses:
-create `cordis.patch.yml` containing `[]` (the empty patch DSH writes for a new profile), then
-enable the integration again. Only when there is no Desktop profile does OpenCodex use
-`llm-pi-ai.providers.opencodex` in `$DSH_HOME/settings.yaml`. OpenCodex owns only that provider
-fragment: Apply and Refresh replace it, Disable removes it, and Restore puts back a recorded
-snapshot. These operations do not change the user's default model or the native
-`deepseek-official` provider.
-The managed DSH integration is currently loopback-only and never writes a real credential.
-With a live proxy, explicit sync and background catalog refresh update an already-connected DSH block.
+**DeepSeek Harness (DSH)**
+
+Managed DSH requires **DSH 0.1.0-rc.6** or later. Choose `dsh` for Desktop or `dsh-tui` for the TUI.
+DSH 0.1.7+ hot reloads `[id=llm-pi-ai].config.providers.opencodex` from each profile’s
+`cordis.patch.yml`. You can enable and refresh the two profiles independently.
+
+**If the patch is missing**, Desktop checks `profiles/desktop/package.json` under `$DSH_HOME`.
+The TUI checks that file, `profiles/dsh-tui/package.json` and the Desktop patch. The TUI uses legacy settings
+only if it can confirm all three are absent. Start the corresponding app once. If its profile still lacks a patch, create
+`cordis.patch.yml` in that profile with `[]` as its contents. Leave existing patches intact.
+
+If the Desktop patch and manifest are missing, Desktop can use `llm-pi-ai.providers.opencodex`
+in `$DSH_HOME/settings.yaml`. The TUI uses `$DSH_HOME/settings.yaml` only when both profiles lack a patch and a manifest. Disabling the integration can leave an empty `providers: {}` map in that file. Only one integration can own the legacy block at a time.
+The other reports a `conflict` if it targets that block.
+
+**Moving to a profile.** If the patch appears while the integration still owns the block in
+`settings.yaml`, Apply reports `superseded_store`. Use Disable on the owner. Enable the profile
+only after removal succeeds. If Disable reports `conflict` or `unsafe`, stop and inspect the
+reported file. If DSH already imported the block into the profile, review that entry before
+taking ownership.
+
+If you removed the block by hand, the dashboard can show the integration as off while OpenCodex still records its owner. Finish any interrupted change first. Run `ocx client off dsh` for a Desktop owner or `ocx client off dsh-tui` for a TUI owner. Wait for that command to succeed before enabling the other integration. Use the original `DSH_HOME` path, including any directory link, to release a record or finish an interrupted change.
+
+Apply and Refresh edit only the managed YAML block and preserve the default model and `deepseek-official`. Restore replaces the whole file with the recorded snapshot. If the file has changed, Restore requires confirmation and backs it up first. This can undo later changes to the default model or `deepseek-official`.
+Both integrations use loopback only and never write real credentials.
+With a live proxy, explicit sync and background catalog refresh update already-connected DSH blocks.
 
 MiniMax Code follows `MINIMAX_DATA_DIR`, then `MAVIS_DATA_DIR`, before falling
 back to `~/.minimax`. Its managed block owns only `custom_provider.opencodex`.
@@ -297,7 +313,7 @@ Aside connection enables all profiles by default; individual exclusions survive 
 
 One caveat specific to Aside: the running app rewrites `models.json` itself, so
 fully quit and reopen Aside after applying, the same way Claude Desktop needs a
-restart. Aside's block is loopback-only and never carries a real credential. The generated block sets `compat.supportsDeveloperRole` to `false`, so the agent sends its system prompt as `system`; several OpenAI-compatible upstreams reject `developer` with a 400.
+restart. Aside's block is loopback-only and never carries a real credential. The generated block sets `compat.supportsDeveloperRole` to `false`, so the agent sends its system prompt as `system`; several OpenAI-compatible upstreams reject `developer` with a 400. It also sets `compat.sendSessionAffinityHeaders` to `true`, so Aside sends a stable session ID that lets OpenCodex continue the same provider session between turns.
 
 The managed Raycast integration supports **macOS and Windows**. Custom Providers
 is a **Raycast Pro** feature: on a free plan the file is still written, but
@@ -391,6 +407,9 @@ or the **Orca** card next to Codex. Finish any active work and quit Orca complet
 Choose the proxy setting and click **Launch Orca**. Changes take effect on the next
 launch from this button. Saving the setting leaves running sessions alone.
 
+If the dashboard cannot read the setting, select **Retry** on the card or tab.
+This checks the setting again without changing it or starting Orca.
+
 When you click **Launch Orca**, OpenCodex uses its own Bun runtime to build a private
 helper under `<OPENCODEX_HOME>/orca-launcher/`. Allow about 350 MB of free disk space
 while it replaces the previous build. The compiled standalone release keeps the
@@ -398,6 +417,12 @@ shared route.
 
 In Orca's usage menu select the **local** computer. Following a remote workspace
 shows that host's own usage, even when the local proxy switch is on.
+Orca and the dashboard refresh at different times. Refresh Codex usage in Orca
+before comparing the same quota window. Orca shows the percentage used.
+For example, 20% used corresponds to 80% left.
+
+If Orca was open during an OpenCodex update, finish any active work, quit Orca
+and use **Launch Orca** again to load the updated helper.
 
 - **On** routes Orca's built-in Codex chats through OpenCodex. The default account's
   usage panel shows fresh capacity-weighted GPT usage for matching weekly or five-hour
@@ -647,8 +672,8 @@ out, so JSON may be reformatted.
 OpenCode, OpenClaw, OMP, DSH, Hermes, Kimi Code and Gemini CLI are the exceptions. For OpenCode, OpenClaw and Gemini CLI, only
 the entries opencodex manages change, and comments, key order and unknown keys stay. If one of
 your comments is inside an entry that would be removed, the operation refuses instead. OMP and Hermes patch only `providers.opencodex`.
-DSH patches only `[id=llm-pi-ai].config.providers.opencodex` in the Desktop profile patch,
-or `llm-pi-ai.providers.opencodex` in `settings.yaml` when there is no Desktop profile.
+DSH patches only `[id=llm-pi-ai].config.providers.opencodex` in the selected profile patch
+or `llm-pi-ai.providers.opencodex` in the legacy `settings.yaml`.
 Their YAML writers preserve unrelated provider comments and formatting byte-for-byte. If that exact
 source range cannot be identified safely, the operation refuses instead. Kimi Code's writer replaces
 only its own `[providers.opencodex]` and `[models."opencodex/…"]` tables in `config.toml`, keeping
@@ -676,7 +701,7 @@ by editing the configuration manually.
 
 **Gemini CLI only works against a loopback bind.** It has one key field and would send the placeholder.
 
-**Pi, Kimi Code, gjc, MiniMax Code, Prime Agent, Aside, Raycast, omo and the managed DSH integration only work against a loopback bind.**
+**Pi, Kimi Code, gjc, MiniMax Code, Prime Agent, Aside, Raycast, omo and both managed DSH integrations only work against a loopback bind.**
 The first four have no config field for the `x-opencodex-api-key` header a non-loopback bind
 requires. DSH has a generic headers map, but rc.6 does not document that dedicated admission
 header as a supported integration contract, so the managed writer fails closed instead of
@@ -1122,9 +1147,11 @@ the role keeps inheriting its model:
   The role's instructions, other comments, and other keys are left exactly as they were.
 - The model is written to `[codex].agents.<role>.model` in `~/.omo/omo.jsonc`, which
   LazyCodex 5.1.1 and later reads, and a changed effort LazyCodex supports goes to
-  `[codex].agents.<role>.reasoning` in the same entry. If that file does not exist it is not created. If it contains
-  comments it is left untouched, because saving would remove them; the tab says so, and you can
-  set the value there by hand. Symlinks and non-regular files are rejected; on macOS and Linux,
+  `[codex].agents.<role>.reasoning` in the same entry. If that file does not exist it is not created. A save
+  changes only those values in the text of the file, so its comments, key order and formatting stay
+  as they are. If the file is not valid, repeats the key to change, or has a comment between the name
+  and value of a key to remove, it is left alone and a message says so; edit that entry by hand.
+  Symlinks and non-regular files are rejected; on macOS and Linux,
   a FIFO is rejected without waiting for a writer. A skipped mirror does not undo the role-file save.
 
 If the role-file save succeeds but the omo.jsonc write fails, the row's button becomes
@@ -1218,6 +1245,8 @@ an effort proposal, and Apply or `--apply` inserts or replaces its `model_reason
 The effort is placed on the chosen model's own levels: its lowest, its default, one above the
 default, or its highest. An empty ladder gives no effort proposal (`proposedEffort: null`);
 Apply omits `effort` and leaves any existing effort pin as it was. A null proposal never clears a pin.
+
+**Apply all** counts saved role files. If `omo.jsonc` could not be updated for a role, the dashboard keeps that role’s warning visible even after the next role saves successfully.
 
 ```bash
 ocx agent roles suggest

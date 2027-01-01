@@ -15,7 +15,7 @@ import type { AcpChildProcess } from "./process";
 import type { AcpLiveChildHandle } from "./session";
 
 /** Request timeout commonly used by the MCP client of an ACP agent. */
-export const DEFAULT_ACP_MCP_CLIENT_TIMEOUT_MS = 180_000;
+const DEFAULT_ACP_MCP_CLIENT_TIMEOUT_MS = 180_000;
 const DEFAULT_SETTLE_GRACE_MS = 2_000;
 /** Output an agent may produce while it should be waiting. */
 const MAX_PARKED_OUTPUT_BYTES = 1024 * 1024;
@@ -34,9 +34,9 @@ export function acpMaxParkMs(clientTimeoutMs = DEFAULT_ACP_MCP_CLIENT_TIMEOUT_MS
  * - resumed: a client request took the agent over.
  * - disposed: the owner gave the turn up.
  */
-export type AcpParkedTurnState = "parked" | "settling" | "clean" | "lost" | "resumed" | "disposed";
+type AcpParkedTurnState = "parked" | "settling" | "clean" | "lost" | "resumed" | "disposed";
 
-export interface AcpStdoutHandoff {
+interface AcpStdoutHandoff {
   /** Output of the agent since the turn was parked. */
   frames: ClassifiedAcpFrame[];
   /** Continue with this decoder. It holds the unread part of the last line. */
@@ -84,6 +84,7 @@ export interface AcpParkTurnOptions {
   /** Time the agent gets to confirm a cancellation, once before and once after its calls are released. */
   settleGraceMs?: number;
   /** Answer an agent request during the wait. The default cancels permissions and refuses the rest. */
+  onConfigUpdate?: (options: AcpLiveChildHandle["configOptions"]) => void;
   answerAgentRequest?: (request: Extract<ClassifiedAcpFrame, { kind: "request" }>) => JsonRpcFrame | undefined;
   now?: () => number;
 }
@@ -216,7 +217,9 @@ export function parkAcpTurn(options: AcpParkTurnOptions): AcpParkedTurn {
     if (frame.kind === "notification" && frame.method === "session/update") {
       const params = frame.params as { sessionId?: unknown; update?: { sessionUpdate?: unknown; configOptions?: unknown } } | null | undefined;
       if (params?.sessionId === sessionId && params.update?.sessionUpdate === "config_option_update") {
-        live.configOptions = parseAcpConfigOptions(params.update.configOptions) ?? live.configOptions;
+        const next = parseAcpConfigOptions(params.update.configOptions);
+        options.onConfigUpdate?.(next);
+        if (next) live.configOptions = next;
       }
     }
     if (state === "parked") frames.push(frame);

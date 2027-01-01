@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 import { CopyableExample } from "../../pages/api-keys-copy";
 import { CLIENTS, CLIENT_LABEL_KEYS, type ClientConfigEnvelope, type ExportClientId } from "./client-config-clients";
 import ClientConfigRow from "./ClientConfigRow";
@@ -60,9 +60,9 @@ export default function ClientConfigPanel({
     anchor.click();
     URL.revokeObjectURL(url);
     // "Downloaded", never "applied": a file in ~/Downloads changed nothing yet.
-    setAnnouncement(client === "github-copilot-app" ? t("api.clientConfig.copilotDownloaded", {
+    setAnnouncement(client === "github-copilot-app" || client === "dsh-tui" ? t("api.clientConfig.copilotDownloaded", {
       filename: envelope.filename,
-      warning: t("api.clientConfig.copilotReferenceWarning"),
+      warning: t(client === "dsh-tui" ? "api.clientConfig.dshTuiWarning" : "api.clientConfig.copilotReferenceWarning"),
     }) : t(client === "cline" ? "api.clientConfig.clineDownloaded" : "api.clientConfig.downloadedAnnounce", {
       filename: envelope.filename,
       destination: envelope.destination,

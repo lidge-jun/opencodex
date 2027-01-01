@@ -12,7 +12,6 @@ import {
   findStepCliBinary,
   stepCliSessionDir,
   STEP_CLI_PROFILE,
-  type StepCliProfile,
 } from "./profiles";
 import {
   encodeStepFrame,
@@ -26,7 +25,7 @@ import {
   type StepFrame,
 } from "./stdio-frames";
 
-export type StepSpawnFn = (command: string, args: readonly string[], options: SpawnOptions) => ChildProcess;
+type StepSpawnFn = (command: string, args: readonly string[], options: SpawnOptions) => ChildProcess;
 
 /** Capabilities this route cannot work without. */
 const REQUIRED_CAPABILITIES = ["streaming-input", "sdk-tools"] as const;
@@ -165,10 +164,15 @@ export class StepCliSession {
   #requestSeq = 0;
   #stderrTail = "";
   #idleTimer: ReturnType<typeof setTimeout> | undefined;
+  readonly #childExit = new AbortController();
   readonly #exitListeners = new Set<() => void>();
 
-  onExit(listener: () => void): () => void {
-    if (this.#cleanupComplete) {
+  onExit(listener: () => void, phase: "cleanup" | "child" = "cleanup"): () => void {
+    if (phase === "child" && !this.#childExit.signal.aborted) {
+      this.#childExit.signal.addEventListener("abort", listener, { once: true });
+      return () => this.#childExit.signal.removeEventListener("abort", listener);
+    }
+    if (phase === "child" || this.#cleanupComplete) {
       listener();
       return () => undefined;
     }
@@ -177,16 +181,12 @@ export class StepCliSession {
   }
 
   #announceExit(): void {
-    if (this.#exitListeners.size === 0) return;
-    const listeners = [...this.#exitListeners];
-    this.#exitListeners.clear();
-    for (const listener of listeners) {
-      try {
-        listener();
-      } catch {
+    for (const listener of this.#exitListeners) {
+      try { listener(); } catch {
         // An owner's bookkeeping must never keep a dead session from being reported.
       }
     }
+    this.#exitListeners.clear();
   }
 
   private constructor(options: StepSessionOptions, deps: StepSessionDeps, handlers: StepSessionHandlers) {
@@ -264,7 +264,11 @@ export class StepCliSession {
       cwd: this.#options.cwd,
     });
     this.#child = child;
-    child.once("exit", () => { this.#leaderExited = true; });
+    child.once("exit", () => {
+      this.#leaderExited = true;
+      this.#childExit.abort();
+      this.#failAll(new StepSessionError("StepCode exited before the turn settled."));
+    });
 
     // stderr must be drained continuously: an unread pipe fills and blocks the child mid-turn.
     child.stderr?.setEncoding("utf8");
@@ -334,12 +338,7 @@ export class StepCliSession {
         session: this,
       });
     }, this.#options.reverseRequestHoldMs);
-    this.#held.set(frame.id, {
-      method: frame.method ?? "unknown",
-      frame,
-      timer,
-      answered: false,
-    });
+    this.#held.set(frame.id, { method: frame.method ?? "unknown", frame, timer, answered: false });
     this.#handlers.onEvent({ type: "reverse_request", frame, session: this });
   }
 
@@ -372,7 +371,7 @@ export class StepCliSession {
     stdin.write(encodeStepFrame(frame, STEP_MAX_FRAME_BYTES));
   }
 
-  #send(id: string, method: string, payload?: unknown, timeoutMs?: number): Promise<StepFrame> {
+  #send(id: string, method: string, payload?: unknown, timeoutMs?: number, onWrite?: () => void): Promise<StepFrame> {
     if (this.#closed) return Promise.reject(new StepSessionError("StepCode session is closed."));
     let pending!: PendingRequest;
     const timer = this.#setTimer(() => {
@@ -389,6 +388,7 @@ export class StepCliSession {
       this.#clearTimer(timer as never);
       return Promise.reject(error instanceof Error ? error : new Error(String(error)));
     }
+    onWrite?.();
     return promise;
   }
 
@@ -443,20 +443,18 @@ export class StepCliSession {
     maxThinkingTokens: number | undefined;
     sdkTools: readonly unknown[];
     streamingInput: boolean;
-  }): Promise<{ queryId: string; sessionId: string }> {
+  }, onWrite?: () => void): Promise<{ queryId: string; sessionId: string }> {
     const response = await this.#send(this.#nextId(), "query.start", {
       streamingInput: options.streamingInput,
       options: {
         ...(options.model ? { model: options.model } : {}),
-        ...(typeof options.maxThinkingTokens === "number"
-          ? { maxThinkingTokens: options.maxThinkingTokens }
-          : {}),
+        ...(typeof options.maxThinkingTokens === "number" ? { maxThinkingTokens: options.maxThinkingTokens } : {}),
         permissionMode: "default",
         hasPermissionCallback: true,
         includePartialMessages: true,
         sdkTools: options.sdkTools,
       },
-    });
+    }, undefined, onWrite);
     const payload = (response.payload ?? {}) as Record<string, unknown>;
     if (typeof payload.sessionId === "string") this.#sessionId = payload.sessionId;
     const queryId = typeof payload.queryId === "string" ? payload.queryId : undefined;
@@ -503,9 +501,7 @@ export class StepCliSession {
   resolveHeldToolResult(frame: StepFrame, result: { content: readonly unknown[]; isError?: boolean }): boolean {
     const held = this.#held.get(frame.id);
     if (!held || held.answered || held.method !== "sdk_tool.invoke") return false;
-    held.answered = true;
-    this.#clearTimer(held.timer as never);
-    this.#held.delete(frame.id);
+    this.#releaseReverse(frame.id);
     this.#respondOk(frame.id, {
       content: result.content,
       ...(result.isError === true ? { isError: true } : {}),
@@ -580,6 +576,7 @@ export class StepCliSession {
   close(code = 0): Promise<void> {
     if (this.#closePromise) return this.#closePromise;
     this.#closed = true;
+    this.#childExit.abort();
     this.#stopIdleSweep();
     const child = this.#child;
     this.#failAll(new StepSessionError(`StepCode session closed (${code}).`));
@@ -760,6 +757,3 @@ export function stepCliProcessEnvironment(openCodexHome: string): { env: Record<
   const sessions = stepCliSessionDir(openCodexHome);
   return { env: buildStepCliEnv(openCodexHome), cwd: dirname(sessions) };
 }
-
-export { buildStepCliEnv } from "./env";
-export type { StepCliProfile };

@@ -1,6 +1,6 @@
 import type { MouseEvent, ReactNode } from "react";
-import type { ModelRow } from "../../pages/models-shared";
-import { useT } from "../../i18n/shared";
+import type { ModelRow } from "../../pages/model-options";
+import { useT } from "../../i18n/translation-context";
 import { IconTrash } from "../../icons";
 
 /** Presentation only: ProviderModels owns identity, readiness and all mutations. */

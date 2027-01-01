@@ -56,9 +56,7 @@
       "tests/web-search/web-search-rotation-usage-attribution.test.ts": 1,
       "tests/windows/windows-atomic-write-acl-rearm.test.ts": 1
     },
-    "unquarantined-skip": {
-      "tests/helpers/codex-launch-private-fixture.ts": 1
-    },
+    "unquarantined-skip": {},
     "unreasoned-timeout": {
       "gui/tests/add-codex-account-oauth.test.tsx": 1,
       "tests/adapters/acp-parked-mcp-edges.test.ts": 1,
@@ -163,7 +161,6 @@
       "tests/codex-integration/native-main-owner-lifetime.test.ts": 1,
       "tests/codex-integration/native-profile-manager.test.ts": 3,
       "tests/codex-integration/ultrafast-live-catalog.test.ts": 1,
-      "tests/config/config-credential-read-hardening.test.ts": 1,
       "tests/config/config-newer-version.test.ts": 1,
       "tests/config/config-ownership-concurrent-record.test.ts": 4,
       "tests/config/config-removed-opencode-free.test.ts": 4,
@@ -539,12 +536,10 @@
       "tests/codex-integration/native-profile-startup-release.test.ts": 3,
       "tests/codex-integration/native-profile-startup.test.ts": 3,
       "tests/codex-integration/warmup.test.ts": 1,
-      "tests/config/config-credential-read-hardening.test.ts": 2,
       "tests/config/config-mutation-lock.test.ts": 3,
       "tests/config/config-newer-version.test.ts": 1,
       "tests/config/config-ownership-concurrent-record.test.ts": 7,
       "tests/config/config-removed-opencode-free.test.ts": 1,
-      "tests/config/local-credential-generation.test.ts": 3,
       "tests/fake-codex-server.ts": 3,
       "tests/features/feature-kill-switches.test.ts": 2,
       "tests/features/feature-late-switch.test.ts": 1,

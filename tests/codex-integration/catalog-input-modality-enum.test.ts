@@ -1,7 +1,7 @@
 import { clearModelCache, setCached } from "../../src/codex/model-cache";
 import { beforeEach, describe, expect, test } from "bun:test";
 import { ensureStrictCatalogFields } from "../../src/codex/catalog/parsing";
-import { catalogHintsFromModelsApiItem } from "../../src/codex/catalog/provider-fetch";
+import { catalogHintsFromModelsApiItem } from "../../src/codex/catalog/model-hints";
 import { buildCatalogEntries, gatherRoutedModels } from "../../src/codex/catalog";
 import type { OcxConfig } from "../../src/types";
 

@@ -1,4 +1,4 @@
-import { useI18n } from "../i18n/shared";
+import { useI18n } from "../i18n/translation-context";
 import { formatMediumDateTime } from "../intl-formatters";
 
 export function ModelCatalogDelivery({ connected, catalogSyncedAt }: { connected: boolean; catalogSyncedAt?: string }) {

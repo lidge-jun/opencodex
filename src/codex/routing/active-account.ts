@@ -7,7 +7,7 @@ import {
   clearPoolRotationState,
   normalizeCodexAccountPoolStrategy,
   seedPoolRotationAccount,
-} from "../pool-rotation";
+} from "../../oauth/pool-kernel";
 import type { OcxConfig } from "../../types";
 import { clearThreadAccountMap } from "./thread-affinity";
 import {

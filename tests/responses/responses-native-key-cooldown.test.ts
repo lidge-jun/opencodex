@@ -9,6 +9,8 @@ import { clearKeyCooldowns, forgetApiKeyRotationCursor, getKeyCooldownUntil, rec
 import { providerRequestPacingStatus, resetProviderRequestPacingForTest, setProviderRequestPacingLimitsForTest, waitForProviderRequestSlot } from "../../src/providers/request-pacing";
 import { handleResponses } from "../../src/server/responses";
 import type { OcxConfig } from "../../src/types";
+import { admitWorkflowTurn, resetWorkflowBudgetsForTest } from "../../src/lib/workflow-budget";
+import { bindWorkflowBudgetConfig } from "../../src/lib/workflow-budget-config";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import { removeCompactionFixture } from "../helpers/compaction-routing-fixtures";
 
@@ -29,7 +31,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   globalThis.fetch = originalFetch;
-  releaseOwner();
+  releaseOwner(); bindWorkflowBudgetConfig(null); resetWorkflowBudgetsForTest();
   clearKeyCooldowns(); forgetApiKeyRotationCursor(); resetProviderRequestPacingForTest();
   await removeCompactionFixture(home);
   if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
@@ -47,7 +49,7 @@ function fixture(): OcxConfig {
 }
 function start(config: OcxConfig, signal?: AbortSignal) {
   const req = new Request("http://localhost/v1/responses", { method: "POST", signal,
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", "x-codex-parent-thread-id": "fixture-root" },
     body: JSON.stringify({ model: `${NAME}/test`, input: "fixture question", stream: false, store: false }),
   });
   return handleResponses(req, config, { model: "", provider: "" }).then(async response => ({ response, text: await response.text() }));
@@ -180,14 +182,19 @@ for (const mode of ["active", "disabled"] as const) test(`native Responses retai
   expect(getKeyCooldownUntil(NAME, "k1")).toBeNull();
   unchanged(config);
 });
-test("native Responses cools a terminal 429 after the configured same-key retry", async () => {
+test.each([false, true])("native Responses cools a terminal 429 after the configured same-key retry", async retryDenied => {
   const config = fixture();
   config.providers[NAME]!.retryOn429 = { attempts: 1, intervalMs: 1, respectRetryAfter: false };
+  if (retryDenied) {
+    bindWorkflowBudgetConfig({ workflowBudget: { maxPhysicalSends: 1 } });
+    expect(admitWorkflowTurn("fixture-root", "interactive")?.admitted).toBe(true);
+  }
   intercept(() => Response.json({ error: { message: "fixture capacity" } }, { status: 429, headers: { "retry-after": "45" } }));
   const result = await start(config);
   expect(result.response.status).toBe(429);
-  expect(result.response.headers.get("retry-after")).toBe("45");
-  expect(seen).toEqual([`Bearer ${KEYS[0]}`, `Bearer ${KEYS[0]}`]);
+  if (retryDenied) expect(result.text).toContain("request_send_budget_exhausted");
+  else expect(result.response.headers.get("retry-after")).toBe("45");
+  expect(seen).toEqual(Array(retryDenied ? 1 : 2).fill(`Bearer ${KEYS[0]}`));
   expect(getKeyCooldownUntil(NAME, "k1")).toBeGreaterThan(Date.now());
   unchanged(config);
 });

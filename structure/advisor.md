@@ -22,10 +22,10 @@ factory at lookup time. The view's `advisor` reads through to the live config, s
 revocation after the copy still blocks outbound transfer up to dispatch: the runtime rechecks
 consent immediately before the loopback call, and a revocation after that call has been dispatched
 neither cancels it nor retracts context already sent
-(`tests/advisor/advisor-messages-replay-config.test.ts`).
+(tests/advisor/advisor-messages-replay-config.test.ts).
 Advisor settings admit the complete synchronous candidate/read/patch/save/activation phase through the [config admission contract](config.md). Production uses the current disk candidate when present, preserving unrelated disk edits during admission. Successful saves adopt the committed Advisor subtree and its field-scoped live baseline together, including known absence after reset, without advancing unrelated pending live edits. Fallback or error-bearing diagnostics are refused before mutation. Deadline refusal leaves live and durable settings untouched and retains the existing `write_failed` response. Successful receipts are serialized in that callback before another settings mutation can run.
 Management loads `advisor-routes.ts` only for the Advisor namespace. The guard is attached through
-`_advisorGuard`. `tests/advisor/advisor-core-boundary.test.ts` enforces the transitive load-time
+`_advisorGuard`. tests/advisor/advisor-core-boundary.test.ts enforces the transitive load-time
 boundary from router, lifecycle, Responses core and management API, including direct dynamic imports.
 
 `src/server/responses/advisor-retention.ts` bounds guard-owned retention independently of provider
@@ -42,7 +42,7 @@ new usage while raw terminal data and prior usage remain charged. An optional re
 budget receives separate local charges, never shared
 event/call leases or disposal. All exits, including iterator close, release only the guard's own
 charges. Refusals use content-free 502 `upstream_error` / `translation_buffer_limit` events.
-`tests/advisor/advisor-retention.test.ts` covers aggregate/count admission, representations,
+tests/advisor/advisor-retention.test.ts covers aggregate/count admission, representations,
 multi-call pairing, overlap and lifecycle release.
 
 ## Execution paths
@@ -55,8 +55,8 @@ multi-call pairing, overlap and lifecycle release.
   is removed when consultations are exhausted. A repeated call gets one final paired limit result;
   a further call ends with typed 502 `advisor_continuation_limit`, without another worker send.
   Counters are shared with empty-completion retries. Usage includes the terminal rejected leg.
-  `tests/advisor/advisor-continuation-limit.test.ts` covers a worker that never stops calling;
-  `tests/advisor/advisor-responses-wiring.test.ts` exercises real streaming and buffered delivery.
+  tests/advisor/advisor-continuation-limit.test.ts covers a worker that never stops calling;
+  tests/advisor/advisor-responses-wiring.test.ts exercises real streaming and buffered delivery.
   Client catalog checks wrap the Advisor guard, so synthetic calls are consumed internally before
   final worker output is checked against current client declarations, including direct encoders.
   Synthetic injection requires the request's effective `tool_choice` to permit Advisor. For an
@@ -83,7 +83,7 @@ multi-call pairing, overlap and lifecycle release.
   An admitted named choice drives Anthropic wire encoding and grants no root
   function permission. Explicit hosted selections skip proxy preflight. Other automatic
   consultations follow operator policy. The translated Messages wire and guard are covered by
-  `tests/claude-integration/claude-translated-hosted-advisor-choice.test.ts`.
+  tests/claude-integration/claude-translated-hosted-advisor-choice.test.ts.
   A buffered refusal preserves the already-parsed rejected worker leg's terminal usage, merged
   with earlier intercepted legs once. Streaming refusal closes its iterator immediately.
   The empty-completion retry preserves `undeclared_tool_call` and merges available usage.
@@ -109,7 +109,7 @@ multi-call pairing, overlap and lifecycle release.
   consultation waits emit heartbeats and share the loop's cancellation signal. `advisor-responses-wiring.test.ts`
   covers search-enabled, mixed-call, real-client-call and repeated-consultation paths. The limit
   reports accumulated worker usage once, without attaching it again to the terminal error;
-  `tests/advisor/advisor-web-search.test.ts` covers the accounting and independent allowances.
+  tests/advisor/advisor-web-search.test.ts covers the accounting and independent allowances.
 - Turns claimed by the image/video sidecar loops keep the advisor tool un-injected; preflight still applies.
 
 ## Claude Code's typed Advisor server tool
@@ -126,7 +126,7 @@ keeps the web-search sidecar's `web_search` ahead of a typed search. With
 this sidecar off and no applicable token spend ceiling, the declaration reaches first-party
 Anthropic, or a gateway with `forwardAdvisorTool: true`, and its blocks round-trip to the client. Destination, replay and scope
 rules are in [providers and adapters](providers-and-adapters.md);
-`tests/claude-integration/claude-translated-advisor-tool.test.ts` covers both sides of the precedence
+tests/claude-integration/claude-translated-advisor-tool.test.ts covers both sides of the precedence
 through the Responses core.
 
 Translated turns evaluate the current send's selected identity and effective wire. An applicable
@@ -175,7 +175,7 @@ the hosted Advisor. The proxy Advisor retains its separately budgeted consultati
 [Responses spend](transports/responses-spend.md). The same integration test covers all three scopes,
 streaming and buffered responses, replay, opted-in gateways, accounting and admitted identity,
 and policy changes after capture.
-`tests/responses/responses-first-send-spend-policy.test.ts` also covers target-dependent authority
+tests/responses/responses-first-send-spend-policy.test.ts also covers target-dependent authority
 across key rotation, including a rebuilt provider whose default differs from its pinned wire,
 the web-search retry copy, post-rotation named-choice delivery and explicit hosted refusal.
 
@@ -243,13 +243,13 @@ device identity, refusing an unrecognized credential. Other loopback callers kee
 admission. The proxy chose that key, so its budgets stay out (`budgets: false`, routed vision's check
 too). A non-loopback bind admits the key and leaves them out of a hop with a caller policy too, while a
 hop without one keeps them and is [charged to that key](api-key-policies.md#internal-hops).
-`tests/advisor/advisor-caller-policy-host-key.test.ts` drives both loopback ingress shapes.
+tests/advisor/advisor-caller-policy-host-key.test.ts drives both loopback ingress shapes.
 Senders pick that credential with `selfFetchAdmissionToken` (`src/lib/local-destinations.ts`): the full ladder where the
 destination requires admission, otherwise only the first ladder credential this data plane recognizes, so a hub client key
 a loopback bind left out of its admission credentials is not sent. Disabled and expired keys are skipped. When a
 loopback listener admitted the hop, `selfFetchHostPolicy` takes paid-combo consent from the validated key instead of
 the loopback default a public bind always refuses; the combo's own opt-in and the caller's consent still bind, and
-the hop keeps loopback transport identity. `tests/advisor/advisor-caller-policy-self-fetch.test.ts` covers both on the real listener.
+the hop keeps loopback transport identity. tests/advisor/advisor-caller-policy-self-fetch.test.ts covers both on the real listener.
 
 The host keeps its admission identity and adds the captured caller constraints. Usage rows follow the policy's
 `usageAttribution` (originating admission kind and key id, kept through nested hops), charging the caller's key. Shared scope,
@@ -258,8 +258,8 @@ resolved destination, combo pick (including router-collapsed picks), proactive/r
 and child invocation. Nested JEV decision turns retain that same admission. Scope intersection
 checks each original scope, preserving bare and provider-qualified model semantics. Later edits
 or removal of the caller's key or fallback settings cannot broaden the frozen decision inputs.
-`tests/advisor/advisor-caller-policy.test.ts` exercises these constraints through real handlers.
-`tests/advisor/advisor-caller-policy-routing.test.ts` covers laptop provider-fallback refusals,
+tests/advisor/advisor-caller-policy.test.ts exercises these constraints through real handlers.
+tests/advisor/advisor-caller-policy-routing.test.ts covers laptop provider-fallback refusals,
 native combo dispatch, early capture, external forgeries and worker-unavailable delivery.
 `advisor-caller-policy-ingress.test.ts` and `advisor-caller-policy-http.test.ts` widen live config during body reads and capacity waits.
 `advisor-caller-policy-vision.test.ts`, `advisor-caller-policy-replay.test.ts` and
@@ -284,7 +284,7 @@ Automatic preflight and adaptive repair consultation are disabled in this mode b
 no worker-written question. Existing consent, request limits and adaptive task budgets still apply.
 The management API, CLI `--context-mode` and dashboard checkbox configure the same field.
 The CLI capability registry publishes the flag and automation exception in the generated `skills/ocx/` operating reference.
-`tests/advisor/advisor-consult.test.ts` checks real loopback request equality across history sizes.
+tests/advisor/advisor-consult.test.ts checks real loopback request equality across history sizes.
 
 **Context-sharing consent is required before any of that transfer.** `advisor.enabled` does not
 grant it. The operator records `advisor.contextSharingConsent: "v1"` from the dashboard checkbox,
@@ -320,7 +320,7 @@ Manual advice stays a paired tool result for a call the worker made.
 structural breakout and forged sibling fields; it does not guarantee a model will ignore hostile
 plain-language advice. User-role transport lowers the payload's authority. A dedicated
 consultation-result protocol could provide a stronger distinction from ordinary user input.
-`tests/advisor/advisor-authority-transport.test.ts` checks hostile advice through both adapters.
+tests/advisor/advisor-authority-transport.test.ts checks hostile advice through both adapters.
 
 Provenance does not trust Advisor strings. Manual "already advised" is a `toolResult` whose
 `toolName` is `advisor` and whose content parses as `advisor_result.status === "advice"`.
@@ -553,13 +553,12 @@ content-hashed request dedup (including the budget identity, task ID and transcr
 `~/.workbuddy-ai`, `~/.qoder`, `~/.qoder-cn`, `~/.commandcode`, and `~/.claude/projects`,
 preferring exact session IDs over task-ID fallbacks and excluding prior Advisor calls and results
 with a hard 4 MiB plus one-byte read bound even when an active transcript grows after discovery,
-(`loadWorkBuddySessionMessages`), and a bounded 32-entry 30-minute consultation store that never
-evicts pending entries (returning `429 advisor_capacity_exceeded` when saturated) and separates
-TTL expiry pruning from insertion eviction. Long-poll `waitMs` is capped at `240_000` ms across
-API, CLI (`ocx advisor consult`), and stdio MCP (`src/advisor/mcp-server.ts`, `ocx advisor mcp`,
-annotated `readOnlyHint: false, openWorldHint: true`)
-to stay below the 255s HTTP listener idle timeout; `nextCallArguments` (`{ consultationId, afterElapsedMs }`)
-accepts any nonnegative integer cursor alongside `notifications/progress` heartbeats.
+(`loadWorkBuddySessionMessages`), and a 32-entry consultation store. Before accepting a new consultation, the store removes only entries that finished at least 30 minutes ago. If pending and retained entries still occupy all 32 slots, the API returns `429 advisor_capacity_exceeded`.
+The API, CLI (`ocx advisor consult`) and stdio MCP (`src/advisor/mcp-server.ts`, `ocx advisor mcp`, annotated `readOnlyHint: false, openWorldHint: true`) cap long-poll `waitMs` at `240_000` ms to stay below the 255s HTTP listener idle timeout.
+In `nextCallArguments` (`{ consultationId, afterElapsedMs }`), the cursor `afterElapsedMs` must be a nonnegative safe integer (0 through `Number.MAX_SAFE_INTEGER`). Clients that supply a progress token receive `notifications/progress` heartbeats.
+The host controls process reuse. Advisor uses `@modelcontextprotocol/server` for both legacy `initialize` and MCP `2026-07-28` `server/discover`. Discarding a discovery probe keeps the stdio connection open for legacy initialization. The stdio fixture also negotiates `2024-10-07`, `2024-11-05` and `2025-03-26` and exercises progress, polling and cancellation on each.
+Each call retains its cancellation signal, progress token and budget label. Stdin EOF closes MCP input and cancels local waits while keeping stdout open for subscription results. Accepted provider work can continue. A failed output also triggers shutdown.
+Shutdown gives pending calls and subscription completion writes a shared one-second deadline. The server restores flowing input for host listeners and shares a late-write error guard per stdout stream. At the deadline the dedicated CLI exits with status 1 unless a nonzero status was already set. After detaching, the internal `serveAdvisorMcp` helper calls the optional `onShutdownTimeout` once and returns control to the embedding host without changing its exit status. A timeout means delivery is uncertain. The public package does not export this helper. Only the original consultation ID is a polling receipt. Neither a task ID nor an activity ID permits recovery. Missing replies never authorize a replay.
 The MCP bridge maps model-provided `taskId`/`sessionId` values to the budget-only `budgetId` field;
 those values never enter transcript discovery, while explicit `context` remains available. Operator-facing CLI/API callers retain explicit transcript selection.
 The MCP client shares a deadline of `waitMs` plus one second across CLI preflight, proxy discovery, the local HTTP request and the body read. Caller cancellation applies throughout. The client passes the deadline and cancellation signal to `runtimeBaseUrl` in `src/cli/runtime-api.ts` and stops waiting even if discovery has not settled. A late probe cannot start a request. The authenticated management client uses the verified endpoint without repeating discovery. For both new consultations and polls, the client subtracts elapsed setup time from the proxy wait. A remaining wait of zero requests an immediate result or polling ID. If setup reaches the overall deadline, the client reports that no request was sent. After a transport deadline, a new consultation may still be running. A poll can be retried with the same ID.
@@ -571,14 +570,14 @@ Integration pages show completed-installation guidance only for a mounted Adviso
 `contextMode: "full"` expands bounded per-message/transcript caps (128k/512k chars) and strips
 `<system-reminder>` wrappers before clipping. `src/advisor/text-cut.ts` cuts transcript text and advice without splitting a surrogate pair.
 
-`src/advisor/client-mcp.ts` manages per-client `opencodex-advisor` MCP registration (`selfLaunchArgv`
+`src/advisor/client-mcp.ts` coordinates client settings and paths (`src/advisor/client-mcp-specs.ts`), status (`src/advisor/client-mcp-status.ts`), ownership records (`src/advisor/client-mcp-ownership.ts`), hooks and skills (`src/advisor/client-mcp-artifacts.ts`) and pending cleanup (`src/advisor/client-mcp-cleanup.ts`). It manages per-client `opencodex-advisor` MCP registration (`selfLaunchArgv`
 for both source-entrypoint and standalone executable installs plus explicit `OPENCODEX_HOME` and `BUN_BE_BUN=1`
 propagation), hooks (OpenCodex appends one standalone `UserPromptSubmit` group running the POSIX single-quoted script path, and records it with the hook script and skill file in `<configDir>/advisor-hook-registrations.json`; when the same command is already registered by the user, or ambiguously, the file is left as it is and nothing is recorded; the hook script's own path assignments are single-quoted too), and skills across compatible clients (`workbuddy`, `workbuddy-ai`, `qoder`, `qoder-cn`,
 `commandcode`, `cline` with 900s timeout and explicit user confirmation, `opencode` with 900_000ms
 timeout and `skills/`, optional `claude`). The reminder requires readable Advisor settings and an executable runtime before checking proxy health. Skill files (`ADVISOR_SKILL_MARKER`) and hook scripts
 (`ADVISOR_HOOK_MARKER`) carry markers for status display only; ownership is the recorded path and content hash, so a marked file OpenCodex did not record writing, and symlinks, are never
 overwritten, and unmounting deletes only verified OpenCodex files (never recursive
-directory removal, preserving sibling user files). An `opencodex-advisor` MCP entry is replaced or removed only when it is
+directory removal, preserving sibling user files). Advisor rejects invalid UTF-8 in client JSON before creating a backup or editing the file. Cleanup stays queued until the file is readable. An `opencodex-advisor` MCP entry is replaced or removed only when it is
 exactly what OpenCodex writes now or what it recorded writing in `<configDir>/advisor-mcp-entries.json`; a
 same-named entry the user created is refused on mount and left in place on unmount. For clients sharing the same canonical config path and entry container, mounting accepts matching recorded ownership from either client and records the newly selected client; unmount still requires that client's own record. Protected paths resolve existing aliases and existing parent directories before comparison. Cleanup goes through a queue, `<configDir>/advisor-pending-cleanup.json`: unmount queues everything the client recorded, and a mount whose config directory moved queues the old location's entry, hook registration, script and skill only after the new destination passed its checks. Each mount, unmount and sync works the queue: an MCP entry is removed only when it still holds the recorded bytes; a hook registration only when exactly one group exactly as OpenCodex wrote it runs the command and nothing else does; a hook script or skill only when its content still has the SHA-256 recorded when OpenCodex wrote it and, for the script, no hook in the config that may run it (recorded even when that registration is the user's) invokes its path, quoted or not. The queue is written before the records that justify it are released, so an interrupted handoff leaves the record in place for the next pass. An unreadable or unparseable file, an ambiguous registration or a failed write stays queued and is reported for a later pass without stopping the other items, and an artifact another client still records is left to that client. A batch sync protects every selected client's paths during the cleanup each mount runs, and a deselected client with any unprotected recorded artifact is cleaned up even when status sees no mount. The reminder hook announces readiness only on a 2xx `/healthz` status, without following redirects. `autoMountMcp` defaults
 to off: writing into another tool's configuration needs that explicit opt-in or a manual `mcpClients`

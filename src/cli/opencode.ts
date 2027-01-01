@@ -32,16 +32,14 @@ import {
   opencodeProviderBlocks,
   opencodeProxyBaseUrl,
   opencodeV2ProviderBlock,
+  type OpencodeCatalogModel,
+  type OpencodeGeneratedConfig,
+  type OpencodeLaunchEnv,
+  type OpencodeProviderBlock,
+  type OpencodeProviderBlocks,
+  type OpencodeV2ProviderBlock,
 } from "../clients/config-export";
-import type {
-  OpencodeCatalogModel,
-  OpencodeGeneratedConfig,
-  OpencodeLaunchEnv,
-  OpencodeProviderBlock,
-  OpencodeProviderBlocks,
-  OpencodeV2ProviderBlock,
-} from "../clients/config-export";
-import type { EffectiveModelExportMetadata } from "../clients/config-export/contracts";
+import { exportRequestDefault, type EffectiveModelExportMetadata } from "../clients/config-export/contracts";
 import { resolveExportReasoningAxes } from "../clients/config-export/reasoning-metadata";
 import { filterCatalogVisibleModels, isNativeOpenAiProviderEnabled, visibleNativeSlugs } from "../codex/catalog";
 import { commandInvocation } from "../lib/win-exec";
@@ -105,6 +103,7 @@ export interface OpencodeProxyModelRow {
   contextWindow?: number;
   /** Authoritative output limit (CatalogModel.maxOutputTokens); optional. */
   maxOutputTokens?: number;
+  defaultMaxOutputTokens?: number;
   /** Authoritative input ceiling (CatalogModel.maxInputTokens); optional. */
   maxInputTokens?: number;
   /**
@@ -384,6 +383,7 @@ export function opencodeCatalogFromProxyRows(
       id: row.id,
       contextWindow: effective?.contextWindow ?? row.contextWindow,
       ...(typeof maxTokens === "number" ? { maxTokens } : {}),
+      ...exportRequestDefault(row.defaultMaxOutputTokens),
       ...(typeof maxInputTokens === "number" ? { maxInputTokens } : {}),
       displayName: row.displayNameSource === "fallback" ? undefined : row.displayName,
       ...(Array.isArray(inputModalities) && inputModalities.length > 0
@@ -396,8 +396,7 @@ export function opencodeCatalogFromProxyRows(
       ...(typeof supportsReasoningEffort === "boolean" ? { supportsReasoningEffort } : {}),
       ...(typeof defaultThinkingEnabled === "boolean" ? { defaultThinkingEnabled } : {}),
       ...(typeof defaultReasoningEffort === "string" && defaultReasoningEffort.length > 0
-        ? { defaultReasoningEffort }
-        : {}),
+        ? { defaultReasoningEffort } : {}),
       // An explicit false survives the hop; only derivation is true-or-nothing.
       ...(typeof supportsTools === "boolean" ? { supportsTools } : {}),
       ...(typeof supportsReasoning === "boolean" ? { supportsReasoning } : {}),

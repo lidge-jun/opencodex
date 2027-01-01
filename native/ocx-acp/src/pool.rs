@@ -474,9 +474,8 @@ pub async fn retire_kept_sessions(
     sessions: Vec<KeptSession>,
     reap_opts: ReapOptions,
 ) -> Vec<CleanupStatus> {
-    let mut statuses = Vec::with_capacity(sessions.len());
-    for mut session in sessions {
-        let can_remove_ws = match std::mem::replace(&mut session.state, SessionLiveState::Cold) {
+    futures::future::join_all(sessions.into_iter().map(|session| async move {
+        let can_remove_ws = match session.state {
             SessionLiveState::Live(mut live) => {
                 drop(live.stdout_monitor.take());
                 live.child.reap_process_tree(reap_opts).await.is_ok()
@@ -486,14 +485,13 @@ pub async fn retire_kept_sessions(
             }
             SessionLiveState::Cold => true,
         };
-        let status = if !can_remove_ws {
+        if !can_remove_ws {
             CleanupStatus::UnconfirmedReap
         } else if session.workspace.remove().is_err() {
             CleanupStatus::WorkspaceRemovalFailed
         } else {
             CleanupStatus::Clean
-        };
-        statuses.push(status);
-    }
-    statuses
+        }
+    }))
+    .await
 }

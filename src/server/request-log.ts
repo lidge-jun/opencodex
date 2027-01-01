@@ -44,7 +44,6 @@ import {
   upstreamErrorMessageFromPayload,
 } from "../lib/errors";
 import type { CodexAffinityMove, CodexAffinityReason } from "../codex/routing";
-import type { CodexAuthContext } from "../codex/auth-context";
 import type { AttemptTierOutcome, CacheAffinityLogReason, CacheAffinityOutcome, OcxProviderConfig, OcxUsage } from "../types";
 import { normalizeRouteDecisionTrace, type RouteDecisionTraceV1 } from "../routing/trace";
 import { parseProtocolTraceV1, type ProtocolTraceV1 } from "../protocols/dto";
@@ -906,10 +905,14 @@ export function recordAttemptRequestedEffort(logCtx: RequestLogContext): void {
   }
 }
 
+const reasoningStringFields = new Set([
+  "reasoning_effort", "reasoning.effort", "thinking.type", "configuration_update", "thinkingLevel", "model", "effort",
+]);
+
 /** Copy the adapter's exact outbound reasoning parameter into the durable request log. */
 export function recordAdapterReasoning(
   logCtx: RequestLogContext,
-  request: AdapterRequest,
+  request: AdapterRequest | Pick<AdapterRequest, "reasoningLog">,
 ): void {
   if (logCtx.activeAttempt && sealedCredentialRefusals.has(logCtx.activeAttempt)) return;
   delete logCtx.effectiveEffort;
@@ -929,29 +932,24 @@ export function recordAdapterReasoning(
   try {
     const raw: unknown = request.reasoningLog;
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return;
-    const reasoning = raw as Record<string, unknown>;
-    if (typeof reasoning.effectiveEffort !== "string" || !reasoning.effectiveEffort
-      || (reasoning.wireField !== "reasoning_effort"
-        && reasoning.wireField !== "reasoning.enabled"
-        && reasoning.wireField !== "reasoning.effort"
-        && reasoning.wireField !== "thinking_budget"
-        && reasoning.wireField !== "thinking.type" && reasoning.wireField !== "configuration_update")
-      || !isValidReasoningWireValue(reasoning.wireField, reasoning.wireValue)) {
+    const { effectiveEffort, wireField, wireValue } = raw as Record<string, unknown>;
+    if (typeof effectiveEffort !== "string" || !effectiveEffort) return;
+    if (wireField === undefined && wireValue === undefined && effectiveEffort === "default") {
+      logCtx.effectiveEffort = effectiveEffort;
+      if (attempt) attempt.effectiveEffort = effectiveEffort;
       return;
     }
-
-    const effectiveEffort = redactSecretString(reasoning.effectiveEffort).slice(0, 64);
-    const wireValue = typeof reasoning.wireValue === "string"
-      ? redactSecretString(reasoning.wireValue).slice(0, 64)
-      : reasoning.wireValue;
-    logCtx.effectiveEffort = effectiveEffort;
-    logCtx.reasoningWireField = reasoning.wireField;
-    logCtx.reasoningWireValue = wireValue;
-    if (attempt) {
-      attempt.effectiveEffort = effectiveEffort;
-      attempt.reasoningWireField = reasoning.wireField;
-      attempt.reasoningWireValue = wireValue;
-    }
+    if (typeof wireField !== "string" || !isValidReasoningWireValue(wireField, wireValue)) return;
+    if (wireField === "thinking_budget" ? typeof wireValue !== "number"
+      : wireField === "reasoning.enabled" ? typeof wireValue !== "boolean"
+      : typeof wireValue !== "string" || !reasoningStringFields.has(wireField)) return;
+    const fields = {
+      effectiveEffort: redactSecretString(effectiveEffort).slice(0, 64),
+      reasoningWireField: wireField,
+      reasoningWireValue: typeof wireValue === "string" ? redactSecretString(wireValue).slice(0, 64) : wireValue,
+    };
+    Object.assign(logCtx, fields);
+    if (attempt) Object.assign(attempt, fields);
   } catch {
     // Request logging is best-effort and must not affect request delivery.
   }
@@ -1190,77 +1188,6 @@ export function requestSpendRecord(
   };
 }
 
-export function noteAffinityMove(
-  logCtx: RequestLogContext,
-  move: CodexAffinityMove,
-  reason: CodexAffinityReason,
-): void {
-  logCtx.affinity = move;
-  logCtx.affinityReason = reason;
-  (logCtx.affinityMoveReasons ??= []).push(reason);
-}
-
-export function noteCodexSelectionAffinity(logCtx: RequestLogContext, authCtx: CodexAuthContext): void {
-  const decision = authCtx.affinityDecision;
-  if (!decision) return;
-  logCtx.affinity = decision.move;
-  logCtx.affinityReason = decision.reason;
-}
-
-/** The affinity scope a released binding belonged to: one thread, one model lane. */
-export interface AffinityModelLane {
-  model: string;
-  /** Thread/conversation that owns the binding; omitted when the caller has no thread identity. */
-  conversationId?: string;
-}
-
-/**
- * Release reasons waiting for the request that can report them (#4546, #4598).
- *
- * Bounded like the routing-side map it mirrors: this is a diagnostic, and an unbounded map keyed
- * by conversation is a leak.
- */
-const pendingNoAccountReasons = new Map<string, CodexAffinityReason>();
-const MAX_PENDING_NO_ACCOUNT_REASONS = 1024;
-
-function affinityLaneKey(lane: AffinityModelLane): string {
-  return `${lane.conversationId ?? ""}\u0000${lane.model}`;
-}
-
-export function noteNoAccountAffinityReason(lane: AffinityModelLane, reason: CodexAffinityReason): void {
-  if (!isKnownAffinityReason(reason)) return;
-  const key = affinityLaneKey(lane);
-  if (!pendingNoAccountReasons.has(key) && pendingNoAccountReasons.size >= MAX_PENDING_NO_ACCOUNT_REASONS) {
-    const oldest = pendingNoAccountReasons.keys().next();
-    if (!oldest.done) pendingNoAccountReasons.delete(oldest.value);
-  }
-  pendingNoAccountReasons.set(key, reason);
-}
-
-export function takeNoAccountAffinityReason(lane: AffinityModelLane): CodexAffinityReason | undefined {
-  const key = affinityLaneKey(lane);
-  const reason = pendingNoAccountReasons.get(key);
-  if (reason !== undefined) pendingNoAccountReasons.delete(key);
-  return reason;
-}
-
-/** Test-only process-state reset for isolated harnesses. */
-export function clearNoAccountAffinityReasonsForTests(): void {
-  pendingNoAccountReasons.clear();
-}
-
-/** Report a selection that produced no account, on the request that failed because of it. */
-export function recordNoAccountAffinityFailure(
-  logCtx: RequestLogContext,
-  lane: AffinityModelLane,
-  reason?: CodexAffinityReason,
-): CodexAffinityReason | undefined {
-  const resolved = isKnownAffinityReason(reason) ? reason : takeNoAccountAffinityReason(lane);
-  if (resolved === undefined) return undefined;
-  noteAffinityMove(logCtx, "cleared", resolved);
-  logCtx.errorCode ??= "codex_no_account";
-  return resolved;
-}
 // Attempt identity can change in place while a combo parent retains an older context copy.
 // These objects own their usage even after a rotation to an unknown key identity.
 const keyUsageOwners = new WeakSet<PersistedUsageAttempt>();

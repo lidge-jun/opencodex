@@ -15,7 +15,7 @@ import { fetchAnthropicUsageQuota } from "../../src/providers/quota/vendor-probe
 import { recordAnthropicAccountQuotaFromHeaders, forgetCachedProviderAccountQuota } from "../../src/providers/quota/account-cache";
 import { jevQuotaSignalFromWindows } from "../../src/combos/jev-quota";
 import { keyReport, publishCollectedDecisionQuota } from "../../src/providers/quota/report-cache";
-import { parseOllamaCloudBalance } from "../../src/providers/quota";
+import { parseOllamaCloudBalance } from "../../src/providers/quota/vendor-probes-ollama";
 import { resolveProviderApiKey, resolveProviderApiKeyQuietly, invalidateResolvedProviderKeyCache } from "../../src/providers/api-key-resolve";
 import { createTempHome, type TempHome } from "../helpers/temp-home";
 import type { StoredAccountQuota } from "../../src/codex/quota-types";

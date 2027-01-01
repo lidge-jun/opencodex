@@ -462,7 +462,7 @@ without a JSON `response_format`, and `claude-opus-5.6` and `claude-sonnet-5.6` 
 then select **Ainestra Cloud** in `ocx init` or the dashboard's **Add provider** picker, or run
 `ocx provider add ainestra`, passing the key directly or as `${AINESTRA_API_KEY}`. The preset
 routes every client through Chat Completions (`deepseek-v4-pro` is the default, alongside
-`gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna`, `glm-5.2` and `kimi-k3`). Live discovery reads
+`gpt-6.3-astra`, `gpt-6-sol`, `gpt-5.6-sol`, `glm-5.2` and `kimi-k3`). Live discovery reads
 `GET /v1/models`, which requires a valid Bearer key (returning `401` on invalid keys), lists the
 chat models enabled on your single-group or multi-group key (including `<route_slug>/<model>`
 prefixes), and filters out non-chat image, video, music, 3D, embedding and speech rows. See the
@@ -473,6 +473,8 @@ apply to requests sent to this service.
 The provider editor also accepts an optional `inputModalities` fallback: a nonempty array containing
 `text`, `image`, `audio`, or `video`. Exact per-model declarations take precedence. Invalid values
 are rejected on save; a malformed value in a hand-edited config loads as `["text"]` with a warning.
+The model catalog and client exports use the same fallback. A preset's own fallback ranks below what
+model discovery reports, while the value you set here ranks above it.
 The preset's text-only fallback is applied at runtime, including when saved under another provider
 name at the same URL and Chat adapter. It does not follow a custom URL or another adapter.
 
@@ -1118,10 +1120,11 @@ without an active conversation owner, and persistent/resumable sessions with `--
   `--setting-sources ""`. The harness loads no CLAUDE.md, skill, hook, plugin or MCP server from the
   machine and can neither read, write, exec nor browse. Turns without an active conversation resume
   owner run statelessly (`--no-session-persistence`) so no session is persisted between turns.
-  Verified owned conversations — including authenticated or admitted keyless loopback WebSocket
-  threads carrying a `thread-id` — can start without `--no-session-persistence` (`--session-id` /
+  Verified owned conversations can start without `--no-session-persistence` (`--session-id` /
   `--resume`) so follow-up turns can reuse a live CLI child (up to 15 minutes idle, capped at 8 live
-  processes) or cold-resume by `session_id` (up to 30 minutes, capped at 64 entries). On those owned
+  processes) or cold-resume by `session_id` (up to 30 minutes, capped at 64 entries). They are
+  authenticated threads, keyless loopback WebSocket threads that carry a `thread-id`, and
+  [HTTP conversations that name their session](/reference/adapters/#session-reuse-over-http). On those owned
   turns, Claude Code persists session transcripts on the host under `<CLAUDE_CONFIG_DIR>/projects/`
   (default `~/.claude/projects/`); operators can inspect or delete those transcripts there directly.
   OpenCodex's pool retention, eviction, and proxy shutdown terminate retained CLI processes and
@@ -1420,7 +1423,7 @@ Each tool call accepts arguments up to 2 MiB of serialized UTF-8, 64 levels deep
   with fixed text rather than streaming the warning as a normal assistant reply. With several accounts it first tries another
   one, as described above.
   A follow-up can reuse a CLI session while the same WebSocket connection and conversation remain active, or, over HTTP,
-  when the request carries the same current OpenCodex API key and nonblank `thread-id` header as the earlier turn.
+  when the request [names the same session](/reference/adapters/#session-reuse-over-http) as the earlier turn.
   When the CLI requests several tools, send all their results together. In a retained session, OpenCodex
   ignores identical duplicate results in that batch and tries the same login first even if another request
   has hit its quota. Without a retained session, OpenCodex forwards every result as supplied.
@@ -1428,7 +1431,7 @@ Each tool call accepts arguments up to 2 MiB of serialized UTF-8, 64 levels deep
   OpenCodex keeps the child live for up to 150 seconds after a tool handoff. Set
   `OPENCODEX_AGY_TOOL_WAIT_MS` on the proxy to shorten this wait (whole milliseconds from 1 to 150000).
   A later result can still resume the session in a new child. Ordinary completed turns retain their 15-minute idle limit.
-  Keyless HTTP requests, reconnects, and explicit branches start a fresh session with the history supplied in the request,
+  HTTP requests that name no session, reconnects, and explicit branches start a fresh session with the history supplied in the request,
   subject to the text limit. `agy` stores session databases under its own CLI data
   directory (`~/.gemini/antigravity-cli/conversations/` for the default login or
   `~/.gemini/opencodex-acp-profiles/<name>/antigravity-cli/conversations/` for a named profile). OpenCodex does not
@@ -1475,6 +1478,8 @@ the `mistral` API preset: Vibe owns its sign-in, and OpenCodex never gives the a
   OpenCodex never retries the turn on the Mistral API.
 - **Tools.** OpenCodex requests that Vibe disable built-in tools, connectors and MCP servers, declines permission
   requests and uses a private workspace. Vibe still runs as your OS user without a sandbox.
+  Client tools require automatic tool selection and a Vibe agent that supports HTTP MCP and reads the tool catalog.
+  OpenCodex refuses forced tool choices or a missing catalog with `vibe_acp_tool_catalog` before sending the prompt.
 
 ## A6API credit quota
 

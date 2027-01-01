@@ -20,7 +20,7 @@ import { readJsonIfOk } from "../fetch-json";
 import { RoutingAnalyticsPanel } from "../components/RoutingAnalyticsPanel";
 import { Notice, Select } from "../ui";
 import { confirmAction } from "../action-dialogs";
-import { useI18n, useT } from "../i18n/shared";
+import { useI18n, useT } from "../i18n/translation-context";
 import { ROUTING_COMPATIBILITY_FIELD_LABELS } from "../i18n/routing-compatibility-labels";
 
 type DryRunCandidate = {

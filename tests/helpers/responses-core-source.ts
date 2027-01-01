@@ -71,6 +71,10 @@ export const RESPONSES_CORE_MODULES = [
   "command-code-decision-refusal.ts",
   // Reached from core-pipeline.ts, run-turn-execution.ts and chat-completions.ts: HTTP refusals for Codex (App Server).
   "codex-app-server-refusal.ts",
+  // Reached from run-turn-execution.ts: Claude Code refusals before a CLI launch.
+  "claude-cli-run-turn-refusal.ts",
+  // Reached from run-turn-execution.ts and chat-completions.ts: failures and budgets of local agent turns.
+  "local-agent-failure.ts",
   "codex-tool-delivery.ts",
   // Reached from core-combo.ts: opt-in JEV session pin keeps a session on its decided target (#7525).
   "jev-session-pin.ts",
@@ -148,7 +152,7 @@ export const RESPONSES_CORE_MODULES = [
   "pacing-overload.ts",
   // Reached from core.ts, the Combo loop and the physical send: Combo admission checked again at the send.
   "send-admission.ts",
-  // Reached from fetch-helpers.ts and the Codex WebSocket exchange: each send's wire record (#9434).
+  // Reached from http-send.ts and the Codex WebSocket exchange: each send's wire record (#9434).
   "attempt-wire-marks.ts",
   "reset-replay.ts",
   "passthrough-delivery.ts",

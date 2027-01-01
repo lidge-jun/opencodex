@@ -17,7 +17,7 @@ import type { IntegrationWriterLockSeams } from "../../src/integrations/writer-l
 import { applyIntegration, disableIntegrationCoordinated } from "../../src/integrations/writer";
 import type { OcxConfig } from "../../src/types";
 import { discoverRuntimeCapabilities } from "../../src/server/runtime-discovery";
-import { syncEnabledClientIntegrations } from "../../src/server/management/config-routes";
+import { syncEnabledClientIntegrations } from "../../src/server/management/config-routes-support";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
 /**
@@ -46,7 +46,7 @@ describe("ocx sync fans out to enabled native clients and owned file integration
   });
 
   test("Codex runs before the clients that read its catalog, and a refused sync stops the fan-out", async () => {
-    const src = await Bun.file(new URL("../../src/server/management/config-routes.ts", import.meta.url)).text();
+    const src = await Bun.file(new URL("../../src/server/management/config-action-routes.ts", import.meta.url)).text();
     const routeStart = src.indexOf('url.pathname === "/api/sync"');
     expect(routeStart).toBeGreaterThan(-1);
     const route = src.slice(routeStart, routeStart + 1400);
@@ -58,7 +58,7 @@ describe("ocx sync fans out to enabled native clients and owned file integration
   });
 
   test("each client is gated on its own toggle and its failure stays non-fatal", async () => {
-    const src = await Bun.file(new URL("../../src/server/management/config-routes.ts", import.meta.url)).text();
+    const src = await Bun.file(new URL("../../src/server/management/config-routes-support.ts", import.meta.url)).text();
     const start = src.indexOf("async function syncEnabledClientIntegrations");
     expect(start).toBeGreaterThan(-1);
     // The function ends at its own column-0 closing brace, whatever declaration follows it.
@@ -69,7 +69,7 @@ describe("ocx sync fans out to enabled native clients and owned file integration
     expect(fn).toContain("grokIntegrationEnabled(config)");
     expect(fn).toContain("claudeDesktopIntegrationEnabled(config)");
     expect(fn).toContain('catalogRefreshClientIds(unattended ? "unattended" : "serverSync")');
-    expect(catalogRefreshClientIds("serverSync")).toEqual(["mcode", "pi", "aside", "raycast", "omo", "cline", "commandcode", "dsh", "droid", "opencode", "kilo", "qoder", "qoder-cn", "workbuddy", "workbuddy-ai", "hermes", "t3code", "github-copilot-app", "github-copilot", "gemini-cli"]);
+    expect(catalogRefreshClientIds("serverSync")).toEqual(["mcode", "pi", "aside", "raycast", "omo", "cline", "commandcode", "dsh", "dsh-tui", "droid", "opencode", "kilo", "qoder", "qoder-cn", "workbuddy", "workbuddy-ai", "hermes", "t3code", "github-copilot-app", "github-copilot", "gemini-cli"]);
     expect(fn).toContain("refreshOwnedCatalogIntegrations");
     expect(fn.match(/catch \(error\)/g)?.length).toBe(2);
     expect(fn).toContain("nativeContextLimits(latest)");
@@ -918,7 +918,7 @@ test("the direct ocx sync command refreshes owned clients including OpenCode and
   // Command Code joined this fan-out with its integration: a sync must refresh its
   // provider block too, or the client keeps a stale catalog until the next apply.
   expect(command).toContain('catalogRefreshClientIds("cliSync")');
-  expect(catalogRefreshClientIds("cliSync")).toEqual(["mcode", "raycast", "omo", "cline", "commandcode", "dsh", "droid", "opencode", "kilo", "qoder", "qoder-cn", "workbuddy", "workbuddy-ai", "hermes", "t3code", "github-copilot-app", "github-copilot", "gemini-cli"]);
+  expect(catalogRefreshClientIds("cliSync")).toEqual(["mcode", "raycast", "omo", "cline", "commandcode", "dsh", "dsh-tui", "droid", "opencode", "kilo", "qoder", "qoder-cn", "workbuddy", "workbuddy-ai", "hermes", "t3code", "github-copilot-app", "github-copilot", "gemini-cli"]);
   expect(command).toContain("refreshPiThroughServer");
   expect(command).toContain("refreshAsideProfilesThroughServer");
   expect(command.indexOf("syncModelsToCodex")).toBeLessThan(command.indexOf("refreshOwnedCatalogIntegrations"));

@@ -296,3 +296,206 @@ fn read_line(input: &mut impl BufRead, line: &mut Vec<u8>) -> io::Result<Line> {
         }
     }
 }
+
+use crate::{AcpError, TurnEvent, TurnRequest, parse_catalog};
+use std::collections::HashSet;
+use std::path::Path;
+
+pub struct RuntimeRequest {
+    pub(crate) turn: TurnRequest,
+    pub(crate) capture: Option<CaptureBatch>,
+}
+
+impl From<TurnRequest> for RuntimeRequest {
+    fn from(turn: TurnRequest) -> Self {
+        Self {
+            turn,
+            capture: None,
+        }
+    }
+}
+
+impl TurnRequest {
+    pub fn with_capture_tools(mut self, catalog: &str) -> Result<RuntimeRequest, AcpError> {
+        let tools = parse_catalog(catalog).map_err(|_| catalog_error())?;
+        if tools.is_empty() {
+            return Ok(self.into());
+        }
+        // A capture server and its staged catalog belong to exactly one workspace and turn.
+        self.session_owner = None;
+        let instruction = "Use mcp_opencodex_* for client tools. The client runs them in its own environment and supplies the results.";
+        let prompt = self.system_prompt.get_or_insert_default();
+        if !prompt.is_empty() {
+            prompt.push_str("\n\n");
+        }
+        prompt.push_str(instruction);
+        Ok(RuntimeRequest {
+            turn: self,
+            capture: Some(CaptureBatch {
+                catalog: catalog.into(),
+                server: CaptureServer::new(tools),
+                seen: HashSet::new(),
+                names: HashMap::new(),
+                calls: Vec::new(),
+                cancelled: false,
+            }),
+        })
+    }
+}
+
+fn catalog_error() -> AcpError {
+    AcpError::InvalidRequest {
+        status: 400,
+        code: "agy_acp_tool_catalog",
+        message: "The ACP client tool catalog is invalid or unavailable.",
+    }
+}
+
+pub(crate) struct CaptureBatch {
+    catalog: String,
+    server: CaptureServer,
+    seen: HashSet<String>,
+    names: HashMap<String, String>,
+    calls: Vec<TurnEvent>,
+    pub cancelled: bool,
+}
+
+impl CaptureBatch {
+    pub fn stage(&self, workspace: &Path, program: Option<&Path>) -> Result<Value, AcpError> {
+        use std::fs::OpenOptions;
+        let command = program
+            .filter(|p| p.is_absolute() && p.is_file())
+            .and_then(Path::to_str)
+            .ok_or_else(catalog_error)?;
+        let path = workspace.join("client-tools.json");
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        options
+            .open(&path)
+            .and_then(|mut f| f.write_all(self.catalog.as_bytes()))
+            .map_err(|_| catalog_error())?;
+        let path = path.to_str().ok_or_else(catalog_error)?;
+        Ok(json!({"name":"opencodex","command":command,"args":[path],"env":[]}))
+    }
+
+    pub fn collect(
+        &mut self,
+        call: &serde_json::Map<String, Value>,
+        awaiting_cancel: bool,
+    ) -> bool {
+        let Some(id) = call
+            .get("toolCallId")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty() && s.len() <= 256 && !s.chars().any(char::is_control))
+        else {
+            return false;
+        };
+        let status = call.get("status").and_then(Value::as_str);
+        let cancelled_sibling = awaiting_cancel
+            && self.cancelled
+            && !self.seen.contains(id)
+            && call.get("sessionUpdate").and_then(Value::as_str) == Some("tool_call")
+            && !call.contains_key("error")
+            && !call.contains_key("content")
+            && !call.contains_key("rawOutput")
+            && call.contains_key("rawInput");
+        if (status == Some("failed") && !cancelled_sibling)
+            || (status == Some("cancelled") && !self.cancelled)
+        {
+            self.names.remove(id);
+            self.seen.insert(id.into());
+            self.calls
+                .retain(|e| !matches!(e,TurnEvent::ToolCall{id:old,..} if old==id));
+            return false;
+        }
+        if self.seen.contains(id) {
+            return false;
+        }
+        if let Some(raw) = call.get("name") {
+            let Some(name) = raw.as_str() else {
+                return false;
+            };
+            let declared = name
+                .strip_prefix("mcp_opencodex_")
+                .is_some_and(|tool| self.server.index.contains_key(tool));
+            if (!declared && name != "call_mcp_tool")
+                || self.names.get(id).is_some_and(|prior| prior != name)
+            {
+                self.names.remove(id);
+                self.seen.insert(id.into());
+                return false;
+            }
+            self.names.insert(id.into(), name.into());
+        }
+        let Some(name) = self.names.get(id).map(String::as_str) else {
+            return false;
+        };
+        let Some(input) = call
+            .get("rawInput")
+            .or_else(|| call.get("args"))
+            .filter(|v| v.is_object())
+        else {
+            return false;
+        };
+        let (name, mut arguments) = if name == "call_mcp_tool" && input["ServerName"] == "opencodex"
+        {
+            let Some(name) = input["ToolName"].as_str() else {
+                return false;
+            };
+            let name = if self.server.index.contains_key(name) {
+                name
+            } else if let Some(alias) = name.strip_prefix("mcp_opencodex_") {
+                alias
+            } else {
+                return false;
+            };
+            (
+                name,
+                input.get("Arguments").cloned().unwrap_or_else(|| json!({})),
+            )
+        } else if let Some(name) = name.strip_prefix("mcp_opencodex_") {
+            (name, input.clone())
+        } else {
+            return false;
+        };
+        let Some(&index) = self.server.index.get(name) else {
+            return false;
+        };
+        let tool = &mut self.server.tools[index];
+        let Some(obj) = arguments.as_object_mut() else {
+            return false;
+        };
+        if obj.contains_key("toolSummary")
+            && tool.definition.schema()["properties"]
+                .get("toolSummary")
+                .is_none()
+        {
+            obj.remove("toolSummary");
+        }
+        if tool.problem(&arguments).is_some() {
+            return false;
+        }
+        self.seen.insert(id.into());
+        self.calls.push(TurnEvent::ToolCall {
+            id: id.into(),
+            name: name.into(),
+            arguments,
+        });
+        self.names.remove(id);
+        let first = !self.cancelled;
+        self.cancelled = true;
+        first
+    }
+
+    pub fn finish(self) -> Result<Vec<TurnEvent>, AcpError> {
+        if self.cancelled && self.calls.is_empty() {
+            return Err(AcpError::failure(crate::AcpFailureCode::Cancelled, None));
+        }
+        Ok(self.calls)
+    }
+}

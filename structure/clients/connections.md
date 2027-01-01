@@ -43,7 +43,7 @@ user name, an email or a secret of any length — is shown as `…`. A profile
 that is a symbolic link is refused before config.toml is touched, as `removeCodexConfig` does. The
 service manager is not probed: restore refuses only a `foreign` verdict, which only the recorded
 service state yields (a manager definition naming other homes reads `unknown`), so the recorded state
-alone decides the preview's refusal. `tests/server/connection-status-routes.test.ts` runs
+alone decides the preview's refusal. tests/server/connection-status-routes.test.ts runs
 `tests/fixtures/connection-restore-preview-runner.ts` in temporary homes and compares the preview
 with the real restore for injected, edited, native, external-provider and foreign-owner homes, and for homes without a journal whose
 profile is generated or the user's. `profilePreserved` says that restore keeps `opencodex.config.toml` because it holds content OpenCodex
@@ -77,7 +77,7 @@ words (`gui/src/i18n/connections-copy.ts`) and an optional `--client` filter. Th
 reference files under integrations; `ocx connections` is a root command for the same handler, as
 `ocx api-key` is for `ocx access key`. On a Remote Link Child it is refused like any management read
 outside the link allowlist, because the Home would answer with its own files.
-`tests/cli/cli-connections.test.ts` compares the words with the dashboard.
+tests/cli/cli-connections.test.ts compares the words with the dashboard.
 
 ## `GET /api/claude-code/first-party/preview`
 
@@ -92,7 +92,7 @@ inspection, and the NO_PROXY merge and receipt rules (a removal restores NO_PROX
 current value is the one the receipt records). Enabling repeats the PUT's pre-checks and answers
 their codes: `409 intercept_disabled`, `409 foreign_env`, `500 unreadable`. The token is read,
 never minted, and the CA is never created; `applyChecks` names the runtime steps a read cannot
-predict. `tests/claude-integration/claude-first-party-preview.test.ts` compares each preview with
+predict. tests/claude-integration/claude-first-party-preview.test.ts compares each preview with
 the real transition and reconcile, including a persisted snapshot that differs from the live one.
 The registry exempts the route as `interactive-preview`: `ocx claude config set --first-party`
 has no confirmation step.
@@ -100,7 +100,7 @@ has no confirmation step.
 The dashboard switch (`gui/src/pages/ClaudeCode.tsx`) fetches the preview before the PUT and,
 when keys would change, waits on `FirstPartyPreviewDialog`. A failed, refused or cancelled
 preview releases the switch through the existing `finally` and sends no PUT
-(`gui/tests/claude-toggle-race.test.tsx`). Turning first-party off sends the PUT directly. The page
+(gui/tests/claude-toggle-race.test.tsx). Turning first-party off sends the PUT directly. The page
 lists registered homes (`ClaudeHomesStatus`) and the Integrations overview mounts
 `ConnectionsPanel`, both reading `GET /api/connections`; copy lives in
 `gui/src/i18n/connections-copy.ts` for every locale.

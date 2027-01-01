@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { gatherRoutedModels as gatherRoutedModelsDirect } from "../../../src/codex/catalog";
-import { clearModelCache, markModelsFetchFailure, setCached } from "../../../src/codex/model-cache";
+import { clearModelCache, getProviderDiscoveryStatus, markModelsFetchFailure, setCached } from "../../../src/codex/model-cache";
 import type { OcxConfig } from "../../../src/types";
 import { withStubbedProviderFetch } from "../../helpers/catalog-provider-fetch";
+import { forgetLiveModelRows } from "../../helpers/forget-live-model-rows";
 
 /** Discovery runs on the pinned transport; hand it back the stubbed global. */
 const gatherRoutedModels: typeof gatherRoutedModelsDirect = (config, options) =>
@@ -300,8 +301,10 @@ describe("Vertex catalog configuration", () => {
 
   test("a paginated Vertex listing publishes every page, and an unfinished one is not published as authoritative", async () => {
     const pageTokens: string[] = [];
-    let failSecondPage = false;
+    let secondPageFailure: number | undefined;
+    let requests = 0;
     globalThis.fetch = ((input: string | URL | Request) => {
+      requests++;
       const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url);
       const token = url.searchParams.get("pageToken");
       if (token) pageTokens.push(token);
@@ -311,7 +314,7 @@ describe("Vertex catalog configuration", () => {
           nextPageToken: "page-2",
         }));
       }
-      if (failSecondPage) return Promise.resolve(new Response("unavailable", { status: 503 }));
+      if (secondPageFailure) return Promise.resolve(new Response("unavailable", { status: secondPageFailure }));
       return Promise.resolve(Response.json({ publisherModels: [{ name: "publishers/google/models/gemini-4-hydrogen" }] }));
     }) as typeof fetch;
     const config: OcxConfig = { providers: { "paged-vertex": {
@@ -324,13 +327,24 @@ describe("Vertex catalog configuration", () => {
     expect(complete.filter(row => row.provider === "paged-vertex").map(row => row.id))
       .toEqual(expect.arrayContaining(["gemini-4-carbon", "gemini-4-hydrogen"]));
 
-    clearModelCache();
-    failSecondPage = true;
     warn = spyOn(console, "warn").mockImplementation(() => {});
-    const incomplete = await gatherRoutedModels(config);
-    const ids = incomplete.filter(row => row.provider === "paged-vertex").map(row => row.id);
-    expect(ids).toContain("configured-only");
-    expect(ids).not.toContain("gemini-4-carbon");
+    const readIds = async () => (await gatherRoutedModels(config))
+      .filter(row => row.provider === "paged-vertex").map(row => row.id).sort();
+    for (const status of [401, 403, 404, 503]) {
+      clearModelCache();
+      secondPageFailure = status;
+      const before = requests;
+      const expected = status === 503 ? ["configured-only", "gemini-4-carbon", "gemini-4-hydrogen"] : ["configured-only"];
+      expect(await readIds()).toEqual(expected);
+      expect(getProviderDiscoveryStatus("paged-vertex")).toMatchObject({ status: "failed", reason: "http", httpStatus: status });
+      expect(await readIds()).toEqual(expected);
+      expect(requests - before).toBe(2);
+    }
+    clearModelCache();
+    forgetLiveModelRows();
+    secondPageFailure = 503;
+    warn.mockClear();
+    expect(await readIds()).toEqual(["configured-only"]);
     expect(warn.mock.calls.map(call => String(call[0])).join("\n")).toContain("incomplete paginated listing");
   });
 });

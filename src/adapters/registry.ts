@@ -18,12 +18,12 @@ import { createGrokAcpAdapter } from "./grok-acp/index";
 import { createVibeAcpAdapter } from "./vibe-acp/adapter";
 import { createDevinAdapter } from "./devin";
 import { createGoogleAdapter } from "./google";
-import { createKiroAdapter } from "./kiro";
+import { createKiroAdapter } from "./kiro/adapter";
 import { createMimoFreeAdapter } from "./mimo-free";
 import { createM365CopilotAdapter } from "./m365-copilot";
 import { createOpenAIChatAdapter } from "./openai-chat";
 import { createOllamaNativeAdapter } from "./ollama-native";
-import { createResponsesPassthroughAdapter } from "./openai-responses";
+import { createResponsesPassthroughAdapter } from "./openai-responses/passthrough";
 import { createZedAdapter } from "./zed";
 import type { OcxProviderConfig } from "../types";
 import { createAdapterTierMetadata } from "../providers/fastwire";
@@ -32,7 +32,7 @@ import { withCommandCodeDecisionModelGuard } from "./command-code-decision-guard
 import { withEmbeddingModelGuard } from "./embedding-model-guard";
 import { withProviderKillSwitch } from "../features/provider-kill-switch";
 
-export type AdapterCacheRetention = "none" | "short" | "long";
+type AdapterCacheRetention = "none" | "short" | "long";
 
 export interface AdapterFactoryContext {
   cacheRetention?: AdapterCacheRetention;
@@ -64,7 +64,7 @@ export type AdapterWire =
   | "agy-acp"
   | "vibe-acp";
 
-export type AdapterMutationContract =
+type AdapterMutationContract =
   | "codex-owned"
   | "codex-owned-with-gated-native-fallback";
 
@@ -229,7 +229,7 @@ export const ADAPTER_REGISTRY = {
 } as const satisfies Record<string, AdapterDefinition>;
 
 export type AdapterId = keyof typeof ADAPTER_REGISTRY;
-export type RegisteredAdapterDefinition = typeof ADAPTER_REGISTRY[AdapterId];
+type RegisteredAdapterDefinition = typeof ADAPTER_REGISTRY[AdapterId];
 
 export function adapterDefinitions(): Array<[AdapterId, RegisteredAdapterDefinition]> {
   return Object.entries(ADAPTER_REGISTRY) as Array<[AdapterId, RegisteredAdapterDefinition]>;

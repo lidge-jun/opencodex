@@ -53,7 +53,7 @@ function isCustomResponsesProvider(provider: OcxProviderConfig): boolean {
   return !isOpenAiOperatedResponsesDestination(provider) && !isRegistryDestination(provider.baseUrl);
 }
 
-export function plaintextReasoningDroppedNotice(host: string): string {
+function plaintextReasoningDroppedNotice(host: string): string {
   return `[opencodex] Replayed plaintext reasoning was dropped for the custom Responses provider at ${host}. `
     + "If that endpoint accepts reasoning_text replay, set \"preserveResponsesReasoningContent\": true on the provider; "
     + "\"preserveReasoningContentModels\" applies only to the Chat wire.";
@@ -68,8 +68,4 @@ export function notePlaintextReasoningDropped(
   if (!host || noticedDestinations.has(host) || noticedDestinations.size >= MAX_NOTICED_DESTINATIONS) return;
   noticedDestinations.add(host);
   warn(plaintextReasoningDroppedNotice(host));
-}
-
-export function resetPlaintextReasoningNoticesForTests(): void {
-  noticedDestinations.clear();
 }

@@ -5,7 +5,7 @@
  */
 import { createChildShutdownHooks, createOwnedProcessShutdownRegistry, type OwnedProcessShutdownRegistry } from "../../runtime/owned-processes";
 
-export type ClaudeProcessRegistry = Pick<OwnedProcessShutdownRegistry, "track" | "killAll" | "size">;
+type ClaudeProcessRegistry = Pick<OwnedProcessShutdownRegistry, "track" | "killAll" | "size">;
 
 export function createClaudeProcessRegistry(kill: (pid: number) => void): ClaudeProcessRegistry {
   return createOwnedProcessShutdownRegistry(kill);

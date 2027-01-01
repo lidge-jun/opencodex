@@ -48,20 +48,21 @@ ocx effort set --subagent -
 설정을 유지하면서 두 상한을 해제합니다. 상한이 적용되는 요청 surface는
 [Sub-agent surfaces](/ko/guides/sub-agent-surface/)를 참고하세요.
 
-### `ocx v2 <status|on|off|mode <v1|default|v2|v2-plaintext>|keep-native-v1 <on|off>|threads <n>|mode-hint <text|--clear>>`
+### `ocx v2 <status|on|off|mode <v1|default|v2|v2-plaintext>|model-mode <model> <v1|v2|v2-plaintext|default>|keep-native-v1 <on|off>|threads <n>|mode-hint <text|--clear>>`
 
 Codex `multi_agent_v2` 기능 플래그와 네 상태 멀티 에이전트 surface mode를 관리합니다.
 
 | 하위 명령 | 동작 |
 | --- | --- |
 | `status` (기본값) | 현재 v2 플래그, 멀티 에이전트 모드, thread 동시성을 보고합니다. |
-| `on` | `multi_agent_v2` 기능을 켜고 catalog를 다시 동기화합니다. |
+| `on` | `multi_agent_v2`를 켜고 카탈로그를 다시 동기화합니다. 혼합 v2 모드나 `v2-plaintext` 모드이거나, `v1`로 개별 설정한 모델이 있으면 거부됩니다. |
 | `off` | `multi_agent_v2` 기능을 끄고 catalog를 다시 동기화합니다. |
-| `mode v1` | 모든 모델을 v1으로 고정하고, native v2를 끄며, 활성 thread 한도를 유지합니다. |
+| `mode v1` | 기본값을 v1으로 지정하고 전역 V2 강제를 끕니다. 스레드 한도는 유지합니다. |
 | `mode default` | 업스트림에서 지정한 model surface pin을 따릅니다. |
-| `mode v2` | 모델을 v2로 고정하고 활성 thread 한도를 유지합니다. `keep-native-v1`이 꺼져 있으면 전역 native v2를 켜고, 켜져 있으면 전역 강제를 끄고 catalog pin을 사용합니다. |
+| `mode v2` | 기본값을 v2로 설정하고 스레드 한도를 유지합니다. `keep-native-v1`이 꺼져 있고 `v1` 개별 설정이 없을 때만 전역 V2 강제를 켭니다. 그 외에는 전역 강제를 끄고 카탈로그 설정을 사용합니다. |
 | `mode v2-plaintext --acknowledge-plaintext-agent-messages` | V2를 새 세션에 선택하고 전역 강제를 끈 채 적격 작업을 평문으로 전달합니다. 진입하려면 `--acknowledge-plaintext-agent-messages`가 필요합니다. |
-| `keep-native-v1 on\|off` | `mode v2`에서 ChatGPT 네이티브 모델을 v1로, 라우팅된 모델을 v2로 유지합니다. 켜면 catalog 동기화 전에 전역 V2 강제를 끕니다. |
+| `model-mode <model> v1\|v2\|v2-plaintext\|default` | 카탈로그 ID별로 모드를 설정합니다. `default`는 해당 설정을 삭제합니다. base 모드에서 `v1`을 지정하려면 먼저 `ocx v2 off`로 전역 강제를 끄세요. `v2-plaintext`를 켜려면 `--acknowledge-plaintext-agent-messages`가 필요합니다. |
+| `keep-native-v1 on\|off` | v2 모드에서 ChatGPT 네이티브 모델은 v1, 라우팅된 모델은 v2를 기본값으로 사용합니다. 모델별 설정이 우선합니다. |
 | `threads <n>` | 활성 v1/v2 thread 한도를 1 이상의 정수로 설정합니다. |
 | `mode-hint <text>` | 모든 모델과 추론 노력에 능동 위임 힌트(Ultra 모드)를 설정합니다. |
 | `mode-hint --clear` | 힌트를 제거해 추론 노력에 따른 정책을 복원합니다. |
@@ -216,7 +217,7 @@ Grok Build model fence를 관리하고 적용합니다.
 
 ## 클라이언트 설정 내보내기
 
-### `ocx export --client <opencode|pi|omp|hermes|openclaw|kimi|gajae|dsh|mcode|zcode|prime|aside|raycast|omo|cline|kilo|commandcode|droid|gemini-cli>`
+### `ocx export --client <opencode|pi|omp|hermes|openclaw|kimi|gajae|dsh|dsh-tui|mcode|zcode|prime|aside|raycast|omo|cline|kilo|commandcode|droid|gemini-cli>`
 
 실행 중인 프록시에 연결할 client config를 출력합니다. 이 명령은 base URL, model list, 그리고 client에 따라 credential reference 또는 `opencodex-loopback` placeholder를 포함한 `opencodex` provider block을 선택한 client의 네이티브 형식으로 직렬화합니다.
 
@@ -224,7 +225,7 @@ Grok Build model fence를 관리하고 적용합니다.
 
 | 플래그 | 동작 |
 | --- | --- |
-| `--client <opencode\|pi\|omp\|hermes\|openclaw\|kimi\|gajae\|dsh\|mcode\|zcode\|prime\|aside\|raycast\|omo\|cline\|kilo\|commandcode\|droid\|gemini-cli>` | 필수입니다. 클라이언트 설정 형식을 선택합니다. |
+| `--client <opencode\|pi\|omp\|hermes\|openclaw\|kimi\|gajae\|dsh\|dsh-tui\|mcode\|zcode\|prime\|aside\|raycast\|omo\|cline\|kilo\|commandcode\|droid\|gemini-cli>` | 필수입니다. 클라이언트 설정 형식을 선택합니다. |
 | `--json` | config JSON만 stdout에 출력하므로, redirect가 byte-exact 출력을 캡처합니다. `--out` write note를 포함한 모든 진단 메시지는 stderr로 갑니다. |
 | `--out <path>` | config를 `<path>`에 씁니다. 기존 파일이 있으면 덮어쓰지 않습니다. |
 | `--force` | `--out`이 기존 파일을 덮어쓰도록 허용합니다. |
@@ -248,6 +249,7 @@ ocx export --client opencode --out ~/opencodex-opencode.json
 | `kimi` | `~/.kimi-code/config.toml` | `kimi-config.toml` | 없음 - loopback placeholder |
 | `gajae` | `~/.gjc/agent/models.yml` | `gajae-models.yaml` | 비밀이 아닌 루프백용 대체 값 |
 | `dsh` | `$DSH_HOME/settings.yaml`(기본값 `~/.dsh/settings.yaml`) | `settings.yaml` | 없음 — 비밀이 아닌 loopback bearer placeholder |
+| `dsh-tui` | `$DSH_HOME/settings.yaml`(기본값 `~/.dsh/settings.yaml`) | `settings.yaml` | 없음 — 비밀이 아닌 loopback bearer placeholder |
 | `mcode` | `~/.minimax/config.yaml` (`MINIMAX_DATA_DIR`, 그다음 레거시 `MAVIS_DATA_DIR`가 설정되면 우선. 상대 경로는 거부됩니다) | `mcode-config.yaml` | 없음 — loopback placeholder |
 | `zcode` | `~/.zcode/v2/config.json` (`ZCODE_DATA_DIR`가 설정되면 우선. 상대 경로는 거부됩니다) | `config.json` | 없음 — loopback placeholder |
 | `prime` | `~/.prime/agent/models.json` (`PRIME_AGENT_CODING_AGENT_DIR`가 설정되면 우선. 상대 경로는 거부됩니다) | `prime-models.json` | 없음 — loopback placeholder |
@@ -258,6 +260,8 @@ ocx export --client opencode --out ~/opencodex-opencode.json
 | `commandcode` | `~/.commandcode/providers.json` (Windows 기본 홈 사용 시: `HOME ?? USERPROFILE` 값이 비어 있거나 공백만으로 구성되지 않은 Windows 절대 경로일 때만 사용하고, 그 외에는 `homedir()` 사용. 별도로 전달된 홈은 유지. 해당 홈 아래의 `.commandcode\providers.json`) | `providers.json` | 루프백 전용; `apiKey: false`; 환경 변수 불필요 |
 | `droid` | `~/.factory/settings.json` (`%USERPROFILE%\.factory\settings.json` on Windows) | `factory-settings.json` | 루프백 전용, 환경 변수 불필요 |
 | `gemini-cli` | `~/.gemini/.env`에 추가할 두 줄(`GEMINI_CLI_HOME`으로 위치 변경). `settings.json`에 `security.auth.selectedType: gemini-api-key`도 필요 | `gemini-cli.env` | 없음 — 루프백 자리표시자 |
+
+`dsh`와 `dsh-tui`는 기존 `settings.yaml` 형식으로 내보냅니다. `profiles/dsh-tui/cordis.patch.yml`에 쓰려면 관리형 DSH TUI 연동을 사용하세요.
 
 Gemini CLI 내보내기에는 모델 목록이 없어 모델 수가 0으로 표시됩니다. 시작할 때 `gemini -m <provider>/<model>`로 모델을 고르세요. `~/.gemini/.env`에 이미 `GEMINI_API_KEY`가 있으면 그대로 두고 다른 한 줄만 추가하세요. 이 파일이 없고 `~/.env`에 변수가 있으면 Gemini CLI에 필요한 변수를 새 파일로 복사하세요. Gemini CLI는 먼저 찾은 파일 하나만 읽습니다. [영문 Gemini CLI 안내](/guides/integrations/#gemini-cli)를 참고하세요.
 
@@ -336,7 +340,7 @@ ocx system codex-cli-update attest --candidate <absolute-path> --npm-prefix <abs
 
 `ocx logs history --conversation 'codex://threads/<thread-id>' --json`으로 채팅에 속한 요청 이력을 조회합니다. 채팅 ID와 저장된 해시도 사용할 수 있습니다. 부모 채팅에 귀속된 하위 작업이 포함될 수 있으므로 모델과 기간으로 범위를 좁힐 수 있습니다.
 
-`ocx logs`, `ocx logs history`, `ocx logs get`에서 단독 검색 요청(`POST /v1/alpha/search`)에는 `kind=alpha_search`가 표시됩니다. 채팅과 모델명이 같아도 검색 요청을 구분할 수 있습니다. JSON과 JSONL에서는 `requestKind` 값이 `alpha_search`입니다. 과거 기록에는 이 필드가 없을 수 있습니다. 사용량이 보고되지 않은 경우에는 사용량을 알 수 없습니다.
+`ocx logs`, `ocx logs history`, `ocx logs get`에서 내부 Advisor 상담 요청에는 `kind=advisor`가 표시됩니다. 같은 모델에 직접 보낸 채팅 요청에는 이 표시가 없습니다. 단독 검색 요청(`POST /v1/alpha/search`)에는 `kind=alpha_search`가 표시됩니다. JSON, JSONL 및 `usage.jsonl`에서는 `requestKind` 값이 `advisor` 또는 `alpha_search`인지 확인하세요. 과거 기록에는 이 필드가 없을 수 있습니다. 사용량이 보고되지 않은 경우에는 사용량을 알 수 없습니다.
 
 ## Routing profile lookup status
 

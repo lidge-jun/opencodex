@@ -834,7 +834,7 @@ State-changing: yes. JSON mode: `payload`.
 
 ### `ocx access audio transcribe`
 
-Usage: `ocx access audio transcribe <file> --model <gpt-4o-transcribe|gpt-4o-mini-transcribe|whisper-1> --api-key-stdin [--json]`
+Usage: `ocx access audio transcribe <file> --model <gpt-4o-transcribe|gpt-4o-mini-transcribe|whisper-1|gpt-transcribe|gemini-transcribe-1> --api-key-stdin [--json]`
 
 Transcribe an explicitly chosen bounded audio file with a supplied data key.
 
@@ -893,8 +893,9 @@ State-changing: yes. JSON mode: `payload`.
 | `--json` | boolean | Emit the ocx.link.child-job/1 document as JSON (always JSON). |
 
 - Requires loopback admin authority on the Home. Starts one observe job; the CLI polls it every 2 s and prints the final ocx.link.child-job/1 document. Exit 0 when every item succeeded, 6 when an item is busy, offline, refused, owner-action or unsupported, 1 on a failure, 4 when the link is unknown or the Home predates Child operations, 5 on a conflict: the link already has an operation running, the Home has no links, or the command ran on a Child.
-- Changes no install on the Child: it runs the gated update --plan, which only computes. An npm Child without a census pair runs it through its ocx shim, so the launcher's ordinary bootstrap (sync-guard bookkeeping, Bun resolution) runs first, as for any pinned sync; the gated script disables the Desktop handoff. On an npm or pnpm Child served through its census pair it also runs node --version (bounded to 10 s, read-only) to report whether the package launcher can apply an update. Writes the Home's Child observation cache.
-- One SSH call per Child, up to 60 s, three at a time; a POSIX Child older than 2.97.0 costs one more read-only call for its version. Home-initiated links only: client-initiated and ocx-child links are reported without SSH. One operation per link per running Home.
+- On a full installation the Home asks the Child for a read-only update plan (update --plan). An npm Child without a census pair runs it through its ocx shim, so the launcher's ordinary bootstrap (sync-guard bookkeeping, Bun resolution) runs first, as for any pinned sync; the gated script disables the Desktop handoff. On an npm or pnpm Child served through its census pair it also runs node --version (bounded to 10 s, read-only) to report whether the package launcher can apply an update. Writes the Home's Child observation cache.
+- Checks up to three Children at once. Each update plan call has a 60 s budget. A full POSIX installation older than 2.97.0 needs one more read-only call for its version. One operation per link per running Home.
+- On a Home-initiated link to a lightweight ocx-child on macOS or Linux, the Home reads status over SSH and records a verified relay build separately. The status block of an ephemeral link still shows installedVersion as null. Windows ocx-child and Child-initiated links receive no SSH check.
 
 ### `ocx link update`
 
@@ -913,12 +914,13 @@ State-changing: yes. JSON mode: `payload`.
 |---|---|---|
 | `--link-id` | string | Home-initiated link to update; repeatable, up to 64. |
 | `--all` | boolean | Every link in the Home's store, one Child at a time; Child-initiated links report unsupported. |
-| `--yes` | boolean | Confirms that each updated Child's OpenCodex restarts and its relayed turns end. |
+| `--yes` | boolean | Confirm that updating a Child may restart its runtime and interrupt relayed turns. |
 | `--no-wait` | boolean | Print the queued job and return. |
 | `--json` | boolean | Emit the ocx.link.child-job/1 document (always JSON). |
 
-- Runs a pinned sync --expect-link first to confirm the Child still belongs to this link, then the Child's own ocx update --plan through the served entry, then --yes with --expect-plan and a --not-after 120 s after the plan on the Child's own clock, through the link's pinned SSH trust. npm and pnpm installs apply through their Node launcher; Bun installs plan and apply on their served Bun entry. The target is always this Home's version; the Child refuses a downgrade.
-- Children below 2.97.0 receive no update command: from 2.93.0 they still get the identity sync, then report owner-action legacy-ocx; ocx-child and GOAT-managed Children report unsupported or owner-action; Windows Children are refused orchestrated apply (unsupported windows-apply). An update restarts the Child's OpenCodex and ends any turn currently relayed for it, so --yes is required. A pinned sync follows a successful, failed or rolled-back apply; an apply whose result is unknown is recorded and neither retried nor resynced, so re-check it with ocx link check.
+- For full installations the Home confirms the link with a pinned sync --expect-link, then runs ocx update --plan through the served entry. It uses the link's pinned SSH trust and applies the plan with --yes, --expect-plan and --not-after set to 120 s after the plan on the Child's clock. npm and pnpm installs apply through their Node launcher; Bun installs plan and apply on their served Bun entry. The target is always this Home's version; the Child refuses a downgrade.
+- Full installations below 2.97.0 receive no update command. From 2.93.0 they still get the identity sync and report owner-action legacy-ocx. GOAT-managed Children report unsupported or owner-action. Full Windows Children refuse orchestrated apply (unsupported windows-apply). An update of a full installation restarts OpenCodex and ends its relayed turns. A pinned sync follows a successful, failed or rolled-back full update. An unknown result is recorded without a retry or resync. Recheck with ocx link check.
+- For a connected lightweight ocx-child on macOS or Linux, an operator-requested update can replace the managed binary in place (replant) using a verified build and restart its relay. A busy link normally blocks replacement. Windows ocx-child requires owner action. Automatic jobs never replant.
 - Exit 0 all succeeded or up-to-date (with --no-wait: the job was accepted and may still be running), 6 partial (including a kept update whose follow-up sync failed), 1 failed, uncertain or an unknown state, 5 another operation holds the link, the only link named was started from the Child, the Home has no links or the command ran on a Child, 4 the link is unknown or the Home lacks Child operations. On a Home not bound to loopback it exits 1: these operations are not available there, and the dashboard has no controls for them.
 
 ### `ocx link sync`

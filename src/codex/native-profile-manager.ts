@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import {
   assertCurrentIdentity, assertNoPendingRecovery, createNativeProfileRuntime, currentProfile, keyForVault,
   UUID_RE, withNativeProfileLock, writeVault, type NativeProfileListResult, type NativeProfileManagerOptions,
-  type NativeProfileRuntime, type NativeProfileSwitchBoundary, type NativeStageCleanupResult,
+  type NativeProfileRuntime, type NativeProfileSwitchBoundary,
   type NativeStageSweepResult,
 } from "./native-profile-lock";
 import { stageSweepRequired, sweepStagesLocked } from "./native-profile-stage-cleanup";
@@ -17,8 +17,7 @@ import {
 import { NativeProfileError, type NativeMainProfileVaultV1, type NativeProfileKey, type NativeProfilePublic } from "./native-profile-types";
 
 export type {
-  NativeProfileListResult, NativeProfileManagerOptions, NativeProfileSwitchBoundary,
-  NativeStageCleanupResult, NativeStageSweepResult,
+  NativeProfileSwitchBoundary,
 };
 
 async function inspectDoctorStagingSweep(runtime: NativeProfileRuntime): Promise<"ok" | "cleanup-required" | "unreadable"> {

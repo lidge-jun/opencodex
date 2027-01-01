@@ -4,8 +4,8 @@ import { buildExecArgv, REMOTE_SERVED_RUNTIME, remoteServedRuntimeAttempt } from
 import type { ExplicitRoute } from "./explicit-route";
 import { sshFailureHint, sshRunnerErrorHint, type SshRunner } from "./ssh-runner";
 
-export type RemoteRuntimeKind = "full" | "ephemeral" | "missing";
-export type ChildAttachConflictCode = "child_port_busy" | "child_external_provider_conflict";
+type RemoteRuntimeKind = "full" | "ephemeral" | "missing";
+type ChildAttachConflictCode = "child_port_busy" | "child_external_provider_conflict";
 
 export interface ParsedRemoteRuntimeInspection {
   readonly runtimeKind: RemoteRuntimeKind;
@@ -38,7 +38,7 @@ export function parseTargetTriple(platform: "posix" | "windows", rawArch: string
   return null;
 }
 
-export const POSIX_INSPECT_SCRIPT = [
+const POSIX_INSPECT_SCRIPT = [
   "export PATH=\"$PATH:$HOME/.bun/bin:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin\"",
   "case \"$(uname -s 2>/dev/null)\" in Windows*|MSYS*|MINGW*|CYGWIN*) exit 125;; esac",
   "printf 'ocx-inspect:uname:%s:%s\\n' \"$(uname -s 2>/dev/null)\" \"$(uname -m 2>/dev/null)\"",
@@ -198,7 +198,7 @@ export const POSIX_STAGE_VERIFIED_BUILD = [
   "chmod 0700 \"$staged\" || exit 1",
 ];
 
-export const POSIX_PLANT_SCRIPT = [
+const POSIX_PLANT_SCRIPT = [
   ...POSIX_STAGE_VERIFIED_BUILD,
   // Every plant, fresh or not, is put in place by the verified build itself under the plant-wide transaction lock
   // (install-plant), so it never lands mid-replant or mid-purge; a build without install-plant plants nothing.
@@ -230,7 +230,7 @@ export function remotePlantChildArgv(
 
 function expectedSha56Safe(v: string): string { return v; }
 
-export const POSIX_PURGE_PLANTED_SCRIPT = [
+const POSIX_PURGE_PLANTED_SCRIPT = [
   "case \"$(uname -s 2>/dev/null)\" in Windows*|MSYS*|MINGW*|CYGWIN*) exit 125;; esac",
   "for p in \"$HOME/.cache\" \"$HOME/.cache/opencodex\" \"$HOME/.cache/opencodex/bin\" \"$HOME/.cache/opencodex/bin/ocx-child\"; do",
   "  if [ -L \"$p\" ]; then exit 1; fi",
@@ -280,7 +280,7 @@ export function remotePurgePlantedChildArgv(platform: "posix" | "windows" = "pos
  * Runs disconnect through the managed planted binary only. A PATH or ~/.local/bin candidate cannot
  * purge itself (it lives outside the managed directory), so the generic resolver is never used here.
  */
-export const POSIX_MANAGED_PURGE_DISCONNECT_SCRIPT = [
+const POSIX_MANAGED_PURGE_DISCONNECT_SCRIPT = [
   "case \"$(uname -s 2>/dev/null)\" in Windows*|MSYS*|MINGW*|CYGWIN*) exit 125;; esac",
   "for p in \"$HOME/.cache\" \"$HOME/.cache/opencodex\" \"$HOME/.cache/opencodex/bin\" \"$HOME/.cache/opencodex/bin/ocx-child\"; do",
   "  if [ -L \"$p\" ]; then printf 'Refusing symlink in managed plant path: %s\\n' \"$p\" >&2; exit 1; fi",
@@ -347,7 +347,7 @@ export function parsePurgeDisconnectReport(stdout: string): boolean | null {
 /** Printed by ocx-child on stderr when --purge kept the binary because another relay runs from it. */
 export const PURGE_KEPT_IN_USE_MARKER = "ocx-purge-kept:binary_in_use";
 
-export type PurgeDisconnectOutcome =
+type PurgeDisconnectOutcome =
   | { readonly ok: true }
   /** notAttempted: the Child's disconnect never ran (inspection failed, a full install, or no planted binary to run). */
   | { readonly ok: false; readonly status: number; readonly code: string; readonly message: string; readonly hint?: string; readonly notAttempted?: true };
@@ -411,8 +411,8 @@ export async function purgeDisconnectRemote(
 
 /** Exit codes of a Child refusing a link-bound command (ocx-child detach, ocx disconnect --expect-link). */
 export const CHILD_USAGE_EXIT = 2;
-export const CHILD_EXPECT_CONFLICT_EXIT = 5;
-export const CHILD_EXPECT_RESIDUAL_EXIT = 6;
+const CHILD_EXPECT_CONFLICT_EXIT = 5;
+const CHILD_EXPECT_RESIDUAL_EXIT = 6;
 
 /** Reasons full ocx gives for a link-bound refusal that changed nothing (ClientSyncMismatchReason without disconnect_pending). */
 const NO_WRITE_MISMATCH_REASONS = new Set(["disconnected", "invalid_state", "pending_operation", "hub_client", "link_client", "other_link", "other_key", "client_initiated_link"]);
@@ -458,7 +458,7 @@ export function classifyChildAttachConflict(stderr: string): ChildAttachConflict
  * --version. Unlike runtime inspection it never stops at an ocx-child, so a Child holding both reports the full one.
  * Prints ocx-census:full per runnable full ocx, then ocx-census:done.
  */
-export const POSIX_FULL_INSTALL_CENSUS_SCRIPT = [
+const POSIX_FULL_INSTALL_CENSUS_SCRIPT = [
   "export PATH=\"$PATH:$HOME/.bun/bin:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin\"",
   "case \"$(uname -s 2>/dev/null)\" in Windows*|MSYS*|MINGW*|CYGWIN*) exit 125;; esac",
   "ocx_entry=",

@@ -6,15 +6,15 @@ import { redactUserPath } from "../lib/redact";
 
 const LEGACY_KEYS = ["persistent_instructions"] as const;
 
-export type LegacyCodexConfigKey = (typeof LEGACY_KEYS)[number];
+type LegacyCodexConfigKey = (typeof LEGACY_KEYS)[number];
 
-export interface LegacyCodexConfigKeyDiagnostic {
+interface LegacyCodexConfigKeyDiagnostic {
   readonly path: string;
   readonly code: LegacyCodexConfigKey;
   readonly detail: string;
 }
 
-export type LegacyCodexConfigKeyDiagnosticsResult =
+type LegacyCodexConfigKeyDiagnosticsResult =
   | { readonly status: "available"; readonly path: string; readonly diagnostics: readonly LegacyCodexConfigKeyDiagnostic[] }
   | { readonly status: "unavailable"; readonly path: string; readonly reason: "read_failed" | "not_a_file" };
 

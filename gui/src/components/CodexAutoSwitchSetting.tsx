@@ -1,5 +1,5 @@
 import { useRef } from "react";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { clampNumberDraft } from "../clamp-draft";
 import type { AccountPoolStrategy } from "../account-pool-strategy";
 import { NumberStepper } from "./NumberStepper";

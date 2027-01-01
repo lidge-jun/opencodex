@@ -1,5 +1,5 @@
 import type { AccountPauseReason } from "../../src/types/account-auto-pause";
-import type { Locale, TFn, TKey } from "./i18n/shared";
+import type { Locale, TFn, TKey } from "./i18n/translation-context";
 
 const REASON_KEYS = {
   oauth_organization_disabled: "accountPause.reason.organizationDisabled",

@@ -1,7 +1,7 @@
 import { useId } from "react";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { Select, type SelectOption } from "../ui";
-import type { ModelInfo } from "./dashboard-shared";
+import type { ModelInfo } from "./dashboard-settings";
 
 export function ShadowCallFollowConversation({
   followConversation,

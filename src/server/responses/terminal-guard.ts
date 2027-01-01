@@ -347,6 +347,7 @@ export interface GuardedEventStreamOptions {
   /** Buffered translations own event leases even when one text block becomes two. */
   bufferedBudget?: TranslatorBudget;
   maxAutoContinuations?: number;
+  reaskAnnouncements?: boolean;
   onHiddenUsage?: (usage: OcxUsage) => void;
 }
 
@@ -435,8 +436,8 @@ export async function* guardTerminalEventStream(options: GuardedEventStreamOptio
     const seen: AdapterEvent[] = [];
     let retainedContentChars = 0;
     let retainedText = "";
-    let analysisEnabled = (options.adapterName === "anthropic" || options.adapterName === "openai-chat")
-      && maxContinuations > 0 && (continuations < maxContinuations || options.adapterName === "openai-chat");
+    let analysisEnabled = (options.adapterName === "anthropic" && continuations < maxContinuations)
+      || (options.adapterName === "openai-chat" && maxContinuations > 0);
     let terminalSeen = false;
     for await (const event of browser ? releaseAtEnd(source, browser) : source) {
       if (isTerminalGuardPassthroughOnly(event)) {
@@ -453,7 +454,7 @@ export async function* guardTerminalEventStream(options: GuardedEventStreamOptio
           yield { ...BROWSER_ANSWER_MISSING, usage: mergeUsage(accumulatedUsage, event.usage, continuationSent()) };
           return;
         }
-        const analysis = analysisEnabled && !browser?.matched && !awaitingBrowserAnswer
+        const analysis = analysisEnabled && options.reaskAnnouncements !== false && !browser?.matched && !awaitingBrowserAnswer
           ? analyzeTerminalTurn(parsed, seen)
           : { decision: "pass" as const };
         const normalStop = event.stopReason !== "max_tokens" && event.stopReason !== "content_filter";

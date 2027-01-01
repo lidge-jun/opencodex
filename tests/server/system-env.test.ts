@@ -492,8 +492,8 @@ describe("system environment local destination", () => {
     });
     launchctlBaseUrl = "http://127.0.0.1:10104";
     const probed: string[] = [];
-    globalThis.fetch = mock(async (input: unknown) => {
-      probed.push(String(input));
+    globalThis.fetch = mock(async (input: unknown, init?: RequestInit) => {
+      expect(init).toMatchObject({ proxy: false }); probed.push(String(input));
       return new Response("ok");
     }) as unknown as typeof fetch;
 

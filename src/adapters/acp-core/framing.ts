@@ -3,13 +3,12 @@
 import { randomBytes } from "node:crypto";
 import { StringDecoder } from "node:string_decoder";
 import type { AdapterEvent, OcxUsage } from "../../types";
-import type { AcpPromptBlock } from "./prompt";
+import { MAX_ACP_LINE_BYTES, type AcpPromptBlock } from "./prompt";
 
 export * from "./config-options";
 export * from "./prompt";
+export { buildAcpPromptBlocks } from "./blocks";
 
-/** Hard ceiling on a single buffered stdout line (8 MiB). */
-export const MAX_ACP_LINE_BYTES = 8 * 1024 * 1024;
 /** Hard ceiling on total stdout bytes consumed for one turn (64 MiB). */
 export const MAX_ACP_TOTAL_BYTES = 64 * 1024 * 1024;
 /** ACP v1 "Authentication required" JSON-RPC error code. */
@@ -20,7 +19,7 @@ export const ACP_METHOD_NOT_FOUND = -32601;
 export type JsonRpcId = number | string;
 export type JsonRpcFrame = Record<string, unknown>;
 
-export interface AcpJsonRpcError {
+interface AcpJsonRpcError {
   code?: unknown;
   message?: string;
   data?: unknown;
@@ -160,8 +159,10 @@ export function buildMethodNotFoundFrame(id: JsonRpcId): JsonRpcFrame {
   return { jsonrpc: "2.0", id, error: { code: ACP_METHOD_NOT_FOUND, message: "Method not found" } };
 }
 
-export interface AcpAgentCapabilities {
+interface AcpAgentCapabilities {
   allowsImage: boolean | undefined;
+  allowsAudio?: boolean;
+  allowsEmbeddedContext?: boolean;
   supportsResume: boolean;
   supportsLoad: boolean;
 }
@@ -189,12 +190,14 @@ export function parseAcpAgentCapabilities(agentCapabilities: unknown): AcpAgentC
   }
   const caps = agentCapabilities as {
     loadSession?: unknown;
-    promptCapabilities?: { image?: unknown };
+    promptCapabilities?: { image?: unknown; audio?: unknown; embeddedContext?: unknown };
     sessionCapabilities?: { resume?: unknown };
   };
   const img = caps.promptCapabilities?.image;
   const resumeCap = caps.sessionCapabilities?.resume;
   return {
+    ...(caps.promptCapabilities?.audio === true ? { allowsAudio: true } : {}),
+    ...(caps.promptCapabilities?.embeddedContext === true ? { allowsEmbeddedContext: true } : {}),
     allowsImage: typeof img === "boolean" ? img : undefined,
     supportsResume: resumeCap === true || (Boolean(resumeCap) && typeof resumeCap === "object" && !Array.isArray(resumeCap)),
     supportsLoad: caps.loadSession === true,
@@ -234,7 +237,7 @@ export function classifyAcpFrame(value: unknown): ClassifiedAcpFrame {
   return { kind: "response", id: value.id, error };
 }
 
-export interface NdjsonDecodeBatch {
+interface NdjsonDecodeBatch {
   frames: ClassifiedAcpFrame[];
   invalidLines: number;
   /** Number of valid frames before the first malformed line, in wire order. */
@@ -242,7 +245,7 @@ export interface NdjsonDecodeBatch {
   overflow?: "line" | "total";
 }
 
-export interface NdjsonLineDecoderOptions {
+interface NdjsonLineDecoderOptions {
   maxLineBytes?: number;
   maxTotalBytes?: number;
   /** Tolerate non-JSON startup banner lines before the first valid JSON-RPC frame. */
@@ -414,7 +417,7 @@ export function mapAcpUsageUpdate(update: Record<string, unknown>, current?: Ocx
   return undefined;
 }
 
-export type AcpTerminalOutcome =
+type AcpTerminalOutcome =
   | { kind: "done"; stopReason?: "max_tokens" }
   | { kind: "refusal" }
   | { kind: "aborted" }

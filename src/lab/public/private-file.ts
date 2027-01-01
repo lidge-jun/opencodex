@@ -16,9 +16,8 @@ import { sameFileIdentity } from "../../lib/file-identity";
 
 type PrivateFileCommitFault = "before_publish" | "parent_directory_sync" | null;
 let privateFileCommitFaultForTests: PrivateFileCommitFault = null;
-let privateFileCleanupSyncFaultForTests = false;
 const PRIVATE_STAGE_RE = /^\..+\.(\d+)\.[0-9a-f-]{36}\.tmp$/;
-export const PRIVATE_FILE_STAGE_RETENTION_MS = 24 * 60 * 60 * 1000;
+const PRIVATE_FILE_STAGE_RETENTION_MS = 24 * 60 * 60 * 1000;
 
 interface PrivateFilePublishOptions {
   /** Validate or harden the empty stage before caller-controlled bytes are written. */
@@ -127,9 +126,6 @@ export function cleanupStalePrivateFileStagesInDir(dir: string): void {
   // A stale stage can be the hard-link witness for a final name that was linked
   // before a crash or directory-sync failure. Make that final directory entry
   // durable before removing any such witness.
-  if (process.platform !== "win32" && privateFileCleanupSyncFaultForTests) {
-    throw new Error("synthetic private-file cleanup parent directory sync failure");
-  }
   fsyncParentStrict(join(dir, "."));
 
   let changed = false;
@@ -254,9 +250,4 @@ export function publishPrivateFileExclusive(
 /** Test-only fault seam at the atomic publication point. Import this module directly in tests. */
 export function setPrivateFileCommitFaultForTests(fault: PrivateFileCommitFault): void {
   privateFileCommitFaultForTests = fault;
-}
-
-/** Test-only fault seam for strict stale-stage cleanup durability. */
-export function setPrivateFileCleanupSyncFaultForTests(enabled: boolean): void {
-  privateFileCleanupSyncFaultForTests = enabled;
 }

@@ -11,15 +11,15 @@ import type { CodexForbiddenDenial } from "../quota-rejection";
 
 export { TERMINAL_SHORT_WINDOW_FRESHNESS_MS } from "../quota-types";
 
-export const CODEX_DEFAULT_QUOTA_COOLDOWN_MS = 60_000;
-export const CODEX_MAX_QUOTA_COOLDOWN_MS = 24 * 60 * 60_000;
-export const CODEX_MAX_RESET_DERIVED_COOLDOWN_MS = 15 * 60_000;
+const CODEX_DEFAULT_QUOTA_COOLDOWN_MS = 60_000;
+const CODEX_MAX_QUOTA_COOLDOWN_MS = 24 * 60 * 60_000;
+const CODEX_MAX_RESET_DERIVED_COOLDOWN_MS = 15 * 60_000;
 /**
  * Ceiling on quota-refusal avoidance. Generous enough to cover a full five-hour burst window,
  * tight enough that a weekly or monthly reset four days out cannot take an account out of
  * rotation for the {@link CODEX_MAX_QUOTA_COOLDOWN_MS} day the Retry-After ceiling allows.
  */
-export const CODEX_MAX_QUOTA_AVOID_MS = 6 * 60 * 60_000;
+const CODEX_MAX_QUOTA_AVOID_MS = 6 * 60 * 60_000;
 /** Minimum gap between probe leases for one cooled-down account. */
 export const CODEX_QUOTA_PROBE_INTERVAL_MS = 5 * 60_000;
 export const CODEX_FAILURE_WINDOW_MS = 5 * 60_000;

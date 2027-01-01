@@ -1,10 +1,11 @@
 /** D8 policy guard for the separate `codex-app-server` provider adapter. */
+import type { IncomingMeta } from "../base";
 import { validCodexAppServerProfileName, type CodexAppServerProfileAuthKind } from "./profiles";
 
 export const CODEX_APP_SERVER_SIWC_ROTATION_BLOCKED = "codex_app_server_siwc_rotation_blocked";
 export const CODEX_APP_SERVER_PROFILE_REQUIRED = "codex_app_server_profile_required";
 
-export type CodexAppServerAuthKind = CodexAppServerProfileAuthKind;
+type CodexAppServerAuthKind = CodexAppServerProfileAuthKind;
 
 export type CodexAppServerSelectionMode =
   | "manual"
@@ -19,7 +20,11 @@ export type CodexAppServerSelectionTrigger =
   | "rate_limit"
   | "error_failover";
 
-export interface SiwcRotationPolicyInput {
+export function automatedCodexTurn(input: Pick<IncomingMeta, "comboAttempt" | "subagentFallback" | "policyRoute" | "internalDecisionCall">): boolean {
+  return input.comboAttempt === true || input.subagentFallback === true || input.policyRoute === true || input.internalDecisionCall === true;
+}
+
+interface SiwcRotationPolicyInput {
   readonly authKind: CodexAppServerAuthKind;
   readonly selectionMode: CodexAppServerSelectionMode;
   readonly profileName?: string;
@@ -29,7 +34,7 @@ export interface SiwcRotationPolicyInput {
   readonly allowOpenAiCodexPoolFallback?: boolean;
 }
 
-export interface CodexAppServerPolicyRefusal {
+interface CodexAppServerPolicyRefusal {
   readonly allowed: false;
   readonly status: 403;
   readonly errorType: "permission_error";
@@ -38,7 +43,7 @@ export interface CodexAppServerPolicyRefusal {
   readonly retryable: false;
 }
 
-export type SiwcRotationPolicyVerdict =
+type SiwcRotationPolicyVerdict =
   | { readonly allowed: true; readonly profileName: string }
   | CodexAppServerPolicyRefusal;
 
@@ -56,7 +61,7 @@ const PROFILE_REQUIRED_MESSAGE =
  * Fail-closed: `"unknown"` and `"none"` are treated as protected so an unverified profile
  * can never enter an automatic rotation loop.
  */
-export function isSiwcRotationProtected(authKind: CodexAppServerAuthKind): boolean {
+function isSiwcRotationProtected(authKind: CodexAppServerAuthKind): boolean {
   return authKind !== "api_key";
 }
 
@@ -100,7 +105,7 @@ export function evaluateSiwcRotationPolicy(input: SiwcRotationPolicyInput): Siwc
   return { allowed: true, profileName: input.profileName };
 }
 
-export class CodexAppServerPolicyError extends Error {
+class CodexAppServerPolicyError extends Error {
   constructor(readonly refusal: CodexAppServerPolicyRefusal) {
     super(refusal.message);
     this.name = "CodexAppServerPolicyError";

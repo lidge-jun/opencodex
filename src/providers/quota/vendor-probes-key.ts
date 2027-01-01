@@ -10,12 +10,9 @@ import {
   keyReport,
   report,
   TERMINAL_QUOTA_FAILURE,
-  type ProviderQuotaProbeResult,
-  type ProviderQuotaReport,
+  type ProviderQuotaProbeResult, type ProviderQuotaReport,
 } from "./report-cache";
-import { getTokenForAccountQuotaProbe } from "./account-cache";
-import type { AccountQuotaMode, ProviderQuota, ProviderQuotaCreditsUsd, ProviderQuotaWindow } from "../quota-types";
-import { markDisplayOnlyQuota } from "../quota-types";
+import { markDisplayOnlyQuota, type AccountQuotaMode, type ProviderQuota, type ProviderQuotaCreditsUsd, type ProviderQuotaWindow } from "../quota-types";
 import type { OcxProviderConfig } from "../../types";
 import { volcengineArkPlanForBaseUrl } from "../volcengine-ark-plan";
 import {
@@ -27,6 +24,8 @@ import {
   commandCodeClientHeaders,
 } from "../command-code-client";
 import { probeVolcenginePlanQuota } from "./volcengine";
+import { fetchVercelAiGatewayQuota, isCanonicalVercelAiGatewayBaseUrl } from "./vercel-ai-gateway";
+import { ollamaBalanceInferenceQuota, parseOllamaCloudBalance, parseOllamaCloudQuota } from "./vendor-probes-ollama";
 
 // A quota probe must use the provider's inference route so it neither reports a false healthy path nor leaks a key through another exit.
 async function quotaFetch(providerName: string, config: OcxProviderConfig, url: string, init: RequestInit): Promise<Response> {
@@ -524,123 +523,6 @@ async function fetchClineQuota(provider: string, config: OcxProviderConfig): Pro
 
 // Ollama Cloud quota. `GET https://ollama.com/api/balance` is the live source: it returns the included
 // (plan) balance plus purchased credits.
-function parseOllamaUsedPercent(row: Record<string, unknown>): number | undefined {
-  if (row.remaining_percent !== undefined) {
-    const remaining = toFiniteNumber(row.remaining_percent);
-    if (remaining === undefined) return undefined;
-    return normalizePercent(Math.round((100 - remaining) * 100) / 100);
-  }
-  return parseOllamaPercent(row.usage);
-}
-
-export function parseOllamaCloudBalance(body: Record<string, unknown> | null): ProviderQuota | null {
-  if (!body) return null;
-  const included = asRecord(body.included);
-  if (!included) return null;
-
-  const quota: ProviderQuota = { updatedAt: Date.now() };
-  let windows = 0;
-
-  const rows: Array<[string, "fiveHour" | "weekly" | "monthly"]> = [
-    ["session", "fiveHour"],
-    ["weekly", "weekly"],
-    ["monthly", "monthly"],
-  ];
-  for (const [key, window] of rows) {
-    const row = asRecord(included[key]);
-    if (!row) continue;
-    const percent = parseOllamaUsedPercent(row);
-    if (percent === undefined) continue;
-    const resetAt = normalizeResetAt(row.resets_at);
-    if (window === "fiveHour") {
-      quota.fiveHourPercent = percent;
-      if (resetAt !== undefined) quota.fiveHourResetAt = resetAt;
-    } else if (window === "weekly") {
-      quota.weeklyPercent = percent;
-      if (resetAt !== undefined) quota.weeklyResetAt = resetAt;
-    } else {
-      quota.monthlyPercent = percent;
-      if (resetAt !== undefined) quota.monthlyResetAt = resetAt;
-    }
-    windows += 1;
-  }
-
-  const allowance = toFiniteNumber(included.allowance_usd);
-  const balance = toFiniteNumber(included.balance_usd);
-  if (allowance !== undefined && allowance > 0 && balance !== undefined) {
-    const used = Math.max(0, allowance - balance);
-    const percent = normalizePercent(Math.round((used / allowance) * 10000) / 100);
-    if (percent !== undefined) {
-      const expiresAt = normalizeResetAt(asRecord(included.period)?.until);
-      // creditsUsd is the included allowance only; purchased credits are ignored.
-      quota.creditsUsd = {
-        used,
-        limit: allowance,
-        remaining: balance,
-        percent,
-        ...(expiresAt !== undefined ? { expiresAt } : {}),
-      };
-      windows += 1;
-    }
-  }
-
-  return windows > 0 ? quota : null;
-}
-
-function parseOllamaPercent(usageValue: unknown): number | undefined {
-  const usage = toFiniteNumber(usageValue);
-  if (usage === undefined || usage < 0) return undefined;
-  const percent = Math.round(usage * 10000) / 100;
-  return normalizePercent(percent);
-}
-
-export function parseOllamaCloudQuota(body: Record<string, unknown> | null): ProviderQuota | null {
-  if (!body) return null;
-  const limits = asRecord(body.limits);
-  if (!limits) return null;
-
-  const quota: ProviderQuota = { updatedAt: Date.now() };
-  let windows = 0;
-
-  const session = asRecord(limits.session);
-  if (session) {
-    const percent = parseOllamaPercent(session.usage);
-    if (percent !== undefined) {
-      quota.fiveHourPercent = percent;
-      windows += 1;
-    }
-  }
-
-  const weekly = asRecord(limits.weekly);
-  if (weekly) {
-    const percent = parseOllamaPercent(weekly.usage);
-    if (percent !== undefined) {
-      quota.weeklyPercent = percent;
-      windows += 1;
-    }
-  }
-
-  const monthly = asRecord(limits.monthly);
-  if (monthly) {
-    const percent = parseOllamaPercent(monthly.usage);
-    if (percent !== undefined) {
-      quota.monthlyPercent = percent;
-      windows += 1;
-    }
-  }
-
-  return windows > 0 ? quota : null;
-}
-
-/** Routing projection for an `/api/balance` report. */
-function ollamaBalanceInferenceQuota(quota: ProviderQuota, body: Record<string, unknown> | null): ProviderQuota {
-  if (!quota.creditsUsd) return quota;
-  const purchased = toFiniteNumber(asRecord(body?.purchased)?.balance_usd);
-  if (purchased !== undefined && purchased <= 0) return quota;
-  const { creditsUsd: _includedOnly, ...inference } = quota;
-  return inference;
-}
-
 async function fetchOllamaCloudQuota(provider: string, config: OcxProviderConfig): Promise<ProviderQuotaProbeResult> {
   const effectiveBaseUrl = config.baseUrl ?? getProviderRegistryEntry(provider)?.baseUrl ?? "";
   if (!isCanonicalOllamaCloudBaseUrl(effectiveBaseUrl)) return null;
@@ -1360,21 +1242,6 @@ function parseKimiQuotaPayload(value: unknown): ProviderQuota | null {
   return hasQuotaRows(quota) ? quota : null;
 }
 
-async function resolveKimiQuotaBearer(config: OcxProviderConfig, accountId?: string): Promise<string | null> {
-  if (config.authMode === "oauth") {
-    try {
-      return accountId ? await getTokenForAccountQuotaProbe("kimi", accountId) : null;
-    } catch {
-      return null;
-    }
-  }
-  // ACTIVE key only: silently walking apiKeyPool when the primary env reference is
-  // unresolved would render a quota bar for a DIFFERENT account than the one routing
-  // requests — a wrong meter is worse than no meter.
-  const primary = resolveProviderApiKey(config.apiKey)?.trim();
-  return primary || null;
-}
-
 export async function fetchKimiQuota(provider: string, config: OcxProviderConfig, accessToken: string): Promise<ProviderQuotaReport | null> {
   // Never release credentials to a user-edited or lookalike provider host.
   const baseUrl = kimiCodeQuotaBaseUrl(config);
@@ -1469,20 +1336,6 @@ async function fetchCommandCodeSpend(
       };
 }
 
-/** OAuth access token or ACTIVE Provider-API key for the Command Code quota probe. */
-async function resolveCommandCodeQuotaBearer(config: OcxProviderConfig, accountId?: string): Promise<string | null> {
-  if (config.authMode === "oauth") {
-    try {
-      return accountId ? await getTokenForAccountQuotaProbe("command-code", accountId) : null;
-    } catch {
-      return null;
-    }
-  }
-  // ACTIVE key only: a quota bar for a different account than the one routing
-  // requests is a wrong meter, not a helpful one.
-  return resolveProviderApiKey(config.apiKey)?.trim() || null;
-}
-
 /**
  * Command Code `GET /v1/billing/credits` — the same Bearer surface the CLI's
  * usage view uses (windowLimits.fiveHour / windowLimits.weekly), plus soft
@@ -1531,6 +1384,10 @@ export async function fetchCommandCodeQuota(provider: string, config: OcxProvide
   return keyReport(provider, "command-code:credits", quota, config, bearer, quota);
 }
 
+async function resolveKeyQuotaBearer(config: OcxProviderConfig): Promise<string | null> {
+  // Only the active key can represent the account used for routing.
+  return config.authMode === "oauth" ? null : resolveProviderApiKey(config.apiKey)?.trim() || null;
+}
 
 type KeyQuotaReader = (name: string, provider: OcxProviderConfig) => Promise<ProviderQuotaProbeResult>;
 
@@ -1539,7 +1396,7 @@ export function keyQuotaReaderForProvider(name: string, provider: OcxProviderCon
   if (provider.disabled === true || (provider.authMode ?? "key") !== "key") return null;
   if (kimiCodeQuotaBaseUrl(provider)) {
     return async (id, config) => {
-      const bearer = await resolveKimiQuotaBearer(config);
+      const bearer = await resolveKeyQuotaBearer(config);
       return bearer ? fetchKimiQuota(id, config, bearer) : null;
     };
   }
@@ -1547,7 +1404,7 @@ export function keyQuotaReaderForProvider(name: string, provider: OcxProviderCon
   // name (e.g. a second Command Code account) still probes, and a lookalike host dispatches nothing.
   if (isCanonicalCommandCodeBaseUrl(provider.baseUrl)) {
     return async (id, config) => {
-      const bearer = await resolveCommandCodeQuotaBearer(config);
+      const bearer = await resolveKeyQuotaBearer(config);
       return bearer ? fetchCommandCodeQuota(id, config, bearer) : null;
     };
   }
@@ -1576,6 +1433,7 @@ export function keyQuotaReaderForProvider(name: string, provider: OcxProviderCon
   if (isCanonicalAbliterationBaseUrl(provider.baseUrl)) return fetchAbliterationQuota;
   // bf16.ai has no registry preset either; match strictly on the canonical api.bf16.ai origin.
   if (isCanonicalBf16BaseUrl(provider.baseUrl)) return fetchBf16Quota;
+  if (registryEntryForProviderDestination(provider)?.id === "vercel-ai-gateway" && isCanonicalVercelAiGatewayBaseUrl(provider.baseUrl)) return fetchVercelAiGatewayQuota;
   if (volcengineArkPlanForBaseUrl(provider.baseUrl) !== null) {
     return async (id, config) => {
       const outcome = await probeVolcenginePlanQuota(id, config);

@@ -10,13 +10,11 @@ import {
   resetCursorTurnHostCounters,
   respondCursorNativeKv,
 } from "./live-transport-dispatch";
-import { execBytes } from "./native-exec-common";
+import { execBytes } from "./native-exec-wire";
 import { createCursorProtobufEventState } from "./protobuf-events";
 import { attachCursorStreamPipeline } from "./stream-pipeline";
 import type { CursorStreamBinding, CursorStreamHost, CursorTurnHandlers, HeldCursorResume } from "./transport";
 import type { CursorRunRequest } from "./types";
-
-export type { HeldCursorResume };
 
 function streamGone(host: CursorStreamHost): boolean {
   const { stream, session } = host;

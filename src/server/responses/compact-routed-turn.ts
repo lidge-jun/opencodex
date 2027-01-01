@@ -2,7 +2,7 @@ import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { formatErrorResponse } from "../../bridge";
 import { isUnattendedAgyAcpHttpTurn } from "../../adapters/agy-acp/policy";
-import { FORWARD_HEADERS } from "../../adapters/openai-responses";
+import { FORWARD_HEADERS } from "../../adapters/openai-responses/passthrough";
 import { copyResponsesClientMetadata } from "../../adapters/openai-responses/transport";
 import { getConfigDir } from "../../config";
 import type { AdmissionLease } from "../../lib/admission";

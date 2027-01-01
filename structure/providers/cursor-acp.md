@@ -39,11 +39,13 @@ continue resolving and routing without breakage.
   args }`) and `session/request_permission` fenced JSON blocks before `client-tools.ts` captures
   calls for OpenCodex's capture-only MCP server (`src/adapters/codebuddy/mcp-server.ts`). Emitted
   tool call IDs are always 37-character `call_<32hex>` strings so clients with 40-char ID limits
-  never rewrite them.
+  never rewrite them. During cancellation the adapter drains late sibling calls and keeps proxy-cancelled
+  siblings while discarding explicit failures. It fits retained images before projecting the prompt and
+  checks media against the capabilities of the current session.
 - `probe.ts` parses `cursor-agent --version`, `status`, and `--list-models` (`<id> - <label>`,
   stripping `(default)` / `(current)`), classifies 401/auth errors into an actionable
   `cursor-agent login` / `CURSOR_API_KEY` hint, and backs live model discovery in
-  `src/codex/catalog/provider-models.ts`.
+  `src/codex/catalog/provider-models.ts`. The ACP initialization probe supplies observed input modalities.
 
 ## Zero Prompt-Cache Breakage and Process Cleanup
 
@@ -63,4 +65,4 @@ continue resolving and routing without breakage.
   On Windows the release of a kept session ends the input after the tree kill, because `taskkill` needs a live leader.
   A `cursor-agent.cmd` starts as described under [Windows batch launchers](../home-lease.md#windows-batch-launchers).
 
-Tests: `tests/adapters/cursor-acp-protocol.test.ts`, `tests/adapters/cursor-acp-adapter.test.ts`.
+Tests: tests/adapters/cursor-acp-protocol.test.ts, tests/adapters/cursor-acp-adapter.test.ts.

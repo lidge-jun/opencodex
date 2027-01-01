@@ -12,30 +12,11 @@ import { truncateRetainedUtf8 } from "../lib/admission";
 import { isPassiveRead } from "../lib/passive-read";
 
 const CACHE_TTL_MS = 30_000;
+// Windows service queries can exceed the usual five seconds and make a protected host look at risk.
 const PROBE_TIMEOUT_MS = startupHealthProbeBudgetMs();
 const INITIAL_PROBE_WAIT_MS = PROBE_TIMEOUT_MS + 500;
 const MAX_DIAGNOSTIC_VALUE_BYTES = 8 * 1024;
 
-/**
- * How long the isolated probe child gets before its reading is abandoned.
- *
- * The child is a full Bun CLI start that then runs `diagnoseService()`, and on
- * Windows that means shelling out to `sc.exe` / `schtasks.exe` — external
- * processes whose latency is set by the service-control manager, not by us.
- * Under load those overran the flat 5s, the probe was abandoned, and the
- * endpoint answered `diagnosticStale: true` for a machine it could have read.
- * That is a real dashboard regression, not only a test failure: it downgrades a
- * `protected` host to `at-risk` and recommends a repair command for a healthy
- * service.
- *
- * Raising it only on Windows keeps the tighter bound everywhere else. It stays a
- * bound in both cases: a wedged probe is still abandoned, and the caller still
- * receives the previous reading rather than waiting on it.
- */
-/** The probe bound, so a test's own budget cannot fall below what it must wait for. */
-export function startupHealthProbeTimeoutMs(): number {
-  return PROBE_TIMEOUT_MS;
-}
 let cached: { timestamp: number; value: StartupHealth } | null = null;
 /**
  * Last completed reading, kept across invalidation. Invalidation only means "no longer
@@ -48,7 +29,7 @@ let lastReading: StartupHealth | null = null;
 let inflight: Promise<StartupHealth> | null = null;
 let generation = 0;
 
-export interface StartupHealthCacheDeps {
+interface StartupHealthCacheDeps {
   now?: () => number;
   probe?: (config: Pick<OcxConfig, "codexAutoStart">) => Promise<StartupHealth>;
   waitForProbe?: (
@@ -80,7 +61,7 @@ function staleOrFallback(config: Pick<OcxConfig, "codexAutoStart">): StartupHeal
   return lastReading ? markStartupHealthDiagnosticStale(lastReading) : conservativeFallback(config);
 }
 
-export function markStartupHealthDiagnosticStale(value: StartupHealth): StartupHealth {
+function markStartupHealthDiagnosticStale(value: StartupHealth): StartupHealth {
   if (!value.localRoutingDependency) return { ...value, diagnosticStale: true };
   return {
     ...value,

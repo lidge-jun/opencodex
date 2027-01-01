@@ -21,9 +21,9 @@ const digest = (value: unknown) => Bun.SHA256.hash(JSON.stringify(value, (_, v) 
   v === isCanonicalOpenRouterTarget ? "openrouter-canonical" : v), "hex");
 
 test("registry, dashboard and config seeds retain every ordered field and canonical guard", () => {
-  expect(digest(registry.PROVIDER_REGISTRY)).toBe("099ddc47a294c169b589dd8e55685241c0d5ba131249dd2fcfa8531927749c37");
+  expect(digest(registry.PROVIDER_REGISTRY)).toBe("5c2d77acb29d2e1b8b00a7ec0377597d174723042da1ee273cb5cb47a24c7d3d");
   expect(digest(deriveProviderPresets())).toBe("d2538ebd40d605dcb22d3d4d908a84941cc8d83c49bc366638267d9a92d872df");
-  expect(digest(registry.PROVIDER_REGISTRY.map(providerConfigSeed))).toBe("6394020beefa8f80c5d18369fd4e3777fc3ab231db9ea84f9d114b58da3e398b");
+  expect(digest(registry.PROVIDER_REGISTRY.map(providerConfigSeed))).toBe("4c31ac0b28320c808d3aeab13d0cbbf1cd6009739714fbdb0c26345b562d83f2");
   expect(registry.getProviderRegistryEntry("openrouter")?.modelServiceTierCapabilityBaseUrlGuard).toBe(isCanonicalOpenRouterTarget);
   expect(deriveProviderPresets().filter(p => p.sponsor).map(p => p.id)).toEqual(["cometapi"]);
 });
@@ -87,7 +87,7 @@ describe("Ainestra Cloud provider", () => {
   const originalFetch = globalThis.fetch;
   const baseUrl = "https://api.ainestracloud.com/v1";
   const dashboardUrl = "https://ainestracloud.com";
-  const models = ["deepseek-v4-pro", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "glm-5.2", "kimi-k3"] as const;
+  const models = ["deepseek-v4-pro", "gpt-6.3-astra", "gpt-6-sol", "gpt-5.6-sol", "glm-5.2", "kimi-k3"] as const;
 
   const entry = () => {
     const row = registry.PROVIDER_REGISTRY.find(candidate => candidate.id === "ainestra");

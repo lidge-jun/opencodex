@@ -20,10 +20,8 @@ import type {
   HeldCursorResume,
 } from "./transport";
 
-export type { HeldCursorExec };
-
-export const CURSOR_HELD_RUN_ENV = "OPENCODEX_CURSOR_HELD_RUN";
-export const HELD_RUN_IDLE_LEASE_MS = 10 * 60_000;
+const CURSOR_HELD_RUN_ENV = "OPENCODEX_CURSOR_HELD_RUN";
+const HELD_RUN_IDLE_LEASE_MS = 10 * 60_000;
 export const HELD_RUN_MAX = 24;
 const HELD_RUN_BASES = new Set(["grok-4.6", "grok-4.7"]);
 
@@ -183,7 +181,7 @@ export function cursorHeldRunTransportFactory(
   };
 }
 
-export interface HeldCursorRunEntry {
+interface HeldCursorRunEntry {
   owner: HeldCursorRunOwner;
   pending: HeldCursorExec[];
   modelId: string;

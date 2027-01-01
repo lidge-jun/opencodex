@@ -36,7 +36,7 @@ export interface ClaudeInterceptLifecycle<T> {
   stop(): Promise<void>;
 }
 
-export function buildInterceptDesiredClients(
+function buildInterceptDesiredClients(
   config: OcxConfig,
   observed?: ClaudeDesktopModeObservation | (() => ClaudeDesktopModeObservation),
 ): () => ClaudeFirstPartyDesired {
@@ -50,14 +50,14 @@ export function buildInterceptDesiredClients(
   };
 }
 
-export interface LoadPickerRoutesDeps {
+interface LoadPickerRoutesDeps {
   loadConfig?: () => OcxConfig;
   fetchAllModels?: (config: OcxConfig) => Promise<CatalogModel[]>;
   resolveEntitlements?: (config: OcxConfig) => Promise<CodexModelEntitlementSnapshot>;
   desktopNativeCandidates?: (config: OcxConfig) => readonly string[];
 }
 
-export async function loadPickerRoutesFromCatalog(deps: LoadPickerRoutesDeps = {}): Promise<PickerRouteInput> {
+async function loadPickerRoutesFromCatalog(deps: LoadPickerRoutesDeps = {}): Promise<PickerRouteInput> {
   const [
     { loadConfig },
     { fetchAllModels },

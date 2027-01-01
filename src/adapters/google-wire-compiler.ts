@@ -1,3 +1,5 @@
+import { isNewReasoningLevel } from "../reasoning-effort";
+import type { AdapterReasoningLog, AdapterRequest } from "./base";
 import {
   addGoogleToolSchemaLoss,
   createGoogleToolSchemaLossReport,
@@ -14,7 +16,7 @@ type JsonObject = Record<string, unknown>;
 const GOOGLE_TOOL_NAME = /^[A-Za-z_][A-Za-z0-9_-]{0,63}$/;
 const GOOGLE_THINKING_LEVELS = new Set(["minimal", "low", "medium", "high", "xhigh"]);
 
-export class GoogleToolSchemaPolicyError extends Error {
+class GoogleToolSchemaPolicyError extends Error {
   readonly phase = "initial" as const;
   readonly endpointClass: GoogleToolSchemaProfile["endpointClass"];
   readonly categories: GoogleToolSchemaLossReport["categories"];
@@ -148,6 +150,23 @@ function finiteNumber(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
+function googleReasoningLog(body: JsonObject): AdapterReasoningLog {
+  const root = isObject(body.request) ? body.request : body;
+  const thinking = isObject(root.generationConfig) ? root.generationConfig.thinkingConfig : undefined;
+  if (isObject(thinking) && typeof thinking.thinkingLevel === "string") {
+    return { effectiveEffort: thinking.thinkingLevel, wireField: "thinkingLevel", wireValue: thinking.thinkingLevel };
+  }
+  if (root !== body && typeof body.model === "string") {
+    const effort = body.model === "gemini-pro-agent" ? "high" : /-(low|medium|high|xhigh)$/.exec(body.model)?.[1];
+    if (effort) return { effectiveEffort: effort, wireField: "model", wireValue: body.model };
+  }
+  return { effectiveEffort: "default" };
+}
+
+export function googleRequestBody(body: JsonObject, reasoning?: string): Pick<AdapterRequest, "body" | "reasoningLog"> {
+  return { body: JSON.stringify(body), ...(isNewReasoningLevel(reasoning) ? { reasoningLog: googleReasoningLog(body) } : {}) };
+}
+
 function compileGenerationConfig(value: unknown): JsonObject | undefined {
   if (!isObject(value)) return undefined;
   const out: JsonObject = {};
@@ -254,16 +273,17 @@ function functionDeclarations(root: JsonObject): JsonObject[] {
 }
 
 /** Upstream INVALID_ARGUMENT text blaming a tool or function declaration schema. */
-export function isGoogleToolSchemaErrorText(errorPayload: string): boolean {
+function isGoogleToolSchemaErrorText(errorPayload: string): boolean {
   return /(?:input[_ ]schema|json schema|function[_ ]declarations?|x-mcp-header)/i.test(errorPayload);
 }
 
 /** Upstream INVALID_ARGUMENT text blaming the thinking configuration. */
-export function isGoogleThinkingConfigErrorText(errorPayload: string): boolean {
+function isGoogleThinkingConfigErrorText(errorPayload: string): boolean {
   return /thinking[_ ]?(?:config|level)/i.test(errorPayload);
 }
 
-export interface GoogleInvalidRequestRepair {
+interface GoogleInvalidRequestRepair {
+  reasoningLog?: AdapterReasoningLog;
   body: string;
   toolSchemaLoss?: GoogleToolSchemaLossReport;
   toolSchemaDeclarationCount?: number;
@@ -274,6 +294,7 @@ export function repairGoogleInvalidRequestBodyWithReport(
   body: string,
   errorPayload: string,
   profile: GoogleToolSchemaProfile = { endpointClass: "ai-studio" },
+  reportReasoning = false,
 ): GoogleInvalidRequestRepair | undefined {
   const schemaError = isGoogleToolSchemaErrorText(errorPayload);
   const thinkingError = isGoogleThinkingConfigErrorText(errorPayload);
@@ -316,11 +337,7 @@ export function repairGoogleInvalidRequestBodyWithReport(
   }
   return changed ? {
     body: JSON.stringify(parsed),
+    ...(reportReasoning ? { reasoningLog: googleReasoningLog(parsed) } : {}),
     ...(toolSchemaLoss ? { toolSchemaLoss, toolSchemaDeclarationCount } : {}),
   } : undefined;
-}
-
-/** Compatibility facade for callers that need only the changed body. */
-export function repairGoogleInvalidRequestBody(body: string, errorPayload: string): string | undefined {
-  return repairGoogleInvalidRequestBodyWithReport(body, errorPayload)?.body;
 }

@@ -37,6 +37,8 @@ export interface OpencodeCatalogModel {
   id?: string;
   contextWindow?: number;
   maxTokens?: number;
+  /** What ocx itself requests from the provider when a client names no budget; not a model limit. */
+  defaultMaxTokens?: number;
   /**
    * Authoritative input ceiling, distinct from `contextWindow` (GPT-5.6 advertises 922k usable input
    * under a 1.05M window).
@@ -74,6 +76,8 @@ export interface ExportModel {
   displayName?: string;
   contextWindow?: number;
   maxTokens?: number;
+  /** See {@link OpencodeCatalogModel.defaultMaxTokens}. */
+  defaultMaxTokens?: number;
   /** Authoritative input ceiling; optional and never guessed from the context window. */
   maxInputTokens?: number;
   inputModalities?: string[];
@@ -112,6 +116,10 @@ export interface EffectiveModelExportMetadata {
   supportsTools?: boolean;
   supportsReasoning?: boolean;
   supportsReasoningSummaries?: boolean;
+}
+
+export function exportRequestDefault(value: number | undefined) {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? { defaultMaxTokens: value } : {};
 }
 
 /** Canonical explicit capabilities and positive evidence for otherwise unknown booleans. */

@@ -346,8 +346,11 @@ describe("StepCode session", () => {
     fake.scripted = false;
     const { session } = await openSession(fake);
     const handshake = session.handshake();
+    let exited = false;
+    session.onExit(() => { exited = true; }, "child");
     fake.child.exitCode = 1;
     fake.child.emit("close", 1, null);
+    expect(exited).toBe(true);
     await expect(handshake).rejects.toBeInstanceOf(StepSessionError);
   });
 
@@ -580,7 +583,9 @@ describe("StepCode session pool", () => {
     const ref = { handle: "conv", sessionId: "" };
     await pool.open(ref);
     pool.rememberHeldTool(ref, { frameId: "frame-1", callId: "call-9", queryId: "q_1", catalogKey: "catalog" });
+    pool.rememberHeldTool(ref, { frameId: "frame-2", callId: "call-8", queryId: "q_1", catalogKey: "catalog" });
     expect(pool.takeHeldTool(ref)).toEqual({ frameId: "frame-1", callId: "call-9", queryId: "q_1", catalogKey: "catalog" });
+    expect(pool.takeHeldTool(ref)).toEqual({ frameId: "frame-2", callId: "call-8", queryId: "q_1", catalogKey: "catalog" });
     expect(pool.takeHeldTool(ref)).toBeUndefined();
     await pool.closeAll();
   });

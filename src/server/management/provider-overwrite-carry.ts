@@ -37,6 +37,7 @@ export const PROVIDER_COMPAT_CARRY_FIELDS = [
   "foldDeveloperRoleToSystem",
   "singleLeadingSystemMessage",
   "omitImageDetail",
+  "terminalContinuationGuard",
   // Whether this upstream needs Responses phase inference (#7554). The oMLX preset seeds it, so an
   // unrelated same-destination save must keep an explicit choice rather than take the seed again.
   "messagePhaseInference",
@@ -57,7 +58,7 @@ export const PROVIDER_COMPAT_CARRY_FIELDS = [
   ...RETRY_POLICY_FIELDS,
 ] as const satisfies readonly (keyof OcxProviderConfig)[];
 
-export const PROVIDER_DISPLAY_CARRY_FIELDS = [
+const PROVIDER_DISPLAY_CARRY_FIELDS = [
   "hideRawReasoning",
   "rawReasoningAsSummary",
   // The Anthropic thinking display policy (#8363) is operator configuration the dashboard form
@@ -73,8 +74,9 @@ export const PROVIDER_DISPLAY_CARRY_FIELDS = [
   ...AGY_ACP_CARRY_FIELDS,
 ] as const satisfies readonly (keyof OcxProviderConfig)[];
 
-/** Display policies that are plain booleans and can share one validation/patch branch. */
-const PROVIDER_BOOLEAN_DISPLAY_FIELDS = ["hideRawReasoning", "rawReasoningAsSummary"] as const satisfies readonly (keyof OcxProviderConfig)[];
+const PROVIDER_BOOLEAN_PATCH_FIELDS = [
+  "terminalContinuationGuard", "hideRawReasoning", "rawReasoningAsSummary",
+] as const satisfies readonly (keyof OcxProviderConfig)[];
 
 export type ProviderCompatCarryField = typeof PROVIDER_COMPAT_CARRY_FIELDS[number];
 type ProviderDisplayCarryField = typeof PROVIDER_DISPLAY_CARRY_FIELDS[number];
@@ -85,7 +87,7 @@ type ProviderDisplayCarryField = typeof PROVIDER_DISPLAY_CARRY_FIELDS[number];
  * kept on a same-destination overwrite that omits it, dropped when the provider moves. It is a
  * separate group because it changes discovery, not the request the compatibility cases probe.
  */
-export const PROVIDER_DISCOVERY_CARRY_FIELDS = ["modelDiscovery"] as const satisfies readonly (keyof OcxProviderConfig)[];
+const PROVIDER_DISCOVERY_CARRY_FIELDS = ["modelDiscovery"] as const satisfies readonly (keyof OcxProviderConfig)[];
 type ProviderDiscoveryCarryField = typeof PROVIDER_DISCOVERY_CARRY_FIELDS[number];
 
 /**
@@ -95,7 +97,7 @@ type ProviderDiscoveryCarryField = typeof PROVIDER_DISCOVERY_CARRY_FIELDS[number
  * provider moves, where the validator would refuse it anyway (canonical OpenRouter over
  * `openai-chat` only). A separate group because the compatibility cases probe a generic relay.
  */
-export const PROVIDER_ROUTING_CARRY_FIELDS = ["openRouterRouting", "modelOpenRouterRouting"] as const satisfies
+const PROVIDER_ROUTING_CARRY_FIELDS = ["openRouterRouting", "modelOpenRouterRouting"] as const satisfies
   readonly (keyof OcxProviderConfig)[];
 type ProviderRoutingCarryField = typeof PROVIDER_ROUTING_CARRY_FIELDS[number];
 
@@ -104,7 +106,7 @@ export const PROVIDER_REASONING_WIRE_FORMATS: readonly NonNullable<OcxProviderCo
   "gateway-object",
 ];
 
-export interface ProviderOverwriteSample {
+interface ProviderOverwriteSample {
   readonly submitted: ReadonlySet<
     ProviderCompatCarryField | ProviderDisplayCarryField | ProviderDiscoveryCarryField | ProviderRoutingCarryField
   >;
@@ -222,7 +224,7 @@ export function providerCompatFieldConfigError(provider: Record<string, unknown>
   if (provider.messagePhaseInference !== undefined && typeof provider.messagePhaseInference !== "boolean") {
     return "messagePhaseInference must be a boolean";
   }
-  for (const field of PROVIDER_BOOLEAN_DISPLAY_FIELDS) {
+  for (const field of PROVIDER_BOOLEAN_PATCH_FIELDS) {
     const value = provider[field];
     if (value !== undefined && typeof value !== "boolean") return `${field} must be a boolean`;
   }
@@ -302,7 +304,7 @@ export function applyProviderCompatPatchFields(
     else return { error: "messagePhaseInference must be a boolean" };
     touched = true;
   }
-  for (const field of PROVIDER_BOOLEAN_DISPLAY_FIELDS) {
+  for (const field of PROVIDER_BOOLEAN_PATCH_FIELDS) {
     if (!Object.hasOwn(rawBody, field)) continue;
     const value = rawBody[field];
     if (value === null) delete next[field];

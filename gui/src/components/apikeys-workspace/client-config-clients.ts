@@ -1,5 +1,5 @@
 // Hand-synced with EXPORT_CLIENT_IDS in src/clients/config-export.ts (importing backend code pulls node:os/node:path into Vite).
-export const CLIENTS = ["qoder", "qoder-cn", "workbuddy", "workbuddy-ai", "opencode", "pi", "omp", "hermes", "openclaw", "kimi", "gajae", "dsh", "mcode", "zcode", "commandcode", "prime", "aside", "raycast", "omo", "cline", "kilo", "droid", "gentle-shell", "t3code", "github-copilot-app", "github-copilot", "gemini-cli"] as const;
+export const CLIENTS = ["qoder", "qoder-cn", "workbuddy", "workbuddy-ai", "opencode", "pi", "omp", "hermes", "openclaw", "kimi", "gajae", "dsh", "dsh-tui", "mcode", "zcode", "commandcode", "prime", "aside", "raycast", "omo", "cline", "kilo", "droid", "gentle-shell", "t3code", "github-copilot-app", "github-copilot", "gemini-cli"] as const;
 export type ExportClientId = (typeof CLIENTS)[number];
 
 export const CLIENT_LABEL_KEYS = {
@@ -16,6 +16,7 @@ export const CLIENT_LABEL_KEYS = {
   kimi: "api.clientConfig.clientKimi",
   gajae: "api.clientConfig.clientGajae",
   dsh: "api.clientConfig.clientDsh",
+  "dsh-tui": "integrations.tab.dshTui",
   mcode: "api.clientConfig.clientMcode",
   zcode: "api.clientConfig.clientZcode",
   commandcode: "api.clientConfig.clientCommandCode",
@@ -43,6 +44,7 @@ export const CLIENT_MARKS: Partial<Record<ExportClientId, string>> = {
   kimi: "/provider-icons/kimi-color.svg",
   gajae: "/provider-icons/gajae-code.svg",
   dsh: "/provider-icons/deepseek-harness.svg",
+  "dsh-tui": "/provider-icons/deepseek-harness.svg",
   mcode: "/provider-icons/minimax.svg",
   zcode: "/provider-icons/zcode.svg",
   prime: "/provider-icons/prime-agent.svg",

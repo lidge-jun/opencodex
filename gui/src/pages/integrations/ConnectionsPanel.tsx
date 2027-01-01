@@ -1,7 +1,7 @@
 import { useCallback } from "react";
 import { StatusPill, type StatusPillTone } from "../../components/shared/StatusPill";
 import { useDataSurface } from "../../data-surface";
-import { useT, type TKey } from "../../i18n/shared";
+import { useT, type TKey } from "../../i18n/translation-context";
 import { Notice } from "../../ui";
 import {
   loadConnections,

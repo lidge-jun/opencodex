@@ -37,11 +37,11 @@ export const REQUEST_TTFT_BUCKETS_SECONDS = Object.freeze([0.05, 0.1, 0.25, 0.5,
 // about the same request.
 export const REQUEST_METRICS_FAILURE_CAUSES = REQUEST_FAILURE_CAUSES;
 
-export type RequestMetricsProtocol = typeof REQUEST_METRICS_PROTOCOLS[number];
-export type RequestMetricsResult = RequestOutcomeClass;
-export type RequestMetricsRecoveryClass = typeof REQUEST_METRICS_RECOVERY_CLASSES[number];
+type RequestMetricsProtocol = typeof REQUEST_METRICS_PROTOCOLS[number];
+type RequestMetricsResult = RequestOutcomeClass;
+type RequestMetricsRecoveryClass = typeof REQUEST_METRICS_RECOVERY_CLASSES[number];
 
-export interface RequestMetricFinalFact {
+interface RequestMetricFinalFact {
   protocol?: "responses" | "chat" | "messages";
   status: number;
   durationMs: number;
@@ -68,7 +68,7 @@ export interface RequestMetricsSnapshotter {
   snapshot(): string;
 }
 
-export interface RequestMetricsOwner extends RequestMetricsRecorder, RequestMetricsSnapshotter {
+interface RequestMetricsOwner extends RequestMetricsRecorder, RequestMetricsSnapshotter {
   resetForTests(): void;
 }
 

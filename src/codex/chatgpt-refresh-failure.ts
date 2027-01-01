@@ -5,7 +5,7 @@ const REFRESH_DIAGNOSTIC_CODES = [
   "temporarily_unavailable", "rate_limit_exceeded", "unsupported_grant_type", "invalid_scope",
 ] as const;
 export type ChatgptRefreshDiagnosticCode = typeof REFRESH_DIAGNOSTIC_CODES[number];
-export type ChatgptRefreshFailure = {
+type ChatgptRefreshFailure = {
   reason: "expired" | "revoked" | "unknown";
   code?: ChatgptRefreshDiagnosticCode;
 };

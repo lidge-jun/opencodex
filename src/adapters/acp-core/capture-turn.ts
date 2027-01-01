@@ -8,16 +8,16 @@ import { buildSessionCancelFrame, MAX_ACP_LINE_BYTES, type JsonRpcId } from "./f
 import type { AcpChildProcess } from "./process";
 import { writeJsonRpcFrame } from "./turn-io";
 
-export interface CapturedToolItem {
+interface CapturedToolItem {
   id: string;
   events: AdapterEvent[];
 }
 
-export type DeferredPromptOutcome =
+type DeferredPromptOutcome =
   | { kind: "done"; stopReason?: "max_tokens"; usage?: OcxUsage }
   | { kind: "cancelled" };
 
-export interface ToolBatcherOptions<TCaptured extends CapturedToolItem> {
+interface ToolBatcherOptions<TCaptured extends CapturedToolItem> {
   capture: (raw: unknown, sibling?: boolean) => TCaptured | undefined;
   initialRejectedIds?: Iterable<string>;
   canCapture: () => boolean;
@@ -145,7 +145,7 @@ export function createAcpToolBatcher<TCaptured extends CapturedToolItem>(
   };
 }
 
-export interface CancelSettlementOptions {
+interface CancelSettlementOptions {
   child: AcpChildProcess;
   sessionId: string;
   promptId: JsonRpcId | undefined;
@@ -157,7 +157,7 @@ export interface CancelSettlementOptions {
   onFrame: (frame: Record<string, unknown>) => void;
 }
 
-export interface CancelSettlementResult {
+interface CancelSettlementResult {
   replied: boolean;
   reply?: Record<string, unknown>;
   tail: string;
@@ -176,29 +176,36 @@ export async function waitForCancelSettlement(
   let replied = false;
   const reply = await new Promise<Record<string, unknown> | undefined>(resolve => {
     let settled = false;
-    const onEnd = (): void => done();
+    let replyFrame: Record<string, unknown> | undefined;
+    let drain: ReturnType<typeof setTimeout> | undefined;
+    const onEnd = (): void => done(replyFrame);
     const onCallerAbort = (): void => done();
     const onData = (chunk: string | Buffer): void => {
       tail += typeof chunk === "string" ? chunk : chunk.toString("utf8");
       for (let i = tail.indexOf("\n"); i >= 0; i = tail.indexOf("\n")) {
         const line = tail.slice(0, i);
         tail = tail.slice(i + 1);
+        if (Buffer.byteLength(line) > MAX_ACP_LINE_BYTES) return done();
         let parsed: unknown;
         try { parsed = JSON.parse(line); } catch { continue; }
         if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue;
         const frame = parsed as Record<string, unknown>;
         try { options.onFrame(frame); } catch { /* ignore invalid or oversized post-cancel frame */ }
         if (frame.id === options.promptId && frame.result && typeof frame.result === "object" && !Array.isArray(frame.result)) {
-          return done(frame.result as Record<string, unknown>);
+          if (!replyFrame) {
+            replyFrame = frame.result as Record<string, unknown>;
+            drain = setTimeout(() => done(replyFrame), 25);
+          }
         }
       }
-      if (tail.length > MAX_ACP_LINE_BYTES) tail = "";
+      if (Buffer.byteLength(tail) > MAX_ACP_LINE_BYTES) done();
     };
     const done = (value?: Record<string, unknown>): void => {
       if (settled) return;
       settled = true;
       options.registerExternalStop?.(() => {});
       clearTimeout(timer);
+      clearTimeout(drain);
       options.abortSignal?.removeEventListener("abort", onCallerAbort);
       stdout?.off("data", onData);
       stdout?.off("end", onEnd);
@@ -206,14 +213,15 @@ export async function waitForCancelSettlement(
       if (value) replied = true;
       resolve(value);
     };
-    const timer = setTimeout(done, options.settleMs);
+    const timer = setTimeout(() => done(replyFrame), options.settleMs);
     options.registerExternalStop?.(() => done());
     if (options.abortSignal?.aborted) { done(); return; }
     options.abortSignal?.addEventListener("abort", onCallerAbort, { once: true });
     stdout?.on("data", onData);
     stdout?.once("end", onEnd);
     stdout?.once("close", onEnd);
-    writeJsonRpcFrame(options.child, buildSessionCancelFrame(options.sessionId));
+    onData("");
+    if (!settled && !replyFrame) writeJsonRpcFrame(options.child, buildSessionCancelFrame(options.sessionId));
   });
   return { replied, reply, tail };
 }

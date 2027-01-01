@@ -63,7 +63,7 @@ export function resolveCursorConversationRewrite(conversationId: string, identit
 }
 
 /** Scope key for a client thread, optionally namespaced by authenticated tenant/operator identity. */
-export function cursorThreadScopeKey(threadId: string, identityScope?: string): string {
+function cursorThreadScopeKey(threadId: string, identityScope?: string): string {
   return `${normalizeCursorIdentityScope(identityScope)}\0${threadId}`;
 }
 
@@ -101,8 +101,8 @@ export function clearCursorThreadContinuityForTests(): void {
 
 /** Max conversation-id remints after the first surfaced overflow per retained scope. */
 export const CURSOR_OVERFLOW_REMINT_MAX = 3;
-export const CURSOR_OVERFLOW_REMINT_TTL_MS = 60 * 60 * 1000;
-export const CURSOR_OVERFLOW_REMINT_MAX_ENTRIES = 2_048;
+const CURSOR_OVERFLOW_REMINT_TTL_MS = 60 * 60 * 1000;
+const CURSOR_OVERFLOW_REMINT_MAX_ENTRIES = 2_048;
 
 type OverflowRemintState = {
   surfaced: boolean;
@@ -173,19 +173,10 @@ export function recordCursorOverflowRemint(scopeKey: string): boolean {
   return true;
 }
 
-export function clearCursorOverflowRemintForTests(): void {
-  overflowRemintByScope.clear();
-}
-
-export function cursorOverflowRemintCountForTests(): number {
-  pruneOverflowRemints(now());
-  return overflowRemintByScope.size;
-}
-
 /** Max next-turn conversation-id rotations after incomplete client-tool streams per retained scope. */
-export const CURSOR_INCOMPLETE_TOOL_REMINT_MAX = 3;
-export const CURSOR_INCOMPLETE_TOOL_REMINT_TTL_MS = CURSOR_OVERFLOW_REMINT_TTL_MS;
-export const CURSOR_INCOMPLETE_TOOL_REMINT_MAX_ENTRIES = CURSOR_OVERFLOW_REMINT_MAX_ENTRIES;
+const CURSOR_INCOMPLETE_TOOL_REMINT_MAX = 3;
+const CURSOR_INCOMPLETE_TOOL_REMINT_TTL_MS = CURSOR_OVERFLOW_REMINT_TTL_MS;
+const CURSOR_INCOMPLETE_TOOL_REMINT_MAX_ENTRIES = CURSOR_OVERFLOW_REMINT_MAX_ENTRIES;
 
 /** One bounded next-turn remint allowance, keyed by retained thread scope. */
 function createCursorRemintBudget(max: number, ttlMs: number, maxEntries: number) {
@@ -248,14 +239,10 @@ export function clearCursorIncompleteToolRemintForTests(): void {
   incompleteToolRemintBudget.clearForTests();
 }
 
-export function cursorIncompleteToolRemintCountForTests(): number {
-  return incompleteToolRemintBudget.countForTests();
-}
-
 /** Max next-turn rotations after a MID-STREAM envelope echo, per retained scope. */
-export const CURSOR_ENVELOPE_ECHO_REMINT_MAX = 3;
-export const CURSOR_ENVELOPE_ECHO_REMINT_TTL_MS = CURSOR_OVERFLOW_REMINT_TTL_MS;
-export const CURSOR_ENVELOPE_ECHO_REMINT_MAX_ENTRIES = CURSOR_OVERFLOW_REMINT_MAX_ENTRIES;
+const CURSOR_ENVELOPE_ECHO_REMINT_MAX = 3;
+const CURSOR_ENVELOPE_ECHO_REMINT_TTL_MS = CURSOR_OVERFLOW_REMINT_TTL_MS;
+const CURSOR_ENVELOPE_ECHO_REMINT_MAX_ENTRIES = CURSOR_OVERFLOW_REMINT_MAX_ENTRIES;
 
 const envelopeEchoRemintBudget = createCursorRemintBudget(
   CURSOR_ENVELOPE_ECHO_REMINT_MAX,
@@ -287,8 +274,4 @@ export function clearCursorEnvelopeEchoRemint(scopeKey: string): void {
 
 export function clearCursorEnvelopeEchoRemintForTests(): void {
   envelopeEchoRemintBudget.clearForTests();
-}
-
-export function cursorEnvelopeEchoRemintCountForTests(): number {
-  return envelopeEchoRemintBudget.countForTests();
 }

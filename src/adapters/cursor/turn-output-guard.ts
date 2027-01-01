@@ -14,9 +14,8 @@ import {
 } from "./envelope-echo";
 import { cursorRequestHasShellAlias, cursorRequestUsesCodeMode } from "./tool-definitions";
 import { cursorUsesPlainToolWording } from "./tool-wording";
+import { CursorReplyFingerprint } from "./principal-checkpoint";
 import type { CursorRunRequest } from "./types";
-
-export { CURSOR_OUTPUT_GUARD_MAX_HOLD_BYTES };
 
 const GUARD_EVENT_OVERHEAD_BYTES = 64;
 const ECHO_SNIFF_FEED_MAX_CHARS = 512;
@@ -36,7 +35,7 @@ function boundedSniffText(text: string, maxChars: number): string {
   return text.length > maxChars ? text.slice(0, maxChars) : text;
 }
 
-export interface CursorTurnOutputGuardOptions {
+interface CursorTurnOutputGuardOptions {
   parsed: OcxParsedRequest;
   activeRequest: CursorRunRequest;
   emit: (event: AdapterEvent) => void;
@@ -52,6 +51,7 @@ export class CursorTurnOutputGuard {
   private readonly routingCommentarySniffer?: CursorRoutingCommentarySniffer;
   private guardHeld: AdapterEvent[] = [];
   private guardHeldBytes = 0;
+  private readonly reply = new CursorReplyFingerprint();
 
   constructor(private readonly options: CursorTurnOutputGuardOptions) {
     const { parsed, activeRequest } = options;
@@ -82,6 +82,7 @@ export class CursorTurnOutputGuard {
     const { emit, traceTurn } = this.options;
     if (event.type === "tool_call_start") {
       traceTurn?.noteRelayedTool(event.name, event.id);
+      this.reply.noteToolCall(event.id);
       emit(event);
       return;
     }
@@ -91,6 +92,7 @@ export class CursorTurnOutputGuard {
     if (this.midstreamFilter?.matched) this.options.onMidstreamEcho();
     if (text) {
       traceTurn?.noteRelayedText();
+      this.reply.noteText(text);
       emit({ ...event, text });
     }
   }
@@ -170,8 +172,10 @@ export class CursorTurnOutputGuard {
     }
     if (suffix) {
       traceTurn?.noteRelayedText();
+      this.reply.noteText(suffix);
       emit({ type: "text_delta", text: suffix });
     }
+    activeRequest._replyFingerprint = this.reply.value();
     for (const finding of this.midstreamObserver?.findings() ?? []) {
       debugProviderDiagnostic("cursor", "midstream-envelope-echo", {
         wireModel: activeRequest.modelId,

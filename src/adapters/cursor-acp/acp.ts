@@ -1,17 +1,12 @@
 // Agent Client Protocol (v1) framing, Cursor modes, model proof, prompt projection, and usage mapping
 // for the official Cursor CLI (`cursor-agent --disable-auto-update acp`).
+import { markProxyError } from "../../lib/client-error-body";
 import { debugProviderDiagnostic } from "../../lib/debug";
 import type { AdapterEvent, OcxParsedRequest } from "../../types";
-import { CURSOR_SIGN_IN_HINT } from "./probe";
+import { CURSOR_SIGN_IN_HINT } from "./env";
 import {
-  ACP_AUTH_REQUIRED,
-  ACP_METHOD_NOT_FOUND,
-  MAX_ACP_IMAGE_ENCODED_BYTES,
-  MAX_ACP_IMAGES,
   MAX_ACP_LINE_BYTES,
-  MAX_ACP_PROMPT_BYTES,
   MAX_ACP_TOTAL_BYTES,
-  MAX_ACP_TOTAL_IMAGE_ENCODED_BYTES,
   UnsupportedAcpMediaError,
   acpSessionUpdateToEvents,
   acpSystemPromptText,
@@ -35,26 +30,18 @@ import {
   mapAcpUsage,
   mapAcpUsageUpdate,
   matchAcpSelectValue,
-  normalizeAcpLabel,
   parseAcpConfigOptions,
-  parseAcpInlineImage,
   type AcpConfigOption,
+  type AcpMediaOptions,
   type AcpPromptBlock,
   type AcpSelectValue,
-  type ClassifiedAcpFrame,
   type JsonRpcFrame,
   type JsonRpcId,
 } from "../acp-core/framing";
 
 export {
-  ACP_AUTH_REQUIRED,
-  ACP_METHOD_NOT_FOUND,
-  MAX_ACP_IMAGE_ENCODED_BYTES,
-  MAX_ACP_IMAGES,
   MAX_ACP_LINE_BYTES,
-  MAX_ACP_PROMPT_BYTES,
   MAX_ACP_TOTAL_BYTES,
-  MAX_ACP_TOTAL_IMAGE_ENCODED_BYTES,
   UnsupportedAcpMediaError as UnsupportedCursorAcpMedia,
   acpSessionUpdateToEvents as acpUpdateToEvents,
   acpSystemPromptText as acpSystemText,
@@ -69,19 +56,12 @@ export {
   classifyAcpFrame as classifyFrame,
   currentAcpSelection as currentSelection,
   detectAcpSystemPromptSupport,
-  findAcpConfigSelector as findSelector,
   mapAcpUsage as mapCursorAcpUsage,
   mapAcpUsageUpdate as mapCursorAcpUsageUpdate,
-  matchAcpSelectValue as matchValue,
-  normalizeAcpLabel as normalizeLabel,
   parseAcpConfigOptions as parseConfigOptions,
-  parseAcpInlineImage,
 };
 export type {
   AcpConfigOption,
-  AcpPromptBlock,
-  AcpSelectValue,
-  ClassifiedAcpFrame as ClassifiedFrame,
   JsonRpcId,
 };
 
@@ -115,7 +95,7 @@ export function sessionResumeFrame(
 
 export type CursorSessionMode = "agent" | "plan" | "ask";
 
-export interface CursorModesState {
+interface CursorModesState {
   currentModeId?: string;
   availableModes: Array<{ id: string; name: string }>;
 }
@@ -152,7 +132,7 @@ export function selectCursorSessionMode(
   return has("ask") ? "ask" : undefined;
 }
 
-export type CursorModelProof =
+type CursorModelProof =
   | { ok: true; selector: AcpConfigOption; target: AcpSelectValue }
   | { ok: false; reason: "no_selector" | "ambiguous_selector" | "unknown_current" | "requested_not_offered" | "requested_ambiguous" | "not_requested" };
 
@@ -179,12 +159,14 @@ export function buildCursorAcpPromptBlocks(
   parsed: OcxParsedRequest,
   includeSystem: boolean,
   prefix?: string,
-  budgetBytes = MAX_ACP_PROMPT_BYTES,
+  budgetBytes?: number,
+  media: AcpMediaOptions = {},
 ): AcpPromptBlock[] {
-  return buildAcpPromptBlocks(parsed, { includeSystem, prefix, budgetBytes });
+  return buildAcpPromptBlocks(parsed, { includeSystem, prefix, budgetBytes, ...media });
 }
 
 export type CursorAcpFailureCode =
+  | "required_tool_contract_unsatisfied"
   | "cursor_acp_auth_required"
   | "cursor_acp_grok_binary"
   | "cursor_acp_unavailable"
@@ -194,7 +176,7 @@ export type CursorAcpFailureCode =
   | "cursor_acp_model_unproven"
   | "cursor_acp_model_switched";
 
-export type CursorAcpTerminal =
+type CursorAcpTerminal =
   | { kind: "done"; stopReason?: "max_tokens" }
   | { kind: "refusal" }
   | { kind: "aborted" }
@@ -211,9 +193,10 @@ export function acpTerminal(stopReason: unknown, aborted: boolean): CursorAcpTer
 /** Identity URL only: the transport is stdio. Never fetched over HTTP. */
 export const CURSOR_ACP_IDENTITY_URL = "https://cursor.com/cli";
 
-export type CursorErrorEvent = Extract<AdapterEvent, { type: "error" }>;
+type CursorErrorEvent = Extract<AdapterEvent, { type: "error" }>;
 
 const CURSOR_FAILURE_MESSAGES: Record<Exclude<CursorAcpFailureCode, "cursor_acp_auth_required">, string> = {
+  required_tool_contract_unsatisfied: "Cursor CLI (ACP) did not return the required client tool call.",
   cursor_acp_grok_binary: "This program is Grok Build, not the Cursor CLI. Point the Cursor ACP provider at cursor-agent.",
   cursor_acp_unavailable: "Cursor CLI (cursor-agent) could not be started.",
   cursor_acp_protocol: "Cursor CLI (ACP) ended the turn without a valid ACP answer.",
@@ -226,13 +209,13 @@ const CURSOR_FAILURE_MESSAGES: Record<Exclude<CursorAcpFailureCode, "cursor_acp_
 export function cursorFailure(code: CursorAcpFailureCode, detail?: string): CursorErrorEvent {
   debugProviderDiagnostic("cursor-acp", "failure", { code });
   if (code === "cursor_acp_auth_required") {
-    return { type: "error", status: 401, errorType: "authentication_error", code, message: detail || CURSOR_SIGN_IN_HINT };
+    return markProxyError<CursorErrorEvent>({ type: "error", status: 401, errorType: "authentication_error", code, message: detail || CURSOR_SIGN_IN_HINT }, undefined, code);
   }
   const status = code === "cursor_acp_unavailable" || code === "cursor_acp_grok_binary" ? 503 : 502;
   const message = code === "cursor_acp_grok_binary" && detail
     ? detail
     : detail ? `${CURSOR_FAILURE_MESSAGES[code]} (${detail})` : CURSOR_FAILURE_MESSAGES[code];
-  return { type: "error", status, errorType: status === 503 ? "api_error" : "upstream_error", code, message };
+  return markProxyError<CursorErrorEvent>({ type: "error", status, errorType: status === 503 ? "api_error" : "upstream_error", code, message }, undefined, code);
 }
 
 export function cursorInvalidRequest(
@@ -240,5 +223,5 @@ export function cursorInvalidRequest(
   message: string,
 ): CursorErrorEvent {
   debugProviderDiagnostic("cursor-acp", "failure", { code });
-  return { type: "error", status: 400, errorType: "invalid_request_error", code, message };
+  return markProxyError<CursorErrorEvent>({ type: "error", status: 400, errorType: "invalid_request_error", code, message }, undefined, code);
 }

@@ -167,6 +167,25 @@ test("what Claude Code saves while a change is prepared stays, and the change is
   disconnectDuringSave();
   expectSavedDisconnect();
 }));
+test("a concurrent non-UTF-8 save that decodes to the same replacement character is not overwritten", () => {
+  const pair = (env: Record<string, unknown>) => {
+    const tail = `","env":${JSON.stringify(env)}}`;
+    return [Buffer.from(`{"note":"a\uFFFD${tail}`, "utf8"), Buffer.concat([Buffer.from('{"note":"a'), Buffer.from([0x80]), Buffer.from(tail)])] as const;
+  };
+  for (const [env, op] of [[corp, () => apply()], [{ ...target(), NO_PROXY: combined }, () => remove()]] as const) {
+    const [utf8, invalid] = pair(env);
+    expect(invalid.toString("utf8")).toBe(utf8.toString("utf8"));
+    writeFileSync(settings(), utf8);
+    let swapped = false;
+    withPersist((path, content, hooks) => {
+      if (!swapped) { swapped = true; writeFileSync(settings(), invalid); }
+      atomicWrite.atomicWriteFile(path, content, undefined, hooks);
+    }, () => expect(op()).toMatchObject(unreadable));
+    expect(swapped).toBe(true);
+    expect(readFileSync(settings()).equals(invalid)).toBe(true);
+    expectNoLeftovers();
+  }
+});
 test("a disconnect that starts over still puts NO_PROXY back when its receipt could not be restored at once", connected(() => {
   let failures = 1;
   withCleanup(setNoProxyReceiptIoForTests({ write(path, content) {

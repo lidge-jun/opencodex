@@ -127,6 +127,12 @@ describe("routing/health multi-provider live cooldown awareness", () => {
     pool.routes = [];
     expect(routing.getEligibleAnthropicAccounts(now, opus)).toEqual([a]);
     expect(cool(a, "45")).toBe(true);
+    expect(healthScore(evidence(opus), now + 1)).toBe(0);
+    await setActiveAccount("anthropic", b);
+    const active = evidence(opus);
+    expect(active.cooldownUntilMs).toBeUndefined();
+    expect(healthScore(active, now + 1)).toBeNull();
+    await setActiveAccount("anthropic", a);
     anthropicRatePolicyFor("anthropic").pauseAnthropicRateAdmission(a, now + 60_000);
     expect(evidence(opus).cooldownUntilMs).toBe(now + 45_000);
     const paused = evidence(opus, now + 45_000);

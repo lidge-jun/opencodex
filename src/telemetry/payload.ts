@@ -52,7 +52,7 @@ export function resolveInstallChannel(options: ResolveInstallChannelOptions = {}
   }
 }
 
-export function normalizeTelemetryVersion(raw = packageVersion("0.0.0")): {
+function normalizeTelemetryVersion(raw = packageVersion("0.0.0")): {
   version: string;
   releaseChannel: TelemetryReleaseChannel;
 } {
@@ -62,19 +62,19 @@ export function normalizeTelemetryVersion(raw = packageVersion("0.0.0")): {
   return { version, releaseChannel };
 }
 
-export function resolveTelemetryOs(platform: string = process.platform): TelemetryOs {
+function resolveTelemetryOs(platform: string = process.platform): TelemetryOs {
   return (OS_VALUES as readonly string[]).includes(platform) && platform !== "other"
     ? (platform as TelemetryOs)
     : "other";
 }
 
-export function resolveTelemetryArch(arch: string = process.arch): TelemetryArch {
+function resolveTelemetryArch(arch: string = process.arch): TelemetryArch {
   return (ARCH_VALUES as readonly string[]).includes(arch) && arch !== "other"
     ? (arch as TelemetryArch)
     : "other";
 }
 
-export interface BuildTelemetryPayloadOptions {
+interface BuildTelemetryPayloadOptions {
   aggregate: DailyTelemetryAggregate;
   installDayHash: string;
   newInstall: boolean;

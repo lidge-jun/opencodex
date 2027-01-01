@@ -263,7 +263,7 @@ async function waitForReady(
         // redirected keyed request would carry the issued key to an unrelated listener.
         const probe = await Promise.race([
           tunnelExited,
-          fetchImpl(`http://127.0.0.1:${port}/readyz`, { redirect: "manual" }),
+          fetchImpl(`http://127.0.0.1:${port}/readyz`, { redirect: "manual", proxy: false }),
         ]);
         if (probe.status === 401) {
           // Ownership can flip between the probe and the keyed request (a squatter
@@ -275,7 +275,7 @@ async function waitForReady(
               tunnelExited,
               fetchImpl(`http://127.0.0.1:${port}/readyz`, {
                 headers: { "x-opencodex-api-key": key },
-                redirect: "manual",
+                redirect: "manual", proxy: false,
               }),
             ]);
             if (response.status === 200) return;

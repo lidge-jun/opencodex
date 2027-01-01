@@ -15,7 +15,7 @@ the full reconciliation batch until terminal cleanup, preserving ambiguity rules
 already released calls are not emitted again. Errors preserve those closed calls and emit no success.
 Cancellation cannot retract a completed call the client already received. Request bodies, aliases,
 usage collection, custom-tool reconciliation and providers without bilateral negotiation retain
-their existing behavior. Coverage: `tests/adapters/openai/openai-chat-parallel-stream.test.ts`.
+their existing behavior. Coverage: tests/adapters/openai/openai-chat-parallel-stream.test.ts.
 
 Without trusted `IncomingMeta.completedToolBlocks` build metadata, the adapter removes the
 negotiation header before sending. Parsing separately requires per-exchange stream context,

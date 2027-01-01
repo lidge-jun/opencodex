@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { ChartHistogramIcon } from "@hugeicons/core-free-icons";
-import { useI18n, type TFn, type Locale } from "../i18n/shared";
+import { useI18n, type TFn, type Locale } from "../i18n/translation-context";
 import { UsageReadFailedError } from "../usage-summary-resource";
 import { UsageIncompleteNotice } from "../components/usage-incomplete-notice";
 import { Notice, Select } from "../ui";

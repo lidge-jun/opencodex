@@ -35,6 +35,6 @@ response so later inner headers cannot become calls. A nested header also makes 
 siblings ambiguous and disables recovery across release. The shared `SerializedToolCallContentBuffer`
 keeps complete control bodies opaque to Markdown across release on every provider, independently
 of standalone eligibility; their backticks never expose subsequent literal examples.
-Coverage: `tests/adapters/openai/openai-chat-standalone-bare-block.test.ts`.
+Coverage: tests/adapters/openai/openai-chat-standalone-bare-block.test.ts.
 
 > Decision record: [ADR-7260](../decisions/ADR-7260-standalone-bare-tool-calls.md)

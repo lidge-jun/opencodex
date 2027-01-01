@@ -4,7 +4,7 @@ import { realpathSync } from "node:fs";
 /** Exit code and output of the module below when this Node has no registerHooks. */
 const NODE_UNSUPPORTED_EXIT = 78;
 const NODE_UNSUPPORTED = "ocx-node-unsupported ";
-export interface UnsupportedNode { readonly version: string | null }
+interface UnsupportedNode { readonly version: string | null }
 
 /**
  * Whether an npm call that was started with the arguments below ended because its Node is too old. npm did

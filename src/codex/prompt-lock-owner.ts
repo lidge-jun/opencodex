@@ -5,7 +5,7 @@ import { hostname } from "node:os";
 import { ownerScope as currentOwnerScope, samePidSpace, selfHolderIdentity, startIdentityDiffers, type ProcessHolderIo } from "../lib/process-holder.mjs";
 import { LockFileBusy, lockFileOperation } from "./prompt-lock-io";
 
-export interface HostIdentity { hostname: string; machine: string }
+interface HostIdentity { hostname: string; machine: string }
 /**
  * `startTime` and `ownerScope` are the owner's creation identity and PID space (src/lib/process-holder.mjs),
  * written from this version on; `processStart` stays for older readers.

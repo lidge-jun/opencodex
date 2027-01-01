@@ -7,7 +7,7 @@ import {
   type RequestLogContext,
 } from "../request-log";
 
-export interface InferenceAttemptTarget {
+interface InferenceAttemptTarget {
   provider: string;
   model: string;
   adapter: string;

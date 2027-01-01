@@ -18,7 +18,8 @@ Windows'ta mutlak yol gerektiren geçersiz kılmalar bir sürücü harfi (`C:\Us
 | OpenClaw | `~/.openclaw/openclaw.json` | JSON5 | hemen, çalışan bir ağ geçidinde | `OPENCODEX_OPENCLAW_API_KEY` |
 | Kimi Code | `~/.kimi-code/config.toml` | TOML | yeniden başlatmada veya `/reload` ile | geri döngü (loopback) yer tutucusu |
 | gjc | `~/.gjc/agent/models.yml` | YAML | yeni oturumlarda veya `/model` açtığınızda | non-secret loopback placeholder |
-| DeepSeek Harness (DSH) | `$DSH_HOME/profiles/desktop/cordis.patch.yml` (varsayılan `~/.dsh/profiles/desktop/cordis.patch.yml`); DSH Desktop bu profili oluşturana kadar `$DSH_HOME/settings.yaml` | YAML | çalışırken yeniden yükleme | gizli olmayan geri döngü bearer yer tutucusu |
+| DeepSeek Harness Desktop (`dsh`) | `$DSH_HOME/profiles/desktop/cordis.patch.yml` (varsayılan `~/.dsh/profiles/desktop/cordis.patch.yml`) | YAML | çalışırken yeniden yükleme | gizli olmayan geri döngü bearer yer tutucusu |
+| DeepSeek Harness TUI (`dsh-tui`) | `$DSH_HOME/profiles/dsh-tui/cordis.patch.yml` (varsayılan `~/.dsh/profiles/dsh-tui/cordis.patch.yml`) | YAML | çalışırken yeniden yükleme | gizli olmayan geri döngü bearer yer tutucusu |
 | MiniMax Code | `~/.minimax/config.yaml` | YAML | yeni oturumlarda veya model seçici açıldıktan sonra | geri döngü (loopback) yer tutucusu |
 | Prime Agent | `~/.prime/agent/models.json` | JSON | yeni oturumlarda | geri döngü yer tutucusu |
 | ZCode | `~/.zcode/v2/provider_config.json` (schemaVersion 1); eski biçim için yedek yol: `~/.zcode/v2/config.json` | JSON | yeniden başlatmada | geri döngü yer tutucusu |
@@ -33,17 +34,19 @@ Windows'ta mutlak yol gerektiren geçersiz kılmalar bir sürücü harfi (`C:\Us
 
 Desteklenen akıl yürütme düzeylerine sahip GJC modelleri, GJC'nin düzey seçimi sunabilmesi için `reasoning: true`, `thinking.levels` ve `compat.supportsReasoningEffort` alanlarını dışa aktarır. Yerel Codex modelleri, katalogda belirtilmese bile standart düzeylerini alır. Bilinen düzeyi olmayan modellerde bu alanlar bulunmaz. `none` düzey göndermez ve `ultra` gönderimde `max` düzeyine dönüşür; bu yüzden seçeneklerde yer almazlar. Model seçeneklerini güncellemek için entegrasyonu yenileyin.
 
-Yönetilen DSH desteğinin en düşük uyumlu sürümü **DSH 0.1.0-rc.6**'dır. DSH 0.1.7 ve üzeri, sağlayıcı rotalarını
-`$DSH_HOME/profiles/desktop/cordis.patch.yml` dosyasındaki `[id=llm-pi-ai].config.providers.opencodex` satırından okur.
-Desktop profili ve yaması varsa OpenCodex yalnızca bu satırı yazar.
-`$DSH_HOME/profiles/desktop/package.json` varsa ancak `cordis.patch.yml` yoksa Uygula işlemi reddedilir:
-`[]` içeren bir `cordis.patch.yml` oluşturun (DSH’nin yeni bir profil için yazdığı boş yama), ardından
-entegrasyonu yeniden etkinleştirin. Yalnızca Desktop profili yoksa
-`$DSH_HOME/settings.yaml` içindeki `llm-pi-ai.providers.opencodex` bölümünü kullanır. Uygula ve Yenile seçilen yönetilen bölümü değiştirir, Devre Dışı
-Bırak yalnızca bu bölümü kaldırır, Geri Yükle ise kaydedilmiş bir anlık görüntüyü geri koyar. DSH
-sağlayıcı değişikliklerini çalışırken yeniden yükler. Bu işlemler kullanıcının varsayılan modelini
-veya yerel `deepseek-official` sağlayıcısını değiştirmez. Yönetilen DSH entegrasyonu şu anda yalnızca
-geri döngü içindir ve asla gerçek bir kimlik bilgisi yazmaz.
+**DeepSeek Harness (DSH)**
+
+Yönetilen entegrasyonlar için **DSH 0.1.0-rc.6** veya üzeri gerekir. Desktop için `dsh`, TUI için `dsh-tui` seçin. DSH 0.1.7 ve üzeri, her profilin `cordis.patch.yml` dosyasındaki `[id=llm-pi-ai].config.providers.opencodex` değişikliklerini çalışırken yeniden yükler. Profilleri ayrı ayrı etkinleştirebilir ve yenileyebilirsiniz.
+
+Yama yoksa Desktop, `$DSH_HOME` altında `profiles/desktop/package.json` dosyasını denetler. TUI bu dosyayı, `profiles/dsh-tui/package.json` dosyasını ve Desktop yamasını denetler. TUI yalnızca üç dosyanın da bulunmadığı doğrulanırsa eski ayarları kullanır. İlgili uygulamayı bir kez başlatın. Yama hâlâ yoksa o profilde `[]` içeren bir `cordis.patch.yml` oluşturun.
+
+Desktop yaması ve bildirimi yoksa Desktop `$DSH_HOME/settings.yaml` içindeki `llm-pi-ai.providers.opencodex` bölümünü kullanabilir. TUI, `$DSH_HOME/settings.yaml` dosyasını yalnızca her iki profilde de yama ve bildirim dosyası yoksa kullanır. Entegrasyon devre dışı bırakıldığında dosyada boş bir `providers: {}` eşlemesi kalabilir. Paylaşılan bölümü aynı anda yalnızca bir entegrasyon yönetebilir. Diğer entegrasyon aynı bölümü hedeflerse `conflict` bildirir.
+
+Entegrasyon `settings.yaml` içindeki bölümü hâlâ yönetirken yama oluşturulursa Uygula işlemi `superseded_store` döndürür. Bölümün sahibi olan entegrasyonu devre dışı bırakın. Profili yalnızca bölüm başarıyla kaldırıldıktan sonra etkinleştirin. `conflict` veya `unsafe` alırsanız durun ve belirtilen dosyayı inceleyin. DSH bölümü profile zaten aktardıysa yönetimi devralmadan önce bu kaydı kontrol edin.
+
+Bloğu elle sildiyseniz panelde entegrasyon kapalı görünse bile OpenCodex sahiplik kaydını tutabilir. Önce yarım kalan işlemleri tamamlayın. Bloğun sahibi Desktop ise `ocx client off dsh`, TUI ise `ocx client off dsh-tui` komutunu çalıştırın. Diğer entegrasyonu ancak komut başarıyla tamamlandıktan sonra etkinleştirin. Kaydı kaldırmak veya yarım kalan bir işlemi tamamlamak için dizin bağlantıları dahil özgün `DSH_HOME` yolunu kullanın.
+
+Uygula ve Yenile yalnızca yönetilen YAML bloğunu düzenler. Uygula ve Yenile varsayılan modeli ve `deepseek-official` sağlayıcısını korur. Geri Yükle dosyanın tamamını değiştirir. Dosya değişmişse Geri Yükle onay ister ve değiştirmeden önce mevcut dosyayı yedekler. Sonraki düzenlemeler kaybolabilir. İki entegrasyon da yalnızca geri döngü üzerinden çalışır ve gerçek kimlik bilgisi yazmaz.
 
 MiniMax Code önce `MINIMAX_DATA_DIR`, ardından `MAVIS_DATA_DIR` yolunu izler ve
 son olarak `~/.minimax` dizinine geri döner. Yönetilen blok yalnızca
@@ -236,9 +239,7 @@ sayfasında değiştirilir.
 ayrıştırır ve geri yazar, bu nedenle JSON yeniden
 biçimlendirilebilir. OpenCode, OpenClaw, OMP, DSH, Hermes, Kimi Code ve Gemini CLI
 istisnadır. OpenCode, OpenClaw ve Gemini CLI için yalnızca opencodex'in yönettiği girdiler değişir, yorumlar ve anahtar sırası korunur. OMP ve Hermes YAML yazıcıları yalnızca `providers.opencodex` bölümünü yamalar.
-DSH yazıcısı, Desktop profili varsa `$DSH_HOME/profiles/desktop/cordis.patch.yml` içindeki
-`[id=llm-pi-ai].config.providers.opencodex` satırını, profil yoksa
-`$DSH_HOME/settings.yaml` içindeki `llm-pi-ai.providers.opencodex` bölümünü yamalar;
+DSH yazıcısı, seçilen profil yamasındaki `[id=llm-pi-ai].config.providers.opencodex` veya eski `settings.yaml` dosyasındaki `llm-pi-ai.providers.opencodex` bölümünü yamalar ve
 ilgisiz sağlayıcı yorumlarını ve biçimlendirmesini bayt bayt korur. Bu tam
 kaynak aralığı güvenli bir şekilde tanımlanamazsa işlem bunun yerine reddeder.
 Kimi Code yazıcısı `config.toml` içinde yalnızca kendi `[providers.opencodex]` ve `[models."opencodex/…"]` tablolarını değiştirir, yorumları ve `[[hooks]]` tablolarını korur; bu tablolar başka bir biçimde yazılmışsa reddeder.
@@ -280,7 +281,7 @@ asla gerçek bir kimlik bilgisi yazılmaz.
 geri kalanı her zamanki gibi geçerli olmaya devam eder. Başlatıcının yazdığı bloklar,
 dışa aktarımlarla aynı geçerli kanonik model meta verisinden (bilinen yetenekler ve
 akıl yürütme seçenekleri) kurulur; bilinmeyen değerler uydurulmaz, yalnızca çıkış sınırı
-bilinmiyorsa şemanın zorunlu 32000 yedeğine (bağlama göre kırpılmış) düşer. Buradaki anahtar,
+bilinmiyorsa `min(context, max(32000, min(defaultMaxOutputTokens, floor(context / 2))))` kullanılır. Sonuç bağlam penceresini aşamaz. Buradaki anahtar,
 `opencode`'u doğrudan başlattığınızda önemlidir.
 
 ## Terminalden
@@ -395,7 +396,7 @@ LazyCodex algılandığında omo sekmesindeki **omo (Codex / LazyCodex)** bölü
 
 `PUT /api/codex-agent-roles/{role}` isteğinde `model` atlanırsa rol dosyasındaki `model` sabitlemesi ve omo.jsonc içindeki `model` olduğu gibi kalır; böylece sabitlemesi olmayan bir rol, çabası değişirken veya temizlenirken modelini devralmaya devam eder. Kontrol paneli böyle bir satır için yalnızca çaba içeren bu isteği gönderir ve omo.jsonc içinde girdisi olmayan bir rol için, LazyCodex'in desteklediği bir çaba düzeyi kaydedildiğinde yalnızca `reasoning` içeren bir girdi oluşturulur. Kayıt hiçbir zaman model sabitlemesini kaldırmadığı için `null` model 400 `invalid_model` ile reddedilir; ne `model` ne de `effort` içeren bir istek, rol dosyası veya omo.jsonc okunmadan önce 400 `empty_update` ile reddedilir. `ocx agent roles set` her zaman bir model alır.
 
-`~/.omo/omo.jsonc` yoksa oluşturulmaz. Yorum içeriyorsa, kaydetmek yorumları sileceği için dosyaya dokunulmaz; bu durumda değeri elle ayarlayın. Atlanan bir yansıtma, rol dosyasının kaydını geri almaz. Rol dosyası kaydedilir ama omo.jsonc yazımı başarısız olursa satırdaki düğme **omo.jsonc'yi yeniden dene** olur ve **Çabayı devral** ile yapılan temizleme (`null`) dahil aynı çaba seçimini yeniden gönderir. Bu yeniden deneme başarılı olana kadar, o rol için çabaya dokunmayan sonraki bir **Kaydet** veya **Otomatik ata** **Uygula** işlemi bekleyen seçimi de birlikte gönderir; açıkça seçilen bir çaba onun yerine geçer.
+`~/.omo/omo.jsonc` yoksa oluşturulmaz. Kaydetme, dosya metninde yalnızca bu değerleri değiştirir; yorumlar, anahtar sırası ve biçimlendirme olduğu gibi kalır. Dosya geçerli değilse, değiştirilecek anahtar yineleniyorsa veya kaldırılacak anahtarın adı ile değeri arasında yorum varsa dosyaya dokunulmaz ve bu bildirilir; bu durumda girdiyi elle düzenleyin. Atlanan bir yansıtma, rol dosyasının kaydını geri almaz. Rol dosyası kaydedilir ama omo.jsonc yazımı başarısız olursa satırdaki düğme **omo.jsonc'yi yeniden dene** olur ve **Çabayı devral** ile yapılan temizleme (`null`) dahil aynı çaba seçimini yeniden gönderir. Bu yeniden deneme başarılı olana kadar, o rol için çabaya dokunmayan sonraki bir **Kaydet** veya **Otomatik ata** **Uygula** işlemi bekleyen seçimi de birlikte gönderir; açıkça seçilen bir çaba onun yerine geçer.
 
 **Otomatik ata**, seçilen modelin çaba listesi boş olmayan gereksinimleri değerlendirilmiş her rol için bir çaba önerir; **Uygula**, **Tümünü uygula** veya `ocx agent roles suggest --apply` o rolün `model_reasoning_effort` değerini ekler ya da değiştirir. Çaba, seçilen modelin kendi düzeylerine yerleştirilir: en düşük, varsayılan, varsayılanın bir üstü veya en yüksek. Liste boşsa çaba önerilmez (`proposedEffort: null`); **Uygula** bu durumda `effort` göndermez ve mevcut sabitlenmiş çabayı olduğu gibi bırakır. `null` bir öneri hiçbir zaman sabitlenmiş çabayı temizlemez.
 

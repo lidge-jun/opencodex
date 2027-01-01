@@ -106,7 +106,7 @@ export async function ensurePrivateProfileDir(
   return target;
 }
 
-export interface AcpProfileStoreOptions {
+interface AcpProfileStoreOptions {
   /** Provider identifier embedded in catalog authority scopes (e.g., `"grok-acp"`). */
   providerId: string;
   /** Human-readable provider label for error messages (e.g., `"Grok Build (ACP)"`). */
@@ -118,7 +118,7 @@ export interface AcpProfileStoreOptions {
   isSignedInProfile: (profileDir: string) => boolean;
 }
 
-export interface AcpCatalogSelection {
+interface AcpCatalogSelection {
   name: string;
   authority: string;
 }

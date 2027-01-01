@@ -5,7 +5,7 @@ import { promisify } from "node:util";
 import { atomicWriteFileNoFollow } from "../../config/atomic-write";
 import { getConfigDir } from "../../config/paths";
 import { isStandaloneBinary } from "../../lib/standalone";
-import { helperEntry, prepareOrcaHelper } from "./helper";
+import { helperEntry, prepareOrcaHelper } from "./launcher-build";
 import { nativeCodex, routeMode, routeVariable, type OrcaMode } from "./route";
 
 const run = promisify(execFile);
@@ -22,7 +22,7 @@ function installation() {
     || ![LOCALAPPDATA, APPDATA, SystemRoot, getConfigDir()].every(p => /^[a-z]:[\\/]/i.test(p) && !p.includes(";"))) return;
   const app = join(LOCALAPPDATA, "Programs", "orca", "Orca.exe");
   const tasklist = join(SystemRoot, "System32", "tasklist.exe");
-  if (![app, helperEntry, tasklist, nativeCodex(APPDATA)].every(regular)) return;
+  if (![app, helperEntry, tasklist].every(regular) || !nativeCodex(APPDATA)) return;
   return { app, tasklist };
 }
 

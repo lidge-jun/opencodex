@@ -295,7 +295,7 @@ async function recoverForwardLocked(
   }
 }
 
-export async function recoverProfileLocked(runtime: NativeProfileRuntime, rollback: boolean): Promise<Record<string, unknown>> {
+async function recoverProfileLocked(runtime: NativeProfileRuntime, rollback: boolean): Promise<Record<string, unknown>> {
   const inspection = inspectNativeProfileJournal(runtime.context);
   const recoveryState = probeNativeProfileRecoveryState(runtime.context);
   if (inspection.status === "invalid" || recoveryState === "unreadable") {

@@ -15,7 +15,6 @@ use crate::binary::{
 };
 use crate::env::current_host_env;
 use crate::idle::{IdleStdoutMonitor, ReclaimOutcome, wait_reclaim};
-use crate::options::{effort_labels, is_requested_model_supported_family};
 use crate::policy::{
     AGY_ACP_DELEGATION_ENV, agy_acp_policy_refusal, restricted_from_env_value,
     restricted_from_process_env,
@@ -155,13 +154,17 @@ impl AcpRuntime {
     /// Execute one ACP turn, streaming events to `on_event`.
     pub async fn run_turn<F>(
         &self,
-        request: TurnRequest,
-        cancel_rx: Option<watch::Receiver<bool>>,
+        request: impl Into<crate::capture_mcp::RuntimeRequest>,
+        mut cancel_rx: Option<watch::Receiver<bool>>,
         on_event: F,
     ) -> Result<TurnOutcome, AcpError>
     where
         F: FnMut(&TurnEvent),
     {
+        let crate::capture_mcp::RuntimeRequest {
+            turn: request,
+            capture,
+        } = request.into();
         // 1. POLICY GATE FIRST: before binary check, version probe, or spawn.
         // Only host configuration and the process environment set the mode, never a request.
         let restrict_to_local_interactive = self.config.restrict_to_local_interactive;
@@ -174,29 +177,7 @@ impl AcpRuntime {
             return Err(AcpError::Cancelled { child_pid: None });
         }
 
-        // 2. Validate model family and reasoning effort before any spawn.
-        let requested_model = wire_model_id(&request.model).to_string();
-        if !is_requested_model_supported_family(&requested_model) {
-            return Err(AcpError::InvalidRequest {
-                status: 400,
-                code: "agy_acp_model_not_gemini",
-                message: "The Antigravity CLI (ACP) provider serves Gemini and Claude models only.",
-            });
-        }
-        let thought_wanted = match request.reasoning_effort.as_deref() {
-            None | Some("none") | Some("") => None,
-            Some(effort) => match effort_labels(effort) {
-                Some(labels) => Some(labels),
-                None => {
-                    return Err(AcpError::InvalidRequest {
-                        status: 400,
-                        code: "agy_acp_effort_not_offered",
-                        message: "This reasoning effort has no Antigravity CLI thinking level.",
-                    });
-                }
-            },
-        };
-
+        let (requested_model, thought_wanted) = crate::session_prep::selection(&request)?;
         // 3. Binary identity + cached `--version` probe.
         let identity = read_executable_identity(&self.config.binary).ok_or_else(|| {
             AcpError::failure(AcpFailureCode::Unavailable, Some("binary not found"))
@@ -206,15 +187,21 @@ impl AcpRuntime {
             .host_env_override
             .clone()
             .unwrap_or_else(current_host_env);
-        self.ensure_version_ok(&identity, &host_env).await?;
+        tokio::select! {
+            biased;
+            () = crate::turn_io::wait_cancelled(&mut cancel_rx)=>return Err(AcpError::Cancelled{child_pid:None}),
+            result=self.ensure_version_ok(&identity,&host_env)=>result?,
+        }
         if is_cancelled(&cancel_rx) {
             return Err(AcpError::Cancelled { child_pid: None });
         }
 
         // 4. Keyed session checkout & process preparation.
-        let taken = self
-            .checkout_keyed_session(&request, restrict_to_local_interactive, &requested_model)
-            .await;
+        let taken = tokio::select! {
+            biased;
+            ()=crate::turn_io::wait_cancelled(&mut cancel_rx)=>return Err(AcpError::Cancelled{child_pid:None}),
+            taken=self.checkout_keyed_session(&request,restrict_to_local_interactive,&requested_model)=>taken,
+        };
         let PreparedProcess {
             mut child,
             mut stdout,
@@ -232,6 +219,7 @@ impl AcpRuntime {
             &host_env,
             restrict_to_local_interactive,
             taken,
+            &mut cancel_rx,
         )
         .await?;
 
@@ -246,7 +234,15 @@ impl AcpRuntime {
         };
         let mut stderr_rx = child.stderr_receiver();
 
+        let context = self.config.context_window(&requested_model);
         let run_input = TurnRunInput {
+            capture,
+            capture_binary: self.config.capture_mcp_binary.as_deref(),
+            budget: crate::prompt_budget_bytes(
+                context,
+                crate::env::host_lookup(&host_env, "OPENCODEX_ACP_MAX_PROMPT_BYTES"),
+            ),
+            prompt_capabilities: child.prompt_capabilities,
             request: &request,
             requested_model: &requested_model,
             thought_wanted,
@@ -269,7 +265,7 @@ impl AcpRuntime {
             &mut stdin,
             &mut stdout,
             &mut stderr_rx,
-            cancel_rx,
+            cancel_rx.clone(),
             on_event,
         )
         .await;
@@ -318,9 +314,10 @@ impl AcpRuntime {
             drop(stdin);
             drop(stdout);
             let _ = self.teardown_child(child, &workspace, false, true).await;
-            return Err(AcpError::failure(AcpFailureCode::HarnessFailed, None));
+            return Err(AcpError::failure(AcpFailureCode::HarnessFailed, None).after_output(true));
         }
 
+        child.prompt_capabilities = output.prompt_capabilities;
         let workspace_dir = workspace.dir.clone();
         let can_keep = request.session_owner.is_some()
             && output.supports_resume
@@ -335,6 +332,12 @@ impl AcpRuntime {
                 let mut history = request.messages.clone();
                 history.push(ChatMessage::assistant(&output.text));
                 end_turn_session_key(&requested_model, &history)
+            }
+            // Serialize cancellation with pool drain so a finishing turn cannot park
+            // a live child after its owner has already retired the pool.
+            && let Some(mut pool) = {
+                let pool = self.pool.lock().await;
+                (!is_cancelled(&cancel_rx)).then_some(pool)
             } {
             let stats_handle = child.stderr_stats_handle();
             let config_opts = output.last_config_options.unwrap_or(Value::Null);
@@ -365,7 +368,8 @@ impl AcpRuntime {
                 kept_at: Instant::now(),
                 state: SessionLiveState::Live(Box::new(live)),
             };
-            let (retired_entries, tickets) = self.pool.lock().await.keep(owner, &end_key, entry);
+            let (retired_entries, tickets) = pool.keep(owner, &end_key, entry);
+            drop(pool);
             let reap_opts = self.config.reap_options();
             #[expect(
                 clippy::disallowed_methods,
@@ -395,7 +399,9 @@ impl AcpRuntime {
                         pool.retired.retire(&output.session_id);
                         pool.idle_reclaimed.remove(&profile_key, &output.session_id);
                     }
-                    return Err(AcpError::failure(AcpFailureCode::HarnessFailed, None));
+                    return Err(
+                        AcpError::failure(AcpFailureCode::HarnessFailed, None).after_output(true)
+                    );
                 }
                 let status = retire_statuses
                     .into_iter()
@@ -410,7 +416,9 @@ impl AcpRuntime {
                         pool.retired.retire(&output.session_id);
                         pool.idle_reclaimed.remove(&profile_key, &output.session_id);
                     }
-                    return Err(AcpError::failure(AcpFailureCode::HarnessFailed, None));
+                    return Err(
+                        AcpError::failure(AcpFailureCode::HarnessFailed, None).after_output(true)
+                    );
                 }
                 let status = if !incoming.reap_ok {
                     CleanupStatus::UnconfirmedReap
@@ -437,7 +445,9 @@ impl AcpRuntime {
                     pool.retired.retire(&output.session_id);
                     pool.idle_reclaimed.remove(&profile_key, &output.session_id);
                 }
-                return Err(AcpError::failure(AcpFailureCode::HarnessFailed, None));
+                return Err(
+                    AcpError::failure(AcpFailureCode::HarnessFailed, None).after_output(true)
+                );
             }
             (stats, status)
         };
@@ -477,7 +487,15 @@ impl AcpRuntime {
                 &request.messages,
                 Instant::now(),
             );
-            retire_kept_sessions(evicted, self.config.reap_options()).await;
+            if !evicted.is_empty() {
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "Eviction must finish reaping even when checkout is cancelled"
+                )]
+                let retire =
+                    tokio::spawn(retire_kept_sessions(evicted, self.config.reap_options()));
+                let _ = retire.await;
+            }
             match outcome {
                 TakeOutcome::Found(found) => return Some(*found),
                 TakeOutcome::Miss => return None,
@@ -560,13 +578,6 @@ fn map_version_verdict(verdict: &VersionProbeResult) -> Result<(), AcpError> {
             Some("the Antigravity CLI version could not be read"),
         )),
     }
-}
-
-fn wire_model_id(model: &str) -> &str {
-    model
-        .rsplit_once('/')
-        .map(|(_, bare)| bare)
-        .unwrap_or(model)
 }
 
 fn is_cancelled(rx: &Option<watch::Receiver<bool>>) -> bool {

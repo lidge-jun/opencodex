@@ -1,5 +1,6 @@
 import { clearModelCache } from "../../src/codex/model-cache";
 import { PROVIDER_REGISTRY, type ProviderModelDiscoverySpec } from "../../src/providers/registry";
+import { forgetLiveModelRows } from "./forget-live-model-rows";
 
 interface RegistryDiscoveryOverrides {
   preserveCustomDestination?: boolean;
@@ -17,6 +18,7 @@ export async function withRegistryDiscovery<T>(
   const originalDiscovery = entry.modelDiscovery;
   const originalPreserveCustomDestination = entry.preserveCustomDestination;
   clearModelCache(providerId, "eviction");
+  forgetLiveModelRows();
   entry.modelDiscovery = spec;
   if (overrides.preserveCustomDestination !== undefined) {
     entry.preserveCustomDestination = overrides.preserveCustomDestination;
@@ -29,5 +31,6 @@ export async function withRegistryDiscovery<T>(
     if (originalPreserveCustomDestination === undefined) delete entry.preserveCustomDestination;
     else entry.preserveCustomDestination = originalPreserveCustomDestination;
     clearModelCache(providerId, "eviction");
+    forgetLiveModelRows();
   }
 }

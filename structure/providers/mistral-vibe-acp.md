@@ -53,8 +53,13 @@ the Mistral API or any other route. The row is keyless (`authKind: "key"`, `keyO
 
 - `acp.ts` delegates JSON-RPC 2.0 frame builders, classification, and bounded `NdjsonLineDecoder` streaming (8 MiB
   per line, 64 MiB per turn) to `src/adapters/acp-core/framing.ts`. Each attempt runs `initialize`
-  (`clientCapabilities: {}`) -> `session/new` (`mcpServers: []`) -> `session/prompt` with a single text prompt
-  (180,000-byte budget keeping the latest user turn). stderr is drained and never surfaced, and stdin attaches an
+  with empty client capabilities, then starts a session and confirms any explicit model selection before
+  dispatch. Both `vibe` and `mistral-vibe-cli` select the agent's configured default model. The shared ACP replay
+  builder preserves system instructions, document text and supported inline attachments. The adapter
+  accepts leading banners, drains stdout after exit, emits periodic heartbeats and maps reported usage.
+  A tool-enabled request requires an HTTP MCP bridge and confirmed catalog discovery. The client receives
+  captured calls for execution. The adapter refuses unsupported choices and keeps local tool lockdown in effect.
+  The process drains stderr privately and stdin attaches an
   error listener so writes to a closed pipe never raise an uncaught `EPIPE`.
 - Every `session/request_permission` is answered `cancelled` and other agent requests get `-32601 Method not found`
   in all delegation modes. **This is not an OS sandbox:** while OpenCodex locks down Vibe's configuration via
@@ -127,6 +132,6 @@ never reaches the client. Codes: `vibe_acp_unavailable` (503), `vibe_acp_auth_re
   process overrides apply at admission without rewriting config. `ocx login mistral-vibe-acp` prints the Vibe sign-in instruction and `ocx init` asks
   no key question.
 
-Tests: `tests/adapters/vibe-acp-lifecycle.test.ts`, `tests/adapters/vibe-acp-adapter.test.ts`, `tests/adapters/vibe-acp-pool-and-profiles.test.ts`,
-`tests/server/server-vibe-acp.test.ts`, the Vibe block of `tests/config/agy-acp-config.test.ts`, and
-`gui/tests/vibe-acp-provider-workspace.test.ts`.
+Tests: tests/adapters/vibe-acp-lifecycle.test.ts, tests/adapters/vibe-acp-adapter.test.ts, tests/adapters/vibe-acp-pool-and-profiles.test.ts,
+tests/server/server-vibe-acp.test.ts, the Vibe block of tests/config/agy-acp-config.test.ts, and
+gui/tests/vibe-acp-provider-workspace.test.ts.

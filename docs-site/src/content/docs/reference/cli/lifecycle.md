@@ -1383,9 +1383,9 @@ and restores the shim before dispatch. The zero-effect
 `ocx system codex-cli-update check` inspection command and malformed invocations in its reserved
 `ocx system codex-cli-update` namespace never perform that repair. `ocx status`, `ocx doctor`, and
 `ocx codex-shim status` also skip shim auto-repair and report the observed state.
-A launcher that is still changing is left untouched and retried later. Repair failures warn without failing the requested
-command; manual fallback: `ocx codex-shim install`. Set `codexShimAutoRestore` to `false`, or set
-`OPENCODEX_CODEX_SHIM_AUTO_RESTORE=0` for a process-level opt-out.
+OpenCodex leaves a changing launcher untouched and retries later. A repair failure prints a warning and lets the requested command continue.
+For manual repair, run `ocx codex-shim install`. If a Windows batch file stops after `call codex.cmd`, run the repair from a separate prompt. This replaces the affected revision 1 wrapper and keeps the saved launcher. Automatic repair waits until a command runs outside that wrapper.
+To disable automatic repair, set `codexShimAutoRestore` to `false`. For one process, set `OPENCODEX_CODEX_SHIM_AUTO_RESTORE=0`.
 
 The Unix wrapper retains its recorded native launcher path. Package-manager changes behind that
 durable entry are followed automatically; removing that entry requires package-manager repair.
@@ -1775,16 +1775,16 @@ starts and then once a minute; the Home keeps reports in memory only, so after a
 fields read `null` until the next report. A Child whose runtime started before `lastApplyAt` is
 running an older runtime than its last apply.
 
-With a Home and CLI that support it, each row also carries a `child` block: the Child's running and
-installed versions, its version skew against the Home, its update route, whether it last downloaded the
-Home's current catalog, whether a relayed model request is running, and the last operation. Installed
-version and update route come from `ocx link check (--link-id <id> | --all) [--no-wait] [--json]`, which
-runs the Child's `ocx update --plan` over SSH for each Home-initiated link (60 seconds per Child, three at
-a time) and changes no install. An `ocx-child` on Linux or macOS is asked for its status instead, and the version of its running relay is shown; a source build and a Windows `ocx-child` show none. A POSIX Child older than 2.97.0 gets one more read-only SSH call for its
-version; a Windows Child that old reports the version it sent over the link. The fields are described in
-[Home and Child versions](/guides/remote-link/#child-install-catalog-and-activity).
+The optional `child` block reports running and installed versions, version skew, update route,
+catalog freshness, active requests and the last operation. See [Home and Child versions](/guides/remote-link/#child-install-catalog-and-activity).
 
-Lightweight `ocx-child` Child hosts run `ocx-child sync [--expect-link <id>] [--json]`, `ocx-child status [--json]` (while `ocx link status --json` remains on the Home), and `ocx-child disconnect` / `ocx-child detach`: on an attached `ocx-child` host (which runs without a system service manager), a successful `ocx-child sync` starts `ocx-child serve` if no relay is running even when settings are unchanged, rolls it over when `runtimeStartedAt < lastApplyAt`, and posts a best-effort parity report on non-stale syncs. `ocx-child sync` accepts `--restart-codex` / `--restart-app-server-only` for flag compatibility without restarting Codex processes (restart the Codex desktop app and long-lived `app-server` processes separately if needed), and `ocx-child disconnect` / `ocx-child detach` restores `~/.codex` files offline and stops `ocx-child serve` with zero background daemon left running. Only one `ocx-child` install may manage a given `CODEX_HOME` at a time: lifecycle commands lock `CODEX_HOME/.ocx-child.lock` (kept permanently) and record the owning `OPENCODEX_HOME` in `CODEX_HOME/.ocx-child-owner.json` until `ocx-child detach` completes, so an `ocx-child attach` or `sync` from a different `OPENCODEX_HOME` sharing that `CODEX_HOME` exits nonzero without changing any file and names the owning home to detach first.
+`ocx link check (--link-id <id> | --all) [--no-wait] [--json]` checks up to three Children at a time
+without changing their installs. The plan call has a 60-second budget.
+For full installations the Home runs `ocx update --plan` over SSH. Before 2.97.0 it uses a second read-only call on POSIX or the Child's report on Windows.
+For a lightweight `ocx-child` on macOS or Linux, the Home allows 30 seconds for the SSH status call and records the build version separately only if the running relay matches the installed release build.
+The Home skips SSH for a Windows `ocx-child` and for Child-initiated links.
+
+Lightweight `ocx-child` Child hosts run `ocx-child sync [--expect-link <id>] [--json]`, `ocx-child status [--json]` (while `ocx link status --json` remains on the Home), and `ocx-child disconnect` / `ocx-child detach`: on an attached `ocx-child` host (which runs without a system service manager), a successful `ocx-child sync` starts `ocx-child serve` if no relay is running even when settings are unchanged, rolls it over when `runtimeStartedAt < lastApplyAt`, and posts a best-effort parity report on non-stale syncs. A local `ocx-child restart` restarts the relay. `ocx-child sync` accepts `--restart-codex` and `--restart-app-server-only` for compatibility but ignores them. The Home reports Codex restarts as `unsupported`. Codex Desktop and long-lived `app-server` processes need a separate restart. `ocx-child disconnect` / `ocx-child detach` restores `~/.codex` files offline and stops `ocx-child serve` with zero background daemon left running. Only one `ocx-child` install may manage a given `CODEX_HOME` at a time: lifecycle commands lock `CODEX_HOME/.ocx-child.lock` (kept permanently) and record the owning `OPENCODEX_HOME` in `CODEX_HOME/.ocx-child-owner.json` until `ocx-child detach` completes, so an `ocx-child attach` or `sync` from a different `OPENCODEX_HOME` sharing that `CODEX_HOME` exits nonzero without changing any file and names the owning home to detach first.
 
 ## Child operations from the Home
 

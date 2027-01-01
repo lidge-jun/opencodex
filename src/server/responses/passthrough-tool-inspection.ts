@@ -15,7 +15,8 @@ import { restorePlaintextV2AgentMessageCalls } from "../../responses/plaintext-v
 import { isBodyNonPersistable, rememberResponseState } from "../../responses/state";
 import { recordSessionInspectorAdapterRequest } from "../../session-inspector/request-log-hook";
 import { CODE_MODE_EXEC_TOOL_NAME } from "../../types";
-import { codexSafetyBufferingFilterOptions, createTerminalStatusTracker } from "../relay";
+import { createTerminalStatusTracker } from "../relay";
+import { codexSafetyBufferingFilterOptions } from "../relay-passthrough-headers";
 import { recordAdapterReasoning, recordAttemptCredentialSource, sealRequestAttemptIdentity } from "../request-log";
 import { failedTerminalUsage } from "../request-log-payload";
 import { imageGenToolCallAliases } from "../responses-image-gen-repair";
@@ -284,7 +285,7 @@ export function createPassthroughToolInspection(args: {
     outboundRequestScope: undefined, undeclaredToolGuardActive: false, inspectionSawUndeclaredTool: false,
     inspectedTerminal: null, inspectedCompletionSeen: false, firstTerminalAllowsRecall: false, recordComboSpend: undefined,
   };
-  const functionRepairSchemas = isCanonicalOpenAiForwardProvider(route.provider) ? new Map() : collectFunctionCallRepairSchemas(clientToolAuthorizationBody);
+  const functionRepairSchemas: ReturnType<typeof collectFunctionCallRepairSchemas> = new Map();
   const normalizeFunctionCompletionJson = (text: string): string => {
     const snapshot = hasResponsesSnapshotRepair(route.provider.responsesSnapshotRepair) ? repairResponsesSnapshotJson(text, state.outboundRequestScope) : text;
     return repairFunctionCallsInJson(backfillResponsesFieldsJson(snapshot), functionRepairSchemas);
@@ -323,6 +324,9 @@ export function createPassthroughToolInspection(args: {
     recordAdapterReasoning(logCtx, outbound);
   };
   const bindInitialBuiltRequest = (request: AdapterRequest): void => {
+    if (!isCanonicalOpenAiForwardProvider(route.provider)) {
+      for (const [name, schema] of collectFunctionCallRepairSchemas(clientToolAuthorizationBody)) functionRepairSchemas.set(name, schema);
+    }
     populateRoutedToolSets(request, requestState, routedCustomToolNames, routedCustomToolRepairNames, routedToolSearchNames);
     for (const name of clientDeclaredBareCustomWireToolNames) {
       if (routedCustomToolNames.has(name)) shared.recoverableBareCustomWireToolNames.add(name);

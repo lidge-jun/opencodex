@@ -8,9 +8,9 @@ import {
 } from "../config";
 import { reconcileCodexReauthState } from "../codex/account-runtime-state";
 import { reconcileCatalogWarningMemos } from "../codex/catalog/aggregation";
-import { reconcileProviderFetchWarnings } from "../codex/catalog/provider-fetch";
+import { reconcileProviderFetchWarnings } from "../codex/catalog/model-visibility";
 import { reconcileModelCacheGeneration } from "../codex/model-cache";
-import { reconcilePoolRotationState } from "../codex/pool-rotation";
+import { reconcilePoolRotationState } from "../oauth/pool-kernel";
 import { reconcileCodexQuotaAccounts } from "../codex/quota";
 import { reconcileQuotaRecovery, sweepExpiredQuotaRecovery } from "../codex/quota-401-recovery";
 import { bindUpstreamRequestCompressionConfig } from "../server/responses/request-compression";

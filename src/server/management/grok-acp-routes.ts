@@ -25,7 +25,7 @@ import { jsonResponse } from "../auth-cors";
 import { readManagementJsonBodyOr } from "./body";
 import type { ManagementContext } from "./context";
 
-export interface GrokAcpRouteDeps {
+interface GrokAcpRouteDeps {
   configDir?: string;
   profileRoot?: string;
   resolveBinary?: () => string | undefined;
@@ -78,7 +78,7 @@ function projectGrokAccounts(configDir: string, root: string, binaryAvailable: b
   };
 }
 
-export async function handleGrokAcpAccounts(
+async function handleGrokAcpAccounts(
   ctx: ManagementContext,
   deps: GrokAcpRouteDeps = {},
 ): Promise<Response> {
@@ -179,7 +179,7 @@ export async function handleGrokAcpAccounts(
   return jsonResponse({ error: "invalid_request" }, 400);
 }
 
-export async function handleGrokAcpQuota(
+async function handleGrokAcpQuota(
   ctx: ManagementContext,
   deps: GrokAcpRouteDeps = {},
 ): Promise<Response> {

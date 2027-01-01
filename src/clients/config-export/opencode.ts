@@ -5,7 +5,7 @@ import { shouldInjectApiAuthHeader, standaloneCodexRoutingTarget } from "../../c
 import { providerCodexAccountMode } from "../../providers/registry";
 import { probeHostname } from "../../server/proxy-liveness";
 import type { OcxConfig } from "../../types";
-import type { ExportContext, ManagedContribution, OpencodeCatalogModel, OpencodeLaunchEnv } from "./contracts";
+import type { ExportContext, OpencodeCatalogModel, OpencodeLaunchEnv } from "./contracts";
 import { isBareNativeRow } from "./contracts";
 import {
   LOOPBACK_API_KEY_PLACEHOLDER,
@@ -17,11 +17,10 @@ import {
 import { expandFastExportModels } from "./fast-models";
 import {
   authoritativeContextWindow,
+  opencodeModelLimit,
   exportModelLabel,
-  inputBudgetFor,
   normalizeExportModels,
   opencodeModelCapabilities,
-  outputBudgetFor,
 } from "./model-metadata";
 import { opencodeModelUsesChat } from "./opencode-wire";
 import {
@@ -30,6 +29,7 @@ import {
   legacyReasoningMetadata,
   type LegacyEffortVariant,
 } from "./reasoning-metadata";
+import { providerExport } from "./provider-exports";
 
 export interface OpencodeModelEntry {
   name: string;
@@ -195,19 +195,12 @@ export function opencodeProviderBlocks(
       ...reasoning,
       ...(usesChat ? { provider: { npm: OPENCODE_CHAT_NPM }, ...(interleaved ? { interleaved } : {}) } : {}),
     };
-    const context = authoritativeContextWindow(model.contextWindow);
-    if (context !== undefined) {
-      entry.limit = { context, output: outputBudgetFor(context, model) };
-      const input = inputBudgetFor(context, model);
-      if (input !== undefined) entry.limit.input = input;
-    }
+    const limit = opencodeModelLimit(model, authoritativeContextWindow(model.contextWindow));
+    if (limit) entry.limit = limit;
     // Native V2 decoders ignore legacy attachment/modalities fields. Emit each generation's
     // actual capability shape rather than relying on migration of the other provider block.
     const capabilities = opencodeModelCapabilities(model.inputModalities);
-    if (capabilities) {
-      entry.attachment = capabilities.attachment;
-      entry.modalities = capabilities.modalities;
-    }
+    if (capabilities) Object.assign(entry, capabilities);
     if (typeof model.supportsTools === "boolean") entry.tool_call = model.supportsTools;
     v1Models[key] = entry;
     const defaultEffort = exportDefaultReasoningEffort(model);
@@ -292,27 +285,5 @@ export function buildOpencodeClientConfig(ctx: ExportContext): OpencodeGenerated
   };
 }
 
-/**
- * Per-client model counts, read back off the SERIALIZED document rather than
- * recomputed from the input rows: `modelsWithoutLimits` drives a GUI line about
- * the bytes the user actually receives, so a parallel reimplementation of the
- * "authoritative context window" rule would be free to drift from it.
- */
-export function summarizeOpencode(document: unknown): { modelCount: number; modelsWithoutLimits: number } {
-  const models = Object.values((document as OpencodeGeneratedConfig | undefined)?.provider?.[OPENCODE_PROVIDER_ID]?.models ?? {});
-  return { modelCount: models.length, modelsWithoutLimits: models.filter(model => !model.limit).length };
-}
-
-export function buildOpencodeContribution(ctx: ExportContext): ManagedContribution {
-  const doc = buildOpencodeClientConfig(ctx);
-  return {
-    clientId: "opencode",
-    fragments: [
-      // Legacy block first, so the emitted JSON reads the way a config migration does.
-      // opencode V1 reads only `provider`, V2 reads both, and the generation that wins the
-      // merge is decided by opencode — what we control is that both name the same models.
-      { path: ["provider", OPENCODE_PROVIDER_ID], value: doc.provider[OPENCODE_PROVIDER_ID] },
-      { path: ["providers", OPENCODE_PROVIDER_ID], value: doc.providers[OPENCODE_PROVIDER_ID] },
-    ],
-  };
-}
+export const { summarize: summarizeOpencode, buildContribution: buildOpencodeContribution } =
+  providerExport("opencode", buildOpencodeClientConfig);

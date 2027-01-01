@@ -8,7 +8,7 @@ import { setCodexWsReuseAcrossTurns } from '../../src/config/codex-ws-reuse-sett
 import { slimCodexHistoryJson } from '../../src/server/responses/history-slim';
 import { codexWsUpstreamFetch } from '../../src/server/responses/ws-upstream';
 import { codexWsPool } from '../../src/server/responses/codex-ws-pool';
-import { providerFetch, codexWsAdmittedCaller } from '../../src/server/responses/fetch-helpers';
+import { providerFetch, codexWsAdmittedCaller } from '../../src/server/responses/provider-fetch';
 import { resolveContextPrincipal } from '../../src/server/auth-cors';
 import { bindUpstreamHistorySlimConfig } from '../../src/server/responses/history-slim';
 beforeEach(() => { enable(false); enable(true); setCodexWsReuseAcrossTurns(true); });
@@ -465,6 +465,7 @@ test('keyless loopback requests each use a one-shot socket and send a full creat
     const admission = { kind: 'loopback', source: 'loopback' } as const;
     const first = [message('user', 'first local turn')];
     const follow = [...first, answer, message('user', 'next')];
+    const before = stats();
     for (const [i, input] of [first, follow].entries()) {
       const init = wsInit(input, `loopback-${i}`);
       const request = new Request('http://127.0.0.1/v1/responses', init);
@@ -472,6 +473,8 @@ test('keyless loopback requests each use a one-shot socket and send a full creat
       const fetcher = providerFetch(provider, '1.4.4', { providerName: 'openai', codexWsCaller: caller });
       expect(await (await fetcher(CODEX_URL, init)).text()).toContain('response.completed');
     }
+    // The skipped requests are counted, so an enabled setting without effect shows its reason.
+    expect(stats()).toEqual({ ...before, unidentifiedCaller: before.unidentifiedCaller + 2 });
     expect(RecordingSocket.all.map(socket => socket.frames.length)).toEqual([1, 1]);
     const second = RecordingSocket.all[1]!.frames[0];
     expect(second.previous_response_id).toBeUndefined();

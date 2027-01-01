@@ -2,7 +2,7 @@ import { constants } from "node:fs";
 import { lstat, open, opendir, realpath, stat } from "node:fs/promises";
 import { join, sep } from "node:path";
 
-export type CommandCodeProjectContext = {
+type CommandCodeProjectContext = {
   memory: string;
   taste: string | null;
   skills: string | null;

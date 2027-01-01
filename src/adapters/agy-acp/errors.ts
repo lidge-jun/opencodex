@@ -3,7 +3,7 @@ import { debugProviderDiagnostic } from "../../lib/debug";
 import type { AdapterEvent } from "../../types";
 import type { AcpFailureCode } from "./acp";
 import { AGY_ACP_MIN_VERSION, type AgyVersionProbe } from "./binary";
-import { rememberQuotaReset, type PoolRefusal } from "./failover";
+import { retryableStartupError, rememberQuotaReset, type PoolRefusal } from "./failover";
 import { AGY_ACP_QUOTA_EXHAUSTED_CODE, AGY_ACP_QUOTA_EXHAUSTED_MESSAGE } from "./quota-banner";
 
 /** Identity only: the transport is stdio. Never fetched. */
@@ -12,7 +12,7 @@ export const AGY_ACP_ARGS = ["acp", "--sandbox"] as const;
 export const AGY_ACP_CANCEL_GRACE_MS = 1_500;
 export const AGY_ACCOUNT_HINT = "Check the selected account with ocx account agy list and use agy 1.5.18+ for named accounts.";
 
-export type AgyErrorEvent = Extract<AdapterEvent, { type: "error" }>;
+type AgyErrorEvent = Extract<AdapterEvent, { type: "error" }>;
 
 const LOGIN_MESSAGE = "Antigravity CLI is not signed in. Run `agy acp --login` (or `agy`) and sign in.";
 const FAILURE_MESSAGES: Record<Exclude<AcpFailureCode, "agy_login_required">, string> = {
@@ -32,6 +32,10 @@ export function agyFailure(code: AcpFailureCode, detail?: string): AgyErrorEvent
   const status = code === "agy_acp_unavailable" ? 503 : 502;
   const message = detail ? `${FAILURE_MESSAGES[code]} (${detail})` : FAILURE_MESSAGES[code];
   return { type: "error", status, errorType: status === 503 ? "api_error" : "upstream_error", code, message };
+}
+
+export function agyStartupDrop(): AgyErrorEvent {
+  return retryableStartupError({ ...agyFailure("agy_acp_unavailable", "Temporary connection failure. Please try again in 3s."), retryable: true, retryAfterSeconds: 3 });
 }
 
 export function emitAgyVersionFailure(version: Exclude<AgyVersionProbe, { ok: true }>, emit: (event: AdapterEvent) => void): void {

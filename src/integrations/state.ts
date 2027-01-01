@@ -41,7 +41,6 @@ import {
 } from "./ownership-policy";
 import {
   INTEGRATION_CLIENTS,
-  boundIntegrationConfigPath,
   assertDroidPathsUnambiguous,
   assertDroidRecordedSettingsUnambiguous,
   resolveIntegrationPaths,
@@ -49,6 +48,7 @@ import {
   unresolvedPathHintFor,
   type IntegrationClientId,
 } from "./registry";
+import { readTargetOwnership } from "./target-ownership";
 import { resolveIntegrationTarget, type IneffectiveWriteReason, type IntegrationTarget } from "./target";
 import type { TargetFormat } from "./serialize";
 import { inspectKiloCandidates } from "./kilo-candidates";
@@ -94,6 +94,7 @@ export interface IntegrationStatus {
   canDisconnect?: true;
   /** Other Kilo global candidates defining provider.opencodex. */
   conflictPaths?: string[];
+  sharedOwner?: IntegrationClientId;
   /** Kilo candidate that could not be inspected; may differ from the owned target. */
   candidateFailurePath?: string;
   /**
@@ -142,8 +143,9 @@ function assertNever(segment: never): never {
 export { readPath };
 
 /** Does the document carry any fragment we would write? */
-function hasOurFragments(doc: unknown, contribution: ManagedContribution): boolean {
-  return contribution.fragments.some(fragment => readPath(doc, fragment.path) !== undefined);
+function hasOurFragments(doc: unknown, contribution: ManagedContribution, recorded?: OwnershipRecord["fragmentPaths"]): boolean {
+  return contribution.fragments.some(fragment => readPath(doc, fragment.path) !== undefined)
+    || recorded?.some(path => readPath(doc, path) !== undefined) === true;
 }
 
 /**
@@ -369,6 +371,7 @@ export function classifyIntegration(input: {
    * client's config-file declaration answers.
    */
   sourcePreserving?: boolean;
+  sharedOwner?: IntegrationClientId | null;
 }): { state: IntegrationState; reason?: StateReason } {
   if (input.fileText !== null && !input.fileIsRegular) {
     return { state: "unsafe", reason: "not-regular-file" };
@@ -398,15 +401,14 @@ export function classifyIntegration(input: {
     }
     throw error;
   }
-  // Before `absent`: none of our paths is occupied, yet Qoder would reject the provider.
-  if (qoderLegacyCatalogConflict(input.parsed, input.record, input.contribution)) {
+  // An empty slot can still be reserved by a peer record or a conflicting Qoder catalog entry.
+  if (input.sharedOwner || qoderLegacyCatalogConflict(input.parsed, input.record, input.contribution)) {
     return { state: "conflict", reason: "unowned-key" };
   }
   // A catalog can shrink to zero while the record still owns earlier rows.
   // Presence for disable must include those recorded paths, independent of the
   // current export roster; the ownership fingerprint is checked below.
-  if (!hasOurFragments(input.parsed, input.contribution)
-    && !(input.record?.fragmentPaths.some(path => readPath(input.parsed, path) !== undefined))) {
+  if (!hasOurFragments(input.parsed, input.contribution, input.record?.fragmentPaths)) {
     return { state: "absent" };
   }
 
@@ -679,6 +681,7 @@ function readLegacyIntegrationState(input: IntegrationStateInput): LegacyIntegra
    */
   let installed: boolean;
   let effective: IntegrationTarget;
+  let sharedOwner: IntegrationClientId | null;
   let record: OwnershipRecord | null = null;
   try {
     // One resolution for both, so a client whose paths come from mutable state
@@ -692,14 +695,9 @@ function readLegacyIntegrationState(input: IntegrationStateInput): LegacyIntegra
      * whichever file the next mutation would act on; reading a different one
      * would let the badge and the switch disagree.
      */
-    record = store.readRecords()[input.clientId] ?? null;
-    const recordedPath = boundIntegrationConfigPath({
-      clientId: input.clientId, record, resolvedPath: paths.configPath,
-      statKind: io.statKind, env: input.env, home: input.home,
-    });
-    effective = resolveIntegrationTarget({
-      clientId: input.clientId, configPath: recordedPath, io, record, env: input.env, home: input.home, resolvedPaths: paths,
-    });
+    const ownership = readTargetOwnership(input, store);
+    record = ownership.record;
+    ({ effective, sharedOwner } = ownership.resolve(io, paths));
   } catch (error) {
     if (!(error instanceof ClientPathError)) throw error;
     /*
@@ -719,10 +717,8 @@ function readLegacyIntegrationState(input: IntegrationStateInput): LegacyIntegra
     };
     const hint = unresolvedPathHintFor(input.clientId, input.env, input.home);
     return {
-      clientId: input.clientId,
-      state: hint ? "absent" : "unsafe",
-      installed: false,
-      configPath: hint,
+      clientId: input.clientId, state: hint ? "absent" : "unsafe",
+      installed: false, configPath: hint,
       reason: "unresolvable-path",
       ...retention,
     };
@@ -745,8 +741,7 @@ function readLegacyIntegrationState(input: IntegrationStateInput): LegacyIntegra
       installed,
       configPath,
       reason: candidates.kind === "conflict" ? "candidate-conflict" : candidates.why,
-      ...(candidates.kind === "conflict" ? { conflictPaths: candidates.paths } : {}),
-      ...(candidates.kind === "unsafe" ? { candidateFailurePath: candidates.path } : {}),
+      ...(candidates.kind === "conflict" ? { conflictPaths: candidates.paths } : { candidateFailurePath: candidates.path }),
       ...(record && record.configPath === configPath ? { appliedAt: record.appliedAt, lastOpId: record.opId } : {}),
       ...retention,
     };
@@ -785,6 +780,7 @@ function readLegacyIntegrationState(input: IntegrationStateInput): LegacyIntegra
   }
   const { state, reason } = classifyIntegration({
     fileText: loaded.before,
+    sharedOwner,
     fileIsRegular: true,
     parsed,
     record,
@@ -805,10 +801,9 @@ function readLegacyIntegrationState(input: IntegrationStateInput): LegacyIntegra
 
   return {
     clientId: input.clientId,
-    state,
-    installed,
-    configPath,
+    state, installed, configPath,
     ...(reason ? { reason } : {}),
+    ...(sharedOwner && { sharedOwner }),
     // The settings the user did not change can still be taken out (ownership-policy.ts).
     ...(state === "conflict" && record?.configPath === configPath && record.fragmentFingerprints ? { canDisconnect: true as const } : {}),
     /*

@@ -10,7 +10,7 @@ import { DashboardProvidersSection } from "./dashboard-providers-section";
 import {
   dashboardHashForSection,
   type DashboardSection,
-} from "./dashboard-shared";
+} from "./dashboard-settings";
 import { useDashboardData } from "./use-dashboard-data";
 
 function selectDashboardTab(next: DashboardSection) {

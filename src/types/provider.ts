@@ -470,7 +470,7 @@ export interface OcxProviderConfig {
   /** Fetch the provider's live `/models` endpoint. */
   liveModels?: boolean;
   /** Per-provider live-discovery compatibility. */
-  modelDiscovery?: { skipInvalidRows?: boolean };
+  modelDiscovery?: { profile?: "codex-catalog"; skipInvalidRows?: boolean };
   /** Per-provider catalog allowlist. */
   selectedModels?: string[];
   /** Registration-owned state. Absent means legacy or OAuth-exempt, not uninitialized. */
@@ -689,7 +689,7 @@ export interface OcxProviderConfig {
    * `/chat/completions` wire for this provider.
    */
   pinParallelToolCallsFalse?: boolean;
-  /** Opt-in: extend the no-tool-call terminal continuation guard to this provider's `openai-chat` routed turns. */
+  /** No-tool-call terminal continuation guard: opt-in for `openai-chat` routed turns; `anthropic` turns have it unless this is `false`. */
   terminalContinuationGuard?: boolean;
   /**
    * Opt-in for OpenAI-compatible chat gateways that may close after emitting a complete tool-call

@@ -18,6 +18,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
+use ocx_acp::SessionOwnerKey;
 use ocx_acp::account_pool::{
     DEFAULT_MAX_FAILOVERS, PoolAccount, PoolRequestError, PoolSelectionDecision,
     PoolSelectionRequest, QuotaTarget, SelectionReason, SelectionStrategy, fail_over_after_429,
@@ -412,6 +413,9 @@ impl AcpFallbackRouter {
 
     fn runtime_for_account(&self, account_id: &str) -> Option<Arc<AcpRuntime>> {
         let mut runtimes = self.runtimes.lock().unwrap_or_else(|e| e.into_inner());
+        if self.shutting_down.load(Ordering::SeqCst) {
+            return None;
+        }
         if let Some(rt) = runtimes.get(account_id) {
             return Some(Arc::clone(rt));
         }
@@ -446,6 +450,15 @@ impl AcpFallbackRouter {
 
     /// Evaluate eligibility, consult `ocx_acp::account_pool`, and execute an eligible turn locally.
     pub fn try_execute_http_turn(&self, req: &HttpRequestHead, body: &[u8]) -> FallbackDecision {
+        self.execute_for_owner(req, body, None)
+    }
+
+    fn execute_for_owner(
+        &self,
+        req: &HttpRequestHead,
+        body: &[u8],
+        owner: Option<SessionOwnerKey>,
+    ) -> FallbackDecision {
         if !self.config.enabled {
             return FallbackDecision::Declined(FallbackDeclineReason::Disabled);
         }
@@ -492,26 +505,21 @@ impl AcpFallbackRouter {
                 system_prompt: parsed.system_prompt.clone(),
                 messages: parsed.messages.clone(),
                 policy: policy.clone(),
-                session_owner: None,
+                session_owner: owner.clone(),
             };
             let cancel_rx = self.shutdown_tx.subscribe();
             let mut abort_rx = self.shutdown_tx.subscribe();
+            let mut emitted = false;
+            let on_event = |event: &ocx_acp::TurnEvent| {
+                emitted |= !matches!(event, ocx_acp::TurnEvent::Heartbeat);
+            };
             let turn_res = rt.block_on(async move {
-                // Allow `run_turn` its graceful cancel+reap window; if it is stuck in a
-                // non-cancellable step such as `agy --version`, drop the future so
-                // `ManagedChild::drop` kills the process group and removes the workspace.
                 let hard_abort = async move {
-                    if !*abort_rx.borrow() {
-                        while abort_rx.changed().await.is_ok() {
-                            if *abort_rx.borrow() {
-                                break;
-                            }
-                        }
-                    }
+                    let _ = abort_rx.wait_for(|cancelled| *cancelled).await;
                     tokio::time::sleep(FALLBACK_HARD_CANCEL_GRACE).await;
                 };
                 tokio::select! {
-                    res = acp_runtime.run_turn(turn_req, Some(cancel_rx), |_| {}) => res,
+                    res = acp_runtime.run_turn(turn_req, Some(cancel_rx), on_event) => res,
                     () = hard_abort => Err(AcpError::Cancelled { child_pid: None }),
                 }
             });
@@ -537,11 +545,13 @@ impl AcpFallbackRouter {
                 }
                 Err(AcpError::Failure {
                     code:
-                        code @ (AcpFailureCode::LoginRequired
+                        code @ (AcpFailureCode::QuotaExhausted
+                        | AcpFailureCode::LoginRequired
                         | AcpFailureCode::TurnLimit
                         | AcpFailureCode::Unavailable
                         | AcpFailureCode::HarnessFailed),
                     status,
+                    replay_unsafe,
                     ..
                 }) => {
                     // Use bounded cooldown failover (including on LoginRequired) so the turn moves
@@ -553,7 +563,9 @@ impl AcpFallbackRouter {
                         now,
                         &mut attempted,
                     ) {
-                        Ok(next) if next.account_id.is_some() => decision = next,
+                        Ok(next) if !replay_unsafe && !emitted && next.account_id.is_some() => {
+                            decision = next
+                        }
                         _ => {
                             return FallbackDecision::Declined(FallbackDeclineReason::TurnFailed {
                                 status,
@@ -575,27 +587,31 @@ impl AcpFallbackRouter {
     /// Cancel all in-flight fallback turns, wait for their child process trees to be reaped
     /// within the daemon shutdown budget, and shut down any cached runtimes.
     pub fn shutdown(&self) {
+        let started = std::time::Instant::now();
+        let (lock, cv) = &self.active_turns;
         {
-            let (lock, _) = &self.active_turns;
             let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
             self.shutting_down.store(true, Ordering::SeqCst);
             self.shutdown_tx.send_replace(true);
         }
-        let (lock, cv) = &self.active_turns;
-        let guard = lock.lock().unwrap_or_else(|e| e.into_inner());
-        let _ = cv.wait_timeout_while(guard, SHUTDOWN_DRAIN_BUDGET, |count| *count > 0);
-
-        let runtimes: Vec<Arc<AcpRuntime>> = {
+        let runtimes = {
             let mut guard = self.runtimes.lock().unwrap_or_else(|e| e.into_inner());
-            std::mem::take(&mut *guard).into_values().collect()
+            std::mem::take(&mut *guard)
         };
         if !runtimes.is_empty()
             && let Some(rt) = shared_runtime()
         {
-            for runtime in runtimes {
-                rt.block_on(runtime.shutdown());
-            }
+            rt.block_on(async move {
+                let mut retiring = tokio::task::JoinSet::new();
+                for runtime in runtimes.into_values() {
+                    retiring.spawn(async move { runtime.shutdown().await });
+                }
+                retiring.join_all().await;
+            });
         }
+        let guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        let remaining = SHUTDOWN_DRAIN_BUDGET.saturating_sub(started.elapsed());
+        let _ = cv.wait_timeout_while(guard, remaining, |count| *count > 0);
     }
 }
 
@@ -647,6 +663,68 @@ fn shared_router_for(opencodex_home: &Path) -> Option<Arc<AcpFallbackRouter>> {
     Some(router)
 }
 
+// The relay authenticates itself upstream. Only proof of the same link on the
+// incoming request permits this caller to check out a retained process.
+pub(crate) fn verified_owner(
+    req: &HttpRequestHead,
+    sanitized: &[(String, String)],
+    creds: &crate::relay::RelayCredentials,
+) -> Option<SessionOwnerKey> {
+    use crate::relay_auth::{is_valid_key_id, is_valid_link_id};
+    if !is_valid_key_id(&creds.api_key_id) || !is_valid_link_id(&creds.link_id) {
+        return None;
+    }
+    let mut credentials = req.headers.iter().filter(|(name, _)| {
+        CALLER_CREDENTIAL_HEADERS
+            .iter()
+            .any(|key| name.eq_ignore_ascii_case(key))
+    });
+    let (name, value) = credentials.next()?;
+    if credentials.next().is_some() {
+        return None;
+    }
+    let candidate = match name.to_ascii_lowercase().as_str() {
+        "authorization" => {
+            let (scheme, value) = value.split_once(' ')?;
+            if !scheme.eq_ignore_ascii_case("bearer") {
+                return None;
+            }
+            value
+        }
+        "x-opencodex-api-key" | "x-api-key" | "api-key" => value,
+        _ => return None,
+    };
+    if candidate.is_empty()
+        || !crate::platform::constant_time_eq(candidate.as_bytes(), creds.raw_token.as_slice())
+    {
+        return None;
+    }
+    let mut headers = sanitized.iter().filter(|(key, _)| {
+        matches!(
+            key.as_str(),
+            "thread-id"
+                | "session-id"
+                | "session_id"
+                | "x-session-id"
+                | "x-conversation-id"
+                | "x-claude-code-session-id"
+                | "x-opencode-session"
+        )
+    });
+    let (_, thread) = headers.next()?;
+    if headers.next().is_some()
+        || thread.len() > 256
+        || thread.chars().any(char::is_control)
+        || thread.contains(',')
+    {
+        return None;
+    }
+    let scope =
+        serde_json::to_string(&("child-link", &creds.link_id, &creds.api_key_id, &req.path))
+            .ok()?;
+    SessionOwnerKey::http(&scope, Some(thread))
+}
+
 /// Relay hook called when `open_authenticated_upstream` fails.
 ///
 /// Only handles `UpstreamError::HomeUnreachable`; returns `Ok(false)` for `RelayAuthFailed`,
@@ -657,6 +735,7 @@ pub(crate) fn try_err<W: Write>(
     req: &HttpRequestHead,
     body: &[u8],
     paths: &ChildPaths,
+    owner: Option<SessionOwnerKey>,
 ) -> io::Result<bool> {
     if !matches!(err, UpstreamError::HomeUnreachable(_)) {
         return Ok(false);
@@ -664,7 +743,7 @@ pub(crate) fn try_err<W: Write>(
     let Some(router) = shared_router_for(&paths.opencodex_home) else {
         return Ok(false);
     };
-    match router.try_execute_http_turn(req, body) {
+    match router.execute_for_owner(req, body, owner) {
         FallbackDecision::Executed {
             account_id,
             endpoint,
@@ -717,5 +796,199 @@ pub fn shutdown_shared_fallback() {
     };
     if let Some(router) = existing {
         router.shutdown();
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn request() -> HttpRequestHead {
+        HttpRequestHead {
+            method: "POST".into(),
+            path: "/v1/responses".into(),
+            target: "/v1/responses".into(),
+            query: String::new(),
+            headers: vec![("session-id".into(), "thread".into())],
+        }
+    }
+
+    struct Fixture(PathBuf);
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn fallback() -> (Fixture, AcpFallbackRouter) {
+        let root = std::env::temp_dir().join(format!(
+            "ocx-acp-local-{}",
+            crate::platform::random_hex(12).unwrap()
+        ));
+        fs::create_dir(&root).unwrap();
+        let mut cfg = AcpFallbackConfig::disabled(root.join("home"));
+        cfg.enabled = true;
+        cfg.accounts.clear();
+        cfg.temp_root = Some(root.clone());
+        cfg.host_env_override = Some(BTreeMap::new());
+        cfg.turn_timeout = Duration::from_secs(5);
+        for name in ["primary", "secondary"] {
+            let path = root.join(name);
+            fs::write(&path,r#"#!/bin/sh
+if [ "$1" = --version ]; then echo 2.0.0; exit 0; fi
+while IFS= read -r line; do
+  id=$(printf '%s\n' "$line" | /usr/bin/sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*) echo "{\"id\":$id,\"result\":{\"protocolVersion\":1,\"agentCapabilities\":{\"sessionCapabilities\":{\"resume\":{}}}}}" ;;
+    *'"method":"session/new"'*) printf '{"id":%s,"result":{"sessionId":"one","configOptions":[{"id":"model","type":"select","currentValue":"gemini-4-argon","options":[{"value":"gemini-4-argon","name":"Gemini"}]}]}}\n' "$id" ;;
+    *'"method":"session/prompt"'*)
+      case "$0:$line" in
+        */primary:*charged*) printf '{"id":%s,"result":{"stopReason":"max_turn_requests","usage":{"inputTokens":25}}}\n' "$id" ;;
+        *:*stubborn*) trap '' TERM
+           echo '{"method":"session/update","params":{"sessionId":"one","update":{"sessionUpdate":"agent_message_chunk","content":"ready"}}}'
+           printf '{"id":%s,"result":{"stopReason":"end_turn"}}\n' "$id"
+           exec /bin/sleep 60 ;;
+        */primary:*partial*)
+           echo '{"method":"session/update","params":{"sessionId":"one","update":{"sessionUpdate":"agent_message_chunk","content":"a partial."}}}'
+           printf '{"id":%s,"error":{"code":429,"message":"quota exceeded"}}\n' "$id" ;;
+        */primary:*quota*) printf '{"id":%s,"error":{"code":-32603,"message":"RESOURCE_EXHAUSTED"}}\n' "$id" ;;
+        *) echo '{"method":"session/update","params":{"sessionId":"one","update":{"sessionUpdate":"agent_message_chunk","content":"ready"}}}'
+           printf '{"id":%s,"result":{"stopReason":"end_turn"}}\n' "$id" ;;
+      esac ;;
+  esac
+done
+"#).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+            cfg.accounts.push(AcpFallbackAccount::new(name, path));
+        }
+        (Fixture(root), AcpFallbackRouter::new(cfg))
+    }
+
+    #[test]
+    fn quota_rpc_cools_the_selected_account_and_uses_a_different_one() {
+        let (_root, router) = fallback();
+        let body = br#"{"model":"gemini-4-argon","input":"quota"}"#;
+        let decision = router.try_execute_http_turn(&request(), body);
+        router.shutdown();
+        assert!(
+            matches!(decision,FallbackDecision::Executed{ref account_id, ref outcome,..} if account_id=="secondary" && outcome.text=="ready"),
+            "{decision:?}"
+        );
+        assert!(
+            router.pool_state.lock().unwrap().accounts[0]
+                .cooldown_until_ms
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn buffered_output_vetoes_replay_even_before_the_first_callback() {
+        let (_root, router) = fallback();
+        let decision = router.try_execute_http_turn(
+            &request(),
+            br#"{"model":"gemini-4-argon","input":"partial"}"#,
+        );
+        router.shutdown();
+        assert!(matches!(
+            decision,
+            FallbackDecision::Declined(FallbackDeclineReason::TurnFailed { status: 429, .. })
+        ));
+        assert!(
+            router.pool_state.lock().unwrap().accounts[0]
+                .cooldown_until_ms
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn only_verified_callers_reuse_the_same_link_and_thread() {
+        let (_root, router) = fallback();
+        let mut req = request();
+        let mut creds = crate::relay::RelayCredentials {
+            link_id: "lnk_1234567890abcdef".into(),
+            api_key_id: "key-a".into(),
+            raw_token: crate::platform::SecretBytes::new(b"fixture".to_vec()),
+            token_fingerprint: String::new(),
+        };
+        let owner = |req: &HttpRequestHead, creds: &crate::relay::RelayCredentials| {
+            let headers =
+                crate::http_wire::validate_and_sanitize_request_headers(&req.headers).unwrap();
+            verified_owner(req, &headers.sanitized, creds)
+        };
+        assert!(owner(&req, &creds).is_none());
+        req.headers
+            .push(("Authorization".into(), "Bearer wrong".into()));
+        assert!(owner(&req, &creds).is_none());
+        req.headers[1].1 = "Bearer fixture".into();
+        let key = owner(&req, &creds).unwrap();
+        req.headers.push(("thread-id".into(), "other".into()));
+        assert!(owner(&req, &creds).is_none());
+        req.headers.pop();
+        req.headers[0].1 = "other".into();
+        assert_ne!(owner(&req, &creds), Some(key.clone()));
+        req.headers[0].1 = "thread".into();
+        creds.api_key_id = "key-b".into();
+        assert_ne!(owner(&req, &creds), Some(key.clone()));
+        creds.api_key_id = "key-a".into();
+        let first = br#"{"model":"gemini-4-argon","input":"hello"}"#;
+        let next=br#"{"model":"gemini-4-argon","input":[{"role":"user","content":"hello"},{"role":"assistant","content":"ready"},{"role":"user","content":"again"}]}"#;
+        let run = |body: &[u8]| match router.execute_for_owner(&req, body, owner(&req, &creds)) {
+            FallbackDecision::Executed { outcome, .. } => outcome,
+            _ => panic!("expected fallback"),
+        };
+        let a = run(first);
+        let b = run(next);
+        router.shutdown();
+        assert!(b.reused_live_process);
+        assert_eq!(a.child_pid, b.child_pid);
+        assert!(!ocx_acp::is_pid_alive(a.child_pid));
+    }
+
+    #[test]
+    fn terminal_usage_alone_prevents_a_second_charge() {
+        let (_root, router) = fallback();
+        let result = router.try_execute_http_turn(
+            &request(),
+            br#"{"model":"gemini-4-argon","input":"charged"}"#,
+        );
+        let attempts = router.runtimes.lock().unwrap().len();
+        router.shutdown();
+        assert_eq!(attempts, 1);
+        assert!(matches!(
+            result,
+            FallbackDecision::Declined(FallbackDeclineReason::TurnFailed {
+                code: "agy_acp_turn_limit",
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn shutdown_reaps_retained_processes_within_one_drain_budget() {
+        let (_root, router) = fallback();
+        let mut kept = vec![];
+        for i in 0..8 {
+            let owner = SessionOwnerKey::http("caller", Some(&format!("thread-{i}")));
+            let result = router.execute_for_owner(
+                &request(),
+                br#"{"model":"gemini-4-argon","input":"stubborn"}"#,
+                owner,
+            );
+            let FallbackDecision::Executed { outcome, .. } = result else {
+                panic!("no fallback")
+            };
+            kept.push(outcome);
+        }
+        let start = std::time::Instant::now();
+        router.shutdown();
+        let elapsed = start.elapsed();
+        for turn in kept {
+            assert_eq!(turn.cleanup_status, ocx_acp::CleanupStatus::RetainedInPool);
+            assert!(!ocx_acp::is_pid_alive(turn.child_pid));
+            assert!(!turn.workspace_dir.exists());
+        }
+        assert!(elapsed < SHUTDOWN_DRAIN_BUDGET, "{elapsed:?}");
     }
 }

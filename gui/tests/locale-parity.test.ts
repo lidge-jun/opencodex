@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import ts from "typescript";
 import { gatewayClientsCopy } from "../src/i18n/gateway-clients-copy";
-import { LOCALES } from "../src/i18n/shared";
+import { LOCALES } from "../src/i18n/translation-context";
 import { readLocaleModules } from "./helpers/locale-modules";
 
 const LOCALE_CODES = LOCALES.map(locale => locale.code);
@@ -172,6 +172,7 @@ const ZH_TW_KEEP_ENGLISH: ReadonlySet<string> = new Set([
   "integrations.tab.kimi",
   "integrations.tab.gajae",
   "integrations.tab.dsh",
+  "integrations.tab.dshTui",
   "integrations.tab.mcode",
   "integrations.tab.zcode",
   "api.clientConfig.clientMcode",

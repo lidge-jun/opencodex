@@ -23,8 +23,9 @@ ocx agent subagents set ark/model-a,openai/gpt-5.5
 `$CODEX_HOME/agents` with its model pin and whether `~/.omo/omo.jsonc` can be updated, or says
 LazyCodex is not installed, in which case `set` is refused. `ocx agent roles set <role> <model> [--effort <level>]` rewrites only
 that role's root `model` line, and its `model_reasoning_effort` line with `--effort`, and mirrors both into omo.jsonc at
-`[codex].agents.<role>` as `model` and `reasoning`. An effort LazyCodex has no level for, such as `ultra`, is written to the role file only. A missing omo.jsonc, or one containing comments, is left unchanged
-and the command says so. See [omo (Codex / LazyCodex) role models](/guides/integrations/#omo-codex--lazycodex-role-models).
+`[codex].agents.<role>` as `model` and `reasoning`. An effort LazyCodex has no level for, such as `ultra`, is written to the role file only. Comments and formatting in omo.jsonc stay as they are. A missing omo.jsonc is not created,
+and the command says so. One that cannot be edited safely is left unchanged and reported as `invalid`.
+See [omo (Codex / LazyCodex) role models](/guides/integrations/#omo-codex--lazycodex-role-models).
 
 ```bash
 ocx agent roles set explorer xai/grok-4.5 --effort medium
@@ -185,15 +186,15 @@ after a change and distinguish stored settings from new-session behavior.
 | Subcommand | Action |
 | --- | --- |
 | `status` (default) | Report the current v2 flag, multi-agent mode, and thread concurrency. |
-| `on` | Enable the global `multi_agent_v2` feature; local changes resync the catalog. Rejected while the v2 hybrid pin is active because the global override would defeat it. |
+| `on` | Enable the global `multi_agent_v2` override. Local changes resync the catalog. Rejected in hybrid v2, in `v2-plaintext` mode or with any `v1` model entry. |
 | `off` | Disable the `multi_agent_v2` feature and resync the catalog. |
 | `mode v1` | Force every model without its own `model-mode` entry to v1, disable native v2, and preserve the active thread limit. |
 | `mode default` | Respect upstream model surface pins for every model without its own `model-mode` entry. |
-| `mode v2` | Force every model without its own `model-mode` entry to v2 and preserve the active thread limit. With `keep-native-v1` off, enable global native v2; with it on, disable the global override and use catalog pins. |
+| `mode v2` | Select v2 by default and preserve the thread limit. Enable global V2 only if `keep-native-v1` is off and no `v1` model entry exists. Otherwise use catalog pins with the override off. |
 | `mode v2-plaintext` | Force every model without its own `model-mode` entry to v2 through catalog pins with the global override off and enable experimental plaintext task delivery. Requires `--acknowledge-plaintext-agent-messages`. |
-| `model-mode <model> v1\|v2\|v2-plaintext` | Give one catalog model its own surface; every other model keeps following `mode`. `v1` also turns the global V2 override off (refused under `mode default` while that override is on). `v2-plaintext` requires `--acknowledge-plaintext-agent-messages`. |
+| `model-mode <model> v1\|v2\|v2-plaintext` | Set the mode for one catalog ID. Leave other entries unchanged. `v1` also turns the global V2 override off (refused under `mode default` while that override is on). `v2-plaintext` requires `--acknowledge-plaintext-agent-messages`. |
 | `model-mode <model> default` | Remove the model's entry so it follows `mode` again. |
-| `keep-native-v1 on\|off` | Under `mode v2`, keep ChatGPT-native models on v1 and routed models on v2. Enabling it disables the global V2 override before catalog sync. |
+| `keep-native-v1 on\|off` | In v2 mode, default ChatGPT-native models to v1 and routed models to v2. Enabling this setting turns the global override off. Per-model entries still take priority. |
 | `threads <n>` | Set the active v1/v2 thread limit to an integer of at least 1. |
 | `mode-hint <text>` | Set the Proactive delegation hint (Ultra mode) for every model and effort. |
 | `mode-hint --clear` | Remove the hint so the effort-derived policy (ultra = proactive) resumes. |
@@ -220,8 +221,8 @@ pin. The hybrid `keep-native-v1` contract therefore keeps that global override o
 native row stamped `v1` would still start on V2 and produce backend-encrypted child tasks.
 A `model-mode` entry set to `v1` is the same kind of pin and follows the same rule: `on` is rejected
 while one is stored, and `status` lists every entry. Model ids are catalog ids, matched exactly or,
-for a routed id, in its raw or encoded spelling; an id that matches no catalog model is stored and
-reported, since it changes nothing until that model appears.
+for a routed id, in its raw or encoded spelling; an unmatched ID is stored and reported. Its catalog pin applies
+when that model appears. A stored `v1` entry already blocks `ocx v2 on`, even before a match.
 
 `mode-hint` writes `features.multi_agent_v2.multi_agent_mode_hint_text` in Codex's
 `$CODEX_HOME/config.toml` even when `multi_agent_v2` is currently disabled. The
@@ -580,10 +581,11 @@ without mixing the token into the row stream. Empty matches succeed. `get`
 returns one canonical row by request ID; `ocx logs explain` remains the
 route-decision view for that same ID.
 
-Look for `kind=alpha_search` in `ocx logs`, `ocx logs history` and `ocx logs get`
-to identify a standalone `POST /v1/alpha/search` request even when it names the
-same model as a chat turn. JSON and JSONL rows use `requestKind` with the value
-`alpha_search`. Older rows can lack this field. Unreported usage stays unknown.
+In `ocx logs`, `ocx logs history` and `ocx logs get`, `kind=advisor` marks an internal
+Advisor consultation. A direct chat request to the same model has no marker.
+`kind=alpha_search` marks a standalone search (`POST /v1/alpha/search`).
+In JSON, JSONL and `usage.jsonl`, look for `requestKind` equal to `advisor` or
+`alpha_search`. Older rows may lack this field. Unreported usage stays unknown.
 
 Use the same conversation ID, stored digest, or copied Codex chat link as in the
 recent Logs filter. Requests attributed to the parent conversation can include
@@ -962,7 +964,8 @@ about a newly selected key.
 
 Transcription requires a nonempty regular file of at most 25,000,000 bytes with a
 30-second local read limit, and a multipart body capped at 32 MiB. Models are
-`gpt-4o-transcribe`, `gpt-4o-mini-transcribe` or `whisper-1`, subject to target support.
+`gpt-4o-transcribe`, `gpt-4o-mini-transcribe`, `whisper-1`, `gpt-transcribe` or
+`gemini-transcribe-1`, subject to target support.
 Upload/response share 130 seconds; response is capped at 2 MiB. Success returns
 only `{text}`, including empty text, with exact-key redaction. Failure leaves
 stdout empty and prints fixed stderr/nonzero; no JSON error envelope or raw body.
@@ -1254,7 +1257,7 @@ An alias change during Apply or refresh can cause a conflict before any write;
 retry against the current catalog. Removed/renamed aliases migrate at the next successful refresh, with foreign-edit
 refusal. See [the integration guide](/guides/integrations/#opt-in-alias-model-names).
 
-### `ocx export --client <opencode|pi|omp|hermes|openclaw|kimi|gajae|dsh|mcode|zcode|prime|aside|raycast|omo|cline|kilo|commandcode|droid|gemini-cli>`
+### `ocx export --client <opencode|pi|omp|hermes|openclaw|kimi|gajae|dsh|dsh-tui|mcode|zcode|prime|aside|raycast|omo|cline|kilo|commandcode|droid|gemini-cli>`
 
 Print a client config wired to the running proxy. The command serializes the
 `opencodex` provider block — base URL, model list, and the client's credential
@@ -1271,7 +1274,7 @@ See [client integrations](/guides/integrations/) for managed refresh and upgrade
 
 | Flag | Action |
 | --- | --- |
-| `--client <opencode\|pi\|omp\|hermes\|openclaw\|kimi\|gajae\|dsh\|mcode\|zcode\|prime\|aside\|raycast\|omo\|cline\|kilo\|commandcode\|droid\|gemini-cli>` | Required. Selects the client config dialect. |
+| `--client <opencode\|pi\|omp\|hermes\|openclaw\|kimi\|gajae\|dsh\|dsh-tui\|mcode\|zcode\|prime\|aside\|raycast\|omo\|cline\|kilo\|commandcode\|droid\|gemini-cli>` | Required. Selects the client config dialect. |
 | `--json` | Print the generated document as JSON on stdout for scripts. This is JSON even when the selected client's native format is YAML, TOML, or JSON5. |
 | `--out <path>` | Write the client's native config format to `<path>`. Refuses to replace an existing file. |
 | `--force` | Allow `--out` to replace an existing file. |
@@ -1297,6 +1300,7 @@ client applies its own defaults for those).
 | `kimi` | `~/.kimi-code/config.toml` | `kimi-config.toml` | none — loopback placeholder |
 | `gajae` | `~/.gjc/agent/models.yml` | `gajae-models.yaml` | non-secret loopback placeholder |
 | `dsh` | `$DSH_HOME/settings.yaml` (default `~/.dsh/settings.yaml`) | `settings.yaml` | none — non-secret loopback bearer placeholder |
+| `dsh-tui` | `$DSH_HOME/settings.yaml` (default `~/.dsh/settings.yaml`) | `settings.yaml` | none — non-secret loopback bearer placeholder |
 | `mcode` | `~/.minimax/config.yaml` (`MINIMAX_DATA_DIR`, then the legacy `MAVIS_DATA_DIR`, win when set; a relative value is refused) | `mcode-config.yaml` | none — loopback placeholder |
 | `zcode` | `~/.zcode/v2/config.json` (`dataBaseDir` in the default-home `setting.json` relocates the root; `ZCODE_DATA_DIR` wins when set; relative values are refused) | `config.json` | none — loopback placeholder |
 | `prime` | `~/.prime/agent/models.json` (`PRIME_AGENT_CODING_AGENT_DIR` wins when set; a relative value is refused) | `prime-models.json` | none — loopback placeholder |
@@ -1313,12 +1317,13 @@ The Gemini CLI export has no model list and reports 0 models. Choose the model w
 file does not exist and `~/.env` holds variables, copy the ones Gemini CLI needs into the new file, because it reads only the first
 one it finds. See [Gemini CLI](/guides/integrations/#gemini-cli).
 
-The managed DSH export requires DSH 0.1.0-rc.6 or newer and owns only
-`llm-pi-ai.providers.opencodex`. DSH hot reloads that provider; the user's default model and
-`deepseek-official` remain untouched. This export is loopback-only and carries no real credential.
-DSH 0.1.7 and newer import `settings.yaml` once into the first profile that boots and then rename
-it, so the dashboard integration writes the same provider into the `llm-pi-ai` row of the Desktop
-profile's `$DSH_HOME/profiles/desktop/cordis.patch.yml` once that profile exists.
+Both `ocx export --client dsh` and `ocx export --client dsh-tui` emit the legacy
+`settings.yaml` mapping for `llm-pi-ai.providers.opencodex`. They require DSH 0.1.0-rc.6 or newer,
+use loopback only and include no real credentials. DSH 0.1.7+ imports `settings.yaml` once into
+the first profile it starts, then renames the file. For an existing profile, use the
+[managed integration](/guides/integrations/) to update `profiles/desktop/cordis.patch.yml` (`dsh`)
+or `profiles/dsh-tui/cordis.patch.yml` (`dsh-tui`) under `$DSH_HOME`. The default model and
+`deepseek-official` stay unchanged.
 
 opencode interpolates `{env:OPENCODEX_OPENCODE_API_KEY}`. The generated Pi and OMP exports do
 not require an environment variable: each carries the literal `opencodex-loopback` placeholder.
@@ -1496,9 +1501,11 @@ On Windows, a captured bare command such as `CODEX_CLI_PATH=codex`, a remote pat
 ocx system codex-cli-update plan --channel latest --json
 ```
 
+In **Codex → Codex CLI** on Windows x64, choose **Check for updates**. Desktop can manage a standard per-user npm installation when this copy of OpenCodex installed all three autostart wrappers and the original npm launchers still match. Keep Node.js in its default location. Close active Codex sessions before confirming the update. Desktop checks the new CLI version and preserves the launchers. The Codex app's bundled CLI is separate.
+
 Run through the published Node launcher with the intended `CODEX_CLI_PATH` in the shell environment.
 The plan requires an attested npm-global installation and a linked package manifest version.
-Windows supports only an explicit absolute standard npm `codex.cmd` with a held-bound Node/npm toolchain —
+On Windows the terminal command requires an explicit absolute standard npm `codex.cmd` with a held-bound Node/npm toolchain —
 prefix-local when present, otherwise the captured-PATH pair anchored to the launcher architecture;
 PATH-only selection, OpenCodex autostart wrappers and global/vendor fallback stay deferred.
 It queries the official npm registry for an exact version, SHA-512 integrity and same-origin tarball,
@@ -1541,7 +1548,7 @@ approved plan under an installation lease, verifies the exact main/platform arch
 offline with lifecycle scripts disabled, and checks installed files and the selected CLI's version.
 Existing Codex sessions are never stopped; active or unknown process observations refuse the update.
 Windows supports shared prefixes with verified ACLs and no reparse paths. Observation includes
-unrelated packages and shims, capped at 4,096 entries, 512 MiB total and 384 MiB per file. Their
+unrelated packages and shims, capped at 4,096 entries, 512 MiB total and 384 MiB per file (416 MiB for the Windows x64 Codex executable only). Their
 bytes and identities must be preserved. Larger or unsafe prefixes, ARM64, shim repair, native apps
 and other installation managers remain unsupported. Unknown child lifetime or incomplete handle cleanup retains staging and
 the installation lease. Do not delete its lock while a process of that update can still be running: when a later

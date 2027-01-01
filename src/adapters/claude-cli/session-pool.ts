@@ -5,13 +5,13 @@ import { killTrackedClaudeProcesses } from "./shutdown";
 import { hashCanonicalClaudeMessage } from "./stable-replay";
 
 /** Default idle TTL for a live persistent Claude CLI child process (15 minutes). */
-export const CLAUDE_LIVE_TTL_MS = 15 * 60 * 1000;
+const CLAUDE_LIVE_TTL_MS = 15 * 60 * 1000;
 /** Default retention TTL for a cold-resumable `--resume=<session_id>` entry (30 minutes). */
-export const CLAUDE_RESUME_TTL_MS = 30 * 60 * 1000;
+const CLAUDE_RESUME_TTL_MS = 30 * 60 * 1000;
 /** Maximum number of concurrently kept conversation entries in process memory. */
-export const CLAUDE_MAX_KEPT_SESSIONS = 64;
+const CLAUDE_MAX_KEPT_SESSIONS = 64;
 /** Maximum number of concurrently alive idle Claude CLI children across all conversations. */
-export const CLAUDE_MAX_LIVE_SESSIONS = 8;
+const CLAUDE_MAX_LIVE_SESSIONS = 8;
 
 export type ClaudeResumeOwner = NonNullable<OcxParsedRequest["_acpResumeOwner"]>;
 
@@ -21,6 +21,8 @@ export interface ClaudeSessionFingerprint {
   effort: string;
   thinkingKey: string;
   systemKey: string;
+  /** Later developer messages the session already received, in order. */
+  developerKeys?: readonly string[];
   toolsKey: string;
   envKey: string;
   profileName?: string;
@@ -61,11 +63,12 @@ interface KeptClaudeSession<TLive extends LiveClaudeHandle = LiveClaudeHandle> {
   clearTimeoutFn: typeof clearTimeout;
 }
 
-export interface ClaimedClaudeSession<TLive extends LiveClaudeHandle = LiveClaudeHandle> {
+interface ClaimedClaudeSession<TLive extends LiveClaudeHandle = LiveClaudeHandle> {
   sessionId: string;
   workspace: ClaudeSessionWorkspace;
   deltaMessages: OcxMessage[];
   prefixHashes: readonly string[];
+  deliveredDeveloperCount: number;
   live?: TLive;
   reaping?: Promise<void>;
   reapingLive?: TLive;
@@ -80,7 +83,7 @@ export interface ClaudeSessionPoolOptions {
   clearTimeout?: typeof clearTimeout;
 }
 
-export interface KeepClaudeSessionInput<TLive extends LiveClaudeHandle = LiveClaudeHandle> {
+interface KeepClaudeSessionInput<TLive extends LiveClaudeHandle = LiveClaudeHandle> {
   sessionId: string;
   fingerprint: ClaudeSessionFingerprint;
   expectedHashes: readonly string[];
@@ -125,11 +128,13 @@ export function sha256Hex(text: string): string {
   return createHash("sha256").update(text).digest("hex");
 }
 
-function fingerprintsEqual(a: ClaudeSessionFingerprint, b: ClaudeSessionFingerprint): boolean {
+/** `b` may add developer messages, but must keep every one the session already received. */
+function fingerprintContinues(a: ClaudeSessionFingerprint, b: ClaudeSessionFingerprint): boolean {
   return a.modelId === b.modelId
     && a.effort === b.effort
     && a.thinkingKey === b.thinkingKey
     && a.systemKey === b.systemKey
+    && (a.developerKeys ?? []).every((key, index) => b.developerKeys?.[index] === key)
     && a.toolsKey === b.toolsKey
     && a.envKey === b.envKey
     && (a.profileName ?? "") === (b.profileName ?? "");
@@ -279,7 +284,7 @@ export function matchesClaudeSession(
   messages: readonly OcxMessage[],
   entry = getClaudeSessionHistory(owner),
 ): boolean {
-  if (!entry || owner.signal.aborted || !fingerprintsEqual(entry.fingerprint, fingerprint)
+  if (!entry || owner.signal.aborted || !fingerprintContinues(entry.fingerprint, fingerprint)
     || messages.length <= entry.expectedHashes.length) return false;
   try {
     return entry.expectedHashes.every((hash, index) => hashCanonicalClaudeMessage(messages[index]!) === hash);
@@ -322,35 +327,33 @@ export function claimClaudeSession<TLive extends LiveClaudeHandle>(
 
   const prefixHashes = entry.history.expectedHashes;
   const deltaMessages = nonDeveloperMessages.slice(prefixHashes.length);
+  const claimed = {
+    sessionId: entry.sessionId,
+    workspace: entry.workspace,
+    deltaMessages,
+    prefixHashes,
+    deliveredDeveloperCount: entry.history.fingerprint.developerKeys?.length ?? 0,
+  };
   const live = entry.live as TLive | undefined;
   entry.live = undefined;
   if (live) {
     if (live.isAlive()) {
       return {
-        sessionId: entry.sessionId,
-        workspace: entry.workspace,
-        deltaMessages,
-        prefixHashes,
+        ...claimed,
         live,
       };
     }
     const reaping = live.release();
     reaping.catch(() => { /* observed by runner */ });
     return {
-      sessionId: entry.sessionId,
-      workspace: entry.workspace,
-      deltaMessages,
-      prefixHashes,
+      ...claimed,
       reaping,
       reapingLive: live,
     };
   }
 
   return {
-    sessionId: entry.sessionId,
-    workspace: entry.workspace,
-    deltaMessages,
-    prefixHashes,
+    ...claimed,
     ...(entry.reaping ? { reaping: entry.reaping } : {}),
     ...(entry.reapingLive ? { reapingLive: entry.reapingLive as TLive } : {}),
   };
@@ -481,7 +484,7 @@ export async function retireClaudeSessionsForProfile(profileName: string): Promi
 }
 
 /** Retire every kept persistent session and await all in-flight retirements. */
-export async function retireAllClaudeSessions(): Promise<void> {
+async function retireAllClaudeSessions(): Promise<void> {
   for (const pool of [fallbackHistories, detachedHistories]) {
     for (const key of pool.keys()) forgetCheckpoint(pool, key);
   }

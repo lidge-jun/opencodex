@@ -123,7 +123,7 @@ current <provider>  Show the active account or key.
 use <provider> <id|alias|main|auto> Switch the active credential; 'main' selects the Codex App login, 'auto' clears the selection unless an account carries that id.
 clear <provider>  Clear the manual Codex account selection unconditionally.
 refresh <provider>  Force-refresh Codex or provider quota reports.
-auto-switch <provider> <on|off|status|threshold N>  Control the Codex pool threshold.
+auto-switch <provider> <on|off|status|threshold N>  Control the Codex or generic OAuth pool threshold.
 alias <provider> <id|alias> <display-name|->  Set or clear an account's display name; '-' clears it.
 pause <provider> <id|alias|main>  Hold an account out of automatic selection.
 resume <provider> <id|alias|main>  Return a paused account to automatic selection.
@@ -184,7 +184,7 @@ OAuth 账号会显示为 `Account N`，而 plan/label 列会在 plan、屏蔽后
 不指定提供方时，会列出 Codex 池、OAuth 账号和已配置的 API 密钥池。除非提供
 `--all`，否则会跳过空的提供方。指定提供方时，只列出该凭据家族。人类可读输出
 使用 `PROVIDER TYPE ID PLAN/LABEL PRIORITY STATUS`；手动选中的 Codex 行会标记为 `selected`。
-当存有两个或更多符合条件的 Kiro 账号时，默认情况下 429 会自动轮换到另一个账号，并优先选择已知剩余额度最多的账号；轮换由账号存在与否驱动，且无法关闭；`oauthAccountFailover.enabled: false` 拒绝的是发送前的账号优选，而非 429 恢复。`ocx account login kiro` 每次向池中添加一个账号。空结果仍然算成功。`--json` 返回：
+有两个或更多 Kiro 账号时，收到 429 后可使用其他符合条件的账号重试。主动选择账号时，提供商设置优先于全局的 `oauthAccountFailover.enabled`。此设置不影响收到 429 后的恢复。`ocx account login kiro` 每次向池中添加一个账号。空结果仍然算成功。`--json` 返回：
 
 ```text
 { accounts: AccountRow[], notes: string[] }
@@ -250,16 +250,20 @@ token，也不是简单重读账号列表。`--json` 返回
 
 ### `ocx account auto-switch <provider> <on|off|status|threshold <0-100>> [--json]`
 
-控制 `openai` Codex 账户池阈值，或保存通用 OAuth 账户池阈值。`on` 保存 80%，`off` 保存 0%，`threshold <n>` 接受 0–100。通用池的阈值只有在 `pool.kernel` 打开且 `strategy: "fill-first"` 时才参与选择；标志关闭时，保存阈值不会启用阈值切换。两种情况下都不会改变提供方启用设置或禁用 429 错误后的轮换。通用池的查询和修改结果使用服务器确认值。通用池的 `poolEnabled` 是已保存的提供方设置，`null` 表示未指定，并不代表继承后的实际状态。`inert: true` 表示阈值已保存但未应用，`inert: false` 表示账户池正在应用它。没有 `inert` 字段表示能力未知，此时同样不会报告 `enabled: true`。API 密钥提供方和无效值会被拒绝。
+设置 `openai` Codex 账户池的阈值，或保存通用 OAuth 账户池的阈值。`on` 保存 80%，`off` 保存 0%，`threshold <n>` 接受 0–100 的整数。使用 API 密钥的提供商和无效值会被拒绝。
 
-### `ocx account auto-switch anthropic … --account <id>`
+在通用 OAuth 账户池中，保存阈值不会更改主动选择账户的设置，也不会影响收到 429 后的恢复。只有 `fill-first` 使用该阈值，且必须同时开启 `pool.kernel`（默认开启）和主动选择，并有至少两个未暂停且无需重新认证的账户。提供商的 `oauthAccountFailover.enabled` 优先于全局设置。两者都未设置时，主动选择默认关闭。阈值未设置时默认为 80%。显式设为 `0` 会关闭按用量切换。用量未知本身不会触发切换。
 
-Anthropic OAuth 使用 `ocx account auto-switch anthropic threshold 90 --account <id>` 保存账户专属整数 0–100。`off --account <id>` 设为 0，`on --account <id>` 设为 80，`inherit --account <id>` 恢复继承，`status --account <id>` 只读查询；可加 `--json`。账户卡片提供相同控制。未设置/null 继承 `anthropicAccountPool.autoSwitchThreshold`（默认 80）；0 只禁用该账户按用量切换。设置在重启和重新登录后保留，删除账户时移除。手动选择、affinity、未知或全部耗尽时的后备行为与模型路由限制不变。池禁用时不应用阈值；暂停与 429 恢复仍有效。
+`status` 和修改结果均以服务器确认的值为准。`--json` 中的 `poolEnabled` 是保存的提供商设置（`null` 表示继承）。`inert: false` 仅表示内核开启，`true` 表示关闭，`null` 表示状态未知。只有保存的 `autoSwitchThreshold` 大于零且 `inert: false` 时，`enabled` 才为真。未保存阈值（`null`）时，即使显示 `enabled: false`，`fill-first` 仍可使用默认值 80%。这些字段无法说明当前请求是否使用了阈值。
 
 ```text
 openai: { provider, autoSwitchThreshold: number, enabled: boolean }
 generic OAuth: { provider, autoSwitchThreshold: number | null, enabled: boolean, poolEnabled: boolean | null, inert: boolean | null }
 ```
+
+### `ocx account auto-switch anthropic … --account <id>`
+
+Anthropic OAuth 使用 `ocx account auto-switch anthropic threshold 90 --account <id>` 保存账户专属整数 0–100。`off --account <id>` 设为 0，`on --account <id>` 设为 80，`inherit --account <id>` 恢复继承，`status --account <id>` 只读查询；可加 `--json`。账户卡片提供相同控制。未设置/null 继承 `anthropicAccountPool.autoSwitchThreshold`（默认 80）；0 只禁用该账户按用量切换。设置在重启和重新登录后保留，删除账户时移除。手动选择、affinity、未知或全部耗尽时的后备行为与模型路由限制不变。池禁用时不应用阈值；暂停与 429 恢复仍有效。
 
 ### `ocx account priority <provider> <account-id|alias|main> [<-100..100|first|earlier|normal|later|last|reset>] [--json]`
 

@@ -16,7 +16,7 @@ export async function collectLinkConnectionGeneration(
   if (!live || live.role !== "client") return undefined;
   try {
     const response = await (deps.fetchImpl ?? fetch)(`http://127.0.0.1:${live.port}/readyz`, {
-      signal: AbortSignal.timeout(STATUS_LINK_TIMEOUT_MS), redirect: "manual",
+      signal: AbortSignal.timeout(STATUS_LINK_TIMEOUT_MS), redirect: "manual", proxy: false,
     });
     if (response.status !== 200) return undefined;
     const body: unknown = await response.json();

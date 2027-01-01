@@ -70,6 +70,10 @@ describe("ocx v2 model-mode (#8953)", () => {
     expect(await cmdV2(["mode", "v2", "--json"], deps())).toBe(0);
     expect(isMultiAgentV2Enabled()).toBe(false);
 
+    expect(await cmdV2(["status"], deps())).toBe(0);
+    expect(lines.find(line => line.startsWith("multi_agent_mode:"))).toContain("v2 — default for models without a model-mode entry");
+    expect(lines).toContain("  ZQ/gpt-6.2-sol: v1");
+
     expect(await cmdV2(["model-mode", "ZQ/gpt-6.2-sol", "default", "--json"], deps())).toBe(0);
     expect(await cmdV2(["on", "--json"], deps())).toBe(0);
     expect(isMultiAgentV2Enabled()).toBe(true);
@@ -92,6 +96,7 @@ describe("ocx v2 model-mode (#8953)", () => {
     expect(lines.join("\n")).not.toContain("No catalog model matches");
     expect(await cmdV2(["model-mode", "xai/grok-47", "v2"], deps())).toBe(0);
     expect(lines.at(-1)).toContain("No catalog model matches 'xai/grok-47'");
+    expect(lines.at(-1)).toContain("ocx models live");
     expect(readConfig().multiAgentModeByModel).toEqual({ "xai/grok-4.7": "v2", "xai/grok-47": "v2" });
   });
 

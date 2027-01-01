@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useI18n } from "../i18n/shared";
+import { useI18n } from "../i18n/translation-context";
 import { confirmAction } from "../action-dialogs";
 import { IconChevron, IconFilter, IconRefresh } from "../icons";
 import { Notice, Switch } from "../ui";
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/class-names";
 import { LiveToggle } from "../components/v2-logs/live-toggle";
 import { quietButton, quietIconButton } from "../components/v2-logs/classes";
 import {

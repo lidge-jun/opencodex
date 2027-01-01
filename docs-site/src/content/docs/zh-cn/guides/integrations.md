@@ -16,7 +16,8 @@ description: 从仪表盘将 opencodex 连接到 OpenCode、Pi、OMP、Hermes、
 | OpenClaw | `~/.openclaw/openclaw.json` | JSON5 | 运行中的网关立即生效 | `OPENCODEX_OPENCLAW_API_KEY` |
 | Kimi Code | `~/.kimi-code/config.toml` | TOML | 重启或执行 `/reload` 后 | 回环占位符 |
 | gjc | `~/.gjc/agent/models.yml` | YAML | 新会话，或打开 `/model` 时 | 非敏感回环占位符 |
-| DeepSeek Harness (DSH) | `$DSH_HOME/profiles/desktop/cordis.patch.yml`（默认 `~/.dsh/profiles/desktop/cordis.patch.yml`）；DSH Desktop 创建该 profile 之前为 `$DSH_HOME/settings.yaml` | YAML | 热重载 | 非敏感回环 bearer 占位符 |
+| DeepSeek Harness Desktop (`dsh`) | `$DSH_HOME/profiles/desktop/cordis.patch.yml`（默认 `~/.dsh/profiles/desktop/cordis.patch.yml`） | YAML | 热重载 | 非敏感回环 bearer 占位符 |
+| DeepSeek Harness TUI (`dsh-tui`) | `$DSH_HOME/profiles/dsh-tui/cordis.patch.yml`（默认 `~/.dsh/profiles/dsh-tui/cordis.patch.yml`） | YAML | 热重载 | 非敏感回环 bearer 占位符 |
 | MiniMax Code | `~/.minimax/config.yaml` | YAML | 新会话，或打开模型选择器后 | 回环占位符 |
 | Prime Agent | `~/.prime/agent/models.json` | JSON | 新会话 | 回环占位符 |
 | ZCode | `~/.zcode/v2/provider_config.json` (schemaVersion 1)；旧版回退路径：`~/.zcode/v2/config.json` | JSON | 重启后 | 回环占位符 |
@@ -43,9 +44,21 @@ modelProfile:
 
 具有受支持推理强度梯度的 GJC 模型会导出 `reasoning: true`、`thinking.levels` 和 `compat.supportsReasoningEffort`，让 GJC 提供强度选择。原生 Codex 模型即使未在目录中列出梯度，也会获得标准梯度。没有已知梯度的模型会省略这些字段；`none` 不发送强度，而 `ultra` 在传输时折叠为 `max`，因此不会列为选项。刷新集成即可更新模型选项。
 
-托管 OpenCode 集成管理两个片段：`provider.opencodex`（opencode V1）和 `providers.opencodex`（opencode V2）。两个片段携带相同的各模型已声明推理选择与默认值：旧版块以模型 options 中的默认值加变体映射表达，V2 块以模型 settings 加原生变体数组表达，因此两者都会写入并保持同步；它们使用相同的提供商与模型 id，opencode V2 会将它们合并为一个提供商条目。Apply、Refresh、Disable 和 Restore 都作用于两个片段；其他提供商、代理、快捷键与 MCP 条目保持不变。这两个片段都基于生效的规范模型元数据构建——Kilo 导出和 `ocx opencode` 启动器也是如此。显式自定义覆盖始终优先，被清空的推理阶梯保持为空；不会为未声明阶梯或默认值的模型捏造任何值。携带权威的上下文上限时会同时携带输出上限：已知的输出值（显式或目录元数据）优先，否则使用 schema 必需的 32000 回退值（按上下文截断）；没有权威上下文上限时整个 limit 块都会省略。能力、推理阶梯、默认值和可选的输入上限只在已知时写入。V2 块的原生 capabilities 对象需要已知的 tools 值，因此工具支持未知时会整体省略而不写残缺的对象，旧版块中的模态声明保持不变。不捏造阶梯，但仍会写入控制而非选项：V2 块始终携带显式的变体数组——无声明时为空数组，因为省略会让 OpenCode 自行合成 low/medium/high；已知有固定推理但无可调阶梯的模型获得的是仅禁用的抑制而非推理强度：旧版 OpenCode 配置块和 Kilo 都会禁用客户端原本会生成的每一个阶梯 id。两者都不会添加可选的推理强度。可选变体可以覆盖已知时写入的逐模型推理默认值——包括 `none`，且仅当模型自身声明的阶梯包含它时才会提供。无论客户端选择什么，代理面向上游的固定策略仍作用于实际发出的请求。
+托管 OpenCode 集成管理两个片段：`provider.opencodex`（opencode V1）和 `providers.opencodex`（opencode V2）。两个片段携带相同的各模型已声明推理选择与默认值：旧版块以模型 options 中的默认值加变体映射表达，V2 块以模型 settings 加原生变体数组表达，因此两者都会写入并保持同步；它们使用相同的提供商与模型 id，opencode V2 会将它们合并为一个提供商条目。Apply、Refresh、Disable 和 Restore 都作用于两个片段；其他提供商、代理、快捷键与 MCP 条目保持不变。这两个片段都基于生效的规范模型元数据构建——Kilo 导出和 `ocx opencode` 启动器也是如此。显式自定义覆盖始终优先，被清空的推理阶梯保持为空；不会为未声明阶梯或默认值的模型捏造任何值。携带权威的上下文上限时会同时携带输出上限：已知的输出值（显式或目录元数据）优先，否则使用 schema 必需的回退值 `min(context, max(32000, min(defaultMaxOutputTokens, floor(context / 2))))`；没有权威上下文上限时整个 limit 块都会省略。能力、推理阶梯、默认值和可选的输入上限只在已知时写入。V2 块的原生 capabilities 对象需要已知的 tools 值，因此工具支持未知时会整体省略而不写残缺的对象，旧版块中的模态声明保持不变。不捏造阶梯，但仍会写入控制而非选项：V2 块始终携带显式的变体数组——无声明时为空数组，因为省略会让 OpenCode 自行合成 low/medium/high；已知有固定推理但无可调阶梯的模型获得的是仅禁用的抑制而非推理强度：旧版 OpenCode 配置块和 Kilo 都会禁用客户端原本会生成的每一个阶梯 id。两者都不会添加可选的推理强度。可选变体可以覆盖已知时写入的逐模型推理默认值——包括 `none`，且仅当模型自身声明的阶梯包含它时才会提供。无论客户端选择什么，代理面向上游的固定策略仍作用于实际发出的请求。
 
-托管 DSH 支持的最低兼容版本为 **DSH 0.1.0-rc.6**。DSH 0.1.7 及以上版本从 `$DSH_HOME/profiles/desktop/cordis.patch.yml` 中的 `[id=llm-pi-ai].config.providers.opencodex` 行读取提供商路由。Desktop profile 和补丁都存在时，OpenCodex 只写入该行。若 `$DSH_HOME/profiles/desktop/package.json` 存在但缺少 `cordis.patch.yml`，Apply 会拒绝执行：请创建内容为 `[]` 的 `cordis.patch.yml`（DSH 为新 profile 写入的空补丁），然后重新启用集成；仅在没有 Desktop profile 时，才使用 `$DSH_HOME/settings.yaml` 中的 `llm-pi-ai.providers.opencodex`。Apply 和 Refresh 替换该片段，Disable 只移除该片段，Restore 恢复已记录的快照。DSH 会热重载提供商变更。这些操作不会改变用户的默认模型或原生 `deepseek-official` 提供商。托管 DSH 集成目前仅支持回环地址，绝不会写入真实凭据。
+**DeepSeek Harness (DSH)**
+
+托管集成需要 **DSH 0.1.0-rc.6** 或更高版本。Desktop 请选择 `dsh`，TUI 请选择 `dsh-tui`。DSH 0.1.7 及以上版本会从各自配置目录的 `cordis.patch.yml` 热重载 `[id=llm-pi-ai].config.providers.opencodex`。两个集成可以独立启用和刷新。
+
+缺少补丁时，Desktop 会检查 `$DSH_HOME` 下的 `profiles/desktop/package.json`。TUI 会检查该文件、`profiles/dsh-tui/package.json` 和 Desktop 补丁。TUI 仅在确认这三个文件均不存在时使用旧版设置。请先启动一次对应的应用。如果仍缺少补丁，请在对应的配置目录中创建内容为 `[]` 的 `cordis.patch.yml`。
+
+如果 Desktop 的补丁和清单都不存在，Desktop 可以使用 `$DSH_HOME/settings.yaml` 中的 `llm-pi-ai.providers.opencodex`。仅当 Desktop 和 TUI 两个配置文件均无补丁和清单时，TUI 才使用 `$DSH_HOME/settings.yaml`。禁用集成后，该文件中可能会保留空映射 `providers: {}`。同一时间只能有一个集成管理这个共享配置块。另一个集成尝试管理同一配置块时会报告 `conflict`。
+
+如果补丁出现时集成仍管理着 `settings.yaml` 中的配置块，Apply 会返回 `superseded_store`。请对持有该配置块的集成执行 Disable，确认移除成功后再启用对应的配置。如果返回 `conflict` 或 `unsafe`，请停止操作并检查提示中的文件。如果 DSH 已将配置块导入对应的配置文件，请在接管前先检查该条目。
+
+手动删除配置块后，面板可能显示集成已关闭，但 OpenCodex 仍保留归属记录。请先完成中断的操作。如果配置块归 Desktop 管理，请运行 `ocx client off dsh`，如果归 TUI 管理，请运行 `ocx client off dsh-tui`。命令成功后再启用另一个集成。解除归属记录或完成中断的操作时，请使用原来的 `DSH_HOME` 路径，包括指向目录的链接。
+
+Apply 和 Refresh 仅修改托管的 YAML 块。Apply 和 Refresh 保留默认模型和 `deepseek-official`。Restore 会替换整个文件。如果文件已更改，Restore 会要求确认，并在替换前备份当前文件。快照之后的编辑可能会丢失。两个集成都仅支持回环地址，不会写入真实凭据。
 
 MiniMax Code 依次遵循 `MINIMAX_DATA_DIR`、`MAVIS_DATA_DIR`，否则使用 `~/.minimax`。其托管配置块只管理 `custom_provider.opencodex`，不会更改 `defaultModel`、所选 MiniMax 凭据来源或用户的 MiniMax 登录。连接后，在 MCode 中选择 `custom_provider:opencodex/<provider/model>` 条目。刷新集成还会刷新各模型可靠的上下文窗口和推理强度选项；未知能力会省略，MCode 会话中的当前强度保持不变。
 
@@ -139,7 +152,7 @@ Aside 对单个选中配置文件采用相同的预览和确认流程。**Sync a
 
 ## 实际效果与限制
 
-**通常不会保留格式。** 应用操作会解析配置并重新写出，因此 JSON 的排版可能变化。OpenCode、OpenClaw、OMP、DSH、Hermes、Kimi Code 和 Gemini CLI 是例外：OpenCode、OpenClaw 和 Gemini CLI 只更改 opencodex 管理的条目，注释和键顺序保持不变。OMP 和 Hermes 的 YAML 写入器只修补 `providers.opencodex`。DSH 在 Desktop profile 存在时修补 `$DSH_HOME/profiles/desktop/cordis.patch.yml` 中的 `[id=llm-pi-ai].config.providers.opencodex` 行；仅在没有该 profile 时，才修补 `$DSH_HOME/settings.yaml` 中的 `llm-pi-ai.providers.opencodex`。这些写入器逐字节保留无关提供商的注释和格式。如果无法安全确定准确的源码范围，操作会拒绝执行。Kimi Code 的写入器只替换 `config.toml` 中自己的 `[providers.opencodex]` 和 `[models."opencodex/…"]` 表，保留注释和 `[[hooks]]` 表；如果这些表以其他方式写入，则拒绝执行。对于其他客户端，如需先前文件的原始字节，请使用 Restore；快照是逐字节副本，但 GitHub Copilot Desktop App 除外：其 Undo 只恢复受管理的提供方和模型行；如需恢复整个数据库，请另行备份 SQLite 数据库。
+**通常不会保留格式。** 应用操作会解析配置并重新写出，因此 JSON 的排版可能变化。OpenCode、OpenClaw、OMP、DSH、Hermes、Kimi Code 和 Gemini CLI 是例外：OpenCode、OpenClaw 和 Gemini CLI 只更改 opencodex 管理的条目，注释和键顺序保持不变。OMP 和 Hermes 的 YAML 写入器只修补 `providers.opencodex`。DSH 只修补所选配置补丁中的 `[id=llm-pi-ai].config.providers.opencodex` 或旧版 `settings.yaml` 中的 `llm-pi-ai.providers.opencodex`。这些写入器逐字节保留无关提供商的注释和格式。如果无法安全确定准确的源码范围，操作会拒绝执行。Kimi Code 的写入器只替换 `config.toml` 中自己的 `[providers.opencodex]` 和 `[models."opencodex/…"]` 表，保留注释和 `[[hooks]]` 表；如果这些表以其他方式写入，则拒绝执行。对于其他客户端，如需先前文件的原始字节，请使用 Restore；快照是逐字节副本，但 GitHub Copilot Desktop App 除外：其 Undo 只恢复受管理的提供方和模型行；如需恢复整个数据库，请另行备份 SQLite 数据库。
 
 **如果无法忠实重写某个值，开关也会拒绝执行。** 往返转换覆盖这些格式实际使用的值类型；无法覆盖时，例如 TOML 使用 `inf` 或 `nan` 而当前解析器无法准确读回，应用操作会停止并说明原因，不会写入改变后的值却声称成功。界面会指出文件名，磁盘内容保持不变。你仍可手动编辑该文件；拒绝的只是自动重写。
 
@@ -272,7 +285,7 @@ Undo 会恢复**两个原始字节串**，包括原本不存在的文件。操�
 
 在 `PUT /api/codex-agent-roles/{role}` 中省略 `model` 时，角色文件中的 `model` 固定值和 omo.jsonc 中的 `model` 都保持原样，因此没有固定模型的角色会继续继承模型，只更改或清除推理强度。仪表盘会为这样的行发送只包含推理强度的请求；如果 omo.jsonc 中没有该角色的条目，只有保存 LazyCodex 支持的推理强度级别时，才会创建只包含 `reasoning` 的条目。保存永远不会移除模型固定值，因此 `null` 模型会以 400 `invalid_model` 被拒绝；既没有 `model` 也没有 `effort` 的请求会在读取角色文件或 omo.jsonc 之前以 400 `empty_update` 被拒绝。`ocx agent roles set` 始终需要指定模型。
 
-如果 `~/.omo/omo.jsonc` 不存在，不会创建它。如果其中包含注释，保存会删除这些注释，因此不会改动该文件，请手动设置该值。跳过镜像不会撤销角色文件的保存。如果角色文件已保存但 omo.jsonc 写入失败，该行的按钮会变为 **重试 omo.jsonc**，重新发送同一推理强度选择，包括通过 **继承推理强度** 进行的清除（`null`）。在重试成功之前，该角色之后任何不改动推理强度的 **保存** 或 **自动分配** 的 **应用** 都会一并发送这个待处理的选择；明确选择的推理强度会取代它。
+如果 `~/.omo/omo.jsonc` 不存在，不会创建它。保存时只会更改文件文本中的这些值，因此注释、键的顺序和格式都会保留。如果文件格式无效、要更改的键重复出现，或要删除的键在名称和值之间有注释，则不会改动文件并会显示提示；这时请手动编辑该条目。跳过镜像不会撤销角色文件的保存。如果角色文件已保存但 omo.jsonc 写入失败，该行的按钮会变为 **重试 omo.jsonc**，重新发送同一推理强度选择，包括通过 **继承推理强度** 进行的清除（`null`）。在重试成功之前，该角色之后任何不改动推理强度的 **保存** 或 **自动分配** 的 **应用** 都会一并发送这个待处理的选择；明确选择的推理强度会取代它。
 
 **自动分配** 会为每个已评估、且所选模型的推理强度级别列表不为空的角色提出推理强度；**应用**、**全部应用** 或 `ocx agent roles suggest --apply` 会插入或替换该角色的 `model_reasoning_effort`。推理强度取自所选模型自身的级别：最低级别、默认级别、比默认高一级，或最高级别。级别列表为空时不提出推理强度（`proposedEffort: null`）；此时 **应用** 会省略 `effort`，保留已有的固定强度。`null` 提案永远不会清除固定的推理强度。
 

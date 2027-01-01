@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -16,8 +16,10 @@ import {
   disableIntegration,
   disableIntegrationCoordinated,
   refreshIntegration,
+  restoreIntegration,
   restoreIntegrationCoordinated,
   overwriteIntegration,
+  overwriteIntegrationCoordinated,
   type IntegrationWriteInput,
 } from "../../src/integrations/writer";
 import { IntegrationWriterLockBusyError, IntegrationWriterLockIOError, type IntegrationWriterLockSeams } from "../../src/integrations/writer-lock";
@@ -71,6 +73,7 @@ const LIVED_IN = [
 
 const spec = () => INTEGRATION_CLIENTS.dsh;
 const storePath = () => spec().currentStore!.path(TEST_ENV, home);
+const tuiStorePath = () => INTEGRATION_CLIENTS["dsh-tui"].currentStore!.path(TEST_ENV, home);
 const settingsPath = () => spec().configPath(TEST_ENV, home);
 const readStore = () => readFileSync(storePath(), "utf8");
 const parsedStore = () => Bun.YAML.parse(readStore());
@@ -502,5 +505,255 @@ describe("DSH Desktop profile patch", () => {
     expect(reenabled).toContain("      # my other provider, off for now\n");
     const parsed = Bun.YAML.parse(reenabled) as Array<{ config?: { providers?: Record<string, unknown> } }>;
     expect(parsed[0]?.config?.providers?.opencodex).toBeDefined();
+  });
+});
+
+describe("DSH TUI profile patch", () => {
+  const tuiInput = (overrides: Partial<IntegrationWriteInput> = {}) => input({ clientId: "dsh-tui", ...overrides });
+
+  test("dsh-tui writes the TUI profile patch and leaves the Desktop profile alone", async () => {
+    const desktopPath = installDesktop(TEMPLATE);
+    const path = tuiStorePath();
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, TEMPLATE);
+
+    expect(applyIntegration(tuiInput()).ok).toBe(true);
+
+    expect(readFileSync(desktopPath, "utf8")).toBe(TEMPLATE);
+    const text = readFileSync(path, "utf8");
+    expect(text.startsWith(TEMPLATE.slice(0, TEMPLATE.indexOf("[]")))).toBe(true);
+    expect(text).toContain("- id: llm-pi-ai\n  config:\n    providers:\n      opencodex:\n");
+    const parsed = Bun.YAML.parse(text);
+    expect(readPath(parsed, [...DSH_PROFILE_PROVIDER_PATH, "api"])).toBe("openai-responses");
+    expect(store.readRecords()["dsh-tui"]?.configPath).toBe(path);
+    expect(readIntegrationState(tuiInput())).toMatchObject({ state: "current", configPath: path });
+    expect(store.readRecords().dsh).toBeUndefined();
+    expect(existsSync(settingsPath())).toBe(false);
+    for (const [removed, survivor, missing] of [[input(), tuiInput(), desktopPath], [tuiInput(), input(), path]] as const) {
+      expect(applyIntegration(removed).ok).toBe(true);
+      const original = readFileSync(missing);
+      await rm(dirname(missing), { recursive: true });
+      expect(refreshIntegration({ ...survivor, models: MORE_MODELS })).toMatchObject({ ok: true, changed: true });
+      expect(disableIntegration(survivor)).toMatchObject({ ok: true, changed: true });
+      expect(store.readRecords()[removed.clientId]?.configPath).toBe(missing);
+      mkdirSync(dirname(missing), { recursive: true });
+      writeFileSync(missing, original);
+    }
+  });
+
+  test("catalog refresh and undo preserve the Desktop patch and its history", async () => {
+    installDesktop(TEMPLATE);
+    expect(applyIntegration(input()).ok).toBe(true);
+    const desktop = readStore();
+    const desktopRecord = store.readRecords().dsh;
+    const path = tuiStorePath();
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, LIVED_IN);
+    const locks: string[] = [];
+    expect(await applyIntegrationCoordinated(tuiInput(), { lockSeams: realLocks(file => locks.push(file)) }))
+      .toMatchObject({ ok: true, changed: true });
+    expect(locks).toEqual([`${settingsPath()}.lock`, join(dirname(path), "package.json.lock")]);
+
+    const outcomes = await refreshOwnedCatalogIntegrations(tuiInput({ models: MORE_MODELS }), ["dsh-tui"]);
+    expect(outcomes).toEqual([{ client: "dsh-tui", ok: true, changed: true }]);
+    const managed = readFileSync(path, "utf8");
+    const models = readPath(Bun.YAML.parse(managed), [...DSH_PROFILE_PROVIDER_PATH, "models"]) as { id: string }[];
+    expect(models.map(model => model.id)).toEqual(MORE_MODELS.map(model => model.namespaced));
+    const disabled = await disableIntegrationCoordinated(tuiInput());
+    if (!disabled.ok || !disabled.opId) throw new Error("missing disable operation");
+    expect(readFileSync(path, "utf8")).toBe(LIVED_IN);
+
+    const request = { operation: "restore", opId: disabled.opId } as const;
+    expect(previewIntegration(tuiInput(), request).canApply).toBe(true);
+    expect(await restoreIntegrationCoordinated({ ...tuiInput(), ...request })).toMatchObject({ ok: true, changed: true });
+    expect(readFileSync(path, "utf8")).toBe(managed);
+    expect(readIntegrationState(tuiInput({ models: MORE_MODELS })).state).toBe("current");
+    const snapshot = store.readSnapshot(store.findOperation(disabled.opId)!);
+    if (snapshot.kind !== "stored") throw new Error("missing backup");
+    await rm(snapshot.path);
+    expect(previewIntegration(tuiInput(), request).refusalReason).toBe("snapshot_expired");
+    expect(restoreIntegration({ ...tuiInput(), ...request })).toMatchObject({ ok: false, reason: "snapshot_expired" });
+    expect(readFileSync(path, "utf8")).toBe(managed);
+    expect(readStore()).toBe(desktop);
+    expect(store.readRecords().dsh).toEqual(desktopRecord);
+    expect(store.listOperations("dsh")).toHaveLength(1);
+  });
+
+  test("a missing TUI patch refuses either manifest or a Desktop patch and permits legacy writes without profiles", async () => {
+    for (const patch of [storePath(), tuiStorePath()]) {
+      mkdirSync(dirname(patch), { recursive: true });
+      const manifest = join(dirname(patch), "package.json");
+      writeFileSync(manifest, "{}\n");
+      expect(previewIntegration(tuiInput(), { operation: "apply" })).toMatchObject({
+        canApply: false, refusalReason: "superseded_store", supersededReason: "missing-store", missingStoreDocument: "[]",
+      });
+      expect(applyIntegration(tuiInput())).toMatchObject({ ok: false, reason: "superseded_store" });
+      expect(existsSync(settingsPath())).toBe(false);
+      expect(existsSync(tuiStorePath())).toBe(false);
+      await rm(manifest);
+    }
+    const original = "llm-pi-ai:\n  providers: {}\nui-theme:\n  preference: system\n";
+    writeFileSync(settingsPath(), original);
+    installDesktop(TEMPLATE);
+    expect(previewIntegration(tuiInput(), { operation: "apply" })).toMatchObject({
+      canApply: false, refusalReason: "superseded_store", supersededReason: "missing-store", missingStoreDocument: "[]",
+    });
+    expect(applyIntegration(tuiInput())).toMatchObject({ ok: false, reason: "superseded_store" });
+    expect(readFileSync(settingsPath(), "utf8")).toBe(original);
+    expect(readStore()).toBe(TEMPLATE);
+    expect(store.readRecords()["dsh-tui"]).toBeUndefined();
+    await rm(storePath());
+    const io = defaultIntegrationIO(store);
+    const failed = tuiInput({ io: { ...io, statKind: path => path === storePath() ? "failed" : io.statKind(path) } });
+    expect(applyIntegration(failed)).toMatchObject({ ok: false, reason: "superseded_store" });
+    mkdirSync(storePath());
+    expect(applyIntegration(tuiInput())).toMatchObject({ ok: false, reason: "superseded_store" });
+    await rm(storePath(), { recursive: true });
+    if (process.platform !== "win32") {
+      symlinkSync("missing-patch", storePath());
+      expect(applyIntegration(tuiInput())).toMatchObject({ ok: false, reason: "superseded_store" });
+      await rm(storePath());
+    }
+    expect(readFileSync(settingsPath(), "utf8")).toBe(original);
+    expect(store.readRecords()["dsh-tui"]).toBeUndefined();
+    expect(applyIntegration(tuiInput())).toMatchObject({ ok: true, changed: true });
+    expect(store.readRecords()["dsh-tui"]?.configPath).toBe(settingsPath());
+    expect(disableIntegration(tuiInput())).toMatchObject({ ok: true, changed: true });
+    expect(readFileSync(settingsPath(), "utf8")).toBe(original);
+    writeFileSync(settingsPath(), original.replace("providers: {}", "providers:\n    opencodex:\n      api: openai-completions"));
+    expect(overwriteIntegration(tuiInput())).toMatchObject({ ok: true, changed: true });
+    installDesktop(TEMPLATE);
+    writeFileSync(tuiStorePath(), TEMPLATE);
+    expect(applyIntegration(tuiInput())).toMatchObject({ ok: false, reason: "superseded_store" });
+    expect(disableIntegration(tuiInput())).toMatchObject({ ok: true, changed: true });
+    expect(readFileSync(settingsPath(), "utf8")).toBe(original);
+    expect(applyIntegration(tuiInput())).toMatchObject({ ok: true, changed: true });
+    expect(store.readRecordsStrict()["dsh-tui"]?.configPath).toBe(tuiStorePath());
+    expect(readStore()).toBe(TEMPLATE);
+  });
+
+  test("legacy overwrite binds peer ownership even when adopting identical bytes", () => {
+    expect(applyIntegration(input()).ok).toBe(true);
+    const managed = readFileSync(settingsPath(), "utf8");
+    expect(disableIntegration(input()).ok).toBe(true);
+    writeFileSync(settingsPath(), managed);
+    const before = previewIntegration(tuiInput(), { operation: "overwrite" });
+    expect(before.canApply).toBe(true);
+    expect(overwriteIntegration(input())).toMatchObject({ ok: true });
+    expect(readFileSync(settingsPath(), "utf8")).toBe(managed);
+    const linked = join(home, "linked-home");
+    symlinkSync(dirname(settingsPath()), linked, "junction");
+    const alias = tuiInput({ env: { DSH_HOME: linked } });
+    expect(overwriteIntegration(alias)).toMatchObject({ ok: false, reason: "conflict" });
+    const after = previewIntegration(tuiInput(), { operation: "overwrite" });
+    expect(after.fingerprint).not.toBe(before.fingerprint);
+    expect(after).toMatchObject({ canApply: false, refusalReason: "conflict" });
+    expect(readIntegrationState(tuiInput())).toMatchObject({ state: "conflict", reason: "unowned-key", sharedOwner: "dsh" });
+    for (const mutate of [overwriteIntegration, disableIntegration]) {
+      expect(mutate(tuiInput())).toMatchObject({ ok: false, reason: "conflict", message: expect.stringContaining("owned by the dsh integration") });
+    }
+    expect(readFileSync(settingsPath(), "utf8")).toBe(managed);
+    expect(disableIntegration(input())).toMatchObject({ ok: true, changed: true });
+    expect(Bun.YAML.parse(readFileSync(settingsPath(), "utf8"))).toEqual({ "llm-pi-ai": { providers: {} } });
+  });
+
+  test("a manually removed legacy block must release its record before the peer can claim or undo", () => {
+    for (const [first, next] of [[input(), tuiInput()], [tuiInput(), input()]] as const) {
+      writeFileSync(settingsPath(), "ui-theme: {}\n");
+      const initial = applyIntegration(first);
+      if (!initial.ok || !initial.opId) throw new Error("missing legacy operation");
+      writeFileSync(settingsPath(), "ui-theme: {}\n");
+      expect(previewIntegration(next, { operation: "apply" })).toMatchObject({ canApply: false, refusalReason: "conflict" });
+      expect(applyIntegration(next)).toMatchObject({ ok: false, reason: "conflict" });
+      const failed = disableIntegration({ ...first, io: { ...store.io(), appendJournal() { throw new Error("disk full"); } } });
+      expect(failed).toMatchObject({ ok: false, reason: "write_failed" });
+      expect(store.readRecordsStrict()[first.clientId]?.opId).toBe(initial.opId);
+      expect(overwriteIntegration(next)).toMatchObject({ ok: false, reason: "conflict" });
+      expect(disableIntegration(first)).toMatchObject({ ok: true, changed: true });
+      expect(applyIntegration(next)).toMatchObject({ ok: true, changed: true });
+      expect(store.readRecords()[first.clientId]).toBeUndefined();
+      expect(store.readSnapshot(store.findOperation(initial.opId)!)).toMatchObject({ kind: "stored", text: "ui-theme: {}\n" });
+      const request = { operation: "restore", opId: initial.opId, confirmDrift: true } as const;
+      expect(previewIntegration(first, request)).toMatchObject({ canApply: false, refusalReason: "conflict" });
+      expect(restoreIntegration({ ...first, ...request })).toMatchObject({ ok: false, reason: "conflict" });
+      expect(refreshIntegration({ ...next, models: MORE_MODELS })).toMatchObject({ ok: true, changed: true });
+      expect(disableIntegration(next)).toMatchObject({ ok: true, changed: true });
+      expect(readFileSync(settingsPath(), "utf8")).toBe("ui-theme: {}\n");
+    }
+  });
+
+  test("a missing home link does not free the shared file or allow a profile to orphan it", async () => {
+    const link = join(home, "tui-home");
+    symlinkSync(dirname(settingsPath()), link, "junction");
+    const owner = tuiInput({ env: { DSH_HOME: link } });
+    expect(await applyIntegrationCoordinated(owner)).toMatchObject({ ok: true, changed: true });
+    const original = readFileSync(settingsPath(), "utf8");
+    const records = store.readRecordsStrict();
+    await rm(link, { recursive: true });
+    writeFileSync(settingsPath(), "ui-theme: {}\n");
+    expect(previewIntegration(input(), { operation: "apply" }).canApply).toBe(false);
+    expect(await applyIntegrationCoordinated(input())).toMatchObject({ ok: false, reason: "conflict" });
+    expect(readFileSync(settingsPath(), "utf8")).toBe("ui-theme: {}\n");
+    symlinkSync(dirname(settingsPath()), link, "junction");
+    writeFileSync(settingsPath(), original);
+    mkdirSync(dirname(tuiStorePath()), { recursive: true });
+    writeFileSync(tuiStorePath(), TEMPLATE);
+    expect(previewIntegration(tuiInput(), { operation: "apply" }).canApply).toBe(false);
+    expect((await applyIntegrationCoordinated(tuiInput())).ok).toBe(false);
+    expect((await disableIntegrationCoordinated(tuiInput())).ok).toBe(false);
+    expect(store.readRecordsStrict()).toEqual(records);
+    expect(readFileSync(settingsPath(), "utf8")).toBe(original);
+    expect(readFileSync(tuiStorePath(), "utf8")).toBe(TEMPLATE);
+    expect(await disableIntegrationCoordinated(owner)).toMatchObject({ ok: true, changed: true });
+    expect(await applyIntegrationCoordinated(tuiInput())).toMatchObject({ ok: true, changed: true });
+  });
+
+  test("an interrupted legacy write reserves the file until its owner settles it", async () => {
+    const io = store.io();
+    const linked = join(home, "alternate-home");
+    symlinkSync(dirname(settingsPath()), linked, "junction");
+    const env = { DSH_HOME: linked };
+    const interrupted = applyIntegration(input({ env, io: {
+      ...io,
+      writeText(path, text, expected) {
+        io.writeText(path, text, expected);
+        throw new Error("interrupted after write");
+      },
+    } }));
+    expect(interrupted).toMatchObject({ ok: false, residual: true });
+    expect(store.readRecordsStrict()).toEqual({});
+    const managed = readFileSync(settingsPath(), "utf8");
+    expect(overwriteIntegration(tuiInput())).toMatchObject({ ok: false, reason: "conflict" });
+    expect((await overwriteIntegrationCoordinated(input())).ok).toBe(false);
+    expect(store.readRecordsStrict()).toEqual({});
+    await rm(linked, { recursive: true });
+    expect(overwriteIntegration(tuiInput())).toMatchObject({ ok: false, reason: "conflict" });
+    symlinkSync(dirname(settingsPath()), linked, "junction");
+    const pending = store.listPendingOperations()[0]!.path;
+    const original = readFileSync(pending, "utf8");
+    writeFileSync(pending, JSON.stringify({ ...JSON.parse(original), version: 999 }));
+    expect(store.listPendingOperations()[0]?.content.kind).toBe("newer");
+    expect(previewIntegration(tuiInput(), { operation: "overwrite" })).toMatchObject({ canApply: false, refusalReason: "conflict" });
+    expect(overwriteIntegration(tuiInput())).toMatchObject({ ok: false, reason: "conflict" });
+    writeFileSync(pending, original);
+    expect(readFileSync(settingsPath(), "utf8")).toBe(managed);
+    expect(await disableIntegrationCoordinated(input({ env }))).toMatchObject({ ok: true, changed: true });
+    expect(store.listPendingOperations()).toEqual([]);
+    expect(applyIntegration(tuiInput())).toMatchObject({ ok: true, changed: true });
+    expect(Object.keys(store.readRecordsStrict())).toEqual(["dsh-tui"]);
+  });
+
+  test("restoring a legacy operation after the TUI profile owns the integration is refused", () => {
+    const legacy = applyIntegration(tuiInput());
+    if (!legacy.ok || !legacy.opId) throw new Error("missing legacy apply operation");
+    expect(disableIntegration(tuiInput()).ok).toBe(true);
+    const path = tuiStorePath();
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, TEMPLATE);
+    expect(applyIntegration(tuiInput()).ok).toBe(true);
+    const request = { operation: "restore", opId: legacy.opId, confirmDrift: true } as const;
+    expect(previewIntegration(tuiInput(), request)).toMatchObject({ canApply: false, refusalReason: "conflict" });
+    expect(restoreIntegration({ ...tuiInput(), ...request })).toMatchObject({ ok: false, reason: "conflict" });
+    expect(store.readRecords()["dsh-tui"]?.configPath).toBe(path);
   });
 });

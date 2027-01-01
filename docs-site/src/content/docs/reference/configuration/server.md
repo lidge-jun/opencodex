@@ -27,7 +27,7 @@ passthrough, including native WebSocket output, retain their existing stop behav
 | `noProxy?` | `string \| string[]` | — | Hosts that bypass `proxy`, merged with inherited `NO_PROXY` and loopback entries. A string may use comma-separated `NO_PROXY` syntax or `${ENV_VAR}`. |
 | `emptyCompletionRetry?` | `boolean` | `false` | Opt in to one identical Responses retry when a turn has no text or tool call, including a stream that ends before a terminal event and a Vertex AI `MALFORMED_FUNCTION_CALL` failure that arrives before any output. The same opt-in covers clean empty Chat completions with hosted search before its search limit and before any output has streamed, preserving gathered search results and failing with `empty_completion_retry_failed` after one unsuccessful retry. After the search limit, empty Chat completions use the existing forced-answer recovery instead, independently of this setting. The retry may be billable. `OCX_EMPTY_COMPLETION_RETRY=0` disables it without changing config; combo and routed-compaction turns remain excluded. |
 | `dropCodexSafetyBuffering?` | `boolean` | `false` | Remove optional client-facing hints from canonical Codex Responses passthrough: the two `x-codex-safety-buffering-enabled` / `x-codex-safety-buffering-faster-model` response headers, `response.metadata` events whose metadata type is `safety_buffering`, and top-level `safety_buffering` fields. Other headers, response data, policy refusals and failures are preserved. This does not disable provider safety enforcement or upstream buffering. Native `codex.response.metadata.headers` WebSocket metadata and `/responses/compact` are outside this filter. |
-| `stallTimeoutSec?` | `number` | `300` (public) / disabled (local) | Seconds without meaningful upstream progress (Responses and native Chat) before the stream is cut. Unset, a **local** upstream (loopback, private, or a `.local`/`.lan` name) defaults to disabled and a public upstream to 300 s; a positive value applies to both (minimum 1 s); `0` disables the silence watchdog everywhere. Native Responses passthrough streams (an `openai-responses` provider, or the native ChatGPT route relayed to a streaming client) are cut only when you set a positive value explicitly; when the field is unset, they behave as they did before this budget covered them, except that a public body chosen by `retryOnReset` reset selection is still guarded by the 300 s default, and a stall there ends with `upstream_reset`, or with `web_search_bridge_failed` when the provider has the web-search bridge enabled and that body is the bridge's first leg. On those streams the budget measures byte silence: any bytes from the provider, including SSE comments, count as activity. Web-search continuation legs are bounded only by an explicit positive value; when the field is unset they have no stall guard, even after a guarded first leg. Native steering and injection WebSocket chains are not, because between responses they wait for the client. A stall there ends the stream with `response.failed` and code `upstream_stall_timeout`. Disabled leaves a silent-but-healthy local model connected (keep-alives still flow). Canonical ChatGPT Responses folded from SSE into non-streaming JSON retain a separate 15-minute whole-turn ceiling even when the silence watchdog is disabled. Pending `/v1/responses/compact` body reads share this budget but default to 300 s even for a local upstream — the route buffers the complete body while holding an active-turn lease — and an explicit value, including `0`, still wins. |
+| `stallTimeoutSec?` | `number` | `300` (public) / disabled (local) | Seconds without meaningful upstream progress (Responses and native Chat) before the stream is cut. Unset, a **local** upstream (loopback, private, or a `.local`/`.lan` name) defaults to disabled and a public upstream to 300 s; a provider that runs a local agent CLI (ACP, Codex App Server, StepCode, Claude Code, CodeBuddy, Qoder) waits 30 s longer than its own turn limit, at least 630 s; a positive value applies to all of them (minimum 1 s); `0` disables the silence watchdog everywhere. Native Responses passthrough streams (an `openai-responses` provider, or the native ChatGPT route relayed to a streaming client) are cut only when you set a positive value explicitly; when the field is unset, they behave as they did before this budget covered them, except that a public body chosen by `retryOnReset` reset selection is still guarded by the 300 s default, and a stall there ends with `upstream_reset`, or with `web_search_bridge_failed` when the provider has the web-search bridge enabled and that body is the bridge's first leg. On those streams the budget measures byte silence: any bytes from the provider, including SSE comments, count as activity. Web-search continuation legs are bounded only by an explicit positive value; when the field is unset they have no stall guard, even after a guarded first leg. Native steering and injection WebSocket chains are not, because between responses they wait for the client. A stall there ends the stream with `response.failed` and code `upstream_stall_timeout`. Disabled leaves a silent-but-healthy local model connected (keep-alives still flow). Canonical ChatGPT Responses folded from SSE into non-streaming JSON retain a separate 15-minute whole-turn ceiling even when the silence watchdog is disabled. Pending `/v1/responses/compact` body reads share this budget but default to 300 s even for a local upstream — the route buffers the complete body while holding an active-turn lease — and an explicit value, including `0`, still wins. |
 | `oauthOpenBrowser?` | `boolean` | `true` | Whether a login may open a browser on the machine running the proxy. Absent and `true` both open, so an existing install is unchanged; only an explicit `false` declines. Decline when you need the authorization link in a different browser profile, or when the dashboard is not on the proxy's machine — the login still starts and the URL is still returned and displayed. `POST /api/oauth/login` and `POST /api/codex-auth/login` accept a per-request `openBrowser` boolean that overrides this, and the dashboard exposes the same choice beside the login button. Both routes report the outcome as `browserLaunch`: `started`, `failed` (nothing could be opened; the dashboard says so), or `skipped`. Device-code flows never open a browser either way. |
 | `codexAuthMethod?` | `"auto" \| "device-only"` | `"auto"` | How ChatGPT/Codex pool account logins (`POST /api/codex-auth/login`: the dashboard's add and Re-authenticate actions and `ocx account login openai`) authorize. Absent and `"auto"` keep the existing behavior: a browser login with a localhost callback unless the caller asks for the device flow. `"device-only"` makes every such login use the device-code flow even when the caller did not ask for it, so a headless hub never starts a localhost callback login; the response then carries `authMethod: "device-only"`, and the dashboard and CLI say that the proxy requires it. Reauthentication keeps its same-account identity checks. Other providers' logins and the native main-account login are not affected. Restart the proxy to apply a change. If the file contains an invalid value, startup and `ocx config validate` warn that the proxy will use `"auto"`. |
 | `connectTimeoutMs?` | `number` | `200000` (public) / disabled (local) | Per-attempt deadline from dispatch until the upstream returns its first response header (DNS/TCP/TLS and the header wait); it ends before body generation and is unrelated to `stallTimeoutSec`, which governs the body stream. Unset, a **local** upstream (loopback, private, or a `.local`/`.lan` name) defaults to disabled and a public upstream to 200 s; a positive value applies to both; `0` (or any non-positive value) disables the header deadline everywhere. Disabled is what lets a local model spend minutes in prompt prefill on a large prompt without the first-header clock cutting a healthy turn. |
@@ -299,6 +299,11 @@ interactive shell that later runs `ocx account list`. Configure the service's
 proxy setting or environment, then restart it; changing variables in another
 terminal does not update an already running service.
 
+No proxy receives the requests that `ocx` commands send to OpenCodex on this machine, link tunnels
+included; `NO_PROXY` does not have to list it. The exception is `ocx catalog pull` with a loopback HTTP
+URL, which is refused while `HTTP_PROXY` applies to it. Requests to a remote Hub still use the proxy
+that applies to its address.
+
 An unset `proxy` leaves inherited proxy variables unchanged. An explicit HTTP(S)
 proxy URL fills `HTTP_PROXY` and `HTTPS_PROXY` only where they are unset.
 `"proxy": "auto"` reads Windows static WinINET or macOS static HTTP/HTTPS
@@ -418,6 +423,16 @@ Any proxy admission secret placed in those provider headers is removed before fo
 A `0.0.0.0` bind exposes the proxy and configured provider access to the LAN. Use it only on trusted
 networks with a strong token.
 :::
+
+If `hostname` is a specific IP address, startup can fail with `address-unavailable` while a VPN is
+connecting. The background service normally checks every 5 seconds during its retry wait. It retries
+early once both the configured and last recorded addresses are available. A scoped IPv6 address must
+return on the specified interface. If the service cannot save its retry count, it waits 15 minutes.
+If the address will not return, change `hostname`. For a stale runtime record, first confirm that no
+OpenCodex proxy is running for this home, then delete the two files named in the message.
+The service reads both addresses once before waiting. Changing `hostname` or deleting a stale record
+takes effect on the next start, after the current wait ends. To retry immediately after either change,
+run `ocx service restart`.
 
 ### Local clients that cannot receive the token
 
@@ -780,17 +795,20 @@ Codex app-servers are running, the proxy logs a restart hint and records `reload
 in its auto-refresh status. Run `ocx sync --restart-codex` when ready to restart those sessions.
 Automatic refresh never restarts them.
 
-Only a background refresh that updates the local Codex catalog also updates client integrations. With
+When you save model or provider changes that refresh the catalog through the dashboard or management API,
+OpenCodex schedules a client update about half a second after the last save. This works even if the Codex
+catalog stays the same or `catalogAutoRefresh` is off.
+
+Scheduled refreshes update client integrations only when they change the local Codex catalog. With
 the Codex integration turned off, the default refresh of a standalone instance or a hub leaves client
 settings as they are. To update them, run `ocx system sync` while the proxy is running. It updates
 every client whose integration is turned on and leaves Codex files unchanged. You can also set
 `"enabled": true`.
 
-When such a refresh changes the served set, OpenCodex also updates client integrations
-it has already written: an existing Grok Build block, the Claude Desktop gateway profile it
+Both kinds of automatic updates refresh only integrations OpenCodex has already written: an existing Grok Build block, the Claude Desktop gateway profile it
 applied (only while that profile is still selected and unedited, keeping its static, hybrid or
 discovery mode), and the owned blocks of file integrations such as OpenCode, Kilo, Pi, omo and
-Aside. It never connects a client for the first time, never refreshes Cline (stop Cline and
+Aside. It never connects a client for the first time, skips Gentle Shell and Cline (stop Cline and
 run `ocx sync` instead), and skips local clients on a hub without the loopback listener. A
 client it could not refresh is counted in the proxy log; `ocx sync` retries it.
 
@@ -996,9 +1014,10 @@ images/files, assistant messages and paired tool results keep their usual handli
 to readable portable checkpoints and to plaintext checkpoints beginning with Codex's summary prefix.
 Decoded OpenCodex checkpoints retain their existing continuation guidance.
 A routed summary request (Codex `compaction_trigger`) gets the same historical framing as the
-ordinary request before it. After a decoded OpenCodex checkpoint, the Anthropic Messages route
-also repeats that request's continuation guidance, so the summary keeps the ordinary request's prompt-cache prefix; its
-appended summary prompt still tells the model to summarize and not continue. Client-side
+ordinary request before it. After a decoded OpenCodex checkpoint, the Anthropic Messages
+and OpenAI Chat Completions routes repeat the ordinary request's continuation guidance to
+preserve the prompt prefix. The appended prompt still asks the model to summarize the
+conversation without continuing the task. Client-side
 summarizer turns using Codex's standard compaction prompt bypass framing. Framing is a prompt
 instruction, so model behavior can vary.
 

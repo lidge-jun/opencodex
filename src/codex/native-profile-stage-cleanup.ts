@@ -26,12 +26,12 @@ export function stagingCleanupRequiredError(
   );
 }
 
-export function stagePath(runtime: NativeProfileRuntime, stageId: string): string {
+function stagePath(runtime: NativeProfileRuntime, stageId: string): string {
   if (!UUID_RE.test(stageId)) throw profileError("INVALID_REQUEST", "The staging identifier is invalid.", 400);
   return join(runtime.context.stagingRoot, stageId);
 }
 
-export function assertStagingLayout(runtime: NativeProfileRuntime, requireRoot = false): void {
+function assertStagingLayout(runtime: NativeProfileRuntime, requireRoot = false): void {
   const { configDir, stagingRoot } = runtime.context;
   const missingRoot = (): void => {
     if (requireRoot) throw profileError("STAGING_NOT_FOUND", "The native-login staging root is missing.", 404);
@@ -66,7 +66,7 @@ export async function ensureStagingRoot(runtime: NativeProfileRuntime): Promise<
   assertStagingLayout(runtime, true);
 }
 
-export function deleteStage(runtime: NativeProfileRuntime, path: string, identity?: PathIdentity): void {
+function deleteStage(runtime: NativeProfileRuntime, path: string, identity?: PathIdentity): void {
   if (identity) assertPathIdentity(path, identity, "The native-login staging directory");
   const authPath = join(path, "auth.json");
   let authFd: number | undefined;

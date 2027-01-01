@@ -8,7 +8,7 @@ inputs match. The next active read starts an asynchronous refresh. A changed sel
 memo uses cold discovery immediately. Unknown versions and catalog reads keep their 15-second
 window from publication. History checks count 15 seconds from the selected candidate’s own
 probe. Later probes and warm reads never extend that deadline. Passive reads start no probe.
-The display window never authorizes execution. See `tests/config/settings-stream-mode.test.ts`.
+The display window never authorizes execution. See tests/config/settings-stream-mode.test.ts.
 
 The CLI probe, retained sync and convergence pair each bundled catalog with its runtime version.
 For downloaded catalogs, Codex 0.138.0 and newer accept nonempty custom effort names; earlier
@@ -50,9 +50,15 @@ Before a request is built, `src/server/new-reasoning-level.ts` checks it against
   has run, the built-in list alone proves nothing.
 - A Claude model that takes a token budget gets the medium one for a new level. The request log keeps the
   requested name and shows `medium` with the budget that was sent.
+- For new levels the request and attempt logs show Google’s compiled `thinkingLevel` or tiered model,
+  Cursor’s effort parameter or tiered model, Devin’s resolved model tier, or Step CLI’s query budget.
+  An omitted setting appears as `default` without a wire value. A continuation that only returns tool
+  results sends no new setting. Devin can report an unfamiliar valid effort name without ranking it.
+  A queued request that never starts a send records no wire value. A dispatched retry replaces the current attempt’s diagnostic, while
+  a credential replacement keeps the earlier attempt’s values intact.
 - Ollama and Kiro send a listed new level as written. An unlisted one that still reaches them is refused.
 Requests translated from Claude or Chat Completions to another protocol still drop unknown names.
-See `tests/responses/responses-new-reasoning-level.test.ts`.
+See tests/responses/responses-new-reasoning-level.test.ts.
 
 When no installed Codex can read a downloaded catalog, connect and sync write a copy without the
 levels it cannot use (`src/client/catalog-adjustment.ts`). Installed-runtime recovery always comes first.
@@ -76,14 +82,29 @@ levels it cannot use (`src/client/catalog-adjustment.ts`). Installed-runtime rec
   for it. A catalog without a usable model is still refused.
 - A Codex that could not be asked for its levels or version loses only level names that are new to
   OpenCodex. The record then has `unknownCodex`, and no other Codex is searched.
-See `tests/clients/client-catalog-adjustment.test.ts`.
+See tests/clients/client-catalog-adjustment.test.ts.
 
 Codex 0.177.0 and newer understand the Persistent turn budget even when the bundled rows predate
-GPT-6.3 Astra. A nonempty observed ladder on those versions therefore accepts `persistent` for
+GPT-6.3 Astra. Blank level names and blank defaults provide no evidence of support.
+A nonempty observed ladder on those versions therefore accepts `persistent` for
 both sync and client compatibility checks. Accepting `persistent` in the supported set does not
 add `persistent` to arbitrary models; for older or unknown versions, a nonempty ladder that omits
 `persistent` makes a downloaded catalog using it incompatible, while an absent bundle or one
 listing no efforts keeps client compatibility `unverified`. Known levels are then written unchanged.
+
+For the shared local catalog on macOS, retained sync and convergence also allow `persistent`
+when the observed CLI can parse custom names (0.138.0 or later), its ladder is nonempty and
+any system or user ChatGPT.app or Codex.app reports a bundled CLI version of at least 0.177.0
+in `Contents/Resources/codex-cli/codex-package.json`. A prerelease of 0.177.0 falls below that
+threshold. Build metadata such as `+mac-arm64` does not affect version ordering.
+Missing or malformed manifests do not prevent checking the next app.
+Convergence records each consulted manifest before sealing its source observations, including
+missing paths relative to the nearest existing directory. The clamp uses that observation.
+Commit rechecks the selected paths, identities and contents before writing either catalog file.
+Installing, replacing or removing a consulted app during a refresh invalidates the candidate.
+Alternate `OPENCODEX_HOME` directories and injected CLI probes use only the CLI observation.
+The desktop hint changes neither runtime selection nor downloaded catalog checks. The observed
+CLI version alone governs all other level names.
 
 On macOS, both full and fast discovery add a probe for the native executable at
 `Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex` only when a saved non-app
@@ -91,7 +112,7 @@ CLI with `origin: "discovered"` probes below 0.177.0. Fresh homes keep their nor
 Only a conventional app location that passes the existing identity and execution checks and
 reports 0.177.0 or later can supersede it. The selected CLI supplies both version and bundle.
 An explicit override, a pin, or a deferred probe cannot trigger this handover. Refreshing the
-same pinned command preserves its origin. See `tests/codex-integration/codex-runtime-macos-desktop.test.ts`.
+same pinned command preserves its origin. See tests/codex-integration/codex-runtime-macos-desktop.test.ts.
 
 Client catalog writes that prove the selected CLI incompatible may select a strictly newer
 installed CLI only after observing a compatible ladder. A nonblank `CODEX_CLI_PATH` precludes automatic recovery;
@@ -135,21 +156,21 @@ still race a final filesystem operation. Neither lock spans asynchronous publica
 If publication fails and the previous catalog is intact or restored, `src/client/connect.ts`
 can undo its own confirmed selection once. The undo reacquires both locks and compares
 the exact selection bytes again. A different operator choice or a replacement catalog survives.
-The recovery and race cases are covered by `tests/codex-integration/codex-runtime-recovery.test.ts`.
+The recovery and race cases are covered by tests/codex-integration/codex-runtime-recovery.test.ts.
 
 Both catalog writers restore `persistent` on a retained native GPT-6.3 Astra row when the
-selected runtime supports it and the saved Persistent instructions and budget are structurally valid
+local catalog allows it and the saved Persistent instructions and budget are structurally valid
 and the remaining reasoning levels match the shipped row as a set. Account-bound native clones
 receive the same repair. The default effort and other metadata stay intact, and routed, alias,
 budgetless, and customized ladders are not repaired.
-`tests/codex-integration/gpt63-configured-fallback-promotion.test.ts` and
-`tests/codex-integration/codex-convergence-account-selectors.test.ts` cover recovery after a
+tests/codex-integration/gpt63-configured-fallback-promotion.test.ts and
+tests/codex-integration/codex-convergence-account-selectors.test.ts cover recovery after a
 runtime upgrade or lagging 0.177.1 bundle, repeated projection, and exclusion of routed and
 customized rows.
 
 Routed rows advertise Persistent only when the provider's per-model ladder explicitly opts in
 and the matching native pin supplies valid Persistent metadata. Only the two Persistent message
-fields are copied, and the runtime compatibility clamp removes the level on older clients.
+fields are copied, and the same local catalog rules govern whether the level survives.
 
 ## Claude Code Persistent turns
 
@@ -163,6 +184,15 @@ the router's destination for the base (`previewRouteModel`, with the same
 `supportsPersistent`, `noReasoningModels` included. Discovery lists
 the sibling only for readable native ids that the catalog pins with Persistent.
 
+The suffix also composes with a synthetic Fast row, in that order only:
+`<selector>--fast--persistent`. The Persistent decoder judges the route of the Fast row's bare model, model-map entry included, through
+`parseFastOnlyRowId` (`src/server/fast-row.ts`) and returns the base with `--fast` still on it, so
+the ingress Fast parser that runs next applies the tier. A real model named `x--fast` keeps its
+own route even when a model-map entry names `x`, and is judged by its own ladder. `fastRows: false`
+turns the composition off. Discovery lists the combined row only beside a listed native Fast row, and
+only when that exact id decodes, its base still parses as a synthetic Fast row, and no model-map entry sends the bare model elsewhere
+(`persistentRowSelectable`).
+
 The Persistent texts are added per physical attempt, not at ingress. On an Anthropic Messages turn
 (`_anthropicInbound`) bound for the canonical ChatGPT destination,
 `src/adapters/openai-responses/persistent-mode-input.ts` adds the pinned `persistent_instructions`
@@ -170,9 +200,9 @@ and turn-budget developer messages after the leading developer messages only whe
 effort is `disabled`. A combo child or policy-fallback hop therefore receives the texts exactly when
 it sends Persistent. The deadline starts at the current refresh window so the prefix stays
 cacheable, and `count_tokens` appends the same texts when the destination supports Persistent.
-`tests/claude-integration/claude-persistent-mode.test.ts`,
-`tests/claude-integration/claude-messages-persistent-effort.test.ts` and
-`tests/responses/persistent-mode-input.test.ts` cover decoding, collisions, placement and parity.
+tests/claude-integration/claude-persistent-mode.test.ts,
+tests/claude-integration/claude-messages-persistent-effort.test.ts and
+tests/responses/persistent-mode-input.test.ts cover decoding, collisions, placement and parity.
 
 `persistEffortClamp` in `src/codex/runtime.ts` compares the existing diagnostic's runtime path and
 version and the order-independent sets of removed efforts and affected models before writing.
@@ -185,9 +215,9 @@ The catalog caller emits the clamp notice only for a changed persisted observati
 Injected command-candidate fixtures do not persist diagnostics and keep per-call notifications.
 The sync clamp notice does not suggest doctor: supported-effort projection is not a broken
 installation. Runtime-selection failure and status diagnostics keep their existing behavior.
-On Windows, `src/codex/windows-store-codex.ts` resolves the current user's registered Microsoft Store `OpenAI.Codex` package (`OpenAI.Codex_2p2nqsd0c76g0`, Store publisher, `Status: Ok`, non-development, reparse-free ancestry) and exposes its bundled `app\resources\codex.exe` as an `installed` candidate in `src/codex/runtime.ts` during version-probed sync and async discovery. The lookup imports its system modules by path with auto-loading off (`src/lib/powershell-system-modules.ts`). When an unpinned discovered runtime expires (such as after a Store package update) or when multiple Windows `installed` candidates are probed, a strictly newer verified version is preferred while `CODEX_CLI_PATH` overrides and valid operator pins keep their precedence; deferred exec-free resolution (`probeVersion: false`) performs no Store package subprocess lookup (`tests/codex-integration/codex-runtime-windows-store.test.ts`).
+On Windows, `src/codex/windows-store-codex.ts` resolves the current user's registered Microsoft Store `OpenAI.Codex` package (`OpenAI.Codex_2p2nqsd0c76g0`, Store publisher, `Status: Ok`, non-development, reparse-free ancestry) and exposes its bundled `app\resources\codex.exe` as an `installed` candidate in `src/codex/runtime.ts` during version-probed sync and async discovery. The lookup imports its system modules by path with auto-loading off (`src/lib/powershell-system-modules.ts`). When an unpinned discovered runtime expires (such as after a Store package update) or when multiple Windows `installed` candidates are probed, a strictly newer verified version is preferred while `CODEX_CLI_PATH` overrides and valid operator pins keep their precedence; deferred exec-free resolution (`probeVersion: false`) performs no Store package subprocess lookup (tests/codex-integration/codex-runtime-windows-store.test.ts).
 
-`tests/codex-integration/codex-clamp-notice.test.ts` checks unchanged persistence, changed identity
+tests/codex-integration/codex-clamp-notice.test.ts checks unchanged persistence, changed identity
 fields, order-independent sets, callbacks, repeat notices, and clearing/recurrence with fake CLI
 responses and disposable homes. It does not run the native CLI or verify live client rendering.
 

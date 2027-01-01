@@ -110,17 +110,28 @@ export const LOCAL_CHAT_ERROR_MESSAGES: ReadonlyMap<string, string> = new Map([
 interface OwnedChatErrorOptions {
   status: number; type?: string; code?: string | null; evidence: UpstreamConditionEvidence;
   contract?: ClientErrorContract; providerId?: string; localReason?: string;
+  /** A repeatable provider failure after the 200 was sent, see STREAM_BROKEN_MESSAGE. */
+  brokeMidStream?: boolean;
 }
+/**
+ * Inside an HTTP 200 stream the 502 is gone, so only the text tells a client that the provider
+ * failed midway and the step may be repeated. Clients match on "provider returned an error".
+ */
+const STREAM_BROKEN_MESSAGE = "The provider returned an error before the response was complete.";
+const TRUNCATED_STREAM_MESSAGE = "upstream stream ended without a terminal signal — possible truncation";
+
 export function ownedChatErrorPayload(options: OwnedChatErrorOptions) {
   const { status, evidence } = options;
   const type = OPENAI_ERROR_TYPES.get(options.type ?? "") ?? (status === 401 ? "authentication_error" : status === 403 ? "permission_error" : status === 429 ? "rate_limit_error" : status >= 500 ? "server_error" : "invalid_request_error");
   const code = OPENAI_ERROR_CODES.get(options.code ?? "") ?? (status === 401 ? "invalid_api_key" : status === 404 ? "model_not_found" : status === 429 ? "rate_limit_exceeded" : null);
   const fixedMessage = options.contract === undefined
     && code !== "cyber_policy" && code !== "context_length_exceeded" ? fixedProxyErrorMessage(evidence.message) : undefined;
+  const condition = classifyUpstreamCondition(evidence) ?? "upstream_failed";
+  const streamMessage = evidence.message === TRUNCATED_STREAM_MESSAGE ? TRUNCATED_STREAM_MESSAGE : STREAM_BROKEN_MESSAGE;
   const message = actionableRefusalMessage(evidence, code, options.contract)
     ?? (options.contract ? CLIENT_ERROR_CONTRACTS[options.contract] : undefined) ?? fixedMessage
     ?? LOCAL_CHAT_ERROR_MESSAGES.get(options.localReason ?? "") ?? CODE_MESSAGES.get(code ?? "")
-    ?? upstreamConditionMessage(classifyUpstreamCondition(evidence) ?? "upstream_failed", options.providerId);
+    ?? (options.brokeMidStream && condition === "upstream_failed" ? streamMessage : upstreamConditionMessage(condition, options.providerId));
   return { error: { message, type, param: null, code } };
 }
 const ACTIONABLE_REFUSALS: ReadonlyMap<string, string> = new Map([
@@ -230,12 +241,40 @@ export function carryProxyErrorContext(source: object, target: object): void {
   let presentations = proxyMessagePresentations.get(source);
   if (!presentations) { presentations = new Map(); proxyMessagePresentations.set(source, presentations); }
   proxyMessagePresentations.set(target, presentations);
+  let verdicts = ownedVerdicts.get(source);
+  if (!verdicts) { verdicts = new Map(); ownedVerdicts.set(source, verdicts); }
+  ownedVerdicts.set(target, verdicts);
 }
 export function hasProxyErrorMessage(context: object | undefined, message: string, fields: ProxyErrorMessageFields): boolean {
   return context !== undefined && proxyMessages.get(context)?.get(message)?.has(errorFields(fields)) === true;
 }
 export function proxyMessagePresentation(context: object | undefined, message: string, fields: ProxyErrorMessageFields): ProxyErrorPresentation | undefined {
   return context === undefined ? undefined : proxyMessagePresentations.get(context)?.get(message)?.get(errorFields(fields));
+}
+/**
+ * An error event whose status, code and text this process wrote. A code alone is no proof: an HTTP
+ * provider can send any code, so only the code that built the event may mark it.
+ */
+const ownedFailures = new WeakMap<object, { clientMessage?: string }>();
+export function markOwnedFailure<T extends object>(event: T, clientMessage?: string): T {
+  ownedFailures.set(event, clientMessage === undefined ? {} : { clientMessage });
+  return event;
+}
+interface OwnedFailureVerdict { status: number; message: string }
+const ownedVerdicts = new WeakMap<object, Map<string, OwnedFailureVerdict>>();
+const verdictKey = (message: string, fields: ProxyErrorMessageFields) => JSON.stringify([message, fields.type ?? null, fields.code ?? null]);
+/** Keep the status `response.failed` cannot carry, for the Chat projection of the same request. */
+export function rememberOwnedFailure(context: object, event: object, message: string, fields: { status: number; type?: string; code?: string | null }): void {
+  const owned = ownedFailures.get(event);
+  if (!owned) return;
+  const clientMessage = owned.clientMessage ?? message;
+  let verdicts = ownedVerdicts.get(context);
+  if (!verdicts) { verdicts = new Map(); ownedVerdicts.set(context, verdicts); }
+  verdicts.set(verdictKey(message, fields), { status: fields.status, message: clientMessage });
+  rememberProxyErrorMessage(context, clientMessage, fields);
+}
+export function ownedFailureVerdict(context: object | undefined, message: string, fields: ProxyErrorMessageFields): OwnedFailureVerdict | undefined {
+  return context === undefined ? undefined : ownedVerdicts.get(context)?.get(verdictKey(message, fields));
 }
 // These complete sentences contain only proxy literals, including each recognized reason.
 const PROXY_FIXED_MESSAGES: ReadonlyMap<string, string> = literalMap([

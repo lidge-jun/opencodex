@@ -21,7 +21,7 @@ export interface QuotaHistorySample {
 /** A stored sample handed out without a copy; the compiler, not a comment, keeps it unmodified. */
 export type ReadonlyQuotaHistorySample = Readonly<Omit<QuotaHistorySample, "windows">> & { readonly windows: readonly Readonly<QuotaHistoryWindow>[] };
 type Envelope = { identity: string; samples: QuotaHistorySample[] };
-type Bucket = Envelope & { costs: number[]; overhead: number };
+type Bucket = Envelope & { costs: number[]; overhead: number; encoded?: string };
 const encoder = new TextEncoder();
 const byteSize = (value: unknown) => encoder.encode(JSON.stringify(value)).byteLength;
 const identityPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -81,6 +81,7 @@ export class CodexQuotaHistory {
     const index = bucket.samples.findIndex(row => row.observedAt > parsed.observedAt);
     const position = index < 0 ? bucket.samples.length : index;
     const cost = byteSize(parsed) + 1;
+    delete bucket.encoded;
     bucket.samples.splice(position, 0, parsed);
     bucket.costs.splice(position, 0, cost);
     this.bytes += cost;
@@ -142,6 +143,21 @@ export class CodexQuotaHistory {
       { identity: bucket.identity, samples: structuredClone(bucket.samples) }])) };
   }
 
+  /** Encode only admitted fields. A bucket changes only on insertion, eviction or replacement. */
+  diskJSON(now = Date.now()): string {
+    this.prune(now);
+    const rows: string[] = [];
+    // Keep active accounts at the tail so a variable-width observation shifts fewer blocks.
+    // Sort a copy only. The in-memory ordering and each account's sample order stay intact.
+    const buckets = [...this.accounts].sort(([, a], [, b]) =>
+      a.samples.at(-1)!.observedAt - b.samples.at(-1)!.observedAt);
+    for (const [id, bucket] of buckets) {
+      bucket.encoded ??= JSON.stringify({ identity: bucket.identity, samples: bucket.samples });
+      rows.push(`${JSON.stringify(id)}:${bucket.encoded}`);
+    }
+    return `{"version":1,"accounts":{${rows.join(",")}}}`;
+  }
+
   hydrate(value: unknown, now = Date.now()): void {
     this.clear();
     if (!record(value) || value.version !== 1 || !record(value.accounts) || byteSize(value) > QUOTA_HISTORY_LIMITS.bytes) return;
@@ -167,6 +183,7 @@ export class CodexQuotaHistory {
   private dropFirst(id: string): void {
     const bucket = this.accounts.get(id)!;
     this.bytes -= bucket.costs.shift()!;
+    delete bucket.encoded;
     bucket.samples.shift(); this.count--;
     if (!bucket.samples.length) { this.bytes -= bucket.overhead; this.accounts.delete(id); }
   }

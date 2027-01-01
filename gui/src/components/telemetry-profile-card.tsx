@@ -11,11 +11,11 @@ import {
   writeTelemetryProfileRankCache,
   writeTelemetryProfileStatusCache,
 } from "../home-session-cache";
-import { getActiveLocale, useT } from "../i18n/shared";
+import { getActiveLocale, useT } from "../i18n/translation-context";
 import { Button } from "@/components/ui-v2/button";
 import { inlineAction } from "@/components/shared/classes";
 import { IconSpinner } from "../icons";
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/class-names";
 import { TELEMETRY_STATUS_CHANGED_EVENT } from "../telemetry-api";
 import {
   PROFILE_AVATARS,

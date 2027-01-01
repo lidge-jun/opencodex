@@ -1,6 +1,6 @@
 import type { FeatureDisposition, ProtocolFeature } from "../../../../src/protocols/features";
 import type { ProtocolFeatureEffectV1 } from "../../../../src/protocols/dto";
-import { useT, type TKey } from "../../i18n/shared";
+import { useT, type TKey } from "../../i18n/translation-context";
 
 const DISPOSITION_KEYS: Record<FeatureDisposition, TKey> = {
   passthrough: "api.plan.disposition.passthrough",

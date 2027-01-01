@@ -1,6 +1,8 @@
 import { CodexAppServerInputError, buildCodexTurnPlan } from "../../adapters/codex-app-server/input";
+import { FAILURE_MESSAGES } from "../../adapters/codex-app-server/turn-output";
+import { CODEX_APP_SERVER_PROFILE_REQUIRED, CODEX_APP_SERVER_SIWC_ROTATION_BLOCKED } from "../../adapters/codex-app-server/policy";
 import { inputMediaRefusal } from "../../adapters/input-media-guard";
-import { markProxyError, rememberProxyErrorMessage } from "../../lib/client-error-body";
+import { isProxyError, markProxyError, rememberProxyErrorMessage } from "../../lib/client-error-body";
 import { applyTerminalRefusalClientHeaders, markLocalRefusalNonReplayable, markResponseNonReplayable } from "../../lib/upstream-retry";
 import type { AdapterEvent, OcxParsedRequest, OcxProviderConfig } from "../../types";
 import type { RequestLogContext } from "../request-log";
@@ -23,7 +25,7 @@ function refusalResponse(refusal: Refusal, logCtx: RequestLogContext): Response 
   });
   rememberProxyErrorMessage(logCtx, message, { status, type, code });
   applyTerminalRefusalClientHeaders(response.headers);
-  return markProxyError(response);
+  return markProxyError(response, undefined, code);
 }
 
 /** A 400 for a request the provider cannot represent, or `undefined`. Nothing has been spawned. */
@@ -40,7 +42,7 @@ export function codexAppServerInputRefusal(
   const media = inputMediaRefusal(parsed, "codex-app-server", provider);
   if (media) return refuse("unsupported_input_modality", media.message);
   try {
-    buildCodexTurnPlan(parsed);
+    buildCodexTurnPlan(parsed, provider);
     return undefined;
   } catch (error) {
     if (!(error instanceof CodexAppServerInputError)) throw error;
@@ -48,9 +50,9 @@ export function codexAppServerInputRefusal(
   }
 }
 
-/** Failures of the turn's start. Sign-in, quota and timeout errors keep their in-stream delivery. */
 const START_FAILURE_CODES: ReadonlySet<string> = new Set([
-  "unsupported_input_modality", "unsupported_capability", "codex_app_server_protocol",
+  "unsupported_input_modality", "unsupported_capability", ...Object.keys(FAILURE_MESSAGES),
+  CODEX_APP_SERVER_PROFILE_REQUIRED, CODEX_APP_SERVER_SIWC_ROTATION_BLOCKED,
 ]);
 
 export function isCodexAppServerRefusalCode(code: string | null | undefined): code is string {
@@ -62,7 +64,7 @@ export function codexAppServerStartRefusal(
   error: Extract<AdapterEvent, { type: "error" }> | undefined,
   logCtx: RequestLogContext,
 ): Response | undefined {
-  if (!error?.code || error.status === undefined || !isCodexAppServerRefusalCode(error.code)) return undefined;
+  if (!error?.code || !isProxyError(error) || error.status === undefined || !isCodexAppServerRefusalCode(error.code)) return undefined;
   const response = refusalResponse({
     status: error.status, type: error.errorType ?? "upstream_error", code: error.code, message: error.message,
   }, logCtx);

@@ -4,6 +4,7 @@
 //! -> `session/prompt`, unconditional `session/request_permission` cancellation, and
 //! `session/update` projection.
 
+mod output;
 mod replies;
 
 use serde_json::Value;
@@ -17,11 +18,9 @@ use crate::protocol::{
     ACP_AUTH_REQUIRED, AcpFailureCode, AcpSystemPromptMode, AcpUsage, ClassifiedFrame,
     FrameErrorInfo, JsonRpcId, TurnEvent, acp_update_to_events, classify_frame, initialize_frame,
     map_acp_usage_update, method_not_found_frame, permission_cancelled_frame, session_cancel_frame,
-    session_prompt_frame, set_config_option_frame,
+    set_config_option_frame,
 };
-use crate::turn_io::{
-    TurnRunInput, TurnRunOutput, TurnWriter, format_prompt, map_model_proof_error,
-};
+use crate::turn_io::{TurnRunInput, TurnRunOutput, TurnWriter, map_model_proof_error};
 use crate::types::{AcpError, TurnStopReason};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,9 +51,11 @@ pub(crate) struct TurnState<'a> {
     last_config_options: Option<Value>,
     model_setter_pending: bool,
     pub prompting: bool,
+    pub capture_deadline: Option<tokio::time::Instant>,
     pub prompt_id: Option<JsonRpcId>,
     fixed_thinking: bool,
     events: Vec<TurnEvent>,
+    output: output::Output,
     emitted_text: String,
     emitted_thinking: String,
     provisional_usage: Option<AcpUsage>,
@@ -95,9 +96,11 @@ impl<'a> TurnState<'a> {
             last_config_options,
             model_setter_pending: false,
             prompting: false,
+            capture_deadline: None,
             prompt_id: None,
             fixed_thinking: false,
             events: Vec::new(),
+            output: Default::default(),
             emitted_text: String::new(),
             emitted_thinking: String::new(),
             provisional_usage: None,
@@ -106,6 +109,13 @@ impl<'a> TurnState<'a> {
             refused_builtin_permission: false,
             stop_outcome: None,
         }
+    }
+
+    pub(crate) fn replay_unsafe(&self) -> bool {
+        self.output.saw_content
+            || self.capture_deadline.is_some()
+            || self.provisional_usage.is_some()
+            || self.refused_builtin_permission
     }
 
     pub(crate) fn active_session_id(&self) -> Option<String> {
@@ -123,6 +133,7 @@ impl<'a> TurnState<'a> {
             .stop_outcome
             .unwrap_or((TurnStopReason::EndTurn, self.provisional_usage));
         TurnRunOutput {
+            prompt_capabilities: self.input.prompt_capabilities,
             session_id: self.session_id.unwrap_or_default(),
             stop_reason,
             text: self.emitted_text,
@@ -148,7 +159,12 @@ impl<'a> TurnState<'a> {
         id
     }
 
-    fn build_prompt_text(&mut self, is_resumed: bool) -> String {
+    fn build_prompt(
+        &mut self,
+        is_resumed: bool,
+        id: &JsonRpcId,
+        sid: &str,
+    ) -> Result<Value, AcpError> {
         let prefix = is_resumed.then(|| self.idle_clarification.take()).flatten();
         let include_system = !is_resumed && !self.system_on_session;
         let msgs = if is_resumed {
@@ -158,12 +174,19 @@ impl<'a> TurnState<'a> {
         } else {
             &self.input.request.messages
         };
-        format_prompt(
-            msgs,
-            self.input.request.system_prompt.as_deref(),
-            include_system,
+        crate::prompt_blocks::Replay {
+            messages: msgs,
+            system: self
+                .input
+                .request
+                .system_prompt
+                .as_deref()
+                .filter(|_| include_system),
             prefix,
-        )
+            caps: self.input.prompt_capabilities,
+            budget: self.input.budget,
+        }
+        .frame(id, sid)
     }
 
     pub(crate) async fn kickoff(&mut self, writer: &mut TurnWriter<'_>) -> Result<(), AcpError> {
@@ -266,19 +289,18 @@ impl<'a> TurnState<'a> {
                 }
             }
         }
-        let prompt_text = self.build_prompt_text(is_resumed);
-        self.send_prompt(writer, sid, &prompt_text).await
+        self.send_prompt(writer, sid, is_resumed).await
     }
 
     async fn send_prompt(
         &mut self,
         writer: &mut TurnWriter<'_>,
         sid: &str,
-        prompt_text: &str,
+        is_resumed: bool,
     ) -> Result<(), AcpError> {
         let id = self.alloc_id();
         writer
-            .write_frame(&session_prompt_frame(&id, sid, prompt_text))
+            .write_frame(&self.build_prompt(is_resumed, &id, sid)?)
             .await?;
         self.prompting = true;
         self.prompt_id = Some(id.clone());
@@ -297,13 +319,18 @@ impl<'a> TurnState<'a> {
                 AcpFailureCode::Protocol,
                 Some("malformed frame"),
             )),
-            ClassifiedFrame::Request { id, method, .. } => {
+            ClassifiedFrame::Request { id, method, params } => {
                 if method == "session/request_permission" {
                     // UNCONDITIONAL REFUSAL/CANCELLATION: zero approvals ever.
                     writer.write_frame(&permission_cancelled_frame(&id)).await?;
                     self.permission_refusals += 1;
                     if self.prompting {
                         self.refused_builtin_permission = true;
+                        if params["sessionId"].as_str() == self.session_id.as_deref()
+                            && let Some(call) = params["toolCall"].as_object()
+                        {
+                            self.capture_call(call, writer).await?;
+                        }
                     }
                 } else {
                     writer.write_frame(&method_not_found_frame(&id)).await?;
@@ -383,6 +410,12 @@ impl<'a> TurnState<'a> {
         if !self.prompting {
             return Ok(());
         }
+        if matches!(
+            update.get("sessionUpdate").and_then(Value::as_str),
+            Some("tool_call" | "tool_call_update")
+        ) {
+            self.capture_call(update, writer).await?;
+        }
         if let Some(usage) = map_acp_usage_update(update, self.provisional_usage.as_ref()) {
             self.provisional_usage = Some(usage.clone());
             let ev = TurnEvent::Usage(usage);
@@ -390,11 +423,81 @@ impl<'a> TurnState<'a> {
             self.events.push(ev);
             return Ok(());
         }
+        if self.capture_deadline.is_some() && self.pending.is_none() {
+            return Ok(());
+        }
         if self.suppress_false_restart && is_false_server_restart_notice(update) {
             self.suppressed_notice = true;
             return Ok(());
         }
         for ev in acp_update_to_events(update) {
+            let ready = self.output.push(ev);
+            self.publish(ready, on_event);
+        }
+        Ok(())
+    }
+
+    async fn capture_call(
+        &mut self,
+        call: &serde_json::Map<String, Value>,
+        writer: &mut TurnWriter<'_>,
+    ) -> Result<(), AcpError> {
+        if let Some(batch) = &mut self.input.capture
+            && batch.collect(
+                call,
+                self.capture_deadline.is_some() && self.pending.is_some(),
+            )
+        {
+            let sid = self
+                .session_id
+                .as_deref()
+                .ok_or_else(|| AcpError::failure(AcpFailureCode::Protocol, None))?;
+            writer.cancel_capture(sid).await?;
+            self.capture_deadline = Some(tokio::time::Instant::now() + self.input.cancel_grace);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn settle_capture(&mut self) {
+        self.stop_outcome = Some((TurnStopReason::ToolUse, self.provisional_usage.clone()));
+    }
+
+    pub(crate) fn finish_capture(
+        &mut self,
+        on_event: &mut impl FnMut(&TurnEvent),
+    ) -> Result<(), AcpError> {
+        if let Some(batch) = self.input.capture.take()
+            && matches!(self.stop_outcome, Some((TurnStopReason::ToolUse, _)))
+        {
+            self.publish(batch.finish()?, on_event);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn flush_failed_turn(&mut self, on_event: &mut impl FnMut(&TurnEvent)) {
+        self.flush_output(on_event);
+        if let Some(usage) = self.provisional_usage.as_ref()
+            && !self
+                .events
+                .iter()
+                .any(|ev| matches!(ev, TurnEvent::Usage(previous) if previous == usage))
+        {
+            on_event(&TurnEvent::Usage(usage.clone()));
+        }
+    }
+
+    pub(crate) fn heartbeat(&mut self, on_event: &mut impl FnMut(&TurnEvent)) {
+        on_event(&TurnEvent::Heartbeat);
+        self.events.push(TurnEvent::Heartbeat);
+    }
+
+    pub(crate) fn flush_output(&mut self, on_event: &mut impl FnMut(&TurnEvent)) {
+        let ready = self.output.finish();
+        self.publish(ready, on_event);
+    }
+
+    fn publish(&mut self, ready: Vec<TurnEvent>, on_event: &mut impl FnMut(&TurnEvent)) {
+        for ev in ready {
             match &ev {
                 TurnEvent::TextDelta(t) => self.emitted_text.push_str(t),
                 TurnEvent::ThinkingDelta(t) => self.emitted_thinking.push_str(t),
@@ -403,7 +506,6 @@ impl<'a> TurnState<'a> {
             on_event(&ev);
             self.events.push(ev);
         }
-        Ok(())
     }
 
     async fn handle_response(
@@ -428,6 +530,9 @@ impl<'a> TurnState<'a> {
         if let Some(err) = error {
             if err.code == Some(ACP_AUTH_REQUIRED) || err.sign_in_required {
                 return Err(AcpError::failure(AcpFailureCode::LoginRequired, None));
+            }
+            if let Some(code) = err.recovery {
+                return Err(AcpError::failure(code, None));
             }
             if kind == PendingKind::SessionResume {
                 self.clear_resume_state();

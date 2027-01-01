@@ -519,6 +519,17 @@ describe("Command Code provider", () => {
     ]);
   });
 
+  test("labels audio parts as audio instead of image or video in user and tool messages", async () => {
+    const { body } = await builtRequest({ ...parsed(), context: { ...parsed().context, messages: [
+      { role: "user", content: [{ type: "audio", data: "AAAA", format: "mp3", text: "[audio: mp3]" }, { type: "audio", data: "BBBB", format: "wav", text: "" }], timestamp: 1 },
+      { role: "assistant", content: [{ type: "toolCall", id: "call_a", name: "listen", arguments: {} }], timestamp: 2 },
+      { role: "toolResult", toolCallId: "call_a", toolName: "listen", content: [{ type: "audio", data: "AAAA", format: "wav", text: "[audio: wav]" }, { type: "audio", data: "BBBB", format: "mp3", text: "" }], isError: false, timestamp: 3 },
+    ] } });
+    const wire = JSON.parse(body).params.messages;
+    expect(wire[0]).toEqual({ role: "user", content: [{ type: "text", text: "[audio: mp3]" }, { type: "text", text: "[audio]" }] });
+    expect(wire[2].content[0].output.value).toBe("[audio: wav][audio]");
+  });
+
   test("synthesizes an error result for every assistant tool call that never received a result", async () => {
     const built = await builtRequest({
       ...parsed(),
@@ -1164,7 +1175,6 @@ describe("Command Code provider", () => {
     for await (const event of createCommandCodeAdapter(provider).parseStream(response, createTestTranslatorBudget())) events.push(event);
     expect(events).toEqual([
       { type: "error", message: "upstream boom", status: 502 },
-      { type: "done", usage: undefined, stopReason: undefined },
     ]);
   });
 
@@ -1177,7 +1187,6 @@ describe("Command Code provider", () => {
     for await (const event of createCommandCodeAdapter(provider).parseStream(response, createTestTranslatorBudget())) events.push(event);
     expect(events).toEqual([
       { type: "error", message: "Provider stream error: Tool result is missing for tool call call_01_x.", status: 502, errorType: "upstream_error", code: "missing_tool_result" },
-      { type: "done", usage: undefined, stopReason: undefined },
     ]);
   });
 
@@ -1190,17 +1199,6 @@ describe("Command Code provider", () => {
     for await (const event of createCommandCodeAdapter(provider).parseStream(response, createTestTranslatorBudget())) events.push(event);
     expect(events).toEqual([
       { type: "error", message: "Provider stream error: tool_result is missing for call_02_y.", status: 502, errorType: "upstream_error", code: "missing_tool_result" },
-      { type: "done", usage: undefined, stopReason: undefined },
-    ]);
-  });
-
-  test("emits a fallback done when the stream ends without a finish event", async () => {
-    const response = new Response(JSON.stringify({ type: "text-delta", text: "partial" }));
-    const events = [];
-    for await (const event of createCommandCodeAdapter(provider).parseStream(response, createTestTranslatorBudget())) events.push(event);
-    expect(events).toEqual([
-      { type: "text_delta", text: "partial" },
-      { type: "done", usage: undefined, stopReason: undefined },
     ]);
   });
 
@@ -1208,6 +1206,7 @@ describe("Command Code provider", () => {
     const response = new Response([
       "data: " + JSON.stringify({ type: "text-delta", text: "a" }),
       "data: " + JSON.stringify({ type: "text-delta", text: "b" }),
+      "data: " + JSON.stringify({ type: "finish", finishReason: "stop" }),
       "data: [DONE]",
     ].join("\n"));
     const events = [];
@@ -1215,7 +1214,7 @@ describe("Command Code provider", () => {
     expect(events).toEqual([
       { type: "text_delta", text: "a" },
       { type: "text_delta", text: "b" },
-      { type: "done", usage: undefined, stopReason: undefined },
+      { type: "done", usage: undefined, stopReason: "stop" },
     ]);
   });
 

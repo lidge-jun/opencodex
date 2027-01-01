@@ -1,4 +1,4 @@
-import type { TFn } from "../i18n/shared";
+import type { TFn } from "../i18n/translation-context";
 
 interface TokenUsageBreakdown {
   inputTokens: number;

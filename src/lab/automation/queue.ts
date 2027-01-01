@@ -49,15 +49,15 @@ export function countRunsByState(state: LabAutomationStateV1, runState: LabAutom
   return state.runs.filter((row) => row.state === runState).length;
 }
 
-export function countRunningLive(state: LabAutomationStateV1): number {
+function countRunningLive(state: LabAutomationStateV1): number {
   return state.runs.filter((row) => row.state === "running" && row.evidenceLayer === "live_route_compatibility").length;
 }
 
-export function countRunningForRoute(state: LabAutomationStateV1, subjectId: string): number {
+function countRunningForRoute(state: LabAutomationStateV1, subjectId: string): number {
   return state.runs.filter((row) => row.state === "running" && row.subjectId === subjectId).length;
 }
 
-export function findRunById(state: LabAutomationStateV1, runId: string): LabAutomationRunRecordV1 | undefined {
+function findRunById(state: LabAutomationStateV1, runId: string): LabAutomationRunRecordV1 | undefined {
   return state.runs.find((row) => row.runId === runId);
 }
 

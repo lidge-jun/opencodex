@@ -41,7 +41,7 @@ export function parseUpdateRestartMarker(raw: string): UpdateRestartChildMarker 
   return value;
 }
 
-export interface UpdateRestartChildIo {
+interface UpdateRestartChildIo {
   env?: NodeJS.ProcessEnv;
   now?: () => number;
   version?: () => string;

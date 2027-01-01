@@ -2,17 +2,18 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { localAdmissionToken, localInferenceDestination } from "../lib/local-destinations";
+import { directIfLoopback } from "../lib/loopback-request";
 import { assertNotRealClaudeConfigUnderTest } from "../lib/test-home-guard";
 import type { OcxConfig } from "../types";
 import { clientWriteRefusal } from "../features/kill-switches";
 
-export interface GatewayModelRow {
+interface GatewayModelRow {
   id: string;
   display_name?: string;
   description?: string;
 }
 
-export interface GatewayModelCacheRefreshOptions {
+interface GatewayModelCacheRefreshOptions {
   timeoutMs?: number;
   configDir?: string;
   /**
@@ -25,7 +26,7 @@ export interface GatewayModelCacheRefreshOptions {
   fetchImpl?: typeof fetch;
 }
 
-export interface GatewayModelTarget {
+interface GatewayModelTarget {
   baseUrl: string;
   admissionToken: string;
 }
@@ -77,7 +78,7 @@ export function writeGatewayModelCache(baseUrl: string, models: readonly Gateway
   }
 }
 
-export interface GatewayModelSnapshot { baseUrl: string; models: GatewayModelRow[] }
+interface GatewayModelSnapshot { baseUrl: string; models: GatewayModelRow[] }
 
 /** Acquire fresh exposure independently of whether the local cache is writable. */
 export async function fetchGatewayModels(
@@ -105,7 +106,7 @@ export async function fetchGatewayModels(
     // ?ids=cli pins the readable claude-ocx id family deterministically (audit 051
     // #5): the cache prewrite must not depend on UA sniffing.
     const res = await (options.fetchImpl ?? fetch)(`${baseUrl}/v1/models?limit=1000&ids=cli`, {
-      headers,
+      headers, ...(typeof portOrTarget === "number" ? { proxy: false } : directIfLoopback(baseUrl)),
       signal: AbortSignal.timeout(options.timeoutMs ?? 3_000),
     });
     if (!res.ok) return null;

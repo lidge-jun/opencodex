@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { blackPngDataUrl } from "../helpers/claude-cli-test-png";
 import { spawn, type ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { PassThrough, Writable } from "node:stream";
@@ -507,6 +508,10 @@ test("image requests retain Responses history and Chat tool results through CLI 
   const replay = (response: any) => JSON.parse(response.output
     ? response.output.flatMap((item: any) => item.content ?? []).filter((part: any) => part.type === "output_text").map((part: any) => part.text).join("")
     : response.choices[0].message.content);
+  const pngA = blackPngDataUrl(1, 1).slice("data:image/png;base64,".length);
+  const pngB = blackPngDataUrl(2, 1).slice("data:image/png;base64,".length);
+  const pngC = blackPngDataUrl(1, 2).slice("data:image/png;base64,".length);
+  const pngD = blackPngDataUrl(2, 2).slice("data:image/png;base64,".length);
   const image = (data: string) => ({ type: "input_image", image_url: `data:image/png;base64,${data}` });
   const native = (data: string) => ({ type: "image", source: { type: "base64", media_type: "image/png", data } });
   try {
@@ -522,35 +527,35 @@ test("image requests retain Responses history and Chat tool results through CLI 
     expect(longReplay[0].text).toStartWith("USER:\nEARLY_RECORD_0:");
     expect(longReplay.at(-1).text).toBe("USER:\nCurrent request after the long history");
     const first = await post("responses", { model, stream: false, store: true, input: [
-      { role: "user", content: [{ type: "input_text", text: "First" }, image("QUFB"), { type: "input_text", text: "Second" }, image("QkJC")] },
+      { role: "user", content: [{ type: "input_text", text: "First" }, image(pngA), { type: "input_text", text: "Second" }, image(pngB)] },
     ] });
     const initial = replay(first);
-    expect(initial).toEqual([{ type: "text", text: "USER:\nFirst" }, native("QUFB"), { type: "text", text: "Second" }, native("QkJC")]);
+    expect(initial).toEqual([{ type: "text", text: "USER:\nFirst" }, native(pngA), { type: "text", text: "Second" }, native(pngB)]);
     const second = await post("responses", { model, stream: false, previous_response_id: first.id, input: [
-      { role: "user", content: [{ type: "input_text", text: "Next" }, image("Q0ND")] },
+      { role: "user", content: [{ type: "input_text", text: "Next" }, image(pngC)] },
     ] });
     const continued = replay(second);
     expect(continued.slice(0, initial.length)).toEqual(initial);
-    expect(continued.filter((part: any) => part.type === "image")).toEqual([native("QUFB"), native("QkJC"), native("Q0ND")]);
+    expect(continued.filter((part: any) => part.type === "image")).toEqual([native(pngA), native(pngB), native(pngC)]);
     const tools = [{ type: "function", name: "screenshot", description: "Return a screenshot", parameters: { type: "object", properties: {} } }];
     const call = { type: "function_call", name: "screenshot", call_id: "shot_1", arguments: "{}" };
     const tool = await post("responses", { model, stream: false, tools, input: [
       { role: "user", content: "Inspect" }, call,
-      { type: "function_call_output", call_id: "shot_1", output: [{ type: "input_text", text: "Before" }, image("RERERQ=="), { type: "input_text", text: "After" }] },
+      { type: "function_call_output", call_id: "shot_1", output: [{ type: "input_text", text: "Before" }, image(pngD), { type: "input_text", text: "After" }] },
     ] });
     const toolReplay = replay(tool);
-    expect(toolReplay.slice(-3)).toEqual([{ type: "text", text: "TOOL RESULT (call_id: shot_1):\nBefore" }, native("RERERQ=="), { type: "text", text: "After" }]);
+    expect(toolReplay.slice(-3)).toEqual([{ type: "text", text: "TOOL RESULT (call_id: shot_1):\nBefore" }, native(pngD), { type: "text", text: "After" }]);
     const chat = await post("chat/completions", { model, stream: false,
       tools: [{ type: "function", function: { name: "screenshot", description: "Return a screenshot", parameters: { type: "object", properties: {} } } }],
       messages: [
-        { role: "user", content: [{ type: "text", text: "Inspect" }, { type: "image_url", image_url: { url: "data:image/png;base64,QUFB" } }] },
+        { role: "user", content: [{ type: "text", text: "Inspect" }, { type: "image_url", image_url: { url: `data:image/png;base64,${pngA}` } }] },
         { role: "assistant", content: null, tool_calls: [{ id: "shot_1", type: "function", function: { name: "screenshot", arguments: "{}" } }] },
         { role: "tool", tool_call_id: "shot_1", content: [{ type: "image_url", image_url: { url: "https://example.test/shot.png" } }] },
         { role: "user", content: "Continue" },
       ],
     });
     const chatReplay = replay(chat);
-    expect(chatReplay.filter((part: any) => part.type === "image")).toEqual([native("QUFB"), { type: "image", source: { type: "url", url: "https://example.test/shot.png" } }]);
+    expect(chatReplay.filter((part: any) => part.type === "image")).toEqual([native(pngA), { type: "image", source: { type: "url", url: "https://example.test/shot.png" } }]);
     expect(chatReplay.find((part: any) => part.type === "text" && part.text.startsWith("TOOL RESULT"))?.text).toContain("call_id: shot_1");
     expect(chatReplay.at(-1)).toEqual({ type: "text", text: "USER:\nContinue" });
   } finally {

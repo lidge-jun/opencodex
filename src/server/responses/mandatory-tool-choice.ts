@@ -31,6 +31,8 @@ export function requestUserAgent(req: Request, options: Pick<HandleResponsesOpti
  */
 export function assertMandatoryToolChoice(input: MandatoryToolChoiceInput): void {
   const { parsed, provider, modelId, options } = input;
+  // A compaction summary never runs tools, even if the ordinary request required a call.
+  if (parsed._compactionRequest === true) return;
   // The selection reads the top-level catalog; a client tool may have replaced that advisor since.
   // An ambiguous selection has its own refusal later in preparation.
   const replacedByClientTool = options.anthropicHostedAdvisorSelection === "selected"
@@ -42,8 +44,7 @@ export function assertMandatoryToolChoice(input: MandatoryToolChoiceInput): void
     }
     return;
   }
-  // A compaction summary never runs tools: the adapter sends "none" whatever the caller chose.
-  if (parsed._compactionRequest === true || !claudeRejectsForcedChoice(parsed._rawBody, provider.adapter, modelId, options.messagesForcesClientTool)) return;
+  if (!claudeRejectsForcedChoice(parsed._rawBody, provider.adapter, modelId, options.messagesForcesClientTool)) return;
   const handling = forcedToolChoiceHandling(input.config, requestUserAgent(input.req, options));
   if (handling.action === "refuse") throw new MandatoryToolChoiceUnavailableError(modelId);
   addProtocolReason(input.logCtx, handling.reason);

@@ -155,6 +155,14 @@ starts (`native/ocx-e2e/cases/pool/proxy.ts`), so its cases also run without the
 `OCX_REQUIRE_NETNS=1`, a failed namespace probe fails the suite. Otherwise the cases skip when
 isolation is unavailable, including on CI runners that restrict unprivileged namespaces.
 
+An owned tool turn with a verified login and HTTP MCP support uses the [parked bridge](acp-parked-tools.md).
+The bridge returns tool results to the waiting prompt on the same account. Disabling `parked-mcp` or using
+an agent without HTTP MCP selects the capture bridge. Both leave `search_web` enabled.
+The adapter can retry a transient startup failure once after 1.5 seconds, before any physical send, with a
+current login, a live request and available send budget. A repeated startup drop returns HTTP 503 with
+`Retry-After: 3`. A settled Chat route admits inline user audio. The adapter forwards it only when the
+agent advertises audio in its prompt capabilities and otherwise returns HTTP 400 before dispatch.
+
 The capture bridge cancels the open prompt before handing off tools. For a retained tool turn,
 `src/adapters/agy-acp/tool-wait.ts` checks the full batch before claim and collapses identical duplicates
 by call ID. Without a retained turn the supplied results pass through unchanged. A partial or conflicting
@@ -169,7 +177,7 @@ Expiry releases the live process while keeping the session for a cold resume.
 On Linux, `src/adapters/agy-acp/descendants.ts` also checks descendants during group teardown of a model turn.
 It binds helpers outside the original group by pidfd while it can verify the entire chain to the proxy.
 Unconfirmed cleanup of an observed helper retains the workspace. This cannot discover an orphan already
-reparented before observation. The real-process test `tests/e2e-style/parity-pool-d12.test.ts` checks the
+reparented before observation. The real-process test tests/e2e-style/parity-pool-d12.test.ts checks the
 supervisor's independent subreaper report, including any cleanup the supervisor had to perform.
 
 `GET /api/antigravity-acp/accounts` adds `strategy`, the accounts in `current` use and each account's `cooldownUntil`.
@@ -232,9 +240,9 @@ A nickname is optional when an account is added. `nextProfileName` in `src/adapt
 `account-N` from 2, and the route holds a generated name for ten minutes so two open sign-ins cannot claim the same one. A card
 shows `accountLabel` (the email reported by `agy login --status`, following `privacy.maskEmails`) first with its optional `planLabel` badge, falling back to the nickname when unavailable; OpenCodex never reads the CLI's token files.
 
-Tests: `gui/tests/agy-accounts-panel.test.tsx`, `gui/tests/acp-account-relogin.test.tsx`, `tests/adapters/agy-acp-relogin.test.ts`,
-`tests/server/agy-account-relogin-route.test.ts`, `tests/providers/provider-account-pool-selector.test.ts` with `tests/fixtures/acp-parity/account-pool-cases.json`,
-`tests/adapters/agy-acp-account-pool.test.ts`, `tests/adapters/agy-acp-usage.test.ts` with `tests/fixtures/acp-parity/agy-usage-cases.json`,
-`tests/providers/provider-agy-acp-quota.test.ts`, `tests/adapters/agy-acp-policy.test.ts`, `tests/config/agy-acp-config.test.ts`,
-`tests/routing/agy-acp-routing-policy.test.ts`, `tests/server/agy-account-quota-route.test.ts`,
-`tests/server/server-agy-acp.test.ts` and `tests/server/server-agy-acp-delegation.test.ts`.
+Tests: gui/tests/agy-accounts-panel.test.tsx, gui/tests/acp-account-relogin.test.tsx, tests/adapters/agy-acp-relogin.test.ts,
+tests/server/agy-account-relogin-route.test.ts, tests/providers/provider-account-pool-selector.test.ts with `tests/fixtures/acp-parity/account-pool-cases.json`,
+tests/adapters/agy-acp-account-pool.test.ts, tests/adapters/agy-acp-usage.test.ts with `tests/fixtures/acp-parity/agy-usage-cases.json`,
+tests/providers/provider-agy-acp-quota.test.ts, tests/adapters/agy-acp-policy.test.ts, tests/config/agy-acp-config.test.ts,
+tests/routing/agy-acp-routing-policy.test.ts, tests/server/agy-account-quota-route.test.ts,
+tests/server/server-agy-acp.test.ts and tests/server/server-agy-acp-delegation.test.ts.

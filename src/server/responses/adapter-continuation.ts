@@ -22,7 +22,9 @@ import {
 } from "../request-log";
 import { noteAttemptRecoveryWithheld } from "../request-log";
 import { withProviderRequestSlot } from "../../providers/request-pacing";
-import { providerFetch, fetchWithHeaderTimeout, safeHostLabel } from "./fetch-helpers";
+import { providerFetch } from "./provider-fetch";
+import { fetchWithHeaderTimeout } from "./header-timeout";
+import { safeHostLabel } from "./upstream-host";
 import { isLocalUpstream } from "../../lib/local-upstream";
 import {
   transientRetryPolicyFor,
@@ -44,10 +46,7 @@ import { HostedAdvisorSpendRefusal } from "./policy-request-scope";
 import { redactSecretString } from "../../lib/redact";
 import { resolveWireProtocolOverride } from "../adapter-resolve";
 import { bindRouteReasoningReplayScope } from "./core-replay";
-import {
-  anthropicRoutingFor,
-  formatAnthropicProviderForLog,
-} from "../../oauth/anthropic-routing";
+import { anthropicRoutingFor, formatAnthropicProviderForLog } from "../../oauth/anthropic-routing";
 import {
   hasEligibleGenericOAuthFailoverTarget,
   isGenericOAuthFailoverEnabled,
@@ -183,10 +182,7 @@ export function createAdapterContinuations(
     };
   };
 
-  // One bounded internal continuation re-ask for clean end_turn turns that announced an edit
-  // without emitting a tool call. Anthropic gets this by default; openai-chat providers opt in
-  // per-provider via `terminalContinuationGuard` (the heuristic was tuned on Anthropic turns,
-  // so it stays off for the shared openai-chat adapter unless a provider enables it).
+  // Anthropic browser markers still need the guard when announcement re-asks are disabled.
   const terminalGuardEnabled = (transportState.activeAdapter.name === "anthropic"
       || (transportState.activeAdapter.name === "openai-chat" && route.provider.terminalContinuationGuard === true))
     && !options.comboAttempt && !routedCompaction;
@@ -938,7 +934,7 @@ export function createAdapterContinuations(
           inboundWire,
           bufferedBudget: parsed.stream ? undefined : translatorBudget,
           adapterName: transportState.activeAdapter.name,
-          maxAutoContinuations: 1,
+          reaskAnnouncements: route.provider.terminalContinuationGuard,
           continuation: next => fetchTerminalGuardContinuation(next, undefined, !parsed.stream),
           continuationSends,
           onHiddenUsage,

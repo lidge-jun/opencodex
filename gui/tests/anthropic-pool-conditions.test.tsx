@@ -14,7 +14,7 @@ import { act } from "react";
 import type { Root } from "react-dom/client";
 import AnthropicAccountPoolSettings from "../src/components/provider-workspace/AnthropicAccountPoolSettings";
 import { LanguageProvider } from "../src/i18n/provider";
-import { DICTS, LOCALES } from "../src/i18n/shared";
+import { DICTS, LOCALES } from "../src/i18n/translation-context";
 
 let dom: DomHarness;
 let testWindow: Window;

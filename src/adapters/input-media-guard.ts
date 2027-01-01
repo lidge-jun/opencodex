@@ -1,7 +1,9 @@
 import type { ProviderAdapter } from "./base";
+import { resolveAntigravityEffortWireModel } from "../providers/antigravity-models";
 import { untranslatedInputMediaMessage, untranslatedResponsesInputMedia } from "../responses/input-media";
 import { unrepresentableDeclaration } from "./declaration-carrier";
 import { unrepresentableVideo } from "./video-input-carrier";
+import { markOwnedFailure } from "../lib/client-error-body";
 import type { AdapterWire } from "./registry";
 import type { OcxParsedRequest, OcxProviderConfig } from "../types";
 
@@ -9,6 +11,36 @@ import type { OcxParsedRequest, OcxProviderConfig } from "../types";
 /** A builder-path video refusal. */
 export class UnsupportedInputModalityError extends Error {
   override readonly name = "UnsupportedInputModalityError";
+}
+
+/**
+ * Gemini takes WAV and MP3 as inline_data. Claude on Antigravity gets an Anthropic message, which
+ * has no audio block; its wire id decides, because a discovered picker id can leave `claude-` out.
+ */
+function googleCarriesUserAudio(provider: OcxProviderConfig | undefined, modelId: string): boolean {
+  return provider?.googleMode !== "cloud-code-assist"
+    || !/^claude-/i.test(resolveAntigravityEffortWireModel(modelId, undefined, provider.baseUrl).wireModelId);
+}
+
+/**
+ * Wires whose adapter sends user audio to the provider. Add a wire only together with its carrier:
+ * both the Chat ingress and the adapter boundary admit audio from this list, and a wire listed
+ * without one would drop the clip in silence.
+ */
+const USER_AUDIO_WIRES = ["openai-chat", "codex-app-server", "google", "agy-acp"] as const satisfies readonly AdapterWire[];
+type UserAudioWire = typeof USER_AUDIO_WIRES[number];
+
+function userAudioWire(wire: string, provider: OcxProviderConfig | undefined, modelId: string): UserAudioWire | undefined {
+  const carrier = USER_AUDIO_WIRES.find(candidate => candidate === wire);
+  return carrier === "google" && !googleCarriesUserAudio(provider, modelId) ? undefined : carrier;
+}
+
+/** The adapter of a settled route with a native input for user audio on a translated Chat turn. */
+export function chatUserAudioAdapter(
+  route: { provider: OcxProviderConfig; modelId: string } | null,
+  mayChangeTarget: boolean,
+): UserAudioWire | undefined {
+  return route && !mayChangeTarget ? userAudioWire(route.provider.adapter, route.provider, route.modelId) : undefined;
 }
 
 /** Why this wire cannot hold the request's input, or `undefined` when it can hold all of it. */
@@ -19,7 +51,7 @@ export function inputMediaRefusal(
 ): { message: string; video: boolean } | undefined {
   // Chat Completions has a native input_audio user-content part.
   const kind = untranslatedResponsesInputMedia(parsed._rawBody, {
-    allowUserAudio: wire === "openai-chat" || wire === "codex-app-server",
+    allowUserAudio: userAudioWire(wire, provider, parsed.modelId) !== undefined,
     allowToolOutputAudio: wire === "openai-chat",
     describeToolOutputAudio: wire === "anthropic",
   });
@@ -45,14 +77,14 @@ export function withInputMediaGuard<T extends ProviderAdapter>(adapter: T, wire:
     adapter.runTurn = async (parsed, incoming, emit) => {
       const refused = refusal(parsed);
       if (refused) {
-        emit({
+        emit(markOwnedFailure({
           type: "error",
           status: 400,
           errorType: "invalid_request_error",
           code: "unsupported_input_modality",
           retryable: false,
           message: refused.message,
-        });
+        }));
         return;
       }
       await runTurn(parsed, incoming, emit);

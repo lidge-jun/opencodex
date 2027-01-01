@@ -1,10 +1,11 @@
 import { getConfigDir } from "../../config/paths";
 import { didRunDrainStartHooks, didRunOptionalShutdownHooks, registerAsyncOptionalShutdownHook } from "../../lib/optional-shutdown-hooks";
 import type { AdapterEvent, OcxUsage } from "../../types";
+import { clearHeaderlessStepHandles } from "./conversation";
 import { buildStepCliArgs } from "./profiles";
 
 /** How long a conversation's process survives without traffic. */
-export const STEP_CLI_IDLE_TIMEOUT_MS = 10 * 60_000;
+const STEP_CLI_IDLE_TIMEOUT_MS = 10 * 60_000;
 import {
   resolveStepCliBinaryPath,
   stepCliProcessEnvironment,
@@ -22,27 +23,60 @@ import {
 /** Process- and turn-lifetime state that outlives a request. */
 
 /** Per-request turn state, keyed by the process that owns it. */
-export interface StepTurnRuntime {
+interface StepTurnRuntime {
   ref: StepConversationRef;
   pool: StepConversationHost;
   emit: (event: AdapterEvent) => void;
   settle: () => void;
   emittedNames: Map<string, string>;
   catalogKey: string;
+  requireToolCall?: boolean;
+  batch?: { ids: Set<string>; timer: ReturnType<typeof setTimeout> };
   queryId?: string;
 }
 
-export const turnRuntimes = new WeakMap<StepConversationSession, StepTurnRuntime>();
+interface StepLateToolCall {
+  callId: string;
+  name: string;
+  input: Record<string, unknown>;
+}
 
-export const lastAssistantUsage = new WeakMap<StepConversationSession, OcxUsage>();
+interface StepActiveQueryContext {
+  queryId: string;
+  ref: StepConversationRef;
+  pool: StepConversationHost;
+  catalogKey: string;
+  emittedNames: Map<string, string>;
+  seenCallIds: Set<string>;
+  lateCalls: StepLateToolCall[];
+}
+
+const turnRuntimes = new WeakMap<StepConversationSession, StepTurnRuntime>();
+
+const lastAssistantUsage = new WeakMap<StepConversationSession, OcxUsage>();
 
 /** Query currently owned by each session, so an abandoned turn can interrupt exactly that one. */
-export const lastQueryId = new WeakMap<StepConversationSession, string>();
+const lastQueryId = new WeakMap<StepConversationSession, string>();
+const activeQueryContexts = new WeakMap<StepConversationSession, StepActiveQueryContext>();
 
 /** Attach a turn to the session that owns it, replacing any turn left behind. */
 export function beginTurn(session: StepConversationSession, turn: StepTurnRuntime): void {
   lastAssistantUsage.delete(session);
   turnRuntimes.set(session, turn);
+  if (turn.queryId) {
+    const existing = activeQueryContexts.get(session);
+    if (!existing || existing.queryId !== turn.queryId) {
+      activeQueryContexts.set(session, {
+        queryId: turn.queryId,
+        ref: turn.ref,
+        pool: turn.pool,
+        catalogKey: turn.catalogKey,
+        emittedNames: turn.emittedNames,
+        seenCallIds: new Set(),
+        lateCalls: [],
+      });
+    }
+  }
 }
 
 /** The turn currently owning this session, if any. */
@@ -52,6 +86,7 @@ export function currentTurn(session: StepConversationSession): StepTurnRuntime |
 
 /** Detach a session's turn. Returns true when one was actually attached. */
 export function endTurn(session: StepConversationSession): boolean {
+  clearTimeout(turnRuntimes.get(session)?.batch?.timer);
   return turnRuntimes.delete(session);
 }
 
@@ -69,7 +104,18 @@ export function assistantUsage(session: StepConversationSession): OcxUsage | und
 export function rememberQuery(session: StepConversationSession, queryId: string): void {
   lastQueryId.set(session, queryId);
   const turn = currentTurn(session);
-  if (turn) turn.queryId = queryId;
+  if (turn) {
+    turn.queryId = queryId;
+    activeQueryContexts.set(session, {
+      queryId,
+      ref: turn.ref,
+      pool: turn.pool,
+      catalogKey: turn.catalogKey,
+      emittedNames: turn.emittedNames,
+      seenCallIds: new Set(),
+      lateCalls: [],
+    });
+  }
 }
 
 /** The query this session is running, if any. */
@@ -77,17 +123,26 @@ export function currentQuery(session: StepConversationSession): string | undefin
   return lastQueryId.get(session);
 }
 
+/** Active query catalog and late parallel calls for a session whose turn closed after tool capture. */
+export function activeQueryContext(session: StepConversationSession): StepActiveQueryContext | undefined {
+  const queryId = lastQueryId.get(session);
+  const ctx = activeQueryContexts.get(session);
+  return queryId && ctx?.queryId === queryId ? ctx : undefined;
+}
+
 /** Forget the session's query, e.g. once its input stream has been closed. */
 export function forgetQuery(session: StepConversationSession): void {
   lastQueryId.delete(session);
+  activeQueryContexts.delete(session);
 }
 
 /** One pool per OpenCodex home, so two homes in one process never share a StepCode session. */
-export const pools = new Map<string, StepSessionPool>();
+const pools = new Map<string, StepSessionPool>();
 
 const STEP_CLI_SHUTDOWN_KEY = "step-cli-sessions";
 /** Close every owned process during proxy shutdown or an explicit registry clear. */
 export async function clearStepCliSessions(deadlineMs?: number): Promise<void> {
+  clearHeaderlessStepHandles();
   const closed = await Promise.allSettled([...pools].map(async ([home, pool]) => {
     await pool.closeAll(deadlineMs);
     if (pools.get(home) === pool) pools.delete(home);

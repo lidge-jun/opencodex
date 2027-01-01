@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useState } from "react";
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 import ClientMark from "../ClientMark";
 import { CLIENT_LABEL_KEYS, CLIENT_MARKS, type ClientConfigEnvelope, type ExportClientId } from "./client-config-clients";
 
@@ -63,7 +63,7 @@ export default function ClientConfigRow({
   const mark = CLIENT_MARKS[client];
   const referenceOnly = client === "github-copilot-app";
   const warningId = useId();
-  const showWarning = referenceOnly && data !== null;
+  const showWarning = (referenceOnly || client === "dsh-tui") && data !== null;
   // The server renders the client's own format; re-serializing as JSON here
   // would hand a TOML or YAML client bytes its parser cannot read.
   const json = data?.text ?? "";
@@ -95,7 +95,7 @@ export default function ClientConfigRow({
                 ? t("api.clientConfig.modelCount", { count: data.modelCount })
                 : t("api.clientConfig.rowMeta", { destination: data.destination, count: data.modelCount })}
         </span>
-        {showWarning && <span id={warningId} className="muted text-label">{t("api.clientConfig.copilotReferenceWarning")}</span>}
+        {showWarning && <span id={warningId} className="muted text-label">{t(referenceOnly ? "api.clientConfig.copilotReferenceWarning" : "api.clientConfig.dshTuiWarning")}</span>}
       </span>
 
       <span className="awi-clientconfig-row-actions">

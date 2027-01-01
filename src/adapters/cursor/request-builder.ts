@@ -1,10 +1,13 @@
 import { createHash } from "node:crypto";
 import { isQualifiedToolChoiceName, type OcxMessage, type OcxParsedRequest } from "../../types";
 import { normalizeCursorIdentityScope } from "./bounded-map";
-import { cursorGrokFastSelection, resolveCursorSelection } from "./catalog";
+import { isNewReasoningLevel } from "../../reasoning-effort";
+import type { AdapterReasoningLog } from "../base";
+import { cursorGrokFastSelection, parseCursorVariantId, resolveCursorSelection } from "./catalog";
 import {
   getCursorCheckpoint,
   getCursorCheckpointForPrefix,
+  getCursorCheckpointForPrincipal,
   type CursorCheckpointInvalidationReason,
   type CursorCheckpointSnapshot,
 } from "./checkpoint-store";
@@ -12,6 +15,7 @@ import { isCursorClientToolTraceArmed, snapshotCursorClientToolIngress } from ".
 import { cursorCheckpointModelAffinityId, cursorWireModelSelection, type CursorRoutingLevel } from "./discovery";
 import { extractCursorImageUrls } from "./images";
 import { contentPartsToText, formatCursorToolResultText } from "./protobuf-tool-replay";
+import { cursorPrincipalCheckpointCandidates } from "./principal-checkpoint";
 import { lookupCursorThreadConversation, resolveCursorConversationRewrite } from "./thread-continuity";
 import {
   CURSOR_TOOL_BYTES_LIMIT,
@@ -29,7 +33,7 @@ import type { CursorRequestMessage, CursorRequestedModelParameter, CursorRunRequ
 export { CURSOR_TOOL_BYTES_LIMIT, CURSOR_TOOL_COUNT_LIMIT, applyCursorToolBudget };
 
 /** True when this turn should take Cursor's fast variant. */
-export function cursorFastRequested(parsed: OcxParsedRequest): boolean {
+function cursorFastRequested(parsed: OcxParsedRequest): boolean {
   return parsed.options.tierDecision?.kind === "set";
 }
 
@@ -39,6 +43,14 @@ export function cursorRequestEmitsFastVariant(parsed: OcxParsedRequest): boolean
   const model = normalizeCursorModelId(parsed.modelId, parsed.options.reasoning, true);
   return model.modelId.endsWith("-fast")
     || (model.requestedModelParameters ?? []).some(p => p.id === "fast" && p.value === "true");
+}
+
+export function cursorReasoningLog(request: CursorRunRequest, requested?: string): AdapterReasoningLog | undefined {
+  if (!isNewReasoningLevel(requested)) return undefined;
+  const effort = request.requestedModelParameters?.find(param => param.id === "effort")?.value;
+  if (effort) return { effectiveEffort: effort, wireField: "effort", wireValue: effort };
+  const tier = parseCursorVariantId(request.modelId).level;
+  return tier ? { effectiveEffort: tier, wireField: "model", wireValue: request.modelId } : { effectiveEffort: "default" };
 }
 
 function normalizeCursorModelId(modelId: string, reasoning?: string, fast?: boolean, liveRosterScope?: string): {
@@ -95,12 +107,12 @@ export function cursorRequestMessagesFromRaw(
     .filter((message): message is CursorRequestMessage => !!message);
 }
 
-export function generatedCursorConversationId(): string {
+function generatedCursorConversationId(): string {
   return `cursor_${crypto.randomUUID().replace(/-/g, "")}`;
 }
 
 /** Derive an opaque provider-scoped Cursor id from the upstream client's conversation identity. */
-export function cursorConversationIdFromClientThread(threadId: string, identityScope?: string): string {
+function cursorConversationIdFromClientThread(threadId: string, identityScope?: string): string {
   const digest = createHash("sha256")
     .update("ocx:cursor:thread:")
     .update(normalizeCursorIdentityScope(identityScope))
@@ -111,8 +123,24 @@ export function cursorConversationIdFromClientThread(threadId: string, identityS
   return `cursor_${digest}`;
 }
 
+export function cursorConversationIdentityScope(parsed: OcxParsedRequest): string {
+  const base = normalizeCursorIdentityScope(parsed._cursorIdentityScope);
+  const principal = parsed._admissionPrincipalId?.trim() || parsed._reasoningReplayScope?.clientPrincipalId?.trim();
+  const owner = parsed._acpResumeOwner;
+  const acpOwner = !principal && owner && !owner.signal.aborted && owner.key ? `acp:${owner.key}` : undefined;
+  const caller = principal ?? acpOwner;
+  if (!caller) return base;
+  return createHash("sha256")
+    .update("ocx:cursor:principal-scope:")
+    .update(base)
+    .update("\0")
+    .update(caller)
+    .digest("hex")
+    .slice(0, 16);
+}
+
 /** Resolve the Cursor conversation id for this turn. */
-export function resolveCursorConversationId(
+function resolveCursorConversationId(
   parsed: OcxParsedRequest,
   _wireModelId: string,
   options: CreateCursorRequestOptions = {},
@@ -120,18 +148,19 @@ export function resolveCursorConversationId(
   if (options.forceFreshConversation === true || parsed._cursorIsolateConversation === true) {
     return generatedCursorConversationId();
   }
+  const identityScope = cursorConversationIdentityScope(parsed);
   const threadId = cursorClientThreadOwner(parsed);
   if (threadId && parsed._compactionRequest !== true) {
-    const recovered = lookupCursorThreadConversation(threadId, parsed._cursorIdentityScope);
-    if (recovered) return resolveCursorConversationRewrite(recovered, parsed._cursorIdentityScope);
+    const recovered = lookupCursorThreadConversation(threadId, identityScope);
+    if (recovered) return resolveCursorConversationRewrite(recovered, identityScope);
   }
   if (parsed._cursorConversationId) {
-    return resolveCursorConversationRewrite(parsed._cursorConversationId, parsed._cursorIdentityScope);
+    return resolveCursorConversationRewrite(parsed._cursorConversationId, identityScope);
   }
   if (threadId) {
     return resolveCursorConversationRewrite(
-      cursorConversationIdFromClientThread(`thread:${threadId}`, parsed._cursorIdentityScope),
-      parsed._cursorIdentityScope,
+      cursorConversationIdFromClientThread(`thread:${threadId}`, identityScope),
+      identityScope,
     );
   }
   return generatedCursorConversationId();
@@ -170,7 +199,7 @@ export function cursorCoveredPrefixDigest(parsed: OcxParsedRequest, coveredMessa
   return hash.digest("hex");
 }
 
-export interface CreateCursorRequestOptions {
+interface CreateCursorRequestOptions {
   /** Force a brand-new Cursor conversation id even when remembered state exists. */
   forceFreshConversation?: boolean;
   /** Credential-bound scope for live Cursor model spelling and Max-Mode evidence. */
@@ -198,6 +227,23 @@ function lookupPrefixSnapshot(
   return undefined;
 }
 
+function lookupPrincipalSnapshot(
+  parsed: OcxParsedRequest,
+  request: CursorRunRequest,
+  identityScope: string,
+): CursorCheckpointSnapshot | undefined {
+  const modelId = cursorCheckpointModelAffinityId(request.modelId);
+  for (const key of cursorPrincipalCheckpointCandidates(parsed, cursorInstructionDigest(parsed))) {
+    const snapshot = getCursorCheckpointForPrincipal(key, identityScope, modelId);
+    // A reminted conversation was abandoned on purpose, so its checkpoints stay behind with it.
+    if (snapshot) {
+      return resolveCursorConversationRewrite(snapshot.conversationId, identityScope) === snapshot.conversationId
+        ? snapshot : undefined;
+    }
+  }
+  return undefined;
+}
+
 function lineageMismatch(
   parsed: OcxParsedRequest,
   snapshot: CursorCheckpointSnapshot,
@@ -217,25 +263,26 @@ function resolveCursorCheckpoint(
   parsed: OcxParsedRequest,
   request: CursorRunRequest,
   options: CreateCursorRequestOptions,
-): { snapshot: CursorCheckpointSnapshot } | { reason: CursorCheckpointInvalidationReason } {
+): { snapshot: CursorCheckpointSnapshot; byPrincipal: boolean } | { reason: CursorCheckpointInvalidationReason } {
   if (options.forceFreshConversation === true) return { reason: "force_fresh" };
   if (parsed._compactionRequest === true || parsed._contextCompactionBoundary === true) return { reason: "compaction" };
   const isolated = parsed._cursorIsolateConversation === true;
   const cursorState = parsed._providerContinuation?.cursor;
   const ref = isolated ? undefined : cursorState?.checkpointRef;
-  const identityScope = normalizeCursorIdentityScope(parsed._cursorIdentityScope);
+  const identityScope = cursorConversationIdentityScope(parsed);
+  const byPrincipal = !ref && !parsed._cursorConversationId && !cursorClientThreadOwner(parsed);
   let snapshot: CursorCheckpointSnapshot | undefined;
   if (ref) {
     snapshot = getCursorCheckpoint(ref);
     if (!snapshot) return { reason: "expired" };
   } else {
-    if (isolated || (!parsed._cursorConversationId && !cursorClientThreadOwner(parsed))) {
-      return { reason: "missing_ref" };
-    }
-    snapshot = lookupPrefixSnapshot(parsed, request, identityScope);
+    if (isolated) return { reason: "missing_ref" };
+    snapshot = byPrincipal
+      ? lookupPrincipalSnapshot(parsed, request, identityScope)
+      : lookupPrefixSnapshot(parsed, request, identityScope);
     if (!snapshot) return { reason: "missing_ref" };
   }
-  if (snapshot.conversationId !== request.conversationId) return { reason: "conversation_changed" };
+  if (!byPrincipal && snapshot.conversationId !== request.conversationId) return { reason: "conversation_changed" };
   if (snapshot.identityScope !== identityScope) return { reason: "identity_changed" };
   if (cursorCheckpointModelAffinityId(snapshot.modelId) !== cursorCheckpointModelAffinityId(request.modelId)) {
     return { reason: "model_changed" };
@@ -247,7 +294,7 @@ function resolveCursorCheckpoint(
     return { reason: "trailing_tool_result" };
   }
   const lineage = lineageMismatch(parsed, snapshot);
-  return lineage ? { reason: lineage } : { snapshot };
+  return lineage ? { reason: lineage } : { snapshot, byPrincipal };
 }
 
 export function createCursorRequest(
@@ -304,6 +351,10 @@ export function createCursorRequest(
     request.continuationMode = "full-replay";
     request.checkpointInvalidationReason = resolved.reason;
     return request;
+  }
+  if (resolved.byPrincipal) {
+    request.conversationId = resolved.snapshot.conversationId;
+    request._principalCheckpointRef = resolved.snapshot.ref;
   }
   request.checkpointBytes = resolved.snapshot.checkpointBytes;
   request.continuationMode = "checkpoint";

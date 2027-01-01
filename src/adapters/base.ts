@@ -30,6 +30,7 @@ export interface IncomingMeta {
   subagentFallback?: boolean;
   /** A combo's internal decision call (JEV) dispatched this turn. */
   internalDecisionCall?: boolean;
+  policyRoute?: boolean;
   /** Provider-scoped fetch prepared by the Responses router. */
   providerFetch?: typeof globalThis.fetch;
   /** Synchronous selection fence for adapter-owned sends; call after async setup, before dispatch. */
@@ -44,11 +45,13 @@ export interface IncomingMeta {
   sendBudget?: RequestExecutionBudget;
   /** Physical-send observations for runTurn adapters. */
   onPhysicalSend?: (send: { ordinal: number; recovery?: AttemptRecoveryKind }) => void;
+  /** Buffered until physical dispatch for adapters that report their own sends. */
+  onReasoningLog?: (log: AdapterReasoningLog | undefined) => void;
   /** Recovery refusals for runTurn adapters. */
   onRecoveryWithheld?: (withheld: { reason: AttemptRecoveryWithheld }) => void;
 }
 
-export interface AdapterStreamContext {
+interface AdapterStreamContext {
   /** Per-exchange authority: this parser feeds a bridge with signed structural output IDs. */
   completedToolBlocks?: boolean;
 }
@@ -96,6 +99,16 @@ export interface ProviderAdapter {
   tierLogForRunTurn?(parsed: OcxParsedRequest): AdapterTierMetadata | undefined;
 }
 
+export type AdapterReasoningLog =
+  | { effectiveEffort: "default"; wireField?: undefined; wireValue?: undefined }
+  | { effectiveEffort: string; wireField: "reasoning.enabled"; wireValue: boolean }
+  | { effectiveEffort: string; wireField: "thinking_budget"; wireValue: number }
+  | {
+      effectiveEffort: string;
+      wireField: "reasoning_effort" | "reasoning.effort" | "thinking.type" | "configuration_update" | "thinkingLevel" | "model" | "effort";
+      wireValue: string;
+    };
+
 export interface AdapterRequest {
     url: string;
     method: string;
@@ -128,22 +141,7 @@ export interface AdapterRequest {
     /** Releases observation of a serialized request body after its final fetch attempt settles. */
     releaseBodyObservation?: () => void;
     /** Exact reasoning parameter emitted by the adapter, for request-log diagnostics only. */
-    reasoningLog?:
-      | {
-          effectiveEffort: string;
-          wireField: "reasoning.enabled";
-          wireValue: boolean;
-        }
-      | {
-          effectiveEffort: string;
-          wireField: "thinking_budget";
-          wireValue: number;
-        }
-      | {
-          effectiveEffort: string;
-          wireField: "reasoning_effort" | "reasoning.effort" | "thinking.type" | "configuration_update";
-          wireValue: string;
-        };
+    reasoningLog?: AdapterReasoningLog;
     /** Exact tier outcome seeded after this adapter serialized the outbound request. */
     tierLog?: AdapterTierMetadata;
     usageLog?: {
@@ -153,6 +151,7 @@ export interface AdapterRequest {
 }
 
 export interface AdapterFetchContext {
+  onReasoningLog?: IncomingMeta["onReasoningLog"];
   /** Kiro may hand a pooled refusal to the outer account rotator before same-account retry. */
   kiroPreferAccountFailover?: boolean;
   /** Remains attached to the returned response body after the response headers arrive. */
@@ -174,6 +173,6 @@ export interface AdapterFetchContext {
 }
 
 /** An adapter's decision that a turn needs no upstream inference at all. */
-export interface AdapterLocalTerminal {
+interface AdapterLocalTerminal {
   reason: string;
 }

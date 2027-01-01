@@ -1,8 +1,8 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { createBoundedFetch, type BoundedFetch } from "../bounded-fetch";
 import { readJsonIfOk, readJsonOrThrow } from "../fetch-json";
-import type { TFn } from "../i18n/shared";
-import type { AutoReviewData } from "./models-shared";
+import type { TFn } from "../i18n/translation-context";
+import type { AutoReviewData } from "./model-options";
 
 export interface AutoReviewSettingsController {
   data: AutoReviewData | null;

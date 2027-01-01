@@ -18,7 +18,7 @@ export function writeJsonRpcFrame(child: Pick<AcpChildProcess, "stdin">, frame: 
   }
 }
 
-export interface RawLinePumpOptions {
+interface RawLinePumpOptions {
   initialBuffer?: string;
   initialSawFrame?: boolean;
   maxLineBytes?: number;
@@ -88,7 +88,7 @@ export function createRawLinePump(options: RawLinePumpOptions): RawLinePump {
   };
 }
 
-export interface RawTurnStreamOptions {
+interface RawTurnStreamOptions {
   child: AcpChildProcess;
   isLiveReuse: boolean;
   isSettled: () => boolean;
@@ -97,6 +97,7 @@ export interface RawTurnStreamOptions {
   onAbort: () => void;
   onChildError: (error: NodeJS.ErrnoException) => void;
   onMissingStreams: () => void;
+  onHeartbeat?: () => void;
   onUnexpectedClose: (code: number | null) => void;
   onUnexpectedStdoutEnd: () => void;
   /** Optional stderr data handler attached once on freshly spawned children (default drains stderr). */
@@ -122,7 +123,9 @@ export function attachRawTurnStreams(options: RawTurnStreamOptions): { hasStream
     pump.flushTail();
     if (!options.isSettled()) options.onUnexpectedStdoutEnd();
   };
+  let heartbeat: ReturnType<typeof setInterval> | undefined;
   const detach = (): void => {
+    clearInterval(heartbeat);
     child.off("error", options.onChildError);
     child.off("close", onChildClose);
     stdout?.off("data", onStdoutData);
@@ -139,12 +142,18 @@ export function attachRawTurnStreams(options: RawTurnStreamOptions): { hasStream
     stderr.on("data", options.onStderrData ?? (() => { /* drain stderr so child never blocks */ }));
     stdout.setEncoding("utf8");
   }
+  if (options.onHeartbeat) {
+    heartbeat = setInterval(() => {
+      if (!options.isSettled() && !options.abortSignal?.aborted) options.onHeartbeat?.();
+    }, 15_000);
+    heartbeat.unref?.();
+  }
   stdout.on("data", onStdoutData);
   stdout.on("end", onStdoutEnd);
   return { hasStreams: true, detach };
 }
 
-export interface AbortCancelWaitOptions {
+interface AbortCancelWaitOptions {
   child: AcpChildProcess;
   sessionId: string;
   promptId: JsonRpcId | undefined;
@@ -155,7 +164,7 @@ export interface AbortCancelWaitOptions {
 }
 
 /** Send `session/cancel` and briefly wait for the prompt reply or child close before aborting cleanly. */
-export function startAbortCancelWait(options: AbortCancelWaitOptions): () => void {
+function startAbortCancelWait(options: AbortCancelWaitOptions): () => void {
   const { child, sessionId, promptId, graceMs, isPromptReply, onSettled } = options;
   const stdout = child.stdout;
   if (!stdout) { onSettled(); return () => {}; }
@@ -188,7 +197,7 @@ export function startAbortCancelWait(options: AbortCancelWaitOptions): () => voi
   return cleanup;
 }
 
-export interface TurnAbortOptions {
+interface TurnAbortOptions {
   child: AcpChildProcess;
   sessionId: string | undefined;
   prompting: boolean;

@@ -1,6 +1,6 @@
 import { describe, expect, jest, test } from "bun:test";
 import { bridgeToResponsesSSE, buildResponseJSON } from "../../src/bridge";
-import { createResponsesPassthroughAdapter as createResponsesPassthroughAdapterProduction } from "../../src/adapters/openai-responses";
+import { createResponsesPassthroughAdapter as createResponsesPassthroughAdapterProduction } from "../../src/adapters/openai-responses/passthrough";
 import { createTranslatorBudget } from "../../src/lib/translator-budget";
 import { CODEX_FORWARD_BASE_URL } from "../../src/providers/openai-tiers";
 import { parseRequest } from "../../src/responses/parser";

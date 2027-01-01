@@ -52,7 +52,7 @@ Cuando todas las cuentas de Claude utilizables han agotado su cuota y se conocen
 
 Las lecturas de uso admiten Ultra (antes Max 20x). Pro, Max 5x y Team conservan su indicador semanal medido, independientemente de qué límite se aplique en ese momento. Cuando Anthropic marca el límite de sesión como inactivo, el indicador de cinco horas se marca como **No está en vigor ahora** y esa sesión no influye en el enrutamiento ni en el agotamiento; la lectura heredada de cinco horas no puede restaurarlo, aunque la recuperación del enfriamiento sigue usando el porcentaje real de la sesión cuando esa lectura heredada existe. Un límite de cinco horas null en Ultra no crea ese indicador, salvo que Anthropic marque como activo un límite finito de sesión. Los contadores actuales de `limits` prevalecen sobre los duplicados heredados; el límite semanal compartido influye en el enrutamiento aunque esté inactivo, mientras que los límites semanales de una familia de modelos solo afectan a esa familia cuando están activos.
 
-El dashboard muestra Pro, Max 5x o Ultra junto a las cuotas de las cuentas Claude, según los metadatos de suscripción del perfil autenticado. Tanto `ultra` como `claude_max_20x` se muestran como Ultra; se conservan los alias de nivel `ultra` y `max_20x`. Los niveles validados desconocidos conservan su nombre original sin hacer fallar la lectura de uso. Las filas de cuentas Claude usan etiquetas ordinales y omiten los identificadores de cuenta y los correos electrónicos.
+En la pestaña de cuentas, cada cuenta de Claude muestra juntas las barras de cinco horas, semanales y por modelo. Todas tienen la misma anchura e indican el porcentaje restante de cada límite. El panel usa el perfil autenticado para mostrar planes como Pro 1x, Max 5x y Ultra. Si el nivel es `default_claude_ai`, el tipo de organización identifica el plan. Si ninguno de los dos lo identifica, el plan figura como desconocido. Tanto `ultra` como `claude_max_20x` se muestran como Ultra; se conservan los alias de nivel `ultra` y `max_20x`. Los niveles validados desconocidos conservan su nombre original sin hacer fallar la lectura de uso. Las filas de cuentas Claude usan etiquetas ordinales y omiten los identificadores de cuenta y los correos electrónicos.
 
 Puede iniciar sesión en varias cuentas Claude a través del panel Proveedores (`ocx login anthropic` / add-account). De forma predeterminada, cada solicitud utiliza solo la cuenta **activo**.
 
@@ -621,6 +621,10 @@ Persistent en una ruta que lo admite: `gpt-6.3-astra` nativo, o un modelo enruta
   y enruta el modelo base. El sufijo no se decodifica cuando el id completo nombra un modelo real
   (una entrada de `claudeCode.modelMap`, o un modelo que lista el catálogo o el proveedor), ni cuando
   la ruta base no admite Persistent; ese id se enruta tal como está.
+- **Persistent en el nivel Fast:** elija la fila `· Fast · Persistent`, o añada los dos sufijos en este
+  orden: `ocx-claude-native--gpt-6.3-astra--fast--persistent`. La fila se lista para los modelos nativos
+  que también tienen una fila `· Fast`; para un modelo enrutado, escriba los dos sufijos.
+  Igual que con `--fast` solo, una ruta sin nivel Fast ignora esa parte y ejecuta solo Persistent. Con `fastRows: false`, el sufijo combinado no se decodifica.
 - **Subagentes generados:** configure `claudeCode.subagentEffort` como `persistent`.
 
 En ambos casos la solicitud se envía con el esfuerzo Persistent de Codex y sustituye el valor de

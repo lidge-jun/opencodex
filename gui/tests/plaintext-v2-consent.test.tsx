@@ -6,7 +6,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
 import PlaintextV2ConsentModal from "../src/components/PlaintextV2ConsentModal";
 import { confirmsPlaintextV2Mode, subagentSurfaceModes } from "../src/subagent-surface";
-import { normalizeV2Status, type V2Status } from "../src/pages/models-shared";
+import { normalizeV2Status, type V2Status } from "../src/pages/model-options";
 
 let dom: DomHarness;
 let testWindow: Window;

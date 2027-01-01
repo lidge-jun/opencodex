@@ -1,17 +1,18 @@
 /** Devin / Cognition / Windsurf adapter. */
-import type { AdapterEvent, OcxAssistantMessage, OcxContentPart, OcxMessage, OcxParsedRequest, OcxProviderConfig, OcxTool, OcxToolCall, OcxToolResultMessage, OcxUsage } from "../types";
-import { namespacedToolName } from "../types";
+import type { AdapterEvent, OcxAssistantMessage, OcxContentPart, OcxMessage, OcxParsedRequest, OcxProviderConfig, OcxToolCall, OcxUsage } from "../types";
 import type { IncomingMeta, ProviderAdapter } from "./base";
-import { streamChatEventsWithResetRetry, devinStatedResetWaitMs, allocateCascadeId, CloudChatError, type ChatHistoryItem, type ToolDef } from "./devin/cloud-direct";
+import { streamChatEventsWithResetRetry, devinStatedResetWaitMs, CloudChatError, type ChatHistoryItem, type ToolDef } from "./devin/cloud-direct";
 import type { CloudChatEvent, ContentPart } from "./devin/cloud-direct/chat";
 import { getCachedCatalog, type CacheEntry, type ModelCatalogEntry } from "./devin/cloud-direct/catalog";
-import { collapseDevinModelUid, devinFamiliesOf, devinFamilyBaseId, selectDevinFamilyMember, type DevinVariantRequest } from "./devin/live-models";
+import { devinReasoningLog, resolveSweLaneVariant, sweFamilyDefaultUid, collapseDevinModelUid, devinFamiliesOf, devinFamilyBaseId, selectDevinFamilyMember, type DevinVariantRequest } from "./devin/live-models";
 import { buildNonOpenAIToolCatalogNudgeForTools } from "./tool-catalog-nudge";
 import { DEVIN_DEFAULT_API_SERVER, resolveDevinApiServer } from "../oauth/devin";
 import { devinAssistantReasoning, encodeDevinSignature, hasAnthropicSignature } from "./devin/reasoning-signature";
 import { SendBudgetExhaustedError } from "../lib/upstream-retry";
 import { devinContextOverflowEvent, isDevinHistoryOverflow } from "./devin/context-overflow";
 import { claimDevinTrajectory, type DevinTrajectoryClaim } from "./devin/trajectory";
+import { buildDevinReturnedToolNameMap, devinToolChoiceInstruction, devinVisibleTools, mapDevinToolCallStart, mapOcxToolsToDevin } from "./devin/tool-catalog";
+import { fitDevinImages } from "./devin/image-limits";
 
 /** Combine two usage frames from one turn by keeping the larger count per field. */
 export function mergeDevinUsage(previous: OcxUsage, next: OcxUsage): OcxUsage {
@@ -112,66 +113,6 @@ export function normalizeDevinModelId(modelId: string): string {
 /** Does this id already carry a catalog effort/variant suffix? */
 function hasEffortSuffix(modelId: string): boolean {
   return collapseDevinModelUid(modelId) !== modelId;
-}
-
-/** Native effort lanes of Cognition's own SWE families. */
-const SWE_EFFORT_LANES: ReadonlyArray<readonly [family: string, lanes: readonly string[]]> = [
-  ["swe-2-1", ["low", "medium", "high", "xhigh", "max"]],
-  ["swe-2", ["medium", "high", "max"]],
-];
-
-/** Rank of a caller effort on the shared ladder; `ultra` is Max and no-reasoning spellings sit under Low. */
-const SWE_EFFORT_RANK: Record<string, number> = {
-  none: 0, off: 0, minimal: 0, low: 1, medium: 2, high: 3, xhigh: 4, max: 5, ultra: 5,
-};
-const SWE_LANE_RANK: Record<string, number> = { low: 1, medium: 2, high: 3, xhigh: 4, max: 5 };
-
-// Lane each family picks when nothing is asked for, matching the catalog's isFamilyDefault row (live
-// 2026-11-25), and the lane its bare row actually is.
-const SWE_DEFAULT_LANE: Record<string, string> = { "swe-2-1": "medium", "swe-2": "high" };
-const SWE_BARE_ROW_LANE: Record<string, string> = { "swe-2-1": "low" };
-/** Ultrafast is spelled as a trailing `-lightning` on the lane, never `-fast`. */
-const SWE_FAST_SUFFIX = "lightning";
-
-interface SweLaneId { family: string; lanes: readonly string[]; lane?: string; fast: boolean }
-
-/** Read a SWE-2/SWE-2.1 id as family, optional lane and Ultrafast flag; undefined for anything else. */
-function parseSweLaneId(modelId: string): SweLaneId | undefined {
-  for (const [family, lanes] of SWE_EFFORT_LANES) {
-    if (modelId !== family && !modelId.startsWith(`${family}-`)) continue;
-    const tokens = modelId === family ? [] : modelId.slice(family.length + 1).split("-");
-    const fast = tokens[tokens.length - 1] === SWE_FAST_SUFFIX;
-    if (fast) tokens.pop();
-    if (tokens.length > 1 || (tokens.length === 1 && !lanes.includes(tokens[0]!))) continue;
-    return { family, lanes, ...(tokens[0] ? { lane: tokens[0] } : {}), fast };
-  }
-  return undefined;
-}
-
-// The family's default row for a bare SWE family id whose bare catalog row is a measured NON-default
-// lane, e.g. `swe-2-1` (Low) → `swe-2-1-medium`.
-function sweFamilyDefaultUid(modelId: string): string | undefined {
-  const parsed = parseSweLaneId(modelId);
-  if (!parsed || parsed.lane || parsed.fast || !SWE_BARE_ROW_LANE[parsed.family]) return undefined;
-  const lane = SWE_DEFAULT_LANE[parsed.family];
-  return lane ? `${parsed.family}-${lane}` : undefined;
-}
-
-// Resolve an explicit effort onto a SWE lane, or undefined when this is not a SWE-2/SWE-2.1 id or the
-// caller named no usable effort.
-function resolveSweLaneVariant(modelId: string, reasoningEffort?: string): string | undefined {
-  const parsed = parseSweLaneId(modelId);
-  if (!parsed) return undefined;
-  const effort = reasoningEffort?.toLowerCase();
-  const callerFast = effort === "fast";
-  const rank = effort && !callerFast ? SWE_EFFORT_RANK[effort] : undefined;
-  const fast = parsed.fast || callerFast;
-  if (rank === undefined && !fast) return undefined;
-  const { family, lanes } = parsed;
-  const lane = rank !== undefined
-    ? lanes.find((l) => SWE_LANE_RANK[l]! >= rank) ?? lanes[lanes.length - 1]!
-    : parsed.lane ?? (parsed.fast ? SWE_BARE_ROW_LANE[family] : undefined) ?? SWE_DEFAULT_LANE[family] ?? lanes[0]!;
-  return `${family}-${lane}${fast ? `-${SWE_FAST_SUFFIX}` : ""}`;
 }
 
 const VARIANT_EFFORT_TOKENS = new Set(["none", "minimal", "low", "medium", "high", "xhigh", "max"]);
@@ -322,9 +263,6 @@ function resolveDevinMaxOutputTokens(
     ?? positiveTokenCount(catalogRow?.maxOutputTokens);
 }
 
-/** Pure test seam; runtime uses the same resolver immediately before dispatch. */
-export const resolveDevinMaxOutputTokensForTests = resolveDevinMaxOutputTokens;
-
 /** The classifier reads the selected UID's catalog input window, capped by configured limits. */
 function resolveDevinContextWindow(
   provider: OcxProviderConfig,
@@ -344,14 +282,14 @@ function resolveDevinContextWindow(
 /** Pure test seam for configured caps and selected-row lookup. */
 export const resolveDevinContextWindowForTests = resolveDevinContextWindow;
 
-export class DevinMissingCredentialError extends Error {
+class DevinMissingCredentialError extends Error {
   constructor() {
     super("Devin live transport requires a Devin API key. Run ocx login devin to sign in with your Cognition/Devin account.");
     this.name = "DevinMissingCredentialError";
   }
 }
 
-export function resolveDevinToken(provider: OcxProviderConfig, headers?: Headers): string {
+function resolveDevinToken(provider: OcxProviderConfig, headers?: Headers): string {
   const providerKey = provider.apiKey?.trim();
   if (providerKey) return providerKey;
   const forwarded = headers?.get("authorization") ?? headers?.get("Authorization");
@@ -436,7 +374,7 @@ export function mapOcxMessagesToDevin(
     (tool) => tool.name,
   );
   const systemPrompt = parsed.context.systemPrompt?.filter((line) => line.trim().length > 0).join("\n");
-  const system = [systemPrompt, toolCatalogNudge]
+  const system = [systemPrompt, toolCatalogNudge, devinToolChoiceInstruction(parsed)]
     .filter((part): part is string => typeof part === "string" && part.length > 0)
     .join("\n\n");
   if (system) items.push({ role: "system", content: system });
@@ -530,73 +468,7 @@ function mapOneMessage(
   return undefined;
 }
 
-export function mapOcxToolsToDevin(tools: OcxTool[] | undefined): ToolDef[] | undefined {
-  if (!tools || tools.length === 0) return undefined;
-  return tools.map((tool) => ({
-    name: tool.name,
-    description: tool.description ?? "",
-    parameters: tool.parameters ?? { type: "object", properties: {} },
-  }));
-}
-
-// Devin's request mapper advertises the local tool name, so a namespaced Codex tool such as
-// `mcp__cua_repl__js` is sent upstream as `js`. That case is genuinely ambiguous and now fails closed.
-function buildDevinReturnedToolNameMap(
-  tools: OcxTool[] | undefined,
-): ReadonlyMap<string, string | null> {
-  const names = new Map<string, string | null>();
-  const addOwner = (alias: string, canonical: string) => {
-    if (!names.has(alias)) {
-      names.set(alias, canonical);
-    } else if (names.get(alias) !== canonical) {
-      names.set(alias, null);
-    }
-  };
-  for (const tool of tools ?? []) {
-    const canonical = namespacedToolName(tool.namespace, tool.name);
-    addOwner(tool.name, canonical);
-    addOwner(canonical, canonical);
-  }
-  return names;
-}
-
-function restoreDevinReturnedToolName(
-  name: string,
-  names: ReadonlyMap<string, string | null>,
-): string | null {
-  return names.has(name) ? names.get(name)! : name;
-}
-
-type DevinMappedToolCallStart =
-  | Extract<AdapterEvent, { type: "tool_call_start" }>
-  | Extract<AdapterEvent, { type: "error" }>;
-
-function mapDevinToolCallStart(
-  id: string,
-  name: string,
-  names: ReadonlyMap<string, string | null>,
-): DevinMappedToolCallStart {
-  const restoredName = restoreDevinReturnedToolName(name, names);
-  if (restoredName === null) {
-    return {
-      type: "error",
-      message: "Devin emitted a bare client tool name that maps to multiple request-declared tools.",
-      status: 502,
-      retryable: false,
-    };
-  }
-  return { type: "tool_call_start", id, name: restoredName };
-}
-
-export function mapDevinToolCallStartForTests(
-  id: string,
-  name: string,
-  tools: OcxTool[] | undefined,
-): DevinMappedToolCallStart {
-  return mapDevinToolCallStart(id, name, buildDevinReturnedToolNameMap(tools));
-}
-
-/** Create the native Devin adapter with bounded per-instance cascade-ID state. */
+/** Create the native Devin adapter. */
 export function createDevinAdapter(
   provider: OcxProviderConfig,
   context: { providerId?: string } = {},
@@ -606,8 +478,6 @@ export function createDevinAdapter(
   // rekeys the config row and the credential slot together, so normalizing here would only misread a row
   // that has not been migrated yet.
   const credentialProviderId = context.providerId ?? "devin";
-  const cascadeIds = new Map<string, string>();
-  const CASCADE_ID_MAX = 256;
 
   return {
     name: "devin",
@@ -646,19 +516,7 @@ export function createDevinAdapter(
         return;
       }
 
-      const threadKey = parsed._clientThreadId || parsed.previousResponseId || "default";
-      let cascadeId = cascadeIds.get(threadKey);
-      if (!cascadeId) {
-        // Evict oldest entries to bound memory in long-running proxy processes.
-        if (cascadeIds.size >= CASCADE_ID_MAX) {
-          const firstKey = cascadeIds.keys().next().value;
-          if (firstKey) cascadeIds.delete(firstKey);
-        }
-        cascadeId = allocateCascadeId();
-        cascadeIds.set(threadKey, cascadeId);
-      }
-
-      const rawModelId = parsed.modelId.includes("/") ? parsed.modelId.slice(parsed.modelId.lastIndexOf("/") + 1) : parsed.modelId;
+      const rawModelId = parsed.modelId.slice(parsed.modelId.lastIndexOf("/") + 1);
       // The signed-in account's tenant decides the host, not the static registry
       // entry: an EU or FedStart account that used provider.baseUrl would send
       // every RPC to the US server it is not provisioned on.
@@ -671,7 +529,9 @@ export function createDevinAdapter(
         return;
       }
       const modelUid = await resolveWireModelUid(rawModelId, apiKey, host, parsed.options.reasoning, catalog);
-      const returnedToolNames = buildDevinReturnedToolNameMap(parsed.context.tools);
+      incoming.onReasoningLog?.(devinReasoningLog(parsed.options.reasoning, modelUid, catalog));
+      const visibleTools = devinVisibleTools(parsed);
+      const returnedToolNames = buildDevinReturnedToolNameMap(visibleTools);
       let openToolId: string | undefined;
       let usage: OcxUsage | undefined;
       let stopReason: string | undefined;
@@ -689,18 +549,13 @@ export function createDevinAdapter(
       };
 
       try {
-        const ownThreadId = incoming.headers.get("thread-id")?.trim() || parsed._codexOwnThreadId?.trim();
-        const conversation = ownThreadId
-          || incoming.headers.get("session_id")?.trim() || incoming.headers.get("session-id")?.trim()
-          || incoming.headers.get("x-session-affinity")?.trim()
-          || (!incoming.headers.has("x-codex-parent-thread-id") ? parsed._clientThreadId : undefined);
-        trajectory = claimDevinTrajectory(apiKey, host, conversation,
-          ownThreadId ? incoming.headers.get("x-codex-parent-thread-id")?.trim() || undefined : undefined);
-        const trajectoryId = trajectory.trajectoryId;
+        trajectory = claimDevinTrajectory(apiKey, host, parsed, incoming.headers);
+        const { trajectoryId, cascadeId } = trajectory;
         // Read the selected UID's catalog row, not the picker's collapsed base.
         contextWindow = resolveDevinContextWindow(provider, modelUid, catalog?.byUid.get(modelUid));
-        messages = mapOcxMessagesToDevin(parsed);
-        tools = mapOcxToolsToDevin(parsed.context.tools);
+        const fitted = await fitDevinImages(parsed, incoming.abortSignal);
+        messages = mapOcxMessagesToDevin(fitted);
+        tools = mapOcxToolsToDevin(visibleTools);
         const maxOutputTokens = resolveDevinMaxOutputTokens(
           provider, modelUid, parsed.options.maxOutputTokens, catalog?.byUid.get(modelUid),
         );
@@ -715,11 +570,10 @@ export function createDevinAdapter(
         // Cognition streams Claude's thinking as a summary the signature does not cover, and some replays
         // are refused with invalid_argument before any output.
         const unsignedMessages = hasAnthropicSignature(signedMessages, parsed.modelId)
-          ? mapOcxMessagesToDevin(parsed, { withholdAnthropicSignatures: true })
+          ? mapOcxMessagesToDevin(fitted, { withholdAnthropicSignatures: true })
           : undefined;
         const request = (messages: ChatHistoryItem[]) => streamChatEventsWithResetRetry({
-          apiKey,
-          apiServerUrl: host,
+          apiKey, apiServerUrl: host,
           modelUid,
           catalog,
           messages,
@@ -841,7 +695,7 @@ export function createDevinAdapter(
           }
           if (event.kind === "tool_call_start") {
             closeOpenTool();
-            const mapped = mapDevinToolCallStart(event.id, event.name, returnedToolNames);
+            const mapped = mapDevinToolCallStart(event.id, event.name, returnedToolNames, parsed.options.toolChoice);
             if (mapped.type === "error") {
               emit({ ...mapped, ...(usage ? { usage } : {}) });
               return;

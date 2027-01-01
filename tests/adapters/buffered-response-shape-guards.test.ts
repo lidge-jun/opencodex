@@ -209,24 +209,20 @@ describe("command-code ndjson: non-record frame", () => {
     const adapter = createCommandCodeAdapter(commandCodeProvider);
     for await (const e of adapter.parseStream(body, createTestTranslatorBudget())) events.push(e);
 
+    // Skipped, so the stream ends without its finish event: the text stays and the end is truncated.
     expect(text(events)).toBe("PONG");
-    expect(events.some(e => e.type === "done")).toBe(true);
+    expect(errorEvent(events)?.message).toBe("upstream stream ended without a terminal signal — possible truncation");
   });
 
   test("a junk-only stream matches EVERY other junk-only control", async () => {
-    // NOT the #1240 rule, deliberately. The SSE adapters fail closed on an all-padding stream;
-    // this adapter ends every finish-less stream with a terminal `done` on purpose ("so the server
-    // does not wait on an adapter that silently stopped emitting"), and an EMPTY body, a
-    // blank-line-only body and an unparseable-only body all already do exactly that on unmodified
-    // `dev`. So the requirement here is parity with those controls, not termination — asserting
-    // otherwise would be demanding a behavior change this diff has no mandate to make.
-    // The claim being pinned is that non-record-only joins an EXISTING class rather than forming a
-    // new one, so all four members are compared, not just the nearest.
+    // The #1240 rule, as in the SSE adapters: a stream with no valid event fails closed. An EMPTY
+    // body, a blank-line-only body, an unparseable-only body and a non-record-only body are one
+    // class, so all four members are compared, not just the nearest.
     const nonRecordOnly = await collect(["null", "42", "[]"]);
     for (const control of [[INVALID_JSON_BODY], [""], []]) {
       expect(nonRecordOnly.map(e => e.type)).toEqual((await collect(control)).map(e => e.type));
     }
-    expect(errorEvent(nonRecordOnly)).toBeUndefined();
+    expect(nonRecordOnly.map(e => e.type)).toEqual(["error"]);
   });
 });
 

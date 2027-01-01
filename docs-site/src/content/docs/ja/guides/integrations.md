@@ -16,7 +16,8 @@ Windows で絶対パスが必要なオーバーライドには、ドライブ文
 | OpenClaw | `~/.openclaw/openclaw.json` | JSON5 | 稼働中のゲートウェイに直ちに反映 | `OPENCODEX_OPENCLAW_API_KEY` |
 | Kimi Code | `~/.kimi-code/config.toml` | TOML | 再起動時または `/reload` 実行時 | ループバック用プレースホルダー |
 | gjc | `~/.gjc/agent/models.yml` | YAML | 新しいセッションまたは `/model` を開いたとき | 秘密情報ではないループバック用プレースホルダー |
-| DeepSeek Harness (DSH) | `$DSH_HOME/profiles/desktop/cordis.patch.yml`（デフォルトは `~/.dsh/profiles/desktop/cordis.patch.yml`）。DSH Desktop がこのプロファイルを作成するまでは `$DSH_HOME/settings.yaml` | YAML | ホットリロード時 | 秘密情報ではないループバック用ベアラープレースホルダー |
+| DeepSeek Harness Desktop (`dsh`) | `$DSH_HOME/profiles/desktop/cordis.patch.yml`（デフォルトは `~/.dsh/profiles/desktop/cordis.patch.yml`） | YAML | ホットリロード時 | 秘密情報ではないループバック用ベアラープレースホルダー |
+| DeepSeek Harness TUI (`dsh-tui`) | `$DSH_HOME/profiles/dsh-tui/cordis.patch.yml`（デフォルトは `~/.dsh/profiles/dsh-tui/cordis.patch.yml`） | YAML | ホットリロード時 | 秘密情報ではないループバック用ベアラープレースホルダー |
 | MiniMax Code | `~/.minimax/config.yaml` | YAML | 新しいセッションまたはモデル選択画面を開いた後 | ループバック用プレースホルダー |
 | Prime Agent | `~/.prime/agent/models.json` | JSON | 新しいセッション | ループバック用プレースホルダー |
 | ZCode | `~/.zcode/v2/provider_config.json` (schemaVersion 1); 旧形式のフォールバック: `~/.zcode/v2/config.json` | JSON | 再起動時 | ループバック用プレースホルダー |
@@ -43,9 +44,21 @@ modelProfile:
 
 対応する推論負荷の段階を持つ GJC モデルは、`reasoning: true`、`thinking.levels`、`compat.supportsReasoningEffort` を出力し、GJC で負荷を選べるようにします。ネイティブ Codex モデルでは、カタログに段階がなくても標準の段階を出力します。段階が不明なモデルではこれらの項目を省略します。`none` は負荷を送信せず、`ultra` は送信時に `max` に変換されるため、選択肢には含めません。モデルの選択肢を更新するには統合を更新してください。
 
-管理対象の OpenCode 統合は、`provider.opencodex`（opencode V1）と `providers.opencodex`（opencode V2）の 2 つの部分を所有します。両ブロックとも、宣言されたモデルごとの推論負荷の選択肢と既定値を同じ内容で持ちます。レガシーブロックではモデルの options の既定値とバリアントマップで、V2 ブロックではモデルの settings とネイティブなバリアント配列で表現され、両方が書き込まれて同期します。両者は同じプロバイダー ID とモデル ID を指定し、opencode V2 は 1 つのプロバイダー項目に統合します。Apply、Refresh、Disable、Restore は両方に作用し、他のプロバイダー、エージェント、キー割り当て、MCP 項目には触れません。これらのモデル定義は、Kilo のエクスポートや `ocx opencode` ランチャーと同じ実効的な正規モデルメタデータから作られます。明示的なカスタム上書きは常に優先され、空にクリアされた段階はそのまま維持され、段階も既定値も捏造されません。信頼できるコンテキスト上限が携帯され、その横に出力上限が並びます。出力は既知の値（明示的またはカタログメタデータ）が優先され、未知の場合はスキーマ必須の 32000 フォールバック（コンテキストにクランプ）が使われ、信頼できるコンテキストがなければ limit ブロック自体が省略されます。機能、負荷の段階、既定値、任意の入力上限は既知の場合にのみ書き込まれます。V2 ブロックのネイティブな capabilities オブジェクトには既知の tools 値が必要なため、ツール対応が不明な場合は一部分だけを書くのではなくオブジェクトごと省略され、レガシー側のモダリティ宣言はそのまま残ります。段階を捏造しない代わりに制御だけを書きます。V2 ブロックは常に明示的なバリアント配列を持ち、宣言がない場合は空になり、省略すると OpenCode が low/medium/high を合成するためです。固定された推論は既知だが調整可能な段階がないモデルには、選択可能な負荷ではなく無効化専用の抑止が書かれます。レガシー OpenCode ブロックも Kilo も、クライアントが本来生成する各段階 ID をすべて無効化します。どちらも選択可能な負荷は追加しません。選択可能なバリアント（モデル自身の段階が `none` を宣言している場合の `none` を含む）は、既知の場合に書き込まれる既定の推論負荷を上書きできます。クライアントが何を選んでも、プロキシの上流向けに固定されたポリシーは引き続き実際のリクエストに適用されます。
+管理対象の OpenCode 統合は、`provider.opencodex`（opencode V1）と `providers.opencodex`（opencode V2）の 2 つの部分を所有します。両ブロックとも、宣言されたモデルごとの推論負荷の選択肢と既定値を同じ内容で持ちます。レガシーブロックではモデルの options の既定値とバリアントマップで、V2 ブロックではモデルの settings とネイティブなバリアント配列で表現され、両方が書き込まれて同期します。両者は同じプロバイダー ID とモデル ID を指定し、opencode V2 は 1 つのプロバイダー項目に統合します。Apply、Refresh、Disable、Restore は両方に作用し、他のプロバイダー、エージェント、キー割り当て、MCP 項目には触れません。これらのモデル定義は、Kilo のエクスポートや `ocx opencode` ランチャーと同じ実効的な正規モデルメタデータから作られます。明示的なカスタム上書きは常に優先され、空にクリアされた段階はそのまま維持され、段階も既定値も捏造されません。信頼できるコンテキスト上限が携帯され、その横に出力上限が並びます。出力は既知の値（明示的またはカタログメタデータ）が優先され、未知の場合はスキーマ必須のフォールバック値 `min(context, max(32000, min(defaultMaxOutputTokens, floor(context / 2))))` が使われ、信頼できるコンテキストがなければ limit ブロック自体が省略されます。機能、負荷の段階、既定値、任意の入力上限は既知の場合にのみ書き込まれます。V2 ブロックのネイティブな capabilities オブジェクトには既知の tools 値が必要なため、ツール対応が不明な場合は一部分だけを書くのではなくオブジェクトごと省略され、レガシー側のモダリティ宣言はそのまま残ります。段階を捏造しない代わりに制御だけを書きます。V2 ブロックは常に明示的なバリアント配列を持ち、宣言がない場合は空になり、省略すると OpenCode が low/medium/high を合成するためです。固定された推論は既知だが調整可能な段階がないモデルには、選択可能な負荷ではなく無効化専用の抑止が書かれます。レガシー OpenCode ブロックも Kilo も、クライアントが本来生成する各段階 ID をすべて無効化します。どちらも選択可能な負荷は追加しません。選択可能なバリアント（モデル自身の段階が `none` を宣言している場合の `none` を含む）は、既知の場合に書き込まれる既定の推論負荷を上書きできます。クライアントが何を選んでも、プロキシの上流向けに固定されたポリシーは引き続き実際のリクエストに適用されます。
 
-管理対象の DSH 統合には **DSH 0.1.0-rc.6** 以降が必要です。**DSH 0.1.7 以降**は Desktop プロファイルのパッチ `$DSH_HOME/profiles/desktop/cordis.patch.yml` からルートを読み込み、変更をホットリロードします。Desktop プロファイルとパッチが存在する場合、OpenCodex は `[id=llm-pi-ai].config.providers.opencodex` の行だけを書き込みます。`$DSH_HOME/profiles/desktop/package.json` が存在しても `cordis.patch.yml` がない場合、Apply は拒否されます。`[]`（DSH が新しいプロファイルに書き込む空のパッチ）を含む `cordis.patch.yml` を作成し、統合を再度有効にしてください。Desktop プロファイルがない場合に限り、`$DSH_HOME/settings.yaml` の `llm-pi-ai.providers.opencodex` をフォールバックとして使います。Apply と Refresh はその部分を置き換え、Disable はその部分のみを削除し、Restore は記録されたスナップショットを戻します。これらの操作はユーザーのデフォルトモデルやネイティブの `deepseek-official` プロバイダーを変更しません。管理対象の DSH 統合は現在ループバック専用で、実際の認証情報は書き込みません。
+**DeepSeek Harness (DSH)**
+
+管理対象の統合には **DSH 0.1.0-rc.6** 以降が必要です。Desktop には `dsh`、TUI には `dsh-tui` を選びます。DSH 0.1.7 以降は各プロファイルの `cordis.patch.yml` から `[id=llm-pi-ai].config.providers.opencodex` をホットリロードします。各プロファイルは個別に有効化、更新できます。
+
+パッチがない場合、Desktop は `$DSH_HOME` 配下の `profiles/desktop/package.json` を確認します。TUI はこのファイル、`profiles/dsh-tui/package.json`、Desktop パッチを確認します。TUI はこの 3 ファイルがすべて存在しない場合のみ旧設定を使います。該当するアプリを一度起動し、それでもパッチがなければ、そのプロファイルに内容が `[]` の `cordis.patch.yml` を作成してください。
+
+Desktop のパッチとマニフェストがない場合、Desktop は `$DSH_HOME/settings.yaml` の `llm-pi-ai.providers.opencodex` を使えます。Desktop と TUI の両方のプロファイルにパッチもマニフェストもない場合に限り、TUI は `$DSH_HOME/settings.yaml` を使います。連携を無効にすると、このファイルに空のマップ `providers: {}` が残ることがあります。共有ブロックを同時に管理できる統合は 1 つだけです。もう一方の統合が同じブロックを対象にすると `conflict` が表示されます。
+
+`settings.yaml` のブロックを管理中にパッチが作成されると、Apply は `superseded_store` を返します。所有元の統合で Disable を実行し、削除に成功した場合のみプロファイルを有効にしてください。`conflict` または `unsafe` が出たら操作を中断し、表示されたファイルを確認してください。DSH がすでにブロックをプロファイルに取り込んでいる場合は、管理を引き継ぐ前にその項目を確認してください。
+
+ブロックを手動で削除すると、ダッシュボードにはオフと表示されても、OpenCodex に所有者の記録が残ることがあります。中断した操作を先に完了してください。所有者が Desktop なら `ocx client off dsh`、TUI なら `ocx client off dsh-tui` を実行し、成功してからもう一方の連携を有効にしてください。記録を解除する場合や中断した変更を完了する場合は、ディレクトリへのリンクも含め、元の `DSH_HOME` パスを使ってください。
+
+Apply と Refresh は管理対象の YAML ブロックだけを編集します。Apply と Refresh は既定のモデルと `deepseek-official` を保持します。Restore はファイル全体を置き換えます。ファイルが変更された場合、Restore は確認を求め、現在のファイルをバックアップしてから置き換えます。スナップショット以降の編集は失われることがあります。どちらの統合もループバック専用で、実際の認証情報は書き込みません。
 
 MiniMax Code は `MINIMAX_DATA_DIR`、次に `MAVIS_DATA_DIR` を参照し、どちらもなければ `~/.minimax` を使います。管理対象ブロックが所有するのは `custom_provider.opencodex` のみです。`defaultModel`、選択済みの MiniMax 認証情報の取得元、ユーザーの MiniMax ログインは変更しません。接続後に MCode で `custom_provider:opencodex/<provider/model>` の項目を選んでください。統合の更新では、モデルごとの信頼できるコンテキストウィンドウと推論負荷の選択肢も更新されます。不明な機能は省略し、MCode のセッションが所有する現在の負荷は維持します。
 
@@ -139,7 +152,7 @@ Aside も選択したプロファイル 1 件ずつ同じプレビューと確�
 
 ## 実際に起こること
 
-**通常、書式は保持されません。** 適用時には設定を解析して書き戻すため、JSON は再整形されることがあります。OpenCode、OpenClaw、OMP、DSH、Hermes、Kimi Code、Gemini CLI は例外です。OpenCode、OpenClaw、Gemini CLI では opencodex が管理する項目だけが変わり、コメントとキーの順序は残ります。YAML の書き込み処理は管理対象の範囲だけを変更します。OMP と Hermes では `providers.opencodex`、DSH では Desktop パッチの `[id=llm-pi-ai].config.providers.opencodex` が対象です。Desktop プロファイルがない場合に限り、DSH は `settings.yaml` の `llm-pi-ai.providers.opencodex` を使います。無関係なプロバイダーのコメントと書式はバイト単位で保持します。 その正確な範囲を安全に識別できなければ、操作を拒否します。Kimi Code の書き込み処理は `config.toml` 内の自身の `[providers.opencodex]` と `[models."opencodex/…"]` テーブルだけを置き換え、コメントと `[[hooks]]` テーブルを保持します。これらのテーブルが別の形で書かれている場合は拒否します。他のクライアントで以前のファイル内容が必要な場合は Restore を使ってください。スナップショットはバイト単位のコピーです。ただし GitHub Copilot Desktop App は例外で、Undo が復元するのは管理対象のプロバイダーとモデルの行だけです。データベース全体を復旧できるようにするには、SQLite のバックアップを別に作成してください。
+**通常、書式は保持されません。** 適用時には設定を解析して書き戻すため、JSON は再整形されることがあります。OpenCode、OpenClaw、OMP、DSH、Hermes、Kimi Code、Gemini CLI は例外です。OpenCode、OpenClaw、Gemini CLI では opencodex が管理する項目だけが変わり、コメントとキーの順序は残ります。YAML の書き込み処理は管理対象の範囲だけを変更します。OMP と Hermes では `providers.opencodex`、DSH では選択したプロファイルのパッチ内の `[id=llm-pi-ai].config.providers.opencodex` または従来の `settings.yaml` 内の `llm-pi-ai.providers.opencodex` が対象です。無関係なプロバイダーのコメントと書式はバイト単位で保持します。 その正確な範囲を安全に識別できなければ、操作を拒否します。Kimi Code の書き込み処理は `config.toml` 内の自身の `[providers.opencodex]` と `[models."opencodex/…"]` テーブルだけを置き換え、コメントと `[[hooks]]` テーブルを保持します。これらのテーブルが別の形で書かれている場合は拒否します。他のクライアントで以前のファイル内容が必要な場合は Restore を使ってください。スナップショットはバイト単位のコピーです。ただし GitHub Copilot Desktop App は例外で、Undo が復元するのは管理対象のプロバイダーとモデルの行だけです。データベース全体を復旧できるようにするには、SQLite のバックアップを別に作成してください。
 
 **値を忠実に書き直せない場合も、スイッチは拒否します。** 通常使う値の種類は往復処理に対応していますが、たとえば利用可能なパーサーが正確に読み直せない `inf` や `nan` を使う TOML ファイルでは、変更された値を書いて成功とみなさず、適用を停止して理由を示します。ファイル名が表示され、ディスク上の内容は変わりません。手動編集は引き続き可能で、自動書き換えだけが拒否されます。
 
@@ -274,7 +287,7 @@ LazyCodex が検出されると、omo タブの **omo (Codex / LazyCodex)** セ�
 
 `PUT /api/codex-agent-roles/{role}` で `model` を省略すると、ロールファイルの `model` の固定と omo.jsonc の `model` はそのまま残ります。そのため、固定のないロールはモデルを継承したまま、推論負荷だけが変わるか解除されます。ダッシュボードはそのような行に推論負荷だけのリクエストを送り、omo.jsonc にそのロールの項目がなければ、LazyCodex が対応する推論負荷の段階を保存する場合に限り、`reasoning` だけを持つ項目を作ります。保存でモデルの固定が消えることはないため、`null` のモデルは 400 `invalid_model` で拒否されます。`model` も `effort` もないリクエストは、ロールファイルや omo.jsonc を読む前に 400 `empty_update` で拒否されます。`ocx agent roles set` は常にモデルを受け取ります。
 
-`~/.omo/omo.jsonc` が存在しない場合は作成しません。コメントを含む場合は、保存するとコメントが消えるためファイルに触れません。その場合は値を手動で設定してください。ミラーをスキップしても、ロールファイルの保存は取り消されません。ロールファイルの保存に成功して omo.jsonc の書き込みに失敗した場合、その行のボタンが **omo.jsonc を再試行** に変わり、**推論エフォートを継承** による解除（`null`）を含めて同じ推論負荷の選択を再送します。再試行が成功するまでは、そのロールで推論負荷を変えずに行う次の **保存** や **自動割り当て** の **適用** も、保留中の選択を一緒に送ります。推論負荷を明示的に選ぶと、その値が優先されます。
+`~/.omo/omo.jsonc` が存在しない場合は作成しません。保存時はファイル内のその値だけを書き換えるため、コメント、キーの順序、書式はそのまま残ります。形式が正しくない場合、変更するキーが重複している場合、削除するキーの名前と値の間にコメントがある場合は、ファイルを変更せずその旨を表示します。その場合は項目を手動で編集してください。ミラーをスキップしても、ロールファイルの保存は取り消されません。ロールファイルの保存に成功して omo.jsonc の書き込みに失敗した場合、その行のボタンが **omo.jsonc を再試行** に変わり、**推論エフォートを継承** による解除（`null`）を含めて同じ推論負荷の選択を再送します。再試行が成功するまでは、そのロールで推論負荷を変えずに行う次の **保存** や **自動割り当て** の **適用** も、保留中の選択を一緒に送ります。推論負荷を明示的に選ぶと、その値が優先されます。
 
 **自動割り当て** は、必要な能力と推論負荷を評価したロールのうち、選んだモデルの推論負荷の段階リストが空でないすべてのロールに推論負荷を提案します。**適用**、**すべて適用**、または `ocx agent roles suggest --apply` は、そのロールの `model_reasoning_effort` を追加または置き換えます。推論負荷は選んだモデル自身の段階から、最も低い段階、既定の段階、既定より 1 つ上の段階、最も高い段階のいずれかになります。段階リストが空なら推論負荷を提案せず（`proposedEffort: null`）、適用時は `effort` を送らないため既存の固定値はそのまま残ります。`null` の提案が固定値を消すことはありません。
 

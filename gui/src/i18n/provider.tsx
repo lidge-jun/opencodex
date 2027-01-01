@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { I18nContext, LOCALES, detectInitial, interpolate, setActiveLocale, useI18n, type Locale, type TFn, type TKey, type Vars } from "./shared";
+import { I18nContext, LOCALES, detectInitial, interpolate, setActiveLocale, useI18n, type Locale, type TFn, type TKey, type Vars } from "./translation-context";
 import { EN_CATALOG, getLoadedCatalog, loadLocaleCatalog, type Catalog } from "./loader";
 
 interface DisplayedLocaleState {

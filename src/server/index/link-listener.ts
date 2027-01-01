@@ -40,7 +40,7 @@ class LinkListenerPortMismatchError extends Error {
   }
 }
 
-export interface LinkListenerStartContext<T> {
+interface LinkListenerStartContext<T> {
   dispatch: (req: Request, server: Server<T>) => Promise<Response>;
   maxRequestBodySize: number;
   keyFingerprints?: (apiKeyId: string) => readonly string[];

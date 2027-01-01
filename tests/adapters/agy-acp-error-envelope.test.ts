@@ -1,3 +1,4 @@
+import { resolveAcpPromptBudgetBytes } from "../../src/adapters/acp-core/budget";
 import { describe, expect, test } from "bun:test";
 import { run, script, terminal } from "../fixtures/agy-acp/harness";
 
@@ -35,7 +36,7 @@ test("diagnostics report only fixed codes and bounded prompt facts across clippe
   try {
     await turn(envelope);
     const request = parsed();
-    request.context.messages = [{ role: "user", content: "SECRET".repeat(40000) }, { role: "assistant", content: [{ type: "text", text: "history" }] }, { role: "user", content: "latest" }];
+    request.context.messages = [{ role: "user", content: "SECRET".repeat(Math.ceil(resolveAcpPromptBudgetBytes({}, request.modelId) / 6)) }, { role: "assistant", content: [{ type: "text", text: "history" }] }, { role: "user", content: "latest" }];
     await run(script(), { parsed: request });
     const lines = getDebugLogEntries().filter(e => e.line.startsWith("[ocx:agy-acp:"));
     const failure = lines.find(e => e.line.includes(":failure]"));

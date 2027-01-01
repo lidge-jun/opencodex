@@ -17,8 +17,6 @@ if (isTray) {
 // Before the first screen starts loading, so a missing App file is recovered as well.
 installUnsavedInputTracking();
 installChunkRecovery();
-// Entry-point component is mounted here, never imported for fast refresh.
-// oxlint-disable-next-line react/only-export-components
 const BootScreen = createBootScreen(() => (isTray ? import("./pages/Tray") : import("./App")));
 
 ReactDOM.createRoot(document.getElementById("root")!).render(

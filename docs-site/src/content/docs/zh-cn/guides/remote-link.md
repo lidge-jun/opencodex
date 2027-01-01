@@ -98,11 +98,15 @@ ocx link restart-codex --link-id <id> [--scope app-server|codex] --yes [--no-wai
 
 非交互式终端（非 TTY）必须提供 `--expect-fingerprint`。交互式终端中可省略该参数，但必须明确确认所提供的指纹。
 
-在 Home 上，`ocx link check (--link-id <id> | --all)` 会读取每个由 Home 添加的子机的已安装版本、安装类型和更新途径：它通过链接的 SSH 连接在子机上运行 `ocx update --plan`（每台子机 60 秒，同时最多三台），该命令只计算更新计划，不做任何修改。早于 2.97.0 的子机显示为 `owner-action`（`legacy-ocx`），其版本在 macOS 和 Linux 上通过再一次只读 SSH 调用获取，在 Windows 上取自子机通过链接上报的版本。由子机发起的链接和 `ocx-child` 子机不经 SSH 直接报告。`ocx link status --json` 会为每一行添加 `child` 块（版本、版本差异、目录是否最新、活动情况、最近一次操作）。详情和退出码见 [Child install, catalog and activity](/guides/remote-link/#child-install-catalog-and-activity)（英文）。
+在 Home 上，`ocx link check (--link-id <id> | --all)` 会读取由 Home 添加的各台完整安装版子机的已安装版本、安装类型和更新途径：它通过链接的 SSH 连接在子机上运行 `ocx update --plan`（获取更新计划限时 60 秒，同时最多三台），该命令只计算更新计划，不做任何修改。早于 2.97.0 的子机显示为 `owner-action`（`legacy-ocx`），其版本在 macOS 和 Linux 上通过再一次只读 SSH 调用获取，在 Windows 上取自子机通过链接上报的版本。对于由 Home 添加的 macOS 或 Linux 轻量版 `ocx-child`，Home 通过 SSH 读取状态。只有在确认此链接的中继正在运行已安装的正式发布版本后，Home 才会记录版本号。从源码构建或无法确认时，版本仍为未知。Home 不会通过 SSH 检查 Windows 上的 `ocx-child` 或由子机发起的链接。`ocx link status --json` 会为每一行添加 `child` 块（版本、版本差异、目录是否最新、活动情况、最近一次操作）。详情和退出码见 [Child install, catalog and activity](/guides/remote-link/#child-install-catalog-and-activity)（英文）。
+
+通过 SSH 查询 `ocx-child` 状态的时限为 30 秒。CLI 等待任务完成的时限另行计算。
 
 ### 从 Home 操作子机
 
-`ocx link sync`、`ocx link restart-codex` 和 `ocx link update` 通过链接的 SSH 连接在由 Home 添加的子机上运行，并以 JSON 输出任务。`sync` 运行固定的 `ocx sync --expect-link`（子机需 2.93.0 或更高版本）。`restart-codex` 先同步，再重启子机上的 Codex app-server，使正在运行的 Codex 加载当前目录；`--scope codex` 还会重新启动桌面应用。重启只能指定一个链接；`restart-codex` 和 `--restart-codex` 需要 `--yes`，而 `ocx link sync --link-id <id> --restart-app-server-only` 无需确认即可重启 app-server。当 Home 正在为该子机中继模型请求时，重启会被跳过（`restart-skipped:link-active`）。对于早于 2.69 的子机，非流式请求要到响应开始后才能被看到。`update --yes` 使用子机自己的更新程序把子机的 OpenCodex 更新到本 Home 的版本，绝不会更新到其他版本（子机需 2.97.0 或更高版本；npm 和 pnpm 安装通过其 Node 启动器应用更新，因此 `ocx link check` 也会在那里以只读方式运行 `node --version`）。每次更新一台子机，应用成功、失败或回滚后会再次同步；结果未知的应用不会重试也不会同步，请用 `ocx link check` 检查。正在为该子机中继的请求会中断。Windows 子机只支持 `sync`，`ocx-child` 子机会将重启和更新报告为不支持。CLI 需要绑定到 loopback 的 Home；在其他 Home 上无法执行这些操作，仪表盘的 Remote Link 页面会为由 Home 添加的子机提供相同的操作。详情和退出码见 [Operating Children from the Home](/guides/remote-link/#operating-children-from-the-home)（英文）。 此保护为尽力而为：在检查与重启之间开始的请求仍可能被结束，因此需要保留轮次时，请先暂停该子机上的新请求。 Home 也无法判断 Codex 是否正处在运行工具而非模型请求的轮次中，因此在重启该子机上的 Codex 或更新其 OpenCodex 之前，请等待进行中的 Codex 轮次结束。手动更新会重启该子机的 OpenCodex，并结束仍为其中继的任何轮次；自动更新会等到子机空闲。 `ocx sync --restart-children`（或 `--restart-children=codex --yes`）在 Home 同步向外传播时，对所有子机或用 `--child <linkId>` 指定的子机应用同一规则：每台子机都会同步，只有在有中继请求进行时才跳过其重启（`restart-skipped:link-active`）。
+`ocx link sync`、`ocx link restart-codex` 和 `ocx link update` 通过链接的 SSH 连接在由 Home 添加的完整安装版子机上运行，并以 JSON 输出任务。`sync` 运行固定的 `ocx sync --expect-link`（子机需 2.93.0 或更高版本）。`restart-codex` 先同步，再重启子机上的 Codex app-server，使正在运行的 Codex 加载当前目录；`--scope codex` 还会重新启动桌面应用。重启只能指定一个链接；`restart-codex` 和 `--restart-codex` 需要 `--yes`，而 `ocx link sync --link-id <id> --restart-app-server-only` 无需确认即可重启 app-server。当 Home 正在为该子机中继模型请求时，重启会被跳过（`restart-skipped:link-active`）。对于早于 2.69 的子机，非流式请求要到响应开始后才能被看到。`update --yes` 使用子机自己的更新程序把子机的 OpenCodex 更新到本 Home 的版本，绝不会更新到其他版本（子机需 2.97.0 或更高版本；npm 和 pnpm 安装通过其 Node 启动器应用更新，因此 `ocx link check` 也会在那里以只读方式运行 `node --version`）。每次更新一台子机，应用成功、失败或回滚后会再次同步；结果未知的应用不会重试也不会同步，请用 `ocx link check` 检查。正在为该子机中继的请求会中断。在 Windows 上，这三项操作中只有 `sync` 可用。CLI 需要绑定到 loopback 的 Home；在其他 Home 上无法执行这些操作，仪表盘的 Remote Link 页面会为由 Home 添加的子机提供相同的操作。详情和退出码见 [Operating Children from the Home](/guides/remote-link/#operating-children-from-the-home)（英文）。 此保护为尽力而为：在检查与重启之间开始的请求仍可能被结束，因此需要保留轮次时，请先暂停该子机上的新请求。 Home 也无法判断 Codex 是否正处在运行工具而非模型请求的轮次中，因此在重启该子机上的 Codex 或更新其 OpenCodex 之前，请等待进行中的 Codex 轮次结束。此版本会保存更新策略，但不会自动更新。`ocx sync --restart-children`（或 `--restart-children=codex --yes`）在 Home 同步向外传播时，对所有子机或用 `--child <linkId>` 指定的子机应用同一规则：每台子机都会同步，只有在有中继请求进行时才跳过其重启（`restart-skipped:link-active`）。
+
+`ocx-child` 支持同步，但不支持从 Home 重启 Codex。对于由 Home 发起且仍处于连接状态的 macOS 或 Linux 子机，操作员可以通过 `ocx link update` 用经过验证的构建替换受管二进制文件（`replant`）并重启中继。对于 Windows 子机，Home 不会替换文件，而会报告 `owner-action`。替换操作不会自动执行。
 
 ### 子机版本与操作
 
@@ -132,7 +136,7 @@ ocx link restart-codex --link-id <id> [--scope app-server|codex] --yes [--no-wai
 
 目录分发默认开启。当 Home 的目录发生变化时（目录自动刷新报告了变化，或每 5 分钟一次的检查发现了在仪表盘或管理 API 中所做的编辑），Home 会等待 60 秒让编辑稳定下来（距第一次变化最多 5 分钟）。之后无需你进行任何操作，它会在后台为每台符合条件的子机打开一个 SSH 会话，运行与 `ocx link sync` 相同的固定 `ocx sync --expect-link`；除非你启用（见下文 `childCodexRestart`），否则不会重启 Codex。符合条件的子机是：由 Home 发起的链接、隧道已连接、没有其他操作在运行，并且此 Home 在那里最后一次运行的同步早于这次变化；只下载过目录的子机仍被视为落后。正在中继模型请求的子机，只有在其 Codex 设置已经与 Home 一致、且应用这些设置后其 OpenCodex 客户端运行时已经重启过时才会同步，否则同步会重启该运行时；否则会在它空闲后再同步。同步失败会在 5 分钟后重试，间隔逐次翻倍，最长 6 小时；低于 2.93.0 的子机在报告其他版本之前不会重试。这些任务与其他任务显示方式相同，带有 `trigger: "auto"`。没有链接的 Home 不会运行其中任何部分。
 
-分发修复的是子机的目录文件。子机上已经在运行的 Codex app-server 会继续使用已加载的列表，直到重启：请使用 `ocx link restart-codex --link-id <id> --yes` 或 `ocx sync --restart-children`，或者用 `ocx link policy --child-codex-restart app-server-when-idle` 让 Home 重启 app-server；Home 只会在同步运行时仍然空闲的子机上这样做。该设置从下一次自动同步起生效；目录已是最新的子机不会被同步，因此也不会被重启，请手动重启它。
+分发修复的是子机的目录文件。子机上已经在运行的 Codex app-server 会继续使用已加载的列表，直到重启。对于支持远程重启的完整安装版，请使用 `ocx link restart-codex --link-id <id> --yes` 或 `ocx sync --restart-children`，或者用 `ocx link policy --child-codex-restart app-server-when-idle` 让 Home 重启 app-server；Home 只会在同步运行时仍然空闲的子机上这样做。该设置从下一次自动同步起生效；目录已是最新的子机不会被同步，因此也不会被重启，请手动重启它。
 
 策略保存在 Home 的 `<configDir>/link/child-policy.json` 中，不会写入 `config.json`：
 
@@ -143,7 +147,7 @@ ocx link restart-codex --link-id <id> [--scope app-server|codex] --yes [--no-wai
 | `updates` | `auto-when-idle` | `off`, `notify`, `auto-when-idle` |
 | `idleAfterMs` | `600000` (10 分钟) | 1 到 60 分钟 |
 
-`updates` 默认会自动让空闲的子机保持与 Home 相同的版本。Windows 子机从不自动更新：已保存的 `auto-when-idle` 在那里视为手动，`ocx link status --json` 中对应的条目会显示 `update.mode: "manual"`。在 Home 不知道平台时不会显示该字段，例如由子机发起的链接。本版本中自动更新尚未生效；该设置现在就会保存，因此用 `ocx link policy --updates notify` 或 `--updates off` 做出的退出选择，在自动更新到来时依然有效。`idleAfterMs` 表示子机在没有被中继的模型请求的情况下持续多久才算空闲；它也决定 `ocx link status` 中的 `activity.idle`。
+Windows 子机从不自动更新：已保存的 `auto-when-idle` 在那里视为手动，`ocx link status --json` 中对应的条目会显示 `update.mode: "manual"`。在 Home 不知道平台时不会显示该字段，例如由子机发起的链接。本版本中自动更新尚未生效；该设置现在就会保存，因此用 `ocx link policy --updates notify` 或 `--updates off` 做出的退出选择，在自动更新到来时依然有效。`idleAfterMs` 表示子机在没有被中继的模型请求的情况下持续多久才算空闲；它也决定 `ocx link status` 中的 `activity.idle`。
 
 ```text
 ocx link policy                                    # 读取策略
