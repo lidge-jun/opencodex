@@ -312,7 +312,7 @@ async function assertCarriesAPartialStdoutFrameFromIdleDrainIntoA() {
         else if (frame.method === "session/prompt") {
           promptCount++;
           if (promptCount === 1) child.emitFrame({ jsonrpc: "2.0", id: frame.id, result: { stopReason: "end_turn" } });
-          else child.stdout.write(`,\"result\":{\"stopReason\":\"end_turn\"}}\n`);
+          else child.stdout.write(`${JSON.stringify(frame.id)},"result":{"stopReason":"end_turn"}}\n`);
         }
       }
     });
@@ -321,7 +321,7 @@ async function assertCarriesAPartialStdoutFrameFromIdleDrainIntoA() {
       const options = { config: resolveAgyDelegationConfig({ enabled: true, allowedWorkspaces: [workspace] }), configDir };
       const deps = { resolveBinary: () => process.execPath, probeVersion: async () => ({ ok: true, version: "1.6.4" }), createTempWorkspace: async () => { const dir = join(root, `turn-${promptCount}`); mkdirSync(dir); return { dir, tmp: dir, remove: async () => { rmSync(dir, { recursive: true, force: true }); } }; }, spawn: (() => child as unknown as AgyAcpChild) as AgyAcpSpawn, reap: async () => child.finishExit(), runGit: async () => null, limiter: createAgyDelegationLimiter() };
       const first = await pool.runTurn({ task: "First", workspace }, options, deps);
-      child.stdout.write(`{\"jsonrpc\":\"2.0\",\"id\":4`);
+      child.stdout.write(`{"jsonrpc":"2.0","id":`);
       const second = await pool.runTurn({ task: "Second", workspace, sessionId: first.sessionId }, options, deps);
       expect(second.status).toBe("completed");
       expect(promptCount).toBe(2);

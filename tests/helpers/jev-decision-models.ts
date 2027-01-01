@@ -164,6 +164,9 @@ function assertRejectsAComboDecisionSelectorWhoseSelectableTargetsIncludeACP() {
   for (const selector of ["combo/ordinary", "ordinary", "ordinary-judge"]) {
     expect(decisionModelRouteError(cfg, "auto", selector)).toContain("agy-acp");
   }
+  cfg.providers.agy.alias = "agent";
+  cfg.combos!.ordinary!.targets[1]!.provider = "agent";
+  expect(decisionModelRouteError(cfg, "auto", "combo/ordinary")).toContain("agy-acp");
 }
 
 async function assertLoadValidationSeesAliasesAndSyntheticSelectorsAcrossTheEntire() {

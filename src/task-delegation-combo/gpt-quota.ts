@@ -1,5 +1,6 @@
 // Reads existing quota signals and falls back to local proxy or disk snapshots.
 import { readFileSync } from "node:fs";
+import { signalWithTimeout } from "../lib/abort";
 import type { OcxConfig } from "../types";
 import { resolveComboTargetProvider } from "../combos/target-provider";
 import { jevQuotaSignalForTarget, JEV_QUOTA_SIGNAL_MAX_AGE_MS } from "../combos/jev-quota";
@@ -51,7 +52,7 @@ export interface GptTargetQuotaDeps {
     usedPercent?: number;
   };
   externalSnapshot?: ExternalGptQuotaSnapshot;
-  fetchProxyQuotaPool?: () => Promise<QuotaPool | null>;
+  fetchProxyQuotaPool?: (signal: AbortSignal) => Promise<QuotaPool | null>;
   readDiskFile?: (path: string) => string | null;
 }
 
@@ -197,16 +198,14 @@ function snapshotFromQuotaPool(
   return out;
 }
 
-async function defaultFetchProxyQuotaPool(signal?: AbortSignal): Promise<QuotaPool | null> {
+async function defaultFetchProxyQuotaPool(signal: AbortSignal): Promise<QuotaPool | null> {
   const runtime = readRuntimePort();
   if (!runtime || !Number.isInteger(runtime.port) || runtime.port <= 0 || runtime.port > 65_535) return null;
-  const timeoutSignal = AbortSignal.timeout(PROXY_QUOTA_TIMEOUT_MS);
-  const combined = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
   try {
     const res = await fetch(`http://127.0.0.1:${runtime.port}/api/quota-pool`, {
       method: "GET",
       headers: runningProxyUpdateHeaders(),
-      signal: combined,
+      signal,
     });
     if (!res.ok) return null;
     const json = await res.json() as QuotaPool;
@@ -223,7 +222,7 @@ async function defaultFetchProxyQuotaPool(signal?: AbortSignal): Promise<QuotaPo
  */
 export async function loadExternalGptQuotaSnapshot(
   config: OcxConfig,
-  options: { configDir?: string; now?: number; signal?: AbortSignal } = {},
+  options: { configDir?: string; now?: number; signal?: AbortSignal; timeoutMs?: number } = {},
   deps: GptTargetQuotaDeps = {},
 ): Promise<ExternalGptQuotaSnapshot | null> {
   const now = options.now ?? Date.now();
@@ -234,15 +233,17 @@ export async function loadExternalGptQuotaSnapshot(
     && configDir === getConfigDir()
     && !deps.readQuotaSignal
     && !deps.isDestinationQuotaExhausted;
-  if (deps.fetchProxyQuotaPool || canUseDefaultProxy) {
+  const budget = Math.min(PROXY_QUOTA_TIMEOUT_MS, options.timeoutMs ?? PROXY_QUOTA_TIMEOUT_MS);
+  if ((deps.fetchProxyQuotaPool || canUseDefaultProxy) && !options.signal?.aborted && budget > 0) {
+    const { signal, cleanup } = signalWithTimeout(budget, options.signal);
     try {
-      const pool = deps.fetchProxyQuotaPool
-        ? await deps.fetchProxyQuotaPool()
-        : await defaultFetchProxyQuotaPool(options.signal);
+      const stopped = new Promise<null>(resolve => signal.addEventListener("abort", () => resolve(null), { once: true }));
+      const pool = await Promise.race([(deps.fetchProxyQuotaPool ?? defaultFetchProxyQuotaPool)(signal), stopped]);
       if (pool) {
         Object.assign(merged, snapshotFromQuotaPool(pool, now, config, readQuotaPoolIdentity(configDir)));
       }
     } catch { /* passive read; fall back to disk caches */ }
+    finally { cleanup(); }
   }
 
   const readDiskFile = deps.readDiskFile ?? defaultReadDiskFile;

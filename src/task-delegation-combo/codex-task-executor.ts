@@ -9,13 +9,46 @@ import { runCodexProcess } from "./codex-process";
 import { standaloneCodexRoutingTarget } from "../codex/inject/routing-target";
 import { buildCodexExecArgs } from "./codex-task-arguments";
 import { readPid, readRuntimePort } from "../config/process-state";
-import { startupDataPlaneToken } from "../lib/service-secrets";
+import { serviceApiTokenFingerprint, startupDataPlaneToken } from "../lib/service-secrets";
+import { assertClientConnectionUnchanged } from "../client/state";
 import type { GptTaskExecutor, TaskDelegationGptResult } from "./types";
 
 const LOCAL_GPT_STDERR_MARKERS = ["enoent", "eacces", "eperm", "command not found", "no such file or directory", "unknown option", "unexpected argument", "invalid argument", "not a git repository", "not inside a trusted directory", "failed to spawn", "permission denied"] as const;
 
 function combineTaskSignals(signal?: AbortSignal, deadline?: AbortSignal): AbortSignal {
   return AbortSignal.any([...(signal ? [signal] : []), ...(deadline ? [deadline] : [])]);
+}
+
+function resolveTaskEndpoint(config?: OcxConfig, configDir?: string): ReturnType<typeof standaloneCodexRoutingTarget> | undefined {
+  // Runtime port discovery and service credentials belong to the process config home.
+  if (configDir !== undefined && resolve(configDir) !== resolve(getConfigDir())) {
+    throw new Error("The local Codex executor requires the process config directory.");
+  }
+  if (config?.runtimeRole === "client") {
+    const client = config.client;
+    if (!client || client.pendingOperation) throw new Error("No active Codex client connection.");
+    assertClientConnectionUnchanged(client);
+    return client.transport === "link"
+      ? standaloneCodexRoutingTarget(config.port, { ...config, hostname: "127.0.0.1" })
+      : { baseUrl: `${client.serverUrl}/v1`, requiresAdmissionToken: true, tokenEnv: client.tokenEnv };
+  }
+  if (config) {
+    const runtimePid = readPid();
+    const runtime = runtimePid === null ? null : readRuntimePort(runtimePid);
+    return standaloneCodexRoutingTarget(runtime?.port ?? config.port, config);
+  }
+}
+
+function prepareTaskEnvironment(config: OcxConfig | undefined, endpoint: ReturnType<typeof resolveTaskEndpoint>) {
+  const childEnv = { ...process.env };
+  applyRecursiveDelegationMarkerEnv(childEnv);
+  if (!endpoint?.requiresAdmissionToken) return childEnv;
+  const token = childEnv.OPENCODEX_API_AUTH_TOKEN?.trim() || startupDataPlaneToken(process.env, { authRequired: true });
+  if (!token) return;
+  if (config?.runtimeRole === "client" && config.client?.transport !== "link"
+    && serviceApiTokenFingerprint(token) !== config.client?.tokenFingerprint) return;
+  childEnv.OPENCODEX_API_AUTH_TOKEN = token;
+  return childEnv;
 }
 
 /**
@@ -46,15 +79,7 @@ export const runLocalCodexGptTask = async (
   let routingEndpoint: ReturnType<typeof standaloneCodexRoutingTarget> | undefined;
   let built: ReturnType<typeof buildCodexExecArgs>;
   try {
-    // Runtime port discovery and service credentials belong to the process config home.
-    if (configDir !== undefined && resolve(configDir) !== resolve(getConfigDir())) {
-      throw new Error("The local Codex executor requires the process config directory.");
-    }
-    const runtimePid = readPid();
-    const runtime = runtimePid === null ? null : readRuntimePort(runtimePid);
-    routingEndpoint = config
-      ? standaloneCodexRoutingTarget(runtime?.port ?? config.port, config)
-      : undefined;
+    routingEndpoint = resolveTaskEndpoint(config, configDir);
     built = buildCodexExecArgs(target, request, config, routingEndpoint);
   } catch (error) {
     return {
@@ -76,23 +101,13 @@ export const runLocalCodexGptTask = async (
       executionStarted: false,
     };
   }
-  const childEnv = { ...process.env };
-  applyRecursiveDelegationMarkerEnv(childEnv);
-  if (routingEndpoint) {
-    if (routingEndpoint.requiresAdmissionToken && !childEnv.OPENCODEX_API_AUTH_TOKEN?.trim()) {
-      const token = startupDataPlaneToken(process.env, { authRequired: true });
-      if (!token) {
-        return {
-          status: "failed",
-          code: "codex_admission_token_unavailable",
-          localError: true,
-          message: "The local proxy requires an admission token, but no service token is available to Codex.",
-          durationMs: Date.now() - startedAt,
-          executionStarted: false,
-        };
-      }
-      childEnv.OPENCODEX_API_AUTH_TOKEN = token;
-    }
+  const childEnv = prepareTaskEnvironment(config, routingEndpoint);
+  if (!childEnv) {
+    return {
+      status: "failed", code: "codex_admission_token_unavailable", localError: true,
+      message: "No matching admission token is available for the Codex routing target.",
+      durationMs: Date.now() - startedAt, executionStarted: false,
+    };
   }
   emitEvent({ type: "phase", phase: "running", toolCallsObserved: 0 });
   const deadline = effectiveTimeoutMs === undefined ? undefined : AbortSignal.timeout(effectiveTimeoutMs);

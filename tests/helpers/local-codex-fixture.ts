@@ -21,8 +21,10 @@ try {
   }
   process.kill(pid, 0);
   return true;
-} catch {
-  return false;
+} catch (error) {
+  const code = (error as NodeJS.ErrnoException).code;
+  if (code === "ENOENT" || code === "ESRCH") return false;
+  throw error;
 }
 }
 

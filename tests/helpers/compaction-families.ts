@@ -232,7 +232,9 @@ async function assertProjectsIncompleteLunaJSONAndSSETerminalsWhilePreservingCom
         { headers: { "content-type": "text/event-stream" } })
       : Response.json({ id: "completed-json", status: "completed" });
     const preserved = wrapAutoCompactionGpt6LunaErrorResponse({ autoGptFallback: true }, completed);
-    expect(await preserved.text()).not.toContain(AUTO_COMPACTION_MANUAL_REQUIRED_CODE);
+    const body = await preserved.text();
+    expect(body).toContain(sse ? "event: response.completed" : "completed-json");
+    expect(body).not.toContain(AUTO_COMPACTION_MANUAL_REQUIRED_CODE);
     expect(isNonReplayableResponse(preserved)).toBe(false);
   }
 }

@@ -85,7 +85,10 @@ async function settleSession(ctx: ReservedTurn, owner: TurnOwnership, turn: Comp
     if (live.child.exitCode !== null || live.child.signalCode !== null) {
       entry.live = undefined;
       entry.reclaimedIdle = true;
-      await reapIdleChild(entry, live, true);
+      if (!await reapIdleChild(entry, live, true)) {
+        sessions.delete(delegationSessionId);
+        return { keepSession: false, cleanupUnconfirmed: true };
+      }
     } else {
       attachIdleDrain(entry, live, (idle, child) => {
         if (child.stdinWriteFailed) sessions.delete(idle.delegationSessionId);

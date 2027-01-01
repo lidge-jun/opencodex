@@ -243,6 +243,7 @@ async function assertFallsBackOnGPTQuotaExhaustionCallsJEVOnceAnd() {
       expect(sessionNewParams?.systemPrompt).toBeUndefined();
       // Second prompt contains ONLY the concise follow-up instruction, not the initial task history.
       expect(promptsSeen[1]).toContain("Now add a null check");
+      expect(promptsSeen[1]).not.toContain("Initial independent task");
       expect(promptsSeen[1]).toContain("Keep the API stable");
       expect(promptsSeen[1]).toContain("Handle null input");
     } finally {

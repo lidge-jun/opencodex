@@ -269,7 +269,7 @@ async function assertShutdownRefusesATaskWaitingForIdleChildReclaim() {
   }
 }
 
-async function assertStartsWindowsTreeReapingBeforeStdinEOFCanExitThe() {
+async function assertWindowsTreeCleanup(exitedBeforeReap: boolean) {
   try {
     const root = createTestRoot("ocx-agy-win-reap-order-");
     const workspace = join(root, "workspace");
@@ -292,6 +292,7 @@ async function assertStartsWindowsTreeReapingBeforeStdinEOFCanExitThe() {
             ? { sessionId: "win-reap-order", configOptions: [] }
             : { stopReason: "end_turn" };
         child.emitFrame({ jsonrpc: "2.0", id: frame.id, result });
+        if (exitedBeforeReap && frame.method === "session/prompt") child.exitCode = 0;
       }
     });
     Object.defineProperty(child.stdin, "end", { value: () => { stdinEnded = true; child.finishExit(); return child.stdin; } });
@@ -309,6 +310,7 @@ async function assertStartsWindowsTreeReapingBeforeStdinEOFCanExitThe() {
           },
           spawn: (() => child as unknown as AgyAcpChild) as AgyAcpSpawn,
           reap: async target => {
+            if (exitedBeforeReap) throw new Error("Cannot confirm descendant cleanup");
             reaperSawLiveLeader = target.exitCode === null && !stdinEnded;
             child.finishExit();
           },
@@ -317,6 +319,11 @@ async function assertStartsWindowsTreeReapingBeforeStdinEOFCanExitThe() {
           platform: "win32",
         },
       );
+      if (exitedBeforeReap) {
+        expect(result).toMatchObject({ status: "failed", diagnostics: { cleanupUnconfirmed: true, code: "agy_cleanup_unconfirmed" } });
+        expect(result.sessionId).toBeUndefined();
+        return;
+      }
       expect(result.status).toBe("completed");
       expect(await pool.closeSession(result.sessionId!)).toBe(true);
       expect(reaperSawLiveLeader).toBe(true);
@@ -334,5 +341,6 @@ export async function assertAcpShutdown() {
   await assertAppliesASeparateStdoutConfigUpdateEmittedImmediatelyAfterThe();
   await assertShutdownAbortsAndAwaitsAnActiveTurnBeforeClosingThe();
   await assertShutdownRefusesATaskWaitingForIdleChildReclaim();
-  await assertStartsWindowsTreeReapingBeforeStdinEOFCanExitThe();
+  await assertWindowsTreeCleanup(false);
+  await assertWindowsTreeCleanup(true);
 }

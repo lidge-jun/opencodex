@@ -288,6 +288,7 @@ export async function runTaskDelegationCombo(
           configDir: options.configDir ?? getConfigDir(),
           now: now(),
           signal: options.signal,
+          timeoutMs: remainingTimeoutMs(),
         },
         effectiveQuotaDeps,
       );

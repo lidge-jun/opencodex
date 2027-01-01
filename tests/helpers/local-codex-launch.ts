@@ -32,9 +32,11 @@ async function assertMissingCodexExecutableReportsFailureAndReleasesTheWorkspace
 
 async function assertTheDefaultExecutorRefusesADifferentProxyHomeBeforeLaunch() {
   try {
-    const { run } = fixture("process.exit(0)");
+    const { run, config } = fixture("process.exit(0)");
     const result = await run(undefined, undefined, makeTempDir("ocx-other-home-"));
     expect(result.diagnostics).toMatchObject({ code: "invalid_codex_routing_target", localError: true });
+    config.runtimeRole = "client";
+    expect((await run()).diagnostics).toMatchObject({ code: "invalid_codex_routing_target", localError: true });
   } finally {
     restoreFixture();
   }

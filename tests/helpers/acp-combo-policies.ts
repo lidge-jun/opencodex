@@ -25,7 +25,6 @@ async function assertEnforcesMultiLayerWorkspaceAndSessionAuthorizationMissingDi
     const cfg = makeConfig(allowed);
     const headers = new Headers();
 
-    // Missing cwd
     const missing = await authorizeComboAgyWorkspaceAndSession({
       config: cfg,
       body: { input: "hi" },
@@ -36,7 +35,6 @@ async function assertEnforcesMultiLayerWorkspaceAndSessionAuthorizationMissingDi
     expect(missing.ok).toBe(false);
     if (!missing.ok) expect(missing.code).toBe("agy_workspace_required");
 
-    // Disabled agyDelegation
     const disabledCfg = makeConfig(allowed, { agyDelegation: { enabled: false, allowedWorkspaces: [allowed] } });
     const disabled = await authorizeComboAgyWorkspaceAndSession({
       config: disabledCfg,
@@ -48,7 +46,6 @@ async function assertEnforcesMultiLayerWorkspaceAndSessionAuthorizationMissingDi
     expect(disabled.ok).toBe(false);
     if (!disabled.ok) expect(disabled.code).toBe("agy_delegation_disabled");
 
-    // Unapproved outside directory
     const unapproved = await authorizeComboAgyWorkspaceAndSession({
       config: cfg,
       body: { metadata: { cwd: outside } },
@@ -59,7 +56,6 @@ async function assertEnforcesMultiLayerWorkspaceAndSessionAuthorizationMissingDi
     expect(unapproved.ok).toBe(false);
     if (!unapproved.ok) expect(unapproved.code).toBe("workspace_not_authorized");
 
-    // Active session owner mismatch
     const ownerMismatch = await authorizeComboAgyWorkspaceAndSession({
       config: cfg,
       body: { metadata: { cwd: allowed } },
@@ -71,7 +67,6 @@ async function assertEnforcesMultiLayerWorkspaceAndSessionAuthorizationMissingDi
     expect(ownerMismatch.ok).toBe(false);
     if (!ownerMismatch.ok) expect(ownerMismatch.code).toBe("agy_session_owner_mismatch");
 
-    // Active session workspace mismatch
     const subAllowed = join(allowed, "sub");
     mkdirSync(subAllowed, { recursive: true });
     const wsMismatch = await authorizeComboAgyWorkspaceAndSession({
@@ -85,7 +80,6 @@ async function assertEnforcesMultiLayerWorkspaceAndSessionAuthorizationMissingDi
     expect(wsMismatch.ok).toBe(false);
     if (!wsMismatch.ok) expect(wsMismatch.code).toBe("agy_session_workspace_mismatch");
 
-    // Execution mode exceeding ceiling
     const modeDenied = await authorizeComboAgyWorkspaceAndSession({
       config: cfg,
       body: { metadata: { cwd: allowed, executionMode: "auto" } },
@@ -109,7 +103,6 @@ async function assertCoversAll8ExceptionBoundariesPreStartMidStreamPost() {
     mkdirSync(configDir, { recursive: true });
     const cfg = makeConfig(ws);
 
-    // 1. Pre-start exhaustion -> allowed as new_task_entry
     const preStart = evaluateComboAgySwitchBoundary({
       body: { input: [{ role: "user", content: "Fix bug" }] },
       headers: new Headers(),
@@ -117,7 +110,6 @@ async function assertCoversAll8ExceptionBoundariesPreStartMidStreamPost() {
     });
     expect(preStart).toEqual({ allowed: true, kind: "new_task_entry" });
 
-    // 2. Mid-response exhaustion after output streamed -> abort
     const midStream = evaluateComboAgySwitchBoundary({
       body: { input: [{ role: "user", content: "Fix bug" }] },
       headers: new Headers(),
@@ -126,7 +118,6 @@ async function assertCoversAll8ExceptionBoundariesPreStartMidStreamPost() {
     expect(midStream.allowed).toBe(false);
     if (!midStream.allowed) expect(midStream.reason).toBe("mid_stream_output");
 
-    // 3. Confirmed post-tool completion -> allowed + structured 3-part handoff (no raw full history dump)
     const postToolBody = {
       input: [
         { role: "user", content: "Very old unrelated message that must not be dumped verbatim" },
@@ -143,7 +134,6 @@ async function assertCoversAll8ExceptionBoundariesPreStartMidStreamPost() {
     expect(handoff.contextSummary).toContain("3. Remaining goal:");
     expect(handoff.contextSummary).toContain("read_file");
 
-    // 4. Uncertain tool outcome (dangling call or timed-out mutating write) -> abort
     const dangling = evaluateComboAgySwitchBoundary({
       body: { input: [{ type: "function_call", call_id: "c2", name: "write_file", arguments: "{}" }, { type: "function_call_output", call_id: "c999", output: "wrong id" }] },
       headers: new Headers(),
@@ -158,7 +148,6 @@ async function assertCoversAll8ExceptionBoundariesPreStartMidStreamPost() {
     expect(timedOutWrite.allowed).toBe(false);
     if (!timedOutWrite.allowed) expect(timedOutWrite.reason).toBe("uncertain_tool_outcome");
 
-    // 5. Auto-compact exhaustion -> abort with manual /compact guidance
     const compactAbort = evaluateComboAgySwitchBoundary({
       body: { input: [{ role: "user", content: "do not replay this task" }, { type: "compaction_trigger" }] },
       headers: new Headers(),
@@ -181,7 +170,6 @@ async function assertCoversAll8ExceptionBoundariesPreStartMidStreamPost() {
     expect(autoCompactRes?.autoCompactionAbort?.code).toBe(AUTO_COMPACTION_MANUAL_REQUIRED_CODE);
     expect(autoCompactRes?.autoCompactionAbort?.message).toContain("/compact");
 
-    // 6. Active AGY follow-up lane flag recorded for compaction locking
     rememberComboAgyLane({
       lane: "lane-8",
       comboId: "mix",
@@ -194,7 +182,6 @@ async function assertCoversAll8ExceptionBoundariesPreStartMidStreamPost() {
     });
     expect(isLaneSwitchedToAgy("lane-8", "u1")).toBe(true);
 
-    // 7. Manual /compact remains allowed
     const manualBody = { model: "openai/gpt-6.1-sol", input: [{ type: "compaction_trigger" }] };
     const manualRes = applyCompactionRoutingOverride(
       manualBody,
@@ -205,7 +192,6 @@ async function assertCoversAll8ExceptionBoundariesPreStartMidStreamPost() {
     expect(manualRes?.autoCompactionAbort).toBeUndefined();
     expect(AUTO_COMPACTION_GPT6_LUNA_MODEL).toBe("openai/gpt-6-luna");
 
-    // 8. Cancel (499), 429 cooldown, and 401/403 auth circuit breaker
     const { pool: cancelPool } = makeFakePool({
       onRunTurn: async () => ({
         ...completedResult(""),

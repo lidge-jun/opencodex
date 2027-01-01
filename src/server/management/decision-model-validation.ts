@@ -1,6 +1,7 @@
 import { resolveComboId } from "../../combos/identifiers";
 import { comboDependsOnProvider } from "../../combos/types";
 import { previewRouteModel } from "../../router";
+import { resolveProviderSelectorName } from "../../providers/provider-selector";
 import { selectorCandidateProviders } from "../../config/schema/agy-acp-references";
 import type { OcxComboConfig, OcxConfig, OcxProviderConfig } from "../../types";
 import { parseSyntheticRowId } from "../fast-row";
@@ -65,7 +66,8 @@ export function decisionModelRouteError(config: OcxConfig, comboId: string | und
     }
     if (route.routeKind !== "explicit-account") {
       for (const providerName of selectorCandidateProviders(config, selector)) {
-        const adapter = config.providers[providerName]?.adapter;
+        const key = resolveProviderSelectorName(config.providers, providerName);
+        const adapter = key && config.providers[key]?.adapter;
         if (adapter === "agy-acp" || adapter === "vibe-acp") {
           return `${subject} must not route to an ${adapter} provider`;
         }

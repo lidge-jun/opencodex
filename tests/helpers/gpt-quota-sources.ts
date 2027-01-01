@@ -484,6 +484,13 @@ async function assertNormalizesSecondsBasedProviderResetTimestampsBeforeComparin
 
 export async function assertGptQuotaSources() {
   const config = makeConfig("C:\\workspace");
+  const cancel = new AbortController();
+  const pending = loadExternalGptQuotaSnapshot(config, { signal: cancel.signal }, {
+    fetchProxyQuotaPool: () => new Promise(() => {}),
+    readDiskFile: () => null,
+  });
+  cancel.abort();
+  expect(await pending).toBeNull();
   const scoped = externalQuotaForDestination({
     custom: { source: "proxy_api", exhausted: false, usedPercent: 10, scoped: {
       "gpt-5-codex": { exhausted: false, usedPercent: 20 },
