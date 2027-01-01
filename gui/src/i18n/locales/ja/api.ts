@@ -209,6 +209,7 @@ export const api: Record<keyof typeof source, string> = {
   "api.clientConfig.clineDownloaded": "{filename} をダウンロードしました。設定はまだ変わっていません。settings と catalog は別々の Cline ファイルに保存します。",
   "api.clientConfig.copilotReferenceWarning": "この JSON は参照専用です。SQLite データベース（data.db）にマージしたり、データベースをこのファイルで置き換えたりしないでください。代わりに管理対象の連携を使用してください。",
   "api.clientConfig.copilotDownloaded": "{filename} をダウンロードしました。{warning}",
+  "api.clientConfig.dshTuiWarning": "旧形式の settings.yaml は初回取り込み用です。既存のプロファイルには DSH TUI 連携を使用してください。",
   "api.clientConfig.copy": "設定をコピー",
   "api.clientConfig.download": "ダウンロード",
   "api.clientConfig.loading": "クライアント設定を生成中…",

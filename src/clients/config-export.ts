@@ -5,7 +5,7 @@ import { absoluteClientPath, ClientPathError, isAbsoluteClientPath } from "./cli
 import { hermesConfigPath, ompModelsConfigPath, piConfigPath } from "./config-export-paths";
 export { ClientPathError };
 import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { buildGeminiCliClientConfig, buildGeminiCliContribution, geminiCliEnvPath, summarizeGeminiCli } from "./config-export/gemini-cli";
 export { geminiCliEnvPath } from "./config-export/gemini-cli";
 import { FORMAT_MEDIA_TYPE, serializeDocument, type ConfigFormat } from "../integrations/serialize";
@@ -34,7 +34,7 @@ export {
   zcodeStoreSchemaEstablished,
 } from "./config-export/zcode-store";
 export type { DshReasoningEffort, DshWireReasoningEffort, DshModelEntry, DshProviderBlock, DshGeneratedConfig } from "./config-export/dsh";
-export { DSH_PROFILE_PROVIDER_PATH, dshProfilePatchEstablished, buildDshProfilePatchContribution } from "./config-export/dsh";
+export { dshHomeDir, dshConfigPath, dshProfilePatchPath, DSH_DESKTOP_PROFILE, DSH_TUI_PROFILE, DSH_PROFILE_PROVIDER_PATH, dshProfilePatchEstablished, buildDshProfilePatchContribution } from "./config-export/dsh-profiles";
 export type { McodeProviderBlock, McodeModelEntry, McodeGeneratedConfig } from "./config-export/mcode";
 export type { RaycastAbility, RaycastAbilityName, RaycastModelEntry, RaycastProviderEntry, RaycastGeneratedConfig } from "./config-export/raycast";
 export { buildRaycastClientConfig, summarizeRaycast, buildRaycastContribution } from "./config-export/raycast";
@@ -70,7 +70,7 @@ export {
 import { OPENCODE_PROVIDER_ID, PI_API_DIALECT, LOOPBACK_API_KEY_PLACEHOLDER, HERMES_API_KEY_ENV_REF, OPENCLAW_API_KEY_ENV_REF, OPENCODE_API_KEY_ENV, HERMES_API_KEY_ENV, OPENCLAW_API_KEY_ENV, KILO_API_KEY_ENV } from "./config-export/constants";
 import { exportModelLabel, authoritativeContextWindow, outputBudgetFor, inputBudgetFor, normalizeExportModels, inputModalitiesForClient, proxyAdmissionHeaders, singleFragment } from "./config-export/model-metadata";
 import { buildOmpClientConfig, summarizeOmp, buildOmpContribution } from "./config-export/omp";
-import { buildDshClientConfig, summarizeDsh, buildDshContribution, DSH_DESKTOP_PROFILE } from "./config-export/dsh";
+import { dshExportSpec } from "./config-export/dsh-profiles";
 import { buildMcodeClientConfig, summarizeMcode, buildMcodeContribution } from "./config-export/mcode";
 import { buildZcodeClientConfig, summarizeZcode, buildZcodeContribution } from "./config-export/zcode";
 import { buildClineClientConfig, summarizeCline, buildClineContribution } from "./config-export/cline";
@@ -168,33 +168,6 @@ export function gajaeHomeDir(_env: OpencodeLaunchEnv = process.env, home: string
 
 export function gajaeConfigPath(env: OpencodeLaunchEnv = process.env, home: string = homedir()): string {
   return join(gajaeHomeDir(env, home), "agent", "models.yml");
-}
-
-/** DSH_HOME uses the raw nonblank value; trimming it would name a different path. */
-export function dshHomeDir(env: OpencodeLaunchEnv = process.env, home: string = homedir()): string {
-  const raw = env.DSH_HOME;
-  if (raw === undefined || raw.trim().length === 0) return join(home, ".dsh");
-  if (raw === "~") return home;
-  if (raw.startsWith("~/") || raw.startsWith("~\\")) return join(home, raw.slice(2));
-  if (!isAbsoluteClientPath(raw)) {
-    throw new ClientPathError(
-      `DSH_HOME must be an absolute path or start with ~; "${raw}" depends on the working directory, `
-      + "so opencodex and DSH would disagree about which settings file it names. Use a drive letter or UNC share on Windows.",
-    );
-  }
-  // DSH calls node:path.resolve after tilde expansion. Preserve the raw value
-  // for the decision above, then normalize the absolute spelling the same way
-  // so both processes bind ownership and locks to one path string.
-  return resolve(raw);
-}
-
-export function dshConfigPath(env: OpencodeLaunchEnv = process.env, home: string = homedir()): string {
-  return join(dshHomeDir(env, home), "settings.yaml");
-}
-
-/** The Desktop profile's patch, where DSH 0.1.7+ reads provider routes (see `DSH_PROFILE_PROVIDER_PATH`). */
-export function dshProfilePatchPath(env: OpencodeLaunchEnv = process.env, home: string = homedir()): string {
-  return join(dshHomeDir(env, home), "profiles", DSH_DESKTOP_PROFILE, "cordis.patch.yml");
 }
 
 /**
@@ -1010,18 +983,8 @@ export const EXPORT_CLIENTS: Record<ExportClientId, ExportClientSpec> = {
     // strict schema with no header field, so the dedicated header has nowhere to go
     loopbackOnly: true,
   },
-  dsh: {
-    id: "dsh",
-    filename: "settings.yaml",
-    destination: env => dshConfigPath(env),
-    apiKeyEnv: "",
-    exportHint: "DSH uses a non-secret loopback bearer placeholder in settings.yaml; loopback needs no key.",
-    build: buildDshClientConfig,
-    format: "yaml",
-    summarize: summarizeDsh,
-    buildContribution: buildDshContribution,
-    loopbackOnly: true,
-  },
+  dsh: dshExportSpec("dsh"),
+  "dsh-tui": dshExportSpec("dsh-tui"),
   mcode: {
     id: "mcode",
     filename: "mcode-config.yaml",

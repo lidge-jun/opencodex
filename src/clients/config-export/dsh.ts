@@ -1,8 +1,8 @@
 // DSH config export.
-import { isBareNativeRow, type ExportModel, type ExportContext, type ManagedContribution } from "./contracts";
+import { isBareNativeRow, type ExportModel, type ExportContext } from "./contracts";
 import type { OcxConfig } from "../../types";
 import { providerCodexAccountMode } from "../../providers/registry";
-import { exportModelList, inputModalitiesForClient, exportModelLabel, knownOutputBudget, singleFragment } from "./model-metadata";
+import { exportModelList, inputModalitiesForClient, exportModelLabel, knownOutputBudget } from "./model-metadata";
 import { OPENCODE_PROVIDER_ID } from "./constants";
 import { providerExport } from "./provider-exports";
 
@@ -119,21 +119,3 @@ export function buildDshClientConfig(ctx: ExportContext): DshGeneratedConfig {
 
 export const { summarize: summarizeDsh, buildContribution: buildDshContribution } =
   providerExport("dsh", buildDshClientConfig);
-
-/**
- * Where DSH 0.1.7+ reads provider routes: the `llm-pi-ai` row of a profile patch, a top-level YAML
- * list of loader rows.
- */
-export const DSH_DESKTOP_PROFILE = "desktop";
-export const DSH_PROFILE_PROVIDER_PATH = ["[id=llm-pi-ai]", "config", "providers", OPENCODE_PROVIDER_ID] as const;
-
-/** A profile patch DSH itself would load: a list whose every row is a mapping. */
-export function dshProfilePatchEstablished(parsed: unknown): boolean {
-  return Array.isArray(parsed)
-    && parsed.every(row => typeof row === "object" && row !== null && !Array.isArray(row));
-}
-
-export function buildDshProfilePatchContribution(ctx: ExportContext): ManagedContribution {
-  const doc = buildDshClientConfig(ctx);
-  return singleFragment("dsh", DSH_PROFILE_PROVIDER_PATH, doc["llm-pi-ai"].providers[OPENCODE_PROVIDER_ID]);
-}

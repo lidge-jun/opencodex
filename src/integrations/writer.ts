@@ -9,12 +9,12 @@
  *
  * Design of record: devlog/_fin/260802_client_toggle_api/030 and 031.
  */
-import { accessSync, constants, existsSync, rmdirSync, statSync } from "node:fs";
+import { accessSync, constants, existsSync, rmdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { createClineIO, ClineTransactionError, listClineMarkers } from "./cline-io";
 import { clientFileIO } from "./client-file-io";
 import { serializeClineDocument, preserveClineSelection } from "./cline-document";
-import { basename, dirname } from "node:path";
+import { dirname } from "node:path";
 import { EXPORT_CLIENTS, type ExportModel, type ManagedContribution } from "../clients/config-export";
 import { shouldInjectApiAuthHeader } from "../codex/inject";
 import { detachedConfigSnapshot } from "../config/admitted-identity";
@@ -43,9 +43,9 @@ import {
   isLoopbackOnly,
   resolveIntegrationPaths,
   type ResolvedIntegrationPaths,
-  restoreOwnershipCollision,
   type IntegrationClientId,
 } from "./registry";
+import { restoreOwnershipCollision } from "./target-ownership";
 import { declaredIntegrationTarget, type IntegrationTarget } from "./target";
 import { buildIntegrationContribution, exportContextOf, qoderLegacyCatalogConflict } from "./state";
 import type { IntegrationState } from "./state";
@@ -84,7 +84,7 @@ function yamlRefusalReason(
   return `${configPath} uses YAML source opencodex cannot patch without risking unrelated comments or formatting, so ${outcome}`;
 }
 import {
-  defaultIntegrationWriterLockSeams, IntegrationWriterLockBusyError, IntegrationWriterLockIOError, withIntegrationWriterLock,
+  defaultIntegrationWriterLockSeams, IntegrationWriterLockBusyError, IntegrationWriterLockIOError, lockKey, withIntegrationWriterLock,
   type IntegrationWriterLockSeams,
 } from "./writer-lock";
 import { isMissingPathError } from "../config/atomic-write";
@@ -347,14 +347,13 @@ function preflight(input: IntegrationWriteInput, operation: "apply" | "disable")
  */
 type ConflictPolicy = "refuse" | "overwrite";
 
-function applyOrRefreshIntegration(
-  input: IntegrationWriteInput,
-  allowAbsent: boolean,
-  conflictPolicy: ConflictPolicy = "refuse",
-): WriteOutcome {
-  const pre = preflight(input, "apply");
-  if (pre.failed) return pre.failed;
-  const { store, io, clientId, exportSpec, target, configPath, detectDir, before, parsed, contribution, record, classified } = pre;
+function peerRefusal({ clientId, configPath, sharedOwner, classified }: Observed): WriteRefused | null {
+  return sharedOwner && classified.state !== "unsafe" ? refuse(clientId, "conflict", "conflict",
+    `${configPath} is owned by the ${sharedOwner} integration. Disable ${sharedOwner} before changing ${clientId}.`) : null;
+}
+
+function applyRefusal(input: IntegrationWriteInput, pre: Observed): WriteRefused | null {
+  const { io, clientId, target, configPath, detectDir, contribution, classified } = pre;
   const off = clientWriteRefusal();
   if (off) return refuse(clientId, "write_failed", classified.state, off);
 
@@ -401,6 +400,19 @@ function applyOrRefreshIntegration(
           ? `opencodex does not recognise the schema of ${readsFrom}, the file ${clientId} reads its providers from, so it will not merge into it. ${fallback}`
           : `${clientId} now reads its providers from ${readsFrom}, whose schema opencodex does not recognise, so writing ${configPath} would change nothing it loads. ${fallback}`);
   }
+  return peerRefusal(pre);
+}
+
+function applyOrRefreshIntegration(
+  input: IntegrationWriteInput,
+  allowAbsent: boolean,
+  conflictPolicy: ConflictPolicy = "refuse",
+): WriteOutcome {
+  const pre = preflight(input, "apply");
+  if (pre.failed) return pre.failed;
+  const { store, io, clientId, exportSpec, target, configPath, detectDir, before, parsed, contribution, record, classified } = pre;
+  const refusal = applyRefusal(input, pre);
+  if (refusal) return refusal;
   if (classified.state === "conflict") {
     if (qoderLegacyCatalogConflict(parsed, record, contribution)) {
       return refuse(clientId, "conflict", "conflict",
@@ -705,6 +717,8 @@ export function disableIntegration(input: IntegrationWriteInput): WriteOutcome {
   const pre = preflight(input, "disable");
   if (pre.failed) return pre.failed;
   const { store, io, clientId, configPath, before, parsed, record, classified, contribution } = pre;
+  const peer = peerRefusal(pre);
+  if (peer) return peer;
 
   if (classified.state === "absent") {
     return { ok: true, changed: false, state: "absent", clientId, message: "not applied" };
@@ -802,14 +816,7 @@ export function restoreIntegration(input: IntegrationRestoreInput): WriteOutcome
    * Preview refuses this in observeRestore. Refusing here too is what keeps an
    * undo of an older candidate from replacing the record a newer candidate owns.
    */
-  const currentOwner = store.readRecords()[clientId] ?? null;
-  const collision = restoreOwnershipCollision({
-    clientId,
-    journaledPath: configPath,
-    currentPath: currentOwner && currentOwner.clientId === clientId ? currentOwner.configPath : null,
-    env: input.env,
-    home: input.home,
-  });
+  const collision = restoreOwnershipCollision(input, store, configPath);
   if (collision !== null) {
     return refuse(clientId, "conflict", "conflict", collision);
   }
@@ -1149,16 +1156,6 @@ function lockFiles(frozen: FrozenIntegrationInput, journaledPath?: string): Map<
   }
   // One process can use the directory another one has left a pair in, and the other way round. Neither may wait for the other.
   return pairs.length === 0 ? locks : new Map([...locks].sort(([left], [right]) => left < right ? -1 : 1));
-}
-
-/** The same key means the same file, also when two paths lead to its directory. */
-export function lockKey(file: string): string {
-  try {
-    const { dev, ino } = statSync(dirname(file), { bigint: true });
-    return `${dev}:${ino}:${basename(file)}`;
-  } catch {
-    return file;
-  }
 }
 
 /**

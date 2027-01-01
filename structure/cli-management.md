@@ -183,6 +183,11 @@ live and latest durable rows are captured under the same mutation lock as deleti
 
 Pool policy writes, including pool-wide auto-switch and Codex failover, use a supported-field check, one PUT and an independent GET on a pinned target. A Remote Link Child reads Codex threshold status through the Home’s existing `GET /api/codex-auth/active` relay. Pool settings and all threshold writes remain outside the relay allowlist. A numeric `upstreamFailoverThreshold` signals support without extending the closed `supported` enum used by older CLIs. A missing value, wrong identity or mismatch fails confirmation without retry. For list, quota, diagnostics, low-quota-events, pool, failover and auto-switch, structured failures carry `ok`, `error`, `reason`, `hint`, `status` and the existing `code`.
 
+For generic OAuth, `account auto-switch` reports a threshold as configured when the kernel is on,
+the inherited or explicit proactive preference is enabled, and `fill-first` has a positive threshold
+(80% when unset). Account eligibility and measured usage still determine each selection.
+The JSON `enabled` field retains its narrower meaning of `inert: false` and a positive stored value.
+
 `src/cli/account-agy-status.ts` prints the report of `GET /api/antigravity-acp/accounts` for `account agy status` and `list`. When no local proxy can answer, including on a connected client or Remote Link Child, only `list` still answers, with local names and a note on stderr.
 
 `src/cli/account-local-provider.ts` is the shared runner of `ocx account codex-app-server|grok-acp|grok-legacy-oauth|claude-cli|vibe-acp`. Each action sends the management request of its route through `src/cli/runtime-api.ts`, so a connected client and a Remote Link Child refuse it before anything is sent. `--json` prints the answer unchanged. A refusal repeats a server code only when it is in the runner's fixed table and never repeats server prose in JSON. Names and labels are checked against each store's own limit first, and `remove` needs `--yes` and a listed name. tests/cli/cli-provider-accounts-parity.test.ts runs every action against a real proxy in a child process with its own home and compares the requests sent with the declared routes; tests/cli/cli-provider-accounts-output.test.ts covers refusals and output.

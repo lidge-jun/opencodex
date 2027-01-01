@@ -50,6 +50,7 @@ export interface IntegrationStatus {
   lastOpId?: string;
   reason?: IntegrationReason;
   conflictPaths?: string[];
+  sharedOwner?: FileIntegrationClientId;
   candidateFailurePath?: string;
   /** A conflict that turning the integration off resolves: it takes out what is ours and leaves the user's changes. */
   canDisconnect?: boolean;

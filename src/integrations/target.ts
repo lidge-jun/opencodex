@@ -204,7 +204,7 @@ export function resolveIntegrationTarget(args: {
   }
   if (kind === "missing") {
     const missing = declared.missingStore;
-    return missing?.readsStore(storePath, path => io.statKind(path)) === true
+    return missing?.readsStore(storePath, io) === true
       ? configFileTarget(clientId, configPath, { store: storePath, why: "missing-store", remedy: missing.remedy, emptyDocument: missing.emptyDocument })
       : configFileTarget(clientId, configPath, null);
   }

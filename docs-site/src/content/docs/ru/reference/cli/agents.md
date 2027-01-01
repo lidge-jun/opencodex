@@ -30,19 +30,20 @@ ocx agent sidecar web --enabled off
 иначе завершающая строка `Codex config:`) и предлагает `ocx sync`, если запись не
 удалась. Флаг работает и для `vision`.
 
-### `ocx v2 <status|on|off|mode <v1|default|v2|v2-plaintext>|threads <n>>`
+### `ocx v2 <status|on|off|mode <v1|default|v2|v2-plaintext>|model-mode <model> <v1|v2|v2-plaintext|default>|keep-native-v1 <on|off>|threads <n>|mode-hint <text|--clear>>`
 
 Управляйте feature flag'ом Codex `multi_agent_v2` и четырёхсостоянием multi-agent surface mode.
 
 | Подкоманда | Действие |
 | --- | --- |
 | `status` (default) | Показать текущий v2 flag, multi-agent mode и thread concurrency. |
-| `on` | Включить feature `multi_agent_v2` и пересинхронизировать каталог. |
+| `on` | Включает `multi_agent_v2` и синхронизирует каталог. Команда отклоняется в гибридном режиме v2, в режиме `v2-plaintext` или при наличии любой записи `v1` для отдельной модели. |
 | `off` | Выключить `multi_agent_v2` и пересинхронизировать каталог. |
-| `mode v1` | Принудительно перевести все модели на v1, отключить native v2 и сохранить текущий thread limit. |
+| `mode v1` | Выбирает v1 по умолчанию, отключает принудительный режим V2 и сохраняет лимит потоков. |
 | `mode default` | Уважать upstream pin'ы surface у моделей. |
-| `mode v2` | Выбрать v2 для моделей и сохранить thread limit. При выключенном `keep-native-v1` включается глобальный native v2; при включённом глобальное принуждение отключается и используются pin'ы каталога. |
-| `keep-native-v1 on\|off` | В режиме v2 оставить нативные модели ChatGPT на v1, а маршрутизируемые — на v2; включение отключает глобальное принуждение V2 перед синхронизацией каталога. |
+| `mode v2` | Выбирает v2 по умолчанию и сохраняет лимит потоков. Включает принудительный режим V2 только при выключенном `keep-native-v1` и отсутствии записей `v1` для отдельных моделей. Иначе отключает его и использует настройки каталога. |
+| `model-mode <model> v1\|v2\|v2-plaintext\|default` | Задаёт режим по идентификатору каталога. Значение `default` удаляет запись. В базовом режиме перед выбором `v1` отключите принудительный режим командой `ocx v2 off`. Для активации `v2-plaintext` нужен флаг `--acknowledge-plaintext-agent-messages`. |
+| `keep-native-v1 on\|off` | В режиме v2 задаёт по умолчанию v1 для собственных моделей ChatGPT и v2 для маршрутизируемых. Индивидуальные настройки имеют приоритет. |
 | `mode-hint <text>` | Задать подсказку проактивного делегирования для всех моделей и уровней effort. |
 | `mode-hint --clear` | Удалить подсказку и вернуть политику, зависящую от effort. |
 | `mode v2-plaintext --acknowledge-plaintext-agent-messages` | Выбирает V2 для новых сессий и передаёт подходящие задачи открытым текстом без глобального принуждения. Для включения нужен `--acknowledge-plaintext-agent-messages`. |
@@ -228,7 +229,7 @@ override, но файлы на диске никогда не меняются. 
 
 ## Экспорт client config
 
-### `ocx export --client <opencode|pi|omp|hermes|openclaw|kimi|gajae|dsh|mcode|zcode|prime|aside|raycast|omo|cline|kilo|commandcode|droid|gemini-cli>`
+### `ocx export --client <opencode|pi|omp|hermes|openclaw|kimi|gajae|dsh|dsh-tui|mcode|zcode|prime|aside|raycast|omo|cline|kilo|commandcode|droid|gemini-cli>`
 
 Печатает client config, направленный на работающий прокси. Команда сериализует блок
 провайдера `opencodex` в нативном формате выбранного клиента: base URL, список моделей и,
@@ -239,7 +240,7 @@ override, но файлы на диске никогда не меняются. 
 
 | Флаг | Действие |
 | --- | --- |
-| `--client <opencode\|pi\|omp\|hermes\|openclaw\|kimi\|gajae\|dsh\|mcode\|zcode\|prime\|aside\|raycast\|omo\|cline\|kilo\|commandcode\|droid\|gemini-cli>` | Обязателен. Выбирает формат конфигурации клиента. |
+| `--client <opencode\|pi\|omp\|hermes\|openclaw\|kimi\|gajae\|dsh\|dsh-tui\|mcode\|zcode\|prime\|aside\|raycast\|omo\|cline\|kilo\|commandcode\|droid\|gemini-cli>` | Обязателен. Выбирает формат конфигурации клиента. |
 | `--json` | Печатать только JSON-конфиг в stdout, чтобы redirect сохранял побайтно точный вывод. Вся диагностика, включая заметку о записи через `--out`, идёт в stderr. |
 | `--out <path>` | Записать конфиг в `<path>`. Перезаписывать существующий файл не позволит. |
 | `--force` | Разрешить `--out` заменить существующий файл. |
@@ -266,6 +267,7 @@ ocx export --client opencode --out ~/opencodex-opencode.json
 | `kimi` | `~/.kimi-code/config.toml` | `kimi-config.toml` | нет — loopback placeholder |
 | `gajae` | `~/.gjc/agent/models.yml` | `gajae-models.yaml` | несекретное значение-заполнитель для loopback |
 | `dsh` | `$DSH_HOME/settings.yaml` (по умолчанию `~/.dsh/settings.yaml`) | `settings.yaml` | нет — несекретная loopback bearer-заглушка |
+| `dsh-tui` | `$DSH_HOME/settings.yaml` (по умолчанию `~/.dsh/settings.yaml`) | `settings.yaml` | нет — несекретная loopback bearer-заглушка |
 | `mcode` | `~/.minimax/config.yaml` (`MINIMAX_DATA_DIR`, затем устаревшая `MAVIS_DATA_DIR`, имеют приоритет, если заданы; относительное значение отклоняется) | `mcode-config.yaml` | нет — loopback placeholder |
 | `zcode` | `~/.zcode/v2/config.json` (`ZCODE_DATA_DIR` имеет приоритет, если задана; относительное значение отклоняется) | `config.json` | нет — loopback placeholder |
 | `prime` | `~/.prime/agent/models.json` (`PRIME_AGENT_CODING_AGENT_DIR` имеет приоритет, если задана; относительное значение отклоняется) | `prime-models.json` | нет — loopback placeholder |
@@ -276,6 +278,8 @@ ocx export --client opencode --out ~/opencodex-opencode.json
 | `commandcode` | `~/.commandcode/providers.json` (в Windows при использовании домашнего каталога по умолчанию: использовать `HOME ?? USERPROFILE`, только если значение не пустое, не состоит из пробелов и является абсолютным путём Windows, иначе `homedir()`; отдельно переданный домашний каталог сохраняется; добавить `.commandcode\providers.json`) | `providers.json` | только loopback; `apiKey: false`; переменная окружения не нужна |
 | `droid` | `~/.factory/settings.json` (`%USERPROFILE%\.factory\settings.json` on Windows) | `factory-settings.json` | только loopback; переменная окружения не нужна |
 | `gemini-cli` | две строки для `~/.gemini/.env` (`GEMINI_CLI_HOME` меняет расположение); в `settings.json` также нужен `security.auth.selectedType: gemini-api-key` | `gemini-cli.env` | нет — заполнитель для loopback |
+
+Экспорт `dsh` и `dsh-tui` создаёт конфигурацию в старом формате `settings.yaml`. Для записи в `profiles/dsh-tui/cordis.patch.yml` используйте управляемую интеграцию DSH TUI.
 
 Экспорт для Gemini CLI не содержит списка моделей, поэтому число моделей равно 0. Модель выбирается при запуске: `gemini -m <provider>/<model>`. Если в `~/.gemini/.env` уже есть `GEMINI_API_KEY`, оставьте его и добавьте только вторую строку. Если этого файла нет, а в `~/.env` есть переменные, скопируйте нужные Gemini CLI в новый файл: он читает только первый найденный. См. [английский раздел о Gemini CLI](/guides/integrations/#gemini-cli).
 
