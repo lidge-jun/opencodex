@@ -1342,7 +1342,7 @@ test("chat-native streaming rejects an unterminated SSE event", async () => {
       });
       const text = await response.text();
       expect(response.status).toBe(200);
-      expect([text.includes('"code":"upstream_sse_unterminated"'), text.includes('"content":"partial"') && !text.includes('"error"')]).toEqual([!recovers, recovers]);
+      expect(['"code":"upstream_sse_unterminated"', '"error"', '"content":"partial"'].map(field => text.includes(field))).toEqual([!recovers, !recovers, upstreamBody.startsWith(`${partial}\n\n`)]);
       expect(text.match(/data: ?\[DONE\](?:\n\n$)?/g) ?? []).toEqual(recovers ? ["data: [DONE]\n\n"] : []);
       expect(getActiveTurnCount()).toBe(before);
     }
