@@ -1325,27 +1325,27 @@ test("chat-native streaming accepts CRLF events split across transport chunks", 
 
 test("chat-native streaming rejects an unterminated SSE event", async () => {
   const before = getActiveTurnCount();
-  const upstream = Bun.serve({
-    port: 0,
-    fetch() {
-      return new Response('data: {"choices":[{"index":0,"delta":{"content":"partial"}}]}', {
-        headers: { "content-type": "text/event-stream" },
-      });
-    },
-  });
+  const partial = 'data: {"choices":[{"index":0,"delta":{"content":"partial"}}]}';
+  let body = "";
+  const upstream = Bun.serve({ port: 0, fetch: () => new Response(body, { headers: { "content-type": "text/event-stream" } }) });
   saveConfig(mockConfig(`${upstream.url.toString().replace(/\/$/, "")}/v1`));
   const server = startServer(0);
   try {
-    const response = await fetch(new URL("/v1/chat/completions", server.url), {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ model: "mock/test-model", stream: true, messages: [{ role: "user", content: "hi" }] }),
-    });
-    const text = await response.text();
-    expect(response.status).toBe(200);
-    expect(text).toContain('"code":"upstream_sse_unterminated"');
-    expect(text).not.toContain("data: [DONE]");
-    expect(getActiveTurnCount()).toBe(before);
+    for (const [upstreamBody, recovers] of [
+      [partial, false], ['data: {"choices":[', false], [`${partial}\n\nevent: error\ndata: [DONE]`, false],
+      [`${partial}\n\ndata: [DONE]`, true], [`${partial}\n\n\rdata:[DONE]\r\n`, true],
+    ] as const) {
+      body = upstreamBody;
+      const response = await fetch(new URL("/v1/chat/completions", server.url), {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ model: "mock/test-model", stream: true, messages: [{ role: "user", content: "hi" }] }),
+      });
+      const text = await response.text();
+      expect(response.status).toBe(200);
+      expect(['"code":"upstream_sse_unterminated"', '"error"', '"content":"partial"'].map(field => text.includes(field))).toEqual([!recovers, !recovers, upstreamBody.startsWith(`${partial}\n\n`)]);
+      expect(text.match(/data: ?\[DONE\](?:\n\n$)?/g) ?? []).toEqual(recovers ? ["data: [DONE]\n\n"] : []);
+      expect(getActiveTurnCount()).toBe(before);
+    }
   } finally {
     await server.stop(true);
     upstream.stop(true);
