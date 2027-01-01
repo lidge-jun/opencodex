@@ -87,6 +87,7 @@ Usage:
   ocx combo <sub>             Combo routing strategies and failover
   ocx agent <sub>             Subagents, injection, fallback, and sidecars
   ocx batch <sub>             Submit and retrieve asynchronous OpenAI Batch jobs
+  ocx media cost             Estimate media cost from counters without sending a request
   ocx media mcp              Serve image and transcription tools over stdio for allowed models
   ocx message <sub>           Codex queued messages, explicit SSH peers and foreground ownership
   ocx effort [sub]            Inspect and configure reasoning effort caps and defaults

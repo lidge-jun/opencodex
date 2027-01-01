@@ -29,7 +29,7 @@ const RESTART_DETAILS = [
 ];
 
 export const CLI_COMMANDS: CliCommandEntry[] = [
-  command("media", "mcp --model <id> [--model <id> ...]", "Serve opt-in image generation tools over stdio using the local proxy."),
+  command("media", "<mcp|cost>", "Serve local media tools or estimate media cost from usage counters."),
   command("batch", "<submit|review|approve|list|status|results> [options]\n  ocx batch submit --model MODEL --prompt TEXT [--file FILE ...] --dry-run --output FILE [--json]",
     "Review, submit and retrieve independent text tasks with OpenAI Batch.",
     "Review and dry runs work offline. Live commands use the active key of the local official OpenAI provider over a direct route.",

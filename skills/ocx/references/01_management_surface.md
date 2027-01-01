@@ -28,7 +28,7 @@ These answer in the CLI head and never reach the proxy, so they work with nothin
 | [lifecycle](01_surface_lifecycle.md) | 25 |
 | [providers-models](01_surface_providers-models.md) | 62 |
 | [accounts](01_surface_accounts.md) | 80 |
-| [agents-routing](01_surface_agents-routing.md) | 80 |
+| [agents-routing](01_surface_agents-routing.md) | 81 |
 | [integrations](01_surface_integrations.md) | 56 |
 | [observe-system](01_surface_observe-system.md) | 103 |
 | [access-remote](01_surface_access-remote.md) | 57 |
@@ -898,6 +898,10 @@ Original invocation order. These headings preserve links to the previous single-
 ### `ocx account vibe-acp settings`
 
 [State-changing task](01_surface_accounts.md#ocx-account-vibe-acp-settings)
+
+### `ocx media cost`
+
+[Read-oriented task](01_surface_agents-routing.md#ocx-media-cost)
 
 ### `ocx media mcp`
 
@@ -1985,6 +1989,6 @@ Original invocation order. These headings preserve links to the previous single-
 
 ## Counts
 
-- declared capabilities: 484
+- declared capabilities: 485
 - of those, state-changing: 299
 - head-resolved invocations: 2
