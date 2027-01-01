@@ -26,7 +26,10 @@ export function completedWithCall(
     object: "response",
     status: "completed",
     model,
-    output: [{ id: `call_${model}`, type: itemType, name, call_id: `call_${model}`, arguments: "{}" }],
+    output: [{
+      id: `call_${model}`, type: itemType, name, call_id: `call_${model}`,
+      ...(itemType === "custom_tool_call" ? { input: "*** Begin Patch\n*** End Patch" } : { arguments: "{}" }),
+    }],
     usage: { input_tokens: 2, output_tokens: 1, total_tokens: 3 },
   };
 }

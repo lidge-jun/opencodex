@@ -81,8 +81,8 @@ async function assertBlocksGPTAndJEVWhenInheritedRecursionMarkersArePresent() {
         agyRunnerDeps: {
           env: {
             ...process.env,
-            OCX_AGY_DELEGATION_ACTIVE: process.env.OCX_AGY_DELEGATION_ACTIVE ?? "1",
-            OCX_AGY_DELEGATION_DEPTH: process.env.OCX_AGY_DELEGATION_DEPTH ?? "3",
+            OCX_AGY_DELEGATION_ACTIVE: "1",
+            OCX_AGY_DELEGATION_DEPTH: "3",
           },
         },
         runGptTask: async () => { gptCalls++; return { status: "completed", summary: "unexpected", durationMs: 1 }; },

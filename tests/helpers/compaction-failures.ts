@@ -279,6 +279,7 @@ async function assertLeavesNonAGYComboCompactionRoutingUntouchedWhileLockingAGYS
 }
 
 async function assertPersistsAGYSwitchedLaneHistoryAcrossRegistryResetsExpiryAnd() {
+  const { markLaneSwitchedToAgy, resetComboAgySessionRegistryForTests } = await import("./combo-agy-registry-fixture");
   const previousHome = process.env.OPENCODEX_HOME;
   const tempHome = mkdtempSync(join(tmpdir(), "agy-luna-history-"));
   process.env.OPENCODEX_HOME = tempHome;
@@ -286,7 +287,6 @@ async function assertPersistsAGYSwitchedLaneHistoryAcrossRegistryResetsExpiryAnd
     const {
       isLaneSwitchedToAgy,
     } = await import("../../src/task-delegation-combo/combo-agy-session-registry");
-    const { markLaneSwitchedToAgy, resetComboAgySessionRegistryForTests } = await import("./combo-agy-registry-fixture");
     expect(isLaneSwitchedToAgy("missing-lane", "owner-1")).toBe(false);
     expect(existsSync(join(tempHome, "agy-switched-lanes"))).toBe(false);
 
@@ -301,6 +301,7 @@ async function assertPersistsAGYSwitchedLaneHistoryAcrossRegistryResetsExpiryAnd
     expect(isLaneSwitchedToAgy("ordinary-lane", "owner-1")).toBe(false);
     expect(markLaneSwitchedToAgy(undefined, "owner-1")).toBe(true);
   } finally {
+    resetComboAgySessionRegistryForTests();
     if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
     else process.env.OPENCODEX_HOME = previousHome;
     rmSync(tempHome, { recursive: true, force: true });

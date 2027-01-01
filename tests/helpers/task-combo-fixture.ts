@@ -129,6 +129,7 @@ child.stdin.on("data", chunk => {
     } else if (msg.method === "session/set_config_option") {
       const configId = msg.params?.configId;
       const value = msg.params?.value;
+      if (typeof value !== "string") throw new Error("Expected a string config option");
       currentOptions = currentOptions.map(opt => opt.id === configId ? { ...opt, currentValue: value } : opt);
       child.emitFrame({ jsonrpc: "2.0", id: msg.id, result: { configOptions: currentOptions } });
     } else if (msg.method === "session/prompt") {

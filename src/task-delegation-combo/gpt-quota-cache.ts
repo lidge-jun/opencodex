@@ -91,6 +91,7 @@ export function readCodexDiskQuotaSnapshot(
     const pct = activeCodexQuotaPercent(policyQuota, now);
     const accountIsNewer = typeof accountQuota?.updatedAt === "number"
       && Number.isFinite(accountQuota.updatedAt)
+      && accountQuota.updatedAt <= now
       && accountQuota.updatedAt > policyQuota.updatedAt;
     if (pct !== undefined && !accountIsNewer) {
       out[`codexAccount:${MAIN_CODEX_ACCOUNT_ID}`] = {

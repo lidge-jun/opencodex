@@ -24,6 +24,12 @@ function assertValidatesConfigTaskDelegationCombosSeparatelyFromTurnLevelCombos(
     bad.taskDelegationCombos!.default!.gptTargets = [{ provider: "antigravity-acp", model: "gemini-3.8-flash" }];
     expect(taskDelegationCombosConfigError(bad)).toContain("cannot use an Antigravity");
     expect(validateConfigCandidate(bad).ok).toBe(false);
+    const key = "sk-" + "example".repeat(4);
+    for (const combo of [bad.taskDelegationCombos!.default, null]) {
+      const error = taskDelegationCombosConfigError({ ...bad, taskDelegationCombos: { [key]: combo } });
+      expect(error).toBeTruthy();
+      expect(error).not.toContain(key);
+    }
   } finally {
     restoreFixture();
   }

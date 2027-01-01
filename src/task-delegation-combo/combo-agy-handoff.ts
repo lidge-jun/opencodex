@@ -262,8 +262,10 @@ function getCurrentUserText(body: unknown, afterTools = false): string {
   if (!raw) return "";
   if (typeof raw.input === "string") return userInstruction({ role: "user", content: raw.input });
   if (!Array.isArray(raw.input)) return "";
-  return raw.input.slice(currentTaskStart(raw.input, afterTools))
-    .map(item => userInstruction(asRecord(item))).filter(Boolean).join("\n");
+  const instructions = raw.input.slice(currentTaskStart(raw.input, afterTools))
+    .map(item => userInstruction(asRecord(item))).filter(Boolean);
+  const boundary = instructions.findLastIndex(text => NEW_TASK_PREFIX_RE.test(text));
+  return instructions.slice(Math.max(0, boundary)).join("\n");
 }
 
 function getLastCompletedAssistantText(body: unknown): string {

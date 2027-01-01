@@ -60,6 +60,12 @@ function assertSkipsEmptyCurrentUserMetadataWithinATurnWithoutReviving() {
 }
 
 function assertKeepsBothUserInstructionsAcrossAnInProgressAssistantMessage() {
+  const restarted = { previous_response_id: activeSession.lastResponseId, input: [
+    { role: "user", content: "Fix the parser bug" },
+    { role: "user", content: "/new Update the docs" },
+  ] };
+  expect(classifyAgyLaneContinuation(restarted, new Headers(), activeSession)).toBe("new_task");
+  expect(buildStructuredAgyHandoffPrompt(restarted, "new_task_entry").task).toBe("/new Update the docs");
   const handoff = buildStructuredAgyHandoffPrompt({ input: [
     { role: "user", content: "Fix the parser bug" },
     { role: "assistant", status: "in_progress", content: "I have started inspecting the parser." },

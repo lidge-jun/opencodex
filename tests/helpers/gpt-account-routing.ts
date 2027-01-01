@@ -19,7 +19,7 @@ async function assertKeepsTheMainPolicyQuotaForAFixedMainAccount() {
         readDiskFile: path => path.endsWith("codex-quota-cache.json")
           ? JSON.stringify({
             version: 1,
-            quotas: { other: { updatedAt: now, weeklyPercent: 20 } },
+            quotas: { other: { updatedAt: now, weeklyPercent: 20 }, __main__: { updatedAt: now + 1, weeklyPercent: 10 } },
             mainPolicyQuota: { quota: { updatedAt: now, weeklyPercent: 100 } },
           })
           : null,

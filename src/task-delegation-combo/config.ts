@@ -3,6 +3,7 @@
  * `config.taskDelegationCombos`.
  */
 import * as z from "zod/v4";
+import { redactSecretString } from "../lib/redact";
 import { isAgyAcpProvider } from "../config/schema/agy-acp-references";
 import { effectiveProviderAlias } from "../providers/default-aliases";
 import type { OcxTaskDelegationComboConfig } from "./types";
@@ -94,14 +95,14 @@ export function taskDelegationCombosConfigError(rawConfig: unknown): string | nu
   const parsed = taskDelegationCombosSchema.safeParse(rawConfig.taskDelegationCombos);
   if (!parsed.success) {
     const first = parsed.error.issues[0];
-    return `schema_invalid: taskDelegationCombos${first?.path.length ? "." + first.path.join(".") : ""}: ${first?.message ?? "invalid configuration"}`;
+    return redactSecretString(`schema_invalid: taskDelegationCombos${first?.path.length ? "." + first.path.join(".") : ""}: ${first?.message ?? "invalid configuration"}`);
   }
   const providers = isRecord(rawConfig.providers) ? rawConfig.providers : {};
   for (const [comboId, combo] of Object.entries(parsed.data)) {
     for (let i = 0; i < combo.gptTargets.length; i++) {
       const target = combo.gptTargets[i]!;
       if (isAgyProvider(providers, target.provider)) {
-        return `taskDelegationCombos.${comboId}.gptTargets.${i}.provider: GPT targets cannot use an Antigravity (agy-acp) provider`;
+        return redactSecretString(`taskDelegationCombos.${comboId}.gptTargets.${i}.provider: GPT targets cannot use an Antigravity (agy-acp) provider`);
       }
     }
   }
