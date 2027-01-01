@@ -229,7 +229,7 @@ async function runLaunchedChild(
   if (cleanupFailure && outcome.kind === "acp_terminal" && outcome.stopReason === "end_turn") {
     const { completion } = classifySessionResult({ startedAt, outcome, gitDiff, effectiveMode, cliVersion: version.version });
     return makeDetailedFailureResult(startedAt, "failed", "agy_cleanup_unconfirmed", cleanupFailure.message, {
-      summary: outcome.outputText || cleanupFailure.message,
+      summary: outcome.outputText,
       gitDiff, toolCallsObserved: outcome.toolCallsObserved, permissionRefusals: outcome.permissionRefusals,
       outputTruncated: outcome.outputTruncated, cleanupUnconfirmed: true, executionMode: effectiveMode,
       model: outcome.selectedModel, cliVersion: version.version, usage: outcome.usage,

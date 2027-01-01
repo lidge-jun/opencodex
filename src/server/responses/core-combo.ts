@@ -163,7 +163,7 @@ export async function executeComboResponses(
             effort: jevEffortApplies ? turnEffort?.effort : combo.defaultEffort, replayOwnerKey, replayConnectionScope,
             clientThreadId: strictReplay ? inboundOwnThreadId : inboundClientThreadId,
             retainResponseState: true, abortSignal: options.abortSignal, replacing,
-            sendRefusal: () => admitted.agySendRefusal(target, targetRoute), dispatchPermit: initialSend?.permit,
+            sendRefusal: () => admitted.agySendRefusal(target, targetRoute), dispatchPermit: initialSend?.permit, sendBudget: targetSendBudget,
             onPrompt: () => noteAttemptSend(attempt, undefined), onFirstOutput: child.onFirstOutput,
             onSuccess: info => {
               child.settleServingSuccess();

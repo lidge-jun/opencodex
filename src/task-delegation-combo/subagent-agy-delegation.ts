@@ -11,7 +11,6 @@ import { sessionLaneIdFromRequest } from "../server/request-log-conversation";
 import { resolveContextPrincipal } from "../server/auth-cors";
 import { markProxyError, rememberProxyErrorMessage } from "../lib/client-error-body";
 import { markResponseNonReplayable } from "../lib/upstream-retry";
-import { isRequestExecutionBudget } from "../lib/request-execution-budget";
 import { isCodexReasoningEffort } from "../reasoning-effort";
 import { executeComboAgyDelegation } from "./combo-agy-delegation";
 import { classifyAgyLaneContinuation } from "./combo-agy-handoff";
@@ -128,7 +127,7 @@ export async function tryExecuteDirectSubagentAgyDelegation(
     admission: options.admission,
     effort: toComboEffort(parsed.options.reasoning),
     abortSignal: options.abortSignal ?? req.signal,
-    sendBudget: isRequestExecutionBudget(options.sendBudget) ? options.sendBudget : undefined,
+    sendBudget: options.sendBudget,
     onPrompt: () => noteAttemptSend(logCtx.activeAttempt, undefined),
     onFirstOutput: options.onFirstOutput,
     ...(isFollowUp ? { activeSession: active } : { replacing: active }),

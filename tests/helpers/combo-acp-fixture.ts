@@ -8,7 +8,7 @@ import { executeComboResponses } from "../../src/server/responses/core-combo";
 import { clearComboRecallForTests } from "../../src/server/responses/combo-session-recall";
 import { sessionLaneIdFromRequest } from "../../src/server/request-log-conversation";
 import { createTranslatorBudget } from "../../src/lib/translator-budget";
-import { createRequestExecutionBudget } from "../../src/lib/request-execution-budget";
+import type { TransientSendBudget } from "../../src/lib/upstream-retry";
 import { executeComboAgyDelegation } from "../../src/task-delegation-combo/combo-agy-delegation";
 import { evaluateComboAgySwitchBoundary } from "../../src/task-delegation-combo/combo-agy-handoff";
 import { lookupComboAgyLane, rememberComboAgyLane } from "../../src/task-delegation-combo/combo-agy-session-registry";
@@ -168,7 +168,7 @@ export function setup(content: unknown = "Check this") {
     lastResponseId: "resp_agy_old" };
   rememberComboAgyLane(old);
   const send = (cwd: string, child?: (request: Request) => Promise<Response>, followup = false,
-    sendBudget?: ReturnType<typeof createRequestExecutionBudget>, previous = old.lastResponseId) => executeComboResponsesLocal(
+    sendBudget?: TransientSendBudget, previous = old.lastResponseId) => executeComboResponsesLocal(
     new Request("http://localhost/v1/responses", { method: "POST", headers }),
     { model: "combo/mix", metadata: { cwd, ...(!followup && { task_boundary: "new" }) },
       ...(followup && { previous_response_id: previous }), input: [{ role: "user", content }] },

@@ -120,6 +120,8 @@ async function assertCleanupPartialExecution() {
     createRunnerDeps(root, child, { runGit: undefined, reap: async () => { throw new AgyAcpCleanupError("cleanup failed"); } }),
   );
   expect(result.changedFiles).toContain("changed.txt");
+  expect(result.agentReported.summary).toBe("");
+  expect(result.summary).toContain("cleanup failed");
   expect(result.completion).toMatchObject({ protocolCompleted: true, permissionRefused: true, partialExecution: true });
   expect(result.diagnostics).toMatchObject({ code: "agy_cleanup_unconfirmed", retryable: false, doNotRetry: true });
 }

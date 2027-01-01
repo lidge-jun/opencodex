@@ -128,7 +128,7 @@ export function makeDetailedFailureResult(
   },
 ): AgyDelegationTaskResult {
   const gitDiff = extra?.gitDiff ?? emptyGitDiff();
-  const summary = extra?.summary ?? message;
+  const summary = extra?.summary || message;
   const permissionRefusals = extra?.permissionRefusals ?? 0;
   return {
     status,

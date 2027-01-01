@@ -4,7 +4,8 @@ import type { OcxComboDefaultEffort, OcxConfig, OcxUsage } from "../types";
 import type { NormalizedComboTarget } from "../combos/types";
 import type { RouteResult } from "../router";
 import type { DataPlaneAdmission } from "../server/auth-cors";
-import type { RequestExecutionBudget, SingleUseDispatchPermit } from "../lib/request-execution-budget";
+import type { SingleUseDispatchPermit } from "../lib/request-execution-budget";
+import type { TransientSendBudget } from "../lib/upstream-retry";
 import type { ComboAgyLaneEntry } from "./combo-agy-session-registry";
 import type { AgyDelegationSessionPool } from "./agy-session-pool";
 import type { ComboAgySwitchBoundaryKind } from "./combo-agy-handoff";
@@ -31,7 +32,7 @@ export interface ExecuteComboAgyDelegationParams {
   sendRefusal?: () => Response | undefined;
   allowLocalPolicyFallback?: boolean;
   dispatchPermit?: SingleUseDispatchPermit;
-  sendBudget?: RequestExecutionBudget;
+  sendBudget?: TransientSendBudget;
   onPrompt?: () => void;
   onFirstOutput?: () => void;
   replayOwnerKey?: string | null;

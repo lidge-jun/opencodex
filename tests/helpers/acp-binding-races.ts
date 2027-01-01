@@ -185,6 +185,27 @@ async function assertBudgetRefusalPreservesExactlyThePriorAGYHistoryExisting() {
   }
 }
 
+async function assertLegacyBudgetLimitsAgyPrompts() {
+  for (const followup of [true, false]) {
+    try {
+      const { ws, send, current, old, calls } = setup();
+      const budget = { used: 3 };
+      const denied = await send(ws, undefined, followup, budget);
+      expect(denied.status).toBe(429);
+      expect((await denied.json()).error.code).toBe("request_send_budget_exhausted");
+      expect(budget.used).toBe(3);
+      expect(calls).toHaveLength(0);
+      expect(current()?.lastResponseId).toBe(old.lastResponseId);
+      budget.used = 2;
+      expect((await send(ws, undefined, followup, budget)).status).toBe(200);
+      expect(budget.used).toBe(3);
+      expect(calls).toHaveLength(1);
+    } finally {
+      restoreFixture();
+    }
+  }
+}
+
 async function assertTwoFreshPromptsCannotBothClaimAnUnboundLane() {
   try {
     const { ws, old, send, pool, calls, current } = setup();
@@ -498,6 +519,7 @@ export async function assertAcpBindingRaces() {
   await assertUnionImageDegradationCannotSilentlyDropTheImageForA();
   await assertUnwritableCompactionHistoryRefusesDispatchAndReleasesTheLaneClaim();
   await assertBudgetRefusalPreservesExactlyThePriorAGYHistoryExisting();
+  await assertLegacyBudgetLimitsAgyPrompts();
   await assertTwoFreshPromptsCannotBothClaimAnUnboundLane();
   await assertARefusedWorkspaceKeepsTheOldSessionAvailableToIts();
   await assertOrdinaryRoutingRefusalPreservesTheOldSession();

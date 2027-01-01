@@ -375,7 +375,7 @@ async function buildComboEligibilityAndInitialPick(args: ComboIngressBase) {
       req, body, comboId, combo, config: selectionConfig, responseModel, lane: toolLoopLane,
       ownerPrincipal: args.replayPrincipal.clientPrincipalId ?? "anonymous", admission: options.admission, abortSignal: options.abortSignal,
       targetEligible, resolveTarget: target => denial.route(target.provider, target.model), sendRefusal: agySendRefusal,
-      sendBudget: args.comboSendScope, onNewTask: active => { replacing = active; },
+      sendBudget: args.comboSendScope ?? options.sendBudget, onNewTask: active => { replacing = active; },
       onFirstOutput: () => {
         if (logCtx.activeAttempt && logCtx.activeAttemptStartedAt !== undefined) {
           logCtx.activeAttempt.firstOutputMs = Math.max(0, Date.now() - logCtx.activeAttemptStartedAt);
