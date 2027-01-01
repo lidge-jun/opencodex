@@ -1333,7 +1333,7 @@ test("chat-native streaming rejects an unterminated SSE event", async () => {
   try {
     for (const [upstreamBody, recovers] of [
       [partial, false], ['data: {"choices":[', false], [`${partial}\n\nevent: error\ndata: [DONE]`, false],
-      [`${partial}\n\ndata: [DONE]`, true], [`${partial}\n\ndata:[DONE]\r\n`, true],
+      [`${partial}\n\ndata: [DONE]`, true], [`${partial}\n\n\rdata:[DONE]\r\n`, true],
     ] as const) {
       body = upstreamBody;
       const response = await fetch(new URL("/v1/chat/completions", server.url), {
@@ -1342,7 +1342,7 @@ test("chat-native streaming rejects an unterminated SSE event", async () => {
       });
       const text = await response.text();
       expect(response.status).toBe(200);
-      expect(text.includes('"code":"upstream_sse_unterminated"')).toBe(!recovers);
+      expect([text.includes('"code":"upstream_sse_unterminated"'), text.includes('"content":"partial"') && !text.includes('"error"')]).toEqual([!recovers, recovers]);
       expect(text.match(/data: ?\[DONE\](?:\n\n$)?/g) ?? []).toEqual(recovers ? ["data: [DONE]\n\n"] : []);
       expect(getActiveTurnCount()).toBe(before);
     }

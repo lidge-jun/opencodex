@@ -814,7 +814,8 @@ receive the field and return their own error instead of the proxy guessing their
 Non-streaming output has `object: "chat.completion"`. Streaming output uses SSE objects with
 `object: "chat.completion.chunk"`, choice deltas, a terminal choice with `finish_reason`, and
 `data: [DONE]`. Tool-call and usage information are translated back where the source events carry
-them.
+them. On a native Chat route, the upstream may end its stream with a bare `data: [DONE]` line that has
+no blank line after it. Any other incomplete event at the end of the stream is an error.
 
 Error responses and streamed error frames on this endpoint use proxy-written messages. The proxy
 classifies a provider failure into a fixed condition, such as rate limited, quota or credits

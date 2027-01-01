@@ -520,7 +520,7 @@ export function nativeChatSse(
             return;
           }
           const tail = buffer.tail();
-          const bareDone = /^\n?data: ?\[DONE\](?:\r\n|\r|\n)?$/;
+          const bareDone = /^(?:\r\n|\r|\n)?data: ?\[DONE\](?:\r\n|\r|\n)?$/;
           if (tail.trim().length > 0) {
             if (bareDone.test(tail)) processBlock(controller, "data: [DONE]", "\n\n");
             else fail(controller, "upstream SSE ended with an unterminated event", "upstream_sse_unterminated");
