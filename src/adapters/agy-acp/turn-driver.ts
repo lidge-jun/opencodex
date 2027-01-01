@@ -325,6 +325,7 @@ function createAgyTurnCtx(
   stderrState: StderrState,
   resolveTurn: () => void,
   rejectTurn: (error: unknown) => void,
+  pendingOutput?: AcpTurnOutput,
 ): AgyTurnCtx {
   const live = resumeFrom?.live;
   const emitOutput = (type: "text_delta" | "thinking_delta", text: string): void => {
@@ -332,7 +333,7 @@ function createAgyTurnCtx(
     if (type === "text_delta") ctx.emittedText += text;
     turn.emit(type === "text_delta" ? { type, text } : { type, thinking: text });
   };
-  const output = new AcpTurnOutput(emitOutput);
+  const output = pendingOutput?.resume(emitOutput) ?? new AcpTurnOutput(emitOutput);
   const quotaBanner = new AcpQuotaBannerGate(text => output.push("text_delta", text));
   const invalidEnvelope = new AcpInvalidArgumentGate(text => quotaBanner.pushText(text));
 
@@ -417,7 +418,7 @@ function runAgyChild(turn: AgyTurnParams, child: AgyAcpChild, profileKey: string
   let resolveTurn!: () => void;
   let rejectTurn!: (error: unknown) => void;
   const finished = new Promise<void>((resolve, reject) => { resolveTurn = resolve; rejectTurn = reject; });
-  const ctx = createAgyTurnCtx(turn, child, resumeFrom, profileKey, stderrState, resolveTurn, rejectTurn);
+  const ctx = createAgyTurnCtx(turn, child, resumeFrom, profileKey, stderrState, resolveTurn, rejectTurn, handoff?.output);
 
   stderrState.onFailure = action => {
     const targetId = ctx.sessionId ?? ctx.resumeFrom?.sessionId;

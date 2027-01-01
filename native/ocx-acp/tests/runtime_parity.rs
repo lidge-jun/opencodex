@@ -42,6 +42,24 @@ rl.on("line", line => {
   if(method!=="session/prompt") return;
   const text = params.prompt[0].text;
   promptId = id;
+  if(text.includes("capture-retracted")) {
+    terminal="split";
+    chunk("agent_message_chunk","before capture.");
+    update({sessionUpdate:"tool_call",toolCallId:"removed",name:"mcp_opencodex_Read",rawInput:{path:"a"}});
+    update({sessionUpdate:"tool_call_update",toolCallId:"removed",status:"failed"});
+    return send({id,result:{stopReason:"cancelled"}});
+  }
+  if(text.includes("capture-closed")) {
+    require("node:fs").closeSync(0);
+    const update = {sessionUpdate:"tool_call",toolCallId:"closed",name:"mcp_opencodex_Read",rawInput:{path:"a"}};
+    const frame = {jsonrpc:"2.0",method:"session/update",params:{sessionId:"session",update}};
+    return process.stdout.write(JSON.stringify(frame),()=>process.exit(0));
+  }
+  if(text.includes("capture-literal")) {
+    terminal="split";
+    update({sessionUpdate:"tool_call",toolCallId:"literal",name:"call_mcp_tool",rawInput:{ServerName:"opencodex",ToolName:"mcp_opencodex_Read",Arguments:{path:"a"}}});
+    return send({id,result:{stopReason:"end_turn"}});
+  }
   if(text.includes("partial-error")) {
     chunk("agent_thought_chunk","step.");
     chunk("agent_message_chunk","before sample-");
@@ -316,11 +334,90 @@ fn capture_request(
     cfg.capture_mcp_binary = Some(env!("CARGO_BIN_EXE_ocx-acp-capture-mcp").into());
     cfg.turn_timeout = Duration::from_secs(4);
     let runtime = AcpRuntime::new(cfg);
-    let catalog = json!([{"name":"Read","description":"Read a file","inputSchema":{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}}]);
+    let mut catalog = json!([{"name":"Read","description":"Read a file","inputSchema":{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}}]);
+    if prompt == "capture-literal collision" {
+        let mut literal = catalog[0].clone();
+        literal["name"] = json!("mcp_opencodex_Read");
+        catalog.as_array_mut().unwrap().push(literal);
+    }
     let request = interactive_request(prompt, Some("owner"))
         .with_capture_tools(&catalog.to_string())
         .unwrap();
     (runtime, request)
+}
+
+#[tokio::test]
+async fn capture_retraction_after_output_vetoes_replay() {
+    let env = TestEnv::new("capture-retracted");
+    let (rt, req) = capture_request(&env, "capture-retracted");
+    let mut stream = vec![];
+    let error = rt
+        .run_turn(req, None, |event| stream.push(event.clone()))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        stream,
+        [
+            TurnEvent::Heartbeat,
+            TurnEvent::Heartbeat,
+            TurnEvent::TextDelta("before capture.".into())
+        ]
+    );
+    assert_eq!(error.code(), "agy_acp_cancelled");
+    assert!(matches!(
+        error,
+        ocx_acp::AcpError::Failure {
+            replay_unsafe: true,
+            ..
+        }
+    ));
+}
+
+#[tokio::test]
+async fn capture_closed_stdin_preserves_the_validated_call_at_eof() {
+    let env = TestEnv::new("capture-closed");
+    let (rt, req) = capture_request(&env, "capture-closed");
+    let mut stream = vec![];
+    let result = rt
+        .run_turn(req, None, |event| stream.push(event.clone()))
+        .await
+        .unwrap();
+    assert_eq!(result.stop_reason, ocx_acp::TurnStopReason::ToolUse);
+    assert_eq!(result.events, stream);
+    assert_eq!(
+        stream,
+        [
+            TurnEvent::Heartbeat,
+            TurnEvent::ToolCall {
+                id: "closed".into(),
+                name: "Read".into(),
+                arguments: json!({"path":"a"})
+            }
+        ]
+    );
+}
+
+#[tokio::test]
+async fn capture_lazy_name_prefers_the_literal_catalog_entry_over_an_alias() {
+    for (prompt, name) in [
+        ("capture-literal collision", "mcp_opencodex_Read"),
+        ("capture-literal alias", "Read"),
+    ] {
+        let env = TestEnv::new("capture-literal");
+        let (rt, req) = capture_request(&env, prompt);
+        let result = rt.run_turn(req, None, |_| {}).await.unwrap();
+        assert_eq!(
+            result.events,
+            [
+                TurnEvent::Heartbeat,
+                TurnEvent::ToolCall {
+                    id: "literal".into(),
+                    name: name.into(),
+                    arguments: json!({"path":"a"})
+                }
+            ]
+        );
+    }
 }
 
 #[tokio::test]

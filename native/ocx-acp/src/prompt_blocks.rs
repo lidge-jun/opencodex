@@ -187,31 +187,30 @@ impl Group {
         if self.tool || limit < 256 {
             return false;
         }
+        let mut texts: Vec<_> = self
+            .blocks
+            .iter_mut()
+            .filter_map(|block| match block {
+                AcpPromptBlock::Text { text } => Some(text),
+                _ => None,
+            })
+            .collect();
+        texts.sort_unstable_by_key(|text| text.len());
+        let count = texts.len();
         let mut remaining = limit;
-        let mut clipped = Vec::new();
-        for part in &self.blocks {
-            match part {
-                AcpPromptBlock::Text { text } if text.len() > remaining => {
-                    let Some(room) = remaining.checked_sub(9) else {
-                        return false;
-                    };
-                    let head = text.floor_char_boundary(room / 2);
-                    let tail = text.ceil_char_boundary(text.len() - (room - head));
-                    clipped.push(AcpPromptBlock::document(format!(
-                        "{}\n[...]\n{}",
-                        &text[..head],
-                        &text[tail..]
-                    )));
-                    remaining = 0;
-                }
-                AcpPromptBlock::Text { text } => {
-                    remaining -= text.len();
-                    clipped.push(part.clone());
-                }
-                _ => clipped.push(part.clone()),
+        const MARKER: &str = "\n[...]\n";
+        for (index, text) in texts.into_iter().enumerate() {
+            let share = remaining / (count - index);
+            if text.len() > share {
+                let Some(room) = share.checked_sub(MARKER.len()) else {
+                    return false;
+                };
+                let head = text.floor_char_boundary(room / 2);
+                let tail = text.ceil_char_boundary(text.len() - (room - head));
+                text.replace_range(head..tail, MARKER);
             }
+            remaining -= text.len();
         }
-        self.blocks = clipped;
         self.cost = limit - remaining;
         true
     }
@@ -429,6 +428,44 @@ fn fence_body(body: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clipping_reserves_captions_between_and_after_media() {
+        let large = "한".repeat(90_000);
+        for caption in ["short", large.as_str()] {
+            let messages = [ChatMessage::user(format!("start {large} end"))
+                .with_part(AcpPromptBlock::inline("image/png", "QUJD").unwrap())
+                .with_part(AcpPromptBlock::document(format!("before {caption} after")))
+                .with_part(AcpPromptBlock::inline("audio/wav", "YQ==").unwrap())
+                .with_part(AcpPromptBlock::document("last caption"))];
+            let replay = Replay {
+                messages: &messages,
+                system: None,
+                prefix: None,
+                caps: PromptCapabilities {
+                    allows_image: true,
+                    allows_audio: true,
+                    ..Default::default()
+                },
+                budget: prompt_budget_bytes(None, None),
+            };
+            let frame = replay.frame(&JsonRpcId::Number(1), "fixture").unwrap();
+            let parts = frame["params"]["prompt"].as_array().unwrap();
+            let text = |i: usize| parts[i]["text"].as_str().unwrap();
+            assert_eq!(parts.len(), 5);
+            assert!(text(0).len() + text(2).len() + text(4).len() <= replay.budget);
+            assert!(text(0).contains("[User]\nstart ") && text(0).ends_with(" end"));
+            assert_eq!(parts[1]["data"], "QUJD");
+            if caption == "short" {
+                assert_eq!(text(2), "before short after");
+            } else {
+                assert!(text(2).starts_with("before ") && text(2).ends_with(" after"));
+                assert!(text(2).contains("[...]"));
+            }
+            assert_eq!(parts[3]["data"], "YQ==");
+            assert_eq!(text(4), "last caption");
+        }
+    }
 
     #[test]
     fn large_user_and_header_share_space_with_an_intact_tool_batch() {

@@ -55,17 +55,17 @@ function clipAssistantCallBlock(
   const headers = parts.calls.map(call => call.header + "\n");
   const minimum = headers.reduce((bytes, header) => bytes + Buffer.byteLength(header) + 2, Buffer.byteLength("[Assistant]\n") - 2);
   const omitted = "[arguments omitted]";
-  let spare = limitBytes - minimum;
-  const args = parts.calls.map(call => {
-    const cost = Buffer.byteLength(call.args);
-    if (cost <= spare) {
-      spare -= cost;
-      return call.args;
-    }
-    spare -= Buffer.byteLength(omitted);
-    return omitted;
-  });
+  const omittedBytes = Buffer.byteLength(omitted);
+  const costs = parts.calls.map(call => Buffer.byteLength(call.args));
+  const reserved = costs.reduce((sum, cost) => sum + Math.min(cost, omittedBytes), 0);
+  let spare = limitBytes - minimum - reserved;
   if (spare < 0) return undefined;
+  const args = parts.calls.map((call, index) => {
+    const extra = Math.max(0, costs[index]! - omittedBytes);
+    if (extra > spare) return omitted;
+    spare -= extra;
+    return call.args;
+  });
   const sections = headers.map((header, index) => header + args[index]);
   if (parts.prose && spare >= 27) sections.unshift(clipBodyPreservingMarkers(parts.prose, spare - 2, imagePattern));
   return "[Assistant]\n" + sections.join("\n\n");

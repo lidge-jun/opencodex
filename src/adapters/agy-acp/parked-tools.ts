@@ -28,6 +28,7 @@ interface Waiting {
   workspace: AgyTurnParams["workspace"];
   tools: AgyTurnParams["tools"];
   stderrState: StderrState;
+  output: AgyTurnCtx["output"];
   ids: readonly string[];
   fixedThinking: boolean;
   modelChanged?: boolean;
@@ -74,7 +75,7 @@ export function parkAgyTools(ctx: AgyTurnCtx, calls: readonly AcpParkedCall[]): 
   const entry: Waiting = {
     owner, account: turn.account, login: turn.toolOwner.login, selection: turn.toolOwner.selection,
     workspace: turn.workspace, tools: turn.tools, reasoning: turn.parsed.options.reasoning,
-    stderrState, ids: calls.map(c => c.callId), fixedThinking: ctx.fixedThinking,
+    stderrState, output: ctx.output, ids: calls.map(c => c.callId), fixedThinking: ctx.fixedThinking,
   };
   const live: AcpLiveChildHandle = {
     child, toolBridge: bridge, nextId: ctx.nextId, configOptions: ctx.configState, modes: undefined,
@@ -115,7 +116,6 @@ export function parkAgyTools(ctx: AgyTurnCtx, calls: readonly AcpParkedCall[]): 
   try {
     ctx.invalidEnvelope.flush();
     ctx.quotaBanner.flush();
-    ctx.output.flush();
     for (const event of events) turn.emit(event);
     turn.emit({ type: "done", stopReason: "tool_use", endTurn: false, usage: ctx.provisionalUsage });
     ctx.resolveTurn();
@@ -126,6 +126,7 @@ type ResumeParams = Omit<AgyTurnParams, "tools" | "workspace">;
 export interface AgyHandoff {
   frames: ClassifiedAcpFrame[];
   promptId?: JsonRpcId;
+  output?: AgyTurnCtx["output"];
   fixedThinking: boolean;
 }
 
@@ -196,7 +197,10 @@ export async function resumeAgyTools(
             seen: live.seenToolCalls, stderrState: entry.stderrState,
           },
         };
-        active = start(turn, resumed, { frames, promptId: session.kind === "in_place" ? session.promptId : undefined, fixedThinking: entry.fixedThinking });
+        active = start(turn, resumed, {
+          frames, fixedThinking: entry.fixedThinking,
+          ...(session.kind === "in_place" ? { promptId: session.promptId, output: entry.output } : {}),
+        });
       };
       return session.kind === "in_place" ? session.deliver(attach) : session.claim(attach);
     };

@@ -1464,6 +1464,8 @@ the `mistral` API preset: Vibe owns its sign-in, and OpenCodex never gives the a
   OpenCodex never retries the turn on the Mistral API.
 - **Tools.** OpenCodex requests that Vibe disable built-in tools, connectors and MCP servers, declines permission
   requests and uses a private workspace. Vibe still runs as your OS user without a sandbox.
+  Client tools require automatic tool selection and a Vibe agent that supports HTTP MCP and reads the tool catalog.
+  OpenCodex refuses forced tool choices or a missing catalog with `vibe_acp_tool_catalog` before sending the prompt.
 
 ## A6API credit quota
 

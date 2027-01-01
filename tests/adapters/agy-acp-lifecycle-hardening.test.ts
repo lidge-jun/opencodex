@@ -313,8 +313,12 @@ test("AGY parks parallel HTTP calls, scopes permissions and continues the origin
       api.request(14, "session/request_permission", { sessionId: "another", options, toolCall: { name: "mcp_opencodex_read_fixture" } });
       api.request(15, "session/request_permission", { sessionId: "s1", options, toolCall: { name: "call_mcp_tool", rawInput: { ServerName: "other", ToolName: readTool.name } } });
       api.notify({ sessionUpdate: "tool_call", name: "mcp_opencodex_read_fixture", toolCallId: "id-11", rawInput: {} });
+      api.notify({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "before sk-abc" } });
+      api.notify({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Bearer xyz" } });
       void callReadTools(server).then(rows => {
         results = rows;
+        api.notify({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "defgh " } });
+        api.notify({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "uvw12 done." } });
         api.notify({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "continued" } });
         api.reply(frame.id, { stopReason: "end_turn" });
       });
@@ -351,6 +355,10 @@ test("AGY parks parallel HTTP calls, scopes permissions and continues the origin
     expect(delivery.sendBudget.used).toBe(1);
     expect(second.spawned).toBe(0);
     expect(terminal(second)).toEqual([{ type: "done" }]);
+    expect(first.events.filter(e => e.type === "text_delta").map(e => e.text).join("")).toBe("before ");
+    expect(first.events.filter(e => e.type === "thinking_delta")).toHaveLength(0);
+    expect(second.events.filter(e => e.type === "text_delta").map(e => e.text).join("")).toBe("[REDACTED] continued");
+    expect(second.events.filter(e => e.type === "thinking_delta").map(e => e.thinking).join("")).toBe("Bearer [REDACTED] done.");
     expect(second.events).toContainEqual({ type: "text_delta", text: "continued" });
     expect(first.sent.filter(f => f.method === "session/prompt")).toHaveLength(1);
     expect(first.sent.some(f => f.method === "session/cancel")).toBe(false);

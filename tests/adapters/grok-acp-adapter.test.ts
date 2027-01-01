@@ -572,7 +572,7 @@ describe("createGrokAcpAdapter end-to-end ACP turns", () => {
                   h.emitStdout({ jsonrpc: "2.0", id: 91 + id, method: "session/request_permission", params: { sessionId, toolCall } });
                 }
               }
-              if (!capture || !catalog.length) h.emitStdout({ jsonrpc: "2.0", id: pending, result: { stopReason: "end_turn" } });
+              if (!capture || !catalog.length) h.emitStdout({ jsonrpc: "2.0", id: pending, result: { stopReason: "end_turn", usage: capture ? undefined : { inputTokens: 12, outputTokens: 4 } } });
             } else if (frame.method === "session/cancel") {
               h.emitStdout({ jsonrpc: "2.0", id: pending, result: { stopReason: "cancelled", usage: { inputTokens: 8 } } });
               h.emitStdout({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: { sessionUpdate: "tool_call", status: "cancelled",
@@ -609,7 +609,7 @@ describe("createGrokAcpAdapter end-to-end ACP turns", () => {
     expect(unknown.sends).toBe(0);
     expect(unknown.events.at(-1)).toMatchObject({ type: "error", status: 400, code: "grok_acp_tool_catalog" });
     const missing = await exercise("required", false);
-    expect(missing.events.at(-1)).toMatchObject({ type: "error", code: "required_tool_contract_unsatisfied" });
+    expect(missing.events.at(-1)).toMatchObject({ type: "error", code: "required_tool_contract_unsatisfied", usage: { inputTokens: 12, outputTokens: 4 } });
     expect(isProxyError(missing.events.at(-1)!)).toBe(true);
     const none = await exercise("none", true);
     expect(none.catalog).toEqual([]);

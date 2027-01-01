@@ -433,8 +433,15 @@ impl CaptureBatch {
             let Some(name) = input["ToolName"].as_str() else {
                 return false;
             };
+            let name = if self.server.index.contains_key(name) {
+                name
+            } else if let Some(alias) = name.strip_prefix("mcp_opencodex_") {
+                alias
+            } else {
+                return false;
+            };
             (
-                name.strip_prefix("mcp_opencodex_").unwrap_or(name),
+                name,
                 input.get("Arguments").cloned().unwrap_or_else(|| json!({})),
             )
         } else if let Some(name) = name.strip_prefix("mcp_opencodex_") {

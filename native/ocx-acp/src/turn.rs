@@ -448,7 +448,7 @@ impl<'a> TurnState<'a> {
                 .session_id
                 .as_deref()
                 .ok_or_else(|| AcpError::failure(AcpFailureCode::Protocol, None))?;
-            writer.write_frame(&session_cancel_frame(sid)).await?;
+            writer.cancel_capture(sid).await?;
             self.capture_deadline = Some(tokio::time::Instant::now() + self.input.cancel_grace);
         }
         Ok(())

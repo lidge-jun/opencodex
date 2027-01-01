@@ -129,7 +129,9 @@ export function failGrok(ctx: GrokTurnCtx, code: GrokAcpFailureCode, detail?: st
   if (ctx.settled) return;
   ctx.settled = true;
   ctx.detachListeners();
-  ctx.params.emit(grokErrorEvent(code, detail));
+  const event = grokErrorEvent(code, detail);
+  if (ctx.latestUsage) event.usage = ctx.latestUsage;
+  ctx.params.emit(event);
   ctx.resolveTurn();
 }
 

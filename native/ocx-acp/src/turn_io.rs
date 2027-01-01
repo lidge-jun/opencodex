@@ -83,6 +83,15 @@ pub(crate) struct TurnWriter<'a> {
 
 impl<'a> TurnWriter<'a> {
     pub(crate) async fn write_frame(&mut self, frame: &Value) -> Result<(), AcpError> {
+        self.write(frame, false).await
+    }
+
+    pub(crate) async fn cancel_capture(&mut self, sid: &str) -> Result<(), AcpError> {
+        // A child may close stdin before its final tool updates reach stdout.
+        self.write(&session_cancel_frame(sid), true).await
+    }
+
+    async fn write(&mut self, frame: &Value, allow_closed_pipe: bool) -> Result<(), AcpError> {
         let mut line = serde_json::to_string(frame)
             .map_err(|_| AcpError::failure(AcpFailureCode::Protocol, Some("encode failed")))?;
         line.push('\n');
@@ -91,13 +100,14 @@ impl<'a> TurnWriter<'a> {
         }
         let bytes = line.as_bytes();
         let write_fut = async {
-            self.stdin.write_all(bytes).await.map_err(|_| {
-                AcpError::failure(AcpFailureCode::Protocol, Some("stdin write failed"))
-            })?;
-            self.stdin.flush().await.map_err(|_| {
-                AcpError::failure(AcpFailureCode::Protocol, Some("stdin flush failed"))
-            })?;
-            Ok(())
+            self.stdin
+                .write_all(bytes)
+                .await
+                .map_err(|err| (err, "stdin write failed"))?;
+            self.stdin
+                .flush()
+                .await
+                .map_err(|err| (err, "stdin flush failed"))
         };
         tokio::select! {
             biased;
@@ -111,7 +121,11 @@ impl<'a> TurnWriter<'a> {
                 self.stderr_action = Some(action);
                 Err(AcpError::failure(AcpFailureCode::HarnessFailed, None))
             }
-            res = write_fut => res,
+            res = write_fut => match res {
+                Ok(()) => Ok(()),
+                Err((err, _)) if allow_closed_pipe && err.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
+                Err((_, detail)) => Err(AcpError::failure(AcpFailureCode::Protocol, Some(detail))),
+            },
         }
     }
 }
@@ -239,9 +253,9 @@ pub(crate) async fn drive_rpc_turn<F: FnMut(&TurnEvent)>(
             &state,
         ));
     }
-    state
-        .finish_capture(&mut on_event)
-        .map_err(|error| map_writer_error(error, None, &state))?;
+    state.finish_capture(&mut on_event).map_err(|error| {
+        map_writer_error(error.after_output(state.replay_unsafe()), None, &state)
+    })?;
     if is_cancelled_now(&cancel_rx) {
         return Err(TurnRunError::Acp {
             error: AcpError::Cancelled {

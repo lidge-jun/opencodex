@@ -187,7 +187,12 @@ export class AcpTurnOutput {
   private pending: PendingChunk[] = [];
   private head = 0;
 
-  constructor(private readonly emit: (type: OutputType, text: string) => void) {}
+  constructor(private emit: (type: OutputType, text: string) => void) {}
+
+  resume(emit: (type: OutputType, text: string) => void): this {
+    this.emit = emit;
+    return this;
+  }
 
   push(type: OutputType, text: string): boolean {
     if (!text) return false;

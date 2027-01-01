@@ -16,6 +16,10 @@ static OAUTH: LazyLock<Regex> = LazyLock::new(|| {
 ).unwrap()
 });
 
+static MULTILINE_FIELD: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?i)\b(?:access|refresh|id)[_-]?token["']?[ \t]*[:=]"#).unwrap()
+});
+
 fn redact(raw: &str) -> String {
     let masked = redact_text(raw);
     let local = LOCAL.replace_all(&masked, replacement());
@@ -53,12 +57,17 @@ impl Channel {
         let safe = redact(raw);
         let common = common_head(raw, &safe).min(limit);
         let prefix = &raw[..raw.floor_char_boundary(common)];
-        // Markdown punctuation alone is not an open credential. Keep potentially
-        // multiline assignments, quoted fields and PEM material until the final pass.
-        let end = prefix
+        // A quoted value may continue across a delta. Advance through complete
+        // non-sensitive lines, but keep multiline OAuth fields and PEM blocks.
+        let boundary = prefix.find("-----BEGIN").unwrap_or(prefix.len());
+        let boundary = MULTILINE_FIELD
+            .find(&prefix[..boundary])
+            .map_or(boundary, |m| m.start());
+        let prefix = &prefix[..boundary];
+        let line = prefix.rfind('\n').map_or(0, |i| i + 1);
+        let end = prefix[line..]
             .find(['"', '\'', '=', '?', '&', '@', '\\'])
-            .unwrap_or(prefix.len())
-            .min(prefix.find("-----BEGIN").unwrap_or(prefix.len()));
+            .map_or(prefix.len(), |i| line + i);
         let candidate = &prefix[..end];
         let cut = candidate
             .rfind(char::is_whitespace)
@@ -263,42 +272,82 @@ impl Output {
     }
 
     pub(super) fn finish(&mut self) -> Vec<TurnEvent> {
-        let safe = self.channels.each_ref().map(|c| redact(&c.pending));
-        let mut consumed = [0; 2];
-        let mut offset = [0; 2];
+        let mut channels = self
+            .channels
+            .each_ref()
+            .map(|c| MaskedChannel::new(&c.pending));
         let mut events = Vec::new();
         for span in self.order.drain(..) {
-            let i = span.channel;
-            let len = span.len;
-            let raw = &self.channels[i].pending;
-            let start = offset[i];
-            let end = start + len;
-            offset[i] = end;
-            let rest = &safe[i][consumed[i]..];
-            if rest.is_empty() {
-                continue;
-            }
-            let n = if end == raw.len() {
-                rest.len()
-            } else if rest.starts_with(&raw[start..end]) {
-                len
-            } else {
-                // A replacement spanning several deltas is emitted once at its first delta.
-                let suffix = raw[end..]
-                    .bytes()
-                    .rev()
-                    .zip(rest.bytes().rev())
-                    .take_while(|(a, b)| a == b)
-                    .count();
-                rest.ceil_char_boundary(rest.len() - suffix)
-            };
-            if n > 0 {
-                let text = rest[..n].to_owned();
-                consumed[i] += n;
-                events.push(Self::event(i, text));
+            let text = channels[span.channel].take(span.len);
+            if !text.is_empty() {
+                events.push(Self::event(span.channel, text.to_owned()));
             }
         }
         events
+    }
+}
+
+// Emit only bytes from the whole-channel redaction. Align the unchanged
+// runs between markers to their input spans so a second mask cannot pull
+// intervening text ahead of a thinking event.
+struct MaskedChannel<'a> {
+    raw: &'a str,
+    safe: String,
+    source: usize,
+    target: usize,
+    end: usize,
+}
+
+impl<'a> MaskedChannel<'a> {
+    fn new(raw: &'a str) -> Self {
+        Self {
+            raw,
+            safe: redact(raw),
+            source: 0,
+            target: 0,
+            end: 0,
+        }
+    }
+
+    fn take(&mut self, len: usize) -> &str {
+        let start = self.target;
+        self.end += len;
+        if self.end == self.raw.len() {
+            self.target = self.safe.len();
+        }
+        while self.source < self.end && self.target < self.safe.len() {
+            let rest = &self.safe[self.target..];
+            let n = common_head(&self.raw[self.source..self.end], rest);
+            if n > 0 {
+                self.source += n;
+                self.target += n;
+                continue;
+            }
+            let Some(marker) = rest.find(replacement()) else {
+                self.target = self.safe.len();
+                break;
+            };
+            self.target += marker + replacement().len();
+            let tail = &self.safe[self.target..];
+            if let Some((literal, _)) = tail.split_once(replacement()) {
+                if literal.is_empty() {
+                    continue;
+                }
+                if let Some(skip) = self.raw[self.source..].find(literal) {
+                    self.source += skip;
+                    continue;
+                }
+            }
+            let suffix = self.raw[self.source..]
+                .bytes()
+                .rev()
+                .zip(tail.bytes().rev())
+                .take_while(|(a, b)| a == b)
+                .count();
+            self.source = self.raw.ceil_char_boundary(self.raw.len() - suffix);
+            self.target = self.safe.ceil_char_boundary(self.safe.len() - suffix);
+        }
+        &self.safe[start..self.target]
     }
 }
 
@@ -327,6 +376,55 @@ mod tests {
                 TurnEvent::ThinkingDelta("three.".into()),
                 TurnEvent::TextDelta("four.".into()),
             ]
+        );
+    }
+
+    #[test]
+    fn separate_masks_leave_interleaved_thinking_between_their_source_spans() {
+        let mut output = Output::default();
+        let mut emitted = Vec::new();
+        for event in [
+            TurnEvent::TextDelta("access_token=QQQ".into()),
+            TurnEvent::ThinkingDelta("between".into()),
+            TurnEvent::TextDelta(" done; refresh_token=RRR".into()),
+            TurnEvent::ThinkingDelta("later".into()),
+            TurnEvent::TextDelta(" tail".into()),
+        ] {
+            emitted.extend(output.push(event));
+        }
+        emitted.extend(output.finish());
+        assert_eq!(
+            emitted,
+            [
+                TurnEvent::TextDelta(redact("access_token=QQQ")),
+                TurnEvent::ThinkingDelta("between".into()),
+                TurnEvent::TextDelta(redact(" done; refresh_token=RRR")),
+                TurnEvent::ThinkingDelta("later".into()),
+                TurnEvent::TextDelta(" tail".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn complete_quoted_lines_stream_before_the_end() {
+        let mut output = Output::default();
+        let code = "print(\"hello\")\n".repeat(400);
+        let mut events = Vec::new();
+        for _ in 0..3 {
+            let next = output.push(TurnEvent::TextDelta(code.clone()));
+            assert!(!next.is_empty());
+            events.extend(next);
+        }
+        events.extend(output.finish());
+        assert_eq!(
+            events
+                .into_iter()
+                .map(|event| match event {
+                    TurnEvent::TextDelta(text) => text,
+                    _ => panic!("unexpected channel"),
+                })
+                .collect::<String>(),
+            code.repeat(3)
         );
     }
 
