@@ -374,49 +374,27 @@ async fn capture_retraction_after_output_vetoes_replay() {
 }
 
 #[tokio::test]
-async fn capture_closed_stdin_preserves_the_validated_call_at_eof() {
-    let env = TestEnv::new("capture-closed");
-    let (rt, req) = capture_request(&env, "capture-closed");
-    let mut stream = vec![];
-    let result = rt
-        .run_turn(req, None, |event| stream.push(event.clone()))
-        .await
-        .unwrap();
-    assert_eq!(result.stop_reason, ocx_acp::TurnStopReason::ToolUse);
-    assert_eq!(result.events, stream);
-    assert_eq!(
-        stream,
-        [
-            TurnEvent::Heartbeat,
-            TurnEvent::ToolCall {
-                id: "closed".into(),
-                name: "Read".into(),
-                arguments: json!({"path":"a"})
-            }
-        ]
-    );
-}
-
-#[tokio::test]
-async fn capture_lazy_name_prefers_the_literal_catalog_entry_over_an_alias() {
-    for (prompt, name) in [
-        ("capture-literal collision", "mcp_opencodex_Read"),
-        ("capture-literal alias", "Read"),
+async fn capture_preserves_calls_at_eof_and_prefers_exact_names_over_aliases() {
+    for (prompt, id, name) in [
+        ("capture-closed", "closed", "Read"),
+        ("capture-literal collision", "literal", "mcp_opencodex_Read"),
+        ("capture-literal alias", "literal", "Read"),
     ] {
-        let env = TestEnv::new("capture-literal");
+        let env = TestEnv::new("capture-single");
         let (rt, req) = capture_request(&env, prompt);
-        let result = rt.run_turn(req, None, |_| {}).await.unwrap();
-        assert_eq!(
-            result.events,
-            [
-                TurnEvent::Heartbeat,
-                TurnEvent::ToolCall {
-                    id: "literal".into(),
-                    name: name.into(),
-                    arguments: json!({"path":"a"})
-                }
-            ]
-        );
+        let mut stream = vec![];
+        let result = rt
+            .run_turn(req, None, |event| stream.push(event.clone()))
+            .await
+            .unwrap();
+        assert_eq!(result.stop_reason, ocx_acp::TurnStopReason::ToolUse);
+        assert_eq!(result.events, stream);
+        let call = TurnEvent::ToolCall {
+            id: id.into(),
+            name: name.into(),
+            arguments: json!({"path":"a"}),
+        };
+        assert_eq!(stream, [TurnEvent::Heartbeat, call]);
     }
 }
 
@@ -457,26 +435,12 @@ async fn capture_validates_calls_and_drains_siblings_after_cancel() {
     assert!(!outcome.workspace_dir.exists());
     assert_eq!(runtime.kept_session_count().await, 0);
     let disabled = &opened[0]["params"]["_meta"]["antigravity"]["disabledTools"];
+    let names = "schedule read_file write_file edit_file run_command manage_task run_workflow \
+                 define_subagent invoke_subagent manage_subagents send_message ask_question \
+                 update_steps swarm list_resources read_resource";
     assert_eq!(
         disabled,
-        &json!([
-            "schedule",
-            "read_file",
-            "write_file",
-            "edit_file",
-            "run_command",
-            "manage_task",
-            "run_workflow",
-            "define_subagent",
-            "invoke_subagent",
-            "manage_subagents",
-            "send_message",
-            "ask_question",
-            "update_steps",
-            "swarm",
-            "list_resources",
-            "read_resource"
-        ])
+        &json!(names.split_whitespace().collect::<Vec<_>>())
     );
 }
 
