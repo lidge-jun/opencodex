@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use bytes::Bytes;
-use http_body_util::{BodyExt, Full};
+use http_body_util::{BodyExt, Empty};
 use hyper::header::{AUTHORIZATION, CONTENT_TYPE, HOST, ORIGIN};
 use hyper::{Method, Request, StatusCode};
 use hyper_util::rt::TokioIo;
@@ -156,12 +156,57 @@ async fn p1_sec_1_and_4_api_preauth_csrf_host_origin_and_content_type() {
     .await;
     assert_eq!(st, StatusCode::NOT_FOUND);
 
-    // P1-SEC-4: Non-loopback Host header rejected with 403.
-    let send_custom = |host: String,
-                       origin: Option<&'static str>,
-                       ct: &'static str,
-                       path: &'static str,
-                       method: Method| async move {
+    // These rejections happen at the headers. An unread payload can
+    // reset the connection on Windows before the status reaches the client.
+    let local = format!("127.0.0.1:{port}");
+    let cases = [
+        (
+            Method::GET,
+            "/healthz",
+            "evil.com:8080",
+            &[] as &[&str],
+            "application/json",
+            StatusCode::FORBIDDEN,
+            "forbidden_host",
+        ),
+        (
+            Method::POST,
+            "/v1/responses",
+            local.as_str(),
+            &["https://evil.com"],
+            "application/json",
+            StatusCode::FORBIDDEN,
+            "forbidden_origin",
+        ),
+        (
+            Method::POST,
+            "/v1/responses",
+            local.as_str(),
+            &[],
+            "text/plain",
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "unsupported_media_type",
+        ),
+        (
+            Method::POST,
+            "/v1/responses",
+            local.as_str(),
+            &["http://localhost:3000", "http://127.0.0.1:3000"],
+            "application/json",
+            StatusCode::FORBIDDEN,
+            "forbidden_origin",
+        ),
+        (
+            Method::POST,
+            "/v1/responses",
+            local.as_str(),
+            &["http://localhost:3000", "https://evil.com"],
+            "application/json",
+            StatusCode::FORBIDDEN,
+            "forbidden_origin",
+        ),
+    ];
+    for (method, path, host, origins, ct, status, reason) in cases {
         let stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
         let (mut sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
             .await
@@ -169,74 +214,21 @@ async fn p1_sec_1_and_4_api_preauth_csrf_host_origin_and_content_type() {
         common::spawn_fixture(async move {
             let _ = conn.await;
         });
-        let mut b = Request::builder()
+        let mut request = Request::builder()
             .method(method)
             .uri(path)
             .header(HOST, host)
-            .header(CONTENT_TYPE, ct);
-        if let Some(o) = origin {
-            b = b.header(ORIGIN, o);
+            .header(CONTENT_TYPE, ct)
+            .header("content-length", "0");
+        for origin in origins {
+            request = request.header(ORIGIN, *origin);
         }
-        let req = b.body(Full::new(Bytes::from_static(b"{}"))).unwrap();
-        let resp = sender.send_request(req).await.unwrap();
-        let st = resp.status();
-        let _ = resp.into_body().collect().await;
-        st
-    };
-
-    assert_eq!(
-        send_custom(
-            "evil.com:8080".into(),
-            None,
-            "application/json",
-            "/healthz",
-            Method::GET
-        )
-        .await,
-        StatusCode::FORBIDDEN
-    );
-    assert_eq!(
-        send_custom(
-            format!("127.0.0.1:{port}"),
-            Some("https://evil.com"),
-            "application/json",
-            "/v1/responses",
-            Method::POST
-        )
-        .await,
-        StatusCode::FORBIDDEN
-    );
-    assert_eq!(
-        send_custom(
-            format!("127.0.0.1:{port}"),
-            None,
-            "text/plain",
-            "/v1/responses",
-            Method::POST
-        )
-        .await,
-        StatusCode::UNSUPPORTED_MEDIA_TYPE
-    );
-    // Multi-Origin header bypass must be rejected with 403.
-    {
-        let stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
-        let (mut sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
-            .await
-            .unwrap();
-        common::spawn_fixture(async move {
-            let _ = conn.await;
-        });
-        let req = Request::builder()
-            .method(Method::POST)
-            .uri("/v1/responses")
-            .header(HOST, format!("127.0.0.1:{port}"))
-            .header(ORIGIN, "http://localhost:3000")
-            .header(ORIGIN, "https://evil.com")
-            .header(CONTENT_TYPE, "application/json")
-            .body(Full::new(Bytes::from_static(b"{}")))
-            .unwrap();
-        let resp = sender.send_request(req).await.unwrap();
-        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+        let req = request.body(Empty::<Bytes>::new()).unwrap();
+        let response = sender.send_request(req).await.unwrap();
+        assert_eq!(response.status(), status, "{reason} {origins:?}");
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let error: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(error["error"]["type"], reason, "{origins:?}");
     }
     // P1-HOST-6: /api/system/memory exposes isDraining.
     let mem = get_admin_json(port, "/api/system/memory").await;

@@ -2,6 +2,8 @@ import type { usage as source } from "../en/usage";
 
 export const usage: Record<keyof typeof source, string> = {
   "usage.incomplete": "Bazı kullanım kayıtları dahil edilemedi. Sayılar, tarihler ve sıralamalar yalnızca okunabilir kayıtlara dayanır.",
+  "usage.ledgerFull": "Kullanım kayıt dosyası dolu. Yeni isteklerin ayrıntıları kaydedilmeyebilir.",
+  "usage.summaryOnly": "Ayrıntıları diske kaydedilemeyen istekler de kullanım toplamlarına dahildir.",
   "usage.nonReadInput": "Önbellekten okunmayan girdi",
   "usage.averageDuration": "Ortalama süre",
   "usage.metricCoverage": "{measured} / {total} istek",

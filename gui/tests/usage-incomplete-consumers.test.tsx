@@ -56,14 +56,14 @@ afterEach(async () => {
   }
 });
 
-async function mount(node: ReactNode) {
+async function mount(node: ReactNode, expected = warning) {
   const { createRoot } = await import("react-dom/client");
   await act(async () => { root ??= createRoot(host); root.render(<LanguageProvider>{node}</LanguageProvider>); });
   const deadline = Date.now() + 5_000;
-  while (!host.textContent?.includes(warning) && Date.now() < deadline) {
+  while (!host.textContent?.includes(expected) && Date.now() < deadline) {
     await act(async () => { await new Promise<void>(resolve => setImmediate(resolve)); });
   }
-  expect(host.textContent, "expected usage notice must finish rendering").toContain(warning);
+  expect(host.textContent, "expected usage notice must finish rendering").toContain(expected);
 }
 async function remountFromCache(node: ReactNode) {
   await act(async () => { root!.unmount(); }); root = null;
@@ -75,6 +75,11 @@ test("metadata reader preserves positive diagnostics without inferring completen
   for (const value of [null, {}, { usageIncomplete: false }, { usageIncomplete: "true" }]) expect(readUsageMetadata(value)).toEqual({});
   expect(readUsageMetadata({ ...partial, models: [1], token: "private" })).toEqual(partial);
   expect(readUsageMetadata({ usageIncomplete: true, usageIncompleteReason: "future_reason" })).toEqual({ usageIncomplete: true });
+  for (const count of [0, -1, 0.5, NaN, Infinity, "1", true, null]) {
+    expect(readUsageMetadata({ usageLedgerFull: "true", usageSummaryOnlyRequests: count })).toEqual({});
+  }
+  const ledger = { usageLedgerFull: true, usageSummaryOnlyRequests: 2 };
+  expect(readUsageMetadata({ ...ledger, ...partial, token: "private" })).toEqual({ ...ledger, ...partial });
 });
 
 test("legacy successful error envelopes are not accepted as measured usage", () => {
@@ -94,10 +99,20 @@ test("usage response admission classifies both current HTTP 500 and legacy HTTP 
 });
 
 test("Dashboard warns even when no readable requests remain", async () => {
-  await mount(<DashboardOverviewHead locale="en" health={null} providers={[]}
-    usage30d={{ ...partial, summary: { requests: 0, totalTokens: 0, coverageRatio: 0 } } as never}
-    usageLoading={false} healthLoading={false} startupHealth={null} projectConfigWarnings={[]} />);
-  expect(host.textContent).toContain(warning);
+  const overview = (metadata: object) => <DashboardOverviewHead locale="en" health={null} providers={[]}
+    usage30d={{ ...metadata, summary: { requests: 0, totalTokens: 0, coverageRatio: 0 } } as never}
+    usageLoading={false} healthLoading={false} startupHealth={null} projectConfigWarnings={[]} />;
+  await mount(overview(partial));
+  const full = "The usage ledger is full";
+  const totals = "Usage totals include requests whose details could not be saved to disk.";
+  await mount(overview({ usageLedgerFull: true }), full);
+  expect(host.textContent).not.toContain(totals);
+  expect(host.textContent).not.toContain(warning);
+  await mount(overview({ usageSummaryOnlyRequests: 2 }), totals);
+  expect(host.textContent).not.toContain(full);
+  await mount(overview({ ...partial, usageLedgerFull: true, usageSummaryOnlyRequests: 2 }));
+  expect(host.textContent).toContain(full);
+  expect(host.textContent).toContain(totals);
 });
 
 test("provider usage projection retains incomplete metadata through a cache-only revisit", async () => {

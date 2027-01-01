@@ -4,11 +4,11 @@ use http_body_util::{BodyExt, Full};
 use hyper::header::{AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE, HOST, HeaderValue, RETRY_AFTER};
 use hyper::{HeaderMap, Response, StatusCode, Uri};
 use serde::Serialize;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::attestation;
 use crate::state::{HostState, unix_now_ms};
-use crate::usage_store::UsageRange;
+use crate::usage_store::{LogStore, UsageRange};
 
 pub const VERSION: &str = "0.1.0-rust-m1";
 
@@ -213,11 +213,29 @@ pub fn handle_system_memory(state: &HostState) -> Response<RespBody> {
     )
 }
 
+fn usage_response(
+    state: &HostState,
+    (full, summarized): (bool, u64),
+    mut body: Value,
+) -> Response<RespBody> {
+    if full {
+        body["usageLedgerFull"] = Value::Bool(true);
+    }
+    if summarized > 0 {
+        body["usageSummaryOnlyRequests"] = summarized.into();
+    }
+    if full || summarized > 0 || state.usage_persistence_warning() {
+        body["usagePersistenceWarning"] = Value::Bool(true);
+    }
+    json_response(StatusCode::OK, &body)
+}
+
 pub fn handle_logs(state: &HostState) -> Response<RespBody> {
-    let (total, logs) = state.snapshot_logs();
-    json_response(
-        StatusCode::OK,
-        &json!({
+    let (overflow, (total, logs)) = state.usage_snapshot(LogStore::snapshot_logs);
+    usage_response(
+        state,
+        overflow,
+        json!({
             "timeZone": "UTC",
             "generatedAt": unix_now_ms(),
             "total": total,
@@ -247,10 +265,12 @@ pub fn handle_usage(state: &HostState, uri: &Uri) -> Response<RespBody> {
             "ocx-host /api/usage supports range=today|7d|30d|all and surface=all",
         );
     };
-    let (summary, since) = state.summarize_usage_range(parsed_range);
-    json_response(
-        StatusCode::OK,
-        &json!({
+    let (overflow, (summary, since)) =
+        state.usage_snapshot(|store| store.summary_for(parsed_range, unix_now_ms()));
+    usage_response(
+        state,
+        overflow,
+        json!({
             "range": parsed_range.as_str(),
             "surface": "all",
             "since": since,

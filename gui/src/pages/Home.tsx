@@ -17,6 +17,8 @@ import { startupChecklistStep } from "../startup-health-ui";
 import { useStartupChecklist } from "../hooks/useStartupChecklist";
 import { useHomeConfigSummary } from "../hooks/useHomeConfigSummary";
 import { TelemetryProfileCard } from "../components/telemetry-profile-card";
+import { UsageIncompleteNotice } from "../components/usage-incomplete-notice";
+import { readUsageMetadata, readUsageResponseJson } from "../usage-summary-resource";
 import { proxyHealthOnline, readManagementHealth } from "../lib/proxy-health";
 import { isDesktopShell } from "../lib/desktop-shell";
 import { useGettingStartedHidden } from "../getting-started-visibility";
@@ -51,6 +53,7 @@ function normalizeUsageSummary(body: UsageBody | null): HomeUsageSummary {
   const requests = body?.summary?.requests;
   const totalTokens = body?.summary?.totalTokens;
   return {
+    ...readUsageMetadata(body),
     summary: {
       requests: typeof requests === "number" && Number.isFinite(requests) && requests >= 0 ? requests : 0,
       totalTokens: typeof totalTokens === "number" && Number.isFinite(totalTokens) && totalTokens >= 0 ? totalTokens : 0,
@@ -97,7 +100,7 @@ export default function Home({ apiBase, navigate, onReloadCodex, reloadingCodex 
         if (!signal.aborted && homeSessionCurrent(sessionGeneration)) clearHomeUsageCache(apiBase);
         return null;
       }
-      const body = (await res.json()) as UsageBody | null;
+      const body = await readUsageResponseJson<UsageBody | null>(res);
       const next = normalizeUsageSummary(body);
       if (!signal.aborted && homeSessionCurrent(sessionGeneration) && body && typeof body === "object" && "summary" in body && body.summary != null) {
         writeHomeUsageCache(apiBase, next);
@@ -125,9 +128,8 @@ export default function Home({ apiBase, navigate, onReloadCodex, reloadingCodex 
       }
     },
     { pollMs: 30_000, ...(cachedFailures ? { initialData: cachedFailures } : {}) });
-  const healthPending = isResourceColdPending(health);
   const failuresPending = isResourceColdPending(failureRead);
-  const statusPending = healthPending || failuresPending;
+  const statusPending = isResourceColdPending(health) || failuresPending;
   const failuresKnown = failureRead.error == null && failureRead.data !== undefined;
   const failures = failuresKnown ? failureRead.data ?? [] : [];
 
@@ -209,6 +211,7 @@ export default function Home({ apiBase, navigate, onReloadCodex, reloadingCodex 
         <Stat label={t("shellV2.tileTokens")} value={usage.data ? compact.format(usage.data.summary.totalTokens) : "—"} />
       </section>
 
+      <UsageIncompleteNotice data={usage.data} />
       <TelemetryProfileCard apiBase={apiBase} />
 
       {gettingStarted.hidden && justHid && (

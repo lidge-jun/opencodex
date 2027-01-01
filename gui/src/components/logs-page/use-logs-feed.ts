@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { hashLogConversationQuery } from "../../log-conversation-id";
 import { readSessionListCache, writeSessionListCache } from "../../session-list-cache";
+import { readUsageMetadata, type UsageReadMetadata } from "../../usage-summary-resource";
 import {
   normalizeClientDeliveryLiveSnapshot,
   type ClientDeliveryLiveSnapshot,
@@ -25,6 +26,19 @@ import {
 } from "./logs-entry-model";
 
 const EMPTY_ACTIVE: ClientDeliveryLiveSnapshot[] = [];
+
+export type LogSnapshot = { logs: LogEntry[] } & Pick<UsageReadMetadata, "usageLedgerFull" | "usageSummaryOnlyRequests">;
+
+function logSnapshot(logs: LogEntry[], source: unknown): LogSnapshot {
+  const { usageLedgerFull, usageSummaryOnlyRequests } = readUsageMetadata(source);
+  return { logs, usageLedgerFull, usageSummaryOnlyRequests };
+}
+
+function readLogSnapshot(key: string): LogSnapshot | null {
+  const cached = readSessionListCache<LogEntry[] | LogSnapshot>(key);
+  const logs = validCachedLogs(Array.isArray(cached) ? cached : cached?.logs ?? null);
+  return logs && logSnapshot(logs, cached);
+}
 
 function useServerTimeZone(apiBase: string) {
   const [serverTimeZone, setServerTimeZone] = useState<string | undefined>();
@@ -82,7 +96,7 @@ export function useLogsFeed(apiBase: string) {
   const resourceKey = rawFilters.classifierStage
     ? JSON.stringify([logsCacheKey(apiBase), rawFilters.classifierStage])
     : logsCacheKey(apiBase);
-  const cachedLogs = validCachedLogs(readSessionListCache<LogEntry[]>(resourceKey));
+  const cachedLogs = useMemo(() => readLogSnapshot(resourceKey), [resourceKey]);
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [prevResourceKey, setPrevResourceKey] = useState(resourceKey);
   const [activeRequests, setActiveRequests] = useState<ClientDeliveryLiveSnapshot[]>(EMPTY_ACTIVE);
@@ -180,7 +194,7 @@ export function useLogsFeed(apiBase: string) {
 
   const filters = useConversationFilters(rawFilters, conversationQuery);
 
-  const loadLogs = useCallback(async (signal: AbortSignal): Promise<LogEntry[]> => {
+  const loadLogs = useCallback(async (signal: AbortSignal): Promise<LogSnapshot> => {
     const clock = filterClockRef.current;
     if (signal.aborted || !clock.active || clock.key !== resourceKey) {
       throw signal.reason ?? new DOMException("Obsolete log request", "AbortError");
@@ -233,8 +247,10 @@ export function useLogsFeed(apiBase: string) {
       if (sample) clock.anchor = sample;
       setFilterClockNow(logsClockNow(clock.anchor, receivedAt, Date.now()));
       logRetryRef.current = { key: resourceKey, failures: 0, nextAttemptAt: 0, error: null };
-      writeSessionListCache(resourceKey, next);
-      return next;
+      // Keep warnings and rows in one write. A clean response replaces both with the legacy array.
+      const snapshot = logSnapshot(next, body);
+      writeSessionListCache(resourceKey, snapshot.usageLedgerFull || snapshot.usageSummaryOnlyRequests ? snapshot : next);
+      return snapshot;
     } catch (error) {
       if (!isCurrent()) throw error;
       const normalized = error ?? new Error("log request failed");

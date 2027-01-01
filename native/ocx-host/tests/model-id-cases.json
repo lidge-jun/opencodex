@@ -1,0 +1,7 @@
+[
+  { "name": "exact UTF-8 limit", "prefix": "", "unit": "é", "repeat": 512, "tsBytes": 1024, "rustAccepts": true },
+  { "name": "multibyte overflow", "prefix": "", "unit": "界", "repeat": 342, "tsBytes": 1026, "rustAccepts": false },
+  { "name": "raw padding", "prefix": " ", "unit": "é", "repeat": 512, "tsBytes": 1025, "rustAccepts": false },
+  { "name": "provider prefix", "prefix": "p1/", "unit": "é", "repeat": 512, "tsBytes": 1024, "rustAccepts": false },
+  { "name": "combo target", "prefix": "", "unit": "a", "repeat": 1025, "combo": true, "tsBytes": 1025, "rustAccepts": false }
+]

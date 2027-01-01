@@ -2,6 +2,8 @@ import type { usage as source } from "../en/usage";
 
 export const usage: Record<keyof typeof source, string> = {
   "usage.incomplete": "Einige Nutzungsdatensätze konnten nicht berücksichtigt werden. Anzahlen, Datumsangaben und Ranglisten beruhen nur auf lesbaren Datensätzen.",
+  "usage.ledgerFull": "Das Nutzungsprotokoll ist voll. Details zu neuen Anfragen werden möglicherweise nicht gespeichert.",
+  "usage.summaryOnly": "Die Nutzungsstatistik berücksichtigt auch Anfragen, deren Details nicht auf dem Datenträger gespeichert werden konnten.",
   "usage.nonReadInput": "Eingabe ohne Cache-Lesen",
   "usage.averageDuration": "Durchschnittliche Dauer",
   "usage.metricCoverage": "{measured} / {total} Anfragen",

@@ -128,11 +128,12 @@ async fn r2_c2_unframed_tail_is_never_appended_to() {
     use std::os::unix::fs::PermissionsExt;
 
     let home = TestHome::new("r2_tail_failclosed");
+    let server = spawn_host(&home, make_host_config(1, 1)).await;
     let usage = home.dir.join("usage.jsonl");
     fs::write(&usage, "partial").unwrap();
     // Write-only: appending works but the tail cannot be read back to frame it.
     fs::set_permissions(&usage, fs::Permissions::from_mode(0o200)).unwrap();
-    let server = spawn_host(&home, make_host_config(1, 1)).await;
+    let can_read = fs::File::open(&usage).is_ok();
     let body = Bytes::from(json!({ "model": "p1/m1", "input": "hi" }).to_string());
     let _ = send_http(
         server.port(),
@@ -142,10 +143,14 @@ async fn r2_c2_unframed_tail_is_never_appended_to() {
         Some(body),
     )
     .await;
-    let _ = get_admin_json(server.port(), "/api/logs").await; // flushes the writer
+    let logs = get_admin_json(server.port(), "/api/logs").await;
     server.shutdown().await;
     fs::set_permissions(&usage, fs::Permissions::from_mode(0o600)).unwrap();
     let text = fs::read_to_string(&usage).unwrap();
+    if !can_read {
+        assert_eq!(text, "partial");
+        assert_eq!(logs["usagePersistenceWarning"], true);
+    }
     assert!(
         !text.contains("partial{"),
         "record joined the unframed tail: {text}"
@@ -169,7 +174,7 @@ async fn r2_c3_tail_is_reframed_after_the_file_changes_under_the_writer() {
             Some(body),
         )
         .await;
-        let _ = get_admin_json(server.port(), "/api/logs").await; // flushes the writer
+        let _ = get_admin_json(server.port(), "/api/logs").await;
     };
     turn().await;
     fs::write(&usage, "cut").unwrap();

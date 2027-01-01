@@ -39,7 +39,7 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
     };
 
     let requested_model = match payload_val.get("model").and_then(Value::as_str) {
-        Some(m) if !m.trim().is_empty() => m.trim().to_owned(),
+        Some(m) if !m.trim().is_empty() => m,
         _ => {
             return error_with_request_id(
                 StatusCode::BAD_REQUEST,
@@ -50,7 +50,7 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
         }
     };
 
-    let mut plan = match state.config.resolve_model(&requested_model) {
+    let mut plan = match state.config.resolve_model(requested_model) {
         Ok(p) => p,
         Err(msg) => {
             return error_with_request_id(
@@ -60,6 +60,16 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
                 &msg,
             );
         }
+    };
+
+    // Cooling refusals also enqueue a row and must participate in the drain.
+    let Some(turn_guard) = state.try_enter_turn() else {
+        return error_with_request_id(
+            StatusCode::SERVICE_UNAVAILABLE,
+            &request_id,
+            "server_draining",
+            "Server is shutting down",
+        );
     };
 
     // A combo turn skips targets still cooling from an earlier pre-output failure.
@@ -77,15 +87,6 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
         .and_then(Value::as_bool)
         .unwrap_or(false);
 
-    // Admission and the drain check must be atomic.
-    let Some(turn_guard) = state.try_enter_turn() else {
-        return error_with_request_id(
-            StatusCode::SERVICE_UNAVAILABLE,
-            &request_id,
-            "server_draining",
-            "Server is shutting down",
-        );
-    };
     let cancel = CancellationToken::new();
     let mut guard = PreResponseGuard::new(
         Arc::clone(&state),
