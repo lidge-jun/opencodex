@@ -24,7 +24,7 @@ import { AGY_ACP_LOCAL_ONLY } from "../adapters/agy-acp/policy";
 import { markPolicyCandidateRefusal } from "../server/responses/policy-request-scope";
 import { isToolLoopContinuation } from "../server/responses/combo-tool-loop-pin";
 import { captureSendAdmission } from "../server/responses/send-admission";
-import { isRequestExecutionBudget, recordCurrentPhysicalSendUsage } from "../lib/request-execution-budget";
+import { isRequestExecutionBudget, recordCurrentPhysicalSendUsage, type SingleUseDispatchPermit } from "../lib/request-execution-budget";
 import { SEND_BUDGET_EXHAUSTED_CODE } from "../lib/errors";
 import {
   buildStructuredAgyHandoffPrompt,
@@ -42,6 +42,21 @@ import {
 import type { AgyDelegationSessionPool } from "./agy-session-pool";
 
 const DECISION_QUOTA_EXHAUSTED_PERCENT = 95;
+
+function chargeAgyPrompt(permit: SingleUseDispatchPermit | undefined, legacyBudget: TransientSendBudget | undefined): boolean {
+  if (permit) return permit.assumeCharge();
+  if (!legacyBudget) return true;
+  if (legacyBudget.used >= TRANSIENT_RETRY_MAX_ATTEMPTS) return false;
+  legacyBudget.used++;
+  return true;
+}
+
+function reserveAgyPrompt(params: ExecuteComboAgyDelegationParams) {
+  if (params.dispatchPermit || !isRequestExecutionBudget(params.sendBudget)) return undefined;
+  return params.sendBudget.reserveDispatch({
+    sendClass: "initial", targetKey: `${params.target.provider}/${params.target.model}`,
+  });
+}
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -272,20 +287,9 @@ export async function executeComboAgyDelegation(
   const sendAdmission = captureSendAdmission();
   let promptRefusal: Response | undefined;
   const budgetRefusal = () => errorResponse(429, "rate_limit_error", SEND_BUDGET_EXHAUSTED_CODE, "Request send budget exhausted before Antigravity delegation.");
-  const structuredBudget = isRequestExecutionBudget(params.sendBudget) ? params.sendBudget : undefined;
-  const legacyBudget = structuredBudget ? undefined : params.sendBudget;
-  const reserved = params.dispatchPermit ? undefined : structuredBudget?.reserveDispatch({
-    sendClass: "initial", targetKey: `${params.target.provider}/${params.target.model}`,
-  });
+  const reserved = reserveAgyPrompt(params);
   if (reserved && !reserved.allowed) return { ok: false, retryable: false, status: 429, errorCode: SEND_BUDGET_EXHAUSTED_CODE, response: budgetRefusal() };
   const permit = params.dispatchPermit ?? (reserved?.allowed ? reserved.permit : undefined);
-  const chargePrompt = () => {
-    if (permit) return permit.assumeCharge();
-    if (!legacyBudget) return true;
-    if (legacyBudget.used >= TRANSIENT_RETRY_MAX_ATTEMPTS) return false;
-    legacyBudget.used++;
-    return true;
-  };
   const conflict = () => errorResponse(409, "invalid_request_error", "agy_lane_conflict",
     "The Antigravity session has changed or another prompt is pending. No task was sent.");
   let promptAdmitted = false;
@@ -328,7 +332,7 @@ export async function executeComboAgyDelegation(
           }
         }
         if (!promptRefusal) {
-          const admission = admitAgyPrompt(params.lane, params.ownerPrincipal, chargePrompt);
+          const admission = admitAgyPrompt(params.lane, params.ownerPrincipal, () => chargeAgyPrompt(permit, params.sendBudget));
           if (admission === "budget") promptRefusal = budgetRefusal();
           if (admission === "history") promptRefusal = errorResponse(503, "server_error", "agy_compaction_history_unavailable",
             "Cannot persist Antigravity compaction history. No task was sent.");
