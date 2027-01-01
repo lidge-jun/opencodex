@@ -1,28 +1,22 @@
 import { useEffect, useRef, useState } from "react";
-import { replaceHash } from "../hash-routing";
+import { pushHash } from "../hash-routing";
 import {
+  isProvidersHash,
   PROVIDERS_HASH,
   readProviderDeepLinkFocus,
   readProviderDeepLinkTab,
   readProviderSettingsTarget,
   type ProviderDeepLinkFocus,
   type ProviderDeepLinkTab,
+  type ProviderLinkFocus,
 } from "../protocol-deep-links";
-
-interface ProviderSettingsFocus {
-  /** Increases each time a deep link asks for `provider`'s settings. */
-  token: number;
-  provider: string | null;
-  /** The Settings field the link asks to focus, if any. */
-  field: ProviderDeepLinkFocus | null;
-}
 
 export function useProviderSettingsDeepLink(
   providerNames: readonly string[] | null,
   selected: string | null,
-  select: (name: string) => void,
+  select: (name: string | null) => void,
   onAccounts?: (name: string) => void,
-): ProviderSettingsFocus {
+): ProviderLinkFocus {
   // `seq` makes a repeated hash event for the same name a new request.
   const [request, setRequest] = useState(() => ({
     name: readProviderSettingsTarget(),
@@ -31,24 +25,34 @@ export function useProviderSettingsDeepLink(
     seq: 0,
   }));
   const [applied, setApplied] = useState<{
-    seq: number; provider: string; tab: ProviderDeepLinkTab; field: ProviderDeepLinkFocus | null;
+    seq: number; provider: string | null; tab: ProviderDeepLinkTab; field: ProviderDeepLinkFocus | null;
   } | null>(null);
   const previousSelectedRef = useRef<string | null>(selected);
+  const [shown, setShown] = useState(selected);
+  if (shown !== selected) {
+    setShown(selected);
+    // A link is spent once its provider is left, so choosing that provider again starts fresh.
+    if (applied && applied.provider === shown) setApplied({ ...applied, provider: null });
+  }
 
   useEffect(() => {
-    const sync = () => setRequest(current => ({
-      name: readProviderSettingsTarget(),
-      tab: readProviderDeepLinkTab(),
-      field: readProviderDeepLinkFocus(),
-      seq: current.seq + 1,
-    }));
+    const sync = () => {
+      const name = readProviderSettingsTarget();
+      if (name === null && isProvidersHash()) select(null);
+      setRequest(current => ({
+        name,
+        tab: readProviderDeepLinkTab(),
+        field: readProviderDeepLinkFocus(),
+        seq: current.seq + 1,
+      }));
+    };
     window.addEventListener("hashchange", sync);
     window.addEventListener("popstate", sync);
     return () => {
       window.removeEventListener("hashchange", sync);
       window.removeEventListener("popstate", sync);
     };
-  }, []);
+  }, [select]);
 
   // A name that is not configured (yet) waits here until the provider list contains it.
   if (request.name && applied?.seq !== request.seq && providerNames?.includes(request.name)) {
@@ -56,7 +60,7 @@ export function useProviderSettingsDeepLink(
     setApplied({
       seq: request.seq,
       provider: request.name,
-      tab: openAccounts ? "accounts" : "settings",
+      tab: request.tab === "accounts" && !openAccounts ? "settings" : request.tab,
       field: openAccounts ? null : request.field,
     });
     if (openAccounts) openAccounts(request.name);
@@ -66,15 +70,10 @@ export function useProviderSettingsDeepLink(
   useEffect(() => {
     const previous = previousSelectedRef.current;
     previousSelectedRef.current = selected;
-    // Only a selection change can move away; a new request alone must not drop its own hash.
-    if (previous === selected) return;
-    const linked = readProviderSettingsTarget();
-    if (!linked || applied?.seq !== request.seq || request.name !== linked) return;
-    const movedAway = selected !== null ? selected !== linked : previous === linked;
-    if (movedAway) replaceHash(PROVIDERS_HASH);
-  }, [applied, request, selected]);
+    if (previous !== null && selected === null && readProviderSettingsTarget()) pushHash(PROVIDERS_HASH);
+  }, [selected]);
 
-  return applied?.tab === "settings"
-    ? { token: applied.seq + 1, provider: applied.provider, field: applied.field }
-    : { token: 0, provider: null, field: null };
+  return applied?.provider && applied.tab !== "accounts"
+    ? { token: applied.seq + 1, provider: applied.provider, tab: applied.tab, field: applied.field }
+    : { token: 0, provider: null, tab: "settings", field: null };
 }

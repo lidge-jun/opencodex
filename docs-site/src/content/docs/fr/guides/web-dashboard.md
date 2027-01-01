@@ -128,7 +128,9 @@ Le compteur compare les résultats au total chargé ; la réinitialisation resta
 Il n'existe qu'une seule mise en page, donc aucun commutateur de disposition n'est à configurer. Les sections
 du tableau de bord possèdent plutôt leur propre adresse : `#dashboard` ouvre **Vue d'ensemble**, tandis que
 `#dashboard/providers` et `#dashboard/models` ouvrent les deux autres sections. Le rechargement, les favoris
-et le bouton **Précédent** conservent la section affichée. **Journaux** fonctionne de la même manière avec
+et le bouton **Précédent** conservent la section affichée. L'adresse de **Fournisseurs** indique le fournisseur et l'onglet ouverts, par exemple
+`#providers?provider=anthropic&tab=accounts`. Les onglets sont `overview`, `models`, `usage`, `accounts`, `settings`.
+**Journaux** fonctionne de la même manière avec
 `#logs` et `#logs/debug`. Un ancien favori `#providers/workspace` ouvre désormais `#providers`.
 
 Les coûts affichés dans **Journaux** et **Utilisation** sont des équivalents au tarif catalogue de l'API,
@@ -278,6 +280,7 @@ pour les champs affichés, la signification d'une couverture incomplète et la l
 
 ## Comptes et limites · Multi-authentification
 
+- **Autres limites de fournisseurs** affiche les limites, l’heure de réinitialisation et l’état de chaque compte d’un fournisseur qui en a plusieurs, comme Claude. Chaque compte est désigné par son alias ou, à défaut, par son adresse e-mail masquée. Sans adresse connue, un identifiant court s’affiche. **Ouvrir la gestion des comptes** ouvre l’onglet **Comptes** de ce fournisseur.
 - Dans **Afficher plus d’actions**, activez **Utiliser le quota inclus restant** pour continuer à utiliser le compte au-delà du seuil de bascule. Les crédits payants gardent leurs réglages. Sur l’emplacement de connexion intégré de Codex Desktop, ce choix contourne aussi le verrou de quota principal, même après un changement de compte.
 - Dans **Paramètres avancés**, **Préserver le quota du compte connecté** privilégie les autres comptes pour les nouvelles sessions. Les requêtes de secours ou ciblant un compte précis peuvent encore consommer ce quota. Les sessions existantes gardent leurs associations.
 - Confirmez séparément **Libérer les liaisons existantes** pour libérer les associations et tout épinglage correspondant avant la prochaine requête. L’aperçu peut changer. Le serveur utilise le compte de bureau, les comptes liés et l’épinglage en vigueur à l’envoi. Désactiver le réglage ne les restaure pas.

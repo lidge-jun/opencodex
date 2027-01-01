@@ -1,5 +1,5 @@
 import { isProtocol, type Protocol, type UpstreamWire } from "../../src/protocols/contract";
-import { navigateHash, normalizeHashPath, splitHashQuery } from "./hash-routing";
+import { navigateHash, normalizeHashPath, pushHash, replaceHash, splitHashQuery } from "./hash-routing";
 import { canonicalHashPath } from "./app-routing";
 
 const COMPATIBILITY_HASH = "models/compatibility";
@@ -48,20 +48,36 @@ export function providerSettingsHash(provider: string): string {
   return `${PROVIDERS_HASH}?${new URLSearchParams({ provider }).toString()}`;
 }
 
-/** Which provider tab a providers link opens. Anything but an exact `tab=accounts` is Settings. */
-export type ProviderDeepLinkTab = "settings" | "accounts";
+const PROVIDER_TABS = ["overview", "models", "usage", "accounts", "settings"] as const;
+
+/** Which provider tab a providers link opens. A missing or unknown `tab` is Settings. */
+export type ProviderDeepLinkTab = (typeof PROVIDER_TABS)[number];
+
+export function providerTabHash(provider: string, tab: ProviderDeepLinkTab): string {
+  return `${PROVIDERS_HASH}?${new URLSearchParams({ provider, tab }).toString()}`;
+}
 
 /** The header quota strip links each provider chip to that provider's Accounts tab. */
 export function providerAccountsHash(provider: string): string {
-  return `${PROVIDERS_HASH}?${new URLSearchParams({ provider, tab: "accounts" }).toString()}`;
+  return providerTabHash(provider, "accounts");
 }
 
 export function readProviderDeepLinkTab(hash: string = window.location.hash): ProviderDeepLinkTab {
-  return readQuery(hash, PROVIDERS_HASH)?.get("tab") === "accounts" ? "accounts" : "settings";
+  const tab = readQuery(hash, PROVIDERS_HASH)?.get("tab");
+  return PROVIDER_TABS.find(candidate => candidate === tab) ?? "settings";
 }
 
 /** A Settings field a providers link focuses. Only the Codex account mode control has one (#8501). */
 export type ProviderDeepLinkFocus = "account-mode";
+
+export interface ProviderLinkFocus {
+  /** Increases each time a link asks for a tab of `provider`. */
+  token: number;
+  provider: string | null;
+  tab: ProviderDeepLinkTab;
+  /** The Settings field the link asks to focus, if any. */
+  field: ProviderDeepLinkFocus | null;
+}
 
 /** The Codex Auth mode badge links here: the provider's Settings, focused on its account mode. */
 export function providerAccountModeHash(provider: string): string {
@@ -77,6 +93,22 @@ export function readProviderDeepLinkFocus(hash: string = window.location.hash): 
 export function readProviderSettingsTarget(hash: string = window.location.hash): string | null {
   const name = readQuery(hash, PROVIDERS_HASH)?.get("provider")?.trim() ?? "";
   return name && name.length <= PROVIDER_NAME_LIMIT ? name : null;
+}
+
+export function isProvidersHash(hash: string = window.location.hash): boolean {
+  return readQuery(hash, PROVIDERS_HASH) !== null;
+}
+
+/**
+ * Name the provider tab on screen in the address, so reload, bookmarks and Back return to it.
+ * A link to an Accounts tab the provider lacks is corrected in place, which keeps Back working.
+ */
+export function recordProviderTab(provider: string, tab: ProviderDeepLinkTab, hasAccounts: boolean): void {
+  if (!isProvidersHash()) return;
+  const linked = readProviderSettingsTarget() === provider ? readProviderDeepLinkTab() : null;
+  if (linked === tab) return;
+  const write = linked === "accounts" && !hasAccounts ? replaceHash : pushHash;
+  write(providerTabHash(provider, tab));
 }
 
 export function openCompatibilityPair(pair: Partial<ProtocolPairFilter>): void {

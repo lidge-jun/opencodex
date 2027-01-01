@@ -56,7 +56,8 @@ describe("provider settings hash", () => {
     expect(readProviderSettingsTarget(`#${hash}`)).toBe("my provider/1");
     expect(readProviderDeepLinkTab(`#${hash}`)).toBe("accounts");
     expect(readProviderDeepLinkTab(`#${providerSettingsHash("x")}`)).toBe("settings");
-    expect(readProviderDeepLinkTab("#providers?provider=x&tab=usage")).toBe("settings");
+    expect(readProviderDeepLinkTab("#providers?provider=x&tab=usage")).toBe("usage");
+    expect(readProviderDeepLinkTab("#providers?provider=x&tab=unknown")).toBe("settings");
     expect(readProviderDeepLinkTab("#models?provider=x&tab=accounts")).toBe("settings");
     expect(resolveAppHashChange(hash)).toEqual({ page: "providers", replaceTo: null });
   });

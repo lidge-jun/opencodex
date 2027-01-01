@@ -4,6 +4,7 @@ import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, useEffect, useLayoutEffect } from "react";
 import type { Root } from "react-dom/client";
 import ProviderJsonEditor from "../src/components/provider-workspace/ProviderJsonEditor";
+import ProviderDetails from "../src/components/provider-workspace/ProviderDetails";
 import ProviderSettings from "../src/components/provider-workspace/ProviderSettings";
 import { LanguageProvider } from "../src/i18n/provider";
 import { useJsonConfigEditor, type Config } from "../src/hooks/useJsonConfigEditor";
@@ -110,6 +111,23 @@ describe("Provider Settings drafts are scoped to their dashboard target", () => 
     await render(<ProviderSettings item={item("a", "saved A")} targetKey="/a" draftStore={store} onUpdateProvider={update} />);
     expect(noteField().value).toBe("draft for A");
     expect(host.textContent).toContain("unsaved changes");
+  });
+
+  test("a link back to Settings dismisses the leave dialog and keeps the draft", async () => {
+    globalThis.fetch = (async () => Response.json({})) as typeof fetch;
+    const store = createProviderDraftStore();
+    const follow = (token: number, tab: "settings" | "models") => render(
+      <ProviderDetails item={item("a", "saved A")} availableModels={[]} hasLiveModels={false} selectedModels={[]} modelRows={[]}
+        modelRevision="r1" modelRowsReady onOpenModels={() => {}} onDeselect={() => {}} apiBase="" targetKey="/a" draftStore={store}
+        onUpdateProvider={async () => ({ ok: true })} linkFocus={{ token, provider: "shared-provider", tab, field: null }} />,
+    );
+    await follow(1, "settings");
+    await typeNote("my draft");
+    await follow(2, "models");
+    expect(host.querySelector('[role="alertdialog"]')).not.toBeNull();
+    await follow(3, "settings");
+    expect(host.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(noteField().value).toBe("my draft");
   });
 
   test("a changed saved baseline is a conflict that needs an explicit choice", async () => {

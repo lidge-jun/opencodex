@@ -67,6 +67,9 @@ describe("unified quota model & polling cadence", () => {
     expect(classifyQuotaTier(99.4)).toBe("critical");
     expect(classifyQuotaTier(99.5)).toBe("exhausted");
 
+    const pools = [{ id: "m", kind: "monthly", label: "Monthly", usedPercent: 12 }, { id: "b", kind: "custom", label: "Bonus credits", usedPercent: 99.99 }] as const;
+    expect(peakWindowUsedPercent(pools)).toBe(12);
+    expect(peakWindowUsedPercent([pools[1]])).toBe(99.99);
     expect([0, 12.4, 33.6, 69.6, 70, 89.9, 90, 99.4, 99.5, 100].map(remainingPercentFromUsed))
       .toEqual([100, 88, 67, 31, 30, 11, 10, 1, 0, 0]);
   });
@@ -349,7 +352,29 @@ describe("shared unified quota UI component family", () => {
             adapter: "anthropic",
             observed: false,
             windows: [{ id: "5h", kind: "five_hour", label: "5h", usedPercent: 45 }],
+            accounts: [
+              { accountId: "a", label: "o1", maskedLabel: "w***k@example.com", active: true, windows: [{ id: "5h", kind: "five_hour", label: "5h", usedPercent: 80 }] },
+              { accountId: "b", label: "Personal", paused: true, windows: [{ id: "5h", kind: "five_hour", label: "5h", usedPercent: 10 }] },
+              { accountId: "c", label: "Unread", quotaUnavailable: true, quotaFailure: "rate_limited", windows: [{ id: "5h", kind: "five_hour", label: "5h", usedPercent: 5 }] },
+            ],
+            passiveKeyLimits: [],
+          },
+          {
+            provider: "claude-cli",
+            label: "Claude CLI",
+            adapter: "claude-cli",
+            observed: false,
+            windows: [{ id: "5h", kind: "five_hour", label: "5h", usedPercent: 45 }],
             accounts: [],
+            passiveKeyLimits: [],
+          },
+          {
+            provider: "kiro",
+            label: "Kiro",
+            adapter: "kiro",
+            observed: false,
+            windows: [],
+            accounts: [{ accountId: "k", label: "Never read", quotaUnavailable: true, windows: [] }],
             passiveKeyLimits: [],
           },
         ],
@@ -358,10 +383,17 @@ describe("shared unified quota UI component family", () => {
     });
     try {
       const host = await mount(<UnifiedProviderQuotasSection apiBase="" excludeProviders={["openai"]} />);
+      expect(host.querySelector('[data-unified-quota-provider="kiro"] li')?.textContent).toContain("Rate-limit data temporarily unavailable");
       expect(host.querySelector('[data-unified-quota-provider="openai"]')).toBeNull();
       expect(host.querySelector('[data-unified-quota-provider="anthropic"]')).not.toBeNull();
       expect(host.textContent).toContain("Other provider limits");
       expect(host.textContent).toContain("55% left");
+      const [first, second, unread] = [...host.querySelectorAll('[data-unified-quota-provider="anthropic"] li')].map(row => row.textContent);
+      for (const text of ["w***k@example.com", "Active", "20% left"]) expect(first).toContain(text);
+      for (const text of ["Personal", "Paused", "90% left"]) expect(second).toContain(text);
+      for (const text of ["No reading", "rate-limited the quota check", "95% left"]) expect(unread).toContain(text);
+      expect(unread).not.toContain("Healthy");
+      expect([...host.querySelectorAll('a')].map(link => link.getAttribute("href"))).toEqual(["#providers?provider=anthropic&tab=accounts", "#providers?provider=kiro&tab=accounts"]);
     } finally {
       clearClientResourceStoresForTests();
       if (prevFetch) Object.defineProperty(globalThis, "fetch", prevFetch);

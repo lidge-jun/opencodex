@@ -51,7 +51,7 @@ import { listPassiveKeyLimits } from "../passive-key-observation";
 import type { PassiveKeyLimitReading } from "../quota/passive-key-limits";
 import { providerRoutingQuota } from "../../server/management/provider-routing-quota";
 import { getRequestLogEntries, type RequestLogEntry } from "../../server/request-log";
-import { emailMaskingEnabled } from "../../lib/privacy";
+import { emailMaskingEnabled, maskedAccountLabel } from "../../lib/privacy";
 import { projectVibeAcpUnifiedQuota } from "../../adapters/vibe-acp/quota";
 import {
   getMuseMspCliProbeState,
@@ -125,6 +125,8 @@ interface UnifiedProviderExtensions {
 export interface UnifiedAccountQuota {
   accountId: string;
   label: string;
+  /** Masked sign-in email. Absent when an alias already names the account. */
+  maskedLabel?: string;
   plan?: string;
   active: boolean;
   paused: boolean;
@@ -490,9 +492,7 @@ function projectOAuthAccounts(
 ): UnifiedAccountQuota[] {
   const set = getAccountSet(provider);
   if (!set && provider !== MUSE_PROVIDER_ID) return [];
-  if (hasPassiveAccountQuota(provider)) {
-    hydrateAccountQuotaCache();
-  }
+  if (hasPassiveAccountQuota(provider)) hydrateAccountQuotaCache();
   const mode = providerOAuthAccountQuotaMode(provider);
   const antigravity = isAntigravityProvider(provider, cfg);
   const rows: UnifiedAccountQuota[] = (set?.accounts ?? []).map(row => {
@@ -516,10 +516,11 @@ function projectOAuthAccounts(
       });
       updatedAt = museObs.observedAt;
     }
-    const displayLabel = row.alias?.trim() || oauthAccountLogLabel(row.id, provider);
+    const alias = row.alias?.trim();
     return {
       accountId: row.id,
-      label: displayLabel,
+      label: alias || oauthAccountLogLabel(row.id, provider),
+      ...(alias ? {} : { maskedLabel: maskedAccountLabel(row.credential.email) }),
       active: set?.activeAccountId === row.id,
       paused: row.paused === true,
       needsReauth: accountNeedsReauthForStatus(provider, row, now),

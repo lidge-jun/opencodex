@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "../../i18n/translation-context";
 import type { WorkspaceItem } from "../../provider-workspace/catalog";
 import { formatProviderDisplayName } from "../../provider-icons";
@@ -19,15 +19,13 @@ import AgyAccounts from "./AgyAccounts";
 import ProviderAuthPanel from "./ProviderAuthPanel";
 import type { CodexAccountPoolController } from "../../hooks/useCodexAccountPool";
 import ProviderSettings from "./ProviderSettings";
-import type { ProviderDeepLinkFocus } from "../../protocol-deep-links";
+import { recordProviderTab, type ProviderDeepLinkTab as Tab, type ProviderLinkFocus } from "../../protocol-deep-links";
 import { UnsavedLeaveDialog } from "./ProviderDialogs";
 import type { ProviderQuotaReportView } from "../../provider-workspace/report";
 import type { AccountLoadState, ProviderModelUsageRow, ProviderUsageTotals, OAuthAccountRow, ApiKeyRow, LoginHint, ProviderAuthHandlers, ProviderUpdatePatch, ProviderUpdateResult, ProviderUpdateCallback } from "./types";
 import { createProviderDraftStore, providerDraftTargetLabel, type ProviderDraftStore } from "../../provider-workspace/target-drafts";
 import { useRenderTargetCapture } from "../../use-render-target-capture";
 import { oauthCredentialSlot } from "../../../../src/oauth/credential-siblings";
-
-type Tab = "overview" | "models" | "usage" | "accounts" | "settings";
 
 export default function ProviderDetails({
   item,
@@ -57,9 +55,7 @@ export default function ProviderDetails({
   accountsFocusToken = 0,
   accountsFocusProvider = null,
   accountsFocusAdd = false,
-  settingsFocusToken = 0,
-  settingsFocusProvider = null,
-  settingsFocusField = null,
+  linkFocus,
   switchingAccountId,
   pausingAccountId,
   keys,
@@ -110,11 +106,8 @@ export default function ProviderDetails({
   accountsFocusProvider?: string | null;
   /** The same request also asks for the add-account field (Antigravity CLI accounts). */
   accountsFocusAdd?: boolean;
-  /** When this token increases for settingsFocusProvider, switch to the Settings tab (deep link). */
-  settingsFocusToken?: number;
-  settingsFocusProvider?: string | null;
-  /** The Settings field the same deep link asks to focus (the Codex account mode, #8501). */
-  settingsFocusField?: ProviderDeepLinkFocus | null;
+  /** When this token increases for its provider, open the tab the link names. */
+  linkFocus?: ProviderLinkFocus;
   switchingAccountId?: string | null;
   pausingAccountId?: string | null;
   keys?: ApiKeyRow[];
@@ -163,7 +156,7 @@ export default function ProviderDetails({
   // Seed 0 so a mount-time token from revealProviderAccounts stays pending until
   // authSurface exists; seeding with the prop would treat it as already seen.
   const [seenAccountsFocusToken, setSeenAccountsFocusToken] = useState(0);
-  const [seenSettingsFocusToken, setSeenSettingsFocusToken] = useState(0);
+  const [seenLinkFocusToken, setSeenLinkFocusToken] = useState(0);
   // Pending until ProviderSettings has focused the control, so reopening Settings later does not
   // pull focus back to it.
   const [accountModeFocusToken, setAccountModeFocusToken] = useState(0);
@@ -261,11 +254,9 @@ export default function ProviderDetails({
   ], [authSurface, t]);
 
   const switchTab = useCallback((next: Tab) => {
-    if (settingsDirty && tab === "settings" && next !== "settings") {
-      setPendingLeave({ next, targetKey: settingsTargetKey });
-      return;
-    }
-    setTab(next);
+    setPendingLeave(null);
+    if (settingsDirty && tab === "settings" && next !== "settings") setPendingLeave({ next, targetKey: settingsTargetKey });
+    else setTab(next);
   }, [tab, settingsDirty, settingsTargetKey]);
 
   if (scopedAccountsFocusToken !== seenAccountsFocusToken && !(scopedAccountsFocusToken && !authSurface)) {
@@ -280,16 +271,13 @@ export default function ProviderDetails({
     }
   }
 
-  // Same render-time adjustment for a `#providers?provider=<name>` deep link. Leaving Settings
-  // is what needs the unsaved-changes guard, so opening it needs none.
-  const scopedSettingsFocusToken = settingsFocusProvider === item.name ? settingsFocusToken : 0;
-  if (scopedSettingsFocusToken !== seenSettingsFocusToken) {
-    setSeenSettingsFocusToken(scopedSettingsFocusToken);
-    if (scopedSettingsFocusToken) {
-      setTab("settings");
-      setAccountModeFocusToken(settingsFocusField === "account-mode" ? scopedSettingsFocusToken : 0);
-    }
+  const linkFocusToken = linkFocus?.provider === item.name ? linkFocus.token : 0;
+  if (linkFocusToken !== seenLinkFocusToken) {
+    setSeenLinkFocusToken(linkFocusToken);
+    if (linkFocus && linkFocusToken) switchTab(linkFocus.tab);
+    setAccountModeFocusToken(linkFocus?.field === "account-mode" ? linkFocusToken : 0);
   }
+  useEffect(() => { recordProviderTab(item.name, tab, authSurface !== null); }, [authSurface, item.name, tab]);
   const clearAccountModeFocus = useCallback(() => setAccountModeFocusToken(0), []);
   const clearAddAccountFocus = useCallback(() => setAddAccountFocusToken(0), []);
 
@@ -519,7 +507,7 @@ export default function ProviderDetails({
       {pendingLeave && (
         <UnsavedLeaveDialog
           saving={leaveSaving}
-          onCancel={() => { if (!leaveSaving) setPendingLeave(null); }}
+          onCancel={() => { if (!leaveSaving) { setPendingLeave(null); recordProviderTab(item.name, tab, authSurface !== null); } }}
           onDiscard={() => {
             if (leaveSaving) return;
             const pending = pendingLeave;

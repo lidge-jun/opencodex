@@ -107,7 +107,7 @@ Logs 可組合被攔截請求、供應商、完整模型名稱、狀態、時間
 
 ### 連結到某個部分
 
-佈局只有一種，無需切換。Dashboard 的各個部分都有自己的地址：`#dashboard` 開啟 Overview，`#dashboard/providers` 與 `#dashboard/models` 開啟另外兩個。重新整理、收藏和後退都會保留目前所在的部分。**Logs** 同理，使用 `#logs` 與 `#logs/debug`。舊的 `#providers/workspace` 書籤現在會跳轉到 `#providers`。
+佈局只有一種，無需切換。Dashboard 的各個部分都有自己的地址：`#dashboard` 開啟 Overview，`#dashboard/providers` 與 `#dashboard/models` 開啟另外兩個。重新整理、收藏和後退都會保留目前所在的部分。**Providers** 的地址包含目前檢視的供應商和分頁，例如 `#providers?provider=anthropic&tab=accounts`。分頁有 `overview`, `models`, `usage`, `accounts`, `settings`。**Logs** 同理，使用 `#logs` 與 `#logs/debug`。舊的 `#providers/workspace` 書籤現在會跳轉到 `#providers`。
 
 **Logs** 和 **Usage** 中的費用是根據已報告 token 計算的 API 標價折算值，不是帳單，也不能證明
 實際發生了扣費；實際可能計入訂閱用量或消耗服務商額度。
@@ -201,6 +201,7 @@ Dashboard 的 **Sub-agent delegation** 選擇器會儲存 `injectionModel`，以
 
 ## 帳號與額度 · 多帳號認證
 
+- 「其他供應商額度」會為登入多個帳號的供應商（例如 Claude）分別列出每個帳號的額度、重設時間和狀態。帳號以別名顯示，沒有別名時顯示遮罩後的電子郵件，電子郵件也沒有時顯示簡短的帳號 ID。點選「開啟帳號管理」會開啟該供應商的「帳號」分頁。
 - 在帳號的「顯示更多操作」中開啟「使用剩餘包含配額」，即可在達到切換門檻後繼續使用該帳號。付費額度設定維持不變。對於 Codex 桌面應用程式的內建登入位置，此設定也會略過主帳號的配額鎖定，切換登入帳號後仍然有效。
 - 在「進階設定」中開啟「保留已登入帳號的配額」後，新工作階段會優先使用其他帳號。備援請求和指定帳號的請求仍可使用該配額。預設會保留現有的工作階段綁定。
 - 另外確認「解除現有綁定」後，系統會在下次請求前解除相關工作階段綁定和相符的釘選。預覽可能變動，實際以送出時的桌面帳號、連結帳號和釘選為準。關閉設定不會復原這些綁定或釘選。

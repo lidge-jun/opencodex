@@ -18,6 +18,13 @@ export function replaceHash(hash: string, win: Window = window): void {
   win.history.replaceState(win.history.state, "", nextUrl);
 }
 
+/** Add a history entry without a "hashchange", for a page that already shows what the hash names. */
+export function pushHash(hash: string, win: Window = window): void {
+  const raw = normalizeHashPath(hash);
+  if (normalizeHashPath(win.location.hash) === raw) return;
+  win.history.pushState(null, "", win.location.pathname + win.location.search + "#" + raw);
+}
+
 export function navigateHash(hash: string, win: Window = window): void {
   const raw = normalizeHashPath(hash);
   const current = normalizeHashPath(win.location.hash);

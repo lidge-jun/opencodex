@@ -569,6 +569,19 @@ describe("circuit and sign-in state in the projection", () => {
     } finally { clearAnthropicAccountPoolState(); home.remove(); }
   });
 
+  test("an OAuth account without an alias carries its masked email and never the full address", async () => {
+    const home = createTempHome("ocx-unified-label-");
+    try {
+      await saveCredential("anthropic", { access: "a", refresh: "a", expires: Date.now() + 3_600_000, accountId: "a", email: "person@example.test" } as never);
+      const config = baseConfig({ anthropic: { adapter: "anthropic", authMode: "oauth", baseUrl: "https://api.anthropic.com" } });
+      const snapshot = await projectUnifiedQuotas(config);
+      const [account] = snapshot.providers[0]!.accounts;
+      expect(account!.label).toBe(oauthAccountLogLabel(account!.accountId, "anthropic"));
+      expect(account!.maskedLabel).toBe("p***n@example.test");
+      expect(JSON.stringify(snapshot)).not.toContain("person@example.test");
+    } finally { home.remove(); }
+  });
+
   test("an expired Kiro login whose refresh was refused needs a new sign-in, as in the account diagnostics", async () => {
     const home = createTempHome("ocx-unified-kiro-");
     try {
