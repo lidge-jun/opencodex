@@ -260,7 +260,8 @@ async function assertReapsADescendantWithClosedStdioBeforeReleasingAStatus() {
   for (const status of ["completed", "failed", "cancelled", "timed_out"] as const) {
     try {
       const { run, workspace, stub } = fixture(`
-        const { renameSync } = require("node:fs");
+        const { renameSync, appendFileSync } = require("node:fs");
+        appendFileSync("launches", "1");
         const child = Bun.spawn([process.execPath, "-e", "setTimeout(() => {}, 10000)"],
           { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
         await Bun.write("child.pid.tmp", String(child.pid));
@@ -277,6 +278,7 @@ async function assertReapsADescendantWithClosedStdioBeforeReleasingAStatus() {
       }
       const result = await pending;
       expect(result.status).toBe(status);
+      expect(readFileSync(join(workspace, "launches"), "utf8")).toBe("1");
       const pid = Number(readFileSync(pidFile, "utf8"));
       expect(pid).toBeGreaterThan(0);
       expect(isRunningProcess(pid)).toBe(false);

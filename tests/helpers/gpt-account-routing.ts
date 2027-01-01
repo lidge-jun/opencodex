@@ -318,7 +318,7 @@ async function assertFallsBackToCompleteDiskQuotaWhenProxyAccountCoverage() {
 async function assertDoesNotInferProviderExhaustionFromIncompleteOAuthQuotaCoverage() {
   try {
     const config = makeConfig("C:\\workspace");
-    config.providers.anthropic = { ...config.providers.openai, models: ["claude-test"] };
+    config.providers.anthropic = { ...config.providers.openai, adapter: "anthropic", authMode: "oauth", models: ["claude-test"] };
     const now = Date.now();
     const snapshot = await loadExternalGptQuotaSnapshot(
       config,

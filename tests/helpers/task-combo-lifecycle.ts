@@ -89,6 +89,7 @@ async function assertBlocksOverlappingWorkspacesDuringPendingCleanupCleanup() {
         }
         if (cleanup === "unexpected exit") pending = pool.closeSession(id);
         expect((await run(ws, false, undefined, createAgyDelegationSessionPool())).diagnostics.code).toBe("workspace_busy");
+        // Eviction reserves retention after the sibling prompt has already run.
         if (cleanup !== "eviction") expect((await run(sibling)).status).toBe("completed");
         expect(children).toHaveLength(2);
       } finally {
