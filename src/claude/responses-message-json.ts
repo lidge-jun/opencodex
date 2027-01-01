@@ -10,10 +10,9 @@ interface MessageContext {
   model: string;
   translatorBudget?: TranslatorBudget;
   nativeReasoningTagFor?: (blob: string) => string | undefined;
-  refusalMask?: RefusalMask;
   content: Rec[];
   sawToolUse: boolean;
-  sawRefusal: boolean;
+  refusals: Rec[];
   webSearchRequests: number;
 }
 
@@ -51,8 +50,13 @@ function appendItem(ctx: MessageContext, item: Rec) {
         if (part.type === "output_text" && typeof part.text === "string" && part.text.length > 0) {
           ctx.content.push({ type: "text", text: part.text });
         } else if (part.type === "refusal" && typeof part.refusal === "string" && part.refusal.length > 0) {
-          ctx.sawRefusal = true;
-          ctx.content.push({ type: "text", text: ctx.refusalMask?.apply?.(part.refusal) ?? part.refusal });
+          const last = ctx.refusals.at(-1);
+          if (last && last === ctx.content.at(-1)) last.text += part.refusal;
+          else {
+            const block: Rec = { type: "text", text: part.refusal };
+            ctx.content.push(block);
+            ctx.refusals.push(block);
+          }
         }
       }
       break;
@@ -92,14 +96,16 @@ export function translateResponsesJson(
 ): Rec {
   const body = isRec(json) ? json : {};
   const output = Array.isArray(body.output) ? body.output : [];
-  const ctx: MessageContext = { model, translatorBudget, nativeReasoningTagFor, refusalMask, content: [], sawToolUse: false, sawRefusal: false, webSearchRequests: 0 };
+  const ctx: MessageContext = { model, translatorBudget, nativeReasoningTagFor, content: [], sawToolUse: false, refusals: [], webSearchRequests: 0 };
   for (const [index, item] of output.entries()) {
     if (index > 0 && isAnthropicProgressMirror(item, anthropicProgressEnvelope(output[index - 1], translatorBudget))) continue;
     if (isRec(item)) appendItem(ctx, item);
   }
+  // Mask the joined text, because a credential can be split across adjacent refusal parts.
+  for (const block of ctx.refusals) block.text = refusalMask?.apply?.(block.text as string) ?? block.text;
   const rawStopReason = outcome(body, ctx.sawToolUse);
   if (typeof rawStopReason !== "string") return rawStopReason;
-  const stopReason = ctx.sawRefusal && rawStopReason === "end_turn" ? "refusal" : rawStopReason;
+  const stopReason = ctx.refusals.length > 0 && rawStopReason === "end_turn" ? "refusal" : rawStopReason;
   return {
     id: "msg_" + uuid(),
     type: "message",

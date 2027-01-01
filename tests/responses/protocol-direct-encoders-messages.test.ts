@@ -578,13 +578,16 @@ describe("Responses refusal -> Anthropic Messages", () => {
     expect(translatorBudget.snapshot().currentBytes).toBeLessThan(3000);
   });
 
-  test("buffered: refusal parts keep their order and set the stop reason", () => {
+  test("buffered: adjacent refusal parts are one block in their place and set the stop reason", () => {
     const item = message({ type: "output_text", text: "Hi. " }, refusal("I can't "), refusal("help."));
-    const content = ["Hi. ", "I can't ", "help."].map(text => ({ type: "text", text }));
+    const content = ["Hi. ", "I can't help."].map(text => ({ type: "text", text }));
     expect(responsesJsonToAnthropicMessage({ status: "completed", output: [item] }, MODEL))
       .toMatchObject({ content, stop_reason: "refusal" });
     expect(responsesJsonToAnthropicMessage({ status: "completed", output: [item, call] }, MODEL))
       .toMatchObject({ content: [...content, { type: "tool_use", id: "call_1" }], stop_reason: "tool_use" });
+    const apart = [message(refusal("A"), { type: "output_text", text: "B" }, refusal("C")), message(refusal("D"))];
+    expect(responsesJsonToAnthropicMessage({ status: "completed", output: apart }, MODEL))
+      .toMatchObject({ content: ["A", "B", "CD"].map(text => ({ type: "text", text })), stop_reason: "refusal" });
   });
 
   describe("route", () => {
@@ -592,12 +595,14 @@ describe("Responses refusal -> Anthropic Messages", () => {
     const visible = { type: "output_text", text: `Hi ${key}. ` };
     const incomplete = { status: "incomplete", incomplete_details: { reason: "max_output_tokens" } };
     const json = (fields: Rec) => JSON.stringify({ id: "resp_1", object: "response", output: [message(visible, refusal(`No access for ${key}.`))], ...fields });
+    const splitJson = { output: [message(visible, ...["No access for demo-m", "ask-80", "452719."].map(refusal))], status: "completed" };
     const pieces = ["No access for demo-m", "ask-804", "52719."].map(delta => at("response.refusal.delta", 0, { delta }));
     const cutShort = (end: string) => completed(message(refusal(`No access for ${end}`)));
     const sse = (terminal: Rec) => [...pieces, terminal].map(event => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join("");
 
     test.each([
       ["a JSON reply", "application/json", json({ status: "completed" }), "refusal"],
+      ["a JSON reply with the key split across parts", "application/json", json(splitJson), "refusal"],
       ["an incomplete JSON reply", "application/json", json(incomplete), "max_tokens"],
       ["JSON with another content type", "text/plain", json({ status: "completed" }), "refusal"],
       ["a key split across deltas", "text/event-stream", sse(completed()), "refusal"],
