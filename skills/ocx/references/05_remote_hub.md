@@ -341,19 +341,26 @@ A Child sync already running can continue after the Home times out its local SSH
 ### Checking Children from the Home (`ocx link check`)
 
 `ocx link check --link-id <id>` (repeatable) or `ocx link check --all` runs one observe job on the
-Home: one SSH call per Home-initiated Child, up to 60 s, three at a time. It runs the Child's gated
-`ocx update --plan`, which only computes, so it changes no install. A POSIX Child older than 2.97.0
-answers with a refusal and costs one more read-only call for its version (item `owner-action`,
-reason `legacy-ocx`); a Windows Child that old reports the version it sent over the link instead.
-Client-initiated links and `ocx-child` Children are reported without SSH. The command polls the job
-every 2 s and prints the final `ocx.link.child-job/1` document
+Home (up to three Children at a time). The 60-second limit covers the plan call. The CLI budgets
+120 seconds per group of up to three checks plus a 30-second margin. Queue time can extend the wait
+up to the three-hour job limit. On a Home-initiated link to a full install, the Home runs
+`ocx update --plan` over SSH without changing the install. A POSIX Child older than 2.97.0
+needs one more read-only call for its version (item `owner-action`, reason `legacy-ocx`).
+A Windows Child that old reports the version it sent over the link instead.
+
+For a Home-initiated `ocx-child` on macOS or Linux, the Home reads status over SSH with a 30-second timeout. It records a
+version only if that link's running relay matches the installed release build. A source build or an
+inconclusive check leaves it unknown. Windows `ocx-child` and client-initiated links get no SSH check.
+The command polls the job every 2 s and prints the final `ocx.link.child-job/1` document
 ([02_json_shapes.md](02_json_shapes.md#remote-link-child-block-and-job-document)); `--no-wait` prints the
 queued job. One operation runs per link on a running Home: a single-link request for a link another job
 holds answers 409, and in a multi-link job that link's item ends `busy` (`link-operation-in-progress`).
 
-`ocx link status` asks the Home for each row's `child` block: installed and running versions, the
-update route from the last check, whether the Child last pulled the Home's current catalog, and whether
-a relayed model request is running. An older Home omits the block.
+`ocx link status` asks the Home for each row's `child` block. It includes version, update,
+catalog and activity information. An older Home omits the block. A full installation needs a check
+to show an update route. A link recorded as ephemeral shows `ocx-child` and `replant` immediately.
+Its `installedVersion` stays null and `versionSkew` stays unknown. Use the Child's
+`ocx-child status --json` for the build version.
 
 ### Operating Children from the Home (`ocx link sync|restart-codex|update`)
 
@@ -366,7 +373,7 @@ Three more verbs run on Home-initiated Children over the same pinned SSH trust a
   Codex reloads the catalog (the about-258k context symptom); `--scope codex` also quits and relaunches the
   desktop app. `ocx link sync --link-id <id> --restart-app-server-only` does the sync and the restart together;
   `--restart-codex` there needs `--yes`. A restart names exactly one link; `--all` is refused.
-- `ocx link update --link-id <id> --yes` (or `--all --yes`) updates the Child's OpenCodex to the Home's
+- `ocx link update --link-id <id> --yes` (or `--all --yes`) updates a full install to the Home's
   version through the Child's own updater, one Child at a time, then resyncs. It needs a Child at
   2.97.0 or later; older Children report `owner-action` `legacy-ocx` and receive no update command.
   A macOS Child owned by OpenCodex Desktop has route `desktop-request` only when its own read-only
@@ -376,8 +383,8 @@ Three more verbs run on Home-initiated Children over the same pinned SSH trust a
   `desktop` (`outcome`, `artifactSha256`, `runtimeVersion`). Otherwise it stays `owner-action` with
   the reason (for example `desktop-app-owned`, `desktop-elevation-required`, `desktop-runtime-stale`).
 
-`--yes` confirms that running work on the Child ends: a restart ends the Codex turns there, and an update
-restarts the Child's OpenCodex and ends the turns relayed for it. Never pass `--yes` or run
+`--yes` confirms that running work may end. A Codex restart ends turns on that Child. Updating
+a full installation restarts OpenCodex and ends the turns relayed for it. Never pass `--yes` or run
 `ocx link update --all` on your own initiative; ask the operator first, because an update cannot be
 taken back from the Home. A restart is withheld while the Home is relaying a model request for that
 Child (`restart-skipped:link-active`, exit 6); try again when the Child is idle. A Child older than 2.69
@@ -390,9 +397,18 @@ held: `ocx link status` shows `child.holds` with each hold's reasons, and restar
 that check and ends the running work; `ocx link activity clear --link-id <id>` forgets one link's holds. Both are
 the operator's decision: never pass them on your own initiative, and nothing applies them automatically.
 
-Windows Children take `sync` only: restarts are `unsupported` (`windows-restart`) and orchestrated updates
-`unsupported` (`windows-apply`). `ocx-child` Children report restart and update `unsupported`. The CLI
-verbs need a Home bound to loopback; on any other Home they exit 1, these operations are not available
+Full Windows installations support `sync` but refuse Codex restarts (`windows-restart`) and
+orchestrated updates (`windows-apply`). Lightweight `ocx-child` installations support sync.
+Local sync ignores the Codex restart flags. A local relay restart leaves Codex running.
+The Home reports a Codex restart as `unsupported`.
+
+On a connected, Home-initiated link to `ocx-child` on macOS or Linux, the same update command
+can replace the managed binary in place (`replant`) at the operator's request. The Home needs a
+verified build for the Child's platform. A busy link normally blocks the update. The Child restarts
+the relay and verifies the running build. On Windows the Home sends no replacement and reports
+`owner-action` (`ocx-child`). Automatic update jobs report `unsupported` and never replant a Child.
+
+The CLI verbs need a Home bound to loopback; on any other Home they exit 1, these operations are not available
 there, and the dashboard has no controls for them. While a job holds a link, `ocx link revoke` on it is refused with 409 `link_operation_in_progress` (it does not wait); while a revoke runs, a job for that link is refused the same way, or its item ends `busy`.
 
 ### Automatic catalog fan-out and the Child policy (`ocx link policy`)

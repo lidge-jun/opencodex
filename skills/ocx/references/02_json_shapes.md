@@ -452,7 +452,12 @@ HTTP 409 exits 5 with stderr and no fabricated empty success.
 On a Home, each `ocx link status` row can carry `child`:
 `{homeVersion, runningVersion, installedVersion, installKind, versionSkew, update:{route, reason, observedAt},
 catalog:{state, pulledAt, homeChangedAt}, codex, activity:{idle, inFlight, lastDataEndAt}, activeJob, lastOperation}`.
-`installedVersion`, `installKind` and `update` come from the last `ocx link check` and are null until one ran;
+For a full installation, `installedVersion`, `installKind` and the fields `update.route`,
+`update.reason` and `update.observedAt` are null until the first observation.
+For a link recorded as ephemeral, `installKind: "ocx-child"`, `update.route: "replant"`
+and `update.reason: "ocx-child"` are available immediately. In this block `installedVersion`
+stays null even if the Home separately verified the relay build. The reported
+`runningVersion` identifies the protocol. Check `buildVersion` in `ocx-child status --json` on the Child.
 `update.mode: "manual"` is present only on a Windows Child while the policy says `auto-when-idle`: it is never updated automatically;
 `runningVersion` is the version the Child sent over the link. `versionSkew` is `same`, `behind`, `ahead` or
 `unknown` (always `unknown` for an `ocx-child`). `catalog.state` is `current` when the Child's last pulled or
