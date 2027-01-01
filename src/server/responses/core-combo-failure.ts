@@ -50,7 +50,7 @@ import {
 import { normalizeUpstreamErrorText } from "./core-errors";
 import { resolveClientRetryAfter } from "../../lib/retry-after";
 import { formatErrorResponse } from "../../bridge";
-import { upstreamCodeForComboFailure } from "../../bridge/errors";
+import { preserveProxyContinuationMissMessage, upstreamCodeForComboFailure } from "../../bridge/errors";
 import { OLLAMA_LATE_ATTRIBUTION_LIMIT_MESSAGE } from "../../adapters/ollama-native";
 import { carryReplayRefusal, carryReplayRefusalToClient, hasClientReplayVeto, hasExplicitClientReplayVeto, hasNoRetryDirective, isAutomaticReplayBlocked, isReplayRefusalCode, isReplayRefusalResponse, markResponseNonReplayable, observedReplayRefusalCode, projectReplayRefusal, replayRefusalBodyVerdict, requireClientReplayVeto, UPSTREAM_RESET_REPLAY_REFUSED_CODE } from "../../lib/upstream-retry";
 import { MODEL_NOT_ALLOWED_FOR_KEY } from "../admission-model-scope";
@@ -612,7 +612,8 @@ export async function consumeComboFailure(
     : formatErrorResponse(
     response.status,
     cyberFailure ? (upstreamType ?? CYBER_POLICY_ERROR_CODE) : "upstream_error",
-    message,
+    // Keep proxy-authored 400 previous_response_not_found un-wrapped so Codex WS resends full history.
+    preserveProxyContinuationMissMessage({ rawUpstream: Boolean(rawUpstream), proxyAuthored: isProxyError(response), status: response.status, cyberFailure, replayRefusal, code: normalizedUpstreamCode, upstreamType, upstreamMessage, fallbackMessage: message }),
     {
       ...(normalizedUpstreamCode !== undefined ? { code: normalizedUpstreamCode } : {}),
       ...(clientRetryAfter !== undefined ? { retryAfter: clientRetryAfter } : {}),
