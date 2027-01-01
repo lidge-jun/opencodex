@@ -17300,6 +17300,15 @@
 2	restart reads the last complete v1 quota snapshot on exit %s rename
 1	sustained updates persist the latest quota at each one-second deadline
 2	the topology read owed after an empty WHAM survives a restart and a later %s header
+# Codex quota snapshot writes on Windows
+1	a full clear during a save does not bring the old figures back
+1	a save waits for the one before it and the file ends with the newest figures
+1	a save whose rename Windows refused still lands before the newer one
+1	an icacls that hangs for 5 s is not waited for on the event loop, and saving goes on
+1	an icacls that outlives its whole time limit costs that save only
+1	clearing one account during a save drops that save and the next one leaves the account out
+2	permission work on the folder and its other files stays apart (%s)
+1	uninstall still knows the file
 # Codex quota window auto refresh
 1	a clock set back after a start still lets new readings start an idle window
 1	a completed warmup with an uncommitted receipt cannot replay at the old deadline

@@ -491,7 +491,7 @@
   "src/server/images.ts::handleImages": {"lines":293,"branches":121},
   "src/server/images.ts::handleXaiImageRelay": {"lines":154,"branches":61},
   "src/server/images.ts::tryCcaImageGeneration": {"lines":199,"branches":70},
-  "src/server/index.ts::startServerWithSpendLedgerOwner": {"lines":441,"branches":67},
+  "src/server/index.ts::startServerWithSpendLedgerOwner": {"lines":439,"branches":67},
   "src/server/index/link-listener.ts::createLinkListenerLifecycle": {"lines":279,"branches":8},
   "src/server/index/link-relay-sessions.ts::createLinkRelaySessions": {"lines":220,"branches":1},
   "src/server/index/link-relay-sessions.ts::createLinkRelaySessions/dispatch": {"lines":184,"branches":86},

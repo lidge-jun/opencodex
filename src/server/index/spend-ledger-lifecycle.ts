@@ -1,4 +1,6 @@
 import { join } from "node:path";
+import { drainQuotaPersistence } from "../../codex/quota-persistence";
+import { flushConfigDirHardeningAndReaps } from "../../config/paths";
 import { forgetRunningConfig } from "../../config/newer-version";
 import type { OcxSpendConfig } from "../../types/config";
 import {
@@ -35,6 +37,7 @@ export interface SpendLedgerServerLifecycle {
   configure(spend: OcxSpendConfig | undefined, poolAliases?: unknown, providerIds?: readonly string[]): void;
   track<T extends { stop(closeActiveConnections?: boolean): void | Promise<void> }>(server: T): T;
   release(): void;
+  finishStop(listenersStopped: boolean): Promise<void>;
   releaseAfterFailedStart(): Promise<void>;
 }
 
@@ -108,6 +111,15 @@ export function acquireSpendLedgerServerLifecycle(configDir: string): SpendLedge
       return server;
     },
     release,
+    async finishStop(listenersStopped) {
+      // The startup home can differ from the current home. A failed listener stop still owns its lease.
+      try {
+        await drainQuotaPersistence(configDir);
+        if (listenersStopped) release();
+      } finally {
+        await flushConfigDirHardeningAndReaps(configDir);
+      }
+    },
     releaseAfterFailedStart(): Promise<void> {
       restoreRunningConfig();
       // Every listener that came up is stopped, newest first, and the lease is held until those
