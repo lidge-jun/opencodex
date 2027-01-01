@@ -1451,6 +1451,17 @@ Choose `day`, `week` (Monday start), `month` or `total` (no reset). Periods use 
 Collection starts on the first admission with a rule enabled. Earlier logs are not imported.
 Omitting the setting or using an empty list pauses collection and keeps the recorded totals.
 
+By default, existing streams stay open. To close matching Live and Realtime sidebands
+when the limit is reached or usage becomes unavailable, set `stopLiveStreams` on a rule:
+
+```json
+{ "provider": "openai", "period": "month", "limitUsd": 50, "stopLiveStreams": true }
+```
+
+The proxy checks at attachment, after usage settles and every 30 seconds. It closes
+affected WebSockets with code `4403`. HTTP and SSE streams continue. Usage reported
+only at session end cannot trigger an early cutoff for that same session.
+
 These are soft limits based on local price estimates. Concurrent requests can overshoot because
 the proxy records finalized usage without reserving funds. An exhausted limit returns HTTP 403
 with `key_budget_exceeded`. Missing prices or unknown spend can block that provider for the period

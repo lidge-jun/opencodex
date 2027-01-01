@@ -17,7 +17,7 @@ import { sameBudgetProvider } from "../api-key-budgets/policy";
  * cover loopback and environment-token sockets, independently of key revocation.
  */
 
-/** While any key-admitted sideband is open, each one's admission is re-checked this often. */
+/** Recheck key admission and provider limits while a tracked sideband is open. */
 export const LIVE_SIDEBAND_ADMISSION_SWEEP_MS = 30_000;
 /** Close code for a sideband whose key no longer admits it; the same code a revoked link socket gets. */
 const LIVE_SIDEBAND_REVOKED_CLOSE = { code: 4401, reason: "api key revoked" } as const;
@@ -56,11 +56,10 @@ export function createLiveSidebandAdmissionWatch(config: Pick<OcxConfig, "apiKey
 
   const track = (ws: ServerWebSocket<WsData>): void => {
     const provider = ws.data.liveProvider;
-    const monitored = provider && config.providerSpendLimits?.some(rule =>
-      rule.stopLiveStreams && sameBudgetProvider(rule.provider, provider));
-    if (!monitored && ws.data.admission?.kind !== "configured") return;
+    // Settings can enable a provider limit after the socket has attached.
+    if (!provider && ws.data.admission?.kind !== "configured") return;
     sockets.add(ws);
-    if (monitored) {
+    if (provider) {
       unsubscribe ??= watchProviderSpend(checkSpend);
       checkSpend();
       if (!sockets.size) return;

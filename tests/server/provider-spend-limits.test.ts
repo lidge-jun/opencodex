@@ -15,6 +15,7 @@ import type { PersistedUsageEntry } from "../../src/usage/log";
 import { computeEntryCost } from "../../src/usage/summary";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { fakeChatGptJwt } from "../helpers/fake-chatgpt-jwt";
+import { openSidebandClient, redirectSidebandWebSocket, sidebandRelayUpstream } from "../helpers/sideband-relay-probe";
 import { SEARCH_RESPONSE_MAX_BYTES } from "../../src/server/search";
 import { runDevinProviderMergeStartupMigration } from "../../src/providers/devin-provider-merge-migration";
 import { rewriteProviderReferences } from "../../src/providers/provider-id-rewrite";
@@ -43,9 +44,53 @@ function row(requestId: string): PersistedUsageEntry {
 const limits = [{ provider: "openai", period: "month" as const, limitUsd: 10 }];
 const db = () => join(home, "provider-spend.sqlite");
 
-for (const mode of ["exhausted", "unpriced", "disabled", "below"] as const) {
+test("a Live sideband exchanges frames until another request exhausts its provider", async () => {
+  const rules = [{ ...limits[0], limitUsd: 0.000001, stopLiveStreams: true }];
+  saveConfig({ port: 0, hostname: "127.0.0.1", defaultProvider: "openai", openaiProviderTierVersion: 2,
+    providers: { openai: { adapter: "openai-responses", baseUrl: "https://chatgpt.com/backend-api/codex",
+      authMode: "forward", codexAccountMode: "direct" } }, providerSpendLimits: rules });
+  const { server: peer } = sidebandRelayUpstream(1024);
+  const { OriginalWebSocket, restore } = redirectSidebandWebSocket(peer.port);
+  let server: ReturnType<typeof startServer> | undefined;
+  let client: WebSocket | undefined;
+  try {
+    server = startServer(0);
+    const ws = client = openSidebandClient(OriginalWebSocket, server.url, "/v1/live/rtc_sideband",
+      fakeChatGptJwt({ chatgpt_account_id: "acct-123" }));
+    const received: string[] = [];
+    const closed = await new Promise<CloseEvent>((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error("sideband did not close")), 4000);
+      ws.onopen = () => ws.send("probe");
+      ws.onmessage = event => {
+        received.push(String(event.data));
+        recordProviderSpend(row("parallel"));
+      };
+      ws.onclose = event => { clearTimeout(timeout); resolve(event); };
+      ws.onerror = () => { clearTimeout(timeout); reject(new Error("sideband failed")); };
+    });
+    expect(received).toEqual(["echo:probe"]);
+    expect(closed.code).toBe(4403);
+    expect(closed.reason).toBe("provider budget exhausted");
+  } finally {
+    client?.close();
+    restore();
+    try { await server?.stop(true); } finally { await peer.stop(true); }
+  }
+});
+
+test("an upgrade without usage is not a settlement, but an unresolved send still blocks", () => {
+  providerSpendExclusions(limits);
+  const ctx = { provider: "openai", model: "gpt-live" };
+  addFinalRequestLog("upgrade", Date.now(), ctx, 101);
+  expect(providerSpendExclusions(limits)).toEqual([]);
+  addFinalRequestLog("sent", Date.now(), { ...ctx, standaloneSent: true }, 101);
+  expect(providerSpendExclusions(limits)?.[0]?.unavailable).toBeTrue();
+});
+
+for (const mode of ["exhausted", "unpriced", "disabled", "below", "enabled-later"] as const) {
   test(`quiet sidebands after provider settlement: ${mode}`, async () => {
-    const rules = [{ ...limits[0], limitUsd: mode === "below" ? 10 : 0.000001, stopLiveStreams: mode !== "disabled" }];
+    const rules = [{ ...limits[0], limitUsd: mode === "below" ? 10 : 0.000001,
+      stopLiveStreams: mode !== "disabled" && mode !== "enabled-later" }];
     providerSpendExclusions(rules);
     const watch = createLiveSidebandAdmissionWatch({ providerSpendLimits: rules });
     const closed: unknown[] = [];
@@ -58,6 +103,7 @@ for (const mode of ["exhausted", "unpriced", "disabled", "below"] as const) {
     try {
       clients.forEach(watch.track);
       watch.untrack(clients[4]);
+      if (mode === "enabled-later") rules[0].stopLiveStreams = true;
       expect(closed).toEqual([]);
       const charge = row("parallel");
       recordProviderSpend(mode === "unpriced" ? { ...charge, model: "unknown-price" } : charge);

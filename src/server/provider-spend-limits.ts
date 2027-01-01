@@ -78,6 +78,9 @@ export function providerSpendExclusions(limits: Limits, now = Date.now()): Budge
 // One finalized row, attributed per attempt. Never let a ledger failure skip the usage log.
 export function recordProviderSpend(entry: PersistedUsageEntry, routedProvider?: string): void {
   if (!active) return;
+  // The WebSocket upgrade is logged before any session usage exists.
+  if (entry.status === 101 && !entry.usage && !entry.attempts?.length &&
+    !entry.droppedAttempts?.length && !entry.spend?.sends) return;
   try {
     if (active.home !== getConfigDir()) return;
     const row = routedProvider ? { ...entry, routedProvider } : entry;
