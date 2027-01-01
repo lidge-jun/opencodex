@@ -1089,7 +1089,9 @@ compatibility pair: `agent.v1.AgentService/RunSSE` for server output and
   form `--- a/name` and `+++ b/name`, with `/dev/null` for an added or deleted file. A date after such
   a name, as `diff -u` writes it, is ignored, and file mode changes in such a diff are left out.
   - A name in double quotes can contain the octal bytes that Git writes for non-ASCII characters. They
-    are read as the real name. Any other escape in a quoted name keeps the diff from being converted.
+    are read as the real name. The diff is not converted if such a name has any other escape or is not
+    valid UTF-8, or if any file name starts or ends with white space. Spaces at the end of a file line
+    count only when Git's tab follows them.
   - Cursor leaves the entire diff unchanged if a file name appears on the wrong side or the file
     lines disagree with `diff --git`, a rename, or a new or deleted file mode. Codex can then reject
     the patch before changing any files.
