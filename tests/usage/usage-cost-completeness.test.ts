@@ -3,10 +3,10 @@ import { usageResponse } from "../../src/server/management/usage-source-presenta
 import { normalizePersistedUsageRow } from "../../src/usage/log";
 import { createUsageSummaryAccumulator, restoreUsageSummaryAccumulator } from "../../src/usage/summary";
 
-for (const complete of [true, false]) {
-  test(`cost coverage includes every measured attempt (complete=${complete})`, async () => {
-    const attempts = ["gpt-5.5", complete ? "gpt-5.5" : "unknown-unpriced-model"].map((model, index) => ({
-      ordinal: index + 1, provider: "openai", model, adapter: "openai-responses",
+for (const scenario of ["priced", "unpriced", "damaged"]) {
+  test(`cost coverage with a ${scenario} second attempt`, async () => {
+    const attempts = ["gpt-5.5", scenario === "unpriced" ? "unknown-unpriced-model" : "gpt-5.5"].map((model, index) => ({
+      ordinal: index + 1, provider: "openai", model, adapter: scenario === "damaged" && index === 1 ? "" : "openai-responses",
       status: 200, durationMs: 20, sendCount: 1, recoveryKinds: [], usageStatus: "reported",
       usage: { inputTokens: 100, outputTokens: 20 }, totalTokens: 120,
     }));
@@ -17,6 +17,7 @@ for (const complete of [true, false]) {
       spend: { sends: 2, settled: 2, unresolved: 0 },
     };
     const entry = normalizePersistedUsageRow(row)!;
+    if (scenario === "damaged") expect(entry.attemptNormalizationDropped).toBeTrue();
     const all = createUsageSummaryAccumulator({ mode: "row-unique" });
     const filtered = createUsageSummaryAccumulator({ filter: { provider: "openai" } });
     const pricedOnly = createUsageSummaryAccumulator({ filter: { model: "gpt-5.5" } });
@@ -34,7 +35,7 @@ for (const complete of [true, false]) {
       const body = await usageResponse(report, false, false, null).json();
       expect(body.summary).toMatchObject({ requests: 1, pricedRequests: 1, estimatedCostUsd: knownCost });
       if (accumulator !== pricedOnly) expect(body.summary.settledSends).toBe(2);
-      expect(body.costEstimateComplete).toBe(complete || accumulator === pricedOnly);
+      expect(body.costEstimateComplete).toBe(scenario === "priced" || (scenario === "unpriced" && accumulator === pricedOnly));
     }
   });
 }

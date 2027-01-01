@@ -321,8 +321,12 @@ export async function handleLogsUsageRoutes(ctx: ManagementContext): Promise<Res
     triggerPriceCatalogRefresh();
     const source = parseUsageSource(url.searchParams);
     if (source.kind === "invalid") return jsonResponse({ error: "invalid usage source filter" }, 400);
-    const usageReply = (body: CachedUsageSummary, invalidRows: boolean | undefined) =>
-      usageResponse(body, invalidRows, source.kind === "legacy", usageAccept);
+    const usageReply = (body: CachedUsageSummary, invalidRows: boolean | undefined) => usageResponse(
+      body,
+      invalidRows,
+      source.kind === "legacy",
+      usageAccept,
+    );
     const unconfigured = source.kind === "filtered" && source.filter.device.kind === "unconfigured";
     const sessionGuard = unconfigured ? (await import("./link-route-state")).auth : null;
     if (sessionGuard) {
