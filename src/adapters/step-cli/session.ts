@@ -164,10 +164,15 @@ export class StepCliSession {
   #requestSeq = 0;
   #stderrTail = "";
   #idleTimer: ReturnType<typeof setTimeout> | undefined;
+  readonly #childExit = new AbortController();
   readonly #exitListeners = new Set<() => void>();
 
-  onExit(listener: () => void): () => void {
-    if (this.#cleanupComplete) {
+  onExit(listener: () => void, phase: "cleanup" | "child" = "cleanup"): () => void {
+    if (phase === "child" && !this.#childExit.signal.aborted) {
+      this.#childExit.signal.addEventListener("abort", listener, { once: true });
+      return () => this.#childExit.signal.removeEventListener("abort", listener);
+    }
+    if (phase === "child" || this.#cleanupComplete) {
       listener();
       return () => undefined;
     }
@@ -176,16 +181,12 @@ export class StepCliSession {
   }
 
   #announceExit(): void {
-    if (this.#exitListeners.size === 0) return;
-    const listeners = [...this.#exitListeners];
-    this.#exitListeners.clear();
-    for (const listener of listeners) {
-      try {
-        listener();
-      } catch {
+    for (const listener of this.#exitListeners) {
+      try { listener(); } catch {
         // An owner's bookkeeping must never keep a dead session from being reported.
       }
     }
+    this.#exitListeners.clear();
   }
 
   private constructor(options: StepSessionOptions, deps: StepSessionDeps, handlers: StepSessionHandlers) {
@@ -263,7 +264,11 @@ export class StepCliSession {
       cwd: this.#options.cwd,
     });
     this.#child = child;
-    child.once("exit", () => { this.#leaderExited = true; });
+    child.once("exit", () => {
+      this.#leaderExited = true;
+      this.#childExit.abort();
+      this.#failAll(new StepSessionError("StepCode exited before the turn settled."));
+    });
 
     // stderr must be drained continuously: an unread pipe fills and blocks the child mid-turn.
     child.stderr?.setEncoding("utf8");
@@ -333,12 +338,7 @@ export class StepCliSession {
         session: this,
       });
     }, this.#options.reverseRequestHoldMs);
-    this.#held.set(frame.id, {
-      method: frame.method ?? "unknown",
-      frame,
-      timer,
-      answered: false,
-    });
+    this.#held.set(frame.id, { method: frame.method ?? "unknown", frame, timer, answered: false });
     this.#handlers.onEvent({ type: "reverse_request", frame, session: this });
   }
 
@@ -501,9 +501,7 @@ export class StepCliSession {
   resolveHeldToolResult(frame: StepFrame, result: { content: readonly unknown[]; isError?: boolean }): boolean {
     const held = this.#held.get(frame.id);
     if (!held || held.answered || held.method !== "sdk_tool.invoke") return false;
-    held.answered = true;
-    this.#clearTimer(held.timer as never);
-    this.#held.delete(frame.id);
+    this.#releaseReverse(frame.id);
     this.#respondOk(frame.id, {
       content: result.content,
       ...(result.isError === true ? { isError: true } : {}),
@@ -578,6 +576,7 @@ export class StepCliSession {
   close(code = 0): Promise<void> {
     if (this.#closePromise) return this.#closePromise;
     this.#closed = true;
+    this.#childExit.abort();
     this.#stopIdleSweep();
     const child = this.#child;
     this.#failAll(new StepSessionError(`StepCode session closed (${code}).`));

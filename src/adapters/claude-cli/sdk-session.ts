@@ -23,8 +23,10 @@ const DEFAULT_KILL_GRACE_MS = 2_000;
 const DEFAULT_INITIALIZE_TIMEOUT_MS = 30_000;
 const DEFAULT_INTERRUPT_GRACE_MS = 1_500;
 
+import { resolveInitializeFailure } from "./initialize-failure";
 import { LiveClaudeProcess } from "./live-session-process";
 export { LiveClaudeProcess };
+import { undeliveredMessages } from "./developer-reminders";
 import { createSessionWorkspace } from "./session-workspace";
 import { refuseLossyClaudeReplay, replayOptions, sessionFingerprint } from "./session-replay";
 import { executeTurnOnProcess } from "./session-turn-execution";
@@ -77,7 +79,7 @@ export async function runPersistentClaudeTurn(input: PersistentClaudeTurnInput):
   const fingerprint = sessionFingerprint(input, binary);
   const nonDeveloperMessages = parsed.context.messages.filter(m => m.role !== "developer");
   const claimed = claimClaudeSession<LiveClaudeProcess>(owner, fingerprint, nonDeveloperMessages);
-
+  const deltaMessages = undeliveredMessages(parsed.context.messages, claimed);
   const wireToolNames = toolBridge?.acceptWireToolNames
     ? new Set(toolBridge.emittedNameMap.values())
     : undefined;
@@ -85,6 +87,7 @@ export async function runPersistentClaudeTurn(input: PersistentClaudeTurnInput):
   const { vendorNameByWire, historyCharLimit } = replayOptions(input);
 
   let sendOrdinal = 0;
+  let initializeRetryAvailable = true;
 
   const attemptTurn = async (
     mode:
@@ -93,7 +96,7 @@ export async function runPersistentClaudeTurn(input: PersistentClaudeTurnInput):
       | { kind: "fresh" },
     allowLiveFallback: boolean,
     allowResumeFallback: boolean,
-  ): Promise<{ retryResume?: true; retryFresh?: true }> => {
+  ): Promise<{ retryResume?: true; retryFresh?: true; retryInitialize?: true }> => {
     let workspace: ClaudeSessionWorkspace;
     if (mode.kind === "fresh") {
       // Claiming the session retained its original prefix and deadline for retries.
@@ -201,37 +204,21 @@ export async function runPersistentClaudeTurn(input: PersistentClaudeTurnInput):
           await liveProc.initialize(initializeTimeoutMs, incoming.abortSignal);
         } catch (err) {
           await liveProc.release().catch(() => { reapFailed = true; });
-          if (incoming.abortSignal?.aborted) {
-            emit({ type: "error", message: `${profile.label} turn was aborted.`, retryable: false });
-            return {};
-          }
-          const processError = liveProc.getProcessError();
-          if (processError) {
-            emit({
-              type: "error",
-              message: `${profile.label} CLI failed to start: ${redactSecrets(processError.message, profile.tokenEnv, "")}`,
-              status: 500,
-              errorType: "upstream_error",
-              code: "cli_spawn_failed",
-              retryable: false,
-            });
-            return {};
-          }
-          if (mode.kind === "resume" && allowResumeFallback) {
-            return { retryFresh: true };
-          }
-          emit({
-            type: "error",
-            message: redactSecrets(
-              `Claude CLI initialize failed: ${err instanceof Error ? err.message : String(err)}`,
-              profile.tokenEnv,
-              "",
-            ),
-            status: 502,
-            errorType: "upstream_error",
-            code: "protocol_error",
-            retryable: false,
+          const failure = resolveInitializeFailure({
+            error: err,
+            profile,
+            liveProc,
+            aborted: incoming.abortSignal?.aborted === true,
+            resuming: mode.kind === "resume",
+            mayStartFresh: allowResumeFallback,
+            mayRetry: initializeRetryAvailable && !reapFailed,
           });
+          if (failure.next === "retryInitialize") {
+            initializeRetryAvailable = false;
+            emit({ type: "heartbeat" });
+          }
+          if (failure.next) return { [failure.next]: true };
+          emit(failure.error);
           return {};
         }
       }
@@ -309,12 +296,17 @@ export async function runPersistentClaudeTurn(input: PersistentClaudeTurnInput):
     }
   };
 
+  const runFresh = async (): Promise<void> => {
+    const outcome = await attemptTurn({ kind: "fresh" }, false, false);
+    if (outcome.retryInitialize) await attemptTurn({ kind: "fresh" }, false, false);
+  };
+
   if (claimed?.reaping) {
     try {
       await claimed.reaping;
     } catch {
       if (claimed.reapingLive) scheduleWorkspaceRemovalOnClose(claimed.reapingLive, claimed.workspace);
-      await attemptTurn({ kind: "fresh" }, false, false);
+      await runFresh();
       return;
     }
   }
@@ -325,7 +317,7 @@ export async function runPersistentClaudeTurn(input: PersistentClaudeTurnInput):
         kind: "live",
         sessionId: claimed.sessionId,
         workspace: claimed.workspace,
-        deltaMessages: claimed.deltaMessages,
+        deltaMessages,
         live: claimed.live,
       },
       true,
@@ -337,13 +329,13 @@ export async function runPersistentClaudeTurn(input: PersistentClaudeTurnInput):
           kind: "resume",
           sessionId: claimed.sessionId,
           workspace: claimed.workspace,
-          deltaMessages: claimed.deltaMessages,
+          deltaMessages,
         },
         false,
         true,
       );
       if (resumeOutcome.retryFresh) {
-        await attemptTurn({ kind: "fresh" }, false, false);
+        await runFresh();
       }
     }
     return;
@@ -355,16 +347,16 @@ export async function runPersistentClaudeTurn(input: PersistentClaudeTurnInput):
         kind: "resume",
         sessionId: claimed.sessionId,
         workspace: claimed.workspace,
-        deltaMessages: claimed.deltaMessages,
+        deltaMessages,
       },
       false,
       true,
     );
     if (outcome.retryFresh) {
-      await attemptTurn({ kind: "fresh" }, false, false);
+      await runFresh();
     }
     return;
   }
 
-  await attemptTurn({ kind: "fresh" }, false, false);
+  await runFresh();
 }

@@ -21,6 +21,8 @@ export interface PersistentClaudeTurnInput {
   bridge: CodeBuddyToolBridge;
   toolBridge?: CodingAgentToolBridgeInput;
   stagedSystemPrompt: string;
+  /** The staged prompt without later developer messages, which a kept session receives as input. */
+  stableSystemPrompt: string;
   structuredOutput?: boolean;
   effort?: string;
   autoCompactWindow?: number;

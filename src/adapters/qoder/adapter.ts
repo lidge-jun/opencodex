@@ -9,7 +9,7 @@ import { QODER_PROFILES, resolveQoderProfile, type QoderProfile } from "./profil
 import { QoderScaffoldFilter, QODER_SCAFFOLD_ERROR_CODE, qoderScaffoldErrorMessage } from "./scaffold-guard";
 import { ToolEnvelopeEchoFilter } from "../../lib/tool-envelope-echo-filter";
 import { isTranslatorBudgetExceededError } from "../../lib/translator-budget";
-import { buildQoderConversationInput, qoderCnImageInputSupported } from "./image-input";
+import { buildQoderConversationInput, prepareQoderCnInput } from "./image-input";
 
 type QoderAdapterDeps = CodingAgentDeps;
 
@@ -226,12 +226,16 @@ export function suppressQoderErrorPreamble(
   };
 }
 
+function needsStdin(prompt: string): boolean {
+  return Buffer.byteLength(prompt) > 64 * 1024 || prompt.includes("\0");
+}
+
 export function buildQoderChildEnv(profile: QoderProfile, apiKey: string, systemPrompt?: string): Record<string, string> {
   // Each build reads its own brand prefix with no fallback: qodercn ignores QODER_EXPOSE_TOKEN_USAGE.
   const envPrefix = profile.region === "cn" ? "QODERCN_" : "QODER_";
   const promptEnv = `${envPrefix}APPEND_SYSTEM_PROMPT`;
   return { ...baseScopedEnv(), NO_COLOR: "1", [`${envPrefix}EXPOSE_TOKEN_USAGE`]: "true", [profile.tokenEnv]: apiKey,
-    ...(systemPrompt ? { [promptEnv]: systemPrompt } : {}) };
+    ...(systemPrompt && !needsStdin(systemPrompt) ? { [promptEnv]: systemPrompt } : {}) };
 }
 
 /** Disable Qoder's built-in tools; only a request-scoped MCP catalog can be exposed. */
@@ -254,7 +258,7 @@ export function buildQoderArgs(parsed: OcxParsedRequest, provider: OcxProviderCo
 }
 
 /** Wrap the turn's outbound channel with the scaffolding guard. */
-export function guardQoderScaffolding(emit: (event: AdapterEvent) => void): (event: AdapterEvent) => void {
+export function guardQoderScaffolding(emit: (event: AdapterEvent) => void, onRefuse?: () => void): (event: AdapterEvent) => void {
   const textFilter = new QoderScaffoldFilter();
   const thinkingFilter = new QoderScaffoldFilter();
   let replayFilter = new ToolEnvelopeEchoFilter();
@@ -279,6 +283,7 @@ export function guardQoderScaffolding(emit: (event: AdapterEvent) => void): (eve
       // contract violation the proxy cannot influence. Surface it instead.
       retryable: false,
     });
+    onRefuse?.();
   };
 
   const filterReplay = (filter: () => string): string | undefined => {
@@ -442,7 +447,9 @@ export function createQoderAdapter(provider: OcxProviderConfig, deps: QoderAdapt
       yield { type: "error", message: "Qoder adapter uses runTurn; the fetch/parseStream path is disabled." };
     },
     async runTurn(parsed, incoming, emit): Promise<void> {
-      if (resolveQoderProfile(provider.baseUrl)?.region === "cn" && !qoderCnImageInputSupported(parsed)) {
+      const prepared = resolveQoderProfile(provider.baseUrl)?.region === "cn"
+        ? await prepareQoderCnInput(parsed, incoming.abortSignal) : parsed;
+      if (!prepared) {
         emit({
           type: "error", status: 400, errorType: "invalid_request_error",
           code: "unsupported_input_modality", retryable: false,
@@ -453,6 +460,7 @@ export function createQoderAdapter(provider: OcxProviderConfig, deps: QoderAdapt
       let catalog: ReturnType<typeof buildCodingAgentToolCatalog>;
       try {
         catalog = buildCodingAgentToolCatalog(parsed, QODER_MCP_SERVER_NAME);
+        if (catalog.requireToolCall && !catalog.tools.length) throw new CodingAgentToolCatalogError("no matching tool");
         for (const wireName of catalog.emittedNameMap.values()) {
           const restored = catalog.emittedNameMap.get(wireName);
           if (restored !== undefined && restored !== wireName) {
@@ -471,7 +479,7 @@ export function createQoderAdapter(provider: OcxProviderConfig, deps: QoderAdapt
         });
         return;
       }
-      const toolBridge: CodingAgentToolBridgeInput | undefined = catalog.tools.length > 0 || catalog.requireToolCall
+      const toolBridge: CodingAgentToolBridgeInput | undefined = catalog.tools.length > 0
         ? {
             serverName: QODER_MCP_SERVER_NAME,
             serverModulePath: QODER_MCP_SERVER_PATH,
@@ -493,16 +501,24 @@ export function createQoderAdapter(provider: OcxProviderConfig, deps: QoderAdapt
       // Keep the classified failure reason in a per-turn closure instead of attaching it to the
       // error object: runCodingAgentTurn redacts and clones error events before emitting them.
       let classifiedFailureReason: QoderRecoverableNoticeReason | undefined;
+      const turnAbort = new AbortController();
+      const abortSignal = incoming.abortSignal ? AbortSignal.any([incoming.abortSignal, turnAbort.signal]) : turnAbort.signal;
       await runCodingAgentTurn({
           profiles: QODER_PROFILES,
-          conversationInput: buildQoderConversationInput,
+          conversationInput: (request, options) => {
+            const lines = buildQoderConversationInput(request, options);
+            if (!system || !needsStdin(system)) return lines;
+            const frame = lines.length ? JSON.parse(lines[0]!) : { type: "user", message: { role: "user", content: [] } };
+            frame.message.content.unshift({ type: "text", text: `System instructions:\n${system}` });
+            return [JSON.stringify(frame), ...lines.slice(1)];
+          },
           classifyFailure: failure => classifyQoderFailure(failure, reason => {
             classifiedFailureReason = reason;
           }),
           provider,
-          parsed,
-          incoming,
-          emit: guardQoderScaffolding(suppressQoderErrorPreamble(emit, () => classifiedFailureReason)),
+          parsed: prepared,
+          incoming: { ...incoming, abortSignal },
+          emit: guardQoderScaffolding(suppressQoderErrorPreamble(emit, () => classifiedFailureReason), () => turnAbort.abort()),
           buildArgs: (_profile, req, prov) => buildQoderArgs(req, prov),
           buildEnv: (profile, apiKey) => buildQoderChildEnv(profile as QoderProfile, apiKey, system),
           deps,

@@ -227,8 +227,8 @@ The shared `src/adapters/coding-agent/turn.ts` calls the synchronous `IncomingMe
   asserts image support or its absence, while an omitted field stays unknown (the #1796
   precedent). `src/adapters/devin/live-models.ts` collapses that tri-state across the
   rows each base model's collapsed UID gathers — the EFFORT_TOKENS suffixes, tier rows
-  like `-1m` included: unmeasured rows abstain, unanimous measured rows advertise
-  `["text"]` or `["text", "image"]`, and measured disagreement stays unadvertised.
+  like `-1m` included: unmeasured rows abstain, any positive `supportsImages: true` vote
+  advertises `["text", "image"]`, and unanimous `false` votes advertise `["text"]`.
   The degraded static roster includes `grok-4-7` with its catalog-measured ladder but
   omits `grok-4-6` until a Devin-specific ladder is measured; live discovery can still
   return 4.6 for an account that offers it.

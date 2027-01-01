@@ -1,7 +1,8 @@
 import type { AdapterEvent, OcxAssistantContentPart, OcxAssistantMessage, OcxMessage } from "../../types";
 import { modelRecordValue } from "../../reasoning-effort";
 import { modelIdWithoutBracketSuffix } from "../../lib/model-suffix";
-import { projectedHistoryCharLimit } from "../coding-agent/protocol";
+import { developerMessageText, projectedHistoryCharLimit } from "../coding-agent/protocol";
+import { laterDeveloperMessages } from "./developer-reminders";
 import { resolveCodingAgentBinary, resolveProfileByBaseUrl } from "../coding-agent/profile";
 import { CLAUDE_CLI_PROFILES } from "./profiles";
 import { getClaudeReplayHistories, keepClaudeFallbackHistory, matchesClaudeSession, type ClaudeSessionFingerprint, type ClaudeSessionHistory } from "./session-pool";
@@ -75,7 +76,7 @@ export function enrichFreshUserFrame(line: string, sessionId: string, uuid: stri
 }
 
 export function sessionFingerprint(input: PersistentClaudeTurnInput, binary: string): ClaudeSessionFingerprint {
-  const { parsed, bridge, stagedSystemPrompt } = input;
+  const { parsed, bridge, stableSystemPrompt } = input;
   return {
     modelId: parsed.modelId,
     effort: input.effort ?? "",
@@ -83,12 +84,11 @@ export function sessionFingerprint(input: PersistentClaudeTurnInput, binary: str
       thinkingEnabled: parsed.options.thinkingEnabled ?? null,
       hideThinkingSummary: parsed.options.hideThinkingSummary ?? null,
     }),
-    systemKey: sha256Hex(stagedSystemPrompt),
+    systemKey: sha256Hex(stableSystemPrompt),
+    developerKeys: laterDeveloperMessages(parsed.context.messages).map(message => sha256Hex(developerMessageText(message))),
     toolsKey: sha256Hex(JSON.stringify({
       tools: bridge.tools,
       emitted: [...bridge.emittedNameMap],
-      requireToolCall: bridge.requireToolCall,
-      toolChoice: parsed.options.toolChoice ?? null,
     })),
     envKey: sha256Hex(JSON.stringify({
       binary,

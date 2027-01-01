@@ -242,9 +242,6 @@ export function parseToolAnswer(text: string, tools: ToolDef[]) {
 function proseDocument({ result: parsed, firstFenceStart, inline, documentRanges }: ToolInspection, text?: string): boolean {
     if (parsed.toolCalls.length < 2) return false;
     if (text !== undefined && firstFenceStart !== undefined && !looksLikeDocumentPreamble(text.slice(0, firstFenceStart))) return false;
-    if (parsed.toolCalls.length >= 4) return true;
-    // Only two or three calls depend on the exact heading and length of the old prose.
-    // Preserve that decision without reparsing calls, their arguments or IDs.
     let prose = parsed.textContent?.trim() ?? "";
     if (text !== undefined && (documentRanges?.length === 2 || documentRanges?.length === 3)) {
         // Each original fence was removed at its first text match, which may have been in a document.

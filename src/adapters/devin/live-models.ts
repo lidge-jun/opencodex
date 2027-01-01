@@ -355,7 +355,7 @@ export async function fetchDevinUsableModels(opts: {
     // Effort rungs per base, recovered from the suffixes the collapse strips.
     const rungs = new Map<string, Set<string>>();
     // supportsImages votes per base; only rows that asserted field #5 vote.
-    const imageVotes = new Map<string, { sawTrue: boolean; sawFalse: boolean }>();
+    const imageVotes = new Map<string, boolean>();
     for (const entry of catalog.byUid.values()) {
       if (entry.disabled) continue;
       // Skip internal enum constants (e.g. MODEL_GPT_5_2_LOW, MODEL_PRIVATE_*).
@@ -380,13 +380,7 @@ export async function fetchDevinUsableModels(opts: {
         contextWindows[base] = seen === undefined ? entry.contextWindow : Math.min(seen, entry.contextWindow);
       }
       if (entry.supportsImages !== undefined) {
-        let votes = imageVotes.get(base);
-        if (!votes) {
-          votes = { sawTrue: false, sawFalse: false };
-          imageVotes.set(base, votes);
-        }
-        if (entry.supportsImages) votes.sawTrue = true;
-        else votes.sawFalse = true;
+        imageVotes.set(base, entry.supportsImages || imageVotes.get(base) === true);
       }
     }
     if (bases.size === 0) return { ok: false, error: "empty" };
@@ -403,13 +397,11 @@ export async function fetchDevinUsableModels(opts: {
       const rung = selected && devinFamilyEffortOf(selected);
       if (rung && efforts[base]?.includes(rung)) defaultEfforts[base] = rung;
     }
-    // supportsImages arrives tri-state per catalog row, so the collapse votes: a row that never asserted
-    // field #5 abstains, which keeps an unsuffixed unknown row from poisoning a base whose effort
-    // variants were measured image-capable.
+    // supportsImages arrives tri-state per catalog row. A row that never asserted field #5 abstains, and
+    // one image-capable variant keeps the base multimodal: a mixed vote must not hide its vision.
     const inputModalities: Record<string, string[]> = {};
-    for (const [base, votes] of imageVotes) {
-      if (votes.sawTrue && votes.sawFalse) continue;
-      inputModalities[base] = votes.sawTrue ? ["text", "image"] : ["text"];
+    for (const [base, supportsImages] of imageVotes) {
+      inputModalities[base] = supportsImages ? ["text", "image"] : ["text"];
     }
     return { ok: true, models: [...bases].sort(), contextWindows, efforts, defaultEfforts, inputModalities };
   } catch (error) {

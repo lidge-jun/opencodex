@@ -266,7 +266,7 @@ function codeBuddyScaffoldErrorMessage(): string {
 }
 
 /** Guard both streamed channels while preserving event order around withheld marker prefixes. */
-export function guardCodeBuddyScaffolding(emit: (event: AdapterEvent) => void): (event: AdapterEvent) => void {
+export function guardCodeBuddyScaffolding(emit: (event: AdapterEvent) => void, onRefuse?: () => void): (event: AdapterEvent) => void {
   const textFilter = new CodeBuddyScaffoldFilter();
   const thinkingFilter = new CodeBuddyScaffoldFilter();
   type PendingChannel = "text" | "thinking";
@@ -327,6 +327,7 @@ export function guardCodeBuddyScaffolding(emit: (event: AdapterEvent) => void): 
       code: CODEBUDDY_SCAFFOLD_ERROR_CODE,
       retryable: false,
     });
+    onRefuse?.();
   };
 
   return (event: AdapterEvent): void => {
