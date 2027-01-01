@@ -276,11 +276,12 @@ function requireDedicatedPlaintextTransition(current: OcxConfig, candidate: OcxC
 }
 
 /**
- * A block with a field this build does not know that reads as unset although it is in the file. The
+ * Unknown fields normally hide a block. Provider limits use null to keep spending blocked. The
  * client link is left to `ocx disconnect`, because it only goes together with the runtime role.
  */
 function isUnreadableConfigBlock(config: OcxConfig, block: string): boolean {
-  return block !== "client" && config[block as keyof OcxConfig] === undefined
+  const value = config[block as keyof OcxConfig];
+  return block !== "client" && (value === undefined || (block === "providerSpendLimits" && value === null))
     && configBlocksWithUnknownFields(readRawConfigJson() ?? {}).includes(block);
 }
 
