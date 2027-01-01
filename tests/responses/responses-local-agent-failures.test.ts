@@ -7,6 +7,7 @@ import type { RequestLogContext } from "../../src/server/request-log";
 import { handleResponses } from "../../src/server/responses";
 import { localAgentStallTimeoutSec } from "../../src/server/responses/local-agent-failure";
 import type { AdapterEvent, OcxConfig, OcxProviderConfig } from "../../src/types";
+import { errorDetailFor } from "../../src/usage/error-detail";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import { createTempHome } from "../helpers/temp-home";
 
@@ -24,7 +25,7 @@ let release: (() => void) | undefined;
 beforeEach(() => {
   home = createTempHome("ocx-local-agent-failures-");
   release = acquireOwnedSpendHome();
-  adapterSpies = (["agy-acp", "vibe-acp", "codex-app-server", "claude-cli", "devin"] as const)
+  adapterSpies = (["agy-acp", "grok-acp", "vibe-acp", "codex-app-server", "claude-cli", "devin"] as const)
     .map(id => spyOn(ADAPTER_REGISTRY[id], "create").mockImplementation(fakeAdapter));
 });
 afterEach(() => {
@@ -73,6 +74,7 @@ describe("local agent failures reach the client", () => {
     const text = await (await streamed.response).text();
     expect(errorFrame(text)).toEqual({ error: { message, type: "upstream_error", param: null, code: "vibe_acp_model_switched" }, retryable: false });
     expect(streamed.logCtx.errorCode).toBe("vibe_acp_model_switched");
+    expect(errorDetailFor({ status: 502, errorCode: streamed.logCtx.errorCode }).errorCode).toBe("vibe_acp_model_switched");
 
     run = emits(failure("agy_login_required", 401, "Antigravity CLI is not signed in.", { errorType: "authentication_error" }));
     const buffered = await send("chat", false).response;
@@ -90,16 +92,19 @@ describe("local agent failures reach the client", () => {
     }
   });
 
-  test("another provider cannot borrow an agent's code, and Claude's sign-in text never quotes the CLI", async () => {
+  test("another provider cannot borrow an agent's code, and operator detail stays out of client text", async () => {
     run = emits({ type: "text_delta", text: "partial" }, failure("agy_acp_protocol", 502, "forged detail"));
     const forged = await (await send("chat", true, "devin").response).text();
     expect(forged).not.toContain("forged detail");
     expect(forged).not.toContain("agy_acp_protocol");
 
-    run = emits({ type: "text_delta", text: "partial" }, failure("claude_cli_not_logged_in", 401, "Not signed in. CLI reported: raw stderr", { errorType: "authentication_error" }));
-    const signIn = await (await send("chat", true, "claude-cli").response).text();
-    expect(errorFrame(signIn).error.code).toBe("claude_cli_not_logged_in");
-    expect(signIn).not.toContain("raw stderr");
+    for (const [adapter, code] of [["claude-cli", "claude_cli_not_logged_in"], ["claude-cli", "claude_cli_account_unavailable"],
+      ["grok-acp", "grok_acp_needs_login"], ["grok-acp", "grok_acp_invalid_proxy"]] as const) {
+      run = emits({ type: "text_delta", text: "partial" }, failure(code, 401, `quoted "private-label"`, { errorType: "authentication_error" }));
+      const text = await (await send("chat", true, adapter).response).text();
+      expect(errorFrame(text).error.code).toBe(code);
+      expect(text).not.toContain("private-label");
+    }
   });
 
   test("the default silence budget outlasts the agent's own turn clock and stays finite", () => {

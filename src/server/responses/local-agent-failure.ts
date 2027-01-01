@@ -29,9 +29,12 @@ export function isLocalAgentRefusalCode(response: Response, code: string | null 
     || adapterId === "codex-app-server" && isProxyError(response) && isCodexAppServerRefusalCode(code));
 }
 
-/** The adapter's own message for this code quotes the CLI, so Chat and Messages get this instead. */
+/** The adapter's own message for these codes quotes the CLI, an account label or a proxy setting, so clients get this instead. */
 const CLIENT_MESSAGES: ReadonlyMap<string, string> = new Map([
   ["claude_cli_not_logged_in", "Claude Code is not signed in. Run `claude` once on the OpenCodex host and sign in, then retry."],
+  ["claude_cli_account_unavailable", "The Claude Code account this request needs is not available. Select another account or start a new conversation."],
+  ["grok_acp_needs_login", "The selected Grok Build account is unavailable or signed out. Sign in on the OpenCodex host, then retry."],
+  ["grok_acp_invalid_proxy", "Invalid proxy configuration for Grok Build (ACP)."],
 ]);
 
 const isLocalAgent = (adapterName: string): boolean => Object.hasOwn(LOCAL_AGENT_CODES, adapterName);

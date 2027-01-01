@@ -546,4 +546,33 @@ describe("direct Chat encoder stream lifecycle", () => {
     expect(idleChunks).toHaveLength(1);
     expect(relayed).toHaveLength(afterSilence.length - keepalives.length - idleChunks.length);
   });
+
+  test("tool arguments buffered for a long time still produce idle chunks and one complete call", async () => {
+    const start = Date.now();
+    async function* slowArguments(): AsyncGenerator<AdapterEvent> {
+      yield { type: "tool_call_start", id: "call_1", name: "write_file" };
+      for (let second = 1; second <= 45; second++) {
+        setSystemTime(new Date(start + second * 1_000));
+        yield { type: "tool_call_delta", arguments: second === 1 ? '{"text":"' : second === 45 ? '"}' : "x" };
+      }
+      yield { type: "tool_call_end" };
+      yield { type: "done", usage };
+    }
+    const collect = async (stream: ReadableStream<Uint8Array>) => {
+      try { return normalizeFrames(await new Response(stream).text()); } finally { setSystemTime(); }
+    };
+    const translatorBudget = createTestTranslatorBudget();
+    const legacy = await collect(responsesSseToChatCompletionsSse(
+      bridgeToResponsesSSE(slowArguments(), "internal/model", undefined, undefined, undefined, undefined, 1_000, {
+        translatorBudget, enforceDeclaredToolNames: false,
+      }), "client-model", { translatorBudget }));
+    const direct = await collect(encodeChatCompletionSse(slowArguments(), directOptions()));
+    for (const frames of [legacy, direct]) {
+      const texts = frames.map(frame => JSON.stringify(frame));
+      expect(texts.filter(text => text.includes('"delta":{},"finish_reason":null'))).toHaveLength(2);
+      const calls = texts.filter(text => text.includes("tool_calls") && text.includes("write_file"));
+      expect(calls).toHaveLength(1);
+      expect(calls[0]).toContain("x".repeat(43));
+    }
+  });
 });

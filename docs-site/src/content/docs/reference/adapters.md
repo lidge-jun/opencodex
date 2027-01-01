@@ -124,7 +124,7 @@ Use plain function tools with automatic tool choice. The installed CLI must conf
 up to 128 letters, digits, underscores or hyphens. Built-in names and names starting with `mcp`
 are reserved. OpenCodex forwards the calls to your client for execution.
 
-For HTTP, send an OpenCodex API key and a stable `thread-id` header. Omit `previous_response_id`,
+For HTTP, follow [session reuse over HTTP](#session-reuse-over-http). Omit `previous_response_id`,
 `conversation` and `stream_id`. For WebSocket requests, stay on the same connection and thread.
 Keep the same manually selected profile, model, instructions and tool definitions.
 
@@ -1359,7 +1359,8 @@ Local CLI and app-server providers (`antigravity-acp`, `cursor-acp`, `grok-acp`,
 can continue a kept session on the next Chat Completions or Responses request. Two conditions apply:
 
 - **The caller is known.** Send a current OpenCodex API key, or call without one from a client on the same machine.
-  A request without a key that arrives through a tunnel or reverse proxy always starts fresh. Callers with
+  A request without a key that a tunnel or reverse proxy marks with forwarding headers starts fresh. A raw TCP
+  forward such as `ssh -R` adds none, so its clients count as local. Callers with
   different keys, or with a key and without one, never share a session.
 - **The request names its conversation.** OpenCodex reads the `thread-id` header first. Without it, the first of
   `session-id`, `session_id`, `x-session-id`, `x-session-affinity`, `x-opencode-session`, `x-conversation-id` and the

@@ -22,7 +22,7 @@ Beyond the missing `thread-id` header, the 6-lane audit uncovered a **second man
   - `step-cli`: `ownedConversationHandle()` (`conversation.ts:35-37`) returns `undefined` → process killed in `finally`, **100% broken multi-turn & tool calling** (`400 step_cli_no_user_text`).
   - `m365-copilot`: rebuilds a fresh ChatHub conversation every turn.
 - **Required Fix (Lane A — Shared Core):**
-  1. Add a process-local **loopback principal scope** in `httpAcpResumeOwner()` (and `step-cli/conversation.ts`) strictly when `admission.kind === "loopback"` and `principal === undefined` (still strictly isolated from any API-key principal).
+  1. Add a process-local **loopback principal scope** in `httpAcpResumeOwner()` (and `step-cli/conversation.ts`) strictly when `admission.kind === "loopback"` and `principal === undefined`, and only for a request the listener recorded as local (`currentRequestIsLocal()`), because relayed clients also arrive from a loopback peer (still strictly isolated from any API-key principal).
   2. Accept safe Chat session affinity headers (`thread-id` → `session-id` / `session_id` → `x-session-id` → `x-claude-code-session-id` → `x-opencode-session` → `x-conversation-id` → non-shared `prompt_cache_key`) into an HTTP session-thread scope without weakening Codex strict-replay invariants.
   3. Enable `sendSessionAffinityHeaders: true` on Aside export (`src/clients/config-export.ts`).
 

@@ -251,7 +251,8 @@ export class ResponsesChatStream {
       case "response.output_item.done":
         return this.outputItem(data, eventName === "response.output_item.done");
       case "response.function_call_arguments.delta":
-        return this.tools.argumentDelta(data);
+        this.tools.argumentDelta(data);
+        return this.keepalive.relayIdleChunk(chunk => this.enqueue(this.encoder.encode(chunk)));
       case "response.function_call_arguments.done":
         return this.tools.argumentsDone(data);
       case "response.completed":

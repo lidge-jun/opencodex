@@ -224,7 +224,7 @@ function createChatCompletionWriter(sink: ClientFrameSink, model: string, failur
       toolIndexByItemId.set(call.itemId, toolIndex);
       if (call.name) toolNameByIndex.set(toolIndex, call.name);
     },
-    toolArgsDelta() { /* arguments are delivered once, complete, at toolDone */ },
+    toolArgsDelta() { if (!terminated) keepalive.relayIdleChunk(chunk => sink.emitKeepalive(chunk)); },
     toolArgsDone() { /* likewise */ },
     toolDone(call) {
       if (call.kind !== "function") return;

@@ -62,11 +62,14 @@ export function httpAcpClientScope(
   body: unknown,
   options: Pick<HandleResponsesOptions, "admission" | "inboundWire" | "promptCacheKeyIsSharedCohort"
     | "advisorInternal" | "internalSidecarCall" | "internalDecisionCall" | "visionDescribeTerminal">,
+  promotedSessionId?: string,
 ): HttpAcpClientScope {
   if (options.advisorInternal || options.internalSidecarCall || options.internalDecisionCall || options.visionDescribeTerminal) return {};
   const loopback = options.admission?.kind === "loopback" && currentRequestIsLocal();
   if (options.inboundWire === "anthropic" || headers.has("x-codex-parent-thread-id")) return { loopback };
-  const named = CLIENT_SESSION_HEADERS.map(name => clientSession(headers.get(name))).find(value => value !== undefined);
+  // Ingress writes a promoted prompt_cache_key into session_id, where it would outrank the client's own headers.
+  const named = CLIENT_SESSION_HEADERS.map(name => clientSession(headers.get(name)))
+    .find(value => value !== undefined && value !== promotedSessionId);
   const cacheKey = options.promptCacheKeyIsSharedCohort !== true && body && typeof body === "object"
     ? clientSession((body as { prompt_cache_key?: unknown }).prompt_cache_key) : undefined;
   return { loopback, session: named ?? cacheKey };

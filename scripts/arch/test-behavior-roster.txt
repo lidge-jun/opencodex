@@ -39070,6 +39070,7 @@
 1	client cancel stops the upstream once and never reports a terminal
 1	hooks: first output once, completed response flagged, terminal once
 1	stall watchdog fails the turn like the bridge
+1	tool arguments buffered for a long time still produce idle chunks and one complete call
 1	wire-silence heartbeats reach the client as the converter's SSE comments
 # direct Chat fold matches bridge + collector (non-stream)
 27	name
@@ -45669,7 +45670,7 @@
 1	a later failure keeps its code and text in the stream, its status when buffered, and its code in the log
 1	a non-retryable start 503 carries no retry advice
 4	a start 503 keeps its status, code and Retry-After (%s, stream %p)
-1	another provider cannot borrow an agent's code, and Claude's sign-in text never quotes the CLI
+1	another provider cannot borrow an agent's code, and operator detail stays out of client text
 1	the default silence budget outlasts the agent's own turn clock and stays finite
 # local bundle builds
 1	a failing format does not destroy the formats that build
@@ -55783,6 +55784,7 @@
 # provider-wide input modalities
 2	%s discovery evidence sits between operator and registry declarations
 1	Aside receives image support and session headers, and never a modality its schema rejects
+1	a Kiro model the registry lists as text-only stays so until the operator declares otherwise
 1	a saved row without modalities publishes the registry default, and noVisionModels keeps a model text-only
 1	operator declarations outrank the registry default, and the narrower one wins
 1	provenance names who declared the provider-wide list

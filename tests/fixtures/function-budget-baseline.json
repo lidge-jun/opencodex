@@ -527,7 +527,7 @@
   "src/server/management/link-routes.ts::handleLinkRoutes": {"lines":164,"branches":91},
   "src/server/management/link-routes.ts::removeReserved": {"lines":182,"branches":81},
   "src/server/management/logs-usage-routes.ts::handleLogsUsageRoutes": {"lines":599,"branches":220},
-  "src/server/management/model-row-export-metadata.ts::customRowExportMetadata": {"lines":59,"branches":65},
+  "src/server/management/model-row-export-metadata.ts::customRowExportMetadata": {"lines":56,"branches":62},
   "src/server/management/model-rows.ts::listManagementModelRows": {"lines":213,"branches":10},
   "src/server/management/native-integration-routes.ts::handleClaudeDesktopToggle": {"lines":206,"branches":8},
   "src/server/management/native-integration-routes.ts::handleGrokToggle/iife": {"lines":122,"branches":41},

@@ -1,13 +1,20 @@
 import { registryInputModalitiesForDestination } from "../../providers/derive";
+import { registryEntryForProviderDestination } from "../../providers/registry/catalog";
 import { withoutBlindModelImageInput } from "../../providers/resolved-model-policy-merge";
 import type { OcxProviderConfig } from "../../types";
 import { modelInputModalities } from "./discovery-metadata";
 
-const capturedDefaults = new WeakMap<OcxProviderConfig, readonly string[] | null>();
+interface RegistryDefault { modalities?: readonly string[]; blindModels?: readonly string[] }
+const capturedDefaults = new WeakMap<OcxProviderConfig, RegistryDefault>();
+
+function registryDefault(name: string, provider: OcxProviderConfig): RegistryDefault {
+  const modalities = registryInputModalitiesForDestination(name, provider);
+  return modalities ? { modalities, blindModels: registryEntryForProviderDestination(provider)?.noVisionModels } : {};
+}
 
 /** Freeze the registry default beside a captured provider, so a gather never rereads a changed registry. */
 export function captureRegistryInputModalities(name: string, provider: OcxProviderConfig): void {
-  capturedDefaults.set(provider, registryInputModalitiesForDestination(name, provider) ?? null);
+  capturedDefaults.set(provider, registryDefault(name, provider));
 }
 
 /**
@@ -15,9 +22,8 @@ export function captureRegistryInputModalities(name: string, provider: OcxProvid
  * which is the operator's own declaration and outranks what discovery reports for a model.
  */
 export function registryInputModalities(name: string, provider: OcxProviderConfig, modelId: string): readonly string[] | undefined {
-  const captured = capturedDefaults.get(provider);
-  const declared = captured === undefined ? registryInputModalitiesForDestination(name, provider) : captured ?? undefined;
-  return withoutBlindModelImageInput(declared, provider.noVisionModels, modelId);
+  const { modalities, blindModels = [] } = capturedDefaults.get(provider) ?? registryDefault(name, provider);
+  return withoutBlindModelImageInput(modalities, [...blindModels, ...(provider.noVisionModels ?? [])], modelId);
 }
 
 /** Modalities a local ACP agent reported for its models. Anything malformed counts as no evidence. */

@@ -1417,7 +1417,7 @@ Each tool call accepts arguments up to 2 MiB of serialized UTF-8, 64 levels deep
   OpenCodex keeps the child live for up to 150 seconds after a tool handoff. Set
   `OPENCODEX_AGY_TOOL_WAIT_MS` on the proxy to shorten this wait (whole milliseconds from 1 to 150000).
   A later result can still resume the session in a new child. Ordinary completed turns retain their 15-minute idle limit.
-  Keyless HTTP requests, reconnects, and explicit branches start a fresh session with the history supplied in the request,
+  HTTP requests that name no session, reconnects, and explicit branches start a fresh session with the history supplied in the request,
   subject to the text limit. `agy` stores session databases under its own CLI data
   directory (`~/.gemini/antigravity-cli/conversations/` for the default login or
   `~/.gemini/opencodex-acp-profiles/<name>/antigravity-cli/conversations/` for a named profile). OpenCodex does not

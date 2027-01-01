@@ -18,10 +18,20 @@ export class ChatIdleKeepalive {
   }
 
   beat(): string {
-    if (this.lastChunkAt === undefined || Date.now() - this.lastChunkAt < IDLE_CHUNK_MS) return COMMENT;
+    return COMMENT + (this.idleChunk() ?? "");
+  }
+
+  /** For tool arguments: they wait for the complete call, yet count as activity and keep heartbeats away. */
+  relayIdleChunk(send: (chunk: string) => void): void {
+    const chunk = this.idleChunk();
+    if (chunk) send(chunk);
+  }
+
+  private idleChunk(): string | undefined {
+    if (this.lastChunkAt === undefined || Date.now() - this.lastChunkAt < IDLE_CHUNK_MS) return undefined;
     this.noteChunk();
     const frame = chunkBase(this.id, this.model, this.created);
     frame.choices = [{ index: 0, delta: {}, finish_reason: null }];
-    return COMMENT + dataFrame(frame);
+    return dataFrame(frame);
   }
 }

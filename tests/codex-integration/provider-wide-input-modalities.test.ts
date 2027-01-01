@@ -8,8 +8,10 @@ import { clearModelCache } from "../../src/codex/model-cache";
 import { providerConfigSeed } from "../../src/providers/derive";
 import { getProviderRegistryEntry } from "../../src/providers/registry";
 import { resolveModelPolicy } from "../../src/providers/resolved-model-policy";
+import { routedProviderConfig } from "../../src/providers/routed-config";
 import { listManagementModelRows, toExportModel } from "../../src/server/management/model-rows";
 import type { OcxConfig, OcxProviderConfig } from "../../src/types";
+import { requiresVisionPreprocessing } from "../../src/vision/plan";
 
 type Patch = Partial<OcxProviderConfig>;
 
@@ -53,6 +55,21 @@ describe("provider-wide input modalities", () => {
     const codebuddy = await published(config("codebuddy-cn", { liveModels: false }));
     expect(codebuddy["glm-5v-turbo"]).toEqual(["text", "image"]);
     expect(codebuddy["glm-4.7"]).toEqual(["text"]);
+    const saved = await published(config("codebuddy-cn", { liveModels: false, noVisionModels: ["glm-5v-turbo"] }));
+    expect([saved["glm-5v-turbo"], saved["glm-4.7"]]).toEqual([["text"], ["text"]]);
+    const renamed = config("codebuddy-cn", { liveModels: false, noVisionModels: undefined });
+    renamed.providers = { mine: renamed.providers["codebuddy-cn"]! };
+    const renamedRows = await published(renamed);
+    expect([renamedRows["glm-5v-turbo"], renamedRows["glm-4.7"]]).toEqual([["text", "image"], ["text"]]);
+  });
+
+  test("a Kiro model the registry lists as text-only stays so until the operator declares otherwise", async () => {
+    expect(await published(config("kiro"))).toMatchObject({ "glm-5": ["text"], "claude-opus-5": ["text", "image"] });
+    const declared = config("kiro", { modelInputModalities: { "glm-5": ["text", "image"] } });
+    expect((await published(declared))["glm-5"]).toEqual(["text", "image"]);
+    const describes = (cfg: OcxConfig) =>
+      requiresVisionPreprocessing(cfg, routedProviderConfig("kiro", cfg.providers["kiro"]!), "glm-5", "kiro");
+    expect([describes(config("kiro")), describes(declared)]).toEqual([true, false]);
   });
 
   test("operator declarations outrank the registry default, and the narrower one wins", async () => {
