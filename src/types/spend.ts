@@ -1,7 +1,7 @@
 import type { OcxApiKeyBudget } from "./api-key-policy";
 
 export interface ProviderSpendPolicy {
-  /** null is a load-only deny-all marker. The write schema rejects it. */
+  /** null blocks admission when the original invalid rules cannot be recovered. */
   providerSpendLimits?: Array<{
     provider: string;
     period: OcxApiKeyBudget["period"];

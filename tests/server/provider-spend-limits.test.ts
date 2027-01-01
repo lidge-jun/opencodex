@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { existsSync, mkdtempSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { createLiveSidebandAdmissionWatch } from "../../src/server/index/live-sideband-admission";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { configSchema } from "../../src/config/schema/config-schema";
-import { getConfigPath, loadConfig, saveConfig, validateConfigCandidate } from "../../src/config";
+import { armClaudeCodeBaseline, deleteConfigTopLevelKey, getConfigPath, loadConfig, saveConfig,
+  saveConfigPreservingClaudeCode, validateConfigCandidate } from "../../src/config";
 import { addFinalRequestLog, beginRequestAttempt, recordAttemptCredentialSource } from "../../src/server/request-log";
 import { startServer } from "../../src/server";
 import { destinationAllowedByScope, resolveAdmissionModelScope } from "../../src/server/admission-model-scope";
@@ -91,6 +92,40 @@ test("malformed limits preserve the listener and credentials but close admission
     expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({ port: 12790, providerSpendLimits: invalid });
     expect(loaded.providerSpendLimits).toBeNull();
   }
+});
+
+test.each(["live", "snapshot"])("a %s save preserves a malformed edit made after load", mode => {
+  const file = getConfigPath();
+  saveConfig({ port: 12789, defaultProvider: "openai", providers: {}, providerSpendLimits: limits });
+  const config = loadConfig();
+  if (mode === "live") armClaudeCodeBaseline(config);
+  const invalid = [{ ...limits[0], limitUsd: 0 }];
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), providerSpendLimits: invalid }));
+  config.port++;
+  if (mode === "live") saveConfigPreservingClaudeCode(config);
+  else saveConfig(config);
+  expect(JSON.parse(readFileSync(file, "utf8")).providerSpendLimits).toEqual(invalid);
+  expect(loadConfig().providerSpendLimits).toBeNull();
+  config.providerSpendLimits = [{ ...limits[0], limitUsd: 42 }];
+  if (mode === "live") saveConfigPreservingClaudeCode(config);
+  else saveConfig(config, { replaceProviderSpendLimits: true });
+  expect(loadConfig().providerSpendLimits).toEqual(config.providerSpendLimits);
+});
+
+test.each(["missing", "corrupt", "removed", "deleted"])("invalid policy after a %s snapshot", mode => {
+  const file = getConfigPath();
+  const raw = { port: 12789, defaultProvider: "openai", providers: {} };
+  writeFileSync(file, JSON.stringify({ ...raw, providerSpendLimits: "invalid" }));
+  const config = loadConfig();
+  expect(config.providerSpendLimits).toBeNull();
+  if (mode === "missing") unlinkSync(file);
+  if (mode === "corrupt") writeFileSync(file, "{");
+  if (mode === "removed") writeFileSync(file, JSON.stringify(raw));
+  if (mode === "deleted") deleteConfigTopLevelKey(config, "providerSpendLimits");
+  saveConfig(config);
+  const policy = loadConfig().providerSpendLimits;
+  if (mode === "removed" || mode === "deleted") expect(policy).toBeUndefined();
+  else expect(providerSpendExclusions(policy)?.[0]?.unavailable).toBeTrue();
 });
 
 test("provider names resembling account suffixes do not block another provider", () => {
