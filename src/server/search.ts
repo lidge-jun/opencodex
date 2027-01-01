@@ -226,15 +226,15 @@ export async function handleSearch(
   let upstreamResponse: Response | undefined;
   let dispatched = false;
   try {
+    const requestBody = JSON.stringify(isolateCodexPoolClientMetadata(
+      relayBody, upstream.authContext.kind === "pool" ? upstream.authContext.chatgptAccountId : undefined,
+    ));
     upstream.beforeDispatch?.();
     const send = codexAccountFetch(codexLogAccountId(upstream.authContext), { config });
     dispatched = true;
     upstreamResponse = await send(url, {
-      method: "POST",
-      headers,
-      body: JSON.stringify(isolateCodexPoolClientMetadata(
-        relayBody, upstream.authContext.kind === "pool" ? upstream.authContext.chatgptAccountId : undefined,
-      )),
+      method: "POST", headers,
+      body: requestBody,
       signal: linkedSignal.signal,
       // Hosted search may send no headers until it finishes. Keep a longer configured deadline
       // from being cut short by the transport's idle timer. The linked signal owns total time.

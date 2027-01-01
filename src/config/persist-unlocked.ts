@@ -147,7 +147,11 @@ export function persistConfigUnlocked(
   }), rawBeforeWrite);
   // Whole snapshots can predate an engine set or reset. Only a scoped change or an
   // explicit, admitted import owns this slot. Leave the live projection untouched.
-  const output = { ...document };
+  const output: Record<string, unknown> = { ...document };
+  // A null limit policy blocks admission in memory. An unrelated save must keep the operator's rules.
+  if (config.providerSpendLimits === null) {
+    output.providerSpendLimits = deleted.has("providerSpendLimits") ? undefined : rawBeforeWrite?.providerSpendLimits;
+  }
   let opaqueEngine: string | undefined;
   if (snapshot && !replaceEngine && !deleted.has("engine")) {
     const { value, raw } = snapshot;

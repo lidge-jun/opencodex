@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -47,7 +47,7 @@ test("malformed limits preserve the listener and credentials but close admission
   }, apiKeys: [{ id: "local-key", name: "test", key: "ocx_" + "a".repeat(48), createdAt: new Date().toISOString() }] });
   const file = getConfigPath();
   const raw = JSON.parse(readFileSync(file, "utf8"));
-  for (const invalid of [[{ ...limits[0], limitUsd: 0 }], null, "bad"]) {
+  for (const invalid of [[...limits, { ...limits[0], provider: "custom", limitUsd: 0 }], null, "bad"]) {
     const text = JSON.stringify({ ...raw, providerSpendLimits: invalid });
     writeFileSync(file, text);
     const loaded = loadConfig();
@@ -57,6 +57,10 @@ test("malformed limits preserve the listener and credentials but close admission
     expect(validateConfigCandidate(loaded).ok).toBeFalse();
     expect(destinationAllowedByScope(resolveAdmissionModelScope(loaded, undefined), { providerName: "custom" })).toBeFalse();
     expect(readFileSync(file, "utf8")).toBe(text);
+    loaded.port++;
+    saveConfig(loaded);
+    expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({ port: 12790, providerSpendLimits: invalid });
+    expect(loaded.providerSpendLimits).toBeNull();
   }
 });
 
@@ -121,11 +125,23 @@ test.each([502, 504])("a hosted search returning %i after dispatch blocks the ne
       if (status === 502) return new Response(new Uint8Array(SEARCH_RESPONSE_MAX_BYTES + 1));
       throw new DOMException("deadline", "TimeoutError");
     }) as typeof fetch;
-    const request = () => original(new URL("/v1/alpha/search", server.url), {
+    const encode = JSON.stringify;
+    const request = (query = "test") => original(new URL("/v1/alpha/search", server.url), {
       method: "POST", headers: { "content-type": "application/json", "chatgpt-account-id": "acct-123",
         authorization: "Bearer " + fakeChatGptJwt({ chatgpt_account_id: "acct-123" }) },
-      body: JSON.stringify({ model: "gpt-test", query: "test" }),
+      body: encode({ model: "gpt-test", query }),
     });
+    const stringify = spyOn(JSON, "stringify").mockImplementation(((value: unknown, ...rest: never[]) => {
+      if ((value as { query?: string } | null)?.query === "local-failure") throw new Error("cannot serialize");
+      return encode(value, ...rest);
+    }) as typeof JSON.stringify);
+    try {
+      const local = await request("local-failure");
+      expect(local.status).toBe(502);
+      await local.body?.cancel();
+      expect(sends).toBe(0);
+      expect(providerSpendExclusions(limits)).toEqual([]);
+    } finally { stringify.mockRestore(); }
     const first = await request();
     expect(first.status).toBe(status);
     await first.body?.cancel();
