@@ -1088,6 +1088,11 @@ compatibility pair: `agent.v1.AgentService/RunSSE` for server output and
 - A unified diff sent to `apply_patch` is converted to a Codex patch when its file lines have the Git
   form `--- a/name` and `+++ b/name`, with `/dev/null` for an added or deleted file. A date after such
   a name, as `diff -u` writes it, is ignored, and file mode changes in such a diff are left out.
+  - A name in double quotes can contain the octal bytes that Git writes for non-ASCII characters. They
+    are read as the real name. The diff is not converted if a name cannot be read reliably, for example
+    because it has another escape, or octal bytes that are not valid UTF-8 or stand for U+FFFD. It is
+    also not converted if path cleanup in OpenCodex or Codex would remove white space at the start or
+    end of a file name. Spaces at the end of a file line count only when Git's tab follows them.
   - Cursor leaves the entire diff unchanged if a file name appears on the wrong side or the file
     lines disagree with `diff --git`, a rename, or a new or deleted file mode. Codex can then reject
     the patch before changing any files.
