@@ -63,8 +63,9 @@ describe("same-route compaction input shrink", () => {
     expect(JSON.stringify(input)).not.toContain("characters omitted");
   });
 
-  test("never splits a surrogate pair at either trim boundary and reports the real omitted count", () => {
-    const original = "😀".repeat(20_002);
+  // The first length puts the head cut inside a pair, the second the tail cut.
+  test.each([20_002, 20_004])("never splits a surrogate pair at a trim boundary and reports the real omitted count (%d)", length => {
+    const original = "😀".repeat(length);
     const input = [user("goal"), fnCall("c1"), fnOutput("c1", original), user("latest"), { type: "compaction_trigger" }];
     const result = shrinkCompactionInputForOverflow(input, 0.5);
     expect(result.trimmedOutputs).toBe(1);
