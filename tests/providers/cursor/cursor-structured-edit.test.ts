@@ -641,16 +641,22 @@ describe("translateStructuredEditCall", () => {
       [`diff --git ${diff}`, "similarity index 80%", names, files, body].join("\n");
     expect(sanitizeCodexApplyPatch(rename("a/old.txt b/new.txt", "rename from old.txt\nrename to new.txt", "--- a/old.txt\n+++ b/new.txt")))
       .toBe("*** Begin Patch\n*** Update File: old.txt\n*** Move to: new.txt\n@@\n-old\n+new\n*** End Patch");
-    const escaped = String.raw`caf\303\251.txt`, normalized = "caf/303/251.txt";
-    for (const source of [true, false]) {
-      const a = source ? normalized : "old.txt", b = source ? "new.txt" : normalized;
+    // No real name: the bytes are not UTF-8, another escape is left, or the name ends in a space that cleanup removes.
+    const names: [string, string?][] = [
+      [String.raw`caf\303\251.txt`, "caf\u00e9.txt"], [String.raw`\355\225\234 \352\270\200/a.txt`, "\ud55c \uae00/a.txt"], [String.raw`caf\303.txt`],
+      ...[String.raw`caf\303\251\t.txt`, String.raw`x\\303\251.txt`, String.raw`caf\303\251\"b.txt`, String.raw`x\302\240`, String.raw`x\302\205`].map((name): [string] => [name]),
+    ];
+    for (const [escaped, real] of names) for (const source of [true, false]) {
+      const wrong = escaped.replaceAll("\\", "/"), a = source ? wrong : "old.txt", b = source ? "new.txt" : wrong;
       const diff = source ? `"a/${escaped}" b/${b}` : `a/${a} "b/${escaped}"`;
-      const names = `rename from ${a}\nrename to ${b}`, files = `--- a/${a}\n+++ b/${b}`;
-      const quotedNames = names.replace(normalized, `"${escaped}"`);
-      const quotedFiles = files.replace(source ? `a/${a}` : `b/${b}`, source ? `"a/${escaped}"` : `"b/${escaped}"`);
+      const plainNames = `rename from ${a}\nrename to ${b}`, files = `--- a/${a}\n+++ b/${b}`;
+      const quotedNames = plainNames.replace(wrong, () => `"${escaped}"`);
+      const quotedFiles = files.replace(source ? `a/${a}` : `b/${b}`, () => `"${source ? "a" : "b"}/${escaped}"${escaped.includes(" ") ? "\t" : ""}`);
+      const quoted = rename(diff, quotedNames, quotedFiles);
+      expect(sanitizeCodexApplyPatch(quoted)).toBe(real
+        ? `*** Begin Patch\n*** Update File: ${source ? real : a}\n*** Move to: ${source ? b : real}\n@@\n-old\n+new\n*** End Patch` : quoted);
       for (const patch of [
-        rename(diff, quotedNames, quotedFiles), rename(diff, names, files),
-        rename(`a/${a} b/${b}`, quotedNames, files), rename(`a/${a} b/${b}`, names, quotedFiles),
+        rename(diff, plainNames, files), rename(`a/${a} b/${b}`, quotedNames, files), rename(`a/${a} b/${b}`, plainNames, quotedFiles),
       ]) expect(sanitizeCodexApplyPatch(patch)).toBe(patch);
     }
   });

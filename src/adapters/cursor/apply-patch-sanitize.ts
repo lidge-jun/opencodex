@@ -236,7 +236,8 @@ function parseDiffGitPaths(line: string, headers: ReadonlyMap<string, string>): 
 }
 
 function parseGitSidePath(header: string, side: "a" | "b"): string | undefined {
-  const line = header.replace(DIFF_DATE, "");
+  // Git puts a tab after a name that contains a space.
+  const line = header.replace(DIFF_DATE, "").trimEnd();
   const quoted = new RegExp(`^(?:---|[+][+][+]) "${side}\\/(.+)"$`).exec(line);
   if (quoted) return unquoteGitPath(quoted[1]);
   const plain = new RegExp(`^(?:---|[+][+][+]) ${side}\\/(.+)$`).exec(line);
@@ -340,6 +341,15 @@ interface GitSection {
   body: string[];
 }
 
+/** Git writes each byte of a non-ASCII character in a quoted name as an octal escape. Any other escape stays as it is. */
+function decodeQuotedNames(header: string): string {
+  return header.replace(/ "[^"]*"/g, name => name.replace(/(?:\\[23][0-7]{2})+/g, escaped => {
+    const text = Buffer.from(escaped.slice(1).split("\\").map(byte => parseInt(byte, 8))).toString("utf8");
+    // Bytes that are not UTF-8 and spaces that path cleanup would remove do not give the real name.
+    return /[\s\x85\ufffd]/.test(text) ? escaped : text;
+  }));
+}
+
 function splitGitSections(lines: readonly string[], edits: readonly boolean[]): GitSection[] | undefined {
   const sections: GitSection[] = [];
   let section: GitSection = { headers: new Map(), body: [] };
@@ -353,9 +363,10 @@ function splitGitSections(lines: readonly string[], edits: readonly boolean[]): 
       section = { headers: new Map(), body: [] };
     }
     if (header) {
-      if (section.body.length || section.headers.has(header) || / "[^"]*\\/.test(line)) return undefined;
+      const decoded = decodeQuotedNames(line);
+      if (section.body.length || section.headers.has(header) || / "[^"]*\\/.test(decoded)) return undefined;
       if (header === "---" && section.headers.has("+++")) return undefined;
-      section.headers.set(header, line);
+      section.headers.set(header, decoded);
     } else if ((line !== "---" || edits[index]) && isHunkBodyLine(line) && (line || inBody)
       // Text before the first file, such as a commit message, is not part of the diff.
       && (section.headers.size || edits[index] || line.startsWith("@@"))) {
