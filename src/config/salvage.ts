@@ -1,10 +1,16 @@
-import { chmodSync, copyFileSync, existsSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as z from "zod/v4";
 import { CODEX_ACCOUNT_NAMESPACE_COMBO_ALIAS_COLLISION_ERROR } from "../codex/account-namespace-match";
 import { redactSecretString } from "../lib/redact";
 import { isPassiveRead } from "../lib/passive-read";
-import { hasWarnedConfigFallback, markWarnedConfigFallback } from "./warn-memo";
+import {
+  hasWarnedConfigFallback,
+  isLastInvalidConfigBackup,
+  markWarnedConfigFallback,
+  rememberInvalidConfigBackup,
+} from "./warn-memo";
 import { recordConfigLoadFallback } from "./rebase-provenance";
 import { configSchema } from "./schema/config-schema";
 import type { OcxConfig } from "../types";
@@ -177,12 +183,16 @@ export function warnDroppedConfigSections(configPath: string, dropped: string[],
   );
 }
 
-export function warnAndBackupInvalidConfig(configPath: string, error: unknown): void {
+/** `bytes` is the document that was rejected; omit it when the file could not be read. */
+export function warnAndBackupInvalidConfig(configPath: string, error: unknown, bytes?: Uint8Array): void {
   recordConfigLoadFallback(configPath);
+  // The next save can overwrite any rejected document, so this runs even after the one-time warning.
+  const backupPath = bytes && !isLastInvalidConfigBackup(configPath, sha256(bytes))
+    ? writeInvalidConfigBackup(configPath, bytes)
+    : null;
   if (hasWarnedConfigFallback(configPath)) return;
   markWarnedConfigFallback(configPath);
 
-  const backupPath = backupInvalidConfig(configPath);
   const reason = error instanceof z.ZodError
     ? error.issues.map(issue => `${redactIssuePath(issue.path) || "config"}: ${redactSecretString(issue.message)}`).join("; ")
     : error instanceof Error ? error.message : String(error);
@@ -191,14 +201,30 @@ export function warnAndBackupInvalidConfig(configPath: string, error: unknown): 
 }
 
 export function backupInvalidConfig(configPath: string): string | null {
-  // A passive read leaves a malformed file for the Home's own load to back up (#6959).
-  if (!existsSync(configPath) || isPassiveRead()) return null;
-  const backupPath = `${configPath}.invalid-${new Date().toISOString().replace(/[:.]/g, "-")}`;
   try {
-    copyFileSync(configPath, backupPath);
-    try { chmodSync(backupPath, 0o600); } catch { /* best-effort */ }
-    return backupPath;
+    return writeInvalidConfigBackup(configPath, readFileSync(configPath));
   } catch {
     return null;
   }
+}
+
+function sha256(bytes: Uint8Array): string {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
+function writeInvalidConfigBackup(configPath: string, bytes: Uint8Array): string | null {
+  // A passive read leaves a malformed file for the Home's own load to back up (#6959).
+  if (isPassiveRead()) return null;
+  const stem = `${configPath}.invalid-${new Date().toISOString().replace(/[:.]/g, "-")}`;
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const backupPath = attempt === 0 ? stem : `${stem}-${attempt}`;
+    try {
+      writeFileSync(backupPath, bytes, { flag: "wx", mode: 0o600 });
+      rememberInvalidConfigBackup(configPath, sha256(bytes));
+      return backupPath;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") return null;
+    }
+  }
+  return null;
 }
