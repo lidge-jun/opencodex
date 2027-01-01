@@ -492,6 +492,8 @@ describe("Responses refusal -> Anthropic Messages", () => {
   test("stream: a refusal found only in the terminal response is emitted", async () => {
     expect(await translate([completed(message(refusal("No.")))]))
       .toEqual({ blocks: ["text:No."], stopReason: "refusal" });
+    expect(await translate([completed(message(refusal("No."), refusal("No.")))]))
+      .toEqual({ blocks: ["text:No.No."], stopReason: "refusal" });
     expect(await translate([{
       type: "response.incomplete",
       response: { output: [message(refusal("No"))], incomplete_details: { reason: "max_output_tokens" } },
@@ -502,6 +504,8 @@ describe("Responses refusal -> Anthropic Messages", () => {
     const delta = { ...at("response.refusal.delta", 0, { delta: "No." }), output_index: 1 };
     expect(await translate([delta, completed(message(refusal("No.")))]))
       .toEqual({ blocks: ["text:No."], stopReason: "refusal" });
+    expect(await translate([delta, completed(message(refusal("No."), refusal("No.")))]))
+      .toEqual({ blocks: ["text:No.No."], stopReason: "refusal" });
   });
 
   test("stream: a refusal keeps its place before a tool call and tool_use wins", async () => {
@@ -540,9 +544,23 @@ describe("Responses refusal -> Anthropic Messages", () => {
     expect(cancelledBudget.snapshot().currentBytes).toBe(0);
 
     const translatorBudget = createTestTranslatorBudget({ maxTurnBytes: 20_000 });
-    const stream = responsesSseToAnthropicSse(upstream(Array(10).fill(events[0])), MODEL, { translatorBudget, pingIntervalMs: 0 });
-    expect(await new Response(stream).text()).toContain("translation_buffer_limit");
-    expect(translatorBudget.snapshot().currentBytes).toBe(0);
+    let pending = 10;
+    const chunked = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        if (pending-- === 0) return controller.close();
+        for await (const chunk of upstream(events)) controller.enqueue(chunk);
+      },
+    });
+    let output = "";
+    let peak = 0;
+    for await (const chunk of responsesSseToAnthropicSse(chunked, MODEL, { translatorBudget, pingIntervalMs: 0 })) {
+      output += new TextDecoder().decode(chunk);
+      peak = Math.max(peak, translatorBudget.snapshot().currentBytes);
+    }
+    expect(output).toContain("translation_buffer_limit");
+    // The refusal is retained next to its queued frame, and only the frame stays charged at close.
+    expect(peak).toBeGreaterThan(6000);
+    expect(translatorBudget.snapshot().currentBytes).toBeLessThan(peak - 3000);
   });
 
   test("buffered: refusal parts keep their order and set the stop reason", () => {

@@ -157,8 +157,6 @@ export class ResponsesMessageBlocks {
     const key = `${outputIndex}:${contentIndex}`;
     let part = this.refusals.get(key);
     if (!part) {
-      // A terminal response may renumber its output, so delivered text at another position is the same refusal.
-      if (!delta && [...this.refusals.values()].some(({ text }) => text === value)) return;
       this.budget.chargeRetained(REFUSAL_ENTRY_BYTES, { kind: "retained_collectors" });
       part = { text: "", bytes: 0 };
       this.refusals.set(key, part);
@@ -186,10 +184,21 @@ export class ResponsesMessageBlocks {
   }
 
   refusalSnapshot(response: Rec) {
-    if (!Array.isArray(response.output)) return;
-    response.output.forEach((item, outputIndex) => {
-      if (isRec(item)) this.refusalItem(outputIndex, item);
-    });
+    const output = Array.isArray(response.output) ? response.output : [];
+    const parts = output.flatMap((item, outputIndex) =>
+      isRec(item) && item.type === "message" && Array.isArray(item.content)
+        ? item.content.flatMap((part, contentIndex) => isRec(part) && part.type === "refusal"
+          ? [{ outputIndex, contentIndex, key: `${outputIndex}:${contentIndex}`, text: part.refusal }] : [])
+        : []);
+    // A terminal response may renumber its output, so each delivered part that has no counterpart
+    // at its own position accounts for one part with the same text elsewhere.
+    const moved = [...this.refusals].filter(([key]) => !parts.some(part => part.key === key)).map(([, { text }]) => text);
+    for (const { outputIndex, contentIndex, key, text } of parts) {
+      const match = this.refusals.has(key) ? -1 : moved.findIndex(delivered => delivered === text);
+      if (match >= 0) moved.splice(match, 1);
+      else this.refusal(outputIndex, contentIndex, text, false);
+    }
+    this.releaseRefusals();
   }
 
   releaseRefusals() {
