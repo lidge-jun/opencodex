@@ -150,18 +150,27 @@ export function compressUpstreamRequestBody(
     const ready = prepared?.take(body);
     return ready === undefined ? encode("gzip", body) : ready;
   }
-  if (typeof body !== "string" || !isCanonicalCodexResponsesUrl(target)) return null;
-  if (headers.has("content-encoding")) return null;
+  if (typeof body !== "string" || !isCanonicalCodexResponsesUrl(target) || headers.has("content-encoding")) {
+    prepared?.discardIfSingleUse();
+    return null;
+  }
   const size = Buffer.byteLength(body, "utf8");
   if (size > maxBodyBytes) {
-    if (size > maxBackgroundBodyBytes) return null;
+    if (size > maxBackgroundBodyBytes) {
+      prepared?.discardIfSingleUse();
+      return null;
+    }
     const expected = mode === undefined
       ? resolveLargeCanonicalCompressionMode()
       : (mode === "off" ? null : mode);
-    if (!expected) return null;
+    if (!expected) {
+      prepared?.discardIfSingleUse();
+      return null;
+    }
     const ready = prepared?.take(body);
     return ready && ready.encoding === expected ? ready : null;
   }
+  prepared?.discardIfSingleUse();
   const syncMode = mode ?? currentUpstreamRequestCompression();
   if (syncMode === "off" || size < MIN_COMPRESSIBLE_BODY_BYTES) return null;
   return encode(syncMode, body);
@@ -184,17 +193,33 @@ function isLargeNanoGptBody(target: string, body: unknown, headers: Headers): bo
 }
 
 export class PreparedUpstreamBody {
-  constructor(private source: string | undefined, private coded: CompressedUpstreamBody | null) {}
+  constructor(
+    private source: string | undefined,
+    private coded: CompressedUpstreamBody | null,
+    private readonly releaseOnMismatch = false,
+  ) {}
 
   /** The coded bytes, null when the codec failed, or undefined when they do not belong to this body. */
   take(body: string): CompressedUpstreamBody | null | undefined {
-    if (this.source === undefined || this.source !== body) return undefined;
+    if (this.source === undefined || this.source !== body) {
+      if (this.releaseOnMismatch) {
+        this.source = undefined;
+        this.coded = null;
+      }
+      return undefined;
+    }
     const coded = this.coded;
     // A send can pass this step twice. Without bytes there is nothing to use up, so the answer stays "uncompressed".
     if (!coded) return null;
     this.source = undefined;
     this.coded = null;
     return coded;
+  }
+
+  discardIfSingleUse(): void {
+    if (!this.releaseOnMismatch) return;
+    this.source = undefined;
+    this.coded = null;
   }
 }
 
@@ -313,5 +338,6 @@ async function prepareBody(
     }
   } catch { /* Silent for the same reason as above: identity is still correct. */ }
   signal?.throwIfAborted();
-  return new PreparedUpstreamBody(body, coded);
+  const singleUse = shrinkBelowBytes !== undefined;
+  return new PreparedUpstreamBody(singleUse && !coded ? undefined : body, coded, singleUse);
 }

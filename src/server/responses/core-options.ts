@@ -169,6 +169,9 @@ export interface HandleResponsesOptions {
    * holder with no principal preserves keyless replay; never populate it from client data.
    */
   replayPrincipal?: Readonly<{ clientPrincipalId: string | undefined }>;
+  replayPrincipalRevoked?: boolean;
+  unrecognizedApiKeyHeader?: boolean;
+  codexWsCaller?: string;
   /** Internal namespace minted once for a local Responses socket with an explicit handshake thread. */
   acpResumeConnection?: Readonly<{
     id: string; thread: string; lifetime: AbortController;

@@ -84,7 +84,7 @@ import { selectorRepairHint } from "../src/update/selector-install.mjs";
 import { settleFailedStart } from "../src/update/update-rollback.mjs";
 import { createNpmStateSnapshotIfAllowed, interruptedRestoreRefusal, markStateSnapshotSwapped, npmRollbackFailure, startAuthorizer } from "../src/update/npm-state-snapshot.mjs";
 import { serviceRefusalStateFile, waitBeforeRefusedServiceExit } from "../src/service/start-refusal-pacing.mjs";
-import { dashboardStopMarker, manualUpdateFailureGuidance, npmUpdateFailureGuidance, takeDashboardStopToken, updateAdmissionFailure } from "../src/update/update-failure-guidance.mjs";
+import { dashboardFailureMarker, dashboardStopMarker, manualUpdateFailureGuidance, npmPhaseFailureReason, npmUpdateFailureGuidance, takeDashboardFailureToken, takeDashboardStopToken, updateAdmissionFailure } from "../src/update/update-failure-guidance.mjs";
 import {
   captureCodexCliTransportEnv,
   CODEX_CLI_TRANSPORT_ENV_KEYS,
@@ -98,6 +98,11 @@ import { createLauncherServiceFlow, UPDATED_STATUS_PROBE_MS } from "../src/updat
 
 const PKG = "@bitkyc08/opencodex";
 const dashboardStopToken = takeDashboardStopToken(process.argv, process.platform);
+const dashboardFailureToken = takeDashboardFailureToken(process.argv);
+function emitDashboardFailure(reason, proxyRestored = null) {
+  const marker = dashboardFailureMarker(dashboardFailureToken, reason, proxyRestored);
+  if (marker) console.log("\n" + marker);
+}
 try {
   process.cwd();
 } catch {
@@ -306,6 +311,7 @@ async function runPackageManagerSelfUpdate(manager, child) {
     if (!started.ok) {
       console.error(`opencodex: ${started.error}${updateContention(configDir())}`);
       if (started.staleMarker) for (const line of staleUpdateMarkerHint(configDir())) console.error(line);
+      if (typeof emitDashboardFailure === "function") emitDashboardFailure("update-in-flight");
       process.exit(1);
     }
     process.once("exit", () => {
@@ -338,6 +344,7 @@ async function runPackageManagerSelfUpdate(manager, child) {
     const ownerResult = resolveOwner(resolvePnpmCommands());
     if (!ownerResult.ok) {
       console.error(`opencodex: ${ownerResult.reason}; aborting before stopping the proxy.`);
+      if (typeof emitDashboardFailure === "function") emitDashboardFailure("package-manager-unresolved");
       process.exit(1);
     }
     owner = ownerResult.owner;
@@ -367,6 +374,7 @@ async function runPackageManagerSelfUpdate(manager, child) {
   const installInvocation = managerInvocation(installArgs);
   if (!latestInvocation || !installInvocation) {
     console.error(`opencodex: could not resolve ${manager} from a trusted absolute PATH entry; aborting before stopping the proxy.`);
+    if (typeof emitDashboardFailure === "function") emitDashboardFailure("package-manager-unresolved");
     process.exit(1);
   }
   const latestResult = probeSpawnSync(latestInvocation.file, latestInvocation.args, readProbeOptions(latestInvocation));
@@ -388,7 +396,10 @@ async function runPackageManagerSelfUpdate(manager, child) {
   if (!child && mayLowerVersion(String(current), latest)) {
     const guard = downgradeGuard(String(current), latest);
     if (guard.notice) console.error(guard.notice);
-    if (guard.blocked) process.exit(1);
+    if (guard.blocked) {
+      if (typeof emitDashboardFailure === "function") emitDashboardFailure("downgrade-refused");
+      process.exit(1);
+    }
   }
 
   const queryRegistry = args => {
@@ -399,6 +410,7 @@ async function runPackageManagerSelfUpdate(manager, child) {
   const integrity = checkRegistryPackageIntegrity(PKG, latest || null, queryRegistry);
   if (integrity.ok === false) {
     console.error(`opencodex: ${integrity.reason}; aborting before stopping the proxy.`);
+    if (typeof emitDashboardFailure === "function") emitDashboardFailure("integrity-check-failed");
     process.exit(1);
   }
   if (integrity.ok === "skipped") {
@@ -419,6 +431,7 @@ async function runPackageManagerSelfUpdate(manager, child) {
       : process.platform === "win32" ? { ok: true, reason: "windows_skip" } : npmCache;
     if (!cachePreflight.ok) {
       console.error(`opencodex: ${npmCachePreflightFailureMessage(cachePreflight.reason)}. Aborting before stopping the proxy.`);
+      if (typeof emitDashboardFailure === "function") emitDashboardFailure("npm-cache-preflight-failed");
       process.exit(1);
     }
     npmCachePath = npmCache.path;
@@ -426,6 +439,7 @@ async function runPackageManagerSelfUpdate(manager, child) {
     if (!installAccess.ok) {
       console.error(`opencodex: ${installAccess.message}`);
       session?.refuse("install-dir-not-writable");
+      if (typeof emitDashboardFailure === "function") emitDashboardFailure("install-dir-not-writable");
       process.exit(1);
     }
   }
@@ -441,7 +455,10 @@ async function runPackageManagerSelfUpdate(manager, child) {
   let authorityLauncher = fileURLToPath(import.meta.url);
   const homePolicy = createUpdateServiceHomePolicy(() => readNodeUpdateHome(authorityLauncher), message => console.warn(message), process.argv.includes("--update-package-only"), parseUpdateWorkerHome(process.argv));
   const mayStart = startAuthorizer(homePolicy.authorizeMutation, configDir);
-  if (!homePolicy.authorizeMutation("package")) process.exit(1);
+  if (!homePolicy.authorizeMutation("package")) {
+    if (typeof emitDashboardFailure === "function") emitDashboardFailure("home-authority-refused");
+    process.exit(1);
+  }
   const serviceWasInstalled = homePolicy.serviceAllowed && serviceStatePaths.some(path => existsSync(path));
   // What this update may do to the runtime. The same rule the Bun updater applies, from the
   // same module: a desktop takeover vetoes both the stop and the service refresh below.
@@ -475,6 +492,7 @@ async function runPackageManagerSelfUpdate(manager, child) {
   if (runtimePlan.notice) console.log(runtimePlan.notice);
   if (!runtimePlan.mayReplacePackage) {
     console.error("opencodex: update stopped before tray handoff, runtime stop, or package replacement because runtime authority does not permit it.");
+    if (typeof emitDashboardFailure === "function") emitDashboardFailure("runtime-ownership-refused");
     process.exit(1);
   }
   // Every question to the session is asked here: before each download of npm, and again before each stop.
@@ -560,6 +578,7 @@ async function runPackageManagerSelfUpdate(manager, child) {
       if (preparation.reason === "npm-exit-unconfirmed") childOutcome = unconfirmedInstaller;
       console.error("opencodex: update aborted before stopping the proxy (" + preparation.phase + "): " + preparation.error);
       console.error(npmUpdateFailureGuidance({ ...preparation, pkgName: PKG, version: latest || undefined, tag }).lines.join("\n"));
+      if (typeof emitDashboardFailure === "function") emitDashboardFailure(typeof npmPhaseFailureReason === "function" ? npmPhaseFailureReason(preparation.phase) : "npm-install-failed");
       process.exit(1);
     }
     preparedNpm = preparation.prepared;
@@ -749,6 +768,7 @@ async function runPackageManagerSelfUpdate(manager, child) {
       if (!homePolicy.authorizeMutation("runtime")) return;
       ({ liveness: recoveryLiveness, plan: recovery } = planRecovery());
     }
+    let restored = null;
     if (recovery.reason === "desktop-supervised") {
       console.log("OpenCodex Desktop supervises the proxy; no CLI runtime was restored.");
     } else if (recovery.reason === "ownership-unknown") {
@@ -761,12 +781,15 @@ async function runPackageManagerSelfUpdate(manager, child) {
       console.error("opencodex: no verified active launcher remains for automatic recovery; reinstall opencodex manually.");
     } else if (recovery.action === "service") {
       console.warn(`opencodex: ${reason} after stopping the proxy — restoring the previous background service.`);
-      refreshBackgroundServiceOrStartDirect();
+      const outcome = refreshBackgroundServiceOrStartDirect();
+      const sameOwnerLive = ownershipIdentity(readOwnership()) === stoppedOwnershipIdentity && currentPackageRuntimeLiveness() === "live";
+      if (outcome === undefined && sameOwnerLive) restored = homePolicy.serviceAllowed ? "service" : "direct";
+      else if (outcome === "unsupervised" && sameOwnerLive) restored = "direct";
     } else if (recovery.action === "direct") {
       console.warn(`opencodex: ${reason} after stopping the proxy — restarting the previous version directly.`);
-      startProxyDirectly();
+      if (startProxyDirectly() === true) restored = "direct";
     }
-    return recovery;
+    return { ...recovery, restored };
   }
   /**
    * Restore the previous background service after a certified failed stop (#9273).
@@ -845,10 +868,13 @@ async function runPackageManagerSelfUpdate(manager, child) {
     const lockedPlan = planUpdateRuntimeHandling({ ...lockedOwnership, serviceInstalled: serviceWasInstalled, supervision: observeSupervision() });
     // Under the lease, so no other updater can still be restoring.
     const unfinishedRestore = interruptedRestoreRefusal(["update"], configDir());
-    if (unfinishedRestore || !homePolicy.authorizeMutation("package") || lockedOwnership.subjectToken !== admittedToken || !lockedPlan.mayReplacePackage) {
+    const lockedPackageAllowed = !unfinishedRestore && homePolicy.authorizeMutation("package");
+    if (unfinishedRestore || !lockedPackageAllowed || lockedOwnership.subjectToken !== admittedToken || !lockedPlan.mayReplacePackage) {
       releaseUpdateLease();
       console.error(unfinishedRestore ?? lockedPlan.notice
         ?? "opencodex: update stopped because runtime ownership changed before stop authorization; rerun from the beginning.");
+      if (typeof emitDashboardFailure === "function") emitDashboardFailure(unfinishedRestore ? "activation-admission-refused"
+        : !lockedPackageAllowed ? "home-authority-refused" : "runtime-ownership-refused");
       process.exit(1);
     }
     // pnpm can activate an older launcher before we can inspect its files. Prove
@@ -862,6 +888,7 @@ async function runPackageManagerSelfUpdate(manager, child) {
     if (!canRecoverDowngrade()) {
       releaseUpdateLease();
       console.error("opencodex: cannot verify service recovery with an older launcher. Check service status and use absolute home paths, including sqlite_home, before downgrading.");
+      if (typeof emitDashboardFailure === "function") emitDashboardFailure("downgrade-recovery-unavailable");
       process.exit(1);
     }
     runtimePlan = lockedPlan;
@@ -885,6 +912,7 @@ async function runPackageManagerSelfUpdate(manager, child) {
     } catch (error) {
       for (const line of updateAdmissionFailure(error)) console.error("opencodex: " + line);
       releaseUpdateLease();
+      if (typeof emitDashboardFailure === "function") emitDashboardFailure("activation-admission-refused");
       process.exit(1);
     }
 
@@ -896,7 +924,7 @@ async function runPackageManagerSelfUpdate(manager, child) {
     if (!homePolicy.packageOnly && trayBeforeUpdate.stopBeforeReplacement) {
       console.log("⏹  Handing off the Windows tray before updating...");
       try {
-        if (!homePolicy.authorizeMutation("tray")) { closeActivationBestEffort(); releaseUpdateLease(); process.exit(1); }
+        if (!homePolicy.authorizeMutation("tray")) { closeActivationBestEffort(); releaseUpdateLease(); if (typeof emitDashboardFailure === "function") emitDashboardFailure("home-authority-refused"); process.exit(1); }
         let stopAttempted = false;
         handoffWindowsTrayForUpdate(trayBeforeUpdate, {
           stop: () => {
@@ -911,6 +939,7 @@ async function runPackageManagerSelfUpdate(manager, child) {
         closeActivationBestEffort();
         releaseUpdateLease();
         console.error("opencodex: could not stop the Windows tray; aborting before package replacement.");
+        if (typeof emitDashboardFailure === "function") emitDashboardFailure("tray-handoff-refused");
         process.exit(1);
       }
     }
@@ -927,6 +956,7 @@ async function runPackageManagerSelfUpdate(manager, child) {
       closeActivationBestEffort();
       releaseUpdateLease();
       console.error("opencodex: pending teardown requires manual recovery before package replacement; run 'ocx stop' from the owning installation.");
+      if (typeof emitDashboardFailure === "function") emitDashboardFailure("pending-teardown-outstanding");
       process.exit(1);
     }
     const stopNeeded = !homePolicy.packageOnly && (serviceWasInstalled || hasRuntimeState || hasPendingTeardown);
@@ -935,10 +965,11 @@ async function runPackageManagerSelfUpdate(manager, child) {
       releaseUpdateLease();
       console.error(runtimePlan.notice
         ?? "opencodex: update stopped because this installation may not stop the current runtime.");
+      if (typeof emitDashboardFailure === "function") emitDashboardFailure("runtime-ownership-refused");
       process.exit(1);
     }
     if (stopNeeded) {
-      if (!homePolicy.authorizeMutation("runtime")) { closeActivationBestEffort(); releaseUpdateLease(); process.exit(1); }
+      if (!homePolicy.authorizeMutation("runtime")) { closeActivationBestEffort(); releaseUpdateLease(); if (typeof emitDashboardFailure === "function") emitDashboardFailure("home-authority-refused"); process.exit(1); }
       const preStopPlan = planUpdateRuntimeHandling({
         ...readOwnership(), serviceInstalled: serviceWasInstalled, supervision: observeSupervision(),
       });
@@ -946,18 +977,20 @@ async function runPackageManagerSelfUpdate(manager, child) {
         console.error(preStopPlan.notice);
         closeActivationBestEffort();
         releaseUpdateLease();
+        if (typeof emitDashboardFailure === "function") emitDashboardFailure("runtime-ownership-refused");
         process.exit(1);
       }
-      if (!homePolicy.authorizeMutation("runtime")) { closeActivationBestEffort(); releaseUpdateLease(); process.exit(1); }
+      if (!homePolicy.authorizeMutation("runtime")) { closeActivationBestEffort(); releaseUpdateLease(); if (typeof emitDashboardFailure === "function") emitDashboardFailure("home-authority-refused"); process.exit(1); }
       if (serviceWasInstalled && !homePolicy.serviceAllowed) {
         console.warn("Service authority changed before proxy stop; check 'ocx service status' before retrying the update.");
         closeActivationBestEffort();
         releaseUpdateLease();
+        if (typeof emitDashboardFailure === "function") emitDashboardFailure("home-authority-refused");
         process.exit(1);
       }
       stopAttempted = true;
       console.log("⏹  Stopping the running proxy before updating...");
-      if (!homePolicy.authorizeMutation(serviceWasInstalled ? "service" : "runtime")) { closeActivationBestEffort(); releaseUpdateLease(); process.exit(1); }
+      if (!homePolicy.authorizeMutation(serviceWasInstalled ? "service" : "runtime")) { closeActivationBestEffort(); releaseUpdateLease(); if (typeof emitDashboardFailure === "function") emitDashboardFailure("home-authority-refused"); process.exit(1); }
       const stopArgs = [launcher, "stop"];
       stopArgs.push("--json");
       const stopEnv = mutationChildEnvironment();
@@ -1023,6 +1056,7 @@ async function runPackageManagerSelfUpdate(manager, child) {
         releaseUpdateLease();
         const marker = (decision.reason === "stop-failed" || proxyDown) && dashboardStopMarker(dashboardStopToken, stopRes, proxyDown);
         if (marker) console.log("\n" + marker); // Node writes synchronously to the Windows dashboard's pipe.
+        else if (typeof emitDashboardFailure === "function") emitDashboardFailure(decision.reason === "teardown-outstanding" ? "pending-teardown-outstanding" : "proxy-still-running");
         process.exit(1);
       }
       if (historyOnlyStop || historyRestoreIncomplete()) {
@@ -1046,16 +1080,27 @@ async function runPackageManagerSelfUpdate(manager, child) {
     const replacementOwnership = readOwnership();
     const replacementPlan = planUpdateRuntimeHandling({ ...replacementOwnership, serviceInstalled: serviceWasInstalled, supervision: observeSupervision() });
     const replacementLiveness = currentPackageRuntimeLiveness();
-    const refused = !homePolicy.authorizeMutation("package") || replacementOwnership.subjectToken !== admittedToken
-      || !replacementPlan.mayReplacePackage || replacementLiveness !== "dead" || !canRecoverDowngrade();
+    const packageAllowed = homePolicy.authorizeMutation("package");
+    const ownershipRefused = replacementOwnership.subjectToken !== admittedToken || !replacementPlan.mayReplacePackage;
+    const livenessRefused = replacementLiveness !== "dead";
+    const downgradeRefused = !canRecoverDowngrade();
+    const refused = !packageAllowed || ownershipRefused || livenessRefused || downgradeRefused;
     const undrained = !refused && mayLowerVersion(String(current), latest) ? drainCredentials() : null;
     if (refused || undrained) {
       closeActivationBestEffort();
-      recoverStoppedRuntimeAfterFailure("replacement was refused");
+      const recovery = recoverStoppedRuntimeAfterFailure("replacement was refused");
       releaseUpdateLease();
       if (trayBeforeUpdate.restoreOnFailure && homePolicy.authorizeMutation("own-tray")) runTrayLifecycle(launcher, "start", homePolicy.authorizeMutation);
       console.error((undrained && `opencodex: ${undrained}`) ?? replacementPlan.notice
         ?? "opencodex: update stopped because runtime ownership or liveness changed after the stop decision; rerun from the beginning.");
+      if (typeof emitDashboardFailure === "function") emitDashboardFailure(
+        undrained ? "credential-drain-failed"
+          : !packageAllowed ? "home-authority-refused"
+          : ownershipRefused ? "runtime-ownership-refused"
+          : livenessRefused ? "proxy-still-running"
+          : "downgrade-recovery-unavailable",
+        recovery?.restored ?? null,
+      );
       process.exit(1);
     }
     } catch (error) {
@@ -1094,7 +1139,7 @@ async function runPackageManagerSelfUpdate(manager, child) {
     if (startedPid !== null) acceptOwnRestart(startedPid);
     return { ok: true, ...settled };
   };
-  let mayRecover = true;
+  let mayRecover = true, failureRecovery = null;
   try {
     // npm keeps the existing stage -> verify -> swap -> rollback flow. pnpm owns a
     // content-addressable store and generated global shims, so its path uses pnpm's own
@@ -1266,22 +1311,25 @@ async function runPackageManagerSelfUpdate(manager, child) {
         `Run 'ocx update' again or follow the manual recovery steps below.`);
       res = { status: 1 };
     }
-    if (res.status !== 0 && mayRecover && npmFailure?.phase !== "state-restore" && childOutcome.error !== "installer-termination-unconfirmed") recoverStoppedRuntimeAfterFailure("update failed");
+    if (res.status !== 0 && mayRecover && npmFailure?.phase !== "state-restore" && childOutcome.error !== "installer-termination-unconfirmed") failureRecovery = recoverStoppedRuntimeAfterFailure("update failed");
   } finally {
     // Expected aborts release before process.exit(); this covers every thrown or newly-added
     // path and keeps token restoration coupled to the lease itself.
     releaseUpdateLease();
   }
-  if (childOutcome.error === "installer-termination-unconfirmed") process.exit(1);
+  if (childOutcome.error === "installer-termination-unconfirmed") {
+    if (typeof emitDashboardFailure === "function") emitDashboardFailure(manager === "pnpm" ? "pnpm-install-failed" : "npm-install-failed");
+    process.exit(1);
+  }
   const postInstallPlan = planUpdateRuntimeHandling({ ...readOwnership(), serviceInstalled: serviceWasInstalled, supervision: observeSupervision() });
   if (res.status === 0) {
     authorityLauncher = postUpdateLauncher;
     if (homePolicy.packageOnly) {
-      if (!homePolicy.authorizeMutation("package-publish")) process.exit(1);
+      if (!homePolicy.authorizeMutation("package-publish")) { if (typeof emitDashboardFailure === "function") emitDashboardFailure("home-authority-refused"); process.exit(1); }
       guardedRun(homePolicy.authorizeMutation, "package-publish", console.log, [`\nUpdated${latest ? ` to v${latest}` : ""}.`]);
       homePolicy.check(homePolicy.initial);
       console.log(`Restart the proxy:  ${launcherStartHint(postUpdateLauncher, bakePort)}`);
-      if (!homePolicy.authorizeMutation("package-publish")) process.exit(1);
+      if (!homePolicy.authorizeMutation("package-publish")) { if (typeof emitDashboardFailure === "function") emitDashboardFailure("home-authority-refused"); process.exit(1); }
       guardedExit(homePolicy.authorizeMutation, "package-publish", process.argv.includes("--update-worker-result") ? UPDATE_PACKAGE_ONLY_EXIT_CODE : 0);
     }
     const restoreOwnStoppedTray = () => {
@@ -1291,14 +1339,16 @@ async function runPackageManagerSelfUpdate(manager, child) {
     };
     if (!homePolicy.authorizeMutation("publish")) {
       restoreOwnStoppedTray();
+      if (typeof emitDashboardFailure === "function") emitDashboardFailure("home-authority-refused");
       process.exit(1);
     }
     guardedRun(homePolicy.authorizeMutation, "publish", console.log, [`\nUpdated${latest ? ` to v${latest}` : ""}.`]);
     if (!postInstallPlan.mayStopRuntime) console.warn("Runtime authority does not permit CLI recovery; no service was refreshed or proxy started.");
-    if (!homePolicy.authorizeMutation("shim") || repairCodexShimIfNeeded(postUpdateLauncher, homePolicy.authorizeMutation) === false) { restoreOwnStoppedTray(); process.exit(1); }
+    if (!homePolicy.authorizeMutation("shim") || repairCodexShimIfNeeded(postUpdateLauncher, homePolicy.authorizeMutation) === false) { restoreOwnStoppedTray(); if (typeof emitDashboardFailure === "function") emitDashboardFailure("home-authority-refused"); process.exit(1); }
     if (trayBeforeUpdate.refreshAfterReplacement) {
       if (!homePolicy.authorizeMutation("tray")) {
         restoreOwnStoppedTray();
+        if (typeof emitDashboardFailure === "function") emitDashboardFailure("home-authority-refused");
         process.exit(1);
       }
       const tray = guardedSpawnSync(homePolicy.authorizeMutation, "tray", process.execPath, [postUpdateLauncher, ...trayBeforeUpdate.installArgs], {
@@ -1319,30 +1369,38 @@ async function runPackageManagerSelfUpdate(manager, child) {
       try { refreshed = refreshBackgroundServiceOrStartDirect(); }
       finally { releaseUpdateLease(); }
       if (failedStart) await rollBackFailedNpmStart();
+      if ((refreshed === "unsupervised" || refreshed === "unsettled" || refreshed === "refused") && typeof emitDashboardFailure === "function") {
+        emitDashboardFailure(refreshed === "refused" ? "home-authority-refused" : "post-update-service-unsettled");
+      }
       if (refreshed === "unsupervised" || refreshed === "unsettled" || refreshed === "refused") process.exit(1);
     } else if (postInstallPlan.mayStopRuntime) {
-      if (!homePolicy.authorizeMutation("runtime")) process.exit(1);
+      if (!homePolicy.authorizeMutation("runtime")) { if (typeof emitDashboardFailure === "function") emitDashboardFailure("home-authority-refused"); process.exit(1); }
       authorityLauncher = postUpdateLauncher;
       if (stopAttempted) {
         let started;
         try { started = startProxyDirectly(); }
         finally { releaseUpdateLease(); }
         if (failedStart) await rollBackFailedNpmStart();
-        if (started !== true && started !== "vetoed") process.exit(1);
+        if (started !== true && started !== "vetoed") {
+          if (typeof emitDashboardFailure === "function") emitDashboardFailure(started === "refused" ? "home-authority-refused" : "post-update-restart-failed");
+          process.exit(1);
+        }
       } else console.log(`Restart the proxy:  ${launcherStartHint(postUpdateLauncher, bakePort)}`);
     }
-    if (!homePolicy.authorizeMutation("publish")) process.exit(1);
+    if (!homePolicy.authorizeMutation("publish")) { if (typeof emitDashboardFailure === "function") emitDashboardFailure("home-authority-refused"); process.exit(1); }
     // Files alone prove nothing, and an answer on the port may come from another proxy. The new proxy confirms
     // the attempt itself, with its own PID and version (backup-confirmation.ts).
     if (activationJournal) console.log("The previous version is kept until the updated proxy has served.");
     guardedExit(homePolicy.authorizeMutation, "publish", 0);
   }
   if (trayOwed && postUpdateLauncherUsable && homePolicy.authorizeMutation("own-tray")) runTrayLifecycle(postUpdateLauncher, "start", homePolicy.authorizeMutation);
+  const restored = failureRecovery?.restored ?? null;
   if (npmFailure) {
     // Phase-specific next step (#5624): whether the previous version is still in place decides
     // between "retry" and "restore", and a bare reinstall must follow a stop (#5496).
     const guidance = npmUpdateFailureGuidance({ ...npmFailure, pkgName: PKG, version: latest || undefined, tag });
     console.error(`\nUpdate failed (npm ${npmFailure.phase}). ${guidance.lines.join("\n")}`);
+    if (typeof emitDashboardFailure === "function") emitDashboardFailure(typeof npmPhaseFailureReason === "function" ? npmPhaseFailureReason(npmFailure.phase) : "npm-install-failed", restored);
     process.exit(1);
   }
   const guidance = manualUpdateFailureGuidance({
@@ -1353,6 +1411,7 @@ async function runPackageManagerSelfUpdate(manager, child) {
     owner,
   });
   console.error(`\nUpdate failed (${manager} exit ${res.status ?? "?"}). ${guidance.join("\n")}`);
+  if (typeof emitDashboardFailure === "function") emitDashboardFailure(manager === "pnpm" ? "pnpm-install-failed" : "npm-install-failed", restored);
   process.exit(1);
 }
 

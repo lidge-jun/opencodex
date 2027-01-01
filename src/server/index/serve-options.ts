@@ -13,7 +13,7 @@ import {
 } from "./serve-contract";
 import { serveDiscoveredModels } from "./serve-models-route";
 import { modelAliasIdPromoter } from "./model-alias-id";
-import { localShadowFollowScope } from "../responses/shadow-follow-conversation";
+import { isUnrecognizedLoopbackApiKey, localShadowFollowScope } from "../responses/shadow-follow-conversation";
 import { isLinkManagementPath } from "../../link/management-routes";
 import { takeRouteProof } from "../../link/route-proof";
 import {
@@ -611,7 +611,7 @@ export function createServeOptions(ctx: ServeOptionsContext) {
             websocketLease,
             sessionLaneIdFromRequest(req.headers),
             classifyUsageClient(req.headers), replayPrincipal, replayScope, handshakePrincipal,
-          ), shadowFollowLocalScope, peerLocal: currentRequestIsLocal() },
+          ), shadowFollowLocalScope, peerLocal: currentRequestIsLocal(), unrecognizedApiKeyHeader: isUnrecognizedLoopbackApiKey(unidentifiedLoopback, req.headers) },
         })) return undefined as unknown as Response;
         releaseConnectionReplayScope(replayScope);
         websocketLease.release();

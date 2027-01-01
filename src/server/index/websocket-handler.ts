@@ -435,20 +435,19 @@ export function createWebsocketHandler(
             const retainedPrincipal = ws.data.replayPrincipal;
             const replayPrincipal = retainedPrincipal && (isContextPrincipalCurrent(retainedPrincipal.clientPrincipalId, config)
               ? retainedPrincipal : { clientPrincipalId: undefined });
+            const replayPrincipalRevoked = Boolean(retainedPrincipal?.clientPrincipalId && !replayPrincipal?.clientPrincipalId);
             // The connection scope is a live-socket capability, not a retained credential:
             // once closed or expired it stops backfilling the replay owner entirely.
             const retainedScope = ws.data.replayScope;
             const replayScope = retainedScope && connectionReplayScopeLive(retainedScope) ? retainedScope : undefined;
-            if ((retainedPrincipal?.clientPrincipalId && !replayPrincipal?.clientPrincipalId) || (retainedScope && !replayScope)) {
-              ws.data.acpResumeConnection?.lifetime.abort();
-            }
+            if (replayPrincipalRevoked || (retainedScope && !replayScope)) ws.data.acpResumeConnection?.lifetime.abort();
             const settlement = openExternalResponsesTurn(wsAdmission, isCurrent);
             const response = await settlement.run(() => handleResponses(req, config, logCtx, {
               advisorAdmissionPolicy,
               ...(wsAdmission ? { admission: wsAdmission } : {}),
               // Keep an empty holder after revocation: a different forwarded bearer
               // must not become this connection's retained replay owner.
-              ...(replayPrincipal ? { replayPrincipal } : {}),
+              ...(replayPrincipal ? { replayPrincipal, replayPrincipalRevoked } : {}), unrecognizedApiKeyHeader: ws.data.unrecognizedApiKeyHeader,
               ...(!replayPrincipal && ws.data.shadowFollowLocalScope ? { shadowFollowLocalScope: ws.data.shadowFollowLocalScope } : {}),
               ...(replayScope ? { replayScope } : {}),
               acpResumeConnection,

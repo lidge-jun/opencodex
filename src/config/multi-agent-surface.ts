@@ -153,6 +153,19 @@ export function multiAgentModelModesSelectV2(config: ModelModeConfig): boolean {
   return hasMultiAgentModelMode(config, "v2") || hasMultiAgentModelMode(config, "v2-plaintext");
 }
 
+export function multiAgentPinsSelectV2(
+  config: Pick<OcxConfig, "multiAgentMode"> & ModelModeConfig,
+): boolean {
+  const mode = resolveMultiAgentMode(config);
+  return mode === "v2-plaintext" || mode === "v2" || multiAgentModelModesSelectV2(config);
+}
+
+export function multiAgentPinsAllV2(
+  config: Pick<OcxConfig, "multiAgentMode"> & ModelModeConfig,
+): boolean {
+  return resolveMultiAgentMode(config) === "v2-plaintext" && !hasMultiAgentModelMode(config, "v1");
+}
+
 export function hasMultiAgentModelMode(config: ModelModeConfig, mode: MultiAgentModelMode): boolean {
   for (const value of resolveMultiAgentModeByModel(config).values()) if (value === mode) return true;
   return false;

@@ -77,11 +77,11 @@ The Google tool-schema loss report retains fixed categories, bounded counts, and
 only. It copies no request content and adds no bytes to the upstream wire; see the
 [Google provider contract](../providers/google.md#google-tool-schema-loss-reporting).
 
-`src/server/request-decompress.ts` observes the UTF-8 sizes of decoded text and reserialized JSON
-without allocating encoded byte arrays solely to count them, and drops the boxed wire `Uint8Array`
-reference as soon as decompression produces a distinct decoded buffer (and clears decoded bytes
-after text decoding) so wire, decoded, and parsed copies do not stay live together. Parsed-body
-accounting still uses the byte length of `JSON.stringify(parsed)`: numeric normalization can make it
+`src/server/request-decompress.ts` observes decoded text and reserialized JSON UTF-8 sizes without
+encoded counting copies, drops the boxed wire `Uint8Array` after decoding, clears decoded bytes
+after text decoding, and clears the JSON string right after `JSON.parse` before serialized-size
+measurement and awaiting reservation settlement so wire, decoded, text, and parsed copies do not
+overlap. Parsed-body accounting still uses the byte length of `JSON.stringify(parsed)`: numeric normalization can make it
 larger than the input text. `src/server/json-serialized-bytes.ts` walks iteratively to avoid stack overflow and counts long escape-free strings as UTF-8 bytes plus two quotes.
 JSON declarations of 2–16 MiB can guide buffer growth, never admission. When both declared and received sizes reach 2 MiB, JSON decoding uses a view; multipart keeps an exact-size buffer.
 Wire and decoded sizes are captured before release, so request-body facts,
@@ -95,7 +95,7 @@ Responses/compact JSON strings of at least 1 MiB as a UTF-8 buffer; configuredOu
 `src/lib/proxy-env.ts` encodes every other destination's string body before native Bun fetch, while
 injected executors keep theirs. These copies are not counting allocations or retained continuations; existing limits, the serialization observation and nested dispatch are unchanged.
 With the opt-in `upstreamRequestCompression`, an eligible body (1 KiB–16 MiB) is compressed there by
-`src/server/responses/request-compression.ts`, while >16 MiB–128 MiB canonical bodies compress off the event loop (`Bun.zstdCompress` by default when unset, or configured codec; `"off"` disables it) under the shared 2-job concurrency bound before `beforeDispatch` (#10183). Gzip passes the original string to `Bun.gzipSync` (sync) or worker `zlib.gzip` (async), while async zstd passes the string to `Bun.zstdCompress` without a full-input UTF-8 Buffer copy; sync zstd still encodes a UTF-8 input buffer that briefly overlaps its coded output for that send. Neither codec retains these bytes beyond the send. Admission limits and every byte observation still measure the uncompressed body; native codec workspace is not a counted JavaScript copy.
+`src/server/responses/request-compression.ts`, while >16 MiB–128 MiB canonical bodies compress off the event loop (`Bun.zstdCompress` by default when unset, or configured codec; `"off"` disables it) under the shared 2-job concurrency bound before `beforeDispatch` (#10183). Gzip passes the original string to `Bun.gzipSync` (sync) or worker `zlib.gzip` (async), while async zstd passes the string to `Bun.zstdCompress` without a full-input UTF-8 Buffer copy; sync zstd still encodes a UTF-8 input buffer that briefly overlaps its coded output for that send. Neither codec retains these bytes beyond the send, and a canonical >16 MiB `PreparedUpstreamBody` drops its source string and coded bytes on mismatch or ineligible fallback. Admission limits and every byte observation still measure the uncompressed body; native codec workspace is not a counted JavaScript copy.
 Optional [history slimming](upload-reduction.md#historical-image-and-tool-context) can shorten a
 native Responses create before this encoding step. Native `/responses/compact` is encoded from
 the complete context.
@@ -440,12 +440,7 @@ body first, and the encrypted-output preflight in `passthrough-dispatch.ts` (thr
 `combo-stream-preflight.ts`, bounded to 4 MiB before it commits) each keep their default
 queue of one upstream chunk on a paced turn. They are opt-in per provider or bounded, and
 marking them would need the paced decision before the exchange is built.
-A passthrough turn also keeps no parsed copy of its outbound body while it streams
-(`src/server/responses/passthrough-dispatch.ts`): the undeclared-tool guard parses it once when
-the request is built, and only its tool scope (`outboundToolScope` in
-`src/server/responses/outbound-request-body.ts`: the tool catalog, the selection, the parallel
-flag and the input items that declare tools) stays for the later readers, snapshot repair and
-the Grok tool scope, so a large request's input is not held twice (#8601). A streaming combo
+A passthrough turn also keeps no parsed copy of its outbound body while it streams (`src/server/responses/passthrough-dispatch.ts`): on canonical forward routes without snapshot repair, Grok/xAI scope or tool rewrites, `refreshToolGuardState` skips reparsing the outbound body; otherwise the undeclared-tool guard parses it once when built and retains only its tool scope (`outboundToolScope` in `src/server/responses/outbound-request-body.ts`: the tool catalog, selection, parallel flag and tool-declaring input items) for snapshot repair and Grok tool scope, so a large request's input is not held twice (#8601). A streaming combo
 child's required-tool check (`src/server/responses/combo-required-tool-fulfillments.ts`) also
 parses the outbound body once when it is built and keeps whether it denies every tool and its
 tool declarations (shallow copies, which can share nested schema objects with the parse), never the
@@ -509,7 +504,7 @@ the original JSON; other payloads stay plain version-1 JSON.
 References, digests, prospective reservations and disk totals measure the physical
 envelope. The reader accepts both formats and enforces the decoded-record ceiling
 before bounded decompression, then validates the original response ID and payload.
-For each string value containing a code unit above U+00FF, resident accounting adds the excess, if any, of two bytes per UTF-16 unit over its UTF-8 size. Property names and ASCII siblings keep their original charge.
+For each string value containing a code unit above U+00FF, resident accounting adds the excess, if any, of two bytes per UTF-16 unit over its UTF-8 size; property names and ASCII siblings keep their original charge. `src/responses/json-byte-length.ts` measures resident bytes and uncompressed (<128 KiB or >16 MiB) prospective spill bytes iteratively without full `JSON.stringify` allocations, and `writeResponseSpillDurablyAsync` prepares the directory before serializing and drops its buffer right after writing before awaiting Windows ACL hardening.
 Snapshot and spill payload caps measure serialized bytes. Windows ACL publication also requires room for the decoded history in pinned memory. Even an empty queue refuses an oversized history before publication with `ECAPACITY` and a failure tombstone.
 Connection-owned WebSocket histories are memory-only. Higher charges can cause earlier refusal or eviction under the shared resident cap even while a socket stays open. No spill or snapshot can restore these entries.
 A history that exceeds the resident cap only through this charge takes the existing oversized path. On Windows, a candidate accepted into the ACL publication queue stays resident until publication ends, so pruning can drop connection-owned histories while it waits. Its disk reservation can reclaim older spills before acceptance, even when the candidate is then refused with a tombstone.
