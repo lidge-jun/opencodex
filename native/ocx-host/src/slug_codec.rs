@@ -21,11 +21,15 @@ pub fn routed_slug(provider: &str, id: &str) -> String {
 }
 
 /// `decodeRoutedModelIdOrThrow`: the native id `requested` names among `known`, or
-/// an error when more than one known id shares its encoded form.
+/// an error when more than one known id shares its encoded form. Encoded forms never
+/// contain `/`, so an exact known slash id can only mean itself.
 pub fn decode_routed_model_id<'a, I>(requested: &str, known: I) -> Result<String, String>
 where
     I: IntoIterator<Item = &'a str> + Clone,
 {
+    if requested.contains('/') && known.clone().into_iter().any(|id| id == requested) {
+        return Ok(requested.to_owned());
+    }
     let encoded_requested = encode_routed_model_id(requested);
     let mut matches: Vec<&str> = known
         .clone()
@@ -81,9 +85,13 @@ mod tests {
         assert_eq!(decode_routed_model_id("plain", k.clone()).unwrap(), "plain");
         // Unknown ids pass through for an honest upstream error; no blind '-' -> '/'.
         assert_eq!(decode_routed_model_id("x-y", k).unwrap(), "x-y");
-        // Two known ids with one encoded form are refused rather than guessed.
+        // Two known ids with one encoded form are refused rather than guessed,
+        // except for an exact slash id.
         let ambiguous = ["a/b", "a-b"];
         assert!(decode_routed_model_id("a-b", ambiguous.iter().copied()).is_err());
-        assert!(decode_routed_model_id("a/b", ambiguous.iter().copied()).is_err());
+        assert_eq!(
+            decode_routed_model_id("a/b", ambiguous.iter().copied()).unwrap(),
+            "a/b"
+        );
     }
 }
