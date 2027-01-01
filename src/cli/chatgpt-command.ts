@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { loadConfig } from "../config";
+import type { OcxConfig } from "../types";
 import { readConfigFileSnapshot } from "../config/diagnostics";
 import { chatgptDesktopConfigIssue } from "../config/schema/chatgpt-desktop";
 import {
@@ -98,6 +99,18 @@ async function quitApp(install: DesktopAppInstall, launcher: string): Promise<bo
   return appState(install, launcher).running === false;
 }
 
+function printStatus(config: OcxConfig, install: DesktopAppInstall | null | undefined, launcher: string): void {
+  const app = install ? appState(install, launcher)
+    : install === undefined ? { running: null, shim: null } : { running: false, shim: false };
+  const configIssue = config.chatgptDesktop?.appServerShim === true ? null : chatgptDesktopIssueInFile();
+  const flag = config.chatgptDesktop?.appServerShim === true ? "on"
+    : configIssue ? `off (config.json ${configIssue}; the whole chatgptDesktop block is ignored)` : "off";
+  console.log(`app-server shim (experimental): ${flag}
+launcher: ${existsSync(launcher) ? "present" : "absent"}
+app: ${install === undefined ? "unknown (app discovery failed)" : install ? (app.running === null ? "unknown (process inspection failed)" : app.running ? "running" : "not running") : "not installed"}
+CODEX_CLI_PATH launcher: ${app.shim === null ? "unknown" : app.shim ? "yes" : "no"}`);
+}
+
 export async function handleChatgptCommand(args: string[], platform: NodeJS.Platform = process.platform): Promise<number> {
   const sub = args[0];
   if (!sub || ["help", "--help", "-h"].includes(sub)) {
@@ -125,15 +138,7 @@ export async function handleChatgptCommand(args: string[], platform: NodeJS.Plat
     const launcher = chatgptShimLauncherPath();
     const install = discoverApp();
     if (sub === "status") {
-      const app = install ? appState(install, launcher)
-        : install === undefined ? { running: null, shim: null } : { running: false, shim: false };
-      const configIssue = config.chatgptDesktop?.appServerShim === true ? null : chatgptDesktopIssueInFile();
-      const flag = config.chatgptDesktop?.appServerShim === true ? "on"
-        : configIssue ? `off (config.json ${configIssue}; the whole chatgptDesktop block is ignored)` : "off";
-      console.log(`app-server shim (experimental): ${flag}
-launcher: ${existsSync(launcher) ? "present" : "absent"}
-app: ${install === undefined ? "unknown (app discovery failed)" : install ? (app.running === null ? "unknown (process inspection failed)" : app.running ? "running" : "not running") : "not installed"}
-CODEX_CLI_PATH launcher: ${app.shim === null ? "unknown" : app.shim ? "yes" : "no"}`);
+      printStatus(config, install, launcher);
       return 0;
     }
     if (install === undefined) {

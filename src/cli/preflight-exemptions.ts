@@ -1,16 +1,20 @@
 import { isOrchestratedUpdateArgv } from "../update/orchestrated-arguments.mjs";
 
+const INDEPENDENT_SUBCOMMANDS = new Set([
+  // Engine selection is independent of Codex launcher ownership, even for malformed commands.
+  "chatgpt skydive",
+  "integration connections",
+  // Reading the bounded link diagnostics file must not repair, harden or create anything first.
+  "link diagnostics",
+]);
+
 /** Identify command namespaces whose execution must not trigger automatic shim repair. */
 export function skipsCodexShimAutoRestore(command: string | undefined, args: string[]): boolean {
   if (command === "uninstall" || command === "remove") return true;
   // Contract discovery and orchestrated update must validate before any repair.
   if (command === "capabilities" || command === "batch" || command === "skills") return true;
-  // Engine selection is independent of Codex launcher ownership, even for malformed commands.
-  if (command === "chatgpt" && args[1] === "skydive") return true;
   // Both spellings of the Connections view only read, and a bad --client must be refused first.
-  if (command === "connections" || (command === "integration" && args[1] === "connections")) return true;
-  // Reading the bounded link diagnostics file must not repair, harden or create anything first.
-  if (command === "link" && args[1] === "diagnostics") return true;
+  if (command === "connections" || INDEPENDENT_SUBCOMMANDS.has(`${command} ${args[1]}`)) return true;
   if (command === "update" && isOrchestratedUpdateArgv(args)) return true;
   // The headless Desktop updater validates its installation before anything changes; with or
   // without --json it must not repair a shim first.
