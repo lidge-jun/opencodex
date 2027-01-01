@@ -456,7 +456,7 @@
   "src/providers/reasoning-effort-diagnostic.ts::isReasoningEffortRejection": {"lines":157,"branches":130},
   "src/providers/resolved-model-policy.ts::prepareProviderPolicy": {"lines":333,"branches":136},
   "src/providers/resolved-model-policy.ts::prepareProviderPolicy/resolvePreparedModel": {"lines":172,"branches":125},
-  "src/providers/routed-config.ts::routedProviderConfig": {"lines":231,"branches":143},
+  "src/providers/routed-config.ts::routedProviderConfig": {"lines":229,"branches":141},
   "src/providers/service-tier.ts::buildFastPolicyAuthority": {"lines":57,"branches":41},
   "src/providers/stale-reasoning-list-migration.ts::projectStaleReasoningLists": {"lines":39,"branches":48},
   "src/remote-control/workspace-codex-runtime.ts::CodexRemoteWorkspaceRuntimeFactory/start": {"lines":235,"branches":26},

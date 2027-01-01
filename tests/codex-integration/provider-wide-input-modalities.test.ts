@@ -9,7 +9,7 @@ import { providerConfigSeed } from "../../src/providers/derive";
 import { getProviderRegistryEntry } from "../../src/providers/registry";
 import { resolveModelPolicy } from "../../src/providers/resolved-model-policy";
 import { routedProviderConfig } from "../../src/providers/routed-config";
-import { listManagementModelRows, toExportModel } from "../../src/server/management/model-rows";
+import { declaredModelInputModalities, listManagementModelRows, toExportModel } from "../../src/server/management/model-rows";
 import type { OcxConfig, OcxProviderConfig } from "../../src/types";
 import { requiresVisionPreprocessing } from "../../src/vision/plan";
 
@@ -60,6 +60,10 @@ describe("provider-wide input modalities", () => {
     const renamed = config("codebuddy-cn", { liveModels: false, noVisionModels: undefined });
     renamed.providers = { mine: renamed.providers["codebuddy-cn"]! };
     const renamedRows = await published(renamed);
+    const routed = routedProviderConfig("mine", renamed.providers["mine"]!);
+    expect(["glm-5v-turbo", "glm-4.7"].map(id => requiresVisionPreprocessing(renamed, routed, id, "mine"))).toEqual([false, true]);
+    const operator = config("codebuddy-cn", { inputModalities: ["text", "image"], noVisionModels: ["glm-5v-turbo"] });
+    expect(declaredModelInputModalities(operator, "codebuddy-cn", "glm-4.7")).toEqual(["text"]);
     expect([renamedRows["glm-5v-turbo"], renamedRows["glm-4.7"]]).toEqual([["text", "image"], ["text"]]);
   });
 

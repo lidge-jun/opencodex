@@ -40,7 +40,7 @@ import { isVisionReasoningEffort, keepReasoningLevels, modelRecordValue } from "
 import { routedSlug, slugEquals } from "../../providers/slug-codec";
 import type { OcxConfig } from "../../types";
 import { enrichProviderFromRegistry } from "../../providers/derive";
-import { withoutBlindModelImageInput } from "../../providers/resolved-model-policy-merge";
+import { operatorInputModalities } from "../../codex/catalog/provider-input-modalities";
 import { ensureCodexEntitlementFreshness } from "../../codex/model-entitlements";
 import { fetchAllModels } from "./model-discovery";
 import { CatalogGatherBusyError, gatherRoutedModels, type GatherRoutedModelsOptions } from "../../codex/catalog/routed-gather";
@@ -184,7 +184,7 @@ export function declaredModelInputModalities(
   enrichProviderFromRegistry(providerName, enriched);
   const declared = enriched.modelCapabilities?.[modelId]?.inputModalities
     ?? modelRecordValue(enriched.modelInputModalities, modelId)
-    ?? withoutBlindModelImageInput(provider.inputModalities, enriched.noVisionModels, modelId);
+    ?? operatorInputModalities(providerName, provider, modelId);
   return Array.isArray(declared) && declared.length > 0 ? [...declared] : undefined;
 }
 

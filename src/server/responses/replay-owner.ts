@@ -5,6 +5,7 @@ import { responseReplayOwnerKey } from "../../responses/state/replay-owner";
 import { connectionReplayScopeForThread, connectionReplayScopeOwnerKey } from "../../responses/state/connection-scope";
 import type { HandleResponsesOptions } from "./core-options";
 import { isContextPrincipalCurrent } from "../auth-cors";
+import { principalScopedSessionId } from "../caller-session-identity";
 import { currentRequestIsLocal } from "../../lib/request-peer-scope";
 import { registerLiveConfigObserver } from "../../lib/state-store-registrations";
 import type { OcxConfig } from "../../types";
@@ -62,16 +63,17 @@ export function httpAcpClientScope(
   body: unknown,
   options: Pick<HandleResponsesOptions, "admission" | "inboundWire" | "promptCacheKeyIsSharedCohort"
     | "advisorInternal" | "internalSidecarCall" | "internalDecisionCall" | "visionDescribeTerminal">,
-  promotedSessionId?: string,
 ): HttpAcpClientScope {
   if (options.advisorInternal || options.internalSidecarCall || options.internalDecisionCall || options.visionDescribeTerminal) return {};
   const loopback = options.admission?.kind === "loopback" && currentRequestIsLocal();
   if (options.inboundWire === "anthropic" || headers.has("x-codex-parent-thread-id")) return { loopback };
-  // Ingress writes a promoted prompt_cache_key into session_id, where it would outrank the client's own headers.
-  const named = CLIENT_SESSION_HEADERS.map(name => clientSession(headers.get(name)))
-    .find(value => value !== undefined && value !== promotedSessionId);
   const cacheKey = options.promptCacheKeyIsSharedCohort !== true && body && typeof body === "object"
     ? clientSession((body as { prompt_cache_key?: unknown }).prompt_cache_key) : undefined;
+  // Ingress writes a promoted prompt_cache_key into session_id, where it would outrank the client's own
+  // headers. It is recomputed here because retries copy the headers without saying what was promoted.
+  const promoted = cacheKey && options.admission ? principalScopedSessionId(cacheKey, options.admission) : undefined;
+  const named = CLIENT_SESSION_HEADERS.map(name => clientSession(headers.get(name)))
+    .find(value => value !== undefined && value !== promoted);
   return { loopback, session: named ?? cacheKey };
 }
 

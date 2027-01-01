@@ -74,7 +74,7 @@ function parseAndAnnotateResponsesRequest(args: {
     parsed._admissionPrincipalId = replayPrincipal;
     parsed._acpResumeOwner = options.inboundTransport === "websocket"
       ? acpResumeOwner(replayPrincipal, inboundOwnThreadId, options.acpResumeConnection, config)
-      : httpAcpResumeOwner(replayPrincipal, inboundOwnThreadId, config, originalBody, httpAcpClientScope(req.headers, originalBody, options, promotedSessionId));
+      : httpAcpResumeOwner(replayPrincipal, inboundOwnThreadId, config, originalBody, httpAcpClientScope(req.headers, originalBody, options));
     const catalogBody = options.directRequest && parsed.context.tools?.length
       ? { tools: parsed.context.tools.map(tool => ({ type: "function", name: tool.name })) } : parsed._rawBody;
     const currentCatalog = currentTurnWireToolCatalogBody(catalogBody, parsed._replayPrefixLen);

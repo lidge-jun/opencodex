@@ -48,7 +48,7 @@ export const LOG_ERROR_CODES: ReadonlySet<string> = new Set([
   "vibe_acp_allowance_exhausted", "vibe_acp_auth_required", "vibe_acp_interactive_only", "vibe_acp_invalid_proxy",
   "vibe_acp_local_only", "vibe_acp_model_not_offered", "vibe_acp_model_switched", "vibe_acp_model_unproven",
   "vibe_acp_protocol", "vibe_acp_refused", "vibe_acp_timeout", "vibe_acp_tool_catalog", "vibe_acp_turn_limit",
-  "vibe_acp_unavailable", "cli_not_found", "model_not_found", "unsupported_capability", "unsupported_input_modality",
+  "vibe_acp_unavailable", "cli_not_found", "model_not_found", "timeout", "unsupported_capability", "unsupported_input_modality",
 ]);
 
 const HTTP_CODE = /^http_[1-5][0-9]{2}$/;

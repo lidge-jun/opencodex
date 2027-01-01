@@ -3,8 +3,7 @@ import { getProviderRegistryEntry } from "../../providers/registry";
 import { registryOwnsRoutedTransport } from "../../providers/registry/transport";
 import { enrichProviderFromRegistry } from "../../providers/derive";
 import { reasoningCapabilitiesFromConfig } from "../../providers/reasoning-capabilities";
-import { registryInputModalities } from "../../codex/catalog/provider-input-modalities";
-import { withoutBlindModelImageInput } from "../../providers/resolved-model-policy-merge";
+import { operatorInputModalities, registryInputModalities } from "../../codex/catalog/provider-input-modalities";
 import { modelRecordValue } from "../../reasoning-effort";
 import { configuredReasoningSummarySupport } from "../../codex/catalog/model-hints";
 import type { CatalogModel } from "../../codex/catalog";
@@ -38,7 +37,7 @@ interface CustomRowOverrideSource {
 function declaredOrDefaultModalities(row: { provider: string; id: string }, enriched: OcxProviderConfig): readonly string[] | undefined {
   return enriched.modelCapabilities?.[row.id]?.inputModalities
     ?? modelRecordValue(enriched.modelInputModalities, row.id)
-    ?? withoutBlindModelImageInput(enriched.inputModalities, enriched.noVisionModels, row.id)
+    ?? operatorInputModalities(row.provider, enriched, row.id)
     ?? registryInputModalities(row.provider, enriched, row.id);
 }
 
