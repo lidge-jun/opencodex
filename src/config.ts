@@ -420,7 +420,7 @@ export function initializePersistedConfigIfMissing(
 }
 
 /** Persist `config` to config.json under the config-mutation lock. */
-export function saveConfig(config: OcxConfig, { replaceEngine = false } = {}): void {
+export function saveConfig(config: OcxConfig, { replaceEngine = false, replaceProviderSpendLimits = false } = {}): void {
   const pinError = configReasoningPinsConfigError(config);
   if (pinError) throw new Error(pinError);
   assertConfigSavable(config);
@@ -434,7 +434,9 @@ export function saveConfig(config: OcxConfig, { replaceEngine = false } = {}): v
     );
     // Telemetry consent is owned by the file, as in the live save (see carryPersistedTelemetry).
     const telemetry = carryPersistedTelemetry(withProvenance, onDisk);
-    if (persistConfigUnlocked(withProvenance, { replaceEngine, deleted: pendingConfigDeletionKeys(config) })) bumpGenerationForCooperatingConfigWrite();
+    if (persistConfigUnlocked(withProvenance, {
+      replaceEngine, replaceProviderSpendLimits, deleted: pendingConfigDeletionKeys(config),
+    })) bumpGenerationForCooperatingConfigWrite();
     adoptPersistedConfigMigrations(config, withProvenance);
     if (telemetry.carried) adoptPersistedTelemetry(config, telemetry.value);
     if (withProvenance.configRebaseProvenance === undefined) delete config.configRebaseProvenance;
