@@ -66,8 +66,8 @@ function createPoolRuntime(poolOptions: PoolOptions) {
   };
 
   const taintWorkspaceForEntry = (entry: PoolSessionEntry): void => {
-    recordUnconfirmedWorkspace(entry.workspacePath, entry.platform);
     if (entry.deps.limiter) {
+      recordUnconfirmedWorkspace(entry.workspacePath, entry.platform);
       const s = entry.deps.limiter.tryAcquire(POOL_MAX_CONCURRENT_PROMPTS, entry.workspacePath, entry.platform);
       if (s.ok) {
         s.markCleanupUnconfirmed?.();
@@ -78,17 +78,25 @@ function createPoolRuntime(poolOptions: PoolOptions) {
     taintWorkspaceCleanupUnconfirmed(entry.configDir, entry.workspacePath, entry.deps.lockHooks);
   };
 
-  const reapIdleChild = (entry: PoolSessionEntry, live: LivePoolChild, immediate: boolean): Promise<void> => {
+  const reaping = new Set<PoolSessionEntry>();
+  const reapIdleChild = (entry: PoolSessionEntry, live: LivePoolChild, immediate: boolean): Promise<boolean> => {
+    reaping.add(entry);
     const pending = reapLiveChild(live, entry.deps, entry.platform, immediate)
       .catch(() => false)
       .then(confirmed => {
         if (live.slot) {
-          if (!confirmed) live.slot.markCleanupUnconfirmed?.();
+          if (!confirmed) {
+            if (entry.deps.limiter) recordUnconfirmedWorkspace(entry.workspacePath, entry.platform);
+            live.slot.markCleanupUnconfirmed?.();
+          }
           live.slot.release();
         } else if (!confirmed) taintWorkspaceForEntry(entry);
+        return confirmed;
       })
       .finally(() => {
         pendingIdleReaps.delete(entry);
+        reaping.delete(entry);
+        unregisterIfIdle();
       });
     pendingIdleReaps.set(entry, pending);
     return pending;
@@ -126,8 +134,7 @@ function createPoolRuntime(poolOptions: PoolOptions) {
     const live = entry.live;
     entry.live = undefined;
     entry.reclaimedIdle = true;
-    await reapIdleChild(entry, live, false);
-    return true;
+    return reapIdleChild(entry, live, false);
   };
 
   const reclaimIdleOverlapping = async (workspacePath: string, platform = process.platform): Promise<boolean> => {
@@ -140,6 +147,11 @@ function createPoolRuntime(poolOptions: PoolOptions) {
       if (entry.live && !await reclaimIdle(entry.delegationSessionId)) return false;
     }
     return !isWorkspaceUnconfirmed(workspacePath, platform);
+  };
+
+  let running = 0;
+  const unregisterIfIdle = () => {
+    if (!running && !sessions.size && !reaping.size) poolShutdownDrains.delete(drainForShutdown);
   };
 
   const closeSession = async (sessionId: string, idleOnly = false): Promise<boolean> => {
@@ -159,15 +171,17 @@ function createPoolRuntime(poolOptions: PoolOptions) {
     } else {
       await pendingIdleReaps.get(entry);
     }
+    unregisterIfIdle();
     return true;
   };
 
   const closeAll = async (): Promise<void> => {
     const ids = [...sessions.keys()];
     await Promise.all(ids.map(id => closeSession(id)));
-    while (pendingIdleReaps.size > 0) {
-      await Promise.all([...pendingIdleReaps.values()]);
+    while (reaping.size > 0) {
+      await Promise.all([...reaping].map(entry => pendingIdleReaps.get(entry)));
     }
+    unregisterIfIdle();
   };
 
   const drainForShutdown = (): Promise<void> => {
@@ -183,10 +197,16 @@ function createPoolRuntime(poolOptions: PoolOptions) {
     return shutdownDrain;
   };
 
-  poolShutdownDrains.add(drainForShutdown);
-  registerAsyncOptionalShutdownHook("agy-delegation-session-pool", drainAgySessionPools, killTrackedAgyProcesses);
-
   return {
+    beginTurn() {
+      running++;
+      poolShutdownDrains.add(drainForShutdown);
+      registerAsyncOptionalShutdownHook("agy-delegation-session-pool", drainAgySessionPools, killTrackedAgyProcesses);
+    },
+    endTurn() {
+      running--;
+      unregisterIfIdle();
+    },
     sessions, now, guards, activeTurns, defaultIdleTtlMs, recordUnconfirmedWorkspace, isWorkspaceUnconfirmed,
     overlapsWorkspace, reapIdleChild, clearIdleTimer, scheduleIdleReclaim, evictIfFull,
     releaseReservation() { retentionReservations--; },
@@ -207,7 +227,14 @@ export function createAgyDelegationSessionPool(poolOptions: PoolOptions = {}): A
     getExcludedModels: ts => guards.getExcludedModels(ts ?? now()),
     isModelExcluded: (model, ts) => guards.isModelExcluded(model, ts ?? now()),
     guards,
-    runTurn: (request, options, deps) => runPoolTurn(pool, request, options, deps),
+    async runTurn(request, options, deps) {
+      pool.beginTurn();
+      try {
+        return await runPoolTurn(pool, request, options, deps);
+      } finally {
+        pool.endTurn();
+      }
+    },
     reclaimIdle,
     reclaimIdleOverlapping,
     closeSession,

@@ -203,4 +203,4 @@ export function attachIdleDrain(
 
 // Closing or evicting a session removes it before its child finishes exiting.
 // Track each reap independently, even when multiple sessions share a workspace.
-export const pendingIdleReaps = new Map<PoolSessionEntry, Promise<void>>();
+export const pendingIdleReaps = new Map<PoolSessionEntry, Promise<boolean>>();

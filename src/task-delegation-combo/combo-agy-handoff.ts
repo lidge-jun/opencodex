@@ -248,7 +248,7 @@ function currentTaskStart(input: unknown[], afterTools: boolean): number {
     const item = asRecord(input[i]);
     if (!item || isBatchContext(item)) continue;
     // An unphased progress message immediately before a call is not a terminal answer.
-    if (!lookingForTask && item.role === "assistant" && item.status !== "incomplete" && item.status !== "in_progress"
+    if (!lookingForTask && item.role === "assistant" && item.phase !== "commentary" && item.status !== "incomplete" && item.status !== "in_progress"
       && !item.function_call && !(Array.isArray(item.tool_calls) && item.tool_calls.length)
       && !(beforeCall && item.phase == null)) return i + 1;
     beforeCall = isToolCallItem(item);
@@ -271,7 +271,7 @@ function getLastCompletedAssistantText(body: unknown): string {
   if (!raw || !Array.isArray(raw.input)) return "";
   for (let i = raw.input.length - 1; i >= 0; i -= 1) {
     const rec = asRecord(raw.input[i]);
-    if (!rec || rec.role !== "assistant" || rec.status === "incomplete" || rec.status === "in_progress") continue;
+    if (!rec || rec.role !== "assistant" || rec.phase === "commentary" || rec.status === "incomplete" || rec.status === "in_progress") continue;
     const text = stripEnvelopes(extractTextFromContent(rec.content));
     if (text) return clipText(text, MAX_SNIPPET_CHARS);
   }

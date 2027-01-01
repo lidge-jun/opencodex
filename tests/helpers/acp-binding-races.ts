@@ -11,6 +11,35 @@ import { handleClaudeMessages } from "../../src/server/claude-messages";
 import { acquireSpendLedgerOwner } from "../../src/lib/spend-ledger-owner";
 import { locally, executeComboAgyDelegationLocal, executeComboResponsesLocal, makeTempDir, makeFakePool, makeConfig, result, activeSession, blocked, setup, restoreFixture } from "./combo-acp-fixture";
 
+async function assertExplicitFollowupEffort() {
+  try {
+    const { ws, old, current, pool, calls } = setup();
+    const outcome = await executeComboAgyDelegationLocal({
+      req: new Request("http://localhost/v1/responses", { method: "POST" }),
+      body: { metadata: { cwd: ws }, previous_response_id: old.lastResponseId, reasoning: { effort: "low" }, input: "Continue" },
+      comboId: "mix", config: makeConfig(ws), pool, ownerPrincipal: "owner", lane: old.lane, activeSession: current(),
+      target: old, targetRoute: { providerName: old.provider, modelId: old.model }, responseModel: "combo/mix",
+    });
+    expect(outcome.ok).toBe(true);
+    expect(calls[0]?.reasoningEffort).toBe("low");
+  } finally { restoreFixture(); }
+}
+
+async function assertCompletionDespiteCleanupFailure() {
+  try {
+    const { ws, old, pool } = setup();
+    pool.closeSession = async () => { throw new Error("cleanup failed"); };
+    const outcome = await executeComboAgyDelegationLocal({
+      req: new Request("http://localhost/v1/responses", { method: "POST" }),
+      body: { metadata: { cwd: ws }, input: "Write once" },
+      comboId: "mix", config: makeConfig(ws), pool, ownerPrincipal: "owner",
+      target: old, targetRoute: { providerName: old.provider, modelId: old.model }, responseModel: "combo/mix",
+    });
+    expect(outcome.ok).toBe(true);
+    if (outcome.ok) expect(await outcome.response.text()).toContain("Write once");
+  } finally { restoreFixture(); }
+}
+
 function assertARefusedFollowUpCompletesDeferredNativeRetirementAfterMinutes() {
   for (const minutes of [0, 31] as const) {
     try {
@@ -461,6 +490,8 @@ async function assertLateCompletionNeverRetiresANewerBinding() {
 }
 
 export async function assertAcpBindingRaces() {
+  await assertExplicitFollowupEffort();
+  await assertCompletionDespiteCleanupFailure();
   assertARefusedFollowUpCompletesDeferredNativeRetirementAfterMinutes();
   await assertImageOnlyInputIsRefusedBeforeACPDispatchButPreserved();
   await assertChatTranslationPreservesAutomaticCompactionRefusalBeforeACPSelection();

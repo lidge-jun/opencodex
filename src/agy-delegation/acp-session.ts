@@ -51,7 +51,7 @@ export async function driveDelegationSession(params: SessionParams): Promise<Ses
   };
 
   const send = (frame: Record<string, unknown>): void => {
-    if (!settled && (!cancelPending || frame.method === "session/cancel") && stdin && !stdin.destroyed && !stdin.writableEnded) {
+    if (!settled && (!cancelPending || frame.method === "session/cancel" || (frame.method === undefined && frame.id !== undefined)) && stdin && !stdin.destroyed && !stdin.writableEnded) {
       stdin.write(`${JSON.stringify(frame)}\n`);
       if (frame.method === "session/prompt") {
         emitProgress({ phase: "running", toolCallsObserved: frames.toolCallsObserved });

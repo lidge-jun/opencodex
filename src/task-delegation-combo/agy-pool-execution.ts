@@ -142,8 +142,7 @@ export async function executePoolTurn(ctx: ReservedTurn): Promise<AgyDelegationT
   let taskResult: AgyDelegationTaskResult;
   try {
     const turn = await runReservedTurn(ctx, owner);
-    if ("status" in turn) return turn;
-    taskResult = await completePoolTurn(ctx, owner, turn);
+    taskResult = "status" in turn ? turn : await completePoolTurn(ctx, owner, turn);
   } catch (error) {
     let cleanupUnconfirmed = false;
     if (owner.spawnedChild && owner.spawnFailed) await owner.spawnedChild.tempWorkspace.remove().catch(() => {});

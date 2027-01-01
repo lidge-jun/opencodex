@@ -1,5 +1,5 @@
-import { expect, test } from "bun:test";
-import { buildStructuredAgyHandoffPrompt, classifyAgyLaneContinuation } from "../../src/task-delegation-combo/combo-agy-handoff";
+import { expect } from "bun:test";
+import { buildStructuredAgyHandoffPrompt, classifyAgyLaneContinuation, evaluateComboAgySwitchBoundary } from "../../src/task-delegation-combo/combo-agy-handoff";
 
 function extractInstructions(instructions: string): string | undefined {
 return buildStructuredAgyHandoffPrompt({ instructions, input: [{ role: "user", content: "task" }] }, "active_agy_followup").contextSummary;
@@ -156,6 +156,8 @@ function assertHandlesManyUnmatchedOpenTagsWithoutRepeatedSuffixScans() {
 }
 
 export async function assertAgyHandoffEnvelope() {
+  assertCompletedCommentary();
+  assertArrayToolOutcomes();
   assertRetainedFollowUpsDoNotReviveAnOldInstructionWhen();
   assertStaleResponseAndAGYAssistantIdsTakePrecedenceOverProse();
   assertSkipsEmptyCurrentUserMetadataWithinATurnWithoutReviving();
@@ -168,4 +170,27 @@ export async function assertAgyHandoffEnvelope() {
   assertRemovesSupportedEnvelopesCaseInsensitivelyIncludingAttributes();
   assertPreservesUnmatchedAndMalformedTagsWhileRemovingTheFirstMatching();
   assertHandlesManyUnmatchedOpenTagsWithoutRepeatedSuffixScans();
+}
+
+function assertCompletedCommentary() {
+  const commentary = { role: "assistant", phase: "commentary", status: "completed", content: "Inspecting parser" };
+  expect(buildStructuredAgyHandoffPrompt({ input: [
+    { role: "user", content: "Add a parser regression" }, commentary,
+  ] }, "new_task_entry").task).toBe("Add a parser regression");
+  const handoff = buildStructuredAgyHandoffPrompt({ input: [
+    { role: "assistant", status: "completed", content: "Earlier work" },
+    { role: "user", content: "Fix parser" }, commentary,
+    { type: "function_call", call_id: "c", name: "write_file", arguments: "{}" },
+    { type: "function_call_output", call_id: "c", output: "done" },
+  ] }, "post_tool_boundary");
+  expect(handoff.parts?.lastCompletedWork).toBe("Earlier work");
+}
+
+function assertArrayToolOutcomes() {
+  const body = { input: [
+    { role: "user", content: "Write file" },
+    { type: "function_call", call_id: "c", name: "write_file", arguments: "{}" },
+    { type: "function_call_output", call_id: "c", output: '[{"exit_code":1,"stdout":"stopped"}]' },
+  ] };
+  expect(evaluateComboAgySwitchBoundary({ body, headers: new Headers() })).toMatchObject({ allowed: false, reason: "uncertain_tool_outcome" });
 }

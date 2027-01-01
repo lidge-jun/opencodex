@@ -11,7 +11,7 @@ import { isSelectableCodexPoolAccount, MAIN_CODEX_ACCOUNT_ID } from "../codex/ac
 import type { QuotaPool, QuotaPoolWindow } from "../quota-pool/contract";
 import { quotaPoolAccountRef, readQuotaPoolIdentity } from "../quota-pool/identity";
 import { comboDestinationQuotaExhausted } from "../router";
-import { isAgyProviderTarget } from "../server/responses/gpt-compaction-routing";
+import { isAgyComboTarget } from "../server/responses/compaction-selector";
 import { providerCodexAccountMode } from "../providers/registry";
 import { isCodexAccountPlanExcluded } from "../codex/routing/selection";
 import { configuredCodexMainDuplicate } from "../codex/collision-identity";
@@ -104,17 +104,22 @@ function configuredQuotaAccountRefs(pool: QuotaPool, config: OcxConfig, identity
   return { configuredAccountRefs, mainAccountRef };
 }
 
+function accountQuota(acc: QuotaPool["providers"][number]["accounts"][number], now: number) {
+  const w = parseWindowWorst(acc.windows, now);
+  const exhausted = w.exhausted || (acc.provider === "openai" && acc.state === "exhausted"
+    && (!acc.windows?.length || (w.usedPercent ?? 0) >= CODEX_EXHAUSTED_USAGE_PERCENT));
+  return { ...w, exhausted };
+}
+
 function applyAccountQuota(out: ExternalGptQuotaSnapshot, prov: QuotaPool["providers"][number], aggregateAccounts: QuotaPool["providers"][number]["accounts"], now: number, scopedFields: { scoped?: NonNullable<ExternalGptQuotaSnapshot[string]["scoped"]> }): void {
       let bestPercent: number | undefined;
       let allKnown = aggregateAccounts.length > 0;
       let allExhausted = true;
       for (const acc of aggregateAccounts) {
-        const w = parseWindowWorst(acc.windows, now);
-        const accExhausted = w.exhausted || (prov.provider === "openai" && acc.state === "exhausted"
-          && (!acc.windows?.length || (w.usedPercent ?? 0) >= CODEX_EXHAUSTED_USAGE_PERCENT));
-        if (!accExhausted) allExhausted = false;
-        if (!accExhausted && w.usedPercent === undefined) allKnown = false;
-        if (!accExhausted && w.usedPercent !== undefined) {
+        const w = accountQuota(acc, now);
+        if (!w.exhausted) allExhausted = false;
+        if (!w.exhausted && w.usedPercent === undefined) allKnown = false;
+        if (!w.exhausted && w.usedPercent !== undefined) {
           if (bestPercent === undefined || w.usedPercent < bestPercent) bestPercent = w.usedPercent;
         }
       }
@@ -165,7 +170,7 @@ function snapshotFromQuotaPool(
       if (prov.provider === "openai") {
         for (const acc of activeAccounts) {
           const accountId = acc.provider === "openai" ? configuredAccountRefs.get(acc.accountRef) : undefined;
-          const w = parseWindowWorst(acc.windows, now);
+          const w = accountQuota(acc, now);
           if (accountId && (w.exhausted || w.usedPercent !== undefined)) {
             out[`codexAccount:${accountId}`] = {
               ...(w.usedPercent !== undefined ? { usedPercent: w.usedPercent } : {}),
@@ -270,13 +275,12 @@ export function externalQuotaForDestination(
   const entry = snapshot[requestedProvider] ?? snapshot[providerName];
   if (!entry?.scoped || !model) return entry;
   const parts = model.toLowerCase().split(/[^a-z0-9]+/);
-  const scoped = entry.scoped[model] ?? parts.map(part => entry.scoped?.[`family:${part}`]).find(Boolean);
-  if (!scoped) return entry;
-  return {
-    ...entry,
-    exhausted: entry.exhausted || scoped.exhausted,
-    usedPercent: scoped.usedPercent === undefined ? entry.usedPercent : Math.max(entry.usedPercent ?? 0, scoped.usedPercent),
-  };
+  const scopes = [entry.scoped[model], ...parts.map(part => entry.scoped?.[`family:${part}`])].filter(scope => scope !== undefined);
+  return scopes.reduce<typeof entry>((result, scope) => ({
+    ...result,
+    exhausted: result.exhausted || scope.exhausted,
+    usedPercent: scope.usedPercent === undefined ? result.usedPercent : Math.max(result.usedPercent ?? 0, scope.usedPercent),
+  }), entry);
 }
 
 export function evaluateGptTargetQuota(
@@ -286,7 +290,7 @@ export function evaluateGptTargetQuota(
   exhaustedPercent = DEFAULT_GPT_QUOTA_EXHAUSTED_PERCENT,
   deps: GptTargetQuotaDeps = {},
 ): GptTargetQuotaEvaluation {
-  if (isAgyProviderTarget(config, target.provider)) {
+  if (isAgyComboTarget(config, target)) {
     return { target, available: false, reason: "provider_unavailable" };
   }
   const resolved = resolveComboTargetProvider(config, target);

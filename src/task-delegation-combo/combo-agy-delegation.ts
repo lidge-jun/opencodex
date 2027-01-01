@@ -289,7 +289,7 @@ export async function executeComboAgyDelegation(
       workspace: auth.workspacePath,
       mode: auth.executionMode,
       model: selectedModel,
-      ...(!reusingSession && reasoningEffort ? { reasoningEffort } : {}),
+      ...((!reusingSession || bodyEffort !== undefined) && reasoningEffort ? { reasoningEffort } : {}),
       ...(reusingSession ? { sessionId: params.activeSession!.delegationSessionId } : {}),
       keepSession: true,
     }, {

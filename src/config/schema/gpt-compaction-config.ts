@@ -22,8 +22,7 @@ function isGptModel(modelId: string): boolean {
 function isAgyProvider(providers: Record<string, unknown>, providerName: string): boolean {
   const trimmed = providerName.trim();
   if (!trimmed) return false;
-  const direct = Object.hasOwn(providers, trimmed) ? providers[trimmed] : undefined;
-  if (isAgyAcpProvider(trimmed, direct)) return true;
+  if (Object.hasOwn(providers, trimmed)) return isAgyAcpProvider(trimmed, providers[trimmed]);
   const lower = trimmed.toLowerCase();
   for (const [name, row] of Object.entries(providers)) {
     if (!isRecord(row)) continue;

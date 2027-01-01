@@ -51,9 +51,11 @@ function uncertainText(text: string, zeroExit = false): boolean {
   const payload = text.replace(/^Script completed\r?\n(?:Wall time[^\n]*\n)?Output:\r?\n/i, "").trim();
   if (!payload && text.trim()) return true;
   if (UNCONFIRMED_RESULT_RE.test(payload)) return true;
-  if (payload.startsWith("{")) {
+  if (payload.startsWith("{") || payload.startsWith("[")) {
     try {
-      const parsed = asRecord(JSON.parse(payload));
+      const value = JSON.parse(payload);
+      if (Array.isArray(value) && value.some(item => Array.isArray(item) || (asRecord(item) && failedResult(item)))) return true;
+      const parsed = asRecord(value);
       if (parsed) {
         if (failedResult(parsed)) return true;
         if (hasZeroExit(parsed)) return false;

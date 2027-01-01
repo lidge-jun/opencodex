@@ -1,7 +1,7 @@
 import { isAgyComboTarget, qualifyProviderModel, resolveCompactionComboId, resolveExactBareModelRoute } from "./compaction-selector";
 import { selectorTargetsAgy } from "./compaction-agy-selector";
 import { isAutoCompactionGpt6LunaAvailable, resolveDefaultGptCompactionTarget, type AutoCompactionLunaQuotaDeps } from "./auto-compaction-luna";
-export { isAgyProviderTarget, qualifyProviderModel } from "./compaction-selector";
+export { qualifyProviderModel } from "./compaction-selector";
 export { AUTO_COMPACTION_GPT6_LUNA_MODEL, isAutoCompactionLunaRoute } from "./auto-compaction-luna";
 import type { OcxComboTarget, OcxConfig } from "../../types";
 import { isDeclaredReasoningEffort } from "../../reasoning-effort";

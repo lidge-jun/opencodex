@@ -8,7 +8,7 @@ import {
   fetchWithTransientRetry,
   isConnectionResetError,
   isNonReplayableResponse,
-  trackDeferredReplayRefusal, markLocalRefusalNonReplayable,
+  trackDeferredReplayRefusal, markLocalRefusalNonReplayable, markAmbiguousSendNonReplayable,
   carryReplayRefusal, hasClientReplayVeto, isAutomaticReplayBlocked,
   isReplayRefusalResponse,
   replayRefusalDetail,
@@ -30,11 +30,16 @@ afterEach(() => {
 });
 
 test("a late local refusal blocks replay of an existing wrapper", () => {
-  const source = trackDeferredReplayRefusal(new Response());
-  const wrapper = carryDeferredReplayRefusal(source, new Response());
-  expect(isNonReplayableResponse(wrapper)).toBe(false);
-  markLocalRefusalNonReplayable(source);
-  expect(isNonReplayableResponse(wrapper)).toBe(true);
+  for (const mark of [markLocalRefusalNonReplayable, markAmbiguousSendNonReplayable]) {
+    const source = trackDeferredReplayRefusal(new Response());
+    const wrapper = carryDeferredReplayRefusal(source, new Response());
+    expect(isNonReplayableResponse(wrapper)).toBe(false);
+    mark(source);
+    expect(isNonReplayableResponse(wrapper)).toBe(true);
+    const early = new Response();
+    mark(early);
+    expect(isNonReplayableResponse(carryDeferredReplayRefusal(trackDeferredReplayRefusal(early), new Response()))).toBe(true);
+  }
 });
 
 describe("isConnectionResetError", () => {

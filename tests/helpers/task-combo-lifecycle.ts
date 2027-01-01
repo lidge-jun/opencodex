@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { AgyAcpChild, AgyAcpSpawn } from "../../src/adapters/agy-acp/process";
-import { createAgyDelegationLimiter, type AgyDelegationDeps } from "../../src/agy-delegation/runner";
+import { clearUnconfirmedDelegationLocks, createAgyDelegationLimiter, type AgyDelegationDeps } from "../../src/agy-delegation/runner";
 import { createAgyDelegationMcpServer } from "../../src/agy-delegation/mcp-server";
 import { resolveAgyDelegationConfig } from "../../src/agy-delegation/config";
 import { createAgyDelegationSessionPool } from "../../src/task-delegation-combo/agy-session-pool";
@@ -101,6 +101,8 @@ async function assertBlocksOverlappingWorkspacesDuringPendingCleanupCleanup() {
         expect((await run(nested)).diagnostics.cleanupUnconfirmed).toBe(true);
         const state = await Bun.file(join(configDir, "agy-delegation-locks", "active.json")).json();
         expect(state.entries).toMatchObject([{ status: "unconfirmed_cleanup" }]);
+        clearUnconfirmedDelegationLocks(configDir, { expectedEntries: state.entries });
+        expect((await run(nested)).status).toBe("completed");
       } else {
         expect((await run(ws)).status).toBe("completed");
       }

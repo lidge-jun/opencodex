@@ -237,8 +237,10 @@ async function evaluateComboEligibility(args: ComboIngressBase) {
   const payloadEligible = (target: (typeof combo.targets)[number]): boolean =>
     mutable.comboPayloadReadable || !unreadableEncryptedAgentTask || canDecryptUnreadableAgentTask(target);
   const muse = createComboMuseToolEligibility(args, mutable);
+  const { autoCompactionExcludesAgy, agyEligibleForTurn } = comboAgyCompactionPolicy(selectionConfig,
+    options.compactionRoutingOverride, { headers: req.headers, body, inboundTransport: options.inboundTransport, autoCompactionHttpTurn: options.agyAcpAutoCompactionHttpTurn });
   const capabilityCandidate = (target: (typeof combo.targets)[number]): boolean =>
-    mayUseTarget(target) && (!options.internalDecisionCall || !isDecisionModelQuotaExhausted(selectionConfig, target))
+    agyEligibleForTurn(target) && mayUseTarget(target) && (!options.internalDecisionCall || !isDecisionModelQuotaExhausted(selectionConfig, target))
     && muse.museToolEligible(target) && reasoningReplayEligible(target) && (protocolLanes?.pickable(target) ?? true);
   const resolveCapabilityRoute = (target: Pick<(typeof combo.targets)[number], "provider" | "model">) => {
     try {
@@ -268,16 +270,14 @@ async function evaluateComboEligibility(args: ComboIngressBase) {
   if (capability.unservable === "context") console.warn("[opencodex] combo has no target whose context window fits; sending to the largest");
   const visionRejectedTargets = new Set<string>();
   mutable.omittingImages = capability.unservable === "image";
-  const { autoCompactionExcludesAgy, agyEligibleForTurn } = comboAgyCompactionPolicy(selectionConfig,
-    options.compactionRoutingOverride, { headers: req.headers, body, inboundTransport: options.inboundTransport, autoCompactionHttpTurn: options.agyAcpAutoCompactionHttpTurn });
   if (options.agyAcpAutoCompactionHttpTurn && combo.targets.some(target => !agyEligibleForTurn(target))) {
     return autoCompactionAbortResponse({ autoCompactionAbort: { status: 503, reason: "unconfigured", code: AUTO_COMPACTION_MANUAL_REQUIRED_CODE,
       message: "Automatic compaction cannot delegate this translated request to Antigravity. Run /compact manually." } })!;
   }
   const useImageDegradation = (target: (typeof combo.targets)[number]): boolean =>
-    subscriptionAllowed(target) && agyEligibleForTurn(target) && payloadEligible(target) && capabilityCandidate(target) && capability.imageDegradationEligible(target);
+    subscriptionAllowed(target) && payloadEligible(target) && capabilityCandidate(target) && capability.imageDegradationEligible(target);
   const recoveryEligible = (target: (typeof combo.targets)[number]): boolean =>
-    subscriptionAllowed(target) && capabilityCandidate(target) && agyEligibleForTurn(target) && (mutable.omittingImages && capability.unservable !== "image"
+    subscriptionAllowed(target) && capabilityCandidate(target) && (mutable.omittingImages && capability.unservable !== "image"
       ? capability.imageDegradationEligible(target) : !visionRejectedTargets.has(targetKey(target)) && capability.eligible(target));
   const denial = comboDenialPolicy(config, responseModel, logCtx, target => routeAdmittedComboTarget(config, admittedBindings, target));
   const comboMembers = comboBilledMembers(combo.targets);
@@ -288,7 +288,7 @@ async function evaluateComboEligibility(args: ComboIngressBase) {
   });
   jevFallback.configurePeerCheck({
     scope: currentAdmissionScope,
-    candidateEligible: target => capabilityCandidate(target) && agyEligibleForTurn(target) && (mutable.omittingImages && capability.unservable !== "image" ? capability.imageDegradationEligible(target) : capability.eligible(target)),
+    candidateEligible: target => capabilityCandidate(target) && (mutable.omittingImages && capability.unservable !== "image" ? capability.imageDegradationEligible(target) : capability.eligible(target)),
   });
   const onlyReplayIncompatibleTargetsRemain = (excluded: Iterable<string> = []): boolean => {
     const excludedKeys = new Set(excluded);

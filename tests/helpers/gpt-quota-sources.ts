@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { quotaPoolAccountRef, quotaPoolIdentityPath } from "../../src/quota-pool/identity";
-import { evaluateGptTargetQuota, loadExternalGptQuotaSnapshot } from "../../src/task-delegation-combo/gpt-quota";
+import { evaluateGptTargetQuota, externalQuotaForDestination, loadExternalGptQuotaSnapshot } from "../../src/task-delegation-combo/gpt-quota";
 import { makeTempDir, makeConfig, restoreFixture } from "./local-codex-fixture";
 
 function assertDoesNotApplyProviderLevelProxyExhaustionWithoutAFixed() {
@@ -29,6 +29,12 @@ function assertDoesNotApplyProviderLevelProxyExhaustionWithoutAFixed() {
 
     expect(fixedAccountId).toBe("account-1");
     expect(evaluation).toMatchObject({ available: true, reason: "ok" });
+    config.providers.gateway = {
+      adapter: "openai-responses", baseUrl: "https://example.invalid/v1", models: ["gpt-6.1-sol"],
+      modelAdapters: { "gpt-6.1-sol": "agy-acp" },
+    };
+    expect(evaluateGptTargetQuota(config, { provider: "gateway", model: "gpt-6.1-sol" }, Date.now()))
+      .toMatchObject({ available: false, reason: "provider_unavailable" });
   } finally {
     restoreFixture();
   }
@@ -362,7 +368,7 @@ async function assertExcludesPlanIneligibleCodexAccountsFromProxyAggregateQuota(
         schema: "ocx.quota-pool/1", generatedAt: observedAt,
         producer: { version: "test", role: "standalone", homeId: identity.homeId },
         providers: [{ provider: "openai", accounts: [
-          { provider: "openai", accountRef: quotaPoolAccountRef(identity, "openai", "included"), state: "exhausted", windows: [window(100)] },
+          { provider: "openai", accountRef: quotaPoolAccountRef(identity, "openai", "included"), state: "exhausted", windows: [] },
           { provider: "openai", accountRef: quotaPoolAccountRef(identity, "openai", "excluded"), state: "available", windows: [window(10)] },
         ], pooled: { windows: [] } }],
       }),
@@ -370,6 +376,7 @@ async function assertExcludesPlanIneligibleCodexAccountsFromProxyAggregateQuota(
     });
 
     expect(snapshot?.openai).toMatchObject({ exhausted: true });
+    expect(snapshot?.["codexAccount:included"]).toMatchObject({ exhausted: true, source: "proxy_api" });
     expect(snapshot?.["codexAccount:excluded"]).toMatchObject({ usedPercent: 10, exhausted: false });
   } finally {
     restoreFixture();
@@ -464,6 +471,23 @@ async function assertNormalizesSecondsBasedProviderResetTimestampsBeforeComparin
 }
 
 export async function assertGptQuotaSources() {
+  const config = makeConfig("C:\\workspace");
+  const scoped = externalQuotaForDestination({
+    custom: { source: "proxy_api", exhausted: false, usedPercent: 10, scoped: {
+      "gpt-5-codex": { exhausted: false, usedPercent: 20 },
+      "family:gpt": { exhausted: false, usedPercent: 70 },
+      "family:codex": { exhausted: true, usedPercent: 100 },
+    } },
+  }, "custom", config.providers.openai, undefined, "custom", "gpt-5-codex");
+  expect(scoped).toMatchObject({ exhausted: true, usedPercent: 100 });
+  const highestUsage = externalQuotaForDestination({
+    custom: { source: "proxy_api", exhausted: false, scoped: {
+      "gpt-5-codex": { exhausted: false, usedPercent: 20 },
+      "family:gpt": { exhausted: false, usedPercent: 70 },
+      "family:codex": { exhausted: false, usedPercent: 90 },
+    } },
+  }, "custom", config.providers.openai, undefined, "custom", "gpt-5-codex");
+  expect(highestUsage).toMatchObject({ exhausted: false, usedPercent: 90 });
   assertDoesNotApplyProviderLevelProxyExhaustionWithoutAFixed();
   await assertMatchesAFixedNamespaceToQuotaPoolAccountRefOnlyFor();
   await assertMatchesTheProxyMainAccountQuotaWithoutAConfiguredMain();

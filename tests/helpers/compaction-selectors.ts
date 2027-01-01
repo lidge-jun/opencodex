@@ -209,6 +209,20 @@ function assertKeepsAnExactBareProviderModelAheadOfACombo() {
   expect(body.model).toBe("custom/compact-model-fixture");
 }
 
+function assertExactProviderNamePrecedesAgyAlias() {
+  const config = baseConfig({
+    defaultProvider: "gateway",
+    compactionRouting: { model: "compact", triggers: ["auto"] },
+    combos: { compact: { targets: [{ provider: "gateway", model: "gpt-6-luna" }] } },
+    providers: {
+      gateway: { adapter: "openai-responses", baseUrl: "https://example.invalid/v1", models: ["gpt-6-luna"] },
+      acp: { adapter: "agy-acp", alias: "gateway", baseUrl: "https://example.invalid", models: ["gemini-3.8-flash"] },
+    },
+  });
+  expect(validateConfigCandidate(config).ok).toBe(true);
+  expect(gptCompactionRoutingConfigError(config)).toBeNull();
+}
+
 function assertKeepsAnExactCustomModelsSelectorAheadOfAComboWith() {
   const config = baseConfig({
     compactionRouting: { model: "compact", triggers: ["manual"] },
@@ -342,6 +356,7 @@ export async function assertCompactionSelectors() {
   await assertPreservesSuccessfulAutoCompactionSSEAndPropagatesDownstreamCancellation();
   await assertPreservesPassthroughAndEagerRelayIdentityThroughLunaSSEWrapping();
   assertKeepsAnExactBareProviderModelAheadOfACombo();
+  assertExactProviderNamePrecedesAgyAlias();
   assertKeepsAnExactCustomModelsSelectorAheadOfAComboWith();
   assertIgnoresAnUnroutableCustomOverrideWhenItsTriggerDoesNot();
   assertUsesTheCarriedAutomaticCompactionFlagAfterChatTranslationDrops();

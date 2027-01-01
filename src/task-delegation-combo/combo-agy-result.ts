@@ -69,7 +69,7 @@ export async function finishComboAgyDelegation({ params, result, current, reusin
       turn: params.activeSession?.turn,
     });
   } else if (result.sessionId) {
-    await pool.closeSession(result.sessionId);
+    await pool.closeSession(result.sessionId).catch(() => { /* Completed work must not be replayed on cleanup failure. */ });
   }
   params.onSuccess?.({ model: selectedModel, usage: result.usage, responseId, sessionId: params.lane ? sessionId : undefined });
   const notice = continuationUnavailable

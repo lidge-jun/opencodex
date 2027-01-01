@@ -158,6 +158,7 @@ export function makeDetailedFailureResult(
       message,
       outputTruncated: extra?.outputTruncated ?? false,
       ...(extra?.cleanupUnconfirmed ? { cleanupUnconfirmed: true } : {}),
+      ...(permissionRefusals > 0 ? { retryable: false, doNotRetry: true } : {}),
       ...(extra?.executionMode ? { executionMode: extra.executionMode } : {}),
       ...(extra?.model ? { model: extra.model } : {}),
       ...(extra?.cliVersion ? { cliVersion: extra.cliVersion } : {}),

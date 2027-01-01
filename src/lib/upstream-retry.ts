@@ -49,10 +49,14 @@ export function trackDeferredReplayRefusal(response: Response): Response {
 
 /** Settling one response as non-replayable also seals its turn (src/lib/turn-replay-gate.ts). */
 export function markResponseNonReplayable(response: Response): void {
+  markNonReplayable(response);
+  sealTurnReplay("non-replayable");
+}
+
+function markNonReplayable(response: Response): void {
   nonReplayableResponses.add(response);
   const verdict = deferredRefusals.get(response);
   if (verdict) verdict.refused = true;
-  sealTurnReplay("non-replayable");
 }
 
 /**
@@ -61,13 +65,11 @@ export function markResponseNonReplayable(response: Response): void {
  * such as a JEV decision call outside the caller's scope, leaves the turn free to dispatch).
  */
 export function markLocalRefusalNonReplayable(response: Response): void {
-  nonReplayableResponses.add(response);
-  const verdict = deferredRefusals.get(response);
-  if (verdict) verdict.refused = true;
+  markNonReplayable(response);
 }
 
 export function markAmbiguousSendNonReplayable(response: Response): void {
-  nonReplayableResponses.add(response);
+  markNonReplayable(response);
 }
 
 const sameTargetRetryHolds = new WeakSet<Response>();

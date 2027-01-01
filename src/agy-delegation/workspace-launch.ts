@@ -14,7 +14,6 @@ import {
 } from "./git-evidence";
 import type { AcquireSlotResult } from "./lock";
 import { classifySessionResult, makeDetailedFailureResult, makeFailureResult, timeoutMessage } from "./session-result";
-import { classifyAgentReportedOutcome } from "./prompt";
 import type {
   AgyDelegationExecutionMode,
   AgyDelegationStatus,
@@ -228,16 +227,13 @@ async function runLaunchedChild(
   const gitDiff = await diffGitWorkspaceSnapshots(beforeGit, afterGit, deps.runGit, undefined, { platform });
   const cleanupFailure = launched.cleanupFailure;
   if (cleanupFailure && outcome.kind === "acp_terminal" && outcome.stopReason === "end_turn") {
+    const { completion } = classifySessionResult({ startedAt, outcome, gitDiff, effectiveMode, cliVersion: version.version });
     return makeDetailedFailureResult(startedAt, "failed", "agy_cleanup_unconfirmed", cleanupFailure.message, {
       summary: outcome.outputText || cleanupFailure.message,
       gitDiff, toolCallsObserved: outcome.toolCallsObserved, permissionRefusals: outcome.permissionRefusals,
       outputTruncated: outcome.outputTruncated, cleanupUnconfirmed: true, executionMode: effectiveMode,
       model: outcome.selectedModel, cliVersion: version.version, usage: outcome.usage,
-      completion: {
-        protocolCompleted: true, stopReason: "end_turn",
-        agentReportedOutcome: classifyAgentReportedOutcome(outcome.outputText),
-        permissionRefused: outcome.permissionRefusals > 0, partialExecution: false, independentlyVerified: false,
-      },
+      completion,
     });
   }
   return classifySessionResult({
