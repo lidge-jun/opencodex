@@ -57,6 +57,27 @@ if you want to confirm each charge. Each tool call sends one POST and waits up t
 180 seconds. Check usage before retrying a cancelled or timed-out request
 because the provider may still complete it.
 
+## Estimate media costs locally
+
+`ocx media cost` uses [OpenAI standard rates](https://developers.openai.com/api/docs/pricing/)
+and sends no request. Supply only usage counters. The estimate can differ from your relay's bill.
+
+```sh
+ocx media cost --model gpt-live-1.2 --usage '{"durationSeconds":60,"standbySeconds":30}'
+```
+
+- For GPT-Live 1.2, enter total session time in whole seconds. Optional `standbySeconds`
+  and `videoSeconds` default to zero. Video can cover only active time. The example
+  costs $0.035 for the session. Backend model and tool charges are separate.
+- For `gpt-image-2.6-flare` and `gpt-image-2.6-sunburst`, pass the image API's
+  `usage` object including `input_tokens_details`.
+- For `gpt-realtime-2.1` and `gpt-realtime-2.1-mini`, pass the Realtime `usage`
+  object including `input_token_details` and `output_token_details`. Include
+  the cached token breakdown when reporting cached inputs.
+
+MCP image results can include an estimate in `_meta["opencodex/mediaCost"]`.
+If the model or counters cannot be priced, the image is still returned without the estimate.
+
 ## Overview
 
 When you route Codex through a non-OpenAI model (Claude, Gemini, Grok, etc.), the

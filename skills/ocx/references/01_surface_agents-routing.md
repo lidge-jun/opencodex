@@ -167,7 +167,7 @@ Drives no management route.
 | `--usage` | string | Usage JSON only, without prompts, credentials or media. |
 
 - Use the usage object for gpt-image-2.6-flare, gpt-image-2.6-sunburst, gpt-realtime-2.1 or gpt-realtime-2.1-mini.
-- For gpt-live-1.2 supply durationSeconds and optional videoSeconds as whole billed seconds. Backend calls and tools are separate.
+- For gpt-live-1.2 use total durationSeconds, optional standbySeconds and optional videoSeconds during active time. Use whole seconds. Backend calls and tools are separate.
 - Example: ocx media cost --model gpt-live-1.2 --usage '{"durationSeconds":60,"videoSeconds":30}'
 - Rates: https://developers.openai.com/api/docs/pricing/ (standard, not batch). Missing or inconsistent breakdowns return an error.
 

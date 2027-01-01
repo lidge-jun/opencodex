@@ -14,7 +14,7 @@ const input = split.extend({ cached_tokens: count.optional(), cached_tokens_deta
 const totals = z.object({ input_tokens: count, output_tokens: count, total_tokens: count.optional() });
 const imageUsage = totals.extend({ input_tokens_details: input, output_tokens_details: split.optional() });
 const realtimeUsage = totals.extend({ input_token_details: input, output_token_details: split });
-const liveUsage = z.strictObject({ durationSeconds: count, videoSeconds: count.default(0) });
+const liveUsage = z.strictObject({ durationSeconds: count, standbySeconds: count.default(0), videoSeconds: count.default(0) });
 
 function sum(detail: z.infer<typeof split>): number {
   return detail.text_tokens + detail.audio_tokens + detail.image_tokens;
@@ -37,8 +37,11 @@ function charge(tokens: number, cached: number, rates: readonly [number, number,
 export function estimateMediaCost(model: string, usage: unknown) {
   if (model === "gpt-live-1.2") {
     const u = liveUsage.safeParse(usage).data;
-    if (!u || u.videoSeconds > u.durationSeconds) return;
-    return { model, estimatedUsd: (u.durationSeconds * 5 + u.videoSeconds * 2) / 6000, basis: "session-only" };
+    if (!u) return;
+    const activeSeconds = u.durationSeconds - u.standbySeconds;
+    if (u.videoSeconds > activeSeconds) return;
+    const estimatedUsd = (activeSeconds * 5 + u.standbySeconds * 2 + u.videoSeconds * 2) / 6000;
+    return { model, estimatedUsd, basis: "session-only" };
   }
   if (model === "gpt-image-2.6-flare" || model === "gpt-image-2.6-sunburst") {
     const u = imageUsage.safeParse(usage).data;

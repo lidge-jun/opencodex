@@ -43,6 +43,10 @@ test("Realtime subtracts cached subsets before applying each modality rate", () 
 });
 
 test("Live charges video only for its overlap with the session", () => {
+  expect(estimateMediaCost("gpt-live-1.2", { durationSeconds: 60, standbySeconds: 30 })?.estimatedUsd).toBe(0.035);
+  expect(estimateMediaCost("gpt-live-1.2", { durationSeconds: 60, standbySeconds: 60 })?.estimatedUsd).toBe(0.02);
+  expect(estimateMediaCost("gpt-live-1.2", { durationSeconds: 60, standbySeconds: 30, videoSeconds: 31 })).toBeUndefined();
+  expect(estimateMediaCost("gpt-live-1.2", { durationSeconds: 1, standbySeconds: 2 })).toBeUndefined();
   expect(estimateMediaCost("gpt-live-1.2", { durationSeconds: 60, videoSeconds: 30 })?.estimatedUsd).toBe(0.06);
   expect(estimateMediaCost("gpt-live-1.2", { durationSeconds: 1, videoSeconds: 2 })).toBeUndefined();
 });
