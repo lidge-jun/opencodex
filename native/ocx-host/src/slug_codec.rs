@@ -5,7 +5,8 @@
 //! (upstream requests, logs, usage, combo targets) keeps the native id. A selector is
 //! decoded by an exact lookup against the provider's known ids, never a blind
 //! `-` to `/` replace: native exact match, then a unique alias match, then
-//! pass-through unchanged. Two known ids sharing one encoded form are refused.
+//! pass-through unchanged. An encoded form shared by two known ids is refused, unless
+//! the request is an exact known id with a slash.
 
 /// `SLUG_ALIAS_SEPARATOR`: stands in for `/` inside the model part of a slug.
 const SEPARATOR: &str = "-";
@@ -93,5 +94,16 @@ mod tests {
             decode_routed_model_id("a/b", ambiguous.iter().copied()).unwrap(),
             "a/b"
         );
+        // Mixed spellings: each exact slash id resolves, every other spelling stays ambiguous.
+        let mixed = ["a/b-c", "a-b/c"];
+        for id in mixed {
+            assert_eq!(
+                decode_routed_model_id(id, mixed.iter().copied()).unwrap(),
+                id
+            );
+        }
+        for id in ["a/b/c", "a-b-c"] {
+            assert!(decode_routed_model_id(id, mixed.iter().copied()).is_err());
+        }
     }
 }

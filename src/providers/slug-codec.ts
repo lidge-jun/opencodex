@@ -37,7 +37,7 @@ export function decodeRoutedModelId(requested: string, knownIds: Iterable<string
   return aliasMatch ?? requested;
 }
 
-/** Decode a Codex-facing id, but fail when a custom slash id and another known id share the same encoded form. */
+/** Decode a Codex-facing id. An encoded form shared by several known ids fails, unless the request is an exact known slash id. */
 export function decodeRoutedModelIdOrThrow(requested: string, knownIds: Iterable<string>): string {
   const ids = [...knownIds];
   // Encoded forms never contain "/", so an exact known slash id can only mean itself.
