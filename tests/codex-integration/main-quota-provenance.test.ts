@@ -347,7 +347,6 @@ test("a weekly-only Main observation pauses a saved short activation until the c
 test("window replacement persists without carrying its proof into later partial updates", async () => {
   const cfg = { codexMainAccountHardLock: true };
   const writer = writerFor();
-  /** Publish both parsed projections with the captured writer throughout the simulated restart. */
   const publish = (data: WhamUsageResponse) => setAccountQuotaFromParsed(
     MAIN, parseUsageQuota(data), undefined, writer, parseMainPolicyUsageQuota(data),
   );
@@ -452,7 +451,7 @@ describe("main policy quota durability and lifecycle", () => {
           paused: config.pausedCodexAccountIds }));
       `;
       const child = Bun.spawnSync({ cmd: [process.execPath, "--eval", script], cwd: repoRoot(), env: process.env,
-        timeout: process.env.OCX_TEST_CLAIM_REGRESSION === "timeout" ? 15_000 : process.platform === "win32" ? SPAWN_BUDGET_MS - INTERNAL_DEADLINE_MS : 10_000 });
+        timeout: process.env.OCX_TEST_CLAIM_REGRESSION === "timeout" ? (process.platform === "win32" ? 15_000 : 10_000) : process.platform === "win32" ? SPAWN_BUDGET_MS - INTERNAL_DEADLINE_MS : 10_000 });
       const diagnostics = formatClaimDiagnostics(readFileSync(diagnosticsPath, "utf8"));
       if (process.env.OCX_TEST_CLAIM_REGRESSION === "timeout") expect(child.exitedDueToTimeout).toBe(true);
       expect(child.exitCode, `claim diagnostics: ${diagnostics}`).toBe(0);
@@ -692,7 +691,6 @@ describe("main policy quota durability and lifecycle", () => {
     setAccountQuotaFromParsed(MAIN, unavailable, undefined, newA);
     const before = getMainPolicyQuota();
     expect(before).toMatchObject({ credits: null, creditObservationUnavailable: true });
-    // Returning to A does not revive a writer captured before the A → B → A transition.
     setAccountQuotaFromParsed(MAIN, { credits: positive }, undefined, oldA);
     expect(isMainQuotaWriterLive(oldA)).toBe(false);
     expect(getMainPolicyQuota()).toEqual(before);

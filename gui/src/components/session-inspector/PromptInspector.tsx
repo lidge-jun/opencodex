@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
-import { useI18n } from "../../i18n/shared";
+import { useI18n } from "../../i18n/translation-context";
 import { formatTokens } from "../../format-tokens";
 import { IconAlert, IconChevron } from "../../icons";
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/class-names";
 import type { CapturedTurn, PromptBlock, PromptToolDefinition } from "./api";
 import { DEFAULT_SESSION_FORMATTING, type SessionFormattingOptions } from "./formatting";
 import { MarkdownBlockBody } from "./MarkdownBlockBody";

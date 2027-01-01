@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { loadConfig, readConfigDiagnostics, saveConfig } from "../../src/config";
 import * as derivedRegistries from "../../src/config/derived-registries";
 import { startServer } from "../../src/server";
@@ -14,7 +15,9 @@ import { isDataPlaneAdmissionSecret } from "../../src/server/auth-cors";
 import { ownAdmissionTokens } from "../../src/claude/auth-detect";
 import { commitClientKeyRotation, startClientKeyRotation } from "../../src/client/hub-client";
 import type { OcxConfig } from "../../src/types";
+import { watchdogMs } from "../helpers/ci-watchdog";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
+import { repoPath, repoRoot } from "../helpers/repo-root";
 
 // The /api/keys handlers had no direct test before this file: GET masking, POST
 // persistence and DELETE semantics were only ever exercised through a CLI fixture
@@ -206,7 +209,6 @@ describe("API key rotation", () => {
       }
       expect(committed.status).toBe(500);
       expect(committed.json).toEqual({ error: "Could not save settings" });
-      // Both disk and live server state keep the old key and retryable pending rotation.
       expect(isDataPlaneAdmissionSecret(oldKey, loadConfig())).toBe(true);
       const listed = await keysRequest(server, "GET");
       const row = (listed.json.keys as Array<Record<string, unknown>>)[0];
@@ -757,7 +759,6 @@ describe("PATCH /api/keys", () => {
       const listed = await keysRequest(server, "GET");
       expect((listed.json.keys as Array<Record<string, unknown>>)[0]).toMatchObject({ name: "original", allowedProviders: ["test"], allowedModels: ["gpt-test"] });
       expect(readRawConfig().apiKeys).toEqual(before);
-      // A subsequent unrelated write must not persist a rejected partial edit.
       expect((await keysRequest(server, "POST", { name: "another" })).status).toBe(201);
       expect((readRawConfig().apiKeys as Array<unknown>)[0]).toEqual((before as Array<unknown>)[0]);
     } finally {
@@ -775,6 +776,52 @@ describe("PATCH /api/keys", () => {
       expect((loadConfig().apiKeys ?? [])[0]!.name).toBe("keep");
     } finally {
       await server.stop(true);
+    }
+  });
+
+  test("a save refused before publication leaves the live key as disk records it, and a retry applies", async () => {
+    const config = baseConfig();
+    config.apiKeys = [{ id: "held", name: "held", key: "ocx_data_heldkeyfixture", createdAt: "2026-01-01T00:00:00Z", disabled: true }];
+    saveConfig(config);
+    const readyPath = join(testHome, "lock-holder-ready");
+    const releasePath = join(testHome, "lock-holder-release");
+    const holder = Bun.spawn([process.execPath, "-e", `
+      import { existsSync, writeFileSync } from "node:fs";
+      import { withConfigMutationLockSync } from ${JSON.stringify(pathToFileURL(repoPath("src/config.ts")).href)};
+      withConfigMutationLockSync(() => {
+        writeFileSync(${JSON.stringify(readyPath)}, "ready");
+        while (!existsSync(${JSON.stringify(releasePath)})) Bun.sleepSync(10);
+      });
+    `], { cwd: repoRoot(), env: { ...process.env, OPENCODEX_HOME: testHome }, stdin: "ignore", stdout: "ignore", stderr: "pipe" });
+    const live = loadConfig();
+    const patch = () => {
+      const url = new URL("http://127.0.0.1/api/keys");
+      const ctx: ManagementContext = {
+        req: new Request(url, { method: "PATCH", body: JSON.stringify({ id: "held", disabled: false }) }),
+        url, config: live, deps: {}, version: "fixture", principal: "admin-token",
+        trustedLoopbackIngress: false, guiSessionIssuance: null,
+        convergeCodexCatalog: async () => { throw new Error("a key edit must not converge the catalog"); },
+        syncClaudeAgentDefsBestEffort: async () => { throw new Error("a key edit must not sync agent definitions"); },
+      };
+      return handleOauthAccountRoutes(ctx);
+    };
+    try {
+      const deadline = performance.now() + watchdogMs(5_000);
+      while (!existsSync(readyPath) && holder.exitCode === null && performance.now() < deadline) await Bun.sleep(10);
+      expect(existsSync(readyPath)).toBe(true);
+      const refused = (await patch())!;
+      expect(refused.status).toBe(500);
+      expect(await refused.json()).toEqual({ error: "Could not save settings" });
+      expect(live.apiKeys![0]!.disabled).toBe(true);
+      writeFileSync(releasePath, "release");
+      expect(await holder.exited).toBe(0);
+      expect(await (await patch())!.json()).toMatchObject({ status: "active" });
+      expect(live.apiKeys![0]!.disabled).toBeUndefined();
+      expect((readRawConfig().apiKeys as Array<Record<string, unknown>>)[0]!.disabled).toBeUndefined();
+    } finally {
+      writeFileSync(releasePath, "release");
+      holder.kill();
+      await holder.exited;
     }
   });
 
@@ -970,7 +1017,6 @@ describe("apiKeys config compatibility", () => {
       ];
       writeRawConfig(raw);
       loadConfig();
-      // Neither the skipped counter nor the metadata counter can see this.
       expect(warnings.some(w => w.includes("shared an id"))).toBe(true);
     } finally {
       console.warn = originalWarn;

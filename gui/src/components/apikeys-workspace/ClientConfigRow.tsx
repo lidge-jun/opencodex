@@ -1,12 +1,5 @@
-/**
- * One export client, one row (devlog 260802/010).
- *
- * The row carries identity plus the two transport actions; inspection lives in
- * the dialog. Each row owns its own request, so one client's 503 cannot disable
- * the other's buttons — the failure boundary is the row, not the panel.
- */
 import { useCallback, useEffect, useId, useState } from "react";
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 import ClientMark from "../ClientMark";
 import { CLIENT_LABEL_KEYS, CLIENT_MARKS, type ClientConfigEnvelope, type ExportClientId } from "./client-config-clients";
 
@@ -27,17 +20,7 @@ export default function ClientConfigRow({
   const t = useT();
   /** Bumped by retry so the same client refetches without a fake client change. */
   const [attempt, setAttempt] = useState(0);
-  /**
-   * `apiBase` is part of the identity, not just a dependency: without it a result
-   * fetched from the previous origin still matched the key after the origin
-   * changed, leaving stale bytes copyable while the replacement was in flight.
-   */
   const requestKey = [apiBase, client, String(attempt)].join("|");
-  /**
-   * Every settled result carries the request it belongs to, and `loading` is
-   * derived from that tag rather than reset in the effect body — otherwise a
-   * superseded response can land on top of a newer one.
-   */
   const [result, setResult] = useState<
     { key: string; data: ClientConfigEnvelope | null; failed: boolean } | null
   >(null);
@@ -80,7 +63,7 @@ export default function ClientConfigRow({
   const mark = CLIENT_MARKS[client];
   const referenceOnly = client === "github-copilot-app";
   const warningId = useId();
-  const showWarning = referenceOnly && data !== null;
+  const showWarning = (referenceOnly || client === "dsh-tui") && data !== null;
   // The server renders the client's own format; re-serializing as JSON here
   // would hand a TOML or YAML client bytes its parser cannot read.
   const json = data?.text ?? "";
@@ -112,7 +95,7 @@ export default function ClientConfigRow({
                 ? t("api.clientConfig.modelCount", { count: data.modelCount })
                 : t("api.clientConfig.rowMeta", { destination: data.destination, count: data.modelCount })}
         </span>
-        {showWarning && <span id={warningId} className="muted text-label">{t("api.clientConfig.copilotReferenceWarning")}</span>}
+        {showWarning && <span id={warningId} className="muted text-label">{t(referenceOnly ? "api.clientConfig.copilotReferenceWarning" : "api.clientConfig.dshTuiWarning")}</span>}
       </span>
 
       <span className="awi-clientconfig-row-actions">

@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
-import type { TFn } from "../i18n/shared";
+import type { TFn } from "../i18n/translation-context";
 import { readJsonIfOk, readJsonOrThrow } from "../fetch-json";
 import { writeSessionListCache } from "../session-list-cache";
-import type { OAuthStatus, ProvidersConfig } from "./providers-shared";
+import type { OAuthStatus, ProvidersConfig } from "./provider-auth";
 export type ProvidersConfigRefreshResult = "applied" | "failed" | "superseded";
 
 export function useProvidersFetch({
@@ -110,11 +110,6 @@ export function useProvidersFetch({
     } catch { /* ignore */ }
   }, [apiBase, target, setOauthProviders, setOauthStatus]);
 
-  /*
-   * The workspace shell owns the single quota read; this only invalidates it. Keeping the
-   * name means all twelve existing mutation call sites keep working unchanged, and a
-   * mutation can no longer race the shell's own fetch for the same data.
-   */
   const fetchProviderQuotas = useCallback(async (refresh = false) => {
     invalidateProviderQuotas(refresh);
   }, [invalidateProviderQuotas]);

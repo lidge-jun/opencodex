@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
 import { readFileSync, realpathSync, statSync } from "node:fs";
-import { basename, dirname, resolve } from "node:path";
+import { dirname, relative, resolve } from "node:path";
 
 import { expandUserPath } from "../../config";
+import { readBoundedRegularFileSync } from "../../lib/bounded-file-read";
 import type {
   CatalogConditionalSourceObservations,
   CatalogConditionalSourceRole,
@@ -38,6 +39,7 @@ export type CatalogFilesystemEvidenceSession = CatalogGatherEvidenceSession
 
 const CONDITIONAL_SOURCE_ROLES = [
   "bundled-catalog-template",
+  "desktop-cli-manifest",
   "active-catalog-merge",
   "hashed-backup-fallback",
   "legacy-backup-fallback",
@@ -106,7 +108,6 @@ export function captureAndSealCatalogHomeSelection(
   return state.homeSelection;
 }
 
-/** Bind the next consultation for a closed role without exposing the evidence arrays. */
 export function acceptCatalogGatherSourcePath(
   session: CatalogFilesystemEvidenceSession,
   role: CatalogSourceRole,
@@ -124,11 +125,26 @@ function isMissing(error: unknown): boolean {
   return Boolean(error && typeof error === "object" && "code" in error && error.code === "ENOENT");
 }
 
+export const DESKTOP_CLI_MANIFEST_LIMIT = 64 * 1024;
+
+function sourceParent(role: CatalogSourceRole, path: string) {
+  let directory = dirname(path);
+  for (;;) {
+    try {
+      return { directory, canonicalParent: realpathSync.native(directory) };
+    } catch (error) {
+      // An uninstalled app may be missing the entire bundle. Bind that absence to the nearest existing directory.
+      if (role !== "desktop-cli-manifest" || !isMissing(error) || directory === dirname(directory)) throw error;
+      directory = dirname(directory);
+    }
+  }
+}
+
 function observeSource<R extends CatalogSourceRole>(
   role: R,
   logicalPath: string,
 ): Readonly<{ bytes: Uint8Array | null; observation: CatalogSourceObservation<R> }> {
-  const canonicalParent = realpathSync.native(dirname(logicalPath));
+  const { directory, canonicalParent } = sourceParent(role, logicalPath);
   const parent = statSync(canonicalParent, { bigint: true });
   if (!parent.isDirectory()) {
     throw new Error(`Catalog source parent is not a directory: ${dirname(logicalPath)}`);
@@ -140,7 +156,9 @@ function observeSource<R extends CatalogSourceRole>(
 
   let bytes: Uint8Array;
   try {
-    bytes = Uint8Array.from(readFileSync(logicalPath));
+    bytes = role === "desktop-cli-manifest"
+      ? readBoundedRegularFileSync(logicalPath, DESKTOP_CLI_MANIFEST_LIMIT)
+      : Uint8Array.from(readFileSync(logicalPath));
   } catch (error) {
     if (!isMissing(error)) throw error;
     return Object.freeze({
@@ -149,7 +167,7 @@ function observeSource<R extends CatalogSourceRole>(
         state: "absent" as const,
         role,
         logicalPath,
-        canonicalPath: resolve(canonicalParent, basename(logicalPath)),
+        canonicalPath: resolve(canonicalParent, relative(directory, logicalPath)),
         parentIdentity,
         fileIdentity: null,
       }),
@@ -173,7 +191,6 @@ function observeSource<R extends CatalogSourceRole>(
   });
 }
 
-/** Read once, record PRESENT/ABSENT first, then return the exact hashed buffer. */
 export function readCatalogGatherSource<R extends CatalogSourceRole>(
   session: CatalogFilesystemEvidenceSession,
   role: R,
@@ -205,7 +222,6 @@ function optionalFileIdentity(path: string): Readonly<{ device: string; inode: s
   }
 }
 
-/** Probe a candidate write target without allowing filesystem mutation. */
 export function captureCatalogGatherTargetIdentity(
   session: CatalogFilesystemEvidenceSession,
   path: string,
@@ -280,7 +296,6 @@ export function sealCatalogGatherEvidenceSession(
   return evidence;
 }
 
-/** Create an opaque session; all mutable evidence state remains module-private. */
 export function createCatalogGatherEvidenceSession(): CatalogFilesystemEvidenceSession {
   let session: CatalogFilesystemEvidenceSession;
   session = Object.freeze({

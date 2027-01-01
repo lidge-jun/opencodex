@@ -1,16 +1,12 @@
 import { useCallback, useState } from "react";
-import { useT } from "../../i18n/shared";
+import { fileClientState } from "../../../../src/integrations/client-contract";
+import { useT } from "../../i18n/translation-context";
+import { RetryNotice } from "../../components/shared/FeedbackBanner";
 import { useDataSurface } from "../../data-surface";
-import { Notice } from "../../ui";
 import IntegrationStateBadge from "./IntegrationStateBadge";
 import FileIntegrationPage from "./FileIntegrationPage";
 import { loadHermesProfiles } from "./hermes-profile-api";
 
-/**
- * Hermes keeps one config.yaml per profile (#7674). With only the default
- * profile this page is the plain Hermes page; with named profiles it adds a
- * picker, and the controls below act on the selected profile alone.
- */
 export default function HermesProfilesPage({ apiBase, active = true }: { apiBase: string; active?: boolean }) {
   const t = useT();
   const [chosen, setSelected] = useState("default");
@@ -49,7 +45,7 @@ export default function HermesProfilesPage({ apiBase, active = true }: { apiBase
                   {profile.error && <span className="text-caption muted">{profile.error}</span>}
                 </div>
                 <div className="aside-profile-controls">
-                  <IntegrationStateBadge state={profile.state} installed={profile.installed}
+                  <IntegrationStateBadge state={fileClientState(profile)} installed={profile.installed}
                     id={`hermes-profile-state-${profile.hermesProfile}`} />
                 </div>
               </li>
@@ -58,12 +54,11 @@ export default function HermesProfilesPage({ apiBase, active = true }: { apiBase
         </>
       )}
       {resource.state.showError && (
-        <Notice tone="err">
-          <span>{t("integrations.hermes.loadError")}</span>
-          <button type="button" className="btn btn-ghost btn-sm" onClick={() => void resource.refresh()} disabled={resource.state.refreshing}>
-            {t("common.retry")}
-          </button>
-        </Notice>
+        <RetryNotice
+          message={<span>{t("integrations.hermes.loadError")}</span>}
+          onRetry={() => void resource.refresh()}
+          retryDisabled={resource.state.refreshing}
+        />
       )}
       <FileIntegrationPage
         apiBase={apiBase}

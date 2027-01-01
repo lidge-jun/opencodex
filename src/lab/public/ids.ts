@@ -1,6 +1,6 @@
 import { domainHash, jcsStringify } from "../digest";
 
-export type PublicEvidenceIdKind =
+type PublicEvidenceIdKind =
   | "subject"
   | "record"
   | "bundle"

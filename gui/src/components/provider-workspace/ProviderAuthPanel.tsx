@@ -1,19 +1,16 @@
+import { GuardedResume } from "../v2-accounts/guarded-resume";
+import { confirmAction } from "../../action-dialogs";
 import { anthropicSubscriptionLabel } from "../../../../src/providers/anthropic-subscription";
 import { anthropicInstanceRowShapeMatches, isAnthropicInstanceId } from "../../../../src/providers/anthropic-instance-id";
 import { normalizeCloudCodeAppealText, normalizeCloudCodeAppealUrl } from "../../../../src/lib/cloud-code-appeal-link";
-/**
- * ProviderAuthPanel — OAuth accounts, API-key pool, and forward-auth
- * embedding for the workspace Settings tab (WP091). Consumes WP040+WP060
- * handlers via props-down; no internal auth machinery.
- */
-import { useEffect, useMemo, useRef, useState } from "react";
-import { useT, useI18n } from "../../i18n/shared";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useT, useI18n } from "../../i18n/translation-context";
 import { formatAccountPauseTooltip } from "../../account-pause-display";
 import { IconLock, IconRefresh, IconTrash } from "../../icons";
 import type { WorkspaceItem } from "../../provider-workspace/catalog";
 import { oauthAccountDisplayLabel, providerAuthSurface } from "../../provider-workspace/auth";
 import { oauthCredentialSlot } from "../../../../src/oauth/credential-siblings";
-import { oauthLabel } from "../../pages/providers-shared";
+import { oauthLabel } from "../../pages/provider-auth";
 import AccountAutoSwitchControl from "../AccountAutoSwitchControl";
 import AccountPriorityControl from "../AccountPriorityControl";
 import { normalizeAccountPriority } from "../../account-priority";
@@ -23,6 +20,9 @@ import {
   oauthHealthShowsReauth,
 } from "../../oauth-health-display";
 import CodexAccountPool from "../CodexAccountPool";
+import AccountPoolBar from "../pool/AccountPoolBar";
+import AccountRowActions from "../pool/AccountRowActions";
+import CircuitBreakerPill from "../pool/CircuitBreakerPill";
 import AnthropicAccountPoolSettings from "./AnthropicAccountPoolSettings";
 import NativePassthroughSetting from "./NativePassthroughSetting";
 import { LoginHint as LoginHintView } from "../login-url-block";
@@ -32,15 +32,15 @@ import { AccountProbeButton, AccountProbeResultLine } from "./AccountProbe";
 import { ACCOUNT_PROBE_PROVIDERS, useAccountProbe } from "../../hooks/useAccountProbe";
 import { AccountQuotaTable } from "./AccountQuotaTable";
 import QuotaLiveRefreshSetting from "../QuotaLiveRefreshSetting";
+import { accountQuotaDetails } from "../../provider-workspace/account-quota-table";
 import { accountQuotaFromReport } from "../../provider-workspace/report";
-import { uncoveredWindows } from "../../provider-workspace/account-quota-table";
 import { GrokCouponBadge, GrokResetCouponModal } from "./GrokResetCoupons";
 import { AnthropicGrantBadge, AnthropicResetGrantModal } from "./AnthropicResetGrants";
 import type { CodexAccountPoolController } from "../../hooks/useCodexAccountPool";
 import { useGrokResetCoupons } from "../../hooks/useGrokResetCoupons";
 import { useAnthropicResetGrants } from "../../hooks/useAnthropicResetGrants";
 import { Switch } from "../../ui";
-import { kiroSkipReasonKey } from "../../kiro-device-login-helpers";
+import { kiroSkipReasonKey } from "../../kiro-device-authorization";
 import { isApiTargetCaptureCurrent, targetFetch, type ApiTargetCapture } from "../../api";
 import { useRenderTargetCapture } from "../../use-render-target-capture";
 import KiroDeviceLoginDialog from "../KiroDeviceLoginDialog";
@@ -63,11 +63,6 @@ function accountShowsReauth(account: OAuthAccountRow): boolean {
   return Boolean(account.needsReauth) || oauthHealthShowsReauth(account.health?.status);
 }
 
-/**
- * One predicate for "this row can read/spend a reset grant or coupon right now".
- * The read set and the badge must agree: paused and reauth-required accounts are
- * rejected by the server before upstream dispatch, so querying them always returns 401.
- */
 function accountCanReadResets(account: OAuthAccountRow): boolean {
   return !accountShowsReauth(account) && account.paused !== true;
 }
@@ -218,12 +213,37 @@ export default function ProviderAuthPanel({
   authHandlers?: ProviderAuthHandlers;
   onCodexActiveNeedsReauthChange?: (needs: boolean) => void;
   onUpdateProvider?: ProviderUpdateCallback;
-  /** Shared Codex account state owned by Providers (WP3). */
   codexController?: CodexAccountPoolController;
 }) {
   const t = useT();
   // The panel's render owns the target for its own import action.
   const renderCapture = useRenderTargetCapture(apiBase, targetKey);
+  const pendingReset = authHandlers?.pendingAffinityResets?.[item.name];
+  // A missing account in a ready roster falls back to /affinity-reset.
+  // Replaying a pause or manual selection also resets provider-wide affinity.
+  const retryAccount = pendingReset && accounts.find(row => row.id === pendingReset.accountId);
+  const resetOnly = pendingReset?.kind === "reset" || (!retryAccount && accountLoadState === "ready");
+  const replayAction = pendingReset?.kind === "pause"
+    ? t(pendingReset.paused ? "codexAuth.pause" : "codexAuth.resume")
+    : pendingReset?.kind === "active" && !retryAccount?.paused && !retryAccount?.needsReauth
+      ? t("prov.accountSwitchTitle") : null;
+  const replay = retryAccount && replayAction
+    ? `${replayAction} — ${oauthAccountDisplayLabel(accounts, retryAccount, t)}` : null;
+  const requiresReset = resetOnly || replay !== null;
+  const resetDialog = useRef<AbortController | null>(null);
+  useLayoutEffect(() => () => { resetDialog.current?.abort(); }, [pendingReset, item.name, renderCapture, resetOnly, replay]);
+  const retryReset = async () => {
+    if (requiresReset) {
+      const dialog = new AbortController();
+      resetDialog.current?.abort();
+      resetDialog.current = dialog;
+      const warning = t("accountsV2.resetAsk", { provider: item.name });
+      const consent = await confirmAction({ message: replay ? replay + "\n\n" + warning : warning,
+        confirmLabel: t("accountsV2.resetAll"), signal: dialog.signal, tone: "danger" });
+      if (!consent || dialog.signal.aborted || !isApiTargetCaptureCurrent(renderCapture)) return;
+    }
+    await authHandlers?.onRetryAffinityReset?.(item.name);
+  };
   const { locale } = useI18n();
   const [addingKey, setAddingKey] = useState(false);
   const [kiroChooser, setKiroChooser] = useState<{ addAccount: boolean } | null>(null);
@@ -239,16 +259,14 @@ export default function ProviderAuthPanel({
   const [importStatus, setImportStatus] = useState<"idle" | "invalid" | "failed" | "complete">("idle");
   const [importResult, setImportResult] = useState<CockpitImportResult | null>(null);
   const importFileRef = useRef<HTMLInputElement>(null);
-  // An imported Antigravity credential carries the same Google account-ban risk as a login, so
-  // the import goes through the same warning dialog. The acknowledgement is never armed ahead of
-  // a pick: every chosen file, whether through the button or the input reached directly, is held
-  // here and imported only from that file's own Continue. Nothing can carry an earlier acceptance
-  // over to a later selection, whatever the engine does with the picker's cancel and focus events.
+  // An imported Antigravity credential carries the same Google account-ban risk as a login, so the import goes
+  // through the same warning dialog.
   const [importWarning, setImportWarning] = useState<{ file: File } | null>(null);
   const [manualCode, setManualCode] = useState("");
   const [manualCodeBusy, setManualCodeBusy] = useState(false);
   const [manualCodeMsg, setManualCodeMsg] = useState("");
   const [manualCodeOk, setManualCodeOk] = useState(true);
+  const [poolRefreshVersion, setPoolRefreshVersion] = useState(0);
   const connectionIdentity = JSON.stringify([apiBase, item.name, accounts.find(account => account.active)?.id, keys.find(key => key.active)?.id]);
   const [quotaRefreshState, setQuotaRefreshState] = useState<{
     identity: string; refreshing: boolean; result: { ok: boolean; text: string } | null;
@@ -265,10 +283,6 @@ export default function ProviderAuthPanel({
   const surface = providerAuthSurface({ ...item, hasApiKey: item.hasApiKey || keys.length > 0 });
   const isOauth = surface === "oauth-accounts";
   const isKeyAuth = surface === "api-keys";
-  // Grok reset coupons live behind a billing RPC rather than the quota payload,
-  // so the xAI rows read them once per roster instead of riding the quota probe.
-  // The gate names the OAuth surface here rather than relying on the roster
-  // loader three files away to leave `accounts` empty for key-auth xAI.
   const grokCouponsEnabled = isOauth && item.name === "xai" && accounts.length > 0;
   const grokAccountIds = useMemo(
     () => (grokCouponsEnabled
@@ -317,23 +331,7 @@ export default function ProviderAuthPanel({
       <section className="pwi-section pwi-auth-section" aria-label={t("pws.availableAccounts")}>
         <h3 className="pwi-section-title">{t("pws.availableAccounts")}</h3>
         <div className="pwi-auth-body">
-          {codexController && codexController.accounts.length > 1 && (
-            <AccountQuotaTable
-              strategy={(codexController.readLastActive() as { accountPoolStrategy?: string } | undefined)?.accountPoolStrategy}
-              accounts={codexController.accounts.map(account => ({
-                id: account.id, label: account.alias ?? (account.email || t("codexAuth.mainAccount")), plan: account.plan ?? null,
-                active: account.id === codexController.activeId, paused: account.paused, needsReauth: account.needsReauth, health: account.health,
-                isCodex: true,
-                creditsAfterLimit: account.creditsAfterLimit,
-                credits: account.credits,
-                quota: account.quota && {
-                  ...account.quota,
-                  fiveHourPercent: account.quota.fiveHourPercent ?? account.quota.shortPercent,
-                  fiveHourResetAt: account.quota.fiveHourResetAt ?? account.quota.shortResetAt,
-                },
-              }))}
-            />
-          )}
+          {/* Canonical Codex pool surface shared with #codex-set; avoids duplicating account rows above CodexAccountPool. */}
           <CodexAccountPool
             apiBase={apiBase}
             targetKey={targetKey}
@@ -527,12 +525,24 @@ export default function ProviderAuthPanel({
           <>
             {isAnthropicPool && (
               <AnthropicAccountPoolSettings
-                key={`${apiBase}:${item.name}`}
+                key={`${targetKey ?? apiBase}:${item.name}`}
                 apiBase={apiBase}
                 targetKey={targetKey}
                 provider={isAnthropicInstanceId(item.name) ? item.name : "anthropic"}
                 accountCount={accounts.length}
+                refreshVersion={poolRefreshVersion}
                 onThresholdChange={threshold => { void authHandlers?.onAccountPoolThreshold?.(item.name, threshold); }}
+              />
+            )}
+            {!isAnthropicPool && !isAnthropicInstanceId(item.name) && accounts.length > 0 && (
+              <AccountPoolBar
+                key={`${targetKey ?? apiBase}:${item.name}:generic`}
+                apiBase={apiBase}
+                targetKey={targetKey}
+                provider={item.name}
+                kind="generic"
+                accountCount={accounts.length}
+                refreshVersion={poolRefreshVersion}
               />
             )}
             {/* Global Claude Code setting; it decides whether Claude Code's own traffic reaches the pool above. */}
@@ -650,7 +660,7 @@ export default function ProviderAuthPanel({
                 <span>{t("prov.affinityResetPending")}</span>
                 {authHandlers.onRetryAffinityReset && <button type="button" className="btn btn-ghost btn-sm"
                   disabled={Boolean(switchingAccountId || pausingAccountId)}
-                  onClick={() => void authHandlers.onRetryAffinityReset?.(item.name)}>{t("common.retry")}</button>}
+                  onClick={() => void retryReset()}>{t(requiresReset ? "accountsV2.resetAll" : "common.retry")}</button>}
               </div>
             )}
             {accountLoadState === "loading" && accounts.length === 0 && (
@@ -682,9 +692,11 @@ export default function ProviderAuthPanel({
               <AccountQuotaTable
                 accounts={accounts.map(account => {
                   const probe = accountProbe.entries[account.id];
+                  const planLabel = isAnthropicPool ? anthropicSubscriptionLabel(account.plan) : undefined;
                   return {
-                    id: account.id, label: oauthAccountDisplayLabel(accounts, account, t), plan: account.plan,
-                    planLabel: isAnthropicPool ? anthropicSubscriptionLabel(account.plan) : undefined,
+                    id: account.id, label: oauthAccountDisplayLabel(accounts, account, t),
+                    plan: isAnthropicPool && !planLabel ? null : account.plan, planLabel,
+                    quotaInDetails: isAnthropicPool,
                     active: account.active, paused: account.paused === true, needsReauth: accountShowsReauth(account),
                     verifyRequired: account.needsReauthReason === "verify_account",
                     ...(account.paused && account.pauseDetails?.reason === "account_permission_denied" ? { banned: {
@@ -701,14 +713,15 @@ export default function ProviderAuthPanel({
                   const organizationName = isAnthropicPool ? account.organizationName : undefined;
                   const showReauth = accountShowsReauth(account);
                   const inCooldown = oauthHealthIsCooldown(account.health?.status);
+                  const accountWideCooldown = inCooldown && account.health?.scope !== "family";
                   const kiroReason = kiroSkipReasonKey(account, item.name);
                   const accountCell = (
                     <button type="button" className="aqt-account-main"
-                      onClick={() => { if (!account.active && !account.paused && !showReauth && !inCooldown && !controlsLocked) void authHandlers.onSwitchAccount(item.name, account); }}
+                      onClick={() => { if (!account.active && !account.paused && !showReauth && !accountWideCooldown && !controlsLocked) void authHandlers.onSwitchAccount(item.name, account); }}
                       aria-current={account.active ? "true" : undefined}
                       aria-label={`${row.account.label}${organizationName ? ` — ${organizationName}` : ""}${row.plan ? ` — ${row.plan}` : ""}${account.active ? ` — ${t("pws.accountCurrent")}` : ""}`}
                       title={account.paused && account.pauseDetails ? formatAccountPauseTooltip(t, locale, account.pauseDetails) : undefined}
-                      disabled={Boolean(account.paused || showReauth || inCooldown || controlsLocked)}>
+                      disabled={Boolean(account.paused || showReauth || accountWideCooldown || controlsLocked)}>
                       <span className={`pwi-auth-dot ${showReauth || row.flag === "quotaExhausted" || row.flag === "quotaFull" || row.flag === "quotaLimited" || row.flag === "rateLimited" ? "pwi-auth-dot--warn" : account.active && !account.paused ? "pwi-auth-dot--ok" : "pwi-auth-dot--off"}`} aria-hidden="true" />
                       <span className="aqt-account-copy">
                         <span className="aqt-account-label">{row.account.label}</span>
@@ -721,7 +734,23 @@ export default function ProviderAuthPanel({
                       {switchingAccountId === account.id && <span className="badge badge-muted">{t("pws.accountSwitching")}</span>}
                     </button>
                   );
+                  const rowCircuitState = account.circuitState ?? (inCooldown ? (account.health?.scope === "family" ? "half-open" : "open") : "closed");
                   const actions = <>
+                    <AccountRowActions
+                      apiBase={apiBase}
+                      targetKey={targetKey}
+                      provider={item.name}
+                      accountId={account.id}
+                      accountLabel={row.account.label}
+                      circuitState={rowCircuitState}
+                      cooldownUntil={account.health?.until}
+                      canClearCooldown={!isAnthropicInstanceId(item.name) || isAnthropicPool}
+                      disabled={busy || controlsLocked}
+                      onCleared={() => {
+                        setPoolRefreshVersion(v => v + 1);
+                        return authHandlers.onRetryAccounts?.(item.name);
+                      }}
+                    />
                     {claudeGrantsEnabled && accountCanReadResets(account) && (
                       <AnthropicGrantBadge entry={claudeGrants.entries[account.id]} t={t} onClick={() => setGrantAccount(account)} />
                     )}
@@ -733,6 +762,10 @@ export default function ProviderAuthPanel({
                         onClick={() => void authHandlers.onReauth(item.name, account.id)}>
                         {t("pws.reauthenticate")}
                       </button>
+                    )}
+                    {account.paused && isAnthropicPool && authHandlers.onPauseAccount && (
+                      <GuardedResume name={row.account.label} disabled={busy || controlsLocked}
+                        resume={() => authHandlers.onPauseAccount(item.name, account, false, "ifHealthy")} />
                     )}
                     {typeof account.paused === "boolean" && authHandlers.onPauseAccount && (
                       <button type="button" className="btn btn-ghost btn-sm"
@@ -761,14 +794,7 @@ export default function ProviderAuthPanel({
                     </button>
                   </>;
                   const healthSummary = isAnthropicPool ? null : formatOAuthHealthSummary(t, item.name, account.id, account.health);
-                  const covered = Object.keys(row.cells).length > 0;
-                  // Windows the pool columns already show are not repeated; anything else (per-model
-                  // rows, monthly, credits) still renders here so the list drops no reading.
-                  const rest = covered && row.account.quota ? accountQuotaFromReport({ quota: {
-                    ...row.account.quota,
-                    customWindows: uncoveredWindows(row.account.quota.customWindows),
-                    ...(row.cells.subscription ? { fiveHourPercent: undefined, fiveHourResetAt: undefined, weeklyPercent: undefined, weeklyResetAt: undefined } : {}),
-                  } }) : null;
+                  const details = accountQuotaDetails(row);
                   const appealUrl = account.paused ? normalizeCloudCodeAppealUrl(account.pauseEvidence?.appealUrl) : undefined;
                   const probeEntry = probeEnabled ? accountProbe.entries[account.id] : undefined;
                   const threshold = isAnthropicPool && account.autoSwitchThresholdOverride !== undefined
@@ -804,10 +830,10 @@ export default function ProviderAuthPanel({
                         onChange={value => authHandlers.onAccountThreshold!(item.name, account, value)}
                       />
                     ),
-                    (!covered || rest || account.quotaUnavailable) && (
+                    details && (
                       <ProviderAccountQuota key="quota" quotaMode={account.quotaMode} quota={account.quota}
                         quotaUnavailable={account.quotaUnavailable} quotaPending={account.quotaPending} quotaFailure={account.quotaFailure}
-                        quotaReadAt={account.quotaReadAt} uncoveredQuota={covered ? rest : undefined} />
+                        quotaReadAt={account.quotaReadAt} uncoveredQuota={details.uncoveredQuota} />
                     ),
                   ].filter(Boolean);
                   return { account: accountCell, actions, details: parts };
@@ -873,6 +899,17 @@ export default function ProviderAuthPanel({
 
         {isKeyAuth && (
           <>
+            {keys.length >= 2 && !isAnthropicInstanceId(item.name) && (
+              <AccountPoolBar
+                key={`${targetKey ?? apiBase}:${item.name}:api-key`}
+                apiBase={apiBase}
+                targetKey={targetKey}
+                provider={item.name}
+                kind="api-key"
+                accountCount={keys.length}
+                refreshVersion={poolRefreshVersion}
+              />
+            )}
             {keys.length > 0 && (
               <ul className="pwi-auth-list">
                 {keys.map(entry => {
@@ -897,6 +934,9 @@ export default function ProviderAuthPanel({
                       {entry.active && !entry.disabled && <span className="badge badge-primary">{t("prov.accountActive")}</span>}
                       {switching && <span className="badge badge-muted">{t("pws.accountSwitching")}</span>}
                     </button>
+                    {entry.circuitState && entry.circuitState !== "closed" && (
+                      <CircuitBreakerPill state={entry.circuitState} until={entry.cooldownUntil} showClosed={false} />
+                    )}
                     {authHandlers.onPauseApiKey && (
                       <button type="button" className="btn btn-ghost btn-sm"
                         aria-label={`${t(entry.disabled ? "codexAuth.resume" : "codexAuth.pause")} — ${entry.label ?? entry.masked}`}

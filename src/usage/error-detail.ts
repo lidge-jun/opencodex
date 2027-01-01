@@ -1,21 +1,11 @@
-/**
- * Error detail kept on request-log rows (live ring, /api/logs, usage.jsonl and hydration).
- *
- * Rows carry only proxy-owned error facts: a code from a closed vocabulary, a classified upstream
- * condition, and, for one provider, a numeric quota reset time. Upstream-authored error text and
- * tokens are read here once to derive those facts and are never retained.
- */
+/** Error detail kept on request-log rows (live ring, /api/logs, usage.jsonl and hydration). */
 import { classifyUpstreamCondition, isUpstreamCondition, type UpstreamCondition } from "../lib/upstream-condition";
 import { boundedFailureDetail, type FailureDetail, type FailureDetailCode } from "../lib/failure-detail";
 import { boundedServiceTier } from "../lib/response-service-tier";
 
 export { boundedServiceTier };
 
-/**
- * Every error code a row may carry. Codes outside this set (an upstream-supplied code that reached a
- * writer, a future writer's typo) collapse to the status fallback below. http_NNN codes are formatted
- * by the proxy from a numeric status and stay valid.
- */
+/** Every error code a row may carry. */
 export const LOG_ERROR_CODES: ReadonlySet<string> = new Set([
   // classifyError and requestLogErrorCode outputs
   "spend_ledger_storage_unavailable", "previous_response_not_found", "client_cancelled", "client_closed_request",
@@ -25,7 +15,7 @@ export const LOG_ERROR_CODES: ReadonlySet<string> = new Set([
   "subscription_required", "server_is_overloaded", "invalid_request_error", "upstream_error",
   // local refusals and proxy decisions
   "server_busy", "unsupported_feature", "usage_limit_reached", "undeclared_tool_call", "outbound_body_too_large",
-  "structured_output_not_conforming", "structured_output_schema_invalid",
+  "structured_output_not_conforming", "structured_output_schema_invalid", "empty_reasoning_loop_detected",
   "codex_no_account", "upstream_reset_replay_refused", "upstream_response_refused", "memory_model_target_unavailable",
   "intercept_target_unavailable", "observation_barrier_timeout", "claude_thread_unsupported",
   "claude_compatibility_configuration", "claude_compatibility_unsupported",
@@ -125,11 +115,7 @@ function proxySentenceDetail(text: string | undefined): FailureDetail | undefine
   return undefined;
 }
 
-/**
- * Derive the proxy-owned error facts for one row. An existing condition or reset time is kept only
- * when valid; otherwise both are derived from upstream evidence, which the caller then drops.
- * A condition is derived only when the row carries upstream evidence, so local refusals get none.
- */
+/** Derive the proxy-owned error facts for one row. */
 export function errorDetailFor(entry: ErrorDetailSource): ErrorDetail {
   const status = typeof entry.status === "number" ? entry.status : undefined;
   const errorCode = normalizeLogErrorCode(entry.errorCode, status);
@@ -179,12 +165,7 @@ function boundedTierOutcome(outcome: unknown): unknown {
   return tier === undefined ? rest : { ...rest, responseServiceTier: tier };
 }
 
-/**
- * The live-row form of {@link errorDetailFor}: attach the proxy-owned facts and remove upstream text.
- * Returns the same object when nothing changes, so callers that rely on identity keep it. Attempt
- * codes outside the vocabulary are corrected, and upstream text fields removed, in place (attempts
- * keep their identity too).
- */
+/** The live-row form of {@link errorDetailFor}: attach the proxy-owned facts and remove upstream text. */
 export function projectErrorDetail<T extends ProjectableEntry>(entry: T): T {
   if (Array.isArray(entry.attempts)) {
     for (const attempt of entry.attempts as unknown[]) {

@@ -24,7 +24,7 @@ import {
   type RuntimeApiDeps,
 } from "./runtime-api";
 
-export const EFFORT_USAGE = `Usage:
+const EFFORT_USAGE = `Usage:
   ocx effort [status] [--json]
   ocx effort <low|medium|high|xhigh|max|ultra|-> [--json]
   ocx effort set [--main <level|->] [--subagent <level|->] [--injection <level|->] [--json]

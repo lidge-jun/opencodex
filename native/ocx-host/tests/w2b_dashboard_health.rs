@@ -29,7 +29,7 @@ async fn request(
     let (mut sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
         .await
         .unwrap();
-    tokio::spawn(conn);
+    common::spawn_fixture(conn);
     let mut builder = Request::builder()
         .method(method)
         .uri(path)
@@ -149,7 +149,8 @@ async fn dashboard_reads_are_authenticated_and_never_leak_secrets() {
     let home = TestHome::new("w2b_dash");
     let mut cfg = make_host_config(9, 10);
     let p1 = cfg.providers.get_mut("p1").unwrap();
-    p1.api_key = Some("sk-live-SECRET-0123456789".to_owned());
+    // Split so that the privacy scan does not read the fake key as a real one.
+    p1.api_key = Some(concat!("sk-", "live-SECRET-0123456789").to_owned());
     // Userinfo and fragments are refused at startup; dashboard.rs unit tests cover them.
     p1.base_url = "http://127.0.0.1:9/v1?token=qs-secret".to_owned();
     let p2 = cfg.providers.get_mut("p2").unwrap();
@@ -196,7 +197,10 @@ async fn dashboard_reads_are_authenticated_and_never_leak_secrets() {
     );
     // `safeConfigDTO` carries no combos; they are read through `/api/combos` only.
     assert!(config.get("combos").is_none(), "{config}");
-    assert!(config["providers"]["p1"].get("models").is_none(), "{config}");
+    assert!(
+        config["providers"]["p1"].get("models").is_none(),
+        "{config}"
+    );
     let combos = get_admin_json(server.port(), "/api/combos").await;
     assert_eq!(combos["combos"][0]["model"], "combo-fast");
     assert_eq!(combos["combos"][0]["id"], "fast");
@@ -231,6 +235,57 @@ async fn dashboard_reads_are_authenticated_and_never_leak_secrets() {
         "not_found"
     );
     server.shutdown().await;
+}
+
+/// `GET /api/combos` as sent, and its `writeFence`.
+async fn read_combos(port: u16) -> (String, String) {
+    let (st, _, body) = request(
+        port,
+        Method::GET,
+        "/api/combos",
+        &[(AUTHORIZATION.as_str(), "Bearer test-admin-token")],
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let json: Value = serde_json::from_slice(&body).unwrap();
+    let fence = json["writeFence"]
+        .as_str()
+        .expect("a writeFence")
+        .to_owned();
+    (String::from_utf8(body.to_vec()).unwrap(), fence)
+}
+
+#[tokio::test]
+async fn combos_report_one_random_write_fence_per_host() {
+    let (home_a, home_b) = (TestHome::new("w2b_fence_a"), TestHome::new("w2b_fence_b"));
+    let host_a = spawn_host(&home_a, make_host_config(9, 10)).await;
+    let host_b = spawn_host(&home_b, make_host_config(9, 10)).await;
+
+    let (body, fence) = read_combos(host_a.port()).await;
+    // A version 4 UUID in lowercase, as `crypto.randomUUID()` writes it.
+    assert_eq!(fence.len(), 36, "{fence}");
+    for (i, c) in fence.char_indices() {
+        let ok = match i {
+            8 | 13 | 18 | 23 => c == '-',
+            14 => c == '4',
+            19 => matches!(c, '8' | '9' | 'a' | 'b'),
+            _ => matches!(c, '0'..='9' | 'a'..='f'),
+        };
+        assert!(ok, "character {i} of {fence}");
+    }
+    // TypeScript writes the fence before the combos.
+    let start = format!("{{\"writeFence\":\"{fence}\",\"combos\":[");
+    assert!(body.starts_with(&start), "{body}");
+
+    assert_eq!(read_combos(host_a.port()).await.1, fence);
+    assert_ne!(read_combos(host_b.port()).await.1, fence);
+    host_a.shutdown().await;
+    host_b.shutdown().await;
+
+    // A restart on the same home makes a new one.
+    let restarted = spawn_host(&home_a, make_host_config(9, 10)).await;
+    assert_ne!(read_combos(restarted.port()).await.1, fence);
+    restarted.shutdown().await;
 }
 
 fn entry(id: &str, at: SystemTime, tokens: u64) -> RequestLogEntry {
@@ -367,14 +422,27 @@ async fn management_wire_shapes_match_the_typescript_authority() {
     cfg.providers.get_mut("p2").unwrap().models = Some(vec![]);
 
     let plan = cfg.resolve_model("p1/org-model").unwrap();
-    assert_eq!((plan.log_model.as_str(), plan.targets[0].model.as_str()), ("org/model", "org/model"));
+    assert_eq!(
+        (plan.log_model.as_str(), plan.targets[0].model.as_str()),
+        ("org/model", "org/model")
+    );
     // The raw full-slash selector keeps working, and unknown ids pass through unchanged.
-    assert_eq!(cfg.resolve_model("p1/org/model").unwrap().targets[0].model, "org/model");
+    assert_eq!(
+        cfg.resolve_model("p1/org/model").unwrap().targets[0].model,
+        "org/model"
+    );
     assert_eq!(cfg.resolve_model("p1/x-y").unwrap().targets[0].model, "x-y");
     let mut ambiguous = cfg.clone();
-    ambiguous.providers.get_mut("p1").unwrap().models =
-        Some(vec![ProviderModelSpec::Id("a/b".to_owned()), ProviderModelSpec::Id("a-b".to_owned())]);
-    assert!(ambiguous.resolve_model("p1/a-b").unwrap_err().contains("ambiguous"));
+    ambiguous.providers.get_mut("p1").unwrap().models = Some(vec![
+        ProviderModelSpec::Id("a/b".to_owned()),
+        ProviderModelSpec::Id("a-b".to_owned()),
+    ]);
+    assert!(
+        ambiguous
+            .resolve_model("p1/a-b")
+            .unwrap_err()
+            .contains("ambiguous")
+    );
     let server = spawn_host(&home, cfg).await;
     let port = server.port();
 
@@ -396,7 +464,12 @@ async fn management_wire_shapes_match_the_typescript_authority() {
     // `generatedAt` is epoch milliseconds on both reads.
     for path in ["/api/usage?range=all", "/api/logs"] {
         let v = get_admin_json(port, path).await;
-        assert!(v["generatedAt"].as_i64().is_some_and(|ms| ms > 1_700_000_000_000), "{path}: {v}");
+        assert!(
+            v["generatedAt"]
+                .as_i64()
+                .is_some_and(|ms| ms > 1_700_000_000_000),
+            "{path}: {v}"
+        );
     }
 
     let config = get_admin_json(port, "/api/config").await;
@@ -422,4 +495,3 @@ async fn management_wire_shapes_match_the_typescript_authority() {
     );
     server.shutdown().await;
 }
-

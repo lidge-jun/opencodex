@@ -1,41 +1,3 @@
-/**
- * Deferred V1 collaboration evidence from Codex's `<tools>` world-state fragment (#6844).
- *
- * When the model supports tool search (every OpenCodex catalog row), codex-rs registers the V1
- * collaboration tools as DEFERRED (core/src/tools/spec_plan.rs, add_collaboration_tools) under the
- * fixed namespace `multi_agent_v1` (core/src/tools/handlers/multi_agents_spec.rs). Neither the wire
- * tools nor the code-mode exec description then mention them. With the deferred_tool_world_state
- * feature on (default off upstream; Codex Desktop sessions were observed receiving it), codex-rs
- * instead tells the model which namespaces it can load, in a developer fragment
- * (core/src/context/world_state/tools.rs):
- *
- *   <tools>
- *   Deferred tool namespaces:
- *   - multi_agent_v1: Tools for spawning and managing sub-agents.
- *   </tools>
- *
- * Later turns carry only diffs ("Added deferred tool namespaces:", "Removed deferred tool
- * namespaces:", "No deferred tool namespaces remain."), so membership is replayed in input order.
- * The fragment is capped at 4 KiB: rows may be name-only, and whole rows may be replaced by
- * "... <n> additional namespaces omitted." (tools_budget.rs).
- *
- * The evidence is positive-only and conservative:
- * - only developer messages are read, each text part on its own, and only a part that is exactly
- *   one fragment after trimming; text that merely mentions the tag is ignored;
- * - a fragment that starts like one but breaks the line grammar clears what was carried, because a
- *   lost removal could have been multi_agent_v1; omitted removals clear for the same reason, and
- *   omitted rows never establish a namespace;
- * - it counts only beside a host that can load deferred tools: a genuine code-mode exec or a
- *   structured tool_search tool. A caller's own exec or a function merely named tool_search is not
- *   one.
- *
- * Capability boundary: the row proves that some deferred multi_agent_v1 tool is registered, not
- * that spawn_agent is. Upstream can split them only through an embedder-supplied ToolPolicy
- * allowlist; its one production allowlist (the guardian reviewer) admits no V1 tool at all, and
- * the V1 depth limit disables the surface as a unit, so Codex CLI and Desktop never send a
- * management-only V1 namespace. A developer item can also be impersonated by whoever writes the
- * conversation. Both cases receive advisory guidance they cannot act on; nothing is enforced here.
- */
 import type { OcxMessage, OcxParsedRequest, OcxTool } from "../../types";
 import type { CodeModeExecAnalysis } from "./code-mode-collab-surface";
 
@@ -56,7 +18,6 @@ type Fragment =
   | { kind: "snapshot"; rows: Set<string>; empty: boolean }
   | { kind: "diff"; added: Set<string>; removed: Set<string>; removedOmitted: boolean; empty: boolean };
 
-/** One standalone fragment, a malformed one, or nothing (text that is not a fragment). */
 function parseFragment(text: string): Fragment | null {
   const trimmed = text.trim();
   if (!trimmed.startsWith(OPEN_TAG)) return null;
@@ -147,10 +108,6 @@ function declaresStructuredToolSearch(tools: readonly OcxTool[] | undefined): bo
   return (tools ?? []).some(tool => !tool.namespace && tool.toolSearch === true);
 }
 
-/**
- * True when the request's own developer history says V1 collaboration tools are deferred and the
- * request comes from a host that can load deferred tools.
- */
 export function deferredV1Evidence(parsed: OcxParsedRequest, codeMode: CodeModeExecAnalysis): boolean {
   if (!codeMode.genuineExec && !declaresStructuredToolSearch(parsed.context.tools)) return false;
   return deferredNamespacesIncludeV1(parsed.context.messages);

@@ -7,7 +7,7 @@ import {
   parseCustomModelCreated,
   catalogRefreshPending,
 } from "../src/provider-workspace/model-inventory";
-import type { ModelRow } from "../src/pages/models-shared";
+import type { ModelRow } from "../src/pages/model-options";
 
 const row = (overrides: Partial<ModelRow> = {}): ModelRow => ({
   provider: "vendor", id: "model", namespaced: "vendor/model", disabled: false, ...overrides,

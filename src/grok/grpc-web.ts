@@ -1,8 +1,3 @@
-/**
- * Minimal, zero-dependency gRPC-Web binary framing encoder and decoder.
- * Supports 5-byte header prefix: 0x00 data frames, 0x80 trailer frames.
- */
-
 export interface GrpcWebTrailer {
   status: number;
   statusValues: string[];
@@ -35,9 +30,6 @@ const FRAME_DATA = 0x00;
 const FRAME_TRAILER = 0x80;
 const HEADER_SIZE = 5;
 
-/**
- * Encodes a protobuf payload into a single gRPC-Web binary data frame (flag 0x00).
- */
 export function encodeGrpcWebEnvelope(message: Uint8Array): Uint8Array {
   const envelope = new Uint8Array(HEADER_SIZE + message.length);
   envelope[0] = FRAME_DATA;
@@ -47,9 +39,6 @@ export function encodeGrpcWebEnvelope(message: Uint8Array): Uint8Array {
   return envelope;
 }
 
-/**
- * Parses ASCII key-value lines from a gRPC-Web trailer frame payload.
- */
 export function parseGrpcWebTrailers(bytes: Uint8Array): GrpcWebTrailer {
   const text = new TextDecoder("utf-8").decode(bytes);
   const lines = text.split(/\r?\n/);
@@ -83,9 +72,6 @@ export function parseGrpcWebTrailers(bytes: Uint8Array): GrpcWebTrailer {
   return { status, statusValues, statusMessage, metadata };
 }
 
-/**
- * Decodes a contiguous gRPC-Web binary stream into data messages and trailing metadata.
- */
 export function decodeGrpcWebResponse(bytes: Uint8Array): DecodedGrpcWebResponse {
   const messages: Uint8Array[] = [];
   const statusValues: string[] = [];

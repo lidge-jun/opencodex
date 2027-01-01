@@ -1,45 +1,34 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import QuotaBars, { buildQuotaRows } from "../src/components/QuotaBars";
+import QuotaBars from "../src/components/QuotaBars";
+import { buildQuotaRows } from "../src/quota/bar-model";
 import { QuotaSummaryChips } from "../src/components/quota-summary-bar/QuotaSummaryBar";
 import { en } from "../src/i18n/en";
-import { I18nContext, interpolate, type TFn } from "../src/i18n/shared";
+import { I18nContext, interpolate, type TFn } from "../src/i18n/translation-context";
 import { freshQuotaReportsFromResponse } from "../src/provider-workspace/report";
 import { buildQuotaSummary, type QuotaSummaryRow } from "../src/quota-summary";
 import { quotaWindows } from "../src/pages/tray-data";
 
 const t: TFn = (key, vars) => interpolate(en[key], vars);
 
-const globals = ["document", "window", "navigator", "requestAnimationFrame", "cancelAnimationFrame", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previousGlobals: Record<(typeof globals)[number], unknown>;
-let testWindow: Window;
+let dom: DomHarness;
 
 beforeEach(() => {
-  previousGlobals = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)])) as typeof previousGlobals;
-  testWindow = new Window({ url: "http://localhost/#dashboard" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-    requestAnimationFrame: { configurable: true, value: (callback: FrameRequestCallback) => setTimeout(() => callback(0), 0) },
-    cancelAnimationFrame: { configurable: true, value: (id: number) => clearTimeout(id) },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  dom = installDom({ url: "http://localhost/#dashboard", omit: ["localStorage"], saveGlobals: ["requestAnimationFrame", "cancelAnimationFrame"] });
+  dom.setGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => setTimeout(() => callback(0), 0));
+  dom.setGlobal("cancelAnimationFrame", (id: number) => clearTimeout(id));
 });
 
-afterEach(() => {
-  testWindow.close();
-  for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, value: previousGlobals[key] });
-});
+afterEach(async () => { await dom.teardown(); });
 
 async function mountSummary(rows: QuotaSummaryRow[]) {
   const container = document.createElement("div");
   document.body.append(container);
   const { createRoot } = await import("react-dom/client");
-  const root = createRoot(container);
+  const root = dom.trackRoot(createRoot(container));
   await act(async () => { root.render(<QuotaSummaryChips rows={rows} t={t} locale="en" />); });
   return { container, unmount: () => act(async () => { root.unmount(); }) };
 }
@@ -89,7 +78,7 @@ test("summary chip shows the measured percent and no warning for the unknown bud
   const view = await mountSummary(summaryRows());
   const item = view.container.querySelector(".quota-summary-item")!;
   expect(item.className).toBe("quota-summary-item quota-summary-item--normal");
-  expect(item.querySelector(".quota-summary-pct")!.textContent).toBe("25%");
+  expect(item.querySelector(".quota-summary-pct")!.textContent).toBe("75% left");
   expect(item.querySelector(".quota-summary-flag")).toBeNull();
   await view.unmount();
 });
@@ -108,12 +97,12 @@ test("an unknown-only chip and detail row say Quota unknown, never a percentage"
 });
 
 test("QuotaBars renders the unknown budget as Quota unknown with its reset, not as a percentage", () => {
-  const html = render(<QuotaBars quota={quota} plan={null} threshold={80} t={t} />);
+  const html = render(<QuotaBars quota={quota} plan={null} t={t} />);
   expect(html).toContain(en["cws.quota.unknown"]);
   expect(html).toContain("Vibe budget (TEAM)");
   // The measured row shows its display text, and the raw label remains the row identity.
   expect(html).toContain("API budget (EUR 12.50 of EUR 50.00 used; TEAM)");
-  expect(html).toContain("25%");
+  expect(html).toContain("75% left");
   const rows = buildQuotaRows(quota, null, t);
   expect(rows.map(row => row.customLabel)).toEqual(["API budget"]);
   expect(rows[0]!.displayLabel).toBe("API budget (EUR 12.50 of EUR 50.00 used; TEAM)");
@@ -170,7 +159,7 @@ test("popover shows the measured amount and plan, and the unknown budget beside 
   const headers = [...popover.querySelectorAll("th")].map(cell => cell.textContent);
   expect(headers).toEqual(["API budget (EUR 12.50 of EUR 50.00 used; TEAM)", "Vibe budget (TEAM)"]);
   const cells = [...popover.querySelectorAll("tr")].map(row => [...row.querySelectorAll("td")].map(cell => cell.textContent));
-  expect(cells[0]![0]).toBe("25%");
+  expect(cells[0]![0]).toBe("75% left");
   expect(cells[1]![0]).toBe(en["cws.quota.unknown"]);
   await view.unmount();
 });

@@ -17,8 +17,11 @@ import { resetCodexModelEntitlementCacheForTests } from "../../src/codex/model-e
 import { resolveCodexCatalogSerializationDatabasePath, resolveEffectiveUserIdentity } from "../../src/codex/user-identity";
 import { CODEX_FORWARD_BASE_URL } from "../../src/providers/openai-tiers";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
-import { buildCatalogEntries, effectiveSubagentRoster } from "../../src/codex/catalog/sync";
-import { buildCatalogEntriesFromObservedState, mergeCatalogEntriesFromObservedState, CANONICAL_NATIVE_CATALOG_CONTENT_POLICY, applyFullModelPickerOrder, deriveEntry, mergeCatalogEntriesForSync, SPAWN_PRIORITY_FIELD } from "../../src/codex/catalog/sync";
+import { buildCatalogEntries } from "../../src/codex/catalog/build-entries";
+import { effectiveSubagentRoster } from "../../src/codex/catalog/subagent-roster";
+import { buildCatalogEntriesFromObservedState, mergeCatalogEntriesFromObservedState, CANONICAL_NATIVE_CATALOG_CONTENT_POLICY, applyFullModelPickerOrder, mergeCatalogEntriesForSync } from "../../src/codex/catalog/build-entries";
+import { deriveEntry } from "../../src/codex/catalog/derive-entry";
+import { SPAWN_PRIORITY_FIELD } from "../../src/codex/catalog/subagent-roster";
 import { appendUsageEntry } from "../../src/usage/log";
 import { resetUsageAggregateCacheForTests } from "../../src/server/management/usage-aggregate-cache";
 import { resetPickerSnapshotCacheForTests } from "../../src/codex/catalog/picker-order-policy-runtime";
@@ -94,7 +97,8 @@ test("fresh routed rows do not inherit a previously ordered native template's gu
   expect(featuredRows.map(row => row[SPAWN_PRIORITY_FIELD] ?? row.priority)).toEqual([0, 1, 2, 3, 4]);
   const expectedCandidates = featured.map(model => ({ model, efforts: ["high", "xhigh"] }));
   const before = effectiveSubagentRoster(featured, "v2", rows);
-  expect(before.candidates).toEqual(expectedCandidates);
+  // The window is wider than this roster; the featured rows lead it.
+  expect(before.candidates.slice(0, featured.length)).toEqual(expectedCandidates);
   expect(before.advertised).toEqual(expectedCandidates);
 
   applyFullModelPickerOrder(rows, order);
@@ -341,10 +345,9 @@ describe("picker ordering through production catalog writers", () => {
   function roster(rows: RawEntry[], featured: string[]) {
     const beforeAssertions = JSON.stringify(rows);
     const result = effectiveSubagentRoster(featured, "v2", rows);
-    expect(result.candidates.map(candidate => candidate.model)).toEqual(featured);
-    expect(result.candidates).toHaveLength(5);
-    expect(result.advertised).toEqual(result.candidates);
-    for (const candidate of result.candidates) expect(candidate.efforts).toEqual(configuredEfforts);
+    expect(result.advertised.map(candidate => candidate.model)).toEqual(featured);
+    expect(result.candidates.slice(0, featured.length)).toEqual(result.advertised);
+    for (const candidate of result.advertised) expect(candidate.efforts).toEqual(configuredEfforts);
     for (const slug of slugs) {
       const row = rows.find(row => row.slug === slug);
       expect(row).toBeDefined();
@@ -355,7 +358,8 @@ describe("picker ordering through production catalog writers", () => {
     }
     // Full catalog comparisons below must still compare untouched metadata, not matcher nodes.
     expect(JSON.stringify(rows)).toBe(beforeAssertions);
-    return result;
+    // Rows that only fill the window are not part of this contract.
+    return { ...result, candidates: result.candidates.slice(0, featured.length) };
   }
 
   for (const writer of ["convergence", "retained"] as const) {

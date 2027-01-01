@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, useState } from "react";
 import type { Root } from "react-dom/client";
 import { DesktopStarOnboarding } from "../src/components/desktop-star-onboarding";
@@ -17,12 +18,11 @@ const DESKTOP_UA =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) OpenCodexDesktop/2.64.0";
 const BROWSER_UA =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)";
-const globals = ["document", "window", "navigator", "localStorage", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness | null = null;
 let win: Window;
 let host: HTMLElement;
 let root: Root | null = null;
-let originalFetch: typeof globalThis.fetch;
+let fetchMock: typeof globalThis.fetch;
 let statusResponse: TelemetryStatusSnapshot;
 let calls: Array<{ method: string; path: string; body?: unknown }>;
 let failMethods: Set<string>;
@@ -65,71 +65,56 @@ function makeStatus(overrides: Partial<TelemetryStatusSnapshot> = {}): Telemetry
 }
 
 function setup(userAgent = BROWSER_UA) {
-  win = new Window({ url: "http://127.0.0.1:10100/", settings: { navigator: { userAgent } } });
-  Object.defineProperty(win.navigator, "language", { configurable: true, value: "en-US" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: win.document },
-    window: { configurable: true, value: win },
-    navigator: { configurable: true, value: win.navigator },
-    localStorage: { configurable: true, value: win.localStorage },
+  dom?.restore();
+  dom = installDom({
+    url: "http://127.0.0.1:10100/",
+    windowOptions: { settings: { navigator: { userAgent } } },
+    navigatorLanguage: "en-US",
+    fetch: fetchMock,
+    createHost: true,
   });
-  host = win.document.createElement("div") as unknown as HTMLElement;
-  win.document.body.appendChild(host as never);
+  win = dom.window;
+  host = dom.host;
 }
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map(k => [k, Reflect.get(globalThis, k)])) as typeof previous;
-  originalFetch = globalThis.fetch;
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   statusResponse = makeStatus();
   calls = [];
   failMethods = new Set();
   statusEvents = [];
   putReply = null;
-  Object.defineProperty(globalThis, "fetch", {
-    configurable: true,
-    value: async (input: RequestInfo | URL, init?: RequestInit) => {
-      const method = init?.method ?? "GET";
-      const path = new URL(String(input), "http://127.0.0.1").pathname;
-      const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
-      calls.push(body !== undefined ? { method, path, body } : { method, path });
-      if (failMethods.has(`${method} ${path}`)) {
-        return new Response(JSON.stringify({ error: "unavailable" }), { status: 503 });
-      }
-      if (path === "/api/github/star") {
-        return Response.json({ state: "not-starred", url: "https://github.com/lidge-jun/opencodex" });
-      }
-      if (path === "/api/telemetry" && method === "PUT") {
-        if (putReply) return putReply();
-        const decision = (body as { decision: "accepted" | "declined" }).decision;
-        statusResponse = {
-          ...statusResponse,
-          effective: decision === "accepted",
-          reason: decision,
-          decision,
-          decidedAt: "2026-11-07T00:00:00.000Z",
-          noticeShownAt: "2026-11-07T00:00:00.000Z",
-        };
-        return Response.json({ ok: true, ...statusResponse });
-      }
-      return Response.json(statusResponse);
-    },
-  });
+  fetchMock = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const method = init?.method ?? "GET";
+    const path = new URL(String(input), "http://127.0.0.1").pathname;
+    const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+    calls.push(body !== undefined ? { method, path, body } : { method, path });
+    if (failMethods.has(`${method} ${path}`)) {
+      return new Response(JSON.stringify({ error: "unavailable" }), { status: 503 });
+    }
+    if (path === "/api/github/star") {
+      return Response.json({ state: "not-starred", url: "https://github.com/lidge-jun/opencodex" });
+    }
+    if (path === "/api/telemetry" && method === "PUT") {
+      if (putReply) return putReply();
+      const decision = (body as { decision: "accepted" | "declined" }).decision;
+      statusResponse = {
+        ...statusResponse,
+        effective: decision === "accepted",
+        reason: decision,
+        decision,
+        decidedAt: "2026-11-07T00:00:00.000Z",
+        noticeShownAt: "2026-11-07T00:00:00.000Z",
+      };
+      return Response.json({ ok: true, ...statusResponse });
+    }
+    return Response.json(statusResponse);
+  }) as typeof fetch;
 });
 
 afterEach(async () => {
-  if (root) {
-    const current = root;
-    await act(async () => {
-      current.unmount();
-    });
-    root = null;
-  }
-  for (const key of globals) {
-    Object.defineProperty(globalThis, key, { configurable: true, value: previous[key] });
-  }
-  Object.defineProperty(globalThis, "fetch", { configurable: true, value: originalFetch });
-  await win.happyDOM?.close?.();
+  await dom?.teardown(root);
+  root = null;
+  dom = null;
 });
 
 async function mountCard(enabled = true) {
@@ -609,3 +594,58 @@ test("Continue shows a spinner while the decision is being saved", async () => {
   expect(host.querySelector(".telemetry-consent-card")).toBeNull();
 });
 
+test.each([true, false])("a published choice whose bookkeeping failed closes the dialog only when the status confirms it (%p)", async saved => {
+  setup();
+  await mountCard();
+  putReply = () => {
+    if (saved) statusResponse = { ...statusResponse, effective: true, reason: "accepted", decision: "accepted" };
+    return Response.json({ ok: false, published: true, bookkeepingError: { code: "config_bookkeeping_failed" } }, { status: 500 });
+  };
+  await act(async () => {
+    click(host.querySelector(".telemetry-consent-card .btn-primary")!);
+    await new Promise(r => setTimeout(r, 30));
+  });
+  expect(host.querySelector(".telemetry-consent-card") === null).toBe(saved);
+  expect(host.querySelector(".notice-err") === null).toBe(saved);
+});
+
+test("a published choice whose status cannot be read keeps the dialog open", async () => {
+  setup();
+  await mountCard();
+  putReply = () => {
+    failMethods.add("GET /api/telemetry");
+    return Response.json({ ok: false, published: true, bookkeepingError: { code: "config_bookkeeping_failed" } }, { status: 500 });
+  };
+  await act(async () => {
+    click(host.querySelector(".telemetry-consent-card .btn-primary")!);
+    await new Promise(r => setTimeout(r, 30));
+  });
+  expect(host.querySelector(".telemetry-consent-card")).not.toBeNull();
+  expect(host.querySelector(".notice-err")).not.toBeNull();
+});
+
+test.each(["the published answer", "a status read that failed once", "a dropped request"])("an opposite choice of somebody else after %s does not close the dialog", async after => {
+  setup();
+  await mountCard();
+  const before = calls.length;
+  putReply = () => {
+    statusResponse = { ...statusResponse, effective: false, reason: "declined", decision: "declined" };
+    if (after === "a dropped request") throw new TypeError("network connection was lost");
+    if (after === "a status read that failed once") {
+      const answer = globalThis.fetch;
+      globalThis.fetch = (async () => {
+        globalThis.fetch = answer;
+        calls.push({ method: "GET", path: "/api/telemetry" });
+        return new Response(null, { status: 503 });
+      }) as unknown as typeof fetch;
+    }
+    return Response.json({ ok: false, published: true, bookkeepingError: { code: "config_bookkeeping_failed" } }, { status: 500 });
+  };
+  await act(async () => {
+    click(host.querySelector(".telemetry-consent-card .btn-primary")!);
+    await new Promise(r => setTimeout(r, 40));
+  });
+  expect(calls.slice(before).map(call => call.method)).toEqual(after === "a status read that failed once" ? ["PUT", "GET", "GET"] : ["PUT", "GET"]);
+  expect(host.querySelector(".telemetry-consent-card")).not.toBeNull();
+  expect(host.querySelector(".notice-err")).not.toBeNull();
+});

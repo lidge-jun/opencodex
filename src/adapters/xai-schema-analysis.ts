@@ -51,11 +51,7 @@ function xaiTypesOverlap(left: string, right: string): boolean {
   return (left === "integer" && right === "number") || (left === "number" && right === "integer");
 }
 
-/**
- * Conservative mutual-exclusion test: true only when no instance can satisfy both schemas.
- * Proof comes from disjoint literal sets or disjoint declared types; anything it cannot prove
- * is reported as overlapping so the caller refuses the merge instead of widening the schema.
- */
+/** Conservative mutual-exclusion test: true only when no instance can satisfy both schemas. */
 function xaiSchemasAreProvablyDisjoint(left: unknown, right: unknown): boolean {
   const leftValues = xaiLiteralValues(left);
   const rightValues = xaiLiteralValues(right);

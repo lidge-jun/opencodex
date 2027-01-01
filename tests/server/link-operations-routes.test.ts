@@ -8,7 +8,6 @@ import { readOperationsJournal, writeOperationsJournal, type LinkOperation } fro
 import type { OcxConfig } from "../../src/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
-/** O1: the operation journal is readable and residual or unknown entries are resolvable through the management API. */
 const NOW = 1_800_000_000_000;
 let root = "";
 beforeEach(() => { root = mkdtempSync(join(tmpdir(), "ocx-op-routes-")); });

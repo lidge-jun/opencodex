@@ -8,13 +8,11 @@ import {
 import { createRequestExecutionBudget } from "../../src/lib/request-execution-budget";
 import { budgetOwner } from "../helpers/send-budget-owner";
 
-// Existing, separately owned siblings at the extraction boundary. A new owner
-// cannot silently disappear from source-oracle coverage by being absent from the inventory.
 const EXISTING_BOUNDARIES = new Set([
   "account-change-state.ts", "agent-task-recovery.ts", "codex-auth-error.ts",
   "codex-ws-metadata.ts", "codex-ws-wire.ts", "collaboration.ts",
   "combo-session-recall.ts", "combo-stream-preflight.ts", "context-overflow.ts",
-  "empty-completion-guard.ts", "encrypted-payload.ts", "fetch-helpers.ts",
+  "empty-completion-guard.ts", "encrypted-payload.ts", "provider-fetch.ts", "header-timeout.ts", "http-send.ts", "upstream-host.ts",
   "input-admission.ts", "outbound-body-guard.ts", "passthrough-error.ts",
   "responses-field-backfill.ts", "terminal-guard.ts", "upstream-error.ts", "ws-upstream.ts",
 ]);
@@ -180,7 +178,6 @@ describe("Responses request-owned send budget after extraction", () => {
       const hop = owner.reserveCredentialHop("auth-recovery", "test|model", true);
       expect(hop.allowed).toBe(true);
       if (!hop.permit) throw new Error("Expected a recovery permit");
-      // The reservation is the charge, before anything dispatched.
       expect(holder.used).toBe(1);
       owner.pendingHopPermit = hop.permit;
       const adapterBudget = owner.adapterDispatchBudget;
@@ -200,8 +197,6 @@ describe("Responses request-owned send budget after extraction", () => {
       const second = adapterBudget.reserveDispatch({ sendClass: "transient", targetKey: "url" });
       expect(second.allowed).toBe(true);
       expect(holder.used).toBe(2);
-      // The view delegates live rather than snapshotting: a frozen copy would read as a budget
-      // that can never be exhausted.
       expect(adapterBudget.used).toBe(2);
       expect(adapterBudget.remainingBaseSends(3)).toBe(1);
     } finally { dispose(); }

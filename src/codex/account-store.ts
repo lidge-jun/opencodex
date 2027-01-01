@@ -1,22 +1,29 @@
+import { readCredentialDocument, type CredentialStoreAccess } from "../local-credentials/store-document";
+import { nextDeletedGeneration, normalizePoolStore, poolPublication } from "./account-store-fields";
 import { publishCredentialSync } from "../local-credentials/generation";
-import { codexAccountFetch } from "./account-egress-runtime";
-import { classifyChatgptRefreshFailure, noteChatgptRefreshFailure, type ChatgptRefreshDiagnosticCode } from "./chatgpt-refresh-failure";
-import { readBoundedResponseBody } from "../lib/bounded-body";
+import { mustNotSend } from "../oauth/credential-protocol/blocked";
+import { credentialGrant } from "../oauth/credential-protocol/grant";
+import { blockTokenLock } from "../oauth/credential-protocol/legacy-locks";
+import { CHATGPT_CREDENTIAL_ISSUER } from "../oauth/credential-protocol/provider-class";
+import { credentialWaits } from "../oauth/credential-protocol/timing";
+import { extractAccountIdClaims } from "../oauth/chatgpt";
 export { classifyChatgptRefreshFailure } from "./chatgpt-refresh-failure";
 import { readOrcaAuthSource } from "./orca-auth-source";
 import { createHash } from "node:crypto";
-import { closeSync, existsSync, fstatSync, readFileSync, mkdirSync, openSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import {
   ConfigMutationLockError,
   getConfigDir,
   atomicWriteFile,
-  backupInvalidConfig,
   hardenConfigDir,
   hardenExistingSecret,
   loadConfig,
   withConfigMutationLockSync,
 } from "../config";
+import {
+  assertWriterEpoch, HomeLeaseError, homeLeaseSnapshot, isWriterSuperseded, WriterFenceBusyError, WriterFenceUnavailableError,
+} from "../runtime/home-lease";
 import { notifyCodexStoreLoaded } from "../lib/decision-quota-sink";
 import { assertNotRealHomeUnderTest } from "../lib/test-home-guard";
 import type { CodexAccount, CodexAccountCredentialRecord, CodexAccountCredentials } from "../types";
@@ -24,7 +31,14 @@ import { advanceCodexCredentialMutationEpoch } from "./credential-mutation-epoch
 import { isValidCodexAccountId } from "./account-id";
 import { codexAccountLogLabel, fallbackCodexAccountLogLabel } from "./account-label";
 import type { PoolQuotaWriter } from "./quota-types";
-import { CODEX_REFRESH_FLIGHT_CEILING_MS } from "./quota-recovery-timing";
+import {
+  accountEvidence, applyUnsavedChanges, bearerFingerprintFor, carriedRefusals, CodexRejectionRefutedError, connectAccountStore, currentBearerRound, deferEarlyRefresh, earlyRefreshDeferred, evidenceOf, evidenceStands, exhaustedBearer, failValidation, failedGrant, failedGrantForgotten, gatherGrantEvidence, heldWithoutAccessToken, keepAliasRotation, keepMismatchedGrant, liftGrantFence, liveBearerUntil,
+  recordGrantFingerprint, recoverSameBearer, refreshGrantFingerprintForToken, rememberFailedGrant, rememberServedBearer, stampFailedGrant,
+  systemErrorCode, SAME_BEARER_CODE, terminalVerdict, unsavedChangesStored, usedUpBearerRecovered, verdictStandsFor, withEvidence, type AccountEvidence, type RefreshGrantFailure, type ValidationFailure, type RefreshGrantFailureCode, type RejectedBearer, type SameBearerRecovery,
+} from "./refresh-grant-state";
+import { commitWhenUnlocked, settleBeforeShutdown } from "./rotated-credential-commit";
+import { CODEX_DATA_PLANE_REFRESH_LEAD_MS } from "./token-expiry";
+export { refreshGrantFingerprintForToken };
 
 import {
   CodexPoolRefreshCooldownError,
@@ -36,12 +50,6 @@ import {
 
 type LegacyCodexAccountStore = Record<string, CodexAccountCredentials>;
 type CodexAccountStore = Record<string, CodexAccountCredentialRecord>;
-type RawCodexAccountStore = Record<string, CodexAccountCredentials | CodexAccountCredentialRecord>;
-
-const REFRESH_SKEW_MS = 60_000;
-const REFRESH_LOCK_STALE_MS = 60_000;
-const REFRESH_LOCK_WAIT_MS = REFRESH_LOCK_STALE_MS + 5_000;
-const REFRESH_LOCK_POLL_MS = 50;
 
 function codexAccountsPath(): string {
   return join(getConfigDir(), "codex-accounts.json");
@@ -111,20 +119,22 @@ function isCredentialRecord(value: unknown): value is CodexAccountCredentialReco
     && (value.lastCodexValidationTerminal === undefined || typeof value.lastCodexValidationTerminal === "boolean");
 }
 
-export function refreshGrantFingerprintForToken(refreshToken: string): string {
-  return createHash("sha256").update(`codex-refresh-grant:${refreshToken}`).digest("hex");
+export function codexTokenLockPath(refreshToken: string): string {
+  const digest = createHash("sha256").update(refreshGrantFingerprintForToken(refreshToken)).digest("hex").slice(0, 32);
+  return join(getConfigDir(), "codex-refresh-" + digest + ".lock");
 }
 
-function recordGrantFingerprint(record: CodexAccountCredentialRecord): string | undefined {
-  if (record.credential?.sourceAuthPath) return undefined;
-  return record.refreshGrantFingerprint ?? (
-    record.credential ? refreshGrantFingerprintForToken(record.credential.refreshToken) : undefined
-  );
+/** Called before a login is stored: older versions must not send its token if it is used or on its way right now. */
+function blockUsedToken({ refreshToken, sourceAuthPath }: CodexAccountCredentials, current: CodexAccountCredentialRecord | undefined): void {
+  if (!refreshToken || sourceAuthPath || current?.credential?.refreshToken === refreshToken) return;
+  const grant = credentialGrant(CHATGPT_CREDENTIAL_ISSUER, refreshToken);
+  if (mustNotSend(grant)) blockTokenLock(codexTokenLockPath(refreshToken), grant);
 }
 
-function normalizeRecord(value: CodexAccountCredentials | CodexAccountCredentialRecord | undefined): CodexAccountCredentialRecord | undefined {
+function normalizeRecord(value: unknown): CodexAccountCredentialRecord | undefined {
   if (!value) return undefined;
   if (isCredentialRecord(value)) {
+    if (!value.credential && value.deletedAt === undefined) return undefined;
     const refreshGrantFingerprint = recordGrantFingerprint(value);
     return refreshGrantFingerprint ? { ...value, refreshGrantFingerprint } : value;
   }
@@ -138,72 +148,64 @@ function normalizeRecord(value: CodexAccountCredentials | CodexAccountCredential
   return undefined;
 }
 
-/**
- * Observe-only read for the JEV quota activation owner: the same normalization as the loader,
- * without hardening, invalid-file backup or slot notification. Absent or invalid stores read as empty.
- */
 export function peekCodexAccountRecordStore(): Record<string, CodexAccountCredentialRecord> {
-  const path = codexAccountsPath();
-  if (!existsSync(path)) return {};
-  const normalized: Record<string, CodexAccountCredentialRecord> = {};
-  try {
-    const raw = JSON.parse(readFileSync(path, "utf-8")) as RawCodexAccountStore;
-    for (const [id, value] of Object.entries(raw)) {
-      const record = normalizeRecord(value);
-      if (record) normalized[id] = record;
-    }
-  } catch {
-    return {};
-  }
-  return normalized;
+  try { return normalizePoolStore(readCredentialDocument("codex-accounts", codexAccountsPath(), "read"), normalizeRecord, false); }
+  catch { return {}; }
 }
 
-/** Read the Codex account record store with hardened permissions and publish it when Auto speed or JEV quota signals are active. */
-function loadCodexAccountRecordStore(): CodexAccountStore {
-  const result = loadCodexAccountRecordStoreResult();
+function loadCodexAccountRecordStore(access: CredentialStoreAccess = "read"): CodexAccountStore {
+  const result = loadCodexAccountRecordStoreResult(access);
   return result.status === "ok" ? result.records : {};
 }
 
 type CodexAccountRecordStoreResult = { status: "ok"; records: CodexAccountStore } | { status: "failed" };
 
 /** Retain read/parse failure separately for consumers that must preserve existing evidence. */
-function loadCodexAccountRecordStoreResult(): CodexAccountRecordStoreResult {
+function loadCodexAccountRecordStoreResult(access: CredentialStoreAccess = "read"): CodexAccountRecordStoreResult {
   const path = codexAccountsPath();
   hardenConfigDir();
   hardenExistingSecret(path);
-  const normalized: CodexAccountStore = {};
+  let normalized: CodexAccountStore;
   try {
-    const raw = JSON.parse(readFileSync(path, "utf-8")) as RawCodexAccountStore;
-    if (!isObject(raw)) throw new Error("invalid Codex account store shape");
-    for (const [id, value] of Object.entries(raw)) {
-      const record = normalizeRecord(value);
-      if (record) normalized[id] = record;
-    }
+    normalized = normalizePoolStore(readCredentialDocument("codex-accounts", path, access), normalizeRecord, access !== "read");
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      notifyCodexStoreLoaded({});
-      return { status: "ok", records: {} };
-    }
-    backupInvalidConfig(path);
+    if (access !== "read") throw error;
     notifyCodexStoreLoaded({});
     return { status: "failed" };
   }
-  // Outside the parse try: roster publication is advisory and must never route a loaded store into the invalid-config backup path.
+  // A missing or wholly opaque file cannot refute pending evidence. Do not
+  // attach it to a fresh login's write for acknowledgement.
+  if (Object.keys(normalized).length) applyUnsavedChanges(normalized);
   notifyCodexStoreLoaded(normalized);
   return { status: "ok", records: normalized };
 }
 
 /** Atomically write the Codex account store, then hand it to the opt-in decision-quota slot so active advisory evidence tracks the persisted credentials. */
-function persist(store: CodexAccountStore): void {
+function persist(store: CodexAccountStore, fenceWaitMs?: number): void {
   const dir = getConfigDir();
   assertNotRealHomeUnderTest(dir);
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true, mode: 0o700 });
-  publishCredentialSync(() => atomicWriteFile(codexAccountsPath(), JSON.stringify(store, null, 2) + "\n"));
+  let writeStarted = false;
+  try {
+    publishCredentialSync(() => {
+      writeStarted = true;
+      const { disk, validateBeforeRename } = poolPublication(store);
+      atomicWriteFile(codexAccountsPath(), JSON.stringify(disk, null, 2) + "\n", undefined, {
+        validateBeforeRename,
+        beforeRename: () => { assertWriterEpoch(dir); },
+      });
+    }, { fenceWaitMs });
+  } catch (error) {
+    // Busy before the write began means the publication fence was taken: contention, with nothing written.
+    if (!writeStarted && errCode(error)?.startsWith("SQLITE_BUSY")) throw new CodexCredentialRefreshLockTimeoutError();
+    throw error;
+  }
+  unsavedChangesStored(store);
   notifyCodexStoreLoaded(store);
 }
 
-function persistCredentialMutation(store: CodexAccountStore): void {
-  persist(store);
+function persistCredentialMutation(store: CodexAccountStore, fenceWaitMs?: number): void {
+  persist(store, fenceWaitMs);
   advanceCodexCredentialMutationEpoch("pool");
 }
 
@@ -230,14 +232,33 @@ function poolAccountLogLabel(id: string): string {
  */
 function preservedValidationMetadata(record: CodexAccountCredentialRecord | undefined): Pick<
   CodexAccountCredentialRecord,
-  "lastCodexValidatedAt" | "lastCodexValidationStatus" | "lastCodexValidationError" | "codexValidationPending"
+  "lastCodexValidatedAt" | "lastCodexValidationStatus" | "lastCodexValidationError" | "codexValidationPending" | "codexValidation"
 > {
   return {
+    ...(record?.codexValidation !== undefined ? { codexValidation: record.codexValidation } : {}),
     ...(record?.codexValidationPending === true ? { codexValidationPending: true } : {}),
     ...(record?.lastCodexValidatedAt !== undefined ? { lastCodexValidatedAt: record.lastCodexValidatedAt } : {}),
     ...(record?.lastCodexValidationStatus !== undefined ? { lastCodexValidationStatus: record.lastCodexValidationStatus } : {}),
     ...(record?.lastCodexValidationError !== undefined ? { lastCodexValidationError: record.lastCodexValidationError } : {}),
   };
+}
+
+/** The generation whose write introduced the stored access token. */
+export function codexAccessTokenGeneration(record: CodexAccountCredentialRecord): number {
+  return typeof record.accessTokenGeneration === "number" ? record.accessTokenGeneration : record.generation;
+}
+
+/**
+ * A new generation normally means a new access token, and plan reconciliation reads it that way.
+ * Upstream can rotate only the refresh grant; the record then remembers where its token came from.
+ */
+function unchangedAccessTokenGeneration(
+  prior: CodexAccountCredentialRecord,
+  next: CodexAccountCredentials,
+): Pick<CodexAccountCredentialRecord, "accessTokenGeneration"> {
+  return prior.credential?.accessToken === next.accessToken
+    ? { accessTokenGeneration: codexAccessTokenGeneration(prior) }
+    : {};
 }
 
 export function getCodexAccountCredential(id: string): CodexAccountCredentials | null {
@@ -249,14 +270,16 @@ export function getCodexAccountCredential(id: string): CodexAccountCredentials |
 export function saveCodexAccountCredential(
   id: string,
   cred: CodexAccountCredentials,
-  options: { validationPending?: boolean } = {},
+  options: { validationPending?: boolean; explicitLogin?: boolean } = {},
 ): number {
   return withCredentialMutationLockSync(() => {
-    const store = loadCodexAccountRecordStore();
-    const current = store[id];
-    const refreshGrantFingerprint = current?.credential?.refreshToken === cred.refreshToken
-      ? current.refreshGrantFingerprint ?? refreshGrantFingerprintForToken(cred.refreshToken)
+    const store = loadCodexAccountRecordStore(options.explicitLogin ? "login" : "write");
+    blockUsedToken(cred, store[id]);
+    const refreshGrantFingerprint = store[id]?.credential?.refreshToken === cred.refreshToken
+      ? store[id].refreshGrantFingerprint ?? refreshGrantFingerprintForToken(cred.refreshToken)
       : refreshGrantFingerprintForToken(cred.refreshToken);
+    liftGrantFence(store, refreshGrantFingerprint);
+    const current = store[id];
     store[id] = {
       credential: cred,
       generation: (current?.generation ?? 0) + 1,
@@ -264,6 +287,7 @@ export function saveCodexAccountCredential(
       replacedAt: current ? Date.now() : undefined,
       quotaHistoryIdentity: crypto.randomUUID(),
       ...preservedValidationMetadata(current),
+      ...carriedRefusals(store, current ?? { generation: 0 }, cred),
       ...(options.validationPending ? {
         codexValidationPending: true,
         lastCodexValidatedAt: undefined,
@@ -272,78 +296,121 @@ export function saveCodexAccountCredential(
       } : {}),
     };
     persistCredentialMutation(store);
+    failedGrantForgotten(refreshGrantFingerprint);
     return store[id].generation;
   });
 }
 
-export function markCodexAccountValidated(id: string, atMs: number = Date.now(), generation?: number): void {
-  withCredentialMutationLockSync(() => {
-    const store = loadCodexAccountRecordStore();
-    const current = store[id];
-    if (!current || current.deletedAt != null || !current.credential) return;
-    if (current.codexValidationPending && generation === undefined) return;
-    if (generation !== undefined && current.generation !== generation) return;
-    store[id] = {
-      ...current,
-      lastCodexValidatedAt: atMs,
-      lastCodexValidationStatus: "ok",
-      lastCodexValidationError: undefined,
-      codexValidationPending: undefined,
-      // A completed validation is the direct refutation of a terminal verdict, and this
-      // spread would otherwise carry the old marker forward.
-      lastCodexValidationTerminal: undefined,
-    };
-    // Becoming routable invalidates credential-derived caches; a timestamp-only
-    // update on an already validated account preserves the existing epoch policy.
-    if (current.codexValidationPending) persistCredentialMutation(store);
-    else persist(store);
-  });
-}
+export { markCodexAccountValidated } from "./refresh-grant-state";
 
-export interface MarkCodexAccountValidationFailedOptions {
-  /**
-   * Write only while the stored record is still at this generation.
-   *
-   * A validation attempt is not atomic with the store: an operator can re-authenticate the
-   * account, or another writer can commit a refresh, while a probe is still in flight. Without
-   * this fence the late failure lands on whatever credential happens to be there and brands a
-   * freshly installed one dead. Declining to write is the safe direction — the failure cannot be
-   * attributed to a credential the caller never observed.
-   */
-  expectedGeneration?: number;
-  /** The grant itself is revoked or expired; only a re-login clears it. */
-  terminal?: boolean;
-}
-
-/** Returns whether the verdict was actually persisted (false when the fence declined it). */
-export function markCodexAccountValidationFailed(
-  id: string,
-  reason: string,
-  options: MarkCodexAccountValidationFailedOptions = {},
-): boolean {
+export function markCodexAccountValidationFailed(id: string, reason: string, options: ValidationFailure = {}): boolean {
   return withCredentialMutationLockSync(() => {
-    const store = loadCodexAccountRecordStore();
-    const current = store[id];
-    if (!current || current.deletedAt != null || !current.credential) return false;
-    // Deferred validation is settled only by a caller that names the generation it observed.
-    // An unfenced write must never resolve a pending account, whichever verdict it carries.
-    if (current.codexValidationPending && options.expectedGeneration === undefined) return false;
-    if (options.expectedGeneration !== undefined && current.generation !== options.expectedGeneration) {
-      return false;
-    }
-    store[id] = {
-      ...current,
-      lastCodexValidationStatus: "failed",
-      lastCodexValidationError: reason,
-      // Only ever set here. A transient failure must not clear a terminal marker set earlier,
-      // and it must not invent one either, so the flag is written only when the caller proves
-      // the grant is dead.
-      ...(options.terminal ? { lastCodexValidationTerminal: true } : {}),
-    };
+    const store = loadCodexAccountRecordStore("write");
+    if (!failValidation(store, id, reason, options)) return false;
     persist(store);
     return true;
   });
 }
+
+/**
+ * The file as it is now, for credential recovery. Changes of this process that are not saved yet are left out. A file
+ * that cannot be read is an error, a missing one is empty. unread: accounts that this version cannot read, for example
+ * those of a newer one, with their refresh token if that can be told.
+ */
+export function readCodexAccountFile(): { records: Record<string, CodexAccountCredentialRecord>; unread: ReadonlyMap<string, string | undefined> } {
+  const records: Record<string, CodexAccountCredentialRecord> = Object.create(null);
+  const unread = new Map<string, string | undefined>();
+  for (const [id, value] of Object.entries(readCredentialDocument("codex-accounts", codexAccountsPath(), "write").raw)) {
+    const record = normalizeRecord(value);
+    if (record) { records[id] = record; continue; }
+    // A deleted account, or one that another program refreshes. Damaged marks for either prove nothing.
+    if (!isObject(value) || typeof value.deletedAt === "number") continue;
+    const credential = isObject(value.credential) ? value.credential : value;
+    const filled = (field: unknown): field is string => typeof field === "string" && field !== "";
+    if (filled(credential.sourceAuthPath) && filled(credential.sourceSubject)) continue;
+    unread.set(id, filled(credential.refreshToken) ? credential.refreshToken : undefined);
+  }
+  return { records, unread };
+}
+
+export interface ExchangedCodexCredentialUpdate {
+  id: string;
+  expectedGeneration: number;
+  accessToken: string;
+  refreshToken: string;
+  expiresAt: number;
+  /** The access token was for another workspace. The account keeps the refresh token and asks for a login. */
+  needsLogin?: boolean;
+}
+
+export function commitExchangedCodexCredentials(updates: readonly ExchangedCodexCredentialUpdate[]): ExchangedCodexCredentialUpdate[] {
+  return withCredentialMutationLockSync(() => {
+    const store = loadCodexAccountRecordStore("write");
+    const onDisk = normalizePoolStore(readCredentialDocument("codex-accounts", codexAccountsPath(), "read"), normalizeRecord, false);
+    const written: ExchangedCodexCredentialUpdate[] = [];
+    for (const issued of updates) {
+      const { id, expectedGeneration } = issued;
+      const current = store[id];
+      if (!current?.credential || current.deletedAt != null || current.credential.sourceAuthPath) continue;
+      // The native login or the ChatGPT slot can have moved to another workspace. This account has not, and its requests
+      // name its own one, so it keeps only the refresh token.
+      const update = bearerFitsWorkspace(issued.accessToken, current.credential.chatgptAccountId) ? issued
+        : { ...issued, accessToken: "", expiresAt: 0, needsLogin: true };
+      const { accessToken, refreshToken, expiresAt, needsLogin } = update;
+      // This process may show the result already, as a change that is not on disk yet. This write saves it.
+      const shown = current.generation === expectedGeneration + 1
+        && current.credential.refreshToken === refreshToken && current.credential.accessToken === accessToken;
+      if (shown && onDisk[id]?.generation === current.generation) continue;
+      if (!shown) {
+        if (current.generation !== expectedGeneration) continue;
+        store[id] = needsLogin && accessToken === "" ? heldWithoutAccessToken(current, refreshToken)
+          : withRotatedCredential(store, current, { ...current.credential, accessToken, refreshToken, expiresAt });
+      }
+      written.push(update);
+    }
+    if (written.length > 0) persistCredentialMutation(store, 0);
+    return written;
+  });
+}
+
+export async function storeExchangedCodexCredentials(updates: readonly ExchangedCodexCredentialUpdate[]): Promise<void> {
+  const written = commitExchangedCodexCredentials(updates);
+  const refused = written.filter(update => update.needsLogin && update.accessToken === "");
+  const served = written.filter(update => !refused.includes(update));
+  await followExchange(served.map(update => ({ id: update.id, generation: update.expectedGeneration + 1 })), served[0]?.accessToken ?? "");
+  await markAccountsForLogin(refused.map(update => ({ id: update.id, generation: update.expectedGeneration + 1 })));
+}
+
+async function followExchange(accounts: readonly { id: string; generation: number }[], accessToken: string): Promise<void> {
+  for (const { id, generation } of accounts) dispatchRefreshGenerationHandoffs(id, generation - 1, generation);
+  if (accessToken) for (const { id, generation } of accounts) await notePlanFromRefreshedAccessToken(id, accessToken, generation);
+}
+
+async function markAccountsForLogin(accounts: readonly { id: string; generation: number }[]): Promise<void> {
+  if (accounts.length === 0) return;
+  // Imported late: that module reads this one.
+  const { markAccountNeedsReauth } = await import("./account-runtime-state");
+  for (const { id, generation } of accounts) markAccountNeedsReauth(id, undefined, generation);
+}
+
+export function recordRefusedGrant(
+  refreshToken: string, failure: RefreshGrantFailure = usedGrant(), holders = gatherGrantEvidence(refreshGrantFingerprintForToken(refreshToken)),
+): Promise<boolean> {
+  const fingerprint = refreshGrantFingerprintForToken(refreshToken);
+  const fence = rememberFailedGrant(fingerprint, failure, holders);
+  const home = getConfigDir();
+  return commitWhenUnlocked(() => {
+    if (getConfigDir() !== home) throw new HomeLeaseError("HOME_LEASE_STALE_EPOCH", "The refresh no longer owns this home.");
+    updateAccountRecords(store => ({ value: undefined, changed: stampFailedGrant(store, fingerprint, fence) }));
+    failedGrantForgotten(fingerprint);
+    return true;
+  }, isStoreContention, () => {}).catch((error: unknown) => {
+    console.error("[codex-auth] a refused refresh grant could not be recorded on disk (" + systemErrorCode(error) + "); only this process and its recovery record will stop resending it");
+    return false;
+  });
+}
+/** Sent before, by whomever, so upstream takes it for a replay. */
+const usedGrant = (): RefreshGrantFailure => ({ reason: "revoked", code: "refresh_token_reused", failedAtMs: Date.now() });
 
 export function removeCodexAccountCredential(id: string): void {
   tombstoneCodexAccount(id);
@@ -357,19 +424,6 @@ export function readCodexAccountRecord(id: string): CodexAccountCredentialRecord
   return loadCodexAccountRecordStore()[id] ?? null;
 }
 
-/**
- * One store load, every record, for a caller that resolves MANY ids in a single synchronous pass.
- *
- * `readCodexAccountRecord` reloads, reparses and renormalizes the whole file per id. That is the
- * right shape for one lookup and the wrong shape for a loop: the entitlement denial reader holds
- * up to 64 accounts with four client versions each, so scoring one warm flagship request could
- * perform up to 256 full-store reads on the request path.
- *
- * These are the same normalized records `readCodexAccountRecord` hands out, tombstones included,
- * so the caller keeps its own `deletedAt` and `generation` checks instead of trusting a filtered
- * view. That is the difference from `loadCodexAccountStore`, which drops both and cannot answer a
- * question about credential generation.
- */
 export function loadCodexAccountRecordSnapshot(): Readonly<Record<string, CodexAccountCredentialRecord>> {
   return loadCodexAccountRecordStore();
 }
@@ -401,7 +455,7 @@ export function capturePoolQuotaWriter(accountId: string, dispatched: Dispatched
       return { accountId, credentialGeneration: dispatched.generation, historyIdentity: current.quotaHistoryIdentity };
     }
     return withCredentialMutationLockSync(() => {
-      const store = loadCodexAccountRecordStore();
+      const store = loadCodexAccountRecordStore("write");
       const locked = store[accountId];
       if (!matchesDispatchedPoolCredential(locked, dispatched)) return undefined;
       if (!validQuotaHistoryIdentity(locked.quotaHistoryIdentity)) {
@@ -433,7 +487,6 @@ export function poolQuotaHistoryIdentityOf(record: CodexAccountCredentialRecord 
     ? record.quotaHistoryIdentity : undefined;
 }
 
-/** One id out of {@link loadCodexAccountRecordSnapshot}; an invalid id or an inherited key is no record. */
 export function codexAccountRecordFromSnapshot(records: Readonly<Record<string, CodexAccountCredentialRecord>>, accountId: string): CodexAccountCredentialRecord | null {
   return isValidCodexAccountId(accountId) && Object.hasOwn(records, accountId) ? records[accountId]! : null;
 }
@@ -461,15 +514,7 @@ export function isCodexAccountGenerationLive(id: string, generation: number): bo
 export type CodexAccountGenerationLiveCheck = ((id: string, generation: number) => boolean)
   & { readonly snapshotStatus: "ok" | "failed" };
 
-/**
- * The same verdict as {@link isCodexAccountGenerationLive}, over ONE store load.
- *
- * `readCodexAccountRecord` is `loadCodexAccountRecordStore()[id]`, so asking it per row
- * reloads, reparses and renormalizes the whole file per row — the exact shape
- * {@link loadCodexAccountRecordSnapshot} was added to avoid. The denial reader resolves
- * several accounts in one synchronous pass on the request path, so it opens one checker and
- * closes over the snapshot instead.
- */
+/** The same verdict as {@link isCodexAccountGenerationLive}, over ONE store load. */
 export function beginCodexAccountGenerationLiveCheck(): CodexAccountGenerationLiveCheck {
   let result: CodexAccountRecordStoreResult;
   try { result = loadCodexAccountRecordStoreResult(); }
@@ -485,13 +530,15 @@ export function saveCodexAccountCredentialIfGeneration(
   id: string,
   generation: number,
   cred: CodexAccountCredentials,
+  options: { fenceWaitMs?: number } = {},
 ): boolean {
   return withCredentialMutationLockSync(() => {
-    const store = loadCodexAccountRecordStore();
+    const store = loadCodexAccountRecordStore("write");
     const current = store[id];
     if (!current || current.generation !== generation || current.deletedAt != null || !current.credential) {
       return false;
     }
+    blockUsedToken(cred, current);
     const refreshGrantFingerprint = current.credential.refreshToken === cred.refreshToken
       ? current.refreshGrantFingerprint ?? refreshGrantFingerprintForToken(cred.refreshToken)
       : refreshGrantFingerprintForToken(cred.refreshToken);
@@ -502,140 +549,81 @@ export function saveCodexAccountCredentialIfGeneration(
       replacedAt: current.replacedAt,
       quotaHistoryIdentity: current.credential.chatgptAccountId === cred.chatgptAccountId
         ? current.quotaHistoryIdentity : crypto.randomUUID(),
+      ...unchangedAccessTokenGeneration(current, cred),
       ...preservedValidationMetadata(current),
+      ...carriedRefusals(store, current, cred),
     };
-    persistCredentialMutation(store);
+    persistCredentialMutation(store, options.fenceWaitMs);
     return true;
   });
 }
 
-/**
- * Commit a refreshed credential to its owner AND to any record that is provably an untouched
- * duplicate of the pre-refresh credential (#2892 gap 3).
- *
- * A refresh normally rotates the refresh token, and the owner CAS above changes only the owner's
- * record. A second non-deleted record holding the same grant that is not participating in the
- * flight therefore keeps a refresh token upstream has just rotated away. Its next refresh sends a
- * dead grant, and `invalid_grant` classifies as `revoked` — retiring a healthy account because we
- * rotated its grant and never told it.
- *
- * Eligibility is deliberately narrow, and each condition earns its place:
- *
- * - Same pre-refresh grant fingerprint, access token, AND expiry. Anything else means the alias was
- *   updated concurrently, and repairing only its grant while keeping its own access token would
- *   advance a generation without advancing the access-token JWT. `plan-from-token` reads a higher
- *   generation as proof of a newer JWT (that is how JWT plan claims supersede a WHAM observation),
- *   so that combination lets a stale JWT overwrite an authoritative plan. It would also hand a live
- *   forced-refresh joiner back its own 401-rejected bearer: flights are keyed by grant and do not
- *   record participants, so a scan cannot tell a dormant alias from a joiner, and the recursion's
- *   freshness shortcut does not re-compare against the rejected token.
- * - Same `chatgptAccountId` as the owner. A fingerprint is `sha256` of the refresh token and
- *   carries no identity claim; no invariant here guarantees one grant cannot span two account ids,
- *   so identity is compared rather than assumed.
- *
- * The rotated access token, refresh token, and expiry move together, keeping a generation bump
- * meaning what every fence already assumes. `replacedAt` and the validation metadata survive
- * because the probe-lease settlement check accepts only an intact `G → G+1` lineage.
- *
- * One lock acquisition and one `persist` for the owner and every alias: `persist` writes the whole
- * store, so a second pass would open a window in which some records hold the dead grant.
- */
-export function commitRefreshedCodexCredentialWithAliases(
-  id: string,
-  generation: number,
-  cred: CodexAccountCredentials,
-): { committed: boolean; propagatedAliases: { id: string; generation: number }[] } {
-  return withCredentialMutationLockSync(() => {
-    const store = loadCodexAccountRecordStore();
-    const current = store[id];
-    if (!current || current.generation !== generation || current.deletedAt != null || !current.credential || current.credential.sourceAuthPath) {
-      return { committed: false, propagatedAliases: [] };
-    }
-    const priorCredential = current.credential;
-    const priorFingerprint = recordGrantFingerprint(current);
-    const refreshGrantFingerprint = priorCredential.refreshToken === cred.refreshToken
-      ? current.refreshGrantFingerprint ?? refreshGrantFingerprintForToken(cred.refreshToken)
-      : refreshGrantFingerprintForToken(cred.refreshToken);
-    store[id] = {
-      credential: cred,
-      generation: generation + 1,
-      refreshGrantFingerprint,
-      replacedAt: current.replacedAt,
-      quotaHistoryIdentity: current.credential.chatgptAccountId === cred.chatgptAccountId
-        ? current.quotaHistoryIdentity : crypto.randomUUID(),
-      ...preservedValidationMetadata(current),
-    };
-
-    // Each alias carries its OWN committed generation: aliases need not share one, and the plan
-    // reconciliation below is generation-fenced, so an id alone would be reconciled at the wrong fence.
-    const propagatedAliases: { id: string; generation: number }[] = [];
-    // Nothing to propagate when the grant did not actually rotate: the aliases already hold it.
-    // An absent owner identity fails closed: two empty strings compare equal but prove nothing about
-    // which upstream account either record was meant to use, and a matching bearer snapshot only
-    // shows they copied the same token once. Leave those dormant records alone.
-    if (
-      priorFingerprint !== undefined
-      && priorCredential.refreshToken !== cred.refreshToken
-      && !!priorCredential.chatgptAccountId
-      && priorCredential.chatgptAccountId === cred.chatgptAccountId
-    ) {
-      for (const [aliasId, alias] of Object.entries(store)) {
-        if (aliasId === id || alias.deletedAt != null || !alias.credential || alias.credential.sourceAuthPath) continue;
-        if (recordGrantFingerprint(alias) !== priorFingerprint) continue;
-        if (alias.credential.accessToken !== priorCredential.accessToken) continue;
-        if (alias.credential.expiresAt !== priorCredential.expiresAt) continue;
-        if (!alias.credential.chatgptAccountId) continue;
-        if (alias.credential.chatgptAccountId !== priorCredential.chatgptAccountId) continue;
-        const aliasGeneration = alias.generation + 1;
-        store[aliasId] = {
-          // The alias keeps its OWN chatgptAccountId value, which the guard above proved equal.
-          credential: { ...cred, chatgptAccountId: alias.credential.chatgptAccountId },
-          generation: aliasGeneration,
-          refreshGrantFingerprint,
-          replacedAt: alias.replacedAt,
-          quotaHistoryIdentity: alias.quotaHistoryIdentity,
-          ...preservedValidationMetadata(alias),
-        };
-        propagatedAliases.push({ id: aliasId, generation: aliasGeneration });
-      }
-    }
-    persistCredentialMutation(store);
-    return { committed: true, propagatedAliases };
-  });
+function withRotatedCredential(store: CodexAccountStore, prior: CodexAccountCredentialRecord, cred: CodexAccountCredentials): CodexAccountCredentialRecord {
+  return {
+    credential: { ...cred }, generation: prior.generation + 1,
+    refreshGrantFingerprint: prior.credential?.refreshToken === cred.refreshToken && prior.refreshGrantFingerprint
+      ? prior.refreshGrantFingerprint : refreshGrantFingerprintForToken(cred.refreshToken),
+    replacedAt: prior.replacedAt, quotaHistoryIdentity: prior.quotaHistoryIdentity,
+    ...unchangedAccessTokenGeneration(prior, cred),
+    ...preservedValidationMetadata(prior),
+    ...carriedRefusals(store, prior, cred),
+  };
 }
 
 export function tombstoneCodexAccount(id: string): number {
   return withCredentialMutationLockSync(() => {
-    const store = loadCodexAccountRecordStore();
-    const current = store[id];
-    const generation = (current?.generation ?? 0) + 1;
+    const store = loadCodexAccountRecordStore("write");
+    const generation = nextDeletedGeneration(store, id);
     store[id] = { generation, deletedAt: Date.now() };
     persistCredentialMutation(store);
     return generation;
   });
 }
 
-const CHATGPT_TOKEN_URL = "https://auth.openai.com/oauth/token";
-const CHATGPT_CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann";
-
 export class TokenRefreshError extends Error {
   reason: "expired" | "revoked" | "unknown";
+  /**
+   * `credentialGeneration` is the generation of the record whose grant was sent, read under the grant
+   * lock. A quarantine must name it: rereading the store later could name a login that replaced it.
+   */
   constructor(reason: "expired" | "revoked" | "unknown", message: string,
-    readonly status?: number, readonly code?: ChatgptRefreshDiagnosticCode) {
+    readonly status?: number, readonly code?: RefreshGrantFailureCode, readonly credentialGeneration?: number) {
     super(message);
     this.name = "TokenRefreshError";
     this.reason = reason;
   }
+
+  /** How the credential protocol reads this verdict. */
+  get terminal(): boolean { return this.reason !== "unknown"; }
+  get oauthError(): string | undefined { return this.code ?? (this.terminal ? "invalid_grant" : undefined); }
 }
+
+/** The answer for a grant that is already known to be dead; no request was sent for it. */
+function refusedGrantError(id: string, failure: RefreshGrantFailure, generation: number): TokenRefreshError {
+  return withEvidence(new TokenRefreshError(failure.reason,
+    `Codex token refresh failed (${failure.reason}); reauthenticate the account.`, undefined, failure.code, generation), accountEvidence(id, generation));
+}
+
+const rotatedForAnotherWorkspace = (generation: number): TokenRefreshError => new TokenRefreshError("revoked",
+  "Codex token refresh failed (revoked): shared refresh grant was rotated for another workspace; reauthenticate the account.",
+  undefined, "refresh_token_reused", generation);
 
 /**
  * The stored record or its refresh-grant fingerprint is gone. Retrying cannot
  * conjure a missing credential, so callers must treat this as terminal.
  */
 export class CodexCredentialUnavailableError extends Error {
-  constructor(message = "Codex account credential is unavailable; reauthenticate the account.") {
+  constructor(message = "Codex account credential is unavailable; reauthenticate the account.", readonly credentialGeneration?: number) {
     super(message);
     this.name = "CodexCredentialUnavailableError";
+  }
+}
+
+/** The program that owns a linked credential cannot supply a usable one. */
+export class CodexSourceCredentialError extends Error {
+  constructor(message: string, readonly credentialGeneration: number, options?: ErrorOptions) {
+    super(message, options);
+    this.name = "CodexSourceCredentialError";
   }
 }
 
@@ -647,8 +635,8 @@ export class CodexCredentialGenerationConflictError extends Error {
 }
 
 export class CodexCredentialRefreshLockTimeoutError extends Error {
-  constructor(message = "Timed out waiting for Codex account refresh lock") {
-    super(message);
+  constructor(message = "Timed out waiting for Codex account refresh lock", options?: ErrorOptions) {
+    super(message, options);
     this.name = "CodexCredentialRefreshLockTimeoutError";
   }
 }
@@ -684,10 +672,12 @@ export function isTerminalCodexPoolRefreshFailure(error: unknown): boolean {
 }
 
 function isOperationalCodexPoolRefreshFailure(error: unknown): boolean {
+  if (error instanceof HomeLeaseError || error instanceof ConfigMutationLockError) return true;
   if (error instanceof CodexPoolRefreshCooldownError) return true;
   if (error instanceof CodexCredentialRefreshBusyError) return true;
   if (error instanceof CodexCredentialRefreshStaleError) return true;
   if (error instanceof CodexCredentialRefreshLockTimeoutError) return true;
+  if (error instanceof CodexRejectionRefutedError) return true; // Nothing was sent.
   return error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError");
 }
 
@@ -699,15 +689,50 @@ function classifyCodexPoolRefreshFailureReason(error: unknown): string {
 
 /** Credential writers share the config mutation coordinator; contention is transient, not reauth. */
 function withCredentialMutationLockSync<T>(fn: () => T): T {
+  const finished: { value: T }[] = [];
   try {
-    return withConfigMutationLockSync(fn);
+    return withConfigMutationLockSync(() => {
+      const value = fn();
+      finished.push({ value });
+      return value;
+    });
   } catch (error) {
-    if (error instanceof ConfigMutationLockError) throw new CodexCredentialRefreshLockTimeoutError();
+    // Only COMMIT can fail after the callback returned. The store's atomic rename has already
+    // published by then, so reporting a failure would send the caller to refresh a stored credential.
+    if (finished[0]) return finished[0].value;
+    // A nonbusy fence failure must reach the caller. Retrying it as config contention can loop forever.
+    if (error instanceof ConfigMutationLockError && error.cause instanceof WriterFenceUnavailableError) throw error;
+    if (error instanceof ConfigMutationLockError && !isWriterSuperseded(error)) throw new CodexCredentialRefreshLockTimeoutError(undefined, { cause: error });
     throw error;
   }
 }
 
-type CodexTokenResult = { accessToken: string; chatgptAccountId: string; generation: number };
+/** Another writer holds the lock. A lock database that cannot be opened at all is not worth waiting for. */
+function isStoreContention(error: unknown): boolean {
+  if (!(error instanceof CodexCredentialRefreshLockTimeoutError)) return false;
+  if (error.cause instanceof ConfigMutationLockError && error.cause.cause instanceof WriterFenceBusyError) return true;
+  const code = error.cause instanceof ConfigMutationLockError ? errCode(error.cause.cause) : undefined;
+  return code === undefined || /^SQLITE_(?:BUSY|LOCKED)/.test(code);
+}
+
+/** Change records without replacing a credential, on a store loaded under the lock. */
+/** `routable`: the change makes an account eligible for requests, so caches derived from credentials are stale. */
+function updateAccountRecords<T>(attempt: (store: CodexAccountStore) => { value: T; changed: boolean; routable?: boolean }): T {
+  return withCredentialMutationLockSync(() => {
+    const store = loadCodexAccountRecordStore("write");
+    const { value, changed, routable } = attempt(store);
+    if (routable) persistCredentialMutation(store, 0);
+    else if (changed) persist(store, 0);
+    return value;
+  });
+}
+
+type CodexTokenResult = {
+  accessToken: string; chatgptAccountId: string; generation: number;
+  graceUntilMs?: number;
+  /** The last counted 401 round of this token when it was handed out. */
+  bearerRound?: string | null;
+};
 type CodexRefreshGenerationHandoff = (accountId: string, fromGeneration: number, toGeneration: number) => void;
 // var (hoisted, initialized to undefined) rather than const: a registrar reached
 // through an import cycle can register while this module body is still evaluating,
@@ -717,7 +742,6 @@ function refreshHandoffs(): Set<CodexRefreshGenerationHandoff> {
   return refreshGenerationHandoffs ??= new Set();
 }
 
-/** Register process-local state that must follow a credential refresh generation. */
 export function registerCodexRefreshGenerationHandoff(handoff: CodexRefreshGenerationHandoff): () => void {
   const set = refreshHandoffs();
   set.add(handoff);
@@ -751,39 +775,12 @@ type CodexRefreshResult = CodexTokenResult & {
    * every plan in one place rather than the commit doing its own (#2933).
    */
   propagatedAliases?: { id: string; generation: number }[];
-  /**
-   * Grant the returned credential actually belongs to.
-   *
-   * Flights are keyed by refresh grant and shared across every account holding that
-   * grant, but a flight can resolve to a credential from a DIFFERENT grant: the
-   * owner's credential may be externally replaced while it waits for the file lock,
-   * and the grant-mismatch branch then hands back that replacement. A joiner that
-   * only checks its own current grant would CAS-write another account's access and
-   * refresh tokens onto itself. The result therefore carries its own provenance.
-   */
   resolvedGrantFingerprint?: string;
-  /**
-   * True when this call's own CAS write produced `generation` — the credential is a
-   * refresh of the one the caller was holding, not somebody else's replacement.
-   */
   selfRefreshed?: boolean;
-  /**
-   * Three-way form of {@link selfRefreshed}, kept alongside it so existing callers are
-   * unaffected (#3019). `selfRefreshed` is `provenance === "self-refresh"`.
-   */
   provenance?: CodexRefreshProvenance;
 };
 
-/**
- * How THIS caller arrived at the credential it is returning (#3019).
- *
- * `selfRefreshed` is a boolean, and a boolean cannot carry three cases. Its `false` means
- * both "somebody else replaced the credential" and "I joined an in-flight refresh of the
- * same grant and adopted its result" — and a recovery budget has to treat those opposite
- * ways. Joining is the same lineage getting its one refresh; replacement is a NEW lineage
- * that has not had one yet, and charging it for somebody else's attempt would deny the
- * fresh credential the recovery this exists to grant.
- */
+/** How THIS caller arrived at the credential it is returning. */
 export type CodexRefreshProvenance = "self-refresh" | "joined-lineage" | "external-replacement";
 
 /** Terminal outcome of one forced refresh, as seen by the caller that requested it. */
@@ -801,141 +798,57 @@ const MAX_CODEX_REFRESH_FLIGHTS = 32;
 const MAX_JOINED_REFRESH_RETRIES = 3;
 const CODEX_REFRESH_FLIGHT_STALE_MS = 120_000;
 interface RefreshFlight {
+  ownerId: string;
   promise: Promise<CodexRefreshResult>;
+  usable: Promise<CodexRefreshResult>;
   startedAt: number;
   abort: AbortController;
+  /** Other accounts that wait for this flight. */
+  joiners: Set<string>;
 }
 const refreshLocks = new Map<string, RefreshFlight>();
 
-function codexRefreshLockPath(lockKey: string): string {
-  const digest = createHash("sha256").update(lockKey).digest("hex").slice(0, 32);
-  return join(getConfigDir(), `codex-refresh-${digest}.lock`);
+const forcedRefreshes = new Map<string, number>();
+
+/** True until a forced refresh of this account has reported its outcome, however long its commit takes. */
+export function isForcedCodexRefreshRunning(id: string): boolean {
+  return forcedRefreshes.has(id);
 }
 
-function sleep(ms: number, signal?: AbortSignal): Promise<void> {
-  if (!signal) return new Promise(resolve => setTimeout(resolve, ms));
-  if (signal.aborted) return Promise.reject(signal.reason);
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      signal.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    const onAbort = () => {
-      clearTimeout(timer);
-      reject(signal.reason);
-    };
-    signal.addEventListener("abort", onAbort, { once: true });
-  });
+function trackForcedRefresh(id: string): () => void {
+  forcedRefreshes.set(id, (forcedRefreshes.get(id) ?? 0) + 1);
+  return () => {
+    const remaining = (forcedRefreshes.get(id) ?? 1) - 1;
+    if (remaining > 0) forcedRefreshes.set(id, remaining);
+    else forcedRefreshes.delete(id);
+  };
 }
 
 function errCode(err: unknown): string | undefined {
   return err && typeof err === "object" && "code" in err ? String((err as { code?: unknown }).code) : undefined;
 }
 
-function isRefreshLockStale(path: string): boolean {
-  try {
-    hardenExistingSecret(path);
-    const parsed = JSON.parse(readFileSync(path, "utf-8")) as { acquiredAt?: unknown };
-    return typeof parsed.acquiredAt !== "number" || Date.now() - parsed.acquiredAt > REFRESH_LOCK_STALE_MS;
-  } catch {
-    // The owner creates the file and writes its metadata in two steps, so a live lock is
-    // briefly unreadable. Age the file itself instead of calling that window stale, which
-    // let a waiter delete a lock whose owner was still inside its critical section.
-    try {
-      return Date.now() - statSync(path).mtimeMs > REFRESH_LOCK_STALE_MS;
-    } catch {
-      return false;
-    }
-  }
+/** False when the token names a workspace other than `expected`; an opaque token names none. */
+export function bearerFitsWorkspace(accessToken: string, expected: string): boolean {
+  const claims = extractAccountIdClaims(accessToken);
+  return !claims.conflict && (claims.accountId === undefined || claims.accountId === expected);
 }
 
-function releaseCodexRefreshFileLock(path: string, fd: number): void {
-  let owned: { dev: bigint; ino: bigint } | null = null;
-  try {
-    const info = fstatSync(fd, { bigint: true });
-    if (info.dev >= 0n && info.ino > 0n) owned = { dev: info.dev, ino: info.ino };
-  } catch { /* Unknown descriptor identity never authorizes unlink. */ }
-  try {
-    withConfigMutationLockSync(() => {
-      let current: { dev: bigint; ino: bigint } | null = null;
-      try {
-        const info = statSync(path, { bigint: true });
-        if (info.dev >= 0n && info.ino > 0n) current = { dev: info.dev, ino: info.ino };
-      } catch { /* Keep the lock and the callback outcome when the path probe fails. */ }
-      if (owned && current && current.dev === owned.dev && current.ino === owned.ino) {
-        try { unlinkSync(path); } catch (err) {
-          if (errCode(err) !== "ENOENT") throw err;
-        }
-      }
-    });
-  } catch (err) {
-    // Keep the descriptor alive through comparison/unlink so its inode cannot be recycled.
-    // Unavailable coordination leaves the path without masking the completed refresh.
-    if (!(err instanceof ConfigMutationLockError)) throw err;
-  } finally { closeSync(fd); }
-}
-
-export async function withCodexRefreshFileLock<T>(lockKey: string, signal: AbortSignal, fn: () => Promise<T>): Promise<T> {
-  hardenConfigDir();
-  const dir = getConfigDir();
-  if (!existsSync(dir)) mkdirSync(dir, { recursive: true, mode: 0o700 });
-
-  const path = codexRefreshLockPath(lockKey);
-  const deadline = Date.now() + REFRESH_LOCK_WAIT_MS;
-  let fd: number | null = null;
-  while (fd == null) {
-    if (signal.aborted) throw signal.reason;
-    try {
-      // Serialize only metadata operations, never the async refresh callback. Cooperating
-      // contenders cannot reclaim a successor between stale observation and path mutation.
-      withConfigMutationLockSync(() => {
-        try {
-          fd = openSync(path, "wx", 0o600);
-          writeFileSync(fd, JSON.stringify({ acquiredAt: Date.now(), pid: process.pid }) + "\n");
-        } catch (err) {
-          if (fd != null) {
-            const failedFd = fd;
-            fd = null;
-            try { releaseCodexRefreshFileLock(path, failedFd); } catch { /* Preserve write failure. */ }
-            throw err;
-          }
-          if (errCode(err) !== "EEXIST") throw err;
-          if (isRefreshLockStale(path)) {
-            try { unlinkSync(path); } catch (unlinkErr) {
-              if (errCode(unlinkErr) !== "ENOENT") throw unlinkErr;
-            }
-          }
-        }
-      });
-    } catch (err) {
-      // A failed SQLite commit can follow successful file creation; it still owns an fd.
-      if (fd != null) {
-        const failedFd = fd;
-        fd = null;
-        try { releaseCodexRefreshFileLock(path, failedFd); } catch { /* Preserve admission failure. */ }
-      }
-      if (!(err instanceof ConfigMutationLockError)) throw err;
-    }
-    if (fd != null) break;
-    if (Date.now() >= deadline) throw new CodexCredentialRefreshLockTimeoutError();
-    await sleep(REFRESH_LOCK_POLL_MS, signal);
-  }
-
-  try {
-    return await fn();
-  } finally {
-    releaseCodexRefreshFileLock(path, fd);
-  }
+/** A stored credential that can be used without a refresh, for the workspace the caller started with. */
+function reusableCredential(record: CodexAccountCredentialRecord, workspace: string, leadMs: number): CodexAccountCredentials | undefined {
+  const cred = record.credential;
+  return cred?.accessToken && cred.expiresAt > Date.now() + leadMs && record.lastCodexValidationTerminal !== true
+    && cred.chatgptAccountId === workspace && bearerFitsWorkspace(cred.accessToken, workspace) ? cred : undefined;
 }
 
 function findFreshCredentialForGrant(
+  records: CodexAccountStore,
   refreshGrantFingerprint: string,
   excludeId: string,
+  leadMs: number,
   rejectedAccessToken?: string,
   expectedChatgptAccountId?: string,
 ): CodexAccountCredentials | null {
-  const now = Date.now();
-  const records = loadCodexAccountRecordStore();
   // Adoption copies another record's access AND refresh tokens onto the caller, so the two records
   // must be the same upstream identity. A grant fingerprint is `sha256` of the refresh token and
   // carries no identity claim, and nothing here guarantees one grant cannot span two accounts, so
@@ -944,13 +857,12 @@ function findFreshCredentialForGrant(
   for (const [candidateId, candidate] of Object.entries(records)) {
     if (candidateId === excludeId || candidate.deletedAt != null || !candidate.credential || candidate.credential.sourceAuthPath) continue;
     if (recordGrantFingerprint(candidate) !== refreshGrantFingerprint) continue;
-    if (!candidate.credential.chatgptAccountId) continue;
-    if (candidate.credential.chatgptAccountId !== expectedChatgptAccountId) continue;
     // A sibling alias can hold a still-unexpired copy of the exact token upstream
     // just rejected. Reusing it would bump the generation and replay the identical
     // bearer — a second 401 dressed up as recovery.
     if (rejectedAccessToken !== undefined && candidate.credential.accessToken === rejectedAccessToken) continue;
-    if (candidate.credential.expiresAt > now + REFRESH_SKEW_MS) return candidate.credential;
+    const reusable = reusableCredential(candidate, expectedChatgptAccountId, leadMs);
+    if (reusable) return reusable;
   }
   return null;
 }
@@ -974,21 +886,19 @@ async function notePlanFromRefreshedAccessToken(
  * again, and the rejected token so a sibling alias holding that same token cannot
  * satisfy the refresh.
  */
-type ForcedRefreshFence = { rejectedGeneration: number; rejectedAccessToken: string };
+type ForcedRefreshFence = {
+  rejectedGeneration: number;
+  rejectedAccessToken: string;
+  refuted?: () => boolean;
+};
 
 /** True once the stored credential has moved off the generation the 401 belongs to. */
 function forcedFenceSuperseded(recordGeneration: number, forced: ForcedRefreshFence | undefined): boolean {
   return forced !== undefined && recordGeneration !== forced.rejectedGeneration;
 }
 
-/**
- * Wait for a SHARED promise while honoring only the calling request's cancellation.
- *
- * The awaited work is not the caller's to cancel — other requests are waiting on the
- * same promise — so an aborted caller stops waiting and the work continues to
- * completion for them (#2892 gap 2). The rejection handler prevents an unhandled
- * rejection from the promise this caller walked away from.
- */
+// The rejection handler prevents an unhandled rejection from the promise this caller walked away
+// from.
 function awaitOwnCancellation<T>(work: Promise<T>, callerSignal?: AbortSignal): Promise<T> {
   if (!callerSignal) return work;
   if (callerSignal.aborted) {
@@ -1008,39 +918,40 @@ function awaitOwnCancellation<T>(work: Promise<T>, callerSignal?: AbortSignal): 
   });
 }
 
-/**
- * Refresh a stored pool credential that upstream rejected with a 401, even though its
- * `expiresAt` still looks valid. Ordinary callers must keep using
- * {@link getValidCodexToken}: only a proven rejection justifies spending a refresh.
- *
- * `rotated` is false when the resolved token is byte-identical to the rejected one,
- * which means replaying would earn the same 401 and the caller must not try. That can
- * happen even on a SUCCESSFUL token response: upstream may rotate the refresh grant
- * while returning the same access token. The generation has moved by then, so
- * `generation` reports where the credential actually is — a caller that quarantines
- * on `rotated === false` must fence on the returned value, not on the one it rejected.
- */
+type RefreshWait = { deadlineAt?: number; leadMs?: number };
+
+async function awaitRefresh<T>(work: Promise<T>, callerSignal?: AbortSignal, wait: RefreshWait = {}): Promise<T> {
+  wait.deadlineAt ??= performance.now() + credentialWaits().callerWaitMs;
+  const deadline = new AbortController();
+  const timer = setTimeout(
+    () => deadline.abort(new CodexCredentialRefreshLockTimeoutError()),
+    Math.max(0, wait.deadlineAt - performance.now()),
+  );
+  try {
+    return await awaitOwnCancellation(
+      work,
+      callerSignal ? AbortSignal.any([callerSignal, deadline.signal]) : deadline.signal,
+    );
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Refresh a stored pool credential that upstream rejected with a 401, even though its `expiresAt`
+// still looks valid.
 export async function forceRefreshCodexPoolToken(
   id: string,
   options: {
     rejectedGeneration: number;
     rejectedAccessToken: string;
     signal?: AbortSignal;
-    /**
-     * Fires with THIS caller's classified outcome, regardless of `signal` (#3019).
-     *
-     * Cancellation rejects what the caller awaits; the shared flight keeps running and
-     * commits. A recovery budget claimed before the refresh therefore has no one left to
-     * settle it — the claim expires and the already-refreshed lineage gets a second
-     * refresh, which is the loop the budget exists to close. This callback is attached to
-     * the resolution itself, so it fires with no waiter present.
-     *
-     * It is called exactly once per call, for both success and failure, and its own
-     * failures are swallowed: settlement bookkeeping must never reject a credential the
-     * caller successfully obtained, nor disturb another waiter on the same flight.
-     */
+    /** Fires with THIS caller's classified outcome, regardless of `signal`. */
     onSettled?: (outcome: ForcedRefreshOutcome) => void | Promise<void>;
+    /** Asked right before the request: true when the token has been accepted and no refresh is needed. */
+    refuted?: () => boolean;
   },
+  /** A 401 recovery owns the caller's wait. Its claim must still receive the eventual result. */
+  recoveryOwnsWait = false,
 ): Promise<CodexTokenResult & { rotated: boolean; selfRefreshed: boolean; provenance: CodexRefreshProvenance }> {
   const settle = (outcome: ForcedRefreshOutcome) => {
     // Both halves matter: a synchronous throw and a rejected thenable are equally capable
@@ -1048,22 +959,9 @@ export async function forceRefreshCodexPoolToken(
     try { void Promise.resolve(options.onSettled?.(outcome)).catch(() => {}); } catch { /* ignore */ }
   };
   const classify = (result: CodexRefreshResult): CodexRefreshProvenance =>
-    // Default to the conservative reading. A path that did not classify itself is not
-    // assumed to be this caller's own lineage: charging a replacement for somebody else's
-    // attempt is the failure mode, so an unlabelled path leaves the returned lineage its
-    // own budget.
     result.provenance ?? (result.selfRefreshed === true ? "self-refresh" : "external-replacement");
 
   // The completion is NOT the caller's await.
-  //
-  // `options.signal` cancels what this function returns, while the shared flight keeps
-  // running and commits. Settling from the cancelled await therefore reported "failed" for
-  // a refresh that was about to succeed — releasing the budget, and letting the newly
-  // refreshed lineage claim again moments later. So the settlement rides an uncancelled
-  // resolution and the caller's cancellation is layered on top of it.
-  // A caller that is already gone must not start work. `resolveCodexToken` is called
-  // without the caller signal below, which bypasses its own pre-abort guard, so a
-  // pre-aborted request would otherwise rotate a credential nobody is waiting for.
   if (options.signal?.aborted) {
     settle({ kind: "failed", error: options.signal.reason });
     throw options.signal.reason;
@@ -1073,9 +971,14 @@ export async function forceRefreshCodexPoolToken(
     settle({ kind: "failed", error });
     throw error;
   }
+  const forcedRefreshSettled = trackForcedRefresh(id);
   const completion = resolveCodexToken(
     id,
-    { rejectedGeneration: options.rejectedGeneration, rejectedAccessToken: options.rejectedAccessToken },
+    {
+      rejectedGeneration: options.rejectedGeneration,
+      rejectedAccessToken: options.rejectedAccessToken,
+      refuted: options.refuted,
+    },
     // Deliberately no caller signal: the flight is shared and this settlement speaks for
     // the credential, not for whoever happened to be waiting.
     undefined,
@@ -1105,8 +1008,8 @@ export async function forceRefreshCodexPoolToken(
       }
       settle({ kind: "failed", error });
     },
-  );
-  const result = await awaitOwnCancellation(completion, options.signal);
+  ).finally(forcedRefreshSettled);
+  const result = recoveryOwnsWait ? await completion : await awaitRefresh(completion, options.signal);
   const provenance = classify(result);
   const rotated = result.accessToken !== options.rejectedAccessToken;
   return {
@@ -1122,23 +1025,98 @@ export async function forceRefreshCodexPoolToken(
   };
 }
 
+/**
+ * Recover from an upstream 401 within the token's budget: at most one refresh at a time, and none
+ * once two refreshes returned the rejected token. Request paths use this instead of
+ * {@link forceRefreshCodexPoolToken}, which has no memory of earlier rejections.
+ */
+export async function recoverRejectedCodexBearer(
+  id: string,
+  /** `onRefreshStarted` tells a caller with its own budget that `onSettled` will follow. */
+  options: Parameters<typeof forceRefreshCodexPoolToken>[1] & Pick<RejectedBearer, "bearerRound" | "evidence"> & { onRefreshStarted?: () => void },
+): Promise<SameBearerRecovery<Awaited<ReturnType<typeof forceRefreshCodexPoolToken>>>> {
+  const { signal, onSettled, onRefreshStarted, ...rejected } = options;
+  if (signal?.aborted) throw signal.reason;
+  const recovery = recoverSameBearer(id, rejected, {
+    update: updateAccountRecords,
+    isContention: isStoreContention,
+    isGrantDead: isTerminalCodexPoolRefreshFailure,
+    refresh: (settled, refuted) => {
+      onRefreshStarted?.();
+      return forceRefreshCodexPoolToken(id, {
+        ...rejected, refuted,
+        onSettled: outcome => { settled(outcome); return onSettled?.(outcome); },
+      }, true);
+    },
+  });
+  return awaitRefresh(recovery, signal);
+}
+
 export async function getValidCodexToken(
   id: string,
-  options: { signal?: AbortSignal } = {},
+  options: { signal?: AbortSignal; refreshLeadMs?: number } = {},
+  mayRetry = true,
 ): Promise<CodexTokenResult> {
-  // Cancellation ends THIS caller's wait. A shared refresh already in flight keeps running for
-  // whoever else awaits it, which is what `awaitOwnCancellation` inside the resolver preserves.
-  const result = await resolveCodexToken(id, undefined, options.signal);
+  try {
+    // Cancellation ends THIS caller's wait. A shared refresh already in flight keeps running for
+    // whoever else awaits it, which is what `awaitOwnCancellation` inside the resolver preserves.
+    return handedOut(id, await resolveCodexToken(id, undefined, options.signal, 0, { leadMs: options.refreshLeadMs }));
+  } catch (error) {
+    // A writer refusal must reach the caller. Do not fall back to a bearer
+    // from a replacement home.
+    if (isWriterSuperseded(error) || error instanceof WriterFenceUnavailableError
+      || (error instanceof ConfigMutationLockError && error.cause instanceof WriterFenceUnavailableError)) throw error;
+    const live = options.signal?.aborted ? undefined : liveBearerAfterFailedRefresh(id, error);
+    if (live) return handedOut(id, live);
+    if (mayRetry && error instanceof TokenRefreshError && usedUpBearerRecovered(id, error)) return getValidCodexToken(id, options, false);
+    throw error;
+  }
+}
+
+/** Remember what was sent for this generation: by the time of the answer the record may hold another token. */
+function handedOut(id: string, { accessToken, chatgptAccountId, generation, graceUntilMs }: CodexTokenResult): CodexTokenResult {
+  rememberServedBearer(id, generation, accessToken);
+  const store = loadCodexAccountRecordStore();
+  const record = store[id];
+  // Upstream can name a terminal reason for this token while a refresh that keeps the token still runs.
+  const refused = record?.credential?.accessToken === accessToken && !record.credential.sourceAuthPath ? terminalVerdict(record) : undefined;
+  if (refused) throw refusedGrantError(id, refused, record!.generation);
   return {
-    accessToken: result.accessToken,
-    chatgptAccountId: result.chatgptAccountId,
-    generation: result.generation,
+    accessToken, chatgptAccountId, generation, bearerRound: currentBearerRound(store, id),
+    ...(graceUntilMs !== undefined ? { graceUntilMs } : {}),
   };
+}
+
+/** Refreshing starts before a token expires, so a failed refresh often leaves one that still works. */
+function liveBearerAfterFailedRefresh(id: string, error: unknown): CodexTokenResult | undefined {
+  if (error instanceof CodexCredentialGenerationConflictError || error instanceof CodexCredentialUnavailableError) return undefined;
+  const store = loadCodexAccountRecordStore();
+  const record = store[id];
+  const fingerprint = record && recordGrantFingerprint(record);
+  if (!record?.credential || !fingerprint) return undefined;
+  // The failure must be about the credential that is stored now.
+  const failed = error instanceof TokenRefreshError ? error : undefined;
+  if (failed?.credentialGeneration !== undefined && failed.credentialGeneration !== record.generation) return undefined;
+  const dead = failedGrant(store, fingerprint, id);
+  const graceUntilMs = liveBearerUntil(id, record, dead ?? { code: failed?.code, failedAtMs: Date.now() });
+  if (graceUntilMs <= Date.now()) return undefined;
+  if (!dead) deferEarlyRefresh(fingerprint);
+  return { ...record.credential, generation: record.generation, graceUntilMs };
 }
 
 /** Source credentials never join refresh flights or spend a refresh grant, including after 401. */
 function resolveOrcaSourceToken(id: string, forced?: ForcedRefreshFence): CodexRefreshResult {
   const initial = readCodexAccountRecord(id);
+  try {
+    return readOrcaSourceToken(id, initial, forced);
+  } catch (error) {
+    // Typed errors already say what happened; the rest are refusals of this exact linked credential.
+    if (!initial || !(error instanceof Error) || error.constructor !== Error || errCode(error)) throw error;
+    throw new CodexSourceCredentialError(error.message, initial.generation, { cause: error });
+  }
+}
+
+function readOrcaSourceToken(id: string, initial: CodexAccountCredentialRecord | null, forced?: ForcedRefreshFence): CodexRefreshResult {
   const initialCredential = initial?.credential;
   if (!initial || initial.deletedAt != null || !initialCredential?.sourceAuthPath || !initialCredential.sourceSubject) {
     throw new CodexCredentialGenerationConflictError();
@@ -1158,7 +1136,7 @@ function resolveOrcaSourceToken(id: string, forced?: ForcedRefreshFence): CodexR
   }
 
   return withCredentialMutationLockSync(() => {
-    const store = loadCodexAccountRecordStore();
+    const store = loadCodexAccountRecordStore("write");
     const record = store[id];
     const prior = record?.credential;
     if (!record || record.deletedAt != null || !prior?.sourceAuthPath || !prior.sourceSubject) {
@@ -1192,21 +1170,23 @@ async function resolveCodexToken(
   forced?: ForcedRefreshFence,
   callerSignal?: AbortSignal,
   retryDepth = 0,
+  wait: RefreshWait = {},
 ): Promise<CodexRefreshResult> {
   if (callerSignal?.aborted) throw callerSignal.reason;
-  const record = readCodexAccountRecord(id);
+  const leadMs = wait.leadMs ?? CODEX_DATA_PLANE_REFRESH_LEAD_MS;
+  const store = loadCodexAccountRecordStore();
+  const record = store[id];
   const cred = record?.deletedAt == null ? record?.credential : undefined;
-  if (!record || !cred) throw new CodexCredentialUnavailableError();
+  if (!record || !cred) throw new CodexCredentialUnavailableError(undefined, record?.generation);
   if (cred.sourceAuthPath) return resolveOrcaSourceToken(id, forced);
   const refreshGrantFingerprint = recordGrantFingerprint(record);
-  if (!refreshGrantFingerprint) throw new CodexCredentialUnavailableError();
+  if (!refreshGrantFingerprint) throw new CodexCredentialUnavailableError(undefined, record.generation);
+  // Ahead of the freshness shortcut: an unexpired token behind a dead grant is used only within its grace.
+  const refusedGrant = failedGrant(store, refreshGrantFingerprint, id) ?? terminalVerdict(record);
+  if (refusedGrant) throw refusedGrantError(id, refusedGrant, record.generation);
 
-  // The freshness shortcut is exactly what makes a 401 on a time-valid token
-  // unrecoverable, so a forced caller skips it — but only while the stored credential
-  // is still the one that was rejected. Once it has been replaced, the shortcut is
-  // correct again and refreshing would burn a rotation for nothing.
   const forcedTargetsStoredCredential = forced !== undefined && !forcedFenceSuperseded(record.generation, forced);
-  if (cred.expiresAt > Date.now() + REFRESH_SKEW_MS && !forcedTargetsStoredCredential) {
+  if (cred.expiresAt > Date.now() + leadMs && !forcedTargetsStoredCredential) {
     // The freshness shortcut: nothing was refreshed and nothing was adopted. A forced
     // caller reaches it only once its fence was superseded, which is a replacement by
     // definition; an ordinary caller does not read this field.
@@ -1218,16 +1198,68 @@ async function resolveCodexToken(
     };
   }
 
+  if (!forced && earlyRefreshDeferred(refreshGrantFingerprint)) {
+    const graceUntilMs = liveBearerUntil(id, record, { failedAtMs: Date.now() });
+    if (graceUntilMs > Date.now()) {
+      return { accessToken: cred.accessToken, chatgptAccountId: cred.chatgptAccountId, generation: record.generation, graceUntilMs };
+    }
+  }
+
+  // A forced caller's deadline belongs outside its settlement, which must report the real outcome.
+  const awaitShared = <T>(work: Promise<T>): Promise<T> => forced ? work : awaitRefresh(work, callerSignal, wait);
   const existing = refreshLocks.get(refreshGrantFingerprint);
   if (existing) {
+    let usable = true;
     if (Date.now() - existing.startedAt > CODEX_REFRESH_FLIGHT_STALE_MS) {
       existing.abort.abort(new CodexCredentialRefreshStaleError());
+      // That ends only a wait. If the token was sent already, the result still comes and serves every caller.
+      usable = await awaitShared(existing.usable.then(() => true, () => false));
+    }
+    if (!usable) {
       if (refreshLocks.get(refreshGrantFingerprint) === existing) refreshLocks.delete(refreshGrantFingerprint);
+      return await resolveCodexToken(id, forced, callerSignal, retryDepth, wait);
     } else {
-      const refreshed = await awaitOwnCancellation(existing.promise, callerSignal);
+      if (id !== existing.ownerId) existing.joiners.add(id);
+      let [rotatedAway, refuted] = [false, false];
+      const refreshed = await awaitShared(existing.usable).catch((error: unknown) => {
+        // It was refused before this account was validated or logged in. This caller may try again after it.
+        const known = evidenceOf(error)?.get(id);
+        refuted = known !== undefined && !verdictStandsFor(id, known);
+        if (refuted) return undefined;
+        // The refresh reported its owner's generation. This account shares the grant, not the generation.
+        if (id === existing.ownerId || !(error instanceof TokenRefreshError)) throw error;
+        // Without a status nothing was refused: it is the stored verdict of the owner. A mismatch is about
+        // the owner's workspace. This account's own record decides below.
+        if (error.status === undefined) {
+          rotatedAway = error.code === "workspace_mismatch";
+          return undefined;
+        }
+        throw withEvidence(new TokenRefreshError(error.reason, error.message, error.status, error.code, record.generation), evidenceOf(error));
+      });
+      if (!refreshed) {
+        if (retryDepth >= MAX_JOINED_REFRESH_RETRIES) throw new CodexCredentialGenerationConflictError();
+        // Its refusal can come before it is saved, and until then this account would only find the same refresh again.
+        await awaitShared(existing.promise).catch((error: unknown) => { if (callerSignal?.aborted) throw error; });
+        const { [id]: own, [existing.ownerId]: owner } = loadCodexAccountRecordStore();
+        if (rotatedAway && own?.generation === record.generation && owner && recordGrantFingerprint(owner) !== refreshGrantFingerprint) throw rotatedForAnotherWorkspace(record.generation);
+        return resolveCodexToken(id, forced, callerSignal, retryDepth + 1, wait);
+      }
       const current = readCodexAccountRecord(id);
       const currentCred = current?.deletedAt == null ? current?.credential : undefined;
       if (currentCred?.sourceAuthPath) return resolveOrcaSourceToken(id, forced);
+      // The flight's own commit moved this record. That holds even when upstream returned the
+      // bearer a forced caller rejected: the caller compares bearers and will not replay it.
+      if (current && currentCred && (
+        (refreshed.selfRefreshed && existing.ownerId === id && refreshed.generation === current.generation)
+        || refreshed.propagatedAliases?.some(alias => alias.id === id && alias.generation === current.generation)
+      )) {
+        return {
+          accessToken: currentCred.accessToken,
+          chatgptAccountId: currentCred.chatgptAccountId,
+          generation: current.generation,
+          provenance: "joined-lineage",
+        };
+      }
       // The flight owner already committed this credential, and it is the one stored
       // for this account: adopt the stored state instead of CAS-writing the identical
       // bytes, which would bump the generation a second time and invalidate the
@@ -1241,43 +1273,19 @@ async function resolveCodexToken(
             accessToken: currentCred.accessToken,
             chatgptAccountId: currentCred.chatgptAccountId,
             generation: current.generation,
-            // Adopted the stored result of a flight this caller joined: same grant, same
-            // lineage. Not a replacement — that distinction is the whole point of #3019.
-            //
-            // Only `external-replacement` is inherited. The flight's own success is tagged
-            // `self-refresh` for the caller that performed the CAS, and copying that here
-            // would tell a caller that did no CAS that the credential is its own lineage.
-            // Everything this branch adopts is, by definition, a join.
             provenance: refreshed.provenance === "external-replacement" ? "external-replacement" : "joined-lineage",
           };
         }
       }
-      // Flights are keyed by refresh grant, not by account or generation, so this
-      // credential may belong to a flight started for a different generation of the
-      // same grant. Writing it onto a replacement would undo that replacement.
-      //
-      // The rejected-token test comes FIRST: a joined flight that resolved back to the
-      // bearer upstream rejected proves nothing, and reporting the replacement as
-      // "superseded" would hand the caller a token it must not replay.
-      //
-      // Freshness is tested here too. Supersession says only that SOMEONE replaced the
-      // credential — not that what they wrote is usable. An expired G+1 satisfies the
-      // generation test and the rejected-bearer test while being certain to earn
-      // another 401, and because the caller treats this return as a successful
-      // recovery it spends its one replay on it (#2892 gap 1). A stale winner must
-      // fall through to a real refresh instead.
-      //
-      // Stated honestly: this guard is NOT covered by a red-proven test. Reaching this
-      // branch needs a live flight that RESOLVES, a stored credential differing from
-      // what the flight produced, and that stored credential expired — three attempted
-      // interleavings each landed elsewhere (own flight, first adopt-stored branch, or
-      // a CAS conflict that rejects for both callers). The guard is one comparison on a
-      // path that otherwise returns a known-dead token, and its only effect is to
-      // divert to the refresh the caller would have needed anyway.
+      // A joined flight can belong to an earlier generation of this grant. A replacement
+      // must still be fresh and differ from the rejected bearer before we spend the caller's
+      // one replay on it (#2892). Otherwise fall through to refresh. The expired replacement
+      // path has no direct regression: it needs a successful join and a different stale
+      // credential on disk without a CAS conflict.
       if (
         current && currentCred
         && forcedFenceSuperseded(current.generation, forced)
-        && currentCred.expiresAt > Date.now() + REFRESH_SKEW_MS
+        && currentCred.expiresAt > Date.now() + leadMs
         && !(forced !== undefined && currentCred.accessToken === forced.rejectedAccessToken)
       ) {
         return {
@@ -1299,76 +1307,53 @@ async function resolveCodexToken(
         refreshed.resolvedGrantFingerprint === refreshGrantFingerprint &&
         recordGrantFingerprint(current) === refreshGrantFingerprint
       ) {
+        // The flight stores its result in every record that may have it, so this one was not eligible.
+        // A record replaced during the wait is not ours to overwrite.
+        if (current.generation !== record.generation) throw new CodexCredentialGenerationConflictError();
         if (!currentCred.chatgptAccountId || currentCred.chatgptAccountId !== refreshed.credential.chatgptAccountId) {
           // A different workspace cannot adopt the owner's rotated credential, and retrying with
           // a grant the owner already rotated would resend a consumed refresh token upstream.
           if (refreshed.credential.refreshToken !== currentCred.refreshToken) {
-            throw new TokenRefreshError(
-              "revoked",
-              "Codex token refresh failed (revoked): shared refresh grant was rotated for another workspace; reauthenticate the account.",
-              undefined,
-              "refresh_token_reused",
-            );
+            throw rotatedForAnotherWorkspace(current.generation);
           }
-        } else if (!(forced !== undefined && refreshed.credential.accessToken === forced.rejectedAccessToken)) {
-          const adopted = { ...refreshed.credential, chatgptAccountId: currentCred.chatgptAccountId };
-          if (!saveCodexAccountCredentialIfGeneration(id, current.generation, adopted)) {
-            throw new CodexCredentialGenerationConflictError();
-          }
-          const generation = current.generation + 1;
-          dispatchRefreshGenerationHandoffs(id, current.generation, generation);
-          await notePlanFromRefreshedAccessToken(id, adopted.accessToken, generation);
-          return {
-            accessToken: adopted.accessToken,
-            chatgptAccountId: adopted.chatgptAccountId,
-            generation,
-            // This joiner performed its own CAS onto its own record, so the resulting
-            // generation is its own lineage even though another caller drove the fetch.
-            selfRefreshed: true,
-            provenance: "self-refresh",
-            resolvedGrantFingerprint: refreshGrantFingerprint,
-          };
+        } else if (refreshed.credential.refreshToken !== currentCred.refreshToken) {
+          // This record still names a spent grant and its successor is gone. Do not send it again.
+          throw new CodexCredentialGenerationConflictError();
         }
       }
       if (retryDepth >= MAX_JOINED_REFRESH_RETRIES) {
         throw new CodexCredentialGenerationConflictError();
       }
-      return resolveCodexToken(id, forced, callerSignal, retryDepth + 1);
+      return resolveCodexToken(id, forced, callerSignal, retryDepth + 1, wait);
     }
   }
 
   if (refreshLocks.size >= MAX_CODEX_REFRESH_FLIGHTS) throw new CodexCredentialRefreshBusyError();
 
-  /*
-   * The flight's lifetime belongs to the FLIGHT, not to whichever caller happened to
-   * open it (#2892 gap 2).
-   *
-   * Flights are shared: later callers on the same grant join `existing.promise` rather
-   * than starting their own. Folding `callerSignal` into the flight's signal therefore
-   * gave one arbitrary waiter the power to abort the token request out from under every
-   * other waiter — and the joiners have no way to distinguish that from a genuine
-   * upstream failure, so a cancelled Codex tab could retire a healthy account for a
-   * request that was still running.
-   *
-   * The initiating caller still gets cancellation: it is waiting on its own await, and
-   * `awaitOwnCancellation` below races its wait against its own signal. What it no
-   * longer gets is the ability to cancel work other callers depend on: the flight keeps
-   * running for the joiners, and its result is still committed. `abort` (stale-flight
-   * eviction) and the 30s ceiling remain, because those bound the flight itself.
-   */
+  // Each caller can stop waiting without cancelling the shared exchange (#2892). Only stale-flight eviction ends
+  // it, and only while it waits for another process. A request that was sent has its own time limit.
   const abort = new AbortController();
-  const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(CODEX_REFRESH_FLIGHT_CEILING_MS)]);
-  let flight!: RefreshFlight;
-  const fetchPromise = withCodexRefreshFileLock(refreshGrantFingerprint, signal, async (): Promise<CodexRefreshResult> => {
-    const current = readCodexAccountRecord(id);
-    const lockedRecord = readCodexAccountRecord(id);
+  const joiners = new Set<string>();
+  const flight = { ownerId: id, startedAt: Date.now(), abort, joiners } as RefreshFlight;
+  const flightHome = getConfigDir();
+  const flightEpoch = homeLeaseSnapshot(flightHome).writerEpoch;
+  const assertFlightOwner = () => {
+    if (flightHome !== getConfigDir() || flightEpoch !== homeLeaseSnapshot(flightHome).writerEpoch) {
+      throw new HomeLeaseError("HOME_LEASE_STALE_EPOCH", "The refresh no longer owns this home.");
+    }
+  };
+  const { promise: usable, resolve: resolveUsable, reject: rejectUsable } = Promise.withResolvers<CodexRefreshResult>();
+  const exchangeAndStore = async (round = 0): Promise<CodexRefreshResult> => {
+    const lockedStore = loadCodexAccountRecordStore();
+    const lockedRecord = lockedStore[id];
     const lockedCred = lockedRecord?.deletedAt == null ? lockedRecord?.credential : undefined;
     if (!lockedRecord || !lockedCred) throw new CodexCredentialGenerationConflictError();
     if (lockedCred.sourceAuthPath) return resolveOrcaSourceToken(id, forced);
     const startGeneration = lockedRecord.generation;
     const lockedRefreshGrantFingerprint = recordGrantFingerprint(lockedRecord);
+    const reusable = reusableCredential(lockedRecord, cred.chatgptAccountId, leadMs);
     if (lockedRefreshGrantFingerprint !== refreshGrantFingerprint) {
-      if (lockedCred.expiresAt > Date.now() + REFRESH_SKEW_MS) {
+      if (reusable) {
         return {
           accessToken: lockedCred.accessToken,
           chatgptAccountId: lockedCred.chatgptAccountId,
@@ -1384,14 +1369,19 @@ async function resolveCodexToken(
             : {}),
         };
       }
+      // An interrupted refresh was finished just now and left a refresh token without an access token.
+      if (round > 0 && lockedCred.chatgptAccountId === cred.chatgptAccountId) return await resolveCodexToken(id, forced, undefined, MAX_JOINED_REFRESH_RETRIES);
       throw new CodexCredentialGenerationConflictError();
     }
+    // Another process may have learned that the grant is dead while this one waited for the lock.
+    const refusedElsewhere = failedGrant(lockedStore, refreshGrantFingerprint, id) ?? terminalVerdict(lockedRecord);
+    if (refusedElsewhere) throw refusedGrantError(id, refusedElsewhere, startGeneration);
     // Third fence point: waiting for the lock can take long enough for another
     // writer to replace the credential. Under the lock the stored generation is
     // authoritative, so a superseded forced refresh stops here rather than
     // spending a rotation on a credential nobody rejected.
     const forcedStillTargetsStored = forced !== undefined && !forcedFenceSuperseded(startGeneration, forced);
-    if (lockedCred.expiresAt > Date.now() + REFRESH_SKEW_MS && !forcedStillTargetsStored) {
+    if (reusable && !forcedStillTargetsStored) {
       return {
         accessToken: lockedCred.accessToken,
         chatgptAccountId: lockedCred.chatgptAccountId,
@@ -1404,15 +1394,22 @@ async function resolveCodexToken(
       };
     }
     const sameGrantFreshCredential = findFreshCredentialForGrant(
+      lockedStore,
       refreshGrantFingerprint,
       id,
+      leadMs,
       forced?.rejectedAccessToken,
       lockedCred.chatgptAccountId,
     );
     if (sameGrantFreshCredential) {
-      if (!saveCodexAccountCredentialIfGeneration(id, startGeneration, sameGrantFreshCredential)) {
+      const saved = await commitWhenUnlocked(() => {
+        assertFlightOwner();
+        return saveCodexAccountCredentialIfGeneration(id, startGeneration, sameGrantFreshCredential, { fenceWaitMs: 0 });
+      }, error => error instanceof CodexCredentialRefreshLockTimeoutError, () => {});
+      if (!saved) {
         throw new CodexCredentialGenerationConflictError();
       }
+      await followExchange([{ id, generation: startGeneration + 1 }], sameGrantFreshCredential.accessToken);
       return {
         accessToken: sameGrantFreshCredential.accessToken,
         chatgptAccountId: sameGrantFreshCredential.chatgptAccountId,
@@ -1423,122 +1420,104 @@ async function resolveCodexToken(
         provenance: "self-refresh",
       };
     }
-    // An account with its own route (codexAccounts[].egress) refreshes through it, like its requests.
-    const res = await codexAccountFetch(id)(CHATGPT_TOKEN_URL, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
+    // Loaded here, because the exchange reads and writes this store.
+    const { exchangePoolToken } = await import("./pool-token-exchange");
+    let refusal: unknown;
+    /** What is left to do is only a save, and nobody has to wait for a busy lock to learn the answer. */
+    const refuse = (error: unknown): void => { refusal = error; rejectUsable(error); };
+    const exchange = await exchangePoolToken({ id, generation: startGeneration, refreshToken: lockedCred.refreshToken, workspace: lockedCred.chatgptAccountId }, {
+      signal: abort.signal, label: poolAccountLogLabel, onRefused: refuse,
+      // Asked again right before the request, because the wait for the locks can be long.
+      assertDue() {
+        const now = loadCodexAccountRecordStore();
+        const row = now[id];
+        if (!row?.credential || row.generation !== startGeneration) return;
+        const dead = failedGrant(now, refreshGrantFingerprint, id) ?? terminalVerdict(row) ?? exhaustedBearer(now, row.credential.accessToken);
+        if (dead) throw refusedGrantError(id, dead, startGeneration);
+        // The 401 may have been refuted meanwhile. A refresh that is due anyway, or that others wait for, goes on.
+        if (forced?.refuted?.() && joiners.size === 0 && row.credential.expiresAt > Date.now() + leadMs) {
+          if (refreshLocks.get(refreshGrantFingerprint) === flight) refreshLocks.delete(refreshGrantFingerprint);
+          throw new CodexRejectionRefutedError();
+        }
       },
-      body: JSON.stringify({
-        client_id: CHATGPT_CLIENT_ID,
-        grant_type: "refresh_token",
-        refresh_token: lockedCred.refreshToken,
-      }),
-      signal,
+      async onOtherWorkspace(refreshToken) {
+        // The recovery record has the new grant already. This process has to know all the same that the old one is
+        // spent, and that these accounts have no usable token.
+        assertFlightOwner();
+        const held = keepMismatchedGrant(id, startGeneration, refreshToken, lockedStore, []);
+        advanceCodexCredentialMutationEpoch("pool");
+        try { updateAccountRecords(() => ({ value: undefined, changed: true, routable: true })); } catch { /* the exchange repeats the save */ }
+        await markAccountsForLogin(held);
+        const own = held.find(account => account.id === id);
+        if (!own) return refuse(new CodexCredentialGenerationConflictError());
+        console.warn("[codex-auth] pool refresh " + poolAccountLogLabel(id) + " returned a token for another workspace; sign in to the account again");
+        refuse(refusedGrantError(id, { reason: "revoked", code: "workspace_mismatch", failedAtMs: Date.now() }, own.generation));
+      },
     });
-    if (!res.ok) {
-      const body = await readBoundedResponseBody(res, { signal, maxBytes: 16_384, fatalUtf8: true })
-        .catch(() => undefined);
-      const failure = classifyChatgptRefreshFailure(res.status, body?.displaySafe ? body.text : "");
-      const { reason } = failure;
-      noteChatgptRefreshFailure("pool", res.status, failure, poolAccountLogLabel(id));
-      throw new TokenRefreshError(reason, `Codex token refresh failed (${reason}); reauthenticate the account.`, res.status, failure.code);
+    assertFlightOwner();
+    if (exchange.kind === "other-workspace") throw refusal;
+    if (exchange.kind === "changed") {
+      // Another process or a login moved the record, or an interrupted refresh was finished just now.
+      if (round >= MAX_JOINED_REFRESH_RETRIES) throw new CodexCredentialGenerationConflictError();
+      return await exchangeAndStore(round + 1);
     }
-    const data = (await res.json()) as { access_token?: unknown; refresh_token?: string; expires_in?: unknown };
-    if (!data || typeof data !== "object" || typeof data.access_token !== "string" || !data.access_token.trim()) {
-      throw new Error("Codex token refresh response missing access_token");
+    if (exchange.kind === "held") {
+      // The token was sent before, with a result that nobody knows. It must not be sent again.
+      const failure = usedGrant();
+      const recorded = recordRefusedGrant(lockedCred.refreshToken, failure);
+      refuse(refusedGrantError(id, failure, startGeneration));
+      await recorded;
+      throw refusal;
     }
-    // Guard against a missing/non-finite/negative expires_in (malformed upstream
-    // response): a NaN expiry would never compare as expired, and a negative
-    // duration would stamp an already-past expiry — both block refresh semantics.
-    const expiresIn =
-      typeof data.expires_in === "number" && Number.isFinite(data.expires_in) && data.expires_in >= 0
-        ? data.expires_in
-        : 3600;
-    // The computed timestamp itself must stay finite: Number.MAX_VALUE passes
-    // Number.isFinite but overflows to Infinity once multiplied by 1000.
-    const expiresAt = Date.now() + expiresIn * 1000;
-    const safeExpiresAt = Number.isFinite(expiresAt) ? expiresAt : Date.now() + 3600 * 1000;
-
     const updated: CodexAccountCredentials = {
-      accessToken: data.access_token,
-      refreshToken: data.refresh_token ?? lockedCred.refreshToken,
-      expiresAt: safeExpiresAt,
+      accessToken: exchange.credential.access,
+      refreshToken: exchange.credential.refresh,
+      expiresAt: exchange.credential.expires,
       chatgptAccountId: lockedCred.chatgptAccountId,
     };
-    // Commit to the owner and, in the same write, to any record that is still an untouched
-    // duplicate of the credential this flight started from (#2892 gap 3). Without this the rotated
-    // grant reaches only the owner and live joiners, and a dormant same-grant record is left
-    // holding a refresh token upstream has invalidated.
-    const commit = commitRefreshedCodexCredentialWithAliases(id, startGeneration, updated);
-    if (!commit.committed) {
-      throw new CodexCredentialGenerationConflictError();
-    }
-    if (commit.propagatedAliases.length > 0) {
-      console.warn(`[codex-auth] rotated refresh grant propagated to ${commit.propagatedAliases.length} dormant same-grant account record(s)`);
+    // The new token is safe in its recovery record. An account whose entry is not written yet, because the store is
+    // busy or its entry cannot be read right now, gets it in this process at once.
+    const stored = exchange.stored ? loadCodexAccountRecordStore() : {};
+    const waiting = new Map([...exchange.accounts].filter(([account]) => !stored[account]));
+    if (waiting.size > 0 && !exchange.stored) console.warn("[codex-auth] the config lock is still busy; a refreshed Codex credential is waiting to be saved");
+    if (!exchange.stored || updated.refreshToken !== lockedCred.refreshToken) keepAliasRotation(refreshGrantFingerprint, updated, waiting, withRotatedCredential);
+    const current = loadCodexAccountRecordStore();
+    const received = [...exchange.accounts.keys()].flatMap(account => {
+      const record = current[account];
+      return record?.credential?.accessToken === updated.accessToken && record.credential.refreshToken === updated.refreshToken
+        ? [{ id: account, generation: record.generation }] : [];
+    });
+    if (!exchange.stored) await followExchange(received, updated.accessToken);
+    const own = received.find(account => account.id === id);
+    if (!own) throw new CodexCredentialGenerationConflictError();
+    const propagatedAliases = received.filter(account => account !== own);
+    if (propagatedAliases.length > 0) {
+      console.warn("[codex-auth] rotated refresh grant propagated to " + propagatedAliases.length + " same-grant account record(s)");
     }
     return {
       accessToken: updated.accessToken,
       chatgptAccountId: updated.chatgptAccountId,
-      generation: startGeneration + 1,
+      generation: own.generation,
       credential: updated,
-      // Aliases that adopted this rotated credential travel on the result so the FLIGHT settles
-      // their plans in the same single place as the owner's (#2933). Each carries its own committed
-      // generation because the plan note is generation-fenced.
-      ...(commit.propagatedAliases.length > 0 ? { propagatedAliases: commit.propagatedAliases } : {}),
-      // The grant this flight was OPENED for, not the rotated one it produced. Joiners
-      // are waiting on that key, and a successful refresh normally rotates the refresh
-      // token — tagging the new grant would make every legitimate joiner look foreign.
+      ...(propagatedAliases.length > 0 ? { propagatedAliases } : {}),
+      // The grant this flight was OPENED for, not the rotated one it produced: joiners wait on that key.
       resolvedGrantFingerprint: refreshGrantFingerprint,
       selfRefreshed: true,
       provenance: "self-refresh",
     };
-  });
-  /*
-   * Plan reconciliation belongs to the FLIGHT, not to whichever caller opened it.
-   *
-   * The flight outlives its initiating caller by design (gap 2): an aborted owner stops
-   * waiting while the shared work still runs and still commits the rotated credential.
-   * Reconciling the plan only after the owner's caller-scoped wait therefore dropped it
-   * whenever that owner walked away, and a same-account joiner returning through the
-   * adopt-stored branch does not reconcile either — so a changed `chatgpt_plan_type`
-   * stayed invisible in `codexAccounts[].plan` for the life of the process and skewed
-   * plan-selected quota projection. Attaching it to the flight runs it exactly once per
-   * committed result, for every waiter, including none.
-   */
-  const refreshPromise = fetchPromise.then(async (result): Promise<CodexRefreshResult> => {
-    // Generation-dependent completion belongs to the flight, not to its initiating
-    // request. The owner may stop waiting after a disconnect while this detached work
-    // still commits G+1; advance process-local affinities before any waiter observes
-    // the result (and even when there are no surviving waiters).
-    if (result.selfRefreshed) {
-      dispatchRefreshGenerationHandoffs(id, result.generation - 1, result.generation);
-      // A propagated alias committed at its OWN generation, so its affinities sit at
-      // alias.generation - 1: without this handoff they fail the exact-generation
-      // liveness check on the very next request that reads them.
-      for (const alias of result.propagatedAliases ?? []) {
-        dispatchRefreshGenerationHandoffs(alias.id, alias.generation - 1, alias.generation);
-      }
-    }
-    await notePlanFromRefreshedAccessToken(id, result.accessToken, result.generation);
-    // One settlement path for the whole flight: the refreshing account, then any dormant alias that
-    // adopted the same rotated JWT. An alias holds the identical access token, so a changed
-    // `chatgpt_plan_type` applies to it too, and its cached-token fast path would never reconcile it.
-    for (const alias of result.propagatedAliases ?? []) {
-      await notePlanFromRefreshedAccessToken(alias.id, result.accessToken, alias.generation);
-    }
-    return result;
-  }).finally(() => {
+  };
+  const refreshPromise = exchangeAndStore().finally(() => {
     if (refreshLocks.get(refreshGrantFingerprint) === flight) refreshLocks.delete(refreshGrantFingerprint);
   });
-
-  flight = { promise: refreshPromise, startedAt: Date.now(), abort };
+  refreshPromise.then(resolveUsable, rejectUsable);
+  flight.promise = refreshPromise;
+  flight.usable = usable;
   refreshLocks.set(refreshGrantFingerprint, flight);
+  settleBeforeShutdown(refreshPromise);
   // The owner waits under its own cancellation too: the flight it opened is already
   // registered, so a joiner that arrives after this caller walks away still receives
   // the committed result.
-  const result = await awaitOwnCancellation(refreshPromise, callerSignal);
+  const result = await awaitShared(usable);
   return {
     accessToken: result.accessToken,
     chatgptAccountId: result.chatgptAccountId,
@@ -1556,3 +1535,8 @@ async function resolveCodexToken(
       : {}),
   };
 }
+
+connectAccountStore({
+  load: loadCodexAccountRecordStore, update: updateAccountRecords, isContention: isStoreContention,
+  accessTokenGeneration: codexAccessTokenGeneration,
+});

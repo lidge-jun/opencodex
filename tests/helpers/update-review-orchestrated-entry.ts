@@ -21,9 +21,9 @@ export const orchestratedEntryReview: UpdateReviewTable = {
       "import { detectInstallOwnership, defaultUpdateTag, latestVersion, resolveCurrentPnpmGlobalOwner } from \"./index\";", // pre-mutation: detect installer, resolve pnpm owner, and probe registry version
       "import { parseOrchestratedUpdateArgs, type OrchestratedUpdateArgs } from \"./orchestrated-arguments.mjs\";", // read-only: parse update request
       "import { buildOrchestratedPlan, type PlanInputs } from \"./orchestrated-plan\";", // read-only: construct plan from observations
-      "import { inspectLiveOrchestratedIdentity } from \"./orchestrated-live-identity\";", // read-only: inspect live serving identity
+      "import { inspectLiveOrchestratedIdentity, orchestratedProbeOptions } from \"./orchestrated-live-identity\";", // read-only: inspect live serving identity and bound retries
       "import { planUpdateRuntimeHandling } from \"./runtime-ownership.mjs\";", // read-only: classify runtime ownership
-      "import { isUpdateInFlight } from \"./sync-update-mutex\";", // read-only: inspect update mutex
+      "import { isUpdateInFlight } from \"./sync-update-mutex.mjs\";", // read-only: inspect update mutex
       "import { createOrchestratedResultChannel, encodeOrchestratedExpect, type OrchestratedExpect } from \"./orchestrated-session.mjs\";", // encode child expectation; result channel (rows in update-review-orchestrated-child.ts)
       "import { waitForOrchestratedChild } from \"./orchestrated-child.mjs\";", // read-only: observe own update child completion
       "import { classifyOrchestratedOutcome, type Outcome } from \"./orchestrated-outcome.mjs\";", // read-only: classify observed outcome
@@ -46,13 +46,14 @@ export const orchestratedEntryReview: UpdateReviewTable = {
       "import { dirname, resolve } from \"node:path\";", // read-only: resolve probe entry location
       "import { fileURLToPath } from \"node:url\";", // read-only: resolve this module location
       "import { inspectNodeOrchestratedIdentity } from \"./orchestrated-entry\";", // read-only: inspect identity for probe response
+      "import { orchestratedProbeOptions } from \"./orchestrated-live-identity\";", // read-only: bound health probe retries
       "import { proxyIdentityAt } from \"../server/proxy-liveness\";", // read-only: probe proxy health and identity
     ],
     "src/update/orchestrated-live-identity.ts": [
       "import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync } from \"node:fs\";", // read-only: open and inspect bounded runtime record
       "import { join } from \"node:path\";", // read-only: construct runtime record path
       "import { assertNotRealHomeUnderTest } from \"../lib/test-home-guard\";", // read-only: reject unsafe test home
-      "import { probeEndpointLiveness, proveLiveProxyOwnedByHome } from \"../server/proxy-liveness\";", // read-only: probe and attest live endpoint
+      "import { probeEndpointLiveness, proveLiveProxyOwnedByHome, SERVICE_STOP_LIVENESS } from \"../server/proxy-liveness\";", // read-only: probe and attest live endpoint
       "import { processIdentity, procfs, windowsProcessPair } from \"../service/desktop-supervision.mjs\";", // read-only: inspect process executable identity
       "import { inspectOrchestratedServingIdentity } from \"./orchestrated-identity\";", // read-only: compare attested identity observations
     ],
@@ -61,7 +62,10 @@ export const orchestratedEntryReview: UpdateReviewTable = {
       "import { createUpdatePlanToken } from \"./orchestrated-token.mjs\";", // read-only: bind plan to observed identity
     ],
   },
-  deferredImports: [],
+  deferredImports: [
+    // read-only: compare the linked Children's recorded versions with the downgrade target
+    "src/update/orchestrated-entry.ts:<module>:{ readHomeDowngradeGuard } = await import(\"../link/child-replant\")",
+  ],
   primitive: [
     ["src/update/orchestrated-entry.ts:runOrchestratedUpdate:probeSpawn(exe, args, options)", "ordinary launcher for the orchestrated update child, as job.ts spawnGuiUpdateWorker; the child takes the sync/update mutex, ownership lease, plan-token and attested identity checks and its own home authorization before any mutation"],
     ["src/update/orchestrated-entry.ts:applyOrchestratedBun:deps.spawn(process.execPath, selfLaunchArgv(args), { env: { ...process.env, OCX_UPDATE_ORCHESTRATED_CHILD: \"1\", OCX_UPDATE_RESULT_CAPABILITY: channel.capability }, stdio: [\"ignore\", 2, 2] })", "ordinary launcher for the orchestrated update child, as job.ts spawnGuiUpdateWorker; the child takes the sync/update mutex, ownership lease, plan-token and attested identity checks and its own home authorization before any mutation"],

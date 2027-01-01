@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { durableBunChildEnv, durableBunPath } from "../lib/bun-runtime";
 import type { WindowsTrayStatus } from "../tray/windows";
 
-export type WindowsTrayAction = "install" | "start" | "stop" | "status" | "uninstall";
+type WindowsTrayAction = "install" | "start" | "stop" | "status" | "uninstall";
 
 /** Run blocking registry/PowerShell waits outside the proxy event loop. */
 export function runWindowsTrayAction(action: WindowsTrayAction): Promise<WindowsTrayStatus> {

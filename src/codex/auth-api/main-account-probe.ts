@@ -33,23 +33,11 @@ import { withNativeMainCredentialClaim, isNativeMainObservationUnavailable } fro
 import { readMainAuthErrorCode, currentQuotaDispatchSequence, nextQuotaDispatchSequence, isQuotaDispatchCurrent, publishQuotaDispatch, isMainCreditsDispatchCurrent, publishMainCreditsDispatch } from "./pool-quota-probe";
 import { hasMainUsageObservation } from "./main-usage-read-flight";
 
-/**
- * Last reset-credit count this process parsed for the main account, tagged with the
- * physical ChatGPT account it was read from.
- *
- * It is deliberately memory-only. The quota store is keyed by the stable `__main__`
- * ALIAS, and `~/.codex/auth.json` can be swapped for another account while the proxy is
- * not running — `reconcileMainCodexAccountRuntimeState` only purges alias-keyed state
- * when it observes the id CHANGE, and its first observation after a restart has nothing
- * to compare against. A disk-hydrated `__main__` entry can therefore belong to the
- * previous login, so filling the DTO from it would show one account's tickets on
- * another's card. Pool accounts have no such hole because their store key IS the account
- * id. Binding the value to `requestAccountId` keeps the fill honest: after a restart the
- * badge simply waits for the first usage response that carries the summary.
- */
+// Last reset-credit count this process parsed for the main account, tagged with the physical ChatGPT
+// account it was read from.
 let mainResetCreditsProvenance: { accountId: string; credits: number } | null = null;
 
-export function rememberMainResetCredits(accountId: string | null, credits: number | undefined): void {
+function rememberMainResetCredits(accountId: string | null, credits: number | undefined): void {
   if (accountId === null || credits === undefined) return;
   mainResetCreditsProvenance = { accountId, credits };
 }
@@ -81,16 +69,9 @@ function sharedMainQuotaPacingEnabled(config: OcxConfig): boolean {
     || (config.codexAccounts ?? []).some(isSelectableCodexPoolAccount);
 }
 
-/**
- * A WHAM 401 is not itself proof the local credential died. Upstream edges can
- * transiently reject a still-valid access token (region/anti-abuse/rotation
- * races), and fail-closing on every bare 401 makes a healthy main account flip
- * needs-reauth on the next GUI quota poll. Only treat the response as terminal
- * when the body carries a known terminal code or the local access token is not
- * verifiably live (`accessTokenLive`). Liveness must be strict: a JWT whose
- * `exp` cannot be decoded is NOT live — an undecodable token that vouched for
- * itself would make a real 401 permanently transient.
- */
+// A WHAM 401 is not itself proof the local credential died. Upstream edges can transiently reject a
+// still-valid access token (region/anti-abuse/rotation races), and fail-closing on every bare 401
+// makes a healthy main account flip needs-reauth on the next GUI quota poll.
 export async function isTerminalMainAuthResponse(resp: Response, accessTokenLive: boolean): Promise<boolean> {
   return (await classifyMainAuthResponse(resp, accessTokenLive)).terminal;
 }
@@ -111,7 +92,7 @@ export interface MainResetQuotaProof {
   credentialGeneration: number;
 }
 
-export interface MainAccountInfoFetchResult {
+interface MainAccountInfoFetchResult {
   info: MainAccountInfo;
   /** Parsed ordinary info from a stale credential; callers must not display it as shared state. */
   infoUnpublished?: true;
@@ -122,7 +103,6 @@ export interface MainAccountInfoFetchResult {
   quotaRefreshGeneration?: number;
   /** This current-credential usage response supplied terminal auth evidence; never public. */
   terminalAuthFailure?: true;
-  /** Whether this attempt safely inspected the physical native-main credential. */
   credentialChecked: boolean;
   /** Meaningful only when credentialChecked is true. */
   hasCredential: boolean;
@@ -160,7 +140,7 @@ export async function fetchMainAccountInfo(forceRefresh = false, config?: OcxCon
   return (await fetchMainAccountInfoSnapshot(forceRefresh, config)).info;
 }
 
-export interface MainAccountInfoProbeOptions {
+interface MainAccountInfoProbeOptions {
   /** Metadata-only renewal never sets or clears the traffic reauth quarantine. */
   passive?: boolean;
   /** Exact owned result obtained before entering WHAM's shared credential claim. Never serialized. */
@@ -178,7 +158,7 @@ export async function prepareMainAccountInfoToken(): Promise<MainAccountToken | 
   return getValidMainAccountToken({ preserveReauth: true });
 }
 
-export async function retryMainAccountInfoIfIdentityChanged(
+async function retryMainAccountInfoIfIdentityChanged(
   requestAccountId: string | null,
   retriesRemaining: number,
   nativeMainLease: AdmissionLease,
@@ -257,18 +237,11 @@ export async function fetchMainAccountInfoAttempt(
  * A replaced same-account bearer may return its parsed ordinary info without mutating shared
  * state or supplying recovery proof. Conflicting identities and stale errors return cached info.
  */
-export async function fetchMainAccountInfoWhileOwned(
+async function fetchMainAccountInfoWhileOwned(
   forceRefresh: boolean,
   retriesRemaining: number,
   nativeMainLease: AdmissionLease,
-  /**
-   * Whether the *caller* asked for this refresh. `forceRefresh` also means "bypass the
-   * cache", and `retryMainAccountInfoIfIdentityChanged` re-enters with it set purely to
-   * re-read after the identity changed. Keeping the two apart stops that retry from
-   * promoting a background poll into operator intent below.
-   */
   explicitRefresh: boolean = forceRefresh,
-  /** Reset-credit consume needs a fresh post-spend observation, not an earlier read. */
   postReset = false,
   paced = true,
   options: MainAccountInfoProbeOptions = {},

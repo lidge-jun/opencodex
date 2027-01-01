@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { OCX_ROUTING_MARKER_LINE, OCX_SECTION_MARKER } from "../injected-marker";
+import { isAdvisorTableLeader, OCX_ROUTING_MARKER_LINE, OCX_SECTION_MARKER } from "../injected-marker";
 import { splitSourceLines, type SourceLine } from "../toml-source-lines";
 
 function record(value: unknown): Record<string, unknown> | null {
@@ -84,7 +84,7 @@ function providerLines(content: string): { bom: string; lines: SourceLine[]; own
       // competing definition or silently treat a user-owned inline value as absent.
       throw new Error("Codex provider retention requires an explicit provider table.");
     }
-    if (section === "provider") owned.add(index);
+    if (section === "provider" && !isAdvisorTableLeader(lines, index)) owned.add(index);
   }
   return { bom, lines, owned };
 }
@@ -93,15 +93,31 @@ export function hasOcxProviderTable(content: string): boolean {
   return providerLines(content).owned.size > 0;
 }
 
+/** A provider table without our marker line. After an interrupted restore nothing proves who wrote it. */
+export function hasUnmarkedOcxProviderTable(content: string): boolean {
+  const { lines, owned } = providerLines(content);
+  if (owned.size === 0) return false;
+  const first = lines[Math.min(...owned)]!.text.trim();
+  return first !== OCX_SECTION_MARKER && first !== OCX_ROUTING_MARKER_LINE;
+}
+
 /** Preserve value bytes, including multiline newlines and separated child tables. */
 export function extractOcxProviderTableBlock(content: string): string | null {
+  return captureProviderTable(content)?.text ?? null;
+}
+
+export function matchesDesktopAuth(content: string, authless: boolean): boolean {
+  const provider = captureProviderTable(content)?.value;
+  return provider?.requires_openai_auth === !authless;
+}
+
+function captureProviderTable(content: string) {
   const { lines, owned } = providerLines(content);
   if (owned.size === 0) return null;
   const captured = lines.filter((_, index) => owned.has(index));
   while (captured.length && captured.at(-1)!.structural && !captured.at(-1)!.text.trim()) captured.pop();
   const text = captured.map(line => line.text + line.eol).join("");
-  providerValue(text); // Ambiguous or incomplete owned spans never become a retained block.
-  return text.endsWith("\n") ? text : text + "\n";
+  return { value: providerValue(text), text: text.endsWith("\n") ? text : text + "\n" };
 }
 
 export function removeOcxSection(content: string): string {

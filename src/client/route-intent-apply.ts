@@ -3,17 +3,19 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ExportModel } from "../clients/config-export";
-import { loadConfig, mutatePersistedConfig, withConfigMutationLockSync } from "../config";
+import { getDefaultConfig, loadConfig, mutatePersistedConfig, withConfigMutationLockSync } from "../config";
 import { readConfigForAdmittedMutation } from "../config/persisted-mutation";
 import { commitClaudeCodeBlock } from "../claude/claude-code-block";
 import { localInferenceDestination } from "../lib/local-destinations";
 import { persistCommittedDesktopGateway } from "../claude/desktop-gateway-state";
+import { afterClaudeModeChange } from "../claude/mode-change-queue";
 import { captureDesktopAppliedMarker, commitDesktopAppliedMarker } from "../claude/desktop-applied-marker";
 import { localClientSyncAllowed } from "../codex/desired-state";
+import { clientWriteRefusal, desktopApplyStoppedMessage } from "../features/kill-switches";
 import { materializeRouteIntent, type RouteClientOutcome, type RouteIntentApplyInput, type RouteIntentReceipt } from "../integrations/route-intent";
 import type { HomeRouteIntentDocument, RouteClientId, RouteClientIntent } from "../link/route-intent";
 import type { OcxConfig } from "../types";
-import { assertNoClientDisconnectPending, readClientConnectionState, sameClientConnectionOwner } from "./state";
+import { assertNoClientDisconnectPending, clientConfigAbsent, readClientConnectionState, sameClientConnectionOwner } from "./state";
 import { withClientLifecycle, withClientLifecycleSync, type ClientLifecycleLockDeps } from "./lifecycle-lock";
 import { assertRouteIntentPort } from "./sync-runtime";
 import { resolveApiSurfaceSettings } from "../protocols/settings";
@@ -79,9 +81,14 @@ function firstPartyDesktopOutcome(enabled: boolean, target?: string): RouteClien
  * `recordStandalone` is true only for a Child's link write: it records the standalone value
  * write-ahead so disconnect or a failed enrollment can restore it. Home writes are the
  * operator's own decisions and are not recorded.
+ *
+ * `absentIsDefault` is for an enrollment that has seen no config.json: a fresh Child has none until
+ * something is saved (`ocx start` writes none), and the connection commit creates it. A switch the
+ * defaults already satisfy then writes nothing here. Any other switch, any other caller, and an
+ * invalid, unreadable or newer config or a dangling link still refuse; nothing here creates a config.
  */
 export function persistNativeRouteIntent(client: "codex" | "claude" | "claude-desktop" | "grok", enabled: boolean, guard: () => void, snapshot: OcxConfig,
-  recordStandalone: boolean): OcxConfig {
+  recordStandalone: boolean, absentIsDefault = false): OcxConfig {
   const now = new Date();
   const apply = (config: OcxConfig): boolean => {
     const previous = client === "claude" ? config.claudeCode?.enabled !== false : config.clientIntegrations?.[client] !== false;
@@ -101,6 +108,11 @@ export function persistNativeRouteIntent(client: "codex" | "claude" | "claude-de
     let recorded = false;
     if (recordStandalone) {
       guard();
+      if (absentIsDefault && clientConfigAbsent()) {
+        const defaults = getDefaultConfig();
+        // A file another writer published meanwhile takes the ordinary path below.
+        if (!apply(structuredClone(defaults)) && clientConfigAbsent()) return { status: "unchanged" as const, value: defaults };
+      }
       const base = readConfigForAdmittedMutation(), planned = structuredClone(base);
       if (apply(planned)) recorded = prepareNativeIntentWrite(nativeIntentFields(base), nativeIntentFields(planned));
     }
@@ -153,21 +165,33 @@ async function applyNative(
     const target = CODEX_CONFIG_PATH;
     guard();
     if (!existsSync(getCodexHome())) return { client, target, outcome: intent.enabled ? "not_installed" : "current" };
-    if (intent.enabled && options.codexApplied) return { client, target, outcome: "current" };
+    const { automaticCodexWriteSkip, codexRecoveryReason } = await import("../codex/change-record");
+    // Another process can have started a restore since the injection, and died in it.
+    if (intent.enabled && options.codexApplied && codexRecoveryReason() === null) return { client, target, outcome: "current" };
     const externalProvider = currentExternalCodexModelProvider();
-    if (externalProvider) {
+    // Switching off still has to finish an interrupted change, whatever provider the person chose since.
+    if (externalProvider && (intent.enabled || codexRecoveryReason() === null)) {
       const { approvedCodexProviders } = await import("../codex/provider-routing");
       if (!approvedCodexProviders().includes(externalProvider)) return { client, target, outcome: intent.enabled ? "conflict" : "current", message: "Codex has an external provider" };
     }
-    if (!intent.enabled && !isCodexRoutingInjected()) return { client, target, outcome: "current" };
+    // A person who decides this one client finishes what is unclear. Everybody else's intent waits for them.
+    const decided = options.decidedClient === client;
+    const interrupted = decided ? null : automaticCodexWriteSkip();
+    if (interrupted) return { client, target, outcome: "failed", message: interrupted.message };
+    if (!intent.enabled && !isCodexRoutingInjected() && codexRecoveryReason() === null) return { client, target, outcome: "current" };
     const config = committedConfig;
     if (!intent.enabled) {
-      const result = await restoreNativeCodexAsync({ withWriteGuard: work => withConfigMutationLockSync(() => { guard(); return work(); }) });
+      const result = await restoreNativeCodexAsync({ withWriteGuard: work => withConfigMutationLockSync(() => {
+        guard();
+        const late = decided ? null : automaticCodexWriteSkip();
+        if (late) throw new Error(late.message);
+        return work();
+      }) });
       return { client, target, outcome: result.success ? "current" : "failed", message: result.message };
     }
     const state = readClientConnectionState();
     const result = await injectCodexConfig(input.config.port, { ...config, syncResumeHistory: false }, {
-      catalogPath: DEFAULT_CATALOG_PATH, beforeClientWrite: guard,
+      catalogPath: DEFAULT_CATALOG_PATH, beforeClientWrite: guard, ...(decided ? { explicitConnect: true } : {}),
       ...(state.kind === "connected" ? { journalOwner: { kind: "client" as const, apiKeyId: state.value.apiKeyId },
         routingTarget: { baseUrl: `http://127.0.0.1:${input.config.port}/v1`, requiresAdmissionToken: false, tokenEnv: "OPENCODEX_API_AUTH_TOKEN" as const } } : {}),
     });
@@ -197,6 +221,7 @@ async function applyNative(
       const state = inspectGrokConfig({ grokHome });
       if (state.kind === "not_installed") return { client, target, outcome: intent.enabled ? "not_installed" : "current" };
       if (state.kind === "orphaned_marker") return { client, target, outcome: "conflict", message: "Grok managed block is incomplete" };
+      if (state.kind === "unreadable") return { client, target, outcome: "failed", message: "Grok config could not be read" };
       if (!intent.enabled && state.kind === "absent") return { client, target, outcome: "current" };
       const destination = localInferenceDestination(input.config, input.config.port);
       if (intent.enabled && destination.requiresAdmissionToken) return { client, target, outcome: "failed", message: "Grok requires a credential-free local listener" };
@@ -223,6 +248,8 @@ async function applyNative(
   const firstParty = (config: OcxConfig) => desktopMode!.resolveClaudeDesktopMode(config, desktopMode!.observeClaudeDesktopMode(config)) === "first-party";
   const modeConflict: RouteClientOutcome = { client, target, outcome: "conflict", message: "Claude Desktop first-party mode needs its existing mode-switch transaction" };
   if (intent.enabled && state.kind === "connected") {
+    const off = clientWriteRefusal();
+    if (off) return { client, target, outcome: "failed", message: off };
     const { applyRemoteDesktopStore } = await import("../claude/desktop-remote-store");
     const { readServiceApiTokenState } = await import("../lib/service-secrets");
     const models = desktop.generateDesktop3pModels(input.models.filter(model => model.native).map(model => model.id),
@@ -237,6 +264,7 @@ async function applyNative(
         expectedTokenFingerprint: token.fingerprint, baseUrl: `http://127.0.0.1:${input.config.port}`,
         apiKey: "opencodex-loopback", mode: "static", models, localListener: true, overwriteConflict: options.overwriteConflict,
       });
+      if (!result.ok && result.reason === "client_writers_disabled") return { client, target, outcome: "failed", message: desktopApplyStoppedMessage() };
       return { client, target: result.ok ? result.path ?? target : target, outcome: result.ok ? "current" : result.reason === "conflict" ? "conflict" : "failed" };
     }), options.lifecycleLockDeps);
   }
@@ -276,6 +304,7 @@ async function applyNative(
       undefined, "static", profile, undefined, options.lifecycleLockDeps,
       refreshOnly ? { appliedFingerprint: appliedFingerprint!, admit: () => !firstParty(loadConfig()) } : undefined, held);
     if (refreshOnly && result.reason === "desktop_refresh_only_skipped") return { client, target, outcome: "current", message: IMPLICIT_DESKTOP_MESSAGE };
+    if (result.reason === "client_writers_disabled") return { client, target, outcome: "failed", message: desktopApplyStoppedMessage() };
     if (!result.written) return { client, target, outcome: "failed", message: result.reason ?? "Claude Desktop writer refused" };
     guard();
     if (firstParty(loadConfig())) return modeConflict;
@@ -308,5 +337,9 @@ export function materializeLocalRouteIntent(
     localOff: expected.kind === "connected" && expected.value.transport === "link" ? undefined : [] };
   return materializeRouteIntent({ ...input, withFileWrites: work => withClientLifecycle(work, options.lifecycleLockDeps),
     withReceiptWrite: write => withClientLifecycleSync(() => { beforeWrite(); write(); }, options.lifecycleLockDeps),
-    applyNative: (client, intent) => applyNative(input, { ...options, overwriteConflict: options.overwriteConflict === true && (options.overwriteClient === undefined || options.overwriteClient === client) }, client, intent) });
+    applyNative: (client, intent) => {
+      const apply = () => applyNative(input, { ...options, overwriteConflict: options.overwriteConflict === true && (options.overwriteClient === undefined || options.overwriteClient === client) }, client, intent);
+      // It reads and records Desktop's mode, like the switches in the dashboard.
+      return client === "claude-desktop" ? afterClaudeModeChange(apply) : apply();
+    } });
 }

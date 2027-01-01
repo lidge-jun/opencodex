@@ -19,22 +19,7 @@ function isDirectAnthropicDestination(baseUrl: string): boolean {
   }
 }
 
-/**
- * Output caps for an Anthropic-adapter row, keyed by the Claude model id rather than the row name
- * (#8525). Codex never sends `max_output_tokens`, so a row without any cap fell back to the
- * adapter's conservative 8192 even when it served a Claude model whose documented maximum is
- * 64K-128K — every custom-named row and every registry row that seeds no cap.
- *
- * Precedence, highest first: an operator per-model cap; any provider default, operator-set or
- * registry-seeded (a row carrying one gets nothing filled, so seeded rows resolve exactly as
- * before); the registry cap of a seeded Claude id; the Anthropic default on api.anthropic.com
- * itself; the adapter's 8192. A gateway id the registry does not list — a vendor namespace, a
- * dated suffix, a non-Claude model — keeps the 8192 fallback.
- *
- * Runtime-only: applied to the routed copy and never persisted, so the caps cannot follow a row
- * that is later pointed somewhere else. A row that reaches the Anthropic wire only through a
- * per-model `modelAdapters` switch is not covered, because the routed row's adapter differs.
- */
+/** Output caps for an Anthropic-adapter row, keyed by the Claude model id rather than the row name. */
 export function withAnthropicModelOutputCaps(provider: OcxProviderConfig): OcxProviderConfig {
   if (provider.adapter !== "anthropic" || provider.defaultMaxOutputTokens !== undefined) return provider;
   const [modelMaxOutputTokens] = mapFill(CLAUDE_MODEL_OUTPUT_CAPS, provider.modelMaxOutputTokens);

@@ -134,7 +134,6 @@ test("the parser fallback reads a CRLF model_instructions_file line with a trail
 });
 
 
-// Debate round 2 regressions (PRO-1, CON-2, CON-1).
 test("a toggle under a quoted table header with decoy prose refuses instead of writing invalid TOML", () => {
   const config = '["skills"]\npreserve = """\n[skills]\n"include_instructions" = false\n"""\n[unrelated]\nkeep = true\n';
   const paths = fixture(config);
@@ -249,7 +248,6 @@ for (const phase of ["fresh commit", "rollback"] as const) {
   });
 }
 
-// Debate round 2 reviewer findings: Bun-unparseable input and TOML date/time values.
 const I64 = "model_context_window = 9223372036854775807\n";
 test("Bun-unparseable input refuses an unverifiable append or restore instead of trusting the line editor", () => {
   const decoy = I64 + '["skills"]\npreserve = """\n[skills]\n"include_instructions" = false\n"""\n';
@@ -262,7 +260,6 @@ test("Bun-unparseable input refuses an unverifiable append or restore instead of
     expect(result.ok ? "ok" : result.error).toBe("unsupported_form");
     expect(readFileSync(paths.configPath, "utf8")).toBe(config);
   }
-  // An in-place replacement of a key the editor located is still allowed.
   expect(setTableBool(I64 + "[skills]\ninclude_instructions = true\n", "skills", "include_instructions", false)).toBe(I64 + "[skills]\ninclude_instructions = false\n");
 });
 

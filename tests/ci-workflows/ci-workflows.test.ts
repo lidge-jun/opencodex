@@ -113,21 +113,21 @@ describe("GitHub Actions hardening", () => {
     // Job-scoped: a global count still passes if values are swapped between jobs.
     // Pin ownership explicitly. The Windows leg is sharded like the Linux ones
     // since 8034cd7c0 — a single leg reached 30m on a green suite and was killed
-    // in cleanup. Linux shards hold 20m: hosted runners were cancelled at 15m in
-    // their last batches with no failing tests (#8651). Far longer is wedged.
-    expect(ci.jobs?.["select-windows-runner"]?.["timeout-minutes"]).toBe(2);
-    expect(ci.jobs?.test?.["timeout-minutes"]).toBe(30);
+    // in cleanup. Linux shards hold 60m for the hosted fallback, whose two serial
+    // shards need up to 50m. Shards were cancelled at 15m without a failing test (#8651).
+    expect(ci.jobs?.static?.["timeout-minutes"]).toBe(10);
+    expect(ci.jobs?.test?.["timeout-minutes"]).toBe(45);
     expect(ci.jobs?.gates?.["timeout-minutes"]).toBe(15);
-    // 30 with four shards: run 43508374033 cancelled all four at the 20-minute
-    // wall with no failing tests, and no fifth macOS slot exists for another
+    // 45 with four shards: run 52227922968 cancelled three of them at the 30-minute
+    // wall close to their last batch, and no fifth macOS slot exists for another
     // shard. See the rationale in ci.yml.
-    expect(ci.jobs?.["platform-macos"]?.["timeout-minutes"]).toBe(30);
+    expect(ci.jobs?.["platform-macos"]?.["timeout-minutes"]).toBe(45);
     // 75, not 30: the unsharded control measured 50m39s for a complete run and had
     // therefore never finished inside 30. See the rationale in ci.yml and #4905.
     expect(ci.jobs?.["macos-control"]?.["timeout-minutes"]).toBe(75);
-    // Higher than the Linux shards on purpose: at 15 the Windows leg cancelled a
-    // shard mid-suite, which reports as neither pass nor fail (#2152).
-    expect(ci.jobs?.["platform-windows"]?.["timeout-minutes"]).toBe(45);
+    // At 15 the Windows leg cancelled a shard mid-suite, which reports as neither
+    // pass nor fail (#2152). A passing shard has since taken 41 minutes.
+    expect(ci.jobs?.["platform-windows"]?.["timeout-minutes"]).toBe(60);
     expect(ci.jobs?.["keyring-smoke"]?.["timeout-minutes"]).toBe(8);
     // Same lesson as the Windows shards above, one job later: at 8 the Windows leg
     // spent ~7 minutes installing dependencies and was cancelled at the wall before
@@ -169,15 +169,16 @@ describe("GitHub Actions hardening", () => {
     expect(await readText(".github/actions/setup-project-bun/action.yml"))
       .toContain("oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6");
     expect(workflow).toContain("actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e");
-    expect(workflow).toContain("bun test --isolate tests");
     expect(workflow).not.toMatch(/uses:\s+\S+@(?:v\d+|main|master)\b/);
 
-    // Sharding is only safe while the shards tile the suite exactly. If the
-    // matrix and the divisor drift apart, some files stop running and CI stays
-    // green — the worst failure available here. Pin them to each other.
-    const linuxShards = (ci.jobs?.test as { strategy?: { matrix?: { shard?: number[] } } })
-      ?.strategy?.matrix?.shard ?? [];
-    expect(linuxShards).toEqual([1, 2, 3, 4, 5]);
+    // Sharding is only safe while the shards tile the suite exactly. On workflow_dispatch
+    // the matrix falls back to the hardcoded literal array; pin them to each other.
+    const dispatchShardsOf = (raw: unknown): number[] => Array.isArray(raw) ? raw as number[]
+      : new Function("github", "needs", "fromJSON", `return (${String(raw ?? "").replace(/^\$\{\{|\}\}$/g, "")});`)(
+        { event_name: "workflow_dispatch" }, { changes: { outputs: {} } }, JSON.parse,
+      ) as number[];
+    const linuxShards = dispatchShardsOf((ci.jobs?.test as { strategy?: { matrix?: { shard?: unknown } } })?.strategy?.matrix?.shard);
+    expect(linuxShards).toEqual([1, 2, 3, 4]);
     // The Linux shards pass their divisor through TEST_SHARD to the batch runner. Before
     // Windows sharded differently, this assertion matched the Windows step's --shard
     // literal by coincidence; pin the Linux env line so it observes the Linux job.
@@ -207,9 +208,9 @@ describe("GitHub Actions hardening", () => {
     // The Windows part of a release runs the tests that can differ there, in eight shards;
     // ci-windows-test-set.test.ts covers the set and the workflow that runs the rest.
     // The matrix, runner shard spec, job name and aggregate leg count must move together.
-    const windowsShards = (ci.jobs?.["platform-windows"] as {
-      strategy?: { matrix?: { shard?: number[] } };
-    })?.strategy?.matrix?.shard ?? [];
+    const windowsShards = dispatchShardsOf((ci.jobs?.["platform-windows"] as {
+      strategy?: { matrix?: { shard?: unknown } };
+    })?.strategy?.matrix?.shard);
     expect(windowsShards).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
     expect(windowsShards).toEqual(windowsShards.map((_, i) => i + 1));
     const windowsSteps = (ci.jobs?.["platform-windows"] as {
@@ -226,7 +227,7 @@ describe("GitHub Actions hardening", () => {
     expect(windowsTest?.env?.OCX_TEST_NO_QUEUE).toBe("1");
     expect(windowsTest?.run).toBe('bash scripts/ci/run-bun-test-batches.sh "$TEST_SHARD"');
     expect(ci.jobs?.["platform-windows"]?.name).toBe(`windows \${{ matrix.shard }}/${windowsShards.length}`);
-    expect(workflow).toContain(`shards=${windowsShards.length}`);
+    expect(await readText("scripts/ci/assert-requested-jobs.sh")).toContain(`shards=${windowsShards.length}`);
 
     // The aggregate must always run for ordinary events and cover every job
     // except the standalone diagnostic, whose condition is independently pinned.
@@ -248,23 +249,18 @@ describe("GitHub Actions hardening", () => {
     // replace the repository-wide strict typecheck: doing so made the aggregate
     // CI check green while most of src/ was no longer typechecked by Actions.
     const gatesSteps = (ci.jobs?.gates as { steps?: { name?: string; run?: string }[] })?.steps ?? [];
-    const gatesTypecheck = gatesSteps.find(step => step.name === "Typecheck")?.run ?? "";
-    const rootTypecheck = "bun x tsc --noEmit";
-    const doctorContractTypecheck =
-      "bun x tsc --noEmit -p tests/tsconfig.doctor-service-memory-contract.json";
-    expect(hasExactShellCommand(gatesTypecheck, rootTypecheck)).toBe(true);
-    expect(hasExactShellCommand(gatesTypecheck, doctorContractTypecheck)).toBe(true);
-    expect(gatesTypecheck.indexOf(rootTypecheck)).toBeLessThan(
-      gatesTypecheck.indexOf(doctorContractTypecheck),
-    );
+    const staticSteps = (ci.jobs?.static as { steps?: { name?: string; run?: string }[] })?.steps ?? [];
+    const staticRunner = staticSteps.find(step => step.run?.includes("scripts/ci/run-static-checks.ts"));
+    expect(staticRunner).toBeDefined();
+    const staticRunnerSrc = await readText("scripts/ci/run-static-checks.ts");
+    expect(staticRunnerSrc).toContain('"tsc", "--noEmit"');
+    expect(staticRunnerSrc).toContain("tests/tsconfig.doctor-service-memory-contract.json");
 
     // GUI tests mutate process globals (fetch, DOM, timers and React work).
-    // Hosted runners exposed order-dependent cross-file leaks when the 138
-    // files shared one realm. Pin isolation to the GATES job specifically — a
-    // broad workflow search would pass because macOS already uses --isolate.
+    // Pin --isolate to the GATES job specifically (both Stage 1 affected and Stage 2/3 full paths).
     const gatesGuiRun = gatesSteps.find(step => step.name === "GUI tests")?.run ?? "";
-    expect(hasExactShellCommand(gatesGuiRun, "cd gui && bun test --isolate tests")).toBe(true);
-    expect(hasExactShellCommand(gatesGuiRun, "cd gui && bun test tests")).toBe(false);
+    expect(gatesGuiRun).toContain('cd gui && bun test --isolate "--parallel=$GUI_TEST_WORKERS" tests');
+    expect(gatesGuiRun).toContain('cd gui && bun test --isolate "--parallel=$GUI_TEST_WORKERS" "${gui_files[@]}"');
 
     // macOS shards cover every CI-relevant change that can reach the native
     // surface. They may skip when the shared path filter puts the whole
@@ -280,13 +276,12 @@ describe("GitHub Actions hardening", () => {
     expect(macosTestStep?.run).toBe('bash scripts/ci/run-bun-test-batches.sh "$TEST_SHARD"');
     expect(macosSteps.some(step => step.run?.includes("coreutils") && step.run.includes("GITHUB_PATH"))).toBe(true);
     const macosJob = (ci.jobs?.["platform-macos"] as {
-      name?: string; strategy?: { "fail-fast"?: boolean; matrix?: { shard?: number[] } };
+      name?: string; strategy?: { "fail-fast"?: boolean; matrix?: { shard?: unknown } };
     });
     expect(macosJob?.strategy?.["fail-fast"]).toBe(false);
-    expect(macosJob?.strategy?.matrix?.shard).toEqual([1, 2, 3, 4]);
-    // The divisor is written twice; a matrix that grows without both would run a
-    // shard selection that skips or repeats files under a misleading check name.
-    const macosShardCount = macosJob?.strategy?.matrix?.shard?.length;
+    const macosShards = dispatchShardsOf(macosJob?.strategy?.matrix?.shard);
+    expect(macosShards).toEqual([1, 2, 3, 4]);
+    const macosShardCount = macosShards.length;
     expect(macosJob?.name).toBe(`macos \${{ matrix.shard }}/${macosShardCount}`);
     expect(macosTestStep?.env?.TEST_SHARD).toBe(`\${{ matrix.shard }}/${macosShardCount}`);
 
@@ -294,10 +289,7 @@ describe("GitHub Actions hardening", () => {
     expect(macosTestStep?.run).not.toContain("for attempt in");
     expect(macosTestStep?.run).not.toContain("while true");
     expect((ci.jobs?.["platform-macos"] as { needs?: string; if?: string })?.needs).toBe("changes");
-    // Pull requests run macOS shards only with the ci:macos label, besides a manual full
-    // dispatch from `dev`. ci-scope-reduction.test.ts evaluates this condition
-    // against the events that select the job.
-    expect((ci.jobs?.["platform-macos"] as { if?: string })?.if).toBe("github.event_name != 'pull_request' || needs.changes.outputs.want_macos == 'true'");
+    expect((ci.jobs?.["platform-macos"] as { if?: string })?.if).toBe("github.event_name != 'pull_request' || (needs.changes.outputs.want_macos == 'true' && needs.changes.outputs.run_platform_macos != 'false')");
 
     // Whole-pool control lives on dispatch so every push does not pay the
     // unsharded macOS critical path. Keep the unsharded full-membership control and the
@@ -332,7 +324,7 @@ describe("GitHub Actions hardening", () => {
     // off this condition.
     const windowsIf = String((ci.jobs?.["platform-windows"] as { if?: string })?.if ?? "");
     expect(windowsIf).toBe(
-      "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && (github.event.inputs.lane == '' || github.event.inputs.lane == 'all') || github.event_name == 'pull_request' && needs.changes.outputs.want_windows == 'true'",
+      "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && (github.event.inputs.lane == '' || github.event.inputs.lane == 'all') || github.event_name == 'pull_request' && (needs.changes.outputs.want_windows == 'true' || (needs.changes.outputs.want_train == 'true' && needs.changes.outputs.windows == 'true')) && needs.changes.outputs.run_platform_windows != 'false'",
     );
     expect(windowsIf).not.toContain("refs/heads/main");
     expect(windowsIf).not.toContain("refs/heads/preview");
@@ -430,37 +422,28 @@ describe("GitHub Actions hardening", () => {
     expect(execution?.if).toBeUndefined();
     expect(execution?.["continue-on-error"]).toBeUndefined();
     expect(ci.jobs?.ci?.needs).toContain("docker-smoke");
-    const typecheck = ci.jobs?.gates?.steps?.find(step => step.name === "Typecheck");
-    expect(hasExactShellCommand(typecheck?.run,
-      "bun x tsc --ignoreConfig --noEmit --strict --target ESNext --module ESNext --moduleResolution bundler --types bun-types --skipLibCheck scripts/ci/docker-smoke.ts",
-    )).toBe(true);
+    const staticRunner = ci.jobs?.static?.steps?.find(step => step.run?.includes("scripts/ci/run-static-checks.ts"));
+    expect(staticRunner).toBeDefined();
+    expect(await readText("scripts/ci/run-static-checks.ts")).toContain("scripts/ci/docker-smoke.ts");
   });
 
   test("cross-platform CI keeps the GUI lint and build gates", async () => {
-    // Review finding (PR #97): the GUI build gate was silently dropped once; assert the
-    // enhanced gate (PR #99) stays wired so broken GUI builds cannot merge unnoticed.
     const workflow = await readText(".github/workflows/ci.yml");
 
-    expect(workflow).toContain("- name: GUI lint");
-    expect(workflow).toContain("bun run lint");
+    expect(workflow).toContain("scripts/ci/run-static-checks.ts");
+    expect(await readText("scripts/ci/run-static-checks.ts")).toContain('"lint:gui"');
     expect(workflow).toContain("- name: GUI build");
     expect(workflow).toContain("bun run build");
 
-    // Presence is no longer enough. After area scoping, a step conditioned on a
-    // filter that never fires is a dropped gate wearing the step's name — the
-    // same outcome #97 hit, reached a different way. Pin the condition to the
-    // filter output, and pin the filter to patterns that can actually match.
     const ci = Bun.YAML.parse(workflow) as {
       jobs?: Record<string, Record<string, unknown> | undefined>;
     };
-    const gateSteps = (ci.jobs?.gates as {
-      steps?: { name?: string; if?: string }[];
-    })?.steps ?? [];
-    for (const stepName of ["GUI lint", "GUI build"]) {
-      const step = gateSteps.find(candidate => candidate.name === stepName);
-      expect(`${stepName}:${step === undefined}`).toBe(`${stepName}:false`);
-      expect(step?.if).toBe("needs.changes.outputs.gui == 'true'");
-    }
+    const staticRunStep = (ci.jobs?.static as { steps?: { run?: string; env?: Record<string, string>; if?: string }[] })?.steps?.find(candidate => candidate.run?.includes("scripts/ci/run-static-checks.ts"));
+    expect(staticRunStep?.env?.GUI_CHANGED).toBe("${{ needs.changes.outputs.gui }}");
+    expect(staticRunStep?.if).toBe("${{ !cancelled() && steps.install.outcome == 'success' }}");
+    const guiBuild = (ci.jobs?.gates as { steps?: { name?: string; if?: string }[] })?.steps?.find(candidate => candidate.name === "GUI build");
+    expect(guiBuild).toBeDefined();
+    expect(guiBuild?.if).toBeUndefined();
 
     const filterStep = (ci.jobs?.changes as {
       steps?: { with?: Record<string, string> }[];
@@ -472,11 +455,10 @@ describe("GitHub Actions hardening", () => {
     // correct, stay green, and save nothing.
     expect(filterStep?.with?.base).toBe("${{ github.ref }}");
 
-    // paths-filter cannot read a PR's file list without this, and a filter that
-    // errors produces empty outputs — which every `== 'true'` condition reads as
-    // "skip". The scoped jobs would silently stop running.
+    // paths-filter, label reading, and PR slice-reuse planning need read-only
+    // contents, actions, and pull-requests permissions; no write scope is granted.
     expect((ci.jobs?.changes as { permissions?: Record<string, string> })?.permissions)
-      .toEqual({ contents: "read", "pull-requests": "read" });
+      .toEqual({ contents: "read", actions: "read", "pull-requests": "read" });
 
     // Whole-list comparison, not samples. Every entry is an input to the
     // published tarball; dropping one silently stops packaging verification for
@@ -928,7 +910,7 @@ describe("GitHub Actions hardening", () => {
     // one. `enforce-target` is not privileged here; it is just the one whose
     // script body the behavioural tests read.
     const allSteps = jobs.flatMap(([, job]) => job?.steps ?? []);
-    const scriptStep = steps!.find(step => typeof step.with?.script === "string");
+    const scriptStep = steps!.find(step => step.name === "Enforce PR target and description");
     expect(scriptStep).toBeDefined();
     const script = stripComments(String(scriptStep!.with!.script));
     return { workflow, triggers: caller.on, jobs, steps: steps!, allSteps, script };
@@ -960,6 +942,7 @@ describe("GitHub Actions hardening", () => {
       // The carry-attribution assessor reads the branch's commit messages: a
       // Co-authored-by trailer can live in a commit rather than the body.
       "pulls.listCommits",
+      "issues.listEvents",
       ...tail,
     ];
   }
@@ -976,6 +959,7 @@ describe("GitHub Actions hardening", () => {
       "pulls.listFiles",
       "pulls.get",
       "pulls.listCommits",
+      "issues.listEvents",
       ...tail,
     ];
   }
@@ -997,6 +981,8 @@ describe("GitHub Actions hardening", () => {
       "pulls.get",
       "pulls.listCommits",
       "pulls.listCommits",
+      "issues.listEvents",
+      "issues.listEvents",
       ...tail,
     ];
   }
@@ -1109,22 +1095,14 @@ describe("GitHub Actions hardening", () => {
     // mutations with GITHUB_TOKEN (#626: "Resource not accessible by integration"
     // when contents was unset). Asserting the whole object pins both presence
     // and the absence of anything broader (write-all, contents alone, …).
-    expect(workflow.permissions).toEqual({
-      contents: "write",
-      "pull-requests": "write",
-    });
+    // `issues: write` creates a missing label for the label and hygiene steps.
+    expect(workflow.permissions).toEqual({ contents: "write", issues: "write", "pull-requests": "write" });
 
     expect(workflow.concurrency).toBeUndefined();
 
     const resolver = workflow.jobs?.["resolve-pr"] as WorkflowJob | undefined;
     expect(resolver).toBeDefined();
-    expect(Object.keys(resolver ?? {}).sort()).toEqual([
-      "if",
-      "outputs",
-      "permissions",
-      "runs-on",
-      "steps",
-    ]);
+    expect(Object.keys(resolver ?? {}).sort()).toEqual(["if", "outputs", "permissions", "runs-on", "steps", "timeout-minutes"]);
     expect(resolver?.["runs-on"]).toBe("ubuntu-latest");
     expect(resolver?.permissions).toEqual({
       contents: "read",
@@ -1135,27 +1113,17 @@ describe("GitHub Actions hardening", () => {
     expect(String(resolver?.["if"] ?? "")).toContain("github.event.sender.login == 'coderabbitai[bot]'");
     expect(String(resolver?.["if"] ?? "")).toContain("github.event.sender.id == 136622811");
     // Every label that can clear or reinstate a hygiene failure must wake the
-    // gate (#7651). Derive the list from HYGIENE_GATE_LABELS instead of
-    // restating it, so a label added there without a wake condition fails here.
+    // gate (#7651). The checked-in condition is evaluated for each of them.
     const { HYGIENE_GATE_LABELS } = createRequire(import.meta.url)(
       join(repoRoot(), ".github", "scripts", "pr-hygiene.cjs"),
     ) as { HYGIENE_GATE_LABELS: string[] };
-    const wakeLabels = [
-      ...String(resolver?.["if"] ?? "").matchAll(/github\.event\.label\.name == '([^']+)'/g),
-    ].map(match => match[1]);
-    expect(new Set(wakeLabels).size).toBe(wakeLabels.length);
-    expect([...wakeLabels].sort()).toEqual([...HYGIENE_GATE_LABELS, "gui-screenshot-waived"].sort());
-
-    // The shared comment lock sits on the hygiene job (#7654): it exists only when
-    // pr-gates.yml runs hygiene, so a skipped event never enters the group.
-    const hygieneWorkflow = Bun.YAML.parse(
-      await readText(".github/workflows/pr-hygiene.yml"),
-    ) as { concurrency?: unknown; jobs?: { hygiene?: { concurrency?: { group?: string; "cancel-in-progress"?: boolean } } } };
-    expect(hygieneWorkflow.concurrency).toBeUndefined();
-    expect(hygieneWorkflow.jobs?.hygiene?.concurrency?.group).toBe(
-      "pr-gate-comment-${{ github.event.pull_request.number }}",
-    );
-    expect(hygieneWorkflow.jobs?.hygiene?.concurrency?.["cancel-in-progress"]).toBe(false);
+    const wakes = (event_name: string, action?: string, label?: string, number = "") => Boolean(new Function("cancelled", "github", "needs",
+      `return (${String(workflow.jobs?.["enforce-target"]?.["if"]).replace("needs.resolve-pr.outputs.pull-number", "needs")});`)(() => false, { event_name, event: { action, label: { name: label } } },
+      number));
+    for (const label of [...HYGIENE_GATE_LABELS, "gui-screenshot-waived", "bug"]) for (const action of ["labeled", "unlabeled"]) {
+      expect(`${action} ${label}:${wakes("pull_request_target", action, label)}`).toBe(`${action} ${label}:true`);
+    }
+    expect([wakes("pull_request_target", "closed"), wakes("status"), wakes("status", undefined, undefined, "42")]).toEqual([false, false, true]);
 
     expect(jobs.map(([name]) => name)).toEqual(["resolve-pr", "enforce-target"]);
 
@@ -1168,24 +1136,26 @@ describe("GitHub Actions hardening", () => {
       "permissions",
       "runs-on",
       "steps",
+      "timeout-minutes",
     ]);
     expect(job?.["runs-on"]).toBe("ubuntu-latest");
     expect(job?.permissions).toEqual({
       contents: "write",
+      issues: "write",
       "pull-requests": "write",
     });
     expect(job?.needs).toBe("resolve-pr");
-    expect(job?.["if"]).toBe("needs.resolve-pr.outputs.pull-number != ''");
     expect(job?.concurrency).toEqual({
-      group: "pr-gate-comment-${{ needs.resolve-pr.outputs.pull-number }}",
+      group: "pr-gate-comment-${{ github.event.pull_request.number || needs.resolve-pr.outputs.pull-number }}",
       "cancel-in-progress": false,
     });
 
     // Checkout trusted scripts, then run the gate. Anything more is an extra
     // privileged action nobody reviewed.
-    expect(steps).toHaveLength(2);
-    const [checkout, scriptStep] = steps as [WorkflowStep, WorkflowStep];
-    expect(Object.keys(checkout).sort()).toEqual(["name", "uses", "with"]);
+    expect(steps.map(step => step.name)).toEqual(["Checkout trusted PR-quality scripts", "Apply type label from PR title",
+      "Enforce deterministic PR hygiene", "Enforce PR target and description"]);
+    const [checkout, , , scriptStep] = steps as [WorkflowStep, WorkflowStep, WorkflowStep, WorkflowStep];
+    expect(Object.keys(checkout).sort()).toEqual(["id", "name", "uses", "with"]);
     expect(checkout.uses).toBe(
       "actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0",
     );
@@ -1206,12 +1176,12 @@ describe("GitHub Actions hardening", () => {
       "persist-credentials": false,
       // MAINTAINERS.md rides along so the completion ping reads the canonical
       // maintainer list from the same trusted base revision as the scripts.
-      "sparse-checkout": ".github/scripts\nMAINTAINERS.md\n",
+      "sparse-checkout": ".github/scripts\nMAINTAINERS.md\nscripts/ci\n",
     });
 
-    expect(Object.keys(scriptStep).sort()).toEqual(["env", "name", "uses", "with"]);
+    expect(Object.keys(scriptStep).sort()).toEqual(["env", "if", "name", "uses", "with"]);
     expect(scriptStep.env).toEqual({
-      RESOLVED_PULL_NUMBER: "${{ needs.resolve-pr.outputs.pull-number }}",
+      RESOLVED_PULL_NUMBER: "${{ github.event.pull_request.number || needs.resolve-pr.outputs.pull-number }}",
     });
 
     // `github-script` is the action, pinned to a 40-hex commit SHA: this
@@ -1249,9 +1219,10 @@ describe("GitHub Actions hardening", () => {
     // `edited` is what catches a retarget; `ready_for_review` is what re-applies
     // the draft when someone undoes it by hand. Dropping either silently makes
     // the gate one-shot.
+    // `closed` runs no gate. It only stops the pull request's CI.
     const types = workflow.on?.pull_request_target?.types ?? [];
     expect([...types].sort()).toEqual([
-      "edited",
+      "closed", "edited",
       "labeled",
       "opened",
       "ready_for_review",
@@ -1395,6 +1366,7 @@ describe("GitHub Actions hardening", () => {
           name !== "github.rest.repos.compareCommitsWithBasehead" &&
           name !== "github.rest.repos.listPullRequestsAssociatedWithCommit" &&
           name !== "github.rest.issues.listEvents" &&
+          name !== "github.rest.actions.listWorkflowRuns" &&
           // Hygiene reassessment reads the changed-file list; not a write.
           name !== "github.rest.pulls.listFiles" &&
           // Carry attribution reads the branch's commit messages; not a write.
@@ -1723,6 +1695,98 @@ describe("GitHub Actions hardening", () => {
       expect(gateBody).not.toContain("## ✅ READY");
     });
 
+
+    test("a CI run created before the target branch changed fails the gate", async () => {
+      const stale = await run({
+        pr: { base: { ref: "dev" } },
+        issueEvents: [{ event: "base_ref_changed", created_at: "2026-12-26T12:00:00Z" }],
+        workflowRuns: [{
+          id: 9,
+          head_branch: "feature",
+          display_title: "ocx-ci-v1 lane=all sha=abc pr=42",
+          created_at: "2026-12-26T11:00:00Z",
+        }],
+      });
+      expect(stale.warnings.some(warning => String(warning).includes("CI predates the target branch"))).toBe(true);
+
+      const current = await run({
+        pr: { base: { ref: "dev" } },
+        issueEvents: [{ event: "base_ref_changed", created_at: "2026-12-26T12:00:00Z" }],
+        workflowRuns: [{
+          id: 10,
+          head_branch: "feature",
+          display_title: "ocx-ci-v1 lane=all sha=abc pr=42",
+          created_at: "2026-12-26T12:05:00Z",
+        }],
+      });
+      expect(current.warnings.some(warning => String(warning).includes("CI predates the target branch"))).toBe(false);
+    });
+
+    test("CI freshness API errors fail closed and block readiness promotion", async () => {
+      for (const scenario of [
+        { failOn: ["issues.listEvents"], issueEvents: [] },
+        {
+          failOn: ["actions.listWorkflowRuns"],
+          issueEvents: [{ event: "base_ref_changed", created_at: "2026-12-26T12:00:00Z" }],
+        },
+      ]) {
+        const result = await run({
+          pr: { base: { ref: "dev" }, draft: true, body: readinessChecklistBody(4) },
+          issueEvents: scenario.issueEvents,
+          failOn: scenario.failOn,
+        });
+        expect(
+          result.warnings.some(w => w.startsWith("setFailed:") && w.includes("could not verify CI against the target branch")),
+        ).toBe(true);
+        const graphqlCalls = callsTo(result, "graphql") as Array<{ query: string }>;
+        expect(graphqlCalls.some(call => call.query.includes("markPullRequestReadyForReview"))).toBe(false);
+        const gateBody = lastReadinessCommentBody(result);
+        expect(gateBody).toContain("## ⏳ DRAFT");
+        expect(gateBody).not.toContain("## ✅ READY");
+      }
+    });
+
+    test("unnumbered CI runs require repo identity and unique open PR before counting as fresh", async () => {
+      const retarget = [{ event: "base_ref_changed", created_at: "2026-12-26T12:00:00Z" }];
+      const staleNumbered = {
+        id: 9,
+        head_branch: "feature",
+        display_title: "ocx-ci-v1 lane=all sha=abc pr=42",
+        created_at: "2026-12-26T11:00:00Z",
+      };
+      const ambiguous = await run({
+        pr: { base: { ref: "dev" } },
+        issueEvents: retarget,
+        openPulls: [{ number: 42 }, { number: 43 }],
+        workflowRuns: [
+          staleNumbered,
+          { id: 11, head_branch: "feature", head_repository: { id: 1001 }, display_title: "CI", created_at: "2026-12-26T12:05:00Z" },
+        ],
+      });
+      expect(ambiguous.warnings.some(w => w.includes("CI predates the target branch"))).toBe(true);
+
+      const foreignRepo = await run({
+        pr: { base: { ref: "dev" } },
+        issueEvents: retarget,
+        openPulls: [{ number: 42 }],
+        workflowRuns: [
+          staleNumbered,
+          { id: 12, head_branch: "feature", head_repository: { id: 9999 }, display_title: "CI", created_at: "2026-12-26T12:05:00Z" },
+        ],
+      });
+      expect(foreignRepo.warnings.some(w => w.includes("CI predates the target branch"))).toBe(true);
+
+      const uniqueUnnumbered = await run({
+        pr: { base: { ref: "dev" } },
+        issueEvents: retarget,
+        openPulls: [{ number: 42 }],
+        workflowRuns: [
+          staleNumbered,
+          { id: 13, head_branch: "feature", head_repository: { id: 1001 }, display_title: "CI", created_at: "2026-12-26T12:05:00Z" },
+        ],
+      });
+      expect(uniqueUnnumbered.warnings.some(w => w.includes("CI predates the target branch"))).toBe(false);
+    });
     test("maintainer-sponsored clears the restricted-surface Ready block", async () => {
       const result = await run({
         pr: {
@@ -2887,6 +2951,7 @@ describe("GitHub Actions hardening", () => {
 
       expect(result.warnings.some((w) => w.startsWith("setFailed:") && w.includes("screenshot"))).toBe(true);
       expect(lastEnforcerCommentBody(result)).toContain("UI screenshot required");
+      expect(lastEnforcerCommentBody(result)).toContain("incomplete_file_list");
     });
 
     test("gui in the body without a screenshot fails when gui/ changed", async () => {
@@ -5181,7 +5246,7 @@ describe("GitHub Actions hardening", () => {
     // remains.
     expect(triggers?.push).toBeUndefined();
 
-    expect(workflow).toContain("actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8");
+    expect(workflow).toContain("actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0");
     expect(workflow).toContain("millionco/react-doctor@01820bb4fd4d0a4aebcd8df2b2a143a098649cb2");
     expect(workflow).not.toMatch(
       /^\s*-\s+uses:\s+\S+@(?![0-9a-f]{40}(?=[ \t]*(?:#.*)?$))\S+/m,
@@ -5209,15 +5274,15 @@ describe("GitHub Actions hardening", () => {
     const guiPkg = await readText("gui/package.json");
     const rootPkg = await readText("package.json");
     const doctorConfig = await readText("gui/doctor.config.json");
-
-    expect(guiPkg).toContain("react-doctor@0.9.11");
+    const { doctor, "doctor:full": full } = JSON.parse(guiPkg).scripts;
+    expect(doctor).toBe("npx --yes react-doctor@0.9.11 --verbose --scope changed --base origin/dev --no-telemetry");
+    expect(full).toBe("npx --yes react-doctor@0.9.11 --verbose --scope full --no-telemetry");
     expect(guiPkg).not.toContain("react-doctor@latest");
     expect(rootPkg).not.toContain("react-doctor@latest");
     expect(doctorConfig).toContain('"blocking": "warning"');
     expect(rootPkg).toContain('"doctor:gui:if-changed": "bun scripts/doctor-gui-if-changed.ts"');
     expect(rootPkg).toContain('"lint:gui": "cd gui && bun run lint"');
     expect(rootPkg).toContain('"lint:gui:if-changed": "bun scripts/lint-gui-if-changed.ts"');
-    // Gating steps include the gui typecheck, lint, and React Doctor only on gui/ pushes.
     expect(rootPkg).toContain("bun run typecheck && bun run typecheck:gui:if-changed && bun run lint:gui:if-changed && bun run test");
     expect(rootPkg).toContain("bun run privacy:scan && bun run doctor:gui:if-changed");
   });
@@ -5411,6 +5476,7 @@ test.skipIf(process.platform === "win32")("release shell recovers only unverifie
     for (const path of [output, summary, calls]) writeFileSync(path, "");
     const prelude = String.raw`
       node() { echo "@fixture/renamed"; }
+      git() { :; }; bun() { :; } # The promotion check has its own tests (release-promotion-check.test.ts).
       npm() {
         echo "$*" >> "$CALLS"
         case "$1" in

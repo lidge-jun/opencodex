@@ -1,24 +1,10 @@
-/**
- * Sidebar footer row: the GitHub link plus circular satellite buttons.
- *
- * Star: reflects the real state from `gh` rather than always inviting a click.
- * Already starred renders a filled, non-interactive marker; an unauthenticated
- * `gh` falls back to opening the repository page, because a POST could not
- * succeed there. A `gh` failure mid-click does the same fallback instead of
- * leaving a dead button.
- *
- * Update: always present, so "am I current?" is answerable at any time. It reads the
- * cached badge endpoint (no npm spawn per poll) purely to decide emphasis — an
- * available update renders the accent state plus a dot, otherwise it is a plain orb.
- * Either way a click opens the desktop update page in the app shell, or runs a fresh
- * package check in a browser dashboard where the existing dialog owns installation.
- */
+// Sidebar footer row: the GitHub link plus circular satellite buttons.
 import { useState, type ReactNode } from "react";
 import { useKeyedClientResource } from "../client-resource";
 import { IconDownload, IconGithub, IconStar, IconTerminal } from "../icons";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { isDesktopShell } from "../lib/desktop-shell";
-import { useSidebarUpdateBadge } from "./use-sidebar-update-badge";
+import type { SidebarUpdateBadge } from "./use-sidebar-update-badge";
 
 type StarState = "starred" | "not-starred" | "unauthenticated";
 
@@ -38,11 +24,14 @@ async function readJson<T>(url: string, signal: AbortSignal): Promise<T | null> 
 
 export function SidebarGithubRow({
   apiBase,
+  updateBadge,
   onOpenUpdate,
   onOpenTerminalCommand,
   version,
 }: {
   apiBase: string;
+  /** Shared sidebar update-badge state owned by the app shell. */
+  updateBadge: SidebarUpdateBadge;
   /** Opens desktop updates in the app shell, or the package update surface in a browser. */
   onOpenUpdate: () => void;
   /** Opens the local terminal-command settings in the desktop app shell. */
@@ -52,12 +41,6 @@ export function SidebarGithubRow({
 }) {
   const t = useT();
   const [starring, setStarring] = useState(false);
-  /*
-   * Optimistic result of this session's own click, tagged with the polled state it was
-   * taken against. Once the poll reports something different from that baseline the
-   * server has caught up (or the repo was unstarred elsewhere), so the override is
-   * ignored — derived during render rather than cleared in an effect.
-   */
   const [starOverride, setStarOverride] = useState<{ state: StarState; basedOn: StarState | null } | null>(null);
 
   const starPoll = useKeyedClientResource(
@@ -66,7 +49,7 @@ export function SidebarGithubRow({
     (signal) => readJson<StarStatus>(`${apiBase}/api/github/star`, signal),
     { pollMs: STAR_POLL_MS },
   );
-  const { updateAvailable, latestVersion } = useSidebarUpdateBadge(apiBase);
+  const { updateAvailable, latestVersion } = updateBadge;
 
   const polledState = starPoll.data?.state ?? null;
   const overrideStillApplies = starOverride !== null && starOverride.basedOn === polledState;
@@ -91,12 +74,6 @@ export function SidebarGithubRow({
         setStarOverride({ state: "starred", basedOn: polledState });
         return;
       }
-      // Also covers the 403 the proxy returns when it is running under an agent
-      // session and this click carried no dashboard session (`agent_consent_required`):
-      // the repo page is exactly where the user can star it themselves.
-      //
-      // gh refused (logged out, revoked scope, network). The server reports a fixed code
-      // rather than gh's output, so there is nothing to show — hand over the page instead.
       if (data?.state) setStarOverride({ state: data.state, basedOn: polledState });
       openRepo();
     } catch {

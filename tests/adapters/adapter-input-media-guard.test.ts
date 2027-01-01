@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { ProviderAdapter } from "../../src/adapters/base";
 import { withInputMediaGuard } from "../../src/adapters/input-media-guard";
 import { createRegisteredAdapter } from "../../src/adapters/registry";
+import { registerAntigravityDiscoveredWireModels } from "../../src/providers/antigravity-models";
 import { parseRequest } from "../../src/responses/parser";
 import { untranslatedResponsesInputMedia } from "../../src/responses/input-media";
 import type { AdapterEvent, OcxParsedRequest, OcxProviderConfig } from "../../src/types";
@@ -100,44 +101,53 @@ describe("typed input media inspection", () => {
   });
 
   test("supported inline audio is admitted only in Chat user or tool-result content", () => {
-    expect(untranslatedResponsesInputMedia(request([AUDIO])._rawBody, { allowAudio: true })).toBeUndefined();
+    expect(untranslatedResponsesInputMedia(request([AUDIO])._rawBody, { allowUserAudio: true, allowToolOutputAudio: true })).toBeUndefined();
     for (const type of ["function_call_output", "custom_tool_call_output"]) {
       expect(untranslatedResponsesInputMedia(
         { input: [{ type, call_id: "call1", output: [AUDIO] }] },
-        { allowAudio: true },
+        { allowUserAudio: true, allowToolOutputAudio: true },
       )).toBeUndefined();
     }
 
-    // A top-level Responses audio item has no translated Chat converter.
-    expect(untranslatedResponsesInputMedia({ input: [AUDIO] }, { allowAudio: true })).toBe("audio");
+    expect(untranslatedResponsesInputMedia({ input: [AUDIO] }, { allowUserAudio: true, allowToolOutputAudio: true })).toBe("audio");
     expect(untranslatedResponsesInputMedia(
       { input: [{ role: "user", content: [{ type: "input_audio", audio_url: "https://example.test/a.wav" }] }] },
-      { allowAudio: true },
+      { allowUserAudio: true, allowToolOutputAudio: true },
     )).toBe("audio");
     expect(untranslatedResponsesInputMedia(
       { input: [{ role: "user", content: [{ type: "input_audio", audio_url: "data:audio/opus;base64,AAAA" }] }] },
-      { allowAudio: true },
+      { allowUserAudio: true, allowToolOutputAudio: true },
     )).toBe("audio");
 
     // The Chat-shaped `audio` spelling has no parser path, and developer audio cannot keep
     // its role on the Chat wire. Both must stay refused rather than pass and disappear.
     expect(untranslatedResponsesInputMedia(
       { input: [{ role: "user", content: [{ type: "audio", audio_url: "data:audio/wav;base64,YWJj" }] }] },
-      { allowAudio: true },
+      { allowUserAudio: true, allowToolOutputAudio: true },
     )).toBe("audio");
     expect(untranslatedResponsesInputMedia(
       { input: [{ type: "function_call_output", call_id: "call1", output: [{ type: "audio", audio_url: "data:audio/wav;base64,YWJj" }] }] },
-      { allowAudio: true },
+      { allowUserAudio: true, allowToolOutputAudio: true },
     )).toBe("audio");
     expect(untranslatedResponsesInputMedia(
       { input: [{ type: "message", role: "developer", content: [AUDIO] }] },
-      { allowAudio: true },
+      { allowUserAudio: true, allowToolOutputAudio: true },
     )).toBe("audio");
-    // Developer documents keep their existing lossless carrier.
     expect(untranslatedResponsesInputMedia(
       { input: [{ type: "message", role: "developer", content: [INLINE_FILE] }] },
-      { allowAudio: true },
+      { allowUserAudio: true, allowToolOutputAudio: true },
     )).toBeUndefined();
+  });
+});
+
+describe("audio admission by position", () => {
+  test("user audio and tool-output audio are allowed separately", () => {
+    const user = request([AUDIO])._rawBody;
+    const tool = { input: [{ type: "function_call_output", call_id: "call1", output: [AUDIO] }] };
+    expect(untranslatedResponsesInputMedia(user, { allowUserAudio: true })).toBeUndefined();
+    expect(untranslatedResponsesInputMedia(tool, { allowUserAudio: true })).toBe("audio");
+    expect(untranslatedResponsesInputMedia(tool, { allowToolOutputAudio: true })).toBeUndefined();
+    expect(untranslatedResponsesInputMedia(user, { allowToolOutputAudio: true })).toBe("audio");
   });
 });
 
@@ -235,7 +245,7 @@ describe("final translated-adapter boundary", () => {
 
 describe("runtime registry and native passthrough exceptions", () => {
   test("registry construction carries supported audio on Chat and refuses it elsewhere", async () => {
-    for (const adapter of ["anthropic", "google", "kiro", "cursor", "devin", "codebuddy", "qoder"]) {
+    for (const adapter of ["anthropic", "kiro", "cursor", "devin", "codebuddy", "qoder"]) {
       const provider: OcxProviderConfig = {
         adapter, baseUrl: "https://example.invalid/v1", authMode: "key", apiKey: "test-placeholder",
       };
@@ -249,6 +259,20 @@ describe("runtime registry and native passthrough exceptions", () => {
     const built = await chat.buildRequest(request([AUDIO]));
     expect(built.body).toContain("input_audio");
     expect(built.body).toContain("YWJj");
+
+    const google = (extra: Partial<OcxProviderConfig> = {}) => withTestTranslatorBudget(createRegisteredAdapter({
+      adapter: "google", baseUrl: "https://example.invalid", authMode: "key", apiKey: "test-placeholder", ...extra,
+    }));
+    const gemini = JSON.parse(String((await google().buildRequest(request([AUDIO]))).body));
+    expect(gemini.contents[0].parts).toEqual([{ inline_data: { mime_type: "audio/wav", data: "YWJj" } }]);
+    // An Anthropic message has no audio block, so Claude on Antigravity keeps refusing.
+    const baseUrl = "https://antigravity-audio.example.invalid";
+    registerAntigravityDiscoveredWireModels(baseUrl, [{ id: "opus-review", wireModelId: "claude-opus-review" }]);
+    const antigravity = google({ googleMode: "cloud-code-assist", project: "test-project", baseUrl });
+    for (const modelId of ["claude-opus-5-5", "opus-review"]) {
+      const claude = { ...request([AUDIO]), modelId };
+      await expect(Promise.resolve().then(() => antigravity.buildRequest(claude))).rejects.toThrow("OpenCodex cannot translate audio");
+    }
   });
 
   test("Responses and both Azure aliases preserve raw media after a rejected translated attempt", async () => {

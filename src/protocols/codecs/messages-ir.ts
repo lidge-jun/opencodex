@@ -45,7 +45,7 @@ import { hasRoutedIdentity, nameRoutedIdentity } from "../../adapters/identity";
 import type { TranslatorBudget } from "../../lib/translator-budget";
 import { inlineDocumentFromDataUrl, inlineDocumentMarker } from "../../responses/inline-document";
 import { functionCallArgumentsFromText } from "../../responses/parser";
-import { decodeReasoningEnvelope, encodeReasoningEnvelope, OCX_REASONING_PREFIX } from "../../responses/reasoning-envelope";
+import { decodeReasoningEnvelope, encodeReasoningEnvelope, isFutureReasoningEnvelope, OCX_REASONING_PREFIX } from "../../responses/reasoning-envelope";
 import { normalizeVisualizationContext } from "../../responses/visualization-directives";
 import type { PolicyRequestEvidence } from "../../routing/evaluator";
 import { createToolChoiceResolver, namespacedToolName } from "../../types";
@@ -413,7 +413,8 @@ export function messagesConversationToIr(
           }
           const encrypted = signature.length === 0
             ? undefined
-            : signature.startsWith(OCX_REASONING_PREFIX) ? signature : encodeReasoningEnvelope({ sig: signature }, budget);
+            : signature.startsWith(OCX_REASONING_PREFIX) || isFutureReasoningEnvelope(signature)
+              ? signature : encodeReasoningEnvelope({ sig: signature }, budget);
           if (encrypted) budget.chargeRetained(2 * encrypted.length, { kind: "reasoning" });
           if (thinking.length === 0 && !encrypted) break;
           pushReasoning(reasoningItemId(), thinking, encrypted);

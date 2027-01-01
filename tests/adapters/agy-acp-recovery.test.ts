@@ -9,6 +9,9 @@ import {
   RetiredSessions,
 } from "../../src/adapters/agy-acp/recovery";
 import { errorCode, fixtureResumeOwner, methods, parsed, run, script, terminal } from "../fixtures/agy-acp/harness";
+import { useAgyDefaultHome } from "../helpers/agy-default-home";
+
+useAgyDefaultHome();
 
 afterEach(() => clearKeptSessionsForTests());
 
@@ -80,7 +83,6 @@ describe("Antigravity ACP recovery classifier (GOAT2 parity)", () => {
       retireSession: true,
     });
 
-    // Echoed JSON key with empty value must NOT trigger corrupted thinking signature.
     expect(classifyAgyPromptError({
       code: -32602,
       message: "invalid parameter",

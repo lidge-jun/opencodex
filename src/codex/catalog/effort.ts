@@ -1,46 +1,21 @@
 import { hasOrdinaryNativeOpenAiRow } from "./control-plane";
 import { isCodexControlPlaneModel } from "../control-plane-models";
-import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
-import { delimiter, dirname, join, resolve } from "node:path";
-import { atomicWriteFile, expandUserPath, getConfigDir, websocketsEnabled } from "../../config";
-import { CODEX_CONFIG_PATH, CODEX_MODELS_CACHE_PATH, DEFAULT_CATALOG_PATH, readRootTomlString, resolveCodexConfigPath } from "../paths";
-import { clearModelCache, DEFAULT_MODEL_CACHE_TTL_MS, getFreshCached, getStaleCached, isModelsFetchCoolingDown, markModelsFetchFailure, setCached } from "../model-cache";
-import { buildModelsRequest, resolveModelsAuthToken } from "../../oauth";
-import type { OcxConfig, OcxProviderConfig } from "../../types";
+import type { OcxProviderConfig } from "../../types";
 import { exportDefaultReasoningEffort, exportReasoningEfforts } from "../../clients/config-export/reasoning-metadata";
-import { modelInList } from "../../types";
-import { canonicalizeListedReasoningLevels, CODEX_REASONING_LEVELS, codexEffortRank, configuredReasoningEfforts, isNewReasoningLevel, keepReasoningLevels, modelRecordValue, type CodexReasoningLevel } from "../../reasoning-effort";
-import { getModelMetadata, getModelMetadataCaseInsensitive, listModelMetadata, resolveMetadataProvider } from "../../generated/model-metadata";
-import { enrichProviderFromRegistry, shouldCaseFoldMetadataModelId } from "../../providers/derive";
-import { getProviderRegistryEntry } from "../../providers/registry";
-import { applyProviderContextCap, providerContextCap, resolveUnknownRoutedContextWindow } from "../../providers/context-cap";
+import { canonicalizeListedReasoningLevels, CODEX_REASONING_LEVELS, codexEffortRank, isNewReasoningLevel, keepReasoningLevels, type CodexReasoningLevel } from "../../reasoning-effort";
+import { applyProviderContextCap, resolveUnknownRoutedContextWindow } from "../../providers/context-cap";
 import { clampAutoCompactTokenLimit } from "../../providers/auto-compact-budget";
-import { routedSlug, slugEquals, slugsEquivalent } from "../../providers/slug-codec";
-import { CODEX_GPT5_IDENTITY_LINE } from "../../adapters/identity";
-import { filterCursorConfiguredModelsByLiveDiscovery } from "../../adapters/cursor/discovery";
-import { fetchCursorUsableModels } from "../../adapters/cursor/live-models";
-import { isCanonicalOpenAiForwardProvider, OPENAI_API_PROVIDER_ID, OPENAI_CODEX_PROVIDER_ID } from "../../providers/openai-tiers";
-import {
-  COMBO_NAMESPACE,
-  comboModelId,
-  getCombo,
-  listComboIds,
-  targetKey,
-} from "../../combos";
-import type { NormalizedComboConfig } from "../../combos/types";
-import { providerDestinationResolvedError } from "../../lib/destination-policy";
+import { slugsEquivalent } from "../../providers/slug-codec";
+import { isCanonicalOpenAiForwardProvider, OPENAI_CODEX_PROVIDER_ID } from "../../providers/openai-tiers";
+import { COMBO_NAMESPACE } from "../../combos";
 import { redactSecretString, redactUserPath } from "../../lib/redact";
-import upstreamModelsSnapshot from "../data/upstream-models.json";
-
-
+import { localCatalogEfforts } from "./desktop-efforts";
 import { generatedModelMetadata, readCatalog, readCodexCatalogPath } from "./parsing";
 import type { CatalogModel, RawEntry } from "./parsing";
 import { UPSTREAM_NATIVE_ENTRIES } from "./metadata";
 import { nativeModelSupportsPersistent, repairPersistentLevel } from "./persistent-reasoning";
 import { applyConfiguredUltraFast, clearComboServiceTiers } from "./configured-tiers";
-import { nativeOpenAiCapabilitySourceSlug, SELF_DESCRIBED_NATIVE_OPENAI_MODELS, NATIVE_GPT63_ASTRA_MODEL, NATIVE_RESERVE_MODEL } from "./native-models";
+import { nativeOpenAiCapabilitySourceSlug, SELF_DESCRIBED_NATIVE_OPENAI_MODELS, NATIVE_RESERVE_MODEL } from "./native-models";
 import { isReserveCatalogProjection } from "./reserve";
 import { loadBundledCatalogObservation } from "./bundled";
 import type { BundledCatalogDeps, ReadonlyRawCatalog } from "./bundled";
@@ -116,7 +91,6 @@ export interface CatalogModelLadder {
   readonly defaultEffort?: string;
 }
 
-/** Each slug's reasoning ladder and default as the written Codex catalog offers them. */
 export function catalogModelLadders(slugs: readonly string[]): Map<string, CatalogModelLadder> {
   const out = new Map<string, CatalogModelLadder>();
   if (slugs.length === 0) return out;
@@ -318,14 +292,8 @@ export function applyReasoningLevels(
   suppressSyntheticMax = false,
 ): void {
   let efforts = keepReasoningLevels(effortsOverride) ?? ROUTED_REASONING_LEVELS.map(l => l.effort);
-  // Mock top tiers (user decision 260709): reasoning-capable routed models advertise `max`
-  // even when the provider ladder stops lower, unless the model opts out of that synthesis.
-  // Subagent spawns pass `max` DIRECTLY
-  // (no ultra->max client conversion) and codex-rs validates it by catalog membership,
-  // so a missing max rung hard-fails spawn_agent effort overrides. The wire stays honest:
-  // routed adapters clamp via clampToSupportedCodexEffort and natives via
-  // nativeEffortClamp (max -> the model's real top rung). A `none`-only ladder is NOT
-  // reasoning-capable, so it must not grow synthetic top rungs.
+  // Mock top tiers (user decision 260709): reasoning-capable routed models advertise `max` even when
+  // the provider ladder stops lower, unless the model opts out of that synthesis.
   if (!preserveExact && efforts.length > 0 && efforts.some(effort => effort !== "none" && effort !== "minimal")) {
     const additions: string[] = [];
     if (!suppressSyntheticMax && !efforts.includes("max")) additions.push("max");
@@ -356,26 +324,7 @@ export function applyReasoningLevels(
         : efforts.find(effort => effort !== "none" && effort !== "minimal") ?? efforts[0];
 }
 
-/**
- * Native slugs entitled to the full GPT-5.6-era ladder (low..ultra, with max restored).
- *
- * The name is historical: membership is about the LADDER, not the model generation. `gpt-6-astra`
- * qualifies because upstream ships it with the same six rungs
- * (`supported_reasoning_levels` low/medium/high/xhigh/max/ultra, #42607). It used to qualify only
- * as a side effect of borrowing Sol's capability source; once it became self-described that
- * accident disappeared, and the sync path's else-branch
- * (`applyReasoningLevels(entry, ["low","medium","high","xhigh"])`) would have truncated the
- * shipped ladder, silently dropping `max` and `ultra`.
- *
- * Membership means "new-ladder native: keep the pinned ladder, never synthesize old-ladder top
- * rungs" — NOT "advertise ultra". Returning false for a self-described row would be worse, not
- * safer: every false branch (`finishUpstreamNativeEntry`, the persisted-row path in
- * build-entries) calls `ensureUltraReasoningLevel`, which would hand `ultra` to `gpt-6-luna`.
- * Whether `ultra` is added is decided separately by `nativeLadderIncludesUltra`.
- *
- * A capability alias of a self-described row qualifies through its source (`gpt-6-astra-minor`
- * borrows `gpt-6-astra`), the same way Daybreak Blue qualifies through `gpt-5.6-sol`.
- */
+/** Native slugs entitled to the full GPT-5.6-era ladder (low..ultra, with max restored). */
 export function isGpt56NativeSlug(slug: string): boolean {
   if (slug.includes("/")) return false;
   const sourceSlug = nativeOpenAiCapabilitySourceSlug(slug);
@@ -383,15 +332,7 @@ export function isGpt56NativeSlug(slug: string): boolean {
   return sourceSlug.startsWith("gpt-5.6-");
 }
 
-/**
- * Whether a new-ladder native may advertise `ultra`.
- *
- * GPT-5.6 keeps its historical behaviour (always advertised; the wire clamp maps it down). A
- * self-described GPT-6 row answers from its OWN pinned ladder, or its source's for an alias:
- * the 2026-09-23 roster probe (`/backend-api/codex/models?client_version=0.155.0`) ships
- * `gpt-6-sol` with low..ultra but `gpt-6-luna` with low..max, and advertising a rung upstream
- * never listed would let a subagent spawn request an effort the model does not have.
- */
+/** GPT-5.6 keeps its historical behaviour (always advertised; the wire clamp maps it down). */
 export function nativeLadderIncludesUltra(slug: string): boolean {
   const sourceSlug = nativeOpenAiCapabilitySourceSlug(slug);
   if (!SELF_DESCRIBED_NATIVE_OPENAI_MODELS.has(sourceSlug)) return true;
@@ -446,9 +387,9 @@ export function supportedCodexReasoningEffortsFromObservedCatalog(
     const levels = Array.isArray(model.supported_reasoning_levels) ? model.supported_reasoning_levels : [];
     for (const level of levels) {
       const effort = (level as { effort?: unknown })?.effort;
-      if (typeof effort === "string") efforts.add(effort);
+      if (typeof effort === "string" && effort.trim()) efforts.add(effort);
     }
-    if (typeof model.default_reasoning_level === "string") efforts.add(model.default_reasoning_level);
+    if (typeof model.default_reasoning_level === "string" && model.default_reasoning_level.trim()) efforts.add(model.default_reasoning_level);
   }
   if (!efforts.size) return null;
   if (codexVersionSupportsPersistent(version)) efforts.add("persistent");
@@ -551,16 +492,7 @@ export interface CatalogEffortCompatibility {
 // observed bundled catalog is not evidence that the selected Codex runtime rejects them.
 const CODEX_PARSER_SENTINEL_EFFORTS = new Set(["none", "minimal"]);
 
-/**
- * Report which reasoning efforts in a catalog the local Codex runtime would reject, without
- * changing anything.
- *
- * The clamp above is mutate-and-continue, which is right when this process owns the file it
- * is about to write. A catalog downloaded from a hub is checked first and never changed silently
- * (#4207). Codex 0.138.0 and newer read any nonempty level name, so only older or unknown versions
- * are held to the observed ladder. `supported` of null means the runtime ladder could not be
- * observed, which is not evidence of incompatibility, so nothing is reported.
- */
+/** A catalog downloaded from a hub is checked first and never changed silently. */
 export function catalogEffortCompatibility(
   models: readonly RawEntry[],
   supported: ReadonlySet<string> | null,
@@ -577,7 +509,6 @@ export function catalogEffortCompatibility(
       || (effort !== "persistent" && codexVersionSupportsCustomEfforts(version)));
     // Codex cannot read a level without a name either, so it counts as an empty one.
     const nameOf = (value: unknown): string => typeof value === "string" ? value : "";
-    // The list itself is required: without one, Codex rejects the whole file.
     const listed = Array.isArray(entry.supported_reasoning_levels) ? entry.supported_reasoning_levels as unknown[] : [null];
     const rejected = listed.map(level => nameOf((level as { effort?: unknown } | null)?.effort)).filter(effort => !accepts(effort));
     const fallback = entry.default_reasoning_level != null && !accepts(nameOf(entry.default_reasoning_level))
@@ -603,12 +534,13 @@ export function namesNewLevel(entry: RawEntry): boolean {
     || levels.some(level => isNewReasoningLevel((level as { effort?: unknown } | null)?.effort));
 }
 
-/** Apply an already-observed runtime ladder without probing, logging, or writing diagnostics. */
 export function clampCatalogModelsToObservedCodexSupport(
   models: RawEntry[],
   supported: ReadonlySet<string> | null,
   version: string | null = null,
+  deps?: BundledCatalogDeps,
 ): ObservedCatalogEffortClamp {
+  if (deps) supported = localCatalogEfforts(supported, version, deps);
   // Without an observation only new names are in question: a Codex older than 0.138.0 cannot load a
   // catalog that has one, so an unknown version gets none (#10031). Everything else stays as it is.
   if (!supported && (codexVersionSupportsCustomEfforts(version) || !models.some(namesNewLevel))) return { removedEfforts: [], affectedModels: [] };
@@ -678,7 +610,7 @@ export function clampCatalogModelsToCodexSupport(models: RawEntry[], deps: Bundl
     clampCatalogModelsToObservedCodexSupport(models, null, observation.observedVersion ?? null);
     return models;
   }
-  const clamp = clampCatalogModelsToObservedCodexSupport(models, supported, observation.observedVersion ?? null);
+  const clamp = clampCatalogModelsToObservedCodexSupport(models, supported, observation.observedVersion ?? null, deps);
 
   let runtimePath = "codex";
   let runtimeVersion: string | null = null;

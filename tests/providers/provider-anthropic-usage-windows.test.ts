@@ -70,7 +70,6 @@ test("an inactive session row with a percent does not resurrect legacy five_hour
   expect(quota?.fiveHourResetAt).toBeUndefined();
   expect(quota?.weeklyPercent).toBe(53);
   expect(rawAnthropicUsageWindows(body, now).map(row => row.window)).toEqual(["weekly"]);
-  // Shown from the current limits row, never from the legacy duplicate.
   expect(quota?.displayWindows).toEqual([{ label: "5h", percent: 42, resetAt: Date.parse(weeklyReset) }]);
 });
 
@@ -192,12 +191,15 @@ test("raw decision windows retain invalid reset evidence instead of display norm
   expect(Number.isNaN(rows[0]?.resetAt)).toBe(true);
 });
 
-for (const [tier, plan] of [["default_claude_ultra", "ultra"], ["claude_ultra", "ultra"],
+for (const [tier, plan, organizationType] of [
+  ["default_claude_ai", "pro", "claude_pro"], ["default_claude_ai", "team", "claude_team"],
+  ["default_claude_ai", undefined], ["default_claude_max_5x", "max_5x", "claude_max"],
+  ["default_claude_ultra", "ultra"], ["claude_ultra", "ultra"],
   ["Ultra", "ultra"], ["claude_max_20x", "max_20x"], ["default_claude_max_20x", "max_20x"],
-  ["default_claude_max_5x", "max_5x"], ["default_claude_future_tier", "default_claude_future_tier"]]) {
+  ["default_claude_future_tier", "default_claude_future_tier", "claude_pro"]]) {
   test(`profile accepts display tier ${tier} without assigning entitlements`, async () => {
     globalThis.fetch = (async () => Response.json({ account: { uuid: "synthetic-account" },
-      organization: { rate_limit_tier: tier } })) as typeof fetch;
+      organization: { rate_limit_tier: tier, organization_type: organizationType } })) as typeof fetch;
     expect((await resolveAnthropicAccountIdentity("synthetic-profile-bearer"))?.plan).toBe(plan);
   });
 }
@@ -296,7 +298,6 @@ test("an inactive Fable row with no legacy key is displayed with its percent, re
   expect(quota).toMatchObject({ weeklyPercent: 91, weeklyResetAt: Date.parse(inactiveFableWeeklyReset) });
   expect(quota?.fiveHourPercent).toBeUndefined();
   expect(quota?.customWindows ?? []).toEqual([]);
-  // The bar is Fable's own 4%, never the weekly-scale used_percent_of_weekly (2).
   expect(quota?.displayWindows).toEqual([expect.objectContaining({ label: "5h", percent: 35 }), { label: "Fable", scope: "model", percent: 4,
     resetAt: Date.parse(inactiveFableWeeklyReset), weeklyAllowancePercent: 50 }]);
   expect(hasAnthropicFamilyEnumeration(quota!)).toBe(true);

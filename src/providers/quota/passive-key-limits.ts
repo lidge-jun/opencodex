@@ -1,7 +1,7 @@
 import { anthropicRateLimitHeaders } from "../../server/anthropic-rate-limit-headers";
 
 export type PassiveKeyProvider = "openai" | "xai" | "groq" | "anthropic" | "mistral";
-export type PassiveKeyLimit = {
+type PassiveKeyLimit = {
   dimension: "requests" | "tokens" | "input-tokens" | "output-tokens";
   window?: "minute" | "day" | "month";
   observedAt: number;
@@ -15,7 +15,7 @@ export type PassiveKeyLimitReading = PassiveKeyLimit & { stale: boolean };
  * provider and API key, so the credential alone does not identify a counter: without this
  * dimension home B would read, replace, or retire home A's rows.
  */
-export type PassiveKeyIdentity = {
+type PassiveKeyIdentity = {
   owner: string; provider: PassiveKeyProvider; model: string; home: string;
   namespace?: string; account?: string;
 };
@@ -101,7 +101,7 @@ type Entry = {
   sequence: number; rows: PassiveKeyLimit[]; pending: number; home: string;
   namespace?: string; account?: string; timer?: ReturnType<typeof setTimeout>;
 };
-export type PassiveKeyLimitReservation = {
+type PassiveKeyLimitReservation = {
   /** `status` is the physical response status: a redirect is not a quota reading. */
   record(headers: Headers, observedAt: number, status: number): boolean;
   cancel(): void;
@@ -142,12 +142,7 @@ export class PassiveKeyLimitCache {
     return JSON.stringify([homeHash, ownerHash, identity.provider, identity.model]);
   }
 
-  /**
-   * Reserve immediately before the physical send. Record once on an eligible response;
-   * cancel in finally on failures, cancellation, or an ineligible response. Eviction
-   * or clear invalidates the reservation even if the same identity is later recreated.
-   * Reservations live with the caller, not in an unbounded cache-side collection.
-   */
+  /** Reserve immediately before the physical send. */
   reserve(identity: PassiveKeyIdentity, sequence: number): PassiveKeyLimitReservation | undefined {
     const key = this.key(identity);
     if (!key || !Number.isSafeInteger(sequence) || sequence < 0) return undefined;

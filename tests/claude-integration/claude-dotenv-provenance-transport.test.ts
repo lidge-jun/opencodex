@@ -131,7 +131,6 @@ describe("Node launcher context transport", () => {
       if (result.error) throw result.error;
       expect(result.status).toBe(0);
       const seen = JSON.parse(result.stdout) as { context: { projectDotenvEnv: Record<string, string> | null } | null };
-      // A shell export wins over the file and OCX_* names are launcher-internal; only the dotenv-only key is project.
       expect(seen.context?.projectDotenvEnv).toEqual({ PROJECT_DATABASE_URL: "postgres://dev" });
     } finally {
       removeTreeWithRetry(cwd);

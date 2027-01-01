@@ -51,7 +51,6 @@ describe("native ultra effort reaches the ChatGPT backend as max", () => {
       async fetch(req) {
         const body = await req.json() as { reasoning?: { effort?: unknown } };
         efforts.push(body.reasoning?.effort);
-        // Mirror the backend contract from the issue rather than accepting any effort.
         if (body.reasoning?.effort === "ultra") {
           return Response.json({ error: { message: "Invalid value: 'ultra'.", param: "reasoning.effort" } }, { status: 400 });
         }

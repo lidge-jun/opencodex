@@ -2,8 +2,9 @@ import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { isLoopbackHostname, shouldInjectApiAuthHeader } from "../../codex/loopback-target";
-import type { ExportContext, ManagedContribution } from "./contracts";
-import { authoritativeContextWindow, exportModelLabel, normalizeExportModels } from "./model-metadata";
+import type { ExportContext } from "./contracts";
+import { authoritativeContextWindow, exportModelLabel, exportModelRecord } from "./model-metadata";
+import { providerExport } from "./provider-exports";
 
 export const COPILOT_APP_PROVIDER_ID = "176bd663-b67e-4015-9d0f-c7d5037ee381";
 export const COPILOT_APP_PROVIDER_NAME = "opencodex";
@@ -45,22 +46,20 @@ function modelRowId(selector: string): string {
 }
 
 function eligibleModels(ctx: ExportContext) {
-  return normalizeExportModels(ctx.models.filter(model =>
-    model.provider.toLowerCase() !== "github-copilot" && !model.namespaced.toLowerCase().startsWith("github-copilot/")));
+  return ctx.models.filter(model =>
+    model.provider.toLowerCase() !== "github-copilot" && !model.namespaced.toLowerCase().startsWith("github-copilot/"));
 }
 
 function githubCopilotAppDocument(ctx: ExportContext, preserveActive = false): CopilotAppDocument {
   const current = preserveActive && ctx.document && typeof ctx.document === "object"
     ? ctx.document as CopilotAppDocument : undefined;
-  const rows: Record<string, CopilotAppModel> = {};
-  for (const model of eligibleModels(ctx)) {
-    const context = authoritativeContextWindow(model.contextWindow);
+  const rows = exportModelRecord<CopilotAppModel>(eligibleModels(ctx), (model, context) => {
     const input = authoritativeContextWindow(model.maxInputTokens);
     const output = authoritativeContextWindow(model.maxTokens);
     const remaining = context !== undefined && output !== undefined && context > output ? context - output : undefined;
     const prompt = input === undefined || remaining === undefined ? input ?? remaining : Math.min(input, remaining);
     const efforts = model.reasoningEfforts?.filter(effort => EFFORTS.has(effort));
-    rows[model.namespaced] = {
+    return {
       id: modelRowId(model.namespaced),
       wire_model: model.namespaced,
       display_name: exportModelLabel(model),
@@ -70,7 +69,7 @@ function githubCopilotAppDocument(ctx: ExportContext, preserveActive = false): C
       supported_reasoning_efforts: efforts === undefined ? null : JSON.stringify([...new Set(efforts)]),
       supports_vision: model.inputModalities?.includes("image") ? 1 : 0,
     };
-  }
+  });
   if (ctx.activeSessionModels && current) {
     const existing = current.provider_models?.opencodex;
     if (existing) {
@@ -101,22 +100,9 @@ export function buildGithubCopilotAppClientConfig(ctx: ExportContext): CopilotAp
   return githubCopilotAppDocument(ctx);
 }
 
-export function summarizeGithubCopilotApp(document: unknown) {
-  const models = Object.values((document as CopilotAppDocument | undefined)?.provider_models?.opencodex ?? {});
-  return { modelCount: models.length, modelsWithoutLimits: models.filter(model => model.max_prompt_tokens === null).length };
-}
+export const { summarize: summarizeGithubCopilotApp, buildContribution: buildGithubCopilotAppContribution } =
+  providerExport("github-copilot-app", ctx => githubCopilotAppDocument(ctx, true));
 
 export function githubCopilotAppApplyRefusal(ctx: ExportContext): string | null {
   return eligibleModels(ctx).length === 0 ? "GitHub Copilot Desktop App has no eligible models in the selected OpenCodex catalog." : null;
-}
-
-export function buildGithubCopilotAppContribution(ctx: ExportContext): ManagedContribution {
-  const doc = githubCopilotAppDocument(ctx, true);
-  return {
-    clientId: "github-copilot-app",
-    fragments: [
-      { path: ["model_providers", "opencodex"], value: doc.model_providers!.opencodex },
-      { path: ["provider_models", "opencodex"], value: doc.provider_models!.opencodex },
-    ],
-  };
 }

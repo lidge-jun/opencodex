@@ -9,6 +9,7 @@ import { serviceStayOutExitCode } from "../service/windows-wrapper-exit";
 import { observeProxyLiveness, START_OWNERSHIP_LIVENESS } from "../server/proxy-liveness";
 import type { OcxClientConnectionConfig } from "../types";
 import { findCrossHomeOwner, markCrossHomeSibling } from "./cross-home-owner";
+import { settleInterruptedIntegrations } from "./start-interrupted-integrations";
 
 function ownershipRecordIsAbsent(path: string): boolean {
   try { lstatSync(path); return false; }
@@ -50,7 +51,7 @@ async function recheckClientStartOwnership(sibling: boolean, requestedPort?: num
  * start fails), and the ownership decision is re-read under it before anything binds. A refusal
  * releases the lease and hands the refusal to `stayOut`, which exits.
  */
-export async function startClientRuntimeUnderOwnershipLease(deps: {
+async function startClientRuntimeUnderOwnershipLease(deps: {
   acquireLease: () => { release(): void };
   decide: () => ServiceChildOwnershipDecision;
   stayOut: (refusal: string) => never;
@@ -92,6 +93,7 @@ export async function startConnectedClientWithOwnershipFence({
     start: async afterPublish => {
       const refusal = await recheckClientStartOwnership(siblingStart, isLinkConnection(connection) ? undefined : requestedPort);
       if (refusal !== null) { process.exitCode = refusal; return; }
+      await settleInterruptedIntegrations(); // the runtime below blocks for the life of this process
       await startClientRuntime({ port: requestedPort, block, afterPublish });
     },
   });

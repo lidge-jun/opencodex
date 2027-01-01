@@ -7,9 +7,6 @@ import { serviceLogPath } from "./state";
 import { systemdListenPort } from "./systemd";
 import { windowsListenPort, winswListenPort } from "./windows-ops";
 
-export { resolveServiceListenPort };
-export { shellQuote, buildServiceShellCommand, buildServiceLauncherShellCommand, parseBakedListenPort, resolvedProxyEnv } from "./definition";
-
 /**
  * The listen port of the INSTALLED service artifact, falling back to the configured
  * one. This historical artifact chain can read retained files from another platform;
@@ -42,8 +39,7 @@ export function serviceInstallHealthMs(
   return platform === "win32" ? SERVICE_INSTALL_HEALTH_WINDOWS_MS : SERVICE_INSTALL_HEALTH_MS;
 }
 
-/** One identity read of a proxy: the pid its healthz reports, or null when it reports none. */
-export type ServingIdentity = (port: number, hostname: string) => Promise<{ pid: number | null } | null>;
+type ServingIdentity = (port: number, hostname: string) => Promise<{ pid: number | null } | null>;
 
 const defaultIdentify: ServingIdentity = async (port, hostname) => {
   const identity = await proxyIdentityAt(port, { hostname });
@@ -139,10 +135,6 @@ export async function confirmServiceServing(
     await sleep(500);
     waited = true;
   }
-  // The probe that ran last started before the deadline, so a service that binds
-  // during it is reported as dead (#3009). Knock once more after a short grace
-  // before calling it a failure. A zero budget means the caller asked not to
-  // wait, so it gets exactly the single probe it asked for and nothing more.
   if (waited) {
     await sleep(500);
     if (await probe(port, hostname)) return serving();
@@ -167,7 +159,7 @@ const REFUSAL_SCAN_BYTES = 256 * 1024;
 const STARTUP_REFUSAL = /Proxy ownership is unverified; startup refused\..*$/;
 
 /** Where the service log ended before a service operation; `file` is null when it did not exist. */
-export interface ServiceLogMark {
+interface ServiceLogMark {
   path: string;
   file: { dev: number; ino: number; size: number } | null;
 }

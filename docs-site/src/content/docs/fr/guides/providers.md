@@ -27,10 +27,9 @@ enregistrés, et ce parcours de récupération n'est pas proposé aux lignes `op
 
 ### Aperçu de la capacité du pool des fournisseurs
 
-Pour la connexion Codex en mode Pool, la vue d'ensemble des fournisseurs affiche une estimation pondérée,
-d'après les poids configurés, de la capacité utilisée du pool, au lieu de présenter un compte arbitraire
-comme total du fournisseur. La même ligne indique également le pourcentage brut du quota du compte effectif
-actuel, afin de distinguer l'estimation du pool du compte qu'utiliserait une nouvelle requête.
+Pour une connexion Codex en mode Pool, la vue d'ensemble des fournisseurs estime le pourcentage
+de capacité restante du pool à partir des poids configurés. La même ligne indique le quota
+restant du compte qui traiterait la prochaine requête.
 
 Lorsque les informations de réinitialisation sont disponibles, la vue d'ensemble indique l'heure de la
 prochaine réinitialisation et la capacité qu'elle devrait restituer sous la forme `+N% pool capacity`.
@@ -132,6 +131,19 @@ ocx logout <provider>
 | `devin` | `devin` | `https://server.codeium.com` | Passerelle Cognition/Devin non officielle et expérimentale. La connexion importe d'abord l'identifiant que le Devin CLI installé détient déjà (`devin auth login` écrit un `devin-session-token` dans son propre `credentials.toml`) ; à défaut, elle ouvre l'authentification Auth0 dans le navigateur puis échange le jeton collé via `RegisterUser` contre une clé d'API durable. `ocx login devin-cli` reste accepté comme alias déprécié. Les modèles sont découverts par compte avec `GetCascadeModelConfigs` ; le streaming passe uniquement par `runTurn` sur Connect-RPC. Absente du préréglage du tableau de bord par défaut. |
 | `dsh-account` | `dsh-account` | `https://api.deepseek.com/anthropic` | Fournisseur de compte expérimental à importation prioritaire réutilisant un compte DeepSeek Harness (DSH) Desktop installé et connecté. Lit les identifiants en lecture seule stricte depuis `~/.dsh/.credentials.yaml` lors de l'importation explicite. Indépendant de la facturation par clé d'API DeepSeek. |
 | `github-copilot` | `openai-chat` | `https://api.githubcopilot.com` | Expérimental. Flux d'appareil GitHub et échange `copilot_internal` (client OAuth de VS Code). Nécessite un abonnement Copilot actif ; il ne s'agit pas d'une API tierce officielle. |
+
+
+### GitHub Copilot sur GitHub Enterprise Cloud avec résidence des données
+
+La connexion `github.com` par défaut reste inchangée. Pour un locataire GitHub Enterprise Cloud avec résidence des données comme `octocorp.ghe.com`, configurez son nom d’hôte nu sur le fournisseur `github-copilot` avant de vous connecter :
+
+```sh
+ocx provider add github-copilot --github-copilot-host octocorp.ghe.com
+ocx provider edit github-copilot --github-copilot-host octocorp.ghe.com
+ocx login github-copilot
+```
+
+Les valeurs acceptées sont `github.com`, l’absence de valeur ou un seul `<locataire>.ghe.com` ; GitHub Enterprise Server et les hôtes arbitraires sont refusés. La connexion et le rafraîchissement des jetons utilisent `https://<locataire>.ghe.com`, le compte et l’échange de jetons utilisent `https://api.<locataire>.ghe.com`, et la découverte et l’inférence utilisent uniquement `copilot-api.<locataire>.ghe.com` (ou `copilot-proxy.<locataire>.ghe.com`). Un point de terminaison hors du locataire est refusé au lieu de retomber sur l’hôte public Copilot, et chaque identifiant stocké conserve son hôte. `--github-copilot-host -` efface le réglage.
 
 Les vérifications de quota Google Antigravity utilisent des points de terminaison Google fixes, y compris le repli vers la liste des modèles. Elles prennent en charge le DNS Fake-IP transparent pour ces destinations en conservant la vérification TLS, le refus des redirections et les contrôles des adresses privées. Une URL de base personnalisée ne modifie que les requêtes de modèles ; `NO_PROXY` conserve la politique de connexion directe.
 
@@ -310,7 +322,7 @@ existante n'est pas concernée.
 
 ## 3. Catalogue des clés API
 
-opencodex fournit 126 préréglages intégrés : 102 à clé, 18 OAuth, cinq locaux et un préréglage par défaut de
+opencodex fournit 132 préréglages intégrés : 107 à clé, 19 OAuth, cinq locaux et un préréglage par défaut de
 transfert ChatGPT. Dans le tableau de bord, le sélecteur **Ajouter un fournisseur** ouvre le tableau de bord du
 fournisseur à clé, valide la clé et l'enregistre ; la validation dépend du fournisseur. Parmi les entrées notables :
 
@@ -572,7 +584,7 @@ Un fournisseur `openai-chat` personnalisé qui utilise `authMode: "key"` et l'UR
 `https://api.a6api.com` ou `https://api.a6api.com/v1` bénéficie d'un indicateur de crédits A6API dans le tableau
 de bord et dans la sortie de `ocx account refresh <provider>`. Le nom du fournisseur est libre ; la détection
 repose sur le point de terminaison HTTPS canonique. L'indicateur convertit les unités de jetons A6API en USD à
-partir de la limite de crédit ferme du compte, puis affiche le pourcentage consommé et le crédit restant.
+partir de la limite de crédit ferme du compte. Le tableau de bord affiche le solde en USD et le pourcentage de crédits restants.
 L'expiration du jeton n'est pas présentée comme une réinitialisation du quota, car elle n'implique pas le
 renouvellement des crédits.
 
@@ -730,11 +742,11 @@ Si un fournisseur prend en charge Chat Completions, l'adaptateur `openai-chat` p
 
 ## Limites de débit dans la vue d'ensemble des fournisseurs
 
-La section **Limites de débit** de la vue d'ensemble des fournisseurs affiche des barres d'utilisation en direct,
-actualisées depuis le point de terminaison d'usage ou de facturation propre à chaque fournisseur lorsqu'il en
-existe un. Elles indiquent la part déjà consommée d'une fenêtre de 5 heures, hebdomadaire, mensuelle ou propre
-au fournisseur.
+La section **Limites de débit** de la vue d'ensemble des fournisseurs indique le quota restant pour
+chaque période de 5 heures, hebdomadaire, mensuelle ou propre au fournisseur. La barre est pleine
+à `100 % restants` et se raccourcit à mesure que le quota diminue. Elle est vide à `0 % restants`.
+Les données proviennent du point de terminaison d'utilisation ou de facturation du fournisseur, s'il existe.
 
 Les fournisseurs qui disposent d'une sonde en direct sont OpenAI/Codex, Anthropic, xAI, Cursor, Kimi,
-Google Antigravity, OpenRouter, DeepSeek, ClinePass, Z.AI, MiniMax, Moonshot, Venice, Synthetic, DeepInfra,
+Google Antigravity, OpenRouter, DeepSeek, ClinePass, Z.AI, MiniMax, Moonshot, Venice, Vercel AI Gateway, Synthetic, DeepInfra,
 Neuralwatt, Command Code, ainsi que tout fournisseur personnalisé reposant sur a6api ou Abliteration.

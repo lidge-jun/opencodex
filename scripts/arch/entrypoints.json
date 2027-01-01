@@ -1,0 +1,35 @@
+{
+  "roots": [
+    { "path": "bin/ocx.mjs", "kind": "cli", "declaredIn": "package.json" },
+    { "path": "bin/package-main.mjs", "kind": "package", "declaredIn": "package.json" },
+    { "path": "src/index.ts", "kind": "package", "declaredIn": "package.json", "reference": "./src/index.ts" },
+    { "path": "src/cli/index.ts", "kind": "cli", "declaredIn": "package.json", "reference": "src/cli/index.ts" },
+    { "path": "src/cli.ts", "kind": "cli", "declaredIn": "src/config/process-state.ts", "reference": "src/cli.ts", "note": "Launchers installed before the src/ restructure still start this path. process-state.ts recognizes such a process." },
+    { "path": "src/cli/standalone-entry.ts", "kind": "desktop", "declaredIn": "scripts/build-standalone.ts" },
+    { "path": "desktop/scripts/prepare-sidecar.ts", "kind": "desktop", "declaredIn": "desktop/package.json" },
+    { "path": "desktop/scripts/installed-gate.ts", "kind": "desktop", "declaredIn": ".github/workflows/desktop-installed-gate.yml" },
+    { "path": "desktop/scripts/telemetry-installer-dialog.ts", "kind": "desktop", "declaredIn": "desktop/src-tauri/wix/telemetry-choice.wxs" },
+    { "path": "desktop/scripts/verify-release-assets.ts", "kind": "desktop", "declaredIn": ".github/workflows/release.yml" },
+    { "path": "gui/src/main.tsx", "kind": "gui", "declaredIn": "gui/index.html", "reference": "/src/main.tsx" },
+    { "path": "services/telemetry-collector/src/index.ts", "kind": "service", "declaredIn": "services/telemetry-collector/wrangler.toml", "reference": "main = \"src/index.ts\"" },
+    { "path": "scripts/build-standalone.ts", "kind": "script", "declaredIn": "package.json" },
+    { "path": "scripts/generate-client-support-matrix.ts", "kind": "script", "declaredIn": "package.json" },
+    { "path": "scripts/generate-model-metadata.ts", "kind": "script", "declaredIn": "package.json" },
+    { "path": "scripts/generate-ocx-skill-surface.ts", "kind": "script", "declaredIn": "package.json" },
+    { "path": "scripts/ocx-child-manifest.ts", "kind": "script", "declaredIn": ".github/workflows/release-ocx-child.yml" },
+    { "path": "scripts/prepare-package.ts", "kind": "script", "declaredIn": "package.json" },
+    { "path": "scripts/release.ts", "kind": "script", "declaredIn": "package.json" },
+    { "path": "scripts/shipped-reasoning-lists.ts", "kind": "script", "declaredIn": "package.json" },
+    { "path": "src/cli/markdown.d.ts", "kind": "types", "declaredIn": "tsconfig.json", "reference": "\"include\": [\"src\"]" },
+    { "path": "src/update/selector.mjs", "kind": "recovery", "declaredIn": "src/service/startup-selector.ts", "reference": "posixSelectorInvocation({ ...selector", "note": "Runs as a copy in OPENCODEX_HOME/update, which src/update/selector-install.mjs writes. The definitions of launchd, systemd and the Windows wrapper start it before the proxy." },
+    { "path": "gui/src/vite-env.d.ts", "kind": "types", "declaredIn": "gui/tsconfig.app.json", "reference": "\"include\": [\"src\"]" }
+  ],
+  "loadedByPath": [
+    { "path": "src/lab/conformance/fixtures/live-v1-cases.json", "loadedBy": "src/lab/live/manifest.ts" },
+    { "path": "src/lab/conformance/fixtures/protocol-v1-cases.json", "loadedBy": "src/lab/conformance/manifest.ts" },
+    { "path": "src/update/home-downgrade-probe-entry.ts", "loadedBy": "bin/ocx.mjs" },
+    { "path": "src/update/service-home-package-only-protocol.json", "loadedBy": "src/update/service-home-probe.mjs" },
+    { "path": "src/update/service-home-probe-entry.ts", "loadedBy": "bin/ocx.mjs" },
+    { "path": "src/update/service-home-protocol.json", "loadedBy": "src/update/service-home-probe.mjs" }
+  ]
+}

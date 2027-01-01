@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { clearAccountNeedsReauth } from "../../src/codex/auth-api";
 import { clearAccountQuota, getAccountQuota, setAccountQuotaFromParsed } from "../../src/codex/quota";
 import { clearCodexUpstreamHealth, clearThreadAccountMap, getCodexUpstreamHealth } from "../../src/codex/routing";
-import { clearPoolRotationState } from "../../src/codex/pool-rotation";
+import { clearPoolRotationState } from "../../src/oauth/pool-kernel";
 import { clearPoolRecoveryState } from "../../src/routing/probe-lease";
 import { handleResponses, handleResponsesCompact } from "../../src/server/responses";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";

@@ -3,18 +3,7 @@ import { isAllowedToolChoice, toolRestrictsCallers, type AdapterEvent, type OcxA
 import { isRec, type Rec } from "./inbound-records";
 import { readClientToolDiscovery } from "./inbound-tool-loading";
 
-/**
- * Chat-wire counterpart of the Responses `additional_tools` projection (#7452/#7453).
- *
- * A Chat Completions upstream renders the tool catalog ahead of every message, so a definition
- * that ToolSearch loads mid-conversation rewrites the prompt prefix and the provider re-reads
- * the whole history. The Chat wire has no chronological tool carrier, so on opted-in Chat routes
- * the catalog instead carries one stable dispatcher from the first request on. A loaded deferred
- * tool's definition is appended as text to the ToolSearch result that loaded it (the transcript
- * tail at the time), the model calls it through the dispatcher, and the response is rewritten
- * back to the client tool before the client sees it. History is re-encoded the same way on every
- * request, so earlier bytes never change.
- */
+/** Chat-wire counterpart of the Responses `additional_tools` projection (#7452/#7453). */
 export const CHAT_TOOL_DISPATCH_NAME = "use_loaded_tool";
 
 const DISPATCH_TOOL: OcxTool = {
@@ -34,13 +23,12 @@ const DISPATCH_TOOL: OcxTool = {
   strict: false,
 };
 
-export interface ChatToolDispatchProjection {
+interface ChatToolDispatchProjection {
   parsed: OcxParsedRequest;
   /** Client tools the dispatcher currently stands in for. */
   loaded: ReadonlySet<string>;
 }
 
-/** Loaded definitions as transcript text; deterministic so the same history re-encodes identically. */
 function loadedToolsText(tools: readonly OcxTool[]): string {
   const blocks = tools.map(tool => `<tool name=${JSON.stringify(tool.name)}>\n`
     + `Description: ${tool.description}\n`
@@ -54,11 +42,6 @@ function appendText(content: string | OcxContentPart[], text: string): string | 
   return [...content, { type: "text", text }];
 }
 
-/**
- * Project an opted-in Chat request onto a stable catalog, or return null to send it unchanged.
- * Same discovery evidence as appendLoadedToolDefinitions: a successful structured ToolSearch
- * result naming a deferred tool that this request still declares.
- */
 export function projectChatToolDispatch(parsed: OcxParsedRequest, raw: Rec): ChatToolDispatchProjection | null {
   const tools = parsed.context.tools;
   if (!Array.isArray(tools)) return null;
@@ -153,14 +136,7 @@ function dispatchTarget(text: string): { name: string; args: string } | null {
   return isRec(args) ? { name: value.name, args: JSON.stringify(args) } : null;
 }
 
-/**
- * Rewrites dispatcher calls back to the client tool they name, one adapter event at a time.
- * Every well-formed dispatch becomes a call to the tool it names, whether or not that tool was
- * loaded: the client then runs a declared tool exactly as a direct call, or reports an unknown
- * tool by its real name. Claude inbound never enforces declared tool names, so this grants
- * nothing a direct call could not reach. A malformed, extra-key or incomplete call passes through
- * unchanged instead of the proxy guessing.
- */
+/** Rewrites dispatcher calls back to the client tool they name, one adapter event at a time. */
 function chatToolDispatchRewriter() {
   let pending: { start: Extract<AdapterEvent, { type: "tool_call_start" }>; args: string } | null = null;
   const release = (): AdapterEvent[] => {
@@ -208,11 +184,6 @@ export function rewriteChatToolDispatchEventList(events: readonly AdapterEvent[]
   return [...events.flatMap(event => rewriter.push(event)), ...rewriter.flush()];
 }
 
-/**
- * Wrap one physical openai-chat adapter: project each built request and un-project both parse
- * paths. Each build decides afresh, so a request that bails out (forced hidden tool, allowed-tools
- * restriction, duplicate call id) is sent unchanged and its response is not rewritten.
- */
 export function applyChatToolDispatch(adapter: ProviderAdapter, discovery: Rec): void {
   const build = adapter.buildRequest.bind(adapter);
   const parseStream = adapter.parseStream.bind(adapter);

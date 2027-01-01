@@ -1,20 +1,11 @@
-/**
- * In-memory, per-provider TTL cache for live `/models` results.
- *
- * Ported in spirit from jawcode's packages/ai/src/model-manager.ts (the "always load the latest
- * model list" resolver): live fetch when the cache is stale, serve the cache while it is fresh,
- * and fall back to the last-known-good list when a live fetch fails. opencodex's proxy is a single
- * long-running process and the on-disk Codex catalog already persists the last sync across
- * restarts, so an in-memory cache is sufficient here (no SQLite layer needed). The one thing the
- * catalog cannot give back is a native id that contains a slash; live-model-ids.ts keeps those.
- */
+import type { ResolvedProviderModelDiscovery } from "../providers/model-discovery";
+import { discoveryProfileIdentity } from "../providers/model-discovery-config";
 import type { CatalogModel } from "./catalog";
 import type { GenerationContext } from "../lib/state-store-sweeper";
 import { enforceAppOwnedMemoryBudget, type RetainedStoreSnapshot } from "../lib/app-owned-memory";
 import { clearLiveCursorRosterState } from "../adapters/cursor/catalog";
 import { generationAlreadyReconciled } from "../lib/generation-fence";
 
-/** Default freshness window. Matches Codex's own 5-min models cache so the two stay in step. */
 export const DEFAULT_MODEL_CACHE_TTL_MS = 5 * 60 * 1000;
 
 interface CacheEntry {
@@ -23,11 +14,10 @@ interface CacheEntry {
   sizeBytes: number;
   /** Irreversible credential/account identity for entitlement-sensitive catalogs. */
   authorityIdentity?: string;
-  /** Set by {@link expireModelCache}: the rows stay as the fallback but no longer count as fresh. */
   expired?: true;
 }
 
-export type ProviderModelDiscoveryFailureReason =
+type ProviderModelDiscoveryFailureReason =
   | "http"
   | "blocked"
   | "invalid_response"
@@ -51,11 +41,11 @@ export type ProviderModelDiscoveryFailure = ProviderModelDiscoveryStatus extends
 
 export type ProviderModelDiscoveryWarningCondition = "xai-legacy-privacy-mode";
 
-/** Whether clearing cache rows also revokes in-flight discovery authority. */
-export type ModelCacheClearReason = "authority" | "eviction";
+type ModelCacheClearReason = "authority" | "eviction";
 
 const cache = new Map<string, CacheEntry>();
 let globalCacheGeneration = 0;
+const discoveryProfiles = new Map<string, string>();
 export const providerCacheGenerations = new Map<string, number>();
 let cacheBytes = 0;
 let oldestCachedProvider: string | undefined;
@@ -83,17 +73,12 @@ function deleteCachedProvider(provider: string): number {
   return entry.sizeBytes;
 }
 
-/** Cooldown after a failed live `/models` fetch, so a dead/unreachable provider doesn't re-pay
- * the full fetch timeout on every catalog poll (issue #54: UI stalls behind corporate proxies). */
+// Cooldown after a failed live `/models` fetch, so a dead/unreachable provider doesn't re-pay the
+// full fetch timeout on every catalog poll (issue #54: UI stalls behind corporate proxies).
 export const MODELS_FETCH_FAILURE_COOLDOWN_MS = 30_000;
 
 interface DiscoveryFailure {
   at: number;
-  /**
-   * Credential the failure was observed under, for entitlement-specific rosters. Absent means
-   * the failure is credential-agnostic (a plain `/models` endpoint) and suppresses every
-   * caller, which is the original #54 behaviour.
-   */
   authorityIdentity?: string;
 }
 
@@ -190,15 +175,8 @@ export function getProviderLiveModelCount(provider: string): number | undefined 
   return liveModelCounts.get(provider);
 }
 
-/**
- * Whether a failed discovery still suppresses the next one.
- *
- * `authorityIdentity` scopes the suppression to the credential that actually observed the
- * failure. A roster that upstream filters per account is evidence about that account, and
- * one account's 401 or 404 must not decide that a different account has no catalog. A
- * failure recorded without an identity stays credential-agnostic and suppresses everyone,
- * so the plain-endpoint providers keep the timeout protection #54 added.
- */
+// A roster that upstream filters per account is evidence about that account, and one account's 401
+// or 404 must not decide that a different account has no catalog.
 export function isModelsFetchCoolingDown(
   provider: string,
   cooldownMs = MODELS_FETCH_FAILURE_COOLDOWN_MS,
@@ -227,7 +205,6 @@ export function getStaleCached(provider: string, authorityIdentity?: string): Ca
   return entry.models;
 }
 
-/** Selector decoding may use unscoped rows, but scoped rows need current authority. */
 export function getRoutingCached(
   provider: string, resolveAuthority: () => string | undefined,
 ): CatalogModel[] | null {
@@ -242,12 +219,18 @@ export function getRoutingCached(
 }
 
 /** Capture the cache generation before an asynchronous provider discovery starts. */
-export function captureModelCacheGeneration(provider: string): string {
+export function captureModelCacheGeneration(provider: string, discovery?: ResolvedProviderModelDiscovery): string {
+  if (discovery) {
+    const identity = discoveryProfileIdentity(discovery);
+    if ((discoveryProfiles.get(provider) ?? "standard") !== identity) {
+      clearModelCache(provider);
+      if (identity !== "standard") discoveryProfiles.set(provider, identity);
+    }
+  }
   if (!providerCacheGenerations.has(provider)) providerCacheGenerations.set(provider, 0);
   return `${globalCacheGeneration}:${providerCacheGenerations.get(provider)!}`;
 }
 
-/** Whether a discovery started under {@link captureModelCacheGeneration} may still write. */
 export function isModelCacheGenerationCurrent(provider: string, generation: string): boolean {
   return generation === captureModelCacheGeneration(provider);
 }
@@ -335,10 +318,6 @@ export function setCached(
   return true;
 }
 
-/**
- * Expire freshness and require a new observation, keeping the last-known-good rows for fallback.
- * During failure backoff, leave both the cache and its failure observation intact.
- */
 export function expireModelCache(provider: string, authority?: string, skipCooldown = false): boolean {
   if (!skipCooldown && isModelsFetchCoolingDown(provider, undefined, undefined, authority)) return false;
   const entry = cache.get(provider);
@@ -358,6 +337,7 @@ export function clearModelCache(
     if (revokesInFlightDiscovery) {
       providerCacheGenerations.set(provider, (providerCacheGenerations.get(provider) ?? 0) + 1);
       publishedDiscoveryGenerations.delete(provider);
+      discoveryProfiles.delete(provider);
     }
     deleteCachedProvider(provider);
     failureAt.delete(provider);
@@ -367,6 +347,7 @@ export function clearModelCache(
     if (revokesInFlightDiscovery) {
       globalCacheGeneration += 1;
       publishedDiscoveryGenerations.clear();
+      discoveryProfiles.clear();
     }
     cache.clear();
     // A wholesale clear changes every provider's content at once, and clearing the map means no
@@ -411,6 +392,7 @@ export function reconcileModelCacheProviders(
     }
     providerCacheGenerations.set(provider, (providerCacheGenerations.get(provider) ?? 0) + 1);
     providerCacheGenerations.delete(provider);
+    discoveryProfiles.delete(provider);
     deleteCachedProvider(provider);
     failureAt.delete(provider);
     discoveryStatus.delete(provider);

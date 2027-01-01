@@ -1,64 +1,98 @@
 import type { StoredResponseState } from "../state";
 
 /**
- * Pick the snapshot entries that fit the byte budgets, in `states` order, and
- * return them already serialized.
- *
- * Bounded stubs and tombstones are selected before residents: they are the
- * only durable references a spill file has, and demotion is oldest-first, so a
- * single newest-first pass would let resident payloads consume the whole
- * budget ahead of them. Residents then fill what remains, newest-first so the
- * most recent chains survive both legacy snapshot caps.
- *
- * Each entry has to be stringified once anyway to measure it, so the kept
- * strings are returned instead of the entries: serializing the whole selection
- * again would walk up to the full snapshot budget a second time per write.
+ * Serialize one durable response-state entry in the canonical snapshot wire format.
+ * Returns null for memory-only connection entries and residents past `residentEntryMaxBytes`.
  */
-export function selectSnapshotEntries(
-  states: ReadonlyMap<string, StoredResponseState>,
-  totalMaxBytes: number,
+export function serializeSnapshotEntryState(
+  state: StoredResponseState,
   residentEntryMaxBytes: number,
-): string[] {
-  const ordered = [...states].reverse();
-  const persisted = new Map<string, string>();
-  let total = 0;
-  // UTF-8 bytes, not UTF-16 code units: multibyte items otherwise slip past
-  // both snapshot caps at up to 2x the intended size.
-  for (const [id, state] of ordered) {
-    if (state.kind === "resident") continue;
+): string | null {
+  if (state.kind !== "resident") {
     const { sizeBytes: _sizeBytes, ...smallState } = state;
-    const entry = JSON.stringify([id, smallState]);
-    const size = Buffer.byteLength(entry, "utf8");
-    if (total + size > totalMaxBytes) continue;
-    total += size;
-    persisted.set(id, entry);
+    return JSON.stringify(smallState);
   }
-  for (const [id, state] of ordered) {
-    if (state.kind !== "resident") continue;
-    // Connection-owned state is memory-only: it must never reach the snapshot.
-    if (state.connectionOwned === true) continue;
-    const { sizeBytes: _sizeBytes, kind: _kind, ...resident } = state;
-    const entry = JSON.stringify([id, resident]);
-    const size = Buffer.byteLength(entry, "utf8");
-    if (size > residentEntryMaxBytes) continue;
-    if (total + size > totalMaxBytes) break;
-    total += size;
-    persisted.set(id, entry);
-  }
-  // Emit in map order so reload and count eviction keep the same relative order as `states`.
-  const entries: string[] = [];
-  for (const [id] of states) {
-    const kept = persisted.get(id);
-    if (kept) entries.push(kept);
-  }
-  return entries;
+  if (state.connectionOwned === true) return null;
+  const { sizeBytes: _sizeBytes, serializedBytes: _serializedBytes, kind: _kind, ...resident } = state;
+  const body = JSON.stringify(resident);
+  return Buffer.byteLength(body, "utf8") > residentEntryMaxBytes ? null : body;
 }
 
 /**
- * The snapshot file body for serialized entries. Byte-identical to
- * `JSON.stringify({ version: 2, states: entries.map(e => JSON.parse(e)) })`: compact
- * JSON.stringify renders an array element exactly as it renders that value alone.
+ * Reserve stubs and tombstones first so residents cannot crowd out spill references.
+ * Fill the buffer backwards to admit newest residents first while preserving map order.
  */
-export function snapshotPayload(serializedEntries: readonly string[]): string {
-  return '{"version":2,"states":[' + serializedEntries.join(",") + "]}";
+export function assembleSnapshot(
+  states: ReadonlyMap<string, StoredResponseState>,
+  totalMaxBytes: number,
+  residentEntryMaxBytes: number,
+): { payload: Buffer; ids: string[] } {
+  const ordered = [...states].reverse();
+  const stubs = new Map<string, string>();
+  let total = 0;
+  const hintLimit = Math.min(residentEntryMaxBytes, totalMaxBytes);
+  let estimatedResidentBytes = 0;
+  let estimatedResidents = 0;
+  for (const [id, state] of ordered) {
+    if (state.kind === "resident") {
+      if (!state.connectionOwned && state.serializedBytes > 0 && state.serializedBytes <= hintLimit) {
+        estimatedResidentBytes += state.serializedBytes;
+        estimatedResidents++;
+      }
+      continue;
+    }
+    const { sizeBytes: _sizeBytes, ...smallState } = state;
+    const entry = JSON.stringify([id, smallState]);
+    const size = Buffer.byteLength(entry);
+    if (total + size > totalMaxBytes) continue;
+    total += size;
+    stubs.set(id, entry);
+  }
+  const prefix = '{"version":2,"states":[';
+  const suffix = "]}";
+  const overhead = (count: number) => prefix.length + suffix.length + Math.max(0, count - 1);
+  const maxCapacity = totalMaxBytes + overhead(ordered.length);
+  const estimatedBytes = Math.min(totalMaxBytes, total + estimatedResidentBytes);
+  let buffer = Buffer.allocUnsafe(estimatedBytes + overhead(stubs.size + estimatedResidents));
+  let offset = buffer.length - suffix.length;
+  buffer.write(suffix, offset);
+  const ids: string[] = [];
+  let residentsFull = false;
+  for (const [id, state] of ordered) {
+    let entry: string;
+    let size: number;
+    if (state.kind === "resident") {
+      if (residentsFull || state.connectionOwned) continue;
+      const { sizeBytes: _sizeBytes, serializedBytes: _serializedBytes, kind: _kind, ...resident } = state;
+      entry = JSON.stringify([id, resident]);
+      size = Buffer.byteLength(entry);
+      if (size > residentEntryMaxBytes) continue;
+      if (total + size > totalMaxBytes) {
+        residentsFull = true;
+        continue;
+      }
+      total += size;
+    } else {
+      const stub = stubs.get(id);
+      if (!stub) continue;
+      entry = stub;
+      size = Buffer.byteLength(entry);
+    }
+    const written = buffer.length - offset;
+    const required = prefix.length + size + Number(ids.length > 0) + written;
+    if (required > buffer.length) {
+      const larger = Buffer.allocUnsafe(Math.min(maxCapacity, Math.max(required, buffer.length * 2)));
+      const next = larger.length - written;
+      buffer.copy(larger, next, offset);
+      buffer = larger;
+      offset = next;
+    }
+    if (ids.length) buffer[--offset] = 0x2c; // comma
+    offset -= size;
+    if (buffer.write(entry, offset, size, "utf8") !== size) throw new Error("Incomplete snapshot entry");
+    ids.push(id);
+  }
+  offset -= prefix.length;
+  buffer.write(prefix, offset);
+  return { payload: buffer.subarray(offset), ids: ids.reverse() };
 }

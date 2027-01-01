@@ -1,21 +1,9 @@
 /**
- * Managed native Messages request builder (PF-08, PF-10).
- *
- * The request a proxy-managed Anthropic credential sends when the client already spoke Messages:
- * the caller's own body, cut to a fixed field allowlist, with the wire model and the provider's
- * credential. URL, `anthropic-version`, client identity and credential placement come from the
- * same helpers the Anthropic adapter uses, so the two lanes cannot drift apart.
- *
- * Authority: only the provider's own credential is ever placed on the request — a configured
- * key, or (PF-10) the access token of the OAuth account the lane resolved, which is sent only to
- * `api.anthropic.com`. Caller betas are reduced to `beta-allowlist.ts`; a bounded opaque
- * CLI identity handle carries only observed compatibility headers for first-party destinations. The
- * caller-forward passthrough in `src/server/claude-messages.ts` is the only place a caller's
- * Anthropic credential may travel, and it does not come through here.
- *
- * Opaque state: thinking signatures and `redacted_thinking` blocks reach only first-party
- * Anthropic (`src/protocols/opaque-state.ts`). The source body is never mutated, so every build
- * for every destination decides from the full source again.
+ * Managed native Messages request builder (PF-08, PF-10). The request a proxy-managed Anthropic
+ * credential sends when the client already spoke Messages: the caller's own body, cut to a fixed
+ * field allowlist, with the wire model and the provider's credential. URL, `anthropic-version`,
+ * client identity and credential placement come from the same helpers the Anthropic adapter uses, so
+ * the two lanes cannot drift apart.
  */
 import { mergeAnthropicBetaHeader } from "../../providers/anthropic-fast";
 import { applyCommandCodeProviderSessionHeader, claudeMetadataCacheKey } from "../../providers/command-code-session";
@@ -35,15 +23,7 @@ import { shouldPreserveNativeClientPreamble } from "./native-client-preamble";
 import { allowlistAnthropicBetas } from "./beta-allowlist";
 import { pairAnthropicBetaBody } from "./beta-body-pairs";
 import { applyAnthropicNativeCacheTtlDefault, resolveAnthropicCacheRetention } from "./cache-retention";
-export { contextManagementForWire } from "./beta-body-pairs";
-
-/**
- * Top-level Messages fields the native lane forwards. Everything else is dropped: an unknown or
- * beta-gated field would otherwise reach the provider unchecked. None of the dropped fields has
- * a name in the protocol feature vocabulary, so no feature effect is recorded for them.
- * Beta-gated top-level and nested fields are reconciled with the final header through
- * `beta-body-pairs.ts`, which also restores admitted top-level schemas.
- */
+/** Top-level Messages fields the native lane forwards. */
 export const ANTHROPIC_MESSAGES_PASSTHROUGH_FIELDS = [
   "model",
   "messages",
@@ -79,14 +59,11 @@ export interface AnthropicMessagesPassthroughRequest {
   droppedUnrecognizedBetas: number;
   /** Thinking signatures or `redacted_thinking` blocks were removed for this destination. */
   strippedOpaqueState: boolean;
-  /**
-   * OAuth only: wire tool name to the caller's name, for every tool the OAuth prefix renamed.
-   * The lane maps `tool_use` names in the answer back through it.
-   */
+  /** OAuth only: wire tool name to the caller's name, for every tool the OAuth prefix renamed. */
   oauthToolNames?: ReadonlyMap<string, string>;
 }
 
-export interface AnthropicMessagesPassthroughOptions {
+interface AnthropicMessagesPassthroughOptions {
   /** The caller's `anthropic-beta` header, handed over by the ingress. */
   callerAnthropicBeta?: string | null;
   /** Provider UUID captured with the serving OAuth credential; never a local account slot id. */
@@ -100,7 +77,7 @@ export interface AnthropicMessagesPassthroughOptions {
 }
 
 /** The allowlisted copy of `body` with `model` set to the wire model. Shallow: nothing is cloned. */
-export function anthropicMessagesPassthroughBody(
+function anthropicMessagesPassthroughBody(
   body: Readonly<Record<string, unknown>>,
   modelId: string,
 ): Record<string, unknown> {
@@ -160,12 +137,9 @@ function mapOAuthContentBlocks(blocks: unknown[], mapBlock: (block: Rec) => Rec)
 }
 
 /**
- * The Claude OAuth request shape the adapter produces, applied to a Messages body: the Claude
- * Code identity as the first system block, and declared client tool names under the OAuth
- * prefix — in declarations, choices, uses and typed references, including tool-result content.
- * An observed Claude Code client keeps its own tool names (no rename, an empty reverse map).
- * Copy-on-write; arguments, schemas, unknown containers and cache markers stay opaque.
- * Ambiguous original or wire names are refused before any history is rewritten.
+ * The Claude OAuth request shape the adapter produces, applied to a Messages body: the Claude Code
+ * identity as the first system block, and declared client tool names under the OAuth prefix — in
+ * declarations, choices, uses and typed references, including tool-result content.
  */
 export function anthropicOAuthWireBody(body: Rec, clientIdentity?: AnthropicClientIdentity): { body: Rec; toolNames: Map<string, string> } {
   const out: Rec = { ...body };
@@ -261,9 +235,8 @@ export function anthropicOAuthWireBody(body: Rec, clientIdentity?: AnthropicClie
 }
 
 /**
- * What the native lane sends for this provider, without a credential: the allowlisted body,
- * opaque state kept only for first-party Anthropic, and the OAuth request shape for an OAuth
- * provider. The builder below sends it after beta pairing; `count_tokens` counts the paired body.
+ * What the native lane sends for this provider, without a credential: the allowlisted body, opaque
+ * state kept only for first-party Anthropic, and the OAuth request shape for an OAuth provider.
  */
 export function anthropicMessagesNativeWireBody(
   provider: Pick<OcxProviderConfig, "baseUrl" | "authMode">,
@@ -302,10 +275,9 @@ export function anthropicMessagesNativeCountBody(
 }
 
 /**
- * Build the upstream request. Throws the adapter's own errors for a missing credential or a
- * malformed or unresolved base URL, and refuses an OAuth credential for any destination other
- * than first-party Anthropic. `config.cacheRetention` decides the TTL of caller breakpoints
- * that carry none (see applyAnthropicNativeCacheTtlDefault).
+ * Build the upstream request. Throws the adapter's own errors for a missing credential or a malformed
+ * or unresolved base URL, and refuses an OAuth credential for any destination other than first-party
+ * Anthropic.
  */
 export function buildAnthropicMessagesPassthroughRequest(
   provider: OcxProviderConfig,

@@ -6,17 +6,13 @@ const COMMUNITY_REVOCATION_FILE_RE = new RegExp(
   `^revocation-(${COMMUNITY_ID_FRAGMENT})\\.json$`,
 );
 
-export interface CommunityBundleFileIdentity {
+interface CommunityBundleFileIdentity {
   publisherKeyId: string;
   bundleId: string;
 }
 
 export function communityBundleFileName(publisherKeyId: string, bundleId: string): string {
   return `bundle-${publisherKeyId}-${bundleId}.json`;
-}
-
-export function communityRevocationFileName(revocationId: string): string {
-  return `revocation-${revocationId}.json`;
 }
 
 export function parseCommunityBundleFileName(name: string): CommunityBundleFileIdentity | null {

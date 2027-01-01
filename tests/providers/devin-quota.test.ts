@@ -157,7 +157,6 @@ describe("Devin GetUserStatus decode and mapping", () => {
   });
 
   test("proto3 zero omission: a used balance alone still reads as an exhausted pool", () => {
-    // available_prompt = 0 is omitted on the wire; the used count is the evidence.
     expect(devinQuotaFromStatus(decodeDevinUserStatus(creditPlan({ 6: 50 }))!, 1).monthlyPercent).toBe(100);
     expect(devinQuotaFromStatus(decodeDevinUserStatus(creditPlan({ 8: 100 }))!, 1).monthlyPercent).toBe(0);
     expect(devinQuotaFromStatus(decodeDevinUserStatus(creditPlan({ 7: 5, 4: 15 }))!, 1).monthlyPercent).toBe(25);

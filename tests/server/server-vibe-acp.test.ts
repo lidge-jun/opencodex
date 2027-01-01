@@ -7,7 +7,8 @@
  * conversation still works afterwards. The agent is a fake (tests/fixtures/vibe-acp).
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { clearComboSelectionState, clearComboTargetCooldowns } from "../../src/combos";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { saveConfig } from "../../src/config";
@@ -17,12 +18,12 @@ import { vibeAcpPreflightResponse } from "../../src/server/responses/vibe-acp-pr
 import type { RouteDecisionTraceV1 } from "../../src/routing/trace";
 import type { RequestLogContext } from "../../src/server/request-log";
 import type { OcxConfig } from "../../src/types";
+import { writeLauncher } from "../helpers/fake-cli";
 import { installIsolatedCodexHome, type IsolatedCodexHome } from "../helpers/isolated-codex-home";
 import { managementFetch } from "../helpers/management-auth";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { fixturePath } from "../helpers/repo-root";
 
-const shellLiteral = (value: string): string => "'" + value.replaceAll("'", "'\"'\"'") + "'";
 const saved: Record<string, string | undefined> = {};
 let testDir = "";
 let isolatedCodexHome: IsolatedCodexHome | null = null;
@@ -33,7 +34,8 @@ let apiRequests: string[] = [];
 let api: ReturnType<typeof Bun.serve> | undefined;
 
 beforeEach(() => {
-  for (const key of ["OPENCODEX_HOME", "OPENCODEX_VIBE_ACP_BIN", "MISTRAL_API_KEY"]) saved[key] = process.env[key];
+  for (const key of ["OPENCODEX_HOME", "OPENCODEX_VIBE_ACP_BIN", "MISTRAL_API_KEY", "OCX_VIBE_ACP_DELEGATION"]) saved[key] = process.env[key];
+  delete process.env.OCX_VIBE_ACP_DELEGATION;
   isolatedCodexHome = installIsolatedCodexHome("ocx-vibe-acp-codex-");
   testDir = mkdtempSync(join(tmpdir(), "ocx-vibe-acp-server-"));
   process.env.OPENCODEX_HOME = join(testDir, "home");
@@ -42,11 +44,9 @@ beforeEach(() => {
   recordFile = join(testDir, "record.jsonl");
   scenarioFile = join(testDir, "scenario");
   writeFileSync(scenarioFile, "answer");
-  wrapper = join(testDir, "vibe-acp");
-  writeFileSync(wrapper, `#!/bin/sh
-VIBE_FAKE_SCENARIO_FILE=${shellLiteral(scenarioFile)} VIBE_FAKE_RECORD_FILE=${shellLiteral(recordFile)} exec ${shellLiteral(process.execPath)} ${shellLiteral(fixturePath("vibe-acp/fake-vibe-acp.ts"))} "$@"
-`);
-  chmodSync(wrapper, 0o755);
+  wrapper = writeLauncher(join(testDir, "vibe-acp"), fixturePath("vibe-acp/fake-vibe-acp.ts"), {
+    VIBE_FAKE_SCENARIO_FILE: scenarioFile, VIBE_FAKE_RECORD_FILE: recordFile,
+  });
   process.env.OPENCODEX_VIBE_ACP_BIN = wrapper;
   apiRequests = [];
   api = Bun.serve({
@@ -87,7 +87,7 @@ const turn = (model: string, text = "Explain how this project runs its tests.") 
 
 const records = () => existsSync(recordFile) ? readFileSync(recordFile, "utf8").trim().split("\n").map(line => JSON.parse(line)) : [];
 
-describe.skipIf(process.platform === "win32")("mistral-vibe-acp beside the Mistral API provider", () => {
+describe("mistral-vibe-acp beside the Mistral API provider", () => {
   test("every Vibe failure and a cancelled turn stop with their reason and send nothing to the Mistral API", async () => {
     saveConfig(config());
     const server = startServer(0);
@@ -107,7 +107,6 @@ describe.skipIf(process.platform === "win32")("mistral-vibe-acp beside the Mistr
         const text = await (await post(turn("mistral-vibe-acp/vibe"))).text();
         expect(text, scenario).toContain(code);
         expect(text, scenario).not.toContain("api answer");
-        // The agent's own error text never reaches the client.
         expect(text, scenario).not.toContain("sk-nevershow");
         expect(text, scenario).not.toContain("Usage limit reached for your Vibe plan");
       }
@@ -132,7 +131,6 @@ describe.skipIf(process.platform === "win32")("mistral-vibe-acp beside the Mistr
       const missing = await (await post(turn("mistral-vibe-acp/vibe"))).text();
       expect(missing).toContain("vibe_acp_unavailable");
 
-      // Nothing above reached the Mistral API.
       expect(apiRequests).toEqual([]);
 
       // A separate conversation on the API provider still works, with neither provider changed.
@@ -144,10 +142,44 @@ describe.skipIf(process.platform === "win32")("mistral-vibe-acp beside the Mistr
     }
   }, 60_000);
 
-  test("a subagent turn is refused by the pipeline preflight before Vibe starts or the API is asked", async () => {
+  test.each([true, false])("an exhausted Vibe combo cannot fall through to a paid API (stream=%s)", async stream => {
+    clearComboSelectionState();
+    clearComboTargetCooldowns();
+    const base = config();
+    base.combos = { pair: { strategy: "failover", targets: [
+      { provider: "mistral-vibe-acp", model: "vibe" }, { provider: "mistral-api", model: "mistral-small" },
+    ] } };
+    saveConfig(base);
+    writeFileSync(scenarioFile, "allowance");
+    const server = startServer(0);
+    try {
+      const response = await fetch(new URL("/v1/responses", server.url), {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ ...JSON.parse(turn("combo/pair")), stream }),
+      });
+      const text = await response.text();
+      expect(records()).toHaveLength(1);
+      expect(apiRequests).toEqual([]);
+      expect(text).toContain("vibe_acp_allowance_exhausted");
+    } finally {
+      await server.stop(true);
+    }
+  }, 30_000);
+
+  test("a subagent turn passes by default (D7) and is refused by preflight when OCX_VIBE_ACP_DELEGATION=0", async () => {
     saveConfig(config());
     const server = startServer(0);
     try {
+      const openResponse = await fetch(new URL("/v1/responses", server.url), {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-codex-turn-metadata": JSON.stringify({ subagent_kind: "thread_spawn" }) },
+        body: turn("mistral-vibe-acp/vibe"),
+      });
+      expect(openResponse.status).toBe(200);
+      expect(await openResponse.text()).toContain("vibe says hello");
+      const openCount = records().length;
+
+      process.env.OCX_VIBE_ACP_DELEGATION = "0";
       const response = await fetch(new URL("/v1/responses", server.url), {
         method: "POST",
         headers: { "content-type": "application/json", "x-codex-turn-metadata": JSON.stringify({ subagent_kind: "thread_spawn" }) },
@@ -155,7 +187,7 @@ describe.skipIf(process.platform === "win32")("mistral-vibe-acp beside the Mistr
       });
       expect(response.status).toBe(403);
       expect(await response.json()).toMatchObject({ error: { type: "permission_error", code: "vibe_acp_interactive_only" } });
-      expect(records()).toEqual([]);
+      expect(records().length).toBe(openCount);
       expect(apiRequests).toEqual([]);
     } finally {
       await server.stop(true);
@@ -198,6 +230,7 @@ describe("mistral-vibe-acp inside a routing profile", () => {
       body: JSON.stringify({ model: "policy/mistral", input: "hello", stream: false }),
     });
     const logCtx = { requestedModel: "policy/mistral", routeDecision: trace, attempts: [] } as unknown as RequestLogContext;
+    process.env.OCX_VIBE_ACP_DELEGATION = "0";
     const response = await handleResponsesWithPolicyFallback(request, config(), logCtx, {}, {
       runCore: async (req, _config, context, options) => {
         const body = await req.json() as { model: string };
@@ -206,7 +239,7 @@ describe("mistral-vibe-acp inside a routing profile", () => {
         seen.push(body.model);
         if (seen.length > 1) return Response.json({ status: "completed" });
         return vibeAcpPreflightResponse({
-          adapterName: "vibe-acp", requestHeaders: req.headers, forwardHeaders: new Headers(), body,
+          adapterName: "vibe-acp", provider: undefined, requestHeaders: req.headers, forwardHeaders: new Headers(), body,
           comboAttempt: false, internalDecisionCall: false, subagentFallback: false, policyRoute: true, logCtx: context,
         })!;
       },

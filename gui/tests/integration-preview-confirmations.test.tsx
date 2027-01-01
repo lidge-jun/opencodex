@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
@@ -35,21 +36,15 @@ function plan(fingerprint: string, path = "providers.opencodex"): IntegrationMut
   };
 }
 
+let dom: DomHarness;
 let windowValue: Window;
 let container: HTMLElement;
 let root: Root | null;
-const previous = new Map<string, unknown>();
 
 beforeEach(() => {
-  windowValue = new Window({ url: "http://localhost/#integrations" });
-  container = windowValue.document.createElement("div") as unknown as HTMLElement;
-  windowValue.document.body.appendChild(container as unknown as Node);
-  for (const key of ["window", "document", "navigator", "localStorage", "sessionStorage", "fetch"] as const) {
-    previous.set(key, Reflect.get(globalThis, key));
-    Object.defineProperty(globalThis, key, { configurable: true, value: Reflect.get(windowValue, key) });
-  }
-  previous.set("IS_REACT_ACT_ENVIRONMENT", Reflect.get(globalThis, "IS_REACT_ACT_ENVIRONMENT"));
-  Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { configurable: true, value: true });
+  dom = installDom({ url: "http://localhost/#integrations", windowGlobals: ["sessionStorage", "fetch"], createHost: true });
+  windowValue = dom.window;
+  container = dom.host;
   root = createRoot(container);
 });
 
@@ -62,9 +57,8 @@ async function waitFor(predicate: () => boolean): Promise<void> {
 }
 
 afterEach(async () => {
-  if (root) await act(async () => { root?.unmount(); root = null; });
-  for (const [key, value] of previous) Object.defineProperty(globalThis, key, { configurable: true, value });
-  previous.clear();
+  await dom.teardown(root);
+  root = null;
 });
 
 test("plan details render a semantic safe-path list without surrounding private values", async () => {
@@ -419,4 +413,32 @@ test("restore preview can be cancelled and aborts a late read", async () => {
   });
   expect(container.querySelector("dialog")).toBeNull();
   expect(container.textContent).not.toContain("Server change plan");
+});
+
+test("a shared DSH owner must be released before replacement", async () => {
+  const { default: FileIntegrationPage } = await import("../src/pages/integrations/FileIntegrationPage");
+  dom.setFetch((async () => Response.json({
+    clientId: "dsh", installed: true, state: "conflict", reason: "unowned-key", sharedOwner: "dsh-tui",
+    configPath: "/tmp/dsh/settings.yaml", snapshotCount: 0, retentionDegraded: false, operations: [],
+  })) as typeof fetch);
+  await act(async () => {
+    root?.render(<LanguageProvider><FileIntegrationPage apiBase="http://dsh.invalid" client="dsh" active /></LanguageProvider>);
+  });
+  await waitFor(() => !!container.textContent?.includes("ocx client off dsh-tui"));
+  expect(Array.from(container.querySelectorAll("button")).some(button => button.textContent?.trim() === "Replace")).toBe(false);
+});
+
+test("DSH TUI export actions describe the legacy file before download and announce the managed alternative", async () => {
+  const { default: ClientConfigPanel } = await import("../src/components/apikeys-workspace/ClientConfigPanel");
+  dom.setFetch((async () => Response.json({ text: "{}", filename: "settings.yaml", mediaType: "application/yaml", modelCount: 1 })) as typeof fetch);
+  await act(async () => {
+    root?.render(<LanguageProvider><ClientConfigPanel apiBase="http://export.invalid" baseUrl="http://export.invalid" hasKeys /></LanguageProvider>);
+  });
+  const actions = container.querySelectorAll<HTMLButtonElement>('button[aria-label*="DSH TUI"][aria-describedby]');
+  expect(actions.length).toBe(2);
+  for (const action of actions) {
+    expect(document.getElementById(action.getAttribute("aria-describedby")!)?.textContent).toContain("DSH TUI integration");
+  }
+  await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="Download DSH TUI config"]')!.click(); });
+  expect(container.textContent).toContain("Downloaded settings.yaml. Legacy settings.yaml export");
 });

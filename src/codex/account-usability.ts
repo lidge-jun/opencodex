@@ -43,44 +43,18 @@ export interface CodexAccountUsabilityOptions {
   daybreakAccountRanks?: ReadonlyMap<string, number>;
   /** Exact upstream refusals exclude automatic selection until expiry or a new grant. */
   observedDeniedModelAccountIds?: ReadonlySet<string>;
-  /** Reports the first guard that excludes a candidate, without its identity. */
   onCandidateExcluded?: (reason: CodexPoolCandidateExclusion) => void;
   /** Internal to this selection. Never include slot IDs in the diagnostic above. */
   quotaEvidenceAccountIds?: Set<string>;
-  /**
-   * This request's conversation carries live uploaded-file references (#4778).
-   *
-   * Also not read by this module, and for the same reason: it is a retention preference, never an
-   * eligibility boundary. Uploaded files are scoped to the account that issued them, so moving
-   * such a conversation orphans the reference and every later turn is refused with
-   * `409 account_change_file_scope` -- the reference stays in history, so the conversation is
-   * effectively dead. Retention makes that refusal rarer; it can never replace it, because an
-   * account can always become unable to serve.
-   */
+  // Retention makes that refusal rarer; it can never replace it, because an account can always
+  // become unable to serve.
   retainAccountForUploadedFiles?: boolean;
-  /**
-   * Main is live for this request only because the request carries its own main bearer (#5019).
-   *
-   * Main may then win this request's selection, but that credential belongs to the request, not
-   * to the Pool: selecting it must never be written back as the shared active account. Persisting
-   * it made every later request -- including one whose caller identity is unreadable, or one that
-   * owns the cooled subscription -- follow a main the operator never chose.
-   */
+  /** Main is live for this request only because the request carries its own main bearer. */
   requestOwnedMainCredential?: boolean;
-  /**
-   * The caller named this account explicitly (an account-qualified route). Explicit selectors are
-   * an operator choice outside the pool-only policy; every automatic path omits this, so a path
-   * that forgets it still keeps native main out of Pool rotation.
-   */
   explicitAccountSelector?: boolean;
 }
 
-/**
- * Why an account was refused, in the order the checks run. This is the attribution half of
- * selection: an operator whose model quietly disappeared needs to know that one account fell out
- * and why, not merely that the pool got smaller (#4212).
- */
-export type CodexAccountUnusableReason =
+type CodexAccountUnusableReason =
   | "already_attempted"
   | "model_not_entitled"
   | "pool_only"
@@ -170,7 +144,6 @@ function storedAccountUnusableReason(
   return undefined;
 }
 
-/** Inspect only a rejected selection. One read-only view covers every stored slot and its generation. */
 export function storedQuotaCredentialsUsable(config: OcxConfig, options: CodexAccountUsabilityOptions): boolean {
   if (!options.quotaEvidenceAccountIds?.size) return false;
   let snapshot: ReturnType<typeof peekCodexAccountRecordStore> | undefined;

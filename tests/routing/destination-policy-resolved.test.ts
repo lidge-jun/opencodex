@@ -404,7 +404,6 @@ describe("#2810 explicit-zero mapped benchmark answers under the fake-IP opt-in"
   });
 
   test("a literal URL is still refused, opt-in or not", () => {
-    // The opt-in is a DNS-answer exception. A user-configured literal never reaches it.
     expect(providerDestinationConfigError("p", provider("https://[::ffff:0:c612:1b]/v1")))
       .toContain("non-global");
     expect(providerDestinationConfigError("p", provider("https://[::ffff:0:5db8:d822]/v1")))

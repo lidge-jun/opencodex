@@ -166,7 +166,6 @@ describe("port selection", () => {
     // `ocx start --port 10198` beside a live proxy on 10100: the sibling gets its port,
     // but config.port stays 10100 so the next `ocx service` install is not re-pinned.
     expect(shouldPersistSelectedPort(10100, 10198, 10198, { sibling: true })).toBe(false);
-    // The same arguments without the sibling flag are the ordinary first-start persist.
     expect(shouldPersistSelectedPort(10100, 10198, 10198)).toBe(true);
     expect(shouldPersistSelectedPort(10100, 10198, 10198, { sibling: false })).toBe(true);
   });
@@ -229,7 +228,6 @@ describe("port selection", () => {
   });
 
   test("isPortAvailable is false for non-EADDRINUSE listen errors (fail closed)", async () => {
-    // 192.0.2.1 is TEST-NET-1 — typically EADDRNOTAVAIL / not assignable on desktop stacks.
     expect(await isPortAvailable(54321, "192.0.2.1")).toBe(false);
   });
 });

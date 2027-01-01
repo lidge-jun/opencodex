@@ -1,5 +1,5 @@
 import { createOpenAIChatAdapter } from "../../adapters/openai-chat";
-import { createResponsesPassthroughAdapter } from "../../adapters/openai-responses";
+import { createResponsesPassthroughAdapter } from "../../adapters/openai-responses/passthrough";
 import { bridgeToResponsesSSE, buildResponseJSON } from "../../bridge";
 import { anthropicToResponsesTranslation } from "../../claude/inbound";
 import { responsesSseToAnthropicSse } from "../../claude/outbound";
@@ -43,7 +43,7 @@ async function collectAdapterEvents(gen: AsyncGenerator<AdapterEvent>): Promise<
   return events;
 }
 
-export function nonstreamObservationJson(
+function nonstreamObservationJson(
   parsedEvents: AdapterEvent[],
   responseJson: Record<string, unknown>,
   model = "fixture-model",
@@ -650,7 +650,7 @@ async function executeStreamScenario(caseRecord: CaseRecord): Promise<Normalized
   return observation;
 }
 
-export async function executeScenario(caseRecord: CaseRecord): Promise<NormalizedObservation> {
+async function executeScenario(caseRecord: CaseRecord): Promise<NormalizedObservation> {
   if (caseRecord.fixture.role === "synthetic_tool") {
     const observation = executeMcpSyntheticAction(caseRecord);
     attachMcpVerifiers(observation, caseRecord);

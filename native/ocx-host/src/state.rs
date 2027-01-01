@@ -338,6 +338,7 @@ pub struct HostState {
     attestation_pending: Mutex<Option<String>>,
     attestation_secret: OnceLock<String>,
     combo_cooldowns: ComboCooldowns,
+    combo_write_fence: Option<String>,
     proxy_declaration: ProxyDeclaration,
 }
 
@@ -356,8 +357,7 @@ fn report_history_load(loaded: LoadedHistory) -> LogStore {
 }
 
 fn resolve_sse_idle_timeout_ms() -> u64 {
-    std::env::var("OCX_SSE_IDLE_TIMEOUT_MS")
-        .ok()
+    crate::config::sse_idle_timeout_from_env()
         .and_then(|v| v.trim().parse::<u64>().ok())
         .filter(|&ms| ms > 0)
         .unwrap_or(DEFAULT_SSE_IDLE_TIMEOUT.as_millis() as u64)
@@ -374,6 +374,14 @@ impl HostState {
             Ok(secret) => Some(secret),
             Err(err) => {
                 diagnostics::emit(format!("attestation secret unavailable: {err}"));
+                None
+            }
+        };
+        // Without a fence the dashboard treats the list like one from an older server.
+        let combo_write_fence = match crate::security::generate_uuid_v4() {
+            Ok(fence) => Some(fence),
+            Err(err) => {
+                diagnostics::emit(format!("combo write fence unavailable: {err}"));
                 None
             }
         };
@@ -396,6 +404,7 @@ impl HostState {
             attestation_pending: Mutex::new(attestation_pending),
             attestation_secret: OnceLock::new(),
             combo_cooldowns: ComboCooldowns::default(),
+            combo_write_fence,
             proxy_declaration,
         })
     }
@@ -406,6 +415,12 @@ impl HostState {
 
     pub fn attestation_secret(&self) -> Option<&str> {
         self.attestation_secret.get().map(String::as_str)
+    }
+
+    /// The `writeFence` of `GET /api/combos`. A restarted host has a new one, like the
+    /// TypeScript proxy (`src/server/management/combo-write-fence.ts`).
+    pub fn combo_write_fence(&self) -> Option<&str> {
+        self.combo_write_fence.as_deref()
     }
 
     /// Take exclusive ownership of the home directory for as long as this host serves.
@@ -459,7 +474,9 @@ impl HostState {
         let loaded = LogStore::load_jsonl(&self.home_dir.join("usage.jsonl"), unix_now_ms());
         if loaded.read_error.is_some() {
             report_history_load(loaded);
-            diagnostics::emit("usage.jsonl reload after home lock skipped: history unreadable".to_owned());
+            diagnostics::emit(
+                "usage.jsonl reload after home lock skipped: history unreadable".to_owned(),
+            );
             return;
         }
         *self.logs.lock().unwrap_or_else(|e| e.into_inner()) = report_history_load(loaded);

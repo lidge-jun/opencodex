@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import {
   chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync,
@@ -7,7 +7,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { setWindowsHardeningForTests } from "../../src/config/atomic-write";
-import { GATEWAY_CLIENTS, type GatewayClientContext } from "../../src/integrations/gateway-clients";
+import { GATEWAY_CLIENTS, gatewayClientsStatus, type GatewayClientContext } from "../../src/integrations/gateway-clients";
 import * as atomicReplace from "../../src/lib/windows-atomic-replace";
 import { setIcaclsRunnerForTests, setPlatformForTests } from "../../src/lib/windows-secret-acl";
 
@@ -226,6 +226,32 @@ test("agy keeps an undecodable tracked profile and its restore record", () => {
   expect(readFileSync(profile())).toEqual(utf16be);
 });
 
+test("Antigravity settings that are not UTF-8 are left alone, and so is their restore record", () => {
+  const client = GATEWAY_CLIENTS.antigravity;
+  // "한글" in the Korean code page, in a value OpenCodex does not manage.
+  const damage = () => {
+    const [before, after] = read(settings()).split("dark");
+    const bytes = Buffer.concat([Buffer.from(before!), Buffer.from([0xc7, 0xd1, 0xb1, 0xdb]), Buffer.from(after!)]);
+    writeFileSync(settings(), bytes);
+    return bytes;
+  };
+  const refused = { ok: false, code: "unsupported-file", changed: false, message: expect.stringContaining("not UTF-8 text") };
+
+  writeFileSync(settings(), originals.antigravity);
+  const original = damage();
+  expect(client.connect(ctx, target)).toMatchObject(refused);
+  expect(readFileSync(settings()).equals(original)).toBe(true);
+  expect(existsSync(recordPath("antigravity"))).toBe(false);
+  expect(client.status(ctx, target).notes.map(note => note.code)).toContain("settings-not-utf8");
+
+  writeFileSync(settings(), originals.antigravity);
+  expect(client.connect(ctx, target).ok).toBe(true);
+  const connected = damage(), record = read(recordPath("antigravity"));
+  expect(client.disconnect(ctx)).toMatchObject(refused);
+  expect(readFileSync(settings()).equals(connected)).toBe(true);
+  expect(read(recordPath("antigravity"))).toBe(record);
+});
+
 test("agy refuses BOM-less UTF-16 instead of appending a different encoding", () => {
   const utf16 = Buffer.from(originals.agy, "utf16le");
   writeFileSync(profile(), utf16);
@@ -366,4 +392,31 @@ test.skipIf(process.platform === "win32" || process.getuid?.() === 0)("Antigravi
     chmodSync(modernDirectory, 0o755);
   }
   expect(read(modernSettings())).toBe(originals.antigravity);
+});
+
+describe("agy connector", () => {
+  test("a Windows override counts as installed only when Windows can start it", () => {
+    const win: GatewayClientContext = { ...ctx, platform: "win32", env: { PATH: join(root, "empty") } };
+    for (const [name, expected] of [["agy", "unavailable"], ["agy.txt", "unavailable"], ["agy.exe", "off"]] as const) {
+      const override = join(root, name);
+      writeFileSync(override, "fixture");
+      win.env.OPENCODEX_AGY_BIN = override;
+      expect({ name, state: gatewayClientsStatus(win, target).find(row => row.id === "agy")?.unifiedState }).toEqual({ name, state: expected });
+    }
+  });
+
+  test.skipIf(process.platform === "win32")("an agy on PATH counts as installed beside an override that is missing, relative or valid", () => {
+    const bin = join(root, "bin");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "agy"), "#!/bin/sh\n", { mode: 0o755 });
+    const state = () => gatewayClientsStatus(ctx, target).find(row => row.id === "agy")?.unifiedState;
+    ctx.env.PATH = bin;
+    for (const override of [undefined, join(root, "missing", "agy"), "agy"]) {
+      if (override === undefined) delete ctx.env.OPENCODEX_AGY_BIN; else ctx.env.OPENCODEX_AGY_BIN = override;
+      expect({ override, state: state() }).toEqual({ override, state: "off" });
+    }
+    ctx.env.PATH = join(root, "empty");
+    ctx.env.OPENCODEX_AGY_BIN = join(bin, "agy");
+    expect(state()).toBe("off");
+  });
 });

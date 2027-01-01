@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, jest, mock, spyOn, test } from
 import { chmodSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { deactivateJevQuotaActivation, reconcileJevQuotaActivation, startJevQuotaActivation } from "../../src/combos/jev-quota-activation";
+import { jevPacingHistoryActive } from "../../src/combos/jev-quota-pacing-history";
 import { clearDecisionAccountQuotas, decisionQuotaSinkActive, publishDecisionAccountQuota, readLoadedDecisionQuotaPool } from "../../src/lib/decision-quota-sink";
 import { decisionQuotaSnapshotWriteCountForTests, readLoadedDecisionQuotaPool as readSnapshotPool } from "../../src/providers/quota-decision-snapshot";
 import { credentialGeneration, getAccountSet, loadAuthStore, saveAccountCredential, saveCredential } from "../../src/oauth/store";
@@ -11,6 +12,7 @@ import { clearMainAccountCredentialPresence, clearMainAccountInfoCache, mainDeci
 import { notifyLiveConfigObservers, reconcileLiveStateStores, setLiveStateStoreConfig } from "../../src/lib/state-store-registrations";
 import { createOptionalListenerSet } from "../../src/server/index/optional-listeners";
 import { handleComboRoutes } from "../../src/server/management/combo-routes";
+import { handleManagementAPI } from "../../src/server/management-api";
 import { ConfigWritePublishedError } from "../../src/config/persist-unlocked";
 import * as oauthStoreModule from "../../src/oauth/store";
 import { readAnthropicUsageQuota } from "../../src/providers/claude-cli-usage";
@@ -31,6 +33,8 @@ import * as derivedRegistries from "../../src/config/derived-registries";
 import { getConfigPath, saveConfig } from "../../src/config";
 import type { OcxConfig } from "../../src/types";
 import { createTempHome, type TempHome } from "../helpers/temp-home";
+import { catalogConvergenceFactory } from "../helpers/catalog-convergence";
+import { ManagementRequest } from "../helpers/management-auth";
 import { anthropicHelperMessagesUrl, fetchAnthropicHelper, resolveAnthropicHelperSnapshot } from "../../src/sidecar/anthropic-binding";
 
 const targets = [{ provider: "fixture", model: "m" }];
@@ -89,7 +93,6 @@ function expectWithdrawn(): void {
   expect(decisionQuotaSinkActive()).toBe(false);
   for (const provider of pools) {
     expect(readLoadedDecisionQuotaPool(provider)).toBeUndefined();
-    // Check the backing snapshot too: detaching the slot must also withdraw retained rows.
     expect(readSnapshotPool(provider)).toBeUndefined();
   }
 }
@@ -176,6 +179,30 @@ describe("opt-in JEV quota activation", () => {
     expect(decisionQuotaSinkActive()).toBe(true);
     delete live.combos!.first;
     reconcileJevQuotaActivation(live); expectWithdrawn();
+  });
+
+  test("toggling JEV pacing preserves confirmed quota evidence and starts or stops history separately", async () => {
+    const seeded = await seedStores();
+    const fallbackOnly = config({ saved: { strategy: "jev", targets, jevSubscriptionFallback: true } });
+    reconcileJevQuotaActivation(fallbackOnly);
+    const now = Date.now();
+    publishDecisionAccountQuota("anthropic", seeded.authId, credentialGeneration(seeded.credential),
+      [{ window: "weekly", percent: 100, observedAt: now, resetAt: now + 3_600_000 }], false);
+    const windows = () => readLoadedDecisionQuotaPool("anthropic")?.find(row => row.id === seeded.authId)?.windows;
+    expect(windows()).toMatchObject([{ window: "weekly", percent: 100 }]);
+    expect(jevPacingHistoryActive()).toBe(false);
+    const writes = decisionQuotaSnapshotWriteCountForTests();
+
+    const withPacing = config({ saved: { strategy: "jev", targets, jevSubscriptionFallback: true, jevQuotaPacing: true } });
+    reconcileJevQuotaActivation(withPacing);
+    expect(jevPacingHistoryActive()).toBe(true);
+    expect(windows()).toMatchObject([{ window: "weekly", percent: 100 }]);
+    expect(decisionQuotaSnapshotWriteCountForTests()).toBe(writes);
+
+    reconcileJevQuotaActivation(fallbackOnly);
+    expect(jevPacingHistoryActive()).toBe(false);
+    expect(windows()).toMatchObject([{ window: "weekly", percent: 100 }]);
+    expect(decisionQuotaSnapshotWriteCountForTests()).toBe(writes);
   });
 
   test("a producer completion while inactive makes no snapshot write", () => {
@@ -699,11 +726,13 @@ describe("live owner lifecycle and published combo writes", () => {
       method, ...(method === "PUT" ? { headers: { "content-type": "application/json" },
         body: JSON.stringify({ id: "saved", combo: enabled }) } : {}),
     });
-    await expect(handleComboRoutes({ req, url: new URL(req.url), config: live, deps: {}, version: "fixture",
+    const response = await handleComboRoutes({ req, url: new URL(req.url), config: live, deps: {}, version: "fixture",
       trustedLoopbackIngress: true, guiSessionIssuance: null,
       convergeCodexCatalog: async () => ({ status: "committed", changed: false, degraded: false, notices: [] }),
       syncClaudeAgentDefsBestEffort: async () => {},
-    })).rejects.toBeInstanceOf(ConfigWritePublishedError);
+    });
+    expect(response?.status).toBe(409);
+    expect(await response!.json()).toMatchObject({ published: true, code: "config_save_state_unknown" });
     expect(refresh).toHaveBeenCalled();
     const persisted = JSON.parse(readFileSync(getConfigPath(), "utf8"));
     if (method === "PUT") {
@@ -716,6 +745,36 @@ describe("live owner lifecycle and published combo writes", () => {
       expect(live.combos?.saved).toBeUndefined();
       expectWithdrawn();
     }
+  });
+
+  test("management API reports a published quota-signal save as active", async () => {
+    const live = config({});
+    saveConfig(live);
+    setLiveStateStoreConfig(live);
+    stopOwner = startJevQuotaActivation(live);
+    const request = new ManagementRequest("http://127.0.0.1:10100/api/combos", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ id: "saved", combo: enabled }),
+    });
+    const response = await handleManagementAPI(request, new URL(request.url), live, {
+      saveConfigPreservingClaudeCode: candidate => {
+        saveConfig(candidate);
+        throw new ConfigWritePublishedError(new Error("private fixture bookkeeping detail"));
+      },
+      createManagementConvergeCodex: catalogConvergenceFactory(),
+    });
+    expect(response?.status).toBe(200);
+    expect(await response!.json()).toMatchObject({
+      ok: true,
+      success: true,
+      published: true,
+      warning: "config_bookkeeping_failed",
+      bookkeepingError: { code: "config_bookkeeping_failed" },
+    });
+    expect(JSON.parse(readFileSync(getConfigPath(), "utf8")).combos.saved.decisionQuotaSignals).toBe(true);
+    expect(live.combos?.saved?.decisionQuotaSignals).toBe(true);
+    expect(decisionQuotaSinkActive()).toBe(true);
   });
 });
 

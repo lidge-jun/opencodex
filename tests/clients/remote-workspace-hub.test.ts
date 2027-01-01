@@ -1,16 +1,9 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import {
-  RemoteWorkspaceHub,
-  RemoteWorkspaceHubAgentConnection,
-  RemoteWorkspacePairingRateLimitError,
-  REMOTE_WORKSPACE_AGENT_PROTOCOL_VERSION,
-  generateRemoteControlIdentityKeyPair,
-  parseRemoteWorkspaceHubState,
-  serializeRemoteWorkspaceAgentMessage,
-  type RemoteWorkspaceHubState,
-  type RemoteWorkspaceHubStateStore,
-} from "../../src/remote-control";
+import { RemoteWorkspaceHub, RemoteWorkspacePairingRateLimitError, parseRemoteWorkspaceHubState, type RemoteWorkspaceHubState, type RemoteWorkspaceHubStateStore } from "../../src/remote-control/workspace-hub";
+import { RemoteWorkspaceHubAgentConnection } from "../../src/remote-control/workspace-agent-connection";
+import { REMOTE_WORKSPACE_AGENT_PROTOCOL_VERSION, serializeRemoteWorkspaceAgentMessage } from "../../src/remote-control/workspace-agent-protocol";
+import { generateRemoteControlIdentityKeyPair } from "../../src/remote-control/crypto";
 
 class MemoryStore implements RemoteWorkspaceHubStateStore {
   state: RemoteWorkspaceHubState | null = null;

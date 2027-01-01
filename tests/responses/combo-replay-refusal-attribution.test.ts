@@ -92,7 +92,7 @@ async function turn(ingress: "HTTP" | "WebSocket", pool: boolean, reset: boolean
   } as OcxConfig;
   if (pool) {
     saveCodexAccountCredential("fixture-pool", { accessToken: "synthetic-access", refreshToken: "synthetic-refresh",
-      expiresAt: Date.now() + 300_000, chatgptAccountId: "fixture-chatgpt" });
+      expiresAt: Date.now() + 60 * 60_000, chatgptAccountId: "fixture-chatgpt" });
     updateAccountQuota("fixture-pool", 10);
   }
   let sends = 0;
@@ -158,7 +158,6 @@ async function turn(ingress: "HTTP" | "WebSocket", pool: boolean, reset: boolean
   expect(row.attempts).toHaveLength(1);
   expect(row.attempts![0]!.sendCount).toBe(1);
   expect(row.attempts![0]!.recoveryKinds).toEqual([]);
-  // Pool failures cool the physical account; keyed gateways cool the combo target.
   expect(isComboTargetInCooldown("refusal", target)).toBe(!reset && !pool);
   if (pool) {
     if (reset) expect(getCodexUpstreamHealth("fixture-pool")?.lastFailureStatus).toBeUndefined();
@@ -247,8 +246,6 @@ test.each([
         if (code === "upstream_reset_replay_refused") retainReplayRefusal(response);
         else markResponseNonReplayable(response);
         const failure = await consumeComboFailure(response);
-        // Force exhaustion at the quota-selection boundary by clearing the hop-decision
-        // metadata. The HTTP test below covers the real stop before fallback.
         options!.onConsumedComboFailure!({ ...failure, nonReplayable: undefined, upstreamCode: undefined });
         return failure.response;
       },

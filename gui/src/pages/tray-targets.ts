@@ -1,13 +1,6 @@
 import { bootstrapApiSession, configureApiTargets, hasApiSession } from '../api';
 import { apiBaseForPlane, discoverApiTargets, type ApiTargets } from '../api-targets';
 
-/**
- * The tray popup is its own entry point (gui/src/main.tsx mounts it without App), so it has to run
- * App's target sequence itself before its first management request: discover the runtime's targets,
- * install them for the shared auth fetch, and on a connected client bootstrap the hub session. Every
- * tray request then goes to the shared plane, as App routes Usage and Providers. Without this the
- * popup stayed on the standalone targets and asked the local client runtime for hub data (#6920).
- */
 export interface TrayTargetDeps {
   discover(initialBase: string, signal: AbortSignal): Promise<ApiTargets>;
   configure(targets: ApiTargets): void;

@@ -1,0 +1,31 @@
+{
+  "v": 1,
+  "id": "pool.select.error_pinned_missing",
+  "kernel": "pool.select_account",
+  "origin": {
+    "kind": "contract",
+    "refs": [
+      "src/providers/account-pool/selector.ts#selectPoolAccount"
+    ],
+    "license": "MIT"
+  },
+  "now": "2026-12-27T00:00:00Z",
+  "random": [],
+  "input": {
+    "target": {
+      "family": "gemini"
+    },
+    "strategy": "pinned",
+    "accounts": [
+      {
+        "id": "a"
+      }
+    ]
+  },
+  "expect": {
+    "ok": false,
+    "error": {
+      "code": "missing_pinned_account_id"
+    }
+  }
+}

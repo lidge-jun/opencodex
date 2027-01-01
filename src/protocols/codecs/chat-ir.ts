@@ -32,6 +32,7 @@ import {
 } from "../../chat/inbound";
 import { chatImageUrlFromPart } from "../../chat/image-parts";
 import { untranslatedChatInputMedia, untranslatedInputMediaMessage } from "../../responses/input-media";
+import { audioContentFromRaw } from "../../responses/audio";
 import { inlineDocumentFromDataUrl } from "../../responses/inline-document";
 import { functionCallArgumentsFromText } from "../../responses/parser";
 import { normalizeVisualizationContext } from "../../responses/visualization-directives";
@@ -76,7 +77,7 @@ function filePart(part: Rec): OcxContentPart | null {
 }
 
 /** User or tool content parts in source order; `media: false` keeps only text and images. */
-function contentParts(content: unknown, media = true): OcxContentPart[] {
+function contentParts(content: unknown, media = true, allowAudio = false): OcxContentPart[] {
   if (typeof content === "string") return content.length > 0 ? [{ type: "text", text: content }] : [];
   if (!Array.isArray(content)) return [];
   const parts: OcxContentPart[] = [];
@@ -102,6 +103,11 @@ function contentParts(content: unknown, media = true): OcxContentPart[] {
       continue;
     }
     if (!media) continue;
+    if (allowAudio && raw.type === "input_audio" && isRec(raw.input_audio)) {
+      const audio = audioContentFromRaw(raw.input_audio.data, raw.input_audio.format);
+      if (audio) parts.push(audio);
+      continue;
+    }
     const file = filePart(raw);
     if (file) parts.push(file);
   }
@@ -208,15 +214,20 @@ export interface ChatIrConversation {
   context: OcxContext;
 }
 
+export interface ChatIrOptions {
+  /** The route has a native input for WAV/MP3 clips in user messages. Off for every other route. */
+  allowUserAudio?: boolean;
+}
+
 /**
  * Decode a Chat body's conversation straight into the IR context. Throws
  * `ChatCompletionsRequestError` exactly where `chatCompletionsToResponsesBody` would.
  */
-export function chatConversationToIr(raw: unknown, modelId: string): ChatIrConversation {
+export function chatConversationToIr(raw: unknown, modelId: string, options: ChatIrOptions = {}): ChatIrConversation {
   if (!isRec(raw) || !Array.isArray(raw.messages) || raw.messages.length === 0) {
     throw new ChatCompletionsRequestError("messages must be a non-empty array");
   }
-  const unsupportedMedia = untranslatedChatInputMedia(raw);
+  const unsupportedMedia = untranslatedChatInputMedia(raw, { allowUserAudio: options.allowUserAudio });
   const videoRefusal = chatVideoRefusal(unsupportedMedia, raw);
   if (videoRefusal) throw videoRefusal;
   if (unsupportedMedia) throw new ChatCompletionsRequestError(untranslatedInputMediaMessage(unsupportedMedia));
@@ -321,7 +332,7 @@ export function chatConversationToIr(raw: unknown, modelId: string): ChatIrConve
       }
       case "user": {
         beginConversationTurn();
-        const parts = contentParts(msg.content);
+        const parts = contentParts(msg.content, true, options.allowUserAudio === true);
         if (parts.length > 0) {
           emitted = true;
           pending.length = 0;
@@ -443,8 +454,9 @@ export function withDirectChatConversation(
   base: OcxParsedRequest,
   chatBody: unknown,
   decoded: ChatIrConversation,
+  options: ChatIrOptions = {},
 ): OcxParsedRequest {
-  const conversation = decoded.modelId === base.modelId ? decoded : chatConversationToIr(chatBody, base.modelId);
+  const conversation = decoded.modelId === base.modelId ? decoded : chatConversationToIr(chatBody, base.modelId, options);
   const choice = base.options.toolChoice;
   if (choice && typeof choice === "object") {
     const selectors = "allowedTools" in choice ? choice.allowedTools : [choice.name];

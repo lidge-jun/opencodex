@@ -1,22 +1,9 @@
-/**
- * What a provider save keeps (#5563): operator compatibility settings survive an
- * unrelated POST overwrite with the same name, and none of them, nor the stored key pool, follow
- * the provider to a new destination.
- *
- * Each survival case saves through the management API, reloads the config from disk, routes the
- * provider the way a request would, and checks the next outgoing chat body. The expected body is
- * compared with the one built without the setting, so a probe that the setting does not affect
- * fails instead of passing vacuously.
- *
- * The two reasoning lists' PATCH and dashboard-save cases live in
- * management-provider-reasoning-lists.test.ts.
- */
 import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildOpenAIChatPassthroughRequest, createOpenAIChatAdapter } from "../../src/adapters/openai-chat";
-import { createResponsesPassthroughAdapter } from "../../src/adapters/openai-responses";
+import { createResponsesPassthroughAdapter } from "../../src/adapters/openai-responses/passthrough";
 import { planAnthropicServerTools } from "../../src/adapters/anthropic/advisor-tool";
 import { videoWireFor } from "../../src/images/video-wire";
 import { withTestTranslatorBudget } from "../helpers/translator-budget";
@@ -85,6 +72,31 @@ function send(url: URL, path: string, method: "PATCH" | "POST", body: unknown): 
   });
 }
 
+test("a running server keeps working beside blocks another build made unreadable, and a deleted key is gone", async () => {
+  const relay = { adapter: "openai-chat", baseUrl: BASE_URL, apiKey: "sk-relay" };
+  await withServer({ relay: { ...relay, requestPacing: { enabled: true, minIntervalMs: 1 }, modelDiscovery: { skipInvalidRows: true }, retryOnReset: { enabled: true, replacements: 1 } } }, async url => {
+    const path = join(home, "config.json");
+    const disk = (): Record<string, any> => JSON.parse(readFileSync(path, "utf8")) as Record<string, any>;
+    const created = await send(url, "/api/keys", "POST", { name: "ci" });
+    expect(created.status).toBeLessThan(300);
+    const { id } = await created.json() as { id: string };
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const outside = disk();
+      for (const field of ["requestPacing", "modelDiscovery", "retryOnReset"]) outside.providers.relay[field].futureField = 1;
+      outside.apiKeys.find((key: { id: string }) => key.id === id).budgets = [{ id: "b1", metric: "tokens", limit: 5, period: "day", futureField: 1 }];
+      writeFileSync(path, JSON.stringify(outside));
+      const removed = await fetch(new URL("/api/keys", url), { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ id }) });
+      expect([removed.status, (disk().apiKeys ?? []).some((key: { id: string }) => key.id === id)]).toEqual([200, false]);
+      for (const note of ["one", "two"]) {
+        const saved = await send(url, "/api/providers", "POST", { name: "relay", provider: { ...relay, note } });
+        expect([saved.status, disk().providers.relay.note]).toEqual([200, note]);
+      }
+      for (const field of ["requestPacing", "modelDiscovery", "retryOnReset"]) expect(disk().providers.relay[field]).toEqual(outside.providers.relay[field]);
+    } finally { warn.mockRestore(); }
+  });
+});
+
 test("the Fast switch follows a renamed official Anthropic API destination", async () => {
   const official: OcxProviderConfig = { adapter: "anthropic", authMode: "key", baseUrl: "https://api.anthropic.com", liveModels: false };
   await withServer({
@@ -132,7 +144,6 @@ const tool = {
   function: { name: "get_weather", parameters: { type: "object", properties: {} } },
 };
 
-/** Hosted search mixed with a client function tool, serialized through the Responses adapter. */
 function mixedHostedToolTypes(provider: OcxProviderConfig): unknown {
   const built = withTestTranslatorBudget(createResponsesPassthroughAdapter({ ...provider, adapter: "openai-responses" })).buildRequest({
     modelId: MODEL,
@@ -149,9 +160,7 @@ function mixedHostedToolTypes(provider: OcxProviderConfig): unknown {
 }
 
 interface CarryCase {
-  /** The stored row besides adapter and base URL. */
   seed: Partial<OcxProviderConfig>;
-  /** What the next outgoing request shows about the setting. */
   probe: (provider: OcxProviderConfig) => unknown;
 }
 
@@ -219,7 +228,6 @@ const CASES: Record<ProviderCompatCarryField, CarryCase> = {
     probe: provider => translatedAssistant(provider)?.reasoning_content,
   },
   requiresReasoningPlaceholderModels: {
-    // The preserve list alone implies a placeholder on a cache miss; the explicit [] opts out.
     seed: { preserveReasoningContentModels: [MODEL], requiresReasoningPlaceholderModels: [] },
     probe: provider => translatedAssistant(provider)?.reasoning_content,
   },
@@ -245,7 +253,6 @@ const CASES: Record<ProviderCompatCarryField, CarryCase> = {
   },
   forwardAdvisorTool: {
     seed: { forwardAdvisorTool: true },
-    // The Anthropic adapter's server-tool plan for this (non-first-party) gateway.
     probe: provider => planAnthropicServerTools({ ...provider, adapter: "anthropic" },
       [{ type: "advisor_20260301", name: "advisor", model: "claude-opus-4-8" }], undefined, new Set(), false).declared,
   },
@@ -254,9 +261,9 @@ const CASES: Record<ProviderCompatCarryField, CarryCase> = {
     // The bridge wire this row's video jobs use: the OpenAI wire finishes from /content, not a URL.
     probe: provider => videoWireFor(provider).requireUrl,
   },
+  terminalContinuationGuard: { seed: { terminalContinuationGuard: false }, probe: provider => provider.terminalContinuationGuard },
   messagePhaseInference: {
     seed: { messagePhaseInference: true },
-    // Whether this row's Responses passthrough streams get the phase-inference rewrite.
     probe: provider => providerInfersMessagePhase(provider),
   },
   embeddingModels: {
@@ -280,11 +287,12 @@ describe("an unrelated POST overwrite keeps each compatibility setting on the ne
     test(field, async () => {
       const { seed, probe } = CASES[field];
       const name = `relay-${field.toLowerCase()}`;
-      await withServer({ [name]: { adapter: "openai-chat", baseUrl: BASE_URL, apiKey: "sk-relay", ...seed } }, async url => {
+      const adapter = field === "terminalContinuationGuard" ? "anthropic" : "openai-chat";
+      await withServer({ [name]: { adapter, baseUrl: BASE_URL, apiKey: "sk-relay", ...seed } }, async url => {
         // An unrelated edit sends none of the compatibility settings.
         const save = await send(url, "/api/providers", "POST", {
           name,
-          provider: { adapter: "openai-chat", baseUrl: BASE_URL, apiKey: "sk-relay", defaultModel: MODEL },
+          provider: { adapter, baseUrl: BASE_URL, apiKey: "sk-relay", defaultModel: MODEL },
         });
         expect(save.status).toBe(200);
 
@@ -430,26 +438,27 @@ describe("PATCH and POST validate the settings they name", () => {
 
   test("POST retains omitted provider timeout overrides and honors an explicit replacement", async () => {
     const provider = { adapter: "openai-chat", baseUrl: BASE_URL, apiKey: "sk-relay" } as const;
-    await withServer({ relay: { ...provider, connectTimeoutMs: 0, stallTimeoutSec: 600 } }, async url => {
+    await withServer({ relay: { ...provider, connectTimeoutMs: 0, stallTimeoutSec: 600, turnTimeoutMs: 0 } }, async url => {
       const save = await send(url, "/api/providers", "POST", {
         name: "relay",
         provider: { ...provider, defaultModel: MODEL },
       });
       expect(save.status).toBe(200);
-      expect(loadConfig().providers.relay).toMatchObject({ defaultModel: MODEL, connectTimeoutMs: 0, stallTimeoutSec: 600 });
+      expect(loadConfig().providers.relay).toMatchObject({ defaultModel: MODEL, connectTimeoutMs: 0, stallTimeoutSec: 600, turnTimeoutMs: 0 });
 
       const replace = await send(url, "/api/providers", "POST", {
         name: "relay",
         provider: { ...provider, connectTimeoutMs: 420_000 },
       });
       expect(replace.status).toBe(200);
-      expect(loadConfig().providers.relay).toMatchObject({ connectTimeoutMs: 420_000, stallTimeoutSec: 600 });
+      expect(loadConfig().providers.relay).toMatchObject({ connectTimeoutMs: 420_000, stallTimeoutSec: 600, turnTimeoutMs: 0 });
     });
   });
 
   for (const [field, positive, max, otherField] of [
     ["connectTimeoutMs", 420_000, 2_147_483_647, "stallTimeoutSec"],
     ["stallTimeoutSec", 600, 2_147_483, "connectTimeoutMs"],
+    ["turnTimeoutMs", 1_800_000, 2_147_483_647, "stallTimeoutSec"],
   ] as const) {
     test(`PATCH sets provider timeout override ${field} independently`, async () => {
       await withServer({ relay: { adapter: "openai-chat", baseUrl: BASE_URL, [otherField]: 123 } }, async url => {
@@ -488,20 +497,17 @@ describe("PATCH and POST validate the settings they name", () => {
 
   test("PATCH writes and clears promoteAdditionalTools", async () => {
     await withServer({ relay: { adapter: "openai-responses", baseUrl: BASE_URL } }, async url => {
-      const set = await send(url, "/api/providers?name=relay", "PATCH", { promoteAdditionalTools: true });
-      expect(set.status).toBe(200);
-      expect(loadConfig().providers.relay?.promoteAdditionalTools).toBe(true);
-
-      const disable = await send(url, "/api/providers?name=relay", "PATCH", { promoteAdditionalTools: false });
-      expect(disable.status).toBe(200);
-      expect(loadConfig().providers.relay?.promoteAdditionalTools).toBe(false);
-
-      const bad = await send(url, "/api/providers?name=relay", "PATCH", { promoteAdditionalTools: "yes" });
-      expect(bad.status).toBe(400);
-
-      const clear = await send(url, "/api/providers?name=relay", "PATCH", { promoteAdditionalTools: null });
-      expect(clear.status).toBe(200);
-      expect(loadConfig().providers.relay).not.toHaveProperty("promoteAdditionalTools");
+      for (const field of ["promoteAdditionalTools", "terminalContinuationGuard"] as const) {
+        const patch = (value: unknown) => send(url, "/api/providers?name=relay", "PATCH", { [field]: value });
+        for (const value of [true, false]) {
+          expect((await patch(value)).status).toBe(200);
+          expect(loadConfig().providers.relay?.[field]).toBe(value);
+        }
+        expect((await patch("yes")).status).toBe(400);
+        expect(loadConfig().providers.relay?.[field]).toBe(false);
+        expect((await patch(null)).status).toBe(200);
+        expect(loadConfig().providers.relay).not.toHaveProperty(field);
+      }
     });
   });
 
@@ -767,6 +773,7 @@ describe("PATCH and POST validate the settings they name", () => {
       for (const provider of [
         { foldDeveloperRoleToSystem: "yes" },
         { omitImageDetail: "yes" },
+        { terminalContinuationGuard: "false" },
         { reasoningWireFormat: "flat" },
         { preserveReasoningContentModels: "relay-thinker" },
       ]) {
@@ -796,5 +803,30 @@ describe("PATCH and POST validate the settings they name", () => {
       }
       expect(loadConfig().providers.relay).toBeUndefined();
     });
+  });
+});
+
+test("fields of a later build survive a form save and a PATCH, and do not follow the provider to a new address", async () => {
+  const future = { mode: "later", list: [1] };
+  const stored = {
+    adapter: "openai-chat", baseUrl: BASE_URL, apiKey: "relay-key", models: [MODEL],
+    futureProviderField: future, requestPacing: { enabled: true, minIntervalMs: 5, futurePacing: future },
+  } as unknown as OcxProviderConfig;
+  await withServer({ relay: { adapter: "openai-chat", baseUrl: BASE_URL, apiKey: "relay-key" } }, async url => {
+    const path = join(home, "config.json");
+    const disk = () => JSON.parse(readFileSync(path, "utf8")) as { providers: Record<string, Record<string, unknown>> };
+    const document = disk();
+    document.providers.relay = stored as unknown as Record<string, unknown>;
+    writeFileSync(path, JSON.stringify(document));
+    const send = async (method: string, target: string, body: unknown) => {
+      const response = await fetch(new URL(target, url), { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      expect(response.status).toBe(200);
+    };
+    await send("PATCH", "/api/providers?name=relay", { note: "edited" });
+    expect(disk().providers.relay).toMatchObject({ note: "edited", futureProviderField: future, requestPacing: { futurePacing: future } });
+    await send("POST", "/api/providers", { name: "relay", provider: { adapter: "openai-chat", baseUrl: BASE_URL, models: [MODEL, "second"] } });
+    expect(disk().providers.relay).toMatchObject({ models: [MODEL, "second"], futureProviderField: future });
+    await send("POST", "/api/providers", { name: "relay", provider: { adapter: "openai-chat", baseUrl: "https://elsewhere.example/v1", apiKey: "other", models: [MODEL] } });
+    expect(disk().providers.relay).not.toHaveProperty("futureProviderField");
   });
 });

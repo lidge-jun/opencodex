@@ -1,13 +1,5 @@
-/**
- * Delegation settings (`/api/injection-model`) as a standalone hook.
- *
- * These controls used to live only on the Dashboard, where they were the one panel on an
- * otherwise read-only status page. They belong with the rest of the sub-agent settings, and
- * the Dashboard keeps a one-line summary that links here. Both surfaces read the same
- * endpoint, so this hook is the single owner of the fetch/patch pair.
- */
 import { useCallback, useEffect, useState } from "react";
-import { requireJson } from "./dashboard-shared";
+import { requireJson } from "./dashboard-settings";
 import { normalizeInjectionSelection } from "./dashboard-core-poll";
 import type { SubagentSurfaceMode } from "../subagent-surface";
 
@@ -16,12 +8,13 @@ export type DelegationModelOption = { provider: string; model: string; namespace
 export type DelegationPatch = {
   multiAgentGuidanceEnabled?: boolean;
   syncCodexSubagentDefaults?: boolean;
+  subagentAnyModel?: boolean;
   model?: string | null;
   effort?: string | null;
 };
 
 /** Ultra mode (Proactive delegation for every model/effort) via /api/v2. */
-export type UltraModeHintRecommendation = {
+type UltraModeHintRecommendation = {
   text: string;
   revision: string;
 };
@@ -37,11 +30,6 @@ export type UltraModeState = {
   multiAgentMode: SubagentSurfaceMode;
   /** True only on runtimes new enough to accept 'v2-plaintext'. */
   supportsPlaintextV2Mode?: boolean;
-  /**
-   * The plaintext-delivery SETTING is on (the mode, or the legacy experimental flag).
-   * Not a claim that any particular message left in plaintext — an unrewritable
-   * request still goes out with its original encryption.
-   */
   plaintextAgentMessagesEnabled?: boolean;
 };
 
@@ -51,16 +39,13 @@ export type UltraModePatch = {
   multiAgentMode?: SubagentSurfaceMode;
   /** Answers the one-time surface advisory in the same request as a mode change. */
   multiAgentSurfaceAdvisoryAcknowledged?: true;
-  /**
-   * Required by the server when entering 'v2-plaintext'; nothing is persisted for it —
-   * the stored mode is itself the operator's opt-in record.
-   */
   plaintextAgentMessagesAcknowledged?: true;
 };
 
 type DelegationResponse = {
   multiAgentGuidanceEnabled?: boolean;
   syncCodexSubagentDefaults?: boolean;
+  subagentAnyModel?: boolean;
   model?: string | null;
   effort?: string | null;
   efforts?: string[];
@@ -76,11 +61,14 @@ export function useSubagentDelegation(apiBase: string) {
   const [available, setAvailable] = useState<DelegationModelOption[]>([]);
   const [guidanceEnabled, setGuidanceEnabled] = useState(true);
   const [syncCodexDefaults, setSyncCodexDefaults] = useState(false);
+  /** Undefined until read, and on a proxy too old to know the setting. */
+  const [anyModel, setAnyModel] = useState<boolean | undefined>(undefined);
 
   const apply = useCallback((data: DelegationResponse) => {
     const normalized = normalizeInjectionSelection(data);
     setGuidanceEnabled(normalized.multiAgentGuidanceEnabled);
     setSyncCodexDefaults(normalized.syncCodexSubagentDefaults);
+    setAnyModel(data.subagentAnyModel);
     setModel(normalized.injectionModel);
     setEffort(normalized.injectionEffort);
     if (Array.isArray(data.efforts)) setEfforts(data.efforts);
@@ -121,6 +109,6 @@ export function useSubagentDelegation(apiBase: string) {
 
   return {
     loaded, saving, model, effort, efforts, available,
-    guidanceEnabled, syncCodexDefaults, save,
+    guidanceEnabled, syncCodexDefaults, anyModel, save,
   };
 }

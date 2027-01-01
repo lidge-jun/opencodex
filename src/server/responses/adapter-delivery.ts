@@ -30,11 +30,10 @@ import { sanitizeNonReplayableUpstreamError } from "./non-replayable-error";
 import { applyReplayRefusalClientHeaders, applyTerminalRefusalClientHeaders, hasExplicitClientReplayVeto, isAutomaticReplayBlocked, isReplayRefusalCode, withheldReplayStatus, isNonReplayableResponse, observedReplayRefusalCode, replayRefusalBodyVerdict, replayRefusalEvent } from "../../lib/upstream-retry";
 import { isCanonicalOpenAiForwardProvider } from "../../providers/openai-tiers";
 import { currentTurnToolBridgeMaps, guardEmptyToolCatalogEvents, guardEmptyToolCatalogStream } from "../../lib/empty-tool-catalog";
-import { bindBufferedCompactionFailure, guardCompactionSummary } from "../../responses/compaction-summary";
+import { bindBufferedCompactionFailure, guardCompactionSummary, usesTextOnlyCompaction } from "../../responses/compaction-summary";
 import { settleAnthropicPerMessageEffort } from "../../adapters/anthropic/per-message-effort";
 import { adapterResponseSpendObserver } from "./request-spend";
 
-/** One responsibility of the Responses request pipeline; state owners are explicit. */
 export async function deliverAdapterResponse(
   requestContext: Pick<ResponsesRequestContext, "logCtx" | "options" | "config">,
   requestState: Pick<
@@ -92,7 +91,7 @@ export async function deliverAdapterResponse(
   const { routedCompaction } = sidecarState;
   const adapterName = transportState.activeAdapter.name;
   const vertexCompaction = routedCompaction && adapterName === "google" && route.provider.googleMode === "vertex";
-  const summaryPolicy = vertexCompaction ? "vertex" : routedCompaction && adapterName === "anthropic" ? "anthropic" : undefined;
+  const summaryPolicy = vertexCompaction ? "vertex" : routedCompaction && usesTextOnlyCompaction(adapterName) ? "text-only" : undefined;
   const stallTimeoutSec = () => providerStallTimeoutSec(config, responsesTimeoutProvider(options, route.provider));
   const bodyInactivityMs = resolveStallTimeoutMs(stallTimeoutSec(), { localUpstream });
   const upstreamRequestsStream = parsed.stream || isCanonicalOpenAiForwardProvider(route.provider);
@@ -212,7 +211,7 @@ export async function deliverAdapterResponse(
           firstEvents: recoveredEvents,
           inboundWire: options.inboundWire,
           adapterName: transportState.activeAdapter.name,
-          maxAutoContinuations: 1,
+          reaskAnnouncements: route.provider.terminalContinuationGuard,
           continuation: next => fetchTerminalGuardContinuation(next, undefined, !parsed.stream),
           continuationSends,
           onHiddenUsage,
@@ -232,10 +231,6 @@ export async function deliverAdapterResponse(
           continuationSends,
         })
       : eventStream;
-    // The empty-completion guard sits OUTSIDE the terminal guard: a completed
-    // turn with no text and no tool call is retried with the IDENTICAL request
-    // (fetchTerminalGuardContinuation(parsed) replays the cached byte-identical
-    // request — same body, same headers, same signal).
     const completionGuardedEventStream = emptyCompletionGuardEnabled
       ? guardEmptyCompletionEventStream({
           firstEvents: advisorStream,
@@ -252,8 +247,6 @@ export async function deliverAdapterResponse(
     const guardedEventStream = summaryPolicy
       ? guardCompactionSummary(catalogGuardedEventStream, translatorBudget, summaryPolicy) : catalogGuardedEventStream;
     const { toolNsMap, declaredToolNames, toolParameterSchemas, freeformToolNames, bareCustomToolNames, toolSearchToolNames } = deliveryToolBridgeMaps;
-    // One completion owner for both deliveries: the bridge calls it from its terminal, the
-    // direct client encoder from the fold of the same events.
     const onCompletedResponse = (response: Record<string, unknown>, providerState?: OcxProviderContinuationState) => {
       if (!options.abortSignal?.aborted) thinkingSignatureRecovery.rememberSuccess(response);
       settleAnthropicPerMessageEffort(parsed, response, transportState.activeAdapter.name);
@@ -381,7 +374,7 @@ export async function deliverAdapterResponse(
           inboundWire: options.inboundWire,
           bufferedBudget: translatorBudget,
           adapterName: transportState.activeAdapter.name,
-          maxAutoContinuations: 1,
+          reaskAnnouncements: route.provider.terminalContinuationGuard,
           continuation: next => fetchTerminalGuardContinuation(next, undefined, !parsed.stream),
           continuationSends,
           onHiddenUsage,

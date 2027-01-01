@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { basename, join, sep } from "node:path";
 import { autoRestoreCodexShim, diagnoseCodexShim, installCodexShim, uninstallCodexShim } from "../../src/codex/shim";
 import { createWorkerCommitWindow, createCodexCliUpdateFence, codexCliUpdateSelectionGate } from "../../src/codex/cli-update-selection-gate";
-import { sameFingerprint, stableShimPathProbe } from "../../src/codex/shim-fingerprint";
+import { isCurrentShimProbe, sameFingerprint, stableShimPathProbe } from "../../src/codex/shim-fingerprint";
 import { ownedWrapperFingerprint, windowsShimContent, wrapperInodeIsOurs } from "../../src/codex/shim-wrapper-write";
 import { readBoundedRegularFile } from "../../src/codex/shim-state-file";
 import { tryAcquireShimRestoreLock } from "../../src/codex/shim-restore-lock";
@@ -206,6 +206,12 @@ describe("obsolete Windows shims are upgraded", () => {
 
     test(`auto-restore rewrites a previous ${flavor} wrapper instead of reporting it healthy`, () => {
       const { wrapper, backing } = seed(flavor);
+      const previous = fs.readFileSync(wrapper, "utf8");
+      try {
+        // client-writers turned on during the stability wait.
+        expect(autoRestoreCodexShim({ enabled: () => true, stabilitySleep: () => { process.env.OCX_DISABLE_FEATURES = "client-writers"; } }).status).toBe("deferred");
+      } finally { delete process.env.OCX_DISABLE_FEATURES; }
+      expect(fs.readFileSync(wrapper, "utf8")).toBe(previous);
       expect(autoRestoreCodexShim({ enabled: () => true, stabilitySleep: () => {} }).status).toBe("restored");
       expectCurrent(flavor, wrapper, backing);
       expect(autoRestoreCodexShim({ enabled: () => true, stabilitySleep: () => {} }).status).toBe("healthy");
@@ -531,5 +537,205 @@ describe("descriptor hygiene", () => {
     expect(opened.size).toBe(0);
     expect(fs.readFileSync(wrapper, "utf8")).toBe(obsolete);
     expect(fs.readdirSync(dir).filter(name => name.includes(".ocx-"))).toEqual([]);
+  });
+});
+
+describe("Windows codex.cmd self-overwrite protection (#10128)", () => {
+  // The short-lived revision-1 template launched Codex inside the ensure block as well.
+  function groupedCmd(current: string): string {
+    return current.replace(":ensure_ocx\r\nsetlocal", ":ensure_ocx\r\n(\r\nsetlocal")
+      .replace("endlocal\r\n:run_codex", 'endlocal\r\n"%OCX_REAL_CODEX%" %*\r\nexit /b\r\n)\r\n:run_codex');
+  }
+
+  test("install replaces a grouped revision-1 CMD wrapper once and keeps the backing launcher", () => {
+    const { wrapper, backing } = seed("cmd");
+    const grouped = groupedCmd(windowsShimContent(wrapper, backing));
+    expect(grouped).toContain(':ensure_ocx\r\n(\r\nsetlocal\r\nset "OCX_CODEX_CMD_SHIM=1"');
+    fs.writeFileSync(wrapper, grouped);
+    expect(diagnoseCodexShim().healthy).toBe(false);
+    expect(installCodexShim().installed).toBe(true);
+    expectCurrent("cmd", wrapper, backing);
+    expect(fs.readFileSync(wrapper, "utf8")).toContain("endlocal\r\n:run_codex\r\n");
+    expect(diagnoseCodexShim().healthy).toBe(true);
+    expect(installCodexShim().installed).toBe(false);
+  });
+
+  test("auto-restore waits for a grouped revision-1 CMD wrapper to finish before upgrading it", () => {
+    const { wrapper, backing } = seed("cmd");
+    const grouped = groupedCmd(buildWindowsCodexShim(backing, "C:\\Tools\\ocx.exe", "", "standalone"));
+    fs.writeFileSync(wrapper, grouped);
+    const restore = (env = {}) => autoRestoreCodexShim({ enabled: () => true, stabilitySleep: () => {}, env }).status;
+    expect(restore({ OCX_CODEX_CMD_SHIM: "1" })).toBe("deferred");
+    expect(fs.readFileSync(wrapper, "utf8")).toBe(grouped);
+    expect(restore()).toBe("restored");
+    expectCurrent("cmd", wrapper, backing);
+    expect(fs.readFileSync(wrapper, "utf8")).toContain("endlocal\r\n:run_codex\r\n");
+    expect(restore()).toBe("healthy");
+  });
+
+  test("a grouped CMD launch beyond the header is refreshed while both top-level variants stay untouched", () => {
+    const { wrapper, backing } = seed("cmd");
+    const restore = () => autoRestoreCodexShim({ enabled: () => true, stabilitySleep: () => {}, env: {} }).status;
+    for (const path of ["tools-within-a-deep-tree\\".repeat(190), "자료\\".repeat(1250)]) {
+      const base = "C:\\" + path;
+      const current = buildWindowsCodexShim(backing, base + "bun.exe", base + "cli.ts", "process", base + "token.txt");
+      const old = groupedCmd(current);
+      expect(Buffer.byteLength(old.slice(0, old.indexOf(":ensure_ocx")))).toBeGreaterThan(16 * 1024);
+      for (const text of [current, current.replace('set "OCX_CODEX_CMD_SHIM=1"\r\n', "")]) {
+        fs.writeFileSync(wrapper, text);
+        const before = fs.statSync(wrapper, { bigint: true });
+        expect(restore()).toBe("healthy");
+        expect(fs.readFileSync(wrapper, "utf8")).toBe(text);
+        expect(fs.statSync(wrapper, { bigint: true }).mtimeNs).toBe(before.mtimeNs);
+      }
+      fs.writeFileSync(wrapper, old);
+      expect(restore()).toBe("restored");
+      expectCurrent("cmd", wrapper, backing);
+      expect(restore()).toBe("healthy");
+    }
+  });
+
+  test("an unrecognized ending or a changed long CMD wrapper defers automatic repair", () => {
+    const { wrapper, backing } = seed("cmd");
+    const path = "C:\\" + "tools-within-a-deep-tree\\".repeat(190);
+    const current = buildWindowsCodexShim(backing, path + "bun.exe", path + "cli.ts", "process", path + "token.txt");
+    const old = groupedCmd(current);
+    const unknown = old + "rem unrecognized ending\r\n";
+    fs.writeFileSync(wrapper, unknown);
+    expect(autoRestoreCodexShim({ enabled: () => true, stabilitySleep: () => {}, env: {} }).status).toBe("deferred");
+    expect(fs.readFileSync(wrapper, "utf8")).toBe(unknown);
+    fs.writeFileSync(wrapper, old);
+    expect(autoRestoreCodexShim({
+      enabled: () => true, env: {}, stabilitySleep: () => { fs.writeFileSync(wrapper, current); },
+    }).status).toBe("deferred");
+    expect(fs.readFileSync(wrapper, "utf8")).toBe(current);
+    expect(fs.readFileSync(backing, "utf8")).toBe("native fixture launcher");
+  });
+
+  test("a short read cannot hide the grouped CMD launch or authorize repair after early EOF", () => {
+    const { wrapper, backing } = seed("cmd");
+    const old = groupedCmd(windowsShimContent(wrapper, backing));
+    fs.writeFileSync(wrapper, old);
+    const realRead = fs.readSync;
+    let earlyEOF = false;
+    const read = spyOn(fs, "readSync").mockImplementation(((fd: number, buffer: NodeJS.ArrayBufferView, offset: number, length: number, position: number | null) =>
+      earlyEOF && offset > 0 ? 0 : realRead(fd, buffer, offset, Math.min(length, 1), position)) as typeof fs.readSync);
+    try {
+      const probe = stableShimPathProbe(wrapper);
+      expect(probe?.prefix).toBe(old);
+      expect(isCurrentShimProbe(probe!, "win32")).toBe(false);
+      earlyEOF = true;
+      expect(stableShimPathProbe(wrapper)).toBeNull();
+    } finally { read.mockRestore(); }
+    expect(fs.readFileSync(wrapper, "utf8")).toBe(old);
+  });
+
+  test("only the grouped revision-1 CMD launch needs an upgrade", () => {
+    const current = buildWindowsCodexShim("C:\\Tools (test)\\codex.cmd", "C:\\bun.exe", "C:\\cli.ts", "process");
+    const earlier = current.replace('set "OCX_CODEX_CMD_SHIM=1"\r\n', "");
+    expect(earlier).not.toBe(current);
+    for (const good of [current, earlier]) {
+      expect(isCurrentWindowsShimText(good)).toBe(true);
+      expect(isCurrentWindowsShimText(good.slice(0, good.indexOf(":ensure_ocx")))).toBe(true);
+    }
+    expect(isCurrentWindowsShimText(groupedCmd(current).replaceAll("\r\n", "\n"))).toBe(false);
+  });
+
+  test("new codex.cmd template scopes OCX_CODEX_CMD_SHIM=1 to ensure and launches codex at top-level :run_codex", () => {
+    const script = buildWindowsCodexShim("C:\\Tools\\codex-real.exe", "C:\\Bun\\bun.exe", "C:\\ocx\\cli.ts", "bundled");
+    const ensureBlock = script.slice(script.indexOf(":ensure_ocx"), script.indexOf(":run_codex"));
+    expect(ensureBlock).toContain(":ensure_ocx\r\nsetlocal\r\n");
+    expect(ensureBlock).toContain('set "OCX_CODEX_CMD_SHIM=1"');
+    expect(ensureBlock).toContain('"%OCX_BUN%" "%OCX_CLI%" ensure >nul 2>nul');
+    expect(ensureBlock).toEndWith("endlocal\r\n");
+    expect(ensureBlock).not.toContain('"%OCX_REAL_CODEX%"');
+    expect(script.slice(script.indexOf(":run_codex"))).toBe(':run_codex\r\n"%OCX_REAL_CODEX%" %*\r\n');
+    // Scoped strictly to ensure (inside setlocal..endlocal), never leaked to codex.
+    expect(ensureBlock.indexOf('set "OCX_CODEX_CMD_SHIM=1"')).toBeGreaterThan(ensureBlock.indexOf("setlocal"));
+    expect(ensureBlock.indexOf('set "OCX_CODEX_CMD_SHIM=1"')).toBeLessThan(ensureBlock.indexOf("endlocal"));
+  });
+
+  test("codexCommandCanBypass accepts both current and pre-#10128 revision-1 codex.cmd templates", async () => {
+    const { codexCommandCanBypass } = await import("../../src/cli/codex-launch-command");
+    const current = buildWindowsCodexShim("C:\\Tools\\codex-real.exe", "C:\\Bun\\bun.exe", "C:\\ocx\\cli.ts", "process", "C:\\ocx\\service-api-token");
+    const currentPath = join(dir, "current-codex.cmd");
+    fs.writeFileSync(currentPath, current);
+    expect(codexCommandCanBypass(currentPath, process.env, "win32")).toBe(true);
+
+    const legacyRev1 = current.replace(":ensure_ocx\r\nsetlocal\r\nset \"OCX_CODEX_CMD_SHIM=1\"\r\n", ":ensure_ocx\r\nsetlocal\r\n");
+    const legacyRev1Path = join(dir, "legacy-rev1-codex.cmd");
+    fs.writeFileSync(legacyRev1Path, legacyRev1);
+    expect(codexCommandCanBypass(legacyRev1Path, process.env, "win32")).toBe(true);
+
+    const tampered = current.replace('if not "%OCX_SHIM_BYPASS%"=="" goto run_codex', "rem bypass removed");
+    const tamperedPath = join(dir, "tampered-codex.cmd");
+    fs.writeFileSync(tamperedPath, tampered);
+    expect(codexCommandCanBypass(tamperedPath, process.env, "win32")).toBe(false);
+  });
+
+  test("autoRestoreCodexShim never overwrites an obsolete codex.cmd while invoked from codex.cmd", async () => {
+    const { isInvokedFromWindowsCmdShim } = await import("../../src/codex/shim-windows-refresh");
+    expect(isInvokedFromWindowsCmdShim({})).toBe(false);
+    expect(isInvokedFromWindowsCmdShim({ OCX_BUN_RUNTIME_SOURCE: "process", OCX_BUN_RUNTIME_PATH: "C:\\bun.exe" })).toBe(false);
+    expect(isInvokedFromWindowsCmdShim({ OCX_CODEX_CMD_SHIM: "1" })).toBe(true);
+    expect(isInvokedFromWindowsCmdShim({ OCX_REAL_CODEX: "C:\\codex.opencodex-real.cmd", OCX_BUN: "C:\\bun.exe" })).toBe(true);
+    expect(isInvokedFromWindowsCmdShim({ OCX_REAL_CODEX: "C:\\codex.opencodex-real.cmd", OCX_CLI: "C:\\cli.ts" })).toBe(true);
+    expect(isInvokedFromWindowsCmdShim({ OCX_REAL_CODEX: "C:\\codex.opencodex-real.cmd", OCX_API_TOKEN_FILE: "C:\\token" })).toBe(true);
+
+    // Seed an obsolete codex.cmd AND obsolete codex.ps1 together.
+    const bin = join(dir, "npm-bin");
+    fs.mkdirSync(bin);
+    const cmdPath = join(bin, "codex.cmd");
+    const ps1Path = join(bin, "codex.ps1");
+    const cmdBackup = legacyShimBackupPath(cmdPath);
+    const ps1Backup = legacyShimBackupPath(ps1Path);
+    const oldCmd = previousTemplate("cmd", cmdBackup);
+    const oldPs1 = previousTemplate("ps1", ps1Backup);
+    fs.writeFileSync(cmdBackup, "native cmd");
+    fs.writeFileSync(ps1Backup, "native ps1");
+    fs.writeFileSync(cmdPath, oldCmd);
+    fs.writeFileSync(ps1Path, oldPs1);
+    fs.writeFileSync(join(dir, "codex-shim.json"), JSON.stringify({
+      platform: "win32",
+      originalPath: cmdPath,
+      wrapperPath: cmdPath,
+      backupPath: cmdBackup,
+      wrappers: [
+        { originalPath: cmdPath, wrapperPath: cmdPath, backupPath: cmdBackup },
+        { originalPath: ps1Path, wrapperPath: ps1Path, backupPath: ps1Backup },
+      ],
+    }));
+    Object.defineProperty(process, "platform", { ...platform, value: "win32" });
+
+    // Pre-existing old codex.cmd invocation (no OCX_CODEX_CMD_SHIM, only OCX_REAL_CODEX + OCX_CLI):
+    const deferredOld = autoRestoreCodexShim({
+      enabled: () => true,
+      stabilitySleep: () => {},
+      env: { OCX_REAL_CODEX: cmdBackup, OCX_CLI: "C:\\ocx\\cli.ts" },
+    });
+    expect(deferredOld.status).toBe("deferred");
+    // codex.cmd MUST remain untouched while cmd.exe is executing it.
+    expect(fs.readFileSync(cmdPath, "utf8")).toBe(oldCmd);
+    // Sibling codex.ps1 (unaffected by cmd.exe) was safely refreshed.
+    expectCurrent("ps1", ps1Path, ps1Backup, "native ps1");
+
+    // Dedicated marker also defers codex.cmd refresh.
+    const deferredNew = autoRestoreCodexShim({
+      enabled: () => true,
+      stabilitySleep: () => {},
+      env: { OCX_CODEX_CMD_SHIM: "1" },
+    });
+    expect(deferredNew.status).toBe("deferred");
+    expect(fs.readFileSync(cmdPath, "utf8")).toBe(oldCmd);
+
+    // Outside codex.cmd, auto-restore upgrades codex.cmd cleanly.
+    const upgraded = autoRestoreCodexShim({
+      enabled: () => true,
+      stabilitySleep: () => {},
+      env: {},
+    });
+    expect(upgraded.status).toBe("restored");
+    expectCurrent("cmd", cmdPath, cmdBackup, "native cmd");
+    expect(fs.readFileSync(cmdPath, "utf8")).toContain('set "OCX_CODEX_CMD_SHIM=1"');
   });
 });

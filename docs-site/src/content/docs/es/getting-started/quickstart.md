@@ -23,7 +23,7 @@ ocx init
 
 `ocx init` te guía por estos pasos:
 
-1. **Elegir un proveedor**: selecciona uno de los 125 preajustes integrados disponibles o `custom` para introducir una URL base y un adaptador.
+1. **Elegir un proveedor**: selecciona uno de los 130 preajustes integrados disponibles o `custom` para introducir una URL base y un adaptador.
 2. **Clave API**: pega una clave o indica una variable de entorno como `${ANTHROPIC_API_KEY}`.
 3. **Modelo predeterminado**: para proveedores con clave, locales o personalizados, acepta el preajuste o introduce un identificador de modelo.
 4. **Puerto del proxy**: `10100` de forma predeterminada.
@@ -104,7 +104,7 @@ Elige la sección de la herramienta que utilizas. Puedes conectar varias: compar
 
 ### Codex
 
-Si aceptaste la propuesta de integración con Codex del paso 1, Codex ya se comunica con opencodex de forma transparente. Si la rechazaste, o el asistente terminó porque ya había una configuración, activa el interruptor de Codex en **Conectar** del dashboard antes de ejecutar Codex. [Integración con Codex](/es/guides/codex-integration/) explica qué cambia y cómo restaurarlo.
+Si aceptaste la propuesta de integración con Codex del paso 1, Codex ya se comunica con opencodex de forma transparente. Si la rechazaste, o el asistente terminó porque ya había una configuración, activa el interruptor de Codex en **Enrutamiento** del dashboard antes de ejecutar Codex. [Integración con Codex](/es/guides/codex-integration/) explica qué cambia y cómo restaurarlo.
 
 ```bash
 codex "Refactor this function for readability"
@@ -145,7 +145,7 @@ Después de añadir proveedores o modelos, ejecuta `ocx ensure` o reinicia el pr
 
 ### Otras herramientas
 
-Las herramientas con integración administrada, como OpenCode, Pi, Qoder, WorkBuddy, Kilo, Cline y T3 Code, se conectan desde **Conectar** del dashboard o mediante:
+Las herramientas con integración administrada, como OpenCode, Pi, Qoder, WorkBuddy, Kilo, Cline y T3 Code, se conectan desde **Enrutamiento** del dashboard o mediante:
 
 ```bash
 ocx integration client enable --client <id>
@@ -157,7 +157,7 @@ ocx integration client enable --client <id>
 
 ## Elegir modelos de subagentes, opcional
 
-Una configuración nueva incluye `gpt-6.3-astra`, `gpt-6.2-sol` y `gpt-6-luna` en el selector de subagentes de Codex. Abra `ocx gui` para sustituirlos o reordenar hasta cinco modelos nativos o enrutados. El panel también permite elegir un modelo preferido de subagentes y su esfuerzo de razonamiento. Consulte [Interfaz de subagentes](/es/guides/sub-agent-surface/) para elegir v1/base/v2 y conocer cuándo se aplican las instrucciones, los valores nativos predeterminados y las alternativas.
+Una configuración nueva incluye `gpt-6.3-astra`, `gpt-6.2-sol` y `gpt-6-luna` en el selector de subagentes de Codex. Abra `ocx gui` para sustituirlos o reordenar hasta 16 modelos nativos o enrutados. El panel también permite elegir un modelo preferido de subagentes y su esfuerzo de razonamiento. Consulte [Interfaz de subagentes](/es/guides/sub-agent-surface/) para elegir v1/base/v2 y conocer cuándo se aplican las instrucciones, los valores nativos predeterminados y las alternativas.
 
 <a id="logging-in-instead-of-pasting-a-key"></a>
 

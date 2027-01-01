@@ -4,13 +4,6 @@ import { getCachedProviderRoutingQuota } from "../../providers/quota-routing-cac
 import { PROVIDER_QUOTA_MAX_AGE_MS, type ProviderRoutingQuota } from "../../providers/quota-types";
 import { cachedProviderQuotaIsExhausted } from "../../combos/resolve";
 
-/**
- * Project cached inference evidence into the Combo editor routing quota.
- *
- * Only state, observation time and an exclusive `validUntil` leave the process: cached display
- * reports and private credential bindings are unchanged. A row that carries a timestamp but no
- * percentage or USD figure is not inference evidence, so it stays unknown.
- */
 export function providerRoutingQuota(config: OcxConfig, name: string, now: number): ProviderRoutingQuota {
   const provider = hasOwnProvider(config.providers, name) ? config.providers[name] : undefined;
   const quota = getCachedProviderRoutingQuota(name, provider, now);

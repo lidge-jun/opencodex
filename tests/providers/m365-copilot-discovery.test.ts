@@ -260,7 +260,6 @@ test("the HTML fallback is bounded in size, time and origin", async () => {
     (signal: AbortSignal) => { seen.push(signal); return okResponse("<html>ok</html>", "https://login.example.invalid/chat/"); },
   ]) expect(await runFallback(expression, async signal => reject(signal))).toBe("");
   expect(seen.map(signal => signal.aborted)).toEqual([true, true]);
-  // A body that never produces bytes ends only through the page-side deadline abort.
   expect(await runFallback(expression, async signal => okResponse(new ReadableStream<Uint8Array>({
     start(controller) { signal.addEventListener("abort", () => controller.error(new DOMException("aborted", "AbortError")), { once: true }); },
   })), { fire: true })).toBe("");

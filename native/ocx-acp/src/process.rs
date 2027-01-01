@@ -51,10 +51,7 @@ impl StderrFailureReceiver {
     }
 }
 
-fn upgrade_failure(
-    slot: &mut Option<StderrFailureAction>,
-    incoming: StderrFailureAction,
-) -> bool {
+fn upgrade_failure(slot: &mut Option<StderrFailureAction>, incoming: StderrFailureAction) -> bool {
     match (*slot, incoming) {
         (None, act) => {
             *slot = Some(act);
@@ -82,12 +79,21 @@ pub struct ManagedChild {
     stdout: Option<ChildStdout>,
     stderr_rx: StderrFailureReceiver,
     stderr_stats: Arc<Mutex<StderrStats>>,
+    captured_stderr: Arc<Mutex<Vec<u8>>>,
     stderr_task: Option<tokio::task::JoinHandle<()>>,
     group: Arc<Mutex<GroupState>>,
 }
 
 impl ManagedChild {
     pub fn spawn(spec: &LaunchSpec) -> io::Result<Self> {
+        Self::spawn_capturing_stderr(spec, 0)
+    }
+
+    /// Spawn and keep the first `stderr_limit` bytes of stderr for [`Self::captured_stderr`].
+    pub(crate) fn spawn_capturing_stderr(
+        spec: &LaunchSpec,
+        stderr_limit: usize,
+    ) -> io::Result<Self> {
         let child_path = spec.env.get("PATH").map(OsStr::new);
         let program = resolve_program(&spec.program, child_path, Some(&spec.cwd))?;
 
@@ -134,14 +140,20 @@ impl ManagedChild {
         let (stderr_tx, rx) = watch::channel(None);
         let stderr_stats = Arc::new(Mutex::new(StderrStats::default()));
         let stats_clone = Arc::clone(&stderr_stats);
+        let captured_stderr = Arc::new(Mutex::new(Vec::new()));
+        let capture = Arc::clone(&captured_stderr);
         let stderr_task = stderr.map(|mut pipe| {
-            tokio::spawn(async move {
+            let scan = async move {
                 let mut scanner = StderrScanner::new();
                 let mut buf = [0u8; 8192];
                 loop {
                     match pipe.read(&mut buf).await {
                         Ok(0) | Err(_) => break,
                         Ok(n) => {
+                            if let Ok(mut kept) = capture.lock() {
+                                let room = stderr_limit.saturating_sub(kept.len()).min(n);
+                                kept.extend_from_slice(&buf[..room]);
+                            }
                             scanner.push_chunk(&buf[..n], |action| {
                                 stderr_tx.send_if_modified(|slot| upgrade_failure(slot, action));
                             });
@@ -154,7 +166,13 @@ impl ManagedChild {
                 if let Ok(mut guard) = stats_clone.lock() {
                     *guard = scanner.stats();
                 }
-            })
+            };
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "ManagedChild owns the stderr reader task"
+            )]
+            let reader = tokio::spawn(scan);
+            reader
         });
 
         Ok(Self {
@@ -164,6 +182,7 @@ impl ManagedChild {
             stdout,
             stderr_rx: StderrFailureReceiver { rx },
             stderr_stats,
+            captured_stderr,
             stderr_task,
             group: Arc::default(),
         })
@@ -185,10 +204,6 @@ impl ManagedChild {
         self.stdout.take()
     }
 
-    pub fn put_stdout(&mut self, stdout: ChildStdout) {
-        self.stdout = Some(stdout);
-    }
-
     pub fn stderr_receiver(&self) -> StderrFailureReceiver {
         self.stderr_rx.clone()
     }
@@ -199,6 +214,14 @@ impl ManagedChild {
 
     pub fn stderr_stats(&self) -> StderrStats {
         self.stderr_stats.lock().map(|g| *g).unwrap_or_default()
+    }
+
+    /// The stderr kept by [`Self::spawn_capturing_stderr`], complete once the tree is reaped.
+    pub(crate) fn captured_stderr(&self) -> String {
+        self.captured_stderr
+            .lock()
+            .map(|kept| String::from_utf8_lossy(&kept).into_owned())
+            .unwrap_or_default()
     }
 
     pub(crate) fn stderr_stats_handle(&self) -> Arc<Mutex<StderrStats>> {

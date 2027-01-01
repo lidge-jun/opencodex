@@ -19,7 +19,6 @@ function configWithProviders(providers: NonNullable<OcxConfig["providers"]>): Pi
 
 describe("vision eligibility core", () => {
   test("1. text-only exclusion discriminates against image-capable rows", () => {
-    // openrouter / openai/gpt-5.4-mini is text-only in generated metadata.
     expect(
       isVisionEligibleModel(emptyConfig, {
         provider: "openrouter",
@@ -27,7 +26,6 @@ describe("vision eligibility core", () => {
       }),
     ).toBe(false);
 
-    // anthropic / claude-haiku-4-5 is text+image — proves discrimination, not blanket rejection.
     expect(
       isVisionEligibleModel(emptyConfig, {
         provider: "anthropic",
@@ -171,7 +169,6 @@ describe("vision eligibility core", () => {
       id: "gpt-5.3-codex-spark",
       inputModalities: ["text", "image"],
     };
-    // No model-specific blacklist is required: backend metadata owns the verdict.
     expect(isVisionSidecarConsumer(config, "openai", candidate.id)).toBe(false);
     expect(modelAcceptsImageInput(config, candidate)).toBe(false);
     expect(isVisionEligibleModel(config, candidate)).toBe(false);
@@ -332,9 +329,6 @@ describe("vision eligibility core", () => {
   });
 
   test("8. non-forward rows map to routed; absent unless routed is enabled", () => {
-    // cursor has no DEDICATED describe executor — the row now belongs to the
-    // "routed" loopback executor (#2188 roadmap 170 revised) and appears only
-    // when the caller enables that backend, as a NAMESPACED value.
     const config = configWithProviders({
       cursor: {
         adapter: "openai-chat",
@@ -350,7 +344,6 @@ describe("vision eligibility core", () => {
     expect(isVisionEligibleModel(config, candidate)).toBe(true);
     const options = visionEligibleModelOptions(config, [candidate], ["openai", "anthropic"]);
     expect(options.some((o) => o.value === candidate.id)).toBe(false);
-    // baselines still appear for the enabled backends
     expect(options.map((o) => o.value)).toEqual([
       BASELINE_VISION_MODELS.openai,
       BASELINE_VISION_MODELS.anthropic,

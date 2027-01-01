@@ -1,12 +1,6 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { confirmServiceServing, reportServiceServing, servingRuntimePid } from "../../src/service/health";
 
-/**
- * #7771: `ocx service restart` printed "restarted and serving" while the runtime that answered
- * was the one the restart should have replaced (a surviving Windows wrapper kept its child). The
- * restart path now names the pid that answered before it and withholds success until another
- * runtime answers.
- */
 const clock = () => {
   let now = 0;
   return { now: () => now, sleep: async (ms: number) => { now += ms; } };

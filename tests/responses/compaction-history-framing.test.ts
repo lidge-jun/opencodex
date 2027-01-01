@@ -1,4 +1,3 @@
-/** Offline prompt/wire contracts only; these tests do not establish live model behavior. */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -44,7 +43,6 @@ describe("plaintext checkpoint historical framing", () => {
     expect(JSON.stringify(body)).toBe(before);
     expect(JSON.stringify(body)).not.toContain(HISTORICAL_REQUEST_START);
     expect(after.input).toHaveLength(body.input.length);
-    // Only the last retained request before the checkpoint carries the full guidance.
     for (const [index, start, end] of [[0, HISTORICAL_REQUEST_START_SHORT, HISTORICAL_REQUEST_END_SHORT],
       [1, HISTORICAL_REQUEST_START, HISTORICAL_REQUEST_END]] as const) {
       expect(after.input[index]!.content).toEqual([
@@ -72,6 +70,33 @@ describe("plaintext checkpoint historical framing", () => {
     expect(after.input[4]).toBe(later);
     const stringInput = { input: [{ role: "user", content: " exact\r\n🦓 " }, checkpoint] };
     expect(frameCompactionHistory(stringInput).input[0]!.content).toBe(`${HISTORICAL_REQUEST_START}\n exact\r\n🦓 \n${HISTORICAL_REQUEST_END}`);
+  });
+
+  test("hundreds of retained requests have bounded framing overhead without losing history", () => {
+    const retained = Array.from({ length: 505 }, (_, index) => user(`  request ${index}\r\nKeep detail zebra_${index}. 🦓 `));
+    const body = frozen({ instructions: "Existing instruction.", input: [...retained, checkpoint, later] });
+    const before = JSON.stringify(body);
+    const after = frameCompactionHistory(body);
+    let addedCharacters = 0;
+    for (let index = 0; index < retained.length; index++) {
+      const original = retained[index]!.content;
+      const projected = after.input[index]!.content;
+      expect(projected.slice(1, -1)).toEqual(original);
+      original.forEach((block, blockIndex) => expect(projected[blockIndex + 1]).toBe(block));
+      addedCharacters += projected.reduce((sum, block) => sum + block.text.length, 0)
+        - original.reduce((sum, block) => sum + block.text.length, 0);
+    }
+    expect(addedCharacters).toBeLessThanOrEqual((retained.length - 1) * 66 + 512);
+    expect(after.instructions.split(CHECKPOINT_CONTINUATION_NOTE)).toHaveLength(2);
+    expect(after.input.at(-2)).toBe(checkpoint);
+    expect(after.input.at(-1)).toBe(later);
+    expect(JSON.stringify(body)).toBe(before);
+    expect(frameCompactionHistory(after)).toBe(after);
+    const localSummary = frozen({ ...body, input: [...body.input, user(COMPACT_PROMPT)] });
+    expect(frameCompactionHistory(localSummary)).toBe(localSummary);
+    const remoteSummary = frameCompactionHistory({ ...body, input: [...body.input, { type: "compaction_trigger" }] });
+    expect(remoteSummary.input.slice(0, -1)).toEqual(after.input);
+    expect(remoteSummary.instructions).toBe(body.instructions);
   });
 
   test("context wrappers, images, files, tools, assistant turns and checkpoints remain unchanged", () => {
@@ -125,7 +150,6 @@ describe("plaintext checkpoint historical framing", () => {
   });
 
   test("client-side compaction after a prior checkpoint stays a summarizer turn", () => {
-    // codex-rs local compaction appends its prompt as a user message, with no trigger item.
     for (const content of [COMPACT_PROMPT, [{ type: "input_text", text: COMPACT_PROMPT }]]) {
       const body = frozen({ model: "m", instructions: "Existing instruction.",
         input: [...history(), { role: "user", content }] });

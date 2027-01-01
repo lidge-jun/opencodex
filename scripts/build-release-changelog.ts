@@ -12,14 +12,19 @@
  */
 
 import {
-  cleanPrTitle,
-  compareReleaseTags,
-  parseGeneratedNotes,
-  rewriteTakeoverCredits,
-  sanitizeCommitText,
+  cleanPrTitle, compareReleaseTags, parseGeneratedNotes, rewriteTakeoverCredits, sanitizeCommitText,
   stripPrEnforcementPrefix,
 } from "./release-notes";
 import { codeSigningFooter, readPublishedWindowsDigests, readWindowsSigningOutcomes, type WindowsSigningOutcome } from "./release-signing-footer";
+import {
+  type AssociatedPullRequest, compareCategories, isReleaseMetadataCommit, isPrereleaseVersion,
+  categoryForTitle, categoryForPull,
+} from "./lib/release-categories";
+
+export {
+  type AssociatedPullRequest, isReleaseMetadataCommit, isPrereleaseVersion, categoryForTitle,
+  categoryForPull,
+} from "./lib/release-categories";
 
 // The reviewed one-time main -> dev transition (2.99.0 was tagged on the retired main line). The
 // publication-history collector owns and verifies this mapping; the changelog only reads it.
@@ -42,14 +47,6 @@ export function legacyChangelogRangeStart(
   if (!mapping || tagCommit !== mapping.legacySha || !baselineIsAncestor) return null;
   return releaseHistory.LEGACY_BASELINE;
 }
-
-export type AssociatedPullRequest = {
-  number: number;
-  title: string;
-  author: string;
-  labels: string[];
-  merged: boolean;
-};
 
 export type ReleaseCommit = {
   sha: string;
@@ -87,54 +84,6 @@ export type ReleaseNotesBuildResult = {
   ignoredCommitCount: number;
   errors: string[];
 };
-
-const CATEGORY_ORDER = [
-  "New Features",
-  "Bug Fixes",
-  "Documentation",
-  "Chores",
-  "Other Changes",
-];
-
-const RELEASE_METADATA_COMMIT =
-  /^(?:release|chore\(release\)):\s*v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?\s*$/i;
-const RELEASE_VERSION = /^v?\d+\.\d+\.\d+(?:-([0-9A-Za-z.-]+))?$/;
-
-export function isReleaseMetadataCommit(subject: string): boolean {
-  return RELEASE_METADATA_COMMIT.test(subject.trim());
-}
-
-export function isPrereleaseVersion(version: string): boolean {
-  return RELEASE_VERSION.exec(version.trim())?.[1] !== undefined;
-}
-
-export function categoryForTitle(title: string): string {
-  const conventional = /^([a-z]+)(?:\([^)]+\))?!?:\s*/i.exec(title.trim());
-  switch (conventional?.[1]?.toLowerCase()) {
-    case "feat":
-      return "New Features";
-    case "fix":
-      return "Bug Fixes";
-    case "docs":
-      return "Documentation";
-    case "chore":
-    case "build":
-    case "ci":
-    case "test":
-      return "Chores";
-    default:
-      return "Other Changes";
-  }
-}
-
-export function categoryForPull(pr: AssociatedPullRequest): string {
-  const labels = new Set(pr.labels.map(label => label.toLowerCase()));
-  if (labels.has("enhancement")) return "New Features";
-  if (labels.has("bug")) return "Bug Fixes";
-  if (labels.has("documentation")) return "Documentation";
-  if (labels.has("chore")) return "Chores";
-  return categoryForTitle(pr.title);
-}
 
 /**
  * Select the release-note baseline from the full repository tag set.
@@ -200,14 +149,7 @@ function generatedPullChanges(body: string): Map<number, PullChange> {
 
 function sortedCategories(entries: ChangeEntry[]): string[] {
   const seen = new Set(entries.map(entry => entry.category));
-  return [...seen].sort((a, b) => {
-    const ai = CATEGORY_ORDER.indexOf(a);
-    const bi = CATEGORY_ORDER.indexOf(b);
-    const ar = ai === -1 ? CATEGORY_ORDER.length : ai;
-    const br = bi === -1 ? CATEGORY_ORDER.length : bi;
-    if (ar !== br) return ar - br;
-    return a.localeCompare(b);
-  });
+  return [...seen].sort((a, b) => compareCategories(a, b) || a.localeCompare(b));
 }
 
 function renderReleaseNotes(input: {

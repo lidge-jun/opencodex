@@ -27,13 +27,11 @@ RPC v1 peers fail closed and must upgrade together rather than fall back to imme
 
 `src/remote-control/workspace-runtime.ts` is the lazy composition owner for Hub services. Codex, Claude and Pi adapters keep model processes on the Hub and expose selected remote tools. On macOS the Codex adapter re-verifies its resolved executable against the shared app-bundle trust policy before the app-server child is spawned (src/codex/exec-boundary.ts). Their source configuration is not evidence of live CLI confinement. `src/cli/remote-workspace.ts` contains registered executor pair/agent/status handling; the machine-readable entries live in `src/cli/capabilities.ts`.
 
-Pi prompt admission and turn settlement are observed concurrently in `src/remote-control/workspace-pi-runtime.ts`. Either failure rejects the prompt; success requires a successful prompt response and the turn's settlement event. An extension error or child exit before admission cannot leave an unobserved rejection. `tests/clients/remote-workspace-cli-runtimes.test.ts` covers both event orders and failure paths with isolated RPC children; this is not live Pi confinement evidence.
+Pi prompt admission and turn settlement are observed concurrently in `src/remote-control/workspace-pi-runtime.ts`. Either failure rejects the prompt; success requires a successful prompt response and the turn's settlement event. An extension error or child exit before admission cannot leave an unobserved rejection. tests/clients/remote-workspace-cli-runtimes.test.ts covers both event orders and failure paths with isolated RPC children; this is not live Pi confinement evidence.
 
 The explicit hub status/runtimes/sessions branch selects `src/cli/remote-workspace-hub.ts` before executor storage. It performs fixed management reads and projects public devices/root labels, named runtime availability and session events; it exposes no pairing or session mutation. The outer management dispatcher returns available:false with HTTP200 when activation is off; CLI reports that observation with exit1 and fixed recovery guidance, distinct from an available Hub with empty lists. Client-role refusal, transport errors and malformed observations remain nonzero.
 
-The optional terminal prototype in `src/remote-control/host.ts` invokes only a caller-supplied factory after authenticated traffic. `src/remote-control/relay.ts` routes opaque prototype envelopes after caller authorization. Neither is a production terminal service.
-
-Regression coverage lives in `tests/clients/remote-workspace-session-binding.test.ts`, `tests/clients/remote-workspace-secret-store.test.ts` and the adjacent protocol, agent-wire, device, hub, sessions and command-runner tests. Real CLI and native confinement tests require their explicit environments; generic suite success does not certify those paths. Windows command support remains unavailable pending a verified lifecycle owner.
+Regression coverage lives in tests/clients/remote-workspace-session-binding.test.ts, tests/clients/remote-workspace-secret-store.test.ts and the adjacent protocol, agent-wire, device, hub, sessions and command-runner tests. Real CLI and native confinement tests require their explicit environments; generic suite success does not certify those paths. Windows command support remains unavailable pending a verified lifecycle owner.
 
 `src/server/index.ts` admits the opt-in pair exchange and bearer-authenticated agent upgrade after Origin and role checks. The unauthenticated loopback companion does not expose either endpoint. `src/server/management-api.ts` answers disabled workspace status before importing services; mutations require a dashboard session issued through the operator-mediated GUI pairing flow. Sessions bootstrapped from an unauthenticated loopback page or inferred Tailscale identity may read status but cannot create grants, control devices, start sessions, or submit prompts. `src/server/management/remote-workspace-routes.ts` reads bounded management JSON and uses the initialized Hub/session services.
 
@@ -70,7 +68,7 @@ or closing the executor connection. A failed save leaves the device listed, its 
 and its connection unchanged, matching durable authority and allowing the same revoke to retry.
 Successful retry removes the enrollment before closing the connection; a freshly loaded Hub
 rejects the original token. Unknown/already removed devices return false without writing.
-`tests/clients/remote-workspace-hub.test.ts` injects a save failure and checks retry, reload,
+tests/clients/remote-workspace-hub.test.ts injects a save failure and checks retry, reload,
 connection lifetime, and token admission.
 
 > Decision record: [Durable device revocation](decisions/ADR-0103-durable-device-revocation.md)

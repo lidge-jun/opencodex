@@ -81,7 +81,7 @@ ocx export --client pi --json > ~/opencodex-pi-models.json   # or redirect the b
 
 只有当目录报告了权威的上下文窗口时，`contextWindow` 和 `maxTokens` 才会被输出。如果没有报告，这两个字段就会在该模型上省略，Pi 会应用自己的默认值；`ocx export` 会打印有多少行落入了这种情况。
 
-输出上限使用目录或生成元数据中已知的模型上限，仅在未知时回退到 `32000`。输出上限始终不超过 context window；已知低于 `32000` 的上限也会保留。
+输出上限使用目录或生成元数据中已知的模型上限。若上限未知，先将 `defaultMaxOutputTokens` 限制在上下文窗口的一半以内（向下取整），再取该值与 `32000` 中的较大值。输出上限始终不超过 context window；已知低于 `32000` 的上限也会保留。
 
 `cost` 有意省略：它要求完整的四个价格字段，而 opencodex 没有路由模型的价格数据。输出零会误称所有模型都免费。
 

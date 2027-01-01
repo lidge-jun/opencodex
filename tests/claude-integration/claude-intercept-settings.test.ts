@@ -17,7 +17,6 @@ import { applyClaudeModelDefaults, ModelDefaultsRecoveryError, previewClaudeMode
 const CA = "/home/u/.opencodex/claude-intercept/ca.pem";
 const env = buildClaudeInterceptEnv(8846, CA, "test-token");
 const LOOPBACK = "127.0.0.1,localhost,::1,0.0.0.0";
-/** What apply writes into a block that had no NO_PROXY of its own. */
 const written = { ...env, NO_PROXY: LOOPBACK };
 
 function dir(): string {
@@ -47,6 +46,25 @@ test("model default preview is read-only and apply changes only explicitly selec
   expect(readFileSync(result.backupPath!, "utf8")).toBe(raw);
   expect(readSettings(configDir)).toEqual({ ...original, env: { ...original.env, ANTHROPIC_DEFAULT_OPUS_MODEL: "combo/opus", ANTHROPIC_DEFAULT_SONNET_MODEL: "combo/sonnet" } });
   expect(applyClaudeModelDefaults(models, previewClaudeModelDefaults(models, configDir).fingerprint, configDir, backups).changed).toBe(false);
+});
+
+test("settings that are not UTF-8 are left alone by every writer", () => {
+  const configDir = dir();
+  const file = join(configDir, "settings.json");
+  const stale = buildClaudeInterceptEnv(9000, CA, "old-token");
+  const [before, after] = JSON.stringify({ statusLine: "HERE", env: stale }).split("HERE");
+  // "한글" in the Korean code page. It decodes to U+FFFD, and the JSON around it still parses.
+  const bytes = Buffer.concat([Buffer.from(before!), Buffer.from([0xc7, 0xd1, 0xb1, 0xdb]), Buffer.from(after!)]);
+  writeFileSync(file, bytes);
+
+  expect(inspectClaudeInterceptSettings(env, configDir)).toEqual({ kind: "unreadable", path: file });
+  for (const write of [
+    () => applyClaudeInterceptSettings(env, configDir),
+    () => migrateClaudeInterceptSettings(env, configDir),
+    () => removeClaudeInterceptSettings(CA, configDir),
+  ]) expect(write()).toEqual({ ok: false, reason: "unreadable", path: file });
+  expect(() => previewClaudeModelDefaults({ opus: "combo/opus" }, configDir)).toThrow("settings_unreadable");
+  expect(readFileSync(file).equals(bytes)).toBe(true);
 });
 
 test("model default apply refuses stale settings or a changed saved tier", () => {

@@ -4,10 +4,10 @@ import type { ProtocolSubjectV1 } from "../events/types";
 import type { ProtocolExecutionContextV1 } from "../conformance/types";
 
 /** Frozen CL-01 protocol compatibility identity. */
-export const PROTOCOL_COMPATIBILITY_VERSION = "protocol-v1";
+const PROTOCOL_COMPATIBILITY_VERSION = "protocol-v1";
 
 /** Adapter identity used by the deterministic protocol harness for a wire protocol. */
-export function protocolAdapterForUpstreamProtocol(protocol: string): string {
+function protocolAdapterForUpstreamProtocol(protocol: string): string {
   switch (protocol) {
     case "openai-responses":
       return "openai-responses";

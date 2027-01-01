@@ -43,7 +43,7 @@ bun run prepare:package           # 重新整理 package launcher/asset
 `bun run test:changed` 可以補充涵蓋範圍，但無法找出所有間接相依性。不存在僅依賴 CI 或完全略過
 本機測試的一概豁免。合併前，所有必要的 CI 檢查必須在目前 PR 頂端的確切提交上通過。
 
-測試是按 `src/` 劃分的領域目錄（`tests/<domain>/`）下的 Bun test，對應表在 `scripts/test-layout/layout.json`。`tests/helpers/` 存放共享 fixture，
+測試是按 `src/` 劃分的領域目錄（`tests/<domain>/`）下的 Bun test，目錄清單在 `tests/test-layout.test.ts`。`tests/helpers/` 存放共享 fixture，
 `tests/e2e-style/` 存放範圍更廣的原生一致性場景。請在對應 subsystem 的現有測試附近加入聚焦的
 迴歸測試。
 
@@ -97,20 +97,39 @@ cd docs-site && bun install && bun dev
 
 ## 向目錄中新增 provider
 
-所有 provider picker 與 seed 都來自 canonical registry（`src/providers/registry/entries-extended.ts`）：
+將預設項目加到 `data/providers/registry.v1.json` 的 `providers` 陣列末尾。多個項目共用相同目的位址時，優先使用第一個相符項目。從 `data/providers/capability-map.json` 查出各欄位對應的能力並列入 `requires`，再將原始資料來源記錄在 `evidence` 中。執行 `bun test tests/providers/provider-registry-data.test.ts`，檢查順序與內容的變更後再更新預期雜湊值。
 
-```ts
+```json
 {
-  id: "my-provider",
-  label: "My Provider",
-  baseUrl: "https://api.example.com/v1",
-  adapter: "openai-chat",
-  authKind: "key",
-  dashboardUrl: "https://example.com/keys",
-  models: ["model-a", "model-b"],
-  defaultModel: "model-a",
-  noVisionModels: ["model-a"],   // text-only models → vision sidecar describes images
-},
+  "id": "my-provider",
+  "label": "My Provider",
+  "baseUrl": "https://api.example.com/v1",
+  "adapter": "openai-chat",
+  "authKind": "key",
+  "dashboardUrl": "https://example.com/keys",
+  "models": [
+    "model-a",
+    "model-b"
+  ],
+  "defaultModel": "model-a",
+  "noVisionModels": [
+    "model-a"
+  ],
+  "requires": [
+    "provider.id",
+    "provider.label",
+    "provider.baseUrl",
+    "provider.adapter",
+    "provider.authKind",
+    "provider.dashboardUrl",
+    "provider.models",
+    "provider.defaultModel",
+    "provider.noVisionModels"
+  ],
+  "evidence": [
+    "https://example.com/docs/chat"
+  ]
+}
 ```
 
 `src/providers/derive.ts` 會把該條目提供給 `ocx init`、`ocx provider`、儀表板 preset、API-key
@@ -133,16 +152,14 @@ registry 條目是一項被維護的承諾：opencodex 會把使用者的 API ke
   應出示其路由授權。使用者把內建 preset 視為一條受維護的路線，而不是未經驗證的轉售商。
 - **具名的維護負責人。** 說明 base URL、認證或目錄契約變更時由誰更新該 preset，以及故障如何
   回報。
-- **可引用的驗證日期。** 記錄一手來源與檢查日期，方式與 `src/providers/free-directory.ts` 中的
-  `lastVerified` 相同。未經驗證的列卻加上了日期，等於宣稱一份誰都沒產生的 provenance。
+- **可引用的驗證日期。** 記錄一手來源與檢查日期。未經驗證卻加上日期，等於宣稱一份誰都沒產生的
+  provenance。
 
 歡迎貢獻者新增自己的服務，目前多個 preset 就是這樣來的。請在 pull request 描述中揭露關聯，讓
 reviewer 可以衡量；有關聯不代表會被拒絕，也不會降低證據門檻。
 
-當證據不完整時，誠實的歸屬是 `src/providers/free-directory.ts` 的 reference row，而不是
-canonical registry。Directory row 帶有明確的 `verification` 等級（`official`、`primary`、
-`unverified`）且是惰性的：使用者仍可透過自訂 OpenAI-compatible flow 使用該服務，而 opencodex
-不會宣傳一個無法背書的 preset。證據齊全後再把該 row 提升到 registry。
+當證據不完整時，在證據齊全前請勿加入 canonical registry：使用者仍可透過自訂 OpenAI-compatible
+flow 使用該服務，而 opencodex 不會宣傳一個無法背書的 preset。
 
 ## 新增 adapter
 

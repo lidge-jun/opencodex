@@ -21,10 +21,21 @@ Open `app/Package.swift` in Xcode to build the `NativeTray` and `NativeTrayTests
 schemes alongside the widget. macOS release builds need Xcode 26 or later for
 Apple Liquid Glass; the application deployment target remains macOS 13.
 
-The CI desktop-shell job performs Rust-only checks. It creates an empty
-platform-named sidecar stub and a placeholder dashboard resource directory
-solely for Tauri's external-binary and resource validation; it does not build
-or run the standalone binary.
+The [CI workflow](../.github/workflows/ci.yml) uses a stub sidecar and placeholder
+resources for the `desktop-shell` job's Rust checks. When `needs.changes.outputs.desktop`
+is true, the job also builds the dashboard and sidecar and runs the
+[Linux end-to-end check](scripts/linux-packaged-e2e.ts) on the extracted AppImage
+and Debian package. It times extraction and startup until the
+window is visible and the bundled proxy reports the expected identity and version.
+It records process-tree RSS at that point. The session has no tray, so closing
+the window must shut down the app and sidecar.
+
+To compare memory with the dashboard open and hidden, use a desktop with a working
+tray. Close the dashboard window to hide it while the proxy keeps running. Choose
+**Open Dashboard** from the tray menu to reopen the main window. When the proxy is
+connected, choose **Show Usage** from the tray menu on any platform. A left click
+toggles the popup on Windows. On Linux it opens the menu, and on macOS the menu
+can open before the app receives the click.
 
 For a macOS release build, prepare the sidecar and WidgetKit extension before invoking
 Tauri:
@@ -62,7 +73,10 @@ The release workflow builds a macOS DMG, Windows MSI, Linux AppImage, and Debian
 It collects the platform artifacts beside checksum files and creates `latest.json` for the
 Tauri updater. The public updater key and endpoint live in `src-tauri/tauri.conf.json`;
 the private key must never be committed. The manifest is generated only when the updater
-key secret is configured and then requires all four platforms to be signed.
+key secret is configured and then requires all four platforms to be signed. A release cannot be
+published without it, and every signature must name the release version (Tauri CLI 2.12 or newer).
+Previews use the same feed file inside their own release, see
+[desktop update channels](../structure/ops/desktop-update-channels.md).
 
 To package locally:
 
@@ -95,5 +109,9 @@ Generate a Tauri updater key pair with:
 bunx tauri signer generate
 ```
 
-Keep the private key in a local secret store. Windows SmartScreen signing is not wired
-yet; the release workflow documents that installers may show an unsigned-publisher warning.
+Keep the private key in a local secret store.
+
+When configured for release signing, the [release workflow](../.github/workflows/release.yml)
+requests Authenticode signatures through SignPath for the Windows MSI and its
+bundled executables. If signing is skipped or fails, the MSI can ship without
+an Authenticode signature. The Tauri updater signature is still required.

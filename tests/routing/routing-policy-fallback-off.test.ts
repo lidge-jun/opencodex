@@ -1,8 +1,3 @@
-/**
- * OCX-11 at the routing-profile candidate fallback (src/server/responses/policy-fallback.ts):
- * refused, the next candidate never runs and the failure status is kept; allowed, the next
- * candidate runs as before.
- */
 import { beforeEach, describe, expect, test } from "bun:test";
 import type { OcxConfig } from "../../src/types";
 import type { RequestLogContext } from "../../src/server/request-log";

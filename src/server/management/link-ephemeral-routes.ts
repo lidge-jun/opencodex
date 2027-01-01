@@ -74,8 +74,6 @@ export async function issueEphemeralLink(ctx: ManagementContext, state: LinkRout
       lease: { instanceId, generation, expiresAt: leaseExpiresAt(issuedAt, ttl), keyFingerprint: key.fingerprint },
       ...(overrides ? { overrides } : {}),
     };
-    // One locked write replaces the previous generation: from its rename on, the old record, and with it the old key,
-    // is gone from every admission read, and the new one is admissible.
     let outcome: "written" | "changed" | "removal" | EphemeralIssueRefusal;
     try {
       outcome = withConfigMutationLockSync(() => {
@@ -88,7 +86,11 @@ export async function issueEphemeralLink(ctx: ManagementContext, state: LinkRout
         writeStoreFor(ctx, { ...current, links: [...current.links.filter(link => link.id !== prior?.id), record] });
         return "written";
       });
-    } catch { return fail("link_issue_failed", "The link could not be issued.", 503); }
+    } catch {
+      // The write can throw after its rename, with the previous generation already gone.
+      state.listener.pruneChildAcpQuotas?.();
+      return fail("link_issue_failed", "The link could not be issued.", 503);
+    }
     if (outcome === "changed") return fail("link_changed", "The instance's link changed while this was issued; nothing was written. Try again.", 409);
     if (outcome === "removal") return removalInProgress();
     if (outcome !== "written") return fail(outcome, REFUSALS[outcome], 409);
@@ -129,7 +131,6 @@ export async function issueEphemeralLink(ctx: ManagementContext, state: LinkRout
   } finally { releasePrior?.(); }
 }
 
-/** POST /api/link/ephemeral/renew {instanceId, generation, leaseTtlSeconds} */
 export async function renewEphemeralLease(ctx: ManagementContext, state: LinkRouteState): Promise<Response> {
   const body = exactBody(await readManagementJsonBodyOr(ctx.req, null), ["instanceId", "generation", "leaseTtlSeconds"]);
   if (!body || !validInstanceId(body.instanceId) || !isLeaseGeneration(body.generation) || !isLeaseTtlSeconds(body.leaseTtlSeconds)) {

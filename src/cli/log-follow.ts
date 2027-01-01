@@ -58,7 +58,13 @@ export async function followLogs(
     while (true) {
       const query = new URLSearchParams(options.query);
       if (cursor !== null) query.set("cursor", cursor);
-      const poll = parsePoll(await stream.get("/api/logs", query), options.limit);
+      const body = await stream.get("/api/logs", query);
+      const classifierStage = options.query.get("classifierStage");
+      if (classifierStage !== null && (!body || typeof body !== "object" || Array.isArray(body)
+        || (body as Record<string, unknown>).classifierStage !== classifierStage)) {
+        throw new ObservationError("The server did not confirm the requested classifier stage. Upgrade and restart the proxy, then restart follow.");
+      }
+      const poll = parsePoll(body, options.limit);
       stream.signal.throwIfAborted();
       const append = !initial && cursor !== null && poll.cursor !== null && !poll.reset;
       const next = append ? [...window, ...poll.rows].slice(-options.limit) : poll.rows;

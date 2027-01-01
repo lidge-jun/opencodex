@@ -1,3 +1,5 @@
+import { providerCapabilityRefusal } from "../provider-capability-refusal";
+import { ProviderCapabilityError } from "../../providers/registry";
 import { CodexInstallationIdUnavailableError } from "../../codex/installation-id";
 import type { ResponsesRequestContext } from "./core-options";
 import type { PreparedResponsesRequest } from "./request-prepare";
@@ -9,6 +11,7 @@ import { intersectAdmissionModelScopes, resolveAdmissionModelScope } from "../ad
 import { captureAdmissionPolicy } from "../capture-admission-policy";
 import type { ResolvedOpenAiForwardSidecar } from "../../providers/openai-sidecar";
 import { isCanonicalOpenAiForwardProvider, supportsNativeResponsesCompactionTrigger } from "../../providers/openai-tiers";
+import { usesTextOnlyCompaction } from "../../responses/compaction-summary";
 import { omitEarlierCompactionImages } from "../../responses/compaction-images";
 import {
   shouldResolveOpenAiVisionSidecar,
@@ -21,7 +24,7 @@ import {
 import { shouldResolveOpenAiWebSearchSidecar } from "../../web-search";
 import { shouldResolveOpenAiPassthroughWebSearchBridge } from "../../web-search/passthrough-bridge";
 import {
-  listOpenAiForwardSidecarCandidates,
+  selectOpenAiForwardSidecar,
   captureExplicitOpenAiCallerAuth,
   resolveFirstUsableOpenAiSidecar,
 } from "../../providers/openai-sidecar";
@@ -39,7 +42,6 @@ import {
 
 type SidecarRequestContext = Pick<ResponsesRequestContext, "options" | "config" | "req">;
 
-/** The config vision planning reads: a combo request plans with its request-start sidecar settings. */
 export function responsesVisionConfig({ config, options }: Pick<SidecarRequestContext, "config" | "options">): OcxConfig {
   const admitted = options.comboVisionSidecar;
   return admitted ? { ...config, visionSidecar: admitted.settings } : config;
@@ -50,7 +52,8 @@ async function resolveResponsesOpenAiSidecar(
   route: Pick<ComboTargetRoute, "codexAccountId">,
 ): Promise<ResolvedOpenAiForwardSidecar | undefined> {
   try {
-    const candidates = listOpenAiForwardSidecarCandidates(config);
+    const { forwardCandidates: candidates, unsupported } = selectOpenAiForwardSidecar(config);
+    if (unsupported) throw unsupported;
     let sidecarAuth = options.openAiSidecarAuth;
     if (!sidecarAuth && options.allowStoredOpenAiSidecarAuth === true
       && route.codexAccountId === undefined
@@ -149,7 +152,6 @@ export async function canDescribeComboImages(
   }
 }
 
-/** One responsibility of the Responses request pipeline; state owners are explicit. */
 export async function prepareResponsesSidecarAuth(
   requestContext: SidecarRequestContext,
   requestState: Pick<
@@ -171,12 +173,12 @@ export async function prepareResponsesSidecarAuth(
   const skipVision = visionDescribeTerminal || options.comboOmitImages === true;
   const routedCompaction = parsed._compactionRequest === true
     && (!supportsNativeResponsesCompactionTrigger(route.provider) || parsed._portableCompaction === true);
-  const preserveCompactionPrefix = routedCompaction && transportState.adapter.name === "anthropic";
-  // Replacing an earlier image with a note rewrites the cached prefix from that message on. Under
-  // anthropicStableImageHistory the first attempt therefore keeps the images the ordinary turn already sent;
-  // a retry after a size refusal and a model that cannot read images still get the notes (#7307).
+  const adapterName = transportState.adapter.name;
+  const preserveCompactionPrefix = routedCompaction && usesTextOnlyCompaction(adapterName);
+  // Replacing earlier images rewrites the cached prefix. Keep the ordinary vision input on
+  // the first attempt, but still use notes after a size refusal or for a text-only model.
   const keepCompactionImages = preserveCompactionPrefix
-    && route.provider.anthropicStableImageHistory === true
+    && (adapterName === "openai-chat" || route.provider.anthropicStableImageHistory === true)
     && options.compactionRecoveryAttempted !== true
     && !requiresVisionPreprocessing(config, route.provider, route.modelId, route.providerName);
   if (routedCompaction) {
@@ -198,7 +200,12 @@ export async function prepareResponsesSidecarAuth(
       : (shouldResolveOpenAiWebSearchSidecar(config, parsed, isPassthrough)
         || shouldResolveOpenAiPassthroughWebSearchBridge(route.provider, parsed, isPassthrough)));
   if (needsOpenAiVision || needsOpenAiSearch) {
-    openAiSidecar = await resolveResponsesOpenAiSidecar(requestContext, route);
+    try {
+      openAiSidecar = await resolveResponsesOpenAiSidecar(requestContext, route);
+    } catch (error) {
+      if (error instanceof ProviderCapabilityError) return providerCapabilityRefusal(error);
+      throw error;
+    }
   }
 
   // Vision sidecar: the routed model can't see images (provider.noVisionModels). Describe each

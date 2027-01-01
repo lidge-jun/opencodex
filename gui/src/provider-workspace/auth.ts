@@ -1,11 +1,11 @@
-import type { TFn } from "../i18n/shared";
+import type { TFn } from "../i18n/translation-context";
 import { isAccountProvider, type WorkspaceItem } from "./catalog";
 import { isLocalProvider } from "./kind";
 import { isSubscriptionCliProvider } from "./subscription-cli";
 
-export type ProviderAuthSurface = "agy-accounts" | "codex-accounts" | "oauth-accounts" | "api-keys" | null;
+type ProviderAuthSurface = "agy-accounts" | "codex-accounts" | "oauth-accounts" | "api-keys" | null;
 
-export interface OAuthAccountIdentity {
+interface OAuthAccountIdentity {
   id: string;
   alias?: string;
   /** Server label that follows privacy.maskEmails: masked by default, the raw email when unmasked. */
@@ -14,11 +14,6 @@ export interface OAuthAccountIdentity {
   maskedLabel?: string;
 }
 
-/**
- * Resolves the one authentication surface a workspace provider actually owns.
- * In particular, a custom forward proxy must never inherit the global Codex
- * account pool merely because it also uses forward authentication.
- */
 export function providerAuthSurface(item: WorkspaceItem): ProviderAuthSurface {
   if (item.adapter === "agy-acp") return "agy-accounts";
   if (isAccountProvider(item.name, item)) return "codex-accounts";

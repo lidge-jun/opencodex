@@ -1,21 +1,24 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ComboPolicyFields } from "./combo-workspace-policies";
+import { useCallback, useMemo, useRef, useState } from "react";
+import { RetryNotice } from "./shared/FeedbackBanner";
+import { useManagedDialog } from "./shared/use-managed-dialog";
 import {
   type ComboItem,
   type ProviderQuotaStates,
   comboQuotaState,
   comboPublicModelId,
   emptyDraft,
-  intersectComboEfforts,
+  comboDefaultEfforts,
   validateComboDraft,
 } from "../combo-workspace-data";
 import { IconX } from "../icons";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { Notice } from "../ui";
 import type { ModelOption, ProviderOption } from "./combo-workspace-types";
 import { ComboCapabilities, EffortSelect } from "./combo-workspace-controls";
 import { ComboRoutingEditor } from "./combo-workspace-fallback";
 import { ComboJevDecisionSection } from "./combo-workspace-jev-decision";
-import { clampedNumberInput, comboDraftErrorText } from "./combo-workspace-utils";
+import { clampedNumberInput, comboDraftErrorText } from "./combo-draft";
 import type { JevDecisionRow } from "../jev-decision-service";
 
 /** Stable default so an omitted combo list does not change identity every render. */
@@ -35,6 +38,9 @@ export function AddComboModal({
   initialDraft,
   onClose,
   onSubmit,
+  mutationBlocked = false,
+  blockedMessage,
+  onVerify,
 }: {
   apiBase?: string;
   routingRevision?: string;
@@ -50,6 +56,10 @@ export function AddComboModal({
   initialDraft?: ComboItem;
   onClose: () => void;
   onSubmit: (item: ComboItem) => Promise<{ ok: boolean; error?: string }>;
+  mutationBlocked?: boolean;
+  blockedMessage?: string;
+  /** Ends the block. The page offers this as well, but an open dialog covers the page. */
+  onVerify?: () => void | Promise<void>;
 }) {
   const t = useT();
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -58,6 +68,7 @@ export function AddComboModal({
     : emptyDraft());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [verifying, setVerifying] = useState(false);
   const effortMap = useMemo(() => {
     const map = new Map<string, string[] | undefined>();
     for (const model of capabilityModels) {
@@ -65,10 +76,8 @@ export function AddComboModal({
     }
     return map;
   }, [capabilityModels]);
-  const allowedEfforts = useMemo(
-    () => intersectComboEfforts(draft.targets, effortMap, draft.reasoningEffortMode ?? "strict"),
-    [draft.targets, effortMap, draft.reasoningEffortMode],
-  );
+  const allowedEfforts = comboDefaultEfforts(draft, effortMap);
+  const unionEffort = draft.capabilityPolicy === "union" && draft.reasoningEffortMode === "adaptive";
   const allTargetsExhausted = comboQuotaState(draft.targets, providerQuotaStates, providerMap) === "exhausted";
   const isJevPreset = initialDraft?.strategy === "jev";
   const jevCollision = isJevPreset && (
@@ -76,10 +85,9 @@ export function AddComboModal({
     || (!!draft.alias?.trim() && existingAliases.includes(draft.alias.trim()))
   );
 
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (dialog && !dialog.open) dialog.showModal();
-  }, []);
+  const idInputRef = useRef<HTMLInputElement>(null);
+
+  useManagedDialog(dialogRef, idInputRef);
 
   const requestClose = useCallback(() => {
     if (!busy) onClose();
@@ -117,6 +125,14 @@ export function AddComboModal({
     }
   };
 
+  const verify = async () => {
+    if (!onVerify) return;
+    setVerifying(true);
+    setError("");
+    await onVerify();
+    setVerifying(false);
+  };
+
   return (
     <dialog
       ref={dialogRef}
@@ -136,7 +152,10 @@ export function AddComboModal({
         <p className="muted" style={{ marginTop: 0, maxWidth: "62ch", overflowWrap: "anywhere" }}>
           {isJevPreset ? t("cws.jev.setupHint") : t("cws.addSubtitle")}
         </p>
-        {error && <Notice tone="err">{error}</Notice>}
+        {mutationBlocked && onVerify && (
+          <RetryNotice tone="warn" message={blockedMessage} onRetry={() => { void verify(); }} retryDisabled={busy || verifying} />
+        )}
+        {error && !(mutationBlocked && error === t("cws.saveOutcomeUnknown")) && <Notice tone="err">{error}</Notice>}
         {jevCollision && <Notice tone="err">{t("cws.jev.exists")}</Notice>}
         {allTargetsExhausted && (
           <div className="cwi-quota-banner" role="status" aria-live="polite">
@@ -147,6 +166,7 @@ export function AddComboModal({
           <div className="cwi-field">
             <label htmlFor="cwi-new-id">{t("cws.field.id")}</label>
             <input
+              ref={idInputRef}
               id="cwi-new-id"
               className="input mono"
               value={draft.id}
@@ -220,10 +240,11 @@ export function AddComboModal({
               value={draft.defaultEffort}
               disabled={busy}
               allowedEfforts={allowedEfforts}
+              unionEffort={unionEffort}
               onChange={(defaultEffort) => setDraft((d) => ({ ...d, defaultEffort }))}
             />
             <p className="muted" style={{ fontSize: 12, margin: "8px 0 0" }}>
-              {t("cws.field.defaultEffortHint")}
+              {t(unionEffort ? "cws.policy.unionEfforts" : "cws.field.defaultEffortHint")}
             </p>
           </div>
           {draft.strategy === "round-robin" && (
@@ -251,15 +272,18 @@ export function AddComboModal({
           <ComboCapabilities
             targets={draft.targets}
             models={capabilityModels}
+            capabilityPolicy={draft.capabilityPolicy}
             imageInput={draft.imageInput ?? "auto"}
             reasoningEffortMode={draft.reasoningEffortMode ?? "strict"}
             disabled={busy}
             onChange={(patch) => setDraft((d) => ({ ...d, ...patch }))}
           />
+          <ComboPolicyFields draft={draft} disabled={busy} inDialog
+            onChange={(patch) => setDraft((d) => ({ ...d, ...patch }))} />
         </div>
         <div className="cwi-modal-actions">
           <button type="button" className="btn btn-ghost" onClick={requestClose} disabled={busy}>{t("common.cancel")}</button>
-          <button type="button" className="btn btn-primary" onClick={() => { void submit(); }} disabled={busy || allTargetsExhausted || jevCollision}>
+          <button type="button" className="btn btn-primary" onClick={() => { void submit(); }} disabled={mutationBlocked || busy || allTargetsExhausted || jevCollision}>
             {busy ? t("common.saving") : t("cws.create")}
           </button>
         </div>

@@ -1,6 +1,7 @@
 import type { RequestPolicyView } from "../auth-cors";
 import type { ServeOptionsContext } from "./serve-contract";
 import { modelAliasIdPromoter } from "./model-alias-id";
+import { codexAccountModelRows } from "./codex-account-model-rows";
 import { knownModelIdsForProvider } from "../../router";
 import { OPENAI_CODEX_PROVIDER_ID } from "../../providers/openai-tiers";
 import { providerCodexAccountMode } from "../../providers/registry";
@@ -14,7 +15,7 @@ import {
   codexModelEntitlementStateForAccount,
 } from "../../codex/model-entitlements";
 import { resolveAdmittedCodexModelEntitlements } from "../../codex/model-entitlement-admission";
-import { CatalogGatherBusyError } from "../../codex/catalog/provider-fetch";
+import { CatalogGatherBusyError } from "../../codex/catalog/routed-gather";
 import { formatErrorResponse } from "../../bridge";
 import {
   isAllowedRequestOrigin,
@@ -159,35 +160,15 @@ export async function serveDiscoveredModels(
     desktopNativeCandidates: desktopVisibleNativeSlugs(config),
   });
   const goOrdered = desktopInputs.routedModels;
-  // Claude Code / Claude Desktop gateway model discovery (GET /v1/models with
-  // Anthropic-style headers; 003 G1-G8 + devlog 131). Entries use the official
-  // ModelInfo shape incl. capabilities (effort ladder / thinking) — Desktop 3P can
-  // only learn capabilities through discovery, and Claude Code 2.1.207 strips the
-  // extra fields (backward-safe). Ids are the claude-opus-4-8-{code} Desktop
-  // aliases; legacy claude-ocx-* ids keep decoding via resolveAlias. Detection:
-  // anthropic-version header (Claude Code sends it) or explicit ?flavor=anthropic.
-  // Codex catalog (client_version) and the OpenAI list shape below stay byte-identical.
+  // Claude Code / Claude Desktop gateway model discovery (GET /v1/models with Anthropic-style
+  // headers; 003 G1-G8 + devlog 131).
   const wantsAnthropicList = wantsDesktopConfig || req.headers.get("anthropic-version") !== null
     || url.searchParams.get("flavor") === "anthropic";
-  /**
-   * Whether a NATIVE slug may carry a Fast sibling.
-   *
-   * Both halves are required. Upstream asserts the tier per model — the same
-   * `additional_speed_tiers` the Codex picker's own toggle is built from — but an
-   * operator capability override or the final wire resolution can still make the
-   * route ineligible, and `decideTier` would then drop the tier the row advertised.
-   */
   const nativeFastEligible = (metadataId: string): boolean =>
     catalogFastRowEligible(config, { provider: OPENAI_CODEX_PROVIDER_ID, id: metadataId, native: true });
 
-  /**
-   * Whether a routed catalog row may carry a Fast sibling.
-   *
-   * A combo is its own namespace with no `config.providers` entry — declaring a
-   * provider named `combo` is rejected (combos/types.ts:191) — so provider lookup
-   * cannot classify it. Its aggregated `supportsServiceTier` describes the Fast picker
-   * choice under the Combo's current policy, independently of Ultrafast.
-   */
+  // A combo is its own namespace with no `config.providers` entry — declaring a provider named
+  // `combo` is rejected (combos/types.ts:191) — so provider lookup cannot classify it.
   const catalogRowFastEligible = (m: { provider: string; id: string; supportsServiceTier?: boolean }): boolean =>
     catalogFastRowEligible(config, m);
 
@@ -207,11 +188,6 @@ export async function serveDiscoveredModels(
       suppressedBareNativeSlugs, disabledModels, roster: { snapshot: modelEntitlements, accountTargets },
     }), 200, req, policy);
   }
-  // OpenAI list shape: native gpt bare + routed models namespaced "<provider>/<id>"
-  // (pure availability list — disabled natives are omitted entirely).
-  // Cursor's local-agent runtime (Private Inference build) reads api_types + capabilities
-  // to enable its effort control; every other consumer ignores them. See
-  // src/server/models-capabilities.ts.
   const nativeLimits = nativeContextLimits(config);
   const nativeContextInput = (metadataId: string) => {
     const tier = nativeOpenAiContextTier(metadataId, nativeLimits);
@@ -219,11 +195,12 @@ export async function serveDiscoveredModels(
       ? { contextWindow: tier.defaultWindow, longContextWindow: tier.longWindow }
       : { contextWindow: nativeOpenAiContextWindow(metadataId, nativeLimits) };
   };
-  const nativeModelRow = (id: string, metadataId = id) => ({
+  const nativeModelRow = (id: string, metadataId = id, policyId?: string) => ({
       id,
       object: "model",
       created: 0,
       owned_by: "openai",
+      ...(policyId ? { policy_id: policyId } : {}),
       ...grokEffortFields(
         nativeReasoningEfforts(metadataId),
         nativeDefaultReasoningEffort(metadataId),
@@ -238,18 +215,12 @@ export async function serveDiscoveredModels(
         inputModalities: nativeInputModalities(metadataId),
       }),
     });
-  // Resolved once per request, not per model: the global fast switch offers the fast
-  // identity to clients that have no Fast toggle of their own. Null when the switch is
-  // off, so the row mapper does no work and loads no adapter module.
   const cursorFastIdForListing = config.fastMode === true
     ? await (async () => {
       const { cursorFastIdFor } = await import("../../adapters/cursor/catalog");
       return (modelId: string, provider = "cursor") => provider === "cursor" ? cursorFastIdFor(modelId) : undefined;
     })()
     : null;
-  // Selector-active discovery follows the same complete supported set as the Codex catalog
-  // for both bare and qualified rows. Without selectors, the live catalog continues to own
-  // bare availability.
   const selectorNativeSlugs = accountSelectors.length > 0
     ? availableBareNativeSlugs.filter(slug => !disabledNatives.has(slug))
     : [];
@@ -261,21 +232,10 @@ export async function serveDiscoveredModels(
       ? bareSelectorNativeSlugs.filter(slug => !shadowedNativeSlugs.has(slug))
       : visibleNativeSlugs(config)
     : [];
-  const visibleAccountNatives = accountSelectors.flatMap(selector =>
-    (accountNativeSlugsBySelector.get(selector) ?? []).filter(metadataId => !disabledNatives.has(metadataId)).flatMap(metadataId => {
-      const id = `${selector}/${metadataId}`;
-      return disabledModels.has(id) ? [] : [{ id, metadataId }];
-    })
-  );
-  // What a scoped key may see, filtered by the same predicate that refuses
-  // it on the data plane, so the catalog and the send path cannot disagree.
-  // This is a convenience, never the boundary: hiding a row only stops a
-  // client that reads the catalog first, which is why the refusal lives on
-  // the request path and this filter reuses it rather than replacing it.
-  // Filtering happens where the resolved provider and model are still in
-  // hand -- a published id is a selector, and re-resolving one here would
-  // re-run combo selection just to render a list.
-  const listScope = resolveAdmissionModelScope(config, admission);
+  const visibleAccountNatives = codexAccountModelRows(accountSelectors, accountNativeSlugsBySelector, disabledNatives, disabledModels);
+  // What a scoped key may see, filtered by the same predicate that refuses it on the data plane, so
+  // the catalog and the send path cannot disagree.
+  const listScope = resolveAdmissionModelScope(config, admission, { budgets: false });
   const listAllows = (providerName: string, modelId: string): boolean =>
     routeAllowedByScope(listScope, { providerName, modelId });
   // The projection is opt-in. Keep the default path free of Cursor install detection,
@@ -283,8 +243,6 @@ export async function serveDiscoveredModels(
   const effortRowsEnabled = config.cursorEffortRows === true;
   // Explicit opt-out skips policy resolution and additional rows.
   const fastRowsEnabled = config.fastRows !== false;
-  // One inventory serves both grammars; building it twice would double the work on a
-  // hot path for no benefit.
   const effortRowKnownIds = effortRowsEnabled || fastRowsEnabled
     ? knownEffortRowIds(config)
     : undefined;
@@ -294,9 +252,9 @@ export async function serveDiscoveredModels(
   const cursorEffortTable = effortRowsEnabled
     ? (ctx.deps.managementApi?.loadCursorEffortTable ?? loadCursorEffortTable)(privateInference)
     : null;
-  const expandedNativeModelRow = (id: string, metadataId = id) => {
+  const expandedNativeModelRow = (id: string, metadataId = id, policyId?: string) => {
     const reasoningEfforts = nativeReasoningEfforts(metadataId);
-    return expandCursorEffortRow(nativeModelRow(id, metadataId), reasoningEfforts, config, {
+    return expandCursorEffortRow(nativeModelRow(id, metadataId, policyId), reasoningEfforts, config, {
       knownIds: effortRowKnownIds,
       table: cursorEffortTable,
       supportsReasoning: reasoningEfforts.length > 0,
@@ -375,7 +333,7 @@ export async function serveDiscoveredModels(
       .flatMap(id => expandedNativeModelRow(id)),
     ...visibleAccountNatives
       .filter(({ metadataId }) => listAllows(OPENAI_CODEX_PROVIDER_ID, metadataId))
-      .flatMap(({ id, metadataId }) => expandedNativeModelRow(id, metadataId)),
+      .flatMap(({ id, metadataId, policyId }) => expandedNativeModelRow(id, metadataId, policyId)),
     ...routedRows.flat(),
   ];
   return jsonResponse({ object: "list", data }, 200, req, policy);

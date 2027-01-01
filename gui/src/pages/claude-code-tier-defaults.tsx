@@ -1,6 +1,8 @@
 import { useState } from "react";
+import { withStaleSelectOption } from "../components/shared/model-picker-options";
+import { SettingRow } from "../components/shared/SettingRow";
 import { IconList, IconCheck } from "../icons";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { readJsonOrThrow } from "../fetch-json";
 import { Select, type SelectOption } from "../ui";
 import type { ClaudeCodeState } from "./claude-code-types";
@@ -54,14 +56,24 @@ export function ClaudeCodeTierDefaults({ state, options, onChange, apiBase, dirt
   return <>
     {tiers.map(tier => {
       const value = state.tierModels?.[tier] ?? "";
-      const choices = value && !tierOptions.some(option => option.value === value) ? [...tierOptions, { value, label: value }] : tierOptions;
-      return <div className="setting-row" key={tier}>
-        <span className="setting-label">{t(`claudeDesktop.family.${tier}`)}</span>
-        <Select value={value} options={choices} label={t(`claudeDesktop.family.${tier}`)}
-          onChange={model => { setPreview(null); onChange({ ...state, tierModels: { ...state.tierModels, [tier]: model } }); }} />
-      </div>;
+      const choices = withStaleSelectOption(tierOptions, value);
+      return (
+        <SettingRow
+          key={tier}
+          variant="legacy"
+          label={t(`claudeDesktop.family.${tier}`)}
+          control={
+            <Select
+              value={value}
+              options={choices}
+              label={t(`claudeDesktop.family.${tier}`)}
+              onChange={model => { setPreview(null); onChange({ ...state, tierModels: { ...state.tierModels, [tier]: model } }); }}
+            />
+          }
+        />
+      );
     })}
-    <div className="btn-row">
+    <div className="row" style={{ gap: "var(--space-2)", marginTop: "var(--space-3)", flexWrap: "wrap" }}>
       <button type="button" className="btn btn-ghost" disabled={busy || dirty} onClick={() => void request(false)}>
         <IconList /> {t("claude.tierDefaults.preview")}
       </button>
@@ -69,8 +81,8 @@ export function ClaudeCodeTierDefaults({ state, options, onChange, apiBase, dirt
         <IconCheck /> {t("claude.tierDefaults.apply")}
       </button>}
     </div>
-    {preview && <pre>{preview.changes.length ? preview.changes.map(change => `${change.key}\n${change.before ?? "-"} -> ${change.after}`).join("\n\n") : t("claude.tierDefaults.applied")}</pre>}
+    {preview && <pre className="api-code" style={{ marginTop: "var(--space-2)" }}>{preview.changes.length ? preview.changes.map(change => `${change.key}\n${change.before ?? "—"} -> ${change.after}`).join("\n\n") : t("claude.tierDefaults.applied")}</pre>}
     {message && <p role={failed ? "alert" : "status"}>{message}</p>}
-    {recoveryPath && <pre>{recoveryPath}</pre>}
+    {recoveryPath && <pre className="api-code" style={{ marginTop: "var(--space-2)" }}>{recoveryPath}</pre>}
   </>;
 }

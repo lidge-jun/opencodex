@@ -123,11 +123,9 @@ impl TerminalBoundary {
             return Ok(Vec::new());
         }
         let initial_typed_bare = self.typed_bare_seen;
-        let frames = self
-            .framer
-            .feed_with_terminal_pred(chunk, |batch| {
-                batch_has_accepted_terminal(batch, initial_typed_bare)
-            })?;
+        let frames = self.framer.feed_with_terminal_pred(chunk, |batch| {
+            batch_has_accepted_terminal(batch, initial_typed_bare)
+        })?;
         Ok(self.process_frames(frames))
     }
 

@@ -16,7 +16,6 @@ function setPlatform(platform: NodeJS.Platform): void {
   Object.defineProperty(process, "platform", { configurable: true, value: platform });
 }
 
-/** Create the smallest executable that represents a Claude Code CLI on PATH. */
 function installClaudeCli(): void {
   const executable = join(binDir, "claude");
   writeFileSync(executable, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
@@ -100,6 +99,34 @@ describe("Claude Code shell-hook reconciliation", () => {
     },
   );
 
+  test("a .zshrc in another encoding keeps its bytes while the hook comes and goes", () => {
+    installClaudeCli();
+    // "한글" in the Korean code page, which zsh reads without complaint.
+    const bytes = Buffer.concat([Buffer.from("# "), Buffer.from([0xc7, 0xd1, 0xb1, 0xdb]), Buffer.from("\nexport KEEP=1\n")]);
+    writeFileSync(zshrcPath, bytes);
+
+    expect(reconcileShellHook(true)).toEqual({ changed: true, state: "installed" });
+    const installed = readFileSync(zshrcPath);
+    expect(installed.subarray(0, bytes.length).equals(bytes)).toBe(true);
+    expect(installed.includes("# opencodex claude-env hook")).toBe(true);
+
+    expect(reconcileShellHook(false).changed).toBe(true);
+    const removed = readFileSync(zshrcPath);
+    // Removing the hook has always left one line break of it behind.
+    expect(removed.equals(Buffer.concat([bytes, Buffer.from("\n")]))).toBe(true);
+  });
+
+  // Root reads any file, and Windows has no write-only mode.
+  test.skipIf(originalPlatform === "win32" || process.getuid?.() === 0)("a .zshrc that cannot be read is not replaced by the hook", () => {
+    installClaudeCli();
+    writeFileSync(zshrcPath, "export KEEP=1\n");
+    chmodSync(zshrcPath, 0o200);
+
+    expect(reconcileShellHook(true)).toMatchObject({ changed: false, state: "failed" });
+    chmodSync(zshrcPath, 0o600);
+    expect(readFileSync(zshrcPath, "utf8")).toBe("export KEEP=1\n");
+  });
+
   test("removes the hook when system environment integration is inactive", () => {
     installClaudeCli();
     reconcileShellHook(true);
@@ -110,6 +137,19 @@ describe("Claude Code shell-hook reconciliation", () => {
       reason: "system environment inactive",
     });
     expect(readFileSync(zshrcPath, "utf8")).not.toContain("opencodex claude-env hook");
+  });
+
+  test("client-writers off keeps the hook, unless the user's own setting is off", () => {
+    installClaudeCli();
+    reconcileShellHook(true);
+    const installed = readFileSync(zshrcPath, "utf8");
+    process.env.OCX_DISABLE_FEATURES = "client-writers";
+    try {
+      expect(reconcileShellHook(false).changed).toBe(false);
+      expect(readFileSync(zshrcPath, "utf8")).toBe(installed);
+      expect(reconcileShellHook(false, true)).toEqual({ changed: true, state: "absent", reason: "system environment inactive" });
+      expect(readFileSync(zshrcPath, "utf8")).not.toContain("claude-env.sh");
+    } finally { delete process.env.OCX_DISABLE_FEATURES; }
   });
 
   // A .zshrc with CRLF endings is ordinary on a home directory an editor or another OS has
@@ -181,6 +221,6 @@ describe("Claude Code shell-hook reconciliation", () => {
     const source = await Bun.file(new URL("../../src/cli/index.ts", import.meta.url)).text();
 
     expect(source).not.toMatch(/\n\s*installShellHook\(\);/);
-    expect(source.match(/reconcileShellHook\(systemEnv\.injected\)/g)).toHaveLength(2);
+    expect(source.match(/reconcileShellHook\(systemEnv\.injected, !systemEnvConfigured\(config\)\)/g)).toHaveLength(2);
   });
 });

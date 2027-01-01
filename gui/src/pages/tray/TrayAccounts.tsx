@@ -1,9 +1,10 @@
-import type { TFn } from '../../i18n/shared';
+import type { TFn } from '../../i18n/translation-context';
 import { IconAlert } from '../../icons';
 import { formatProviderDisplayName } from '../../provider-icons';
 import { ProviderIcon } from '../../components/provider-workspace/ProviderRail';
+import { isModelQuotaWindow, remainingPercentFromUsed } from '../../quota/unified-model';
 import { quotaSeverity } from '../../quota-summary';
-import { finite, quotaWindows, relativeReset, type TrayAccount, type TrayProvider, type TraySwitchKind } from '../tray-data';
+import { quotaWindows, relativeReset, type TrayAccount, type TrayProvider, type TraySwitchKind } from '../tray-data';
 import { TrayCard } from './TrayParts';
 
 interface AccountsProps {
@@ -18,13 +19,19 @@ function QuotaRows({ account, locale, t }: { account: TrayAccount; locale: strin
   const windows = quotaWindows(account.quota);
   if (!windows.length) return <p className="tray-missing">{t(account.unavailable ? 'startup.tray.unavailable' : 'pws.dashboard.noQuota')}</p>;
   return <>{windows.map(window => {
-    const label = 'key' in window ? t(window.key!) : ('displayLabel' in window && window.displayLabel ? window.displayLabel : window.label);
+    const name = 'key' in window ? t(window.key!) : ('displayLabel' in window && window.displayLabel ? window.displayLabel : window.label);
+    const label = 'scope' in window && isModelQuotaWindow(window)
+      ? `${t('pws.col.model')} · ${name}` : name;
     const reset = relativeReset(window.reset, locale);
-    const percent = finite(window.percent) ? Math.min(100, window.percent) : null;
+    const left = remainingPercentFromUsed(window.percent);
+    const value = left === null ? undefined : t('quota.remainingPercent', { pct: left });
     return <div className="tray-quota" key={window.id}>
       <span className="tray-quota-label" title={label}>{label}</span>
-      <span className={`tray-bar tray-bar--${quotaSeverity(percent ?? undefined)}`} role={percent === null ? 'img' : 'meter'} aria-label={percent === null ? `${label}: ${t('pws.dashboard.noQuota')}` : label} aria-valuemin={percent === null ? undefined : 0} aria-valuemax={percent === null ? undefined : 100} aria-valuenow={percent ?? undefined} aria-valuetext={percent === null ? undefined : `${Math.round(percent)}%`}><i style={{ width: percent === null ? '0%' : `${percent}%` }} /></span>
-      <span className="tray-quota-value">{percent === null ? '—' : `${Math.round(percent)}%`}</span>
+      <span className={`tray-bar tray-bar--${quotaSeverity(window.percent)}`} role={left === null ? 'img' : 'meter'}
+        aria-label={left === null ? `${label}: ${t('pws.dashboard.noQuota')}` : label}
+        aria-valuemin={left === null ? undefined : 0} aria-valuemax={left === null ? undefined : 100}
+        aria-valuenow={left ?? undefined} aria-valuetext={value}><i style={{ width: `${left ?? 0}%` }} /></span>
+      <span className="tray-quota-value">{value ?? '—'}</span>
       <time title={reset.exact}>{reset.text}</time>
     </div>;
   })}</>;

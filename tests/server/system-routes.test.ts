@@ -41,7 +41,6 @@ const url = "http://127.0.0.1:10100/api/system/windows-replace-retries";
 const get = (method = "GET") =>
   new Request(url, { method, headers: { Host: "127.0.0.1:10100" } });
 
-/** A rename that fails `failures` times with `code`, then succeeds. */
 function flakyIo(failures: number, code = "EBUSY", platform: NodeJS.Platform = "win32") {
   let seen = 0;
   return {
@@ -95,7 +94,6 @@ describe("windows replace retry counters", () => {
 
   test("exhausting the envelope rethrows and is counted separately", () => {
     expect(() => renameAtomicFile("a", "b", flakyIo(99), "config-ownership")).toThrow();
-    // Two retries then the throw: the envelope is 2, not unbounded.
     expect(readWindowsReplaceRetryCounters()).toEqual({
       "config-ownership:EBUSY": { retried: 2, exhausted: 1 },
     });

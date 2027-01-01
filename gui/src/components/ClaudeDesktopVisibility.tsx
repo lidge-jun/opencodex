@@ -1,5 +1,6 @@
 import { useMemo, useState, type ReactNode } from "react";
-import { useI18n } from "../i18n/shared";
+import { ProviderBadge } from "./shared/ProviderBadge";
+import { useI18n } from "../i18n/translation-context";
 import { Notice, Select } from "../ui";
 import { LANE_PAGE } from "../pages/claude-desktop-lane";
 import {
@@ -26,11 +27,6 @@ function previewText(labels: string[]): string {
   return labels.length > PREVIEW_NAMES ? `${shown} +${labels.length - PREVIEW_NAMES}` : shown;
 }
 
-/**
- * Per-model Claude Desktop visibility (#7702): which rows the Desktop 3P list carries.
- * Separate from the tier lanes under Advanced; the parent owns the draft and saves it with
- * the profile, so Save and Save & apply cover both.
- */
 export default function ClaudeDesktopVisibility<T extends VisibilityModel>({
   models,
   visibility,
@@ -141,7 +137,9 @@ export default function ClaudeDesktopVisibility<T extends VisibilityModel>({
                   <strong title={model.label}>{model.label}</strong>
                   {model.label !== model.route && <code title={model.route}>{model.route}</code>}
                 </span>
-                <span className="badge badge-muted claude-visibility-provider">{providerOf(model.route)}</span>
+                <span className="badge badge-muted claude-visibility-provider">
+                  <ProviderBadge provider={providerOf(model.route)} label={providerOf(model.route)} size={14} />
+                </span>
                 {badges(model)}
               </li>
             );

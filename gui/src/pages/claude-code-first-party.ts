@@ -1,11 +1,11 @@
-import type { TKey } from "../i18n/shared";
+import type { TKey } from "../i18n/translation-context";
 import type { ClaudeCodeState } from "./claude-code-types";
 
 export const FIRST_PARTY_PROXY_STATUSES = [
   "none", "live", "stopped", "disabled", "broken", "foreign", "local", "unknown",
 ] as const satisfies readonly ClaudeCodeState["sharedProxy"][];
 
-export const firstPartyProxyStatusCoverage: Record<ClaudeCodeState["sharedProxy"], true> = {
+const _firstPartyProxyStatusCoverage: Record<ClaudeCodeState["sharedProxy"], true> = {
   none: true,
   live: true,
   stopped: true,
@@ -15,6 +15,7 @@ export const firstPartyProxyStatusCoverage: Record<ClaudeCodeState["sharedProxy"
   local: true,
   unknown: true,
 };
+void _firstPartyProxyStatusCoverage;
 
 export type FirstPartyNotice =
   | "unknown"

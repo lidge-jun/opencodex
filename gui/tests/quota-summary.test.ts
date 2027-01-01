@@ -1,9 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { buildQuotaSummary, formatQuotaPercent, quotaSeverity } from "../src/quota-summary";
 import { accountQuotaFromReport, freshQuotaReportsFromResponse } from "../src/provider-workspace/report";
+import { en } from "../src/i18n/en";
+import { interpolate, type TFn } from "../src/i18n/translation-context";
 import { parseWorkBuddyCredits } from "../../src/providers/workbuddy-credit-balance";
 
 const now = Date.UTC(2026, 8, 23, 3);
+const t: TFn = (key, vars) => interpolate(en[key], vars);
 const name = (provider: string) => provider;
 
 describe("quota summary", () => {
@@ -24,10 +27,10 @@ describe("quota summary", () => {
   });
 
   test("displayed percent never crosses a severity threshold the color has not reached", () => {
-    expect([formatQuotaPercent(69.6), quotaSeverity(69.6)]).toEqual(["69%", "normal"]);
-    expect([formatQuotaPercent(89.6), quotaSeverity(89.6)]).toEqual(["89%", "warn"]);
-    expect([formatQuotaPercent(90), quotaSeverity(90)]).toEqual(["90%", "critical"]);
-    expect(formatQuotaPercent(undefined)).toBe("-");
+    expect([formatQuotaPercent(69.6, t), quotaSeverity(69.6)]).toEqual(["31% left", "normal"]);
+    expect([formatQuotaPercent(89.6, t), quotaSeverity(89.6)]).toEqual(["11% left", "warn"]);
+    expect([formatQuotaPercent(90, t), quotaSeverity(90)]).toEqual(["10% left", "critical"]);
+    expect(formatQuotaPercent(undefined, t)).toBe("-");
   });
 
   test("headline prefers weekly, then monthly, then 5h, then provider windows", () => {
@@ -61,7 +64,7 @@ describe("quota summary", () => {
     ]);
   });
 
-  test("WorkBuddy shows unavailable credits neutrally, including frozen balance, without a reset", () => {
+  test("WorkBuddy shows remaining credits neutrally, including frozen balance, without a reset", () => {
     const balance = (total: number, used: number, remaining: number, frozen = 0) => ({
       total, used, remaining, frozen, groups: [],
       expiring: { amount: 10, at: now + 3_600_000 },
@@ -77,15 +80,16 @@ describe("quota summary", () => {
     ], now);
     const rows = buildQuotaSummary(reports, name);
     expect(rows.map(row => [row.provider, row.headline.labelKey, row.headline.percent, row.severity])).toEqual([
-      ["workbuddy-ai", "quotaSummary.creditsUnavailable", 75, "normal"],
-      ["frozen", "quotaSummary.creditsUnavailable", 100, "normal"],
-      ["fractional", "quotaSummary.creditsUnavailable", expect.any(Number), "normal"],
-      ["below", "quotaSummary.creditsUnavailable", expect.any(Number), "normal"],
-      ["close-below", "quotaSummary.creditsUnavailable", expect.any(Number), "normal"],
+      ["workbuddy-ai", "quota.creditsBalance", 75, "normal"],
+      ["frozen", "quota.creditsBalance", 100, "normal"],
+      ["fractional", "quota.creditsBalance", expect.any(Number), "normal"],
+      ["below", "quota.creditsBalance", expect.any(Number), "normal"],
+      ["close-below", "quota.creditsBalance", expect.any(Number), "normal"],
     ]);
-    expect(formatQuotaPercent(rows[2]!.headline.percent)).toBe("90%");
-    expect(formatQuotaPercent(rows[3]!.headline.percent)).toBe("89%");
-    expect(formatQuotaPercent(rows[4]!.headline.percent)).toBe("90%");
+    // The reported remainder 9 - 8.1 is just over 10% of 9.
+    expect(formatQuotaPercent(rows[2]!.headline.percent, t)).toBe("11% left");
+    expect(formatQuotaPercent(rows[3]!.headline.percent, t)).toBe("11% left");
+    expect(formatQuotaPercent(rows[4]!.headline.percent, t)).toBe("11% left");
     expect(rows[0]!.headline.resetAt).toBeUndefined();
   });
 
@@ -98,38 +102,38 @@ describe("quota summary", () => {
       { provider: "workbuddy-ai", updatedAt: now, quota: { updatedAt: now, workbuddyCredits } },
     ], now);
     const [row] = buildQuotaSummary(reports, name);
-    expect(formatQuotaPercent(row!.headline.percent)).toBe("90%");
+    expect(formatQuotaPercent(row!.headline.percent, t)).toBe("10% left");
   });
 
-  test("summed WorkBuddy packages retain decimal half-percent and below-half distinctions", () => {
+  test("summed WorkBuddy packages retain decimal whole-percent boundaries", () => {
     const balance = (remaining: number) => parseWorkBuddyCredits({ Packages: Array.from({ length: 5 }, () => ({
       CycleTotalCapacity: 1, CycleUsedCapacity: 0, CycleRemainCapacity: remaining,
     })) });
     const reports = freshQuotaReportsFromResponse([
-      { provider: "tie", updatedAt: now, quota: { updatedAt: now, workbuddyCredits: balance(0.935) } },
-      { provider: "below", updatedAt: now, quota: { updatedAt: now, workbuddyCredits: balance(0.93500000001) } },
+      { provider: "tie", updatedAt: now, quota: { updatedAt: now, workbuddyCredits: balance(0.93) } },
+      { provider: "below", updatedAt: now, quota: { updatedAt: now, workbuddyCredits: balance(0.93000000001) } },
     ], now);
-    expect(buildQuotaSummary(reports, name).map(row => formatQuotaPercent(row.headline.percent))).toEqual(["7%", "6%"]);
+    expect(buildQuotaSummary(reports, name).map(row => formatQuotaPercent(row.headline.percent, t))).toEqual(["93% left", "94% left"]);
   });
 
-  test("exact WorkBuddy decimals separate a below-half share from an exact tie after transport", () => {
+  test("exact WorkBuddy decimals separate a below-integer share from an exact integer after transport", () => {
     const balance = (...remaining: string[]) => JSON.parse(JSON.stringify(parseWorkBuddyCredits({ Packages: remaining.map(value => ({
       CycleTotalCapacity: "0.5", CycleUsedCapacity: "0", CycleRemainCapacity: value,
     })) })));
     const reports = freshQuotaReportsFromResponse([
-      { provider: "below", updatedAt: now, quota: { updatedAt: now, workbuddyCredits: balance("0.4975", "0.49750000000000005") } },
-      { provider: "tie", updatedAt: now, quota: { updatedAt: now, workbuddyCredits: balance("0.4975", "0.4975") } },
-      { provider: "above", updatedAt: now, quota: { updatedAt: now, workbuddyCredits: balance("0.4975", "0.49749999999999995") } },
+      { provider: "below", updatedAt: now, quota: { updatedAt: now, workbuddyCredits: balance("0.495", "0.49500000000000005") } },
+      { provider: "tie", updatedAt: now, quota: { updatedAt: now, workbuddyCredits: balance("0.495", "0.495") } },
+      { provider: "above", updatedAt: now, quota: { updatedAt: now, workbuddyCredits: balance("0.495", "0.49499999999999995") } },
       { provider: "full", updatedAt: now, quota: { updatedAt: now, workbuddyCredits: balance("0.5", "0.5") } },
       { provider: "over-total", updatedAt: now, quota: { updatedAt: now, weeklyPercent: 25, workbuddyCredits: balance("0.5", "0.50000000000000001") } },
     ], now);
     const rows = buildQuotaSummary(reports, name);
-    expect(rows.map(row => [row.provider, formatQuotaPercent(row.headline.percent)]))
-      .toEqual([["below", "0%"], ["tie", "1%"], ["above", "1%"], ["full", "0%"], ["over-total", "25%"]]);
+    expect(rows.map(row => [row.provider, formatQuotaPercent(row.headline.percent, t)]))
+      .toEqual([["below", "100% left"], ["tie", "99% left"], ["above", "99% left"], ["full", "100% left"], ["over-total", "75% left"]]);
     expect(rows[4]!.windows.map(window => window.labelKey)).toEqual(["quota.weeklyLimit"]);
   });
 
-  test("WorkBuddy rounds an exact half percent up and a smaller share down", () => {
+  test("WorkBuddy uses the display floor separately from suggestion ordering", () => {
     const balance = (total: number, remaining: number) => ({ total, used: 0, remaining, frozen: 0, groups: [] });
     const reports = freshQuotaReportsFromResponse([
       { provider: "tie", updatedAt: now, quota: { updatedAt: now, workbuddyCredits: balance(100, 93.5) } },
@@ -138,8 +142,20 @@ describe("quota summary", () => {
       { provider: "decimal-below", updatedAt: now, quota: { updatedAt: now, workbuddyCredits: balance(3, 2.9550000000001) } },
       { provider: "tiny", updatedAt: now, quota: { updatedAt: now, workbuddyCredits: balance(1e-300, 5e-301) } },
     ], now);
-    expect(buildQuotaSummary(reports, name).map(row => formatQuotaPercent(row.headline.percent)))
-      .toEqual(["7%", "6%", "2%", "1%", "50%"]);
+    const rows = buildQuotaSummary(reports, name);
+    expect(rows.map(row => row.headline.suggestionPercent)).toEqual([7, 6, 2, 1, 50]);
+    expect(rows.map(row => formatQuotaPercent(row.headline.percent, t)))
+      .toEqual(["94% left", "94% left", "99% left", "99% left", "50% left"]);
+  });
+
+  test("WorkBuddy checks exhaustion before flooring and preserves the suggestion rank", () => {
+    const reports = freshQuotaReportsFromResponse([71.5, 0.50001, 0.5].map(remaining => ({
+      provider: String(remaining), updatedAt: now, quota: { updatedAt: now,
+        workbuddyCredits: { total: 100, used: 0, remaining, frozen: 0, groups: [] } },
+    })), now);
+    const windows = buildQuotaSummary(reports, name).map(row => row.headline);
+    expect(windows.map(window => formatQuotaPercent(window.percent, t))).toEqual(["72% left", "1% left", "0% left"]);
+    expect(windows[0]!.suggestionPercent).toBe(29);
   });
 
   test("contradictory WorkBuddy balances are omitted without hiding valid quota windows", () => {
@@ -249,6 +265,258 @@ describe("quota summary", () => {
       ["short-expired", "quota.weeklyLimit", 30, "normal"],
       ["weekly-expired", "quota.fiveHourLimit", 25, "normal"],
       ["vendor-custom", "quota.weeklyLimit", 30, "normal"],
+    ]);
+  });
+
+  test("Antigravity OAuth and ACP surface every model family separately so an exhausted sibling is never hidden", () => {
+    const future = now + 3_600_000;
+    const reports = freshQuotaReportsFromResponse([
+      {
+        provider: "google-antigravity",
+        label: "Antigravity (OAuth)",
+        source: "google-antigravity:retrieveUserQuotaSummary",
+        updatedAt: now,
+        quota: {
+          updatedAt: now,
+          customWindows: [
+            { label: "Gem", percent: 12, resetAt: future },
+            { label: "Gem (Weekly)", percent: 28, resetAt: future * 2 },
+            { label: "Cla", percent: 100, resetAt: future },
+            { label: "Cla (Weekly)", percent: 44, resetAt: future * 2 },
+            { label: "gemini-3.5-pro", modelId: "gemini-3.5-pro", percent: 50, resetAt: future },
+          ],
+        },
+      },
+      {
+        provider: "agy-acp",
+        label: "Antigravity (ACP)",
+        source: "agy-acp:usage",
+        updatedAt: now,
+        quota: {
+          updatedAt: now,
+          customWindows: [
+            { label: "Gem", percent: 75, resetAt: future },
+            { label: "Cla", percent: 10, resetAt: future },
+          ],
+        },
+      },
+    ], now);
+    const rows = buildQuotaSummary(reports, name, now);
+    // OAuth and ACP remain strictly separate provider rows.
+    expect(rows.map(row => row.provider)).toEqual(["google-antigravity", "agy-acp"]);
+
+    const oauth = rows[0]!;
+    expect(oauth.showAllWindows).toBe(true);
+    expect(oauth.multiFamily).toBe(true);
+    expect(oauth.severity).toBe("critical");
+    expect(oauth.tier).toBe("exhausted");
+    expect(oauth.headline.label).toBe("Cla");
+    expect(oauth.headline.percent).toBe(100);
+    // Chip windows collapse each family to its worst active bucket and exclude model-diagnostic rows.
+    expect(oauth.chipWindows?.map(window => [window.label, window.percent, window.severity])).toEqual([
+      ["Gem (Weekly)", 28, "normal"],
+      ["Cla", 100, "critical"],
+    ]);
+    // Popover retains every reported window including the per-model diagnostic row.
+    expect(oauth.windows.some(window => window.modelId === "gemini-3.5-pro")).toBe(true);
+
+    const acp = rows[1]!;
+    expect(acp.showAllWindows).toBe(true);
+    expect(acp.multiFamily).toBe(true);
+    expect(acp.severity).toBe("warn");
+    expect(acp.tier).toBe("warn");
+    expect(acp.chipWindows?.map(window => [window.label, window.percent, window.severity])).toEqual([
+      ["Gem", 75, "warn"],
+      ["Cla", 10, "normal"],
+    ]);
+  });
+
+  test("99.5% unified exhaustion cutoff shows zero remaining and clears expired Antigravity exhaustion", () => {
+    expect(formatQuotaPercent(99.4, t)).toBe("1% left");
+    expect(formatQuotaPercent(99.5, t)).toBe("0% left");
+    const past = now - 60_000;
+    const future = now + 3_600_000;
+    const reports = freshQuotaReportsFromResponse([
+      {
+        provider: "google-antigravity",
+        source: "google-antigravity:retrieveUserQuotaSummary",
+        updatedAt: now,
+        quota: {
+          updatedAt: now,
+          customWindows: [
+            { label: "Gem", percent: 15, resetAt: future },
+            { label: "Cla", percent: 99.6, resetAt: past },
+            { label: "Cla (Weekly)", percent: 35, resetAt: future },
+          ],
+        },
+      },
+      {
+        provider: "agy-acp",
+        source: "agy-acp:usage",
+        updatedAt: now,
+        quota: {
+          updatedAt: now,
+          customWindows: [
+            { label: "Gem", percent: 15, resetAt: future },
+            { label: "Cla", percent: 99.5, resetAt: future },
+          ],
+        },
+      },
+    ], now);
+    const [expiredOauth, activeAcp] = buildQuotaSummary(reports, name, now);
+    expect(expiredOauth!.severity).toBe("normal");
+    expect(expiredOauth!.tier).toBe("normal");
+    expect(expiredOauth!.chipWindows?.map(w => [w.label, w.percent])).toEqual([
+      ["Gem", 15],
+      ["Cla (Weekly)", 35],
+    ]);
+    expect(activeAcp!.severity).toBe("critical");
+    expect(activeAcp!.tier).toBe("exhausted");
+    expect(formatQuotaPercent(activeAcp!.headline.percent, t)).toBe("0% left");
+  });
+
+  test("expired non-exhausted Antigravity windows never mask active siblings, and expired-only chips normalize severity", () => {
+    const past = now - 60_000;
+    const future = now + 3_600_000;
+    const reports = freshQuotaReportsFromResponse([
+      {
+        provider: "google-antigravity",
+        source: "google-antigravity:retrieveUserQuotaSummary",
+        updatedAt: now,
+        quota: {
+          updatedAt: now,
+          customWindows: [
+            { label: "Gem", percent: 12, resetAt: future },
+            { label: "Cla", percent: 95, resetAt: past },
+            { label: "Cla (Weekly)", percent: 40, resetAt: future },
+          ],
+        },
+      },
+      {
+        provider: "agy-acp",
+        source: "agy-acp:usage",
+        updatedAt: now,
+        quota: {
+          updatedAt: now,
+          customWindows: [
+            { label: "Gem", percent: 15, resetAt: future },
+            { label: "Cla", percent: 100, resetAt: past },
+          ],
+        },
+      },
+    ], now);
+    const [oauth, acp] = buildQuotaSummary(reports, name, now);
+    // Expired 95% Cla 5h yields to active 40% Cla (Weekly).
+    expect(oauth!.severity).toBe("normal");
+    expect(oauth!.chipWindows?.map(w => [w.label, w.percent, w.severity])).toEqual([
+      ["Gem", 12, "normal"],
+      ["Cla (Weekly)", 40, "normal"],
+    ]);
+    // Expired-only Cla 100% normalizes chip severity to normal so chip color agrees with row severity.
+    expect(acp!.severity).toBe("normal");
+    expect(acp!.chipWindows?.map(w => [w.label, w.severity, w.tier])).toEqual([
+      ["Gem", "normal", "normal"],
+      ["Cla", "normal", "normal"],
+    ]);
+  });
+
+  test("when both 5h and Weekly windows of an Antigravity family are exhausted, the later blocking Weekly reset wins (P2 #1)", () => {
+    const reset2h = now + 2 * 3_600_000;
+    const reset96h = now + 96 * 3_600_000;
+    const reports = freshQuotaReportsFromResponse([
+      {
+        provider: "google-antigravity",
+        source: "google-antigravity:retrieveUserQuotaSummary",
+        updatedAt: now,
+        quota: {
+          updatedAt: now,
+          customWindows: [
+            { label: "Gem", percent: 12, resetAt: reset2h },
+            { label: "Cla", percent: 100, resetAt: reset2h },
+            { label: "Cla (Weekly)", percent: 100, resetAt: reset96h },
+          ],
+        },
+      },
+      {
+        provider: "agy-acp",
+        source: "agy-acp:usage",
+        updatedAt: now,
+        quota: {
+          updatedAt: now,
+          customWindows: [
+            { label: "Gem", percent: 12, resetAt: reset2h },
+            { label: "Cla", percent: 100, resetAt: reset2h },
+            { label: "Cla (Weekly)", percent: 99.6, resetAt: reset96h },
+          ],
+        },
+      },
+    ], now);
+
+    const [both100, weekly996] = buildQuotaSummary(reports, name, now);
+    expect(both100!.headline.label).toBe("Cla (Weekly)");
+    expect(both100!.headline.resetAt).toBe(reset96h);
+    expect(both100!.chipWindows?.find(w => w.label?.startsWith("Cla"))?.resetAt).toBe(reset96h);
+
+    expect(weekly996!.headline.label).toBe("Cla (Weekly)");
+    expect(weekly996!.headline.resetAt).toBe(reset96h);
+    expect(formatQuotaPercent(weekly996!.headline.percent, t)).toBe("0% left");
+    expect(weekly996!.chipWindows?.find(w => w.label?.startsWith("Cla"))?.resetAt).toBe(reset96h);
+  });
+
+  test("OAuth Argon pool family (carrying representative modelId) surfaces exhaustion like agy-acp while per-model diagnostics stay popover-only (P2 #2)", () => {
+    const future = now + 3_600_000;
+    const reports = freshQuotaReportsFromResponse([
+      {
+        provider: "google-antigravity",
+        source: "google-antigravity:retrieveUserQuotaSummary",
+        updatedAt: now,
+        quota: {
+          updatedAt: now,
+          customWindows: [
+            { label: "Gem", percent: 12, resetAt: future },
+            { label: "Cla", percent: 24, resetAt: future },
+            { label: "Argon", modelId: "gemini-4-argon", percent: 100, resetAt: future },
+            { label: "gemini-4-argon · pro", modelId: "gemini-4-argon", percent: 100, resetAt: future },
+          ],
+        },
+      },
+      {
+        provider: "agy-acp",
+        source: "agy-acp:usage",
+        updatedAt: now,
+        quota: {
+          updatedAt: now,
+          customWindows: [
+            { label: "Gem", percent: 12, resetAt: future },
+            { label: "Cla", percent: 24, resetAt: future },
+            { label: "Argon", percent: 100, resetAt: future },
+          ],
+        },
+      },
+    ], now);
+
+    const [oauth, acp] = buildQuotaSummary(reports, name, now);
+    // The named Argon chip reports the family limit independently of shared usage.
+    expect(oauth!.severity).toBe("normal");
+    expect(oauth!.tier).toBe("normal");
+    expect(oauth!.headline.label).toBe("Cla");
+    expect(oauth!.headline.percent).toBe(24);
+    expect(oauth!.chipWindows?.find(w => w.label === "Argon")?.tier).toBe("exhausted");
+    expect(oauth!.chipWindows?.map(w => [w.label, w.percent, w.severity])).toEqual([
+      ["Gem", 12, "normal"],
+      ["Cla", 24, "normal"],
+      ["Argon", 100, "critical"],
+    ]);
+    // Per-model diagnostic row stays in popover windows only with neutral severity.
+    expect(oauth!.windows.find(w => w.label === "gemini-4-argon · pro")?.severity).toBe("normal");
+    expect(oauth!.chipWindows?.some(w => w.label === "gemini-4-argon · pro")).toBe(false);
+
+    expect(acp!.severity).toBe("critical");
+    expect(acp!.tier).toBe("exhausted");
+    expect(acp!.chipWindows?.map(w => [w.label, w.percent, w.severity])).toEqual([
+      ["Gem", 12, "normal"],
+      ["Cla", 24, "normal"],
+      ["Argon", 100, "critical"],
     ]);
   });
 });

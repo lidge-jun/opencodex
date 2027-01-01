@@ -1,3 +1,4 @@
+import { ProviderCapabilityError } from "../providers/registry";
 import type { OcxConfig } from "../types";
 import { captureRouteStaticPolicy, previewRouteModel, type RouteResult } from "../router";
 import { POLICY_NAMESPACE, resolvePolicyProfileId } from "../routing/profile";
@@ -10,16 +11,15 @@ import { getOrAllocateRequestSessionLane } from "./request-log-conversation";
 
 export { linkRequestSessionLane } from "./request-log-conversation";
 
-export type OllamaRouteError =
-  | { status: 400; code: "unsupported_synthetic_selector" | "unsupported_shadow_rewrite"; message: string }
+type OllamaRouteError =
+  | { status: 400; code: "provider_capability_unsupported" | "unsupported_synthetic_selector" | "unsupported_shadow_rewrite"; message: string }
   | { status: 403; code: "unsupported_credential_domain"; message: string }
   | { status: 404; code: "model_not_found"; message: string };
-export type OllamaRoutePreflight = { ok: true; route: RouteResult } | { ok: false; error: OllamaRouteError };
+type OllamaRoutePreflight = { ok: true; route: RouteResult } | { ok: false; error: OllamaRouteError };
 
 function fail(error: OllamaRouteError): OllamaRoutePreflight { return { ok: false, error }; }
 const credentialError = (): OllamaRoutePreflight => fail({ status: 403, code: "unsupported_credential_domain", message: "This model requires an unsupported credential domain" });
 
-/** Resolve exactly the Chat transport before admitting a native request. No send occurs here. */
 export function preflightOllamaRoute(config: OcxConfig, selector: string, req: Request): OllamaRoutePreflight {
   const { fastRow, effortRow } = parseSyntheticRowId(selector, config);
   if (fastRow || effortRow) return fail({ status: 400, code: "unsupported_synthetic_selector", message: "Synthetic model selectors are unsupported" });
@@ -29,7 +29,10 @@ export function preflightOllamaRoute(config: OcxConfig, selector: string, req: R
   if (resolvePolicyProfileId(config, selector) !== null || selector === POLICY_NAMESPACE || selector.startsWith(`${POLICY_NAMESPACE}/`)) return credentialError();
   let route: RouteResult;
   try { route = previewRouteModel(config, selector); }
-  catch { return fail({ status: 404, code: "model_not_found", message: "Model route not found" }); }
+  catch (err) {
+    if (err instanceof ProviderCapabilityError) return fail({ status: 400, code: err.code, message: err.message });
+    return fail({ status: 404, code: "model_not_found", message: "Model route not found" });
+  }
   const routedProvider = route.provider;
   route.staticPolicy = captureRouteStaticPolicy(route.providerName, route.modelId, routedProvider, route.staticPolicy.effectiveAlias, "chat");
   const wireProvider = resolveWireProtocolOverride(route.providerName, route.modelId, routedProvider, "chat", route.staticPolicy);
@@ -41,7 +44,6 @@ export function preflightOllamaRoute(config: OcxConfig, selector: string, req: R
   return { ok: true, route };
 }
 
-/** The configured models one enabled provider offers here; shared by the list and the point lookup. */
 function providerCatalogModels(config: OcxConfig, name: string): string[] {
   const provider = Object.hasOwn(config.providers, name) ? config.providers[name] : undefined;
   if (!provider || provider.disabled === true) return [];

@@ -15,7 +15,8 @@ import { resolveAudioClient, type AudioClient } from "../../src/server/audio-cli
 import { resolveDictationSocket } from "../../src/server/audio-dictation";
 import { handleExternalLive, resolveExternalLiveSocket } from "../../src/server/audio-live";
 import { handleAudioTranscriptions } from "../../src/server/audio-transcriptions";
-import { LIVE_AUDIO_MODEL, resolveAudioUpstream, TRANSCRIPTION_MODEL } from "../../src/server/audio-upstream";
+import { TRANSCRIPTION_MODEL } from "../../src/lib/transcription-models";
+import { LIVE_AUDIO_MODEL, resolveAudioUpstream } from "../../src/server/audio-upstream";
 import * as openAiSidecar from "../../src/providers/openai-sidecar";
 import { LiveCallBindings } from "../../src/server/live-call-bindings";
 import { tryAdmitTurn } from "../../src/server/lifecycle";
@@ -157,8 +158,6 @@ test("an allowed dictation key reaches its own capability error instead", async 
   const cfg = config({ allowedModels: [TRANSCRIPTION_MODEL] });
   const resolved = await resolveDictationSocket(client(cfg), cfg, logContext(), lease());
   expect(resolved).toBeInstanceOf(Response);
-  // Streaming dictation needs a ChatGPT account; the point is that the scope is
-  // no longer what stops it.
   expect((resolved as Response).status).toBe(400);
 });
 

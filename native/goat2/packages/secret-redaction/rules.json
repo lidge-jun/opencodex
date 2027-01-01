@@ -1,0 +1,546 @@
+{
+  "$comment": "The single secret redaction ruleset (lane P3-V, owner decision 2026-11-29). Data only: two thin engines read it, packages/secret-redaction/src/index.ts (TypeScript, P3-B applies it at capture to snapshots, logs and mirrors) and crates/goat2-secret-redaction/src/lib.rs (host logs as goat2-host secrets::redact, engine-driver diagnostics; via include_str). Both must pass packages/secret-redaction/fixtures.json unchanged: any edit here needs a fixture there, and both test suites run it. Name decoding before the secretName test (decodeName): percent-ascii decodes %XX only where XX is ASCII; json-ascii decodes JSON string escapes (\\\" \\\\ \\/ \\b \\f \\n \\r \\t, \\uXXXX below 0x80 to that character, any other \\uXXXX to U+FFFD, which no pattern matches). Pattern dialect, so both engines match the same characters: ASCII only (JavaScript RegExp without the u flag; Rust regex::bytes with Unicode off), flag i is ASCII case folding, no m flag (line starts are written as (^|[\\r\\n])), no lookaround (a rule's notFollowedBy / followedBy is a pattern that must not / must match right after a match; the engines test it anchored at the match's end, so the next candidate's boundary is never consumed), no backreferences, no \\s, \\w, \\b or '.'. Sources: GOAT v1 916b5ccc1b2 apps/server/src/preview/PreviewPrivateMode.ts:20-29 (secret fields), apps/server/src/preview/inPageFetch.ts:236-256 (SECRET_NAME, header lines, JSON pairs, Bearer/Basic). Profiles: profiles.diagnostic rules run before the text rules (their matches are wider, so a base rule never cuts a credential short) for diagnostic text a driver hands on (failed-turn and exit reasons, RPC errors, probe messages; redact_diagnostic / redactDiagnosticText), from goat2-engine-codex src/scrub.rs (lane B review P1s): credential-named fields in free text, bare hex runs of 32+ characters (Azure keys) and sk- keys from 8 characters. Never for logs or snapshots: the hex rule removes git SHAs. A regex rule's optional wrap goes around its replacement (a quoted name with an unquoted value gets a quoted [REDACTED], so JSON stays valid). cli-secret-flag (incident 2026-12-01: a ps listing showed an exec daemon's --auth-token / --pty-auth-token / --trace-auth-token argv): the value after a command-line flag whose last name part is a credential name (v1 LogTextRedaction.ts:16 CREDENTIAL_KEY, which v1 applied only to name=value / name: value in log text), with = or spaces, quoted or bare; --token-file and the like are not credential names.",
+  "version": 1,
+  "replacement": "[REDACTED]",
+  "fields": {
+    "types": [
+      "password"
+    ],
+    "excludedTypes": [
+      "checkbox",
+      "radio",
+      "button",
+      "submit",
+      "reset",
+      "image",
+      "range",
+      "color",
+      "file"
+    ],
+    "autocomplete": [
+      "current-password",
+      "new-password",
+      "one-time-code",
+      "cc-number",
+      "cc-csc",
+      "cc-exp",
+      "cc-exp-month",
+      "cc-exp-year"
+    ],
+    "nameOrIdMatchesSecretName": true
+  },
+  "secretName": {
+    "pattern": "token|secret|passw|session|cookie|credential|authoriz|^auth$|api[-_]?key|csrf|xsrf|otp|one[-_ ]?time[-_ ]?(?:pass)?code|cvc|cvv",
+    "flags": "i"
+  },
+  "text": [
+    {
+      "id": "header-line",
+      "kind": "regex",
+      "pattern": "(^|[\\r\\n])([ \\t]*(?:proxy-)?(?:authorization|cookie|set-cookie)[ \\t]*:)[^\\r\\n]*",
+      "flags": "i",
+      "keep": [
+        1,
+        2
+      ],
+      "separator": " "
+    },
+    {
+      "id": "json-secret-pair",
+      "kind": "named",
+      "pattern": "(\"((?:[^\"\\\\\\r\\n]|\\\\[^\\r\\n]){1,128})\"[ \\t\\r\\n]{0,64}:[ \\t\\r\\n]{0,64})(?:\"(?:[^\"\\\\\\r\\n]|\\\\[^\\r\\n])*\"|-?[0-9][0-9.eE+-]{0,64})",
+      "flags": "",
+      "nameGroup": 2,
+      "keep": [
+        1
+      ],
+      "wrap": "\"",
+      "decodeName": "json-ascii"
+    },
+    {
+      "id": "query-secret-param",
+      "kind": "named",
+      "pattern": "([?&;]([^=?&;#\\t\\n\\f\\r ]+)=)[^&;#\\t\\n\\f\\r ]+",
+      "flags": "",
+      "nameGroup": 2,
+      "keep": [
+        1
+      ],
+      "wrap": "",
+      "decodeName": "percent-ascii"
+    },
+    {
+      "id": "cli-secret-flag",
+      "kind": "regex",
+      "pattern": "(^|[^A-Za-z0-9_-])(--?(?:[A-Za-z0-9]+[-_])*(?:token|api[-_]?key|secret|password|passwd|credentials?|private[-_]?key|access[-_]?key)(?:=|[ \t]+))(\"[^\"\r\n]*\"|'[^'\r\n]*'|[^ \t\r\n\"']+)",
+      "flags": "i",
+      "keep": [
+        1,
+        2
+      ],
+      "separator": ""
+    },
+    {
+      "id": "url-userinfo",
+      "kind": "regex",
+      "pattern": "(^|[^A-Za-z0-9+.-])([A-Za-z][A-Za-z0-9+.-]{1,31}://[^:/?#@ \\t\\r\\n\"'<>`\\\\,;&()\\[\\]{}|]{0,128}:)([^/?#@ \\t\\r\\n\"'<>`\\\\,;&()\\[\\]{}|]+)@",
+      "flags": "",
+      "keep": [
+        1,
+        2
+      ],
+      "redactGroup": 3,
+      "separator": "",
+      "followedBy": "[A-Za-z0-9._\\[-]"
+    },
+    {
+      "id": "secret-assignment-json-escaped-double",
+      "kind": "regex",
+      "pattern": "(^|[^A-Za-z0-9_-])((?:[A-Za-z_][A-Za-z0-9_-]{0,63})?(?:token|api[-_]?key|secret[-_]?key|secret|password|passwd|passphrase|credentials?|private[-_]?key|access[-_]?key|signing[-_]?key|auth[-_]?key)[ \\t]*=[ \\t]*\\\\\")(?:[^\"\\\\\\r\\n]|\\\\[^\"\\r\\n])+",
+      "flags": "i",
+      "keep": [
+        1,
+        2
+      ],
+      "separator": "",
+      "followedBy": "\\\\\""
+    },
+    {
+      "id": "secret-assignment-json-escaped-unclosed",
+      "kind": "regex",
+      "pattern": "(^|[^A-Za-z0-9_\"-])((?:[A-Za-z_][A-Za-z0-9_-]{0,63})?(?:token|api[-_]?key|secret[-_]?key|secret|password|passwd|passphrase|credentials?|private[-_]?key|access[-_]?key|signing[-_]?key|auth[-_]?key)[ \\t]*=[ \\t]*\\\\\")[^ \\t\\r\\n\"'`\\\\&;,#()\\[\\]{}<>]+",
+      "flags": "i",
+      "keep": [
+        1,
+        2
+      ],
+      "separator": "",
+      "followedBy": "\"|[\\r\\n]|$"
+    },
+    {
+      "id": "secret-assignment-quoted-double",
+      "kind": "regex",
+      "pattern": "(^|[^A-Za-z0-9_\"-])((?:[A-Za-z_][A-Za-z0-9_-]{0,63})?(?:token|api[-_]?key|secret[-_]?key|secret|password|passwd|passphrase|credentials?|private[-_]?key|access[-_]?key|signing[-_]?key|auth[-_]?key)[ \\t]*=[ \\t]*\")(?:[^\"\\\\\\r\\n \\t,}\\]);]|\\\\[^\\r\\n]|[,}\\]][^\"\\\\\\r\\n \\t,}\\]);])(?:[^\"\\\\\\r\\n]|\\\\[^\\r\\n])*",
+      "flags": "i",
+      "keep": [
+        1,
+        2
+      ],
+      "separator": "",
+      "followedBy": "\""
+    },
+    {
+      "id": "secret-assignment-unclosed-double",
+      "kind": "regex",
+      "pattern": "(^|[^A-Za-z0-9_\"-])((?:[A-Za-z_][A-Za-z0-9_-]{0,63})?(?:token|api[-_]?key|secret[-_]?key|secret|password|passwd|passphrase|credentials?|private[-_]?key|access[-_]?key|signing[-_]?key|auth[-_]?key)[ \\t]*=[ \\t]*\")[^ \\t\\r\\n\"'`\\\\&;,#()\\[\\]{}<>]+",
+      "flags": "i",
+      "keep": [
+        1,
+        2
+      ],
+      "separator": "",
+      "followedBy": "[\\r\\n]|$"
+    },
+    {
+      "id": "secret-assignment-quoted-single",
+      "kind": "regex",
+      "pattern": "(^|[^A-Za-z0-9_'-])((?:[A-Za-z_][A-Za-z0-9_-]{0,63})?(?:token|api[-_]?key|secret[-_]?key|secret|password|passwd|passphrase|credentials?|private[-_]?key|access[-_]?key|signing[-_]?key|auth[-_]?key)[ \\t]*=[ \\t]*')(?:[^'\\r\\n \\t,}\\]);]|[,}\\]][^'\\r\\n \\t,}\\]);])[^'\\r\\n]*",
+      "flags": "i",
+      "keep": [
+        1,
+        2
+      ],
+      "separator": "",
+      "followedBy": "'"
+    },
+    {
+      "id": "secret-assignment-unclosed-single",
+      "kind": "regex",
+      "pattern": "(^|[^A-Za-z0-9_'-])((?:[A-Za-z_][A-Za-z0-9_-]{0,63})?(?:token|api[-_]?key|secret[-_]?key|secret|password|passwd|passphrase|credentials?|private[-_]?key|access[-_]?key|signing[-_]?key|auth[-_]?key)[ \\t]*=[ \\t]*')[^ \\t\\r\\n\"'`\\\\&;,#()\\[\\]{}<>]+",
+      "flags": "i",
+      "keep": [
+        1,
+        2
+      ],
+      "separator": "",
+      "followedBy": "[\\r\\n]|$"
+    },
+    {
+      "id": "secret-assignment",
+      "kind": "regex",
+      "pattern": "(^|[^A-Za-z0-9_-])((?:[A-Za-z_][A-Za-z0-9_-]{0,63})?(?:token|api[-_]?key|secret[-_]?key|secret|password|passwd|passphrase|credentials?|private[-_]?key|access[-_]?key|signing[-_]?key|auth[-_]?key)[ \\t]*=[ \\t]*)\\.?[^ \\t\\r\\n\"'`\\\\&;,#()\\[\\]{}<>.]+(?:\\.+[^ \\t\\r\\n\"'`\\\\&;,#()\\[\\]{}<>.]+)*",
+      "flags": "i",
+      "keep": [
+        1,
+        2
+      ],
+      "separator": ""
+    },
+    {
+      "id": "pem-private-key-block",
+      "kind": "regex",
+      "pattern": "-----BEGIN (?:[A-Z0-9]{1,16} ){0,3}PRIVATE KEY(?: BLOCK)?-----(?:(?:\\\\r\\\\n|\\\\n|[\\r\\n \\t])+(?:[A-Za-z0-9+/=]+|(?:Proc-Type|DEK-Info|Version|Hash|Charset|Comment):[^\\r\\n\\\\]{0,128}))*(?:\\\\r\\\\n|\\\\n|[\\r\\n \\t])+-----END (?:[A-Z0-9]{1,16} ){0,3}PRIVATE KEY(?: BLOCK)?-----",
+      "flags": "",
+      "keep": [],
+      "separator": ""
+    },
+    {
+      "id": "pem-private-key-header",
+      "kind": "regex",
+      "pattern": "-----BEGIN (?:[A-Z0-9]{1,16} ){0,3}PRIVATE KEY(?: BLOCK)?-----(?:(?:\\\\r\\\\n|\\\\n|[\\r\\n])+[ \\t]{0,16}[A-Za-z0-9+/=]{32,})*",
+      "flags": "",
+      "keep": [],
+      "separator": ""
+    },
+    {
+      "id": "bearer-auth",
+      "kind": "regex",
+      "pattern": "(^|[^A-Za-z0-9_])(Bearer)[ \\t]+[A-Za-z0-9_.~+/-]{8,}=*",
+      "flags": "i",
+      "keep": [
+        1,
+        2
+      ],
+      "separator": " "
+    },
+    {
+      "id": "basic-auth",
+      "kind": "regex",
+      "pattern": "(^|[^A-Za-z0-9_])([Bb][Aa][Ss][Ii][Cc])[ \\t]+(?:[0-9_.~+/-][A-Za-z0-9_.~+/-]{7,}=*|[A-Za-z][A-Z0-9_.~+/-][A-Za-z0-9_.~+/-]{6,}=*|[A-Za-z][a-z][A-Z0-9_.~+/-][A-Za-z0-9_.~+/-]{5,}=*|[A-Za-z][a-z]{2}[A-Z0-9_.~+/-][A-Za-z0-9_.~+/-]{4,}=*|[A-Za-z][a-z]{3}[A-Z0-9_.~+/-][A-Za-z0-9_.~+/-]{3,}=*|[A-Za-z][a-z]{4}[A-Z0-9_.~+/-][A-Za-z0-9_.~+/-]{2,}=*|[A-Za-z][a-z]{5}[A-Z0-9_.~+/-][A-Za-z0-9_.~+/-]+=*|[A-Za-z][a-z]{6}[A-Z0-9_.~+/-][A-Za-z0-9_.~+/-]*=*|[A-Za-z][a-z]{7,}(?:=[=]*|[A-Z0-9_.~+/-][A-Za-z0-9_.~+/-]*=*))",
+      "flags": "",
+      "keep": [
+        1,
+        2
+      ],
+      "separator": " "
+    },
+    {
+      "id": "jwt",
+      "kind": "regex",
+      "pattern": "(^|[^A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{5,}\\.(?:[A-Za-z0-9_-]*\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]*\\.[A-Za-z0-9_-]{2,}|[A-Za-z0-9_-]{5,}\\.[A-Za-z0-9_-]{5,})",
+      "flags": "",
+      "keep": [
+        1
+      ],
+      "separator": ""
+    },
+    {
+      "id": "openai-style-key",
+      "kind": "regex",
+      "pattern": "(^|[^A-Za-z0-9_-])sk-[A-Za-z0-9_-]{16,}",
+      "flags": "",
+      "keep": [
+        1
+      ],
+      "separator": ""
+    },
+    {
+      "id": "github-token",
+      "kind": "regex",
+      "pattern": "(^|[^A-Za-z0-9_])gh[pousr]_[A-Za-z0-9]{20,}",
+      "flags": "",
+      "keep": [
+        1
+      ],
+      "separator": ""
+    },
+    {
+      "id": "github-pat",
+      "kind": "regex",
+      "pattern": "(^|[^A-Za-z0-9_])github_pat_[A-Za-z0-9_]{20,}",
+      "flags": "",
+      "keep": [
+        1
+      ],
+      "separator": ""
+    },
+    {
+      "id": "gitlab-token",
+      "kind": "regex",
+      "pattern": "(^|[^A-Za-z0-9_-])gl(?:pat|dt|rt|cbt|oas|ptt)-[A-Za-z0-9_-]{20,}(?:\\.[A-Za-z0-9_-]+)*",
+      "flags": "",
+      "keep": [
+        1
+      ],
+      "separator": ""
+    },
+    {
+      "id": "xai-api-key",
+      "kind": "regex",
+      "pattern": "(^|[^A-Za-z0-9_-])xai-[A-Za-z0-9_-]{20,}",
+      "flags": "",
+      "keep": [
+        1
+      ],
+      "separator": ""
+    },
+    {
+      "id": "google-api-key",
+      "kind": "regex",
+      "pattern": "(^|[^A-Za-z0-9_-])AIza[0-9A-Za-z_-]{35,}",
+      "flags": "",
+      "keep": [
+        1
+      ],
+      "separator": ""
+    },
+    {
+      "id": "google-oauth-token",
+      "kind": "regex",
+      "pattern": "(^|[^A-Za-z0-9_-])ya29\\.(?:[0-9A-Za-z_-]{1,8}\\.)?[0-9A-Za-z_-]{20,}(?:\\.[0-9A-Za-z_-]+)*",
+      "flags": "",
+      "keep": [
+        1
+      ],
+      "separator": ""
+    },
+    {
+      "id": "slack-token",
+      "kind": "regex",
+      "pattern": "(^|[^A-Za-z0-9_])(?:(?:xoxe\\.)?xox[abceprs]|xapp)-[A-Za-z0-9-]{10,}",
+      "flags": "",
+      "keep": [
+        1
+      ],
+      "separator": ""
+    },
+    {
+      "id": "goat-mcp-token",
+      "kind": "regex",
+      "pattern": "(^|[^A-Za-z0-9_])goat_mcp_[A-Za-z0-9_-]{20,}",
+      "flags": "",
+      "keep": [
+        1
+      ],
+      "separator": ""
+    },
+    {
+      "id": "goat-share-token",
+      "kind": "regex",
+      "pattern": "(^|[^A-Za-z0-9_-])g2s1\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+",
+      "flags": "",
+      "keep": [
+        1
+      ],
+      "separator": ""
+    },
+    {
+      "id": "aws-access-key",
+      "kind": "regex",
+      "pattern": "(^|[^A-Za-z0-9])(?:AKIA|ASIA)[0-9A-Z]{16}",
+      "flags": "",
+      "keep": [
+        1
+      ],
+      "separator": ""
+    },
+    {
+      "id": "stripe-key",
+      "kind": "regex",
+      "pattern": "(^|[^A-Za-z0-9_])(?:sk|rk)_live_[A-Za-z0-9]{20,}",
+      "flags": "",
+      "keep": [
+        1
+      ],
+      "separator": ""
+    },
+    {
+      "id": "huggingface-token",
+      "kind": "regex",
+      "pattern": "(^|[^A-Za-z0-9_])hf_[A-Za-z0-9]{20,}",
+      "flags": "",
+      "keep": [
+        1
+      ],
+      "separator": ""
+    },
+    {
+      "id": "goat-public-webhook-token",
+      "kind": "regex",
+      "pattern": "(^|[^A-Za-z0-9_])whpub_[A-Za-z0-9_-]{20,}",
+      "flags": "",
+      "keep": [
+        1
+      ],
+      "separator": ""
+    },
+    {
+      "id": "npm-token",
+      "kind": "regex",
+      "pattern": "(^|[^A-Za-z0-9_])npm_[A-Za-z0-9]{20,}",
+      "flags": "",
+      "keep": [
+        1
+      ],
+      "separator": ""
+    },
+    {
+      "id": "pypi-token",
+      "kind": "regex",
+      "pattern": "(^|[^A-Za-z0-9_-])pypi-[A-Za-z0-9_-]{20,}",
+      "flags": "",
+      "keep": [
+        1
+      ],
+      "separator": ""
+    },
+    {
+      "id": "groq-api-key",
+      "kind": "regex",
+      "pattern": "(^|[^A-Za-z0-9_])gsk_[A-Za-z0-9]{20,}",
+      "flags": "",
+      "keep": [
+        1
+      ],
+      "separator": ""
+    },
+    {
+      "id": "perplexity-api-key",
+      "kind": "regex",
+      "pattern": "(^|[^A-Za-z0-9_-])pplx-[A-Za-z0-9]{20,}",
+      "flags": "",
+      "keep": [
+        1
+      ],
+      "separator": ""
+    },
+    {
+      "id": "linear-api-key",
+      "kind": "regex",
+      "pattern": "(^|[^A-Za-z0-9_])lin_api_[A-Za-z0-9]{20,}",
+      "flags": "",
+      "keep": [
+        1
+      ],
+      "separator": ""
+    },
+    {
+      "id": "otpauth-uri",
+      "kind": "regex",
+      "pattern": "(^|[^A-Za-z0-9+.-]|%[0-9A-Fa-f]{2}|\\\\[nrt]|\\\\u[0-9A-Fa-f]{4})otpauth(?:-migration)?(?::|%3A)(?:\\\\?/|%2F){2}(?:[^ \\t\\r\\n\"'<>`\\\\]|\\\\[/u])*(?:[^ \\t\\r\\n\"'<>`\\\\),.]|\\\\[/u])",
+      "flags": "i",
+      "keep": [
+        1
+      ],
+      "separator": ""
+    },
+    {
+      "id": "onepassword-service-token",
+      "kind": "regex",
+      "pattern": "(^|[^A-Za-z0-9_]|%[0-9A-Fa-f]{2}|\\\\[nrt]|\\\\u[0-9A-Fa-f]{4})ops_eyJ[A-Za-z0-9+/_-]{20,}={0,3}",
+      "flags": "",
+      "keep": [
+        1
+      ],
+      "separator": ""
+    },
+    {
+      "id": "onepassword-secret-key",
+      "kind": "regex",
+      "pattern": "(^|[^A-Za-z0-9_-]|%[0-9A-Fa-f]{2}|\\\\[nrt]|\\\\u[0-9A-Fa-f]{4})A3-[A-Z0-9]{6}-(?:[A-Z0-9]{11}|[A-Z0-9]{6}-[A-Z0-9]{5})-[A-Z0-9]{5}-[A-Z0-9]{5}-[A-Z0-9]{5}",
+      "flags": "",
+      "keep": [
+        1
+      ],
+      "separator": "",
+      "notFollowedBy": "[A-Za-z0-9]"
+    },
+    {
+      "id": "card-number-alphanumeric-prefix",
+      "$comment": "The engines scan both card grammars on the original input and project their merged spans through credential replacements. Scanning after those replacements also preserves new card boundaries they expose.",
+      "kind": "luhn",
+      "pattern": "((?:^|[^A-Za-z0-9])[A-Za-z][A-Za-z0-9]*?[0-9]-)([0-9]{4}(?:[ -][0-9]{4}){3}|[0-9]{4}[ -][0-9]{6}[ -][0-9]{4,5}|[0-9]{13,19})",
+      "flags": "",
+      "keep": [1],
+      "digitsGroup": 2,
+      "minDigits": 13,
+      "maxDigits": 19,
+      "issuerPrefix": "^(?:4|5[1-5]|2[2-7]|3[47]|3[0689]|6[0-9])",
+      "notFollowedBy": "[0-9]|-[0-9]"
+    },
+    {
+      "id": "card-number",
+      "kind": "luhn",
+      "pattern": "(^-|^|[^0-9-]|[^0-9]-)([0-9]{4}(?:[ -][0-9]{4}){3}|[0-9]{4}[ -][0-9]{6}[ -][0-9]{4,5}|[0-9]{13,19})",
+      "flags": "",
+      "keep": [
+        1
+      ],
+      "digitsGroup": 2,
+      "minDigits": 13,
+      "maxDigits": 19,
+      "issuerPrefix": "^(?:4|5[1-5]|2[2-7]|3[47]|3[0689]|6[0-9])",
+      "notFollowedBy": "[0-9]|-[0-9]"
+    }
+  ],
+  "profiles": {
+    "diagnostic": [
+      {
+        "id": "credential-field-quoted",
+        "kind": "regex",
+        "pattern": "(^|[^A-Za-z0-9_*.-])((?:x-api-key|access_token|access-token|client_secret|api-key|api_key|apikey|password|secret|token|key)[\"'][ ]*[:=][ ]*[\"'])[A-Za-z0-9_*.~+/=-]{8,}",
+        "flags": "i",
+        "keep": [
+          1,
+          2
+        ],
+        "separator": ""
+      },
+      {
+        "id": "credential-field-quoted-name-bare-value",
+        "kind": "regex",
+        "pattern": "(^|[^A-Za-z0-9_*.-])((?:x-api-key|access_token|access-token|client_secret|api-key|api_key|apikey|password|secret|token|key)[\"'][ ]*[:=][ ]*)[A-Za-z0-9_*.~+/=-]{8,}",
+        "flags": "i",
+        "keep": [
+          1,
+          2
+        ],
+        "separator": "",
+        "wrap": "\""
+      },
+      {
+        "id": "credential-field",
+        "kind": "regex",
+        "pattern": "(^|[^A-Za-z0-9_*.-])((?:x-api-key|access_token|access-token|client_secret|api-key|api_key|apikey|password|secret|token|key)[ ]*[:=][ ]*[\"']?)[A-Za-z0-9_*.~+/=-]{8,}",
+        "flags": "i",
+        "keep": [
+          1,
+          2
+        ],
+        "separator": ""
+      },
+      {
+        "id": "short-sk-key",
+        "kind": "regex",
+        "pattern": "(^|[^A-Za-z0-9_-])sk-[A-Za-z0-9_*.-]{8,}",
+        "flags": "",
+        "keep": [
+          1
+        ],
+        "separator": ""
+      },
+      {
+        "id": "bare-hex-key",
+        "kind": "regex",
+        "pattern": "(^|[^A-Za-z0-9_*.-])[0-9A-Fa-f]{32,}",
+        "flags": "",
+        "keep": [
+          1
+        ],
+        "separator": "",
+        "notFollowedBy": "[A-Za-z0-9_-]"
+      },
+      {
+        "id": "bearer-any-case",
+        "kind": "regex",
+        "pattern": "(^|[^A-Za-z0-9_*.-])(bearer )[A-Za-z0-9_*.~+/=-]{8,}",
+        "flags": "i",
+        "keep": [
+          1,
+          2
+        ],
+        "separator": ""
+      }
+    ]
+  }
+}

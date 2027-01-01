@@ -1,0 +1,235 @@
+[
+  {
+    "path": "desktop-shell.md",
+    "tier": 6,
+    "title": "Desktop shell",
+    "scope": "Tauri desktop shell, proxy attachment and sidecar lifecycle, tray controls, bootstrap navigation, and desktop companion presence.",
+    "documents": [
+      "desktop/",
+      "src/server/management/"
+    ]
+  },
+  {
+    "path": "desktop-recovery.md",
+    "tier": 6,
+    "title": "Desktop recovery evidence",
+    "scope": "Native recovery intent, independently anchored executable and accepted-connection proof, cold-start decisions and installation scope.",
+    "documents": [
+      "desktop/src-tauri/src/",
+      "src/service/",
+      "src/cli/"
+    ]
+  },
+  {
+    "path": "desktop-terminal-command.md",
+    "tier": 6,
+    "title": "Desktop-owned terminal command",
+    "scope": "Desktop-owned ocx command on PATH: record and journal, POSIX shim and shell blocks, Windows user Path, private-path ACL policy, and the local Terminal command page.",
+    "documents": [
+      "desktop/src-tauri/src/",
+      "desktop/ui/"
+    ]
+  },
+  {
+    "path": "desktop-start-at-login.md",
+    "tier": 6,
+    "title": "Desktop Start at Login",
+    "scope": "macOS tray Start at Login judgment shared with Startup safety, its parity fixture, click rules, and the guarded launch-origin migration.",
+    "documents": [
+      "desktop/src-tauri/src/",
+      "src/service/"
+    ]
+  },
+  {
+    "path": "ops/service-and-sidecars.md",
+    "tier": 6,
+    "title": "Background Service And Sidecars",
+    "scope": "Service install/repair, platform launchers, tray, and sidecar processes.",
+    "documents": [
+      "src/lib/",
+      "src/server/",
+      "src/service-manager-probe.ts",
+      "src/sidecar/",
+      "src/update/"
+    ]
+  },
+  {
+    "path": "ops/desktop-supervision.md",
+    "tier": 6,
+    "title": "Desktop Supervision",
+    "scope": "Durable Desktop ownership read, takeover-consent handling, live-supervision evidence, the Windows probe's trusted system-directory acquisition, and the supervision latch blocking contract consumed by service and update guards.",
+    "documents": [
+      "bin/",
+      "desktop/src-tauri/src/",
+      "src/cli/",
+      "src/service/",
+      "src/update/",
+      "src/desktop-update/"
+    ]
+  },
+  {
+    "path": "ops/desktop-update-channels.md",
+    "tier": 6,
+    "title": "Desktop update channels",
+    "scope": "Stable and opt-in preview desktop updates: release lookup, checks before an offer, channel changes in the app and the release feed check.",
+    "documents": [
+      ".github/",
+      "desktop/",
+      "scripts/",
+      "src/desktop-update/",
+      "src/update/"
+    ]
+  },
+  {
+    "path": "ops/service-logging.md",
+    "tier": 6,
+    "title": "Managed Service Logging",
+    "scope": "Service-only console timestamps and bounded copy-truncate log retention. Producer bounds for combo positions, target providers and effort diagnostics.",
+    "documents": [
+      "src/service/",
+      "src/combos/",
+      "src/server/responses/"
+    ]
+  },
+  {
+    "path": "ops/service-health-recovery.md",
+    "tier": 6,
+    "title": "Service Health Recovery",
+    "scope": "Opt-in sentinel that turns a hung but listening managed service proxy into an exit its manager restarts.",
+    "documents": [
+      "src/service/"
+    ]
+  },
+  {
+    "path": "ops/windows-checked-stop.md",
+    "tier": 6,
+    "title": "Windows Checked Service Stop",
+    "scope": "Windows process evidence, the wrapper binding rule, the checked manager stop and port confirmation, and their wiring into every Windows stop path (ocx stop, uninstall, /api/stop, service commands, install/switch, updater).",
+    "documents": [
+      "src/cli/",
+      "src/server/",
+      "src/service/"
+    ]
+  },
+  {
+    "path": "ops/update-supervised-recovery.md",
+    "tier": 6,
+    "title": "Update Supervised Recovery",
+    "scope": "Manager-first recovery after a failed post-update service refresh, and the non-zero unsupervised fallback.",
+    "documents": [
+      "src/update/"
+    ]
+  },
+  {
+    "path": "ops/container-state.md",
+    "tier": 6,
+    "title": "Container State",
+    "scope": "State check, snapshot and restore around an image change of the source-built container.",
+    "documents": [
+      "src/update/"
+    ]
+  },
+  {
+    "path": "ops/update-startup-selector.md",
+    "tier": 6,
+    "title": "Update Startup Selector",
+    "scope": "What runs before the launch line of launchd, systemd and the Windows wrapper to finish an interrupted npm update.",
+    "documents": [
+      "src/service/",
+      "src/update/"
+    ]
+  },
+  {
+    "path": "ops/npm-update-order.md",
+    "tier": 6,
+    "title": "Order Of An npm Update",
+    "scope": "Downloading and checking the new npm version while the proxy serves, the checks around the stop, and the handoff to the swap.",
+    "documents": [
+      "bin/",
+      "src/update/"
+    ]
+  },
+  {
+    "path": "ops/plugins.md",
+    "tier": 6,
+    "title": "Local Plugins",
+    "scope": "Plugin loading from OPENCODEX_HOME/plugins and the upstream rewrite slot plugins attach to.",
+    "documents": [
+      "src/plugins/"
+    ]
+  },
+  {
+    "path": "ops/docs-and-release.md",
+    "tier": 6,
+    "title": "Docs And Release",
+    "scope": "Docs site, workflow map, branch policy, release flow, and cross-platform CI.",
+    "documents": [
+      ".github/",
+      "bin/",
+      "docs-site/",
+      "scripts/",
+      "src/cli.ts",
+      "src/cli/",
+      "src/codex/",
+      "src/lib/",
+      "src/service.ts"
+    ]
+  },
+  {
+    "path": "ops/release-promotion.md",
+    "tier": 6,
+    "title": "Release promotion",
+    "scope": "Release holds on dev and the preview evidence of commit and lockfiles that a stable release has to match.",
+    "documents": [
+      ".github/",
+      "scripts/"
+    ]
+  },
+  {
+    "path": "ops/windows-code-signing.md",
+    "tier": 6,
+    "title": "Windows Code Signing",
+    "scope": "SignPath Authenticode signing in the release legs and the per-release signing statement in the release body.",
+    "documents": [
+      ".github/",
+      "scripts/"
+    ]
+  },
+  {
+    "path": "design-methodology.md",
+    "tier": 6,
+    "title": "Design Methodology For New Surfaces",
+    "scope": "Stage ordering for new GUI, CLI, and user-facing surfaces.",
+    "documents": [
+      "gui/"
+    ]
+  },
+  {
+    "path": "ops/cross-platform-ci.md",
+    "tier": 6,
+    "title": "Cross-platform CI",
+    "scope": "Test lanes, platform coverage, aggregate gating, and release CI proof.",
+    "documents": []
+  },
+  {
+    "path": "ops/test-sandbox-cleanup.md",
+    "tier": 6,
+    "title": "Test Sandbox Cleanup",
+    "scope": "Test-runner home, case-scoped lifecycle teardown, and Bun test lock generation ownership.",
+    "documents": [
+      "scripts/",
+      "tests/"
+    ]
+  },
+  {
+    "path": "ops/release-home-fixtures.md",
+    "tier": 6,
+    "title": "Release Home Fixtures",
+    "scope": "Homes written by published releases for update tests: capture safety, manifest, and content rules.",
+    "documents": [
+      "scripts/",
+      "scripts/lib/",
+      "tests/fixtures/homes/"
+    ]
+  }
+]

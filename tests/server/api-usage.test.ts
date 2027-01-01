@@ -13,7 +13,7 @@ import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { resetUsageReadCacheForTests, setManagementUsageMaxEntriesForTests, usageReadCacheStatsForTests } from "../../src/usage/log";
 import * as usageLogModule from "../../src/usage/log";
 import * as usageLedgerScannerModule from "../../src/usage/ledger-scanner";
-import { getUsageSummaryCacheEntry, resetUsageSummaryCacheForTests } from "../../src/server/management/usage-summary-cache";
+import { getUsageSummaryCacheEntry, setUsageSummaryCacheEntry, resetUsageSummaryCacheForTests } from "../../src/server/management/usage-summary-cache";
 import * as usageAggregateCacheModule from "../../src/server/management/usage-aggregate-cache";
 
 let testDir = "";
@@ -109,6 +109,44 @@ afterEach(() => {
 });
 
 describe("GET /api/usage", () => {
+  test("stage period reports bypass unfiltered cache and reject ignored selectors", async () => {
+    const now = Date.now();
+    const row = (requestId: string, classifierStage?: "stage1" | "stage2") => ({
+      requestId, classifierStage, timestamp: now - 1_000, provider: "openai", model: "same-model",
+      status: 200, durationMs: 40, usageStatus: "reported", cacheProvenance: "observed",
+      usage: { inputTokens: 1_000, cacheReadInputTokens: 800, outputTokens: 20 },
+    });
+    writeFileSync(join(testDir, "usage.jsonl"), [row("ordinary"), row("one", "stage1"), row("two", "stage2")]
+      .map(value => JSON.stringify(value)).join("\n") + "\n");
+    const server = startServer(0);
+    try {
+      for (const [selector, requests] of [["", 3], ["stage1", 1], ["all", 2], ["stage2", 1], ["", 3]] as const) {
+        const response = await fetch(new URL(`/api/usage?range=7d${selector ? `&classifierStage=${selector}` : ""}`, server.url));
+        expect(response.status).toBe(200);
+        const report = await response.json();
+        expect(report.summary).toMatchObject({ requests, inputTokens: requests * 1_000,
+          nonReadInputTokens: requests * 200, nonReadInputRequests: requests,
+          totalTokens: requests * 1_020, durationMs: requests * 40, durationSamples: requests });
+        if (selector) expect(report.filter).toMatchObject({ classifierStage: selector });
+        else expect(report.filter).toBeUndefined();
+      }
+      const cached = getUsageSummaryCacheEntry("7d:all")!;
+      expect(cached.shapeVersion).toBe(3);
+      setUsageSummaryCacheEntry("7d:all", { ...cached, shapeVersion: 2,
+        summary: { ...cached.summary, summary: { ...cached.summary.summary, requests: 999 } } });
+      const refreshed = await fetch(new URL("/api/usage?range=7d", server.url));
+      expect((await refreshed.json()).summary).toMatchObject({ requests: 3, breakdownRequests: 3 });
+      expect(getUsageSummaryCacheEntry("7d:all")?.shapeVersion).toBe(3);
+      for (const query of ["classifierStage=bad", "classifierStage=", "classifierStage=all&classifierStage=all",
+        "classifierStage=stage1&jev=1", "classifierStage=all&failures=1"]) {
+        expect((await fetch(new URL(`/api/usage?${query}`, server.url))).status).toBe(400);
+      }
+      for (const query of ["classifierStage=bad", "classifierStage=all&classifierStage=stage1"]) {
+        expect((await fetch(new URL(`/api/logs?${query}`, server.url))).status).toBe(400);
+      }
+    } finally { await server.stop(true); }
+  });
+
   test("projects JEV decisions, picks and physical model tokens for one combo", async () => {
     const now = Date.now();
     const decision = {
@@ -428,9 +466,6 @@ describe("GET /api/usage", () => {
     }
   });
 
-  // #1497: the scanner reads every complete row while retaining only aggregate
-  // state, so the response window now spans the complete valid ledger rather
-  // than a bounded tail.
   describe("snapshot window disclosure (#1497)", () => {
     test("a former tail-sized read reports the complete fixture window", async () => {
       const now = Date.now();
@@ -537,7 +572,6 @@ describe("GET /api/usage", () => {
       try {
         const body = await fetch(new URL("/api/usage?range=all", server.url)).then(r => r.json());
         expect(body.historyTruncated).toBe(false);
-        // The oldest fixture row is 10 days back; an unbounded read must include it.
         expect(body.snapshotWindowStart).toBeLessThanOrEqual(now - 10 * 86_400_000 + 1000);
         expect(body.snapshotWindowEnd).toBeGreaterThanOrEqual(body.snapshotWindowStart);
       } finally {
@@ -711,10 +745,6 @@ describe("GET /api/usage", () => {
       const raced = await fetch(new URL("/api/usage?range=30d", server.url)).then(res => res.json());
       expect(bumped).toBe(true);
       expect(userCostOverlayVersion()).toBeGreaterThan(versionBefore);
-      // The retained rebuild detects the changed pricing input and retries the
-      // full scan before publishing. No mixed-version aggregate is visible;
-      // the one route response and its cache entry both come from the settled
-      // second scan.
       expect(scans).toBe(2);
       expect(getUsageSummaryCacheEntry("30d:all")?.overlayVersion)
         .toBe(scanOverlayVersions[1]);
@@ -789,8 +819,6 @@ describe("GET /api/usage", () => {
     try {
       const body = await fetch(new URL("/api/usage?range=today", server.url)).then(res => res.json());
       expect(body.range).toBe("today");
-      // A range that missed its rangeWindow branch would fall through to the
-      // all-history window and report since: null while looking plausible.
       expect(body.since).not.toBeNull();
       expect(body.days).toHaveLength(1);
       const thirtyDay = await fetch(new URL("/api/usage?range=30d", server.url)).then(res => res.json());
@@ -821,9 +849,6 @@ describe("GET /api/usage", () => {
       expect(body.providers.every((row: { provider: string }) => row.provider === "openai")).toBe(true);
       const providerCost = body.providers.reduce((acc: number, row: { estimatedCostUsd?: number }) => acc + (row.estimatedCostUsd ?? 0), 0);
       expect(body.summary.estimatedCostUsd).toBeCloseTo(providerCost, 8);
-      // Account rows are not provider-partitioned in a way the projection can
-      // honestly re-derive, so they are dropped rather than shown unfiltered
-      // beside filtered totals.
       expect(body.accounts).toEqual([]);
     } finally {
       await server.stop(true);

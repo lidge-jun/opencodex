@@ -1,3 +1,4 @@
+import { CODEX_GLOBAL_OPTIONS_WITH_VALUE, CODEX_INTERNAL_COMMANDS } from "../lib/forwarded-argv.mjs";
 import { BUN_RUNTIME_PATH_ENV, BUN_RUNTIME_SOURCE_ENV } from "../lib/bun-runtime";
 import type { BunRuntimeSource } from "../lib/bun-runtime";
 import { serviceApiTokenFilePath } from "../lib/service-secrets";
@@ -6,6 +7,8 @@ import { quotePowerShell } from "../lib/powershell-quote.mjs";
 import { windowsEnvIndirectBatchValue } from "../lib/win-paths";
 
 const SHIM_MARKER = "opencodex codex autostart shim";
+/** Environment marker set inside `codex.cmd`'s `setlocal` around `ocx ensure` (#10128). */
+export const WINDOWS_CMD_SHIM_INVOCATION_ENV = "OCX_CODEX_CMD_SHIM";
 // Revision 4: OCX_SHIM_BYPASS skips loading the service API token. Bumping the marker
 // makes installed revision-3 wrappers obsolete so the existing refresh path rewrites them.
 const UNIX_SHIM_REVISION_MARKER = "opencodex unix codex shim revision 4";
@@ -15,94 +18,45 @@ const UNIX_SHIM_REVISION_MARKER = "opencodex unix codex shim revision 4";
 // template and carries the Unix revision.)
 const WINDOWS_SHIM_REVISION_MARKER = "opencodex windows codex shim revision 1";
 
+/** Only these two literal endings were emitted. The executable path is held in a variable. */
+export function windowsCmdLaunch(text: string): "grouped" | "top-level" | undefined {
+  const end = text.slice(-256).replaceAll("\r\n", "\n").trimEnd();
+  const launch = '"%OCX_REAL_CODEX%" %*';
+  const run = "\n:run_codex\n" + launch;
+  if (end.endsWith("\nendlocal\n" + launch + "\nexit /b\n)" + run)) return "grouped";
+  if (end.endsWith("\nendlocal" + run)) return "top-level";
+  return undefined;
+}
+
 /**
- * Whether a Windows wrapper (CMD, PowerShell, or Git Bash with the Unix revision) needs no rewrite.
- *
- * The first PowerShell wrappers of revision 1 did not double typographic quotation marks in paths. Only a
- * wrapper with such a mark is wrong, and its text shows it: marks that are doubled come in equal pairs. So the
- * revision stays. "ocx codex" starts a CMD wrapper only if it matches the current template, and that one was right.
+ * The grouped revision-1 CMD launcher loses the return to a calling batch file. Both top-level
+ * variants remain current. The early PowerShell wrapper needs a refresh only for undoubled quotes.
  */
-export function isCurrentWindowsShimText(text: string): boolean {
-  if (!/^\uFEFF?#!\/usr\/bin\/env pwsh\r?\n/.test(text)) return text.includes(WINDOWS_SHIM_REVISION_MARKER) || text.includes(UNIX_SHIM_REVISION_MARKER);
+export function isCurrentWindowsShimText(text: string, cmdTail = text): boolean {
+  if (!/^\uFEFF?#!\/usr\/bin\/env pwsh\r?\n/.test(text)) {
+    return text.includes(WINDOWS_SHIM_REVISION_MARKER)
+      ? windowsCmdLaunch(cmdTail) !== "grouped"
+      : text.includes(UNIX_SHIM_REVISION_MARKER);
+  }
   return text.includes(WINDOWS_SHIM_REVISION_MARKER) && (text.match(/[\u2018-\u201b]+/g) ?? []).every(marks => /^(?:(.)\1)+$/.test(marks));
 }
 
 const CODEX_SHIM_REENTRY_EXIT_CODE = 126;
 const CODEX_SHIM_REENTRY_DIAGNOSTIC = "opencodex: saved Codex launcher resolved back to the autostart shim; run ocx codex-shim uninstall and reinstall Codex before enabling codexAutoStart.";
 
-/**
- * Said once, on stderr, when `ocx ensure` could not bring the proxy up (#5261).
- *
- * The shim used to discard both of ensure's streams and ignore its exit status, so a failed
- * autostart was completely silent: Codex launched against injected routing pointing at a port
- * nothing was listening on, and every request — sign-in included — failed with no mention of
- * opencodex anywhere.
- *
- * Ensure's own streams stay discarded rather than being let through. Ensure prints progress and
- * warnings on exit-zero runs too, and a wrapper that leaked those would put noise in front of
- * every ordinary Codex launch, which is how a diagnostic gets ignored. The exit status is the
- * signal; this line is the whole message.
- *
- * It names `ocx restore` because bringing the proxy back is only half the choice. A user who
- * cannot sign in needs the way out that does not require the proxy at all.
- */
+/** Said once, on stderr, when `ocx ensure` could not bring the proxy up. */
 export const CODEX_SHIM_ENSURE_FAILED_DIAGNOSTIC = "opencodex: proxy autostart failed; launching Codex anyway. Run 'ocx doctor' for details, or 'ocx restore' to hand Codex back to its own account.";
 
-// Shared with launchers that speak the same argv vocabulary (`ocx codex`): the
-// generated shell templates inline this grammar, so the sets are the single
-// source and the shell text is the consumer, not the definition.
-export const CODEX_INTERNAL_COMMANDS = [
-  "app-server",
-  "archive",
-  "apply",
-  "cloud",
-  "completion",
-  "debug",
-  "delete",
-  "doctor",
-  "exec-server",
-  "features",
-  "fork",
-  "help",
-  "login",
-  "logout",
-  "mcp",
-  "plugin",
-  "sandbox",
-  "unarchive",
-  "update",
-];
-
-// Codex accepts global options before a subcommand. The shim must skip the value belonging to
-// these options before it decides which first positional token is the real subcommand. Keep this
-// list aligned with `codex --help`; `--option=value` and attached short forms stay one token.
-export const CODEX_GLOBAL_OPTIONS_WITH_VALUE = [
-  "-c", "--config",
-  "--enable", "--disable",
-  "--remote", "--remote-auth-token-env",
-  "-i", "--image",
-  "-m", "--model",
-  "--local-provider",
-  "-p", "--profile",
-  "-s", "--sandbox",
-  "-C", "--cd",
-  "--add-dir",
-  "-a", "--ask-for-approval",
-];
+// The generated shell templates inline this grammar; its source is shared with the Node launcher.
+export { CODEX_GLOBAL_OPTIONS_WITH_VALUE, CODEX_INTERNAL_COMMANDS };
 
 function shQuote(value: string): string {
   return `'${value.replace(/'/g, "'\\''")}'`;
 }
 
-// Provenance is required rather than defaulted: a default would let a caller pass an
-// override binary and silently label it something else, which is precisely the
-// path/marker disagreement this feature exists to prevent.
-//
-// The marker is scoped to the `ensure` invocation in every flavor below and is never
-// exported into the shim's own environment. A shim wraps the real `codex`, so an
-// exported marker would be inherited by Codex and everything it spawns — a shell that
-// then ran a *different* Bun directly would carry a provenance describing a binary it
-// is not executing.
+// Provenance is required rather than defaulted: a default would let a caller pass an override binary
+// and silently label it something else, which is precisely the path/marker disagreement this feature
+// exists to prevent.
 
 export function buildUnixCodexShim(realCodexPath: string, bunPath: string, cliPath: string, bunRuntimeSource: BunRuntimeSource, tokenFile = serviceApiTokenFilePath()): string {
   const internalCommands = CODEX_INTERNAL_COMMANDS.join("|");
@@ -209,7 +163,7 @@ function windowsBatchSet(name: string, value: string): string {
   return `set "${name}=${windowsEnvIndirectBatchValue(value, windowsBatchValue)}"`;
 }
 
-export function buildWindowsCodexShim(realCodexPath: string, bunPath: string, cliPath: string, bunRuntimeSource: BunRuntimeSource): string {
+export function buildWindowsCodexShim(realCodexPath: string, bunPath: string, cliPath: string, bunRuntimeSource: BunRuntimeSource, tokenFile = serviceApiTokenFilePath()): string {
   const internalCommandChecks = CODEX_INTERNAL_COMMANDS.map(command => `if /I "%~1"=="${command}" goto run_codex`).join("\r\n");
   const valueOptionChecks = CODEX_GLOBAL_OPTIONS_WITH_VALUE.map(option => `if /I "%~1"=="${option}" goto skip_option_value`).join("\r\n");
   const cliArgs = selfLaunchArgv([], { sourceEntrypoint: cliPath, isStandaloneExecutable: bunRuntimeSource === "standalone" });
@@ -220,7 +174,7 @@ setlocal\r
 ${windowsBatchSet("OCX_REAL_CODEX", realCodexPath)}\r
 ${windowsBatchSet("OCX_BUN", bunPath)}\r
 ${cliArgs.length ? windowsBatchSet("OCX_CLI", cliArgs[0]!) : ""}\r
-${windowsBatchSet("OCX_API_TOKEN_FILE", serviceApiTokenFilePath())}\r
+${windowsBatchSet("OCX_API_TOKEN_FILE", tokenFile)}\r
 if not "%OCX_SHIM_BYPASS%"=="" goto run_codex\r
 if "%OPENCODEX_API_AUTH_TOKEN%"=="" if exist "%OCX_API_TOKEN_FILE%" set /p OPENCODEX_API_AUTH_TOKEN=<"%OCX_API_TOKEN_FILE%"\r
 goto scan_codex_args\r
@@ -244,6 +198,7 @@ shift\r
 goto scan_codex_args\r
 :ensure_ocx\r
 setlocal\r
+set "${WINDOWS_CMD_SHIM_INVOCATION_ENV}=1"\r
 ${windowsBatchSet(BUN_RUNTIME_SOURCE_ENV, bunRuntimeSource)}\r
 ${windowsBatchSet(BUN_RUNTIME_PATH_ENV, bunPath)}\r
 "%OCX_BUN%" ${cliArgs.length ? '"%OCX_CLI%" ' : ""}ensure >nul 2>nul\r

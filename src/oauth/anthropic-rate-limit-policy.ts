@@ -6,6 +6,7 @@ export type AnthropicRateLimitKind = "shared-quota" | "family-quota" | "transien
 export type RateLimitHeaders = Pick<Headers, "get">;
 export const ANTHROPIC_SHORT_RETRY_MS = 100;
 export const ANTHROPIC_MAX_INLINE_THROTTLE_MS = 1_000;
+export const ANTHROPIC_PROVEN_SPENT_WINDOW_MAX_ACCOUNTS = 18;
 /**
  * How long a transient pause keeps marking its account as only detoured from (#7813). A detour
  * awaits the alternate's credential and selection commit after the pause is set; a pause that
@@ -20,10 +21,19 @@ export function anthropicRetryAfterMs(value: string | null | undefined, now: num
   return Number.isFinite(new Date(at).getTime()) && at > now ? Math.ceil(at - now) : undefined;
 }
 
+export function hasExplicitAnthropicWindowRejection(headers: RateLimitHeaders): boolean {
+  return headers.get("anthropic-ratelimit-unified-5h-status")?.trim() === "rejected"
+    || headers.get("anthropic-ratelimit-unified-7d-status")?.trim() === "rejected";
+}
+
+export function anthropicProvenWindowFailoverLimit(rosterSize: number, baseLimit: number): number {
+  const provenAccounts = Math.min(rosterSize, ANTHROPIC_PROVEN_SPENT_WINDOW_MAX_ACCOUNTS);
+  return Math.max(baseLimit, provenAccounts - 1);
+}
+
 export function classifyAnthropic429(headers: RateLimitHeaders, now = Date.now()): AnthropicRateLimitKind {
-  const rejected = (window: string) => headers.get(`anthropic-ratelimit-unified-${window}-status`)?.trim() === "rejected";
-  if (rejected("5h") || rejected("7d")) return "shared-quota";
-  if (rejected("7d_oi")) return "family-quota";
+  if (hasExplicitAnthropicWindowRejection(headers)) return "shared-quota";
+  if (headers.get("anthropic-ratelimit-unified-7d_oi-status")?.trim() === "rejected") return "family-quota";
   if (headers.get("anthropic-ratelimit-unified-status")?.trim() === "rejected") return "shared-quota";
   // Retry-After is an account-local admission pause, not proof of spent subscription quota.
   if (anthropicRetryAfterMs(headers.get("retry-after"), now) !== undefined

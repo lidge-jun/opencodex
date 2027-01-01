@@ -7,7 +7,7 @@ only how a Hermes profile is selected and owned.
 
 Hermes keeps one home per profile. The default profile is the home OpenCodex has always written:
 `HERMES_HOME`, else `%LOCALAPPDATA%\hermes` on Windows, else `~/.hermes` (`hermesHomeDir` in
-`src/clients/config-export.ts`). A named profile is `<root>/profiles/<name>/` with its own
+`src/clients/config-export-paths.ts`). A named profile is `<root>/profiles/<name>/` with its own
 `config.yaml`, and Hermes runs it with `HERMES_HOME` set to that directory.
 
 `src/integrations/hermes-profiles.ts` mirrors Hermes' own rules (NousResearch/hermes-agent
@@ -66,8 +66,8 @@ is a no-op and does not adopt file drift. Disabled or unowned profiles are not
 reconnected, and a failure is reported per client without stopping catalog fan-out.
 The unscoped journal lists the root store only, so named-profile history
 is read and undone from that profile's page.
-`tests/clients/hermes-profile-routes.test.ts` and `tests/clients/hermes-profiles.test.ts` cover
+tests/clients/hermes-profile-routes.test.ts and tests/clients/hermes-profiles.test.ts cover
 discovery, scoping, journal and undo isolation, plan binding, flights, ownership moves, junction swaps
 and uninstall.
-`tests/clients/hermes-catalog-refresh.test.ts` covers default-only updates, visible named-profile
+tests/clients/hermes-catalog-refresh.test.ts covers default-only updates, visible named-profile
 staleness, disabled connections, external edits during catalog loading and isolated IO failures.

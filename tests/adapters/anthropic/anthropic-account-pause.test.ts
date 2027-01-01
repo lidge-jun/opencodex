@@ -1,14 +1,15 @@
+import { refreshAccessToken } from "../../helpers/refresh-stored-account";
 import { rotateAnthropicAccountOn429 } from "../../helpers/anthropic-shared-quota";
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { clearPoolRotationState } from "../../../src/codex/pool-rotation";
+import { clearPoolRotationState } from "../../../src/oauth/pool-kernel";
 import { fetchProviderModels } from "../../../src/codex/catalog/provider-models";
 import { clearModelCache } from "../../../src/codex/model-cache";
 import * as outbound from "../../../src/lib/provider-outbound";
-import { OAuthAccountPausedError, OAuthLoginRequiredError, OAUTH_PROVIDERS, refreshAnthropicAccountWithLock } from "../../../src/oauth";
+import { OAuthAccountPausedError, OAuthLoginRequiredError, OAUTH_PROVIDERS, } from "../../../src/oauth";
 import { AnthropicTokenError } from "../../../src/oauth/anthropic";
 import * as localTokens from "../../../src/oauth/local-token-detect";
 import {
@@ -194,7 +195,7 @@ test("a promoted local-CLI account cannot adopt another account after entering t
   const refreshed = { access: "synthetic-b-refreshed", refresh: "synthetic-b-refresh", expires: now + 3_600_000 };
   const sent: string[] = [];
   try {
-    expect(await refreshAnthropicAccountWithLock("anthropic", b, {
+    expect(await refreshAccessToken("anthropic", b, {
       ...OAUTH_PROVIDERS.anthropic!, refresh: async token => { sent.push(token); return refreshed; },
     }, background, { now: () => now + 60_001, resolveIdentity: async access => ({
       v: 1, accountUuid: access === background.access ? "synthetic-account-b" : "synthetic-account-a",
@@ -286,20 +287,23 @@ test("pause is durable, idempotent, preserved on relogin and removed with its ac
 
 test("refresh waiting for its lock observes a newly persisted pause without upstream use", async () => {
   const a = ids[0]!;
-  const lock = createOAuthRefreshIntentLock("anthropic", a);
-  const originalAcquire = lock.acquire.bind(lock);
-  lock.acquire = async () => { await setAccountPaused("anthropic", a, true); return originalAcquire(); };
+  const lock = await createOAuthRefreshIntentLock("anthropic", a).acquire();
   let sends = 0;
-  await expect(refreshAnthropicAccountWithLock("anthropic", a, {
+  const refresh = refreshAccessToken("anthropic", a, {
     ...OAUTH_PROVIDERS.anthropic!, refresh: async () => { sends++; throw new Error("unexpected refresh"); },
-  }, getAccountCredential("anthropic", a)!, { intentLock: lock })).rejects.toBeInstanceOf(OAuthAccountPausedError);
+  }, getAccountCredential("anthropic", a)!);
+  refresh.catch(() => {});
+  await Bun.sleep(80);
+  await setAccountPaused("anthropic", a, true);
+  lock.release();
+  await expect(refresh).rejects.toBeInstanceOf(OAuthAccountPausedError);
   expect(sends).toBe(0);
 });
 
 test("refresh finishing after pause preserves rotated credentials; late failure preserves health", async () => {
   const a = ids[0]!;
   const original = getAccountCredential("anthropic", a)!;
-  await refreshAnthropicAccountWithLock("anthropic", a, {
+  await refreshAccessToken("anthropic", a, {
     ...OAUTH_PROVIDERS.anthropic!, refresh: async () => {
       await setAccountPaused("anthropic", a, true);
       return { ...original, access: "synthetic-rotated", refresh: "synthetic-rotated-refresh" };
@@ -308,7 +312,7 @@ test("refresh finishing after pause preserves rotated credentials; late failure 
   expect(getAccountCredential("anthropic", a)?.access).toBe("synthetic-rotated");
   expect(getAccountSet("anthropic")!.accounts.find(row => row.id === a)?.paused).toBe(true);
   await setAccountPaused("anthropic", a, false);
-  await expect(refreshAnthropicAccountWithLock("anthropic", a, {
+  await expect(refreshAccessToken("anthropic", a, {
     ...OAUTH_PROVIDERS.anthropic!, refresh: async () => {
       await setAccountPaused("anthropic", a, true);
       throw new AnthropicTokenError("synthetic rejection", 400, "invalid_grant");

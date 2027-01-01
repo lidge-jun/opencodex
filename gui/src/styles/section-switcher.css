@@ -1,11 +1,4 @@
-/* Imported by its component, so it sits in the `legacy` cascade layer itself:
-   unlayered CSS would outrank design/bridge.css and every Tailwind utility. */
 @layer legacy {
-/*
- * Section switcher: moves between the pages of one sidebar group. Pill-shaped so it
- * never reads as one more row of the underline .page-tabs the pages carry below it.
- * Tokens only; see gui/design-system/components.md "App shell and navigation".
- */
 .section-switcher {
   display: inline-flex;
   flex-wrap: wrap;

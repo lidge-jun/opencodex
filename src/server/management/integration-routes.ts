@@ -1,13 +1,4 @@
-/**
- * Management routes for the client-integration toggle.
- *
- * This module is an HTTP adapter and nothing more: every policy decision —
- * what counts as ownership, when a mutation is refused, what gets journaled —
- * belongs to src/integrations/writer.ts. Duplicating any of it here is how the
- * API and the writer would start disagreeing about what happened to a file.
- *
- * Design of record: devlog/_fin/260802_client_toggle_api/040_wp4_management_api.md.
- */
+import { isConfigWriteRefusal } from "../../config/write-refusal";
 import { readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { LinkApplyBusyError, withLinkApply } from "../../client/link-home";
@@ -21,7 +12,9 @@ import { hermesProfileListResponse, hermesRequestScope, scopeHermesProfileReques
 import { HermesProfileError } from "../../integrations/hermes-profiles";
 import type { IntegrationIO } from "../../integrations/config-io";
 import { createClineIO } from "../../integrations/cline-io";
+import { clientFileIO } from "../../integrations/client-file-io";
 import { matchesOperationResult } from "../../integrations/journal";
+import { settleIntegrationCoordinated } from "../../integrations/settle";
 import {
   INTEGRATION_CLIENT_IDS,
   isIntegrationClientId,
@@ -73,14 +66,8 @@ type ApplyResult = Awaited<ReturnType<typeof applyIntegrationCoordinated>>;
 type DisableResult = Awaited<ReturnType<typeof disableIntegrationCoordinated>>;
 type RestoreResult = Awaited<ReturnType<typeof restoreIntegrationCoordinated>>;
 
-export type IntegrationStateEnvelope = {
+type IntegrationStateEnvelope = {
   clientId: IntegrationClientId;
-  /**
-   * Raycast only, and only on the single-client read. Custom Providers is a
-   * Pro feature, so a file that is `current` can still be one Raycast ignores;
-   * this is the fact that lets status and the GUI say so. It is not part of
-   * the shared `IntegrationStatus`, which describes the file, not the app.
-   */
   raycast?: RaycastInstall;
   droidReasoning?: {
     models: Array<{ model: string; label: string; efforts: string[] }>;
@@ -90,23 +77,24 @@ export type IntegrationStateEnvelope = {
   hermesProfile?: string;
 } & IntegrationStateRecord;
 
-export interface IntegrationStateListEnvelope {
+interface IntegrationStateListEnvelope {
   clients: IntegrationStateEnvelope[];
 }
 
-export type IntegrationToggleEnvelope =
+type IntegrationToggleEnvelope =
   | ({ clientId: IntegrationClientId; advisorMcp?: unknown } & ApplyResult)
   | ({ clientId: IntegrationClientId; advisorMcp?: unknown } & DisableResult);
 
-export type IntegrationRestoreEnvelope = {
+type IntegrationRestoreEnvelope = {
   clientId: IntegrationClientId;
 } & RestoreResult;
 
-export interface IntegrationJournalEnvelope {
+interface IntegrationJournalEnvelope {
   operations: IntegrationJournalRow[];
 }
 
-export interface IntegrationJournalRow {
+interface IntegrationJournalRow {
+  omoChanges?: { fields: string[]; beforeCount: number; afterCount: number };
   opId: string;
   clientId: IntegrationClientId;
   kind: "apply" | "disable" | "refresh" | "restore" | "overwrite";
@@ -114,60 +102,20 @@ export interface IntegrationJournalRow {
   configPath: string;
   snapshot: "none" | "stored" | "expired";
   undoable: boolean;
-  /**
-   * May the operator retire this row?
-   *
-   * Computed HERE, not in the GUI, because the DELETE route enforces the same
-   * rule and two copies of it would drift. False for a client newest row: it
-   * is the undo entry point (`undoable` above keys off exactly this), and it
-   * is what a user reaches for right after the mistake.
-   */
+  /** May the operator retire this row? */
   deletable: boolean;
   profileId?: number;
-}
-
-export interface IntegrationToggleBody {
-  enabled: boolean;
-  modelNames?: ExportModelNames;
-  /**
-   * Opt in to replacing a conflicted block with the one opencodex would write.
-   *
-   * Absent and `false` behave identically and are the only states a caller
-   * reaches by accident, which is the point: the conflict refusal protects work
-   * we did not author, so it can only be waived by asking for it by name.
-   */
-  overwriteConflict?: boolean;
-}
-
-export interface IntegrationRestoreBody {
-  opId: string;
-  confirmDrift?: boolean;
 }
 
 let integrationMutationTestHooks: {
   io?: IntegrationIO;
   lockSeams?: IntegrationWriterLockSeams;
-  /**
-   * Bind every read and write in the request to one store. Without this a
-   * route test could isolate the writer but not the journal listing or the
-   * restore preflight (A-gate round 12).
-   */
   store?: IntegrationStateStore;
   run?: (operation: () => Promise<unknown>) => Promise<unknown>;
   afterWriterStart?: () => void;
   afterBoundSnapshot?: () => Promise<void>;
 } | null = null;
 
-/**
- * Home and environment overrides for tests.
- *
- * Bun's `os.homedir()` snapshots the real home at startup and ignores a later
- * `process.env.HOME` assignment, so a test that only rewrites `HOME` still
- * resolves the DEVELOPER'S client configs — which is exactly how a route test
- * wrote a real `~/.hermes/config.yaml` during this work package. The writer
- * and the state reader both already take `env`/`home` explicitly; the route
- * simply had no way to pass them. It does now, and production leaves it unset.
- */
 let integrationPathTestHooks: { env?: NodeJS.ProcessEnv; home?: string } | null = null;
 
 export function setIntegrationPathTestHooks(hooks: { env?: NodeJS.ProcessEnv; home?: string } | null): void {
@@ -243,7 +191,6 @@ export function setIntegrationMutationFlightTestHooks(
   hooks: {
     io?: IntegrationIO;
     lockSeams?: IntegrationWriterLockSeams;
-    /** Binds the WHOLE request — reads, writes and journal — to one store. */
     store?: IntegrationStateStore;
     run?: (operation: () => Promise<unknown>) => Promise<unknown>;
     afterWriterStart?: () => void;
@@ -260,12 +207,6 @@ export function setIntegrationMutationFlightTestHooks(
   }
 }
 
-/**
- * ONE store per request, used by every read and every write in that request.
- * The route previously called module-level `listOperations`/`readSnapshot`
- * while handing the writer a separate default store, so a test could not bind
- * the whole operation to a temp root (A-gate round 12).
- */
 function integrationStore(ctx?: ManagementContext): IntegrationStateStore {
   // A selected Hermes profile owns its own store; every other request keeps the root.
   return (ctx ? hermesRequestScope(ctx.req)?.store : undefined)
@@ -289,10 +230,6 @@ function asideOptions(ctx: ManagementContext): AsideProfileRouteOptions {
   };
 }
 
-/**
- * Which Aside requests are a Home decision, and the profiles each may enable: a toggle of one
- * profile or all of them, or a profile restore. Undefined for reads, previews, journal and sync.
- */
 async function asideDecisionScope(ctx: ManagementContext, known: unknown): Promise<readonly number[] | "all" | undefined> {
   // The paths handleAsideProfileRoutes owns: the whole set, the profile collection, one profile,
   // and one profile's restore.
@@ -336,14 +273,7 @@ async function buildIntegrationWriteInput(
   };
 }
 
-/**
- * The same input a mutation would build, from the read-only roster.
- *
- * It differs from the mutation's in exactly one way, and the difference is deliberate: the roster
- * comes from `previewExportModels`, which gathers without running the initial-selection finalizer
- * that persists configuration. Everything else is shared, so a preview and the commit that follows
- * it cannot disagree for any reason except the state genuinely moving.
- */
+/** The same input a mutation would build, from the read-only roster. */
 function buildIntegrationPreviewInput(
   clientId: IntegrationClientId,
   ctx: ManagementContext,
@@ -371,14 +301,27 @@ function buildIntegrationPreviewInput(
   };
 }
 
-/**
- * The file's current bytes, or `null` when it is missing.
- *
- * `null` is NOT the same as `""`: an absent file and an empty one are
- * different states, and collapsing them is what made this route disagree with
- * the writer about whether an absence-result operation had drifted.
- * `undefined` means we could not read it at all, which is neither.
- */
+// Only field names and counts may leave the journal. Provider values include credentials.
+function omoChanges(before: string | null, after: string | null): IntegrationJournalRow["omoChanges"] {
+  const provider = (text: string | null): Record<string, unknown> =>
+    text === null ? {} : JSON.parse(text)?.providers?.opencodex ?? {};
+  try {
+    const from = provider(before);
+    const to = provider(after);
+    const fields = ["baseUrl", "api", "apiKey", "headers", "authHeader", "models"].filter(
+      key => JSON.stringify(from[key]) !== JSON.stringify(to[key]),
+    );
+    return fields.length ? {
+      fields,
+      beforeCount: Array.isArray(from.models) ? from.models.length : 0,
+      afterCount: Array.isArray(to.models) ? to.models.length : 0,
+    } : undefined;
+  } catch {
+    // A backup may contain malformed JSON from before an overwrite.
+    return undefined;
+  }
+}
+
 function currentConfigText(configPath: string): string | null | undefined {
   try {
     return readFileSync(configPath, "utf8");
@@ -396,7 +339,6 @@ function invalidClientResponse(ctx: ManagementContext): Response {
   }, 400, ctx.req, ctx.config);
 }
 
-/** Bind an explicitly scoped restore before profile delegation or mutation. */
 function restoreClientScopeResponse(ctx: ManagementContext, opId: string, expectedClientId: unknown, pathClientId?: IntegrationClientId): Response | null {
   if (pathClientId !== undefined) {
     if (expectedClientId !== undefined && (typeof expectedClientId !== "string" || !isIntegrationClientId(expectedClientId))) return invalidClientResponse(ctx);
@@ -489,14 +431,7 @@ function halfBoundResponse(ctx: ManagementContext): Response {
   }, 400, ctx.req, ctx.config);
 }
 
-/**
- * Re-plan and compare before the mutation runs.
- *
- * The fingerprint is an optimistic token, never authorization: management authentication and
- * every ownership rule still apply. What it adds is that a confirmation stops meaning anything
- * the moment the state it described moved, and the refusal carries a fresh plan so the operator
- * decides again against what is true now.
- */
+/** Re-plan and compare before the mutation runs. */
 function stalePlanGuard(
   clientId: IntegrationClientId,
   ctx: ManagementContext,
@@ -543,6 +478,8 @@ function stalePlanGuard(
 }
 
 function internalErrorResponse(error: unknown, ctx: ManagementContext): Response {
+  // The management boundary answers it with 409 and the reason.
+  if (isConfigWriteRefusal(error)) throw error;
   // A selected Hermes profile whose boundary stopped holding is a refusal, not a server fault.
   if (error instanceof HermesProfileError) {
     return jsonResponse({ error: error.message, code: error.code, clientId: "hermes" }, error.status, ctx.req, ctx.config);
@@ -605,13 +542,7 @@ function writerFailureResponse(
   result: WriteRefused,
   ctx: ManagementContext,
 ): Response {
-  /*
-   * Routed by `reason`, never by `state` (006 §5). A `write_failed` that
-   * happens to occur while the file is in a `conflict` state is still a write
-   * failure, and mapping on state first silently dropped its message,
-   * snapshotPath, and residual — the recovery information the flag exists to
-   * carry (A-gate round 5, blocker 3).
-   */
+  // Routed by `reason`, never by `state` (006 §5).
   const recovery = {
     message: result.message,
     ...(result.snapshotPath ? { snapshotPath: result.snapshotPath } : {}),
@@ -667,14 +598,7 @@ function journalDeletePrincipal(ctx: ManagementContext): string {
   return ctx.principal ?? "admin-token";
 }
 
-/**
- * Retire one journal row at the operator request.
- *
- * The opId travels in the QUERY STRING, matching DELETE
- * /api/codex-auth/accounts?id= -- the repository other DELETE-by-identifier. A
- * body on DELETE is legal but unevenly handled by intermediaries, and there is
- * nothing here a query cannot carry.
- */
+/** Retire one journal row at the operator request. */
 async function handleJournalDelete(ctx: ManagementContext): Promise<Response> {
   const { req, url } = ctx;
   const opId = url.searchParams.get("opId")?.trim();
@@ -701,14 +625,6 @@ async function handleJournalDelete(ctx: ManagementContext): Promise<Response> {
         opId,
       }, 404, req, ctx.config);
     }
-    /*
-     * The newest row per client is refused, and refused by the SERVER even
-     * though the GUI already hides its button. The button is a courtesy; this
-     * is the rule. An admin-token caller has no GUI at all.
-     *
-     * Re-read immediately before the write: a restore that landed while the
-     * dialog was open appends a new row and changes which opId is newest.
-     */
     const newest = store.listOperations(operation.clientId, 1)[0];
     if (newest?.opId === opId) {
       return jsonResponse({
@@ -725,13 +641,6 @@ async function handleJournalDelete(ctx: ManagementContext): Promise<Response> {
       by: journalDeletePrincipal(ctx),
     });
 
-    /*
-     * Snapshot bytes go too, and go AFTER the tombstone -- the same post-commit
-     * ordering appendOperation uses (journal.ts rule 1). If this fails, the row
-     * is still retired and retentionDegraded discloses the leftover file; the
-     * reverse order would delete a user backup for a deletion that then failed
-     * to record.
-     */
     const pruned = store.pruneSnapshots(operation.clientId);
     if (pruned.ok) store.clearPruneFailure(operation.clientId);
     else store.markPruneFailure(operation.clientId, pruned.error);
@@ -748,6 +657,10 @@ async function handleJournalDelete(ctx: ManagementContext): Promise<Response> {
 }
 
 export async function handleIntegrationRoutes(ctx: ManagementContext): Promise<Response | null> {
+  if (ctx.url.pathname.startsWith("/api/orca/")) {
+    const { handleOrcaRoutes } = await import("./orca-routes");
+    return handleOrcaRoutes(ctx);
+  }
   // The Antigravity app and agy CLI connectors are only read by their dashboard tab and CLI; load on demand.
   if (ctx.url.pathname === "/api/gateway-clients" || ctx.url.pathname.startsWith("/api/gateway-clients/")) {
     const { handleGatewayClientRoutes } = await import("./gateway-client-routes");
@@ -805,17 +718,9 @@ export async function handleIntegrationRoutes(ctx: ManagementContext): Promise<R
     try {
       const models = await loadExportModels(ctx.config);
       const port = managementInferencePort(ctx);
-      // One store for the whole collection read: without it this route retried
-      // maintenance and counted snapshots in the default store even when the
-      // caller had bound everything else to a temp root (A-gate round 13).
       const store = integrationStore();
-      /*
-       * The envelope carries `clientId`, but it is not restated here: WP2 and
-       * WP3 both echo `input.clientId` back in their result, and `input`
-       * IS this route's client. Writing it twice made the compiler pick the
-       * later one silently — a duplicate that could only ever hide a
-       * disagreement, never surface it.
-       */
+      // The envelope carries `clientId`, but it is not restated here: WP2 and WP3 both echo
+      // `input.clientId` back in their result, and `input` IS this route's client.
       const clients = await Promise.all(INTEGRATION_CLIENT_IDS.map(async clientId => {
         if (clientId === "aside") {
           try { return await listAsideProfileStates({ ...profileOptions.input(), models }); }
@@ -850,53 +755,50 @@ export async function handleIntegrationRoutes(ctx: ManagementContext): Promise<R
           newestByClient.set(operation.clientId, operation.opId);
         }
       }
+      // In newest-first order the next write's backup is a candidate result for
+      // the preceding write. A fingerprint mismatch rules out intervening edits.
+      let nextOmo: { path: string; before: string | null | undefined } | undefined;
       let operations: IntegrationJournalRow[] = storedOperations.map(operation => {
-        /*
-         * Resolved against the DISK, not read off the row.
-         *
-         * Retention deletes snapshot files and deliberately leaves the row's
-         * persisted tag saying `stored`, so copying that tag advertised undo
-         * for bytes that no longer exist — the GUI would offer the button and
-         * the restore route would answer 410. `readSnapshot` is the same
-         * resolver that preflight uses, which is what keeps the two agreeing.
-         */
-        const snapshot = store.readSnapshot(operation).kind;
+        // Retention deletes snapshot files and deliberately leaves the row's persisted tag saying
+        // `stored`, so copying that tag advertised undo for bytes that no longer exist — the GUI
+        // would offer the button and the restore route would answer 410.
+        const backup = store.readSnapshot(operation);
+        const snapshot = backup.kind;
+        let changes: IntegrationJournalRow["omoChanges"];
+        let currentOmo: string | null | undefined;
+        if (operation.clientId === "omo" && requestedClient === "omo") {
+          const before = backup.kind === "stored" ? backup.text : backup.kind === "none" ? null : undefined;
+          if (!nextOmo) currentOmo = currentConfigText(operation.configPath);
+          const after = nextOmo?.path === operation.configPath ? nextOmo.before : currentOmo;
+          if (before !== undefined && after !== undefined && matchesOperationResult(operation, after)) {
+            changes = omoChanges(before, after);
+          }
+          nextOmo = { path: operation.configPath, before };
+        }
         return {
+          ...(changes && { omoChanges: changes }),
           opId: operation.opId,
           clientId: operation.clientId,
           kind: operation.kind,
           at: operation.at,
           configPath: operation.configPath,
           snapshot,
-          /*
-           * The SAME resolution decides `undoable`. Reporting the tag honestly
-           * and then offering undo anyway is the identical defect one field
-           * over: restore would answer 410 for a row the GUI drew a button on.
-           * `none` stays undoable — restoring an op that created a file means
-           * deleting it, and that needs no snapshot bytes.
-           */
-          /*
-           * Eligibility goes through the SAME matcher restore uses. This route
-           * used to represent a missing file as `""` and call that a match,
-           * while restore hashed `""` into a real digest — so the row was
-           * offered as Undo and then refused as drift.
-           */
           undoable: (() => {
             if (snapshot === "expired") return false;
             if (newestByClient.get(operation.clientId) !== operation.opId) return false;
-            const current = operation.clientId === "cline" ? (() => {
-              const io = createClineIO(integrationMutationTestHooks?.io ?? store.io(), operation.configPath, store);
+            if (operation.clientId === "omo" && requestedClient === "omo") {
+              return currentOmo !== undefined && matchesOperationResult(operation, currentOmo);
+            }
+            const current = operation.clientId === "cline" || operation.clientId === "gemini-cli" ? (() => {
+              const base = integrationMutationTestHooks?.io ?? store.io();
+              const io = operation.clientId === "cline" ? createClineIO(base, operation.configPath, store)
+                : clientFileIO(operation.clientId, base, operation.configPath);
               const read = io.readText(operation.configPath);
               return read.kind === "text" ? read.text : read.kind === "missing" ? null : undefined;
             })() : currentConfigText(operation.configPath);
             return current === undefined ? false : matchesOperationResult(operation, current);
           })(),
-          /*
-           * Deliberately NOT an `undoable` derivative. The two axes are
-           * independent: an expired row is undoable-false and deletable-true,
-           * which is the pairing this route exists to produce -- a row whose
-           * bytes are gone previously carried no action at all.
-           */
+          // Deliberately NOT an `undoable` derivative.
           deletable: newestByClient.get(operation.clientId) !== operation.opId,
         };
       });
@@ -961,6 +863,40 @@ export async function handleIntegrationRoutes(ctx: ManagementContext): Promise<R
       }
       return jsonResponse(previewIntegration(captured.input, { operation }), 200, req, ctx.config);
     } catch (error) {
+      return internalErrorResponse(error, ctx);
+    }
+  }
+
+  if (url.pathname === "/api/client-integrations/recover") {
+    if (req.method !== "POST") return null;
+    const parsed = await readJsonBody(ctx);
+    if (parsed instanceof Response) return parsed;
+    const clientId = isPlainRecord(parsed) ? parsed.clientId : undefined;
+    if (typeof clientId !== "string" || !isIntegrationClientId(clientId)) return invalidClientResponse(ctx);
+    // Aside is settled one profile at a time, like every other change to it.
+    if (clientId === "aside") {
+      return jsonResponse({ error: "Use the canonical Aside profile path", code: "invalid_aside_profile_path" }, 400, req, ctx.config);
+    }
+    if (outsideHermesScope(ctx, clientId)) {
+      return jsonResponse({ error: "A Hermes profile recovery must name the Hermes client", code: "invalid_hermes_profile" }, 400, req, ctx.config);
+    }
+    try {
+      const response = await runIntegrationMutationFlight(
+        clientId, scopedFlightKey(ctx, "recover"), integrationMutationTestHooks?.io?.now ?? Date.now,
+        async () => {
+          // Recovery works from what is on disk and its own record. It needs no model roster, so it never waits for one.
+          const result = await settleIntegrationCoordinated({
+            clientId, models: [], config: ctx.config, port: managementInferencePort(ctx),
+            store: integrationStore(ctx), io: integrationMutationTestHooks?.io, ...scopedPathOverrides(ctx, clientId),
+          }, { lockSeams: integrationMutationTestHooks?.lockSeams, guard: () => hermesBoundaryRefusal(ctx) });
+          return result.ok ? jsonResponse(result, 200, req, ctx.config) : writerFailureResponse(clientId, result, ctx);
+        },
+      );
+      return jsonResponse(await response.clone().json(), response.status, req, ctx.config);
+    } catch (error) {
+      if (error instanceof IntegrationMutationBusyError || error instanceof IntegrationWriterLockBusyError) {
+        return jsonResponse({ error: "integration mutation busy", code: "integration_mutation_busy", clientId }, 409, req, ctx.config);
+      }
       return internalErrorResponse(error, ctx);
     }
   }
@@ -1177,8 +1113,6 @@ export async function handleIntegrationRoutes(ctx: ManagementContext): Promise<R
       const input = await buildIntegrationWriteInput(requestedClient, ctx, integrationStore(ctx));
       const state = readIntegrationState(input);
       const scope = hermesRequestScope(req);
-      // Detection runs only for the client that needs it: `defaults` is a
-      // process spawn, and no other client's read should pay for it.
       const envelope: IntegrationStateEnvelope = requestedClient === "raycast"
         ? { ...state, raycast: (raycastDetectTestHook ?? detectRaycast)() }
         : requestedClient === "droid"
@@ -1251,12 +1185,6 @@ export async function handleIntegrationRoutes(ctx: ManagementContext): Promise<R
       : await buildIntegrationPreviewInput(requestedClient, ctx, integrationStore(ctx), droidDefaults, modelNames);
     if (binding !== "none" && boundToggle === null) return previewUnavailableResponse(ctx);
     if (boundToggle && integrationMutationTestHooks?.afterBoundSnapshot) await integrationMutationTestHooks.afterBoundSnapshot();
-    /*
-     * A bound request is built from the same passive roster the guard re-plans against, and an
-     * unbound one keeps its existing refreshing path. Building the refreshing input first would
-     * have had the mutation and its own confirmation check disagree about the roster by
-     * construction, which is the disagreement this binding exists to detect.
-     */
     if (boundToggle && exportSnapshotIdentity(ctx.config) !== boundToggle.identity) {
       const current = buildIntegrationPreviewInput(requestedClient, ctx, integrationStore(ctx), droidDefaults, modelNames);
       return current === null ? previewUnavailableResponse(ctx) : jsonResponse({

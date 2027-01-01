@@ -34,7 +34,7 @@ import {
   resolveCodexAccountForThreadDetailed,
   tryAcquireCodexQuotaProbeLease,
 } from "../../src/codex/routing";
-import { clearPoolRotationState } from "../../src/codex/pool-rotation";
+import { clearPoolRotationState } from "../../src/oauth/pool-kernel";
 import { captureConfigGeneration } from "../../src/lib/state-store-sweeper";
 import { readCodexAccountRecord, removeCodexAccountCredential, saveCodexAccountCredential } from "../../src/codex/account-store";
 import {
@@ -144,7 +144,7 @@ function saveTestCredential(id: string): void {
   saveCodexAccountCredential(id, {
     accessToken: `access-${id}`,
     refreshToken: `refresh-${id}`,
-    expiresAt: Date.now() + 5 * 60_000,
+    expiresAt: Date.now() + 60 * 60_000,
     chatgptAccountId: `acct-${id}`,
   });
 }
@@ -189,64 +189,39 @@ describe("codex routing", () => {
   });
 
   test("a short-only snapshot is unknown usage, not zero usage", () => {
-    // The burst window refines a known long-window position; it cannot stand in for one.
-    // Scoring a bare `shortPercent: 0` as 0 would make an account whose weekly/monthly usage
-    // was never observed look like the emptiest in the pool, and pickLowestUsageAmong would
-    // send every request to it.
     expect(computeCodexUsageScore({ shortPercent: 0 })).toBe(CODEX_UNKNOWN_USAGE_SCORE);
     expect(computeCodexUsageScore({ shortPercent: 87 })).toBe(CODEX_UNKNOWN_USAGE_SCORE);
-    // Once a governing window is known, the burst still wins when it is hotter.
     expect(computeCodexUsageScore({ weeklyPercent: 1, shortPercent: 100 })).toBe(100);
     expect(computeCodexUsageScore({ weeklyPercent: 40, shortPercent: 0 })).toBe(40);
   });
 
   test("a full burst window scores terminal while it is still in force (#3029)", () => {
-    // A FULL short window is not an optimistic guess about an unobserved long window - it
-    // is a direct observation that the account cannot serve a request right now. Leaving it
-    // unknown keeps the account selectable and suppresses auto-switch, which is exactly the
-    // pool wedge #3029 reports.
     const now = 1_700_000_000_000;
     expect(computeCodexUsageScore({ shortPercent: 100, shortResetAt: now + 60_000 }, undefined, now)).toBe(100);
 
-    // Freshness is the other half. getAccountQuota performs no expiry check, partial
-    // updates carry the old short tuple forward, and disk hydration accepts a persisted
-    // reading for hours - so a reset window must go back to unknown, or #3029 is simply
-    // inverted into a recovered account that stays excluded.
     expect(computeCodexUsageScore({ shortPercent: 100, shortResetAt: now - 60_000 }, undefined, now))
       .toBe(CODEX_UNKNOWN_USAGE_SCORE);
     // No resetAt at all cannot be aged, so it stays unknown: a wrongly-selected account
     // fails one request, a wrongly-excluded one is invisible until someone reads the pool.
     expect(computeCodexUsageScore({ shortPercent: 100 }, undefined, now)).toBe(CODEX_UNKNOWN_USAGE_SCORE);
-    // Still narrow: a non-terminal short-only reading is unchanged.
     expect(computeCodexUsageScore({ shortPercent: 99, shortResetAt: now + 60_000 }, undefined, now))
       .toBe(CODEX_UNKNOWN_USAGE_SCORE);
   });
 
   test("a fresh full burst window with no reset timestamp still excludes the account (#3425)", () => {
-    // #3425: an exhausted account served 118 consecutive 502s over 23 minutes while a healthy
-    // account sat at 3%. The upstream reading said 100% but carried no shortResetAt, and 502 is
-    // classified transient, so nothing ever corrected the selection. A reading that cannot be
-    // aged by its RESET can still be aged by its OBSERVATION time, and a 100% window observed
-    // seconds ago is a measured refusal rather than an optimistic guess.
     const now = 1_700_000_000_000;
     expect(computeCodexUsageScore({ shortPercent: 100, shortObservedAt: now }, undefined, now)).toBe(100);
     expect(computeCodexUsageScore({ shortPercent: 100, shortObservedAt: now - 60_000 }, undefined, now)).toBe(100);
-    // Still narrow in the other axis: a non-terminal fresh reading is unaffected.
     expect(computeCodexUsageScore({ shortPercent: 99, shortObservedAt: now }, undefined, now))
       .toBe(CODEX_UNKNOWN_USAGE_SCORE);
   });
 
   test("a stale full burst window with no reset timestamp stays unknown (#3029)", () => {
-    // The opposite-direction guard, and the reason the fix is freshness rather than an
-    // inversion of #3029. Disk hydration accepts a persisted reading for six hours, so an
-    // observation old enough to have outlived a five-hour window must fall back to unknown -
-    // otherwise a recovered account is excluded until someone reads the pool by hand.
     const now = 1_700_000_000_000;
     expect(computeCodexUsageScore({ shortPercent: 100, shortObservedAt: now - 6 * 60_000 }, undefined, now))
       .toBe(CODEX_UNKNOWN_USAGE_SCORE);
     expect(computeCodexUsageScore({ shortPercent: 100, shortObservedAt: now - 5 * 60 * 60_000 }, undefined, now))
       .toBe(CODEX_UNKNOWN_USAGE_SCORE);
-    // A future-dated observation is not evidence of freshness either.
     expect(computeCodexUsageScore({ shortPercent: 100, shortObservedAt: now + 1 }, undefined, now))
       .toBe(CODEX_UNKNOWN_USAGE_SCORE);
     expect(computeCodexUsageScore({ shortPercent: 100, shortObservedAt: Number.NaN }, undefined, now))
@@ -280,11 +255,6 @@ describe("codex routing", () => {
   });
 
   test("a terminal burst window is read in either unit (#3029)", () => {
-    // normalizeResetAt does not scale, and the GUI disambiguates by magnitude at read time,
-    // so both seconds and milliseconds reach storage. A comparison written against one
-    // assumption is off by 1000x against the other - and in the seconds-read-as-ms
-    // direction every terminal reading looks like it reset in 1970, which is a fix that
-    // passes its own test and does nothing.
     const now = 1_700_000_000_000;
     expect(computeCodexUsageScore({ shortPercent: 100, shortResetAt: now + 60_000 }, undefined, now)).toBe(100);
     expect(computeCodexUsageScore({ shortPercent: 100, shortResetAt: (now + 60_000) / 1000 }, undefined, now)).toBe(100);
@@ -317,10 +287,6 @@ describe("codex routing", () => {
     setAccountQuotaFromParsed("a", { shortPercent: 100, shortResetAt: now + 3_600_000 });
     expect(resolveCodexAccountForThread("thread-terminal-bound", bound, now)).toBe("b");
 
-    // And once the window resets, A stays selected. B carries KNOWN headroom here on
-    // purpose: with both accounts unknown, A would be kept by default and the assertion
-    // would hold even against a freshness-blind scorer. Against one, expired-A scores 100
-    // and the request moves to B.
     clearAccountQuota("a");
     clearAccountQuota("b");
     setAccountQuotaFromParsed("a", { shortPercent: 100, shortResetAt: now - 60_000 });
@@ -355,9 +321,6 @@ describe("codex routing", () => {
   });
 
   test("a bare 502 is still classified transient (#3425)", () => {
-    // The exclusion above comes from the snapshot, not from demoting 502 out of the transient
-    // set. A gateway blip genuinely is transient in the general case, and reclassifying every
-    // one would strand accounts on ordinary upstream noise.
     expect(classifyCodexUpstreamOutcome(502)).toBe("transient");
   });
 
@@ -674,13 +637,6 @@ describe("codex routing", () => {
   });
 
   test("a stale writer generation drops the failure entirely, so the streak never trips (#3425)", () => {
-    // #3425: 118 consecutive 502s to one account with sendCount 1 and no recoveryKinds, and
-    // rotation only after a MANUAL pause. The quota selector is not the cause -- a known 100%
-    // account already switches (see the exhaustion tests above). This is the path that can
-    // swallow the evidence instead: recordCodexUpstreamOutcome returns before any health write
-    // when the writer's captured generation predates the last reconcile and the account is not
-    // in the live set. consecutiveFailures never increments, so upstreamFailoverThreshold is
-    // unreachable no matter how many failures arrive.
     const config = makeConfig();
     updateAccountQuota("a", 10);
     updateAccountQuota("b", 20);
@@ -691,8 +647,6 @@ describe("codex routing", () => {
       recordCodexUpstreamOutcome(config, "a", 502, { writerGeneration: -1 });
     }
 
-    // Characterization, not an endorsement: nothing was recorded, so the account keeps
-    // serving. A fix for #3425 should turn these two assertions around.
     expect(getCodexUpstreamHealth("a")).toBeNull();
     expect(resolveCodexAccountForThread("stale-writer-next", config)).toBe("a");
 
@@ -741,7 +695,6 @@ describe("codex routing", () => {
 
     // The credential is valid: no reauth prompt.
     expect(isAccountNeedsReauth("a")).toBe(false);
-    // The failure is still recorded so routing can prefer a healthier account.
     expect(getCodexUpstreamHealth("a")).toMatchObject({ consecutiveFailures: 1, lastFailureStatus: 403 });
     // Credential quarantine sweeps thread affinity because reauth is account-wide;
     // a workspace denial is not account-wide, so the existing binding survives.
@@ -1113,7 +1066,6 @@ describe("codex routing", () => {
     updateAccountQuota("a", 10);
     updateAccountQuota("b", 20);
 
-    // A known shared-model request binds A for this thread.
     expect(resolveCodexAccountForThread("scoped-thread", config, now, "shared")).toBe("a");
 
     recordCodexUpstreamOutcome(config, "a", 429, {
@@ -1162,7 +1114,6 @@ describe("codex routing", () => {
     expect(getCodexUpstreamHealth("a")).toMatchObject({ consecutiveFailures: 0, cooldownUntil: now + 120_000 });
   });
 
-  // --- #433: quota cooldown must not pin a recovered account -------------------
 
   test("far-future resetAt is capped well below the 24h ceiling", () => {
     const config = makeConfig();
@@ -1172,7 +1123,6 @@ describe("codex routing", () => {
     recordCodexUpstreamOutcome(config, "a", 429, { resetAt: fourDaysOut, now });
 
     const cooldownUntil = getCodexAccountCooldownUntil("a", now)!;
-    // Before the fix this clamped to the 24h Retry-After ceiling.
     expect(cooldownUntil - now).toBeLessThanOrEqual(15 * 60_000);
     expect(getCodexUpstreamHealth("a")).toMatchObject({ cooldownSource: "reset-derived" });
   });
@@ -1192,7 +1142,6 @@ describe("codex routing", () => {
     const now = 1_800_000_000_000;
     recordCodexUpstreamOutcome(config, "a", 429, { retryAfter: "7200", now });
 
-    // An explicit Retry-After is a literal retry directive, not a window hint.
     expect(tryAcquireCodexQuotaProbeLease("a", now + CODEX_QUOTA_PROBE_INTERVAL_MS + 1)).toBeNull();
     expect(tryAcquireCodexQuotaProbeLease("a", now + 60 * 60_000)).toBeNull();
   });
@@ -1230,7 +1179,6 @@ describe("codex routing", () => {
     const resetAt = Math.floor((now + 4 * 24 * 60 * 60_000) / 1000);
     recordCodexUpstreamOutcome(config, "a", 429, { resetAt, now });
 
-    // A request that started before the 429 landed must not be mistaken for a probe.
     recordCodexUpstreamOutcome(config, "a", 200, { now: now + 1_000 });
 
     expect(isCodexAccountInCooldown("a", now + 1_000)).toBe(true);
@@ -1275,7 +1223,6 @@ describe("codex routing", () => {
 
     // A different in-flight request receives an explicit Retry-After.
     recordCodexUpstreamOutcome(config, "a", 429, { retryAfter: "7200", now: probeAt + 50 });
-    // Now the original probe finally succeeds. It must NOT erase the new directive.
     recordCodexUpstreamOutcome(config, "a", 200, { now: probeAt + 100, probeLeaseId });
 
     const health = getCodexUpstreamHealth("a");
@@ -1287,7 +1234,6 @@ describe("codex routing", () => {
     expect(tryAcquireCodexQuotaProbeLease("a", probeAt + 100 + CODEX_QUOTA_PROBE_INTERVAL_MS)).toBeNull();
   });
 
-  // --- manual cooldown escape (260726 lockout hardening) ----------------------
 
   test("clearCodexAccountCooldown lifts a live cooldown but keeps failure history", () => {
     const config = makeConfig();
@@ -1301,8 +1247,6 @@ describe("codex routing", () => {
     const health = getCodexUpstreamHealth("a");
     expect(health?.cooldownUntil).toBeUndefined();
     expect(health?.cooldownSource).toBeUndefined();
-    // Clearing says "the quota window moved", not "this account is healthy":
-    // failover must keep what it learned from the 429.
     expect(health?.lastFailureStatus).toBe(429);
   });
 
@@ -1334,7 +1278,6 @@ describe("codex routing", () => {
     expect(clearCodexAccountCooldown("a", now)).toBe(false);
 
     recordCodexUpstreamOutcome(config, "a", 429, { retryAfter: "60", now });
-    // Already expired on its own.
     expect(clearCodexAccountCooldown("a", now + 120_000)).toBe(false);
   });
 
@@ -1381,7 +1324,6 @@ describe("codex routing", () => {
     recordCodexUpstreamOutcome(config, "a", 200, { now: freshAt + 100, probeLeaseId: staleLease });
 
     expect(isCodexAccountInCooldown("a", freshAt + 100)).toBe(true);
-    // The live probe is untouched by an unrelated outcome.
     expect(getCodexUpstreamHealth("a")?.probeLeaseId).toBe(freshLease);
   });
 
@@ -1443,8 +1385,6 @@ describe("codex routing", () => {
 
   test("stale transient failure streaks expire before failover thresholding", () => {
     const config = makeConfig();
-    // Known low quota keeps "a" the deterministic active (this case tests failover
-    // streak expiry, not the all-unknown quota rotation added in Phase 10).
     updateAccountQuota("a", 10);
     updateAccountQuota("b", 10);
     const now = 1_800_000_000_000;
@@ -1747,7 +1687,7 @@ describe("codex routing", () => {
     saveCodexAccountCredential("a", {
       accessToken: "replacement-a",
       refreshToken: "replacement-refresh-a",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "acct-a",
     });
     config.activeCodexAccountId = "b";
@@ -1794,17 +1734,17 @@ describe("codex routing", () => {
   });
 
   test("failover threshold API validates and mutates runtime config", async () => {
+    const { handleManagementAPI } = await import("../../src/server/management-api");
     const config = makeConfig();
-    const badReq = new Request("http://localhost/api/codex-auth/failover", {
-      method: "PUT",
-      body: JSON.stringify({ threshold: 21 }),
-    });
-    expect((await handleCodexAuthAPI(badReq, new URL(badReq.url), config))!.status).toBe(400);
-    const req = new Request("http://localhost/api/codex-auth/failover", {
-      method: "PUT",
-      body: JSON.stringify({ threshold: 4 }),
-    });
-    expect((await handleCodexAuthAPI(req, new URL(req.url), config))!.status).toBe(200);
+    const put = (upstreamFailoverThreshold: number) => {
+      const url = new URL("http://localhost/api/pool/settings");
+      return handleManagementAPI(new Request(url, {
+        method: "PUT", headers: { host: "localhost", "content-type": "application/json" },
+        body: JSON.stringify({ provider: "openai", upstreamFailoverThreshold }),
+      }), url, config, {}, "gui-session");
+    };
+    expect((await put(21))!.status).toBe(400);
+    expect((await put(4))!.status).toBe(200);
     expect(config.upstreamFailoverThreshold).toBe(4);
   });
 
@@ -1967,10 +1907,6 @@ describe("codex routing", () => {
 
 
   test("a sub-day primary window does not masquerade as the weekly quota (#1791)", () => {
-    // K12 and similar plans send a 5-hour primary plus a 7-day secondary. Folding the primary
-    // into weeklyPercent reported the 5-hour bar as weekly and discarded the real weekly
-    // reading, so the dashboard showed a window resetting every few hours and routing never
-    // saw the limit that actually gates the account.
     expect(parseUsageQuota({
       rate_limit: {
         primary_window: { used_percent: 90, reset_at: 1, limit_window_seconds: 5 * 60 * 60 },
@@ -2013,9 +1949,6 @@ describe("codex routing", () => {
   });
 
   test("an exhausted burst window takes the account out of rotation (#1791)", () => {
-    // Upstream enforces the 5-hour window independently, so an account at 100% there is
-    // genuinely blocked even while its weekly quota is untouched. Reporting it as usable
-    // would route traffic straight into a 429.
     const quota = parseUsageQuota({
       plan_type: "k12",
       rate_limit: {
@@ -2026,8 +1959,6 @@ describe("codex routing", () => {
     expect(isCodexQuotaExhausted(quota, "k12")).toBe(true);
   });
   test("a primary window with no declared duration is still treated as weekly (#1791)", () => {
-    // Older payloads omit limit_window_seconds entirely. Guessing there would reclassify
-    // every legacy account, so an undeclared duration keeps the historical behavior.
     expect(parseUsageQuota({
       rate_limit: {
         primary_window: { used_percent: 40, reset_at: 1 },
@@ -2057,8 +1988,6 @@ describe("codex routing", () => {
       rate_limit: {
         primary_window: { used_percent: 39, reset_at: 3, limit_window_seconds: 2_628_000 },
       },
-    // The provenance flag rides with the value: this monthly reading IS the primary window,
-    // which is what lets recovery tell it apart from a tertiary-only monthly figure (#967).
     })).toEqual({ monthlyPercent: 39, monthlyResetAt: 3, monthlyIsPrimaryWindow: true });
   });
 
@@ -2121,7 +2050,6 @@ describe("codex routing", () => {
 
   test("all-unknown pool preserves the active account until quota is known", () => {
     const config = makeConfig();
-    // No updateAccountQuota calls: both a and b score the unknown sentinel.
     expect(resolveCodexAccountForThread("all-unknown-rotate", config)).toBe("a");
     expect(config.activeCodexAccountId).toBe("a");
   });
@@ -2155,7 +2083,6 @@ describe("codex routing", () => {
   test("known-but-saturated active does not bounce to an unknown candidate", () => {
     const config = makeConfig();
     updateAccountQuota("a", 95); // real 95, not the unknown sentinel
-    // b unknown.
     expect(resolveCodexAccountForThread("saturated-known", config)).toBe("a");
     expect(config.activeCodexAccountId).toBe("a");
   });
@@ -2183,9 +2110,7 @@ describe("codex routing", () => {
     expect(config.activeCodexAccountId).toBe("a");
   });
 
-  // Phase 40 (260630_wsl-account-autoswitch): bound-thread quota re-eval.
   test("bound thread over threshold switches after the re-eval interval", () => {
-    // Capacity-first is now opt-in, so this pins it explicitly (#4546).
     const config = makeConfig({ pool: { cacheAffinity: false } });
     const now = 1_800_000_000_000;
     updateAccountQuota("a", 10);
@@ -2261,7 +2186,6 @@ describe("codex routing", () => {
     updateAccountQuota("a", 10);
     updateAccountQuota("b", 10);
     expect(resolveCodexAccountForThread("t1", config, now)).toBe("a");
-    // Both unknown now (over threshold sentinel, but strict < yields no better).
     clearAccountQuota();
     const later = now + CODEX_THREAD_AFFINITY_REEVAL_INTERVAL_MS + 1;
     expect(resolveCodexAccountForThread("t1", config, later)).toBe("a");
@@ -2298,7 +2222,6 @@ describe("codex routing", () => {
     expect(getCodexAccountSoftAvoidUntil("a", now + 3)).toBe(now + 2 + CODEX_TRANSIENT_SOFT_AVOID_MS);
     // New threads skip the soft-avoided account.
     expect(resolveCodexAccountForThread("soft-next", config, now + 3)).toBe("b");
-    // After the window expires, the account is selectable again.
     expect(isCodexAccountSoftAvoided("a", now + 2 + CODEX_TRANSIENT_SOFT_AVOID_MS + 1)).toBe(false);
   });
 
@@ -2352,7 +2275,6 @@ describe("codex routing", () => {
     updateAccountQuota("a", 10);
     updateAccountQuota("b", 20);
 
-    // Bind thread T to account A.
     expect(resolveCodexAccountForThread("race-thread", config, now)).toBe("a");
 
     // The configured third failure rebinds to B.
@@ -2373,7 +2295,6 @@ describe("codex routing", () => {
     updateAccountQuota("a", 10);
     updateAccountQuota("b", 20);
 
-    // Bind to A; only the configured third transient clears the pin.
     expect(resolveCodexAccountForThread("unbind-thread", config, now)).toBe("a");
     recordCodexUpstreamOutcome(config, "a", "connect_error", { now: now + 1, threadId: "unbind-thread" });
     recordCodexUpstreamOutcome(config, "a", "connect_error", { now: now + 2, threadId: "unbind-thread" });
@@ -2388,11 +2309,9 @@ describe("codex routing", () => {
     updateAccountQuota("a", 10);
     updateAccountQuota("b", 20);
 
-    // Bind two threads to A.
     expect(resolveCodexAccountForThread("t1", config, now)).toBe("a");
     expect(resolveCodexAccountForThread("t2", config, now + 1)).toBe("a");
 
-    // Three failures trip the failover streak, clearing ALL pins to A.
     recordCodexUpstreamOutcome(config, "a", 503, { now: now + 2 });
     recordCodexUpstreamOutcome(config, "a", 503, { now: now + 3 });
     recordCodexUpstreamOutcome(config, "a", 503, { now: now + 4 });
@@ -2429,7 +2348,6 @@ describe("codex account selection order", () => {
     }
   });
 
-  /** `a` is ordered above `b`; the persisted operator selection is the lower tier. */
   function orderedConfig(overrides: Partial<OcxConfig> = {}): OcxConfig {
     return makeConfig({
       activeCodexAccountId: "b",
@@ -2815,9 +2733,6 @@ describe("codex account selection order", () => {
       ).status).toBe("selected");
     }
 
-    // Detours are the preferred LRU victims, so model churn cannot displace the
-    // task's ordinary account. The oldest detour was evicted; recreating it takes
-    // the next RR account and then becomes sticky again.
     expect(resolveCodexAccountForThread(
       threadId,
       config,
@@ -3334,8 +3249,6 @@ describe("codex account selection order", () => {
     expect(config.activeCodexAccountPinned).toBeUndefined();
   });
 
-  // Preview cannot clear a spent pin, so it has to reach the same account by testing
-  // pin liveness — the case the resolve-side release was built to converge with.
   test("preview and resolve agree while a drained pin is still stored", () => {
     const config = orderedConfig({ activeCodexAccountPinned: "b" } as Partial<OcxConfig>);
     updateAccountQuota("a", 10);

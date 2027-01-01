@@ -12,6 +12,6 @@
     "prepare-widget": "bash scripts/build-widget.sh"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "2.11.1"
+    "@tauri-apps/cli": "2.12.6"
   }
 }

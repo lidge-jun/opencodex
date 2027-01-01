@@ -35,7 +35,7 @@ When discovery is superseded or uses a detached policy projection, the Desktop c
 returns HTTP 503 with `desktop_snapshot_busy` and `Retry-After: 1`. Connected apply leaves the
 current profile byte-identical.
 Anthropic discovery with Desktop IDs still returns the visible rows whose IDs resolve to the same
-routes through the installed registry. `tests/server/server-new-model-policy-arrival.test.ts`
+routes through the installed registry. tests/server/server-new-model-policy-arrival.test.ts
 covers cold and warm retries, alias registry isolation, and entitlement withdrawal.
 
 When a hidden row was a family default, the first remaining member of that family takes the role.
@@ -51,7 +51,7 @@ stored selection, `null` clears it, and an object replaces it. The selection is 
 same field-scoped config mutation as the profile. A supplied replacement or clear compares the
 selection again inside that mutation; a concurrent visibility edit during discovery returns 409.
 An omitted selection preserves the latest persisted value. `GET /api/claude-desktop` (`buildClaudeDesktopState` in
-`src/server/management/shared.ts`) returns the selection,
+`src/server/management/claude-desktop-state.ts`) returns the selection,
 a per-model `visible` flag, and `listed`, the rows the next apply writes. `GET
 /api/claude-desktop/status` returns `appliedModels`, the selected profile's on-disk names and labels,
 read through the verified library reader. This nullable list does not prove which models the
@@ -64,5 +64,30 @@ while a newer draft has unsaved edits.
 A malformed hand-edited selection fails config validation at
 `claudeCode.desktopModelVisibility`. Salvage drops that one field, so the rest of the config loads.
 
-Tests: `tests/claude-integration/claude-desktop-model-visibility.test.ts`,
-`gui/tests/claude-desktop-visibility.test.ts`, and `gui/tests/claude-desktop-visibility-card.test.tsx`.
+## Codex and Claude Code CLI visibility (#9848)
+
+`src/config/client-model-visibility.ts` shares the `{ mode: "include" | "exclude", routes: string[] }`
+contract across three client-scoped listing selectors, all evaluated strictly after global
+`providers.<name>.disabled`, `disabledModels`, and `providers.<name>.selectedModels`:
+
+- **`codexModelVisibility`** (top-level): narrows routed models projected into the Codex catalog
+  and most-used picker snapshot via `filterCodexCatalogVisibleModels` (`src/codex/convergence.ts`,
+  `src/codex/catalog/retained-sync.ts`). Global `filterCatalogVisibleModels`, native Codex OpenAI
+  rows, and Claude Code/Desktop discovery stay unchanged. Malformed candidate writes are rejected
+  by `codexModelVisibilityConfigError` (`src/config/diagnostics.ts`); malformed disk values degrade
+  to unset with a warning (`src/config/load-degrade.ts`).
+- **`claudeCode.cliModelVisibility`**: narrows Claude Code CLI model discovery
+  (`GET /v1/models?ids=cli` or `claude-code/*` User-Agent in
+  `src/server/index/anthropic-model-listing.ts`) and `GET /api/claude-code` (`forceAvailable`,
+  `available`, `aliases` in `src/server/management/agent-settings-routes.ts`, editable through
+  `PUT /api/claude-code` via `src/server/management/claude-code-settings-patch.ts`). Native OpenAI
+  entries match as `native/<slug>` and routed/combo entries match raw or Codex-encoded
+  `provider/model` slugs. `buildDesktop3pRegistry` still installs every globally visible route so
+  active sessions and `modelMap` targets continue routing, and Desktop 3P (`wantsDesktopConfig` /
+  `?ids=desktop`) stays governed exclusively by `claudeCode.desktopModelVisibility`. A malformed
+  hand-edited `claudeCode.cliModelVisibility` fails candidate validation and is salvaged alone on
+  load (`src/config/salvage.ts`).
+
+Tests: tests/claude-integration/claude-desktop-model-visibility.test.ts,
+tests/claude-integration/client-model-visibility.test.ts,
+gui/tests/claude-desktop-visibility.test.ts, and gui/tests/claude-desktop-visibility-card.test.tsx.

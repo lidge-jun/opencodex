@@ -7,11 +7,13 @@ Ces commandes contrôlent la politique et le routage de l'agent, inspectent le p
 
 ## Politique des agents
 
-### `ocx agent <status|injection|effort|subagents|fallback|sidecar> ...`
+### `ocx agent <status|injection|subagents|fallback|roles|sidecar|request-user-input|memory-models|compaction-routing> ...`
 
-Gérez la liste multi-agents sans tête, les plafonds d’effort, l’injection rapide, les paramètres de secours et ceux des services auxiliaires.
+Gérez la liste multi-agents sans tête, l’injection rapide, les paramètres de secours et ceux des services auxiliaires.
 Utilisez `status` pour la stratégie actuelle. Voir [Surfaces de sous-agent](/fr/guides/sub-agent-surface/) pour savoir comment
 les modes de surface, la délégation, l'effort et le comportement de repli s'emboîtent.
+
+Utilisez `ocx effort` pour consulter ou modifier les plafonds d’effort.
 
 ```bash
 ocx agent subagents set ark/model-a,openai/gpt-5.5
@@ -27,19 +29,21 @@ qu'elle a déclenchée (`codexWebSearch` avec `--json`, une ligne `Codex config:
 sinon) et renvoie vers `ocx sync` quand elle n'a pas pu avoir lieu. L'option fonctionne aussi
 pour `vision`.
 
-### `ocx v2 <status|on|off|mode <v1|default|v2|v2-plaintext>|threads <n>|mode-hint <text|--clear>>`
+### `ocx v2 <status|on|off|mode <v1|default|v2|v2-plaintext>|model-mode <model> <v1|v2|v2-plaintext|default>|keep-native-v1 <on|off>|threads <n>|mode-hint <text|--clear>>`
 
 Gérez l'indicateur de fonctionnalité Codex `multi_agent_v2` et le mode surface multi-agents.
 
 | Sous-commande | Actions |
 | --- | --- |
 | `status` (par défaut) | Signalez l’indicateur v2 actuel, le mode multi-agent et la concurrence des threads. |
-| `on` | Activez la fonctionnalité `multi_agent_v2` et resynchronisez le catalogue. |
+| `on` | Active `multi_agent_v2` et resynchronise le catalogue. Refusé en mode v2 hybride, en mode `v2-plaintext` ou si un modèle a une entrée `v1`. |
 | `off` | Désactivez la fonctionnalité `multi_agent_v2` et resynchronisez le catalogue. |
-| `mode v1` | Forcez tous les modèles à v1, désactivez la v2 native et préservez la limite de threads actifs. |
+| `mode v1` | Choisit v1 par défaut, désactive le forçage global de V2 et conserve la limite de fils. |
 | `mode default` | Respecter les axes de surface du modèle en amont. |
-| `mode v2` | Forcez tous les modèles à v2, activez la v2 native et préservez la limite de threads actifs. |
+| `mode v2` | Sélectionne v2 par défaut et conserve la limite de fils. Active le forçage global de V2 uniquement si `keep-native-v1` est désactivé et si aucun modèle n’a d’entrée `v1`. Sinon, le désactive et utilise les réglages du catalogue. |
 | `mode v2-plaintext --acknowledge-plaintext-agent-messages` | Sélectionnez V2 pour les nouvelles sessions et activez les tâches en clair admissibles sans priorité V2 globale. |
+| `model-mode <model> v1\|v2\|v2-plaintext\|default` | Définit le mode pour cet identifiant du catalogue. `default` supprime son entrée. Pour choisir `v1` en mode de base, désactivez d’abord le forçage global avec `ocx v2 off`. Pour activer `v2-plaintext`, ajoutez `--acknowledge-plaintext-agent-messages`. |
+| `keep-native-v1 on\|off` | Définit v1 par défaut pour les modèles natifs de ChatGPT et v2 pour les modèles routés en mode v2. Les entrées individuelles restent prioritaires. |
 | `threads <n>` | Définissez la limite de thread v1/v2 active sur un nombre entier d'au moins 1. |
 | `mode-hint <text>` | Définissez l’indice de délégation proactive (mode Ultra) pour chaque modèle et effort. |
 | `mode-hint --clear` | Supprimez l'indice pour que la politique dérivée de l'effort (ultra = proactive) reprenne. |
@@ -71,7 +75,7 @@ gate : il nécessite soit la fonctionnalité native activée avec `ocx v2 mode 
 
 ## Routage combiné
 
-### `ocx combo <list|show|set|remove> ...` · `ocx route combo ...`
+### `ocx combo <list|show|set|remove|test|discover|stats> ...` · `ocx route combo ...`
 
 Gérez les modèles virtuels de basculement combiné et de round robin. `ocx route combo` est l'alias hiérarchique ;
 combo est actuellement la ressource de routage prise en charge. Utilisation des cibles
@@ -219,7 +223,7 @@ Gérez et appliquez la clôture du modèle Grok Build.
 
 ## Exportation de la configuration client
 
-### `ocx export --client <opencode|pi|omp|hermes|openclaw|kimi|gajae|dsh|mcode|zcode|prime|aside|raycast|omo|cline|kilo|commandcode|droid>`
+### `ocx export --client <opencode|pi|omp|hermes|openclaw|kimi|gajae|dsh|dsh-tui|mcode|zcode|prime|aside|raycast|omo|cline|kilo|commandcode|droid|gemini-cli>`
 
 Imprimez une configuration client connectée au proxy en cours d'exécution. La commande sérialise le
 bloc fournisseur `opencodex` — URL de base, liste de modèles et référence d’identifiant du client
@@ -230,7 +234,7 @@ les modèles Codex peuvent actuellement voir.
 
 | Option | Actions |
 | --- | --- |
-| `--client <opencode\|pi\|omp\|hermes\|openclaw\|kimi\|gajae\|dsh\|mcode\|zcode\|prime\|aside\|raycast\|omo\|cline\|kilo\|commandcode\|droid>` | Requis. Sélectionne le dialecte de configuration client. |
+| `--client <opencode\|pi\|omp\|hermes\|openclaw\|kimi\|gajae\|dsh\|dsh-tui\|mcode\|zcode\|prime\|aside\|raycast\|omo\|cline\|kilo\|commandcode\|droid\|gemini-cli>` | Requis. Sélectionne le dialecte de configuration client. |
 | `--json` | Imprimez le document généré en tant que JSON sur la sortie standard pour les scripts. Il s'agit de JSON même lorsque le format natif du client sélectionné est YAML, TOML ou JSON5. |
 | `--out <path>` | Écrivez le format de configuration natif du client dans `<path>`. Refuse de remplacer un fichier existant. |
 | `--force` | Autoriser `--out` à remplacer un fichier existant. |
@@ -257,6 +261,7 @@ propres valeurs par défaut à ces lignes.
 | `kimi` | `~/.kimi-code/config.toml` | `kimi-config.toml` | aucun — espace réservé de bouclage |
 | `gajae` | `~/.gjc/agent/models.yml` | `gajae-models.yaml` | valeur de substitution non secrète pour la boucle locale |
 | `dsh` | `$DSH_HOME/settings.yaml` (`~/.dsh/settings.yaml` par défaut) | `settings.yaml` | none — espace réservé pour le porteur de bouclage non secret |
+| `dsh-tui` | `$DSH_HOME/settings.yaml` (`~/.dsh/settings.yaml` par défaut) | `settings.yaml` | none — espace réservé pour le porteur de bouclage non secret |
 | `mcode` | `~/.minimax/config.yaml` (`MINIMAX_DATA_DIR`, puis l'ancien `MAVIS_DATA_DIR`, l'emportent une fois définis ; une valeur relative est refusée) | `mcode-config.yaml` | aucun — espace réservé de bouclage |
 | `zcode` | `~/.zcode/v2/config.json` (`ZCODE_DATA_DIR` l'emporte une fois défini ; une valeur relative est refusée) | `config.json` | aucun — espace réservé de bouclage |
 | `prime` | `~/.prime/agent/models.json` (`PRIME_AGENT_CODING_AGENT_DIR` l'emporte une fois défini ; une valeur relative est refusée) | `prime-models.json` | aucun — espace réservé de bouclage |
@@ -266,6 +271,9 @@ propres valeurs par défaut à ces lignes.
 | `kilo` | premier fichier existant parmi `kilo.jsonc`, `kilo.json`, `opencode.jsonc`, `opencode.json` ou `config.json` sous `~/.config/kilo` (`XDG_CONFIG_HOME` déplace ce répertoire) ; utilise `kilo.jsonc` si aucun n'existe | `kilo.jsonc` | `OPENCODEX_KILO_API_KEY` |
 | `commandcode` | `~/.commandcode/providers.json` (sous Windows avec le répertoire personnel par défaut : utiliser `HOME ?? USERPROFILE` uniquement si la valeur n’est ni vide ni composée uniquement d’espaces et désigne un chemin absolu Windows, sinon `homedir()` ; un répertoire personnel fourni séparément est conservé ; ajouter `.commandcode\providers.json`) | `providers.json` | boucle locale uniquement ; `apiKey: false` ; aucune variable d’environnement |
 | `droid` | `~/.factory/settings.json` (`%USERPROFILE%\.factory\settings.json` on Windows) | `factory-settings.json` | boucle locale uniquement ; aucune variable d’environnement |
+| `gemini-cli` | deux lignes pour `~/.gemini/.env` (`GEMINI_CLI_HOME` change l’emplacement) ; nécessite aussi `security.auth.selectedType: gemini-api-key` dans `settings.json` | `gemini-cli.env` | aucune — valeur fictive de boucle locale |
+
+L'export Gemini CLI ne contient pas de liste de modèles et indique 0 modèle. Choisissez le modèle au lancement avec `gemini -m <provider>/<model>`. Si `~/.gemini/.env` contient déjà une `GEMINI_API_KEY`, gardez-la et ajoutez seulement l'autre ligne. Si ce fichier n'existe pas et que `~/.env` contient des variables, copiez dans le nouveau fichier celles dont Gemini CLI a besoin, car il ne lit que le premier trouvé. Voir la [section Gemini CLI en anglais](/guides/integrations/#gemini-cli).
 
 Ces chemins sont les valeurs par défaut. Un `dataBaseDir` absolu dans `~/.zcode/v2/setting.json`, toujours dans le dossier personnel par défaut, déplace le stockage vers `<dataBaseDir>/.zcode/v2/provider_config.json`. `ZCODE_DATA_DIR` désigne directement la racine `.zcode` et prime sur ce réglage ; `ZCODE_PERSONAL_PROVIDER_CONFIG_FILE` prime pour le fichier des fournisseurs. Un réglage illisible, mal formé ou relatif bloque les nouvelles applications et actualisations. Les droits de propriété et les données de restauration existants sont conservés. Voir les [règles de chemin et de restauration en anglais](https://opencodex.me/guides/integrations/#zcode-314-and-later).
 
@@ -279,9 +287,7 @@ documenté sur [manual.raycast.com/ai/custom-providers](https://manual.raycast.c
 Aucune entrée `api_keys` n'est écrite ; cette exportation est donc limitée au bouclage et une liaison hors
 bouclage est refusée.
 
-L'exportation DSH gérée nécessite DSH 0.1.0-rc.6 ou plus récent et ne possède que
-`llm-pi-ai.providers.opencodex`. DSH recharge à chaud ce fournisseur ; le modèle par défaut de l'utilisateur et
-`deepseek-official` restent intacts. Cette exportation s'effectue uniquement en boucle et ne comporte aucune véritable information d'identification.
+Les exports `dsh` et `dsh-tui` produisent la configuration historique de `settings.yaml` pour `llm-pi-ai.providers.opencodex`. Ils nécessitent DSH 0.1.0-rc.6 ou ultérieur, se limitent au bouclage et ne contiennent aucun identifiant réel. Depuis la version 0.1.7, DSH importe `settings.yaml` dans le premier profil lancé, puis renomme le fichier. Pour un profil existant, utilisez l’intégration gérée qui met à jour `profiles/desktop/cordis.patch.yml` (`dsh`) ou `profiles/dsh-tui/cordis.patch.yml` (`dsh-tui`). Le modèle par défaut et `deepseek-official` restent inchangés.
 
 opencode interpole `{env:OPENCODEX_OPENCODE_API_KEY}`. Les exports Pi et OMP générés font
 ne nécessitent pas de variable d’environnement : chacune porte l’espace réservé littéral `opencodex-loopback`.

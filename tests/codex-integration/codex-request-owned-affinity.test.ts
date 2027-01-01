@@ -292,7 +292,7 @@ test("six request-owned round-robin turns rotate when off and bind when on", asy
   const { removeTreeWithRetry } = await import("../helpers/remove-tree");
   const { saveCodexAccountCredential } = await import("../../src/codex/account-store");
   const { resolveCodexAuthContext } = await import("../../src/codex/auth-context");
-  const { clearPoolRotationState } = await import("../../src/codex/pool-rotation");
+  const { clearPoolRotationState } = await import("../../src/oauth/pool-kernel");
   const { clearCodexUpstreamHealth } = await import("../../src/codex/routing");
   const home = mkdtempSync(join(tmpdir(), "ocx-owned-rotation-"));
   const oldHome = process.env.OPENCODEX_HOME, oldCodex = process.env.CODEX_HOME;
@@ -403,7 +403,7 @@ test("cooldown arriving after pool selection labels caller-main as a detour", as
   const { saveCodexAccountCredential } = await import("../../src/codex/account-store");
   const { resolveCodexAuthContext } = await import("../../src/codex/auth-context");
   const { recordCodexUpstreamOutcome, clearCodexUpstreamHealth } = await import("../../src/codex/routing");
-  const { noteCodexSelectionAffinity } = await import("../../src/server/request-log");
+  const { noteCodexSelectionAffinity } = await import("../../src/server/request-log-affinity");
   const home = mkdtempSync(join(tmpdir(), "ocx-owned-cooldown-"));
   const oldHome = process.env.OPENCODEX_HOME, oldCodex = process.env.CODEX_HOME;
   process.env.OPENCODEX_HOME = home; process.env.CODEX_HOME = home;

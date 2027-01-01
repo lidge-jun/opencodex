@@ -1,3 +1,4 @@
+import { ProviderCapabilityError } from "../providers/registry";
 import { rethrowRequestContainerCapacity } from "./request-container-budget";
 import { withSseIdleKeepalive } from "../lib/sse-idle-keepalive";
 import { rememberSessionInspectorIngress } from "../session-inspector/request-log-hook";
@@ -15,7 +16,7 @@ import type { FailureVerdictSink } from "../chat/failure-verdict";
  * Ordinary openai-chat routes send directly on the Chat Completions wire. Routes
  * that need Responses-only behavior keep the Chat -> Responses -> Chat bridge.
  */
-import { FORWARD_HEADERS } from "../adapters/openai-responses";
+import { FORWARD_HEADERS } from "../adapters/openai-responses/passthrough";
 import { copyInternalSessionAffinityHeaders } from "../providers/command-code-session";
 import {
   assertChatCompletionsRoutingBody,
@@ -30,7 +31,11 @@ import { chatConversationToIr, chatIrRouteEvidence, withDirectChatConversation, 
 import { antigravityDirectDeclineReason } from "./antigravity-direct-eligibility";
 import { normalizeChatImageParts } from "../chat/image-parts";
 import { chatHasInstructionImage } from "../adapters/claude-cli/instruction-images";
+import { codexTurnRawRefusal } from "../adapters/codex-app-server/raw-media";
+import { chatUserAudioAdapter } from "../adapters/input-media-guard";
+import { isCodexAppServerRefusalCode } from "./responses/codex-app-server-refusal";
 import { AGY_ACP_INTERACTIVE_ONLY, AGY_ACP_LOCAL_ONLY, isUnattendedAgyAcpHttpTurn } from "../adapters/agy-acp/policy";
+import { CLAUDE_CLI_INTERACTIVE_ONLY, CLAUDE_CLI_LOCAL_ONLY } from "../adapters/claude-cli/delegation";
 import {
   chatCompletionsErrorResponse,
   collectChatCompletion,
@@ -199,8 +204,6 @@ export async function handleChatCompletions(
   logIds?: ChatCompletionsRequestOptions,
 ): Promise<Response> {
   if (logIds?.suppressProtocolTrace) suppressProtocolTrace(logCtx);
-  // Set before routing so pre-dispatch refusals stay correlated. A Hermes-only id is marked as a
-  // fallback, so a native id resolved later on the Responses bridge still replaces it.
   rememberSessionInspectorIngress(logCtx, req.headers);
   assignNativeLogConversationId(logCtx, nativeLogConversationIdFromHeaders(req.headers));
   fillHermesLogConversationFallback(logCtx, req.headers);
@@ -234,25 +237,25 @@ async function handleChatCompletionsWithBudget(
   translatorBudget: TranslatorBudget,
   logIds?: ChatCompletionsRequestOptions,
 ): Promise<Response> {
-  const advisorInternal = isInternalCallCapability(req.headers.get(ADVISOR_INTERNAL_CAPABILITY_HEADER));
+  const advisorCapability = req.headers.get(ADVISOR_INTERNAL_CAPABILITY_HEADER);
+  const advisorInternal = isInternalCallCapability(advisorCapability);
   const sidecarCapability = req.headers.get(SIDECAR_INTERNAL_CAPABILITY_HEADER);
   const sidecarInternal = isInternalCallCapability(sidecarCapability);
   const sidecarRegistration = readInternalCallRegistration(req.headers.get(SIDECAR_ADMISSION_POLICY_HEADER), sidecarCapability);
   const callerPolicy = advisorInternal
-    ? readAdvisorAdmissionPolicy(req.headers.get(ADVISOR_ADMISSION_POLICY_HEADER), req.headers.get(ADVISOR_INTERNAL_CAPABILITY_HEADER))
+    ? readAdvisorAdmissionPolicy(req.headers.get(ADVISOR_ADMISSION_POLICY_HEADER), advisorCapability)
     : sidecarRegistration?.policy;
-  const decodedScope = advisorInternal
-    ? decodeAdvisorAdmissionScope(req.headers.get(ADVISOR_ADMISSION_SCOPE_HEADER))
-    : undefined;
+  const encodedScope = req.headers.get(ADVISOR_ADMISSION_SCOPE_HEADER);
   // Only a validated internal hop gets its presented credential resolved; loopback admission for
   // every other caller is untouched. An unknown credential fails closed (#7894).
   const selfFetchPolicy = callerPolicy ? captureSelfFetchCredentialPolicy(req, config) : undefined;
   if (selfFetchPolicy === null || (sidecarInternal && !sidecarRegistration)
-    || (advisorInternal && (!callerPolicy || (req.headers.has(ADVISOR_ADMISSION_SCOPE_HEADER) && !decodedScope)))) {
+    || (advisorInternal && (!callerPolicy || (encodedScope !== null && !decodeAdvisorAdmissionScope(encodedScope))))) {
     // Refused requests still own a final log row like every other early rejection.
     if (logIds) addFinalRequestLog(logIds.requestId, logIds.start, logCtx, 403, { closeReason: "non_stream" });
     return chatCompletionsErrorResponse(403, "invalid inherited advisor admission scope", "permission_error", MODEL_NOT_ALLOWED_FOR_KEY);
   }
+  if (advisorInternal) logCtx.requestKind = "advisor";
   // The listener snapshot was captured at authentication; internal hops add the policy of the
   // credential they selected (which loopback admission never read) and their frozen registration.
   const listenerPolicy = logIds?.advisorAdmissionPolicy ?? captureAdmissionPolicy(config, logIds?.admission);
@@ -260,6 +263,13 @@ async function handleChatCompletionsWithBudget(
   const advisorAdmissionPolicy = callerPolicy ? intersectAdmissionPolicies(hostPolicy, callerPolicy) : hostPolicy;
   const admission = callerPolicy ? inheritAdmissionPolicy(logIds?.admission, advisorAdmissionPolicy) : logIds?.admission;
   const inheritedAdmissionScope = callerPolicy ? advisorAdmissionPolicy.modelScope : undefined;
+  // An internal hop spends on behalf of the request that caused it, so its usage rows, and the
+  // budgets of that request's key, name the originating admission instead of this listener's.
+  const origin = callerPolicy?.usageAttribution;
+  if (origin) {
+    logCtx.admissionKind = origin.admissionKind;
+    logCtx.apiKeyId = origin.apiKeyId;
+  }
   let chatBody: Rec;
   try {
     const rawBody = await readChatBody(req, translatorBudget, resolveInboundBodyLimitBytes(config.maxInboundBodyBytes));
@@ -287,7 +297,6 @@ async function handleChatCompletionsWithBudget(
   const droidDefaultEffort = effortRow
     ? undefined
     : droidReasoningDefault(req.headers.get(DROID_DEFAULT_EFFORT_HEADER), chatBody);
-  // Read the caller's delivery choice before any generation default (Droid effort) is written.
   const rawReasoningVisible = chatRawReasoningVisible(chatBody);
   if (effortRow) chatBody.model = effortRow.baseId;
   if (fastRow) {
@@ -376,6 +385,10 @@ async function handleChatCompletionsWithBudget(
       }
     }
   } catch (err) {
+    if (err instanceof ProviderCapabilityError) {
+      if (logIds) addFinalRequestLog(logIds.requestId, logIds.start, logCtx, 400, { closeReason: "non_stream" });
+      return chatCompletionsErrorResponse(400, err.message, "invalid_request_error", err.code);
+    }
     if (err instanceof ChatUnsupportedInputModalityError) {
       logCtx.requestedModel = requestedModel;
       if (logIds) addFinalRequestLog(logIds.requestId, logIds.start, logCtx, 400, { closeReason: "non_stream" });
@@ -432,7 +445,6 @@ async function handleChatCompletionsWithBudget(
   const envelope = protocolSettings.unrepresentable === "reject" || nativeChatCombos
     ? createProtocolEnvelope({ inbound: "chat", body: chatBody, translatorBudget })
     : undefined;
-  // Combo and policy children are judged per candidate (PF-07); an unknown model has no route.
   if (envelope && settledRoute && !settledRoute.combo && settledRoute.routeKind !== "policy") {
     const verdict = checkRepresentable({
       inbound: "chat",
@@ -477,6 +489,15 @@ async function handleChatCompletionsWithBudget(
     });
   }
 
+  // A combo or policy route resolves its target later, so it keeps the existing projection rules.
+  const userAudioAdapter = chatUserAudioAdapter(settledRoute, routeMayChangeCredentialDomain);
+  // The projection below drops blocks and hosted tools it cannot place, so refuse them from the caller's body.
+  const codexRefusal = userAudioAdapter === "codex-app-server" ? codexTurnRawRefusal(chatBody) : undefined;
+  if (codexRefusal) {
+    logCtx.errorCode = codexRefusal.code;
+    if (logIds) addFinalRequestLog(logIds.requestId, logIds.start, logCtx, 400, { closeReason: "non_stream" });
+    return chatCompletionsErrorResponse(400, codexRefusal.message, "invalid_request_error", codexRefusal.code);
+  }
   let internalBody: Rec;
   let directConversation: ChatIrConversation | undefined;
   try {
@@ -485,7 +506,7 @@ async function handleChatCompletionsWithBudget(
     // The direct lane validates the same boundary while decoding the conversation into the IR,
     // and sends the core only the request settings.
     if (directRoute) {
-      directConversation = chatConversationToIr(chatBody, chatBody.model as string);
+      directConversation = chatConversationToIr(chatBody, chatBody.model as string, { allowUserAudio: !!userAudioAdapter });
       // Unlike the bridge body below, the settings-only projection does not contain the
       // conversation. Account for the retained IR itself before an adapter materializes it
       // again; reasoning placeholders can be larger than the source Chat message.
@@ -496,8 +517,8 @@ async function handleChatCompletionsWithBudget(
       internalBody = chatSettingsBody(chatBody);
     } else {
       internalBody = chatToResponsesBody(chatBody, {
-        allowInlineAudio: settledRoute?.combo !== undefined
-          && getCombo(config, settledRoute.combo.comboId)?.capabilityPolicy === "union",
+        allowInlineAudio: !!userAudioAdapter || (settledRoute?.combo !== undefined
+          && getCombo(config, settledRoute.combo.comboId)?.capabilityPolicy === "union"),
         // #7429: only a route that is and stays first-party Anthropic may receive signed thinking
         // a Chat client returns; a combo, policy or rewritten route resolves its target later.
         acceptAnthropicReasoningSignatures: settledRoute !== null && !routeMayChangeCredentialDomain
@@ -527,22 +548,8 @@ async function handleChatCompletionsWithBudget(
   // for non-streaming clients. Native Chat uses the caller's original stream bit.
   internalBody.stream = true;
   if (settledRoute?.provider.adapter === "openai-responses") {
-    // The proxy never wants upstream-side retention for a translated Chat turn, so
-    // store stays pinned for every Responses route.
-    //
-    // The sampling and output-cap restrictions used to be applied here too, keyed on
-    // the adapter string. That was wrong twice over. Seven providers share this
-    // adapter (openai, openai-apikey, meta-model, meta-muse, zai,
-    // zhipu-bigmodel-responses, volcengine-agent-plan), so a generic key gateway lost
-    // controls it accepts. And settledRoute is the route settled at INGRESS: a combo
-    // or policy route resolves its concrete child later in the Responses pipeline, so
-    // deciding here mutates shared intent before the real target is known — a
-    // canonical-first combo that falls back to a key gateway had already lost the
-    // caller's controls, while a non-canonical-first combo that falls back to
-    // canonical still shipped them.
-    //
-    // Canonical-backend sanitization now happens at the final outgoing body in
-    // src/adapters/openai-responses.ts, where the concrete provider is known.
+    // The proxy never wants upstream-side retention for a translated Chat turn, so store stays
+    // pinned for every Responses route.
     internalBody.store = false;
   } else if (internalBody.store === undefined) {
     internalBody.store = false;
@@ -674,7 +681,6 @@ async function handleChatCompletionsWithBudget(
     ...((settledRoute?.combo || settledRoute?.routeKind === "policy") && droidDefaultEffort
       ? { droidDefaultEffort }
       : {}),
-    // PF-07: the combo sends eligible candidates natively from this envelope.
     ...(envelope && nativeChatCombos ? {
       protocolSource: createNativeChatComboSource({
         req, config, envelope, requestedModel, requestedStream: stream, translatorBudget,
@@ -706,9 +712,9 @@ async function handleChatCompletionsWithBudget(
           providerName: directRoute.providerName,
           modelId: directRoute.modelId,
           evidence: chatIrRouteEvidence(directConversation),
-          decode: base => withDirectChatConversation(base, chatBody, directConversation!),
+          decode: base => withDirectChatConversation(base, chatBody, directConversation!, { allowUserAudio: !!userAudioAdapter }),
           bridgeConversation: () => {
-            const bridge = chatToResponsesBody(chatBody);
+            const bridge = chatToResponsesBody(chatBody, { allowInlineAudio: !!userAudioAdapter });
             return {
               input: bridge.input,
               ...(bridge.instructions !== undefined ? { instructions: bridge.instructions } : {}),
@@ -721,10 +727,7 @@ async function handleChatCompletionsWithBudget(
         ? { clientEncoder: { protocol: "chat" as const, stream, includeUsage, model: requestedModel } }
         : {}),
   });
-  // Already in the Chat wire: no conversion. A direct-encoder body (PF-09) reports its own log
-  // facts to the deferred request log. A native combo child (PF-07) carries none: its row is
-  // written by the terminal callbacks above, and the deferred log's Responses-shaped inspector
-  // would misread a Chat stream, so of those only a refusal is wrapped.
+  // Already in the Chat wire: no conversion.
   if (clientWireOf(upstream) === "chat") {
     if (!logIds || (upstream.ok && !clientWireLogOf(upstream))) return upstream;
     return responseWithDeferredRequestLog(upstream, logIds.requestId, logIds.start, logCtx);
@@ -776,11 +779,8 @@ async function handleChatCompletionsWithBudget(
           : "invalid_request_error"),
       message,
     );
-    // The same verdict the native Chat surface reads, from the same two places: the response
-    // this wrapper still holds, and the code a body kept through an intermediate formatter.
-    // Not the status -- a refusal and a real rate limit are both 429, which is the whole
-    // reason this surface used to report one as the other.
-    // A denial this proxy authored, as opposed to an upstream 403: it keeps its own identity.
+    // The same verdict the native Chat surface reads, from the same two places: the response this
+    // wrapper still holds, and the code a body kept through an intermediate formatter.
     const proxyModelDenied = upstream.status === 403 && isProxyError(upstream) && upstreamCode === MODEL_DENIED;
     const replayRefusal = refusalCode !== undefined;
     if (refusalCode !== undefined) {
@@ -809,9 +809,20 @@ async function handleChatCompletionsWithBudget(
       // Structured model_not_found must win over classifyError's generic remaps.
       classified.code = "model_not_found";
       classified.type = "invalid_request_error";
-    } else if (upstream.status === 403 && isProxyError(upstream) && (upstreamCode === AGY_ACP_INTERACTIVE_ONLY || upstreamCode === AGY_ACP_LOCAL_ONLY)) {
+    } else if (
+      upstream.status === 403
+      && isProxyError(upstream)
+      && (
+        upstreamCode === AGY_ACP_INTERACTIVE_ONLY
+        || upstreamCode === AGY_ACP_LOCAL_ONLY
+        || upstreamCode === CLAUDE_CLI_INTERACTIVE_ONLY
+        || upstreamCode === CLAUDE_CLI_LOCAL_ONLY
+      )
+    ) {
       classified.code = upstreamCode;
       classified.type = "permission_error";
+    } else if (userAudioAdapter === "codex-app-server" && isProxyError(upstream) && isCodexAppServerRefusalCode(upstreamCode)) {
+      classified.code = upstreamCode;
     } else if (upstreamCode === UNDECLARED_TOOL_CALL_ERROR_CODE) {
       // The guard's deterministic refusal keeps its wire identity — same code the
       // streamed `response.failed` frame and the Anthropic surface carry.

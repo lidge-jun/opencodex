@@ -1,5 +1,5 @@
 import type { useAdvisorModelCatalog } from "../use-advisor-model-catalog";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { Notice, Select } from "../ui";
 import { advisorModelValues } from "../advisor-models";
 

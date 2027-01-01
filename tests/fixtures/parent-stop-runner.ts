@@ -48,8 +48,8 @@ const options = JSON.parse(readFileSync(0, "utf8")) as {
   connectDuringDiscovery?: boolean;
   /** Commit a hub connection while the stop POST is in flight, before server teardown reads it. */
   connectDuringPost?: boolean;
-  /** The client lifecycle lock is held elsewhere when the parent reaches its restore boundary. */
-  lifecycleBusy?: boolean;
+  /** The client lifecycle lock is held elsewhere at the restore boundary: always, or for that many attempts. */
+  lifecycleBusy?: boolean | number;
   connectAfterBoundary?: boolean;
   pendingAfterBoundary?: boolean;
   connectDuringRestore?: boolean;
@@ -73,6 +73,8 @@ const options = JSON.parse(readFileSync(0, "utf8")) as {
   windowsPartAUnderOwnWrapper?: boolean;
   windowsWinswStopped?: boolean;
   windowsPartAReject?: boolean;
+  /** Live Windows 11 bug regression: a foreign home owns \opencodex-proxy in Task Scheduler. */
+  windowsForeignSchedulerTask?: boolean;
 };
 if (options.legacyWindowsEvidence) {
   // Fake Windows process evidence at the OS boundary. The production argv/listener
@@ -158,7 +160,10 @@ mock.module("../../src/client/lifecycle-lock", () => ({ ...lifecycle,
   withClientLifecycleSync: (work: Parameters<typeof lifecycle.withClientLifecycleSync>[0]) => {
     // These scenarios target the restore boundary after termination, not the new
     // connected-Link file preflight while its listener is still alive.
-    if (options.lifecycleBusy && !alive) throw new Error("client_lifecycle_busy");
+    if (options.lifecycleBusy && !alive && (options.lifecycleBusy === true || calls.lifecycleBusy < options.lifecycleBusy)) {
+      calls.lifecycleBusy += 1;
+      throw Object.assign(new Error("client_lifecycle_busy"), { code: "client_lifecycle_busy" });
+    }
     calls.lifecycle += 1;
     const value = work(Object.freeze({}) as Parameters<typeof work>[0]);
     if (options.connectAfterBoundary && !alive) queueMicrotask(writeHubConnection);
@@ -168,7 +173,7 @@ mock.module("../../src/client/lifecycle-lock", () => ({ ...lifecycle,
 }));
 const endpoint = { hostname: "127.0.0.1", port: 10100 };
 const fakePid = 4242;
-const calls = { killed: 0, native: 0, grok: 0, cleared: 0, exited: 0, service: 0, lifecycle: 0, partB: 0, reclaim: 0, systemEnv: 0 };
+const calls = { killed: 0, native: 0, grok: 0, cleared: 0, exited: 0, service: 0, lifecycle: 0, lifecycleBusy: 0, partB: 0, reclaim: 0, systemEnv: 0 };
 const signals: string[] = [];
 /** The timeout each reclaimListenPort call asked for; #7771 makes a skipped 15 s wait visible. */
 const reclaimTimeouts: number[] = [];
@@ -455,6 +460,43 @@ if (options.windowsPartAUnderOwnWrapper) {
     }),
   });
 }
+if (options.windowsForeignSchedulerTask) {
+  // Home A owns \opencodex-proxy while Home B runs plain `ocx stop`. Run the REAL Part A and
+  // REAL probeScheduler against injected schtasks answers; endTask/PowerShell must never run.
+  (await import("../../src/cli/stop-windows-checked")).resetOcxWindowsStopForTests("win32");
+  const { windowsCheckedStopLiveDeps } = await import("../../src/service/windows-checked-stop-live");
+  const { buildWindowsTaskXml } = await import("../../src/service/windows-taskxml");
+  const sid = "S-1-5-21-100-200-300-1001";
+  const foreignLauncher = "C:\\Users\\home-a\\.opencodex\\opencodex-service-launcher.vbs";
+  const foreignXml = buildWindowsTaskXml("C:\\Users\\home-a\\.opencodex\\opencodex-service.cmd", foreignLauncher, undefined, sid)
+    .replace('<Principal id="Author">', `<Principal id="Author"><UserId>${sid}</UserId>`);
+  (await import("../../src/service/windows-service-stop")).setWindowsServiceStopHooksForTests({
+    liveDeps: liveOptions => {
+      const live = windowsCheckedStopLiveDeps({
+        ...liveOptions,
+        run: async (program, args) => {
+          if (program === "schtasks" && args.includes("/fo")) {
+            return { status: 0, windowsExitCode: 0, stdout: '"\\opencodex-proxy","N/A","Running"\r\n', stderr: "", timedOut: false };
+          }
+          if (program === "schtasks" && args.includes("/xml")) {
+            return { status: 0, stdout: foreignXml, stderr: "", timedOut: false };
+          }
+          return unexpected(`windowsForeignSchedulerTask runner: ${program} ${args.join(" ")}`);
+        },
+        snapshot: async () => [],
+      });
+      return {
+        ...live,
+        probeScheduler: async timeoutMs => { calls.service++; return live.probeScheduler(timeoutMs); },
+        probeWinsw: () => "nonexistent",
+        scheduleServicePid: () => null,
+        endTask: () => unexpected("endTask on foreign task"),
+        openWatch: () => ({ status: "gone" }),
+        terminate: () => unexpected("terminate on foreign task"),
+      };
+    },
+  });
+}
 if (options.handover) process.env.OCX_UPDATE_TEARDOWN_HANDOVER = "1";
 // The Windows stop wiring (on a Windows host, or windowsStopWiring) stops the manager through the checked
 // stop's Part A, not the Detailed form faked above; its real Part A probes Task Scheduler and WinSW and reads the
@@ -462,7 +504,7 @@ if (options.handover) process.env.OCX_UPDATE_TEARDOWN_HANDOVER = "1";
 // execFileSync calls. A case without a Part A scenario of its own gets the same answer the Detailed fake gives:
 // no registered manager, or one that took the proxy down with it.
 const windowsWiring = process.platform === "win32" || options.windowsStopWiring === true;
-if (windowsWiring && !options.windowsPartA && !options.windowsPartAReject && !options.windowsPartAUnderOwnWrapper) {
+if (windowsWiring && !options.windowsPartA && !options.windowsPartAReject && !options.windowsPartAUnderOwnWrapper && !options.windowsForeignSchedulerTask) {
   const { partAResult, partBResult } = await import("../helpers/windows-stop-caller-fixtures");
   (await import("../../src/service/windows-service-stop")).setWindowsServiceStopHooksForTests({
     partA: async () => {
@@ -495,7 +537,7 @@ if (options.exitCleanup) {
     },
     stopRestoreWriteGuard: (await import("../../src/cli/stop-restore-guard")).stopRestoreWriteGuard,
     revertSystemEnv() {}, removePid() {}, removeRuntimePort() {}, serviceEnvironmentOwnedHere: () => true,
-    getCodexHome: () => "fixture", codexHomeIsAbsent: () => false,
+    getCodexHome: () => "fixture", codexHomeIsAbsent: () => false, automaticCodexWriteSkip: () => null,
     restoreNativeCodex: (restoreOptions?: { withWriteGuard?: <T>(write: () => T) => T }) => {
       const write = () => { calls.native++; return options.restore; };
       return restoreOptions?.withWriteGuard ? restoreOptions.withWriteGuard(write) : write();

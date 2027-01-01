@@ -2,7 +2,9 @@ import { isAnthropicInstanceId } from "../providers/anthropic-instance-id";
 import type { MainAccountHardLockStatus } from "../codex/main-account-hard-lock";
 import type { MainAccountExternalUsageWarning } from "../codex/main-account-external-usage";
 import { getCodexAccountHealthSnapshot, type CodexCooldownSource } from "../codex/routing";
+import { runPassiveReadSync } from "../lib/passive-read";
 import { anthropicRoutingFor } from "./anthropic-routing";
+import { genericAccountEffectiveCooldownSnapshot } from "./generic-account-health-store";
 import { isAccountNeedsReauth } from "../codex/account-runtime-state";
 import { getCodexAccountCredential, listCodexAccountIds, readCodexAccountRecord } from "../codex/account-store";
 import { MAIN_CODEX_ACCOUNT_ID } from "../codex/main-account";
@@ -12,11 +14,12 @@ import { maskAccountId } from "../lib/privacy";
 import { findLiveProxy } from "../server/proxy-liveness";
 import { fetchBoundLocalManagementRead } from "../server/local-management-read-client";
 import { accountNeedsReauthForStatus, loadAuthStore, peekAuthStore, peekOAuthRefreshIntent, readOAuthRefreshIntent } from "./store";
+import type { CodexAccountCredentialRecord } from "../types";
 import type { ProviderAccount } from "./types";
 
 export type OAuthAccountHealth =
   | { status: "healthy" }
-  | { status: "cooldown"; until: string; reason: "rate_limit" | "quota" }
+  | { status: "cooldown"; until: string; reason: "rate_limit" | "quota"; scope?: "account" | "family" }
   | { status: "reauth_required"; reason: OAuthReauthReason }
   | { status: "warning"; reason: "refresh_conflict" | "metadata_mismatch" | "stale_credentials" | "validation_pending" };
 
@@ -68,10 +71,6 @@ export type OAuthAccountHealthFields = {
 export type CollectOAuthHealthOptions = {
   /** Skip chmod/backup side effects when reading credential files (doctor/status). */
   observeOnly?: boolean;
-  /**
-   * When true (default), include Codex entries from this process's in-memory maps.
-   * CLI surfaces should prefer {@link collectOAuthHealthEntriesForCli} which queries the live proxy.
-   */
   includeLocalCodex?: boolean;
 };
 
@@ -82,6 +81,7 @@ export function projectOAuthAccountHealth(input: {
   reauthReason?: OAuthReauthReason;
   cooldownUntilMs?: number;
   cooldownReason?: "rate_limit" | "quota";
+  cooldownScope?: "account" | "family";
   warningReason?: OAuthWarningReason;
   now?: number;
 }): OAuthAccountHealth {
@@ -98,6 +98,7 @@ export function projectOAuthAccountHealth(input: {
       status: "cooldown",
       until: new Date(input.cooldownUntilMs).toISOString(),
       reason: input.cooldownReason ?? "quota",
+      ...(input.cooldownScope ? { scope: input.cooldownScope } : {}),
     };
   }
   if (input.warningReason) {
@@ -213,23 +214,46 @@ export function projectStoredOAuthAccountHealth(
   now = Date.now(),
   opts: { observeOnly?: boolean } = {},
 ): OAuthAccountHealth {
+  return projectStoredOAuthAccountStatus(provider, account, now, opts).health;
+}
+
+/** A credential failure can take precedence in the health label without ending a circuit hold. */
+export function projectStoredOAuthAccountStatus(
+  provider: string,
+  account: ProviderAccount,
+  now = Date.now(),
+  opts: { observeOnly?: boolean; genericCooldown?: ReturnType<typeof genericAccountEffectiveCooldownSnapshot> } = {},
+): { health: OAuthAccountHealth; circuitState: "open" | "half-open" | "closed" } {
   const anthropicSnap = isAnthropicInstanceId(provider)
     ? anthropicRoutingFor(provider).getAnthropicAccountHealthSnapshot(account.id, now)
     : null;
+  let genericSnap = opts.genericCooldown;
+  if (!anthropicSnap && genericSnap === undefined) {
+    const read = () => genericAccountEffectiveCooldownSnapshot(provider, account.id, now);
+    genericSnap = opts.observeOnly ? runPassiveReadSync(read) : read();
+  }
   const needsReauth = accountNeedsReauthForStatus(provider, account, now);
-  return projectOAuthAccountHealth({
+  const cooldownUntilMs = anthropicSnap?.cooldownUntil ?? genericSnap?.cooldownUntil;
+  const circuitState = typeof cooldownUntilMs === "number" && Number.isFinite(cooldownUntilMs) && cooldownUntilMs > now
+    ? (genericSnap?.scope === "family" ? "half-open" : "open") : "closed";
+  const health = projectOAuthAccountHealth({
     needsReauth,
     reauthReason: needsReauth
       ? (account.needsReauthCause === "tos_violation" ? "tos_violation" : account.needsReauthReason ?? "refresh_failed")
       : undefined,
-    cooldownUntilMs: anthropicSnap?.cooldownUntil,
-    // Same mapping as the Codex pool's `cooldownReasonFromSource`: only a Retry-After is
-    // request-rate throttling. A reset-derived cooldown means a usage window is spent, which
-    // is quota, and reporting it as a rate limit would tell the operator to retry shortly.
-    cooldownReason: anthropicSnap?.cooldownSource === "retry-after" ? "rate_limit" : anthropicSnap ? "quota" : undefined,
+    cooldownUntilMs,
+    // Generic holds include explicit Muse rate-limit responses. Anthropic maps only
+    // Retry-After to throttling and usage-window resets to spent quota.
+    cooldownReason: anthropicSnap
+      ? (anthropicSnap.cooldownSource === "retry-after" ? "rate_limit" : "quota")
+      : genericSnap
+        ? (["retry-after", "default", "observed-rate-limit"].includes(genericSnap.cooldownSource) ? "rate_limit" : "quota")
+        : undefined,
+    cooldownScope: genericSnap?.scope,
     warningReason: detectOAuthWarning(provider, account, opts.observeOnly === true, now),
     now,
   });
+  return { health, circuitState };
 }
 
 export function projectCodexAccountHealth(input: {
@@ -237,11 +261,13 @@ export function projectCodexAccountHealth(input: {
   needsReauth: boolean;
   reauthReason?: "unauthorized" | "forbidden" | "refresh_failed";
   now?: number;
+  storeRecord?: CodexAccountCredentialRecord | null;
 }): CodexPoolAccountHealth {
   // One read serves every verdict below. Each lookup re-reads and re-hardens the whole store
   // file, and the main account lives in the native Codex auth file rather than the pool store,
   // so a lookup for it could only ever miss.
-  const stored = input.accountId !== MAIN_CODEX_ACCOUNT_ID ? readCodexAccountRecord(input.accountId) : null;
+  const stored = input.accountId === MAIN_CODEX_ACCOUNT_ID ? null
+    : input.storeRecord !== undefined ? input.storeRecord : readCodexAccountRecord(input.accountId);
   const record = stored?.deletedAt == null ? stored : null;
 
   // A successful quota read is not evidence that model authorization recovered.
@@ -309,7 +335,12 @@ export function detectOAuthWarning(
     : readOAuthRefreshIntent(provider, account.id);
   if (intent?.uncertain) return "refresh_conflict";
   const cred = account.credential;
-  if (!cred?.access) return "stale_credentials";
+  if (!cred?.access) {
+    // Copilot saves a rotated refresh token before it has a new access token. If the refresh then
+    // fails, the next one can still succeed, so this account does not need a login.
+    if (provider === "github-copilot" && cred?.refresh && cred.expires === 0) return undefined;
+    return "stale_credentials";
+  }
   if (!cred.refresh) {
     if (
       provider === "kiro"

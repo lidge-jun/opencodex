@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { readJsonOrThrow } from "../../fetch-json";
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 import type { RemoteDevice, RemoteSession } from "./types";
 
 export function useSessionActions(apiBase: string, sessions: RemoteSession[], devices: RemoteDevice[], stale: boolean, refresh: () => unknown) {

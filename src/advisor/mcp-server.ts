@@ -1,20 +1,11 @@
-/**
- * Explicit stdio MCP server exposing OpenCodex's configured Advisor model as `consult_advisor`.
- *
- * Designed for harnesses whose built-in models talk outside OpenCodex's proxy (such as WorkBuddy
- * built-in DeepSeek/Kimi/Hy3). Importing this module starts no timer, socket, or proxy.
- *
- * Each tool invocation shares a 45s default wait between setup and `POST /api/advisor/consult`
- * so hosts enforcing a ~60s MCP tool timeout receive a clean `in_progress` + `consultationId`
- * response and can resume waiting immediately without aborting slow reasoning advisors.
- */
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { PassThrough, Writable } from "node:stream";
+import { McpServer } from "@modelcontextprotocol/server";
+import { StdioServerTransport, serveStdio } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod";
 import type { RuntimeApiDeps } from "../cli/runtime-api";
 import { formatAdvisorAdvice, formatAdvisorUnavailable } from "./context";
 
-export const MCP_CONSULT_WAIT_MS = 45_000;
+const MCP_CONSULT_WAIT_MS = 45_000;
 const MIN_MCP_CONSULT_WAIT_MS = 5_000;
 // Stay safely below Bun's HTTP listener idleTimeout (255s).
 const MAX_MCP_CONSULT_WAIT_MS = 240_000;
@@ -43,13 +34,13 @@ export const CONSULT_ADVISOR_TOOL_ANNOTATIONS = {
   openWorldHint: true,
 } as const;
 
-export interface AdvisorMcpOptions extends RuntimeApiDeps {
+interface AdvisorMcpOptions extends RuntimeApiDeps {
   waitMs?: number;
   progressIntervalMs?: number;
   prepareRuntime?: () => Promise<void>;
 }
 
-export interface ConsultAdvisorToolInput {
+interface ConsultAdvisorToolInput {
   question?: string;
   context?: string;
   workerModel?: string;
@@ -59,7 +50,7 @@ export interface ConsultAdvisorToolInput {
   afterElapsedMs?: number;
 }
 
-export interface McpToolTextResult {
+interface McpToolTextResult {
   [key: string]: unknown;
   isError?: boolean;
   content: Array<{ type: "text"; text: string }>;
@@ -75,7 +66,6 @@ function errorMessageFromBody(body: unknown, fallback: string): string {
   return fallback;
 }
 
-// A caller can stop waiting even when a shared preflight or a probe has not settled.
 async function waitForSetup<T>(prepare: () => Promise<T>, signal: AbortSignal): Promise<T> {
   signal.throwIfAborted();
   const aborted = Promise.withResolvers<never>();
@@ -117,8 +107,7 @@ export async function callAdvisorConsultApi(
         ...(budgetId ? { budgetId } : {}),
         waitMs: effectiveWaitMs,
       };
-  // Discovery only needs the MCP contract. Load authenticated proxy discovery
-  // when a consultation is requested, including when polling an existing one.
+  // MCP discovery must not start the proxy.
   const { RuntimeApiError, runtimeBaseUrl, runtimeRequest } = await import("../cli/runtime-api");
   const deadline = new AbortController();
   const startedAt = performance.now();
@@ -186,7 +175,7 @@ export async function callAdvisorConsultApi(
     if (deadline.signal.aborted && !signal?.aborted) {
       const timeout = `The local Advisor ${runtimePrepared ? "request" : "setup"} timed out`;
       const detail = consultationId ? `${timeout}. Poll the same consultationId again.`
-        : runtimePrepared ? `${timeout}; the consultation may still be running.`
+        : runtimePrepared ? `${timeout}; the consultation may still be running. Do not resubmit the question.`
         : `${timeout}. You can retry after setup completes.`;
       return { isError: true, content: [{ type: "text", text: formatAdvisorUnavailable(kind, detail) }] };
     }
@@ -204,22 +193,12 @@ export async function callAdvisorConsultApi(
   }
 }
 
-/** Explicit stdio host only: importing this module starts no proxy, timer, or listener. */
-export async function serveAdvisorMcp(options: AdvisorMcpOptions = {}): Promise<void> {
-  const controller = new AbortController();
-  const pending = new Set<Promise<unknown>>();
-  let closed!: () => void;
-  const done = new Promise<void>(resolve => { closed = resolve; });
-  const stop = (): void => {
-    controller.abort();
-    closed();
-  };
-
+function createAdvisorServer(options: AdvisorMcpOptions, shutdown: AbortSignal, pending: Set<Promise<unknown>>): McpServer {
   const server = new McpServer(
     { name: "opencodex-advisor", version: "1.0.0" },
     {
       instructions:
-        "Consult the user's configured OpenCodex expert advisor model. Provide a focused question and relevant context (problem summary, observed errors, code/approaches tried). If a consultation returns status='in_progress' with consultationId and nextCallArguments, immediately call consult_advisor again with nextCallArguments ({ consultationId, afterElapsedMs }) until completed so repeated poll calls stay distinct.",
+        "Use consult_advisor for a high-risk decision, after repeated failed repairs, or when the user asks for independent verification. Skip routine turns. Send a focused question with relevant context and the actual workerModel when known. Adaptive policy requires a taskId or sessionId for each new consultation. Choose a distinct taskId for each task and reuse it throughout that task. Calls using only sessionId share one allowance across tasks in that session. If the result is in_progress, poll with the returned nextCallArguments until it completes.",
     },
   );
 
@@ -227,21 +206,21 @@ export async function serveAdvisorMcp(options: AdvisorMcpOptions = {}): Promise<
     "consult_advisor",
     {
       description:
-        "Consult OpenCodex's configured stronger advisor model for architecture review, root-cause debugging, or stuck repair analysis. It cannot execute commands or edit files. If status='in_progress' is returned, immediately call consult_advisor with nextCallArguments ({ consultationId, afterElapsedMs }) to receive the finished advice.",
-      inputSchema: consultAdvisorInput,
+        "Consult OpenCodex's configured stronger advisor model for architecture review, root-cause debugging, or stuck repair analysis. It cannot execute commands or edit files. If status='in_progress' is returned, immediately call consult_advisor with nextCallArguments ({ consultationId, afterElapsedMs }) to receive the finished advice. If the reply is lost, do not resubmit the question. Poll only with the original consultationId.",
+      inputSchema: z.object(consultAdvisorInput),
       annotations: CONSULT_ADVISOR_TOOL_ANNOTATIONS,
     },
     async (input, extra) => {
-      if (controller.signal.aborted) {
+      if (shutdown.aborted) {
         return { isError: true, content: [{ type: "text" as const, text: formatAdvisorUnavailable("manual", "Advisor MCP server is closing.") }] };
       }
-      const progressToken = extra._meta?.progressToken;
+      const progressToken = extra.mcpReq._meta?.progressToken;
       let progressTimer: ReturnType<typeof setInterval> | undefined;
       if (progressToken !== undefined) {
         let step = 0;
         progressTimer = setInterval(() => {
           step += 1;
-          void extra.sendNotification({
+          void extra.mcpReq.notify({
             method: "notifications/progress",
             params: {
               progressToken,
@@ -251,7 +230,7 @@ export async function serveAdvisorMcp(options: AdvisorMcpOptions = {}): Promise<
           }).catch(() => {});
         }, options.progressIntervalMs ?? DEFAULT_PROGRESS_INTERVAL_MS);
       }
-      const signal = extra.signal ? AbortSignal.any([extra.signal, controller.signal]) : controller.signal;
+      const signal = AbortSignal.any([extra.mcpReq.signal, shutdown]);
       const task = callAdvisorConsultApi(input, options, signal);
       pending.add(task);
       try {
@@ -263,21 +242,129 @@ export async function serveAdvisorMcp(options: AdvisorMcpOptions = {}): Promise<
     },
   );
 
-  server.server.onclose = stop;
-  process.once("SIGINT", stop);
-  process.once("SIGTERM", stop);
+  return server;
+}
+
+// A blocked Bun pipe can keep the CLI alive after detach. Only the CLI owns the process.
+export async function serveAdvisorMcp(
+  options: AdvisorMcpOptions & { onShutdownTimeout?: () => void } = {},
+  host: "embedded" | "cli" = "embedded",
+): Promise<void> {
+  if (await runServer(options)) return;
+  if (host === "cli") process.exit(Number(process.exitCode) || 1);
+  options.onShutdownTimeout?.();
+}
+
+const writeGuards = new WeakMap<Writable, { pending: number; release: () => void }>();
+
+function forwardOutput(stream: Writable, chunk: Uint8Array, complete: (error?: Error | null) => void): void {
+  let guard = writeGuards.get(stream);
+  if (!guard) {
+    const release = (): void => {
+      stream.off("error", release);
+      stream.off("close", release);
+      writeGuards.delete(stream);
+    };
+    guard = { pending: 0, release };
+    writeGuards.set(stream, guard);
+    stream.once("error", release);
+    stream.once("close", release);
+  }
+  const current = guard;
+  current.pending++;
+  const settled = (): void => {
+    if (--current.pending === 0 && writeGuards.get(stream) === current) current.release();
+  };
+  try {
+    stream.write(chunk, error => {
+      // A failing callback may precede the stream's error event.
+      if (!error) settled();
+      complete(error);
+    });
+  } catch (error) {
+    settled();
+    complete(error as Error);
+  }
+}
+
+async function runServer(options: AdvisorMcpOptions): Promise<boolean> {
+  const controller = new AbortController();
+  const pending = new Set<Promise<unknown>>();
+  // SDK EOF closes both directions before pending subscriptions can send final results.
+  const input = new PassThrough();
+  let attached = false;
+  const detachInput = (): void => {
+    if (!attached) return;
+    attached = false;
+    const flowing = process.stdin.readableFlowing === true;
+    process.stdin.unpipe(input);
+    // Bun pauses stdin after the last pipe even with a separate host listener.
+    if (flowing && !process.stdin.destroyed && !process.stdin.readableEnded
+      && process.stdin.listenerCount("data") > 0) process.stdin.resume();
+  };
+  const stop = (): void => {
+    detachInput();
+    controller.abort();
+  };
+  const done = new Promise<void>(resolve => controller.signal.addEventListener("abort", () => resolve(), { once: true }));
+  // Release SDK drain waiters without closing the host's stdout.
+  const output = new Writable({
+    highWaterMark: 1,
+    write(chunk, _encoding, complete) {
+      forwardOutput(process.stdout, chunk, complete);
+    },
+  });
+  const closed = new Promise<void>(resolve => output.once("close", resolve));
+  const failed = (error: Error): void => { output.destroy(error); };
+  // The wire outlives a discovery probe that the SDK discards during negotiation.
+  const wire = new class extends StdioServerTransport {
+    override async close(): Promise<void> {
+      try {
+        await super.close();
+      } finally {
+        stop();
+      }
+    }
+  }(input, output);
   process.stdin.once("end", stop);
   process.stdin.once("close", stop);
+  process.stdin.once("error", stop);
+  process.once("SIGINT", stop);
+  process.once("SIGTERM", stop);
+  process.stdout.on("error", failed);
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    await server.connect(new StdioServerTransport());
+    const transport = serveStdio(() => createAdvisorServer(options, controller.signal, pending), { transport: wire });
+    if (process.stdin.readableEnded || process.stdin.destroyed) stop();
+    else {
+      attached = true;
+      process.stdin.pipe(input, { end: false });
+    }
     await done;
+    const expired = new Promise<false>(resolve => {
+      timer = setTimeout(() => resolve(false), 1_000);
+    });
+    const graceful = Promise.allSettled([transport.close(), ...pending]).then(async () => {
+      output.end();
+      await closed;
+      return true;
+    });
+    return await Promise.race([graceful, expired]);
   } finally {
-    stop();
-    await Promise.allSettled([...pending]);
-    await server.close();
-    process.removeListener("SIGINT", stop);
-    process.removeListener("SIGTERM", stop);
-    process.stdin.removeListener("end", stop);
-    process.stdin.removeListener("close", stop);
+    if (timer !== undefined) clearTimeout(timer);
+    process.off("SIGINT", stop);
+    process.off("SIGTERM", stop);
+    process.stdin.off("end", stop);
+    process.stdin.off("close", stop);
+    process.stdin.off("error", stop);
+    detachInput();
+    input.destroy();
+    try {
+      await wire.close();
+    } finally {
+      if (!output.destroyed) output.destroy(new Error("Advisor MCP output closed"));
+      await closed;
+      process.stdout.off("error", failed);
+    }
   }
 }

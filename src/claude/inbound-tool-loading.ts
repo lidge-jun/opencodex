@@ -9,27 +9,20 @@ export function isToolLoadingModelSelectors(value: unknown): value is string[] {
     typeof entry === "string" && entry.length <= 512 && /^[^\s/*]+\/[^\s*]+\*?$/.test(entry));
 }
 
-/** Whether a resolved provider/model route matches a valid tool-loading selector list. */
 export function toolLoadingModelMatches(value: unknown, model: string): boolean {
   return isToolLoadingModelSelectors(value) && value.some(pattern =>
     pattern.endsWith("*") ? model.startsWith(pattern.slice(0, -1)) : model === pattern);
 }
 
 /** Client discovery evidence in the original Messages body (shared by the Responses and Chat projections). */
-export interface ClientToolDiscovery {
+interface ClientToolDiscovery {
   /** Tools the client declared with `defer_loading: true`. */
   deferred: Set<string>;
-  /** Every tool name the assistant has called. */
   used: Set<string>;
   /** Deferred tool -> the ToolSearch call id whose successful result first loaded it. */
   loadAt: Map<string, string>;
 }
 
-/**
- * Read discovery evidence: a successful structured ToolSearch `tool_reference` for a deferred tool
- * this request still declares and has not called before that result. Returns null when the
- * client body is not the expected shape or reuses a tool_use id, so callers send it unchanged.
- */
 export function readClientToolDiscovery(raw: Rec, isDeclared: (name: string) => boolean): ClientToolDiscovery | null {
   if (!Array.isArray(raw.tools) || !Array.isArray(raw.messages)) return null;
   const deferred = new Set<string>();

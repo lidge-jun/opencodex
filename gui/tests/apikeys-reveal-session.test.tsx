@@ -1,6 +1,7 @@
 /** @jsxImportSource react */
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, type ComponentProps } from "react";
 import type { Root } from "react-dom/client";
 import ApiKeysListPanel from "../src/components/apikeys-workspace/ApiKeysListPanel";
@@ -10,14 +11,13 @@ import { configureApiTargets, hasApiSession, installApiAuthFetch, installApiSess
 import { clearClientResourceStoresForTests } from "../src/client-resource";
 import { standaloneApiTargets } from "../src/api-targets";
 import { readSessionListCacheEntry } from "../src/session-list-cache";
-import type { RevealKeyResult } from "../src/pages/api-keys-utils";
+import type { RevealKeyResult } from "../src/pages/api-key-policy";
 
 const origin = "http://127.0.0.1:10100";
 const full = "ocx_data_" + "a".repeat(40);
 const key = { id: "k1", name: "alpha", prefix: "ocx_data_aaaaaaaa...",
   createdAt: "2026-01-01T00:00:00.000Z", usage: { requests7d: 0, totalRequests: 0 } };
-const globals = ["document", "window", "navigator", "localStorage", "sessionStorage", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Record<string, PropertyDescriptor | undefined>;
+let dom: DomHarness;
 let win: Window;
 let root: Root | null;
 let container: HTMLDivElement;
@@ -25,29 +25,26 @@ let container: HTMLDivElement;
 beforeEach(async () => {
   clearClientResourceStoresForTests();
   resetApiAuthFetchForTests();
-  previous = Object.fromEntries(globals.map(k => [k, Object.getOwnPropertyDescriptor(globalThis, k)]));
-  win = new Window({ url: origin });
-  for (const k of ["document", "navigator", "localStorage", "sessionStorage"] as const)
-    Object.defineProperty(globalThis, k, { configurable: true, value: win[k] });
-  Object.defineProperty(globalThis, "window", { configurable: true, value: win });
-  Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { configurable: true, value: true });
+  dom = installDom({ url: origin, windowGlobals: ["sessionStorage"], saveGlobals: ["fetch"], createHost: true });
+  win = dom.window;
+  container = dom.host;
   document.head.innerHTML = '<meta name="opencodex-runtime-role" content="standalone">';
   configureApiTargets(standaloneApiTargets(""));
-  container = document.createElement("div");
-  document.body.append(container);
   const { createRoot } = await import("react-dom/client");
   root = createRoot(container);
 });
 
 afterEach(async () => {
-  await act(async () => root?.unmount());
-  root = null;
-  resetApiAuthFetchForTests();
-  clearClientResourceStoresForTests();
-  win.close();
-  for (const k of globals) {
-    if (previous[k]) Object.defineProperty(globalThis, k, previous[k]!);
-    else Reflect.deleteProperty(globalThis, k);
+  try {
+    await dom.unmount(root);
+  } finally {
+    try {
+      root = null;
+      resetApiAuthFetchForTests();
+      clearClientResourceStoresForTests();
+    } finally {
+      await dom.teardown();
+    }
   }
 });
 

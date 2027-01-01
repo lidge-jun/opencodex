@@ -1,9 +1,5 @@
-/**
- * ProviderDetails — the detail header + tab shell (WP090+091). Owns tab state
- * and composes the Overview/Models/Usage/Settings panels.
- */
 import { useCallback, useMemo, useRef, useState } from "react";
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 import type { WorkspaceItem } from "../../provider-workspace/catalog";
 import { formatProviderDisplayName } from "../../provider-icons";
 import { isAccountProvider, isFreeProvider } from "../../provider-workspace/catalog";
@@ -15,7 +11,7 @@ import { IconChevron, IconTrash } from "../../icons";
 import ProviderOverview from "./ProviderOverview";
 import { useProviderProbeState } from "./use-provider-probe-state";
 import type { CatalogPreset } from "../provider-catalog/provider-presets";
-import type { ModelRow } from "../../pages/models-shared";
+import type { ModelRow } from "../../pages/model-options";
 import ProviderModels from "./ProviderModels";
 import type { ProviderModelVisibility } from "../../provider-workspace/use-provider-model-visibility";
 import ProviderUsage from "./ProviderUsage";
@@ -60,6 +56,7 @@ export default function ProviderDetails({
   accountLoadState,
   accountsFocusToken = 0,
   accountsFocusProvider = null,
+  accountsFocusAdd = false,
   settingsFocusToken = 0,
   settingsFocusProvider = null,
   settingsFocusField = null,
@@ -111,6 +108,8 @@ export default function ProviderDetails({
   accountsFocusToken?: number;
   /** Provider that owns the current accountsFocusToken; other providers ignore it. */
   accountsFocusProvider?: string | null;
+  /** The same request also asks for the add-account field (Antigravity CLI accounts). */
+  accountsFocusAdd?: boolean;
   /** When this token increases for settingsFocusProvider, switch to the Settings tab (deep link). */
   settingsFocusToken?: number;
   settingsFocusProvider?: string | null;
@@ -124,7 +123,6 @@ export default function ProviderDetails({
   loginCapture?: import("../../api").ApiTargetCapture;
   authHandlers?: ProviderAuthHandlers;
   onCodexActiveNeedsReauthChange?: (needs: boolean) => void;
-  /** Shared Codex account state owned by Providers (WP3). */
   codexController?: CodexAccountPoolController;
   onUpdateProvider?: ProviderUpdateCallback;
   /** Dashboard server identity; provider names are only unique within one target. */
@@ -169,6 +167,7 @@ export default function ProviderDetails({
   // Pending until ProviderSettings has focused the control, so reopening Settings later does not
   // pull focus back to it.
   const [accountModeFocusToken, setAccountModeFocusToken] = useState(0);
+  const [addAccountFocusToken, setAddAccountFocusToken] = useState(0);
   const [mutationRevision, setMutationRevision] = useState(0);
   const registerSettingsSave = useCallback((save: (() => Promise<boolean>) | null) => {
     settingsSaveRef.current = save;
@@ -236,10 +235,6 @@ export default function ProviderDetails({
   const wrappedAuthHandlers = useMemo<ProviderAuthHandlers | undefined>(() => {
     if (!authHandlers) return undefined;
     const bump = () => setMutationRevision(revision => revision + 1);
-    // Void-returning handlers (such as removeApiKey or login launchers) resolve normally when
-    // confirmation is cancelled or a dialog opens; confirmed roster changes already flow through
-    // accounts/keys/oauth in connectionIdentity above. Only explicit boolean/outcome receipts
-    // bump mutationRevision directly.
     return {
       ...authHandlers,
       async onAddApiKey(provider, key) {
@@ -273,14 +268,10 @@ export default function ProviderDetails({
     setTab(next);
   }, [tab, settingsDirty, settingsTargetKey]);
 
-  // Adjust related state when accountsFocusToken changes during render (not in an
-  // effect) so the Accounts tab is selected without a one-frame stale paint.
-  // https://react.dev/learn/you-might-not-need-an-effect#adjusting-some-state-when-a-prop-changes
-  // Hold a non-zero token until authSurface exists so mount-time focus from
-  // revealProviderAccounts is not marked seen before Accounts can open.
   if (scopedAccountsFocusToken !== seenAccountsFocusToken && !(scopedAccountsFocusToken && !authSurface)) {
     setSeenAccountsFocusToken(scopedAccountsFocusToken);
     if (scopedAccountsFocusToken && authSurface) {
+      setAddAccountFocusToken(accountsFocusAdd ? scopedAccountsFocusToken : 0);
       if (settingsDirty && tab === "settings") {
         setPendingLeave({ next: "accounts", targetKey: settingsTargetKey });
       } else {
@@ -300,6 +291,7 @@ export default function ProviderDetails({
     }
   }
   const clearAccountModeFocus = useCallback(() => setAccountModeFocusToken(0), []);
+  const clearAddAccountFocus = useCallback(() => setAddAccountFocusToken(0), []);
 
   const requestDeselect = useCallback(() => {
     if (settingsDirty && tab === "settings") {
@@ -354,7 +346,7 @@ export default function ProviderDetails({
           {onRemoveProvider && (
             <button
               type="button"
-              className="btn btn-ghost btn-sm btn-icon-only"
+              className="btn btn-ghost btn-sm btn-icon-only pws-detail-delete-btn"
               onClick={() => onRemoveProvider(item.name)}
               aria-label={t("pws.removeConfirmTitle")}
               title={t("pws.removeConfirmTitle")}
@@ -483,7 +475,8 @@ export default function ProviderDetails({
             {...(onRefreshQuota ? { onRefreshQuota } : {})}
           />
         )}
-        {tab === "accounts" && authSurface === "agy-accounts" && <AgyAccounts key={JSON.stringify([targetKey, apiBase])} apiBase={apiBase} targetKey={targetKey} />}
+        {tab === "accounts" && authSurface === "agy-accounts" && <AgyAccounts key={JSON.stringify([targetKey, apiBase, item.name])} apiBase={apiBase} provider={item.name} targetKey={targetKey}
+          addFocusToken={addAccountFocusToken} onAddFocused={clearAddAccountFocus} />}
         {tab === "accounts" && authSurface !== "agy-accounts" && (
           <ProviderAuthPanel
             key={JSON.stringify([targetKey, apiBase, item.name])}

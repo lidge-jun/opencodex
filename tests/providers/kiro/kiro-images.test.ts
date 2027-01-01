@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createKiroAdapter } from "../../../src/adapters/kiro";
+import { createKiroAdapter } from "../../../src/adapters/kiro/adapter";
 import { normalizeKiroImages, KIRO_IMAGE_BASE64_BUDGET, KIRO_MAX_IMAGES_PER_MESSAGE, KIRO_MAX_IMAGES_PER_REQUEST, type KiroImage } from "../../../src/adapters/kiro-images";
 import { resetNormalizeStateForTests, TIER_SPECS, type EncodeFn } from "../../../src/adapters/anthropic-image-normalize";
 import { sniffImageDimensions } from "../../../src/adapters/anthropic-image-guard";
@@ -49,7 +49,6 @@ describe("kiro adapter — native images", () => {
     const { body } = await createKiroAdapter(provider).buildRequest(parsedWith(messages));
     const uim = currentUim(body);
     expect(uim.images).toEqual([{ format: "png", source: { bytes: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==" } }]);
-    // text still extracted, image NOT inlined as text
     expect(uim.content).toContain("what is this");
     expect(String(uim.content)).not.toContain("AAAA");
   });
@@ -96,7 +95,6 @@ describe("kiro adapter — native images", () => {
   });
 });
 
-// --- Generous image pipeline on the kiro wire (devlog 260714 .../050, K1-K4) ---
 
 const ONE_PX_PNG =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
@@ -311,8 +309,6 @@ describe("kiro generous image pipeline", () => {
 test("K2b: tool-result image rides its carrier and is normalized through the real wiring", async () => {
   resetNormalizeStateForTests();
   const big = await realPngB64(4000, 3000);
-  // Declared tool makes the tool result STRUCTURED (pendingImages path, kiro.ts:293),
-  // not the fallback text carrier — C-gate round 1 blocker.
   const req = parsedWith([
     { role: "user", content: "run it", timestamp: 0 },
     { role: "assistant", content: [{ type: "toolCall", id: "t1", name: "shot", arguments: {} }], model: "m", timestamp: 0 },

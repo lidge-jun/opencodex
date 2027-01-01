@@ -4,7 +4,7 @@ import { isAnthropicOutputSchema, satisfiesOpenAiStrictSchema } from "../adapter
 import { resolveAlias } from "./alias";
 import { configuredClassifierRoute } from "./classifier-routing";
 import { stripOneMillionMarker } from "./context-windows";
-import { isUnresolvedDesktop3pAlias, resolveDesktop3pAlias } from "./desktop-3p";
+import { isKnownDesktop3pModelId, isUnresolvedDesktop3pAlias, resolveDesktop3pAlias } from "./desktop-3p";
 import { desktopProfileRouteForAlias, validDateAlias } from "./desktop-profile";
 import { AnthropicRequestError, DesktopModelMappingUnavailableError, isRec, type Rec } from "./inbound-records";
 
@@ -55,6 +55,29 @@ export function resolveInboundModel(model: string, cc?: OcxClaudeCodeConfig): st
   return model;
 }
 
+// Only then is the marker treated as synthetic and the bare base decoded: a Desktop 3P alias is a
+// HASH registered WITHOUT the marker, so an exact lookup can never resolve a synthetic one.
+export function decodeClaudeFastSelector(
+  raw: string,
+  cc: OcxClaudeCodeConfig | undefined,
+  isRealModel: (id: string) => boolean,
+): string {
+  const model = stripOneMillionMarker(raw);
+  const exact = resolveInboundModel(model, cc);
+  if (!model.endsWith("--fast")) return exact;
+  const fullMapping = cc?.modelMap?.[model];
+  if (resolveAlias(model) || isKnownDesktop3pModelId(model)
+    || (typeof fullMapping === "string" && fullMapping.length > 0)) return exact;
+  // A real `x--fast` model is not the Fast row of `x`, so a model-map entry on `x` must not reroute it.
+  if (exact === model && isRealModel(model)) return exact;
+  const bare = model.slice(0, -"--fast".length);
+  // A classifier fallback is not an exact match for a registered Desktop base.
+  // Preserve established non-Desktop fallback behavior while decoding that base first.
+  if (exact !== model && !resolveDesktop3pAlias(bare)) return exact;
+  const decodedBase = resolveInboundModel(bare, cc);
+  return decodedBase === bare ? exact : `${decodedBase}--fast`;
+}
+
 /** budget_tokens ladder -> Responses reasoning effort (003: real API min is 1024; never forward raw). */
 export function effortForThinkingBudget(budget: number): string {
   if (budget <= 4096) return "low";
@@ -62,14 +85,8 @@ export function effortForThinkingBudget(budget: number): string {
   return "high";
 }
 
-/**
- * Adaptive-thinking wire (devlog 080): Claude Code /effort sends
- * `thinking:{type:"adaptive"}` + `output_config:{effort:"..."}` (verified by local
- * capture of claude 2.1.207 and CLIProxyAPI#1540). Forward the level verbatim when it
- * is a known Responses effort; unknown strings are dropped so downstream defaults win.
- * `persistent` reaches here only through the generated-agent effort directive; the route's
- * Persistent capability decides its wire value downstream.
- */
+// Forward the level verbatim when it is a known Responses effort; unknown strings are dropped so
+// downstream defaults win.
 const OUTPUT_CONFIG_EFFORTS = new Set(["minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"]);
 export function effortFromOutputConfig(outputConfig: unknown): string | undefined {
   if (!isRec(outputConfig)) return undefined;

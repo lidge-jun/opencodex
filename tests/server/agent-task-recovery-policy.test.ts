@@ -15,8 +15,9 @@ import type { OcxConfig } from "../../src/types";
 import {
   codexHeaders, encryptedInput, fakeChatGptJwt, FERNET_TASK, originalFetch, post, recoverySse, routedConfig, SECOND_FERNET_TASK,
 } from "../helpers/agent-task-recovery";
+import { drainAndRemoveFixtureRoots } from "../helpers/fixture-teardown";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
-import { removeTreeWithRetry } from "../helpers/remove-tree";
+import { BACKGROUND_WORK_TEARDOWN_TIMEOUT_MS, removeTreeAfterBackgroundWork } from "../helpers/remove-tree";
 
 // #10082: a policy route keeps the right to read the request's encrypted task when it moves to the next
 // candidate, without handing the ChatGPT login to that candidate.
@@ -39,19 +40,21 @@ beforeEach(() => {
   resetAgentTaskRecoveryState();
   sent = [];
 });
-afterEach(() => {
+afterEach(async () => {
   Date.now = realNow;
-  globalThis.fetch = originalFetch;
   resetAgentTaskRecoveryState();
   clearResponseStateForTests();
   releaseSpend?.();
-  if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
-  else process.env.OPENCODEX_HOME = previousHome;
-  removeTreeWithRetry(home);
-});
+  // The first policy fallback of the process opens routing-history.sqlite in this home. Windows cannot
+  // remove the home until the drain has closed that database.
+  await drainAndRemoveFixtureRoots({ roots: [{ path: home, remove: removeTreeAfterBackgroundWork }], restoreEnvironment: () => {
+    globalThis.fetch = originalFetch;
+    if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
+    else process.env.OPENCODEX_HOME = previousHome;
+  } });
+}, BACKGROUND_WORK_TEARDOWN_TIMEOUT_MS);
 
 const recovered = () => new Response(recoverySse(TASK), { headers: { "content-type": "text/event-stream" } });
-/** Records every outgoing request. `down` hosts answer 503. */
 function upstream(down: string[] = [], chatgpt: () => Response | Promise<Response> = recovered) {
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = input instanceof Request ? input.url : String(input);
@@ -116,7 +119,6 @@ describe("encrypted agent task across policy candidates", () => {
     const config = policy(["one/m", "two/m"], {}, { enabled: true, cacheEntries: 1 });
     // Both turns use one login. The cache is kept per token, and a new token would differ after a full second.
     const headers = codexHeaders(ACCOUNT);
-    // An earlier turn of the thread recovered the first task.
     expect((await post(config, "three/m", encryptedInput(), headers)).status).toBe(200);
     sent = [];
     const tail = encryptedInput({ ciphertext: SECOND_FERNET_TASK });
@@ -294,7 +296,6 @@ describe("a request's own task recovery", () => {
     const handle = open(encryptedInput(), owned(headers));
     expect((await next(handle, encryptedInput(), {}, { retries: 2, timeoutMs: 10 * 60_000 })).recovered).toBe(false);
     expect(chatgptSends()).toBe(1);
-    // A new candidate is refused by the same check before anything is sent.
     expect(await next(open(encryptedInput(), owned(headers)))).toEqual({ recovered: false, reason: "admission_denied" });
     expect(chatgptSends()).toBe(1);
   });

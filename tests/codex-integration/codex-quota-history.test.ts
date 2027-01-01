@@ -81,6 +81,44 @@ describe("bounded quota observation history", () => {
     expect(reloaded.read("pool-a", identity, now).samples.map(row => row.shortWindowAbsent)).toEqual([true, undefined, undefined, undefined]);
   });
 
+  test("the disk encoder follows every bucket mutation without exposing the stored samples", () => {
+    const history = new CodexQuotaHistory();
+    const check = (at = now) => {
+      const json = history.diskJSON(at);
+      expect(JSON.parse(json)).toEqual(history.serialize(at));
+      expect(history.diskJSON(at)).toBe(json);
+    };
+    history.append(writer, sample(now - 2), now);
+    check();
+    history.append(writer, sample(now - 3), now);
+    history.append({ ...writer, accountId: "pool-b" }, sample(), now);
+    check();
+    check(now + QUOTA_HISTORY_LIMITS.ageMs - 2);
+    history.append({ ...writer, historyIdentity: replacement }, sample(), now);
+    check();
+    history.reconcile(new Set(["pool-a"]));
+    check();
+    history.read("pool-a", identity, now);
+    check();
+    history.hydrate({ version: 1, accounts: { "pool-a": { identity, samples: [sample()] } } }, now);
+    check();
+    history.clear();
+    check();
+  });
+
+  test("only the disk representation places a recently updated bucket last", () => {
+    const history = new CodexQuotaHistory();
+    history.append(writer, sample(now - 3), now);
+    history.append({ ...writer, accountId: "pool-b" }, sample(now - 2), now);
+    const before = history.diskJSON(now);
+    history.append(writer, sample(now - 1, 42.125), now);
+    const after = JSON.parse(history.diskJSON(now));
+    expect(Object.keys(after.accounts)).toEqual(["pool-b", "pool-a"]);
+    expect(Object.keys(history.serialize(now).accounts)).toEqual(["pool-a", "pool-b"]);
+    expect(after.accounts["pool-b"]).toEqual(JSON.parse(before).accounts["pool-b"]);
+    expect(after.accounts["pool-a"].samples).toEqual([sample(now - 3), sample(now - 1, 42.125)]);
+  });
+
   test("global retention evicts oldest samples and stays below the serialized byte bound", () => {
     const history = new CodexQuotaHistory();
     for (let account = 0; account < 65; account++) {

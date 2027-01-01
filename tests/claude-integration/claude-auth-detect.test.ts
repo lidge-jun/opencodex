@@ -211,7 +211,6 @@ test("opencodex's own admission key is not counted as user auth", () => {
   });
   expect(own.presence).toBe("absent");
 
-  // Same value in ANTHROPIC_API_KEY is ours too.
   expect(detectClaudeAuth({
     ...base,
     env: () => ({ ANTHROPIC_API_KEY: "sk-ocx-admission" }),
@@ -228,7 +227,6 @@ test("opencodex's own admission key is not counted as user auth", () => {
   expect(user.foundBy).toBe("exported-env");
 });
 
-// ownAdmissionTokens must read the configured pool, and tolerate an absent one.
 test("ownAdmissionTokens reads configured admission keys", () => {
   expect(ownAdmissionTokens({ apiKeys: [{ key: "a" }, { key: "b" }] })).toEqual(["a", "b"]);
   expect(ownAdmissionTokens({})).toEqual([]);

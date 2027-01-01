@@ -33,7 +33,6 @@ function assertSameNode(path: string, expected: BigIntStats, directory = false):
   if (current.dev !== expected.dev || current.ino !== expected.ino) throw invalidCredential();
 }
 
-/** Read only through the validated descriptor, with a fixed maximum allocation and no links. */
 function readPinnedToken(configDir: string, harden: boolean): string {
   const dir = join(configDir, "claude-intercept");
   const directory = lstatSync(dir, { bigint: true });

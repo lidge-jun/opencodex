@@ -149,6 +149,13 @@ export function publishDecisionAccountQuota(provider: string, id: string, genera
   accounts.set(key, { generation, windows: copyWindows(merged) });
   return merged.length > MAX_WINDOWS ? [] : accepted;
 }
+/** Read a pool's already-loaded roster with credential generations; undefined when nothing is loaded for the current config root. */
+export function readDecisionQuotaRoster(provider: string): readonly DecisionQuotaAccount[] | undefined {
+  const roster = rosters.get(provider);
+  if (roster?.root !== getConfigDir()) return undefined;
+  return roster.accounts.map(row => ({ ...row }));
+}
+
 /** Read a pool's already-loaded roster with generation-matched windows; undefined when nothing is loaded for the current config root. */
 export function readLoadedDecisionQuotaPool(provider: string): readonly { id: string; usable: boolean; windows?: readonly DecisionQuotaWindow[] }[] | undefined {
   const roster = rosters.get(provider);

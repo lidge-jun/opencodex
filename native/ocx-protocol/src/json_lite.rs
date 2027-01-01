@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 
+use crate::json_cursor::JsonCursor;
 use crate::sse_field_value;
 
 const MAX_JSON_DEPTH: usize = 64;
@@ -64,72 +65,29 @@ impl JsonValue {
 
     pub(crate) fn get(&self, key: &str) -> Option<&JsonValue> {
         let entries = self.as_object()?;
-        entries
-            .iter()
-            .rev()
-            .find(|(k, _)| k == key)
-            .map(|(_, v)| v)
+        entries.iter().rev().find(|(k, _)| k == key).map(|(_, v)| v)
     }
 }
 
 pub(crate) fn parse_json(input: &str) -> Option<JsonValue> {
     let mut parser = JsonParser {
-        src: input,
-        bytes: input.as_bytes(),
-        pos: 0,
+        cursor: JsonCursor::new(input),
         nodes: 0,
     };
-    parser.skip_ws();
     let value = parser.parse_value(0)?;
-    parser.skip_ws();
-    if parser.pos == parser.bytes.len() {
-        Some(value)
-    } else {
-        None
-    }
-}
-
-/// Parse four strictly ASCII hexadecimal digits from `bytes[pos..pos+4]`.
-pub(crate) fn parse_hex4_at(bytes: &[u8], pos: &mut usize) -> Option<u16> {
-    let slice = bytes.get(*pos..*pos + 4)?;
-    if !slice.iter().all(|b| b.is_ascii_hexdigit()) {
-        return None;
-    }
-    let mut val: u16 = 0;
-    for &b in slice {
-        let digit = match b {
-            b'0'..=b'9' => u16::from(b - b'0'),
-            b'a'..=b'f' => u16::from(b - b'a' + 10),
-            b'A'..=b'F' => u16::from(b - b'A' + 10),
-            _ => return None,
-        };
-        val = (val << 4) | digit;
-    }
-    *pos += 4;
-    Some(val)
+    parser.cursor.skip_ws();
+    parser.cursor.is_eof().then_some(value)
 }
 
 struct JsonParser<'a> {
-    src: &'a str,
-    bytes: &'a [u8],
-    pos: usize,
+    cursor: JsonCursor<'a>,
     nodes: usize,
 }
 
-impl<'a> JsonParser<'a> {
+impl JsonParser<'_> {
     fn bump_node(&mut self) -> Option<()> {
         self.nodes += 1;
         (self.nodes <= MAX_JSON_NODES).then_some(())
-    }
-
-    fn skip_ws(&mut self) {
-        while let Some(&b) = self.bytes.get(self.pos) {
-            if matches!(b, b' ' | b'\t' | b'\r' | b'\n') {
-                self.pos += 1;
-            } else {
-                break;
-            }
-        }
     }
 
     fn parse_value(&mut self, depth: usize) -> Option<JsonValue> {
@@ -137,47 +95,42 @@ impl<'a> JsonParser<'a> {
             return None;
         }
         self.bump_node()?;
-        self.skip_ws();
-        let &b = self.bytes.get(self.pos)?;
-        match b {
+        self.cursor.skip_ws();
+        match self.cursor.peek()? {
             b'n' => self.parse_literal(b"null", JsonValue::Null),
             b't' => self.parse_literal(b"true", JsonValue::Bool(true)),
             b'f' => self.parse_literal(b"false", JsonValue::Bool(false)),
-            b'"' => self.parse_string().map(JsonValue::String),
+            b'"' => self.cursor.parse_string().map(JsonValue::String),
             b'[' => self.parse_array(depth + 1),
             b'{' => self.parse_object(depth + 1),
-            b'-' | b'0'..=b'9' => self.parse_number().map(JsonValue::Number),
+            b'-' | b'0'..=b'9' => self.cursor.parse_number().map(JsonValue::Number),
             _ => None,
         }
     }
 
     fn parse_literal(&mut self, lit: &[u8], val: JsonValue) -> Option<JsonValue> {
-        if self.bytes.get(self.pos..)?.starts_with(lit) {
-            self.pos += lit.len();
-            Some(val)
-        } else {
-            None
-        }
+        self.cursor.expect_lit(lit)?;
+        Some(val)
     }
 
     fn parse_array(&mut self, depth: usize) -> Option<JsonValue> {
-        self.pos += 1;
-        self.skip_ws();
+        self.cursor.advance();
+        self.cursor.skip_ws();
         let mut items = Vec::new();
-        if self.bytes.get(self.pos) == Some(&b']') {
-            self.pos += 1;
+        if self.cursor.peek() == Some(b']') {
+            self.cursor.advance();
             return Some(JsonValue::Array(items));
         }
         loop {
             items.push(self.parse_value(depth)?);
-            self.skip_ws();
-            match self.bytes.get(self.pos)? {
+            self.cursor.skip_ws();
+            match self.cursor.peek()? {
                 b',' => {
-                    self.pos += 1;
-                    self.skip_ws();
+                    self.cursor.advance();
+                    self.cursor.skip_ws();
                 }
                 b']' => {
-                    self.pos += 1;
+                    self.cursor.advance();
                     return Some(JsonValue::Array(items));
                 }
                 _ => return None,
@@ -186,25 +139,22 @@ impl<'a> JsonParser<'a> {
     }
 
     fn parse_object(&mut self, depth: usize) -> Option<JsonValue> {
-        self.pos += 1;
-        self.skip_ws();
+        self.cursor.advance();
+        self.cursor.skip_ws();
         let mut entries: Vec<(String, JsonValue)> = Vec::new();
         let mut index_map: Option<HashMap<String, usize>> = None;
-        if self.bytes.get(self.pos) == Some(&b'}') {
-            self.pos += 1;
+        if self.cursor.peek() == Some(b'}') {
+            self.cursor.advance();
             return Some(JsonValue::Object(entries));
         }
         loop {
-            self.skip_ws();
-            if self.bytes.get(self.pos) != Some(&b'"') {
+            self.cursor.skip_ws();
+            let key = self.cursor.parse_string()?;
+            self.cursor.skip_ws();
+            if self.cursor.peek() != Some(b':') {
                 return None;
             }
-            let key = self.parse_string()?;
-            self.skip_ws();
-            if self.bytes.get(self.pos) != Some(&b':') {
-                return None;
-            }
-            self.pos += 1;
+            self.cursor.advance();
             let value = self.parse_value(depth)?;
 
             // Deduplicate keys using JS JSON.parse last-key-wins semantics without
@@ -230,127 +180,16 @@ impl<'a> JsonParser<'a> {
                 }
             }
 
-            self.skip_ws();
-            match self.bytes.get(self.pos)? {
-                b',' => self.pos += 1,
+            self.cursor.skip_ws();
+            match self.cursor.peek()? {
+                b',' => self.cursor.advance(),
                 b'}' => {
-                    self.pos += 1;
+                    self.cursor.advance();
                     return Some(JsonValue::Object(entries));
                 }
                 _ => return None,
             }
         }
-    }
-
-    fn parse_string(&mut self) -> Option<String> {
-        if self.bytes.get(self.pos) != Some(&b'"') {
-            return None;
-        }
-        self.pos += 1;
-        let mut out = String::new();
-        let mut run_start = self.pos;
-
-        while let Some(&b) = self.bytes.get(self.pos) {
-            match b {
-                b'"' => {
-                    if self.pos > run_start {
-                        out.push_str(&self.src[run_start..self.pos]);
-                    }
-                    self.pos += 1;
-                    return Some(out);
-                }
-                b'\\' => {
-                    if self.pos > run_start {
-                        out.push_str(&self.src[run_start..self.pos]);
-                    }
-                    self.pos += 1;
-                    let &esc = self.bytes.get(self.pos)?;
-                    self.pos += 1;
-                    match esc {
-                        b'"' => out.push('"'),
-                        b'\\' => out.push('\\'),
-                        b'/' => out.push('/'),
-                        b'b' => out.push('\u{0008}'),
-                        b'f' => out.push('\u{000C}'),
-                        b'n' => out.push('\n'),
-                        b'r' => out.push('\r'),
-                        b't' => out.push('\t'),
-                        b'u' => {
-                            let code = parse_hex4_at(self.bytes, &mut self.pos)?;
-                            if (0xD800..=0xDBFF).contains(&code) {
-                                if self.bytes.get(self.pos..self.pos + 2) == Some(b"\\u") {
-                                    let saved = self.pos;
-                                    self.pos += 2;
-                                    let low = parse_hex4_at(self.bytes, &mut self.pos)?;
-                                    if (0xDC00..=0xDFFF).contains(&low) {
-                                        let combined = 0x10000
-                                            + ((u32::from(code) - 0xD800) << 10)
-                                            + (u32::from(low) - 0xDC00);
-                                        out.push(char::from_u32(combined).unwrap_or('\u{FFFD}'));
-                                        run_start = self.pos;
-                                        continue;
-                                    }
-                                    self.pos = saved;
-                                }
-                                out.push('\u{FFFD}');
-                            } else if (0xDC00..=0xDFFF).contains(&code) {
-                                out.push('\u{FFFD}');
-                            } else {
-                                out.push(char::from_u32(u32::from(code)).unwrap_or('\u{FFFD}'));
-                            }
-                        }
-                        _ => return None,
-                    }
-                    run_start = self.pos;
-                }
-                0x00..=0x1F => return None,
-                _ => {
-                    // `self.src` is already valid UTF-8 and ASCII delimiters (< 0x80) never appear
-                    // inside multi-byte UTF-8 sequences, so advancing one byte stays O(N) overall.
-                    self.pos += 1;
-                }
-            }
-        }
-        None
-    }
-
-    fn parse_number(&mut self) -> Option<f64> {
-        let start = self.pos;
-        if self.bytes.get(self.pos) == Some(&b'-') {
-            self.pos += 1;
-        }
-        match self.bytes.get(self.pos)? {
-            b'0' => self.pos += 1,
-            b'1'..=b'9' => {
-                self.pos += 1;
-                while matches!(self.bytes.get(self.pos), Some(b'0'..=b'9')) {
-                    self.pos += 1;
-                }
-            }
-            _ => return None,
-        }
-        if self.bytes.get(self.pos) == Some(&b'.') {
-            self.pos += 1;
-            if !matches!(self.bytes.get(self.pos), Some(b'0'..=b'9')) {
-                return None;
-            }
-            while matches!(self.bytes.get(self.pos), Some(b'0'..=b'9')) {
-                self.pos += 1;
-            }
-        }
-        if matches!(self.bytes.get(self.pos), Some(b'e' | b'E')) {
-            self.pos += 1;
-            if matches!(self.bytes.get(self.pos), Some(b'+' | b'-')) {
-                self.pos += 1;
-            }
-            if !matches!(self.bytes.get(self.pos), Some(b'0'..=b'9')) {
-                return None;
-            }
-            while matches!(self.bytes.get(self.pos), Some(b'0'..=b'9')) {
-                self.pos += 1;
-            }
-        }
-        self.src[start..self.pos].parse::<f64>().ok()
     }
 }
 
@@ -405,6 +244,30 @@ mod tests {
         assert!(parse_json(r#"{"s":"\u0061"}"#).is_some());
         assert!(parse_json("{\"a\":}").is_none());
         assert!(parse_json("[1] trailing").is_none());
+    }
+
+    #[test]
+    fn cursor_preserves_number_grammar_and_unpaired_surrogates() {
+        for invalid in [
+            "-",
+            "01",
+            "1.",
+            "1e",
+            "1e+",
+            "[.2]",
+            "true false",
+            "[null,]",
+        ] {
+            assert!(parse_json(invalid).is_none(), "{invalid}");
+        }
+        assert_eq!(
+            parse_json(" \t-1.25E+2\r\n").unwrap().as_f64(),
+            Some(-125.0)
+        );
+        assert_eq!(
+            parse_json(r#""\uD800\u0061\uDC00""#).unwrap().as_str(),
+            Some("�a�")
+        );
     }
 
     #[test]

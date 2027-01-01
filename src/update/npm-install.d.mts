@@ -11,6 +11,7 @@ export declare function runWindowsInstallerSync(invocation: NpmInvocation, optio
 }): { status: number | null; processTreeExited: boolean };
 export declare function runNpmInstall(invocation: NpmInvocation | null, options?: {
   env?: NodeJS.ProcessEnv;
+  cwd?: string;
   timeoutMs?: number;
   authorizeMutation?: (kind: "package") => boolean;
   markerPath?: string;

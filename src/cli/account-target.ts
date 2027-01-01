@@ -8,12 +8,13 @@
  */
 import { MAIN_CODEX_ACCOUNT_ID } from "../codex/account-id";
 import { apiError, apiJson, fetchRows, type AccountDeps } from "./account-api";
+import { reportAccountSelectorError } from "./account-usage";
 
 /** `ocx account use <provider> auto`: clear the manual selection instead of making one. */
-export const AUTO_ACCOUNT_ARGUMENT = "auto";
+const AUTO_ACCOUNT_ARGUMENT = "auto";
 const MAIN_ALIAS = "main";
 
-export type CodexAccountTarget =
+type CodexAccountTarget =
   | { id: string }
   | { error: string; kind: "not_found" | "ambiguous" | "reserved" | "unavailable" }
   | { networkDown: true; transportError?: string };
@@ -24,9 +25,10 @@ export function isReservedCodexAccountWord(value: string): boolean {
   return word === AUTO_ACCOUNT_ARGUMENT || word === MAIN_ALIAS || word === MAIN_CODEX_ACCOUNT_ID;
 }
 
-/** Keep a local resolution miss consistent with the account API's not-found exit code. */
-export function reportCodexAccountTargetError(target: Extract<CodexAccountTarget, { error: string }>): number {
-  return apiError({ error: target.error }, target.error, target.kind === "not_found" ? 404 : 400);
+/** A miss keeps the account API's not-found exit code. An unreadable roster is a failed request. */
+export function reportCodexAccountTargetError(target: Extract<CodexAccountTarget, { error: string }>, wantsJson: boolean): number {
+  if (target.kind === "unavailable") return apiError({}, target.error, 503);
+  return reportAccountSelectorError(target.kind, target.error, wantsJson);
 }
 
 export async function resolveCodexAccountTarget(
@@ -69,7 +71,7 @@ export function resolveCodexAccountTargetFromRows(
   return { error: `Account not found: no Codex account has the id or alias "${requested}"`, kind: "not_found" };
 }
 
-export type CodexUseTarget =
+type CodexUseTarget =
   | { accountId: string | null }
   | Extract<CodexAccountTarget, { error: string }>
   | { networkDown: true; transportError?: string };

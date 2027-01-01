@@ -10,7 +10,7 @@ import {
   peekRoundRobinAccount,
   pickRoundRobinAccount,
   selectPriorityTier,
-} from "../../src/codex/pool-rotation";
+} from "../../src/oauth/pool-kernel";
 import {
   clearCodexAccountPin,
   codexAccountPriorityLookup,
@@ -64,15 +64,11 @@ function saveTestCredential(id: string): void {
   saveCodexAccountCredential(id, {
     accessToken: `access-${id}`,
     refreshToken: `refresh-${id}`,
-    expiresAt: Date.now() + 5 * 60_000,
+    expiresAt: Date.now() + 60 * 60_000,
     chatgptAccountId: `acct-${id}`,
   });
 }
 
-/**
- * `reconcileCodexRoutingHealth` ignores a generation it has already seen, and the counter is
- * module state shared by every test in this file, so each call needs a strictly higher one.
- */
 let sweepGeneration = 9_000_000;
 function generationContext(codexAccountIds: ReadonlySet<string>) {
   sweepGeneration += 1;
@@ -211,8 +207,6 @@ describe("setCodexAccountPriority", () => {
     expect(getCodexAccountPriority(config, "a")).toBe(DEFAULT_ACCOUNT_PRIORITY);
   });
 
-  // An empty map would still be a stored map, and routing's fast path keys off the
-  // key being absent — a pool that was ordered and then reset must look unordered.
   test("emptying the map drops the config key entirely", () => {
     const config = makeConfig({ codexAccountPriorities: { a: 1 } } as Partial<OcxConfig>);
     setCodexAccountPriority(config, "a", DEFAULT_ACCOUNT_PRIORITY);
@@ -660,8 +654,6 @@ describe("accountPoolStrategy new-session routing", () => {
       modelId: "gpt-reserve",
     });
 
-    // Reserve skips A in its own ring. The next shared request still takes B,
-    // as if the Reserve selection had never advanced the shared ring.
     expect(resolveCodexAccountForThread(null, config, now + 2, "reserve")).toBe("b");
     expect(getEffectiveActiveCodexAccountId(config)).toBe("a");
     expect(resolveCodexAccountForThread(null, config, now + 3, "shared")).toBe("b");
@@ -924,7 +916,6 @@ describe("accountPoolStrategy new-session routing", () => {
       modelId: "gpt-reserve",
     });
 
-    // Fill-first would normally advance a → b, but b is unavailable only to Reserve.
     expect(pickAlternateCodexAccount(config, "a", now + 1, "reserve")).toBe("c");
     expect(pickAlternateCodexAccount(config, "a", now + 1, "shared")).toBe("b");
 
@@ -954,8 +945,6 @@ describe("accountPoolStrategy new-session routing", () => {
     expect(promoted).toBeTruthy();
     expect(promoted).not.toBe(first);
     expect(config.activeCodexAccountId).toBe("a");
-    // Lowest usage is c; ring may pick b. Either is fine as long as it is not lowest-usage-forced when
-    // that would disagree with the ring — assert we did not stay on the failed account.
     expect(isCodexAccountInCooldown(first)).toBe(true);
   });
 
@@ -986,7 +975,6 @@ describe("accountPoolStrategy new-session routing", () => {
     const firstPick = pickAlternateCodexAccount(withoutReuse, "a");
     expect(firstPick).toBeTruthy();
     recordCodexUpstreamOutcome(withoutReuse, "a", 429);
-    // A second ring advance during record would promote past firstPick.
     expect(getEffectiveActiveCodexAccountId(withoutReuse)).not.toBe(firstPick);
     expect(getEffectiveActiveCodexAccountId(withoutReuse)).not.toBe("a");
     expect(withoutReuse.activeCodexAccountId).toBe("a");
@@ -1112,8 +1100,6 @@ describe("selection order across rotation strategies", () => {
     const config = makeThreeAccountConfig({ codexAccountPriorities: { a: 1 } } as Partial<OcxConfig>);
     primeAllQuota();
 
-    // Without the exclusion reaching eligibility the tier walk would select
-    // ["a"] and the caller's post-filter would leave nothing to fail over to.
     expect(pickAlternateCodexAccount(config, "a")).toBe("b");
   });
 
@@ -1159,7 +1145,6 @@ describe("selection order across rotation strategies", () => {
     expect(resolveCodexAccountForThread("pinned-thread", config)).toBe("a");
     updateAccountQuota("a", 95);
 
-    // Affinity wins, but the spent operator ceiling is durably over.
     expect(resolveCodexAccountForThread("pinned-thread", config)).toBe("a");
     expect(config.activeCodexAccountPinned).toBeUndefined();
 
@@ -1262,9 +1247,6 @@ describe("selection order across rotation strategies", () => {
     },
   );
 
-  // The expected sequences are the pre-feature ones, recorded literally. Comparing an
-  // unset config against an all-zero one only proves the two agree — both take the
-  // same fast path — so the literal is what actually guards against a regression.
   test.each([
     ["quota", ["a", "a", "a", "a", "a", "a"]],
     ["round-robin", ["a", "b", "c", "a", "b", "c"]],
@@ -1332,7 +1314,6 @@ describe("selection order across rotation strategies", () => {
       updateAccountQuota("b", 50);
       updateAccountQuota("c", 50);
       expect(resolveCodexAccountForThread(threadId, config)).toBe("a");
-      // Now "a" is past the threshold but NOT spent, and the siblings have far more room.
       updateAccountQuota("a", 90);
       updateAccountQuota("b", 10);
       updateAccountQuota("c", 10);
@@ -1340,11 +1321,8 @@ describe("selection order across rotation strategies", () => {
       const later = Date.now() + CODEX_THREAD_AFFINITY_REEVAL_INTERVAL_MS + 1;
       const served = resolveCodexAccountForThread(threadId, config, later);
       if (cacheAffinity) {
-        // c-4: the cache-affine account is chosen over the higher-headroom one. The prompt
-        // cache lives on "a"; crossing a threshold is a hint, not evidence "a" cannot serve.
         expect(served).toBe("a");
       } else {
-        // Flag off is byte-identical to today: the thread moves at the threshold.
         expect(served).not.toBe("a");
       }
     },
@@ -1364,8 +1342,6 @@ describe("selection order across rotation strategies", () => {
     const threadId = "spent-account-thread";
     expect(resolveCodexAccountForThread(threadId, config)).toBe("a");
 
-    // Fully spent, not merely busy. This is the half that keeps the change a REORDERING rather
-    // than a pin: affinity outranks quota, it does not outrank exhaustion.
     updateAccountQuota("a", 100);
     const later = Date.now() + CODEX_THREAD_AFFINITY_REEVAL_INTERVAL_MS + 1;
     expect(resolveCodexAccountForThread(threadId, config, later)).not.toBe("a");
@@ -1387,16 +1363,10 @@ describe("selection order across rotation strategies", () => {
     updateAccountQuota("b", 10);
     updateAccountQuota("c", 10);
     const later = Date.now() + CODEX_THREAD_AFFINITY_REEVAL_INTERVAL_MS + 1;
-    // Two copies of the same rule live in this file; a preview that disagreed with the final
-    // answer would hand subagent fallback a different account than the request actually uses.
     expect(previewCodexAccountForRequest(threadId, config, later)).toBe("a");
     expect(resolveCodexAccountForThread(threadId, config, later)).toBe("a");
   });
 
-  // #4546: under quota strategy with no cacheAffinity, a live binding may only
-  // move to an account that has genuine headroom AND is strictly cooler. These
-  // cases share the bind-then-re-eval harness with the cache-affinity tests
-  // above; they pin the narrowed preference, not a pin.
   test("a bound thread does not ping-pong among over-threshold accounts", () => {
     const config = makeThreeAccountConfig({
       accountPoolStrategy: "quota",
@@ -1426,8 +1396,6 @@ describe("selection order across rotation strategies", () => {
       now + CODEX_THREAD_AFFINITY_REEVAL_INTERVAL_MS + 1,
       now + 2 * CODEX_THREAD_AFFINITY_REEVAL_INTERVAL_MS + 2,
     ]) {
-      // Two copies of the same rule live in this file; a preview that disagreed with the
-      // final answer would hand subagent fallback a different account than the request uses.
       expect(previewCodexAccountForRequest(threadId, config, later)).toBe("a");
       expect(resolveCodexAccountForThread(threadId, config, later)).toBe("a");
     }
@@ -1438,9 +1406,6 @@ describe("selection order across rotation strategies", () => {
       accountPoolStrategy: "quota",
       autoSwitchThreshold: 80,
       activeCodexAccountId: "a",
-      // This case is about WHERE a threshold-driven move may land, so it states the
-      // capacity-first setting explicitly (#4546). Under the default a bound thread does
-      // not move on a threshold crossing at all, and the destination rule never runs.
       pool: { cacheAffinity: false },
     } as Partial<OcxConfig>);
     const threadId = "cache-safe-real-improvement";
@@ -1449,8 +1414,6 @@ describe("selection order across rotation strategies", () => {
     updateAccountQuota("c", 50);
     expect(resolveCodexAccountForThread(threadId, config)).toBe("a");
 
-    // "a" crossed the threshold; "b" still has headroom. The fix narrowed the
-    // replacement rule, it did not pin the thread.
     updateAccountQuota("a", 95);
     updateAccountQuota("b", 5);
     updateAccountQuota("c", 50);
@@ -1504,10 +1467,6 @@ describe("selection order across rotation strategies", () => {
     updateAccountQuota("c", 10);
     expect(resolveCodexAccountForThread(threadId, config)).toBe("a");
 
-    // 100% is exhaustion, not a pin. With cacheAffinity off, a 100 score without a
-    // 429/402 does not drop the binding by itself — stickiness-until-refusal is
-    // intended — but a sibling with genuine headroom is a real improvement and
-    // must still be taken. (An all-hot pool would keep the thread on "a".)
     updateAccountQuota("a", 100);
     updateAccountQuota("b", 5);
     updateAccountQuota("c", 50);
@@ -1540,9 +1499,6 @@ describe("selection order across rotation strategies", () => {
   });
 
   test("capacity-first refuses a destination with no headroom (#4546 ping-pong)", () => {
-    // The reported spiral, reproduced with the historical rule explicitly restored: every
-    // account is over the threshold, so every turn found a "cooler" account and moved again.
-    // A move now has to be worth making, so the thread stays and keeps its prefix.
     const config = makeThreeAccountConfig({
       accountPoolStrategy: "quota",
       autoSwitchThreshold: 80,
@@ -1605,8 +1561,6 @@ describe("selection order across rotation strategies", () => {
     // Served elsewhere, because "a" cannot take this request right now.
     const served = resolveCodexAccountForThread(threadId, config);
     expect(served).not.toBe("a");
-    // Preview agrees once the request path has chosen a detour, so subagent fallback scores
-    // the account that will actually serve.
     expect(previewCodexAccountForRequest(threadId, config)).toBe(served);
 
     // The binding was never surrendered: past the soft-avoid window and the failure window,
@@ -1655,12 +1609,10 @@ describe("selection order across rotation strategies", () => {
     updateAccountQuota("c", 30);
     const start = Date.now();
 
-    // A thread with no binding yet is a placement, not a move.
     expect(resolveCodexAccountForThreadDetailed(threadId, config, start)).toMatchObject({
       accountId: "a",
       affinity: { move: "new_bind", reason: "healthy" },
     });
-    // Served by its own healthy account.
     expect(resolveCodexAccountForThreadDetailed(threadId, config, start)).toMatchObject({
       affinity: { move: "reused", reason: "healthy" },
     });

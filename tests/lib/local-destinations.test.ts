@@ -1,31 +1,16 @@
-/**
- * The two destination contracts a process on the hub's own machine has (#4236).
- *
- * The defect this closes: eight local integrations hardcoded `http://127.0.0.1:<public port>`,
- * an address that does not exist on a hub whose listener binds a tailnet IP. The fix is NOT one
- * base URL substituted everywhere (maintainer review on #4236) — management discovery and
- * inference are different surfaces with different admission rules, so they get one resolver
- * each and these tests hold them apart.
- *
- * The FIRST round of that fix got inference half-right and these tests pinned the bug as
- * intended: `localInferenceOrigin` returned `127.0.0.1:<public port>` whenever the loopback
- * listener was off, with no bind-address fallback, so the exact topology the issue is about —
- * listener off, `hostname` a tailnet address — still handed all eight sites a dead socket. Both
- * resolvers now have the same three-branch shape, and the inference one additionally reports
- * whether its destination demands a data-plane credential, because "reachable" and "will be
- * admitted" are different questions and a string cannot answer the second.
- *
- * The six configurations below are the review's (a)–(f). Every one of them is a shape a real
- * `config.json` can hold, and each lands in a different branch.
- */
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   localAdmissionToken,
   localInferenceDestination,
   localLoopbackInferencePorts,
   localManagementOrigin,
+  selfFetchAdmissionToken,
 } from "../../src/lib/local-destinations";
 import type { OcxConfig } from "../../src/types";
+import { removeTreeWithRetry } from "../helpers/remove-tree";
 
 const TAILNET = "100.76.170.81";
 const PUBLIC_PORT = 10_100;
@@ -58,7 +43,6 @@ const CONFIGURATIONS: Array<{
     loopbackPorts: [PUBLIC_PORT],
   },
   {
-    // (b) companion hub (PR2): the listener's effective port IS the public port.
     label: "companion hub",
     config: hub({ unauthenticatedLoopbackListener: { enabled: true } }),
     origin: "http://127.0.0.1:10100",
@@ -124,8 +108,6 @@ describe("localInferenceDestination", () => {
   });
 
   test("no listener, a disabled listener, and no config at all keep the public port on loopback", () => {
-    // The "nothing changes on a plain loopback or standalone install" guarantee: every call
-    // site that used to spell `http://127.0.0.1:${port}` gets that exact string back.
     for (const config of [
       undefined,
       {},
@@ -243,13 +225,35 @@ describe("localAdmissionToken", () => {
   });
 
   test("the admin token is never a candidate", () => {
-    // The reviewer constraint on #4236: no exported client configuration may carry management
-    // authority. The ladder reads the DATA-plane variable, so an admin token in the environment
-    // contributes nothing even when it is the only credential present.
     expect(localAdmissionToken({ apiKeys: [] }, {
       OPENCODEX_ADMIN_AUTH_TOKEN: `ocx_admin_${"t".repeat(43)}`,
       OCX_API_TOKEN_FILE: "/nonexistent/ocx-token",
     })).toBeUndefined();
+  });
+});
+
+describe("selfFetchAdmissionToken", () => {
+  test("a token file holding a disabled key's secret yields to the next credential; an unmatched one keeps its place", () => {
+    const dir = mkdtempSync(join(tmpdir(), "ocx-self-fetch-token-"));
+    try {
+      const file = join(dir, "token");
+      const config = {
+        apiKeys: [
+          { id: "off", name: "off", key: "ocx_data_disabledsecret", createdAt: "2026-01-01T00:00:00Z", disabled: true },
+          { id: "on", name: "on", key: "ocx_data_activesecret", createdAt: "2026-01-01T00:00:00Z" },
+        ],
+      } as Partial<OcxConfig> as OcxConfig;
+      const keyed = { requiresAdmissionToken: true };
+      writeFileSync(file, "ocx_data_disabledsecret\n", { mode: 0o600 });
+      expect(selfFetchAdmissionToken(config, keyed, { OCX_API_TOKEN_FILE: file })).toBe("ocx_data_activesecret");
+      writeFileSync(file, "ocx_data_servicetoken\n", { mode: 0o600 });
+      expect(selfFetchAdmissionToken(config, keyed, { OCX_API_TOKEN_FILE: file })).toBe("ocx_data_servicetoken");
+      // The environment token is environment authority, honoured before any key's status.
+      const onlyDisabled = { apiKeys: [config.apiKeys![0]!] } as Partial<OcxConfig> as OcxConfig;
+      expect(selfFetchAdmissionToken(onlyDisabled, keyed, { OPENCODEX_API_AUTH_TOKEN: "ocx_data_disabledsecret" })).toBe("ocx_data_disabledsecret");
+    } finally {
+      removeTreeWithRetry(dir);
+    }
   });
 });
 

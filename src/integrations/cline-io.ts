@@ -1,10 +1,15 @@
+import { readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { type IntegrationIO, type IntegrationTransaction, type ReadResult, type StatKind } from "./config-io";
+import { isMissingPathError } from "../config/atomic-write";
+import { readBoundedRegularFileSync } from "../lib/bounded-file-read";
+import { NOT_UTF8, type IntegrationIO, type IntegrationTransaction, type ReadResult, type StatKind } from "./config-io";
 import type { IntegrationStateStore } from "./store";
-import { fingerprint, type OwnershipRecord } from "./ownership";
-import type { JournalEntry } from "./journal";
+import type { OwnershipRecord } from "./ownership";
+import { MAX_PENDING_BYTES, pendingOperationKey, type JournalEntry } from "./journal";
 import { parseClineTransaction } from "./cline-transaction";
 import { decodeClinePair, encodeClinePair, type ClineRawPair } from "./cline-document";
+
+const CLINE_MARKER_NAME = /^cline-pending-([a-f0-9]{16})\.json$/;
 
 /** Per-file atomic replacement with durable pair recovery, not simultaneous two-file visibility. */
 export class ClineTransactionError extends Error {
@@ -14,12 +19,60 @@ export class ClineTransactionError extends Error {
   }
 }
 
+/** One of the two files is not UTF-8 text. */
+class ClineEncodingError extends ClineTransactionError {
+  constructor(snapshotPath: string, readonly file: string) {
+    super(snapshotPath);
+    this.message = `${file} is not UTF-8 text. ${this.message}`;
+  }
+}
+
 function sameRecord(a: unknown, b: unknown): boolean {
   return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 }
 
 export function clinePendingPath(store: IntegrationStateStore, configPath: string): string {
-  return join(store.root, `cline-pending-${fingerprint(resolve(configPath))}.json`);
+  return join(store.root, `cline-pending-${pendingOperationKey(configPath)}.json`);
+}
+
+/** An unfinished two-file change of any Cline configuration, the current one or an earlier one. */
+interface ClineMarker {
+  path: string;
+  /** `pendingOperationKey` of the settings file. */
+  key: string;
+  /** Null when the marker cannot be read or names another file than its own name does. */
+  configPath: string | null;
+  /** The history row this change will append, when the marker is valid. */
+  entry?: JournalEntry;
+}
+
+/** Every marker in the store. The configured Cline path can have changed since one was written. */
+export function listClineMarkers(store: IntegrationStateStore): ClineMarker[] {
+  let names: string[];
+  try { names = readdirSync(store.root); }
+  catch (error) {
+    if (isMissingPathError(error)) return [];
+    throw error;
+  }
+  return names.sort().flatMap(name => {
+    const key = CLINE_MARKER_NAME.exec(name)?.[1];
+    if (key === undefined) return [];
+    const path = join(store.root, name);
+    let configPath: string | null = null;
+    let entry: JournalEntry | undefined;
+    try {
+      const text = readBoundedRegularFileSync(path, MAX_PENDING_BYTES).toString("utf8");
+      const named: unknown = JSON.parse(text)?.entry?.configPath;
+      if (typeof named === "string" && pendingOperationKey(named) === key) {
+        configPath = named;
+        entry = parseClineTransaction(text, named).entry;
+      }
+    } catch (error) {
+      // Its own writer finished it since the directory was read.
+      if (isMissingPathError(error)) return [];
+    }
+    return [{ path, key, configPath, ...(entry ? { entry } : {}) }];
+  });
 }
 
 /** Snapshot/ownership remain in the existing store. Only the filesystem projection changes. */
@@ -42,6 +95,7 @@ export function createClineIO(
       if (state === "missing") continue;
       if (state !== "file") throw new ClineTransactionError(markerPath);
       const read = base.readText(path);
+      if (read.kind === "failed" && read.code === NOT_UTF8) throw new ClineEncodingError(markerPath, path);
       if (read.kind !== "text") throw new ClineTransactionError(markerPath);
       pair[key] = read.text;
     }
@@ -63,6 +117,8 @@ export function createClineIO(
       return parseClineTransaction(read.text, configPath);
     } catch { throw new ClineTransactionError(markerPath); }
   };
+  /** There is one Cline record, and after a move it can own the settings file of another directory. That is not this change's to judge. */
+  const ownedElsewhere = (record: OwnershipRecord | null | undefined): boolean => record != null && record.configPath !== configPath;
   const committed = (pending: IntegrationTransaction, current: ClineRawPair): boolean => {
     let operation: JournalEntry | null;
     let record: OwnershipRecord | undefined;
@@ -71,13 +127,16 @@ export function createClineIO(
     return operation !== null && operation.clientId === "cline" && operation.configPath === configPath
       && operation.resultFingerprint === pending.entry.resultFingerprint
       && encodeClinePair(current) === pending.nextText
-      && sameRecord(record, pending.record);
+      && (ownedElsewhere(record) || sameRecord(record, pending.record));
   };
   const cleanup = (): void => {
     // The append is the commit boundary. Cleanup failure never rolls back a committed pair.
     try { base.removeFile(markerPath); } catch { /* The next mutation recognizes the committed record. */ }
   };
+  /** While this very object makes a change, the files are its own to look at. */
+  let changing = false;
   const pendingSafe = (): boolean => {
+    if (changing) return true;
     const pending = readPending();
     return pending === null || committed(pending, readPair());
   };
@@ -99,11 +158,16 @@ export function createClineIO(
         let record: OwnershipRecord | null;
         try { record = store.readRecordsStrict().cline ?? null; }
         catch { throw new ClineTransactionError(markerPath); }
-        if (!sameRecord(record, pending.priorRecord) && !sameRecord(record, pending.record)) throw new ClineTransactionError(markerPath);
+        // An undo can give ownership back to another directory, so this change's own record is recognized first.
+        const written = sameRecord(record, pending.record);
+        if (!written && !ownedElsewhere(record) && !sameRecord(record, pending.priorRecord)) throw new ClineTransactionError(markerPath);
         try {
-          writePair(before);
-          if (pending.priorRecord) base.putRecord(pending.priorRecord);
-          else base.dropRecord("cline");
+          // A change that only gave up the ownership wrote neither file.
+          if (pending.before !== pending.nextText) writePair(before);
+          if (written || sameRecord(record, pending.priorRecord)) {
+            if (pending.priorRecord) base.putRecord(pending.priorRecord);
+            else base.dropRecord("cline");
+          }
           base.removeFile(markerPath);
         } catch { throw new ClineTransactionError(markerPath); }
       }
@@ -118,7 +182,7 @@ export function createClineIO(
         if (!pendingSafe()) return "failed";
         const pair = readPair();
         return pair.settings === null && pair.catalog === null ? "missing" : "file";
-      } catch { return "failed"; }
+      } catch (error) { return error instanceof ClineEncodingError ? "file" : "failed"; } // readText says what is wrong
     },
     readText: (path): ReadResult => {
       if (path !== configPath) return base.readText(path);
@@ -126,7 +190,9 @@ export function createClineIO(
         if (!pendingSafe()) return { kind: "failed", code: "CLINE_PENDING" };
         const text = encodeClinePair(readPair());
         return text === null ? { kind: "missing" } : { kind: "text", text };
-      } catch { return { kind: "failed", code: "CLINE_UNSAFE" }; }
+      } catch (error) {
+        return error instanceof ClineEncodingError ? { kind: "failed", code: NOT_UTF8, path: error.file } : { kind: "failed", code: "CLINE_UNSAFE" };
+      }
     },
     beginTransaction: transaction => {
       if (transaction.entry.clientId !== "cline" || transaction.entry.configPath !== configPath) throw new ClineTransactionError(markerPath);
@@ -135,6 +201,7 @@ export function createClineIO(
       base.mkdirp(store.root);
       const { entry, before, nextText, record, priorRecord } = transaction;
       base.writeText(markerPath, JSON.stringify({ entry, before, nextText, record, priorRecord }));
+      changing = true;
     },
     writeText: (path, text) => {
       if (path !== configPath) return base.writeText(path, text);
@@ -144,6 +211,6 @@ export function createClineIO(
       if (path !== configPath) return base.removeFile(path);
       writePair({ settings: null, catalog: null });
     },
-    finishTransaction: cleanup,
+    finishTransaction: () => { changing = false; cleanup(); },
   };
 }

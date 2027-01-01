@@ -47,6 +47,9 @@ a later OpenCodex profile. Updating the profile does not grant model access or c
 In the Claude Code tab, select an Opus, Sonnet, Haiku or Fable default and **Save**.
 These `claudeCode.tierModels` defaults are passed to new `ocx claude` launches. They do not
 change the currently selected main model, reasoning effort or Desktop family assignments.
+Saving tier defaults keeps independent changes made since the proxy loaded its settings,
+such as a separate `ocx config set claudeCode.compactGuidance true`. The dashboard replaces
+all four known tier defaults together. Use `ocx claude config set --tier-model` to edit one.
 
 Applications that launch `claude` directly do not receive the `ocx` launcher's environment.
 After saving, choose **Preview Claude settings**, review the `ANTHROPIC_DEFAULT_*_MODEL`
@@ -54,6 +57,10 @@ changes, then **Apply to Claude settings**. This changes the OpenCodex host's Cl
 settings, not a remote browser's computer. Start a new Claude process to use the new values;
 the operation does not stop or restart existing sessions. It does not configure routing or
 authentication, so the direct caller must already be connected to OpenCodex.
+
+In a terminal, `ocx claude config set --tier-model <tier>=<model> --yes` saves a default and
+`ocx claude config tier-defaults` shows the same preview. Add `--yes` to apply it
+([reference](/reference/cli/agents/#set-the-claude-code-tier-defaults)).
 
 Selected routing aliases are paired with `ANTHROPIC_DEFAULT_*_MODEL_NAME` labels, using the
 same readable names as the model picker. Preview includes both IDs and label changes; the
@@ -119,8 +126,12 @@ model-specific limit, such as Fable while the shared week is the binding limit, 
 the account's quota bars tagged "Not in effect now". A Fable bar also shows the share Anthropic
 reports, for example "Up to 50% of your weekly limit". A plan whose usage has no Fable row shows
 no Fable bar.
-The dashboard shows Pro, Max 5x, or Ultra beside Claude account quotas, using subscription
-metadata from the authenticated profile. Both `ultra` and `claude_max_20x` display as Ultra
+
+On the Accounts tab, each Claude account shows its five-hour, weekly and model limits together.
+All bars use the same width. Each percentage shows the share left of that particular limit.
+The dashboard uses the authenticated profile to label plans such as Pro 1x, Max 5x and Ultra.
+When the rate-limit tier is `default_claude_ai`, the organization type identifies the plan.
+If neither identifies a plan, the dashboard shows **Unknown plan**. Both `ultra` and `claude_max_20x` display as Ultra
 (the existing `ultra` and `max_20x` tier aliases are retained). Unfamiliar validated tiers retain their original name without
 failing the usage read. Claude account rows prefer your alias, then a masked email, and
 fall back to a numbered label when no safe identity is available. The provider Overview shows the
@@ -596,7 +607,7 @@ When you turn the dashboard switch on, OpenCodex first lists the keys it would a
 
 The switch only ever writes the default Claude home (`CLAUDE_CONFIG_DIR`, else `~/.claude`). If you keep other Claude homes, list them under `claudeCode.extraConfigDirs` (for example `ocx config set claudeCode.extraConfigDirs '["~/.claude-work"]' --json`) and the Claude Code page and **Connect → Client connections** show where each one routes. OpenCodex only reads those homes and never searches the disk for others.
 
-**Client connections** on the Connect overview shows, for Codex, Claude Code (per home) and Claude Desktop, where the client is wanted to go, where its files point now, who owns them, why the two differ, and which keys switching it back would change.
+**Client connections** on the Route overview shows, for Codex, Claude Code (per home) and Claude Desktop, where the client is wanted to go, where its files point now, who owns them, why the two differ, and which keys switching it back would change. `ocx connections` prints the same view in a terminal, except on a [Remote Link Child](/guides/remote-link/), where it is refused.
 
 #### Model picker in the CLI
 
@@ -1185,6 +1196,11 @@ entry lists `persistent`.
   the suffix and routes the base model. The suffix is not decoded when the full id names a real
   model (a `claudeCode.modelMap` entry, or a model the catalog or provider lists), or when the base
   route cannot run Persistent; such an id routes as written.
+- **Persistent on the Fast tier:** pick the `· Fast · Persistent` row, or add both suffixes in this
+  order: `ocx-claude-native--gpt-6.3-astra--fast--persistent`. The row is listed for native models that
+  also have a `· Fast` row; for a routed opt-in model, type both suffixes. As with `--fast` alone, a
+  route without a Fast tier ignores that part and runs Persistent only. With `fastRows: false`, the
+  combined suffix is not decoded.
 - **Generated subagents:** set `claudeCode.subagentEffort` to `persistent`.
 
 Either way the request is sent with Codex's Persistent effort and replaces the `/effort` setting.
@@ -1347,6 +1363,16 @@ on the schema to reject a malformed argument.
 413 `request_too_large`, 429 `rate_limit_error`, 504 `timeout_error`, 529 `overloaded_error`,
 other 5xx `api_error`. `Retry-After` is sent as whole seconds (an HTTP date becomes the remaining seconds, carrying a month-end `23:59:60` leap second into the following UTC day), capped at eight days.
 
+### Turns that only produce hidden reasoning
+
+Some Responses models return hidden reasoning as an empty signed `thinking` block. OpenCodex delivers
+these blocks and sends them back on the next request so the model keeps its reasoning. If a provider
+streams more than 256 of them in a row, counting `redacted_thinking` blocks too, with no visible text
+or tool call, OpenCodex stops the turn with the
+error code `empty_reasoning_loop_detected`. Claude Code would otherwise show no progress while its
+history kept growing. The error is marked as not retryable. Send a new message to continue, or choose
+another model with `/model` if it happens again.
+
 ## Prompt caching and token usage
 
 **Anthropic-routed requests:** the adapter manages cache breakpoints for tools, system content,
@@ -1451,8 +1477,10 @@ in your shell. `ocx claude` deliberately does NOT set `ANTHROPIC_API_KEY`; if yo
 unset it. `ocx claude` injects `ANTHROPIC_BASE_URL`, discovery, auto-context, and configured model slots — but never `ANTHROPIC_API_KEY`.
 
 **Models not showing in /model picker** — Verify `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1` is
-set (automatic with `ocx claude`). Run `ocx claude` to refresh the gateway model cache at
-`~/.claude/cache/gateway-models.json`. Check `claudeCode.enabled` is not `false`.
+set (automatic with `ocx claude`). If you intend to use the gateway, first turn on Messages on the API page
+(`apiSurfaces.messages.enabled`) and make sure Claude routing is enabled (`claudeCode.enabled` is not `false`).
+For model listing, an explicit Messages setting takes precedence. If unset, the legacy fallback enables listing unless `claudeCode.enabled` is `false`. `claudeCode.enabled` independently controls routing.
+Then run `ocx claude` to refresh the gateway model cache at `~/.claude/cache/gateway-models.json`.
 
 **Stale environment after port change** — If the proxy port changed, old shells may have a stale
 `ANTHROPIC_BASE_URL`. Open a new terminal, or re-run `ocx claude`.

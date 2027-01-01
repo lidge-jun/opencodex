@@ -145,6 +145,11 @@ export const EXPORT_CLIENT_METADATA: Readonly<Record<string, ExportClientMetadat
     protocolFields: [{ path: "llm-pi-ai.providers.opencodex.api", values: { "openai-responses": "responses" } }],
     test: { file: "tests/config/client-config-export.test.ts", title: "owns only llm-pi-ai.providers.opencodex with a loopback Responses profile", mentions: ["dsh"] },
   },
+  "dsh-tui": {
+    label: "DSH TUI",
+    protocolFields: [{ path: "llm-pi-ai.providers.opencodex.api", values: { "openai-responses": "responses" } }],
+    test: { file: "tests/clients/integrations-dsh-profile-patch.test.ts", title: "dsh-tui writes the TUI profile patch and leaves the Desktop profile alone", mentions: ["dsh-tui"] },
+  },
   mcode: {
     label: "MCode",
     protocolFields: [{ path: "custom_provider.opencodex.api", values: { "anthropic-messages": "anthropic-messages" } }],
@@ -228,6 +233,12 @@ export const EXPORT_CLIENT_METADATA: Readonly<Record<string, ExportClientMetadat
     label: "GitHub Copilot CLI",
     protocolFields: [{ path: "providers.*.type", values: OPENAI_FAMILY }],
     test: { file: "tests/clients/copilot-cli-client.test.ts", title: "the provider routes Copilot's OpenAI provider through the proxy with a non-secret placeholder", mentions: ["github-copilot", "Copilot"] },
+  },
+  "gemini-cli": {
+    label: "Gemini CLI",
+    // The export has no protocol field. Only the API-key mode of the Gemini API reads this variable.
+    protocolFields: [{ path: "GEMINI_API_KEY", values: { "opencodex-loopback": "gemini-compatible" } }],
+    test: { file: "tests/clients/gemini-cli-client.test.ts", title: "connects over two files and gives both back byte for byte", mentions: ["gemini-cli"] },
   },
 };
 

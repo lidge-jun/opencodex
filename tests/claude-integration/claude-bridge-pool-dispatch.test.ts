@@ -34,7 +34,6 @@ const bridgeIdentity = (admission: DataPlaneAdmission, ingress: Record<string, s
   resolveClaudeBridgePoolSession({ ingress: new Headers(ingress), replay: new Headers(ingress), admission, metadataSessionId })!;
 const poolKey = (identity: string) => codexPoolAffinityKey(new Headers({ "session-id": identity, "thread-id": identity }))!;
 const account = (wire: Headers | undefined) => wire?.get("chatgpt-account-id");
-/** The pool identity is selection-only: no attempt may carry a synthesized pair upstream. */
 function expectNoSynthesizedPair(wire: Headers) {
   expect(wire.has("session-id")).toBe(false);
   expect(wire.has("thread-id")).toBe(false);
@@ -252,7 +251,6 @@ for (const variant of ["local-metadata", "remote-alias"] as const) test(`alterna
     : bridgeIdentity(principal("fixture-principal"), { session_id: "fixture-alias" });
   const key = poolKey(identity);
   expect(alternatePickKeys).toEqual([key]);
-  // The alternate account's conversation-state issuer is recorded under the initial selection key.
   expect(peekConversationStateIssuer(key)).toBe(alternate!.replace(/^account-/, ""));
   await send();
   expect(account(wires[2])).toBe(alternate);

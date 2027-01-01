@@ -2,12 +2,7 @@ import { confirmSidecarOverride, serializeSidecarOverride } from "./claude-code-
 import type { ClaudeCodeState, MapRow } from "./claude-code-types";
 import { newClientId } from "./claude-code-types";
 
-/**
- * The Claude Code fields the Save bar owns. Everything else on ClaudeCodeState is either
- * server-derived (aliases, availability, diagnostics) or committed immediately by its own
- * control (`enabled`, the CLI 1P switch), so a read may always refresh it.
- */
-export const EDITABLE_KEYS = [
+const EDITABLE_KEYS = [
   "authMode",
   "systemEnv",
   "fastMode",
@@ -38,11 +33,6 @@ export function normalizedModelMap(rows: readonly MapRow[]): Record<string, stri
   return Object.fromEntries([...map.entries()].sort(([a], [b]) => a.localeCompare(b)));
 }
 
-/**
- * The PUT body for Save. `enabled` is deliberately absent: the connection switch commits on
- * its own, and the server only writes `enabled` when the body carries it, so a Save built
- * from a stale draft can no longer switch Claude back on or off.
- */
 export function claudeCodeSaveBody(state: ClaudeCodeState, rows: readonly MapRow[]) {
   return {
     authMode: state.authMode,
@@ -64,11 +54,7 @@ export function claudeCodeSaveBody(state: ClaudeCodeState, rows: readonly MapRow
   };
 }
 
-/**
- * A comparable identity for an editable draft: the Save body plus the raw row text, so a
- * blank or half-typed row keeps Revert available instead of vanishing on the next read.
- */
-export function claudeCodeDraftKey(draft: ClaudeCodeEditable): string {
+function claudeCodeDraftKey(draft: ClaudeCodeEditable): string {
   return JSON.stringify([claudeCodeSaveBody(draft.state, draft.rows), draft.rows.map(row => [row.from, row.to])]);
 }
 
@@ -94,16 +80,7 @@ export function revertEditable(draft: ClaudeCodeState, baseline: ClaudeCodeState
 export type ClaudeCodeEditState = {
   draft: ClaudeCodeEditable;
   baseline: ClaudeCodeEditable;
-  /**
-   * Set when a Save succeeded and nothing was edited since it was sent. The next read is that
-   * Save's acknowledgement and replaces the draft outright, so rows the server normalized
-   * (trimmed, blank, duplicate) settle instead of reading as unsaved forever.
-   */
   adoptNextRead: boolean;
-  /**
-   * A Save is out. Until it answers, a read never replaces the draft wholesale: an edit made
-   * after submission can equal the old baseline and would otherwise read as clean and vanish.
-   */
   savePending?: boolean;
 };
 
@@ -120,10 +97,6 @@ export function applyServerRead(current: ClaudeCodeEditState | null, next: Claud
   };
 }
 
-/**
- * What the server holds after a successful Save: the last server copy with the submitted
- * editable fields, and the normalized map (trimmed, no blanks, last duplicate wins).
- */
 export function savedCopy(serverState: ClaudeCodeState, submitted: ClaudeCodeEditable): ClaudeCodeEditable {
   return {
     state: { ...serverState, ...pickEditable(submitted.state),
@@ -134,13 +107,6 @@ export function savedCopy(serverState: ClaudeCodeState, submitted: ClaudeCodeEdi
   };
 }
 
-/**
- * A successful PUT makes the submitted draft the new baseline right away, before the
- * refresh lands. Otherwise two things go wrong in that window: an edit that happens to
- * return to the OLD baseline reads as clean and is replaced by the saved value, and Revert
- * restores settings the server has already overwritten. The following read still gets the
- * final word through applyServerRead (adoptNextRead when nothing changed since submission).
- */
 export function acknowledgeSave(current: ClaudeCodeEditState | null, submitted: ClaudeCodeEditable): ClaudeCodeEditState | null {
   if (!current) return current;
   // The saved copy is the baseline even if the refresh that would show it fails.
@@ -153,11 +119,6 @@ export function acknowledgeSave(current: ClaudeCodeEditState | null, submitted: 
       visionSidecar: baseline.state.visionSidecar, webSearchSidecar: baseline.state.webSearchSidecar,
     }, rows }, baseline, adoptNextRead: true };
   }
-  /*
-   * Edited while the PUT was out: keep the edits, dirty. A sidecar is still confirmed —
-   * ending its draft-only activation provenance — when its serialized shape is exactly what
-   * the Save stored; one edited after submission keeps its marker until its own save lands.
-   */
   let draft = current.draft;
   for (const key of ["visionSidecar", "webSearchSidecar"] as const) {
     const stored = JSON.stringify(serializeSidecarOverride(submitted.state[key]));

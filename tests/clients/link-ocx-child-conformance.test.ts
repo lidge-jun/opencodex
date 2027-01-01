@@ -16,7 +16,7 @@ import { serviceApiTokenFingerprint } from "../../src/lib/service-secrets";
 import { isAllowedRequestOrigin } from "../../src/server/auth-cors";
 import { validateHubRelayRequestHeaders } from "../../src/client/hub-relay";
 import { handleLinkIngress } from "../../src/client/link-ingress";
-import { forwardLinkRequestHeaders, HOME_INITIATED_LINK_TUNNEL } from "../../src/client/link-relay";
+import { forwardLinkRequestHeaders, HOME_INITIATED_LINK_TUNNEL, relayLinkDataRequest } from "../../src/client/link-relay";
 import {
   applyEol,
   dominantEol,
@@ -95,6 +95,15 @@ interface ConformanceSuite {
     expectedDetachOutcome: string;
     expectedFinalToml: string | null;
     expectedFinalCatalog: string | null;
+  }>;
+  replayRefusalCases: Array<{
+    id: string;
+    method: string;
+    failure: "not_sent" | "transport_lost" | "response_refused";
+    expectedStatus: number;
+    expectedRetryAfter: string | null;
+    expectedShouldRetry: string | null;
+    expectedBody: string | null;
   }>;
 }
 
@@ -608,6 +617,34 @@ describe("ocx-child shared golden conformance vectors (INV-LINK-CHILD-01)", () =
         expect(actual.finalToml, row.id).toBe(row.expectedFinalToml);
       }
       expect(actual.finalCatalog, row.id).toBe(row.expectedFinalCatalog);
+    }
+  });
+
+  // The Rust half is native/ocx-child/tests/relay_replay_refusal.rs, which breaks a real exchange at each point.
+  test("replayRefusalCases match the relay's answer before and after a request can have reached the Home", async () => {
+    expect(suite.replayRefusalCases.length).toBeGreaterThanOrEqual(4);
+    for (const row of suite.replayRefusalCases) {
+      let sends = 0;
+      const response = await relayLinkDataRequest(new Request(
+        `http://127.0.0.1:10100${row.method === "GET" ? "/v1/models" : "/v1/responses"}`,
+        { method: row.method, ...(row.method === "GET" ? {} : { body: "{}" }) },
+      ), { tunnelPort: 41001, admissionKey: "fixture-link-key", linkId: "lnk_0123456789abcdef", apiKeyId: "key_link" }, {
+        // Without a tunnel the relay answers before any send.
+        ...(row.failure === "not_sent" ? {} : { tunnel: HOME_INITIATED_LINK_TUNNEL }),
+        fetchImpl: (async () => {
+          sends += 1;
+          if (row.failure === "transport_lost") throw new Error("socket closed");
+          return new Response("{}", { headers: { "content-length": String(256 * 1024 * 1024 + 1) } });
+        }) as unknown as typeof fetch,
+      });
+      expect(sends, row.id).toBe(row.failure === "not_sent" ? 0 : 1);
+      expect(response.status, row.id).toBe(row.expectedStatus);
+      expect(response.headers.get("retry-after"), row.id).toBe(row.expectedRetryAfter);
+      expect(response.headers.get("x-should-retry"), row.id).toBe(row.expectedShouldRetry);
+      expect(response.headers.get("x-opencodex-link-request-id"), row.id).not.toBeNull();
+      const body = await response.text();
+      if (row.expectedBody !== null) expect(body, row.id).toBe(row.expectedBody);
+      else expect(JSON.parse(body).code, row.id).toBe("home_unreachable");
     }
   });
 

@@ -1,5 +1,6 @@
+import { DashboardEngineSelection } from "./dashboard-engine-selection";
 import { IconAlert, IconChevron } from "../icons";
-import { type TKey, useT } from "../i18n/shared";
+import { type TKey, useT } from "../i18n/translation-context";
 import { subagentSurfaceModes } from "../subagent-surface";
 import { formatTokens } from "../format-tokens";
 import { formatUptime } from "../formatUptime";
@@ -8,14 +9,10 @@ import type { useDashboardData } from "./use-dashboard-data";
 import { UsageIncompleteNotice } from "../components/usage-incomplete-notice";
 import { SegmentedControl } from "@/components/ui-v2/segmented-control";
 import { HelpButton } from "@/components/v2-proxy/settings-layout";
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/class-names";
 
 type Dash = ReturnType<typeof useDashboardData>;
 
-/*
- * The state strip on top of Proxy details: is the proxy up, which build, how long, how much
- * traffic, and whether it is protected at startup. Settings live in the sections below.
- */
 export function DashboardOverviewHead({
   locale,
   health,
@@ -55,6 +52,7 @@ export function DashboardOverviewHead({
           </HeadTile>
         </div>
 
+        <DashboardEngineSelection health={health} />
         <div className="startup-health-slot" aria-live="polite">
           {startupHealth ? (
             <button type="button" onClick={() => navigateHash("startup")}
@@ -118,10 +116,6 @@ function HeadTile({ label, children, sub, busy, title }: {
   );
 }
 
-/**
- * The subagent engine switch (v1 / base / v2) as a settings-row control. Radio semantics come
- * from the shared segmented control; a disabled fieldset holds it still while a switch is saving.
- */
 export function DashboardMultiAgentControl({ maMode, maSupportsPlaintextV2, maBusy, switchMaMode }: Pick<Dash, "maMode" | "maSupportsPlaintextV2" | "maBusy" | "switchMaMode">) {
   const t = useT();
   return (

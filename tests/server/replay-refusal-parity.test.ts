@@ -124,7 +124,6 @@ async function sendWithClientRetries(
     if (attempts > maxRetries || !sdkWouldRetry(response)) {
       return { response, attempts, json: await response.json() as { error?: { code?: string; type?: string } } };
     }
-    // Release the body before the next attempt, as the SDKs do.
     await response.text();
   }
 }
@@ -175,8 +174,6 @@ function parityConfig(): OcxConfig {
     openaiProviderTierVersion: OPENAI_PROVIDER_TIER_VERSION,
     defaultProvider: "native",
     providers: {
-      // Native Chat keeps the caller on the Chat wire; the bridged row translates through
-      // Responses and back, which is the surface that used to lose the refusal.
       native: provider("sk-native", "openai-chat"),
       bridged: provider("sk-bridged", "openai-responses"),
     },
@@ -504,7 +501,7 @@ test.each([false, true])("passive evidence: native no-retry model refusal record
   const model = "gpt-6-astra";
   const accountId = "fixture-denied";
   saveCodexAccountCredential(accountId, { accessToken: "fixture-access", refreshToken: "fixture-refresh",
-    expiresAt: Date.now() + 300_000, chatgptAccountId: "fixture-chatgpt" });
+    expiresAt: Date.now() + 60 * 60_000, chatgptAccountId: "fixture-chatgpt" });
   updateAccountQuota(accountId, 10);
   const config = { port: 0, openaiProviderTierVersion: OPENAI_PROVIDER_TIER_VERSION, defaultProvider: "openai",
     activeCodexAccountId: accountId, autoSwitchThreshold: 0, clientIntegrations: { codex: false },
@@ -579,7 +576,7 @@ test.each(["header", "root"] as const)("passive evidence: a model ladder stops o
   // Exercise the ordinary roster-confirmed retry ladder independently of Daybreak program admission.
   const model = "gpt-6-astra-minor", accountId = "fixture-ladder";
   saveCodexAccountCredential(accountId, { accessToken: "fixture-access", refreshToken: "fixture-refresh",
-    expiresAt: Date.now() + 300_000, chatgptAccountId: "fixture-chatgpt" });
+    expiresAt: Date.now() + 60 * 60_000, chatgptAccountId: "fixture-chatgpt" });
   updateAccountQuota(accountId, 10);
   const config = { port: 0, openaiProviderTierVersion: OPENAI_PROVIDER_TIER_VERSION, defaultProvider: "openai",
     activeCodexAccountId: accountId, autoSwitchThreshold: 0, clientIntegrations: { codex: false },
@@ -779,11 +776,6 @@ test("translated Chat keeps the specific replay-refusal code a failed Responses 
   }
 });
 
-/**
- * The control that keeps the assertion above honest. A client double that never resends would
- * pin "one send" for any answer at all, so the same client has to be shown resending a real
- * rate limit -- the answer a refusal was indistinguishable from on the translated surfaces.
- */
 test("the same client still resends an ordinary upstream rate limit", async () => {
   saveConfig(parityConfig());
   const sends = countingUpstream(() => new Response(
@@ -806,13 +798,6 @@ test("the same client still resends an ordinary upstream rate limit", async () =
   }
 });
 
-/**
- * The same refusal has to hold inside a combo. The answer to a spent replacement can keep its real
- * status (a 400 naming a context overflow) with only an in-memory marker, and the combo rebuilds a
- * failed attempt as a new response. If that dropped the marker, the combo would read the overflow
- * as target-local and send the same turn to its next target, although the first send may already
- * have run it.
- */
 const COMBO_FIRST_HOST = "replay-combo-first.example.test";
 const COMBO_SECOND_HOST = "replay-combo-second.example.test";
 
@@ -831,7 +816,6 @@ function comboReplayConfig(): OcxConfig {
     openaiProviderTierVersion: OPENAI_PROVIDER_TIER_VERSION,
     defaultProvider: "first",
     providers: {
-      // The first target opts in to one ambiguous-reset replacement; the second never should be sent.
       first: provider(COMBO_FIRST_HOST, "sk-combo-first", { retryOnReset: {} }),
       second: provider(COMBO_SECOND_HOST, "sk-combo-second"),
     },
@@ -1857,7 +1841,6 @@ const IMAGE_ITEM = { id: "ig_veto", type: "image_generation_call", status: "fail
 const CODEX_FORWARD = { adapter: "openai-responses", authMode: "forward", baseUrl: "https://chatgpt.com/backend-api/codex" };
 const sseFrames = (...events: unknown[]) => events.map(event => "data: " + JSON.stringify(event) + "\n\n").join("") + "data: [DONE]\n\n";
 
-/** Deliver one upstream answer the way the passthrough does, then judge it as a Combo would. */
 async function deliverVetoed(input: {
   body: string; contentType: string; vetoHeader?: boolean; clientRequestedStream?: boolean; comboAttempt?: boolean;
   provider?: Record<string, unknown>; localImageClient?: boolean; staticModel?: Record<string, unknown>;

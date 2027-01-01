@@ -3,7 +3,8 @@ import WorkflowBudgetPanel from "../components/WorkflowBudgetPanel";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { readJsonOrThrow } from "../fetch-json";
 import { Notice } from "../ui";
-import { useT } from "../i18n/shared";
+import { RetryNotice } from "../components/shared/FeedbackBanner";
+import { useT } from "../i18n/translation-context";
 import SubagentsWorkspace, { FEATURED_MAX } from "../components/subagents-workspace/SubagentsWorkspace";
 import { readSessionListCache, writeSessionListCache } from "../session-list-cache";
 import { useDataSurface } from "../data-surface";
@@ -16,7 +17,7 @@ import { InEffectSummary } from "../components/v2-subagents/InEffectSummary";
 import { formatNamespacedModelId } from "../provider-icons";
 import { sectionAnchorId } from "../section-anchors";
 
-type CachedSubagents = { available: string[]; chosen: string[]; fallback?: string[]; pollMs?: number; fallbackAvailable?: string[] };
+type CachedSubagents = { available: string[]; chosen: string[]; unavailable?: string[]; fallback?: string[]; pollMs?: number; fallbackAvailable?: string[] };
 
 const UNLOADED_ULTRA_MODE: UltraModeState = {
   enabled: false, hintText: null, recommendation: null,
@@ -72,11 +73,6 @@ export default function Subagents({ apiBase }: { apiBase: string }) {
   const ultraMode = ultraModeCurrent ? ultraState.mode : UNLOADED_ULTRA_MODE;
   const [ultraSaving, setUltraSaving] = useState(false);
   /** A base/v2 selection from this page waiting on the approval dialog. */
-  /**
-   * A base/v2 selection waiting on the approval dialog, tagged with the endpoint it was staged
-   * for. Switching endpoints with the dialog open must not apply one proxy's answer to another,
-   * and tagging beats clearing it from an effect, which would be a cascading render.
-   */
   const [pendingSurface, setPendingSurface] = useState<{ mode: "default" | "v2" | "v2-plaintext"; apiBase: string } | null>(null);
   const [ultraLoadFailed, setUltraLoadFailed] = useState(false);
   const ultraLoadGeneration = useRef(0);
@@ -119,11 +115,6 @@ export default function Subagents({ apiBase }: { apiBase: string }) {
       keepNativeChatGptOnV1: data.keepNativeChatGptOnV1 === true,
       hintText: data.multiAgentModeHintText ?? null,
       recommendation,
-      // Ultra mode replaces Codex's effort-derived policy for every model. The
-      // `default` surface still preserves upstream V1 pins (for example luna),
-      // so only an explicitly forced V2 catalog is an effective surface here.
-      // 'v2-plaintext' is also a forced V2 surface: every catalog row is pinned v2
-      // while the global feature stays off.
       multiAgentV2Enabled: (data.enabled === true && data.multiAgentMode === "v2")
         || data.multiAgentMode === "v2-plaintext",
       multiAgentMode: data.multiAgentMode === "v1" || data.multiAgentMode === "v2" || data.multiAgentMode === "v2-plaintext"
@@ -241,7 +232,7 @@ export default function Subagents({ apiBase }: { apiBase: string }) {
     // Auxiliary fallback discovery must neither reject nor delay the roster resource.
     const rosterReadRevision = rosterRevision.current;
     const rosterRes = await fetch(`${apiBase}/api/subagent-models`, { signal });
-    const response = await readJsonOrThrow<{ available?: string[]; chosen?: string[] }>(rosterRes, t("sub.loadFail"));
+    const response = await readJsonOrThrow<{ available?: string[]; chosen?: string[]; unavailable?: string[] }>(rosterRes, t("sub.loadFail"));
     if (!response) throw new Error(t("sub.loadFail"));
     const available = response.available ?? [];
     const availableSet = new Set(available);
@@ -249,6 +240,7 @@ export default function Subagents({ apiBase }: { apiBase: string }) {
     const next = {
       ...fallbackSnapshot.current,
       available,
+      ...(response.unavailable ? { unavailable: response.unavailable } : {}),
       chosen: rosterCurrent ? (response.chosen ?? []).filter(model => availableSet.has(model)) : committed.current?.chosen ?? [],
     };
     if (signal?.aborted) throw signal.reason;
@@ -351,7 +343,7 @@ export default function Subagents({ apiBase }: { apiBase: string }) {
       setFallback(d.models);
       setFallbackPollMs(d.pollMs);
       fallbackSnapshot.current = { ...fallbackSnapshot.current, fallback: d.models, pollMs: d.pollMs };
-      const next = { available, chosen: committed.current?.chosen ?? [], ...fallbackSnapshot.current };
+      const next = { ...committed.current, available, chosen: committed.current?.chosen ?? [], ...fallbackSnapshot.current };
       committed.current = next;
       writeSessionListCache(cacheKey, next);
       setOk(true);
@@ -372,12 +364,7 @@ export default function Subagents({ apiBase }: { apiBase: string }) {
 
   if (state.kind === "failed-cold") {
     const reason = state.error instanceof Error ? state.error.message : t("sub.loadFail");
-    return (
-      <>
-        <Notice tone="err">{reason}</Notice>
-        <button type="button" className="btn btn-ghost btn-sm" onClick={() => load()}>{t("common.retry")}</button>
-      </>
-    );
+    return <RetryNotice message={reason} onRetry={() => load()} inline={false} />;
   }
 
   const firstOption = delegation.available.find(option => option.namespaced === delegation.model);
@@ -403,16 +390,22 @@ export default function Subagents({ apiBase }: { apiBase: string }) {
       {status && <Notice tone={ok ? "ok" : "err"}>{status}</Notice>}
       {state.showError && <Notice tone="err">{t("sub.loadFail")}</Notice>}
       {fallbackError && (
-        <Notice tone="err">
-          {t("sub.fallbackLabel")}: {t("sub.loadFail")}
-          {fallbackError !== t("sub.loadFail") && <> {fallbackError}</>}
-          <button type="button" className="btn btn-ghost btn-sm" disabled={fallbackLoading} onClick={() => { setFallbackLoading(true); void loadFallback(); }}>{t("common.retry")}</button>
-        </Notice>
+        <RetryNotice
+          message={
+            <>
+              {t("sub.fallbackLabel")}: {t("sub.loadFail")}
+              {fallbackError !== t("sub.loadFail") && <> {fallbackError}</>}
+            </>
+          }
+          retryDisabled={fallbackLoading}
+          onRetry={() => { setFallbackLoading(true); void loadFallback(); }}
+        />
       )}
       <SubagentsWorkspace
         available={available}
         fallbackAvailable={fallbackAvailable ?? []}
         chosen={chosen}
+        unavailable={snapshot?.unavailable}
         onToggle={toggle}
         onMove={move}
         fallback={fallback}
@@ -434,14 +427,11 @@ export default function Subagents({ apiBase }: { apiBase: string }) {
           available: delegation.available,
           guidanceEnabled: delegation.guidanceEnabled,
           syncCodexDefaults: delegation.syncCodexDefaults,
+          anyModel: delegation.anyModel,
           saving: delegation.saving,
           onSave: patch => { void delegation.save(patch); },
           ultraMode,
           ultraSaving: ultraSaving || !ultraModeCurrent,
-          // This page carries the same v1/base/v2 switch as Models and the Dashboard, so it
-          // needs the same gate: base and v2 wait for an answer, everything else writes.
-          // 'v2-plaintext' also waits — for its own consent dialog, which stages the
-          // plaintext acknowledgement onto the same request as the mode.
           onUltraModeSave: patch => {
             if (patch.multiAgentMode === "default" || patch.multiAgentMode === "v2" || patch.multiAgentMode === "v2-plaintext") {
               setPendingSurface({ mode: patch.multiAgentMode, apiBase });

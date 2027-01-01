@@ -1,3 +1,4 @@
+import { inspectBodyReplayVetoWithBrain, isOcxWasmBrainEnabled } from "./ocx-core-brain";
 import { currentTurnReplayState, sealTurnReplay, type TurnReplayState } from "./turn-replay-gate";
 import {
   hasNoRetryDirective,
@@ -6,18 +7,7 @@ import {
   UPSTREAM_RESPONSE_REFUSED_CODE,
 } from "./upstream-retry";
 
-/**
- * Record an upstream answer's replay veto on its turn when the answer arrives.
- *
- * The header verdict is read at once. The body verdict is read by a pass-through tap: each byte
- * reaches whoever consumes the response only after the tap has seen it, so a parser, guard or
- * rewriter further down cannot act on an event before the turn knows that event vetoed replay.
- * The tap judges with the shared envelope walker, so echoed request data and model text never
- * count, and it never changes the bytes.
- *
- * The tap is installed on the same Response object. Replacing the object would drop every
- * in-process marker other modules key by it, which is the defect this exists to remove.
- */
+/** Record an upstream answer's replay veto on its turn when the answer arrives. */
 const TAP_TEXT_LIMIT = 8 * 1024 * 1024;
 const HINTS = ["retryable", UPSTREAM_RESET_REPLAY_REFUSED_CODE, UPSTREAM_RESPONSE_REFUSED_CODE];
 const HINT_OVERLAP = Math.max(...HINTS.map(hint => hint.length)) - 1;
@@ -68,6 +58,18 @@ export function createReplayVetoScanner(onVeto: () => void) {
 
   const veto = () => { if (!decided) { decided = true; onVeto(); } };
   const judge = (text: string): void => {
+    if (isOcxWasmBrainEnabled()) {
+      try {
+        const brainVerdict = inspectBodyReplayVetoWithBrain(text);
+        if (brainVerdict !== null) {
+          if (brainVerdict) veto();
+          return;
+        }
+      } catch {
+        // Never fail open on bridge errors (e.g. OCX_WASM_BRAIN_REQUIRE=1 without artifact):
+        // fall through to the native replay-veto envelope walker below.
+      }
+    }
     try {
       const verdict = replayRefusalProviderErrorVerdict(JSON.parse(text));
       if (verdict.explicitVeto || verdict.refusalCode !== undefined) veto();

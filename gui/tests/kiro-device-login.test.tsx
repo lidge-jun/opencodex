@@ -1,17 +1,19 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, createRef, useEffect, useRef } from "react";
 import type { Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
 import KiroDeviceLoginDialog from "../src/components/KiroDeviceLoginDialog";
-import { kiroVerificationLink } from "../src/kiro-device-login-helpers";
+import { kiroVerificationLink } from "../src/kiro-device-authorization";
 import { useKiroDeviceLogin } from "../src/components/use-kiro-device-login";
 import ProviderAuthPanel from "../src/components/provider-workspace/ProviderAuthPanel";
 import type { WorkspaceItem } from "../src/provider-workspace/catalog";
 import type { ProviderAuthHandlers } from "../src/components/provider-workspace/types";
 import { en } from "../src/i18n/en";
 import { chooseOption, selectTrigger } from "./helpers/custom-select";
-import { interpolate, type TFn } from "../src/i18n/shared";
+import { interpolate, type TFn } from "../src/i18n/translation-context";
+import { oauthLabel } from "../src/pages/provider-auth";
 import { useProvidersOAuth } from "../src/pages/use-providers-oauth";
 import {
   finalizeKiroDeviceFlow, readKiroDeviceStatus, subscribeKiroDeviceFinal,
@@ -19,8 +21,7 @@ import {
 import { captureApiTarget, configureApiTargets } from "../src/api";
 import { standaloneApiTargets } from "../src/api-targets";
 
-const globals = ["document", "window", "navigator", "localStorage", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness;
 let win: Window;
 let host: HTMLElement;
 let root: Root | null;
@@ -38,33 +39,33 @@ const pollDelay = () => new Promise<void>(resolve => { ticks.push(resolve); });
 const flush = async () => { await act(async () => { await Promise.resolve(); await new Promise(r => setTimeout(r, 0)); }); };
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)])) as typeof previous;
-  win = new Window({ url: "http://localhost/" });
-  Object.defineProperty(win.navigator, "language", { configurable: true, value: "en-US" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: win.document }, window: { configurable: true, value: win },
-    navigator: { configurable: true, value: win.navigator }, localStorage: { configurable: true, value: win.localStorage },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-  });
+  dom = installDom({ navigatorLanguage: "en-US", saveGlobals: ["fetch"], createHost: true });
+  win = dom.window;
+  host = dom.host;
   Object.defineProperty(win.HTMLDialogElement.prototype, "showModal", { configurable: true, value() { this.setAttribute("open", ""); } });
   Object.defineProperty(win.HTMLDialogElement.prototype, "close", { configurable: true, value() { this.removeAttribute("open"); } });
-  requests = []; ticks = []; settled = []; closed = 0; root = null; flowId = `flow-${++flowCounter}`;
+  requests = [];
+  ticks = [];
+  settled = [];
+  closed = 0;
+  root = null;
+  flowId = `flow-${++flowCounter}`;
   responder = async (url, init) => {
     if (url.endsWith("/api/oauth/login") && init?.method === "POST") return json(view("pending"));
     if (url.includes("/api/oauth/status?")) return json(view("done"));
     if (url.endsWith("/api/oauth/login/cancel")) return json(view("cancelled"));
     return json({});
   };
-  Object.defineProperty(globalThis, "fetch", { configurable: true, value: async (url: string, init?: RequestInit) => {
-    requests.push({ url, init }); return responder(url, init);
-  } });
-  host = win.document.createElement("div") as unknown as HTMLElement;
-  win.document.body.appendChild(host as never);
+  dom.setFetch((async (url: string, init?: RequestInit) => {
+      requests.push({ url, init }); return responder(url, init);
+    }) as typeof fetch);
 });
 afterEach(async () => {
-  if (root) await act(async () => { root!.unmount(); root = null; });
-  for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, value: previous[key] });
-  await win.happyDOM.close();
+  try {
+    if (root) await act(async () => { root!.unmount(); root = null; });
+  } finally {
+    await dom.teardown();
+  }
 });
 
 async function mountDialog(delay: (ms: number, signal: AbortSignal) => Promise<void> = pollDelay) {
@@ -617,7 +618,7 @@ test("native outcomes remain visible when roster reload rejects", async () => {
   await act(async () => { await handler?.("kiro", "added"); });
   await flush();
   expect(notices.at(-1)).toMatchObject({ ok: true });
-  expect(notices.at(-1)?.text).toContain("Logged in to kiro");
+  expect(notices.at(-1)?.text).toContain(`Logged in to ${oauthLabel("kiro")}`);
   expect(reveals).toBe(1);
   await act(async () => { await handler?.("kiro", "failed"); });
   await flush();

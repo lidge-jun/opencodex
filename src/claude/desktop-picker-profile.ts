@@ -1,11 +1,3 @@
-/**
- * Claude Desktop picker mode: the owned egress profile in Desktop's config library.
- *
- * The profile is an owned standard row named `opencodex-picker` whose file holds only
- * `egressProxyUrl`, pointing Desktop at the dedicated picker CONNECT proxy
- * (`ClaudeInterceptState.pickerProxyPort`). The previous selection is kept in opencodex state
- * (`<configDir>/claude-picker/profile-state.json`), never in Desktop's `_meta.json`.
- */
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
@@ -24,12 +16,13 @@ import {
   type Desktop3pMetadata,
   type Desktop3pMetadataEntry,
 } from "./desktop-3p-library";
+import { clientWriteRefusal } from "../features/kill-switches";
 
 // Keep a module-local rollback writer. Tests and callers may replace the public config writer to
 // inject a forward-write failure; rollback must still be able to restore the prior bytes.
 const rollbackAtomicWriteFile = atomicWriteFile;
 
-export interface DesktopPickerProfileState { entryId: string; previousAppliedId: string | null }
+interface DesktopPickerProfileState { entryId: string; previousAppliedId: string | null }
 export type DesktopPickerProfileInspection =
   | { kind: "absent" }
   | { kind: "applied"; entryId: string; proxyUrl: string }
@@ -132,7 +125,7 @@ export function pickerEgressUrl(proxyPort: number): string {
 
 type ApplyPickerProfileResult =
   | { ok: true; changed: boolean; path: string }
-  | { ok: false; reason: "gateway_selected" | "foreign_unreadable" | "write_failed" };
+  | { ok: false; reason: "gateway_selected" | "foreign_unreadable" | "write_failed" | "client_writers_disabled" };
 type RemovePickerProfileResult = { ok: true; changed: boolean } | { ok: false; reason: string; residualPaths?: string[] };
 
 /**
@@ -166,6 +159,7 @@ function applyDesktopPickerProfileLocked(options: { proxyPort: number } & Deskto
     if (!Number.isInteger(options.proxyPort) || options.proxyPort < 1 || options.proxyPort > 65535) {
       return { ok: false, reason: "write_failed" };
     }
+    if (clientWriteRefusal() !== null) return { ok: false, reason: "client_writers_disabled" };
     mkdirSync(libraryPath, { recursive: true, mode: 0o700 });
     const metadata = parseMetadata(metaPath);
     if (!isValidMetadata(metadata)) return { ok: false, reason: "foreign_unreadable" };
@@ -192,6 +186,8 @@ function applyDesktopPickerProfileLocked(options: { proxyPort: number } & Deskto
     const oldState = readFileSnapshot(previousStatePath);
     const changed = !alreadySelected || !oldProfile.exists || oldProfile.content !== target;
     if (!changed) return { ok: true, changed: false, path: profile };
+    // Again, right before the first file.
+    if (clientWriteRefusal() !== null) return { ok: false, reason: "client_writers_disabled" };
 
     const entries = existing
       ? metadata.entries.map(entry => entry.id === entryId ? { ...entry, name: DESKTOP_PICKER_ENTRY_NAME } : entry)

@@ -32,6 +32,9 @@ import { restoreNativeCodexAsync, type CodexNativeRestoreResult } from "../codex
 import { stripGrokConfig } from "../grok/inject";
 import { handleRestartScopeAfterWrite, readRestartScope } from "./restart-scope";
 import { normalizeUpdateChannel, runGuiUpdateWorker } from "../update/job";
+import { allowReadOnlyViewOfNewerConfig, ConfigNewerVersionError } from "../config/newer-version";
+import { readConfigDiagnostics } from "../config/diagnostics";
+import { getConfigPath } from "../config/paths";
 import { isJsonOption, takeFlag } from "./runtime-api";
 import { printStopSummary, type StopOutcome } from "./stop-report";
 import { parseStopApproval, type StopApproval } from "./stop-approval";
@@ -41,6 +44,7 @@ import type { ClientConnectionState } from "../client/state";
 import { OCX_NATIVE_REPLAY_RECOVERY_NOTE } from "../responses/compaction";
 import { inspectDesktopSupervision } from "../service/desktop-supervision.mjs";
 import { desktopStopNotice } from "./desktop-runtime-guidance";
+import { clientWriteRefusal } from "../features/kill-switches";
 
 export interface CliDispatchDeps {
   args: string[];
@@ -55,7 +59,7 @@ export interface CliDispatchDeps {
   spawnDetached: (argv: readonly string[]) => void;
   handleStart: () => Promise<void>;
   /** Test seam: the pacing a refused service start waits out (src/service/start-refusal-backoff.ts). */
-  waitBeforeServiceRefusalExit?: () => Promise<unknown>;
+  waitBeforeServiceRefusalExit?: (io: { refusal?: string }) => Promise<unknown>;
   handleStop: (approval?: StopApproval) => Promise<StopOutcome>;
   inspectDesktopSupervision?: typeof inspectDesktopSupervision;
   handleEnsure: (options?: { existingIsSuccess?: boolean }) => Promise<boolean>;
@@ -93,16 +97,21 @@ export function selectDefaultGuiUrl(
   return `http://${guiHost}:${live?.port ?? config.port ?? 10100}`;
 }
 
-/** An unavailable route-intent file names the file to repair; the other refusals keep their reason. */
+/**
+ * An unavailable route-intent file names the file to repair, and a config from a later build names its
+ * version. The other refusals keep their reason.
+ */
 function desiredStateRefusal(desired: Extract<HomeIntegrationResult, { ok: false }>): string {
+  const newer = desired.reason === "invalid" ? readConfigDiagnostics({ passive: true }).newerVersion : undefined;
+  if (newer) return `${new ConfigNewerVersionError(newer, getConfigPath()).message} To restore native Codex without updating, run: ocx stop`;
   return desired.reason === "unavailable" ? `Codex desired state was not saved (unavailable): ${desired.message}`
     : `Codex desired state was not saved (${desired.reason}).`;
 }
 
 /** A service manager restarts a refused start within seconds; as a service, pace it (src/service/start-refusal-backoff.ts). */
-async function paceServiceStartRefusal(deps: CliDispatchDeps): Promise<void> {
+async function paceServiceStartRefusal(deps: CliDispatchDeps, refusal?: string): Promise<void> {
   if (!process.env.OCX_SERVICE) return;
-  await (deps.waitBeforeServiceRefusalExit ?? (await import("../service/start-refusal-backoff")).waitBeforeServiceRefusalExit)();
+  await (deps.waitBeforeServiceRefusalExit ?? (await import("../service/start-refusal-backoff")).waitBeforeServiceRefusalExit)({ refusal });
 }
 
 const commandRunners: Record<string, CommandRunner> = {
@@ -126,7 +135,7 @@ const commandRunners: Record<string, CommandRunner> = {
     } catch (error) {
       if (!(await import("../service/start-refusal-backoff")).isPacedStartRefusal(error)) throw error;
       console.error(`❌ ${error.message}`);
-      await paceServiceStartRefusal(deps);
+      await paceServiceStartRefusal(deps, error.message);
       return 1;
     }
     return Number(process.exitCode ?? 0);
@@ -179,12 +188,24 @@ const commandRunners: Record<string, CommandRunner> = {
     return await deps.handleResolve(deps.head.resolveArgs);
   },
   batch: async deps => (await import("./openai-batch")).handleOpenAiBatchCommand(deps.args.slice(1)),
+  media: async deps => (await import("./media-mcp")).runMediaMcp(deps.args.slice(1)),
   message: async deps => (await import("./message-command")).runMessageCommand(deps.args.slice(1)),
   "agy-task": async deps => (await import("./agy-task-command")).runAgyTaskCommand(deps.args.slice(1)),
   restore: async deps => {
     const restoreArgs = deps.args.slice(1);
     const restoreJson = takeFlag(restoreArgs, "--json");
     const removeProviderTable = takeFlag(restoreArgs, "--remove-codex-provider-table");
+    if (takeFlag(restoreArgs, "--set-aside-interrupted")) {
+      const { setAsideInterruptedCodex } = await import("../codex/set-aside");
+      const { ok, message, backup } = setAsideInterruptedCodex();
+      if (restoreJson) {
+        const { skippedRestoreEnvelope } = await import("../codex/inject");
+        console.log(JSON.stringify({ ...skippedRestoreEnvelope(ok, message), ...(backup ? { backup } : {}) }));
+      }
+      else if (ok) console.log(message);
+      else console.error(message);
+      return ok ? 0 : 1;
+    }
     if (restoreArgs[0] === "back") {
       // Reverse switch: re-point plain `codex` at the RUNNING proxy without touching its
       // lifecycle — the counterpart of `ocx restore`. Start/stop triggers are unchanged;
@@ -205,7 +226,7 @@ const commandRunners: Record<string, CommandRunner> = {
       if (!desired.ok) {
         return emitBack(false, desiredStateRefusal(desired), desired.reason === "conflict" ? 2 : 1);
       }
-      const synced = await syncModelsToCodex(live.port);
+      const synced = await syncModelsToCodex(live.port, undefined, undefined, undefined, { explicitConnect: true });
       if (synced.status === "skipped") {
         // `setHomeIntegrationEnabled` above just committed ON, so a skip here is NOT the toggle and
         // is not a competing writer either — on a hub it is the role gate. Telling the operator
@@ -215,6 +236,7 @@ const commandRunners: Record<string, CommandRunner> = {
           false,
           synced.skippedReason === "hub-gated"
             ? `${HUB_GATED_SKIP_MESSAGE} restore back did not change Codex.`
+            : synced.skippedReason === "client-writers" ? synced.message
             : "Codex integration is OFF; restore back did not change Codex. Retry after the competing integration change finishes.",
           2,
         );
@@ -243,7 +265,8 @@ const commandRunners: Record<string, CommandRunner> = {
     // A repeated OFF on an already-clean home is a policy no-op. Do not enter
     // restore's native-profile machinery merely to prove there is nothing to
     // restore: those locks live in CODEX_HOME and a skip must create nothing.
-    if (desired.status === "unchanged") {
+    const { codexRecoveryReason } = await import("../codex/change-record");
+    if (desired.status === "unchanged" && codexRecoveryReason() === null) {
       const { classifyNativeRoutedResidue } = await import("../codex/native-residue");
       if (classifyNativeRoutedResidue().kind === "clean") {
         // The Codex half being a no-op says nothing about the Grok half. Returning here
@@ -495,7 +518,7 @@ const commandRunners: Record<string, CommandRunner> = {
     const cacheArgs = deps.args.slice(1);
     const restartScope = readRestartScope(cacheArgs, console);
     const { withCatalogWriteSerialization } = await import("../codex/catalog-write-serialization");
-    const { invalidateCodexModelsCacheWithPermitOutcome } = await import("../codex/catalog/sync");
+    const { invalidateCodexModelsCacheWithPermitOutcome } = await import("../codex/catalog/retained-sync");
     const { getCodexHome } = await import("../codex/paths");
     const owningCodexHome = getCodexHome();
     const cacheGateSnapshot = deps.loadConfig();
@@ -630,6 +653,10 @@ const commandRunners: Record<string, CommandRunner> = {
     await windowsTrayCommand(deps.args.slice(1));
     return Number(process.exitCode ?? 0);
   },
+  "claude-shim": async deps => {
+    const { manageClaudeShim } = await import("../claude/command-shim");
+    return manageClaudeShim(deps.args.slice(1));
+  },
   "codex-shim": async deps => {
     const { codexShimStatus, diagnoseCodexShim, installCodexShimAsync, uninstallCodexShimAsync } = await import("../codex/shim");
     switch (deps.args[1]) {
@@ -750,6 +777,10 @@ const commandRunners: Record<string, CommandRunner> = {
     const { runCapabilities } = await import("./capabilities-command");
     return await runCapabilities(deps.args.slice(1));
   },
+  skills: async deps => {
+    const { runBundledSkills } = await import("./bundled-skills");
+    return runBundledSkills(deps.args.slice(1));
+  },
   health: async deps => {
     const healthArgs = deps.args.slice(1);
     if (healthArgs.length > 1 || (healthArgs.length === 1 && healthArgs[0] !== "--json")) {
@@ -849,6 +880,14 @@ const commandRunners: Record<string, CommandRunner> = {
     const { handleAgentCommand } = await import("./agent");
     return await handleAgentCommand(deps.args.slice(1));
   },
+  quota: async deps => {
+    const { handleQuotaCommand } = await import("./quota");
+    return await handleQuotaCommand(deps.args.slice(1), { findLiveProxy: deps.findLiveProxy });
+  },
+  budget: async deps => {
+    const { handleBudgetCommand } = await import("./budget");
+    return await handleBudgetCommand(deps.args.slice(1), { findLiveProxy: deps.findLiveProxy });
+  },
   observe: async deps => {
     const { handleObserveCommand } = await import("./observe");
     return await handleObserveCommand(deps.args.slice(1), { findLiveProxy: deps.findLiveProxy });
@@ -897,6 +936,10 @@ const commandRunners: Record<string, CommandRunner> = {
     const { handleGrokCommand } = await import("./integrations");
     return await handleGrokCommand(deps.args.slice(1));
   },
+  client: async deps => {
+    const { handleClientCommand } = await import("./client-command");
+    return await handleClientCommand(deps.args.slice(1), { findLiveProxy: deps.findLiveProxy });
+  },
   integration: async deps => {
     const integration = deps.args[1];
     if (integration === "grok") {
@@ -912,12 +955,21 @@ const commandRunners: Record<string, CommandRunner> = {
       const { handleClaudeConfigCommand } = await import("./integrations");
       return await handleClaudeConfigCommand(deps.args.slice(2));
     } else if (integration === "client") {
+      const { handleClientCommand, isClientCommandVerb } = await import("./client-command");
+      if (isClientCommandVerb(deps.args[2])) return await handleClientCommand(deps.args.slice(2), { findLiveProxy: deps.findLiveProxy });
       const { handleClientIntegrationCommand } = await import("./integrations");
       return await handleClientIntegrationCommand(deps.args.slice(2), { findLiveProxy: deps.findLiveProxy });
+    } else if (integration === "connections") {
+      const { handleConnectionsCommand } = await import("./connections");
+      return await handleConnectionsCommand(deps.args.slice(2), { findLiveProxy: deps.findLiveProxy });
     } else {
-      console.error("Usage: ocx integration <claude|grok|client|native> <subcommand>\nSee: ocx help integration");
+      console.error("Usage: ocx integration <claude|grok|client|native|connections> <subcommand>\nSee: ocx help integration");
       return 2;
     }
+  },
+  connections: async deps => {
+    const { handleConnectionsCommand } = await import("./connections");
+    return await handleConnectionsCommand(deps.args.slice(1), { findLiveProxy: deps.findLiveProxy });
   },
   system: async deps => {
     const { handleSystemCommand } = await import("./system-command");
@@ -989,6 +1041,10 @@ const commandRunners: Record<string, CommandRunner> = {
   cmd: async deps => {
     const { handleCommandcodeCommand } = await import("./integrations");
     return await handleCommandcodeCommand(deps.args.slice(1));
+  },
+  safety: async deps => {
+    const { handleSafetyCommand } = await import("./safety");
+    return await handleSafetyCommand(deps.args.slice(1));
   },
   telemetry: async deps => {
     const { handleTelemetryCommand } = await import("./telemetry");
@@ -1095,6 +1151,8 @@ export function decideStartExitTeardown(input: {
  */
 export function startupLeftCodexNativeLine(reason: LocalClientSkipReason, port?: number): string {
   if (reason === "sibling") return `   ${siblingSkipMessage(port)}`;
+  if (reason === "client-writers") return `   ${clientWriteRefusal() ?? "Writing client configs is turned off (client-writers)."}`;
+  if (reason === "recovery-pending") return "   An interrupted Codex change is not finished, so startup left the Codex files as they are. See ocx status.";
   return reason === "hub-gated"
     ? `   ${HUB_GATED_SKIP_MESSAGE} Startup left Codex native.`
     : "   Codex integration OFF; startup left Codex native.";
@@ -1160,6 +1218,13 @@ export function resolveDispatchCommand(command: string | undefined): string | un
   return aliasTargets.get(command);
 }
 
+/** Commands that take OpenCodex down or update it, which a config from a later build must not block. */
+function readsNewerConfig(command: string, args: readonly string[]): boolean {
+  const name = resolveDispatchCommand(command) ?? command;
+  if (name === "service") return ["stop", "uninstall", "remove"].includes(args[1] ?? "");
+  return ["stop", "uninstall", "update", "__gui-update-worker"].includes(name);
+}
+
 export async function dispatchCommand(head: CliHead, deps: CliDispatchDeps): Promise<number> {
   const command = head.command;
   if (command === undefined || command === "help" || command === "--help" || command === "-h") {
@@ -1177,7 +1242,17 @@ export async function dispatchCommand(head: CliHead, deps: CliDispatchDeps): Pro
     printUnknownCommand(command);
     return 1;
   }
-  return await runner(deps);
+  const endNewerConfigView = readsNewerConfig(command, deps.args) ? allowReadOnlyViewOfNewerConfig() : undefined;
+  try {
+    return await runner(deps);
+  } catch (error) {
+    // Every command reads the config, so the refusal is reported once, here, without a stack trace.
+    if ((error as { code?: unknown } | null)?.code !== "CONFIG_NEWER_VERSION") throw error;
+    console.error(`❌ ${(error as Error).message}`);
+    return 1;
+  } finally {
+    endNewerConfigView?.();
+  }
 }
 
 async function reconcileClientJournalBeforeLifecycle(

@@ -451,7 +451,7 @@ describe("registry-derived routed tool conformance", () => {
   // The Cursor ACP adapter is runTurn-only too: caller tools are relayed through the capture-only
   // MCP helper rather than buildRequest, and tests/adapters/cursor-acp-*.test.ts cover what it sends.
   // The Mistral Vibe ACP adapter is runTurn-only and relays no caller tools; tests/adapters/vibe-acp-adapter.test.ts covers its prompt.
-  const RUN_TURN_ONLY_WIRES = new Set(["devin", "agy-acp", "cursor-acp", "vibe-acp"]);
+  const RUN_TURN_ONLY_WIRES = new Set(["devin", "agy-acp", "cursor-acp", "vibe-acp", "codex-app-server", "grok-acp"]);
 
   test("every registered adapter keeps the nested apply_patch helper in its final request", async () => {
     for (const [adapterId] of adapterDefinitions()) {

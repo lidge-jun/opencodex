@@ -23,10 +23,24 @@
 
 const RESTRICTED_PREFIXES = [
   ".github/workflows/",
+  ".github/scripts/",
+  "scripts/ci/",
+  "scripts/lib/",
+  "scripts/arch/test-roster-removals/",
   "src/oauth/",
 ];
 
 const RESTRICTED_FILES = new Set([
+  // Gate configs, allowlists, and checker scripts protecting CI quality invariants.
+  ".oxlintrc.json",
+  "bunfig.toml",
+  "gui/.oxlintrc.json",
+  "gui/doctor.config.json",
+  "scripts/ratchets.json",
+  "scripts/file-size-ratchet.ts",
+  "scripts/arch/entrypoints.json",
+  "scripts/arch/exceptions.json",
+  "scripts/arch/source-oracle-allowlist.json",
   // Release and packaging automation executed by the release workflow.
   "scripts/release.ts",
   "scripts/release-notes.ts",
@@ -55,7 +69,12 @@ const RESTRICTED_FILES = new Set([
 ]);
 
 function isRestrictedPath(path) {
-  return RESTRICTED_FILES.has(path) || RESTRICTED_PREFIXES.some((prefix) => path.startsWith(prefix));
+  return (
+    RESTRICTED_FILES.has(path) ||
+    RESTRICTED_PREFIXES.some((prefix) => path.startsWith(prefix)) ||
+    /^scripts\/check-[^/]+\.ts$/.test(path) ||
+    /^tests\/fixtures\/.*baseline.*\.json$/i.test(path)
+  );
 }
 
 function hasSponsorship(labels) {

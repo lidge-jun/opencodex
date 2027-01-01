@@ -1,0 +1,48 @@
+{
+  "v": 1,
+  "id": "pool.select.round_robin_moves_cooling_conversation",
+  "kernel": "pool.select_account",
+  "origin": {
+    "kind": "contract",
+    "refs": [
+      "src/providers/account-pool/selector.ts#selectPoolAccount"
+    ],
+    "license": "MIT"
+  },
+  "now": "2026-12-27T00:00:00Z",
+  "random": [],
+  "input": {
+    "target": {
+      "family": "gemini"
+    },
+    "strategy": "round_robin",
+    "lastAccountId": "c",
+    "conversationAccountId": "c",
+    "accounts": [
+      {
+        "id": "c",
+        "cooldownUntilMs": 1798329660000
+      },
+      {
+        "id": "a"
+      },
+      {
+        "id": "b"
+      }
+    ]
+  },
+  "expect": {
+    "ok": true,
+    "data": {
+      "accountId": "a",
+      "reason": "round_robin",
+      "skipped": [
+        {
+          "accountId": "c",
+          "reason": "cooldown",
+          "retryAtMs": 1798329660000
+        }
+      ]
+    }
+  }
+}

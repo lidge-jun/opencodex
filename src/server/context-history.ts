@@ -1,3 +1,4 @@
+import { providerCapabilityRefusal } from "./provider-capability-refusal";
 import { formatClientRetryAfter } from "../lib/client-retry-after";
 import { isolateCodexPoolClientMetadata, mergeCodexSelectedHeaders } from "../codex/forward-transport-headers";
 import { resolveProviderHeaders } from "../providers/provider-header-resolve";
@@ -13,7 +14,7 @@ import {
 import { getContextSessionOwner, contextSessionOwnerMatches } from "../codex/context-owner";
 import { contextEndpoint, contextRelayActivated } from "../codex/context-compat";
 import { formatCodexProviderForLog } from "../codex/routing";
-import { listOpenAiForwardSidecarCandidates } from "../providers/openai-sidecar";
+import { selectOpenAiForwardSidecar } from "../providers/openai-sidecar";
 import { clearableDeadline, type ClearableDeadline } from "../lib/abort";
 import { readBoundedResponseBytes } from "../lib/bounded-body";
 import type { AdmissionLease } from "../lib/admission";
@@ -41,13 +42,6 @@ export function contextSelectionHeaders(headers: Headers, sessionId: string): He
   return result;
 }
 
-/**
- * One deadline covers the whole operation, starting before the body is read.
- *
- * Reading the body and selecting a credential are both waits a caller controls, and this route
- * holds an admitted turn slot for their duration. A deadline that started at dispatch would let
- * an unfinished body or a stalled refresh hold that slot with no bound at all.
- */
 export async function handleContextHistory(
   req: Request, config: OcxConfig, logCtx: RequestLogContext,
   endpoint: string, turnAdmissionLease?: AdmissionLease, admission?: DataPlaneAdmission,
@@ -101,7 +95,8 @@ async function relayContextHistory(
   if (typeof sessionId !== "string" || !/^[A-Za-z0-9._:-]{1,512}$/.test(sessionId)) {
     return formatErrorResponse(400, "invalid_request_error", "context.session_id must be a bounded nonempty string");
   }
-  const candidate = listOpenAiForwardSidecarCandidates(config)[0];
+  const { forwardCandidates: [candidate], unsupported } = selectOpenAiForwardSidecar(config);
+  if (unsupported) return providerCapabilityRefusal(unsupported);
   if (!candidate) return formatErrorResponse(400, "invalid_request_error", "History and notes require the native ChatGPT forward provider");
   const rootHeader = req.headers.get("x-codex-parent-thread-id")?.trim() || req.headers.get("session-id")?.trim();
   if (rootHeader && rootHeader !== sessionId) {
@@ -140,7 +135,6 @@ async function relayContextHistory(
       config, modelId: "context_history", admission, substituteMainCredential,
     }));
     if (authContext.kind === "pool") upstreamBody = isolateCodexPoolClientMetadata(body, authContext.chatgptAccountId);
-    // Check the assembled outbound headers, including configured provider headers.
     validateForwardAdmissionCredential(headers, config);
     // Recheck actual wire identity after async selection/materialization. A replaced
     // account slot or login must not receive another physical account's history.

@@ -1,16 +1,14 @@
-/**
- * Wire types for the Antigravity and agy connect routes
- * (src/server/management/gateway-client-routes.ts). Every note, override and refusal carries a
- * code; the page translates the code and never shows the server's English sentence.
- */
+import {
+  gatewayActionRequest, gatewayClientState, gatewayClientsRequest, type GatewayClientId, type GatewaySafetyState,
+} from "../../../../src/integrations/client-contract";
+import type { UnifiedIntegrationState } from "../../../../src/integrations/unified-state";
 import { invalidateClientResource } from "../../client-resource";
 import { readJsonIfOk } from "../../fetch-json";
+import { sendClientRequest } from "./client-request";
 
-export type GatewayClientId = "antigravity" | "agy";
-export type GatewayClientState = "connected" | "disconnected" | "drifted";
 export type GatewayClientAction = "connect" | "disconnect";
 export type GatewayNoteCode =
-  | "restart-app" | "no-google-sign-in" | "agy-follows-app" | "settings-not-json" | "settings-not-object"
+  | "restart-app" | "no-google-sign-in" | "agy-follows-app" | "settings-not-json" | "settings-not-utf8" | "settings-not-object"
   | "no-restore-record" | "new-terminal" | "agy-version" | "windows-unverified" | "agy-env-exported";
 export type GatewayOverrideCode = "admin-gateway" | "admin-unreadable" | "env-gateway";
 
@@ -19,18 +17,15 @@ const OVERRIDE_CODES = new Set<string>(["admin-gateway", "admin-unreadable", "en
 export interface GatewayClientStatus {
   id: GatewayClientId;
   label: string;
-  state: GatewayClientState;
+  state: GatewaySafetyState;
+  unifiedState?: UnifiedIntegrationState;
+  safetyState?: GatewaySafetyState;
   files: { path: string; role: string; exists: boolean }[];
   overrides: { source: "admin_settings" | "env"; code: GatewayOverrideCode; detail: string }[];
   notes: { code: GatewayNoteCode; text: string }[];
   defaultModel?: string;
 }
 
-/**
- * `reached` is false when the request never produced a readable answer from the proxy. A refusal
- * carries a `code`, with a home-relative `profilePath` for agy restore refusals;
- * a success carries what was done: `changed` and, for a disconnect, `restore`.
- */
 export interface GatewayClientActionOutcome {
   reached: boolean;
   ok: boolean;
@@ -44,7 +39,7 @@ export interface GatewayClientActionOutcome {
 export async function loadGatewayClients(apiBase: string, signal?: AbortSignal): Promise<GatewayClientStatus[] | null> {
   if (signal?.aborted) throw signal.reason ?? new DOMException("Aborted", "AbortError");
   try {
-    const response = await fetch(`${apiBase}/api/gateway-clients`, { signal });
+    const response = await sendClientRequest(apiBase, gatewayClientsRequest(), signal);
     const body = await readJsonIfOk<{ clients?: unknown }>(response);
     if (signal?.aborted) throw signal.reason ?? new DOMException("Aborted", "AbortError");
     return Array.isArray(body?.clients) ? body.clients as GatewayClientStatus[] : null;
@@ -54,7 +49,7 @@ export async function loadGatewayClients(apiBase: string, signal?: AbortSignal):
   }
 }
 
-type GatewayClientOverview = Partial<Record<GatewayClientId, { state: GatewayClientState; overridden: boolean }>>;
+type GatewayClientOverview = Partial<Record<GatewayClientId, { state: UnifiedIntegrationState; overridden: boolean }>>;
 
 function hasValidOverrides(value: unknown): value is { code: GatewayOverrideCode }[] {
   return Array.isArray(value)
@@ -85,14 +80,15 @@ export async function loadGatewayClientOverview(apiBase: string, signal?: AbortS
       && hasValidNotes(client.notes)
     ) {
       // The connected agy function sets these variables itself, so an exported URL does not win.
+      const unifiedState = gatewayClientState(client);
       const wrapped = client.id === "agy" && client.state === "connected";
       const overridden = client.overrides.some(override =>
         override.code === "admin-gateway" || (override.code === "env-gateway" && !wrapped));
       const adminUnreadable = client.overrides.some(override => override.code === "admin-unreadable");
       // The server reports settings it can't parse as disconnected, but the app may still read them.
-      const unparsed = client.state === "disconnected"
-        && client.notes.some(note => note.code === "settings-not-json" || note.code === "settings-not-object");
-      if (overridden || (!unparsed && !adminUnreadable)) result[client.id] = { state: client.state, overridden };
+      const unparsed = (client.safetyState ?? client.state) === "disconnected"
+        && client.notes.some(note => note.code === "settings-not-json" || note.code === "settings-not-utf8" || note.code === "settings-not-object");
+      if (overridden || unifiedState === "recovering" || unifiedState === "unavailable" || (!unparsed && !adminUnreadable)) result[client.id] = { state: unifiedState, overridden };
     }
   }
   return result;
@@ -122,11 +118,7 @@ export async function runGatewayClientAction(
   model?: string,
 ): Promise<GatewayClientActionOutcome> {
   try {
-    const response = await fetch(`${apiBase}/api/gateway-clients/${id}/${action}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(model ? { model } : {}),
-    });
+    const response = await sendClientRequest(apiBase, gatewayActionRequest(id, action, model));
     if (!response.ok) {
       // A 4xx refusal may carry an action code. Other failure statuses have no action body.
       if (response.status < 400 || response.status >= 500) {

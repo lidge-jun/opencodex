@@ -19,7 +19,7 @@ export type OpencodeServiceState =
   | { kind: "unknown" };
 
 /** Runs `opencode service status` and resolves its stdout; rejects on spawn failure, exit or timeout. */
-export type OpencodeServiceStatusRunner = (env: NodeJS.ProcessEnv, timeoutMs: number) => Promise<string>;
+type OpencodeServiceStatusRunner = (env: NodeJS.ProcessEnv, timeoutMs: number) => Promise<string>;
 
 export const OPENCODE_SERVICE_STATUS_TIMEOUT_MS = 2_500;
 const STATUS_STDOUT_MAX_BYTES = 16 * 1024;
@@ -100,7 +100,7 @@ const VALUE_FLAGS = new Set([
   "--log-level", "--title",
 ]);
 
-export type OpencodeLaunchMode =
+type OpencodeLaunchMode =
   /** The user chose `--standalone`: the private server reads the injected blocks. */
   | "standalone"
   /** The user named a server with `--server`; the blocks cannot reach it. */
@@ -154,4 +154,3 @@ export function withStandalone(args: readonly string[]): string[] {
   const separator = args.indexOf("--");
   return separator < 0 ? [...args, "--standalone"] : [...args.slice(0, separator), "--standalone", ...args.slice(separator)];
 }
-

@@ -1,20 +1,5 @@
-/**
- * String-aware TOML value scanner used by the Codex feature-flag editor.
- *
- * `src/codex/features.ts` owns which flags are read and written. This file owns
- * how a value is encoded, decoded, and located without disturbing the bytes
- * around it. It stays separate so the feature module does not also carry a lexer.
- */
-
-/**
- * Encode a string as a TOML single-line basic string.
- *
- * Character-by-character on purpose. A chained-replace implementation
- * (`.replace(/\\/g, "\\\\").replace(/\t/g, "\\t")`) corrupts input: the backslash
- * pass runs first, then later passes insert NEW backslashes the first pass can no
- * longer protect. Single-line basic strings handle every case including embedded
- * `"""`, which a multi-line `"""..."""` form cannot.
- */
+// Single-line basic strings handle every case including embedded `"""`, which a multi-line
+// `"""..."""` form cannot.
 export function encodeTomlBasicString(value: string): string {
   let out = '"';
   for (const ch of value) {
@@ -37,11 +22,6 @@ export function encodeTomlBasicString(value: string): string {
   return out + '"';
 }
 
-/**
- * Decode one TOML string token INCLUDING its quotes. Basic strings (`"..."`)
- * unescape; literal strings (`'...'`) are verbatim — a backslash is not special
- * there. Returns null for anything that is not a string token.
- */
 export function decodeTomlStringToken(token: string): string | null {
   if (token.length < 2) return null;
   // Multi-line literal string: `'''...'''` verbatim (backslashes not special).
@@ -129,10 +109,6 @@ export function scanTomlValueEnd(text: string, start: number): number {
       while (i < text.length) {
         if (text[i] === "\\") { i += 2; continue; }
         if (text[i] === '"' && text[i + 1] === '"' && text[i + 2] === '"') {
-          // TOML permits up to two quotes immediately inside the closing
-          // delimiter, so a 4- or 5-quote run means the extra one or two
-          // quotes are part of the value. Consume the full valid run and
-          // keep the surplus quotes in the body.
           let end = i + 3;
           if (text[end] === '"') {
             end++;
@@ -207,7 +183,7 @@ export function findInlineTableEnd(text: string, openIdx: number): number {
   return -1;
 }
 
-export interface InlineEntry { keyStart: number; valueStart: number; valueEnd: number }
+interface InlineEntry { keyStart: number; valueStart: number; valueEnd: number }
 
 /** Locate a top-level assignment while skipping complete (possibly multiline) values. */
 export function findTomlAssignment(text: string, key: string): InlineEntry | null {
@@ -243,10 +219,6 @@ export function findTomlAssignment(text: string, key: string): InlineEntry | nul
   return null;
 }
 
-/**
- * Locate `key = value` inside the inline-table body spanning [bodyStart, bodyEnd)
- * (exclusive of the braces), string-aware on both keys and values, or null.
- */
 export function findInlineEntry(text: string, bodyStart: number, bodyEnd: number, key: string): InlineEntry | null {
   let i = bodyStart;
   while (i < bodyEnd) {
@@ -276,14 +248,12 @@ export function findInlineEntry(text: string, bodyStart: number, bodyEnd: number
   return null;
 }
 
-/** Whether a TOML assignment's value starts with a triple-quoted string. */
 export function isMultilineTomlString(text: string, valueStart: number): boolean {
   let start = valueStart;
   while (text[start] === " " || text[start] === "\t") start++;
   return text.startsWith('"""', start) || text.startsWith("'''", start);
 }
 
-/** Whether one field in a supported inline `multi_agent_v2` table is triple-quoted. */
 export function hasInlineMultilineTomlString(text: string, assignment: InlineEntry, key: string): boolean {
   let openIdx = assignment.valueStart;
   while (text[openIdx] === " " || text[openIdx] === "\t") openIdx++;

@@ -8,7 +8,7 @@ import { setCodexWsReuseAcrossTurns } from '../../src/config/codex-ws-reuse-sett
 import { slimCodexHistoryJson } from '../../src/server/responses/history-slim';
 import { codexWsUpstreamFetch } from '../../src/server/responses/ws-upstream';
 import { codexWsPool } from '../../src/server/responses/codex-ws-pool';
-import { providerFetch, codexWsAdmittedCaller } from '../../src/server/responses/fetch-helpers';
+import { providerFetch, codexWsAdmittedCaller } from '../../src/server/responses/provider-fetch';
 import { resolveContextPrincipal } from '../../src/server/auth-cors';
 import { bindUpstreamHistorySlimConfig } from '../../src/server/responses/history-slim';
 beforeEach(() => { enable(false); enable(true); setCodexWsReuseAcrossTurns(true); });
@@ -37,7 +37,6 @@ test('only acknowledged output anchors an exact prefix and new turn metadata per
 });
 test('only the admitted caller that seeded a prefix may continue it', () => {
   const next = frame([message('user', 'prefix'), answer, message('user', 'next')]);
-  // Same caller still sends a delta.
   const same = {}; seed(same);
   expect(prepare(same, next, ALICE)!.delta).toBe(true); forget(same);
   // A different caller on the same socket state falls back to the full frame and the
@@ -466,6 +465,7 @@ test('keyless loopback requests each use a one-shot socket and send a full creat
     const admission = { kind: 'loopback', source: 'loopback' } as const;
     const first = [message('user', 'first local turn')];
     const follow = [...first, answer, message('user', 'next')];
+    const before = stats();
     for (const [i, input] of [first, follow].entries()) {
       const init = wsInit(input, `loopback-${i}`);
       const request = new Request('http://127.0.0.1/v1/responses', init);
@@ -473,6 +473,8 @@ test('keyless loopback requests each use a one-shot socket and send a full creat
       const fetcher = providerFetch(provider, '1.4.4', { providerName: 'openai', codexWsCaller: caller });
       expect(await (await fetcher(CODEX_URL, init)).text()).toContain('response.completed');
     }
+    // The skipped requests are counted, so an enabled setting without effect shows its reason.
+    expect(stats()).toEqual({ ...before, unidentifiedCaller: before.unidentifiedCaller + 2 });
     expect(RecordingSocket.all.map(socket => socket.frames.length)).toEqual([1, 1]);
     const second = RecordingSocket.all[1]!.frames[0];
     expect(second.previous_response_id).toBeUndefined();
@@ -519,9 +521,7 @@ test('a second admitted caller on one credential, account and thread gets a full
     await (await run(first, 'alice-one', ALICE)).text();
     // Different caller, identical upstream credential/account/thread and a matching prefix.
     await (await run(follow, 'bob-one', 'principal:bob')).text();
-    // No admitted caller at all.
     await (await run(follow, 'anon-one', undefined)).text();
-    // The original caller still continues its own prefix.
     await (await run(follow, 'alice-two', ALICE)).text();
     const frames = RecordingSocket.all.flatMap(socket => socket.frames);
     const byRequest = (id: string) => frames.find(f => f.client_metadata['x-client-request-id'] === id);
@@ -585,7 +585,6 @@ test('history slimming applies to the init a WS dispatch override supplies', asy
       const provider = Object.assign({ adapter: 'openai-responses', baseUrl: CODEX_URL },
         { fetch: (async () => { httpSends++; return new Response('unexpected'); }) as unknown as typeof fetch });
       const fetcher = providerFetch(provider as never, '1.4.4', {
-        // A rebuilt init (fresh object, same body) must still be slimmed before the WS frame.
         dispatchOverride: async (input, init, execute) => { overrides++; return execute(input, { ...init }); },
       });
       const image = { type: 'input_image', image_url: 'data:image/png;base64,' + 'A'.repeat(8_000) };

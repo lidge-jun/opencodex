@@ -1,7 +1,6 @@
 /** A response-body guard owns one reader, never the request-wide abort controller. */
-export interface ResponseBodyInactivityGuard {
+interface ResponseBodyInactivityGuard {
   response: Response;
-  /** Stop an abandoned parser without waiting for a broken source's cancel promise. */
   dispose: () => void;
 }
 
@@ -11,10 +10,6 @@ export class ResponseBodyInactivityError extends DOMException {
   }
 }
 
-/**
- * The same expiry from a guard armed by the operator's explicit `stallTimeoutSec` (#8206). Only this
- * one reaches clients as `upstream_stall_timeout`; a guard on a default budget keeps its old terminal.
- */
 export class ExplicitBodyStallError extends ResponseBodyInactivityError {}
 
 // Published responses whose upstream reads already run under a positive inactivity guard.
@@ -30,14 +25,7 @@ export function isResponseBodyInactivityGuarded(response: Response): boolean {
   return guardedResponses.has(response);
 }
 
-/**
- * Bound silence only while the consumer is waiting for upstream bytes.
- *
- * A zero high-water mark prevents this wrapper from speculatively reading while
- * the consumer is paused. Empty chunks neither count as progress nor reset the
- * deadline. Cancellation is local to this body: aborting a shared request signal
- * here would suppress the failure terminal in the enclosing Responses bridge.
- */
+/** Bound silence only while the consumer is waiting for upstream bytes. */
 export function guardResponseBodyInactivity(
   response: Response,
   signal: AbortSignal | undefined,

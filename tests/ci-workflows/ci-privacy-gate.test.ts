@@ -5,22 +5,19 @@ import { repoPath } from "../helpers/repo-root";
 
 /**
  * `privacy:scan` is the gate that makes a public `devlog/` safe rather than
- * merely visible. The scan runs as a step of `gates`, and `gates` is gated on
- * the `ci` path filter, so a pull request whose paths miss that filter skipped
- * `gates` and ran no scan while the aggregate `ci` check still concluded
- * success. #5469 closed that gap only for the paths its `privacy` filter
- * enumerated (`devlog/**` and `ci.yml`); a docs-only or no-filter pull request
- * still scanned nothing.
+ * merely visible. It once ran only inside `gates`, which the `ci` path filter
+ * selects, so a pull request whose paths missed that filter ran no scan while
+ * the aggregate `ci` check still concluded success (#5469).
  *
- * The dedicated `privacy-gate` job is now the exact complement of `gates` on
- * pull requests: it runs wherever the `ci` filter declines, so the scan's
- * coverage no longer depends on an enumerated path list and no filter selects
- * it. The cases below execute the checked-in conditions and shell rather than
+ * The scan is now a step of `static`, which has no condition and therefore runs
+ * on every pull request and every manual lane. No path list decides its coverage.
+ * The cases below execute the checked-in conditions and shell rather than
  * matching their text, so an edit that keeps the words and changes the
  * behaviour still fails here.
  */
 type Step = {
   name?: string;
+  if?: string;
   id?: string;
   run?: string;
   uses?: string;
@@ -49,20 +46,32 @@ const AGGREGATE_CHILD_DEADLINE_MS = 5_000;
 
 setDefaultTimeout(AGGREGATE_CHILD_DEADLINE_MS + 5_000);
 
+import { planStaticChecks } from "../../scripts/ci/run-static-checks";
+
 const scanners = Object.entries(jobs)
-  .filter(([, job]) => (job.steps ?? []).some(step => step.run?.includes("bun run privacy:scan")))
+  .filter(([, job]) => (job.steps ?? []).some(step =>
+    step.run?.includes("bun run privacy:scan") || step.run?.includes("scripts/ci/run-static-checks.ts"),
+  ))
   .map(([name]) => name)
   .sort();
 
 /** Evaluate a job's checked-in if: condition; these use only ==, !=, && and ||. */
 function selected(job: string, event: string, ci: string): boolean {
-  const condition = jobs[job]?.if;
-  if (!condition) throw new Error(`${job} has no if: condition`);
-  const evaluate = new Function("github", "needs", `return (${condition});`);
-  return Boolean(evaluate(
-    { event_name: event, event: { inputs: { lane: "" } } },
-    { changes: { outputs: { ci } } },
-  ));
+  const step = jobs[job]!.steps!.find(candidate =>
+    candidate.run?.includes("bun run privacy:scan") || candidate.run?.includes("scripts/ci/run-static-checks.ts"),
+  )!;
+  const stepRuns = [jobs[job]!.if, step.if].every(condition => condition === undefined || Boolean(
+    new Function("github", "needs", "steps", "cancelled", `return (${condition.replace(/^\$\{\{|\}\}$/g, "")});`)(
+      { event_name: event, event: { inputs: { lane: "" } } },
+      { changes: { outputs: { ci, run_static: "true" } } },
+      { install: { outcome: "success" } },
+      () => false,
+    )));
+  if (!stepRuns) return false;
+  if (step.run?.includes("scripts/ci/run-static-checks.ts")) {
+    return planStaticChecks({ eventName: event, ciScope: ci === "true", guiChanged: false }).some(s => s.cmd.join(" ") === "bun run privacy:scan");
+  }
+  return true;
 }
 
 describe("the privacy scan selection", () => {
@@ -71,9 +80,8 @@ describe("the privacy scan selection", () => {
   });
 
   test("no job or step still reads a privacy filter output", () => {
-    // The privacy filter selected nothing once privacy-gate became the exact
-    // complement of gates, so it was removed with its plumbing. A job or step
-    // that still reads it would evaluate a permanently-empty output.
+    // The scan needs no filter, so the old one was removed with its plumbing. A
+    // job or step that still reads it would evaluate a permanently-empty output.
     expect(filters.privacy).toBeUndefined();
     const serialized = JSON.stringify(jobs);
     for (const reference of ["outputs.privacy", "PRIVACY_SCOPE", "CHANGES_PRIVACY"]) {
@@ -82,20 +90,15 @@ describe("the privacy scan selection", () => {
   });
 
   test("runs exactly one scanner for every event and ci scope", () => {
-    // gates keeps its own scan step, so the dedicated job must stand down
-    // wherever gates runs: a push or a dispatch always runs gates, and a pull
-    // request runs gates exactly when the ci filter selects the suite. Where
-    // gates is skipped the complement selects privacy-gate instead, so every
-    // pull request scans once and no event scans twice.
-    expect(scanners).toEqual(["gates", "privacy-gate"]);
+    expect(scanners).toEqual(["static"]);
     for (const event of ["pull_request", "push", "workflow_dispatch"]) {
       for (const ci of ["true", "false"]) {
-        const label = `${event} ci=${ci}`;
         const running = scanners.filter(job => selected(job, event, ci));
-        const expected = event !== "pull_request" || ci === "true" ? ["gates"] : ["privacy-gate"];
-        expect(`${label}: ${running.join(",")}`).toBe(`${label}: ${expected.join(",")}`);
+        expect(`${event} ci=${ci}: ${running.join(",")}`).toBe(`${event} ci=${ci}: static`);
       }
     }
+    // It reads needs.changes, and a failed `changes` skips it, which the aggregate reports below.
+    expect(jobs.static?.needs).toBe("changes");
   });
 });
 
@@ -152,51 +155,39 @@ describe.skipIf(cannotRunAggregate)("the aggregate ci gate, executed", () => {
       .rejects.toThrow("aggregate ci gate child exceeded 100ms");
   });
 
-  test("is green on a pull request that matches no filter only when the privacy gate ran", async () => {
-    expect(producers).toContain("privacy-gate");
-    // The two unconditional producers plus the privacy gate, and nothing else.
+  test("is green on a pull request that matches no filter only when the privacy scan ran", async () => {
+    expect(producers).toContain("static");
+    // The two unconditional producers, and nothing else.
     let eventLoopAdvanced = false;
     setTimeout(() => { eventLoopAdvanced = true; }, 0);
-    const ran = await runAggregate({}, resultsWith(["changes", "select-windows-runner", "privacy-gate"]));
+    const ran = await runAggregate({}, resultsWith(["changes", "static"]));
     expect(eventLoopAdvanced).toBe(true);
     expect(`status:${ran.status}`, ran.stdout + ran.stderr).toBe("status:0");
 
     for (const result of ["skipped", "failure", "cancelled"]) {
       const run = await runAggregate({}, {
-        ...resultsWith(["changes", "select-windows-runner"]),
-        "privacy-gate": result,
+        ...resultsWith(["changes"]),
+        static: result,
       });
       expect(`${result} status:${run.status}`).toBe(`${result} status:1`);
-      expect(run.stdout).toContain(`privacy-gate was requested by pull_request but reported '${result}'`);
+      expect(run.stdout).toContain(`static was requested by pull_request but reported '${result}'`);
     }
   });
 
-  test("requires the privacy gate alongside a narrow job on a docs-only pull request", async () => {
-    // docs-site-build is pull-request scope like privacy-gate: the complement
-    // must still request the scan, and a gate that did not succeed fails by name.
+  test("requires the privacy scan alongside a narrow job on a docs-only pull request", async () => {
+    // docs-site-build has its own filter. The scan is still requested, and a job
+    // that did not succeed fails by name.
     const docsOnly = { CHANGES_DOCS: "true" };
-    const ran = await runAggregate(docsOnly, resultsWith(["changes", "select-windows-runner", "docs-site-build", "privacy-gate"]));
+    const ran = await runAggregate(docsOnly, resultsWith(["changes", "static", "docs-site-build"]));
     expect(`status:${ran.status}`, ran.stdout + ran.stderr).toBe("status:0");
 
     for (const result of ["skipped", "failure", "cancelled"]) {
       const run = await runAggregate(docsOnly, {
-        ...resultsWith(["changes", "select-windows-runner", "docs-site-build"]),
-        "privacy-gate": result,
+        ...resultsWith(["changes", "docs-site-build"]),
+        static: result,
       });
       expect(`${result} status:${run.status}`).toBe(`${result} status:1`);
-      expect(run.stdout).toContain(`privacy-gate was requested by pull_request but reported '${result}'`);
+      expect(run.stdout).toContain(`static was requested by pull_request but reported '${result}'`);
     }
-  });
-
-  test("rejects a second scan on a pull request that gates already scans", async () => {
-    // Where ci is true, gates scans; a privacy gate that also ran means its
-    // condition and this table have drifted apart.
-    const both = { CHANGES_CI: "true" };
-    const doubled = await runAggregate(both, { ...resultsWith([]), "privacy-gate": "success" });
-    expect(doubled.status).toBe(1);
-    expect(doubled.stdout).toContain("privacy-gate was not requested by pull_request but reported 'success'");
-    const single = await runAggregate(both, resultsWith([]));
-    // The step prints RESULTS first, so look for the verdict line, not the job name.
-    expect(single.stdout).not.toContain("privacy-gate was");
   });
 });

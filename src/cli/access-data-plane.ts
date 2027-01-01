@@ -1,6 +1,7 @@
 import { signalWithTimeout } from "../lib/abort";
 import { CliUsageError, printData, takeFlag, takeOptionWithSyntax } from "./runtime-api";
 import { withSelectedDataKey, withDataCommandSignals, readBoundedDataJson, type DataClientDeps, type SelectedDataTarget } from "./access-data-client";
+import { directIfLoopback } from "../lib/loopback-request";
 import { projectModelResponse, type DataProtocol, type SafeModelResponse } from "./access-data-response";
 
 export interface SelectedKeyTestDeps extends DataClientDeps {
@@ -52,7 +53,7 @@ async function requestJson(
     const headers = new Headers({ "content-type": "application/json", accept: "application/json" });
     if (key !== undefined) headers.set("x-opencodex-api-key", key);
     const response = await (deps.fetchImpl ?? fetch)(`${target.origin}${path}`, {
-      method: "POST", body, headers, credentials: "omit", redirect: "error", signal: deadline.signal,
+      method: "POST", body, headers, ...directIfLoopback(target.origin), credentials: "omit", redirect: "error", signal: deadline.signal,
     });
     report.status = response.status;
     const result = await readBoundedDataJson(response, { maxBytes: key === undefined ? 4096 : 2 * 1024 * 1024, signal: deadline.signal });

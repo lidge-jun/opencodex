@@ -26,6 +26,9 @@ public enum NativeTrayDecodeError: Error { case unsupportedSchema }
 
 public enum NativeTraySeverity: Equatable { case normal, warn, critical }
 
+/// Which share of a quota window the panel shows. Windows always carry the consumed percentage.
+public enum NativeTrayQuotaDisplay: String, Equatable { case used, remaining }
+
 public struct NativeTraySettings: Decodable {
     public let showToday: Bool
     public let show30Days: Bool
@@ -100,6 +103,11 @@ public struct NativeTrayProvider: Decodable, Identifiable {
     public let iconPaint: String?
     /// Whether the host can switch this provider's active account. Absent on older hosts.
     public let switchable: Bool?
+    /// `remaining` for every provider. Absent on older hosts; unknown values read as `used`.
+    public let quotaDisplay: String?
+    public var display: NativeTrayQuotaDisplay {
+        quotaDisplay.flatMap(NativeTrayQuotaDisplay.init(rawValue:)) ?? .used
+    }
     public struct Account: Decodable, Identifiable {
         public let id: String
         public let label: String
@@ -124,7 +132,13 @@ public struct NativeTrayProvider: Decodable, Identifiable {
         public let percent: Double?
         public let resetAt: Double?
         public var value: Double? { NativeTrayFormat.number(percent) }
-        public var fill: Double { min(100, value ?? 0) / 100 }
+        /// Bar fill from 0 to 1. The remaining display starts full and shrinks to nothing.
+        public func fill(_ display: NativeTrayQuotaDisplay = .used) -> Double {
+            switch display {
+            case .used: return min(100, value ?? 0) / 100
+            case .remaining: return Double(NativeTrayFormat.percentLeft(percent) ?? 0) / 100
+            }
+        }
         public var resetDate: Date? { NativeTrayFormat.date(resetAt) }
     }
 }
@@ -150,21 +164,31 @@ public enum NativeTrayFormat {
         return Date(timeIntervalSince1970: seconds)
     }
     /// Same thresholds as the dashboard quota strip (`gui/src/quota-summary.ts`): warn at 70%,
-    /// critical at 90%. An unknown value is never a severity.
+    /// critical at 90%. An unknown value is never a severity. Always judged on the consumed share,
+    /// so a short remaining bar keeps the color its usage earned.
     public static func severity(_ percent: Double?) -> NativeTraySeverity {
         guard let percent = number(percent) else { return .normal }
         if percent >= 90 { return .critical }
         if percent >= 70 { return .warn }
         return .normal
     }
+    /// Whole percent left, or nil for an absent reading: a missing value is never "100% left".
+    /// Mirrors the dashboard's `formatQuotaSharePercent`: the consumed share is floored first, and
+    /// 99.5% used or more leaves 0%.
+    public static func percentLeft(_ percent: Double?) -> Int? {
+        guard let percent = number(percent) else { return nil }
+        return percent >= 99.5 ? 0 : 100 - Int(percent.rounded(.down))
+    }
     /// Visible percentage. Floored like the dashboard's `formatQuotaPercent`, so the number never
     /// reaches a threshold the bar color has not: 89.9% reads "89%" on an orange bar, never "90%".
-    public static func percentText(_ percent: Double?) -> String {
+    public static func percentText(_ percent: Double?, display: NativeTrayQuotaDisplay = .used) -> String {
+        if display == .remaining { return percentLeft(percent).map { "\($0)% left" } ?? "—" }
         guard let percent = number(percent), percent < Double(Int.max) else { return "—" }
         return "\(Int(percent.rounded(.down)))%"
     }
     /// VoiceOver value for a quota bar, floored the same way as the visible text.
-    public static func percentDescription(_ percent: Double?) -> String {
+    public static func percentDescription(_ percent: Double?, display: NativeTrayQuotaDisplay = .used) -> String {
+        if display == .remaining { return percentLeft(percent).map { "\($0) percent left" } ?? "Unavailable" }
         guard let percent = number(percent), percent < Double(Int.max) else { return "Unavailable" }
         return "\(Int(percent.rounded(.down))) percent"
     }

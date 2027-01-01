@@ -1,8 +1,3 @@
-/* Protocol evidence views (PF-11): the provider wire panel, compatibility protocol filters,
-   combo candidate paths and the deep links between them. Kept out of styles.css, which is at
-   its file-size cap. */
-
-/* ── Provider settings: upstream wire ─────────────────────── */
 .ppp-card {
   display: flex; flex-direction: column; gap: 10px; padding: 14px;
   border: 1px solid var(--border); border-radius: var(--radius-sm);
@@ -53,7 +48,6 @@
   .ppp-overrides td { padding: 2px 0; border-bottom: 0; }
 }
 
-/* ── Compatibility matrix: protocol pair filter ───────────── */
 .lab-protocol-status { display: flex; flex-direction: column; gap: 4px; margin: 0 0 12px; }
 .lab-protocol-status p { margin: 0; }
 .lab-protocol-unverified {
@@ -61,16 +55,12 @@
   color: var(--text); font-size: var(--text-label);
 }
 
-/* ── Deep links between protocol views ────────────────────── */
 .protocol-deep-link { align-self: flex-start; margin-top: 6px; }
 .protocol-plan-links { display: flex; flex-wrap: wrap; gap: 6px; }
 
-/* ── Combo detail: candidate paths ────────────────────────── */
 .combo-protocol-plan { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
 .combo-protocol-plan p { margin: 0; }
 
-/* Logs row badge: the model column is narrow, so a long path wraps inside the badge instead of
-   being clipped by the cell; the mode text must stay readable, not ellipsized away. */
 .protocol-path-badge {
   white-space: normal;
   overflow-wrap: anywhere;

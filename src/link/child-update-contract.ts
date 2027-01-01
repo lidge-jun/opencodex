@@ -8,33 +8,33 @@ export const CHILD_DEB_CLI_PATH = "/usr/bin/ocx";
  * orchestrated-outcome.mjs, orchestrated-admission.mjs, orchestrated-entry.ts). Pure and strict: a document with another
  * schema, another key set or an out-of-range field never parses, so remote text never becomes a verdict by accident.
  */
-export const UPDATE_PLAN_SCHEMA = "ocx.update.plan/1";
-export const UPDATE_RESULT_SCHEMA = "ocx.update.result/1";
+const UPDATE_PLAN_SCHEMA = "ocx.update.plan/1";
+const UPDATE_RESULT_SCHEMA = "ocx.update.result/1";
 export const UPDATE_OUTPUT_MAX_BYTES = 65_536;
-export type PlanInstaller = "npm" | "pnpm" | "bun" | "mise" | "desktop-app" | "source" | "unknown";
+type PlanInstaller = "npm" | "pnpm" | "bun" | "mise" | "desktop-app" | "source" | "unknown";
 export type PlanRuntimeOwner = "service" | "desktop-app" | "unmanaged" | "none" | "unknown";
-export type PlanReason = "desktop-app-owned" | "source-checkout" | "mise-managed" | "installer-unknown" | "plan-unavailable"
+type PlanReason = "desktop-app-owned" | "source-checkout" | "mise-managed" | "installer-unknown" | "plan-unavailable"
   | "serving-install-unknown" | "cli-not-serving-install" | "runtime-ownership-refused" | "target-unresolved" | "downgrade-refused" | "up-to-date";
 export interface ChildUpdatePlan {
   schema: typeof UPDATE_PLAN_SCHEMA; currentVersion: string; targetVersion: string | null; installer: PlanInstaller;
   runtimeOwner: PlanRuntimeOwner; servingPath: string | null; cliPath: string; canApply: boolean; reason?: PlanReason;
   restartRequired: boolean; planToken: string; updateInFlight: boolean; mutationBoundMs: number;
 }
-export interface ChildUpdateResult {
+interface ChildUpdateResult {
   schema: typeof UPDATE_RESULT_SCHEMA; applied: boolean; fromVersion: string; toVersion: string | null; installer: PlanInstaller;
   restarted: boolean; healthy: boolean; rolledBack: boolean; error?: string;
 }
-export type ContractParse<T> = { ok: true; value: T } | { ok: false; reason: "contract-unknown" | "contract-output-invalid" | "contract-output-too-large" };
+type ContractParse<T> = { ok: true; value: T } | { ok: false; reason: "contract-unknown" | "contract-output-invalid" | "contract-output-too-large" };
 export type InstallKind = "npm" | "pnpm" | "bun" | "source" | "mise" | "desktop-app" | "goat" | "standalone" | "ocx-child" | "unknown";
 export type UpdateRoute = "orchestrated" | "desktop-request" | "owner-action" | "replant" | "none";
 export interface PlanClassification {
   installKind: InstallKind; updateRoute: UpdateRoute; updateReason: string | null; installedVersion: string | null;
   targetVersion: string | null; runtimeOwner: PlanRuntimeOwner; planToken: string | null; updateInFlight: boolean; mutationBoundMs: number;
 }
-export type ApplyState = "succeeded" | "up-to-date" | "busy" | "refused" | "failed" | "uncertain" | "owner-action" | "unsupported";
+type ApplyState = "succeeded" | "up-to-date" | "busy" | "refused" | "failed" | "uncertain" | "owner-action" | "unsupported";
 export interface UpdateApplyVerdict { state: ApplyState; reason: string | null; fromVersion?: string; toVersion?: string; suppressTarget: boolean; reobserve: boolean }
 
-export const PLAN_INSTALLERS: ReadonlySet<string> = new Set<PlanInstaller>(["npm", "pnpm", "bun", "mise", "desktop-app", "source", "unknown"]);
+const PLAN_INSTALLERS: ReadonlySet<string> = new Set<PlanInstaller>(["npm", "pnpm", "bun", "mise", "desktop-app", "source", "unknown"]);
 export const PLAN_RUNTIME_OWNERS: ReadonlySet<string> = new Set<PlanRuntimeOwner>(["service", "desktop-app", "unmanaged", "none", "unknown"]);
 const PLAN_REASONS: ReadonlySet<string> = new Set<PlanReason>(["desktop-app-owned", "source-checkout", "mise-managed", "installer-unknown",
   "plan-unavailable", "serving-install-unknown", "cli-not-serving-install", "runtime-ownership-refused", "target-unresolved", "downgrade-refused", "up-to-date"]);

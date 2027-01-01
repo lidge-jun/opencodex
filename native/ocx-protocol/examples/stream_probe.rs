@@ -139,7 +139,12 @@ fn main() -> io::Result<()> {
         let include_comments = match comments {
             "0" => false,
             "1" => true,
-            _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "bad comments flag")),
+            _ => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "bad comments flag",
+                ));
+            }
         };
 
         let mut decoder = SseDecoder::with_options(SseDecoderOptions {

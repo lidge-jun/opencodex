@@ -1,21 +1,10 @@
-/**
- * ProviderSettings — adapter/baseUrl/defaultModel/authMode/note editing form
- * for the workspace Settings tab (WP091). Uses PATCH /api/providers via an
- * onUpdateProvider prop; the upstream wire panel below the adapter field is read-only
- * and never saves on its own. May fetch `/api/provider-presets` once per provider
- * to discover `baseUrlChoices` (e.g. Qwen Cloud endpoint picker).
- *
- * The form is keyed by dashboard target and provider name, so a same-name provider on
- * another server never inherits this draft. Unsaved drafts are parked in the page-owned
- * in-memory store; a changed saved baseline requires an explicit keep/use-saved choice.
- */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { baseUrlForChoice, matchChoiceId, resolvedBaseUrlForChoice } from "../../base-url-choice";
 import { readJsonIfOk } from "../../fetch-json";
 import { confirmAction } from "../../action-dialogs";
 import { createBoundedFetch } from "../../bounded-fetch";
 import { startVisibilityPoll } from "../../visibility-poll";
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 import { IconLock } from "../../icons";
 import { Select } from "../../ui";
 import { isCatalogProviderId } from "../../provider-icons";
@@ -29,6 +18,7 @@ import { ProviderProtocolPanel } from "./ProviderProtocolPanel";
 import ProviderModelDiscovery from "./ProviderModelDiscovery";
 import OpenRouterRoutingPanel from "./OpenRouterRoutingPanel";
 import ProviderAutoReviewPanel from "./ProviderAutoReviewPanel";
+import AgyProviderSettings from "./AgyProviderSettings";
 import { isCanonicalOpenRouterTarget } from "../../../../src/providers/openrouter-routing-contract";
 import { ProviderKeyPacing, type KeyPacingDraft, type KeyPacingStatus } from "./ProviderKeyPacing";
 import type { WorkspaceItem, ProviderUpdateCallback } from "./types";
@@ -82,20 +72,11 @@ type ProviderSettingsProps = {
   onRegisterSave?: (save: (() => Promise<boolean>) | null) => void;
   /** Lets the leave dialog use this form's owner-checked discard. */
   onRegisterDiscard?: (discard: (() => void) | null) => void;
-  /**
-   * A non-zero token asks this form to bring the Codex account mode control into view and focus
-   * it (the Codex Auth mode badge, #8501). A token present at mount counts as a new request.
-   */
   accountModeFocusToken?: number;
   /** Called once the account mode focus request has been handled. */
   onAccountModeFocused?: () => void;
 };
 
-/**
- * Target-scoped wrapper. A provider name is only unique within one dashboard server, so
- * changing the target remounts the form: the new target reads its own draft (or its saved
- * values), and the previous target's draft stays parked in the store for its return.
- */
 export default function ProviderSettings(props: ProviderSettingsProps) {
   const targetKey = props.targetKey ?? "";
   const localStore = useMemo(() => props.draftStore ?? createProviderDraftStore(), [props.draftStore]);
@@ -464,12 +445,6 @@ function ProviderSettingsForm({
     }
   };
 
-  /**
-   * Asks before switching, because flipping modes rebinds running threads and changes quota
-   * accounting. Written as a named async function rather than a promise chain inside the
-   * handler: a floating `.then` in a JSX handler has no rejection path and is what
-   * `no-floating-then-in-jsx-handler` exists to catch.
-   */
   const requestAccountMode = async (next: "pool" | "direct") => {
     // A refusal leaves `accountMode` unchanged, and the Select only ever shows that state,
     // so the declined option never appears chosen.
@@ -768,6 +743,15 @@ function ProviderSettingsForm({
       {apiBase !== undefined && item.name !== "openai" && (
         <ProviderAutoReviewPanel
           key={JSON.stringify(["auto-review", targetKey, apiBase, item.name])}
+          item={item}
+          apiBase={apiBase}
+          targetKey={targetKey}
+          onUpdateProvider={onUpdateProvider}
+        />
+      )}
+      {apiBase !== undefined && item.adapter === "agy-acp" && (
+        <AgyProviderSettings
+          key={JSON.stringify(["agy-settings", targetKey, apiBase, item.name])}
           item={item}
           apiBase={apiBase}
           targetKey={targetKey}

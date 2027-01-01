@@ -54,6 +54,7 @@ function publicCombo(value: unknown): Record<string, unknown> {
       result[key] = pin;
       continue;
     } else if (key === "nativeAlias" || key === "allowMeteredTargets" || key === "decisionQuotaSignals"
+      || key === "jevSubscriptionFallback" || key === "jevQuotaPacing"
       || key === "decisionTrustModelProfiles" || key === "quotaOnlyFallback" || key === "preserveFallbackModel") {
       if (typeof child !== "boolean") invalid();
     } else invalid();

@@ -1,10 +1,18 @@
 import { isAnthropicInstanceId, type AnthropicInstanceId } from "../providers/anthropic-instance-id";
-import type { OcxAccountPoolRotationStrategy } from "../types";
+import type { OcxAccountPoolRotationStrategy, OcxConfig } from "../types";
 import type { GenerationContext } from "../lib/state-store-sweeper";
 import { generationAlreadyReconciled } from "../lib/generation-fence";
 
 export const POOL_KEY_CODEX = "codex";
 export const POOL_KEY_ANTHROPIC = "anthropic";
+
+/**
+ * Whether generic OAuth pool strategies (`round-robin`, `fill-first`, `reset-first`,
+ * `least-loaded`, `sticky-cache`) are active. Defaults to active unless explicitly set to `false`.
+ */
+export function isPoolKernelActive(config: Pick<OcxConfig, "pool"> | undefined): boolean {
+  return config?.pool?.kernel !== false;
+}
 
 /**
  * Pool key for a generic OAuth provider. Namespaced so a provider can never collide
@@ -31,7 +39,6 @@ const MAX_STICKY_LIMIT = 100;
 const DEFAULT_STRATEGY: OcxAccountPoolRotationStrategy = "quota";
 const VALID_STRATEGIES = new Set<OcxAccountPoolRotationStrategy>(["quota", "round-robin", "fill-first", "reset-near-weighted"]);
 
-/** Selection order for an account with no stored preference: one flat tier. */
 export const DEFAULT_ACCOUNT_PRIORITY = 0;
 export const MIN_ACCOUNT_PRIORITY = -100;
 export const MAX_ACCOUNT_PRIORITY = 100;
@@ -86,24 +93,8 @@ export function normalizeAccountPriority(raw: unknown): number {
   return parseAccountPriority(raw) ?? DEFAULT_ACCOUNT_PRIORITY;
 }
 
-/**
- * Narrow an already-eligible account list to the highest selection-order tier that
- * still has usable quota. Priority is an *ordering* boundary layered on top of
- * eligibility: it never admits an account the caller already filtered out, and it
- * never keeps the pool on a tier whose every member is drained.
- *
- * Contract (each clause is load-bearing for "no behavior change when unconfigured"):
- * - one distinct priority across `ids` (the unconfigured case) returns `ids` unchanged,
- *   so today's pick sequence is preserved byte for byte;
- * - input order is preserved inside the returned tier, which keeps the `__main__`
- *   head-of-list bias and the first-index tie-break used by SWRR/lowest-usage;
- * - every tier drained returns `ids` unchanged, reproducing today's
- *   stay-put-until-429 behavior rather than inventing a pick;
- * - a `pinnedId` that is present *and* has headroom lowers the ceiling to its own
- *   tier, which is what makes a manual "use this now" survive round-robin and
- *   fill-first without any mutable selection state. A drained or absent pin is
- *   ignored, so the pin expires on its own once the account crosses the threshold.
- */
+// Narrow an already-eligible account list to the highest selection-order tier that still has usable
+// quota.
 export function selectPriorityTier(
   ids: readonly string[],
   priorityOf: (id: string) => number,
@@ -174,10 +165,6 @@ function smoothWeightedIndex(ids: readonly string[], state: SelectionState, weig
   return best;
 }
 
-/**
- * Shared pick core. Mutates `state` the same way live resolve does; callers pass
- * either the live map entry or a scratch/clone for dry-run peek.
- */
 function pickRoundRobinFromState(
   eligibleIds: readonly string[],
   stickyLimit: number,
@@ -226,10 +213,6 @@ export function pickRoundRobinAccount(
   return pickRoundRobinFromState(eligibleIds, stickyLimit, getOrCreateState(poolKey), true, weightOf);
 }
 
-/**
- * Dry-run of {@link pickRoundRobinAccount}: returns the same account resolve would
- * pick without advancing ring weights, activeKey, or successes.
- */
 export function peekRoundRobinAccount(
   poolKey: string,
   eligibleIds: readonly string[],

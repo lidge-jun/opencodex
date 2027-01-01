@@ -47,10 +47,8 @@ describe("ocx storage cleanup", () => {
     try { code = await handleStorageCommand(["cleanup", "--percent", "25"], deps); } finally { cap.restore(); }
 
     expect(code).toBe(0);
-    // Exactly one call, and it is the preview.
     expect(calls).toHaveLength(1);
     expect(calls[0]?.path).toBe("/api/storage/cleanup/preview");
-    // The assertion that matters: the deleting route was never touched.
     expect(calls.some(c => c.path === "/api/storage/cleanup")).toBe(false);
     expect(cap.out.join("\n")).toContain("Nothing was deleted");
     expect(cap.out.join("\n")).toContain("archived_sessions/a.jsonl");
@@ -213,7 +211,6 @@ describe("ocx inspect", () => {
     try { await handleInspectCommand(["star"], deps); } finally { cap.restore(); }
     expect(calls).toHaveLength(1);
     expect(calls[0]?.method).toBe("GET");
-    // No POST, ever: it spends the operator GitHub identity and requires a dashboard session.
     expect(calls.every(c => c.method === "GET")).toBe(true);
     expect(cap.out.join("\n")).toContain("only you can do it");
   });

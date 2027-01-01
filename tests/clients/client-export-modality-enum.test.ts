@@ -156,17 +156,6 @@ describe("exported modalities stay inside the enum each client accepts", () => {
   });
 });
 
-/**
- * opencode is the third shape of this problem, and the only one where the fix is a
- * capability field rather than a filter.
- *
- * Its model schema accepts a WIDER enum than our internal vocabulary
- * (`text | audio | image | video | pdf`, opencode.ai/config.json), and its client gates
- * pasting on `attachment` / `modalities.input` INSTEAD of rejecting the file we hand it. So
- * an out-of-enum value is dropped, but a row left with nothing acceptable keeps its entry
- * and carries no capability keys — never a fabricated `text`, which would advertise input
- * the model cannot read.
- */
 describe("opencode receives the capability fields its client gates attachments on", () => {
   test("a declared model advertises attachment plus every modality opencode accepts", () => {
     // The live catalog shape: meta-muse-spark-1.1 declares text|image|audio, and audio is

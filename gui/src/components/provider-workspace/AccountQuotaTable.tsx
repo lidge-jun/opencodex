@@ -1,15 +1,18 @@
-import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
-import { useI18n, useT, type Locale, type TFn, type TKey } from "../../i18n/shared";
-import { QUOTA_WARN_THRESHOLD, quotaBarTone } from "../QuotaBars";
+import type { ReactNode } from "react";
+import { useI18n, useT, type Locale, type TFn, type TKey } from "../../i18n/translation-context";
+import { useQuotaClock } from "../../quota/use-quota-clock";
+import { QuotaBarRow } from "../quota/QuotaBarRow";
+import { QuotaRefreshControl } from "../quota/QuotaRefreshControl";
+import { QuotaStatusPill, type QuotaStatusPillVariant } from "../quota/QuotaStatusPill";
 import {
   buildQuotaTable, formatCountdown,
   type AccountFlag, type PoolCell, type PoolKey, type QuotaTableAccount, type QuotaTableRow,
 } from "../../provider-workspace/account-quota-table";
 import "./account-quota-table.css";
 
-const FLAG_TONE: Record<AccountFlag, "ok" | "warn" | "muted" | "danger"> = {
-  banned: "danger", verify: "warn", ok: "ok", slow: "warn", stale: "muted", warning: "warn", probeFailed: "warn",
-  rateLimited: "warn", quotaLimited: "warn", quotaExhausted: "danger", quotaFull: "warn", reauth: "warn", paused: "muted",
+const FLAG_STATUS: Record<AccountFlag, QuotaStatusPillVariant> = {
+  banned: "exhausted", verify: "warn", ok: "normal", slow: "warn", stale: "unknown", warning: "warn", probeFailed: "warn",
+  rateLimited: "warn", quotaLimited: "warn", quotaExhausted: "exhausted", quotaFull: "exhausted", reauth: "reauth", paused: "paused",
 };
 
 function formatQuotaWindowResetClock(resetAt: number, locale: Locale, now: number): string {
@@ -34,39 +37,32 @@ function formatQuotaFlagTitle(row: QuotaTableRow, t: TFn, locale: Locale, now: n
   if ((row.flag !== "quotaExhausted" && row.flag !== "quotaFull") || !row.quotaFlagWindow) return undefined;
   const { period, resetAt } = row.quotaFlagWindow;
   const windowName = t(period === "short" ? "hardLockBanner.short" : period === "weekly" ? "hardLockBanner.weekly" : "hardLockBanner.monthly");
-  if (resetAt !== undefined && resetAt > now) {
-    return t("quotaSummary.windowFullReset", {
-      window: windowName,
-      reset: t("hardLockBanner.reset", { time: formatQuotaWindowResetClock(resetAt, locale, now) }),
-    });
-  }
-  return t("quotaSummary.windowFull", { window: windowName });
+  const label = `${windowName} ${t("quota.remainingPercent", { pct: 0 })}`;
+  if (resetAt === undefined || resetAt <= now) return label;
+  const reset = t("hardLockBanner.reset", { time: formatQuotaWindowResetClock(resetAt, locale, now) });
+  return `${label}, ${reset}`;
 }
 
 function useMinuteClock(): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const id = window.setInterval(() => setNow(Date.now()), 30_000);
-    return () => window.clearInterval(id);
-  }, []);
-  return now;
+  return useQuotaClock({ tickMs: 30_000 });
 }
 
 function PoolBar({ label, cell, now }: { label: string; cell: PoolCell; now: number }) {
-  const t = useT();
-  // Consumed share, matching QuotaBars and the Codex account cards: the bar fills as the
-  // allowance is spent, so a fresh account reads 0% and an exhausted one reads 100%.
-  // The tone comes from the shared helpers so this cell cannot drift from the other surfaces.
-  const used = Math.round(cell.used);
-  const tone = quotaBarTone(used, QUOTA_WARN_THRESHOLD);
-  const countdown = cell.resetAt === undefined ? null : formatCountdown(cell.resetAt, now);
+  const { t, locale } = useI18n();
+  const countdown = cell.resetAt === undefined ? null : formatCountdown(cell.resetAt, now, locale);
   return (
-    <div className="aqt-bar" title={cell.resetAt === undefined ? undefined : new Date(cell.resetAt).toLocaleString()}>
-      <span className="aqt-bar-label">{label}</span>
-      <div className="bar"><div className={`bar-fill ${tone}`} style={{ "--bar-scale": used / 100 } as CSSProperties} /></div>
-      <span className="aqt-bar-value">{t("quota.usedPercent", { pct: used })}</span>
-      <span className="aqt-bar-reset">{countdown ? t("acctTable.resetsIn", { time: countdown }) : ""}</span>
-    </div>
+    <QuotaBarRow
+      variant="table"
+      window={{
+        id: label,
+        kind: "custom",
+        label,
+        usedPercent: cell.used,
+        ...(cell.resetAt !== undefined ? { resetAt: cell.resetAt } : {}),
+      }}
+      now={now}
+      resetLabelOverride={countdown ? t("acctTable.resetsIn", { time: countdown }) : ""}
+    />
   );
 }
 
@@ -88,10 +84,12 @@ function BannedNotice({ banned }: { banned: NonNullable<QuotaTableAccount["banne
   );
 }
 
-export interface AccountQuotaTableProps {
+interface AccountQuotaTableProps {
   accounts: readonly QuotaTableAccount[];
   /** The pool's effective strategy; the `next` marker shows only under reset-first. */
   strategy?: string;
+  /** Optional manual refresh handler rendered via shared `QuotaRefreshControl`. */
+  onRefresh?: () => Promise<boolean>;
   /** Supplies the account control, actions column, and full-width detail content for each row. */
   renderRowContent?: (row: QuotaTableRow) => { account: ReactNode; actions: ReactNode; details: ReactNode };
 }
@@ -101,25 +99,20 @@ function hasContent(node: ReactNode): boolean {
   return !Array.isArray(node) || node.some(hasContent);
 }
 
-/**
- * The one account list of a multi-account provider: plan, each quota pool's 5-hour and weekly
- * consumed share with a reset countdown, a status flag and, when the caller passes them, the
- * row's controls and a detail line. Every other quota surface in the dashboard reports consumed
- * share, so this table does too. Below a container width the rows stack instead of scrolling, so
- * the controls never leave the screen.
- */
-export function AccountQuotaTable({ accounts, strategy, renderRowContent }: AccountQuotaTableProps) {
+export function AccountQuotaTable({ accounts, strategy, onRefresh, renderRowContent }: AccountQuotaTableProps) {
   const { t, locale } = useI18n();
   const now = useMinuteClock();
   const table = buildQuotaTable(accounts, now, strategy);
   if (table.rows.length === 0) return null;
   const flagText = (row: QuotaTableRow) => row.flag === "probeFailed"
     ? t(`acctProbe.status.${row.probeStatus}` as TKey)
+    : row.flag === "quotaFull" ? t("quota.remainingPercent", { pct: 0 })
     : t(`acctTable.flag.${row.flag}` as TKey);
   const poolLabel = (key: PoolKey) => t(`acctTable.pool.${key}` as TKey);
   const columns = 3 + table.pools.length + (renderRowContent ? 1 : 0);
   return (
     <div className="aqt" data-testid="account-quota-table">
+      {onRefresh && <QuotaRefreshControl onRefresh={onRefresh} />}
       <div className="aqt-scroll">
         <table className="aqt-table" aria-label={t("acctTable.title")}>
           <thead>
@@ -176,7 +169,14 @@ export function AccountQuotaTable({ accounts, strategy, renderRowContent }: Acco
                         </td>
                       );
                     }))}
-                  <td className="aqt-status"><span className={`aqt-flag aqt-flag--${FLAG_TONE[row.flag]}`} title={formatQuotaFlagTitle(row, t, locale, now)}>{flagText(row)}</span></td>
+                  <td className="aqt-status">
+                    <QuotaStatusPill
+                      status={FLAG_STATUS[row.flag]}
+                      text={flagText(row)}
+                      title={formatQuotaFlagTitle(row, t, locale, now)}
+                      className="aqt-flag"
+                    />
+                  </td>
                   {content && <td className="aqt-actions-cell"><div className="aqt-actions">{content.actions}</div></td>}
                 </tr>
                 {withDetails && (

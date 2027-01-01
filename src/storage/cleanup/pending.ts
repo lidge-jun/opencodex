@@ -26,7 +26,6 @@ export function collectRestorePendingAcceptedDestRels(codexHome: string): Set<st
   return out;
 }
 
-/** Marks an incomplete restore so retries can accept dest files and resume metadata. */
 export const RESTORE_PENDING_FILE = "restore-pending.json";
 
 export interface RestorePendingSections {
@@ -39,11 +38,6 @@ export interface RestorePendingSections {
 export interface RestorePendingState {
   version: 1;
   filesRestored: true;
-  /**
-   * Planned CODEX_HOME-relative destinations for this restore attempt.
-   * Written before moves so a mid-loop failure can still accept placed dests
-   * on resume while finishing files that remain staged.
-   */
   acceptedDestRels: string[];
   /** Sections that still need reconciliation on retry. */
   pending: RestorePendingSections;

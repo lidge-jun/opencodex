@@ -3,7 +3,7 @@ import type { OcxProviderConfig } from "../types";
 import { isDeclaredEmbeddingModel } from "../providers/embedding-models";
 
 /** Fixed chat refusal. The model id is not echoed. */
-export const EMBEDDING_MODEL_CHAT_MESSAGE = "This model is configured for embeddings and cannot answer chat requests.";
+const EMBEDDING_MODEL_CHAT_MESSAGE = "This model is configured for embeddings and cannot answer chat requests.";
 
 /**
  * Refuse a chat turn whose resolved model id is an embedding model (#9590).

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, useEffect, useLayoutEffect, useRef } from "react";
 import type { Root } from "react-dom/client";
 import { configureApiTargets } from "../src/api";
@@ -17,11 +17,9 @@ import { useProviderAccountPools } from "../src/hooks/useProviderAccountPools";
  * passive effects. A flushSync render would close the window and prove nothing.
  */
 
-const globals = ["document", "window", "navigator", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Record<(typeof globals)[number], PropertyDescriptor | undefined>;
+let dom: DomHarness;
 let root: Root | null = null;
 let host: HTMLElement;
-let originalFetch: typeof globalThis.fetch;
 let pools!: ReturnType<typeof useProviderAccountPools>;
 let snapshots: Array<{ accounts: string[]; keys: string[]; load?: string }> = [];
 let notified: string[] = [];
@@ -169,33 +167,25 @@ async function switchTarget(targetKey: string, releasePrevious: () => void) {
 }
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)])) as typeof previous;
-  const win = new Window({ url: "http://localhost/" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: win.document },
-    window: { configurable: true, value: win },
-    navigator: { configurable: true, value: win.navigator },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, writable: true, value: true },
-  });
-  host = win.document.createElement("div") as unknown as HTMLElement;
-  win.document.body.appendChild(host as never);
-  originalFetch = globalThis.fetch;
+  dom = installDom({ omit: ["localStorage"], saveGlobals: ["fetch"], createHost: true });
+  host = dom.host;
   snapshots = [];
   notified = [];
 });
 
 afterEach(async () => {
-  if (root) {
-    const current = root;
-    root = null;
-    await act(async () => { current.unmount(); });
-  }
-  configureApiTargets(standaloneApiTargets(""));
-  Object.defineProperty(globalThis, "fetch", { configurable: true, value: originalFetch });
-  for (const key of globals) {
-    const descriptor = previous[key];
-    if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-    else Reflect.deleteProperty(globalThis, key);
+  try {
+    if (root) {
+      const current = root;
+      root = null;
+      await act(async () => { current.unmount(); });
+    }
+  } finally {
+    try {
+      configureApiTargets(standaloneApiTargets(""));
+    } finally {
+      await dom.teardown();
+    }
   }
 });
 

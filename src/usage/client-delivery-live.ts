@@ -1,11 +1,7 @@
 /**
- * Live progress facts for an in-flight translated Claude Messages request (#9692).
- *
- * This is a read-time projection only: it is never persisted to usage.jsonl or request rows and
- * contains no prompt, output, header or credential. Every field is optional because a counter is
- * observed only once its corresponding stream point is reached; an absent counter is unavailable,
- * never zero. `clientDelivery` carries the same validated counters as the final row while they
- * advance, and `upstreamGeneration` keeps upstream generation separate from downstream enqueue.
+ * Live progress facts for an in-flight translated Claude Messages request. This is a read-time
+ * projection only: it is never persisted to usage.jsonl or request rows and contains no prompt,
+ * output, header or credential.
  */
 import { normalizeClientDelivery, type ClientDeliveryFacts } from "./client-delivery";
 

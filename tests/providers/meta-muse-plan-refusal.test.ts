@@ -1,13 +1,3 @@
-/**
- * Meta refuses a Muse Code subscription key outside its own client (#8352).
- *
- * The refusal is a plan/entitlement restriction on a VALID key, not a rejected or expired
- * credential: no re-login lifts it, and the only remedy is a pay-as-you-go Meta API key on the
- * `meta-model` provider. Reporting it as `permission_denied` / `credential-rejected` sent the
- * operator to re-authenticate a credential working exactly as Meta sold it, so the classifier,
- * the request-log code, the diagnostics and the client body all have to agree on the
- * subscription class and on one actionable sentence.
- */
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { classifyError } from "../../src/lib/errors";
@@ -23,7 +13,7 @@ import { createTestTranslatorBudget } from "../helpers/translator-budget";
 import { deriveRequestFailureAttribution } from "../../src/lib/request-failure-attribution";
 import { resendPermission } from "../../src/lib/request-failure-model";
 import { classifyPermanentAccountRefusal } from "../../src/oauth/account-auto-pause-policy";
-import { PROVIDER_REGISTRY_CORE } from "../../src/providers/registry/entries-core";
+import { PROVIDER_REGISTRY } from "../../src/providers/registry";
 import type { RequestFailureCause } from "../../src/usage/telemetry-contract";
 import {
   isMetaMusePlanFailure,
@@ -123,7 +113,6 @@ describe("meta-muse plan refusal: integration paths", () => {
     );
     expect(consumed?.response).toBe(response);
     expect(logCtx.causeHint).toBe("quota-exhausted");
-    // Only the cause crosses over: this path has never recorded a validation detail on the row.
     expect(logCtx.failureDetail).toBeUndefined();
     expect((await bodyOf(response)).code).toBe("subscription_required");
   });
@@ -207,7 +196,6 @@ describe("meta-muse plan refusal: client message", () => {
     // The message travels through the Chat and Anthropic formatters, which classify their own
     // proxy-authored copy again; drifting to permission_denied there would undo the fix.
     expect(classifyError(403, "permission_error", META_MUSE_PLAN_REFUSAL_MESSAGE).code).toBe("subscription_required");
-    // Framed by a later HTTP error pass, the proxy's own copy keeps the class too.
     expect(classifyError(403, "upstream_error", `Provider error 403: ${META_MUSE_PLAN_REFUSAL_MESSAGE}`).code)
       .toBe("subscription_required");
   });
@@ -226,7 +214,6 @@ describe("meta-muse plan refusal: client message", () => {
     const body = await response.json() as { error?: { message?: string; code?: string } };
     expect(body.error?.code).toBe("subscription_required");
     expect(body.error?.message).toBe(META_MUSE_PLAN_REFUSAL_MESSAGE);
-    // A later pass that re-parses this envelope keeps the subscription class.
     expect(classifyError(403, "upstream_error", JSON.stringify(body)).code).toBe("subscription_required");
   });
 
@@ -236,7 +223,6 @@ describe("meta-muse plan refusal: client message", () => {
     expect(await response.text()).toBe(other);
   });
 
-  // #9443: from late October Meta tags the same sentence with `client_attestation_denied`.
   test("the client_attestation_denied refusal gets the plan-restriction body on both paths", async () => {
     const attested = JSON.stringify({ error: { message: REFUSAL_SENTENCE, type: "permission_error", code: "client_attestation_denied", param: null } });
     const passthrough = await bodyOf(formatPassthroughUpstreamError(403, attested));
@@ -291,7 +277,7 @@ describe("meta-muse plan refusal: bounded match", () => {
 
 describe("meta-muse plan refusal: documentation and registry", () => {
   test("the registry note states the restriction and the supported key", () => {
-    const entry = PROVIDER_REGISTRY_CORE.find(row => row.id === "meta-muse");
+    const entry = PROVIDER_REGISTRY.find(row => row.id === "meta-muse");
     expect(entry?.note).toContain("pay-as-you-go");
     expect(entry?.note).toContain("plan restriction");
   });

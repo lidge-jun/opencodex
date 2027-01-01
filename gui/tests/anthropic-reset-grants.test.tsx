@@ -1,10 +1,11 @@
 /** @jsxImportSource react */
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, useLayoutEffect, useState } from "react";
 import type { Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
-import { useT } from "../src/i18n/shared";
+import { useT } from "../src/i18n/translation-context";
 import { spendableGrant, useAnthropicResetGrants, type AnthropicResetGrantSnapshot } from "../src/hooks/useAnthropicResetGrants";
 import { AnthropicGrantBadge, AnthropicResetGrantModal } from "../src/components/provider-workspace/AnthropicResetGrants";
 
@@ -12,7 +13,7 @@ import { AnthropicGrantBadge, AnthropicResetGrantModal } from "../src/components
 // must keep the operation id and retry only that id, never mint a new one.
 
 const originalFetch = globalThis.fetch;
-let restoreGlobals: (() => void) | undefined;
+let dom: DomHarness;
 let testWindow: Window;
 
 const SNAPSHOT = {
@@ -57,10 +58,11 @@ test("switching pools rejects stale equal-ID reset reads and sends the selected 
     return null;
   }
   const host = testWindow.document.createElement("div");
-  const root = createRoot(host as unknown as HTMLElement);
+  const root = dom.trackRoot(createRoot(host as unknown as HTMLElement));
   try {
     await act(async () => { root.render(<PoolHarness provider="anthropic2" />); });
     expect(reads[0]?.provider).toBe("anthropic2");
+    const previous = controller;
     await act(async () => { root.render(<PoolHarness provider="anthropic" />); });
     expect(reads[1]?.provider).toBe("anthropic");
     await act(async () => {
@@ -71,6 +73,8 @@ test("switching pools rejects stale equal-ID reset reads and sends the selected 
       reads[0]!.resolve(Response.json({ ...SNAPSHOT, provider: "anthropic2", atLimit: true }));
       await Promise.resolve();
     });
+    await act(async () => { void previous.refresh("acct-1"); });
+    expect(reads.map(read => read.provider)).toEqual(["anthropic2", "anthropic"]);
     const current = controller.entries["acct-1"];
     expect(current?.status).toBe("ready");
     if (current?.status === "ready") expect(current.snapshot.atLimit).toBe(false);
@@ -86,28 +90,16 @@ test("switching pools rejects stale equal-ID reset reads and sends the selected 
 });
 
 beforeEach(() => {
-  testWindow = new Window({ url: "http://localhost/" });
-  const keys = ["document", "window", "localStorage", "IS_REACT_ACT_ENVIRONMENT"] as const;
-  const previous = Object.fromEntries(keys.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-  });
-  restoreGlobals = () => {
-    for (const key of keys) {
-      const descriptor = previous[key];
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-      else delete (globalThis as Record<string, unknown>)[key];
-    }
-  };
+  dom = installDom({ omit: ["navigator"] });
+  testWindow = dom.window;
 });
 
-afterEach(() => {
-  globalThis.fetch = originalFetch;
-  restoreGlobals?.();
-  testWindow.close();
+afterEach(async () => {
+  try {
+    await dom.teardown();
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
 async function tick(): Promise<void> {
@@ -119,10 +111,10 @@ async function tick(): Promise<void> {
 
 let harnessController: ReturnType<typeof useAnthropicResetGrants> | undefined;
 
-function Harness() {
+function Harness({ accountIds = ["acct-1"] }: { accountIds?: string[] }) {
   const t = useT();
-  const controller = useAnthropicResetGrants({ apiBase: "", accountIds: ["acct-1"], enabled: true });
-  harnessController = controller;
+  const controller = useAnthropicResetGrants({ apiBase: "", accountIds, enabled: true });
+  useLayoutEffect(() => { harnessController = controller; }, [controller]);
   const [open, setOpen] = useState(false);
   return (
     <>
@@ -141,13 +133,62 @@ async function mount(): Promise<{ container: HTMLElement; root: Root }> {
   const { createRoot } = await import("react-dom/client");
   let root!: Root;
   await act(async () => {
-    root = createRoot(container);
+    root = dom.trackRoot(createRoot(container));
     root.render(<LanguageProvider><Harness /></LanguageProvider>);
   });
   await tick();
   await tick();
   return { container, root };
 }
+
+test("a pause preserves other grant reads and a resume ignores the pre-pause response", async () => {
+  const ids: string[] = [];
+  const retained = Promise.withResolvers<void>();
+  const removed = Promise.withResolvers<Response>();
+  globalThis.fetch = (async input => {
+    const id = new URL(String(input), "http://localhost").searchParams.get("accountId")!;
+    ids.push(id);
+    if (id === "acct-1") await retained.promise;
+    else if (ids.filter(value => value === id).length === 1) return removed.promise;
+    return Response.json({ ...SNAPSHOT, accountId: id });
+  }) as typeof fetch;
+  const { root } = await mount();
+  const render = (accountIds: string[]) => act(async () => {
+    root.render(<LanguageProvider><Harness accountIds={accountIds} /></LanguageProvider>);
+  });
+  await render(["acct-1", "acct-2"]);
+  await render(["acct-1"]);
+  await act(async () => { retained.resolve(); });
+  expect(harnessController!.entries["acct-1"]?.status).toBe("ready");
+  await render(["acct-1", "acct-2"]);
+  await act(async () => { removed.resolve(new Response(null, { status: 502 })); });
+  expect(ids).toEqual(["acct-1", "acct-2", "acct-2"]);
+  expect(harnessController!.entries["acct-2"]?.status).toBe("ready");
+  await render(["acct-1"]);
+  expect(harnessController!.entries["acct-2"]).toBeUndefined();
+  await act(async () => { await harnessController!.refresh("acct-2"); });
+  expect(harnessController!.entries["acct-2"]).toBeUndefined();
+  expect(ids).toEqual(["acct-1", "acct-2", "acct-2"]);
+
+  const first = Promise.withResolvers<Response>(), rest = Promise.withResolvers<Response>();
+  const started: string[] = [];
+  globalThis.fetch = ((input: RequestInfo | URL) => {
+    started.push(new URL(String(input), "http://localhost").searchParams.get("accountId")!);
+    return started.length === 1 ? first.promise : rest.promise;
+  }) as typeof fetch;
+  await render(["acct-1", "b", "c", "d", "e"]);
+  expect(started).toEqual(["b", "c", "d"]);
+  await act(async () => {
+    first.resolve(new Response(null, { status: 502 }));
+    await Promise.resolve();
+    void harnessController!.refresh("acct-1");
+  });
+  const beforeDrain = started.slice();
+  await act(async () => { rest.resolve(new Response(null, { status: 502 })); });
+  expect(beforeDrain).toEqual(["b", "c", "d", "e"]);
+  expect(started).toEqual(["b", "c", "d", "e", "acct-1"]);
+  await act(async () => { root.unmount(); });
+});
 
 async function click(container: HTMLElement, selector: string): Promise<void> {
   const target = container.querySelector(selector) as HTMLButtonElement | null;
@@ -177,6 +218,8 @@ test("the badge counts unspent resets and the dialog retries an unknown outcome 
 
   await click(container, "[data-anthropic-grant-badge]");
   expect(container.textContent).toContain("Launch reset");
+  expect(container.textContent).toContain("5-hour limit · 97% left");
+  expect(container.textContent).toContain("Weekly limit · 86% left");
   expect(container.textContent).toContain("1 of 1 left");
 
   await click(container, "[data-anthropic-grant-use]");
@@ -499,7 +542,6 @@ test("an unavailable journal disables every grant and says why", async () => {
   await act(async () => { root.unmount(); });
 });
 
-
 test("a grant with an unparseable end date and no reported windows confirms without inventing either", async () => {
   const posts: Array<Record<string, unknown>> = [];
   globalThis.fetch = pickerFetch(posts, {
@@ -518,7 +560,6 @@ test("a grant with an unparseable end date and no reported windows confirms with
   await act(async () => { root.unmount(); });
 });
 
-
 test("opening the dialog re-reads the account, so an attempt started elsewhere locks the picker", async () => {
   const posts: Array<Record<string, unknown>> = [];
   let startedElsewhere = false;
@@ -536,7 +577,6 @@ test("opening the dialog re-reads the account, so an attempt started elsewhere l
   expect(posts).toEqual([{ accountId: "acct-1", grantId: "soon", operationId: PICKER_ID }]);
   await act(async () => { root.unmount(); });
 });
-
 
 test("with nothing selectable the radio group still has exactly one tab stop", async () => {
   globalThis.fetch = pickerFetch([], { read: () => ({ ...PICKER, journalAvailable: false }) });

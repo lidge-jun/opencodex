@@ -25,6 +25,20 @@ opencodex 会把持久化配置存放在 `$OPENCODEX_HOME/config.json`，通常�
 `config.json.invalid-<timestamp>`，在控制台警告，并以默认值启动。文件缺失时也会使用新安装默认值：
 一个 `openai` forward provider。
 
+由更新版本的 opencodex 写入的文件会以不同方式处理。当前版本不认识的设置会在控制台警告中按名称列出，
+并在您修改其他内容时保留在文件中。大于 9007199254740991 的未知整数在该次保存时可能会被舍入。
+某些包含未知设置的块（例如 `metricsExport`）在更新之前会被读取为未设置，并且对它们的更改会被拒绝。
+`protocols` 也是如此，它会使用默认值。
+其他块会继续生效，更改它们时会保留未知设置，但有两个例外。
+由服务器自行维护的记录（账户的暂停状态、配额保留以及 provider 的初始模型选择）在变化时会整体替换，其中的未知设置也会一并移除。
+在 `apiKeys` 这样的对象列表中，如果含有未知设置的条目没有唯一的 `id`，对该列表的更改会被拒绝。仅包含名称的列表和具有唯一 id 的条目不受影响。
+如果某个 Codex 账户的 `egress` 包含未知设置，
+在您更新或删除该字段之前，该账户不会发送任何请求。遥测选择是例外：如果当前版本无法读取它，下次保存时会将其删除。
+要替换被读取为未设置的顶层块，请先用 `ocx config unset <name>` 将其删除。
+嵌套的块（例如 `providers.<name>.requestPacing`）需要您手动从 `config.json` 中删除。如果整个文件使用
+更新的格式（`openaiProviderTierVersion` 大于 2），opencodex 会拒绝启动，显示原因和路径，并保持文件不变。
+请更新 opencodex 后再使用该文件。
+
 本地 `ocx config set`、`unset`、`import`、离线 `ocx effort`、自定义模型的 add/remove
 以及 provider 的 add/remove/set-default 操作，会拒绝修改已有的无效或不可读的 `config.json`，
 并保留原始字节。请运行 `ocx config validate` 并修复文件后再重试。已有配置时，

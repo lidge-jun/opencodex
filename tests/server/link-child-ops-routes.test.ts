@@ -146,7 +146,6 @@ describe("link child operations routes", () => {
     for (const body of [{ op: "observe", linkIds: [HUB], extra: 1 }, { op: "observe", linkIds: many }, { op: "restart", linkIds: [HUB] },
       { op: "observe", linkIds: ["lnk_bad"] }, { op: "observe", linkIds: [] }, { op: "observe", linkIds: [HUB, HUB] }, { op: "observe" }, "observe",
       { op: "observe", linkIds: [HUB], restart: "app-server" }, { op: "sync", linkIds: [HUB], restart: "bogus" },
-      // No body can claim an automatic trigger: trigger is an unknown key.
       { op: "update", linkIds: [HUB], trigger: "auto" },
       // A2 / M8: any request that carries a restart names its links.
       { op: "restart-codex", linkIds: "all" }, { op: "sync", restart: "app-server", linkIds: "all" }, { op: "update", restart: "codex", linkIds: "all" }]) {
@@ -404,7 +403,6 @@ describe("link removal reserves the link (Codex P2, final L1, security L2)", () 
     expect(removed?.status).toBe(200);
     expect(h.events).toEqual(["revoke", "store"]);
     expect(h.store.links.map(record => record.id)).toEqual([CLIENT]);
-    // Only the removal's own disconnect reached the Child: the refused jobs sent nothing.
     expect(h.sshCalls).toHaveLength(1);
   });
 

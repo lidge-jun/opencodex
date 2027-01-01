@@ -49,7 +49,7 @@ type OpenCustomCall = {
   freeformReader?: ProgressiveFreeformInputReader;
 };
 
-export class RoutedCustomToolProgressError extends Error {
+class RoutedCustomToolProgressError extends Error {
   constructor() {
     super("routed custom tool progress disagreed with authoritative completion");
     this.name = "RoutedCustomToolProgressError";
@@ -364,16 +364,9 @@ export function createRoutedCustomToolRestoreBlockRewrite(
       // The shared decoder streams ordinary raw input, so retain the stricter routed rule
       // when no recognized wrapper transformed the accumulated object.
       if (fullInput === open.argumentsText && open.argumentsText.trimStart().startsWith("{")) return [];
-      // Hold a buffer that could still become a complete patch envelope, for either of the two
-      // reasons completion rewrites one. Both are the same rewind this path forbids, and both
-      // mirror `src/bridge/sse.ts`.
-      //
-      // `exec`: the done event recompiles such a body into an apply_patch helper call.
-      // `apply_patch`: `normalizeApplyPatchDelimiters` rewrites a decorated
-      // `*** Begin Patch ***` envelope at completion, so the decorated markers would be
-      // published and then replaced by the normalized ones. Before the shared decoder, this
-      // path held every non-canonical shape and so never reached that case; now that ordinary
-      // raw input streams, the second reason has to be stated explicitly.
+      // Before the shared decoder, this path held every non-canonical shape and so never reached
+      // that case; now that ordinary raw input streams, the second reason has to be stated
+      // explicitly.
       const mayCompile = declaresCodeModeExec(declaredNames)
         && itemName?.namespace === undefined
         && itemName?.name === "exec";

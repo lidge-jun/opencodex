@@ -16,15 +16,19 @@ import { buildCursorLocalInstallerHint, type CursorLocalInstallerHint } from "..
 import { loadCursorEffortTable } from "../../integrations/cursor-effort-table";
 import { configuredApiAuthToken, isApiAuthRequired, jsonResponse } from "../auth-cors";
 import { localInferenceDestination } from "../../lib/local-destinations";
-import { fetchAllModels } from "./shared";
+import { fetchAllModels } from "./model-discovery";
 import { predictCursorEffort } from "../models-capabilities";
 import { expandCursorEffortRow, knownEffortRowIds } from "../effort-row";
 import type { ManagementContext } from "./context";
+import { unifiedIntegrationState, type UnifiedIntegrationState } from "../../integrations/unified-state";
 
-export const CURSOR_GATEWAY_PLACEHOLDER_KEY = "opencodex-loopback";
-export const CURSOR_GUIDE_URL = "https://lidge-jun.github.io/opencodex/guides/cursor-private-inference/";
+const CURSOR_GATEWAY_PLACEHOLDER_KEY = "opencodex-loopback";
+const CURSOR_GUIDE_URL = "https://lidge-jun.github.io/opencodex/guides/cursor-private-inference/";
 
 export interface CursorIntegrationStatus {
+  state?: UnifiedIntegrationState;
+  unifiedState?: UnifiedIntegrationState;
+  safetyState?: "absent" | "current";
   privateInference: { installed: boolean; path: string | null; version: string | null };
   regularCursor: { installed: boolean; path: string | null };
   gateway: { baseUrl: string; apiKeyMode: "credential" | "placeholder"; placeholder: string };
@@ -109,7 +113,15 @@ export async function buildCursorIntegrationStatus(
     ? { source: "bundle" as const, version: table.version, families: table.families.length }
     : { source: "static" as const, version: null, families: null };
 
+  // Only Private Inference can be pointed at this gateway.
+  const installed = privateInference !== undefined;
+  const seenRecently = cursorLastSeen() !== null
+    && Date.now() - cursorLastSeen()!.at < 24 * 60 * 60 * 1000;
+  const safetyState = seenRecently ? "current" as const : "absent" as const;
   return {
+    state: unifiedIntegrationState({ safetyState, installed, pending: false }),
+    unifiedState: unifiedIntegrationState({ safetyState, installed, pending: false }),
+    safetyState,
     privateInference: {
       installed: privateInference !== undefined,
       path: privateInference?.path ?? null,

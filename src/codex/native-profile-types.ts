@@ -48,7 +48,7 @@ export class NativeProfileError extends Error {
   }
 }
 
-export type NativeProfileState = "active" | "inactive";
+type NativeProfileState = "active" | "inactive";
 
 export interface EncryptedNativeEnvelopeV1 {
   cipher: "aes-256-gcm";
@@ -106,6 +106,8 @@ export interface NativeProfilePublic {
   id: string;
   label: string;
   identityHint: string;
+  /** Login address read from the credential envelope. The vault never stores it outside the ciphertext. */
+  email?: string;
   state: NativeProfileState;
 }
 

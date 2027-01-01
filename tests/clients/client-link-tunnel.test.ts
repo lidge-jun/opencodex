@@ -461,7 +461,7 @@ function supervisorHarness(overrides: Partial<ClientLinkSupervisorDeps> = {}) {
     linkKey: () => LINK_KEY,
     inspectLoopbackListener: async (_port, pid) => ({ kind: ssh.live().some(item => item.child.pid === pid) ? "match" : "mismatch", elapsedMs: 1 }),
     fetchImpl: (async (input, init) => {
-      probes.push({ url: String(input), keyed: new Headers(init?.headers).get("x-opencodex-api-key") === LINK_KEY, cache: init?.cache });
+      expect(init).toMatchObject({ proxy: false }); probes.push({ url: String(input), keyed: new Headers(init?.headers).get("x-opencodex-api-key") === LINK_KEY, cache: init?.cache });
       if (view.readyz === "refused") throw Object.assign(new Error("Unable to connect"), { code: "ConnectionRefused" });
       return new Response(view.readyzBody, { status: view.readyz });
     }) as typeof fetch,
@@ -622,7 +622,6 @@ test("a spawn failure on an authentication retry keeps the five-minute cadence",
     expect(tunnel()).toMatchObject({ reason: "auth", retryAt: h.view.clock + 300_000 });
 
     control.spawnError = new Error("pidfile is not writable");
-    // The attempt never reached the Home's sshd, yet it must not open a faster lane to it.
     expect(await toRetry()).toBe(300_000);
     expect(tunnel()).toMatchObject({ reason: "auth", retries: 1 });
     expect(await toRetry()).toBe(300_000);
@@ -1331,7 +1330,6 @@ test("a stop triggered by failure diagnostics leaves admission closed", async ()
   let stopping: Promise<void> | undefined;
   const h = supervisorHarness({
     inspectLoopbackListener: async () => ({ kind: result, elapsedMs: 1 }),
-    // Tunnel transitions reach the same sink (#7297); this case is about the owner-lookup refusal.
     diagnostic: record => { if (record.event === "owner_lookup") stopping = h.supervisor.stop(); },
   });
   try {

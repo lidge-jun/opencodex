@@ -2,9 +2,10 @@ import { request, type IncomingMessage } from "node:http";
 import type { Socket } from "node:net";
 import { createHash, randomBytes } from "node:crypto";
 import { clearableDeadline } from "../lib/abort";
-import { LINK_RELAY_SESSION_HEADER, linkRelayProofMatches } from "../link/relay-auth";
+import { linkAuthNegotiation } from "./link-auth-negotiation";
+import { LINK_RELAY_SESSION_HEADER } from "../link/relay-auth";
 import {
-  noteHomeConnection, relayChallenge, requestOnConnection, SingleConnectionAgent, type BoundLinkRelayTarget,
+  LinkRelayAuthenticationError, noteHomeConnection, relayChallenge, requestOnConnection, SingleConnectionAgent, type BoundLinkRelayTarget,
 } from "./link-relay-transport";
 import { LINK_CHILD_WS_LIMITS, linkWebsocketChildReady } from "./link-websocket-limits";
 
@@ -21,10 +22,10 @@ import { LINK_CHILD_WS_LIMITS, linkWebsocketChildReady } from "./link-websocket-
  * - The 101 must be on the authenticated socket and complete: Upgrade websocket, Connection upgrade, the
  *   right Sec-WebSocket-Accept, no extension and no subprotocol. Anything else destroys the socket.
  *
- * Every failure is a closed word the caller maps to 426; nothing here retries or writes a frame.
+ * A verified unsupported requirement maps to 503, other setup failures to 426; nothing here retries or writes a frame.
  */
 
-export type LinkWebsocketSetupFailure = "disabled" | "credential" | "preflight" | "not_advertised" | "home_refused" | "handshake" | "timeout" | "aborted";
+export type LinkWebsocketSetupFailure = "unsupported_required" | "disabled" | "credential" | "preflight" | "not_advertised" | "home_refused" | "handshake" | "timeout" | "aborted";
 
 export type LinkWebsocketSetup =
   | { ok: true; socket: Socket; head: Buffer }
@@ -128,17 +129,19 @@ export async function openLinkWebsocket(
     } catch {
       return { ok: false, reason: signal.aborted ? "aborted" : "preflight" };
     }
-    const proof = answer.headers["x-opencodex-link-proof"];
-    if (answer.statusCode !== 204 || typeof proof !== "string" || !linkRelayProofMatches(proof, challenge.challenge.expected)) {
+    let websocket;
+    try { websocket = noteHomeConnection(target, challenge, answer).websocket; }
+    catch (error) {
+      if (error instanceof LinkRelayAuthenticationError && error.unsupportedRequired) return { ok: false, reason: "unsupported_required" };
       return { ok: false, reason: "preflight", status: answer.statusCode };
     }
-    const { websocket } = noteHomeConnection(target, challenge.challenge.nonce, answer.headers, challenge.preflight);
     try {
       for await (const chunk of answer) if ((chunk as Buffer).length) return { ok: false, reason: "preflight" };
     } catch {
       return { ok: false, reason: signal.aborted ? "aborted" : "preflight" };
     }
     deadline.clear();
+    if (linkAuthNegotiation.refused(target.linkId, target.apiKeyId)) return { ok: false, reason: "unsupported_required" };
     if (websocket !== "on") return { ok: false, reason: "not_advertised" };
     if (signal.aborted) return { ok: false, reason: "aborted" };
     const socket = agent.socket;

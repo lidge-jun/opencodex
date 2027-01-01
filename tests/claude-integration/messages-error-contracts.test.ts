@@ -32,8 +32,8 @@ test("only producer identity preserves a local sentence", () => {
 });
 test("literal vocabulary covers the writer families without accepting local bypass types", () => {
   expect(ANTHROPIC_ERROR_TYPES.size).toBe(12);
-  expect(ANTHROPIC_ERROR_CODES.size).toBe(83);
-  for (const code of ["translation_buffer_limit", "context_length_exceeded", "unsupported_feature", "send_budget_exhausted", "desktop_model_mapping_unavailable", "thread_unsupported_request", "upstream_reset_replay_refused", "upstream_response_refused", "undeclared_tool_call"]) expect(ANTHROPIC_ERROR_CODES.get(code)).toBe(code);
+  expect(ANTHROPIC_ERROR_CODES.size).toBe(85);
+  for (const code of ["translation_buffer_limit", "context_length_exceeded", "unsupported_feature", "send_budget_exhausted", "desktop_model_mapping_unavailable", "thread_unsupported_request", "upstream_reset_replay_refused", "upstream_response_refused", "undeclared_tool_call", "compaction_loop_detected", "empty_reasoning_loop_detected"]) expect(ANTHROPIC_ERROR_CODES.get(code)).toBe(code);
   expect(OPENAI_ERROR_CODES.get("upstream_response_refused")).toBe("upstream_response_refused");
   expect(ANTHROPIC_ERROR_CODES.has("upstream_response_refused_extra")).toBe(false);
   expect(ownedAnthropicErrorPayload({ status: 429, code: "upstream_response_refused", evidence: { status: 429 } })).toMatchObject({
@@ -114,7 +114,6 @@ const deferred = [
   },
 
 ];
-// Native streaming and guard are now covered by the 895a85989 SSE differential contract.
 for (const entry of deferred) test(`deferred baseline bytes: ${entry.path} ${entry.start}`, () => {
   const source = readFileSync(repoPath(entry.path), "utf8");
   const section = entry.start ? source.slice(source.indexOf(entry.start), source.indexOf(entry.end, source.indexOf(entry.start))) : source;
@@ -141,7 +140,6 @@ for (const [size, cap, type, code] of [[1000, 250, "request_too_large", "transla
 
 type SourceUses = { path: string; constructors: boolean[]; writers: number };
 let sourceUses: Promise<SourceUses[]> | undefined;
-/** Scan every source once with bounded reads; retain only oracle facts, not all source text. */
 function readSourceUses(): Promise<SourceUses[]> {
   return sourceUses ??= (async () => {
     const paths = [...new Bun.Glob("src/**/*.ts").scanSync(repoRoot())];
@@ -166,7 +164,7 @@ const ingressProducerRows: [string, number, string[]][] = [
   ["src/protocols/codecs/messages-ir.ts", 9, ["tool_result requires tool_use_id", "tool_use requires id and name", "MALFORMED_REASONING_SIGNATURE", "OpenCodex reasoning continuity cannot be replayed as an Anthropic signature", "each message must be an object", "unsupported message role: unsupported", "request body must be a JSON object", "model is required", "messages must be a non-empty array"]],
   ["src/claude/inbound-content-options.ts", 2, ["tool_choice.tool requires a name", "Restricted web search cannot be forced on a translated route without an available search declaration"]],
   ["src/claude/inbound-model-options.ts", 1, ["Unknown Claude Desktop alias; reapply the Desktop profile from the connected hub"]],
-  ["src/server/messages-shared.ts", 1, ["tool_use block has an empty id", "tool_result block has an empty tool_use_id"]],
+  ["src/server/messages-request-normalization.ts", 1, ["tool_use block has an empty id", "tool_result block has an empty tool_use_id"]],
   ["src/server/claude-messages.ts", 1, ["Invalid JSON body"]],
 ];
 test("C1/C2 ingress constructors have explicit producer rows and local identity", async () => {
@@ -188,9 +186,10 @@ test("C1/C2 ingress constructors have explicit producer rows and local identity"
 const envelopeWriterRows = [
   ["src/claude/intercept/listener.ts", 1, "local refusal of a body with too many objects and arrays"],
   ["src/claude/outbound.ts", 6, "shared baseline helpers, original verdict and incomplete/unfinished presentation construction"],
-  ["src/protocols/encoders/messages.ts", 4, "original verdict construction and fixed local collection failures"],
+  ["src/protocols/encoders/messages-response.ts", 3, "collected Messages response status and failure projection"],
+  ["src/protocols/encoders/messages.ts", 1, "direct Messages stream failure projection"],
   ["src/server/messages-native.ts", 5, "local/evidence legacy formatters, original combo and fold envelopes, owned workflow refusal projection"],
-  ["src/server/claude-messages.ts", 31, "mapped local ingress/bypass constructors (including the forced tool_choice refusal and the refusal of a body with too many objects and arrays), original combo and defensive JSON presentation envelopes"],
+  ["src/server/claude-messages.ts", 33, "route and search-sidecar provider capability refusals, mapped local ingress/bypass constructors (including the forced tool_choice refusal and the refusal of a body with too many objects and arrays), original combo and defensive JSON presentation envelopes"],
   ["src/server/claude-native-passthrough.ts", 1, "native passthrough thread-unsupported error_code annotation, moved out of claude-messages.ts (#9642)"],
   ["src/server/index/serve-options.ts", 4, "fixed endpoint auth/origin bypasses"],
   ["src/server/messages-native-tool-guard.ts", 1, "deferred local guard terminal"],

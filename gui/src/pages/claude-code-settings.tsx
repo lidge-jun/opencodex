@@ -1,5 +1,6 @@
+import { SettingRow } from "../components/shared/SettingRow";
 import { Trans } from "../i18n/provider";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { Select, type SelectOption } from "../ui";
 
 export function SettingToggle({
@@ -43,30 +44,28 @@ export function AutoConnectSetting({
   const unsupportedDescriptionId = supported ? undefined : "claude-system-env-unsupported";
 
   return (
-    <div className="setting-row">
-      <div className="setting-label">
-        <span className="title">{t("claude.systemEnv")}</span>
-        {supported ? (
-          <span className="desc">{t("claude.systemEnvDesc")}</span>
-        ) : (
-          <span className="desc" id={unsupportedDescriptionId}>
-            <Trans k="claude.systemEnvUnsupported" cmd="ocx claude" />
-          </span>
-        )}
-        {supported && checked && (
-          <span className="desc" style={{ color: "var(--red)" }}>
-            {t("claude.systemEnvWarn")}
-          </span>
-        )}
-      </div>
-      <SettingToggle
-        label={t("claude.systemEnv")}
-        checked={supported && checked}
-        disabled={!supported}
-        describedBy={unsupportedDescriptionId}
-        onChange={onChange}
-      />
-    </div>
+    <SettingRow
+      variant="legacy"
+      wrapControl={false}
+      label={t("claude.systemEnv")}
+      hint={supported ? t("claude.systemEnvDesc") : <Trans k="claude.systemEnvUnsupported" cmd="ocx claude" />}
+      hintId={unsupportedDescriptionId}
+      control={
+        <SettingToggle
+          label={t("claude.systemEnv")}
+          checked={supported && checked}
+          disabled={!supported}
+          describedBy={unsupportedDescriptionId}
+          onChange={onChange}
+        />
+      }
+    >
+      {supported && checked && (
+        <span className="desc" style={{ color: "var(--red)" }}>
+          {t("claude.systemEnvWarn")}
+        </span>
+      )}
+    </SettingRow>
   );
 }
 

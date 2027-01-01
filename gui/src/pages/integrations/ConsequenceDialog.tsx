@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { useT, type TKey } from "../../i18n/shared";
+import { useT, type TKey } from "../../i18n/translation-context";
 import { Notice } from "../../ui";
 import IntegrationPlanDetails, { type LabeledIntegrationPlan } from "./IntegrationPlanDetails";
 import { IntegrationApiError, type IntegrationMutationPlan } from "./integration-api";
@@ -30,6 +30,7 @@ function planHasRollback(plan: IntegrationMutationPlan): boolean {
 
 export default function ConsequenceDialog({
   copy,
+  children,
   plan = null,
   plans,
   hasUnboundAction = false,
@@ -44,17 +45,13 @@ export default function ConsequenceDialog({
   onClose,
 }: {
   copy: ConsequenceCopy;
+  children?: ReactNode;
   plan?: IntegrationMutationPlan | null;
   plans?: readonly LabeledIntegrationPlan[];
   hasUnboundAction?: boolean;
   planStale?: boolean;
   planLoading?: boolean;
   planFailure?: string | null;
-  /**
-   * A preview that could not be made for a reason the user can clear by reading
-   * the page's data again (no retained model roster). The dialog then shows the
-   * reason and one explicit button instead of a failure the user can only stare at.
-   */
   previewRecovery?: PreviewRecovery | null;
   onPreviewRecovery?: () => Promise<void> | void;
   /** Passed through to the plan details; see IntegrationPlanDetails. */
@@ -183,6 +180,7 @@ export default function ConsequenceDialog({
           </button>
         </div>
         <div className="integration-consequence-body">{slots}</div>
+        {children}
         <div role="status" aria-live="polite" aria-atomic="true">
           {planLoading && <p>{t("integrations.preview.loading")}</p>}
           {pending && <p>{t("integrations.mutation.pending")}</p>}

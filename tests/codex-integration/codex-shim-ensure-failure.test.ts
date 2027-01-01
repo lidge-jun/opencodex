@@ -33,10 +33,6 @@ function cleanShimEnv(): NodeJS.ProcessEnv {
   return env;
 }
 
-/**
- * A shim whose `ensure` is `script`. The real Codex prints a marker and exits 7, so every case
- * can tell whether Codex ran and whether its exit status survived the wrapper.
- */
 function shimWithEnsure(dir: string, script: string): string {
   const realCodex = join(dir, "codex-real");
   writeFileSync(realCodex, "#!/bin/sh\necho codex-ran\nexit 7\n");
@@ -74,7 +70,6 @@ describe.skipIf(process.platform === "win32")("Codex shim autostart failure (#52
       expect(run.stderr).not.toContain("ensure-stderr");
       expect(run.stdout).not.toContain("ensure-stdout");
 
-      // Once, not once per stream or per retry.
       const occurrences = run.stderr.split(CODEX_SHIM_ENSURE_FAILED_DIAGNOSTIC).length - 1;
       expect(occurrences).toBe(1);
     } finally {

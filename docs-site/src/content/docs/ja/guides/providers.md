@@ -22,10 +22,9 @@ max input 922,000 で `*-pro` virtual ID は公開状態を維持し、wire で�
 
 ### プロバイダー概要のプール容量
 
-Codex login を Pool モードで使うと、Providers の概要には任意の 1 アカウントではなく、
-プール全体の使用済み容量の推定値が表示されます。同じ行には現在の有効アカウントの
-生のクォータ使用率も表示されるため、プールの推定値と次のリクエストで使われる
-アカウントの状態を区別できます。
+Codex ログインを Pool モードで使うと、Providers の概要には、各アカウントに設定した重みに基づく
+プール全体の残り容量の推定値がパーセントで表示されます。同じ行で、次のリクエストに使われる
+アカウントの残りクォータも確認できます。
 
 リセット情報がある場合は、次のリセット時刻と、その時点で回復するプール容量が表示されます。
 **対象範囲が不完全**という警告は、プランやクォータが不明、読み取りが古い、アカウントが
@@ -123,6 +122,19 @@ ocx logout <provider>
 | `dsh-account` | `dsh-account` | `https://api.deepseek.com/anthropic` | 実験的なインポート優先アカウントプロバイダー。インストールおよびサインイン済みの DeepSeek Harness (DSH) Desktop アカウントを再利用します。明示的なインポート時に `~/.dsh/.credentials.yaml` から厳格に読み取り専用で資格情報を読み込みます。DeepSeek API キー課金とは完全に独立しています。 |
 | `github-copilot` | `openai-chat` | `https://api.githubcopilot.com` | 実験的。GitHub デバイスフロー + `copilot_internal` 交換（VS Code OAuth クライアント）。有効な Copilot サブスクリプションが必要で、公式のサードパーティ API ではありません。 |
 
+
+### データレジデンシー対応 GitHub Enterprise Cloud の GitHub Copilot
+
+既定の `github.com` ログインは変わりません。`octocorp.ghe.com` のようなデータレジデンシーのテナントでは、ログイン前に `github-copilot` プロバイダーへスキームなしのホスト名を設定します。
+
+```sh
+ocx provider add github-copilot --github-copilot-host octocorp.ghe.com
+ocx provider edit github-copilot --github-copilot-host octocorp.ghe.com
+ocx login github-copilot
+```
+
+指定できるのは `github.com`、省略、または単一ラベルの `<tenant>.ghe.com` のみです。GitHub Enterprise Server や任意のホストは拒否されます。サインインとトークン更新は `https://<tenant>.ghe.com`、アカウントとトークン交換は `https://api.<tenant>.ghe.com`、モデル検出と推論はテナントの `copilot-api.<tenant>.ghe.com`（または `copilot-proxy.<tenant>.ghe.com`）のみを使用します。テナント外のエンドポイントは公開 Copilot ホストへフォールバックせず拒否され、保存済みの各資格情報は発行時のホストを保持します。`--github-copilot-host -` で設定を消去できます。
+
 Google Antigravity のアカウント・プロバイダーのクォータ確認は、モデル一覧へのフォールバックも含め、固定の Google エンドポイントを使用します。その宛先では透過 Fake-IP DNS に対応し、TLS 検証、リダイレクト拒否、プライベートアドレス検査を維持します。カスタム base URL はモデル要求にのみ適用されます。`NO_PROXY` は直接接続のポリシーを維持します。
 
 ### Google ツールスキーマ損失診断
@@ -210,7 +222,7 @@ Kiro のログインには Kiro CLI が必要です。Unix では `curl -fsSL ht
 
 ## 3. API キーカタログ
 
-opencodex には組み込みプリセットが 126 個含まれています。キー方式 102、OAuth 18、ローカル 5、
+opencodex には組み込みプリセットが 132 個含まれています。キー方式 107、OAuth 19、ローカル 5、
 デフォルト ChatGPT 転送プリセット 1 です。ダッシュボードの **Add provider** ピッカーはキー発行ページを開き、
 入力したキーを検証した後保存します(検証はプロバイダー固有です)。主な項目は以下のとおりです:
 
@@ -431,8 +443,9 @@ model ごとに capability が異なるため、provider 全体の parallel tool
 
 `openai-chat`、`authMode: "key"`、正規の `https://api.a6api.com` または
 `https://api.a6api.com/v1` を使うカスタムプロバイダーでは、ダッシュボードと
-`ocx account refresh <provider>` に A6API クレジット使用量が表示されます。プロバイダー名は任意です。
-アカウントの hard credit limit を基準にトークン単位を USD に換算し、使用率と残高を表示します。トークン期限は補充を意味しないため、クォータの
+`ocx account refresh <provider>` で A6API のクレジット情報を確認できます。プロバイダー名は任意です。
+アカウントの hard credit limit を基準にトークン単位を USD に換算します。ダッシュボードには残高と
+残りの割合が表示されます。トークン期限は補充を意味しないため、クォータの
 リセットとしては表示しません。アクティブキーだけを正規ホストへ送信し、リダイレクトを拒否します。負数や
 整合しない請求合計からはレポートを生成しません。
 

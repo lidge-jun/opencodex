@@ -1,10 +1,10 @@
 import { useId, useRef, useState } from "react";
 import { clampNumberDraft } from "../clamp-draft";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { NumberStepper } from "./NumberStepper";
 import "./account-auto-switch-control.css";
 
-export interface AccountAutoSwitchControlProps {
+interface AccountAutoSwitchControlProps {
   accountLabel: string;
   globalThreshold: number;
   override: number | null;

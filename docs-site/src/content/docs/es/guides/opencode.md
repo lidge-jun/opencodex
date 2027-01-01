@@ -179,7 +179,7 @@ El lanzador no escribe ningún archivo de configuración generado en `~/.opencod
 
 `limit.context` solo se escribe cuando el catálogo informa una ventana de contexto confirmada. Si no la conoce, se omite todo el bloque `limit` y OpenCode conserva sus valores predeterminados.
 
-El límite de salida usa el máximo conocido del modelo en el catálogo o los metadatos generados. Solo si se desconoce se usa `32000`. Siempre se limita a la ventana de contexto, incluso cuando el máximo conocido es inferior a `32000`.
+El límite de salida usa el máximo conocido del modelo en el catálogo o los metadatos generados. Si se desconoce el límite, primero se limita `defaultMaxOutputTokens` a la mitad de la ventana de contexto (redondeada hacia abajo) y luego se elige el mayor entre ese valor y `32000`. Siempre se limita a la ventana de contexto, incluso cuando el máximo conocido es inferior a `32000`.
 
 Los límites de entrada conocidos también se incluyen y se limitan al contexto; los desconocidos se omiten. La exportación de la CLI y del dashboard, la actualización administrada y el lanzador comparten los mismos metadatos efectivos.
 

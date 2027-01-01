@@ -18,7 +18,6 @@ describe("claude context-window map (devlog 260712 B2)", () => {
     expect(map["cursor/gpt-5.6-luna"]).toBe(1_000_000);
     expect(map[desktop3pAlias("cursor", "gpt-5.6-luna")]).toBe(1_000_000);
     expect(map["ocx-claude-cursor--gpt-5.6-luna"]).toBe(1_000_000);
-    // A selector saved under the legacy spelling keeps its window until it is re-picked.
     expect(map["claude-ocx-cursor--gpt-5.6-luna"]).toBe(1_000_000);
     expect(map["mock/small-model"]).toBe(128_000);
     expect(map["mock/no-window"]).toBeUndefined();
@@ -51,7 +50,6 @@ describe("claude context-window map (devlog 260712 B2)", () => {
       { provider: "test", id: "model-155", contextWindow: 222 },
     ]);
     expect(map[desktop3pAlias("test", "model-123")]).toBe(111);
-    // provider/id keys stay distinct even when the alias collides.
     expect(map["test/model-155"]).toBe(222);
   });
 
@@ -74,7 +72,6 @@ describe("claude context-window map (devlog 260712 B2)", () => {
     expect(env.ANTHROPIC_MODEL).toBe("cursor/gpt-5.6-luna[1m]");
     expect(env.ANTHROPIC_DEFAULT_OPUS_MODEL).toBe("cursor/gpt-5.6-luna[1m]");
     expect(env.ANTHROPIC_DEFAULT_SONNET_MODEL).toBe("mock/small-model");
-    // effective-haiku: tierModels.haiku absent -> smallFastModel feeds BOTH haiku vars.
     expect(env.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBe("mock/small-model");
     expect(env.ANTHROPIC_SMALL_FAST_MODEL).toBe("mock/small-model");
     expect(env.ANTHROPIC_DEFAULT_FABLE_MODEL).toBeUndefined();
@@ -98,11 +95,9 @@ describe("auto-context (devlog 260712 020 + audit 021)", () => {
   test("resolveAutoContext: default on at AUTO_COMPACT_WINDOW_DEFAULT, valid custom, range fallback, off switches", () => {
     expect(resolveAutoContext(undefined)).toEqual({ enabled: true, compactWindow: AUTO_COMPACT_WINDOW_DEFAULT });
     expect(resolveAutoContext({ autoCompactWindow: 300_000 })).toEqual({ enabled: true, compactWindow: 300_000 });
-    // Out-of-range config (hand-edit) falls back to the default (API rejects these).
     expect(resolveAutoContext({ autoCompactWindow: 50_000 }).compactWindow).toBe(AUTO_COMPACT_WINDOW_DEFAULT);
     expect(resolveAutoContext({ autoCompactWindow: 2_000_000 }).compactWindow).toBe(AUTO_COMPACT_WINDOW_DEFAULT);
     expect(resolveAutoContext({ autoContext: false }).enabled).toBe(false);
-    // Legacy maxContextTokens pair takes rule-1 precedence -> auto inert.
     expect(resolveAutoContext({ maxContextTokens: 400_000 }).enabled).toBe(false);
   });
 
@@ -112,7 +107,6 @@ describe("auto-context (devlog 260712 020 + audit 021)", () => {
     expect(resolveAutoContext({}, "50").enabled).toBe(false);
     expect(resolveAutoContext({}, "9999999").enabled).toBe(false);
     expect(resolveAutoContext({}, "abc").enabled).toBe(false);
-    // autoContext=false still wins over a user env value.
     expect(resolveAutoContext({ autoContext: false }, "500000").enabled).toBe(false);
   });
 
@@ -158,7 +152,6 @@ describe("auto-context (devlog 260712 020 + audit 021)", () => {
     ]);
     expect(noWindow["shared-model"]).toBe(1_000_000);
 
-    // Same for a row the anthropic sub-1M guard skips.
     const anthropicSkipped = buildClaudeContextWindows([], [
       { provider: "openrouter", id: "claude-x", contextWindow: 1_000_000 },
       { provider: "anthropic", id: "claude-x", contextWindow: 200_000 },
@@ -190,7 +183,6 @@ describe("auto-context (devlog 260712 020 + audit 021)", () => {
     // Default 272k sits under the 829,800 compact window, so the marker stays off.
     expect(env.ANTHROPIC_MODEL).toBe("gpt-5.6-sol");
     const readable = effectiveModelEnv({ model: "claude-ocx-native--gpt-5.6-sol" }, windows);
-    // A legacy slot is emitted in the current spelling so Claude Code applies its window.
     expect(readable.ANTHROPIC_MODEL).toBe("ocx-claude-native--gpt-5.6-sol");
     const escaped = effectiveModelEnv({ tierModels: { opus: "claude-ocx2-openrouter--a~sb[1m]" } }, windows);
     expect(escaped.ANTHROPIC_DEFAULT_OPUS_MODEL).toBe("ocx-claude2-openrouter--a~sb[1m]");
@@ -277,7 +269,6 @@ describe("native Claude tiers on the passthrough (#5755)", () => {
     expect(env.ANTHROPIC_DEFAULT_OPUS_MODEL).toBe("mock/small-model");
     expect(env.ANTHROPIC_DEFAULT_SONNET_MODEL).toBe("claude-sonnet-5[1m]");
     expect(env.ANTHROPIC_DEFAULT_FABLE_MODEL).toBe("claude-fable-5-1[1m]");
-    // Haiku 4.5 is a 200k model.
     expect(env.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBe("claude-haiku-4-5");
   });
 
@@ -312,9 +303,7 @@ describe("Claude Code tier-slot picker labels (#6926)", () => {
       undefined,
       () => true,
     );
-    // Fast siblings are covered separately below: a label cannot tell them from a real `--fast` id.
     const aliased = infos.filter(info => !info.id.endsWith("--fast") && resolveAlias(info.id.replace(/\[1m\]$/i, "")) !== null);
-    // Base and 1M rows for native, routed, escaped and the Anthropic Fable picker alias.
     expect(aliased.map(info => info.id)).toEqual(expect.arrayContaining([
       "ocx-claude-native--gpt-5.6-sol",
       "ocx-claude-cursor--gpt-5.6-luna",
@@ -331,7 +320,6 @@ describe("Claude Code tier-slot picker labels (#6926)", () => {
     const [real] = buildAnthropicModelInfos([], [{ provider: "fixture", id: "foo--fast" }], undefined, "readable");
     expect(claudeTierDisplayName(real!.id)).toBe(real!.display_name);
     expect(claudeTierDisplayName("ocx-claude-fixture--foo--fast")).toBe("foo--fast (fixture)");
-    // A synthetic Fast sibling keeps its exact id in the label as well.
     expect(claudeTierDisplayName("ocx-claude-native--gpt-5.6-sol--fast")).toBe("gpt-5.6-sol--fast (native)");
   });
 

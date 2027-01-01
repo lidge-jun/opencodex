@@ -1,5 +1,5 @@
 /** Opt-in admission for the translated Messages path; no adapter or credential state. */
-export type ClaudeCompatibilityMode = "shadow" | "enforce";
+type ClaudeCompatibilityMode = "shadow" | "enforce";
 
 // False means deliberately tolerated degradation, not lossless representation.
 const FEATURES = {
@@ -172,7 +172,7 @@ function detectFeatures(body: unknown, anthropicBeta?: string): Set<ClaudeFeatur
   return codes;
 }
 
-export interface ClaudeCompatibilityResult {
+interface ClaudeCompatibilityResult {
   featureCodes: ClaudeFeatureCode[];
   compatible: boolean;
   decision: "allow" | "shadow" | "reject";

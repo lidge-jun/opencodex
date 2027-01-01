@@ -162,7 +162,6 @@ describe("Vertex ADC verification", () => {
     expect(await staticCatalogConnectionTest("google-vertex", VERTEX)).toMatchObject({ ok: false });
     expect(tokenRequests).toBe(2);
     expect(dashboardVertex().vertexCredentialVerified).toBe(false);
-    // An ordinary caller is not forced: it is served from the cache with no further exchange.
     expect(await getVertexAccessToken()).toBe("vertex-tok");
     expect(tokenRequests).toBe(2);
   });

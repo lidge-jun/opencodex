@@ -1,6 +1,7 @@
 import { readManagementJsonBodyOr } from "../../server/management/body";
 import { getSignedInCodexIdentity } from "../signed-in-identity";
 import type { OcxConfig } from "../../types";
+import { ConfigWritePublishedError } from "../../config/persist-unlocked";
 import { captureConfigTopLevelRollback } from "../../config/rebase-provenance";
 import { clearCodexAccountPin, pinnedCodexAccountId } from "../account-priority";
 import { clearThreadAccountMapForAccount, previewCodexAccountForRequest } from "../routing";
@@ -28,13 +29,18 @@ export async function handleCodexAccountPreservation(req: Request, config: OcxCo
   const runtime = getRuntimeConfig(config);
   return withCodexAccountPauseGroup(runtime, MAIN_CODEX_ACCOUNT_ID, affectedAccountIds => {
     const releasedPin = update?.applyToBound === true && affectedAccountIds.includes(pinnedCodexAccountId(runtime) ?? "");
+    let published: ConfigWritePublishedError | undefined;
     if (update) {
       const rollback = captureConfigTopLevelRollback(runtime, ["codexPreserveSignedInAccount", "activeCodexAccountPinned"]);
       try {
         runtime.codexPreserveSignedInAccount = update.enabled;
         if (releasedPin) clearCodexAccountPin(runtime);
         saveRuntimeConfig(config, runtime);
-      } catch (error) { rollback(); throw error; }
+      } catch (error) {
+        if (!(error instanceof ConfigWritePublishedError)) { rollback(); throw error; }
+        // The file already has the change, so the bindings below follow it.
+        published = error;
+      }
       if (update.applyToBound) {
         for (const id of affectedAccountIds) {
           clearThreadAccountMapForAccount(id);
@@ -42,6 +48,7 @@ export async function handleCodexAccountPreservation(req: Request, config: OcxCo
         }
       }
     }
+    if (published) throw published;
     const enabled = runtime.codexPreserveSignedInAccount === true;
     const nextAccountId = previewCodexAccountForRequest(null, runtime);
     return jsonResponse({

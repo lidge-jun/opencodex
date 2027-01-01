@@ -2,23 +2,8 @@ import type { OcxConfig } from "../../types";
 import { isEffectiveCodexReserve } from "../loopback-target";
 import { NATIVE_RESERVE_MODEL } from "./native-models";
 
-/**
- * #4811: why an opted-in install still gets no Luna Reserve row.
- *
- * The Reserve projection is account-qualified — its slug is `<selector>/gpt-reserve` — so it
- * cannot be written without a selector that targets the main Codex account. On a fresh authless
- * install `codexAccountNamespaces` is empty, the account picker is therefore off, no selectors
- * exist, and `createReserveCatalogProjection` returns `undefined`. Nothing downstream can
- * explain that: an omitted row has no place to carry a reason, which is exactly the shape of
- * #4212 for account-gated natives, and the same answer applies — say it once, here, while the
- * inputs that produced the omission are still in scope.
- *
- * Deliberately scoped to an operator who asked for the feature. A default install has
- * `codexReserveEnabled` off, wants no Reserve row, and must not be told about one. An install
- * that enables Reserve on a bind where it cannot take effect is a different silence and is not
- * repeated here.
- */
-export type ReserveCatalogSuppressionReason =
+/** Why an opted-in install still gets no Luna Reserve row. */
+type ReserveCatalogSuppressionReason =
   | "no-canonical-openai-provider"
   | "account-picker-disabled"
   | "no-account-namespaces"
@@ -36,10 +21,9 @@ type ReserveSuppressionConfig = Pick<
   | "codexAccountPickerEnabled"
 >;
 
-export interface ReserveSuppressionInput {
+interface ReserveSuppressionInput {
   /** Already resolved by the caller; passed in so this module stays off the metadata graph. */
   includeAccountBoundNativeOpenAi: boolean;
-  /** Selectors that resolved to the main Codex account. A non-empty list means no suppression. */
   mainSelectors: readonly string[];
 }
 
@@ -49,8 +33,6 @@ export function reserveCatalogSuppressionReason(
 ): ReserveCatalogSuppressionReason | undefined {
   if (!isEffectiveCodexReserve(config) || input.mainSelectors.length > 0) return undefined;
   if (!input.includeAccountBoundNativeOpenAi) return "no-canonical-openai-provider";
-  // Checked before the empty-map case: when an operator has explicitly turned the picker off,
-  // naming the empty map would send them to hand-author selectors that the opt-in generates.
   if (config.codexAccountPickerEnabled === false) return "account-picker-disabled";
   if (Object.keys(config.codexAccountNamespaces ?? {}).length === 0) return "no-account-namespaces";
   return "no-main-account-selector";

@@ -38,7 +38,7 @@ import {
   recordCodexThreadLineage,
   setCodexConversationAnchorObserver,
 } from "../../src/codex/lineage";
-import { clearPoolRotationState } from "../../src/codex/pool-rotation";
+import { clearPoolRotationState } from "../../src/oauth/pool-kernel";
 import { saveCodexAccountCredential } from "../../src/codex/account-store";
 import { clearAccountQuota, updateAccountQuota } from "../../src/codex/auth-api";
 import { flushConfigDirHardeningForTests } from "../../src/config/paths";
@@ -101,12 +101,11 @@ function saveTestCredential(id: string): void {
   saveCodexAccountCredential(id, {
     accessToken: `access-${id}`,
     refreshToken: `refresh-${id}`,
-    expiresAt: Date.now() + 5 * 60_000,
+    expiresAt: Date.now() + 60 * 60_000,
     chatgptAccountId: `acct-${id}`,
   });
 }
 
-/** Quota strategy with an explicit usage order, so every cold pick below is predictable. */
 function makeConfig(overrides: Partial<OcxConfig> = {}): OcxConfig {
   return {
     providers: {},
@@ -131,7 +130,6 @@ const childHeaders = (threadId: string, parentId = "root") => new Headers({
   "x-codex-parent-thread-id": parentId,
 });
 
-/** One transient streak: the binding stays put while this request is sent elsewhere. */
 function streakTransientFailures(config: OcxConfig, accountId: string, now: number): void {
   for (let attempt = 0; attempt < 3; attempt += 1) {
     recordCodexUpstreamOutcome(config, accountId, 503, { now });
@@ -161,15 +159,6 @@ describe("codex thread lineage and first placement (#4546 wp8)", () => {
     }
   });
 
-  /**
-   * The per-thread keying this unit introduced was retired by #4780, which makes the tree the
-   * binding unit. What that test asserted now lives in the cohort block at the end of this file:
-   * the key shape and the unchanged unbound set are pinned there, and the grandchild-orphan
-   * property wp8 was written to prevent is pinned there too, as a property rather than as a
-   * consequence of per-thread keys. The placement tests below are rewritten for the same reason.
-   *
-   * A request naming only a parent still rides that parent's lane; that case keeps its own test.
-   */
 
   test("lineage resolves the root transitively and stays inside its auth scope", () => {
     const root = recordCodexThreadLineage(rootHeaders(), NOW)!;
@@ -178,7 +167,6 @@ describe("codex thread lineage and first placement (#4546 wp8)", () => {
     expect(root.rootSessionKey).toBe(root.conversationKey);
     expect(child.parentConversationKey).toBe(root.conversationKey);
     expect(child.rootSessionKey).toBe(root.rootSessionKey);
-    // Transitive: the grandchild's spend belongs to the ROOT workflow, not to child-1.
     expect(grandchild.parentConversationKey).toBe(child.conversationKey);
     expect(grandchild.rootSessionKey).toBe(root.rootSessionKey);
 
@@ -192,7 +180,6 @@ describe("codex thread lineage and first placement (#4546 wp8)", () => {
     const otherScope = codexLineageScopeKey(new Headers({ authorization: "Bearer other" }));
     expect(otherScope).not.toBe(scope);
     expect(codexThreadLineageLookup(grandchild.conversationKey, otherScope, NOW)).toBeUndefined();
-    // Idle expiry bounds the table exactly like the binding map it feeds.
     expect(codexThreadLineageLookup(
       grandchild.conversationKey, scope, NOW + CODEX_LINEAGE_IDLE_TTL_MS + 1,
     )).toBeUndefined();
@@ -278,11 +265,6 @@ describe("codex thread lineage and first placement (#4546 wp8)", () => {
     expect(childPlacement).toMatchObject({ status: "selected" });
     expect(childPlacement.accountId).toBe(parentAtPlacement);
 
-    // A quota refusal retires the binding. Under per-thread keys this was the PARENT's move and
-    // the asymmetry test pinned that an already-bound child was not dragged by it. #4780 retires
-    // that asymmetry deliberately: there is one binding, so the move is the cohort's and every
-    // member is on the other side of it. That is the cost of cohort cache locality, and it is
-    // the behaviour the invariant "same prompt_cache_key, same account" requires.
     updateAccountQuota("c", 5);
     recordCodexUpstreamOutcome(config, "a", 429, { now: NOW + 3 });
     const parentAfterMove = resolveCodexAccountForThreadDetailed(root.conversationKey, config, NOW + 3);
@@ -296,7 +278,6 @@ describe("codex thread lineage and first placement (#4546 wp8)", () => {
     // what actually happened rather than against an account name predicted from the fixture.
     expect(childAfterParentMoved.accountId).toBe(parentAfterMove.accountId);
 
-    // A later sibling joins the same binding rather than being placed against it.
     const lateChild = recordCodexThreadLineage(childHeaders("child-2"), NOW + 5)!;
     expect(lateChild.conversationKey).toBe(root.conversationKey);
     const latePlacement = resolveCodexAccountForThreadDetailed(
@@ -323,8 +304,6 @@ describe("codex thread lineage and first placement (#4546 wp8)", () => {
       sibling.conversationKey, config, NOW + 1, undefined, undefined, undefined, sibling,
     );
     expect(siblingPlacement).toMatchObject({ status: "selected" });
-    // The point is the NEGATIVE: a paused account must contribute nothing. Which account the
-    // ordinary rule then picks belongs to the quota strategy.
     expect(siblingPlacement.affinity?.reason).not.toBe("lineage_parent");
     expect(siblingPlacement.accountId).not.toBe("a");
 
@@ -338,9 +317,6 @@ describe("codex thread lineage and first placement (#4546 wp8)", () => {
     const orphanPlacement = resolveCodexAccountForThreadDetailed(
       orphan.conversationKey, config, NOW + 2, undefined, undefined, undefined, orphan,
     );
-    // It lands with its cohort rather than taking the cold pick, which is what the shared
-    // binding buys. Asserted against the sibling's actual placement rather than an account name
-    // predicted from the quota fixture.
     expect(orphanPlacement.accountId).toBe(siblingPlacement.accountId);
     expect(orphanPlacement).toMatchObject({ status: "selected" });
   });
@@ -386,7 +362,6 @@ describe("codex thread lineage and first placement (#4546 wp8)", () => {
       affinity: { move: "reused", reason: "healthy" },
     });
 
-    // And recording it left the parent's record intact rather than overwriting it.
     expect(codexThreadLineageLookup(root.conversationKey, codexLineageScopeKey(parentOnly), NOW + 1))
       .toMatchObject({ conversationKey: root.conversationKey, rootSessionKey: root.rootSessionKey });
   });
@@ -396,8 +371,6 @@ describe("codex thread lineage and first placement (#4546 wp8)", () => {
     updateAccountQuota("a", 10);
     updateAccountQuota("b", 20);
     updateAccountQuota("c", 30);
-    // What a code swap under a live conversation leaves behind: a binding made by the pre-#4546
-    // rule, under the RAW parent id. c is where it sits, and c is not where a cold pick goes.
     config.pausedCodexAccountIds = ["a", "b"];
     expect(resolveCodexAccountForThreadDetailed("root", config, NOW))
       .toMatchObject({ status: "selected", accountId: "c" });
@@ -434,7 +407,6 @@ describe("codex thread lineage and first placement (#4546 wp8)", () => {
     const roster = { modelEligibleAccountIds: new Set(["b", "c"]) };
 
     const root = recordCodexThreadLineage(rootHeaders(), NOW)!;
-    // The parent's home account is a, chosen with no model roster in play.
     expect(resolveCodexAccountForThreadDetailed(root.conversationKey, config, NOW))
       .toMatchObject({ status: "selected", accountId: "a" });
     // a is not entitled to this model, so the parent is now SERVED through a model detour on b
@@ -457,7 +429,6 @@ describe("codex thread lineage and first placement (#4546 wp8)", () => {
     );
     expect(rootServed).toMatchObject({ status: "selected" });
     expect(childServed).toMatchObject({ status: "selected" });
-    // The binding sits on a, which this roster cannot serve, so both are detoured off it.
     expect(childServed.accountId).not.toBe("a");
     expect(childServed.accountId).toBe(rootServed.accountId);
   });
@@ -494,7 +465,6 @@ describe("codex thread lineage and first placement (#4546 wp8)", () => {
   test("worker classification stays header-first and gains the lineage-backed answer", () => {
     // Header-only rule preserved: a parent plus a distinct thread-id is worker traffic.
     expect(codexLineageWorkflowLane(childHeaders("child-1"), NOW)).toBe("worker");
-    // A bare thread-id with no recorded family is interactive, matching today's admission.
     expect(codexLineageWorkflowLane(new Headers({ "thread-id": "lone" }), NOW)).toBe("interactive");
     expect(codexLineageWorkflowLane(new Headers(), NOW)).toBe("interactive");
     // The lineage-backed half: a thread recorded with a parent is worker traffic even when THIS
@@ -550,7 +520,6 @@ describe("cohort pool affinity (#4780)", () => {
   });
 
   test("one conversation tree resolves to one affinity key", () => {
-    // The three ids upstream would send an identical prompt_cache_key for.
     const rootKey = codexPoolAffinityKey(rootHeaders())!;
     const childKey = codexPoolAffinityKey(childHeaders("child-1"))!;
     const siblingKey = codexPoolAffinityKey(childHeaders("child-2"))!;
@@ -568,8 +537,6 @@ describe("cohort pool affinity (#4780)", () => {
   });
 
   test("a grandchild never lands on a key nobody bound", () => {
-    // wp8's defect, restated as the property that must hold under cohort keying. The root binds
-    // first; every later member of the tree must resolve to the key the root is already on.
     const root = recordCodexThreadLineage(rootHeaders(), NOW)!;
     const child = recordCodexThreadLineage(childHeaders("child-1"), NOW)!;
     const grandchild = recordCodexThreadLineage(childHeaders("grand-1", "child-1"), NOW)!;
@@ -590,8 +557,6 @@ describe("cohort pool affinity (#4780)", () => {
   });
 
   test("which requests bind at all is unchanged", () => {
-    // Deliberately untouched by #4780: only the VALUE of the key moves, never the set of
-    // requests that produce one. A bare thread-id still has no family anchor.
     expect(codexPoolAffinityKey(new Headers({ "thread-id": "lone" }))).toBeUndefined();
     expect(codexPoolAffinityKey(new Headers())).toBeUndefined();
     expect(codexPoolAffinityKey(new Headers({ "x-codex-parent-thread-id": "p".repeat(513) })))
@@ -614,9 +579,6 @@ describe("cohort pool affinity (#4780)", () => {
   });
 
   test("a tree shares one binding, so a move of any member moves the tree", () => {
-    // The behaviour change this issue asks for, stated as the tradeoff it is: the tree gains
-    // cache locality and gives up per-thread placement independence. A member cannot be served
-    // by an account other than the one its cohort is bound to.
     const config = makeConfig();
     updateAccountQuota("a", 10);
     updateAccountQuota("b", 20);

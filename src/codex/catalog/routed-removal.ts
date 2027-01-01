@@ -52,19 +52,12 @@ export function ocxRoutedRowCount(catalog: unknown): number | null {
   return total;
 }
 
-/** Whether a config still produces routed rows for a namespace: an enabled provider, or any combo. */
 export function configEnablesRoutedNamespace(config: RoutedNamespaceConfig, namespace: string): boolean {
   if (namespace === COMBO_NAMESPACE && Object.keys(config.combos ?? {}).length > 0) return true;
   const provider = config.providers?.[namespace];
   return provider !== undefined && provider.disabled !== true;
 }
 
-/**
- * The namespaces whose OpenCodex-authored routed rows are on disk now, absent from the candidate,
- * and not enabled by the driving config; null when the candidate removes no such namespace.
- * Removals inside a namespace the driving config still enables (discovery, selection, a deleted
- * custom model) are the provider's own business and are not reported here.
- */
 export function unconfiguredRoutedRemoval(
   active: RawCatalog | null,
   candidate: RawCatalog,
@@ -98,7 +91,6 @@ export function routedRemovalBackedByConfigFile(
   return removal.namespaces.every(namespace => !configEnablesRoutedNamespace(snapshot.diagnostics.config, namespace));
 }
 
-/** One line for logs when K refused a writer from another OPENCODEX_HOME; names no path. */
 export const FOREIGN_CODEX_HOME_OWNER_MESSAGE = "Codex catalog left unchanged: this Codex home was set up by "
   + "another OpenCodex home (OPENCODEX_HOME), recorded in its opencodex-journal.json. Run opencodex "
   + "from that home, or run `ocx restore` there first.";

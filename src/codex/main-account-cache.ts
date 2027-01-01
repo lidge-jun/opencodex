@@ -130,9 +130,13 @@ function observeOwnedMainCredential(accessToken: string, accountId: string): Mai
 }
 
 export function matchesMainQuotaCredential(accessToken: string, effectiveAccountId: string | undefined): boolean {
+  return !!effectiveAccountId && mainQuotaIdentityKey(effectiveAccountId) === mainQuotaCredential?.writer.identityKey
+    && isMainQuotaBearer(accessToken);
+}
+
+export function isMainQuotaBearer(accessToken: string): boolean {
   const observed = mainQuotaCredential;
-  if (!accessToken || !effectiveAccountId || !observed || !isMainQuotaWriterLive(observed.writer)) return false;
-  if (mainQuotaIdentityKey(effectiveAccountId) !== observed.writer.identityKey) return false;
+  if (!accessToken || !observed || !isMainQuotaWriterLive(observed.writer)) return false;
   const candidate = createHmac("sha256", mainQuotaCredentialKey).update(accessToken).digest();
   return timingSafeEqual(candidate, observed.bearerHmac);
 }

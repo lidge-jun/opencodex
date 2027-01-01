@@ -1,14 +1,11 @@
 import { isPlainObject } from "./internal";
 
 /**
- * OpenAI hosted web_search config fields that a capability-classified Responses
- * upstream may reject wholesale. xAI's /v1/responses 400s the entire request on
- * `external_web_access` and `search_context_size` ("Argument not supported"),
- * which killed every routed Grok turn whose client (Codex) attaches its
- * default web_search tool config (probe 2026-08-21: both fields 400
+ * OpenAI hosted web_search config fields that a capability-classified Responses upstream may reject
+ * wholesale. xAI's /v1/responses 400s the entire request on `external_web_access` and
+ * `search_context_size` ("Argument not supported"), which killed every routed Grok turn whose client
+ * (Codex) attaches its default web_search tool config (probe 2026-08-21: both fields 400
  * individually; `user_location` and `filters` are accepted and kept).
- * The caller decides whether to apply this compatibility transform from explicit
- * provider capability metadata; an unclassified upstream keeps the fields.
  */
 const OPENAI_ONLY_WEB_SEARCH_FIELDS = ["external_web_access", "search_context_size"] as const;
 
@@ -103,17 +100,7 @@ export function stripUnsupportedSearchContentTypes(body: unknown): unknown {
   return changed ? next : body;
 }
 
-/**
- * Muse Spark ids whose Responses gateway refuses provider-specific fields on a plain
- * `web_search` tool. Membership, not equality: 1.3 shipped 2026-09-02 as the
- * same-shaped successor to 1.2 on the same Zen wire, and an equality check would
- * have let a Codex-emitted `web_search` body reach the
- * gateway and come back 400 for every request the moment 1.3 was selected.
- *
- * This list gates the two Zen destinations only. Zen serves nothing but the Contributor
- * tiers there, so the id is a proxy for "this gateway"; the direct Meta host below serves
- * a non-Contributor default and is gated by destination instead.
- */
+/** Muse Spark ids whose Responses gateway refuses provider-specific fields on a plain `web_search` tool. */
 const MUSE_SPARK_WEB_SEARCH_STRICT_MODELS = new Set([
   "muse-spark-1.3-contributor",
   "muse-spark-1.3-contributor-free",
@@ -121,15 +108,7 @@ const MUSE_SPARK_WEB_SEARCH_STRICT_MODELS = new Set([
   "muse-spark-1.2-contributor-free",
 ]);
 
-/**
- * Direct Meta Muse / Meta Model Responses. Its refusal is a gateway schema rule applied
- * before inference, so it holds for every Muse model Meta serves — including the default
- * `muse-spark-1.3`, which no Contributor-shaped list contains. Gating that host on model
- * membership sent `search_content_types` through on every Codex `web_search` turn and 400ed
- * the whole request. Same reading as the 64-char tool-name rewrite in
- * `src/responses/muse-tool-name-alias.ts`, which is host-scoped and deliberately not
- * model-gated for this reason.
- */
+/** Direct Meta Muse / Meta Model Responses. */
 const MUSE_SPARK_STRICT_ANY_MODEL_DESTINATION = "https://api.meta.ai/v1/responses";
 
 const MUSE_SPARK_WEB_SEARCH_STRICT_RESPONSE_URLS = new Set([
@@ -144,14 +123,8 @@ const MUSE_SPARK_UNSUPPORTED_WEB_SEARCH_FIELDS = [
 ] as const;
 
 /**
- * OpenCode Zen / Go and the direct Meta Muse Spark Responses gateways refuse a
- * short list of Codex `web_search` fields. `web_search_preview` keeps its accepted
- * shape, and Luna remains untouched. Match the exact effective request URL;
- * malformed, credentialed, or parameterized destinations keep their original body
- * instead of assuming this gateway contract. Keep the rejected names together so a
- * newly identified field is a one-line compatibility update rather than another
- * bespoke rewrite. The destination is the whole predicate on direct Meta; the Zen
- * wires additionally require a known Contributor id.
+ * OpenCode Zen / Go and the direct Meta Muse Spark Responses gateways refuse a short list of Codex
+ * `web_search` fields.
  */
 export function stripMuseSparkUnsupportedWebSearchFields(
   body: unknown,

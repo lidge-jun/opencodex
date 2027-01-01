@@ -1,16 +1,8 @@
-import type { TFn } from "../i18n/shared";
+import type { TFn } from "../i18n/translation-context";
 import { requestTextValue } from "../action-dialogs";
 
-/**
- * Alias editing for the models page, extracted so Models.tsx can host the in-page dialog
- * without growing: that file sits on its recorded line cap, and the cap only ever moves
- * down (tests/fixtures/file-size-baseline.json).
- *
- * Both editors used to open `window.prompt()`, which the app's webview cannot draw at all —
- * wry implements no text input panel — so inside the app these two pencil buttons could
- * not be used. See devlog/_fin/260921_app_runtime_ownership/050_webview_dialogs.md.
- */
-export interface AliasEditingDeps {
+// Uses in-page requestTextValue dialogs instead of window.prompt(): wry/WKWebView implements no text input panel.
+interface AliasEditingDeps {
   apiBase: string;
   t: TFn;
   /** Re-reads /api/aliases so the row shows what the server now holds. */

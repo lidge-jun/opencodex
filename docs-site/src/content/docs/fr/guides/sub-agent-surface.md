@@ -23,35 +23,34 @@ Choisissez le mode pour les **nouvelles sessions**. Les sessions existantes cons
 
 En **v2**, l'option facultative **Garder ChatGPT sur v1** (`keepNativeChatGptOnV1`) laisse Sol/Terra
 sur la surface v1 afin qu'ils puissent encore lancer Grok ou Claude. Les parents natifs ChatGPT
-chiffrent les corps `NEW_TASK` v2 ; les modèles routés ne peuvent pas les lire. Les parents routés
-restent sur v2, où les tâches enfants sont en texte clair. C'est un interrupteur *à l'intérieur*
+chiffrent les corps `NEW_TASK` v2 ; les modèles routés ne peuvent pas les lire. Les parents routés utilisent la v2 par défaut. Si un fournisseur Responses tiers génère des tâches chiffrées que le sous-agent ne peut pas lire, choisissez la v1 pour ce parent. C'est un interrupteur *à l'intérieur*
 de v2, distinct du mode `v2-plaintext`. CLI : `ocx v2 mode v2` puis `ocx v2 keep-native-v1 on`.
 
 :::tip[Pas sûr ?]
-Commencez par **v1**, le mode par défaut d’une nouvelle installation, pour une délégation prévisible entre fournisseurs. Choisissez **base** pour suivre les paramètres en amont. Forcer **v2**
-uniquement lorsque vous souhaitez spécifiquement son modèle de session le plus récent dans chaque entrée de catalogue.
+Commencez par **v1**, le mode par défaut des nouvelles installations. Choisissez **base** pour suivre
+les réglages en amont ou **v2** pour utiliser v2 par défaut. Les réglages individuels restent prioritaires.
 :::
 
 ## Comment ça marche
 
-Le mode sélectionné contrôle le champ `multi_agent_version` dans chaque entrée de catalogue Codex lit :
+Le mode choisi détermine la valeur de `multi_agent_version` pour les modèles sans réglage individuel dans `multiAgentModeByModel`.
 
-- **v1** inscrit `multi_agent_version = "v1"` sur chaque modèle.
+- **v1** inscrit `multi_agent_version = "v1"`.
 - **base** restaure les paramètres en amont. Les entrées sans valeur explicite suivent l’indicateur de fonctionnalité natif `multi_agent_v2`.
-- **v2** inscrit `multi_agent_version = "v2"` sur chaque modèle, sauf lorsque **Garder ChatGPT sur v1** est activé : les lignes natives ChatGPT restent `"v1"` et les lignes routées ou combo restent `"v2"`.
+- **v2** inscrit `multi_agent_version = "v2"`, sauf lorsque **Garder ChatGPT sur v1** est activé : les lignes natives ChatGPT restent `"v1"` et les lignes routées ou combo restent `"v2"`.
 
 opencodex applique cela comme passe finale à la fois au catalogue `/v1/models` en direct et au catalogue synchronisé
 sur le disque. C'est pourquoi un changement de mode affecte de manière cohérente les sessions App, CLI et TUI nouvellement créées.
 
-Pour une liste v2, l'éligibilité a trois états : une entrée estampillée `"v2"`, explicitement définie sur `null`, ou
-sans champ `multi_agent_version` est admissible. Une valeur explicite `"v1"` est exclue, car elle indique
-que le modèle appartient à l’autre surface de collaboration.
+Un agent v2 peut confier une tâche à un modèle dont le champ `multi_agent_version` vaut `"v1"` ou
+`null`, ou dont ce champ est absent. Ce sous-agent peut terminer la tâche. Seul un modèle marqué
+`"v2"` peut la déléguer à son tour. En v2, Codex ignore les entrées marquées `"disabled"`.
 
 ## Modèles annoncés par `spawn_agent`
 
-Codex liste au plus cinq modèles dans la description de l'outil `spawn_agent`, et il les choisit lui-même : il trie les lignes du catalogue visibles dans le sélecteur par `priority` croissante et garde les cinq premières. La liste de la page **Subagents** (`subagentModels`) n'agit sur cette sélection qu'en donnant à ses modèles les priorités les plus basses, dans l'ordre de la liste (`0` à `4` sans sélecteurs de compte). Elle ne limite pas la sélection à ces modèles.
+Codex liste au plus 16 modèles (cinq avant Codex 0.171) dans la description de l'outil `spawn_agent`, et il les choisit lui-même : il trie les lignes du catalogue visibles dans le sélecteur par `priority` croissante et garde les 16 premières. La liste de la page **Subagents** (`subagentModels`) n'agit sur cette sélection qu'en donnant à ses modèles les priorités les plus basses, dans l'ordre de la liste (`0` à `15` sans sélecteurs de compte). Elle ne limite pas la sélection à ces modèles.
 
-Si vous mettez en avant un à quatre modèles, Codex complète les emplacements restants avec les lignes suivantes par priorité. Vous n'avez pas choisi ces lignes, et le tableau de bord n'indique pas lesquelles sont retenues. Elles dépendent du catalogue :
+Si vous mettez en avant moins de 16 modèles, Codex complète les emplacements restants avec les lignes suivantes par priorité. Vous n'avez pas choisi ces lignes, et le tableau de bord n'indique pas lesquelles sont retenues. Elles dépendent du catalogue :
 
 | Catalogue | Lignes qui complètent les emplacements restants |
 | --- | --- |
@@ -71,17 +70,17 @@ Par exemple, sans sélecteurs de compte et avec cette liste :
 | 3 | `deepseek/deepseek-v4-flash` | `5` | Première ligne routée restante dans l'ordre alphabétique |
 | 4 | `google/gemini-3-pro` | `5` | Ligne routée suivante |
 | 5 | `moonshot/kimi-k3` | `5` | Ligne routée suivante |
-| 6+ | `zai/glm-5.2`, puis les lignes GPT natives | `5`, puis `102 + sourcePriority` | Hors des cinq |
+| 6–16 | `zai/glm-5.2`, puis les lignes GPT natives | `5`, puis `102 + sourcePriority` | Lignes restantes, jusqu'à 16 |
 
-Avec une liste vide, opencodex ne fixe aucune priorité et les cinq suivent les priorités normales du catalogue.
+Avec une liste vide, opencodex ne fixe aucune priorité et les 16 suivent les priorités normales du catalogue.
 
-Les emplacements complétés sont des annonces ordinaires : l'agent principal peut choisir l'un de ces modèles. La liste n'est pas non plus une liste d'autorisation : Codex accepte un modèle du catalogue hors des cinq lorsque l'agent principal le nomme exactement. Pour contrôler ce que Codex annonce :
+Les emplacements complétés sont des annonces ordinaires : l'agent principal peut choisir l'un de ces modèles. La liste n'est pas non plus une liste d'autorisation : Codex accepte un modèle du catalogue hors des 16 lorsque l'agent principal le nomme exactement. Pour contrôler ce que Codex annonce :
 
-- Mettez cinq modèles en avant. Une liste complète ne laisse aucun emplacement à compléter.
+- Mettez 16 modèles en avant. Une liste complète ne laisse aucun emplacement à compléter.
 - Désactivez un modèle que vous ne voulez jamais voir proposé, ou retirez-le des `selectedModels` de son fournisseur. Un modèle désactivé ou non sélectionné quitte le sélecteur et ne peut pas compléter un emplacement.
 - `modelPickerOrder` modifie les priorités que Codex utilise pour trier. Une liste uniquement routée déplace les lignes listées non mises en avant à `1000` et au-delà ; les lignes routées non listées complètent donc les emplacements en premier. Une liste qui contient un identifiant natif nu ordonne tout le sélecteur, lignes mises en avant comprises : les lignes listées passent en premier et occupent les emplacements annoncés avant toute ligne non listée. Voir [Model ordering](/guides/model-ordering/).
 
-En v2, Codex écarte les lignes épinglées `"disabled"` avant de prendre les cinq ; le reste fonctionne de la même façon. La liste des consignes v2 d'opencodex (`{{roster}}`) ne nomme que les modèles configurés présents parmi les cinq : les modèles de complément apparaissent dans la description de l'outil Codex, jamais dans les consignes d'opencodex. Codex lit le catalogue au démarrage d'une session ; une modification de la liste s'applique donc aux nouvelles sessions.
+En v2, Codex écarte les lignes épinglées `"disabled"` avant de prendre les 16 ; le reste fonctionne de la même façon. La liste des consignes v2 d'opencodex (`{{roster}}`) ne nomme que les modèles configurés présents parmi les 16 : les modèles de complément apparaissent dans la description de l'outil Codex, jamais dans les consignes d'opencodex. Codex lit le catalogue au démarrage d'une session ; une modification de la liste s'applique donc aux nouvelles sessions.
 
 ## Modèle et efforts de délégation
 
@@ -202,13 +201,13 @@ canoniques pour les tâches chiffrées.
 
 ### GUI
 
-- **Tableau de bord** → première cellule statistique : choisissez **v1**, **base** ou **v2**.
+- **Tableau de bord** → choisissez **v1**, **base** ou **v2**. Si **v2-plaintext** est disponible, son activation exige une confirmation.
 - **Modèles** → contrôle segmenté de la rangée supérieure : choisissez le même mode global.
 - **Modèles** → **Garder ChatGPT sur v1** : activez cette option uniquement lorsque le mode global est **v2**. Elle est ignorée en **v1** et **base**.
 - **Tableau de bord** → **Délégation de sous-agent** : définissez les conseils model/effort et l'activation explicite natif par défaut.
 - **Sous-agents** : choisissez et ordonnez la liste, puis configurez la chaîne de repli globale.
 
-Le champ expérimental `plaintextV2AgentMessages` est absent d’une configuration neuve. La valeur explicite `true` ou le mode distinct `v2-plaintext` active le compilateur ; quitter ce mode conserve la préférence indépendante. Le mode fixe V2 au catalogue pour les nouvelles sessions sans priorité globale, mais le compilateur suit le réglage actuel pour les requêtes admissibles ultérieures, y compris dans les sessions V2 existantes. Il ne déchiffre pas les tâches existantes et ne réécrit pas l’historique ; sa désactivation ne supprime pas les copies conservées.
+Le champ expérimental `plaintextV2AgentMessages` est absent d’une configuration neuve. Le mode global `v2-plaintext` désactive le forçage global de V2 et inscrit en V2 les modèles sans réglage individuel pour les nouvelles sessions. Le mode du modèle prime sur le mode global. Le compilateur traite les requêtes admissibles, même dans les sessions V2 existantes, si le mode effectif est `v2-plaintext` ou si `plaintextV2AgentMessages` vaut `true`. Changer de mode ne modifie pas cet indicateur. Il ne déchiffre pas les tâches existantes et ne réécrit pas l’historique ; sa désactivation ne supprime pas les copies conservées.
 
 La requête doit utiliser Responses et la destination finale le transport ChatGPT Codex canonique : `adapter: "openai-responses"`, `authMode: "forward"` et `https://chatgpt.com/backend-api/codex`. Les fournisseurs à clé API OpenAI, passerelles compatibles personnalisées, autres destinations et clients non Responses sont exclus par défaut. L’indicateur expérimental de processus `OPENCODEX_EXPERIMENTAL_API_V2_PLAINTEXT=1` ajoute uniquement un fournisseur `openai-responses` authentifié par clé qui publie vers `https://api.openai.com/v1/responses`. Pour les appels V2 admissibles, le compilateur traite `spawn_agent`, `send_message` et `followup_task` sans requête de récupération supplémentaire. HTTPS reste chiffré, mais le texte peut être conservé dans l’historique Codex, les requêtes des fournisseurs routés et l’état local de réponse ou de débogage. Voir [messages d’agent v2 en clair](/reference/configuration/agents/#plaintext-v2-agent-messages).
 
@@ -227,14 +226,14 @@ ocx v2 keep-native-v1 off
 ocx v2 threads 8
 ```
 
-Utilisez `ocx agent` pour les paramètres de délégation, de liste, de plafond d'effort et de secours :
+Utilisez `ocx agent` pour régler la délégation, la liste des agents et les solutions de secours. Définissez les plafonds d’effort avec `ocx effort`.
 
 ```bash
 ocx agent status
 ocx agent injection set --model anthropic/claude-sonnet-5 --effort xhigh
 ocx agent subagents set gpt-5.6-sol,anthropic/claude-sonnet-5
 ocx agent fallback set gpt-5.6-luna,xai/grok-4.5 --poll-ms 60000
-ocx agent effort set --subagent max
+ocx effort set --subagent max
 ```
 
 Passez `-` pour effacer une valeur `ocx agent injection` nullable, ou utilisez l'action `clear` appropriée pour un
@@ -249,7 +248,7 @@ La gestion API expose les points de terminaison correspondants `GET` et `PUT` :
 | `/api/v2` | Mode Surface, indicateur de fonctionnalité native et paramètres de thread |
 | `/api/injection-model` | Modèle préféré, effort, invite personnalisée, conseils et synchronisation native par défaut |
 | `/api/effort-caps` | Plafonds d'effort des agents principaux et des sous-agents |
-| `/api/subagent-models` | Liste commandée de cinq modèles maximum |
+| `/api/subagent-models` | Liste commandée de 16 modèles maximum |
 | `/api/subagent-model-fallback` | Ordre de repli global et intervalle d'interrogation |
 
 Par exemple :
@@ -278,12 +277,13 @@ un décompte partiel positif avant de passer un dépassement de modèle ou d'eff
 
 ### Pourquoi un modèle configuré manque-t-il dans la liste v2 ?
 
-Il peut être masqué par le sélecteur, en dehors de la limite d'affichage de cinq modèles, absent du catalogue ou épinglé
-à la v1. Une valeur de surface `"v2"`, `null` ou absente est admissible ; une valeur explicite `"v1"` ne l’est pas.
+Vérifiez que le modèle figure au catalogue, apparaît dans le sélecteur et fait partie des 16 premières
+entrées admissibles par ordre de priorité. En v2, `"disabled"` exclut le modèle. Avec `"v1"`, il reste
+disponible sans pouvoir déléguer à son tour.
 
 ### Pourquoi `spawn_agent` liste-t-il des modèles que je n'ai pas mis en avant ?
 
-Codex remplit jusqu'à cinq emplacements annoncés à partir du catalogue, par priorité. Avec moins de cinq modèles mis en avant, les lignes suivantes occupent les emplacements restants ; voir la section « Modèles annoncés par `spawn_agent` » ci-dessus.
+Codex remplit jusqu'à 16 emplacements annoncés à partir du catalogue, par priorité. Avec moins de 16 modèles mis en avant, les lignes suivantes occupent les emplacements restants ; voir la section « Modèles annoncés par `spawn_agent` » ci-dessus.
 
 ### Les changements de mode affectent-ils les sessions en cours ?
 

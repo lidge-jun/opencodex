@@ -19,13 +19,13 @@ import {
   type RuntimeApiDeps,
 } from "./runtime-api";
 
-export const REMOTE_WORKSPACE_USAGE = `Usage:
+const REMOTE_WORKSPACE_USAGE = `Usage:
   ocx remote-workspace pair <hub-url> --pairing-code-stdin --root <absolute-path> [--root <absolute-path> ...] [--toolchain-root <absolute-directory> ...] [--executor-helper <absolute-file>] [--name <device-name>] [--json]
   ocx remote-workspace agent
   ocx remote-workspace status [--json]
   ocx remote-workspace hub [status|runtimes|sessions] [--json]`;
 
-export interface RemoteWorkspaceCliDeps extends RuntimeApiDeps {
+interface RemoteWorkspaceCliDeps extends RuntimeApiDeps {
   store?: RemoteWorkspaceDeviceStateStore;
   pair?: (options: PairRemoteWorkspaceDeviceOptions) => Promise<RemoteWorkspaceDeviceState>;
   runAgent?: typeof runRemoteWorkspaceAgent;

@@ -2,7 +2,8 @@
 
 This file applies to `structure/` and inherits the repository-wide rules in [`AGENTS.md`](../AGENTS.md).
 [`INDEX.md`](INDEX.md) is the reading order and the source-to-doc map; it is generated from
-[`manifest.json`](manifest.json), so it is never the file you edit to record something.
+[`manifest.json`](manifest.json) and the per-tier doc files under [`manifest/`](manifest/) that it
+lists, so it is never the file you edit to record something.
 
 ## What belongs here
 
@@ -18,14 +19,24 @@ subsystem. That is the whole job.
 If you cannot write a sentence in the present tense about how the system behaves today, it is not a
 structure doc.
 
+Structure docs describe architecture contracts and source ownership. They do not maintain a roster
+of individual test files or repeat ordinary regression-coverage paths. Keep test-file paths in
+backticks only for an `INV-*` enforcement binding in `overview.md` or for explicit security-invariant
+evidence. Describe other verification in terms of the contract it protects.
+
 ## Layout rules
 
 - File names are kebab-case, start with a letter, and sit at most one directory deep:
   `providers/google.md`, not `providers/google/wire.md`, and not `04_transports.md` or `04-transports.md`.
-- **Ordering lives in `manifest.json`, never in a filename.** Leading digits are rejected outright.
+- **Ordering lives in the manifest, never in a filename.** Leading digits are rejected outright.
   The old `NN_topic.md` scheme produced two `09_` files and made splitting a doc cost a renumber, which
   is how `04_transports-and-sidecars.md` reached 1,860 lines before this folder was reorganised.
-- A doc stays under the line budget in `manifest.json`. Over budget, split it along a topic boundary
+- Doc entries live in one JSON file per tier under `manifest/`, listed in order by `docFiles` in
+  `manifest.json`; within a tier, a doc's position in its file is its reading order. A single
+  manifest reached the former 2,000-line file cap, so the doc map is split by
+  tier and `manifest.json` keeps the tiers, contracts and grace lists.
+- [`AGENTS.md`](../AGENTS.md#hard-size-and-complexity-caps) sets the tiered code limits.
+  The `structure/` doc cap remains **600 lines** per `manifest.json`. Split longer docs along a topic boundary
   and give each half its own manifest entry. A `grace.oversizeDocs` entry is for a split already
   planned; the gate drops it again once the doc is back under budget.
 - **Stage a new file before running the gate.** Repository paths are resolved through the git index,
@@ -41,6 +52,10 @@ structure doc.
 Each doc lists the source areas it describes, in its `documents` array. [`INDEX.md`](INDEX.md) publishes
 the inverse.
 
+- **An area is a directory or a top-level module**, such as `src/server/responses/` or `src/router.ts`.
+  List the nearest directory, not the files in it. An entry that names a file inside a directory
+  counts as that directory, so moving, merging or deleting source files needs no manifest edit. The
+  prose still names exact files where the contract depends on one, and the gate checks those paths.
 - **An area can be described by more than one doc, and usually is.** These docs are organised by
   topic; `src/` is organised by module. `src/server/` is genuinely described by the management-API doc,
   the Responses transport doc and the Images doc. An earlier revision of this folder demanded exactly
@@ -98,12 +113,15 @@ choice, why, and consequences.
 ## Invariants
 
 [`overview.md`](overview.md) is the invariant index. Each entry needs a stable `INV-<AREA>-NN` id, and a
-bound entry adds an `Enforced by` line naming exactly one `tests/**.test.ts` path, with that id repeated
-in a comment inside the test.
+bound entry adds an `Enforced by` line naming exactly one test path, with that id repeated in a comment
+inside the test. These comments are machine-checked anchors.
+Keep each one with the behavioral test or static guard that enforces the invariant.
+Never bind an invariant to a throwaway grep of implementation source.
 
 Be precise about the strength of that binding, because it is easy to overstate:
 
-- It proves the test file exists and claims the id. Deleting or renaming the file fails the gate.
+- The gate checks that the test file exists and contains the id. Reviewers check that the id
+  appears in a comment beside the relevant assertions.
 - It does **not** prove the assertions inside still cover the rule. Moving the assertions to another
   file while leaving the comment behind passes. Only review catches that.
 
@@ -114,7 +132,8 @@ violated is worse than admitting the gap: it converts an open question into fals
 ## Adding or changing a doc
 
 1. Write or move the file.
-2. Add or update its `manifest.json` entry: `path`, `tier`, `title`, `scope`, `documents`.
+2. Add or update its entry in its tier's file under `manifest/`: `path`, `tier`, `title`, `scope`,
+   `documents`.
 3. Add or update any affected contract authority and dependent links in `manifest.json`; review every
    document mapped to the changed source area even when its text remains accurate.
 4. `bun run structure:index` to regenerate [`INDEX.md`](INDEX.md).
@@ -122,10 +141,11 @@ violated is worse than admitting the gap: it converts an open question into fals
 
 ## What the gate checks
 
-`bun run structure:check` — also run by `tests/ci-workflows/structure-ssot.test.ts`, so it blocks CI —
+`bun run structure:check` — also run by tests/ci-workflows/structure-ssot.test.ts, so it blocks CI —
 verifies that:
 
-- every doc on disk is in the manifest and every manifest doc exists, exactly once;
+- every doc on disk is in the manifest and every manifest doc exists, exactly once, with a failure
+  naming the manifest file that holds the entry;
 - file names are kebab-case, letter-initial, and at most one directory deep;
 - no doc exceeds the line budget, and no grace entry outlives the split it promised;
 - every relative link resolves, including its `#anchor`;
@@ -144,8 +164,11 @@ verifies that:
 - every `src/` directory and top-level module is described by a doc or recorded as undescribed;
 - contract ids are unique, owner and dependent documents exist in the manifest, owner anchors exist,
   and every dependent links its declared authority without listing the owner as a dependent;
-- the manifest itself parses and has the shape the gate expects, reported as a failure rather than a
-  stack trace;
+- the manifest and every doc file it lists parse and have the shape the gate expects, reported as a
+  failure rather than a stack trace;
+- doc entries sit inline in `manifest.json` or in the files `docFiles` lists, never both; each of
+  those files is a JSON file directly under `manifest/` and holds one tier, they are listed in tier
+  order, and every JSON file under `manifest/` is listed;
 - `overview.md` exists, because its absence would otherwise silence every invariant check at once;
 - `INDEX.md` matches what the manifest generates, compared after newline normalisation so a CRLF
   checkout is not a failure.

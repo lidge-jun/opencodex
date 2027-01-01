@@ -5,6 +5,7 @@ import { openUrl } from "../lib/open-url";
 import { createBrowserLaunchReport } from "../lib/browser-launch-notice";
 import { isAgyAcpProvider } from "../config/schema/agy-acp-references";
 import { VIBE_ACP_SIGN_IN, isVibeAcpProvider } from "../config/schema/vibe-acp-references";
+import { CODEX_APP_SERVER_SIGN_IN, isCodexAppServerProvider } from "../config/schema/codex-app-server-references";
 import { loadConfig, saveConfig } from "../config";
 import { findLiveProxy } from "../server/proxy-liveness";
 import {
@@ -35,32 +36,17 @@ import {
 } from "./antigravity-risk";
 import { isAgentDriven } from "../cli/agent-driven";
 
-/**
- * Seams a test drives in place of a browser, a terminal and a real provider. Production passes
- * none of them.
- *
- * They exist because the thing worth proving here is an ORDER — that a browser which did not
- * open is on screen before the question that assumes it did — and an order is only observable
- * from something that records both events. Spawning a launcher and attaching to stdin to find
- * that out would test the operating system instead.
- */
+/** Seams a test drives in place of a browser, a terminal and a real provider. */
 export interface LoginCliDeps {
   runLogin?: typeof runLogin;
   openUrl?: typeof openUrl;
   warn?: (message: string) => void;
   /** Ask one question, read one line. Defaults to a readline prompt that owns its own lifetime. */
   ask?: (question: string) => Promise<string>;
-  /** Whether a person can answer a prompt. Defaults to stdin and stdout both being terminals. */
   isInteractive?: () => boolean;
-  /** Whether a coding agent or CI runner drives this process. Defaults to isAgentDriven(). */
   agentDriven?: () => boolean;
 }
 
-/**
- * Run `body` with a line reader, creating and closing a real one only when the caller did not
- * supply its own. A readline interface attaches to stdin, so building one that nothing will ask
- * a question keeps the process alive for no reason.
- */
 async function withPrompt<T>(
   supplied: ((question: string) => Promise<string>) | undefined,
   body: (ask: (question: string) => Promise<string>) => Promise<T>,
@@ -86,15 +72,7 @@ export function runningProxyUpdateHeaders(): Headers {
   return headers;
 }
 
-/**
- * Ask the attested runtime to reload one already-persisted provider.
- *
- * Returns the outcome instead of swallowing it. A running proxy that predates
- * attested reload — or one whose runtime record no longer matches — cannot adopt
- * the new credential, and the caller has to say so: the credential is on disk, but
- * the live process keeps routing with the old one until it restarts. Silently
- * printing success there is how a login appears to work and then does not.
- */
+/** Ask the attested runtime to reload one already-persisted provider. */
 export async function notifyRunningProxy(name: string): Promise<LocalProviderReloadResult | null> {
   if (!LIVE_RELOAD_PROVIDERS.has(name)) return null;
   const live = await findLiveProxy();
@@ -102,10 +80,6 @@ export async function notifyRunningProxy(name: string): Promise<LocalProviderRel
   return await requestBoundLocalProviderReload(live, name);
 }
 
-/**
- * After `runLogin()` has persisted the merged provider (including preserved apiKey /
- * apiKeyPool / authMode), ask the attested proxy to reload that exact on-disk entry.
- */
 export async function notifyRunningProxyAfterOAuthLogin(name: string): Promise<LocalProviderReloadResult | null> {
   if (!loadConfig().providers[name]) return null;
   return await notifyRunningProxy(name);
@@ -125,16 +99,6 @@ export function warnIfLiveReloadSkipped(result: LocalProviderReloadResult | null
   );
 }
 
-/**
- * The provider wall is the first thing an unfamiliar user sees, so it names the Codex
- * route before the ~90 provider ids. 'codex' is not in either list on purpose: it is
- * routed to the account-pool login in dispatch.ts, and 'chatgpt' stays off the public
- * OAuth surface (isPublicOAuthProvider) because the pool owns that credential.
- *
- * It names 'openai-apikey' for the same reason it exists at all: 'openai' now routes to
- * the pool, so someone who typed it looking for a platform key no longer sees the list
- * that used to be their only pointer to it.
- */
 export function loginUsageMessage(): string {
   return `Usage: ocx login <provider> [--headless] [${ANTIGRAVITY_RISK_CLI_FLAG}]\n`
     + `  --headless:    no browser and no local port — approve in any browser, then paste the code\n`
@@ -164,7 +128,6 @@ export async function handleLogin(provider?: string, deps: LoginCliDeps = {}, op
     process.exit(1);
   }
   try {
-    // Check raw ownership before tolerant loading can print diagnostics or fall back to defaults.
     if (name === "anthropic2") assertAnthropicInstanceLoginConfig({ providers: {} }, name);
   } catch (error) {
     reportOAuthLoginError(error);
@@ -183,6 +146,10 @@ export async function handleLogin(provider?: string, deps: LoginCliDeps = {}, op
   }
   if (isVibeAcpProvider(name, undefined)) {
     console.log(VIBE_ACP_SIGN_IN);
+    return;
+  }
+  if (isCodexAppServerProvider(name, undefined)) {
+    console.log(CODEX_APP_SERVER_SIGN_IN);
     return;
   }
   if (isPublicOAuthProvider(name)) return handleOAuthLogin(name, deps, opts);
@@ -248,7 +215,6 @@ async function handleCodeLogin(name: string, deps: LoginCliDeps): Promise<void> 
 
 export async function handleOAuthLogin(name: string, deps: LoginCliDeps = {}, opts: LoginCliOptions = {}): Promise<void> {
   if (name === "anthropic2") assertAnthropicInstanceLoginConfig(loadConfig(), name);
-  // Runs in-process, so there is no management API check behind it: this prompt is the gate.
   if (requiresAntigravityRiskAcknowledgement(name)) {
     const decision = await resolveAntigravityRiskAcknowledgement({
       flag: opts.acceptAntigravityRisk === true,
@@ -369,14 +335,6 @@ export function keyLoginDestinationConflict(
   return `provider "${name}" is already configured with a different destination; refusing to replace it. Remove or rename the existing provider before logging in`;
 }
 
-/**
- * Merge a freshly built key-login provider row with a previously saved row,
- * carrying operator-owned fields the key-provider preset cannot know about:
- * the modelCosts overlay, explicit per-model wire choices, and an operator's
- * disabled state. Rotating the API key must not silently revert Logs/Usage
- * estimates to catalog prices, discard a model's chosen adapter, or re-enable a
- * provider the operator disabled.
- */
 export function mergeKeyLoginProviderRow(
   provider: OcxProviderConfig,
   existing: OcxProviderConfig | undefined,
@@ -460,6 +418,10 @@ export async function handleKeyLogin(name: string, deps: LoginCliDeps = {}): Pro
   }
   if (isVibeAcpProvider(name, preflightConfig.providers[name]) || isVibeAcpProvider(name, def)) {
     console.log(VIBE_ACP_SIGN_IN);
+    return;
+  }
+  if (isCodexAppServerProvider(name, preflightConfig.providers[name]) || isCodexAppServerProvider(name, def)) {
+    console.log(CODEX_APP_SERVER_SIGN_IN);
     return;
   }
   const namespaceCollision = codexAccountNamespaceProviderCollisionError(preflightConfig.codexAccountNamespaces, name);

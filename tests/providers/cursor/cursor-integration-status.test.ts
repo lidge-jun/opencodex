@@ -240,15 +240,6 @@ describe("GET /api/native-integrations/cursor", () => {
     }
   });
 
-  /**
-   * The gateway URL is pasted into Cursor on THIS machine, so it is the local destination
-   * (#4236): the unauthenticated loopback listener when one is enabled, because on a hub bound
-   * to a tailnet address nothing answers on 127.0.0.1:<public port> — and the BIND address when
-   * there is no listener, because then nothing local answers at all. The first round of this
-   * change returned loopback in that case, which is a value the operator would paste and watch
-   * fail to connect. Called directly rather than through a server so the topologies are compared
-   * without one bind each.
-   */
   test("the gateway base URL follows the unauthenticated loopback listener", async () => {
     const url = new URL("http://127.0.0.1:10100/api/native-integrations/cursor");
     const cases = [
@@ -354,6 +345,7 @@ describe("GET /api/native-integrations/cursor", () => {
       );
       expect(status.gateway.baseUrl).toBe("http://127.0.0.1:10100/v1");
       expect(status.regularCursor.installed).toBe(true);
+      expect(status.unifiedState).toBe("unavailable");
       expect(status.privateInference.installed).toBe(false);
       expect("localInstaller" in status).toBe(false);
     } finally {

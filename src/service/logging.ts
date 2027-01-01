@@ -4,9 +4,9 @@ import { basename, dirname, join } from "node:path";
 import { ConfigUninstallInProgressError, recordOwnedConfigPath } from "../lib/config-ownership";
 
 export const SERVICE_LOG_MAX_BYTES = 20 * 1024 * 1024;
-export const SERVICE_LOG_CHECK_INTERVAL_MS = 60_000;
+const SERVICE_LOG_CHECK_INTERVAL_MS = 60_000;
 /** Consecutive failed registrations after which rotation goes ahead unrecorded. */
-export const SERVICE_LOG_MAX_REGISTRATION_SKIPS = 3;
+const SERVICE_LOG_MAX_REGISTRATION_SKIPS = 3;
 
 function regularLeaf(path: string): BigIntStats | undefined {
   try {
@@ -115,7 +115,6 @@ export function rotateServiceLog(requestedPath: string, maxBytes = SERVICE_LOG_M
   }
 }
 
-/** One sink wrapper covers startup, provider diagnostics and multiline errors. */
 export function startServiceLogging(
   path: string,
   env: NodeJS.ProcessEnv = process.env,

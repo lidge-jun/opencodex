@@ -249,7 +249,6 @@ describe("Claude native reasoning provenance", () => {
     const nat = { enc: BLOB, model: MODEL, tag: "a".repeat(64) };
     const big = encodeReasoningEnvelope({ txt: "x".repeat(200_000), nat });
     const raw = { messages: [{ role: "assistant", content: [{ type: "thinking", thinking: "x", signature: big }] }] };
-    // Eight bytes per code unit of a ~270 KB signature cannot fit a 1 MiB turn budget.
     expect(() => nativeAnthropicProjection(raw, createTestTranslatorBudget({ maxTurnBytes: 1024 * 1024 }))).toThrow(TranslatorBudgetExceededError);
     const roomy = createTestTranslatorBudget({ maxTurnBytes: 32 * 1024 * 1024 });
     expect(JSON.stringify(nativeAnthropicProjection(raw, roomy))).not.toContain(BLOB);

@@ -45,7 +45,6 @@ import { INTERNAL_DEADLINE_MS, SPAWN_BUDGET_MS } from "../helpers/test-budget";
  */
 const repoRoot = resolveRepoRoot();
 
-/** Files that carry management routes. Kept explicit: two live outside `management/`. */
 function routeCarryingFiles(): string[] {
   const files = [
     "src/server/management-api.ts",
@@ -66,6 +65,24 @@ const moduleOf = (file: string): string => file.replace(/^src\//, "").replace(/\
 const key = (method: string, path: string): string => `${method} ${path}`;
 
 describe("management route registry reconciliation", () => {
+  test("proxy startup leaves management handlers cold until dispatch", () => {
+    // This suite imports handlers itself. Observe startup in a fresh module cache.
+    const child = Bun.spawnSync([process.execPath, "-e", `
+      await import("./src/server/index");
+      const { handleManagementAPI } = await import("./src/server/management-api");
+      const loaded = name => Boolean(require.cache[require.resolve("./src/server/management/" + name)]);
+      const url = new URL("http://localhost/api/metrics");
+      const config = { providers: [] };
+      const blocked = await handleManagementAPI(new Request(url, { headers: { Host: url.host, Origin: "https://example.invalid" } }), url, config);
+      if (blocked?.status !== 403 || loaded("metrics-routes") || loaded("link-routes")) throw Error("handlers loaded before admission");
+      const deps = { requestMetrics: { snapshot: () => "probe" } };
+      const res = await handleManagementAPI(new Request(url, { headers: { Host: url.host } }), url, config, deps);
+      if (!loaded("metrics-routes") || loaded("link-routes")) throw Error("unexpected management imports");
+      if (res?.status !== 200 || await res.text() !== "probe") throw Error("first metrics request failed");
+    `], { cwd: repoRoot, timeout: SPAWN_BUDGET_MS });
+    expect(child.exitCode, child.stderr.toString()).toBe(0);
+  }, SPAWN_BUDGET_MS);
+
   test("route-to exposes exactly its versioned read, intent write and explicit sync methods", () => {
     const scanned = distinctRoutes(scanRoutes(join(repoRoot, "src/server/management/route-to-routes.ts")));
     expect(scanned.unresolved).toEqual([]);
@@ -324,7 +341,6 @@ describe("management route registry reconciliation", () => {
         module: "server/management/hermes-profile-routes",
         mutates: false,
         mechanism: "path-constant",
-        exempt: { reason: "gui-only" },
       });
   });
 
@@ -344,8 +360,6 @@ describe("management route registry reconciliation", () => {
     const missing: string[] = [];
     const cache = new Map<string, string>();
     for (const route of MANAGEMENT_ROUTES) {
-      // Non-literal routes carry `{param}` placeholders or live behind a constant, so
-      // their path is not present as text. Check 3 covers them instead.
       if (route.mechanism) continue;
       const file = `src/${route.module}.ts`;
       let src = cache.get(file);
@@ -409,11 +423,6 @@ describe("management route registry reconciliation", () => {
         if (!guard) continue;
         const path = constants.get(guard[2]!);
         if (!path || !path.startsWith("/api/")) continue;
-        // The narrowed method may sit on the guard line or in the block it opens — the
-        // shape `if (pathname !== PATH) return null;` followed by `if (method === "GET")`
-        // then `if (method !== "POST")` is how both this route and its Desktop siblings
-        // are written. Read a short forward window and stop at the next path guard, so a
-        // later unrelated route cannot lend this one a method.
         const window: string[] = [];
         for (let j = i; j <= Math.min(i + 3, lines.length - 1); j++) {
           const line = lines[j] ?? "";
@@ -422,8 +431,6 @@ describe("management route registry reconciliation", () => {
         }
         const methods = new Set([...window.join(" ").matchAll(/method\s*===?\s*"([A-Z]+)"/g)].map(m => m[1]!));
         for (const match of window.join(" ").matchAll(/method\s*!==\s*"([A-Z]+)"/g)) methods.add(match[1]!);
-        // No readable method means no exact claim: the verbs live in a dispatch this check
-        // cannot read, and inventing one is how a gate starts failing on correct code.
         for (const method of methods) {
           if (!declared.has(key(method, path))) {
             undeclared.push(`${key(method, path)} at ${file}:${i + 1} (${guard[2]})`);
@@ -467,8 +474,6 @@ describe("management route registry reconciliation", () => {
   });
 
   test("the scanner resolves a method for every route guard it finds", () => {
-    // Fail loud, never guess. An unresolvable guard means the scanner needs a new
-    // narrowing rule, not a default.
     const unresolved: string[] = [];
     for (const file of routeCarryingFiles()) {
       for (const r of distinctRoutes(scanRoutes(join(repoRoot, file))).unresolved) {
@@ -547,9 +552,8 @@ describe("management route registry reconciliation", () => {
   });
 
   test("a multi-method disjunction expands into one route per method", () => {
-    // `PUT || PATCH` on one guard is two routes. A count keyed on line hits saw one.
-    const poolStrategy = MANAGEMENT_ROUTES.filter(r => r.path === "/api/codex-auth/pool-strategy");
-    expect(poolStrategy.map(r => r.method).sort()).toEqual(["PATCH", "PUT"]);
+    const poolSettings = MANAGEMENT_ROUTES.filter(r => r.path === "/api/pool/settings");
+    expect(poolSettings.map(r => r.method).sort()).toEqual(["GET", "PUT"]);
   });
 
   test("the negated-guard routes are declared, and the dead duplicate is GONE", () => {
@@ -630,11 +634,12 @@ describe("route exemptions stay honest", () => {
     }
   });
 
-  test("no lab route is exempted as local-transport while mutating", () => {
-    const wrong = MANAGEMENT_ROUTES
+  test("only commands that run the same action in process exempt a mutating route as local-transport", () => {
+    // Lab stays out: a local SQLite read cannot start or change an automation run.
+    const mutating = MANAGEMENT_ROUTES
       .filter(r => r.mutates && r.exempt?.reason === "local-transport")
       .map(r => key(r.method, r.path));
-    expect(wrong).toEqual([]);
+    expect(mutating.sort()).toEqual(["POST /api/antigravity-acp/accounts", "POST /api/windows-tray", "PUT /api/feature-safety"]);
   });
 });
 
@@ -643,8 +648,6 @@ describe("the sibling guard refuses only declared shared-state mutations", () =>
     path === entry.path || (entry.children && path.startsWith(`${entry.path}/`));
 
   test("every guard entry names at least one declared mutating route", () => {
-    // A guard entry that matches no mutation is either a typo or a route that moved; either way
-    // the route it was meant to cover is open.
     const orphans = SIBLING_REFUSED_MANAGEMENT_PATHS
       .filter(entry => !MANAGEMENT_ROUTES.some(route => route.mutates && matches(entry, route.path)))
       .map(entry => entry.path);
@@ -695,7 +698,6 @@ describe("the sibling guard refuses only declared shared-state mutations", () =>
         // The preview reads, and the policy itself is own-home config.
         ["POST", "/api/storage/cleanup/preview"],
         ["PUT", "/api/storage/cleanup-policy"],
-        // A prefix is not a path: the guard must not swallow a sibling route that shares one.
         ["POST", "/api/syncx"],
         ["POST", "/api/link/joined"],
       ] as const) {
@@ -748,8 +750,6 @@ describe("the sibling guard refuses only declared shared-state mutations", () =>
 
 describe("the registry is inert data", () => {
   test("route-registry.ts imports nothing at all", () => {
-    // It is imported by src/server/management-api.ts, which tests/core-lab-boundary
-    // protects. A path string creates no module edge; an import would.
     const src = readFileSync(join(repoRoot, "src/server/management/route-registry.ts"), "utf8");
     const imports = src.match(/^\s*(import|export)\s+[^;]*from\s+["'][^"']+["']/gm) ?? [];
     expect(imports).toEqual([]);

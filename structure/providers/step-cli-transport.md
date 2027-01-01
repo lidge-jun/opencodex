@@ -184,14 +184,14 @@ from the roster: they hold no chat tools and answer `model_invalid` on a text tu
 system prompt cannot be replaced through this protocol, so the client's instructions are prepended to
 the turn and the registry note says so.
 
-Tests: `tests/adapters/step-cli-frames.test.ts`, `tests/adapters/step-cli-session.test.ts`,
-`tests/adapters/step-cli-tool-bridge.test.ts` and `tests/providers/step-cli-provider.test.ts`. The
+Tests: tests/adapters/step-cli-frames.test.ts, tests/adapters/step-cli-session.test.ts,
+tests/adapters/step-cli-tool-bridge.test.ts and tests/providers/step-cli-provider.test.ts. The
 session tests drive a scripted peer, so permission hand-off, tool capture, the held reverse request
 and the single release of a tool result are all asserted without a real CLI or a real model call.
-Caller/query/catalog isolation is covered by `tests/adapters/step-cli-ownership.test.ts` and
-`tests/adapters/step-cli-query-race.test.ts`; shutdown races and a real dispatcher/descendant fixture
-are covered by `tests/adapters/step-cli-process-lifecycle.test.ts`. Cleanup failure, bounded recovery,
+Caller/query/catalog isolation is covered by tests/adapters/step-cli-ownership.test.ts and
+tests/adapters/step-cli-query-race.test.ts; shutdown races and a real dispatcher/descendant fixture
+are covered by tests/adapters/step-cli-process-lifecycle.test.ts. Cleanup failure, bounded recovery,
 handle quarantine, already-started shutdown drains, the async receipt deadline and the concurrency cap are covered by
-`tests/adapters/step-cli-cleanup-ownership.test.ts`. Turn orchestration, held-result ordering and
+tests/adapters/step-cli-cleanup-ownership.test.ts. Turn orchestration, held-result ordering and
 conversation-lock queue capacity (including rolling overlapping and failed-turn release) are covered
-by `tests/adapters/step-cli-run-turn.test.ts`.
+by tests/adapters/step-cli-run-turn.test.ts.

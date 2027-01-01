@@ -36,7 +36,7 @@ describe("enforce-pr-target workflow", () => {
       .map((line) => line.trim())
       .filter(Boolean)
       .sort();
-    assert.deepEqual(lines, ["contents: write", "pull-requests: write"]);
+    assert.deepEqual(lines, ["contents: write", "issues: write", "pull-requests: write"]);
   });
 
   it("fails the required check on a wrong base even if draft conversion fails", () => {
@@ -51,7 +51,7 @@ describe("enforce-pr-target workflow", () => {
   });
 
   it("listens for synchronize so rebase can clear ancestry failures", () => {
-    assert.match(workflow, /synchronize/);
+    assert.match(caller, /types: \[[^\]]*\bsynchronize\b[^\]]*\]/);
   });
 
   it("uses label events for GUI waivers, hygiene sponsorship, and a trusted CodeRabbit status signal", () => {
@@ -62,9 +62,9 @@ describe("enforce-pr-target workflow", () => {
     assert.match(caller, /^  status:/m);
     assert.match(workflow, /github\.event\.context == 'CodeRabbit'/);
     assert.match(workflow, /github\.event\.state == 'success'/);
-    assert.match(workflow, /github\.event\.label\.name == 'gui-screenshot-waived'/);
-    assert.match(workflow, /github\.event\.label\.name == 'intake: hygiene-blocked'/);
-    assert.match(workflow, /github\.event\.label\.name == 'maintainer-sponsored'/);
+    // Every label event runs the gate, so no list of labels can leave one out.
+    assert.match(workflow, /github\.event_name == 'pull_request_target' && github\.event\.action != 'closed'/);
+    assert.doesNotMatch(workflow, /github\.event\.label\.name/);
     assert.match(workflow, /listPullRequestsAssociatedWithCommit/);
     assert.match(workflow, /candidate\.head\?\.sha === statusSha/);
     assert.match(workflow, /candidates\.length !== 1/);

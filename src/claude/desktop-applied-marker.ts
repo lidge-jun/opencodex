@@ -1,7 +1,7 @@
 import { mutatePersistedConfig, type PersistedConfigMutationOutcome } from "../config";
 import { emptyDesktopProfile, sameProfileContent, type DesktopProfile } from "./desktop-profile";
 
-export interface DesktopAppliedMarkerBaseline {
+interface DesktopAppliedMarkerBaseline {
   profile: DesktopProfile | undefined;
   appliedFingerprint: string | undefined;
   appliedAt: string | undefined;

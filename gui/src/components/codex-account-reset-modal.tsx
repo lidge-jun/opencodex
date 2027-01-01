@@ -1,12 +1,14 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { useI18n, type TFn } from "../i18n/shared";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useI18n, type TFn } from "../i18n/translation-context";
 import { IconAlert, IconTicket } from "../icons";
-import type { CodexAccountEntry } from "./codex-account-pool-types";
-import { CodexCreditItem } from "./codex-account-pool-helpers";
+import type { CodexAccountEntry } from "../hooks/useCodexAccountPool";
+import { CodexCreditItem, CreditExpiry } from "./codex-account-pool-badges";
 import type { ResetCreditRequest, ResetCreditResult } from "./codex-account-pool-handlers";
 import { readResetCreditHold, writeResetCreditHold, type ResetCreditHold } from "./codex-reset-credit-hold";
+import { formatCreditDate } from "../intl-formatters";
+import { expiryTime, usableResetCredits, type CodexResetCredit } from "./codex-reset-credits";
 import { ResetSessionNotice } from "./reset-session-notice";
-import { daysUntil, expiryTime, formatCreditDate, formatCreditDateTime, usableResetCredits, type CodexResetCredit } from "./codex-account-pool-utils";
+import type { ResetSessionPairing } from "../reset-session-pairing";
 
 /** Rows without ids are keyed by grant and expiry; repeats of the same pair get an occurrence suffix. */
 function keyedCredits(credits: readonly CodexResetCredit[]): { credit: CodexResetCredit; key: string }[] {
@@ -33,29 +35,16 @@ function newOperationId(): string | undefined {
 }
 
 function CreditDates({ credit, locale, t }: { credit: CodexResetCredit; locale: string; t: TFn }) {
-  const expires = expiryTime(credit);
-  const days = credit.expires_at !== null && expires !== null ? daysUntil(credit.expires_at) : null;
   return (
     <div className="credit-item-dates">
       <span>{t("codexAuth.creditGranted", { date: formatCreditDate(credit.granted_at, locale) })}</span>
       {credit.expires_at === null
         ? <span>{t("codexAuth.creditNoExpiry")}</span>
-        : days !== null && (
-          <span className={days <= 7 ? "credit-urgent" : ""}>
-            {t("codexAuth.creditExpires", { date: formatCreditDateTime(credit.expires_at, locale), days: String(days) })}
-          </span>
-        )}
+        : <CreditExpiry expiresAt={credit.expires_at} template="codexAuth.creditExpires" locale={locale} t={t} />}
     </div>
   );
 }
 
-/**
- * Reset-credit dialog, shared by the current and the classic dashboard. When the proxy reports
- * credit ids it offers a picker and hands the chosen credit to `onRedeemCredit`; without ids it
- * is the count-only spend, says that OpenAI picks the credit, and never names one. A chosen-credit
- * spend with an unknown outcome is held per `holdScope` and account: reopening the dialog shows
- * only a retry of that same credit and operation id, never sent on open.
- */
 export function CodexAccountResetModal({
   resetPopup,
   resetConfirm,
@@ -65,6 +54,8 @@ export function CodexAccountResetModal({
   accountReceipt,
   availableCount,
   sessionCanSpend = true,
+  sessionPairing,
+  onSessionPaired,
   redeeming,
   onClose,
   onShowConfirm,
@@ -80,6 +71,9 @@ export function CodexAccountResetModal({
   accountReceipt?: string;
   availableCount?: number;
   sessionCanSpend?: boolean;
+  sessionPairing?: ResetSessionPairing;
+  /** The browser now holds a session that may spend; re-read the inventory under it. */
+  onSessionPaired?: () => void;
   redeeming: boolean;
   onClose: () => void;
   onShowConfirm: () => void;
@@ -201,6 +195,11 @@ export function CodexAccountResetModal({
   };
 
   const tabStopId = chosen?.id ?? usable[0]?.id;
+  const noticeId = useId();
+  const blockedBy = sessionCanSpend ? undefined : noticeId;
+  const blockedNotice = !sessionCanSpend && (
+    <ResetSessionNotice id={noticeId} t={t} pairing={sessionPairing} onPaired={() => onSessionPaired?.()} />
+  );
 
   return (
     <dialog
@@ -227,12 +226,12 @@ export function CodexAccountResetModal({
                 <p className="pws-status-warn" role="alert">{creditDetailsError ?? t("codexAuth.resetCreditDetailsFailed")}</p>
               )}
               {holdStorageFailed && <p className="pws-status-warn" role="alert">{t("codexAuth.resetCreditStorageFailed")}</p>}
-              {!sessionCanSpend && <ResetSessionNotice t={t} />}
+              {blockedNotice}
             </div>
             <div className="modal-actions">
               <button type="button" className="btn btn-ghost" onClick={onClose}>{t("common.close")}</button>
               <button type="button" className="btn btn-primary" data-codex-reset-retry
-                onClick={() => { if (!redeeming) void send(hold); }} disabled={redeeming || !sessionCanSpend || !accountReceipt || hold.accountReceipt !== accountReceipt}>
+                onClick={() => { if (!redeeming) void send(hold); }} disabled={redeeming || !sessionCanSpend || !accountReceipt || hold.accountReceipt !== accountReceipt} aria-describedby={blockedBy}>
                 {redeeming ? t("codexAuth.redeeming") : t("codexAuth.resetCreditRetrySame")}
               </button>
             </div>
@@ -301,9 +300,9 @@ export function CodexAccountResetModal({
                   {noOperationId && (
                     <p className="pws-status-warn" role="alert" style={{ marginTop: 8 }}>{t("codexAuth.resetCreditNoOperationId")}</p>
                   )}
-                  {!sessionCanSpend && <ResetSessionNotice t={t} />}
+                  {blockedNotice}
                   <button type="button" className="btn btn-primary" style={{ marginTop: 12, width: "100%" }}
-                    onClick={showConfirm} disabled={!canSpend}>
+                    onClick={showConfirm} disabled={!canSpend} aria-describedby={blockedBy}>
                     {t("codexAuth.useOneCredit")}
                   </button>
                   {!picker && (
@@ -345,10 +344,11 @@ export function CodexAccountResetModal({
               )}
               {holdStorageFailed && <p className="pws-status-warn" role="alert">{t("codexAuth.resetCreditStorageFailed")}</p>}
               <p className="faint text-label">{t("codexAuth.irreversible")}</p>
+              {blockedNotice}
             </div>
             <div className="modal-actions">
               <button type="button" className="btn btn-ghost" onClick={onCancelConfirm}>{t("codexAuth.cancel")}</button>
-              <button type="button" className="btn btn-primary" onClick={redeem} disabled={!canSpend}>
+              <button type="button" className="btn btn-primary" onClick={redeem} disabled={!canSpend} aria-describedby={blockedBy}>
                 {redeeming ? t("codexAuth.redeeming") : t("codexAuth.useCredit")}
               </button>
             </div>

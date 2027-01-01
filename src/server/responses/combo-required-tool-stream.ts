@@ -133,7 +133,6 @@ export function createComboRequiredToolStreamGuard(
           if (event?.item !== undefined) event.item = normalizeItem(event.item);
           const response = record(event?.response);
           if (Array.isArray(response?.output)) response.output = response.output.map(normalizeItem);
-          // Inspection has parsed metadata but has not reported a terminal or persisted output yet.
           if (guard.project(payload, frameEventName) && handlers.logCtx) {
             inspectResponseLogSsePayloadParsed(handlers.logCtx, JSON.stringify(payload), payload);
           }

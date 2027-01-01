@@ -122,7 +122,6 @@ describe("GET /api/link/status?traffic=1 (#3023)", () => {
     expect(hub!.traffic).toEqual({ since: expect.any(String), epoch: expect.stringMatching(/^[0-9a-f]{16}$/), generation: 0, requests: 0, incomplete: 0, toHomeBytes: 0, fromHomeBytes: 0,
       toHomeSource: "content-length", toHomeUncounted: 0, untrackedRequests: 0 });
     expect(client!.traffic).toMatchObject({ requests: 0 });
-    // `ocx link status` validates both shapes key by key.
     expect(validateStatus(plain).links[0]).not.toHaveProperty("traffic");
     expect(validateStatus(counted).links[0]).toMatchObject({ traffic: { requests: 0 } });
   });
@@ -130,7 +129,6 @@ describe("GET /api/link/status?traffic=1 (#3023)", () => {
   test("the plain document's bytes are exactly the pre-change document", async () => {
     const h = harness();
     const flow = h.book.begin(HUB); flow.toHome(5); flow.end(true);
-    // Literal bytes, not parsed equality: older CLIs validate this document key by key.
     expect(await h.callText("/api/link/status")).toBe("{\"role\":\"home\",\"listener\":{\"state\":\"listening\",\"port\":18181},\"links\":[{\"id\":\"lnk_0123456789abcdef\",\"alias\":\"host-cdef\",\"direction\":\"hub-initiated\",\"state\":\"connected\",\"since\":\"2025-11-01T12:26:40.000Z\",\"reason\":null,\"tunnelPort\":41000,\"lastApplyAt\":null,\"runtimeStartedAt\":null,\"appliedCodexSettingsDigest\":null,\"reportedAt\":null},{\"id\":\"lnk_fedcba9876543210\",\"alias\":\"host-3210\",\"direction\":\"client-initiated\",\"state\":\"idle\",\"since\":\"2026-11-01T00:00:00.000Z\",\"reason\":null,\"tunnelPort\":41000,\"lastApplyAt\":null,\"runtimeStartedAt\":null,\"appliedCodexSettingsDigest\":null,\"reportedAt\":null}],\"child\":null}");
   });
 
@@ -169,7 +167,6 @@ describe("GET /api/link/status?traffic=1 (#3023)", () => {
     expect(() => validateStatus(withRow({ traffic: { ...traffic, epoch: "" } }))).toThrow("link 0 traffic");
     expect(() => validateStatus(withRow({ traffic: { ...traffic, epoch: 7 } }))).toThrow("link 0 traffic");
     expect(() => validateStatus(withRow({ traffic: { ...traffic, untrackedRequests: -1 } }))).toThrow("link 0 traffic");
-    // The path kind is not part of the document; an unknown block is refused like any other key.
     expect(() => validateStatus(withRow({ traffic, path: { via: "direct" } }))).toThrow();
   });
 });

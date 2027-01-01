@@ -1,12 +1,3 @@
-/**
- * Ollama-compatible inbound API: /api/version, /api/tags, /api/show, /api/chat and /api/generate.
- *
- * The model list describes configured provider routes this proxy can serve, not models stored on
- * this machine. Generation is translated into an internal Chat Completions request and handled by
- * the ordinary Chat path, so routing, admission scope, retries and usage accounting stay shared.
- * The final request-log row is owned here (see ./native-final-log): only this handler knows
- * whether its own conversion succeeded or the client went away.
- */
 import { rethrowRequestContainerCapacity } from "./request-container-budget";
 import { OllamaCodecError, consumeOllamaChatChunk, createOllamaStreamState, ollamaBufferedResponse, ollamaStreamTerminal, ollamaToChat, type OllamaKind } from "../protocols/codecs/ollama";
 import { createTranslatorBudget, isTranslatorBudgetExceededError } from "../lib/translator-budget";
@@ -62,7 +53,7 @@ export function handleOllamaVersion(): Response {
 }
 
 function eligibleRoutes(config: OcxConfig, req: Request, admission: DataPlaneAdmission) {
-  const scope = resolveAdmissionModelScope(config, admission);
+  const scope = resolveAdmissionModelScope(config, admission, { budgets: false });
   return listOllamaRoutes(config, req)
     .filter(row => routeAllowedByScope(scope, { providerName: row.route.providerName, modelId: row.route.modelId }));
 }
@@ -83,13 +74,13 @@ export async function handleOllamaShow(config: OcxConfig, req: Request, admissio
   // Same eligibility as /api/tags: a configured concrete route the caller's key may use.
   // Same eligibility as /api/tags, resolved for this selector only.
   const row = findOllamaRoute(config, model, req);
-  const scope = resolveAdmissionModelScope(config, admission);
+  const scope = resolveAdmissionModelScope(config, admission, { budgets: false });
   if (!row || !routeAllowedByScope(scope, { providerName: row.route.providerName, modelId: row.route.modelId })) return ollamaError(404, "model not found");
   // Only facts this proxy knows. No file size, digest, template, license or local model details.
   return Response.json({ details: {}, model_info: {}, capabilities: ["completion"] });
 }
 
-export type OllamaLogIds = NativeLogIds;
+type OllamaLogIds = NativeLogIds;
 
 function failBeforeInner(ids: OllamaLogIds, logCtx: RequestLogContext, status: number, message: string): Response {
   addFinalRequestLog(ids.requestId, ids.start, logCtx, status, { closeReason: "non_stream" });

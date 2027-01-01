@@ -7,6 +7,7 @@ import type { CodexAccount, OcxConfig } from "../types";
 import { isSelectableCodexPoolAccount, isValidCodexAccountId } from "./account-id";
 import {
   getCodexAccountCredential,
+  codexAccessTokenGeneration,
   isCodexAccountGenerationLive,
   readCodexAccountRecord,
 } from "./account-store";
@@ -16,6 +17,8 @@ interface FreshPoolPlanUpdate {
   accountId: string;
   plan: string;
   credentialGeneration: number;
+  /** Generation that introduced the token carrying the plan; older than the credential's when only the grant rotated. */
+  tokenGeneration: number;
 }
 
 function configuredPoolAccount(config: OcxConfig, accountId: string): CodexAccount | null {
@@ -29,17 +32,11 @@ function jwtPlanFromPoolCredential(accountId: string): string | undefined {
   return cred ? extractChatgptPlanType(undefined, cred.accessToken) : undefined;
 }
 
-/**
- * WHAM-wins gate (release-audit fix). A JWT-derived plan may be persisted only when no
- * WHAM-sourced plan exists for the CURRENT credential generation. A token refresh bumps the
- * generation, and the refreshed JWT is then genuinely newer information than the previous
- * generation's WHAM read, so it may write again until WHAM re-observes. Records without
- * provenance (legacy) stay writable so the original #1989 recovery still works.
- */
-function jwtMayWritePlan(account: CodexAccount, generation: number): boolean {
+/** WHAM-wins gate (release-audit fix). */
+function jwtMayWritePlan(account: CodexAccount, tokenGeneration: number): boolean {
   if (account.planSource !== "wham") return true;
   const whamGeneration = account.planCredentialGeneration;
-  return whamGeneration !== undefined && generation > whamGeneration;
+  return whamGeneration !== undefined && tokenGeneration > whamGeneration;
 }
 
 function collectJwtPoolPlanUpdates(runtimeConfig: OcxConfig): FreshPoolPlanUpdate[] {
@@ -47,10 +44,11 @@ function collectJwtPoolPlanUpdates(runtimeConfig: OcxConfig): FreshPoolPlanUpdat
   for (const account of (runtimeConfig.codexAccounts ?? []).filter(isSelectableCodexPoolAccount)) {
     const jwtPlan = jwtPlanFromPoolCredential(account.id);
     if (!jwtPlan || codexPlanValue(account.plan) === jwtPlan) continue;
-    const generation = readCodexAccountRecord(account.id)?.generation;
-    if (generation === undefined) continue;
-    if (!jwtMayWritePlan(account, generation)) continue;
-    updates.push({ accountId: account.id, plan: jwtPlan, credentialGeneration: generation });
+    const record = readCodexAccountRecord(account.id);
+    if (!record) continue;
+    const tokenGeneration = codexAccessTokenGeneration(record);
+    if (!jwtMayWritePlan(account, tokenGeneration)) continue;
+    updates.push({ accountId: account.id, plan: jwtPlan, credentialGeneration: record.generation, tokenGeneration });
   }
   return updates;
 }
@@ -71,7 +69,7 @@ function persistJwtPlanUpdates(runtimeConfig: OcxConfig, updates: FreshPoolPlanU
         if (!liveAccount || !persistedAccount) continue;
         // Re-check against the PERSISTED row: another process may have landed a WHAM
         // observation between collect and this mutation.
-        if (!jwtMayWritePlan(persistedAccount, update.credentialGeneration)) continue;
+        if (!jwtMayWritePlan(persistedAccount, update.tokenGeneration)) continue;
         accepted.push(update);
         if (persistedAccount.plan !== update.plan) {
           persistedAccount.plan = update.plan;
@@ -131,8 +129,10 @@ export function noteCodexAccountAccessToken(
       appliedJwtPlans.set(accountId, jwtPlan);
       return;
     }
-    if (!jwtMayWritePlan(live, credentialGeneration)) return;
-    persistJwtPlanUpdates(runtimeConfig, [{ accountId, plan: jwtPlan, credentialGeneration }]);
+    const record = readCodexAccountRecord(accountId);
+    const tokenGeneration = record?.generation === credentialGeneration ? codexAccessTokenGeneration(record) : credentialGeneration;
+    if (!jwtMayWritePlan(live, tokenGeneration)) return;
+    persistJwtPlanUpdates(runtimeConfig, [{ accountId, plan: jwtPlan, credentialGeneration, tokenGeneration }]);
     if (codexPlanValue(live.plan) === jwtPlan) appliedJwtPlans.set(accountId, jwtPlan);
   } catch {
     appliedJwtPlans.delete(accountId);

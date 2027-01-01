@@ -1,17 +1,8 @@
 import { isPlainObject } from "./internal";
 
 /**
- * GPT-5.6 retired the legacy 24-hour retention field, and the ChatGPT backend 400s the whole
- * request when that field is present (issue #2092).
- *
- * The retired field is NOT translated to the replacement: 5.6 carries a different TTL contract,
- * and implicit caching still applies when the caller sent no replacement options. Inventing a
- * value here would silently change a caching decision the caller never made.
- *
- * Deliberately narrow on both axes, because a wider strip is a behavior change rather than a fix:
- * only the gpt-5.6 family (an older model may still honor the field), and only on the canonical
- * ChatGPT backend, which is the deployment that rejects it. Matching is exact-or-dashed-prefix so
- * a future `gpt-5.60` is not swept up by a bare `startsWith`.
+ * GPT-5.6 retired the legacy 24-hour retention field, and the ChatGPT backend 400s the whole request
+ * when that field is present.
  */
 export function stripDeprecatedPromptCacheRetention(body: unknown, modelId: unknown): unknown {
   if (!isPlainObject(body)) return body;
@@ -23,10 +14,8 @@ export function stripDeprecatedPromptCacheRetention(body: unknown, modelId: unkn
 }
 
 /**
- * Public Responses clients can send `prompt_cache_options`, but the canonical ChatGPT Codex
- * backend rejects the top-level field before inference (issue #2765). Custom forward gateways and
- * API-key Responses providers own different wire contracts, so the caller applies this only after
- * the canonical destination predicate succeeds.
+ * Public Responses clients can send `prompt_cache_options`, but the canonical ChatGPT Codex backend
+ * rejects the top-level field before inference.
  */
 export function stripCanonicalForwardPromptCacheOptions(body: unknown): unknown {
   if (!isPlainObject(body) || !Object.hasOwn(body, "prompt_cache_options")) return body;

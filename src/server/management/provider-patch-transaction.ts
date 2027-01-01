@@ -1,4 +1,5 @@
 import type { OcxConfig } from "../../types";
+import { saveConfigPreservingClaudeCode } from "../../config/live-reconcile";
 import { withConfigMutationLockSync } from "../../config/mutation-lock";
 import { captureConfigTopLevelRollback } from "../../config/rebase-provenance";
 import { ConfigWritePublishedError } from "../../config/persist-unlocked";
@@ -48,14 +49,32 @@ export function commitProviderPatch(
   mutate: () => void,
   save: (config: OcxConfig) => void,
 ): void {
-  withConfigMutationLockSync(() => {
-    const rollback = captureConfigGraphRollback(config);
-    try {
-      mutate();
-      save(config);
-    } catch (error) {
-      if (!(error instanceof ConfigWritePublishedError)) rollback();
-      throw error;
-    }
+  withProviderPatchRollback(config, () => {
+    mutate();
+    save(config);
   });
+}
+
+/** Apply a validated partial pool edit to the reconciled live graph under the same save lock. */
+export function commitPoolPatch(config: OcxConfig, edit: () => void): void {
+  withProviderPatchRollback(config, () => saveConfigPreservingClaudeCode(config, undefined, edit));
+}
+
+function withProviderPatchRollback(config: OcxConfig, commit: () => void): void {
+  let published = false;
+  try {
+    withConfigMutationLockSync(() => {
+      const rollback = captureConfigGraphRollback(config);
+      try {
+        commit();
+        published = true;
+      } catch (error) {
+        if (!(error instanceof ConfigWritePublishedError)) rollback();
+        throw error;
+      }
+    });
+  } catch (error) {
+    if (published && !(error instanceof ConfigWritePublishedError)) throw new ConfigWritePublishedError(error);
+    throw error;
+  }
 }

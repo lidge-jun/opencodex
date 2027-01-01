@@ -20,12 +20,12 @@ export interface LinkRecoveryTarget {
   explicitRoute?: ExplicitRoute;
 }
 
-export type OperationRecoveryLookup =
+type OperationRecoveryLookup =
   | { kind: "target"; target: LinkRecoveryTarget }
   | { kind: "not_found" }
   | { kind: "not_residual" };
 
-export interface OperationRecoveryResolver {
+interface OperationRecoveryResolver {
   lookup(operationId: string): OperationRecoveryLookup;
   settle(operationId: string): void;
 }

@@ -57,13 +57,8 @@ const LEASE_WAIT_MS = 500;
 
 export type SentinelRuntimeRecord = { pid: number; port: number; hostname?: string; sibling: boolean };
 
-/**
- * One recovery. `intent` is written before the kill; the entry is then settled as `terminated`
- * (exit observed), `unconfirmed` (no exit observed in time), `failed` (the kill was refused) or
- * `skipped` (the target had already gone). Every state but `skipped` counts toward the cap.
- */
 export type RecoveryEntry = { at: number; pid: number; state: RecoveryState };
-export type RecoveryState = "intent" | "terminated" | "unconfirmed" | "failed" | "skipped";
+type RecoveryState = "intent" | "terminated" | "unconfirmed" | "failed" | "skipped";
 const RECOVERY_STATES: readonly RecoveryState[] = ["intent", "terminated", "unconfirmed", "failed", "skipped"];
 
 export type TerminateResult = "terminated" | "not_target" | "failed";
@@ -74,16 +69,13 @@ export type HealthSentinelDeps = {
   sleep(ms: number): Promise<void>;
   probe(target: HealthProbeTarget, timeoutMs: number): Promise<HealthProbeOutcome>;
   readRuntime(): SentinelRuntimeRecord | null;
-  /** Resolves when the target's pipe closes: the target has exited. */
   targetExited: Promise<void>;
   isTargetGone(): boolean;
-  /** Bind to the target once at startup; a failure stands the sentinel down. */
   bindTarget(): { ok: true } | { ok: false; reason: string };
   /** Release the process owner on every exit, refusal, cancellation or exception. */
   closeTarget(): void;
   /** Terminate the bound target, re-proving it is still the target at the last moment. */
   terminateTarget(): TerminateResult;
-  /** Run under the ownership mutation lease, released on return; "busy" when it could not be taken promptly. */
   withOwnershipLease<T>(run: () => T): T | "busy";
   /** Earlier recoveries that count toward the cap, or null when the history is unreadable. */
   readHistory(): number[] | null;
@@ -93,7 +85,7 @@ export type HealthSentinelDeps = {
   timing?: Partial<HealthSentinelTiming>;
 };
 
-export type HealthSentinelResult =
+type HealthSentinelResult =
   | { outcome: "target_exited" }
   | { outcome: "stood_down"; reason: string }
   | { outcome: "recovered"; state: RecoveryState };
@@ -285,11 +277,6 @@ export function countedRecoveryTimes(entries: readonly RecoveryEntry[]): number[
   return entries.filter(entry => entry.state !== "skipped").map(entry => entry.at);
 }
 
-/**
- * Durably write `entry`, replacing the entry with the same time and pid. The temp file is synced
- * before the rename, so a crash leaves either the old history or the new one. Writers are
- * serialized by the ownership lease the runner holds around the intent write.
- */
 export function writeRecoveryEntry(path: string, entry: RecoveryEntry): boolean {
   const existing = readRecoveryEntries(path);
   if (existing === null) return false;
@@ -336,7 +323,7 @@ export function syncDirectory(path: string, io: { open?: typeof openSync; fsync?
   }
 }
 
-export function appendBoundedLog(path: string, line: string, now = new Date()): void {
+function appendBoundedLog(path: string, line: string, now = new Date()): void {
   try {
     mkdirSync(dirname(path), { recursive: true });
     let size = 0;

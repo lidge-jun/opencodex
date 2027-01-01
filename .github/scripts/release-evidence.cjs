@@ -6,44 +6,67 @@
 // test/build dependency. Those inputs, package scripts and repository writers are
 // trusted through normal dev review. This is not a defence against a writer who
 // can change trusted policy. Security review must assess that boundary separately.
-// After reviewing an intentional policy-path change, update its Git blob ID in
-// release-evidence-policy.json with `git hash-object --no-filters <path>`, then
+// After reviewing an intentional policy-path change, append an entry with
+// `node .github/scripts/append-release-evidence-policy.cjs ci` (or `service`), then
 // run `node .github/scripts/release-evidence.cjs policy-check` and the evidence
-// tests. Retain old approved entries if historical revisions must remain usable.
+// tests. Each entry is one line. Retain old approved entries: published revisions
+// are verified against them.
 const APPROVED_POLICIES = require('./release-evidence-policy.json');
 const { execFileSync } = require('node:child_process');
-const { readFileSync } = require('node:fs');
+const { existsSync, readFileSync } = require('node:fs');
 const { createHash } = require('node:crypto');
 const { resolve } = require('node:path');
 const REPOSITORY_ID = 1273824907;
 const FULL_SHA = /^[0-9a-f]{40}$/;
-// The Windows leg count a ci policy's pinned workflow produces. Entries written before the
-// field existed pinned the eleven-shard ci.yml, so an absent value means eleven; a run is
-// held to the count of the entry its revision matched, never to the newest one, so a
-// historical revision stays verifiable and a new revision cannot pass with fewer legs.
-const LEGACY_WINDOWS_SHARDS = 11;
-function windowsShardsOf(policy) {
-  if (policy.windowsShards === undefined) return LEGACY_WINDOWS_SHARDS;
-  if (!Number.isSafeInteger(policy.windowsShards) || policy.windowsShards < 1 || policy.windowsShards > 64) {
-    throw new Error('invalid ci policy windowsShards');
-  }
-  return policy.windowsShards;
+// The jobs a full dispatch must report besides its shards. A ci entry names a set by number,
+// so policy data alone cannot drop a job. Published sets never change. A new job needs a new set.
+const LEGACY_JOBS = Object.freeze([
+  'changes', 'select windows runner', 'storage policy', 'api usage', 'gates',
+  'keyring ubuntu', 'keyring windows', 'keyring macos', 'docker smoke',
+  'docs site build', 'structure gate', 'macos widget + bundle', 'desktop shell',
+  ...['ubuntu-latest', 'windows-latest', 'macos-latest'].flatMap(os => [
+    `setup action ${os}`, `remote helper ${os}`, `npm-global ${os}`,
+  ]), 'ci',
+]);
+// Set 3 has the checks of four former jobs as steps of others: `changes` picks the Windows runner, `static`
+// runs the structure gate, and `gates` runs the storage policy and api usage tests.
+const FOLDED_JOBS = ['select windows runner', 'storage policy', 'api usage', 'structure gate'];
+const THIRD_JOBS = Object.freeze([...LEGACY_JOBS.filter(name => !FOLDED_JOBS.includes(name)), 'static']);
+const JOB_SETS = new Map([
+  [1, LEGACY_JOBS],
+  [2, Object.freeze([...LEGACY_JOBS, 'static'])],
+  [3, THIRD_JOBS],
+  // Set 4 adds the hosted run of the suites that skip on the self-hosted pool.
+  [4, Object.freeze([...THIRD_JOBS, 'netns parity'])],
+]);
+// What a ci entry says about the jobs its pinned workflow produces. An entry written before a
+// field existed has the legacy value, never the newest one. A run is held to the entry its
+// revision matched, so old revisions stay verifiable and a new one cannot pass with fewer jobs.
+const isShardCount = value => Number.isSafeInteger(value) && value >= 1 && value <= 64;
+const CI_SHAPE = Object.freeze({
+  linuxShards: Object.freeze({legacy: 5, valid: isShardCount}),
+  macosShards: Object.freeze({legacy: 4, valid: isShardCount}),
+  windowsShards: Object.freeze({legacy: 11, valid: isShardCount}),
+  jobSet: Object.freeze({legacy: 1, valid: value => JOB_SETS.has(value)}),
+});
+const SHARD_JOB = /^(?:test|macos|windows) \d+\/\d+$/;
+function ciShapeOf(policy) {
+  if (policy === null || typeof policy !== 'object' || Array.isArray(policy)) throw new Error('invalid ci policy');
+  return Object.fromEntries(Object.entries(CI_SHAPE).map(([field, {legacy, valid}]) => {
+    const value = policy[field] === undefined ? legacy : policy[field];
+    if (!valid(value)) throw new Error(`invalid ci policy ${field}`);
+    return [field, value];
+  }));
 }
-function ciJobs(windowsShards) {
+function ciJobs(policy) {
+  const {linuxShards, macosShards, windowsShards, jobSet} = ciShapeOf(policy);
+  const shards = (name, count) => Array.from({length: count}, (_, i) => `${name} ${i + 1}/${count}`);
   return Object.freeze([
-    'changes', 'select windows runner', 'storage policy', 'api usage', 'gates',
-    ...Array.from({length: 5}, (_, i) => `test ${i + 1}/5`),
-    ...Array.from({length: 4}, (_, i) => `macos ${i + 1}/4`),
-    ...Array.from({length: windowsShards}, (_, i) => `windows ${i + 1}/${windowsShards}`),
-    'keyring ubuntu', 'keyring windows', 'keyring macos', 'docker smoke',
-    'docs site build', 'structure gate', 'macos widget + bundle', 'desktop shell',
-    ...['ubuntu-latest', 'windows-latest', 'macos-latest'].flatMap(os => [
-      `setup action ${os}`, `remote helper ${os}`, `npm-global ${os}`,
-    ]), 'ci',
+    ...JOB_SETS.get(jobSet), ...shards('test', linuxShards), ...shards('macos', macosShards), ...shards('windows', windowsShards),
   ]);
 }
 // The job set the current workflow produces: the newest approved ci entry's.
-const CI_JOBS = ciJobs(windowsShardsOf(APPROVED_POLICIES.filter(policy => policy.kind === 'ci').at(-1)));
+const CI_JOBS = ciJobs(APPROVED_POLICIES.filter(policy => policy.kind === 'ci').at(-1));
 
 function sha(value) {
   if (typeof value !== 'string' || !FULL_SHA.test(value)) throw new Error('expected full lowercase commit SHA');
@@ -64,6 +87,14 @@ function validateJobs(jobs, required) {
     const job = jobs.find(j => j.name === name);
     if (!job || job.status !== 'completed' || job.conclusion !== 'success') throw new Error(`missing or unsuccessful job: ${name}`);
   }
+  return true;
+}
+// A shard job the entry does not name means that the run and the entry disagree about the matrix.
+function validateCiJobs(jobs, policy) {
+  const required = ciJobs(policy);
+  validateJobs(jobs, required);
+  const extra = jobs.find(job => SHARD_JOB.test(job.name) && !required.includes(job.name));
+  if (extra) throw new Error(`unexpected shard job: ${extra.name}`);
   return true;
 }
 function apiClient(repository, token) {
@@ -110,9 +141,10 @@ async function treeEntry(api, commitSha, pathname) {
   }
   throw new Error('invalid policy path');
 }
+const WORKFLOW_PATHS = Object.freeze({ci: '.github/workflows/ci.yml', service: '.github/workflows/service-lifecycle.yml'});
 async function assertPolicy(api, run, kind, policies) {
   const candidates = policies.filter(p => p.kind === kind && p.version === 1 && p.files && typeof p.files === 'object');
-  const workflowPath = `.github/workflows/${kind === 'ci' ? 'ci.yml' : 'service-lifecycle.yml'}`;
+  const workflowPath = WORKFLOW_PATHS[kind];
   for (const policy of candidates) {
     if (!Object.hasOwn(policy.files, workflowPath)) continue;
     let matches = true;
@@ -159,15 +191,62 @@ function serviceRange(candidate, baseline) {
   if (decoded && !decoded.endsWith('\0')) throw new Error('incomplete service range');
   return {required: serviceChangeRequired(decoded ? decoded.slice(0, -1).split('\0') : [])};
 }
+// One entry per line keeps the file far below the repository's 2,000-line limit.
+function serializePolicies(policies) {
+  return `[\n${policies.map(policy => JSON.stringify(policy)).join(',\n')}\n]\n`;
+}
+function checkPolicyEntries(policies) {
+  if (!Array.isArray(policies)) throw new Error('expected a list of evidence policies');
+  let statesShape = false;
+  policies.forEach((policy, index) => {
+    const fail = reason => { throw new Error(`evidence policy entry ${index + 1}: ${reason}`); };
+    if (policy === null || typeof policy !== 'object' || Array.isArray(policy)) fail('expected an object');
+    if (!Object.hasOwn(WORKFLOW_PATHS, policy.kind) || policy.version !== 1) fail('unknown kind or version');
+    const shape = policy.kind === 'ci' ? Object.keys(CI_SHAPE) : [];
+    for (const key of Object.keys(policy)) if (!['kind', 'version', ...shape, 'files'].includes(key)) fail(`unknown field ${key}`);
+    const {files} = policy;
+    if (files === null || typeof files !== 'object' || Array.isArray(files) || !Object.hasOwn(files, WORKFLOW_PATHS[policy.kind])) fail('its workflow is not pinned');
+    for (const [name, digest] of Object.entries(files)) {
+      if (name.includes('\\') || name.split('/').some(part => !part || part === '.' || part === '..')) fail(`invalid path ${name}`);
+      if (typeof digest !== 'string' || !FULL_SHA.test(digest)) fail(`invalid blob ID for ${name}`);
+    }
+    if (policy.kind !== 'ci') return;
+    const resolved = JSON.stringify(ciShapeOf(policy));
+    // Only entries older than these fields may leave the shape out. A later one that did would
+    // be held to the legacy jobs, not to those its workflow has.
+    statesShape ||= shape.some(field => field !== 'windowsShards' && Object.hasOwn(policy, field));
+    if (statesShape && !shape.every(field => Object.hasOwn(policy, field))) fail('it does not state its whole job shape');
+    // assertPolicy uses the first entry whose pins all match, so an earlier entry with no
+    // other pins than these would answer for this one.
+    for (const earlier of policies.slice(0, index)) {
+      if (earlier.kind === 'ci' && Object.entries(earlier.files).every(([name, digest]) => files[name] === digest) &&
+          JSON.stringify(ciShapeOf(earlier)) !== resolved) fail('an earlier entry with another job shape hides it');
+    }
+  });
+  return true;
+}
+// Requiring the exact text also finds a repeated key, which JSON.parse drops without a word.
+function checkPolicyText(text) {
+  const policies = JSON.parse(text);
+  checkPolicyEntries(policies);
+  if (serializePolicies(policies) !== text) throw new Error('evidence policy is not in its one-line-per-entry format');
+  return true;
+}
+function blobId(root, name) {
+  const bytes = readFileSync(resolve(root, name));
+  return createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
+}
 function checkPolicyFiles(policies, root) {
   const current = new Map(policies.map(policy => [policy.kind, policy]));
   for (const kind of ['ci', 'service']) if (!current.has(kind)) throw new Error(`missing ${kind} evidence policy`);
-  windowsShardsOf(current.get('ci'));
+  ciShapeOf(current.get('ci'));
   for (const policy of current.values()) {
     for (const [name, expected] of Object.entries(policy.files)) {
-      const bytes = readFileSync(resolve(root, name));
-      const actual = createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
-      if (actual !== expected) throw new Error(`policy fingerprint mismatch: ${name}`);
+      if (blobId(root, name) !== expected) throw new Error(`policy fingerprint mismatch: ${name}`);
+    }
+    // Every earlier entry counts, so a pin cannot get lost in two steps.
+    for (const name of new Set(policies.filter(entry => entry.kind === policy.kind).flatMap(entry => Object.keys(entry.files)))) {
+      if (!Object.hasOwn(policy.files, name) && existsSync(resolve(root, name))) throw new Error(`policy no longer pins an existing file: ${name}`);
     }
   }
   return true;
@@ -223,7 +302,8 @@ function createEvidence(rawApi, policies = APPROVED_POLICIES) {
     validateRun(run, wf, kind, sourceSha);
     const policy = await assertPolicy(policyApi, run, kind, policies);
     const jobs = await pages(api, `/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs`, 'jobs');
-    validateJobs(jobs, kind === 'ci' ? ciJobs(windowsShardsOf(policy)) : serviceJobs(sourceSha));
+    if (kind === 'ci') validateCiJobs(jobs, policy);
+    else validateJobs(jobs, serviceJobs(sourceSha));
   }
   async function qualifies(run, wf, kind, candidate, dev) {
     try {
@@ -231,7 +311,7 @@ function createEvidence(rawApi, policies = APPROVED_POLICIES) {
     } catch (error) {
       // API, pagination, resource limits and unknown errors are never evidence
       // that a run is ineligible; stop instead of skipping them.
-      if (/^(unqualified run metadata|CI lane or source mismatch|unapproved .* workflow or helper policy|missing or unsuccessful job:|duplicate or malformed job|expected full lowercase commit SHA)/.test(error.message)) return false;
+      if (/^(unqualified run metadata|CI lane or source mismatch|unapproved .* workflow or helper policy|missing or unsuccessful job:|unexpected shard job:|duplicate or malformed job|expected full lowercase commit SHA)/.test(error.message)) return false;
       throw error;
     }
     return isAncestor(run.head_sha, dev);
@@ -367,15 +447,17 @@ async function main(args) {
     return;
   }
   if (args[0] === 'policy-check' && args.length === 1) {
+    checkPolicyText(readFileSync(resolve(__dirname, 'release-evidence-policy.json'), 'utf8'));
     checkPolicyFiles(APPROVED_POLICIES, resolve(__dirname, '../..'));
     process.stdout.write('Evidence policy fingerprints match the working tree.\n');
     return;
   }
   if (!['resolve', 'check', 'service'].includes(args[0]) || args.length > 2 || (args[0] !== 'resolve' && args.length !== 2)) throw new Error('usage: release-evidence.cjs resolve [fullSha] | check <fullSha> | service <fullSha> | service-range <fullSha> <baselineSha|--initial> | policy-check');
   if (args[1] !== undefined) sha(args[1]);
+  checkPolicyEntries(APPROVED_POLICIES);
   const evidence = createEvidence(apiClient(process.env.GITHUB_REPOSITORY, process.env.GH_TOKEN));
   const result = await evidence.select(args[0] === 'service' ? 'service' : 'ci', args[1]);
   if (args[0] === 'resolve') process.stdout.write(`${JSON.stringify(result)}\n`);
 }
 if (require.main === module) main(process.argv.slice(2)).catch(error => { process.stderr.write(`release evidence: ${error.message}\n`); process.exitCode = 1; });
-module.exports = { CI_JOBS, ciJobs, windowsShardsOf, serviceJobs, validateJobs, createEvidence, pages, validateRun, apiClient, serviceChangeRequired, serviceRange, checkPolicyFiles };
+module.exports = { CI_JOBS, CI_SHAPE, ciJobs, ciShapeOf, serviceJobs, validateJobs, validateCiJobs, serializePolicies, checkPolicyEntries, checkPolicyText, blobId, createEvidence, pages, validateRun, apiClient, serviceChangeRequired, serviceRange, checkPolicyFiles };

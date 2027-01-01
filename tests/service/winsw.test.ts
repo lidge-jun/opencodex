@@ -38,7 +38,6 @@ describe("winsw xml", () => {
     expect(xml).toContain("<domain>WORKGROUP</domain>");
     expect(xml).toContain("<user>jun</user>");
     expect(xml).toContain("<allowservicelogon>true</allowservicelogon>");
-    // v2 schema uses domain/user; v3's <username> must not appear, nor any password.
     expect(xml).not.toContain("<username>");
     expect(xml).not.toContain("<password>");
     expect(xml.toLowerCase()).not.toContain("localsystem");
@@ -61,7 +60,6 @@ describe("winsw xml", () => {
     expect(xml).toContain('<env name="PATH" value="C:\\bin;C:\\tools &amp; more"/>');
     expect(winswEnvValue(xml, "CODEX_SQLITE_HOME")).toBe("C:\\Users\\jun\\.codex-sqlite");
     expect(winswEnvValue(xml, "OPENCODEX_HOME")).toBe(getConfigDir());
-    // Token VALUES never land in the XML — only file pointers / non-secret budgets.
     expect(xml).not.toContain("OPENCODEX_API_AUTH_TOKEN");
     expect(xml).not.toContain("OPENCODEX_ADMIN_AUTH_TOKEN");
   });
@@ -159,7 +157,6 @@ describe("winsw status parsing", () => {
     expect(parseWinswStatus("Started")).toBe("started");
     expect(parseWinswStatus("Stopped")).toBe("stopped");
     expect(parseWinswStatus("NonExistent")).toBe("nonexistent");
-    // Unparseable output is NOT proof of absence — callers fail closed on "unknown".
     expect(parseWinswStatus("garbage")).toBe("unknown");
   });
 });
@@ -200,17 +197,14 @@ describe("winsw fail-closed lifecycle", () => {
   test("SCM probe distinguishes registered / confirmed-absent / query-failure", () => {
     // Query succeeds → registration exists.
     expect(probeScmRegistration(() => "STATE : 4 RUNNING")).toBe(true);
-    // Exit 1060 (or its stderr form) is the ONLY proof of absence.
     expect(probeScmRegistration(() => { const e = new Error("fail") as Error & { status: number }; e.status = 1060; throw e; })).toBe(false);
     expect(probeScmRegistration(() => { const e = new Error("fail") as Error & { status: number; stderr: string }; e.status = 1; e.stderr = "[SC] OpenService FAILED 1060:"; throw e; })).toBe(false);
     // sc.exe can channel the 1060 line on STDOUT (observed in service-lifecycle CI) —
     // every captured stream must be scanned, not just stderr.
     expect(probeScmRegistration(() => { const e = new Error("fail") as Error & { status: number; stdout: string }; e.status = 1; e.stdout = "[SC] OpenService FAILED 1060:"; throw e; })).toBe(false);
-    // Localized output with Bun's low-byte status still proves absence via textual 1060.
     expect(probeScmRegistration(() => { const e = new Error("fail") as Error & { status: number; stdout: string }; e.status = 36; e.stdout = "[SC] EnumQueryServicesStatus:OpenService FALHA 1060: ..."; throw e; })).toBe(false);
     expect(probeScmRegistration(() => { const e = new Error("fail") as Error & { status: number; stderr: string }; e.status = 36; e.stderr = "[SC] OpenService 1060: 지정된 서비스가 ..."; throw e; })).toBe(false);
     expect(probeScmRegistration(() => { const e = new Error("<localized> 1060") as Error & { status: number }; e.status = 1; throw e; })).toBe(false);
-    // Access denied / missing sc.exe / any other failure → error, never absence.
     expect(probeScmRegistration(() => { const e = new Error("Acesso negado") as Error & { status: number; stderr: string }; e.status = 5; e.stderr = "[SC] OpenSCManager FALHA 5: Acesso negado."; throw e; })).toBe("error");
     expect(probeScmRegistration(() => { throw new Error("spawn sc.exe ENOENT"); })).toBe("error");
   });
@@ -221,7 +215,6 @@ describe("winsw fail-closed lifecycle", () => {
     expect(fn).toContain("!existsSync(winswExePath())");
     expect(fn).toContain("probeScmRegistration()");
     expect(fn).toContain('["delete", WINSW_SERVICE_ID]');
-    // An unverifiable registration (probe "error") must abort, not silently succeed.
     expect(fn).toContain('probe === "error"');
     expect(fn).toContain("Uninstall aborted");
   });
@@ -295,9 +288,6 @@ describe("service backend CLI parsing", () => {
 });
 
 describe("service refresh args", () => {
-  // 260804 #970: the post-update refresh must NOT re-register. `repair` reads the
-  // installed backend itself, so it is backend-agnostic AND needs no elevation on
-  // Windows scheduler installs, where `install` always reaches `schtasks /create`.
   test("the update refresh uses repair, not a backend-specific install", () => {
     expect(serviceReinstallArgs()).toEqual(["service", "repair"]);
   });

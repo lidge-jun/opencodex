@@ -11,7 +11,6 @@ export function contextExperimentalEnabled(configContent: string): boolean {
   try {
     parsed = Bun.TOML.parse(configContent) as typeof parsed;
   } catch {
-    // Injection tolerates incomplete user config; malformed TOML is not an opt-in.
     return false;
   }
   // Codex FeatureToml accepts either a boolean or the experimental_mode table.
@@ -22,18 +21,8 @@ export function contextExperimentalEnabled(configContent: string): boolean {
 
 let activation: { key: string; active: boolean } | undefined;
 
-/**
- * Whether this proxy may serve the context relay at all, decided by opencodex reading Codex own
- * config rather than by anything a caller sends.
- *
- * Rewriting the injected base URL is what makes the feature REACHABLE, and gating only that would
- * leave the ownership registry and both endpoint prefixes live for anyone who can already reach
- * the data plane. An opt-in that a direct POST walks around is not an opt-in, so the same
- * predicate guards recording and dispatch. An absent, unreadable or malformed config is not an
- * opt-in. The result is cached against the config identity and re-read when the file changes, so
- * turning the feature off takes effect without a restart and steady-state traffic does not parse
- * TOML per request.
- */
+// Whether this proxy may serve the context relay at all, decided by opencodex reading Codex own
+// config rather than by anything a caller sends.
 export function contextRelayActivated(configPath?: string): boolean {
   let key: string;
   let path: string;

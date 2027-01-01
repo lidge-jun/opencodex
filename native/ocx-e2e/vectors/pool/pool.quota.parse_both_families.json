@@ -1,0 +1,61 @@
+{
+  "v": 1,
+  "id": "pool.quota.parse_both_families",
+  "kernel": "quota.parse_usage_output",
+  "origin": {
+    "kind": "contract",
+    "refs": [
+      "src/lib/ocx-wasm-bridge.ts#parseAntigravityUsageOutput",
+      "src/adapters/agy-acp/usage.ts#parseAgyUsageGroups"
+    ],
+    "license": "MIT"
+  },
+  "now": "2026-12-27T00:00:00Z",
+  "random": [],
+  "input": {
+    "source": "agy_usage_json",
+    "stdout": "{\"status\":\"SUCCESS\",\"num_turns\":0,\"command\":{\"name\":\"usage\",\"data\":{\"groups\":[{\"name\":\"Gemini Models\",\"buckets\":[{\"id\":\"gemini-5h\",\"window\":\"5h\",\"remaining_fraction\":0.75,\"reset_time\":\"2026-12-27T05:00:00Z\"},{\"id\":\"gemini-weekly\",\"window\":\"weekly\",\"remaining_fraction\":0.5,\"reset_time\":\"2027-01-01T00:00:00Z\"}]},{\"name\":\"Claude and GPT Models\",\"buckets\":[{\"id\":\"3p-5h\",\"window\":\"5h\",\"remaining_fraction\":1},{\"id\":\"3p-weekly\",\"window\":\"weekly\",\"remaining_fraction\":0.3333333333333333,\"reset_time\":\"2027-01-02T03:04:05.678Z\"}]}]}}}"
+  },
+  "expect": {
+    "ok": true,
+    "data": {
+      "groups": [
+        {
+          "family": "gemini",
+          "name": "Gemini Models",
+          "buckets": [
+            {
+              "id": "gemini-5h",
+              "window": "five_hour",
+              "remainingFraction": 0.75,
+              "resetAtMs": 1798347600000
+            },
+            {
+              "id": "gemini-weekly",
+              "window": "weekly",
+              "remainingFraction": 0.5,
+              "resetAtMs": 1798761600000
+            }
+          ]
+        },
+        {
+          "family": "claude_gpt",
+          "name": "Claude and GPT Models",
+          "buckets": [
+            {
+              "id": "3p-5h",
+              "window": "five_hour",
+              "remainingFraction": 1
+            },
+            {
+              "id": "3p-weekly",
+              "window": "weekly",
+              "remainingFraction": 0.3333333333333333,
+              "resetAtMs": 1798859045678
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

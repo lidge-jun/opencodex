@@ -1,0 +1,31 @@
+{
+  "v": 1,
+  "id": "pool.select.error_cooldown_above_64_bits",
+  "kernel": "pool.select_account",
+  "origin": {
+    "kind": "contract",
+    "refs": [
+      "src/providers/account-pool/selector.ts#selectPoolAccount"
+    ],
+    "license": "MIT"
+  },
+  "now": "2026-12-27T00:00:00Z",
+  "random": [],
+  "input": {
+    "target": {
+      "family": "gemini"
+    },
+    "accounts": [
+      {
+        "id": "a",
+        "cooldownUntilMs": 18446744073709552000
+      }
+    ]
+  },
+  "expect": {
+    "ok": false,
+    "error": {
+      "code": "invalid_json"
+    }
+  }
+}

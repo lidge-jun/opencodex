@@ -56,8 +56,14 @@ pub enum CommitReason {
     OutputEvent(String),
     ReplayUnsafe,
     OpaqueOrUnknown,
-    BufferLimitExceeded { max_bytes: usize, actual_bytes: usize },
-    ChunkLimitExceeded { max_chunks: usize, actual_chunks: usize },
+    BufferLimitExceeded {
+        max_bytes: usize,
+        actual_bytes: usize,
+    },
+    ChunkLimitExceeded {
+        max_chunks: usize,
+        actual_chunks: usize,
+    },
 }
 
 /// Outcome of observing one chunk or SSE event at the commit boundary.
@@ -124,10 +130,6 @@ impl OutputCommitGate {
             return Some(CommitDecision::Committed(reason.clone()));
         }
         self.terminal_accepted.map(CommitDecision::AcceptedTerminal)
-    }
-
-    pub fn commit_reason(&self) -> Option<&CommitReason> {
-        self.committed.as_ref()
     }
 
     pub fn buffered_bytes(&self) -> usize {
@@ -351,9 +353,10 @@ fn incomplete_carriers_veto_replay(payload: &JsonValue) -> bool {
         else {
             continue;
         };
-        if !reason.as_str().is_some_and(|s| {
-            RETRYABLE_ZERO_OUTPUT_INCOMPLETE_REASONS.contains(&s)
-        }) {
+        if !reason
+            .as_str()
+            .is_some_and(|s| RETRYABLE_ZERO_OUTPUT_INCOMPLETE_REASONS.contains(&s))
+        {
             return true;
         }
     }
@@ -504,7 +507,11 @@ mod tests {
             r#"{"type":"response.output_text.delta"}"#,
             r#"{"type":"response.failed","response":{"output":[],"error":{"code":"server_is_overloaded"}}}"#,
         ] {
-            assert_eq!(gate.observe_payload(payload), CommitDecision::Hold, "{payload}");
+            assert_eq!(
+                gate.observe_payload(payload),
+                CommitDecision::Hold,
+                "{payload}"
+            );
         }
         assert!(!gate.is_committed());
         assert!(gate.response_created_seen());
@@ -526,7 +533,10 @@ mod tests {
                 CommitReason::OutputEvent("response.function_call_arguments.delta".into()),
             ),
             ("not json", CommitReason::OpaqueOrUnknown),
-            (r#"{"type":"vendor.unknown"}"#, CommitReason::OpaqueOrUnknown),
+            (
+                r#"{"type":"vendor.unknown"}"#,
+                CommitReason::OpaqueOrUnknown,
+            ),
             (
                 r#"{"type":"keepalive","extra":true}"#,
                 CommitReason::OpaqueOrUnknown,

@@ -1,3 +1,5 @@
+import { handleManagementAPI } from "../../src/server/management-api";
+import * as atomicWrite from "../../src/config/atomic-write";
 import * as derivedRegistries from "../../src/config/derived-registries";
 import * as mutationLock from "../../src/config/mutation-lock";
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
@@ -7,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { handleCodexAuthAPI } from "../../src/codex/auth-api/routes";
 import { setPersistedConfigMutationBeforeCommitForTests } from "../../src/config/persisted-mutation";
-import { loadConfig, saveConfig } from "../../src/config";
+import { armClaudeCodeBaseline, loadConfig, saveConfig } from "../../src/config";
 import { parseGenericPoolStrategy } from "../../src/oauth/pool-settings-capability";
 import { startServer } from "../../src/server";
 import type { OcxConfig } from "../../src/types";
@@ -62,56 +64,56 @@ describe("Codex account pool strategy management API", () => {
     });
   });
 
-  test("PUT /api/codex-auth/pool-strategy rejects invalid strategy", async () => {
+  test("PUT /api/pool/settings rejects invalid strategy", async () => {
     for (const bad of ["weighted", "", 1, null, "Quota"]) {
-      const req = new Request("http://localhost/api/codex-auth/pool-strategy", {
+      const req = new Request("http://localhost/api/pool/settings", {
         method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ strategy: bad }),
+        headers: { host: "localhost", "Content-Type": "application/json" },
+        body: JSON.stringify({ provider: "openai", strategy: bad }),
       });
-      const resp = await handleCodexAuthAPI(req, new URL(req.url), makeCodexConfig());
+      const resp = await handleManagementAPI(req, new URL(req.url), makeCodexConfig(), {}, "gui-session");
       expect(resp!.status).toBe(400);
     }
   });
 
-  test("PUT /api/codex-auth/pool-strategy rejects invalid stickyLimit", async () => {
+  test("PUT /api/pool/settings rejects invalid stickyLimit", async () => {
     for (const bad of [0, 101, 1.5, "2", null, Number.NaN]) {
-      const req = new Request("http://localhost/api/codex-auth/pool-strategy", {
+      const req = new Request("http://localhost/api/pool/settings", {
         method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ stickyLimit: bad }),
+        headers: { host: "localhost", "Content-Type": "application/json" },
+        body: JSON.stringify({ provider: "openai", stickyLimit: bad }),
       });
-      const resp = await handleCodexAuthAPI(req, new URL(req.url), makeCodexConfig());
+      const resp = await handleManagementAPI(req, new URL(req.url), makeCodexConfig(), {}, "gui-session");
       expect(resp!.status).toBe(400);
     }
   });
 
-  test("PUT /api/codex-auth/pool-strategy accepts valid values and mutates runtime", async () => {
+  test("PUT /api/pool/settings accepts valid values and mutates runtime", async () => {
     const config = makeCodexConfig();
-    const req = new Request("http://localhost/api/codex-auth/pool-strategy", {
+    const req = new Request("http://localhost/api/pool/settings", {
       method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ strategy: "fill-first", stickyLimit: 7 }),
+      headers: { host: "localhost", "Content-Type": "application/json" },
+      body: JSON.stringify({ provider: "openai", strategy: "fill-first", stickyLimit: 7 }),
     });
-    const resp = await handleCodexAuthAPI(req, new URL(req.url), config);
+    const resp = await handleManagementAPI(req, new URL(req.url), config, {}, "gui-session");
     expect(resp!.status).toBe(200);
     expect(await resp!.json()).toMatchObject({
-      ok: true,
-      accountPoolStrategy: "fill-first",
-      accountPoolStickyLimit: 7,
+      kind: "codex",
+      strategy: "fill-first",
+      stickyLimit: 7,
     });
     expect(config.accountPoolStrategy).toBe("fill-first");
     expect(config.accountPoolStickyLimit).toBe(7);
   });
 
-  test("PATCH /api/codex-auth/pool-strategy accepts round-robin", async () => {
+  test("PUT /api/pool/settings accepts round-robin", async () => {
     const config = makeCodexConfig({ accountPoolStrategy: "quota", accountPoolStickyLimit: 1 });
-    const req = new Request("http://localhost/api/codex-auth/pool-strategy", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ strategy: "round-robin", stickyLimit: 2 }),
+    const req = new Request("http://localhost/api/pool/settings", {
+      method: "PUT",
+      headers: { host: "localhost", "Content-Type": "application/json" },
+      body: JSON.stringify({ provider: "openai", strategy: "round-robin", stickyLimit: 2 }),
     });
-    const resp = await handleCodexAuthAPI(req, new URL(req.url), config);
+    const resp = await handleManagementAPI(req, new URL(req.url), config, {}, "gui-session");
     expect(resp!.status).toBe(200);
     expect(config.accountPoolStrategy).toBe("round-robin");
     expect(config.accountPoolStickyLimit).toBe(2);
@@ -119,25 +121,25 @@ describe("Codex account pool strategy management API", () => {
 
   test("PUT rejects invalid stickyLimit without mutating a valid strategy in the same body", async () => {
     const config = makeCodexConfig({ accountPoolStrategy: "quota", accountPoolStickyLimit: 1 });
-    const req = new Request("http://localhost/api/codex-auth/pool-strategy", {
+    const req = new Request("http://localhost/api/pool/settings", {
       method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ strategy: "fill-first", stickyLimit: 0 }),
+      headers: { host: "localhost", "Content-Type": "application/json" },
+      body: JSON.stringify({ provider: "openai", strategy: "fill-first", stickyLimit: 0 }),
     });
-    const resp = await handleCodexAuthAPI(req, new URL(req.url), config);
+    const resp = await handleManagementAPI(req, new URL(req.url), config, {}, "gui-session");
     expect(resp!.status).toBe(400);
     expect(config.accountPoolStrategy).toBe("quota");
     expect(config.accountPoolStickyLimit).toBe(1);
   });
 
-  test("PUT /api/codex-auth/pool-strategy rejects non-object JSON bodies with 400", async () => {
+  test("PUT /api/pool/settings rejects non-object JSON bodies with 400", async () => {
     for (const raw of ["null", "[]", "\"round-robin\"", "1"]) {
-      const req = new Request("http://localhost/api/codex-auth/pool-strategy", {
+      const req = new Request("http://localhost/api/pool/settings", {
         method: "PUT",
-        headers: { "Content-Type": "application/json" },
+        headers: { host: "localhost", "Content-Type": "application/json" },
         body: raw,
       });
-      const resp = await handleCodexAuthAPI(req, new URL(req.url), makeCodexConfig());
+      const resp = await handleManagementAPI(req, new URL(req.url), makeCodexConfig(), {}, "gui-session");
       expect(resp!.status).toBe(400);
       expect(await resp!.json()).toMatchObject({ error: "body must be an object" });
     }
@@ -183,7 +185,7 @@ describe("Anthropic account pool strategy management API", () => {
     if (testDir) removeTreeWithRetry(testDir);
   });
 
-  test("both settings GETs flag malformed stored Anthropic routes without treating them as valid", async () => {
+  test("pool settings flag malformed stored Anthropic routes without treating them as valid", async () => {
     const path = join(testDir, "config.json");
     const stored = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
     const malformed = [{ name: "broken", match: "[", accounts: ["removed-id"] }];
@@ -192,20 +194,15 @@ describe("Anthropic account pool strategy management API", () => {
     const server = startServer(0);
     try {
       const unified = await fetch(new URL("/api/pool/settings?provider=anthropic", server.url));
-      const legacy = await fetch(new URL("/api/oauth/accounts/pool?provider=anthropic", server.url));
       expect(unified.status).toBe(200);
-      expect(legacy.status).toBe(200);
       const unifiedBody = await unified.json() as Record<string, unknown>;
-      const legacyBody = await legacy.json() as Record<string, unknown>;
       expect(unifiedBody.routes).toBeNull();
-      expect(legacyBody.routes).toBeNull();
       expect(unifiedBody.routesError).toEqual(expect.any(String));
-      expect(legacyBody.routesError).toBe(unifiedBody.routesError);
       expect(JSON.parse(readFileSync(path, "utf8")).anthropicAccountPool.routes).toEqual(malformed);
     } finally { await server.stop(true); }
   });
 
-  test("both Anthropic settings writers preserve, replace and clear model routes", async () => {
+  test("Anthropic settings preserve, replace and clear model routes", async () => {
     let server = startServer(0);
     const routes = [{ name: "sonnet", match: "claude-sonnet-*", accounts: ["removed-id"] }];
     const send = (path: string, body: Record<string, unknown>) => fetch(new URL(path, server.url), {
@@ -220,24 +217,24 @@ describe("Anthropic account pool strategy management API", () => {
       server = startServer(0);
       const reloaded = await fetch(new URL("/api/pool/settings?provider=anthropic", server.url));
       expect((await reloaded.json()).routes).toEqual(routes);
-      const legacy = await send("/api/oauth/accounts/pool", { provider: "anthropic", strategy: "round-robin" });
-      expect(legacy.status).toBe(200);
-      expect((await legacy.json()).routes).toEqual(routes);
+      const edited = await send("/api/pool/settings", { provider: "anthropic", strategy: "round-robin" });
+      expect(edited.status).toBe(200);
+      expect((await edited.json()).routes).toEqual(routes);
       const bad = await send("/api/pool/settings", { provider: "anthropic", routes: [{ name: "bad", match: "[", accounts: ["id"] }] });
       expect(bad.status).toBe(400);
       const other = await send("/api/pool/settings", { provider: "openai", routes });
       expect(other.status).toBe(400);
-      const clear = await send("/api/oauth/accounts/pool", { provider: "anthropic", routes: null });
+      const clear = await send("/api/pool/settings", { provider: "anthropic", routes: null });
       expect(clear.status).toBe(200);
       expect((await clear.json()).routes).toBeNull();
       expect(loadConfig().anthropicAccountPool?.routes).toBeUndefined();
     } finally { await server.stop(true); }
   });
 
-  test("GET /api/oauth/accounts/pool surfaces strategy defaults", async () => {
+  test("GET /api/pool/settings surfaces strategy defaults", async () => {
     const server = startServer(0);
     try {
-      const res = await fetch(new URL("/api/oauth/accounts/pool?provider=anthropic", server.url));
+      const res = await fetch(new URL("/api/pool/settings?provider=anthropic", server.url));
       expect(res.status).toBe(200);
       expect(await res.json()).toMatchObject({
         strategy: "quota",
@@ -248,10 +245,10 @@ describe("Anthropic account pool strategy management API", () => {
     }
   });
 
-  test("PUT /api/oauth/accounts/pool rejects invalid strategy", async () => {
+  test("PUT /api/pool/settings rejects invalid strategy", async () => {
     const server = startServer(0);
     try {
-      const res = await fetch(new URL("/api/oauth/accounts/pool", server.url), {
+      const res = await fetch(new URL("/api/pool/settings", server.url), {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -266,11 +263,11 @@ describe("Anthropic account pool strategy management API", () => {
     }
   });
 
-  test("PUT /api/oauth/accounts/pool rejects non-object JSON bodies with 400", async () => {
+  test("PUT /api/pool/settings rejects non-object JSON bodies with 400", async () => {
     const server = startServer(0);
     try {
       for (const raw of ["null", "[]", "\"round-robin\""]) {
-        const res = await fetch(new URL("/api/oauth/accounts/pool", server.url), {
+        const res = await fetch(new URL("/api/pool/settings", server.url), {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
           body: raw,
@@ -283,11 +280,11 @@ describe("Anthropic account pool strategy management API", () => {
     }
   });
 
-  test("PUT /api/oauth/accounts/pool rejects invalid stickyLimit", async () => {
+  test("PUT /api/pool/settings rejects invalid stickyLimit", async () => {
     const server = startServer(0);
     try {
       for (const bad of [0, 101, 2.5]) {
-        const res = await fetch(new URL("/api/oauth/accounts/pool", server.url), {
+        const res = await fetch(new URL("/api/pool/settings", server.url), {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -303,10 +300,10 @@ describe("Anthropic account pool strategy management API", () => {
     }
   });
 
-  test("PUT /api/oauth/accounts/pool accepts strategy and stickyLimit; GET reflects them", async () => {
+  test("PUT /api/pool/settings accepts strategy and stickyLimit; GET reflects them", async () => {
     const server = startServer(0);
     try {
-      const put = await fetch(new URL("/api/oauth/accounts/pool", server.url), {
+      const put = await fetch(new URL("/api/pool/settings", server.url), {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -319,14 +316,14 @@ describe("Anthropic account pool strategy management API", () => {
       });
       expect(put.status).toBe(200);
       expect(await put.json()).toMatchObject({
-        ok: true,
+        kind: "anthropic",
         enabled: true,
         autoSwitchThreshold: 70,
         strategy: "round-robin",
         stickyLimit: 4,
       });
 
-      const get = await fetch(new URL("/api/oauth/accounts/pool?provider=anthropic", server.url));
+      const get = await fetch(new URL("/api/pool/settings?provider=anthropic", server.url));
       expect(await get.json()).toMatchObject({
         enabled: true,
         autoSwitchThreshold: 70,
@@ -341,7 +338,7 @@ describe("Anthropic account pool strategy management API", () => {
   test("PUT without strategy fields preserves previously saved strategy", async () => {
     const server = startServer(0);
     try {
-      await fetch(new URL("/api/oauth/accounts/pool", server.url), {
+      await fetch(new URL("/api/pool/settings", server.url), {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -351,7 +348,7 @@ describe("Anthropic account pool strategy management API", () => {
           stickyLimit: 9,
         }),
       });
-      const put = await fetch(new URL("/api/oauth/accounts/pool", server.url), {
+      const put = await fetch(new URL("/api/pool/settings", server.url), {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -361,7 +358,7 @@ describe("Anthropic account pool strategy management API", () => {
         }),
       });
       expect(put.status).toBe(200);
-      const get = await fetch(new URL("/api/oauth/accounts/pool?provider=anthropic", server.url));
+      const get = await fetch(new URL("/api/pool/settings?provider=anthropic", server.url));
       expect(await get.json()).toMatchObject({
         enabled: false,
         autoSwitchThreshold: 50,
@@ -373,10 +370,10 @@ describe("Anthropic account pool strategy management API", () => {
     }
   });
 
-  test("PATCH with provider+strategy omits enabled and keeps current enabled", async () => {
+  test("PUT with provider+strategy omits enabled and keeps current enabled", async () => {
     const server = startServer(0);
     try {
-      await fetch(new URL("/api/oauth/accounts/pool", server.url), {
+      await fetch(new URL("/api/pool/settings", server.url), {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -385,8 +382,8 @@ describe("Anthropic account pool strategy management API", () => {
           strategy: "quota",
         }),
       });
-      const patch = await fetch(new URL("/api/oauth/accounts/pool", server.url), {
-        method: "PATCH",
+      const patch = await fetch(new URL("/api/pool/settings", server.url), {
+        method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           provider: "anthropic",
@@ -395,11 +392,11 @@ describe("Anthropic account pool strategy management API", () => {
       });
       expect(patch.status).toBe(200);
       expect(await patch.json()).toMatchObject({
-        ok: true,
+        kind: "anthropic",
         enabled: true,
         strategy: "round-robin",
       });
-      const get = await fetch(new URL("/api/oauth/accounts/pool?provider=anthropic", server.url));
+      const get = await fetch(new URL("/api/pool/settings?provider=anthropic", server.url));
       expect(await get.json()).toMatchObject({
         enabled: true,
         strategy: "round-robin",
@@ -412,7 +409,7 @@ describe("Anthropic account pool strategy management API", () => {
   test("GET returns quotaWindow five-hour by default", async () => {
     const server = startServer(0);
     try {
-      const res = await fetch(new URL("/api/oauth/accounts/pool?provider=anthropic", server.url));
+      const res = await fetch(new URL("/api/pool/settings?provider=anthropic", server.url));
       expect(res.status).toBe(200);
       expect(await res.json()).toMatchObject({ quotaWindow: "five-hour" });
     } finally {
@@ -424,15 +421,15 @@ describe("Anthropic account pool strategy management API", () => {
     const server = startServer(0);
     try {
       for (const quotaWindow of ["weekly", "max-utilization", "five-hour"]) {
-        const put = await fetch(new URL("/api/oauth/accounts/pool", server.url), {
+        const put = await fetch(new URL("/api/pool/settings", server.url), {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ provider: "anthropic", enabled: true, quotaWindow }),
         });
         expect(put.status).toBe(200);
-        expect(await put.json()).toMatchObject({ ok: true, quotaWindow });
+        expect(await put.json()).toMatchObject({ kind: "anthropic", quotaWindow });
 
-        const get = await fetch(new URL("/api/oauth/accounts/pool?provider=anthropic", server.url));
+        const get = await fetch(new URL("/api/pool/settings?provider=anthropic", server.url));
         expect(await get.json()).toMatchObject({ quotaWindow });
       }
     } finally {
@@ -444,7 +441,7 @@ describe("Anthropic account pool strategy management API", () => {
     const server = startServer(0);
     try {
       for (const bad of ["monthly", "", "Weekly", 1, null]) {
-        const res = await fetch(new URL("/api/oauth/accounts/pool", server.url), {
+        const res = await fetch(new URL("/api/pool/settings", server.url), {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ provider: "anthropic", enabled: true, quotaWindow: bad }),
@@ -462,14 +459,14 @@ describe("Anthropic account pool strategy management API", () => {
   test("PUT without quotaWindow preserves the existing value", async () => {
     const server = startServer(0);
     try {
-      const first = await fetch(new URL("/api/oauth/accounts/pool", server.url), {
+      const first = await fetch(new URL("/api/pool/settings", server.url), {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ provider: "anthropic", enabled: true, quotaWindow: "weekly" }),
       });
       expect(first.status).toBe(200);
 
-      const second = await fetch(new URL("/api/oauth/accounts/pool", server.url), {
+      const second = await fetch(new URL("/api/pool/settings", server.url), {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ provider: "anthropic", enabled: false, autoSwitchThreshold: 55 }),
@@ -477,7 +474,7 @@ describe("Anthropic account pool strategy management API", () => {
       expect(second.status).toBe(200);
       expect(await second.json()).toMatchObject({ quotaWindow: "weekly" });
 
-      const get = await fetch(new URL("/api/oauth/accounts/pool?provider=anthropic", server.url));
+      const get = await fetch(new URL("/api/pool/settings?provider=anthropic", server.url));
       expect(await get.json()).toMatchObject({
         enabled: false,
         autoSwitchThreshold: 55,
@@ -488,10 +485,6 @@ describe("Anthropic account pool strategy management API", () => {
     }
   });
   test("the inert marker describes strategy/threshold only, never enabled", async () => {
-    // `inert: true` used to read as "the whole DTO changes nothing". That stopped being true
-    // when reactive and proactive activation were split: `enabled: false` still refuses the
-    // pre-dispatch account preference, it just can no longer refuse 429 rotation. A dashboard
-    // reading `inert` as covering `enabled` would render a live control as decorative.
     const source = await Bun.file("src/oauth/pool-settings-capability.ts").text();
     const start = source.indexOf("autoSwitchThreshold: number | null;");
     // Anchored on the CURRENT literal. When this type read `inert: true;` and the field became
@@ -530,213 +523,110 @@ describe("generic OAuth pool-settings contract (#695)", () => {
     if (testDir) removeTreeWithRetry(testDir);
   });
 
-  test("GET/PUT round-trip for a generic OAuth provider; api-key providers and bad values get 400", async () => {
+  test.each(["strategy", "stickyLimit", "autoSwitchThreshold"])("explicit null clears a disk-only %s while retaining sibling edits", async field => {
+    const provider = "google-antigravity";
     const server = startServer(0);
     try {
-      const absent = await fetch(new URL("/api/oauth/accounts/pool?provider=google-antigravity", server.url));
+      const url = new URL("/api/pool/settings", server.url);
+      const read = async () => (await fetch(new URL("?provider=" + provider, url))).json();
+      expect((await read())[field]).toBeNull();
+      const disk = loadConfig();
+      const policy = { strategy: "round-robin" as const, stickyLimit: 7, autoSwitchThreshold: 42, enabled: true };
+      disk.providers[provider]!.oauthAccountFailover = policy;
+      saveConfig(disk);
+      const response = await fetch(url, {
+        method: "PUT", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ provider, [field]: null }),
+      });
+      expect(response.status).toBe(200);
+      const expected = { ...policy, [field]: null };
+      expect(await response.json()).toMatchObject(expected);
+      expect(await read()).toMatchObject(expected);
+      expect(loadConfig().providers[provider]!.oauthAccountFailover).toEqual(
+        Object.fromEntries(Object.entries(policy).filter(([key]) => key !== field)),
+      );
+    } finally { await server.stop(true); }
+  });
+
+  test("clearing the last live field preserves a sibling added on disk", async () => {
+    const provider = "google-antigravity";
+    const initial = loadConfig();
+    initial.providers[provider]!.oauthAccountFailover = { strategy: "quota" };
+    saveConfig(initial);
+    const server = startServer(0);
+    try {
+      const disk = loadConfig();
+      disk.providers[provider]!.oauthAccountFailover = { strategy: "round-robin", stickyLimit: 4 };
+      saveConfig(disk);
+      const response = await fetch(new URL("/api/pool/settings", server.url), {
+        method: "PUT", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ provider, strategy: null, autoSwitchThreshold: 0 }),
+      });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ strategy: null, stickyLimit: 4, autoSwitchThreshold: 0 });
+      expect(loadConfig().providers[provider]!.oauthAccountFailover).toEqual({ stickyLimit: 4, autoSwitchThreshold: 0 });
+    } finally { await server.stop(true); }
+  });
+
+  test("a concurrent provider removal refuses a stale pool edit without reviving the provider", async () => {
+    const server = startServer(0);
+    try {
+      const disk = loadConfig();
+      disk.defaultProvider = "deepseek";
+      delete disk.providers["google-antigravity"];
+      saveConfig(disk);
+      const response = await fetch(new URL("/api/pool/settings", server.url), {
+        method: "PUT", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ provider: "google-antigravity", strategy: null }),
+      });
+      expect(response.status).toBe(409);
+      expect(loadConfig().providers["google-antigravity"]).toBeUndefined();
+    } finally { await server.stop(true); }
+  });
+
+  test("GET/PUT round-trip and explicit clearing for a generic OAuth provider", async () => {
+    const server = startServer(0);
+    try {
+      const absent = await fetch(new URL("/api/pool/settings?provider=google-antigravity", server.url));
       expect(absent.status).toBe(200);
-      expect(await absent.json()).toEqual({
+      expect(await absent.json()).toMatchObject({
         provider: "google-antigravity", kind: "generic", enabled: null, strategy: null,
-        autoSwitchThreshold: null, stickyLimit: null, inert: true,
+        autoSwitchThreshold: null, stickyLimit: null, inert: false,
       });
 
-      const put = await fetch(new URL("/api/oauth/accounts/pool", server.url), {
+      const put = await fetch(new URL("/api/pool/settings", server.url), {
         method: "PUT", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ provider: "google-antigravity", strategy: "fill-first", autoSwitchThreshold: 90, enabled: true }),
+        body: JSON.stringify({ provider: "google-antigravity", strategy: "fill-first", stickyLimit: 3, autoSwitchThreshold: 90, enabled: true }),
       });
       expect(put.status).toBe(200);
-      expect(await put.json()).toMatchObject({ ok: true, strategy: "fill-first", autoSwitchThreshold: 90, enabled: true, inert: true });
+      expect(await put.json()).toMatchObject({ kind: "generic", strategy: "fill-first", stickyLimit: 3, autoSwitchThreshold: 90, enabled: true, inert: false });
       const saved = JSON.parse(readFileSync(join(testDir, "config.json"), "utf8"));
-      expect(saved.providers["google-antigravity"].oauthAccountFailover).toEqual({ enabled: true, strategy: "fill-first", autoSwitchThreshold: 90 });
+      expect(saved.providers["google-antigravity"].oauthAccountFailover).toEqual({ enabled: true, strategy: "fill-first", stickyLimit: 3, autoSwitchThreshold: 90 });
 
       for (const body of [
         { provider: "google-antigravity", strategy: "weighted" },
         { provider: "google-antigravity", autoSwitchThreshold: 101 },
         { provider: "google-antigravity", stickyLimit: 0 },
         { provider: "google-antigravity", quotaWindow: "weekly" },
-        { provider: "deepseek", strategy: "quota" },
+        { provider: "deepseek", stickyLimit: 1 },
       ]) {
-        const bad = await fetch(new URL("/api/oauth/accounts/pool", server.url), {
+        const bad = await fetch(new URL("/api/pool/settings", server.url), {
           method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
         });
         expect(bad.status).toBe(400);
       }
-      expect((await fetch(new URL("/api/oauth/accounts/pool?provider=deepseek", server.url))).status).toBe(400);
+      expect((await fetch(new URL("/api/pool/settings?provider=deepseek", server.url))).status).toBe(200);
 
-      const clear = await fetch(new URL("/api/oauth/accounts/pool", server.url), {
+      const clear = await fetch(new URL("/api/pool/settings", server.url), {
         method: "PUT", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ provider: "google-antigravity", strategy: null, autoSwitchThreshold: null }),
+        body: JSON.stringify({ provider: "google-antigravity", strategy: null, stickyLimit: null, autoSwitchThreshold: null }),
       });
       expect(clear.status).toBe(200);
-      expect(await clear.json()).toMatchObject({ strategy: null, autoSwitchThreshold: null, enabled: true });
+      expect(await clear.json()).toMatchObject({ strategy: null, stickyLimit: null, autoSwitchThreshold: null, enabled: true });
     } finally {
       await server.stop(true);
     }
   });
-});
-
-describe("legacy pool contract goldens (#wp5)", () => {
-  /**
-   * Exact-body pins for the three pool contracts, written BEFORE anything is shared between
-   * them. The existing coverage could not serve as the compatibility net it was assumed to be:
-   * the Codex and Anthropic assertions use toMatchObject, which passes when extra keys appear,
-   * and PUT /api/codex-auth/auto-switch checked only the status code. A refactor guarded by
-   * those would not have noticed the regression it was supposed to catch.
-   *
-   * GET /api/codex-auth/active is deliberately absent: it already carries a full toEqual in
-   * tests/codex-integration/codex-auth-api.test.ts.
-   */
-  test("PUT /api/codex-auth/auto-switch answers exactly { ok: true }", async () => {
-    const req = new Request("http://localhost/api/codex-auth/auto-switch", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ threshold: 70 }),
-    });
-    const resp = await handleCodexAuthAPI(req, new URL(req.url), makeCodexConfig());
-    expect(resp!.status).toBe(200);
-    expect(await resp!.json()).toEqual({ ok: true });
-  });
-
-  test("PUT /api/codex-auth/pool-strategy answers exactly its three keys", async () => {
-    const req = new Request("http://localhost/api/codex-auth/pool-strategy", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ strategy: "round-robin", stickyLimit: 5 }),
-    });
-    const resp = await handleCodexAuthAPI(req, new URL(req.url), makeCodexConfig());
-    expect(resp!.status).toBe(200);
-    expect(await resp!.json()).toEqual({
-      ok: true,
-      accountPoolStrategy: "round-robin",
-      accountPoolStickyLimit: 5,
-    });
-  });
-
-  test("GET /api/oauth/accounts/pool answers exactly the anthropic shape", async () => {
-    const server = startServer(0);
-    try {
-      const res = await fetch(new URL("/api/oauth/accounts/pool?provider=anthropic", server.url));
-      expect(res.status).toBe(200);
-      expect(await res.json()).toEqual({
-        provider: "anthropic",
-        enabled: false,
-        autoSwitchThreshold: 80,
-        strategy: "quota",
-        stickyLimit: 1,
-        quotaWindow: "five-hour",
-        routes: null,
-        nativeMessages: true,
-        experimental: true,
-      });
-    } finally {
-      await server.stop(true);
-    }
-  });
-
-  test("PUT /api/oauth/accounts/pool answers exactly the anthropic shape", async () => {
-    const server = startServer(0);
-    try {
-      const res = await fetch(new URL("/api/oauth/accounts/pool", server.url), {
-        method: "PUT",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          provider: "anthropic", enabled: true, autoSwitchThreshold: 70,
-          strategy: "round-robin", stickyLimit: 4,
-        }),
-      });
-      expect(res.status).toBe(200);
-      expect(await res.json()).toEqual({
-        ok: true,
-        provider: "anthropic",
-        enabled: true,
-        autoSwitchThreshold: 70,
-        strategy: "round-robin",
-        stickyLimit: 4,
-        quotaWindow: "five-hour",
-        routes: null,
-        nativeMessages: true,
-        experimental: true,
-      });
-    } finally {
-      await server.stop(true);
-    }
-  });
-
-  test("a bad strategy and a bad stickyLimit are rejected identically on every kind, with one null exception", async () => {
-    // One validator, three adapters. The kinds keep their own request and response shapes --
-    // that is what the goldens above pin -- but the VALUE rules are now a single implementation,
-    // so "quota, round-robin, fill-first" and the 1..100 sticky bound cannot drift apart per
-    // kind. Before this, the generic kind carried a private copy of both.
-    // ONE deliberate exception: `strategy: null` is not a bad value on the legacy generic
-    // endpoint -- it clears the saved strategy and answers 200. Codex, Anthropic, and the
-    // unified /api/pool/settings route all reject the same null with 400. A future reader
-    // who sees the 200 must not "fix" it back without deciding that contract first.
-    const codex = async (payload: Record<string, unknown>) => {
-      const req = new Request("http://localhost/api/codex-auth/pool-strategy", {
-        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
-      });
-      const resp = await handleCodexAuthAPI(req, new URL(req.url), makeCodexConfig());
-      return resp!.status;
-    };
-    const previousHome = process.env.OPENCODEX_HOME;
-    const testDir = mkdtempSync(join(tmpdir(), "ocx-pool-validator-"));
-    let server: ReturnType<typeof startServer> | undefined;
-    try {
-      process.env.OPENCODEX_HOME = testDir;
-      saveConfig({
-        port: 0,
-        hostname: "127.0.0.1",
-        defaultProvider: "google-antigravity",
-        providers: {
-          "google-antigravity": { adapter: "google", baseUrl: "https://daily-cloudcode-pa.googleapis.com", authMode: "oauth" },
-        },
-      } as OcxConfig);
-      server = startServer(0);
-      const oauth = async (payload: Record<string, unknown>) => {
-        const res = await fetch(new URL("/api/oauth/accounts/pool", server.url), {
-          method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(payload),
-        });
-        return res.status;
-      };
-      const oauthJson = async (payload: Record<string, unknown>) => {
-        const res = await fetch(new URL("/api/oauth/accounts/pool", server.url), {
-          method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(payload),
-        });
-        return { status: res.status, body: await res.json() as { strategy?: unknown } };
-      };
-      for (const strategy of ["weighted", "", 3]) {
-        expect(await codex({ strategy })).toBe(400);
-        expect(await oauth({ provider: "anthropic", strategy })).toBe(400);
-        expect(await oauth({ provider: "google-antigravity", strategy })).toBe(400);
-      }
-      expect(await codex({ strategy: null })).toBe(400);
-      expect(await oauth({ provider: "anthropic", strategy: null })).toBe(400);
-      // The generic legacy contract: null clears the saved strategy. Prove the clear actually
-      // happened -- a 200 that left the old strategy in place would be a silent no-op.
-      expect(await oauth({ provider: "google-antigravity", strategy: "round-robin" })).toBe(200);
-      const cleared = await oauthJson({ provider: "google-antigravity", strategy: null });
-      expect(cleared.status).toBe(200);
-      expect(cleared.body).toHaveProperty("strategy", null);
-      // 0 and 101 sit just outside the shared bound; 1 and 100 are the edges that must pass.
-      for (const stickyLimit of [0, 101, 1.5]) {
-        expect(await codex({ stickyLimit })).toBe(400);
-        expect(await oauth({ provider: "anthropic", stickyLimit })).toBe(400);
-        expect(await oauth({ provider: "google-antigravity", stickyLimit })).toBe(400);
-      }
-      for (const stickyLimit of [1, 100]) {
-        expect(await codex({ stickyLimit })).toBe(200);
-      }
-    } finally {
-      try {
-        await server?.stop(true);
-      } finally {
-        if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
-        else process.env.OPENCODEX_HOME = previousHome;
-        removeTreeWithRetry(testDir);
-      }
-    }
-  });
-
 });
 
 describe("unified pool-settings contract (#695 wp5c)", () => {
@@ -762,6 +652,121 @@ describe("unified pool-settings contract (#695 wp5c)", () => {
     if (dir) removeTreeWithRetry(dir);
   });
 
+  test.each([
+    ["GET", "/api/oauth/accounts/pool?provider=anthropic"], ["PUT", "/api/oauth/accounts/pool"],
+    ["PATCH", "/api/oauth/accounts/pool"], ["PUT", "/api/codex-auth/pool-strategy"],
+    ["PATCH", "/api/codex-auth/pool-strategy"], ["PUT", "/api/codex-auth/failover"],
+    ["PATCH", "/api/pool/settings"], ["GET", "/api/codex-auth/quota"], ["POST", "/api/codex-auth/accounts"],
+  ])("retired pool form %s %s cannot change settings", async (method, path) => {
+    const server = startServer(0);
+    try {
+      const bytes = readFileSync(join(dir, "config.json"), "utf8");
+      const res = await fetch(new URL(path, server.url), { method, headers: { "content-type": "application/json" },
+        ...(method === "GET" ? {} : { body: JSON.stringify({ provider: "anthropic", strategy: "round-robin", threshold: 5 }) }) });
+      expect(res.status).toBe(404);
+      expect(readFileSync(join(dir, "config.json"), "utf8")).toBe(bytes);
+    } finally { await server.stop(true); }
+  });
+
+  test("PUT /api/codex-auth/auto-switch answers exactly { ok: true }", async () => {
+    const req = new Request("http://localhost/api/codex-auth/auto-switch", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ threshold: 70 }),
+    });
+    const resp = await handleCodexAuthAPI(req, new URL(req.url), makeCodexConfig());
+    expect(resp!.status).toBe(200);
+    expect(await resp!.json()).toEqual({ ok: true });
+  });
+
+  test("Codex pool PUT supersedes only the supplied disk deletion records", async () => {
+    const config = loadConfig();
+    armClaudeCodeBaseline(config);
+    const path = join(dir, "config.json");
+    const disk = JSON.parse(readFileSync(path, "utf8"));
+    const deletedTopLevelKeys = ["accountPoolStickyLimit", "accountPoolStrategy", "autoSwitchThreshold", "upstreamFailoverThreshold"];
+    for (const key of deletedTopLevelKeys) delete disk[key];
+    disk.configRebaseProvenance = { version: 1, deletedTopLevelKeys };
+    writeFileSync(path, JSON.stringify(disk));
+    const url = new URL("http://localhost/api/pool/settings");
+    const put = async (patch: Record<string, unknown>) => {
+      const response = await handleManagementAPI(new Request(url, {
+        method: "PUT", headers: { host: "localhost", "content-type": "application/json" },
+        body: JSON.stringify({ provider: "openai", ...patch }),
+      }), url, config, {}, "gui-session");
+      expect(response!.status).toBe(200);
+      expect(await response!.json()).toMatchObject(patch);
+      return JSON.parse(readFileSync(path, "utf8"));
+    };
+    const saved = await put({ upstreamFailoverThreshold: 8 });
+    expect(saved.upstreamFailoverThreshold).toBe(8);
+    expect(saved.configRebaseProvenance.deletedTopLevelKeys).toEqual(deletedTopLevelKeys.slice(0, 3));
+    expect(loadConfig().upstreamFailoverThreshold).toBe(8);
+    const next = await put({ stickyLimit: 4, autoSwitchThreshold: 0, strategy: "round-robin" });
+    expect(next).toMatchObject({ accountPoolStickyLimit: 4, autoSwitchThreshold: 0,
+      accountPoolStrategy: "round-robin", upstreamFailoverThreshold: 8 });
+    expect(next.configRebaseProvenance).toBeUndefined();
+  });
+
+  test("pool policy rolls back failed writes, preserves disk edits and keeps published changes", async () => {
+    const config = loadConfig();
+    armClaudeCodeBaseline(config);
+    const path = join(dir, "config.json");
+    const disk = JSON.parse(readFileSync(path, "utf8"));
+    disk.providers.deepseek.note = "independent edit";
+    disk.defaultProvider = "deepseek";
+    delete disk.providers["google-antigravity"];
+    writeFileSync(path, JSON.stringify(disk));
+    const url = new URL("http://localhost/api/pool/settings");
+    const write = () => handleManagementAPI(new Request(url, {
+      method: "PUT", headers: { host: "localhost", "content-type": "application/json" },
+      body: JSON.stringify({ provider: "openai", stickyLimit: 9, upstreamFailoverThreshold: 17 }),
+    }), url, config, {}, "gui-session");
+    const read = async () => {
+      const readUrl = new URL("?provider=openai", url);
+      const req = new Request(readUrl, { headers: { host: "localhost" } });
+      return (await handleManagementAPI(req, readUrl, config, {}, "gui-session"))!.json();
+    };
+    let fault: ReturnType<typeof spyOn> | undefined;
+    try {
+      fault = spyOn(atomicWrite, "atomicWriteFile").mockImplementationOnce(() => { throw new Error("fixture write failure"); });
+      await expect(write()).rejects.toThrow("fixture write failure");
+      fault.mockRestore();
+      expect(await read()).toMatchObject({ stickyLimit: 1, upstreamFailoverThreshold: 3 });
+      expect(JSON.parse(readFileSync(path, "utf8"))).toEqual(disk);
+      fault = spyOn(derivedRegistries, "refreshConfigDerivedRegistries").mockImplementationOnce(() => { throw new Error("fixture post-write failure"); });
+      const published = await write();
+      expect(published!.status).toBe(500);
+      expect(await published!.json()).toMatchObject({ published: true, bookkeepingError: { code: "config_bookkeeping_failed" } });
+      expect(await read()).toMatchObject({ stickyLimit: 9, upstreamFailoverThreshold: 17 });
+      const saved = JSON.parse(readFileSync(path, "utf8"));
+      expect(saved.upstreamFailoverThreshold).toBe(17);
+      expect(saved.providers.deepseek.note).toBe("independent edit");
+      expect(saved.providers["google-antigravity"]).toBeUndefined();
+    } finally { fault?.mockRestore(); }
+  });
+
+  test("Codex failover validates the entire edit and persists zero without breaking older supported masks", async () => {
+    let server = startServer(0);
+    try {
+      const read = async () => (await fetch(new URL("/api/pool/settings?provider=openai", server.url))).json();
+      const write = (provider: string, upstreamFailoverThreshold: unknown) => fetch(new URL("/api/pool/settings", server.url), {
+        method: "PUT", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ provider, stickyLimit: 7, upstreamFailoverThreshold }),
+      });
+      expect(await read()).toMatchObject({ upstreamFailoverThreshold: 3, supported: ["strategy", "stickyLimit", "autoSwitchThreshold"] });
+      for (const invalid of [-1, 21, 1.5, "3", null]) expect((await write("openai", invalid)).status).toBe(400);
+      expect((await write("anthropic", 5)).status).toBe(400);
+      expect((await read()).stickyLimit).toBe(1);
+      expect(loadConfig().accountPoolStickyLimit).not.toBe(7);
+      expect(await (await write("openai", 0)).json()).toMatchObject({ upstreamFailoverThreshold: 0, stickyLimit: 7 });
+      expect(loadConfig().upstreamFailoverThreshold).toBe(0);
+      await server.stop(true);
+      server = startServer(0);
+      expect((await read()).upstreamFailoverThreshold).toBe(0);
+    } finally { await server.stop(true); }
+  });
+
   test("preserve-long-quota round-trips only through Codex settings", async () => {
     const server = startServer(0);
     try {
@@ -776,12 +781,6 @@ describe("unified pool-settings contract (#695 wp5c)", () => {
       }
       const read = await fetch(new URL("/api/pool/settings?provider=openai", server.url));
       expect(await read.json()).toMatchObject({ kind: "codex", strategy: "preserve-long-quota" });
-      const request = new Request("http://localhost/api/codex-auth/pool-strategy", {
-        method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ strategy: "preserve-long-quota" }),
-      });
-      const response = await handleCodexAuthAPI(request, new URL(request.url), loadConfig());
-      expect(response!.status).toBe(200);
-      expect(await response!.json()).toMatchObject({ accountPoolStrategy: "preserve-long-quota" });
       expect(loadConfig().accountPoolStrategy).toBe("preserve-long-quota");
     } finally { await server.stop(true); }
   });
@@ -811,13 +810,6 @@ describe("unified pool-settings contract (#695 wp5c)", () => {
       const antigravityRead = await fetch(new URL("/api/pool/settings?provider=google-antigravity", server.url));
       expect(await antigravityRead.json()).toMatchObject({ kind: "generic", strategy: "reset-first" });
       expect(loadConfig().providers["google-antigravity"]?.oauthAccountFailover?.strategy).toBe("reset-first");
-      const compatibility = new Request("http://localhost/api/codex-auth/pool-strategy", {
-        method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ strategy: "reset-first" }),
-      });
-      const compatibilityWrite = await handleCodexAuthAPI(compatibility, new URL(compatibility.url), loadConfig());
-      expect(compatibilityWrite!.status).toBe(200);
-      expect(await compatibilityWrite!.json()).toMatchObject({ accountPoolStrategy: "reset-first" });
-      expect(loadConfig().accountPoolStrategy).toBe("reset-first");
     } finally {
       await server.stop(true);
     }
@@ -854,12 +846,13 @@ describe("unified pool-settings contract (#695 wp5c)", () => {
       expect(seed.status).toBe(200);
       const previous = loadConfig().providers[provider]?.oauthAccountFailover;
       expect(previous?.strategy).toBe("round-robin");
-      for (const endpoint of ["/api/pool/settings", "/api/oauth/accounts/pool"]) {
+      {
+        const endpoint = "/api/pool/settings";
         const response = await fetch(new URL(endpoint, server.url), {
           method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ provider, strategy }),
         });
         expect(response.status).toBe(400);
-        expect(await response.json()).toMatchObject({ error: "strategy must be one of: quota, round-robin, fill-first, reset-first" });
+        expect(await response.json()).toMatchObject({ error: "strategy must be one of: quota, round-robin, fill-first, reset-first, sticky-cache" });
       }
       expect(loadConfig().providers[provider]?.oauthAccountFailover).toEqual(previous);
     } finally {
@@ -912,42 +905,38 @@ describe("unified pool-settings contract (#695 wp5c)", () => {
         ["openai", "codex", ["strategy", "stickyLimit", "autoSwitchThreshold"]],
         ["anthropic", "anthropic", ["enabled", "strategy", "stickyLimit", "autoSwitchThreshold", "quotaWindow", "routes", "nativeMessages"]],
         ["google-antigravity", "generic", ["enabled", "strategy", "stickyLimit", "autoSwitchThreshold"]],
+        ["deepseek", "api-key", ["strategy", "cacheAffinity"]],
       ] as const) {
         const res = await fetch(new URL(`/api/pool/settings?provider=${provider}`, server.url));
         expect(res.status).toBe(200);
         const dto = await res.json() as Record<string, unknown>;
-        // Valid and absent routes keep the fixed key set; routesError appears only for malformed stored rules.
-        // An unsupported field is a declared null, not an absence,
-        // which is the whole difference between a consolidation and a fourth contract.
         expect(Object.keys(dto).sort()).toEqual([
-          "autoSwitchThreshold", "enabled", "enabledEffective", "inert", "kind", "maxConcurrentPerAccount", "nativeMessages",
-          "provider", "quotaWindow", "routes", "stickyLimit", "strategy", "supported",
+          "accountCircuitStates", "autoSwitchThreshold", "cacheAffinity", "circuitState", "enabled", "enabledEffective",
+          "inert", "kind", "maxConcurrentPerAccount", "nativeMessages", "provider", "quotaWindow", "routes", "stickyLimit",
+          "strategy", "supported", "upstreamFailoverThreshold",
         ]);
         expect(dto.kind).toBe(kind);
         expect(dto.supported).toEqual([...supported]);
-        // quotaWindow belongs to anthropic alone; the others state null rather than omitting it.
+        expect(dto.circuitState).toBe("closed");
+        // quotaWindow belongs to anthropic alone; cacheAffinity belongs to api-key alone.
         if (kind !== "anthropic") expect(dto.quotaWindow).toBeNull();
+        if (kind !== "api-key") expect(dto.cacheAffinity).toBeNull();
       }
-      // An API-key provider has no pool at all and is refused rather than answered with nulls.
-      expect((await fetch(new URL("/api/pool/settings?provider=deepseek", server.url))).status).toBe(400);
+      expect((await fetch(new URL("/api/pool/settings?provider=unknown-provider", server.url))).status).toBe(400);
     } finally {
       await server.stop(true);
     }
   });
 
-  test("inert follows pool.kernel for a generic pool and stays false for Codex and Anthropic", async () => {
+  test("inert follows pool.kernel for a generic pool and stays false for Codex, Anthropic and API-key", async () => {
     const read = async (server: ReturnType<typeof startServer>, provider: string) =>
       (await (await fetch(new URL(`/api/pool/settings?provider=${provider}`, server.url))).json() as Record<string, unknown>).inert;
-    const legacyGeneric = async (server: ReturnType<typeof startServer>) =>
-      (await (await fetch(new URL("/api/oauth/accounts/pool?provider=google-antigravity", server.url))).json() as Record<string, unknown>).inert;
     let server = startServer(0);
     try {
-      // Kernel off: a generic strategy is stored but not consumed, and the unified read must say so
-      // exactly as the legacy per-pool read does.
-      expect(await read(server, "google-antigravity")).toBe(true);
-      expect(await legacyGeneric(server)).toBe(true);
+      expect(await read(server, "google-antigravity")).toBe(false);
       expect(await read(server, "openai")).toBe(false);
       expect(await read(server, "anthropic")).toBe(false);
+      expect(await read(server, "deepseek")).toBe(false);
     } finally {
       await server.stop(true);
     }
@@ -957,7 +946,6 @@ describe("unified pool-settings contract (#695 wp5c)", () => {
     server = startServer(0);
     try {
       expect(await read(server, "google-antigravity")).toBe(false);
-      expect(await legacyGeneric(server)).toBe(false);
       expect(await read(server, "openai")).toBe(false);
       expect(await read(server, "anthropic")).toBe(false);
     } finally {
@@ -967,7 +955,6 @@ describe("unified pool-settings contract (#695 wp5c)", () => {
     saveConfig(config);
     server = startServer(0);
     try {
-      // An explicit false is the same as an unset kernel, and a write answers with the same marker.
       expect(await read(server, "google-antigravity")).toBe(true);
       const put = await fetch(new URL("/api/pool/settings", server.url), { method: "PUT", headers: { "content-type": "application/json" },
         body: JSON.stringify({ provider: "google-antigravity", strategy: "round-robin" }) });
@@ -985,8 +972,6 @@ describe("unified pool-settings contract (#695 wp5c)", () => {
     const server = startServer(0);
     try {
       const dto = await (await fetch(new URL("/api/pool/settings?provider=google-antigravity", server.url))).json() as Record<string, unknown>;
-      // The defect this field closes: `enabled: null` means "nothing stored here", which alone
-      // cannot distinguish a disabled pool from one inheriting a global true.
       expect(dto.enabled).toBeNull();
       expect(dto.enabledEffective).toBe(true);
     } finally {
@@ -1032,8 +1017,6 @@ describe("unified pool-settings contract (#695 wp5c)", () => {
         });
         return { status: res.status, body: await res.json() as Record<string, unknown> };
       };
-      // Consolidating the contract does not consolidate the persistence: each kind still lands
-      // in its own place, which is what keeps the legacy paths answering byte-identically.
       expect((await put({ provider: "openai", strategy: "round-robin", stickyLimit: 5 })).body).toMatchObject({ strategy: "round-robin", stickyLimit: 5 });
       expect((await put({ provider: "anthropic", strategy: "fill-first", quotaWindow: "weekly" })).body).toMatchObject({ strategy: "fill-first", quotaWindow: "weekly" });
       expect((await put({ provider: "google-antigravity", strategy: "round-robin", enabled: true })).body).toMatchObject({ strategy: "round-robin", enabled: true, enabledEffective: true });
@@ -1060,8 +1043,9 @@ describe("unified pool-settings contract (#695 wp5c)", () => {
     try {
       const initial = await (await fetch(new URL("/api/pool/settings?provider=anthropic", server.url))).json();
       expect(initial.nativeMessages).toBe(true);
-      for (const endpoint of ["/api/pool/settings", "/api/oauth/accounts/pool"]) {
-        const write = await fetch(new URL(endpoint, server.url), { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ provider: "anthropic", enabled: true, nativeMessages: false }) });
+      {
+        const endpoint = "/api/pool/settings";
+        const write = await fetch(new URL(endpoint, server.url), { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ provider: "anthropic", enabled: true, nativeMessages: false }) });
         expect(write.status).toBe(200);
         expect((await write.json()).nativeMessages).toBe(false);
         expect(loadConfig().anthropicAccountPool?.nativeMessages).toBe(false);
@@ -1079,7 +1063,8 @@ describe("unified pool-settings contract (#695 wp5c)", () => {
     try {
       const configPath = join(dir, "config.json");
       const write = async (endpoint: string, nativeMessages: boolean) => fetch(new URL(endpoint, server.url), { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ provider: "anthropic", nativeMessages }) });
-      for (const endpoint of ["/api/pool/settings", "/api/oauth/accounts/pool"]) {
+      {
+        const endpoint = "/api/pool/settings";
         setPersistedConfigMutationBeforeCommitForTests(() => {
           const current = JSON.parse(readFileSync(configPath, "utf8"));
           current.anthropicAccountPool = { ...current.anthropicAccountPool, stickyLimit: 7, quotaWindow: "weekly", strategy: "round-robin" };
@@ -1107,14 +1092,15 @@ describe("unified pool-settings contract (#695 wp5c)", () => {
     } finally { setPersistedConfigMutationBeforeCommitForTests(null); await server.stop(true); }
   });
 
-  for (const endpoint of ["/api/pool/settings", "/api/oauth/accounts/pool"]) {
+  {
+    const endpoint = "/api/pool/settings";
     test(`${endpoint} rejects pre-publication failure without changing disk or live state`, async () => {
       const server = startServer(0);
       try {
         const path = join(dir, "config.json");
         const bytes = readFileSync(path, "utf8");
         setPersistedConfigMutationBeforeCommitForTests(() => { throw new Error("fixture secret must not reach DTO"); });
-        const response = await fetch(new URL(endpoint, server.url), { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ provider: "anthropic", nativeMessages: false }) });
+        const response = await fetch(new URL(endpoint, server.url), { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ provider: "anthropic", nativeMessages: false }) });
         expect(response.status).toBe(500);
         expect(await response.text()).not.toContain("fixture secret");
         expect(readFileSync(path, "utf8")).toBe(bytes);
@@ -1129,7 +1115,7 @@ describe("unified pool-settings contract (#695 wp5c)", () => {
         fault = spyOn(derivedRegistries, "refreshConfigDerivedRegistries").mockImplementationOnce(() => { throw new Error("fixture private bookkeeping details"); });
       });
       try {
-        const response = await fetch(new URL(endpoint, server.url), { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ provider: "anthropic", nativeMessages: false, enabled: true }) });
+        const response = await fetch(new URL(endpoint, server.url), { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ provider: "anthropic", nativeMessages: false, enabled: true }) });
         expect(response.status).toBe(200);
         expect(await response.json()).toMatchObject({ nativeMessages: false, enabled: true, warning: "config_bookkeeping_failed" });
         const disk = JSON.parse(readFileSync(join(dir, "config.json"), "utf8"));
@@ -1142,7 +1128,7 @@ describe("unified pool-settings contract (#695 wp5c)", () => {
       const server = startServer(0);
       const fault = spyOn(mutationLock, "bumpGenerationForCooperatingConfigWrite").mockImplementation(() => { throw new Error("fixture generation failure"); });
       try {
-        const response = await fetch(new URL(endpoint, server.url), { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ provider: "anthropic", nativeMessages: false, routes: null }) });
+        const response = await fetch(new URL(endpoint, server.url), { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ provider: "anthropic", nativeMessages: false, routes: null }) });
         expect(response.status).toBe(200);
         expect(await response.json()).toMatchObject({ nativeMessages: false, routes: null, warning: "config_bookkeeping_failed" });
         expect(JSON.parse(readFileSync(join(dir, "config.json"), "utf8")).anthropicAccountPool.nativeMessages).toBe(false);
@@ -1159,7 +1145,7 @@ describe("unified pool-settings contract (#695 wp5c)", () => {
         });
       });
       try {
-        const response = await fetch(new URL(endpoint, server.url), { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ provider: "anthropic", nativeMessages: false }) });
+        const response = await fetch(new URL(endpoint, server.url), { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ provider: "anthropic", nativeMessages: false }) });
         expect(response.status).toBe(409);
         expect(await response.json()).toMatchObject({ code: "config_save_state_unknown" });
         expect(readFileSync(path, "utf8")).toBe("{fixture-invalid");
@@ -1178,7 +1164,7 @@ describe("unified pool-settings contract (#695 wp5c)", () => {
         });
       });
       try {
-        const response = await fetch(new URL(endpoint, server.url), { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ provider: "anthropic", nativeMessages: false }) });
+        const response = await fetch(new URL(endpoint, server.url), { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ provider: "anthropic", nativeMessages: false }) });
         expect(response.status).toBe(409);
         expect(await response.json()).toMatchObject({ code: "config_save_state_unknown" });
         expect(JSON.parse(readFileSync(path, "utf8")).anthropicAccountPool.nativeMessages).toBe(true);

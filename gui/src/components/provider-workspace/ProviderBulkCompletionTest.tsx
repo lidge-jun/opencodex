@@ -1,11 +1,7 @@
-/**
- * Runs the bounded completion probe across every model of one provider, one request at a time,
- * and offers to hide the models that failed. Nothing is disabled without a second consent.
- */
 import { useEffect, useRef, useState } from "react";
 import { confirmAction } from "../../action-dialogs";
 import { readJsonOrThrow } from "../../fetch-json";
-import { useI18n, useT } from "../../i18n/shared";
+import { useI18n, useT } from "../../i18n/translation-context";
 import { putModelVisibility } from "../../model-visibility";
 import type { CompletionTestResult, ProbeGate } from "./ProviderCompletionTest";
 
@@ -153,22 +149,24 @@ export default function ProviderBulkCompletionTest({ apiBase, provider, models, 
             {stopped && <>{t("pws.completion.stopped", { done: String(rows.length), total: String(models.length) })} · </>}
             {t("pws.completion.summary", { passed: String(counts.ok), failed: String(failedCount), skipped: String(skipped) })}
           </p>}
-          <table className="pws-completion-table">
-            <tbody>
-              {rows.map(row => (
-                <tr key={row.model} data-model-test-outcome={row.outcome}>
-                  <td><code>{row.model}</code></td>
-                  <td>
-                    <span className={`badge ${row.outcome === "ok" ? "badge-green" : row.outcome === "failed" ? "badge-amber" : "badge-muted"}`}>
-                      {t(row.outcome === "ok" ? "pws.completion.passed" : row.outcome === "failed" ? "pws.completion.failedShort" : "pws.completion.notTested")}
-                    </span>
-                  </td>
-                  <td className="muted">{row.latencyMs !== undefined ? `${row.latencyMs} ms` : ""}</td>
-                  <td className="muted">{row.detail ?? ""}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <div className="tbl-wrap">
+            <table className="pws-completion-table">
+              <tbody>
+                {rows.map(row => (
+                  <tr key={row.model} data-model-test-outcome={row.outcome}>
+                    <td><code>{row.model}</code></td>
+                    <td>
+                      <span className={`badge ${row.outcome === "ok" ? "badge-green" : row.outcome === "failed" ? "badge-amber" : "badge-muted"}`}>
+                        {t(row.outcome === "ok" ? "pws.completion.passed" : row.outcome === "failed" ? "pws.completion.failedShort" : "pws.completion.notTested")}
+                      </span>
+                    </td>
+                    <td className="muted">{row.latencyMs !== undefined ? `${row.latencyMs} ms` : ""}</td>
+                    <td className="muted">{row.detail ?? ""}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
           {!running && failedCount > 0 && disable.kind !== "done" && (
             <button type="button" className="btn btn-ghost btn-sm" disabled={disable.kind === "busy"} onClick={() => void disableFailed()}>
               {t("pws.completion.disableFailed", { count: String(failedCount) })}

@@ -3,6 +3,60 @@ title: Image Bridge
 description: Route image_generation hosted-tool calls to xAI Grok Imagine when using a non-OpenAI provider.
 ---
 
+## Optional image tools for MCP clients
+
+These tools use the image endpoint independently of the hosted tool bridge.
+The proxy must listen on the port explicitly set in a valid config file.
+
+Start the local proxy and configure its image route first. In a stdio MCP
+client, replace `IMAGE_MODEL_ID` with an ID supported by that route.
+
+```json
+{
+  "mcpServers": {
+    "ocx-media": {
+      "command": "ocx",
+      "args": ["media", "mcp", "--model", "IMAGE_MODEL_ID"]
+    }
+  }
+}
+```
+
+Repeat `--model` to allow more IDs. `list_media_models` reports this list
+without checking availability or prices. `generate_image` takes a prompt,
+an allowed model and an optional size, and returns one inline image.
+The local proxy must belong to the current OpenCodex home, and image generation is
+refused before dispatch if the active image bridge or fallback route would
+substitute a different model than requested.
+The chat model stays unchanged. Remote hubs and proxies requiring a separate
+client key are unsupported.
+
+### Transcription
+
+Allow a transcription model to let an agent turn local recordings into text on its own:
+
+```json
+"args": ["media", "mcp", "--model", "gemini-transcribe-1"]
+```
+
+This adds `transcribe_audio`, which takes the absolute path of an audio file of up to
+25 MB, and optionally a language and keywords. The agent does not have to name a model:
+the first allowed transcription model is the default. `generate_image` is offered only
+when an image model is allowed too. The models are those of
+[File transcription](/reference/proxy-formats/#file-transcription).
+
+That endpoint always asks for an OpenCodex API key. The tool uses the first active key in
+your local configuration; create one with `ocx access key create`. A file that does not
+start like one of these audio formats is refused and not sent. Only the format marks at the
+start are checked, so a video in an MP4 or WebM container passes as audio.
+
+### Charges
+
+The proxy controls routing and billing. Require tool approval in your client
+if you want to confirm each charge. Each tool call sends one POST and waits up to
+180 seconds. Check usage before retrying a cancelled or timed-out request
+because the provider may still complete it.
+
 ## Overview
 
 When you route Codex through a non-OpenAI model (Claude, Gemini, Grok, etc.), the

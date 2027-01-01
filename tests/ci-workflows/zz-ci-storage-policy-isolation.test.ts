@@ -2,17 +2,17 @@ import { expect, test } from "bun:test";
 
 type Step = {
   name?: string;
+  if?: string;
+  "timeout-minutes"?: number;
   run?: string;
 };
 
 type Job = {
-  "runs-on"?: string;
-  "timeout-minutes"?: number;
   needs?: string[];
   steps?: Step[];
 };
 
-test("Linux shards isolate the storage API runtime family into its own gated job", async () => {
+test("Linux shards isolate the storage API runtime family into its own process in a gated job", async () => {
   const text = await Bun.file(
     new URL("../../.github/workflows/ci.yml", import.meta.url),
   ).text();
@@ -32,13 +32,14 @@ test("Linux shards isolate the storage API runtime family into its own gated job
   expect(batchHelper).toContain("*/api-storage-policy*.test.ts");
   expect(batchHelper).toContain("*/api-storage.test.ts");
 
-  const storageJob = workflow.jobs?.["storage-policy"];
-  expect(storageJob?.["runs-on"]).toBe("ubuntu-latest");
-  expect(storageJob?.["timeout-minutes"]).toBe(5);
+  const storageJob = workflow.jobs?.gates;
 
-  const storageRun = storageJob?.steps?.find(
-    step => step.name === "Test storage policy API",
-  )?.run ?? "";
+  // One step is one fresh Bun process, bounded on its own. A failure elsewhere does not hide it.
+  const dedicated = storageJob?.steps?.find(step => step.name === "Test storage policy API");
+  expect(dedicated?.["timeout-minutes"]).toBe(5);
+  expect(dedicated?.if).toBe("${{ !cancelled() && steps.gui_build.outcome == 'success' }}");
+  const storageRun = dedicated?.run ?? "";
+  expect(storageRun.match(/\bbun\s+test\b/g)).toHaveLength(1);
   const dedicatedFiles = [
     "tests/storage/api-storage-policy-already-running.test.ts",
     "tests/storage/api-storage-policy-mutation-busy.test.ts",
@@ -59,5 +60,5 @@ test("Linux shards isolate the storage API runtime family into its own gated job
 
   expect(storageRun).not.toContain("--shard");
 
-  expect(workflow.jobs?.ci?.needs).toContain("storage-policy");
+  expect(workflow.jobs?.ci?.needs).toContain("gates");
 });

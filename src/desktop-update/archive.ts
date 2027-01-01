@@ -14,8 +14,8 @@ import { join } from "node:path";
 import { createGunzip } from "node:zlib";
 import { Readable } from "node:stream";
 
-export const ARCHIVE_ROOT = "OpenCodex.app";
-export const ARCHIVE_LIMITS = Object.freeze({
+const ARCHIVE_ROOT = "OpenCodex.app";
+const ARCHIVE_LIMITS = Object.freeze({
   maxEntries: 20_000,
   maxUnpackedBytes: 2 * 1024 * 1024 * 1024,
   maxPathBytes: 1024,
@@ -96,7 +96,7 @@ function paxPath(data: Uint8Array): string | null {
 }
 
 /** Validate an entry path and return it without a trailing slash. */
-export function admitArchivePath(raw: string): string {
+function admitArchivePath(raw: string): string {
   const path = raw.endsWith("/") ? raw.slice(0, -1) : raw;
   if (new TextEncoder().encode(path).byteLength > ARCHIVE_LIMITS.maxPathBytes) throw new ArchiveRefusal("an archive path is too long");
   const parts = path.split("/");

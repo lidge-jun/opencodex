@@ -54,7 +54,7 @@ bağımlılıkları bulamaz. Yalnızca CI sonucuna güvenmek veya yerel testleri
 muafiyet yoktur. Birleştirmeden önce tüm zorunlu CI denetimleri PR’ın mevcut başındaki tam commit
 için başarılı olmalıdır.
 
-Bun testleri `src/` yapısını yansıtan alan dizinlerinde (`tests/<domain>/`) bulunur; harita `scripts/test-layout/layout.json` dosyasıdır. `tests/helpers/`
+Bun testleri `src/` yapısını yansıtan alan dizinlerinde (`tests/<domain>/`) bulunur; dizin listesi `tests/test-layout.test.ts` dosyasındadır. `tests/helpers/`
 paylaşılan test ortamlarını (fixtures) ve `tests/e2e-style/` daha geniş yerel
 parite senaryolarını içerir. Değiştirdiğiniz alt sistemin mevcut testlerinin
 yakınında odaklanmış bir regresyon testi bulundurun.
@@ -146,21 +146,39 @@ sahipliği `.github/CODEOWNERS` dosyasında bildirilmiştir.
 
 ## Kataloğa sağlayıcı ekleme
 
-Tüm sağlayıcı seçicileri ve tohumları kurallı kayıt defterinden
-(`src/providers/registry/entries-extended.ts`) türetilir:
+Ön ayarı `data/providers/registry.v1.json` dosyasındaki `providers` dizisinin sonuna ekleyin. Aynı hedef için ilk eşleşme önceliklidir. Her alanın `data/providers/capability-map.json` dosyasındaki karşılığını `requires` listesine ekleyin. Birincil kaynakları `evidence` alanına yazın. `bun test tests/providers/provider-registry-data.test.ts` komutunu çalıştırın ve beklenen özet değerlerini güncellemeden önce sıra ve içerik değişikliklerini inceleyin.
 
-```ts
+```json
 {
-  id: "my-provider",
-  label: "My Provider",
-  baseUrl: "https://api.example.com/v1",
-  adapter: "openai-chat",
-  authKind: "key",
-  dashboardUrl: "https://example.com/keys",
-  models: ["model-a", "model-b"],
-  defaultModel: "model-a",
-  noVisionModels: ["model-a"],   // salt metin modeller → vision sidecar görselleri açıklar
-},
+  "id": "my-provider",
+  "label": "My Provider",
+  "baseUrl": "https://api.example.com/v1",
+  "adapter": "openai-chat",
+  "authKind": "key",
+  "dashboardUrl": "https://example.com/keys",
+  "models": [
+    "model-a",
+    "model-b"
+  ],
+  "defaultModel": "model-a",
+  "noVisionModels": [
+    "model-a"
+  ],
+  "requires": [
+    "provider.id",
+    "provider.label",
+    "provider.baseUrl",
+    "provider.adapter",
+    "provider.authKind",
+    "provider.dashboardUrl",
+    "provider.models",
+    "provider.defaultModel",
+    "provider.noVisionModels"
+  ],
+  "evidence": [
+    "https://example.com/docs/chat"
+  ]
+}
 ```
 
 `src/providers/derive.ts` bu girdiyi `ocx init`, `ocx provider`, kontrol paneli
@@ -192,23 +210,19 @@ yükselten çekme istekleri açıklamada aşağıdakilerin tümünü sağlamalı
 - **Belirtilmiş bir bakım sahibi.** Temel URL, kimlik doğrulama veya katalog
   sözleşmesi değiştiğinde önayarı kimin güncelleyeceğini ve bir kesintinin nasıl
   bildirileceğini belirtin.
-- **Alıntılanabilir bir doğrulama tarihi.** `src/providers/free-directory.ts`
-  içindeki `lastVerified` işleyişine benzer şekilde birincil kaynağı ve
-  denetlendiği tarihi kaydedin. Doğrulanmamış bir satırdaki tarih, kimsenin
-  üretmediği bir kaynağı iddia eder.
+- **Alıntılanabilir bir doğrulama tarihi.** Birincil kaynağı ve denetlendiği tarihi
+  kaydedin. Doğrulanmamış bir kayıt için tarih eklemek, kimsenin üretmediği bir
+  kaynağı iddia eder.
 
 Kendi hizmetlerini ekleyen katkıda bulunanlar memnuniyetle karşılanır ve mevcut
 önayarların birkaçı bu şekilde gelmiştir. İnceleyenlerin bunu tartabilmesi için
 çekme isteği açıklamasında bağlılığı açıklayın; bağlılık bir ret nedeni değildir
 ve kanıt çıtasını da düşürmez.
 
-Kanıt eksik olduğunda dürüst yer, kurallı kayıt defteri yerine
-`src/providers/free-directory.ts` içindeki bir referans satırıdır. Dizin
-satırları açık bir `verification` derecesi (`official`, `primary`, `unverified`)
-taşır ve etkisizdir: Kullanıcılar özel OpenAI uyumlu akış üzerinden hizmete yine
-de ulaşabilirken, opencodex arkasında duramayacağı bir önayarın tanıtımını
-yapmaktan kaçınır. Yukarıdaki kanıtlar oluştuktan sonra satırı kayıt defterine
-yükseltin.
+Kanıt eksik olduğunda, yukarıdaki kanıtlar tamamlanana kadar sağlayıcıyı kurallı
+kayıt defterinin dışında tutun: Kullanıcılar özel OpenAI uyumlu akış üzerinden
+hizmete yine de ulaşabilirken, opencodex arkasında duramayacağı bir önayarın
+tanıtımını yapmaktan kaçınır.
 
 ## Adaptör ekleme
 

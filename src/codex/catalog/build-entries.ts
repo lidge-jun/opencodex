@@ -6,8 +6,7 @@ import { routedSlug, slugEquivalenceKey } from "../../providers/slug-codec";
 import { COMBO_NAMESPACE } from "../../combos";
 import { hasOcxComboAuthorship, hasOcxRoutedAuthorship, reapplyRetainedComboDescription, ROUTED_DESCRIPTION_PREFIX } from "./ownership";
 import {
-  CODEX_CUSTOM_MODEL_CATALOG_KIND,
-  CODEX_PROVIDER_MODEL_CATALOG_KIND,
+  CODEX_CUSTOM_MODEL_CATALOG_KIND, CODEX_PROVIDER_MODEL_CATALOG_KIND,
   applyMultiAgentMode,
   applyNativeOpenAiContextOverride,
   catalogModelSlug,
@@ -31,7 +30,8 @@ import {
 import { resetBundledCatalogCacheForTests } from "./bundled";
 import { isMultiAgentV2Enabled } from "../features";
 import { clampedDefaultEffort, ensureUltraReasoningLevel, isGpt56NativeSlug } from "./effort";
-import { clearGatherRoutedModelsInflight, lastDropWarnSignature } from "./provider-fetch";
+import { clearGatherRoutedModelsInflight } from "./routed-gather";
+import { lastDropWarnSignature } from "./model-visibility";
 import {
   accountSelectorShadowCollisionWarnings,
   clearLastComboCatalogOmissions,
@@ -49,7 +49,7 @@ import { accountBoundNativeDisplayName, CODEX_ACCOUNT_BOUND_CATALOG_KIND, truste
 import { NATIVE_RESERVE_MODEL } from "./native-models";
 import { isReserveCatalogProjection, type ReserveCatalogProjection } from "./reserve";
 import { deriveEntry, finishUpstreamNativeEntry, isExactComboCatalogEntry } from "./derive-entry";
-import { PICKER_ORDER_PRIORITY_BASE, SPAWN_PRIORITY_FIELD } from "./subagent-roster";
+import { PICKER_ORDER_PRIORITY_BASE, routedNaturalPriority, SPAWN_PRIORITY_FIELD } from "./subagent-roster";
 import { resolveModelPickerPreset, type ModelPickerPreset } from "./picker-order-policy";
 import { applyConfiguredUltraFast, clearComboServiceTiers, configuredUltraFastSlugs } from "./configured-tiers";
 import { applyNativeUltraFastTier, nativeUltraFastTierEnabled } from "./native-ultrafast";
@@ -71,7 +71,6 @@ export interface ObservedCatalogEntryBuildInput {
   readonly disabledNativeAccountSlugs: ReadonlySet<string>;
   readonly multiAgentV2Enabled: boolean;
   readonly keepNativeChatGptOnV1?: boolean;
-  /** Resolved `multiAgentModeByModel` entries; see MultiAgentModeOptions.modelModes. */
   readonly multiAgentModeByModel?: ReadonlyMap<string, MultiAgentModelMode>;
   readonly openaiContextCap?: NativeContextLimitsInput;
   /** Additional native ids to clone under account selectors, without creating bare rows. */
@@ -85,7 +84,6 @@ export interface ObservedCatalogEntryBuildInput {
   readonly routedCatalogDefaults?: Readonly<RoutedCatalogDefaults>;
 }
 
-/** Build entries with the process-observed Codex feature state. */
 export function buildCatalogEntries(
   template: RawEntry | null,
   gptSlugs: string[],
@@ -142,7 +140,6 @@ export function buildCatalogEntries(
   return entries;
 }
 
-/** Build entries solely from caller-observed inputs, with no feature-state filesystem read. */
 export function buildCatalogEntriesFromObservedState({
   template,
   gptSlugs,
@@ -165,37 +162,16 @@ export function buildCatalogEntriesFromObservedState({
   nativeSource,
   routedCatalogDefaults,
 }: ObservedCatalogEntryBuildInput): RawEntry[] {
-  // Codex's models-manager sorts by `priority` ASC and advertises the first 5 picker-visible
-  // models to spawn_agent (sort_by_key(priority) + MAX_MODEL_OVERRIDES_IN_SPAWN_AGENT=5). Catalog
-  // ARRAY order is discarded — so "featuring" a model = giving it the LOWEST priority (0..N-1) so
-  // it sorts to the front. This works for native gpt slugs AND routed slugs alike.
   const rank = new Map((featured ?? []).map((slug, i) => [slug, i] as const));
   const priorityStride = Math.max(accountSelectors.length, 1);
-  // Optional full picker order (#1649). Independent of the 5-slot spawn_agent cap: it only
-  // rewrites the Codex-visible display `priority` of listed non-featured routed rows so a >5
-  // catalog stays put across rebuilds. Featured rows keep their existing 0..N-1 band; when
-  // modelPickerOrder is unset the helper is a no-op and every priority below is byte-identical to
-  // before. The spawn_agent candidate window is derived separately from SPAWN_PRIORITY_FIELD, so
-  // this display reorder does not change OpenCodex's guidance candidate calculation.
+  const routedPriority = routedNaturalPriority(featured?.length ?? 0);
   const pickerOrder = normalizeModelPickerOrder(modelPickerOrder);
   const pickerOrderRank = new Map(pickerOrder.map((slug, i) => [slug, i] as const));
   const pickerOrderActive = pickerOrder.length > 0;
   // The display band reuses the existing high priority tier (>= PICKER_ORDER_PRIORITY_BASE, the
   // same 1_000+ neighborhood account rows occupy), keeping listed rows visually after the featured
   // band. OpenCodex guidance membership does not depend on this — see SPAWN_PRIORITY_FIELD.
-  /**
-   * Priority for a non-featured routed row that is explicitly LISTED in modelPickerOrder. Listed
-   * slugs sort in declared order within the high picker-order display tier
-   * (>= PICKER_ORDER_PRIORITY_BASE). This sets the Codex-visible `priority` only; the caller records
-   * the row's natural priority in SPAWN_PRIORITY_FIELD for OpenCodex's unchanged guidance window.
-   * Returns undefined when the feature is off or the row is not listed, so those rows
-   * keep their original assignment (default 5 / account 1_000+) untouched.
-   *
-   * Scope: only the generic routed `<provider>/<model>` rows call this (see the goModels loop
-   * below). Native passthrough rows and account-qualified native rows keep their own priority
-   * logic and are intentionally not reordered in this legacy builder pass. The final merge can
-   * apply complete ordering when the configured list includes a bare id.
-   */
+  /** Priority for a non-featured routed row that is explicitly LISTED in modelPickerOrder. */
   const pickerOrderPriority = (slug: string, altSlug?: string): number | undefined => {
     if (!pickerOrderActive) return undefined;
     const hit = pickerOrderRank.get(slug) ?? (altSlug !== undefined ? pickerOrderRank.get(altSlug) : undefined);
@@ -241,7 +217,7 @@ export function buildCatalogEntriesFromObservedState({
       template,
       slug,
       `${ROUTED_DESCRIPTION_PREFIX}${nativeAlias.provider} (${nativeAlias.owned_by ?? nativeAlias.provider}).`,
-      5,
+      routedPriority,
       nativeAlias,
       exactComboSlugs,
       undefined,
@@ -250,7 +226,7 @@ export function buildCatalogEntriesFromObservedState({
     routed.opencodex_catalog_kind = CODEX_NATIVE_ALIAS_CATALOG_KIND;
     const rankHit = rank.get(slug) ?? rank.get(`${nativeAlias.provider}/${nativeAlias.id}`);
     if (rankHit !== undefined) routed.priority = rankHit * priorityStride;
-    else if (accountSelectors.length > 0) routed.priority = 1_000 + (typeof routed.priority === "number" ? routed.priority : 5);
+    else if (accountSelectors.length > 0) routed.priority = 1_000 + (typeof routed.priority === "number" ? routed.priority : routedPriority);
     out.push(routed);
     emittedNativeAliases.add(nativeAlias);
     emittedNativeAliasSlugs.add(slug);
@@ -300,7 +276,7 @@ export function buildCatalogEntriesFromObservedState({
       template,
       slug,
       `${ROUTED_DESCRIPTION_PREFIX}${m.provider} (${m.owned_by ?? m.provider}).`,
-      5,
+      routedPriority,
       m,
       exactComboSlugs,
       undefined,
@@ -317,7 +293,7 @@ export function buildCatalogEntriesFromObservedState({
     if (rankHit !== undefined) e.priority = rankHit * priorityStride;
     else if (accountSelectors.length > 0) {
       // Keep the generated account rows together in Codex's priority-sorted flat picker.
-      e.priority = 1_000 + (typeof e.priority === "number" ? e.priority : 5);
+      e.priority = 1_000 + (typeof e.priority === "number" ? e.priority : routedPriority);
     }
     // The legacy routed-only builder pass keeps featured ranks and records natural priority
     // before changing non-featured display priority. The final complete-order pass may move
@@ -325,7 +301,7 @@ export function buildCatalogEntriesFromObservedState({
     if (rankHit === undefined) {
       const pickerPriority = pickerOrderPriority(slug, `${m.provider}/${m.id}`);
       if (pickerPriority !== undefined) {
-        e[SPAWN_PRIORITY_FIELD] = typeof e.priority === "number" ? e.priority : 5;
+        e[SPAWN_PRIORITY_FIELD] = typeof e.priority === "number" ? e.priority : routedPriority;
         e.priority = pickerPriority;
       }
     }
@@ -394,7 +370,7 @@ export function orderForModelPicker(
   const rank = (model: CatalogModel): number => {
     const slug = catalogModelSlug(model);
     const featuredIndex = featuredRank(slug) ?? featuredRank(`${model.provider}/${model.id}`);
-    const natural = featuredIndex ?? 5;
+    const natural = featuredIndex ?? routedNaturalPriority(featured.length);
     const index = pickerRank(slug) ?? pickerRank(`${model.provider}/${model.id}`);
     if (preset !== null) return index === undefined ? natural : PICKER_ORDER_PRIORITY_BASE + index;
     if (complete) return index ?? pickerOrder.length + natural;
@@ -405,15 +381,7 @@ export function orderForModelPicker(
   return [...models].sort((a, b) => rank(a) - rank(b));
 }
 
-/**
- * True when an existing catalog row was authored by OpenCodex routing (#855).
- * Every generated routed row — current full-slug form, the June–July 2026
- * provider-name form, and legacy combo aliases — carries the stable
- * description prefix `Routed via opencodex → `, or — when a combo overrides its description
- * (#7229) — the `opencodex_routed_origin` marker (./ownership); foreign rows from Cursor or
- * user tooling do not. `owned_by` describes upstream ownership, and `comp_hash`
- * describes history compatibility; neither is an authorship signal.
- */
+/** True when an existing catalog row was authored by OpenCodex routing. */
 export function isOcxAuthoredRoutedEntry(entry: RawEntry): boolean {
   if (isNativeAliasCatalogEntry(entry)) return true;
   const slug = typeof entry.slug === "string" ? entry.slug : "";
@@ -480,9 +448,7 @@ export function mergeCatalogModelsWithNativeRecovery(
 export interface ObservedCatalogMergePolicy {
   /** Required observed/fixed set; the core merge never consults ambient catalog state. */
   readonly nativeBackfillSlugs: readonly string[];
-  /** Whether unsupported OpenAI-family bare rows survive the merge. */
   readonly unsupportedNativeEntries: "preserve" | "drop";
-  /** Whether merge-policy collision/preservation warnings belong to this caller's flow. */
   readonly warningPolicy: "emit" | "suppress";
 }
 
@@ -579,13 +545,8 @@ export interface ObservedCatalogMergeInput {
   readonly multiAgentMode: MultiAgentMode;
   readonly multiAgentV2Enabled: boolean;
   readonly keepNativeChatGptOnV1?: boolean;
-  /** Resolved `multiAgentModeByModel` entries; see MultiAgentModeOptions.modelModes. */
   readonly multiAgentModeByModel?: ReadonlyMap<string, MultiAgentModelMode>;
   readonly exactComboSlugs: ReadonlySet<string>;
-  /**
-   * Current combo row descriptions by public slug (#7229). When supplied, retained combo rows
-   * are re-projected onto it; absent means the caller has no config and leaves them unchanged.
-   */
   readonly comboDescriptions?: ReadonlyMap<string, string>;
   readonly hasPhysicalComboProvider: boolean;
   readonly includeNativeOpenAi: boolean;
@@ -653,8 +614,6 @@ export function mergeCatalogEntriesFromObservedState({
     .filter(entry => !isCodexControlPlaneModel(entry.slug))
     .map(entry => restoreNativeDisplayName(structuredClone(entry) as RawEntry));
   const detachedRoutedEntries = routedEntries.filter(entry => !isCodexControlPlaneModel(entry.slug)).map(entry => structuredClone(entry) as RawEntry);
-  // Track this invocation's generated custom rows, not ownership markers read from disk.
-  // Their builder already finalized exact native ladders and ordinary routed mock tiers.
   const freshCustomEntries = new Set(detachedRoutedEntries.filter(entry =>
     entry.opencodex_catalog_kind === CODEX_CUSTOM_MODEL_CATALOG_KIND));
   const detachedAccountBoundEntries = accountBoundEntries
@@ -774,10 +733,6 @@ export function mergeCatalogEntriesFromObservedState({
         || !isUnsupportedOpenAiNativeSlug(m.slug as string)))
     .map(m => {
       const slug = m.slug as string;
-      // Fallback-quality entries (ocx synthesis / codex-rs model_info fallback: display_name
-      // stamped with the bare slug) are upgraded to the pinned upstream snapshot entry so a
-      // previously synthesized ladder (e.g. luna advertising ultra) self-heals on sync. A
-      // genuine catalog entry (real display name) is preserved untouched.
       if (shouldUpgradeToUpstreamEntry(m)) {
         const upstream = upstreamNativeEntry(slug)!;
         const finished = finishUpstreamNativeEntry(upstream, 9, openaiContextCap);
@@ -898,7 +853,7 @@ export function mergeCatalogEntriesFromObservedState({
     const featuredRank = featuredRankOf(slug);
     entry.priority = featuredRank !== undefined
       ? featuredRank * priorityStride
-      : (accountSelectors.length > 0 ? 1_000 : 0) + 5;
+      : (accountSelectors.length > 0 ? 1_000 : 0) + routedNaturalPriority(featured.length);
     if (featuredRank !== undefined || fullPickerOrder) continue;
     const pickerIndex = rankOf(slug);
     if (pickerIndex !== undefined) {
@@ -1023,12 +978,6 @@ export function mergeCatalogEntriesFromObservedState({
       isRouted: finalRoutedEntrySet.has(m),
       preserveNativeAccessPrograms,
     });
-    // Mock-max universality (260709): preserved routed entries from disk may predate
-    // the max rung — ensure it here so subagent max spawns validate on every
-    // reasoning-capable entry. A suppressed preserved row that already contains max keeps it;
-    // without persisted provenance, only a healthy provider rebuild can distinguish and remove
-    // an older synthetic rung from a real provider-declared rung. max only: 5.6 exact ladders
-    // (luna: no ultra) stay intact.
     if (!freshCustomEntries.has(m) && !exactCombo && !reserveProjection && e.opencodex_acp_thought_levels !== true
       && !String(e.slug ?? "").startsWith("opencode-go/")) {
       const levels = Array.isArray(e.supported_reasoning_levels)
@@ -1103,7 +1052,6 @@ export function mergeCatalogEntriesFromObservedState({
   return versionedEntries;
 }
 
-/** Merge retained-sync rows using the process-observed Codex feature state. */
 export function mergeCatalogEntriesForSync(
   catalogModels: RawEntry[],
   routedEntries: RawEntry[],

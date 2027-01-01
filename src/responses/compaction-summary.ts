@@ -2,6 +2,11 @@ import type { AdapterEvent } from "../types";
 import { releaseTranslatedEvent, type TranslatorBudget } from "../lib/translator-budget";
 import { isTruncatedStopReason } from "./truncated-stop-reason";
 
+/** These adapters preserve the tool catalog for prefix reuse but must return only a summary. */
+export function usesTextOnlyCompaction(adapterName: string): boolean {
+  return adapterName === "anthropic" || adapterName === "openai-chat";
+}
+
 type SummaryFailure = { type: "upstream_error"; code: "compaction_invalid_summary"; message: string };
 const summaryFailures = new WeakMap<object, SummaryFailure>();
 
@@ -20,7 +25,7 @@ export function bindBufferedCompactionFailure(response: Response, event: Adapter
 export async function* guardCompactionSummary(
   events: AsyncIterable<AdapterEvent>,
   budget: TranslatorBudget,
-  policy: "anthropic" | "vertex" = "anthropic",
+  policy: "text-only" | "vertex" = "text-only",
 ): AsyncGenerator<AdapterEvent> {
   let hasText = false;
   let attemptedTool = false;
@@ -38,12 +43,12 @@ export async function* guardCompactionSummary(
       if (!isTruncatedStopReason(event.stopReason)
         // An absent stop reason is accepted, as on every other completion path: some
         // Anthropic-compatible endpoints omit it. An explicit non-terminal reason is not.
-        && ((policy === "anthropic" && attemptedTool) || !hasText
+        && ((policy === "text-only" && attemptedTool) || !hasText
           || (event.stopReason !== undefined && event.stopReason !== "end_turn" && event.stopReason !== "stop_sequence"))) {
         releaseTranslatedEvent(event, budget);
         const failure: SummaryFailure = {
           type: "upstream_error", code: "compaction_invalid_summary",
-          message: policy === "anthropic"
+          message: policy === "text-only"
             ? "Compaction requires a non-empty text summary without tool calls and a normal completion."
             : "Compaction requires a non-empty text summary and a normal completion.",
         };

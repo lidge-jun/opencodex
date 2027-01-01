@@ -14,18 +14,16 @@ Bun-native TypeScript with no separate server compile step.
 - `src/` — proxy runtime: routing, provider adapters, config, management API.
 - `tests/` — Bun tests in domain directories that mirror `src/`
   (`tests/<domain>/*.test.ts`; `providers/` and `adapters/` have one more
-  level for the larger vendors). The explicit map is
-  `scripts/test-layout/layout.json` plus its `explicitShards` sibling maps, with regex seeds and migration state in
-  `scripts/test-layout/seeds.json`; `tests/test-layout.test.ts` enforces that every file resolves to a
-  domain and sits in it, and only the two layout guards live at the root.
+  level for the larger vendors). `tests/test-layout.test.ts` holds the short list
+  of domain directories and rejects a test at the root, in an unknown or deeper
+  directory, under `helpers/` or `fixtures/`, or with a file name another domain
+  already uses. There is no per-file map: put a new test in its domain directory.
   Shared helpers in `tests/helpers/`, fixtures in `tests/fixtures/`, broader
-  scenarios in `tests/e2e-style/`. Source-oracle tests resolve the repository
+  scenarios in `tests/e2e-style/`. Existing source-oracle tests resolve the repository
   through `tests/helpers/repo-root.ts` (`repoRoot()`, `repoPath()`,
-  `helperPath()`, `fixturePath()`), never `import.meta.dir + "/.."`. A new
-  test file lands in its domain directory and needs an entry in both
-  `layout.json` `explicit` (or its domain shard) and a `tests/fixtures/test-layout-expected*.json` shard
-  (`tests/test-layout-tooling.test.ts` names the missing one); the regex
-  seeds in `seeds.json` place a conventionally named file until then.
+  `helperPath()`, `fixturePath()`), never `import.meta.dir + "/.."`.
+  `scripts/arch/test-behavior-roster.txt` records every case; see
+  "Removing or renaming a test case".
   History: `devlog/_fin/260905_test_modularization_and_windows/`.
 - `gui/` — React + Vite dashboard; packaged output is served from `gui/dist`.
 - `app/` — native macOS WidgetKit extension bundled into the Tauri desktop app;
@@ -33,8 +31,6 @@ Bun-native TypeScript with no separate server compile step.
   executables, not XCTest bundles — Command Line Tools ships neither a usable
   XCTest module nor the swift-testing runtime.
 - `docs-site/` — public docs (Astro + Starlight), deployed to GitHub Pages.
-- `go/` — retired Go native-runtime experiment; kept only where the TypeScript
-  runtime still references it. New work does not go here.
 - `structure/` — maintainer invariants and architecture notes; read before
   changing shared subsystems. [`structure/INDEX.md`](./structure/INDEX.md) is the
   reading order and the source-ownership table, and
@@ -57,17 +53,85 @@ directory (`src/`, `gui/`, `docs-site/`, `scripts/`, `.github/`).
 ## Rust development
 
 Read the [proxy roadmap](devlog/_plan/261219_rust_proxy/00_roadmap.md) before porting.
-Keep TypeScript authoritative; add a shared regression case before changing behavior.
+Keep TypeScript authoritative. Exercise both implementations with the same
+boundary cases under [the test rules](#test-discipline).
 For parallel builds follow the [disk and kache guide](native/BUILDING.md): use separate
 worktree targets, no incremental builds, and run `bun scripts/rust-preflight.mjs`
 before heavy local builds. Stop on refusal. Never change global settings or purge
 another worktree. Neither CI nor contributors need kache.
 
-For Rust, aim for 300 to 600 lines per responsibility. At 800 lines review
-boundaries. The file-size ratchet rejects new scanned .rs files at 1,000 lines
-(including tests); existing oversized paths may only shrink. Keep tests near
-their contract, not in unrelated helpers. Do not generate empty crates up front.
+Keep tests near their contract. Do not generate empty crates up front.
 Use the [end-to-end checklist](devlog/_plan/261219_rust_proxy/10_e2e.md) for port claims.
+
+## Code, Test, and Comment Discipline
+
+### Hard size and complexity caps
+
+SLOC excludes blank and comment-only lines. Raw lines include both.
+
+| Scope | Maximum per file |
+| --- | ---: |
+| Production TS, JS and TSX in `src/` and `gui/src/` | 500 SLOC |
+| Scripts | 600 SLOC |
+| Tests, including GUI tests | 800 raw lines |
+| Rust (`.rs`), aiming for 300–600 lines per responsibility | 1,000 lines |
+| CSS | 800 lines |
+
+Honor stricter checks in the checkout. Where `scripts/file-size-ratchet.ts`
+rejects new Rust files at 1,000 lines, keep them below that threshold.
+
+Limit each function to **200 code lines** and **40 cyclomatic branches**.
+Class inheritance chains may span at most **3 edges**.
+
+Existing overages have **zero growth**. Keep baselines downward-only with
+`Math.min(previousCap, measuredValue)`. Never raise or drop a cap in any
+baseline or ratchet JSON file. Use `check:baseline-tamper` to compare limits
+against the trusted base. In `scripts/ratchets.json`, only `test-files-total`,
+`test-lines-total`, `prod-comment-lines-total` and `repo-comment-lines-total`
+are advisory snapshots. `check:ratchets --update` refreshes them in either
+direction. The other ten metrics, including `arch-exceptions-total`, have
+hard ceilings. All fourteen keys are required. Per-PR growth and comment
+checks still apply. If two changes touch a capped file, check their
+combined size and simplify or split by responsibility before merging.
+
+### Test discipline
+
+Default to **0 new tests**. Pure refactors and dead-code deletions add none.
+Add a permanent test only for a real behavior boundary such as data loss,
+security, authentication or access control (ACLs), a race between concurrent
+operations, a wire or parser contract, or cross-platform path handling.
+Prefer extending an existing case or test file. If it is full, consolidate
+duplicates or separate distinct contracts. Never create a sibling just to fit a cap.
+
+Apply the **two-edit rule**. The test must fail when an edit breaks the
+contract and pass when an edit only refactors its implementation. Assert an
+observable result, state change or error. Run moved cases in isolation to
+catch dependencies on state left by earlier tests.
+
+Do not add source-oracle greps of `src/` or `gui/src/` (including
+`readFileSync('src/...')`), `toHaveClass`, `toHaveStyle`, static markup
+string scrapes, self-assertions, or a bare `toHaveBeenCalled` without an
+output or state assertion. Never leak global `mock.module()` overrides
+across tests.
+
+### Comment discipline
+
+Default to **0 new comments**. Use names and control flow that explain the code.
+When a constraint needs explanation, say why in **at most 4 lines**. Preserve
+load-bearing `SAFETY:` and `INV-*` anchors, security and OS constraints
+such as `O_NOFOLLOW` and `CP949`, licenses, and compiler or linter directives.
+
+Omit apologies, permission slips, narration of the code, ASCII dividers
+(`// ===`, `// ---`), `Arrange/Act/Assert` headers and commented-out code.
+Do not add bare issue numbers such as `#1234`, Wave, Phase or PR history,
+linkless TODOs or JSDoc types that repeat TypeScript annotations.
+
+### Architecture and anti-bloat discipline
+
+Delete unused internal exports and superseded code in the same PR. Introduce
+no import cycles or one-line re-export shims outside index files. Name each
+module for its responsibility. Do not add catch-all files named `helpers.ts`,
+`utils.ts`, `misc.ts` or `common.ts`.
 
 ## Optional subsystems stay off the core path
 
@@ -129,10 +193,8 @@ different pointer, so every branch move and promotion dragged a diff.
   Reference *clones* are gitignored: they are third-party source carrying their
   own licenses and have no business in this repository's history.
 
-Build and typecheck do not read `devlog/`. The test-layout membership oracle reads
-`devlog/_fin/260905_test_modularization_and_windows/001_test_inventory.md`; sparse
-checkouts running that test must materialize this tracked input. `privacy:scan`
-also reads `devlog/` to keep public development notes safe to publish.
+Build and typecheck do not read `devlog/`. `privacy:scan` reads it to keep public
+development notes safe to publish.
 
 Two mechanical guards in `tests/ci-workflows/repo-hygiene.test.ts` back this up: no `160000`
 gitlink may be tracked anywhere, and neither the vendored reference clones nor
@@ -216,9 +278,27 @@ bun run test:changed   # import-graph tests against the resolved `dev` merge bas
 bun run test           # full tests/ suite (default before review)
 bun run lint:gui       # GUI eslint
 bun run privacy:scan   # credential/privacy scan used by CI
+bun run check:arch     # every src/ and gui/src/ module is reachable from a production entrypoint
+bun run check:test-roster # no test case disappeared without a recorded reason
 bun run structure:check # structure/ doc-map, ownership, and invariant-binding gate
 bun run structure:index # regenerate structure/INDEX.md from structure/manifest.json
 bun run build:gui      # Vite GUI build
+```
+
+For the [discipline rules](#code-test-and-comment-discipline), check the
+scripts in the checkout's `package.json` before running these commands.
+If a check is missing, review its rule directly and report the gap.
+
+```bash
+bun run lint:root              # lint runtime and scripts
+bun run check:ratchets         # enforce quality ceilings and report growth totals
+bun run check:source-oracles   # detect tests that grep implementation files
+bun run check:function-budgets # check function size and complexity
+bun run check:comments         # check comment discipline
+bun run check:test-quality     # detect weak assertions and test isolation issues
+bun run check:vague-modules    # flag catch-all module names
+bun run check:unused-exports   # find unused internal exports
+bun run check:baseline-tamper  # reject raised or missing caps
 ```
 
 `skills/ocx/` is the operating reference for the CLI — what an agent reads to *drive* a running
@@ -260,38 +340,63 @@ The repository does not install an automatic pre-push validation hook;
 
 Do not rerun passing checks on unchanged code merely for additional confidence.
 
+## Replacement cutover
+
+A pull request that adds a replacement for existing code finishes the switch in the same
+pull request:
+
+1. Move every production caller to the replacement.
+2. Delete the old code, obsolete tests, locale keys and feature flag. Keep coverage of surviving contracts.
+3. Pass `bun run check:arch`.
+
+Test-only callers do not count as use. `check:arch` walks the
+imports, type imports included, from `scripts/arch/entrypoints.json` and fails on any module,
+stylesheet or JSON file under `src/` or `gui/src/` that no production entrypoint reaches. Add an
+entrypoint only for a file that something outside the import graph really starts, and name what
+starts it in `declaredIn` or `loadedBy`.
+
+A cutover that needs more than one pull request lists each unreachable file in
+`scripts/arch/exceptions.json` with an `issue` (a number, or a phase described in that file), an
+`owner` and an `expiresAt` at most 30 days away. The check fails once that date has passed, and also
+when a listed file becomes reachable or is deleted, so remove the entry in the change that does
+either. Do not extend a date to get a green run: wire the module in or delete it.
+
+A compatibility alias or flag that has to stay states its removal version in a comment beside the
+code.
+
+The `static` job of CI runs `check:arch` and `check:test-roster`, the latter against the base of the pull
+request. Run both before you push, because they take seconds.
+
+### Removing or renaming a test case
+
+`scripts/arch/test-behavior-roster.txt` tracks each `describe > test` path under
+`tests/` and its declaration count. Run `bun run check:test-roster --update`
+to record new cases before merging or deleting test files. Moving a case
+between files needs no removal entry if its path stays the same. Adding an
+outer `describe` also qualifies when the full old path remains a suffix of
+the new path (`--moved` lists these cases).
+
+Record deletions and renames in the `removals` array of a numbered JSON shard
+under `scripts/arch/test-roster-removals/`. List each old path once across all
+shards as `name`, with a specific `reason`. Include `replacedBy` for a rename
+and `count` for multiple removed declarations.
+
+Record renames first, then run `bun run check:test-roster` and review every
+missing case. If all remaining deletions share a category and reason, use
+`bun run check:test-roster --consolidate <category> --reason "<text>"`.
+Choose `consolidated`, `oracle-replaced`, `slop-pruned` or `duplicate-removed`.
+This records **all** outstanding removals in the shards. Review the generated
+changes. Use `--update` separately when recording new cases.
+
+Never drop roster lines by hand. Run `bun run check:test-roster --base origin/dev`
+to check for roster losses and test growth. For a stacked PR, use the fetched
+parent branch as the base. Review assertions and table rows separately.
+
 ## What a green pull request does not tell you
 
-Exact-head CI cannot see a defect that exists only in the union of two changes. Each
-branch is correct at its own head, the merge is not, and the failure lands on whoever
-pushes next. One round produced ten of these, including an hour of red `dev`, so the
-classes below are worth checking before you push rather than after.
-
-### The file-size ratchet has almost no headroom
-
-`tests/fixtures/file-size-baseline.json` records a line cap per file and
-`updateBaseline` uses `Math.min`, so a cap only ever moves **downward**. Raising one is
-not possible by design, and a cap is not a suggestion you can negotiate with.
-
-At the time of writing, 39 of the 51 tracked files sit at **exactly** their cap and three
-more are within five lines. Among them are `src/server/index.ts`, `src/config.ts`,
-`src/server/responses/core.ts`, `gui/src/pages/Models.tsx`, and the large test files
-`tests/codex-integration/codex-catalog.test.ts` and
-`tests/responses/openai-responses-passthrough.test.ts`. Adding one line to any of them
-fails `file-size ratchet: repository` for your branch and for every branch cut from
-`dev` afterwards.
-
-Two branches can each stay under a cap alone and sum over it together; that is what
-happened in #4908, #5011 and #5018. The remedy is always a move, never a number: put the
-new case in a sibling file, byte for byte, and register it in **both**
-`scripts/test-layout/layout.json` (or its domain shard) and a `tests/fixtures/test-layout-expected*.json` shard.
-`d3ca5522db` is the original precedent.
-
-A moved test is not automatically the same test. One case moved out of
-`codex-v2-gate.test.ts` failed in isolation and then failed again in place once unrelated
-blocks moved around it, because its final assertion was reading catalog state earlier
-cases had warmed rather than the contract. If a moved case changes colour, suspect the
-case before the move.
+Two branches can pass independently and fail together. Check shared
+[size limits](#hard-size-and-complexity-caps) and exhaustive declarations
+against the combined changes before merging.
 
 ### Anything exhaustive over a union
 
@@ -299,15 +404,9 @@ A locale catalog, a `satisfies Record<Union, ...>`, a hand-maintained roster, a 
 generated documentation. Adding a member to the union in one branch while another branch
 adds a consumer keyed by it produces a merge that typechecks in neither direction.
 
-`typecheck` precedes every job, so one missing member is not one red suite. It took down
-fourteen checks on `dev` — all four test shards, `docker smoke`, `storage policy`,
-`api usage` and all three `npm-global` smokes — when a closed translation namespace still
-listed nine locales after a tenth had landed.
-
-Counts drift the same way and more quietly, because both sides write a plausible number.
-Two branches each added one CLI capability and each wrote `47`; the merged truth was 48.
-Two each added one provider preset and each wrote `94`; the registry had 95. Prefer
-deriving a count or a member list from the thing it describes over restating it.
+Derive counts and member lists from the registry they describe. Two branches
+that each add a provider can independently record the same new count, leaving
+the combined list one provider short in the docs.
 
 ## Minimal containers and agent sandboxes
 
@@ -337,8 +436,6 @@ They are not regressions; do not re-investigate them:
   still a replacement` and `Codex Log Guard inspection > repeat inspection is
   memoized and invalidated by a write` rely on filesystem mtime granularity
   that some container filesystems do not provide.
-
-Everything else passes (15480 pass / 16 skip / 5 fail as of 2.35.0).
 
 ## Issues and pull requests (agents)
 
@@ -381,31 +478,46 @@ than nudged.
   recorded in [`CREDITS.md`](./CREDITS.md); `missing_coauthor_credit` in
   `.github/scripts/pr-carry-attribution.cjs` is why the list should not grow.
 
-## CI policy (maintainer decision — do not change)
+## CI policy (owner-approved 3-stage policy — do not change)
 
-- Pull requests run the **fast Ubuntu subset by default**: `gates` plus `test changed`. `test changed`
-  runs the tests closest to the diff, up to about 600 recorded test-seconds, and its job summary says how
-  many it deferred (`scripts/ci/affected-tests.ts`). A CI, harness, toolchain or dependency change runs the
-  five full Ubuntu shards instead.
-- Heavier checks on a pull request are **opt-in, by label**. Set the labels when you create the pull
-  request. Changing one of them later cancels the run in progress and starts it again, if that run had read
-  the labels already. Other labels do not touch a run. A requested job that did not run fails the `ci` check.
+- **Stage 1 (default PR):** Pull requests run the **fast Ubuntu subset by default**: `static` (concurrent
+  Track A typechecks + Track B scanners via `scripts/ci/run-static-checks.ts`, plus the JS semantics corpus
+  and nine repo-wide `tests/` guards), `gates` (release checks, full GUI build, storage-policy/api-usage
+  families, and Stage 1 affected GUI tests via `scripts/ci/affected-gui-tests.ts`), and `test changed`
+  (`scripts/ci/affected-tests.ts`, up to about 600 recorded test-seconds). A CI, harness, toolchain or
+  dependency change selects the four full hosted Ubuntu shards instead of `test changed`.
+- **Stage 2 (opt-in expanded PR / train verification, by label):** Set labels when creating the pull
+  request. Changing any CI label cancels an in-progress run that already read labels and starts it again.
+  Other labels do not touch a run. A requested job that did not run fails the `ci` check.
 
-  | Label | Adds |
+  | Label | Adds / Behavior |
   | --- | --- |
-  | `ci:full` | the five full Ubuntu shards, for any changed path |
+  | `ci:train` | Stage 2 batched train lane: four hosted Ubuntu shards, full GUI test suite, and automatic Windows shards (8) when Windows-sensitive |
+  | `ci:full` | the four hosted Ubuntu shards + full GUI test suite, for any changed path |
   | `ci:windows` | the Windows release set, eight shards |
   | `ci:macos` | the four macOS shards |
+  | `ci:no-reuse` | disables PR-scoped incremental slice reuse and forces 100% fresh execution |
 
-  Use `ci:full` when a change reaches shared contracts in ways the selection cannot see, such as a
-  subprocess or a file that a script reads as data. Use a platform label for one risky change. The account
-  has five macOS slots, so do not add `ci:macos` by habit.
-- Merged pull requests are verified in batches by a manual `dev` dispatch (`MAINTAINERS.md`, "Batched
-  merges"). Only a successful complete `lane=all` run is release evidence, for its exact dev commit. A pull
-  request run, with or without labels, and a narrower manual lane are not.
+  Use `ci:train` on batched integration/train PRs, `ci:full` when a change reaches shared contracts the
+  import graph cannot see, and a platform label for one risky change. The account has five macOS slots, so
+  do not add `ci:macos` by habit.
+- **PR-scoped incremental slice reuse (`scripts/ci/slice-reuse.mjs`):** On same-repository PRs (never any
+  fork, including collaborator forks; never `dependabot*`, `renovate*`, or `github-actions[bot]`; never
+  `dev` pushes or manual dispatches), `changes` hashes each slice's inputs (including lockfile/workflow/
+  harness foundation) and skips unchanged green jobs or individual test shards in 0 seconds when a
+  direct-execution green witness exists on the same PR. `ci` and `rust-crates` fail closed by re-verifying
+  every reused witness live against GitHub Actions API and the run-scoped manifest artifact; `changes` fails
+  open (runs fresh) on any API or parse ambiguity. Separately for runner placement, untrusted contributor
+  forks and Dependabot/Renovate PRs stay 100% on GitHub-hosted runners, while non-bot fork PRs with
+  `OWNER`/`MEMBER`/`COLLABORATOR` association may use `lidge` when `LIDGE_RUNNERS=on` (and still never reuse
+  slices).
+- **Stage 3 (release evidence):** Merged pull requests are verified in batches by a manual `dev` dispatch
+  (`MAINTAINERS.md`, "Batched merges"). Only a successful complete `lane=all` run on `dev` (100% fresh
+  execution, **zero** slice reuse) is release evidence, for its exact dev commit. A pull request run, with
+  or without labels, and a narrower manual lane are not.
 - The Windows part of `lane=all` runs the tests that can differ on Windows plus core paths
-  (`scripts/ci/windows-test-set.ts`). `windows-full.yml` runs the complete suite there. It blocks nothing;
-  file and fix what it finds.
+  (`scripts/ci/windows-test-set.ts`). `windows-full.yml` runs the complete suite there (no reuse). It blocks
+  nothing; file and fix what it finds.
 - To check single test files on a hosted Windows runner before `ci:windows`, run
   `gh workflow run windows-files.yml --ref <branch> -f files="tests/windows/x.test.ts"`. It is a diagnosis
   and replaces no required check.
@@ -413,7 +525,7 @@ than nudged.
   order. A pass is reported as flaky in the job summary. Fix a flaky test instead of relying on the repeat.
   A crash or a timeout is never repeated.
 - A manual `lane=all` dispatch is a **batch check on `dev`**, never a per-PR gate.
-  One run is 40 jobs (12 Windows, 9 macOS, 19 Linux) and several runner-hours, and the
+  One run is 37 jobs (12 Windows, 9 macOS, 16 Linux) and several runner-hours, and the
   account has only five macOS slots (a macOS job can queue), so per-PR dispatches starve
   every other check. On 2026-10-27, parallel agent lanes dispatched 48 of them in twelve hours (about 13,000
   runner-minutes). The queue passed 200 runs, and ordinary PR checks waited hours to start.
@@ -423,10 +535,11 @@ than nudged.
   - Do not dispatch `lane=all` for a PR branch. Run it once for a batch on `dev`;
     never re-dispatch merely because the head moved or rerun to green. Cancel your
     own superseded dispatches with `gh run cancel`.
-  - Every description edit or label change starts a `PR gates` run with three gate jobs. Batch
-    those edits, and keep the number of agents working pull requests in parallel small.
-- **Never** add a `dev` push trigger, or macOS/Windows jobs that run on a pull request
-  without a label, to any workflow. PRs that change this policy will be closed.
+  - Every description edit or label change starts a `PR gates` run. Batch those edits, and keep the
+    number of agents working pull requests in parallel small. Merging or closing a pull request cancels its unfinished CI runs.
+- **Never** add a `dev` push trigger, or macOS/Windows jobs that run on Stage 1 PRs without a label, or
+  slice reuse on `workflow_dispatch`/`release.yml`/`service-lifecycle.yml`/`windows-full.yml`. PRs that
+  weaken this policy will be closed.
 
 ## Branch policy
 
@@ -499,8 +612,9 @@ reviewers (Codex, CodeRabbit).
   language. Be detailed and specific: name the file and line, describe the
   concrete failure mode, and suggest a fix. Avoid vague or purely stylistic
   commentary.
-- **Branch targeting:** flag any pull request that does not target `dev`
-  (releases and maintainer promotions are the only exceptions).
+- **Branch targeting:** flag any base other than `dev` unless a stacked child
+  targets the head branch of an open parent PR. Retarget the child to `dev`
+  when the parent merges or closes.
 - **Security boundary (highest priority):** changes touching authentication,
   credential/token handling, OAuth flows, GitHub Actions workflows, release
   automation (`scripts/release.ts`, `.github/workflows/release.yml`), or
@@ -511,11 +625,10 @@ reviewers (Codex, CodeRabbit).
 - **Runtime constraints:** the proxy is Bun-native. Flag Node-only APIs,
   assumptions about a compile step, or code paths that break `bun run
   typecheck` / `bun run test`.
-- **Tests:** behavior changes in `src/` need a focused regression test near
-  the existing tests for that subsystem. During implementation, run the relevant
-  focused files and use `bun run test:changed` for import-connected coverage as
-  described above. Full-suite validation is the default before review readiness;
-  the documented resource exception still requires focused regression tests.
+- **Tests:** apply [test discipline](#test-discipline) when reviewing coverage
+  of changed behavior. Run the relevant focused files and use `bun run test:changed`
+  for import-connected coverage. Follow the [validation policy](#commands)
+  before review readiness.
 - **Docs sync:** user-facing behavior changes should update `docs-site/` (and
   keep translated locales from contradicting the English source).
 - **Privacy:** `bun run privacy:scan` must stay green; never introduce logging

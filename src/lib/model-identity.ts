@@ -3,7 +3,7 @@ import { pinnedNativeModelRows } from "../codex/catalog/pinned-models";
 import { getModelMetadata, resolveMetadataProvider } from "../generated/model-metadata";
 
 /** Longest model identity a row or relayed header may carry. */
-export const MAX_MODEL_IDENTITY_LENGTH = 128;
+const MAX_MODEL_IDENTITY_LENGTH = 128;
 
 /**
  * A model identity (served, resolved, or a relayed model header) is an identifier, never free-form
@@ -24,14 +24,8 @@ const PINNED_MODEL_IDS: ReadonlyMap<string, string> = new Map(
   pinnedNativeModelRows().flatMap(row => typeof row.slug === "string" ? [[row.slug, row.slug] as [string, string]] : []),
 );
 
-/**
- * An upstream-reported model string is kept only when it exactly equals a model id this proxy
- * already knows: one of `known` (the requested model, the routed target, the wire model, a
- * configured target), a model the bundled Codex catalog pins, or a model in the bundled metadata
- * catalog for `provider` (the selected provider). The identity grammar still applies first. What is
- * returned is the proxy's own copy of the matched id; anything else is undefined, because no grammar
- * can tell a prefixless credential from a model name.
- */
+// What is returned is the proxy's own copy of the matched id; anything else is undefined, because no
+// grammar can tell a prefixless credential from a model name.
 export function knownModelIdentity(value: unknown, known: Iterable<unknown> = [], provider?: string): string | undefined {
   const bounded = boundedModelIdentity(value);
   if (bounded === undefined) return undefined;

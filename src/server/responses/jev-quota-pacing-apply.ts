@@ -1,8 +1,3 @@
-/**
- * Auto records eligible tiers at route normalization and settles the choice only after
- * authentication. Account moves repeat that choice without influencing target selection.
- * Manual choices keep the normal path and contribute observations to the same history.
- */
 import { cachedUltraFastGrant } from "../../codex/model-entitlements";
 import { codexDispatchQuotaFull, codexUltraFastDispatchEligible } from "../../codex/ultra-fast-dispatch";
 import { MAIN_CODEX_ACCOUNT_ID } from "../../codex/account-id";
@@ -10,7 +5,7 @@ import { isMainQuotaDispatchLive, isMainQuotaWriterLive } from "../../codex/main
 import { CodexModelAvailabilityError, createCodexAuthDispatchGuard, type CodexAuthContext } from "../../codex/auth-context";
 import { codexQuotaScopeForModel } from "../../codex/routing/health-store";
 import { jevPacedTierForAccount, type JevPacedTier, type JevPacingReason } from "../../combos/jev-quota-pacing";
-import { noteJevPacingSend, type JevPacingProvider, type JevPacingTierRank } from "../../combos/jev-quota-pacing-history";
+import { jevPacingHistoryActive, noteJevPacingSend, type JevPacingProvider, type JevPacingTierRank } from "../../combos/jev-quota-pacing-history";
 import { comboBlocksSpeedTier } from "../../combos/speed";
 import { normalizeSpeedForecast } from "../../lib/jev-quota-pacing-report";
 import { modelIdWithoutBracketSuffix } from "../../lib/model-suffix";
@@ -19,7 +14,8 @@ import { isCanonicalOpenAiForwardProvider } from "../../providers/openai-tiers-d
 import type { OcxComboSpeedTier, OcxConfig, OcxParsedRequest, OcxProviderConfig } from "../../types";
 import type { OcxJevQuotaPacingPlan } from "../../types/request";
 import type { AdapterRequest } from "../../adapters/base";
-import type { PhysicalHeaderGuard, WireSend } from "./fetch-helpers";
+import type { PhysicalHeaderGuard } from "./http-send";
+import type { WireSend } from "./provider-fetch";
 import { CodexAutoSpeedDispatchError } from "./codex-auth-error";
 import { codexRequestDispatchGuard } from "./codex-daybreak-wire";
 
@@ -28,7 +24,6 @@ type JevQuotaPacingCandidate = JevQuotaPacingPlan["candidates"][number];
 
 type PacingRoute = { provider: OcxProviderConfig; modelId?: string };
 
-/** The account a Codex auth context will bill, or undefined when that is not one this proxy observes. */
 function pacingAccount(route: PacingRoute, ctx: CodexAuthContext | undefined): { provider: JevPacingProvider; id: string } | undefined {
   if (!ctx || !isCanonicalOpenAiForwardProvider(route.provider)) return undefined;
   if (ctx.kind === "pool") return { provider: "codex", id: ctx.accountId };
@@ -37,7 +32,6 @@ function pacingAccount(route: PacingRoute, ctx: CodexAuthContext | undefined): {
   return ctx.mainQuotaDispatch && isMainQuotaDispatchLive(ctx.mainQuotaDispatch) ? { provider: "codex-main", id: MAIN_CODEX_ACCOUNT_ID } : undefined;
 }
 
-/** Record the accelerated tiers this route could send and settle the caller's speed choice. */
 export function planJevQuotaPacing(
   parsed: OcxParsedRequest,
   input: {
@@ -117,9 +111,9 @@ export function recordJevPacingDispatch(
   observation?: OcxParsedRequest["options"]["tierObservation"],
   tierLog?: AdapterRequest["tierLog"],
 ): void {
-  if (!config.autoSpeed?.enabled) return;
-  const rank = dispatchedTierRank(tier, observation);
   const plan = observation?.jevQuotaPacing;
+  if (!config.autoSpeed?.enabled && !plan && !jevPacingHistoryActive()) return;
+  const rank = dispatchedTierRank(tier, observation);
   // Publish only a confirmed tier. A pre-send refusal has no sent tier, even if the adapter
   // already built a request. Gateways can report a send without owning a subscription bucket.
   if (plan && tierLog && rank !== null) {
@@ -146,12 +140,11 @@ export function recordJevPacingDispatch(
   noteJevPacingSend("codex-main", MAIN_CODEX_ACCOUNT_ID, rank, Date.now(), { lineage: writer.identityKey }, modelId);
 }
 
-/** Read the current credential and serializer proof on each physical send, including rebuilt requests. */
 export function createPacingDispatchObserver(
   config: Pick<OcxConfig, "autoSpeed">, route: PacingRoute, admission: { authCtx: CodexAuthContext }, parsed: OcxParsedRequest,
   currentRequest: () => Pick<AdapterRequest, "outboundServiceTier" | "outboundModelId" | "tierLog">,
 ): ((event: WireSend) => void) | undefined {
-  if (!config.autoSpeed?.enabled) return;
+  if (!config.autoSpeed?.enabled && !parsed.options.jevQuotaPacing && !jevPacingHistoryActive()) return;
   return event => {
     const request = currentRequest();
     const tier = "serviceTier" in event ? event.serviceTier
@@ -210,7 +203,7 @@ export function applyJevQuotaPacing(
   authPolicy: Pick<OcxConfig, "ultraFastAccountIds" | "codexAccounts"> = config,
 ): void {
   const plan = parsed.options.jevQuotaPacing;
-  if (!plan && !config.autoSpeed?.enabled) return;
+  if (!plan && !config.autoSpeed?.enabled && !jevPacingHistoryActive()) return;
   const account = pacingAccount(route, ctx);
   // Publish observed quota for manual sends too, but only with a matching
   // generation-bound dispatch. A login change cannot inherit the old writer.

@@ -1,4 +1,6 @@
 import { homedir } from "node:os";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import type { OcxConfig } from "../../types";
 import { assertClientLifecycleHeld, withClientLifecycleSync, type ClientLifecycleHeld } from "../../client/lifecycle-lock";
 import { getConfigDir } from "../../config/paths";
@@ -6,11 +8,12 @@ import { localInferenceDestination } from "../../lib/local-destinations";
 import { AGY_CONNECTOR } from "./agy";
 import { ANTIGRAVITY_CONNECTOR } from "./antigravity";
 import { GATEWAY_PLACEHOLDER_KEY, clientRefusal, hasStash, removeEmptyStashDirectory } from "./io";
-import type { GatewayClientConnector, GatewayClientContext, GatewayClientId, GatewayClientResult, GatewayClientStatus, GatewayTarget } from "./types";
+import type { GatewayClientConnector, GatewayClientContext, GatewayClientId, GatewayClientResult, GatewayClientSafetyStatus, GatewayClientStatus, GatewayTarget } from "./types";
+import { unifiedIntegrationState } from "../unified-state";
+import { AGY_BIN_ENV, isAgyExecutable, resolveAgyBinary } from "../../adapters/agy-acp/binary";
+import { clientWriteRefusal } from "../../features/kill-switches";
 
 export type * from "./types";
-export { GATEWAY_PLACEHOLDER_KEY } from "./io";
-
 export const GATEWAY_CLIENTS: Readonly<Record<GatewayClientId, GatewayClientConnector>> = {
   antigravity: ANTIGRAVITY_CONNECTOR,
   agy: AGY_CONNECTOR,
@@ -24,7 +27,7 @@ export function productionGatewayClientContext(): GatewayClientContext {
   return { home: homedir(), platform: process.platform, env: process.env, stateDir: getConfigDir() };
 }
 
-export type GatewayTargetResolution = { ok: true; target: GatewayTarget } | { ok: false; code: "requires-admission-token" | "invalid-model"; message: string };
+type GatewayTargetResolution = { ok: true; target: GatewayTarget } | { ok: false; code: "requires-admission-token" | "invalid-model"; message: string };
 
 /** The URL a local client dials plus a non-secret placeholder key; refuses binds that demand a real credential. */
 export function resolveGatewayTarget(config: Pick<OcxConfig, "hostname" | "unauthenticatedLoopbackListener">, port: number, model?: string): GatewayTargetResolution {
@@ -41,10 +44,39 @@ export function resolveGatewayTarget(config: Pick<OcxConfig, "hostname" | "unaut
 }
 
 export function gatewayClientsStatus(ctx: GatewayClientContext, target?: GatewayTarget): GatewayClientStatus[] {
-  return GATEWAY_CLIENT_IDS.map(id => GATEWAY_CLIENTS[id].status(ctx, target));
+  return GATEWAY_CLIENT_IDS.map(id => publicGatewayStatus(GATEWAY_CLIENTS[id].status(ctx, target), ctx));
 }
 
-export type GatewayActionOutcome =
+/** The shell function calls the agy a terminal finds. The provider's binary override neither replaces nor hides that one. */
+function agyInstalled(ctx: GatewayClientContext): boolean {
+  const env: NodeJS.ProcessEnv = { ...ctx.env, HOME: ctx.home };
+  return [env, { ...env, [AGY_BIN_ENV]: undefined }].some(candidate => {
+    const binary = resolveAgyBinary(candidate, name => Bun.which(name, { PATH: ctx.env.PATH ?? "" }), ctx.platform);
+    return binary !== undefined && isAgyExecutable(binary, ctx.platform);
+  });
+}
+
+function publicGatewayStatus(status: GatewayClientSafetyStatus, ctx: GatewayClientContext): GatewayClientStatus {
+  const safetyState = status.state;
+  const available = status.id === "agy"
+    ? agyInstalled(ctx)
+    : Bun.which("antigravity") !== null
+      || [join(ctx.home, "Applications", "Antigravity.app"), "/Applications/Antigravity.app"].some(existsSync);
+  const unifiedState = unifiedIntegrationState({
+    safetyState: safetyState === "connected" ? "current" : safetyState === "drifted" ? "stale" : "absent",
+    // Settings that hold our connection prove the app, wherever it is installed.
+    installed: available || (status.id === "antigravity" && safetyState !== "disconnected"),
+    pending: status.pending === true,
+  });
+  return {
+    ...status,
+    safetyState,
+    state: safetyState,
+    unifiedState: status.pending ? "recovering" : status.unavailableEvidence ? "unavailable" : unifiedState,
+  };
+}
+
+type GatewayActionOutcome =
   | (GatewayClientResult & { id: GatewayClientId; action: "connect" | "disconnect"; status: GatewayClientStatus })
   | { ok: false; id: GatewayClientId; action: "connect"; code: "requires-admission-token" | "invalid-model"; message: string };
 
@@ -68,13 +100,16 @@ export function disconnectRecordedGatewayClients(ctx: GatewayClientContext, held
 export function connectGatewayClient(id: GatewayClientId, ctx: GatewayClientContext, config: Pick<OcxConfig, "hostname" | "unauthenticatedLoopbackListener">, port: number, model?: string): GatewayActionOutcome {
   const resolved = resolveGatewayTarget(config, port, model);
   if (!resolved.ok) return { ok: false, id, action: "connect", code: resolved.code, message: resolved.message };
-  const result = withGatewayLifecycle(ctx, () => GATEWAY_CLIENTS[id].connect(ctx, resolved.target));
-  return { ...result, id, action: "connect", status: GATEWAY_CLIENTS[id].status(ctx, resolved.target) };
+  const result = withGatewayLifecycle(ctx, () => {
+    const off = clientWriteRefusal();
+    return off ? clientRefusal(off) : GATEWAY_CLIENTS[id].connect(ctx, resolved.target);
+  });
+  return { ...result, id, action: "connect", status: publicGatewayStatus(GATEWAY_CLIENTS[id].status(ctx, resolved.target), ctx) };
 }
 
 export function disconnectGatewayClient(id: GatewayClientId, ctx: GatewayClientContext, target?: GatewayTarget): GatewayActionOutcome {
   const result = withGatewayLifecycle(ctx, () => GATEWAY_CLIENTS[id].disconnect(ctx));
-  return { ...result, id, action: "disconnect", status: GATEWAY_CLIENTS[id].status(ctx, target) };
+  return { ...result, id, action: "disconnect", status: publicGatewayStatus(GATEWAY_CLIENTS[id].status(ctx, target), ctx) };
 }
 
 /** The JSON both the management route and `ocx connect agy` return for an action. */

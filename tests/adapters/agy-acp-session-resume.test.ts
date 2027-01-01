@@ -1,6 +1,3 @@
-/**
- * Antigravity ACP adapter session resume tests driven against a scripted fake ACP child.
- */
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -22,6 +19,9 @@ import { removeTreeWithRetry } from "../helpers/remove-tree";
 import {
   FakeChild, OFFERED, fixtureResumeOwner, methods, modelOption, parsed, provider, run, script, terminal, thoughtOption, type Frame,
 } from "../fixtures/agy-acp/harness";
+import { useAgyDefaultHome } from "../helpers/agy-default-home";
+
+useAgyDefaultHome();
 
 afterEach(() => {
   clearAgyVersionCacheForTests();
@@ -906,7 +906,7 @@ describe("session resume", () => {
 
   test("drops kept session and live child when selected agy account changes", async () => {
     let launch = { args: ["--gemini-dir", "/tmp/acct-a"], env: { GEMINI_HOME: "/tmp/acct-a" } };
-    const launchSpy = spyOn(agyProfiles, "selectedLaunch").mockImplementation(() => launch);
+    const launchSpy = spyOn(agyProfiles, "launchForProfile").mockImplementation(() => launch);
     try {
       let spawns = 0;
       let reaped = 0;
@@ -1026,7 +1026,6 @@ describe("session resume", () => {
       adapter.runTurn!(firstRequest, { headers: new Headers(), translatorBudget: undefined as never }, () => {}),
     );
 
-    // Emit a config_option_update while the child sits idle between turns.
     liveChild!.stdout.write(JSON.stringify({
       jsonrpc: "2.0",
       method: "session/update",
@@ -1378,7 +1377,6 @@ describe("session resume", () => {
     await runWithRequestPeer({ local: true }, () =>
       adapter.runTurn!(firstRequest, { headers: new Headers(), translatorBudget: undefined as never }, () => {}),
     );
-    // Simulate the idle child dying before the next turn claims it.
     liveChildren[0]!.exitCode = 1;
     liveChildren[0]!.emit("close", 1);
 

@@ -1,11 +1,12 @@
 import { useMemo, useState } from "react";
 import { IconChevron, IconX } from "../icons";
+import { withStaleSelectOption } from "./shared/model-picker-options";
 import { Notice, Select } from "../ui";
-import { useI18n } from "../i18n/shared";
+import { useI18n } from "../i18n/translation-context";
 import { readJsonOrThrow } from "../fetch-json";
 
 /** The slice of DesktopModel this card needs; the page's full model is compatible. */
-export interface FirstPartyBindingModel {
+interface FirstPartyBindingModel {
   route: string;
   label: string;
   available: boolean;
@@ -16,12 +17,6 @@ function routeOptionLabel(model: FirstPartyBindingModel): string {
   return model.label || model.route;
 }
 
-/**
- * First-party "Code tab model bindings" card. Claude Desktop keeps Anthropic's
- * picker ids; each binding maps one picker id to an OpenCodex route. Every edit
- * saves immediately through PUT /api/claude-desktop/first-party-bindings — there
- * is no draft, because the bindings live on the server, not in the profile.
- */
 export default function ClaudeFirstPartyBindings({
   apiBase,
   bindings,
@@ -96,23 +91,22 @@ export default function ClaudeFirstPartyBindings({
         <p className="claude-bindings-empty">{t("claudeDesktop.firstParty.bindings.empty")}</p>
       ) : (
         <ul className="claude-bindings-list">
-          {sortedBindings.map(([id, bound]) => {
-            const known = routes.some(model => model.route === bound);
-            return (
+          {sortedBindings.map(([id, bound]) => (
               <li key={id} className="claude-bindings-row">
                 <code className="claude-bindings-id" title={id}>{id}</code>
                 <IconChevron className="claude-bindings-arrow" width={12} height={12} aria-hidden="true" />
                 <Select
                   fullWidth
                   className="claude-bindings-select"
-                  label={t("claudeDesktop.firstParty.bindings.routeLabel")}
+                  label={`${t("claudeDesktop.firstParty.bindings.routeLabel")} — ${id}`}
                   value={bound}
                   disabled={pending !== null}
                   onChange={next => { if (next !== bound) void save({ set: { [id]: next } }, id); }}
-                  options={[
-                    ...(known ? [] : [{ value: bound, label: bound }]),
-                    ...routes.map(model => ({ value: model.route, label: routeOptionLabel(model) })),
-                  ]}
+                  options={withStaleSelectOption(
+                    routes.map(model => ({ value: model.route, label: routeOptionLabel(model) })),
+                    bound,
+                    { placement: "prepend" },
+                  )}
                 />
                 <button
                   type="button"
@@ -124,8 +118,7 @@ export default function ClaudeFirstPartyBindings({
                   <IconX width={12} height={12} aria-hidden="true" />
                 </button>
               </li>
-            );
-          })}
+          ))}
         </ul>
       )}
 

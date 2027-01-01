@@ -43,8 +43,8 @@ afterEach(() => {
   removeTreeWithRetry(home);
 });
 
-async function send() {
-  const body = JSON.stringify({ model: "relay/model-a", stream: true, store: false, input });
+async function send(history: unknown[] = input) {
+  const body = JSON.stringify({ model: "relay/model-a", stream: true, store: false, input: history });
   const req = new Request("http://localhost/v1/responses", { method: "POST", headers: { "content-type": "application/json" }, body });
   const response = await handleResponses(req, cfg, { model: "", provider: "" });
   const text = await response.text();
@@ -82,6 +82,28 @@ test("cold valid native replay is preserved without another send", async () => {
   globalThis.fetch = (async (_url, init) => { sends++; expect(String(init?.body)).toContain(blob); return success(); }) as typeof fetch;
   expect(await send()).toContain("response.completed");
   expect(sends).toBe(1);
+});
+
+test("envelopes from a newer build are relayed verbatim and one rejection does not fail the turn", async () => {
+  const base64 = (value: string) => Buffer.from(value).toString("base64");
+  const reasoning = "ocxr2:" + base64('{"sig":"future","txt":"hidden"}');
+  const checkpoints = ["ocx3:" + base64("future summary"), "ocx2:" + base64('{"version":3,"summary":"future summary","reasoning":[]}')];
+  const history = [
+    ...checkpoints.map(encrypted_content => ({ type: "compaction", encrypted_content })),
+    { type: "reasoning", summary: [], encrypted_content: reasoning },
+    { type: "message", role: "user", content: [{ type: "input_text", text: "continue" }] },
+  ];
+  const sent: string[] = [];
+  const stored = structuredClone(history);
+  globalThis.fetch = (async (_url, init) => { sent.push(String(init?.body)); return sent.length === 1 ? rejected() : success(); }) as typeof fetch;
+  expect(await send(history)).toContain("response.completed");
+  expect(sent).toHaveLength(2);
+  for (const value of [reasoning, ...checkpoints]) {
+    expect(sent[0]).toContain(value);
+    expect(sent[1]).not.toContain(value);
+  }
+  expect(sent.join("")).not.toContain("future summary");
+  expect(history).toEqual(stored);
 });
 
 test("repeated explicit rejection is terminal after one rebuild", async () => {

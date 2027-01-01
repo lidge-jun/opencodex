@@ -1,16 +1,10 @@
-/**
- * ProviderWorkspaceShell — the workspace chrome (WP080b): search, filter
- * popover (status/pricing/type/sort), grouped rail with keyboard navigation,
- * empty state, and a render-prop `detail` slot. Detail/Overview panel bodies
- * arrive in WP090/091; until then the slot renders a real placeholder message.
- */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useKeyedClientResource } from "../../client-resource";
 import { createBoundedFetch } from "../../bounded-fetch";
 import { readUsageMetadata, readUsageResponseJson, usageSummary30dResourceKey, type UsageReadMetadata } from "../../usage-summary-resource";
 import { UsageIncompleteNotice } from "../usage-incomplete-notice";
-import { useT } from "../../i18n/shared";
-import { IconFilter, IconSearch, IconBoxes, IconGlobe, IconLock, IconKey, IconTrash } from "../../icons";
+import { useT } from "../../i18n/translation-context";
+import { IconSearch, IconBoxes, IconGlobe, IconLock, IconKey, IconTrash } from "../../icons";
 import {
   applyActiveAccountReauth,
   buildProviderWorkspace,
@@ -29,24 +23,28 @@ import { buildProviderModelUsage, buildProviderUsageTotals } from "../../provide
 import {
   freshQuotaReportRecord,
   freshQuotaReportsFromResponse,
+  withOpenAiPrepaidBalance,
+  withoutOpenAiPrepaidBalance,
   type ProviderQuotaReportView,
 } from "../../provider-workspace/report";
 import { formatProviderDisplayName } from "../../provider-icons";
 import { RailRow } from "./ProviderRail";
+import { ProviderFilterMenu } from "./ProviderFilterMenu";
 import type { PricingFilter, ProviderModelUsageRow, ProviderUsageTotals, StatusFilter, TypeFilter } from "./types";
 import ProviderOverviewDashboard from "./ProviderOverviewDashboard";
 import ProviderJsonEditor, { type JsonEditorState } from "./ProviderJsonEditor";
 import { providerDraftTargetLabel } from "../../provider-workspace/target-drafts";
 
-import type { ModelRow } from "../../pages/models-shared";
+import type { CatalogTier } from "../provider-catalog/provider-presets";
+import type { ModelRow } from "../../pages/model-options";
 import { parseModelInventory, countModelInventory, parseModelSelection, parseProviderDiscoveryMap } from "../../provider-workspace/model-inventory";
 import type { ProviderDiscoverySummary } from "../../models-groups";
 import { useProviderModelVisibility, type ProviderModelVisibility } from "../../provider-workspace/use-provider-model-visibility";
 
-export type AddProviderIntent = { tier?: "accounts" | "free" | "paid"; custom?: boolean };
+export type AddProviderIntent = { tier?: CatalogTier; custom?: boolean };
 
 /** Detail-slot data plumbed per selected provider (props-down; no shared hook). */
-export interface DetailSlotData {
+interface DetailSlotData {
   usageTotals?: import("./types").ProviderUsageTotals;
   modelUsage?: ProviderModelUsageRow[];
   quotaReport?: ProviderQuotaReportView;
@@ -63,14 +61,6 @@ export interface DetailSlotData {
   /** Model on/off, owned here so a provider or tab switch never cancels a write. */
   modelVisibility?: ProviderModelVisibility;
 }
-
-const SORT_DEFS: { id: ProviderSortMode; labelKey: "pws.sort.az" | "pws.sort.za" | "pws.sort.freePaid" | "pws.sort.paidFree" | "pws.sort.accountsFirst" }[] = [
-  { id: "az", labelKey: "pws.sort.az" },
-  { id: "za", labelKey: "pws.sort.za" },
-  { id: "free-paid", labelKey: "pws.sort.freePaid" },
-  { id: "paid-free", labelKey: "pws.sort.paidFree" },
-  { id: "accounts-first", labelKey: "pws.sort.accountsFirst" },
-];
 
 // The freshness predicate itself lives in provider-workspace/report.ts so it can be unit
 // tested; this module exports only its component, so a predicate defined here would be
@@ -112,7 +102,6 @@ export default function ProviderWorkspaceShell({
   defaultProvider: string;
   selectedName: string | null;
   onSelect: (name: string | null) => void;
-  /** WP4: mouse accelerator for deleting a provider straight from the rail. */
   onRemoveProvider?: (name: string) => void;
   onAddProvider: (intent?: AddProviderIntent) => void;
   onEditConfig?: () => void;
@@ -125,31 +114,11 @@ export default function ProviderWorkspaceShell({
   /** Registration feedback re-reads config only after this discovery actually settles. */
   onModelsSettled?: (ok: boolean) => void;
   activeAccountNeedsReauth?: Record<string, boolean>;
-  /**
-   * Monotonic quota revision. It moves only when something actually invalidates the quota
-   * view — an account switch, a login or logout, a key change, a config save — so account
-   * data arriving on a cold load no longer re-triggers the read once per provider.
-   */
   quotaRefreshEpoch?: number;
-  /**
-   * Called when a FORCED quota read settles, with whether it succeeded.
-   *
-   * The shell owns the only `/api/provider-quotas` read in this workspace, forced
-   * `?refresh=1` included — the header QuotaSummaryBar keeps a separate passive 60s read
-   * that never forces one — so the shell owns the only truthful completion signal for a
-   * forced refresh. An operator-facing refresh button that resolved on its own would report
-   * success before the response landed: `fetchProviderQuotas(true)` is a synchronous state
-   * bump, not a request.
-   */
   onQuotaRefreshSettled?: (ok: boolean, epoch: number) => void;
   /** True when the bump came from a mutation that needs the server to bypass its TTL. */
   quotaForceRefresh?: boolean;
-  /**
-   * Force a fresh read of every provider's quota from the aggregate overview.
-   * Omitted when the page cannot drive one, which is what hides the control.
-   */
   onRefreshAllQuotas?: () => Promise<boolean>;
-  /** Detail body for the selected provider (WP090); a placeholder renders when absent. */
   detail?: (item: WorkspaceItem, data: DetailSlotData) => ReactNode;
 }) {
   const t = useT();
@@ -158,7 +127,6 @@ export default function ProviderWorkspaceShell({
   const [pricingFilter, setPricingFilter] = useState<PricingFilter>({ free: true, paid: true });
   const [typeFilter, setTypeFilter] = useState<TypeFilter>({ cloud: true, local: true, selfHosted: true, login: true });
   const [sortMode, setSortMode] = useState<ProviderSortMode>("az");
-  const [filterOpen, setFilterOpen] = useState(false);
   const [railFocusName, setRailFocusName] = useState<string | null>(null);
   const [modelSnapshot, setModelSnapshot] = useState<{
     revision: string; rows: ModelRow[]; selection: ReturnType<typeof parseModelSelection>;
@@ -192,7 +160,6 @@ export default function ProviderWorkspaceShell({
   const modelCounts = useMemo(() => countModelInventory(modelSnapshot?.rows ?? []), [modelSnapshot]);
   const modelsSettled = useRef(onModelsSettled);
   useEffect(() => { modelsSettled.current = onModelsSettled; }, [onModelsSettled]);
-  const filterWrapRef = useRef<HTMLDivElement>(null);
   // Shared usage-summary key: all four subscribers raise the deadline together (30d usage is ~5s cold).
   const usageResource = useKeyedClientResource(usageSummary30dResourceKey(apiBase, "all", targetKey), [apiBase, targetKey], async (signal) => {
     const res = await fetch(apiBase + "/api/usage?range=30d", { signal });
@@ -290,19 +257,20 @@ export default function ProviderWorkspaceShell({
       const bounded = createBoundedFetch(20_000);
       abortRead = () => { bounded.controller.abort(); bounded.clear(); };
       void fetch(`${apiBase}/api/provider-quotas${quotaForceRefresh ? "?refresh=1" : ""}`, { signal: bounded.signal })
-        .then(r => readJsonIfOk<{ reports?: Array<{ provider: string; label?: string; source?: string; updatedAt?: number; quota?: unknown; observed?: boolean; aggregation?: unknown }> }>(r))
+        .then(r => readJsonIfOk<{ openaiPrepaidBalance?: unknown; reports?: Array<{ provider: string; label?: string; source?: string; updatedAt?: number; quota?: unknown; observed?: boolean; aggregation?: unknown }> }>(r))
         .then((data) => {
           if (cancelled) return;
           // `readJsonIfOk` resolves undefined on a non-OK response rather than rejecting.
           // That is a FAILED refresh, and it must be reported: returning silently here
           // would leave an operator's button spinning until the component unmounted.
           if (!data) {
+            setQuotaReports(withoutOpenAiPrepaidBalance);
             if (quotaForceRefresh) onQuotaRefreshSettled?.(false, quotaRefreshEpoch);
             return;
           }
           // A successful endpoint response is authoritative, including an empty report list.
           const next = freshQuotaReportsFromResponse(data.reports);
-          setQuotaReports(next);
+          setQuotaReports(withOpenAiPrepaidBalance(next, data.openaiPrepaidBalance));
           writeSessionListCache(quotasCacheKey, next);
           // Report only for a forced read: an ordinary revalidation has no operator waiting on it.
           if (quotaForceRefresh) onQuotaRefreshSettled?.(true, quotaRefreshEpoch);
@@ -327,20 +295,6 @@ export default function ProviderWorkspaceShell({
     };
     // Keyed on the explicit revision: account arrival is silent, real mutations re-read.
   }, [apiBase, quotaRefreshEpoch, quotaForceRefresh, quotasCacheKey, onQuotaRefreshSettled]);
-
-  useEffect(() => {
-    if (!filterOpen) return;
-    const onDoc = (e: MouseEvent) => {
-      if (filterWrapRef.current && !filterWrapRef.current.contains(e.target as Node)) setFilterOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setFilterOpen(false); };
-    document.addEventListener("mousedown", onDoc);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDoc);
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [filterOpen]);
 
   const allItems = useMemo(
     () => [...sections.ready, ...sections.needsSetup, ...sections.unverified, ...sections.disabled],
@@ -410,12 +364,6 @@ export default function ProviderWorkspaceShell({
     return <WorkspaceEmptyState onAddProvider={onAddProvider} />;
   }
 
-  const statusFilterOptions = [
-    { key: "ready" as const, label: t("pws.status.ready"), count: sections.ready.length },
-    { key: "needsSetup" as const, label: t("pws.status.needsSetup"), count: sections.needsSetup.length },
-    { key: "unverified" as const, label: t("pws.vertexUnverified"), count: sections.unverified.length },
-    { key: "disabled" as const, label: t("prov.disabledBadge"), count: sections.disabled.length },
-  ];
   const railGroups = [
     { id: "ready", label: t("pws.status.ready"), count: filteredSections.ready.length, ariaLabel: t("pws.groupReady", { count: filteredSections.ready.length }), items: filteredSections.ready },
     { id: "needs-setup", label: t("pws.status.needsSetup"), count: filteredSections.needsSetup.length, ariaLabel: t("pws.groupNeedsSetup", { count: filteredSections.needsSetup.length }), items: filteredSections.needsSetup },
@@ -445,83 +393,22 @@ export default function ProviderWorkspaceShell({
               aria-label={t("pws.searchPlaceholder")}
             />
           </div>
-          <div className="pws-filter-wrap" ref={filterWrapRef}>
-            <button
-              type="button"
-              className={`pws-filter-btn${filterActive || filterOpen ? " pws-filter-btn--active" : ""}`}
-              onClick={() => setFilterOpen(open => !open)}
-              aria-label={t("pws.filterAria")}
-              aria-expanded={filterOpen}
-              aria-controls="pws-provider-filters"
-            >
-              <IconFilter width={18} height={18} aria-hidden="true" />
-              {filterActive && <span className="pws-filter-dot" aria-hidden="true" />}
-            </button>
-            {filterOpen && (
-              <div id="pws-provider-filters" className="pws-filter-menu" role="group" aria-label={t("pws.providerFiltersAria")}>
-                <div className="pws-filter-title">{t("pws.filters")}</div>
-                <div className="pws-filter-head">{t("pws.filterStatus")}</div>
-                {statusFilterOptions.map(({ key, label, count }) => (
-                  <label key={key} className="pws-filter-option">
-                    <input
-                      type="checkbox"
-                      checked={statusFilter[key]}
-                      onChange={() => setStatusFilter(prev => ({ ...prev, [key]: !prev[key] }))}
-                    />
-                    <span className="pws-filter-label">{label}</span>
-                    <span className="pws-filter-count">{count}</span>
-                  </label>
-                ))}
-                <div className="pws-filter-head">{t("pws.pricing")}</div>
-                <label className="pws-filter-option">
-                  <input type="checkbox" checked={pricingFilter.free} onChange={() => setPricingFilter(prev => ({ ...prev, free: !prev.free }))} />
-                  <span className="pws-filter-label">{t("modal.badge.free")}</span>
-                  <span className="pws-filter-count">{freeCount}</span>
-                </label>
-                <label className="pws-filter-option">
-                  <input type="checkbox" checked={pricingFilter.paid} onChange={() => setPricingFilter(prev => ({ ...prev, paid: !prev.paid }))} />
-                  <span className="pws-filter-label">{t("pws.paid")}</span>
-                  <span className="pws-filter-count">{paidCount}</span>
-                </label>
-                <div className="pws-filter-head">{t("pws.filterType")}</div>
-                {([
-                  { key: "cloud" as const, label: t("pws.type.cloud"), count: typeCounts.cloud },
-                  { key: "local" as const, label: t("pws.type.local"), count: typeCounts.local },
-                  { key: "selfHosted" as const, label: t("pws.type.selfHosted"), count: typeCounts.selfHosted },
-                  { key: "login" as const, label: t("pws.type.login"), count: typeCounts.login },
-                ]).map(({ key, label, count }) => (
-                  <label key={key} className="pws-filter-option">
-                    <input
-                      type="checkbox"
-                      checked={typeFilter[key]}
-                      onChange={() => setTypeFilter(prev => ({ ...prev, [key]: !prev[key] }))}
-                    />
-                    <span className="pws-filter-label">{label}</span>
-                    <span className="pws-filter-count">{count}</span>
-                  </label>
-                ))}
-                <div className="pws-filter-head">{t("pws.sort")}</div>
-                <div className="pws-sort-grid" role="group" aria-label={t("pws.sortProvidersAria")}>
-                  {SORT_DEFS.map(opt => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      className={`pws-sort-btn${sortMode === opt.id ? " pws-sort-btn--active" : ""}`}
-                      onClick={() => setSortMode(opt.id)}
-                      aria-pressed={sortMode === opt.id}
-                    >
-                      {t(opt.labelKey)}
-                    </button>
-                  ))}
-                </div>
-                <div className="pws-filter-footer">
-                  <button type="button" className="link-btn" onClick={resetFilters} disabled={!filterActive}>
-                    {t("pws.resetAll")}
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
+          <ProviderFilterMenu
+            statusFilter={statusFilter}
+            onToggleStatus={key => setStatusFilter(prev => ({ ...prev, [key]: !prev[key] }))}
+            statusCounts={{ ready: sections.ready.length, needsSetup: sections.needsSetup.length, unverified: sections.unverified.length, disabled: sections.disabled.length }}
+            pricingFilter={pricingFilter}
+            onTogglePricing={key => setPricingFilter(prev => ({ ...prev, [key]: !prev[key] }))}
+            freeCount={freeCount}
+            paidCount={paidCount}
+            typeFilter={typeFilter}
+            onToggleType={key => setTypeFilter(prev => ({ ...prev, [key]: !prev[key] }))}
+            typeCounts={typeCounts}
+            sortMode={sortMode}
+            onChangeSortMode={setSortMode}
+            filterActive={filterActive}
+            onResetFilters={resetFilters}
+          />
         </div>
         <div
           className="pws-rail-list"
@@ -557,11 +444,6 @@ export default function ProviderWorkspaceShell({
                   <span className="pws-rail-group-count">{count}</span>
                 </div>
                 {items.map(item => (
-                  // The wrapper exists so the delete control can be a SIBLING of the row.
-                  // The row is a <button role="option">, so nesting an interactive child
-                  // inside it would be invalid HTML, break listbox focus tracking
-                  // (el.contains(active) would treat the trash button as the option), and
-                  // let one click both select and delete.
                   <div key={item.name} className="pws-rail-row-wrap">
                     <RailRow
                       item={item}

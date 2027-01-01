@@ -15,6 +15,25 @@ This is useful when you want either:
 Combos sit in front of normal provider routing. Read [Model Routing](/guides/model-routing/) first
 if `provider/model` selectors are new to you.
 
+## Advanced routing in the dashboard
+
+Open **Models → Combos**, select or create a combo, and expand **Advanced routing** under
+**Config**. **Reset all advanced routing settings** clears the overrides in this section.
+Save the combo to apply your changes.
+
+- The catalog shows shared capabilities and the smallest context window by default.
+  To advertise the largest window, choose **Supported by any target (union)** and **Largest window**.
+  [Union capabilities](#union-capabilities-capabilitypolicy) also affect which targets can serve a request.
+- To allow one retry pass when every eligible target is cooling down, turn on the retry switch.
+  Leave the interval blank for 300,000 ms or enter a whole number from 1,000 to 86,400,000 ms.
+  Turn the switch off to clear the override.
+- With **JEV**, choose whether JEV decides reasoning effort or uses the client and combo settings.
+  You can require confirmed subscription exhaustion before paid API targets become eligible.
+  Paid-call consent still applies separately.
+- To share advisory quota levels with JEV, enable quota signals. Thresholds are percentages
+  used, in increasing order from 0 to 100. **Reset thresholds** removes the optional moderate
+  level and restores the limited and nearly exhausted thresholds to 70% and 90%.
+
 ## Fallback when quota runs out
 
 In **Models → Combos**, choose **OpenAI first** or **Claude first** when both subscription and API
@@ -371,7 +390,7 @@ with those defaults, then all thresholds must be finite, within 0–100 and stri
 
 Auto speed and JEV share an in-memory snapshot of quota readings from existing collectors,
 accepted response headers and account or credential updates. The snapshot stays active while
-Auto speed is on or at least one JEV Combo enables `decisionQuotaSignals`. Each Combo uses
+Auto speed is on or at least one JEV Combo enables `decisionQuotaSignals`, `jevSubscriptionFallback` or `jevQuotaPacing`. Each Combo uses
 these readings only if its own switch is on. For example, a Combo can immediately use a fresh
 Codex reading that Auto collected before you enabled the switch. If neither feature was active,
 quota stays unknown until the next reading.
@@ -406,7 +425,22 @@ serialization; an ordinary oversized decision still fails open.
 the switch. `--decision-quota-tiers -` clears overrides, restoring defaults. API `null` clears;
 API `false` disables the switch. Omitted fields survive JEV updates, target replacement and
 rename, including saves through the existing editor. Switching away from JEV removes both
-quota settings. No new editor controls or background quota work are enabled.
+quota settings. See [Advanced routing in the dashboard](#advanced-routing-in-the-dashboard).
+
+<a id="subscription-fallback-and-quota-pacing-for-jev"></a>
+
+### Subscription fallback and quota pacing for JEV
+
+Two independent JEV-only options are off by default:
+
+```bash
+ocx combo set jev-auto --jev-subscription-fallback on --jev-quota-pacing on --json
+```
+
+- `jevSubscriptionFallback` keeps paid API targets out of JEV choices until every usable account reachable through each matching enabled, unmetered subscription target in `combo.targets` is confirmed exhausted. Anthropic fallback-enabled routes can include reachable ordinary-pool siblings, while strict routes stay scoped to their routed accounts. A matching subscription pool outside `combo.targets`, such as an `anthropic2` target not listed in the combo, does not block fallback. Supported pairs are the canonical `openai` Codex pool with `openai-apikey`, and the `anthropic` OAuth pool with `anthropic-apikey`, for the same resolved model; `anthropic2` (Pool 2) also matches as an `anthropic` subscription peer when included as an enabled, unmetered target. Each matching peer is checked: an available `anthropic2` keeps paid fallback blocked when the primary pool is exhausted, and `anthropic2` uses its routing-refusal evidence rather than the primary pool snapshot. Missing or stale quota, transient failures, advisory scores and speed forecasts never unlock paid inference. Confirmed exhausted subscription targets are skipped, and after a reset restores quota they return to JEV. Existing paid-call consent, fallback policy and destination constraints still apply to the actual paid send.
+- `jevQuotaPacing` chooses the fastest permitted speed predicted to last through every applicable reset, using the same local history and 5% default reserve as [Auto speed](/guides/codex-app-models/#auto-speed). A manual speed does not override it. Missing, stale or insufficient evidence, unsupported routes and metered API fallbacks stay at Standard. Native Chat and Messages routes also use Standard. The decision backend receives no account identifiers, usage history or forecasts. If you separately enable `decisionQuotaSignals`, it receives only advisory quota: tier, available usage percentage, window and reset delay.
+
+Omitted fields survive unrelated JEV saves; `false` or API `null` clears a switch, and switching away from JEV removes both fields.
 
 ### Operator model profiles and cost tiers for JEV
 
@@ -665,13 +699,14 @@ Combo's `decisionProvider`:
 }
 ```
 
-- The row's `baseUrl` must be the full decision endpoint. HTTPS services may use any path,
-  such as `/v1/decisions`; plain HTTP endpoints must still end in `/systemone`.
-  Userinfo, query strings, and fragments are not accepted in decision URLs.
-  The decision model is `defaultModel`, else the first `models` entry; a row with neither is
-  treated as unusable and fails open without a request (`jev-latest` is TypeSafe's model and is
-  never sent to a self-hosted host). The row is a decision service only: it is never published as a
-  routable model and cannot be a Combo target.
+- Set `baseUrl` to the full decision endpoint. HTTPS allows any path, including `/v1/decisions`.
+  For local HTTP, the path must end in `/systemone`. Decision URLs cannot include userinfo,
+  query strings, or fragments.
+- For a custom row, OpenCodex uses `defaultModel` or, if it’s missing or blank, `models[0]`.
+  If neither names a model, the Combo falls back to the first eligible target without sending a
+  decision request. A custom row uses `jev-latest` only when explicitly configured to do so.
+  The row is a decision service only: it is never published as a routable model and cannot be a
+  Combo target.
 - A loopback or LAN endpoint needs `allowPrivateNetwork: true` set explicitly on that row. Use a
   literal loopback, RFC 1918, or IPv6 ULA address for plain `http:`; every resolved address must stay
   in the allowed set and no outbound proxy may apply (add the
@@ -1419,6 +1454,8 @@ Combos are stored in the top-level `combos` object, keyed by combo id:
 | `description` | No | none | Display-only catalog row description, bounded like `displayName` (at most 128 characters, no control characters). Unset keeps the generated `Routed via opencodex → combo (combo).` text. Management API writes that omit it keep the saved value; an empty string clears it. |
 | `decisionProvider` | No | `"jev"` | JEV only. Provider id of the decision service: `"jev"` (TypeSafe, valid without a provider row; the same as omission) or a configured `adapter: "jev-decision"` row with a full HTTPS decision URL or a local HTTP `/systemone` URL, such as a self-hosted Ollama `tev1`. |
 | `decisionTimeoutMs` | No | `4000` | JEV only. Integer from 1000 to 120000: the decision deadline before failing open to the first eligible target. |
+| `jevSubscriptionFallback` | No | `false` | JEV only, default off. Paid API targets require paid consent and confirmed exhaustion of every matching enabled, unmetered subscription target in `combo.targets`; an absent `anthropic2` target does not block fallback. Missing or stale quota, transient failures and forecasts never unlock them. |
+| `jevQuotaPacing` | No | `false` | JEV only, default off. Choose the fastest permitted speed predicted to last through every applicable reset; use Standard with missing evidence or on a metered API fallback. |
 
 ## Troubleshooting
 

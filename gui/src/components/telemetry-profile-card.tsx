@@ -11,10 +11,11 @@ import {
   writeTelemetryProfileRankCache,
   writeTelemetryProfileStatusCache,
 } from "../home-session-cache";
-import { getActiveLocale, useT } from "../i18n/shared";
+import { getActiveLocale, useT } from "../i18n/translation-context";
 import { Button } from "@/components/ui-v2/button";
+import { inlineAction } from "@/components/shared/classes";
 import { IconSpinner } from "../icons";
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/class-names";
 import { TELEMETRY_STATUS_CHANGED_EVENT } from "../telemetry-api";
 import {
   PROFILE_AVATARS,
@@ -30,12 +31,6 @@ import {
   type ProfileRank,
   type ProfileStatus,
 } from "../telemetry-profile-api";
-
-/*
- * Home card for the opt-in public leaderboard profile. Shown while anonymous telemetry is on, and
- * whenever a profile exists so it can always be disconnected. Connecting is the user's own choice:
- * nothing is pre-filled or pre-checked, and the server accepts it only from a human session.
- */
 
 const AVATAR_HEX: Readonly<Record<ProfileAvatar, string>> = {
   slate: "#64748b", red: "#ef4444", orange: "#f97316", amber: "#f59e0b", lime: "#84cc16", green: "#22c55e",
@@ -224,7 +219,7 @@ export function TelemetryProfileCard({ apiBase }: { apiBase: string }) {
     <section className="flex flex-col gap-4 rounded-card bg-surface p-5" aria-labelledby="telemetry-profile-title" data-testid="telemetry-profile-card">
       <div className="flex flex-wrap items-baseline justify-between gap-3">
         <h2 id="telemetry-profile-title" className="m-0 text-[15px] font-semibold">{t("telemetryProfile.title")}</h2>
-        <a href={PROFILE_GUIDE_URL} target="_blank" rel="noreferrer" className="text-[13px] font-medium text-highlight hover:underline">
+        <a href={PROFILE_GUIDE_URL} target="_blank" rel="noreferrer" className={cn(inlineAction, "text-highlight hover:underline")}>
           {t("telemetryProfile.learnMore")}
         </a>
       </div>
@@ -263,7 +258,10 @@ export function TelemetryProfileCard({ apiBase }: { apiBase: string }) {
                 <div className="flex flex-wrap gap-1.5">
                   {PROFILE_AVATARS.map(colour => (
                     <button key={colour} type="button" aria-label={colour} aria-pressed={avatar === colour} onClick={() => setAvatar(colour)}
-                      className={cn("size-6 cursor-pointer rounded-full border-2", avatar === colour ? "border-fg" : "border-transparent")}
+                      className={cn(
+                        "size-6 cursor-pointer rounded-full border-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-highlight",
+                        avatar === colour ? "border-fg" : "border-transparent",
+                      )}
                       style={{ backgroundColor: AVATAR_HEX[colour] }} />
                   ))}
                 </div>
@@ -336,7 +334,7 @@ export function TelemetryProfileCard({ apiBase }: { apiBase: string }) {
           )}
           <div className="flex flex-wrap items-center gap-2">
             {leaderboardUrl && !profile.pendingDelete && (
-              <a href={leaderboardUrl} target="_blank" rel="noreferrer" className="text-[13px] font-medium text-highlight hover:underline">
+              <a href={leaderboardUrl} target="_blank" rel="noreferrer" className={cn(inlineAction, "text-highlight hover:underline")}>
                 {t("telemetryProfile.viewLeaderboard")}
               </a>
             )}

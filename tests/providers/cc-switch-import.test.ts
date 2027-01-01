@@ -17,6 +17,7 @@ import { getAuthStorePath, saveCredential } from "../../src/oauth/store";
 import {
   CC_SWITCH_IMPORT_JOURNAL_FILENAME,
   CcSwitchImportError,
+  isProviderReferencedInConfig,
   METADATA_REFUSED_SENTINEL,
   URL_SYNTAX_REFUSED_SENTINEL,
   parseCodexTomlBytes,
@@ -27,6 +28,7 @@ import {
 } from "../../src/providers/cc-switch-import";
 import { cmdProviderCcSwitchImport } from "../../src/cli/provider-cc-switch-import";
 import { readSourceRows } from "../../src/providers/cc-switch-import-source";
+import type { OcxConfig } from "../../src/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
 // Runtime-assembled canary so privacy:scan never sees a literal token prefix in the source file.
@@ -108,6 +110,23 @@ afterEach(async () => {
 });
 
 describe("CC-Switch keyless provider import", () => {
+  test("restore keeps a provider an API-key budget names as its provider or in provider/model", () => {
+    const withBudget = (budget: { provider?: string; model?: string }): OcxConfig => ({
+      ...loadConfig(),
+      defaultProvider: "other",
+      providers: {
+        "prov-a": { adapter: "openai-chat", baseUrl: "https://a.example.com/v1" },
+        other: { adapter: "openai-chat", baseUrl: "https://other.example.com/v1" },
+      },
+      apiKeys: [{ id: "key", key: "ocx_data_restorebudget", name: "friend", createdAt: "", budgets: [
+        { id: "b1", metric: "requests", limit: 1, period: "day", ...budget },
+      ] }],
+    });
+    expect(isProviderReferencedInConfig(withBudget({ provider: "prov-a" }), "prov-a")).toBe(true);
+    expect(isProviderReferencedInConfig(withBudget({ model: "prov-a/model" }), "prov-a")).toBe(true);
+    expect(isProviderReferencedInConfig(withBudget({ provider: "other", model: "model" }), "prov-a")).toBe(false);
+  });
+
   test("file identity preserves adjacent NTFS-sized values", () => {
     const path = join(sourceDir, "source.json");
     writeFileSync(path, JSON.stringify({ codex: { providers: {} } }));
@@ -512,7 +531,6 @@ describe("CC-Switch keyless provider import", () => {
     expect(after1.providers["prov-b"]?.defaultModel).toBe("user-added-model");
     expect(after1.providers["prov-c"]).toBeDefined();
     expect(after1.providers["kimi"]).toBeDefined();
-    // Journal remains for the retained entries.
     expect(existsSync(join(targetHome, CC_SWITCH_IMPORT_JOURNAL_FILENAME))).toBe(true);
 
     // If auth.json becomes malformed, restore fails closed and retains remaining journaled entries.
@@ -789,7 +807,6 @@ describe("CC-Switch keyless provider import", () => {
     await runCcSwitchProviderImport({ mode: "apply", sourcePath: dbPath });
     const journalPath = join(targetHome, CC_SWITCH_IMPORT_JOURNAL_FILENAME);
     const journal = JSON.parse(readFileSync(journalPath, "utf8"));
-    // Simulate a crash right after config publication before the journal state transitioned from prepared to committed.
     writeFileSync(journalPath, JSON.stringify({ ...journal, state: "prepared" }, null, 2) + "\n");
 
     // Because crash-prov in config.providers carries journal.importId in its note, apply must refuse!

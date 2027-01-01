@@ -156,12 +156,12 @@ describe("desktop startup surface", () => {
     expect(sidecar).toContain("CommandEvent::Terminated(payload)");
   });
 
-  test("the desktop passes its delegation choice before the bundled runtime starts", () => {
+  test("the bundled runtime inherits the desktop's delegation override unchanged", () => {
     const sidecar = code(SIDECAR);
-    expect(sidecar).toContain('const DELEGATION_ENV: &str = "OCX_AGY_ACP_DELEGATION";');
     const start = sidecar.slice(sidecar.indexOf("pub fn start("), sidecar.indexOf("command.spawn()"));
-    expect(start).toContain("std::env::var(DELEGATION_ENV)");
-    expect(start).toMatch(/\.env\(\s*DELEGATION_ENV,\s*delegation_value\(delegation\.as_deref\(\)\.ok\(\)\),?\s*\)/);
+    // A value written here would override the saved setting for every desktop user.
+    expect(start).not.toContain("OCX_AGY_ACP_DELEGATION");
+    expect(start).not.toContain("env_clear");
   });
 
   test("the child's exit code is what ends the wait early", () => {
@@ -195,7 +195,9 @@ describe("desktop startup surface", () => {
     expect(proxy).toContain("timeout_at(deadline, self.is_alive())");
     // The stop is the bundled CLI's now, under its own deadline.
     const stop = code(repoPath("desktop/src-tauri/src/runtime_stop.rs"));
-    expect(stop).toContain("crate::process_spawn::with_spawn_async(command.output())");
+    expect(stop).toContain("crate::process_spawn::with_spawn_by(deadline, stop).await");
+    // The CLI's share is measured in the poll that spawns, after any wait for the spawn guard.
+    expect(stop).toMatch(/let stop = async \{\s*let value = deadline_env_value\([^;]*Instant::now\(\)[^;]*;\s*command\s*\.env\(\s*DEADLINE_ENV,\s*value\.unwrap_or_default\(\),?\s*\)\s*\.output\(\)\s*\.await\s*\};/);
     expect(stop).toContain("pub const DEADLINE: Duration");
   });
 
@@ -290,8 +292,6 @@ describe("desktop startup surface", () => {
   });
 
   test("the run publishes before anything it does can return", () => {
-    // The lookup below used to come first, so a run that returned there had said nothing at all
-    // and the page could not tell that from a run still going.
     const at = startup.indexOf("async fn run(app: &AppHandle");
     expect(at).toBeGreaterThan(-1);
     const body = startup.slice(at, startup.indexOf("async fn register(", at));
@@ -301,8 +301,6 @@ describe("desktop startup surface", () => {
   });
 
   test("a run that reports nothing is still a run that ends", () => {
-    // Every early return in the sequence, and every step that outlives the ceiling, used to leave
-    // the surface on its last state for as long as the process lived.
     const begin = startup.slice(
       startup.indexOf("pub fn begin("),
       startup.indexOf("fn settle(app:"),
@@ -367,23 +365,12 @@ describe("desktop startup surface", () => {
     const page = readFileSync(PAGE, "utf8")
       .replace(/\/\*[\s\S]*?\*\//g, "")
       .replace(/\/\/[^\n]*/g, "");
-    // The call form, not the word: a method on a receiver or a property of that name is fine.
     expect(page).not.toMatch(/(^|[^.\w$])(?:window\s*\.\s*)?(?:alert|confirm|prompt)\s*\(/);
     expect(page).toContain("#diagnostic");
     expect(page).toContain("clipboard.writeText");
   });
 });
 
-/**
- * The surface has to be able to stay silent.
- *
- * Two defects made it speak when it had nothing to say and stay quiet when it did. An id rule
- * with display: grid outranks the user-agent [hidden] { display: none } rule, so the failure
- * block - the Retry button and the empty diagnostic box - was painted during every normal start.
- * And an invoke whose command never answers returns a promise that neither settles nor rejects,
- * so the page kept its initial markup for as long as the shell stayed silent. Together they are
- * the screen a user reads as a dead application: a starting headline, no checklist, one Retry.
- */
 describe("the bootstrap page reports only what it was told", () => {
   const markup = readFileSync(repoPath("desktop/ui/index.html"), "utf8");
   const page = readFileSync(PAGE, "utf8");
@@ -393,13 +380,6 @@ describe("the bootstrap page reports only what it was told", () => {
   });
 
   test("the bootstrap script carries the nonce token the shell replaces", () => {
-    // The webview is served a policy the configuration file does not contain. Tauri appends its
-    // own hashes and nonces to script-src, and a hash or nonce in that directive makes
-    // 'unsafe-inline' inert, so nothing loads unless it is named. Its injector only tags
-    // script[src^='http'], and this page loads its script by relative path, so the page has to
-    // carry the token itself; the shell replaces it with a real nonce and adds that nonce to the
-    // directive. Without it the surface renders as static markup on the platforms where the
-    // asset origin does not satisfy 'self' — observed on Linux, where the page never ran a line.
     expect(markup).not.toContain("./main.js");
     expect(markup).toMatch(/<script nonce="__TAURI_SCRIPT_NONCE__">/);
   });

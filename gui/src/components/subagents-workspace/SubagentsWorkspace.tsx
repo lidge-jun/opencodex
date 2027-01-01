@@ -1,21 +1,3 @@
-/**
- * SubagentsWorkspace — a single stacked column for the Subagents tab: the featured roster
- * (reorder; every edit saves itself), the model picker, then the settings.
- *
- * The previous rail layout listed the featured models twice — once as a rail group, once in
- * the main pane — which read as a rendering bug rather than two views of one thing. There is
- * also nothing here that needs two panes: picking a model is one toggle, and the per-model
- * detail pane carried no information the row did not already show.
- *
- * The roster reads like an editable plan (React Bits `agent-plan-2`): numbered rows with bare
- * move and remove icons, and the slots still free shown as empty rows, so "how many more can I
- * add" needs no counting. The picker is a filterable table (`data-table-1`) whose add button
- * turns into the selected (inverse) state once a model is in the order.
- *
- * The sticky strip is the same `SectionTabs` the Logs and Usage tabs use: every section stays
- * in the document and scrolling still works: the strip only jumps to one and reports where
- * you are.
- */
 import { useMemo, useState, type ReactNode } from "react";
 import {
   IconArrowDown,
@@ -26,21 +8,26 @@ import {
   IconSearch,
   IconX,
 } from "../../icons";
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 import { Trans } from "../../i18n/provider";
 import { modelLabel } from "../../model-display";
 import { SectionTabs } from "../section-tabs";
 import { sectionAnchorId } from "../../section-anchors";
-import { cn } from "@/lib/utils";
-import { CountPill, Frame, FrameBody, HelpTip } from "../v2-subagents/frame";
-import { iconButton, stepIndicator } from "../v2-subagents/frame-classes";
+import { cn } from "@/lib/class-names";
+import { CountPill, Frame, FrameBody } from "../v2-subagents/frame";
+import { iconButton, stepIndicator } from "../shared/classes";
+import { InlineEmptyState } from "../shared/FeedbackBanner";
+import { HelpTip } from "../shared/HelpDisclosure";
+import { StatusPill } from "../shared/StatusPill";
 import SubagentDelegationSection from "./SubagentDelegationSection";
 import type { DelegationPatch, DelegationModelOption, UltraModePatch, UltraModeState } from "../../pages/use-subagent-delegation";
 
-export interface SubagentsWorkspaceProps {
+interface SubagentsWorkspaceProps {
   available: string[];
   fallbackAvailable?: string[];
   chosen: string[];
+  /** Saved picks that no enabled catalog row serves. */
+  unavailable?: string[];
   onToggle: (m: string) => void;
   onMove: (i: number, dir: -1 | 1) => void;
   fallback: string[];
@@ -57,6 +44,7 @@ export interface SubagentsWorkspaceProps {
     available: DelegationModelOption[];
     guidanceEnabled: boolean;
     syncCodexDefaults: boolean;
+    anyModel?: boolean;
     saving: boolean;
     onSave: (patch: DelegationPatch) => void;
     ultraMode: UltraModeState;
@@ -69,12 +57,14 @@ export interface SubagentsWorkspaceProps {
   settingsExtra?: ReactNode;
 }
 
-export const FEATURED_MAX = 5;
+/** The proxy keeps this many roster ids (`MAX_SUBAGENT_MODELS` in src/config/subagent-models.ts). */
+export const FEATURED_MAX = 16;
 
 export default function SubagentsWorkspace({
   available,
   fallbackAvailable,
   chosen,
+  unavailable,
   onToggle,
   onMove,
   fallback, fallbackPollMs, fallbackBusy, onFallbackChange, onFallbackPollMsChange, onFallbackSave,
@@ -86,7 +76,7 @@ export default function SubagentsWorkspace({
 
   const chosenSet = useMemo(() => new Set(chosen), [chosen]);
   const full = chosen.length >= FEATURED_MAX;
-  const freeSlots = Math.max(0, FEATURED_MAX - chosen.length);
+  const unavailableSet = useMemo(() => new Set(unavailable), [unavailable]);
 
   const availableFiltered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -120,7 +110,10 @@ export default function SubagentsWorkspace({
             {chosen.map((m, i) => (
               <li key={m} className="swi-featured-row flex min-h-11 min-w-0 items-center gap-3 py-1.5 pr-2 pl-3 transition-colors hover:bg-surface/60">
                 <span className={cn(stepIndicator, "bg-surface text-fg ring-line-strong")}>{i + 1}</span>
-                <span className="swi-featured-name min-w-0 flex-1 truncate font-mono text-[13px] text-fg">{modelLabel(m)}</span>
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="swi-featured-name truncate font-mono text-[13px] text-fg">{modelLabel(m)}</span>
+                  {unavailableSet.has(m) && <span className="swi-featured-unavailable text-[12px] text-warning">{t("subagentsV2.featuredUnavailable")}</span>}
+                </span>
                 <span className="swi-featured-actions flex shrink-0 items-center gap-0.5">
                   <button
                     type="button"
@@ -151,14 +144,14 @@ export default function SubagentsWorkspace({
                 </span>
               </li>
             ))}
-            {Array.from({ length: freeSlots }, (_, k) => (
-              <li key={`free-${k}`} className="flex min-h-11 min-w-0 items-center gap-3 py-1.5 pr-2 pl-3 text-[13px] text-fg-subtle">
-                <span className={cn(stepIndicator, "border border-dashed border-line-strong text-fg-subtle ring-0")} aria-hidden="true">{chosen.length + k + 1}</span>
+            {!full && (
+              <li className="flex min-h-11 min-w-0 items-center gap-3 py-1.5 pr-2 pl-3 text-[13px] text-fg-subtle">
+                <span className={cn(stepIndicator, "border border-dashed border-line-strong text-fg-subtle ring-0")} aria-hidden="true">{chosen.length + 1}</span>
                 <span className="min-w-0 flex-1 truncate">
-                  {chosen.length === 0 && k === 0 ? t("sub.noneSelected") : t("subagentsV2.emptySlot")}
+                  {chosen.length === 0 ? t("sub.noneSelected") : t("subagentsV2.emptySlot")}
                 </span>
               </li>
-            ))}
+            )}
           </FrameBody>
         </Frame>
 
@@ -167,7 +160,7 @@ export default function SubagentsWorkspace({
           className="subagents-workspace-section"
           title={t("sub.workspace.allModels")}
           meta={<CountPill>{availableFiltered.length}</CountPill>}
-          lede={full ? t("sub.workspace.featuredFull") : t("subagentsV2.modelsLede", { max: FEATURED_MAX })}
+          lede={full ? t("sub.workspace.featuredFull", { max: FEATURED_MAX }) : t("subagentsV2.modelsLede", { max: FEATURED_MAX })}
           actions={
             <label className="relative flex w-full items-center sm:w-72">
               <IconSearch className="pointer-events-none absolute left-2.5 size-4 text-fg-subtle" aria-hidden="true" />
@@ -184,7 +177,7 @@ export default function SubagentsWorkspace({
         >
           <FrameBody as="ul" className="max-h-[min(30rem,60vh)] overflow-y-auto">
             {availableFiltered.length === 0 ? (
-              <li className="px-4 py-6 text-center text-[13px] text-fg-muted">{t("sub.noModels")}</li>
+              <InlineEmptyState as="li" className="px-4 py-6 text-center text-[13px]">{t("sub.noModels")}</InlineEmptyState>
             ) : (
               availableFiltered.map(m => {
                 const isFeatured = chosenSet.has(m);
@@ -194,13 +187,13 @@ export default function SubagentsWorkspace({
                 return (
                   <li key={m} className="flex min-h-11 min-w-0 items-center gap-3 py-1.5 pr-2 pl-3.5">
                     <IconBot className="size-4 shrink-0 text-fg-subtle" aria-hidden="true" />
-                    <span className={cn("min-w-0 flex-1 truncate font-mono text-[13px]", isFeatured ? "text-fg" : "text-fg-muted")}>
+                    <span title={m} className={cn("min-w-0 flex-1 truncate font-mono text-[13px]", isFeatured ? "text-fg" : "text-fg-muted")}>
                       {modelLabel(m)}
                     </span>
                     {priority !== null && (
-                      <span className="shrink-0 rounded-full bg-surface-2 px-2 py-0.5 text-[11px] font-medium text-fg-muted tabular-nums">
+                      <StatusPill tone="muted" className="shrink-0 font-medium tabular-nums">
                         {t("subagentsV2.rank", { n: priority })}
-                      </span>
+                      </StatusPill>
                     )}
                     <button
                       type="button"
@@ -220,7 +213,7 @@ export default function SubagentsWorkspace({
                         : t("sub.workspace.addToFeatured", { m })}
                       title={isFeatured
                         ? t("sub.workspace.removeFromFeatured", { m })
-                        : full ? t("sub.workspace.featuredFull") : t("sub.workspace.addToFeatured", { m })}
+                        : full ? t("sub.workspace.featuredFull", { max: FEATURED_MAX }) : t("sub.workspace.addToFeatured", { m })}
                     >
                       {isFeatured ? <IconCheck aria-hidden="true" /> : <IconPlus aria-hidden="true" />}
                       {isFeatured ? t("subagentsV2.added") : t("subagentsV2.add")}
@@ -246,6 +239,7 @@ export default function SubagentsWorkspace({
             available={delegation.available}
             guidanceEnabled={delegation.guidanceEnabled}
             syncCodexDefaults={delegation.syncCodexDefaults}
+            anyModel={delegation.anyModel}
             saving={delegation.saving}
             onSave={delegation.onSave}
             ultraMode={delegation.ultraMode}

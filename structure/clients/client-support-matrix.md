@@ -51,12 +51,12 @@ credentials or table-breaking characters, and exact duplicates. Ties are ordered
 client in its own column (ties break on product, versions and scenario) and counts the rest; the support
 level stays independent of it. Generation cannot prove that a linked page is public or shows success, and the
 privacy scan cannot either, so evidence is reviewed before a result is committed.
-`tests/ci-workflows/client-support-runtime.test.ts` covers the empty state, rendering, selection and every
+tests/ci-workflows/client-support-runtime.test.ts covers the empty state, rendering, selection and every
 refusal, including through the CLI (`--check --runtime-data <path>`, which never writes pages).
 
 ## Changing a client
 
 Adding or removing a client means adding or removing its metadata and running `bun run docs:clients`.
-`bun run docs:clients:check` and `tests/ci-workflows/client-support-matrix.test.ts` fail on a stale
+`bun run docs:clients:check` and tests/ci-workflows/client-support-matrix.test.ts fail on a stale
 page or a broken claim. Two branches that each pass alone can still fail together, so the check is
 re-run on the integration base before merge.

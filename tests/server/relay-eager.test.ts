@@ -86,7 +86,6 @@ function makeHooks(): { hooks: EagerRelayHooks; rec: Recorded; inspector: Return
   return { hooks, rec, inspector };
 }
 
-/** Upstream with externally controlled chunk release + pull counting. */
 function controlledUpstream(): {
   stream: ReadableStream<Uint8Array>;
   push: (chunk: Uint8Array) => void;
@@ -202,8 +201,6 @@ describe("relaySseEagerBounded — inline payload rewrite (#864)", () => {
     expect(text).toContain("RESTORED");
     expect(text).not.toContain("image_gen__gen");
     expect(text).toContain("response.completed");
-    // The protocol terminal ends the client stream; bytes produced after it
-    // belong to the gateway's retained connection and must not hold Codex open.
     expect(text).not.toContain("trailing-partial");
     expect(text.endsWith("data: [DONE]\n\n")).toBe(true);
   });
@@ -229,7 +226,6 @@ describe("relaySseEagerBounded — inline payload rewrite (#864)", () => {
     expect(text).toBe(
       new TextDecoder().decode(joinBytes([first, enc.encode(second)])) + "data: [DONE]\n\n",
     );
-    // The rewrite actually ran — this is what makes the test red pre-fix.
     expect(rewriteCalls).toBeGreaterThan(0);
   });
 
@@ -350,7 +346,6 @@ describe("relaySseEagerBounded — inline payload rewrite (#864)", () => {
 
     const text = await reading;
     expect(text).toContain(": keepalive comment");
-    // Only the data-bearing block invoked the rewrite.
     expect(rewriteCalls).toBe(1);
   });
 });
@@ -651,9 +646,6 @@ describe("relaySseEagerBounded — side-effect parity", () => {
       },
     });
     const frameLimit = Math.ceil(MAX_CLIENT_SSE_FRAME_BYTES / 1024);
-    // The client framer derives its per-feed frame cap from the byte cap. The
-    // policy terminal is first, followed by a full cap of empty blocks, which used to
-    // turn the already-committed policy response into an upstream_reset 502.
     up.push(enc.encode(`event: error\ndata: ${policy}\n\n${"\n\n".repeat(frameLimit)}`));
     up.close();
 
@@ -1118,8 +1110,6 @@ describe("relaySseEagerBounded — bounded queue", () => {
       if (done) break;
       total += value.byteLength;
     }
-    // The unterminated client block is made dispatchable with one blank-line
-    // delimiter, then clean EOF adds exactly one adapter_eof terminal and DONE.
     expect(total).toBe(
       3 * chunk.byteLength
         + enc.encode("\n\n").byteLength
@@ -1254,7 +1244,6 @@ describe("relaySseEagerBounded — #44 cancel semantics", () => {
       inspectChunk: chunk => inspector.feed(chunk),
       finishInspection: () => inspector.finish(),
       disposeInspection: () => inspector.dispose(),
-      // Mirrors the no-onTerminal wiring in responses/core.ts.
       sawTerminal: () => inspector.terminalSeen(),
       onSynthetic: kind => { rec.synthetics.push(kind); },
       onClientCancel: () => { rec.cancels += 1; },
@@ -1342,7 +1331,6 @@ describe("relaySseEagerBounded — error paths", () => {
     expect(out).toContain(`\n\n${FAILED_EVENT_MARKER}`);
     expect(out.endsWith("data: [DONE]\n\n")).toBe(true);
     expect(failedPayload(out).response.error.message).toContain("socket reset");
-    // The synthetic tail is client-only; only the upstream DELTA reached inspection.
     expect(inspectedChunks).toBe(1);
     expect(rec.synthetics).toEqual(["failed"]);
     expect(rec.dones).toBe(1);
@@ -1658,10 +1646,6 @@ describe("relaySseEagerBounded — error paths", () => {
   });
 
   test("(090-13) bare upstream error event at clean EOF passes upstream_error reason to onSynthetic", async () => {
-    // A { type: "error" } bare error SSE frame arrives, then the upstream closes cleanly.
-    // The relay emits an upstreamErrorTailFrame rather than an adapterEofIncompleteFrame.
-    // onSynthetic must receive reason="upstream_error" so callers can distinguish a semantic
-    // upstream failure from a plain body-read reset (which carries no reason argument).
     const up = controlledUpstream();
     const syntheticCalls: Array<[string, string | undefined]> = [];
     const rec090 = { dones: 0 };

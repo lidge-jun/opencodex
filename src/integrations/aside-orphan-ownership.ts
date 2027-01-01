@@ -18,9 +18,9 @@ export class RouteIntentClientError extends Error {
 }
 
 export const ASIDE_ROOT_MISSING_MESSAGE = "Aside is not installed here, but OpenCodex still records Aside route ownership; reinstall or remount Aside, then sync again";
-export const ASIDE_ORPHAN_FILE_MESSAGE = "An Aside account removed from Aside still has an OpenCodex-managed model file; restore the account in Aside or delete its models.json, then sync again";
-export const ASIDE_ORPHAN_UNSAFE_MESSAGE = "An Aside account removed from Aside could not be checked safely, so its OpenCodex route ownership was kept; check the folders under ~/.aside/u, then sync again";
-export const ASIDE_ORPHAN_CHANGED_MESSAGE = "Aside account files changed while their OpenCodex route ownership was being reconciled; sync again";
+const ASIDE_ORPHAN_FILE_MESSAGE = "An Aside account removed from Aside still has an OpenCodex-managed model file; restore the account in Aside or delete its models.json, then sync again";
+const ASIDE_ORPHAN_UNSAFE_MESSAGE = "An Aside account removed from Aside could not be checked safely, so its OpenCodex route ownership was kept; check the folders under ~/.aside/u, then sync again";
+const ASIDE_ORPHAN_CHANGED_MESSAGE = "Aside account files changed while their OpenCodex route ownership was being reconciled; sync again";
 
 type AsideRecord = NonNullable<ReturnType<IntegrationStateStore["readRecordsStrict"]>["aside"]>;
 
@@ -82,9 +82,9 @@ function sameRecord(current: AsideRecord | undefined, proved: AsideRecord): bool
 
 /**
  * Retire each stale owner whose file is provably gone, or refuse without changing anything.
- * The drop runs in the same settled transaction the Aside writer uses (writer.ts settledTransaction;
- * Aside has no sibling writer lock), and every condition is checked again synchronously inside it,
- * right before the record leaves records.json. The journal and snapshots stay.
+ * The drop runs in the same settled transaction the Aside writer uses (writer.ts settledTransaction).
+ * It takes no writer lock, because the account directory that would hold one may be gone. Every condition
+ * is checked again synchronously inside it, right before the record leaves records.json. The journal and snapshots stay.
  *
  * Cross-process exclusion comes from the caller: route intent runs Aside under withFileWrites, the
  * client lifecycle lock (src/client/route-intent-apply.ts, route-intent-disconnect.ts). Every other
@@ -114,4 +114,3 @@ export async function retireOrphanAsideOwners(input: {
     });
   }
 }
-

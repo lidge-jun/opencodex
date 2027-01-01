@@ -3,7 +3,7 @@
  * quota readings), the "Verification needed" flag, and the Test / Test all probe controls.
  */
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import ProviderAuthPanel from "../src/components/provider-workspace/ProviderAuthPanel";
@@ -13,9 +13,7 @@ import type { WorkspaceItem } from "../src/provider-workspace/catalog";
 import type { ProviderAuthHandlers } from "../src/components/provider-workspace/types";
 import type { OAuthAccount } from "../src/hooks/useProviderAccountPools";
 
-const globals = ["document", "window", "navigator", "localStorage", "sessionStorage", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Record<(typeof globals)[number], unknown>;
-let win: Window;
+let dom: DomHarness;
 let host: HTMLElement;
 let root: Root | null = null;
 let probeBodies: unknown[];
@@ -31,40 +29,25 @@ const bannedDetails = { reason: "account_permission_denied", pausedAt: PAUSED_AT
 const bannedEvidence = { message: "This account was disabled upstream.", statusCode: 403 };
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)])) as typeof previous;
-  win = new Window({ url: "http://localhost/" });
-  Object.defineProperty(win.navigator, "language", { configurable: true, value: "en-US" });
+  dom = installDom({ navigatorLanguage: "en-US", windowGlobals: ["sessionStorage"], saveGlobals: ["fetch"], createHost: true });
+  host = dom.host;
   probeBodies = [];
   holdProbe = undefined;
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: win.document },
-    window: { configurable: true, value: win },
-    navigator: { configurable: true, value: win.navigator },
-    localStorage: { configurable: true, value: win.localStorage },
-    sessionStorage: { configurable: true, value: win.sessionStorage },
-    fetch: { configurable: true, value: async (input: RequestInfo | URL, init?: RequestInit) => {
-      if (String(input).endsWith("/api/oauth/accounts/probe")) {
-        const body = JSON.parse(String(init?.body)) as { accountId?: string };
-        probeBodies.push(body);
-        await holdProbe;
-        const ids = body.accountId ? [body.accountId] : ["a", "b"];
-        return Response.json({ results: ids.map(accountId => ({ accountId, status: "ok", httpStatus: 200, reason: null, message: null, latencyMs: 120 })) });
-      }
-      return Response.json({});
-    } },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  host = win.document.createElement("div") as unknown as HTMLElement;
-  win.document.body.appendChild(host as never);
+  dom.setFetch((async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input).endsWith("/api/oauth/accounts/probe")) {
+          const body = JSON.parse(String(init?.body)) as { accountId?: string };
+          probeBodies.push(body);
+          await holdProbe;
+          const ids = body.accountId ? [body.accountId] : ["a", "b"];
+          return Response.json({ results: ids.map(accountId => ({ accountId, status: "ok", httpStatus: 200, reason: null, message: null, latencyMs: 120 })) });
+        }
+        return Response.json({});
+      }) as typeof fetch);
 });
 
 afterEach(async () => {
-  if (root) {
-    const current = root;
-    await act(async () => { current.unmount(); });
-    root = null;
-  }
-  for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, value: previous[key] });
+  await dom.teardown(root);
+  root = null;
 });
 
 async function render(accounts: OAuthAccount[]) {
@@ -134,7 +117,7 @@ test("Test probes one account and Test all probes the provider; results land und
   expect(host.querySelectorAll('[data-probe-status="ok"]').length).toBe(2);
 });
 
-test("active future-reset full windows read Quota exhausted while missing-reset full windows read Window at 100% and past resets read Healthy", async () => {
+test("active future-reset full windows read Quota exhausted while missing-reset full windows read 0% left and past resets read Healthy", async () => {
   const future = Date.now() + 3_600_000;
   const past = Date.now() - 60_000;
   await render([
@@ -146,16 +129,17 @@ test("active future-reset full windows read Quota exhausted while missing-reset 
   const rows = host.querySelectorAll("tbody.aqt-group");
   expect(rows[0]?.getAttribute("data-flag")).toBe("quotaExhausted");
   expect(rows[0]?.querySelector(".aqt-flag")?.textContent).toBe("Quota exhausted");
-  expect(rows[0]?.querySelector(".aqt-flag")?.getAttribute("title")).toMatch(/^Weekly 100%, resets /);
+  expect(rows[0]?.querySelector(".aqt-flag")?.getAttribute("title")).toMatch(/^Weekly 0% left, resets /);
   expect(rows[0]?.querySelector(".pwi-auth-dot")?.className).toContain("pwi-auth-dot--warn");
 
   expect(rows[1]?.getAttribute("data-flag")).toBe("quotaExhausted");
   expect(rows[1]?.querySelector(".aqt-flag")?.textContent).toBe("Quota exhausted");
-  expect(rows[1]?.querySelector(".aqt-flag")?.getAttribute("title")).toMatch(/^5-hour 100%, resets /);
+  expect(rows[1]?.querySelector(".aqt-flag")?.getAttribute("title")).toMatch(/^5-hour 0% left, resets /);
 
   expect(rows[2]?.getAttribute("data-flag")).toBe("quotaFull");
-  expect(rows[2]?.querySelector(".aqt-flag")?.textContent).toBe("Window at 100%");
-  expect(rows[2]?.querySelector(".aqt-flag")?.getAttribute("title")).toBe("Weekly 100%");
+  expect(rows[2]?.querySelector(".aqt-flag")?.textContent).toBe("0% left");
+  expect(rows[2]?.querySelector(".aqt-flag")?.getAttribute("data-quota-status")).toBe("exhausted");
+  expect(rows[2]?.querySelector(".aqt-flag")?.getAttribute("title")).toBe("Weekly 0% left");
 
   expect(rows[3]?.getAttribute("data-flag")).toBe("ok");
   expect(rows[3]?.querySelector(".aqt-flag")?.textContent).toBe("Healthy");

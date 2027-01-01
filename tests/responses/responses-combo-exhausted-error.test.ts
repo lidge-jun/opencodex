@@ -239,7 +239,6 @@ describe("combo exhaustion reports the primary's quota refusal", () => {
     expect(dispatched).toEqual(["fallback"]);
     expect(response.status).toBe(503);
     expect(Number(response.headers.get("retry-after"))).toBeGreaterThan(0);
-    // Eligibility for the cooled primary reads the source in place: no copy, so no budget overflow.
     expect(overflows).toBe(0);
   });
 

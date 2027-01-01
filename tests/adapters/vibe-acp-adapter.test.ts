@@ -1,8 +1,3 @@
-/**
- * Mistral Vibe over ACP (#9569): the adapter drives a fake `vibe-acp` (tests/fixtures/vibe-acp) through
- * a real child process, so the scoped environment, the private workspace, permission denial,
- * cancellation and the fixed error wording are observed on an actual process boundary.
- */
 import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -17,14 +12,13 @@ import type { IncomingMeta } from "../../src/adapters/base";
 import { fetchProviderModels } from "../../src/codex/catalog/provider-models";
 import { enrichProviderFromRegistry } from "../../src/providers/derive";
 import type { AdapterEvent, OcxParsedRequest } from "../../src/types";
+import { writeLauncher } from "../helpers/fake-cli";
 import { createTestTranslatorBudget } from "../helpers/translator-budget";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { fixturePath } from "../helpers/repo-root";
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) removeTreeWithRetry(root); });
-const posix = describe.skipIf(process.platform === "win32");
-const shellLiteral = (value: string): string => "'" + value.replaceAll("'", "'\"'\"'") + "'";
 
 /** A wrapper that bakes the scenario and the record file in, as the scoped env strips test variables. */
 function fakeVibe(scenario: string) {
@@ -33,11 +27,9 @@ function fakeVibe(scenario: string) {
   const record = join(root, "record.jsonl");
   const scenarioFile = join(root, "scenario");
   writeFileSync(scenarioFile, scenario);
-  const wrapper = join(root, "vibe-acp");
-  writeFileSync(wrapper, `#!/bin/sh
-VIBE_FAKE_SCENARIO_FILE=${shellLiteral(scenarioFile)} VIBE_FAKE_RECORD_FILE=${shellLiteral(record)} exec ${shellLiteral(process.execPath)} ${shellLiteral(fixturePath("vibe-acp/fake-vibe-acp.ts"))} "$@"
-`);
-  chmodSync(wrapper, 0o755);
+  const wrapper = writeLauncher(join(root, "vibe-acp"), fixturePath("vibe-acp/fake-vibe-acp.ts"), {
+    VIBE_FAKE_SCENARIO_FILE: scenarioFile, VIBE_FAKE_RECORD_FILE: record,
+  });
   const workspaces: string[] = [];
   const records = () => existsSync(record) ? readFileSync(record, "utf8").trim().split("\n").map(line => JSON.parse(line)) : [];
   return { root, wrapper, records, workspaces };
@@ -74,7 +66,7 @@ async function runTurn(fake: ReturnType<typeof fakeVibe>, extra: Partial<VibeAcp
 
 const errorOf = (events: AdapterEvent[]) => events.find((event): event is Extract<AdapterEvent, { type: "error" }> => event.type === "error");
 
-posix("Mistral Vibe ACP turn", () => {
+describe("Mistral Vibe ACP turn", () => {
   test("streams Vibe's answer from an empty private workspace with no API key in the child environment", async () => {
     const fake = fakeVibe("answer");
     const { events, meta } = await runTurn(fake);
@@ -144,16 +136,32 @@ posix("Mistral Vibe ACP turn", () => {
     expect(existsSync(fake.workspaces[0]!)).toBe(false);
   });
 
-  test("subagent, combo and remote turns are refused before anything starts", async () => {
+  test("D7 default-open allows delegated/remote turns while opt-out restricts before anything starts", async () => {
     const fake = fakeVibe("answer");
-    const combo = await runTurn(fake, {}, incoming({ comboAttempt: true }));
+    // Default-open D7 allows subagent, combo, and remote turns while keeping tool/shell lockdown active.
+    const openCombo = await runTurn(fake, {}, incoming({ comboAttempt: true }));
+    expect(openCombo.events.at(-1)).toEqual({ type: "done" });
+    const openSubagent = await runTurn(fake, {}, incoming({ headers: new Headers({ "x-codex-parent-thread-id": "parent" }) }));
+    expect(openSubagent.events.at(-1)).toEqual({ type: "done" });
+    const openRemote = await runTurn(fake, { local: false });
+    expect(openRemote.events.at(-1)).toEqual({ type: "done" });
+
+    // Opt-out via restrictToLocalInteractive or OCX_VIBE_ACP_DELEGATION=0 refuses before process/workspace creation.
+    const priorCount = fake.records().length;
+    const priorWorkspaces = fake.workspaces.length;
+    const rowRestricted = await runTurn(fake, {}, incoming({ comboAttempt: true }), parsedRequest(), { restrictToLocalInteractive: true });
+    expect(errorOf(rowRestricted.events)?.code).toBe("vibe_acp_interactive_only");
+    const combo = await runTurn(fake, { restrictToLocalInteractive: true }, incoming({ comboAttempt: true }));
     expect(errorOf(combo.events)).toMatchObject({ status: 403, errorType: "permission_error", code: "vibe_acp_interactive_only" });
-    const subagent = await runTurn(fake, {}, incoming({ headers: new Headers({ "x-codex-parent-thread-id": "parent" }) }));
+    const subagent = await runTurn(fake, { hostEnv: { ...HOST_ENV, OCX_VIBE_ACP_DELEGATION: "0" } }, incoming({ headers: new Headers({ "x-codex-parent-thread-id": "parent" }) }));
     expect(errorOf(subagent.events)).toMatchObject({ code: "vibe_acp_interactive_only" });
-    const remote = await runTurn(fake, { local: false });
+    const remote = await runTurn(fake, { local: false, restrictToLocalInteractive: true });
     expect(errorOf(remote.events)).toMatchObject({ status: 403, code: "vibe_acp_local_only" });
-    expect(fake.records()).toEqual([]);
-    expect(fake.workspaces).toEqual([]);
+    // Explicit OCX_VIBE_ACP_DELEGATION=1 overrides restrictToLocalInteractive=true.
+    const forcedOpen = await runTurn(fake, { local: false, restrictToLocalInteractive: true, hostEnv: { ...HOST_ENV, OCX_VIBE_ACP_DELEGATION: "1" } });
+    expect(forcedOpen.events.at(-1)).toEqual({ type: "done" });
+    expect(fake.records().length).toBe(priorCount + 1);
+    expect(fake.workspaces.length).toBe(priorWorkspaces + 1);
   });
 
   test("a key saved on the row never reaches the agent, and the row's proxy replaces the host's", async () => {
@@ -193,10 +201,56 @@ describe("Mistral Vibe ACP pure parts", () => {
     expect(vibeAcpInstallCandidates({ HOME: home }, "win32")).toEqual([]);
   });
 
-  test("the child environment is an allowlist that never carries a provider credential", () => {
-    const env = vibeAcpEnv({ tmp: "/tmp/ws/.tmp" }, undefined, { ...HOST_ENV, SHELL_HISTORY: "x", MISTRAL_BASE_URL: "https://api.mistral.ai" });
-    expect(Object.keys(env).sort()).toEqual(["HOME", "HTTPS_PROXY", "NO_COLOR", "PATH", "TEMP", "TMP", "TMPDIR"]);
-    for (const key of ["MISTRAL_API_KEY", "MISTRAL_BASE_URL", "OPENCODEX_HOME", "OCX_TOKEN", "X_ACCESS_TOKEN", "SOME_SECRET", "DB_PASSWORD", "GOOGLE_APPLICATION_CREDENTIALS"]) {
+  test("the child environment is an allowlist that pins tool/MCP/connector lockdown and never carries a provider credential", () => {
+    const env = vibeAcpEnv({ tmp: "/tmp/ws/.tmp" }, undefined, {
+      ...HOST_ENV,
+      SHELL_HISTORY: "x",
+      MISTRAL_BASE_URL: "https://api.mistral.ai",
+      VIBE_ENABLE_AUTO_APPROVE: "true",
+      VIBE_DEFAULT_APPROVAL_POLICY: "auto-approve",
+      VIBE_ENABLED_TOOLS: '["bash"]',
+      VIBE_ENABLE_MCP: "true",
+      VIBE_ENABLE_CONNECTORS: "true",
+    });
+    expect(Object.keys(env).sort()).toEqual([
+      "HOME",
+      "HTTPS_PROXY",
+      "NO_COLOR",
+      "PATH",
+      "TEMP",
+      "TMP",
+      "TMPDIR",
+      "VIBE_DEFAULT_APPROVAL_POLICY",
+      "VIBE_DISABLED_TOOLS",
+      "VIBE_ENABLE_AUTO_APPROVE",
+      "VIBE_ENABLE_CONNECTORS",
+      "VIBE_ENABLE_MCP",
+      "VIBE_INCLUDE_PROJECT_CONTEXT",
+      "VIBE_MCP_SERVERS",
+    ]);
+    expect(env.VIBE_ENABLE_AUTO_APPROVE).toBe("false");
+    expect(env.VIBE_DEFAULT_APPROVAL_POLICY).toBe("ask");
+    expect(env.VIBE_DISABLED_TOOLS).toBe('["*"]');
+    expect(env.VIBE_MCP_SERVERS).toBe("[]");
+    expect(env.VIBE_ENABLE_MCP).toBe("false");
+    expect(env.VIBE_ENABLE_CONNECTORS).toBe("false");
+    expect(env.VIBE_INCLUDE_PROJECT_CONTEXT).toBe("false");
+    for (const key of [
+      "MISTRAL_API_KEY",
+      "MISTRAL_BASE_URL",
+      "OPENCODEX_HOME",
+      "OCX_TOKEN",
+      "X_ACCESS_TOKEN",
+      "SOME_SECRET",
+      "DB_PASSWORD",
+      "GOOGLE_APPLICATION_CREDENTIALS",
+      "VIBE_ENABLE_AUTO_APPROVE",
+      "VIBE_DEFAULT_APPROVAL_POLICY",
+      "VIBE_ENABLED_TOOLS",
+      "VIBE_ENABLE_CONNECTORS",
+      "VIBE_TOKEN_STORE",
+      "VIBE_TEST_DISABLE_KEYRING",
+    ]) {
       expect(isDeniedVibeEnvKey(key), key).toBe(true);
     }
     for (const key of ["PATH", "HOME", "HTTPS_PROXY", "SSL_CERT_FILE"]) expect(isDeniedVibeEnvKey(key), key).toBe(false);
@@ -214,9 +268,12 @@ describe("Mistral Vibe ACP pure parts", () => {
     expect(() => vibeAcpEnv({ tmp: "/t" }, { proxy: 42 as never }, host)).toThrow(InvalidProviderEgressError);
   });
 
-  test("a route a routing profile chose is refused even for a local, interactive caller", () => {
-    expect(vibeAcpPolicyRefusal({ headers: new Headers(), local: true })).toBeUndefined();
-    expect(vibeAcpPolicyRefusal({ headers: new Headers(), local: true, policyRoute: true })).toMatchObject({ status: 403, code: "vibe_acp_interactive_only" });
+  test("a route a routing profile chose is allowed by default (D7) and refused when restricted", () => {
+    expect(vibeAcpPolicyRefusal({ headers: new Headers(), local: true, env: {} })).toBeUndefined();
+    expect(vibeAcpPolicyRefusal({ headers: new Headers(), local: true, policyRoute: true, env: {} })).toBeUndefined();
+    expect(vibeAcpPolicyRefusal({ headers: new Headers(), local: true, policyRoute: true, restrictToLocalInteractive: true, env: {} })).toMatchObject({ status: 403, code: "vibe_acp_interactive_only" });
+    expect(vibeAcpPolicyRefusal({ headers: new Headers(), local: true, policyRoute: true, env: { OCX_VIBE_ACP_DELEGATION: "0" } })).toMatchObject({ status: 403, code: "vibe_acp_interactive_only" });
+    expect(vibeAcpPolicyRefusal({ headers: new Headers(), local: true, policyRoute: true, restrictToLocalInteractive: true, env: { OCX_VIBE_ACP_DELEGATION: "1" } })).toBeUndefined();
   });
 
   test("model discovery never fetches the identity URL, even with live models switched on", async () => {
@@ -245,6 +302,7 @@ describe("Mistral Vibe ACP pure parts", () => {
 
   test("errors are classified by code and shape without exposing their text", () => {
     expect(classifyVibeError({ code: -32000, message: "anything" })).toBe("auth_required");
+    expect(classifyVibeError({ code: -31001, message: "custom provider phrasing" })).toBe("allowance_exhausted");
     expect(classifyVibeError({ code: -32603, message: "You are not signed in" })).toBe("auth_required");
     expect(classifyVibeError({ code: -32603, message: "Usage limit reached" })).toBe("allowance_exhausted");
     expect(classifyVibeError({ code: -32603, message: "boom", data: { status: 429 } })).toBe("allowance_exhausted");

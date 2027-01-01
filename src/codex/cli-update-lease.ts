@@ -4,7 +4,7 @@ import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFi
 import { join } from "node:path";
 import { assertTrustedCodexCliAncestry } from "./cli-update-paths";
 
-export type CodexCliApplyLeaseResult = { readonly kind: "acquired"; release(): boolean }
+type CodexCliApplyLeaseResult = { readonly kind: "acquired"; release(): boolean }
   | { readonly kind: "busy" | "prefix_unsupported" | "unavailable" };
 /** Installation-unit mutex. No stale/empty-owner recovery and no token delegation. */
 export function acquireCodexCliApplyLease(prefix: string): CodexCliApplyLeaseResult {

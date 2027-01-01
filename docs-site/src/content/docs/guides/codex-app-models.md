@@ -341,7 +341,8 @@ permitted tier whose projected consumption stays within every observed quota win
 The default reserve is 5%, so the forecast must stay at or below 95% used. A reserve is a planning
 target. A change in demand or use by other clients can still exhaust a window.
 The reserve accepts whole percentages from 0 to 99. For example, after enabling Auto,
-`ocx config set autoSpeed.quotaReservePercent 10` sets a 90% usage target. Invalid settings
+`ocx config set autoSpeed.quotaReservePercent 10` sets a 90% usage target. On a running proxy, use
+`ocx system settings --auto-speed-reserve 10`. Invalid settings
 in `ocx config set` or `ocx config import` leave the saved configuration unchanged.
 If a window is already full, Auto uses Standard even with a 0% reserve.
 
@@ -542,9 +543,9 @@ Ultra Fast increases usage/cost, and Codex's own feature requirements still appl
 
 ## Subagent selection
 
-Codex sorts picker-visible catalog entries by ascending `priority` and advertises the first five as
-`spawn_agent` model overrides. The dashboard Subagents page can select and save up to five bare
-native ids or routed `provider/model` ids. Manually configured `subagentModels` also accepts
+Codex sorts picker-visible catalog entries by ascending `priority` and advertises the first 16 as
+`spawn_agent` model overrides (the first five before Codex 0.171). The dashboard Subagents page can
+select and save up to 16 bare native ids or routed `provider/model` ids. Manually configured `subagentModels` also accepts
 account-qualified `<selector>/<native-openai-model>` ids. The dashboard retains these exact saved
 ids, including models missing from the current catalog, when saving the roster. opencodex assigns low
 catalog priorities in the selected order; when account-qualified picker rows are enabled, bare native selections

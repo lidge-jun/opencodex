@@ -284,7 +284,6 @@ describe("filtered usage candidate index", () => {
 
     const next = await getFilteredUsageAggregate({ provider: "kimi" });
     expect(next.update).toBe("append");
-    // Only the appended bytes were ingested, and only their matching rows were folded.
     expect(next.filterIndex).toMatchObject({
       totalRows: SYNTHETIC_ROWS + appended.length,
       candidateRows: appendedKimi,
@@ -379,12 +378,30 @@ describe("filtered usage candidate index", () => {
     // an unknown label to "unknown", so a roster change must bump the schema: a mismatch rebuilds
     // the projection in both directions, after an upgrade and after a downgrade.
     expect({ schemaVersion: filterIndexModule.USAGE_FILTER_INDEX_SCHEMA_VERSION, clients: [...USAGE_CLIENTS] }).toEqual({
-      schemaVersion: 6,
+      schemaVersion: 7,
       clients: [
-        "codex_cli", "codex_desktop", "codex_ide", "claude_code", "claude_desktop", "grok", "opencode", "hermes", "aside",
+        "codex_cli", "codex_desktop", "codex_ide", "orca", "claude_code", "claude_desktop", "grok", "opencode", "hermes", "aside",
         "antigravity", "agy", "t3code", "goat", "openviking-vlm", "openviking-planner", "vikingbot", "other", "unknown",
       ],
     });
+  });
+
+  test("a schema 6 projection rebuilds Orca rows from the ledger", async () => {
+    writeRows([
+      { ...syntheticRow(0), requestId: "orca-row", client: "orca" },
+      { ...syntheticRow(1), requestId: "unknown-row", client: "unknown" },
+    ]);
+    await getFilteredUsageAggregate({ provider: "openai" });
+    const db = new Database(usageFilterIndexPath(testDir));
+    db.query("UPDATE usage_rows SET client = 'unknown' WHERE client = 'orca'").run();
+    db.query("UPDATE usage_filter_index_meta SET value = '6' WHERE key = 'schema_version'").run();
+    db.close();
+    resetUsageAggregateCacheForTests();
+
+    for (const client of ["orca", "unknown"] as const) {
+      const result = await expectMatchesFullScan({ sourceFilter: { client, device: { kind: "all" } } });
+      expect(summary(result).summary.requests).toBe(1);
+    }
   });
 
   test("a projection written before goat and t3code existed is rebuilt before it answers their filters", async () => {
@@ -469,7 +486,6 @@ describe("filtered usage candidate index", () => {
     appendFileSync(ledgerPath(), "{not json}\n");
     const dirty = await getFilteredUsageAggregate({ provider: "openai" });
     expect(dirty.usageInvalidRows).toBe(true);
-    // The matching row is still reported; only the diagnostic changes.
     expect(summary(dirty).summary.requests).toBe(1);
   });
 
@@ -988,7 +1004,6 @@ console.log(JSON.stringify({ requests: summary.summary.requests, candidates: res
     } finally {
       setUsageFilterIndexTestHooksForTests(null);
     }
-    // The uncommitted transaction is invisible to the other connection: no half-registered row.
     expect(observed.length).toBeGreaterThan(0);
     for (const seen of observed) expect(seen).toBe("none/none");
     expect(totalIndexRows()).toBe(ledgerRowCount());
@@ -1115,7 +1130,6 @@ console.log(JSON.stringify({ requests: summary.summary.requests, candidates: res
 
     const built = await getFilteredUsageAggregate({ provider: "kimi" });
     expect(built.filterIndex).toBeDefined();
-    // The snapshot's physical size now exceeds its processed boundary.
     expect(publishedOffset()).toBeLessThan(statSync(ledgerPath()).size);
     expect(totalIndexRows()).toBe(1000);
     // An unchanged torn suffix settles as unchanged rather than rescanning or inflating counts.
@@ -1393,7 +1407,6 @@ describe("filtered usage index availability", () => {
       const result = await getFilteredUsageAggregate({ provider: "openai" });
       expect(summary(result).summary.requests)
         .toBe(rows.filter(row => row.provider === "openai").length);
-      // Contention is an index problem, not a ledger failure: the request still answers.
       expect(result.filterIndex).toBeUndefined();
       expect(busyDelays.length).toBeGreaterThan(0);
       expect(busyDelays.reduce((sum, delay) => sum + delay, 0)).toBeLessThanOrEqual(250);
@@ -1639,7 +1652,6 @@ describe("filtered usage index availability", () => {
       provider: null, model: null, apiKeyId: null,
     });
     expect(read).not.toBeNull();
-    // A full first page proves this reader has another page left to validate.
     expect(read!.nextPage()).toHaveLength(2_000);
 
     try {
@@ -1816,7 +1828,6 @@ describe("filtered usage index selection evidence", () => {
       usageFilterCandidatePlan(query).join("\n");
     expect(plan({ provider: "openai", model: "m-0", apiKeyId: null }))
       .toContain("idx_usage_attr_provider");
-    // Both UNION branches are index-driven: the attribution side and the unattributable rows.
     expect(plan({ provider: "openai", model: "m-0", apiKeyId: null }))
       .toContain("idx_usage_rows_unattributable");
     expect(plan({ provider: null, model: null, apiKeyId: "key-a" }))
@@ -1857,7 +1868,6 @@ describe("filtered usage index selection evidence", () => {
     expect(providerOnly).toContain("idx_usage_attr_provider_offset");
     expect(paged({ provider: null, model: "m-0", apiKeyId: null }))
       .toContain("idx_usage_attr_model_offset");
-    // A provider+model pair keeps both equalities in the prefix of the tight index.
     expect(paged({ provider: "openai", model: "m-0", apiKeyId: null }))
       .toContain("idx_usage_attr_provider (generation=? AND provider=? AND model=? AND byte_offset>");
     expect(paged({ provider: null, model: null, apiKeyId: null }))

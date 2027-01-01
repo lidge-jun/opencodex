@@ -5,7 +5,7 @@ description: Delegación local opcional de tareas desde Codex hacia la CLI ofici
 
 OpenCodex puede delegar tareas completas de ingeniería local desde Codex hacia la Antigravity CLI oficial sin modificar (`agy acp --sandbox`). Antigravity se ejecuta como un agente independiente dentro de un espacio de trabajo o worktree autorizado usando su propio razonamiento, herramientas, inicio de sesión y motor de permisos, y devuelve un resumen estructurado junto con cambios de git observados de forma independiente para que Codex los revise.
 
-Este flujo es **independiente del proveedor de enrutamiento de modelos `antigravity-acp`**. Las restricciones existentes de OpenCodex para `antigravity-acp` (`agy_acp_interactive_only` y `agy_acp_local_only`) permanecen sin cambios.
+Este flujo es **independiente del proveedor de enrutamiento de modelos `antigravity-acp`**. El ajuste `restrictToLocalInteractive` de `antigravity-acp` no lo afecta.
 
 ## Requisitos previos y política
 

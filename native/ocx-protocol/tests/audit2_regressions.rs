@@ -128,7 +128,9 @@ fn p1_p3_body_replay_veto_does_not_fail_open_on_deep_nesting_or_large_arrays() {
     assert!(is_body_replay_veto(&flat));
 
     // Last-key-wins: overwritten `retryable: true` or empty `error: {}` is not a veto.
-    assert!(!is_body_replay_veto(r#"{"retryable":false,"retryable":true}"#));
+    assert!(!is_body_replay_veto(
+        r#"{"retryable":false,"retryable":true}"#
+    ));
     assert!(!is_body_replay_veto(
         r#"{"error":{"retryable":false},"error":{}}"#
     ));

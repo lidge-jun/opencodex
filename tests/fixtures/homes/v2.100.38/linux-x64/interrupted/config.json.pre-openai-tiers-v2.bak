@@ -1,0 +1,106 @@
+{
+  "port": 36219,
+  "hostname": "127.0.0.1",
+  "defaultProvider": "fixture-chat",
+  "providers": {
+    "fixture-chat": {
+      "adapter": "openai-chat",
+      "baseUrl": "http://127.0.0.1:32855/v1",
+      "allowPrivateNetwork": true,
+      "authMode": "key",
+      "apiKey": "synthetic-provider-key-a",
+      "apiKeyPool": [
+        {
+          "id": "key-a",
+          "key": "synthetic-provider-key-a",
+          "label": "Synthetic A",
+          "addedAt": 1700000000000
+        },
+        {
+          "id": "key-b",
+          "key": "synthetic-provider-key-b",
+          "label": "Synthetic B",
+          "addedAt": 1700000000001
+        }
+      ],
+      "defaultModel": "fixture-model",
+      "models": [
+        "fixture-model",
+        "fixture-held",
+        "fixture-error"
+      ],
+      "xFutureProviderField": {
+        "mode": "unknown-to-this-release",
+        "levels": [
+          1,
+          2,
+          3
+        ]
+      }
+    },
+    "openai": {
+      "adapter": "openai-responses",
+      "baseUrl": "https://chatgpt.com/backend-api/codex",
+      "authMode": "forward",
+      "codexAccountMode": "pool"
+    }
+  },
+  "apiKeys": [
+    {
+      "id": "fixture-client",
+      "name": "Synthetic client",
+      "key": "synthetic-fixture-client-key",
+      "createdAt": "2026-01-01T00:00:00.000Z"
+    }
+  ],
+  "codexAccounts": [
+    {
+      "id": "fixture-pool-a",
+      "email": "pool-a@example.com",
+      "alias": "Synthetic pool A",
+      "plan": "plus",
+      "chatgptAccountId": "synthetic-account-a",
+      "isMain": false
+    },
+    {
+      "id": "fixture-pool-b",
+      "email": "pool-b@example.com",
+      "alias": "Synthetic pool B",
+      "plan": "pro",
+      "chatgptAccountId": "synthetic-account-b",
+      "isMain": false
+    }
+  ],
+  "spend": {
+    "root": {
+      "maxTokens": 1000000000
+    },
+    "identity": {
+      "maxTokens": 1000000000
+    }
+  },
+  "clientIntegrations": {
+    "codex": false,
+    "grok": false,
+    "claude-desktop": false
+  },
+  "claudeCode": {
+    "systemEnv": false,
+    "injectAgents": false,
+    "intercept": {
+      "enabled": false
+    }
+  },
+  "xFutureTopLevel": {
+    "schema": 99,
+    "note": "A later release wrote this block.",
+    "nested": {
+      "keep": [
+        true,
+        null,
+        "text"
+      ]
+    }
+  },
+  "xFutureScalar": "keep-me"
+}

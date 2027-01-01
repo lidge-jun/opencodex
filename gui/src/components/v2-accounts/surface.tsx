@@ -1,14 +1,7 @@
 import { useId, type ReactNode } from "react";
 import { IconAlert, IconCheck, IconInfo } from "../../icons";
-import { useT } from "../../i18n/shared";
-import { cn } from "@/lib/utils";
-
-/*
- * v2 building blocks for the Accounts & limits page, after the React Bits Pro Application UI
- * panels (`ai-usage-3`, `dashboard-5`): an outer surface that carries the title and actions,
- * an inset body one step closer to the canvas that carries the rows, hairline rules between
- * rows, quiet neutrals. Colour only ever marks state.
- */
+import { useT } from "../../i18n/translation-context";
+import { cn } from "@/lib/class-names";
 
 /** Outer panel: title row plus an inset body. `bodyClassName` styles the inset. */
 export function Panel({ title, meta, actions, children, className, bodyClassName, labelledBy, as: Tag = "section" }: {
@@ -45,7 +38,7 @@ export function Panel({ title, meta, actions, children, className, bodyClassName
   );
 }
 
-export type BannerTone = "info" | "warn" | "err" | "ok";
+type BannerTone = "info" | "warn" | "err" | "ok";
 
 const BANNER_ICON: Record<BannerTone, string> = {
   info: "text-fg-muted",
@@ -54,11 +47,6 @@ const BANNER_ICON: Record<BannerTone, string> = {
   ok: "text-success",
 };
 
-/**
- * Inline status banner (`notifications-5`): a neutral surface, a tone-coloured icon, the
- * message, and its action on the right. The tone never rides on colour alone; the icon shape
- * changes with it.
- */
 export function InlineBanner({ tone = "info", children, action, role, className }: {
   tone?: BannerTone;
   children: ReactNode;
@@ -94,12 +82,6 @@ export function StatusDot({ tone }: { tone: "ok" | "warn" | "err" | "idle" | "ac
     )} />
   );
 }
-
-/*
- * The "?" beside a setting (state from `useHelp` in ./use-help): the plain state stays on
- * screen, the explanation opens below. The region is `hidden`, not unmounted, so its text
- * stays in the document for find-in-page and for the copy contracts the tests read.
- */
 
 export function HelpButton({ open, controls, name, onToggle, className }: {
   open: boolean;

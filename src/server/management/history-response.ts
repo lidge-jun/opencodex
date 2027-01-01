@@ -1,9 +1,3 @@
-/**
- * Answers for reads of the request-history index while it cannot serve them.
- *
- * A large ledger takes a while to index after an upgrade or a long break. A request waits for a
- * short build, but for a long one it says how far the build is instead of hanging.
- */
 import type { OcxConfig } from "../../types";
 import {
   openRequestHistoryIndex,

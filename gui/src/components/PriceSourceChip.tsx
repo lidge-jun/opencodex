@@ -1,5 +1,5 @@
-import { useT } from "../i18n/shared";
-import type { ModelRowPrice } from "../pages/models-shared";
+import { useT } from "../i18n/translation-context";
+import type { ModelRowPrice } from "../pages/model-options";
 import { PRICE_SOURCE_LABEL, describePrice, type PriceSourceId } from "./model-price-source";
 
 interface PriceSourceChipProps {
@@ -8,11 +8,6 @@ interface PriceSourceChipProps {
   manualPricing?: boolean;
 }
 
-/**
- * Labels only the exceptions: an official price is what a row is expected to have, so marking it on
- * every row would bury the manual, catalog and unknown prices this chip exists to point out. The
- * official rates stay one click away in the price dialog.
- */
 export default function PriceSourceChip({ price, manualPricing }: PriceSourceChipProps) {
   const t = useT();
   const source: PriceSourceId = price?.source ?? (manualPricing === true ? "manual" : "unknown");
