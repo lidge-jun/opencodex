@@ -76,6 +76,11 @@ function defaultSpawn(argv: string[]): SpawnedNotifier {
  * reaches a real notifier unless a spawn is injected.
  */
 export function resolveLowQuotaDesktopSink(io: LowQuotaNotifierIo = {}): LowQuotaNoticeSink | undefined {
+  const send = resolveDesktopNoticeSink(io);
+  return send && ((notice, signal) => send(formatLowQuotaNotice(notice, io.formatTime), signal));
+}
+
+export function resolveDesktopNoticeSink(io: LowQuotaNotifierIo = {}) {
   if (!io.spawn && isTestHomeGuardArmed()) return undefined;
   const platform = io.platform ?? process.platform;
   const exists = io.exists ?? existsSync;
@@ -83,9 +88,8 @@ export function resolveLowQuotaDesktopSink(io: LowQuotaNotifierIo = {}): LowQuot
   const timeoutMs = io.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const probe = lowQuotaNotifierArgv(platform, exists, TITLE, "");
   if (!probe) return undefined;
-  return (notice, signal) => {
+  return ({ title, body }: { title: string; body: string }, signal: AbortSignal): Promise<void> => {
     if (signal.aborted) return Promise.reject(new Error("low-quota notice cancelled"));
-    const { title, body } = formatLowQuotaNotice(notice, io.formatTime);
     const argv = lowQuotaNotifierArgv(platform, exists, title, body);
     if (!argv) return Promise.reject(new Error("low-quota notifier unavailable"));
     let child: SpawnedNotifier;

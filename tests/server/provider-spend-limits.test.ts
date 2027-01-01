@@ -1,4 +1,6 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { warnProviderSpend } from "../../src/server/provider-spend-warnings";
+import { ApiKeyBudgetStore } from "../../src/server/api-key-budgets/store";
 import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -36,12 +38,80 @@ function row(requestId: string): PersistedUsageEntry {
 const limits = [{ provider: "openai", period: "month" as const, limitUsd: 10 }];
 const db = () => join(home, "provider-spend.sqlite");
 
+test("warn on settlement, coalesce crossed levels and remember the high water mark after reopen", () => {
+  const price = Math.round((computeEntryCost(row("price")).estimate?.cost.total ?? 0) * 1e6);
+  expect(price).toBeGreaterThan(0);
+  const rules = [{ ...limits[0], limitUsd: 4 * price / 1e6, warnAtPercent: [100, 25, 10] }];
+  const log = spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    expect(providerSpendExclusions(rules)).toEqual([]);
+    recordProviderSpend(row("first"));
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(log.mock.calls[0][0]).toContain("reached 25%");
+    expect(log.mock.calls[0][0]).not.toContain("openai");
+    closeProviderSpend();
+    expect(providerSpendExclusions(rules)).toEqual([]);
+    recordProviderSpend(row("second"));
+    recordProviderSpend(row("third"));
+    expect(log).toHaveBeenCalledTimes(1);
+    recordProviderSpend(row("last"));
+    expect(log).toHaveBeenCalledTimes(2);
+    expect(log.mock.calls[1][0]).toContain("reached 100%");
+    expect(providerSpendExclusions(rules)?.[0].unavailable).toBeUndefined();
+    expect(providerSpendExclusions(rules)).toHaveLength(1);
+  } finally { log.mockRestore(); }
+});
+
+test("a warning persistence failure cannot turn a successful charge into a storage refusal", () => {
+  const rules = [{ ...limits[0], warnAtPercent: [1], limitUsd: 0.000001 }];
+  const log = spyOn(console, "warn").mockImplementation(() => {});
+  const write = spyOn(ApiKeyBudgetStore.prototype, "setMeta").mockImplementation(() => { throw new Error("busy"); });
+  try {
+    expect(providerSpendExclusions(rules)).toEqual([]);
+    recordProviderSpend(row("charged"));
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(providerSpendExclusions(rules)?.[0]).toMatchObject({ provider: "openai" });
+    expect(providerSpendExclusions(rules)?.[0].unavailable).toBeUndefined();
+  } finally {
+    write.mockRestore();
+    log.mockRestore();
+  }
+});
+
+test("warnings reset with the UTC period and skip unrelated or unpriced usage", () => {
+  const meta = new Map<string, string>();
+  const messages: string[] = [];
+  let unpricedRequests = 0;
+  const store = {
+    getMeta: (key: string) => meta.get(key),
+    setMeta: (values: Record<string, string>) => { for (const [k, v] of Object.entries(values)) meta.set(k, v); },
+    buckets: () => [{ provider: "private-name", model: "", requests: 1, tokens: 1, ambiguous: false, costMicroUsd: 5e6, unpricedRequests }],
+  };
+  const rules = [{ ...limits[0], provider: "private-name", warnAtPercent: [50] }];
+  const run = (now: number, keyId = "private-name") =>
+    warnProviderSpend(store, rules, [{ keyId, costMicroUsd: 1 }], now, message => messages.push(message));
+  const end = Date.parse("2026-12-31T23:59:59Z");
+  run(end, "other");
+  unpricedRequests = 1;
+  run(end);
+  expect(messages).toHaveLength(0);
+  unpricedRequests = 0;
+  run(end);
+  run(end);
+  run(end + 1000);
+  expect(messages).toHaveLength(2);
+  expect(messages.join("")).not.toContain("private-name");
+});
+
 test("off by default and malformed limits are rejected", () => {
   expect(resolveAdmissionModelScope({}, undefined)).toBeUndefined();
   recordProviderSpend(row("unused"));
   expect(existsSync(db())).toBeFalse();
   const field = configSchema.shape.providerSpendLimits;
   expect(field.parse(limits)).toEqual(limits);
+  for (const warnAtPercent of [[0], [101], [50, 50], [1.5], ["80"]]) {
+    expect(field.safeParse([{ ...limits[0], warnAtPercent }]).success).toBeFalse();
+  }
   for (const extra of [{ limitUsd: 0 }, { provider: " " }, { period: "rolling" }, { typo: true }]) {
     expect(field.safeParse([{ ...limits[0], ...extra }]).success).toBeFalse();
   }

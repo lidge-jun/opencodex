@@ -81,6 +81,22 @@ routes. An incomplete write marker persists across restarts and requires reconci
 The existing admission scope returns HTTP 403 with `key_budget_exceeded` or
 `key_budget_usage_unavailable`. Traffic outside the proxy is invisible to these limits.
 
+### Provider budget warnings
+
+Add `"warnAtPercent": [50, 80, 100]` to a provider rule to receive warnings at those
+percentages of its estimated USD limit. Use unique whole numbers from 1 to 100. An empty
+or omitted list disables warnings. Warnings do not change admission or the limit.
+
+After a priced request settles, the proxy logs the highest newly reached threshold.
+On macOS and Linux it also attempts a desktop notification using the existing quota
+notifier. Messages identify the rule by its one-based position in `providerSpendLimits`
+so the lock screen reveals no provider name, request content or dollar amount.
+
+Rules with the same canonical provider, period and limit share a warning record in
+`provider-spend.sqlite`. Restarting preserves the highest level reported. The next UTC
+period starts fresh, while `total` never resets. Changing the limit creates a new record.
+Unpriced or incomplete windows suppress percentage notices. Delivery is best effort.
+
 ## Budgets
 
 A budget (`OcxApiKeyBudget` in `src/types/api-key-policy.ts`) has a metric (`usd`, `tokens` or

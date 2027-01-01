@@ -6,9 +6,10 @@ import { budgetPeriodBounds, budgetProviderKey, utcDayKey, type BudgetExclusion 
 import { pricedUsageIncrements } from "./api-key-budgets/increments";
 import { spentNothing } from "../usage/entry-cost";
 import { ApiKeyBudgetStore } from "./api-key-budgets/store";
+import { warnProviderSpend } from "./provider-spend-warnings";
 
 type Limits = OcxConfig["providerSpendLimits"];
-let active: { home: string; store: ApiKeyBudgetStore; failed: boolean } | undefined;
+let active: { home: string; store: ApiKeyBudgetStore; failed: boolean; warnings?: Limits } | undefined;
 
 export function closeProviderSpend(): void {
   const previous = active;
@@ -33,12 +34,15 @@ export function providerSpendExclusions(limits: Limits, now = Date.now()): Budge
     return undefined;
   }
   const excluded: BudgetExclusion[] = [];
+  const warnings = limits.some(rule => rule.warnAtPercent?.length) ? limits : undefined;
   for (const { provider, period, limitUsd } of limits) {
     const key = budgetProviderKey(provider).toLowerCase();
     const { start, resetsAt } = budgetPeriodBounds(period, now);
     const rule = { provider: key, budgetId: "provider-" + period, resetsAt };
     try {
-      const { store, failed } = ledger();
+      const current = ledger();
+      current.warnings = warnings;
+      const { store, failed } = current;
       if (failed || store.getMeta("incomplete")) {
         excluded.push({ ...rule, unavailable: true });
         continue;
@@ -71,6 +75,7 @@ export function recordProviderSpend(entry: PersistedUsageEntry, routedProvider?:
       increments.push({ ...increments[0], keyId, provider: keyId, requests: 0, tokens: 0, costMicroUsd: 0, unpricedRequests: 1 });
     }
     active.store.add(increments);
+    if (active.warnings && !active.failed) warnProviderSpend(active.store, active.warnings, increments);
   } catch {
     active.failed = true;
     try {

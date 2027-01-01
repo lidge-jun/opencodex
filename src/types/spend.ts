@@ -1,7 +1,12 @@
 import type { OcxApiKeyBudget } from "./api-key-policy";
 
 export interface ProviderSpendPolicy {
-  providerSpendLimits?: Array<{ provider: string; period: OcxApiKeyBudget["period"]; limitUsd: number }>;
+  providerSpendLimits?: Array<{
+    provider: string;
+    period: OcxApiKeyBudget["period"];
+    limitUsd: number;
+    warnAtPercent?: number[];
+  }>;
 }
 
 /** One scope's token ceiling. */
