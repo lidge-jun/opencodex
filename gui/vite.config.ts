@@ -4,6 +4,7 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { fileURLToPath } from 'node:url'
+import { refreshDashboardCss } from './vite.css-refresh.ts'
 
 // Bake the parent package version into the bundle as a fallback for moments when the runtime
 // `/healthz` version is not reachable yet.
@@ -29,7 +30,7 @@ const PURE_I18N_DATA_RE =
 
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), refreshDashboardCss()],
   // `@/` mirrors the registry blocks' import style (React Bits, Aceternity) so they drop in unchanged.
   resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
   define: { __APP_VERSION__: JSON.stringify(version), __APP_BUILD_SHA__: JSON.stringify(buildCommit()) },
