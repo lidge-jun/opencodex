@@ -327,7 +327,21 @@ impl<'a> MaskedChannel<'a> {
                 self.target = self.safe.len();
                 break;
             };
+            let quoted_number = marker == 1
+                && rest.starts_with('"')
+                && rest[marker + replacement().len()..].starts_with('"')
+                && self.raw[self.source..].starts_with(|c: char| c.is_ascii_digit() || c == '-');
             self.target += marker + replacement().len();
+            if quoted_number {
+                self.target += 1;
+                self.source += self.raw[self.source..]
+                    .bytes()
+                    .take_while(|b| {
+                        b.is_ascii_digit() || matches!(b, b'e' | b'E' | b'-' | b'+' | b'.')
+                    })
+                    .count();
+                continue;
+            }
             let tail = &self.safe[self.target..];
             if let Some((literal, _)) = tail.split_once(replacement()) {
                 if literal.is_empty() {
@@ -401,6 +415,25 @@ mod tests {
                 TurnEvent::TextDelta(redact(" done; refresh_token=RRR")),
                 TurnEvent::ThinkingDelta("later".into()),
                 TurnEvent::TextDelta(" tail".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn inserted_json_quotes_stay_with_their_masked_field() {
+        let mut output = Output::default();
+        let first = r#"{"otp":123456}"#;
+        let second = r#" next {"cvv":234}"#;
+        let mut emitted = output.push(TurnEvent::TextDelta(first.into()));
+        emitted.extend(output.push(TurnEvent::ThinkingDelta("between".into())));
+        emitted.extend(output.push(TurnEvent::TextDelta(second.into())));
+        emitted.extend(output.finish());
+        assert_eq!(
+            emitted,
+            [
+                TurnEvent::TextDelta(redact(first)),
+                TurnEvent::ThinkingDelta("between".into()),
+                TurnEvent::TextDelta(redact(second)),
             ]
         );
     }

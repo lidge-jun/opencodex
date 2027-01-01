@@ -471,6 +471,10 @@ test("AGY releases parked children on harness loss, owner abort, denied sends an
         if (frame.method === "session/new") server = frame.params.mcpServers[0];
         if (frame.method === "session/prompt" && !prompt && server?.type === "http") {
           prompt = frame.id;
+          if (outcome === "rehydrate") {
+            api.notify({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "checking repo" } });
+            api.notify({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Please confirm the change." } });
+          }
           pending = callReadTools(server);
           return true;
         }
@@ -478,6 +482,7 @@ test("AGY releases parked children on harness loss, owner abort, denied sends an
       }), { parsed: request, deps, beforeRun: value => { child = value; } });
       const starts = first.events.filter(e => e.type === "tool_call_start");
       expect(starts).toHaveLength(2);
+      if (outcome === "rehydrate") expect(first.events).toContainEqual({ type: "text_delta", text: "Please confirm the change." });
       if (outcome === "harness") child!.stderr.write("E1234 12:34:56.789 1 server.py:1] Agent connection lost for session private\n");
       else if (outcome === "owner") owner.abort();
       else {
@@ -506,6 +511,8 @@ test("AGY releases parked children on harness loss, owner abort, denied sends an
           else {
             expect(terminal(response)).toEqual([{ type: "done" }]);
             expect(JSON.stringify(first.sent.at(-1)?.params.prompt)).toContain("new input");
+            const thoughts = [...first.events, ...response.events].filter(e => e.type === "thinking_delta");
+            expect(thoughts.map(e => e.thinking).join("")).toBe("checking repothinking");
           }
         }
         expect(sendBudget.used).toBe(outcome === "rehydrate" ? 1 : 0);

@@ -418,7 +418,11 @@ function runAgyChild(turn: AgyTurnParams, child: AgyAcpChild, profileKey: string
   let resolveTurn!: () => void;
   let rejectTurn!: (error: unknown) => void;
   const finished = new Promise<void>((resolve, reject) => { resolveTurn = resolve; rejectTurn = reject; });
-  const ctx = createAgyTurnCtx(turn, child, resumeFrom, profileKey, stderrState, resolveTurn, rejectTurn, handoff?.output);
+  if (handoff?.output && handoff.promptId === undefined) {
+    handoff.output.resume((type, text) => turn.emit(type === "text_delta" ? { type, text } : { type, thinking: text })).flush();
+  }
+  const ctx = createAgyTurnCtx(turn, child, resumeFrom, profileKey, stderrState, resolveTurn, rejectTurn,
+    handoff?.promptId !== undefined ? handoff.output : undefined);
 
   stderrState.onFailure = action => {
     const targetId = ctx.sessionId ?? ctx.resumeFrom?.sessionId;

@@ -116,6 +116,7 @@ export function parkAgyTools(ctx: AgyTurnCtx, calls: readonly AcpParkedCall[]): 
   try {
     ctx.invalidEnvelope.flush();
     ctx.quotaBanner.flush();
+    ctx.output.park();
     for (const event of events) turn.emit(event);
     turn.emit({ type: "done", stopReason: "tool_use", endTurn: false, usage: ctx.provisionalUsage });
     ctx.resolveTurn();
@@ -198,8 +199,8 @@ export async function resumeAgyTools(
           },
         };
         active = start(turn, resumed, {
-          frames, fixedThinking: entry.fixedThinking,
-          ...(session.kind === "in_place" ? { promptId: session.promptId, output: entry.output } : {}),
+          frames, fixedThinking: entry.fixedThinking, output: entry.output,
+          promptId: session.kind === "in_place" ? session.promptId : undefined,
         });
       };
       return session.kind === "in_place" ? session.deliver(attach) : session.claim(attach);

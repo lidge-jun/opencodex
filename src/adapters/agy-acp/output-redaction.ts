@@ -218,6 +218,15 @@ export class AcpTurnOutput {
     return emitted;
   }
 
+  park(): void {
+    // Publish safe text before tool_use even if the other channel is waiting for a token suffix.
+    for (const chunk of this.pending.slice(this.head)) {
+      if (chunk.safe) this.emit(chunk.type, chunk.safe);
+      chunk.safe = "";
+    }
+    this.emitReady();
+  }
+
   flush(): void {
     for (const { redactor } of this.streams.values()) redactor.flush();
     this.emitReady();
