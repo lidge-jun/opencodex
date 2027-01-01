@@ -200,6 +200,7 @@ function mergeVisiblePartitions(
     if (partition.hasUnpricedAttempt && !totals[HAS_UNPRICED_ATTEMPT]) {
       Object.defineProperty(totals, HAS_UNPRICED_ATTEMPT, { value: true });
     }
+    if (partition.hasUnpricedAttempt && !partition.totals.requests) continue;
     for (const [client, app] of partition.apps) {
       const combined = apps.get(client) ?? blankTotals();
       mergeTotals(combined, app);

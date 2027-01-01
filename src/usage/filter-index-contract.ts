@@ -4,8 +4,8 @@ import type { UsageSourceFilter } from "./source-filter";
 import type { UsageTimeWindow } from "./time-range";
 import type { UsageLedgerScanResult } from "./ledger-scanner";
 
-/** Bumped to 5 when the candidate indexes moved `byte_offset` ahead of every other ordered column. */
-export const USAGE_FILTER_INDEX_SCHEMA_VERSION = 7;
+/** Version 8 also selects partially normalized rows for provider and model filters. */
+export const USAGE_FILTER_INDEX_SCHEMA_VERSION = 8;
 export const USAGE_FILTER_INDEX_DB_FILENAME = "usage-filter-index.sqlite";
 
 export function usageFilterIndexPath(configDir: string): string {

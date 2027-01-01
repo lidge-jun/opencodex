@@ -37,7 +37,7 @@ function writeIngestBatch(
     const attributable = attributions.filter(a => typeof a.provider === "string" && typeof a.model === "string");
     insertRow.run(
       generation, offset, timestamp, entry.apiKeyId ?? null, entry.client ?? null,
-      entry.surface ?? null, entry.admissionKind ?? null, attributable.length === 0 ? 1 : 0,
+      entry.surface ?? null, entry.admissionKind ?? null, attributable.length === 0 || entry.attemptNormalizationDropped ? 1 : 0,
     );
     for (const attribution of attributable) {
       insertAttribution.run(generation, offset, baseProviderLabel(attribution.provider).toLowerCase(), attribution.model.toLowerCase());

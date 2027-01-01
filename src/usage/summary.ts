@@ -133,9 +133,6 @@ function projectedEntryForFilter(
   entry: PersistedUsageEntry,
   filter: NormalizedUsageFilter,
 ): { entry: PersistedUsageEntry; comboOverlap: boolean } | null {
-  if (!matchesClassifierStage(entry.classifierStage, filter.classifierStage)) return null;
-  if (filter.apiKeyId !== null && entry.apiKeyId !== filter.apiKeyId) return null;
-  if (filter.sourceFilter && !matchesUsageSource(entry, filter.sourceFilter, filter.configuredApiKeyIdSet)) return null;
   if (!entry.attempts?.length) {
     const identity = usageModelIdentity(entry.provider, entry.model, entry.resolvedModel);
     return filterMatchesAttribution(filter, entry.provider, identity.model) ? { entry, comboOverlap: false } : null;
@@ -290,9 +287,6 @@ class StreamingUsageSummaryAccumulator implements UsageSummaryAccumulator {
       this.partitions.set(key, partition);
       this.estimatedRetainedBytes += ESTIMATED_PARTITION_BYTES;
     }
-    if (Number.isFinite(entry.timestamp)) {
-      partition.oldestTimestamp = partition.oldestTimestamp === null ? entry.timestamp : Math.min(partition.oldestTimestamp, entry.timestamp);
-    }
     return partition;
   }
 
@@ -307,12 +301,23 @@ class StreamingUsageSummaryAccumulator implements UsageSummaryAccumulator {
     if (!this.filter?.sourceFilter) this.noteSnapshot(sourceEntry);
     if (this.window && (!Number.isFinite(sourceEntry.timestamp)
       || sourceEntry.timestamp < this.window.since || sourceEntry.timestamp > this.window.until)) return;
-    const projected = this.filter ? projectedEntryForFilter(sourceEntry, this.filter) : { entry: sourceEntry, comboOverlap: false };
-    if (!projected) return;
+    const filter = this.filter;
+    if (filter && !matchesClassifierStage(sourceEntry.classifierStage, filter.classifierStage)) return;
+    if (filter && filter.apiKeyId !== null && sourceEntry.apiKeyId !== filter.apiKeyId) return;
+    if (filter?.sourceFilter && !matchesUsageSource(sourceEntry, filter.sourceFilter, filter.configuredApiKeyIdSet)) return;
+    const projected = filter ? projectedEntryForFilter(sourceEntry, filter) : { entry: sourceEntry, comboOverlap: false };
+    // A discarded attempt may be the only match. Keep the uncertainty without counting the row.
+    if (!projected) {
+      if (sourceEntry.attemptNormalizationDropped) this.partitionFor(sourceEntry).hasUnpricedAttempt = true;
+      return;
+    }
     if (this.filter?.sourceFilter) this.noteSnapshot(sourceEntry);
     this.comboOverlap ||= projected.comboOverlap;
     const entry = projected.entry;
     const partition = this.partitionFor(entry);
+    if (Number.isFinite(entry.timestamp)) {
+      partition.oldestTimestamp = partition.oldestTimestamp === null ? entry.timestamp : Math.min(partition.oldestTimestamp, entry.timestamp);
+    }
     if ((!this.filter || this.filter.sourceFilter) && isLegacyCodexUsage(entry)) partition.legacyUnclassifiedRequests += 1;
     const costInfo = computeEntryCost(entry);
     if (!this.filter) this.estimatedRetainedBytes += noteUsagePriceAnswers(entry, this.priceAnswers);
