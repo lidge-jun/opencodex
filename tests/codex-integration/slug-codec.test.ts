@@ -430,6 +430,23 @@ describe("routeModel decode (proxy layer)", () => {
     expect(() => routeModel(config, "zenmux/a-b-c")).toThrow(/ambiguous/);
   });
 
+  test("routeModel routes an exact raw slash id despite colliding siblings", () => {
+    const config = zenmuxConfig();
+    config.providers.zenmux!.models = ["a-b/c", "x-y"];
+    config.customModels = [
+      { id: "c1", provider: "zenmux", modelId: "a/b-c" },
+      { id: "c2", provider: "zenmux", modelId: "x/y" },
+    ];
+    for (const modelId of ["a/b-c", "a-b/c", "x/y"]) {
+      const route = routeModel(config, `zenmux/${modelId}`);
+      expect(route.providerName).toBe("zenmux");
+      expect(route.modelId).toBe(modelId);
+    }
+    for (const modelId of ["a-b-c", "a/b/c", "x-y"]) {
+      expect(() => routeModel(config, `zenmux/${modelId}`)).toThrow(/ambiguous/);
+    }
+  });
+
   test("routeModel fails when a later live cache collides with an admitted custom slash id", () => {
     const config = zenmuxConfig();
     config.customModels = [

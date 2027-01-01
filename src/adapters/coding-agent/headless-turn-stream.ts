@@ -13,6 +13,8 @@ import {
 import type { CodingAgentToolBridgeInput, CodingAgentTurnInput } from "./turn-contract";
 import type { CodingAgentProviderProfile } from "./profile";
 import { consumeHeadlessMessages, type HeadlessMessageRuntime } from "./headless-turn-message";
+import { fitConversationImages } from "./turn-images";
+import { CodingAgentInputError, invalidTurnInput } from "./turn-input-error";
 
 type EmitOnce = (event: AdapterEvent, cliOutputError?: string, rateLimitResetAt?: number) => void;
 
@@ -77,7 +79,10 @@ export async function runHeadlessTurnStream(ctx: HeadlessTurnStreamInput): Promi
       const vendorNameByWire = toolBridge?.projectHistoryToolNames
         ? new Map([...toolBridge.emittedNameMap].map(([emitted, wire]) => [wire, emitted]))
         : undefined;
-      for (const line of (input.conversationInput ?? buildConversationInput)(parsed, { maxHistoryChars: historyCharLimit, vendorNameByWire })) stdin.write(`${line}\n`);
+      const lines = (input.conversationInput ?? buildConversationInput)(parsed, { maxHistoryChars: historyCharLimit, vendorNameByWire });
+      // Qoder CN accepts only PNG and gets images its adapter already sized; resizing here could emit JPEG.
+      const imagesPrepared = profile.family === "qoder" && profile.region === "cn";
+      for (const line of imagesPrepared ? lines : await fitConversationImages(lines, incoming.abortSignal)) stdin.write(`${line}\n`);
       stdin.end();
     }
     const stdout = child.stdout;
@@ -93,6 +98,7 @@ export async function runHeadlessTurnStream(ctx: HeadlessTurnStreamInput): Promi
     streamProtocolCode = result.streamProtocolCode;
   } catch (error) {
     kill();
+    if (error instanceof CodingAgentInputError) emitOnce(invalidTurnInput(error.message, error.code));
     turnError = error instanceof Error ? error.message : String(error);
   } finally {
     releaseOpenToolBlocks(state);

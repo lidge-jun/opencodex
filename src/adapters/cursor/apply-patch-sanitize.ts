@@ -104,8 +104,8 @@ function opensPairedFile(lines: readonly string[], index: number, left: HunkCoun
   const next = parseHunkCounts(header.hunk);
   if (next && (next.oldAt < left.oldEnd || next.newAt < left.newEnd)) return true;
   if (inDiffGit) return false;
-  const from = parseGitSidePath(header.minus, "a");
-  return from !== undefined && from === parseGitSidePath(header.plus, "b");
+  const from = parseGitSidePath(trimHeaderEnd(header.minus), "a");
+  return from !== undefined && from === parseGitSidePath(trimHeaderEnd(header.plus), "b");
 }
 
 type PatchOpMode = "none" | "add" | "update" | "delete" | "git";
@@ -203,15 +203,15 @@ function markHunkEdits(lines: readonly string[]): boolean[] {
   });
 }
 
+/** Git quotes with double quotes only. Empty for a name that path cleanup here or in Codex would trim, or with a tab, which Git escapes. */
 function unquoteGitPath(path: string): string {
-  const trimmed = path.trim();
-  if (
-    (trimmed.startsWith("\"") && trimmed.endsWith("\""))
-    || (trimmed.startsWith("'") && trimmed.endsWith("'"))
-  ) {
-    return normalizePatchPath(trimmed.slice(1, -1));
-  }
-  return normalizePatchPath(trimmed);
+  const name = path.startsWith("\"") && path.endsWith("\"") ? path.slice(1, -1) : path;
+  return /^\s|\t|[\s\x85]$/.test(name) ? "" : normalizePatchPath(name);
+}
+
+/** Git puts a tab after a name with a space in a --- or +++ line. Spaces at the end of a header without that tab are ignored. */
+function trimHeaderEnd(header: string): string {
+  return header.replace(DIFF_DATE, "\t").replace(/(?:\t| +)$/, "");
 }
 
 function parseDiffGitPaths(line: string, headers: ReadonlyMap<string, string>): { a: string; b: string } | undefined {
@@ -235,8 +235,7 @@ function parseDiffGitPaths(line: string, headers: ReadonlyMap<string, string>): 
   return { a: unquoteGitPath(paths.slice(0, split)), b: unquoteGitPath(paths.slice(split + 3)) };
 }
 
-function parseGitSidePath(header: string, side: "a" | "b"): string | undefined {
-  const line = header.replace(DIFF_DATE, "");
+function parseGitSidePath(line: string, side: "a" | "b"): string | undefined {
   const quoted = new RegExp(`^(?:---|[+][+][+]) "${side}\\/(.+)"$`).exec(line);
   if (quoted) return unquoteGitPath(quoted[1]);
   const plain = new RegExp(`^(?:---|[+][+][+]) ${side}\\/(.+)$`).exec(line);
@@ -245,7 +244,7 @@ function parseGitSidePath(header: string, side: "a" | "b"): string | undefined {
 }
 
 function isDevNull(line: string | undefined): boolean {
-  return line !== undefined && /^(---|\+\+\+) \/dev\/null$/.test(line.replace(DIFF_DATE, ""));
+  return line !== undefined && /^(---|\+\+\+) \/dev\/null$/.test(line);
 }
 
 function rewriteHunkHeader(line: string): string {
@@ -340,6 +339,16 @@ interface GitSection {
   body: string[];
 }
 
+/** Git writes each byte of a non-ASCII character in a quoted name as an octal escape. A backslash left after this refuses the diff. */
+function decodeQuotedNames(header: string): string {
+  return header.replace(/(?<=^(?:---|\+\+\+|rename from|rename to|diff --git.*)) "[^"]*"/g, quoted => {
+    const name = quoted.replace(/(?:\\[23][0-7]{2})+/g, bytes =>
+      Buffer.from(bytes.slice(1).split("\\").map(byte => parseInt(byte, 8))).toString("utf8"));
+    // U+FFFD stands for bytes that are not UTF-8. Octal bytes for a real U+FFFD are refused too.
+    return name.includes("\ufffd") ? quoted : name;
+  });
+}
+
 function splitGitSections(lines: readonly string[], edits: readonly boolean[]): GitSection[] | undefined {
   const sections: GitSection[] = [];
   let section: GitSection = { headers: new Map(), body: [] };
@@ -353,9 +362,10 @@ function splitGitSections(lines: readonly string[], edits: readonly boolean[]): 
       section = { headers: new Map(), body: [] };
     }
     if (header) {
-      if (section.body.length || section.headers.has(header) || / "[^"]*\\/.test(line)) return undefined;
+      const decoded = decodeQuotedNames(trimHeaderEnd(line));
+      if (section.body.length || section.headers.has(header) || / "[^"]*\\|(?:\\[23][0-7]{2}){2}/.test(decoded)) return undefined;
       if (header === "---" && section.headers.has("+++")) return undefined;
-      section.headers.set(header, line);
+      section.headers.set(header, decoded);
     } else if ((line !== "---" || edits[index]) && isHunkBodyLine(line) && (line || inBody)
       // Text before the first file, such as a commit message, is not part of the diff.
       && (section.headers.size || edits[index] || line.startsWith("@@"))) {
@@ -393,7 +403,7 @@ function gitSectionPaths(headers: ReadonlyMap<string, string>) {
   let from = declared.a, to = declared.b;
   if (minus && !added) {
     const plainDeletion = deleted && from && !GIT_FILE_HEADER.test(minus);
-    const name = plainDeletion ? unquoteGitPath(minus.slice(4).replace(DIFF_DATE, "")) : parseGitSidePath(minus, "a");
+    const name = plainDeletion ? unquoteGitPath(minus.slice(4)) : parseGitSidePath(minus, "a");
     if (!name || (from && name !== from)) return undefined;
     from = name;
   }

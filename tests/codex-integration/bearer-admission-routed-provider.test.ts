@@ -1681,7 +1681,7 @@ describe("bearer admission is not reused as a Cursor upstream credential", () =>
       const server = await startOwnedServer();
       try {
         const response = await postClaudeMessages(server.url, "cursorcustom/auto");
-        expect(response.status).toBe(502);
+        expect(response.status).toBe(401);
         expect(capturedAuth).toEqual([]);
       } finally {
         await server.stop(true);

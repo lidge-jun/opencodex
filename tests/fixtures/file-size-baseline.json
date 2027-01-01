@@ -259,7 +259,7 @@
     "src/server/responses/core-opaque-recovery.ts": 513,
     "src/server/responses/core-replay.ts": 511,
     "src/server/responses/request-spend.ts": 581,
-    "src/server/responses/run-turn-execution.ts": 1124,
+    "src/server/responses/run-turn-execution.ts": 1072,
     "src/server/responses/sidecar-execution.ts": 913,
     "src/server/ws-bridge.ts": 713,
     "src/service-manager-probe.ts": 879,

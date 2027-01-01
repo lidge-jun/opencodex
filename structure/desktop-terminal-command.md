@@ -19,8 +19,14 @@ description with `LOCK_UN`; Windows releases offset 0, length 1 with `UnlockFile
 An enabled record carries a validated host-platform bundle even on its first pending save;
 disabled intent wins over pending work. Invalid records and journal conflicts block mutation;
 unreferenced journals are deleted only under the lock after a valid (or absent) record read.
-Every private path must be user-owned without extended ACLs (macOS/Linux) or carry a protected
-user/SYSTEM/Administrators DACL (Windows root; children inherit it), otherwise nothing is written.
+On macOS and Linux every private path must be user-owned without extended ACLs, otherwise nothing is written.
+On Windows `desktop/src-tauri/src/cli_command_windows/private_acl.rs` accepts the user or Administrators as owner
+(an elevated launch creates files owned by Administrators) and entries for the user, SYSTEM and Administrators.
+The root must have a protected DACL. It may also hold read-only entries of other accounts, such as the one the
+Codex sandbox adds to profile folders, because everything Desktop creates in it gets a protected DACL of its own
+and a new data file is opened without sharing until then.
+Any other owner, write access or deny entry refuses with `private-acl-unsafe`, the account and the `icacls`
+command that clears it.
 Atomic replacement flushes and closes its write handle before publishing the new file by rename,
 so the published executable is never held open for writing by the replacing thread.
 `desktop/src-tauri/src/process_spawn.rs` owns a production process-wide Unix gate.

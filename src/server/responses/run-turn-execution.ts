@@ -1,5 +1,4 @@
 import { expandInferenceSearchSendBudget } from "../inference/context";
-import { formatClientRetryAfter } from "../../lib/client-retry-after";
 import { mapSpendLedgerStorageError } from "./spend-storage-error";
 import { responsesTimeoutProvider, type ResponsesRequestContext, type ResponsesAdmissionState } from "./core-options";
 import type { PreparedResponsesRequest } from "./request-prepare";
@@ -26,7 +25,7 @@ import { providerFetch } from "./provider-fetch";
 import { assignNativeLogConversationId, normalizeLogConversationId } from "../request-log-conversation";
 import { normalizeDeclaredToolName, type AdapterEvent, type OcxProviderContinuationState } from "../../types";
 import { adapterFailureFromMessage, SEND_BUDGET_EXHAUSTED_CODE, SPEND_LEDGER_STORAGE_UNAVAILABLE_CODE, type OcxErrorPayload } from "../../lib/errors";
-import { SendBudgetExhaustedError, markLocalRefusalNonReplayable, markResponseNonReplayable } from "../../lib/upstream-retry";
+import { SendBudgetExhaustedError, markResponseNonReplayable } from "../../lib/upstream-retry";
 import { markRewrittenUpstreamError } from "../../adapters/upstream-http-error";
 import { hasKeyPoolFailover, rotateProviderTransportOn401, rotateProviderTransportOn429 } from "../../providers/key-failover";
 import {
@@ -35,7 +34,7 @@ import {
   rotateGenericOAuthAccountOn429,
   failoverAccountSnapshot,
 } from "../../oauth/generic-account-failover";
-import { isRetryableOAuthRefreshRefusal, OAuthAccountPausedError, OAuthTokenRefreshStaleError, publicOAuthAuthenticationErrorMessage, type OAuthAccessSnapshot } from "../../oauth/index";
+import { isRetryableOAuthRefreshRefusal, OAuthAccountPausedError, OAuthTokenRefreshStaleError, publicOAuthAuthenticationErrorMessage, publicOAuthErrorPresentation, type OAuthAccessSnapshot } from "../../oauth/index";
 import { tryAlternateAfterTerminalRefresh } from "../../oauth/kiro-terminal-failover";
 import { resolveWireProtocolOverride } from "../adapter-resolve";
 import { formatErrorResponse, bridgeToResponsesSSE, buildResponseJSON } from "../../bridge";
@@ -62,13 +61,11 @@ import { stripReplayedSearchPairs } from "../../web-search/sidecar-search-replay
 import { WEB_SEARCH_TOOL_NAME } from "../../web-search/synthetic-tool";
 import { orderDevinMessagesOutput } from "../../claude/devin-output-order";
 import { unboundPoolSpendRefusalMessage } from "../workflow-refusal";
-import { claudeUsagePreflight } from "../../adapters/claude-cli/usage-admission";
 import { CodexToolDelivery } from "./codex-tool-delivery";
 import { CODEX_APP_SERVER_START_HOLD_MS, codexAppServerStartRefusal } from "./codex-app-server-refusal";
-import { claudeCliPolicyRefusal } from "../../adapters/claude-cli/delegation";
 import { markProxyError } from "../../lib/client-error-body";
-import { responsesHasInstructionImage } from "../../adapters/claude-cli/instruction-images";
-import { prepareClaudeStructuredOutput } from "../../adapters/claude-cli/structured-output";
+import { claudeCliRunTurnRefusal } from "./claude-cli-run-turn-refusal";
+import { LOCAL_AGENT_START_HOLD_MS, attestLocalAgentFailure, attestLocalAgentFailures, holdsLocalAgentStart, localAgentStallTimeoutSec, localAgentUnavailableResponse } from "./local-agent-failure";
 import { recordSessionInspectorPayload } from "../../session-inspector/request-log-hook";
 
 // LOCAL PATCH (runturn-websearch): top-level fields route binding or the
@@ -194,78 +191,18 @@ export async function executeResponsesRunTurn(
   const releaseSearchProbeLease = (): void => {
     sidecarState.openAiSidecar?.releaseProbeLease?.();
   };
-  // Publish the known subscription pause before headers or a CLI turn, preserving its reset
-  // across both Responses and translated Chat instead of presenting a retryable generic 502.
   if (transportState.runTurnAdapter.name === "claude-cli") {
-    const delegationRefusal = claudeCliPolicyRefusal({
-      headers: req.headers,
-      body: parsed._rawBody,
-      inboundTransport: options.inboundTransport,
-      unattendedHttpTurn: options.agyAcpUnattendedHttpTurn,
-      comboAttempt: options.comboAttempt,
-      subagentFallback: requestState.subagentFallbackSelected,
-      internalDecisionCall: options.internalDecisionCall,
-    });
-    if (delegationRefusal) {
-      cancelResponseCompletion();
-      releaseSearchProbeLease();
-      const refusal = new Response(JSON.stringify({
-        error: {
-          type: delegationRefusal.errorType,
-          code: delegationRefusal.code,
-          param: null,
-          message: delegationRefusal.message,
-        },
-      }), { status: delegationRefusal.status, headers: { "Content-Type": "application/json" } });
-      markProxyError(refusal);
-      markLocalRefusalNonReplayable(refusal);
-      return refusal;
-    }
-    if (options.droppedMessagesJsonSchemaFormat && !parsed.options.textFormat) {
-      parsed._droppedMessagesJsonSchemaFormat = options.droppedMessagesJsonSchemaFormat;
-    }
-    if (options.chatInstructionImage || options.responsesInstructionImage || responsesHasInstructionImage(parsed._rawBody)
-      || parsed.context.messages.some(message => message.role === "developer"
-        && Array.isArray(message.content) && message.content.some(part => part.type === "image"))) {
-      cancelResponseCompletion();
-      releaseSearchProbeLease();
-      const refusal = new Response(JSON.stringify({ error: {
-        type: "invalid_request_error", code: "unsupported_input_modality", param: null,
-        message: "Claude Code CLI does not support images in developer instructions.",
-      } }), { status: 400, headers: { "Content-Type": "application/json" } });
-      markLocalRefusalNonReplayable(refusal);
-      return refusal;
-    }
-    let schemaAdmissible = true;
+    let refusal: Response | undefined;
     try {
-      prepareClaudeStructuredOutput(parsed);
-    } catch {
-      schemaAdmissible = false;
+      refusal = await claudeCliRunTurnRefusal({ req, options, parsed, subagentFallbackSelected: requestState.subagentFallbackSelected });
+    } catch (error) {
+      releaseSearchProbeLease();
+      throw error;
     }
-    if (schemaAdmissible) {
-      let usage: Awaited<ReturnType<typeof claudeUsagePreflight>>;
-      try {
-        usage = await claudeUsagePreflight(parsed.modelId, parsed);
-      } catch (error) {
-        // The outer cleanup does not own the sidecar's probe lease: hand it back before rethrowing.
-        releaseSearchProbeLease();
-        throw error;
-      }
-      if (usage.state === "exhausted") {
-        cancelResponseCompletion();
-        releaseSearchProbeLease();
-        const refusal = new Response(JSON.stringify({ error: {
-          type: "rate_limit_error", code: "claude_subscription_cooldown", param: null,
-          message: usage.message ?? "Claude subscription usage is exhausted.",
-        } }), {
-          status: 429,
-          headers: { "Content-Type": "application/json",
-            ...(usage.resetAt ? { "Retry-After": formatClientRetryAfter(Math.max(1, Math.ceil((usage.resetAt - Date.now()) / 1000)))! } : {}),
-          },
-        });
-        markLocalRefusalNonReplayable(refusal);
-        return refusal;
-      }
+    if (refusal) {
+      cancelResponseCompletion();
+      releaseSearchProbeLease();
+      return refusal;
     }
   }
   let wsPlan: ReturnType<typeof planWebSearch>;
@@ -416,10 +353,10 @@ export async function executeResponsesRunTurn(
             abortSignal: producerAbort.signal,
             onToolResponse: delivery?.register,
             comboAttempt: options.comboAttempt === true,
+            policyRoute: route.routeKind === "policy" || options.policyFallbackCandidate !== undefined,
             ...(requestState.subagentFallbackSelected ? { subagentFallback: true } : {}),
             ...(options.internalDecisionCall ? { internalDecisionCall: true } : {}),
-            translatorBudget,
-            providerFetch: runTurnProviderFetch,
+            translatorBudget, providerFetch: runTurnProviderFetch,
             pacingSlot,
             onGuardedDispatch: publishReplacement,
             // The only way the request budget reaches a transport the adapter owns. Without it
@@ -450,7 +387,7 @@ export async function executeResponsesRunTurn(
       } catch (err) {
         if (err instanceof OAuthAccountPausedError) {
           const message = publicOAuthAuthenticationErrorMessage(err);
-          authRecoveryRefusal ??= formatErrorResponse(403, "permission_error", message);
+          authRecoveryRefusal ??= markProxyError(formatErrorResponse(403, "permission_error", message), publicOAuthErrorPresentation(err));
           emit({ type: "error", status: 403, errorType: "permission_error", message });
         } else {
           const storageRefusal = mapSpendLedgerStorageError(err, logCtx);
@@ -559,7 +496,8 @@ export async function executeResponsesRunTurn(
       // If a readiness heartbeat already committed SSE, the mapped event remains retryable
       // capacity rather than retaining the rejected credential's authentication error/code.
       Object.assign(error, { status, errorType, message, code: undefined, retryable: status === 503 });
-      authRecoveryRefusal = formatErrorResponse(status, errorType, message, status === 503 ? { retryAfter: "1" } : undefined);
+      authRecoveryRefusal = markProxyError(formatErrorResponse(status, errorType, message, status === 503 ? { retryAfter: "1" } : undefined),
+        cancelled ? undefined : publicOAuthErrorPresentation(cause));
       return true;
     };
     const recoverRunTurnAdapterOnPreflight401 = async (
@@ -875,8 +813,11 @@ export async function executeResponsesRunTurn(
       });
     };
     const codexAppServerStart = transportState.runTurnAdapter.name === "codex-app-server";
-    const codexAppServerStartResponse = (preflight: AdapterEventPreflight): Response | undefined => {
-      const refusal = preflight.replayUnsafe ? undefined : codexAppServerStartRefusal(preflight.error, logCtx);
+    const localAgentStart = !options.comboAttempt && holdsLocalAgentStart(transportState.runTurnAdapter.name);
+    const localAgentStartResponse = (preflight: AdapterEventPreflight): Response | undefined => {
+      const refusal = codexAppServerStart
+        ? preflight.replayUnsafe ? undefined : codexAppServerStartRefusal(preflight.error, logCtx)
+        : localAgentUnavailableResponse(preflight, transportState.runTurnAdapter.name, logCtx);
       if (!refusal) return undefined;
       cancelResponseCompletion();
       runTurnAbort.abort();
@@ -919,10 +860,12 @@ export async function executeResponsesRunTurn(
         const refusal = grokRateLimitResponse(preflight);
         if (refusal) return refusal;
       }
-      if (codexAppServerStart) {
-        const preflight = await preflightAdapterEvents(eventSource, undefined, { maxWaitMs: CODEX_APP_SERVER_START_HOLD_MS });
+      if (codexAppServerStart || localAgentStart) {
+        const preflight = await preflightAdapterEvents(eventSource, undefined, {
+          maxWaitMs: codexAppServerStart ? CODEX_APP_SERVER_START_HOLD_MS : LOCAL_AGENT_START_HOLD_MS,
+        });
         eventSource = preflight.stream;
-        const refusal = codexAppServerStartResponse(preflight);
+        const refusal = localAgentStartResponse(preflight);
         if (refusal) return refusal;
       }
       if (options.comboAttempt) {
@@ -995,7 +938,7 @@ export async function executeResponsesRunTurn(
           console.warn(emptyCompletionNotice(route.providerName, route.modelId));
         });
       const sseStream = bridgeToResponsesSSE(
-        guardEmptyToolCatalogStream(guardedSource, clientToolCatalog, translatorBudget), parsed._responseModelId ?? parsed.modelId, toolNsMap, freeformToolNames, toolSearchToolNames,
+        attestLocalAgentFailures(guardEmptyToolCatalogStream(guardedSource, clientToolCatalog, translatorBudget), () => transportState.runTurnAdapter.name, logCtx), parsed._responseModelId ?? parsed.modelId, toolNsMap, freeformToolNames, toolSearchToolNames,
         () => {
           cancelResponseCompletion();
           // The SSE bridge also stops its producer after a successful terminal. Real request
@@ -1007,7 +950,8 @@ export async function executeResponsesRunTurn(
           translatorBudget, proxyErrorContext: logCtx,
           replayCacheScope: parsed._reasoningReplayScope,
           ...(options.forceEmptyResponseId ? { responseId: "" } : {}),
-          stallTimeoutSec,
+          stallTimeoutSec: localAgentStallTimeoutSec(transportState.runTurnAdapter.name, wsPlan?.stallTimeoutSec,
+            providerStallTimeoutSec(config, responsesTimeoutProvider(options, route.provider)), route.provider.turnTimeoutMs),
           hideThinkingSummary: parsed.options.hideThinkingSummary,
           chatRawReasoningVisible: options.chatRawReasoningVisible,
           hideRawReasoning: parsed.options.hideRawReasoning,
@@ -1093,8 +1037,8 @@ export async function executeResponsesRunTurn(
       const refusal = grokRateLimitResponse(preflight);
       if (refusal) return refusal;
     }
-    if (codexAppServerStart) {
-      const refusal = codexAppServerStartResponse(await preflightAdapterEvents(
+    if (codexAppServerStart || localAgentStart) {
+      const refusal = localAgentStartResponse(await preflightAdapterEvents(
         (async function* () { yield* runTurnEvents; })(), undefined, { honorReady: false },
       ));
       if (refusal) return refusal;
@@ -1149,6 +1093,7 @@ export async function executeResponsesRunTurn(
         events = searched;
       }
       events = guardEmptyToolCatalogEvents(events, clientToolCatalog, translatorBudget);
+      for (const event of events) if (!options.comboAttempt) attestLocalAgentFailure(event, transportState.runTurnAdapter.name, logCtx);
       if (options.comboAttempt) {
         const firstMeaningfulIndex = events.findIndex(event => event.type !== "heartbeat");
         const firstMeaningful = firstMeaningfulIndex === -1 ? undefined : events[firstMeaningfulIndex];

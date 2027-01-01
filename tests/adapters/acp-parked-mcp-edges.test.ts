@@ -101,7 +101,10 @@ describe("tool endpoint", () => {
     expect(await (await post(target, rpc(1, "initialize", { protocolVersion: "1999-01-01" }))).json())
       .toMatchObject({ result: { protocolVersion: "2025-11-25" } });
     expect((await post(target, { jsonrpc: "2.0", method: "notifications/initialized" })).status).toBe(202);
+    expect((await post(target, rpc(2, "tools/list"), { Authorization: "Bearer wrong" })).status).toBe(401);
+    expect(target.catalogRead()).toBe(false);
     expect(await (await post(target, rpc(2, "tools/list"))).json()).toMatchObject({ result: { tools: TOOLS } });
+    expect(target.catalogRead()).toBe(true);
     expect(await (await post(target, rpc(3, "resources/list"))).json()).toMatchObject({ error: { code: -32601 } });
     expect(await (await post(target, callTool(4, "missing"))).json()).toMatchObject({ id: 4, error: { code: -32602 } });
     expect((await post(target, callTool(5), { accept: "application/json" })).status).toBe(406);
@@ -226,6 +229,11 @@ describe("tool endpoint", () => {
       .toEqual({ content: [{ type: "text", text: "t" }, { type: "image", data: "AAAA", mimeType: "image/png" }], isError: true });
     expect(() => acpMcpToolResult(result([{ type: "image", imageUrl: "https://example.test/a.png" }]))).toThrow("inline base64");
 
+    const audio = result([{ type: "audio", data: "AAAA", format: "wav", text: "[audio]" }]);
+    expect(() => acpMcpToolResult(audio)).toThrow("audio");
+    expect(acpMcpToolResult(audio, { allowsAudio: true })).toEqual({ content: [{ type: "audio", data: "AAAA", mimeType: "audio/wav" }] });
+    expect(() => acpMcpToolResult(result([{ type: "video", videoUrl: "data:video/mp4;base64,AAAA" }]))).toThrow("video");
+    expect(() => acpMcpToolResult(result([{ type: "image", imageUrl: "data:image/png;base64,AAAA" }]), { allowsImage: false })).toThrow("image");
     expect(acpAgentSupportsHttpMcp({ mcpCapabilities: { http: true } })).toBe(true);
     expect(acpAgentSupportsHttpMcp({ mcpCapabilities: { sse: true } })).toBe(false);
     expect(acpAgentSupportsHttpMcp(undefined)).toBe(false);

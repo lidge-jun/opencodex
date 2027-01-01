@@ -1,9 +1,9 @@
 /** Shared ACP v1 prompt projection, UTF-8 boundary clipping, and inline image validation. */
 import { parseDataUrl } from "../image";
-import type { OcxMessage, OcxParsedRequest, OcxToolCall } from "../../types";
+import type { OcxContentPart, OcxParsedRequest } from "../../types";
 
-/** Hard ceiling on UTF-8 bytes handed to one ACP prompt (keeps tail intact). */
-export const MAX_ACP_PROMPT_BYTES = 180_000;
+export const MAX_ACP_PROMPT_BYTES = 256 * 1024;
+export const MAX_ACP_LINE_BYTES = 8 * 1024 * 1024;
 /** Hard ceiling on base64-encoded bytes for one inline ACP image block. */
 export const MAX_ACP_IMAGE_ENCODED_BYTES = 4 * 1024 * 1024;
 /** Hard ceiling on aggregate base64-encoded bytes across all inline ACP image blocks. */
@@ -13,7 +13,9 @@ export const MAX_ACP_IMAGES = 100;
 
 export type AcpPromptBlock =
   | { type: "text"; text: string }
-  | { type: "image"; data: string; mimeType: string };
+  | { type: "image"; data: string; mimeType: string }
+  | { type: "audio"; data: string; mimeType: string }
+  | { type: "resource"; resource: { uri: string; blob: string; mimeType: string } };
 
 export class UnsupportedAcpMediaError extends Error {}
 
@@ -115,86 +117,56 @@ export function clipBodyPreservingMarkers(text: string, budgetBytes: number, mar
   return text.slice(0, left) + cut + middle.join("") + text.slice(right);
 }
 
-interface AcpImageCollector {
-  images: AcpPromptBlock[];
-  push(imageUrl: string): string;
+export interface AcpMediaOptions {
+  allowImages?: boolean;
+  allowAudio?: boolean;
+  allowEmbeddedContext?: boolean;
+  budgetBytes?: number;
 }
 
-/** Validate inline base64 images against ACP count and encoded byte limits, returning marker text. */
-export function createAcpImageCollector(marker: string, allowImages = true): AcpImageCollector {
-  const images: AcpPromptBlock[] = [];
-  let totalImageBytes = 0;
-  return {
-    images,
-    push(imageUrl: string): string {
-      if (!allowImages) {
-        throw new UnsupportedAcpMediaError("This ACP session does not accept inline image attachments.");
-      }
-      if (images.length >= MAX_ACP_IMAGES) {
-        throw new UnsupportedAcpMediaError(`An ACP prompt supports at most ${MAX_ACP_IMAGES} inline images.`);
-      }
-      const img = parseAcpInlineImage(imageUrl);
-      if (!img) throw new UnsupportedAcpMediaError("ACP requires inline base64 image attachments in user messages or tool results.");
-      const encoded = Buffer.byteLength(img.base64, "utf8");
-      if (encoded > MAX_ACP_IMAGE_ENCODED_BYTES) {
-        throw new UnsupportedAcpMediaError("An inline image exceeds the ACP per-image encoded byte limit.");
-      }
-      totalImageBytes += encoded;
-      if (totalImageBytes > MAX_ACP_TOTAL_IMAGE_ENCODED_BYTES) {
-        throw new UnsupportedAcpMediaError("Inline images exceed the ACP aggregate encoded byte limit.");
-      }
-      const idx = images.push({ type: "image", data: img.base64, mimeType: img.mediaType }) - 1;
-      return marker + idx + marker;
-    },
-  };
+function checkedPayload(data: string): string {
+  if (!data || data.length > MAX_ACP_IMAGE_ENCODED_BYTES || data.length % 4 === 1
+    || (data.includes("=") && data.length % 4 !== 0) || !VALID_BASE64.test(data)) {
+    throw new UnsupportedAcpMediaError("ACP requires bounded inline base64 attachments.");
+  }
+  return data;
 }
 
-function renderMessageSection(message: OcxMessage, collector: AcpImageCollector): string | undefined {
-  if (message.role === "toolResult") {
-    let body = "";
-    if (typeof message.content === "string") {
-      body = message.content;
-    } else if (Array.isArray(message.content)) {
-      const parts: string[] = [];
-      for (const part of message.content) {
-        if (part.type === "text" || part.type === "document") parts.push(part.text);
-        else if (part.type === "image") parts.push(collector.push(part.imageUrl));
-      }
-      body = parts.join("\n");
-    } else {
-      body = JSON.stringify(message.content ?? "");
+export function createAcpMediaCollector(options: AcpMediaOptions) {
+  const blocks: AcpPromptBlock[] = [];
+  let total = 0;
+  function project(part: OcxContentPart): AcpPromptBlock {
+    if (part.type === "text") return { type: "text", text: part.text };
+    if (part.type === "video") {
+      throw new UnsupportedAcpMediaError("ACP cannot accept video. Extract key frames as images or choose a video-capable provider.");
     }
-    const status = message.isError ? " error" : "";
-    return fenceSection("Tool", `[result${status} id=${message.toolCallId}]\n${body}`);
-  }
-
-  let text = "";
-  if (typeof message.content === "string") {
-    text = message.content;
-  } else if (Array.isArray(message.content)) {
-    const parts: string[] = [];
-    for (const part of message.content) {
-      if (part.type === "text" || part.type === "document") parts.push(part.text);
-      else if (part.type === "image") {
-        if (message.role === "developer") {
-          throw new UnsupportedAcpMediaError("ACP requires inline images in user messages or tool results.");
-        }
-        parts.push(collector.push(part.imageUrl));
-      }
+    if (part.type === "document") {
+      if (!options.allowEmbeddedContext || !part.data) return { type: "text", text: part.text };
+      if (!/^[a-z0-9.+-]{1,64}\/[a-z0-9.+-]{1,64}$/i.test(part.mediaType)) throw new UnsupportedAcpMediaError("Invalid ACP document MIME type.");
+      return { type: "resource", resource: { uri: "urn:uuid:" + crypto.randomUUID(), mimeType: part.mediaType, blob: checkedPayload(part.data) } };
     }
-    text = parts.filter(Boolean).join("\n");
+    if (part.type === "audio") {
+      if (!options.allowAudio || (part.format !== "mp3" && part.format !== "wav")) {
+        throw new UnsupportedAcpMediaError("This ACP session does not accept the requested audio input.");
+      }
+      return { type: "audio", data: checkedPayload(part.data), mimeType: part.format === "mp3" ? "audio/mpeg" : "audio/wav" };
+    }
+    if (options.allowImages === false) throw new UnsupportedAcpMediaError("This ACP session does not accept inline image attachments.");
+    const img = parseAcpInlineImage(part.imageUrl);
+    if (!img) throw new UnsupportedAcpMediaError("ACP requires inline base64 image attachments in user messages or tool results.");
+    if (img.base64.length > MAX_ACP_IMAGE_ENCODED_BYTES) throw new UnsupportedAcpMediaError("An inline image exceeds the ACP per-image encoded byte limit.");
+    return { type: "image", data: img.base64, mimeType: img.mediaType };
   }
-
-  if (message.role === "assistant" && Array.isArray(message.content)) {
-    const calls = message.content
-      .filter((p): p is OcxToolCall => p.type === "toolCall")
-      .map(c => `[call ${c.name} id=${c.id}]\n${JSON.stringify(c.arguments ?? {})}`);
-    text = [text, ...calls].filter(Boolean).join("\n\n");
+  function collect(part: OcxContentPart): AcpPromptBlock {
+    const block = project(part);
+    if (block.type === "text") return block;
+    if (blocks.length >= MAX_ACP_IMAGES) throw new UnsupportedAcpMediaError("An ACP prompt supports at most " + MAX_ACP_IMAGES + " inline images.");
+    total += block.type === "resource" ? block.resource.blob.length : block.data.length;
+    if (total > MAX_ACP_TOTAL_IMAGE_ENCODED_BYTES) throw new UnsupportedAcpMediaError("Inline images exceed the ACP aggregate encoded byte limit.");
+    blocks.push(block);
+    return block;
   }
-
-  if (!text.trim()) return undefined;
-  const label = message.role === "assistant" ? "Assistant" : message.role === "developer" ? "System" : "User";
-  return fenceSection(label, text);
+  return { blocks, collect };
 }
 
 /** Expand image placeholders inside `text` back into ordered text + image prompt blocks. */
@@ -218,40 +190,69 @@ export function expandImageMarkerBlocks(
   return result;
 }
 
-/** Project an `OcxParsedRequest` (or delta continuation) into bounded ACP prompt blocks. */
-export function buildAcpPromptBlocks(
-  parsed: OcxParsedRequest,
-  options: {
-    includeSystem: boolean;
-    prefix?: string;
-    budgetBytes?: number;
-    allowImages?: boolean;
-  },
-): AcpPromptBlock[] {
-  const budgetBytes = options.budgetBytes ?? MAX_ACP_PROMPT_BYTES;
-  const marker = crypto.randomUUID();
-  const collector = createAcpImageCollector(marker, options.allowImages ?? true);
-  const sections: string[] = [];
+/** Opens a replay that had to drop or shorten older history, so the model can tell a budget cut from a lost message. */
+export const ACP_TRUNCATION_NOTICE =
+  "[truncated] Earlier conversation history was omitted or shortened to fit the replay budget. Continue from the latest turn below.\n";
 
-  if (options.includeSystem) {
-    const sys = acpSystemPromptText(parsed);
-    if (sys) sections.push(fenceSection("System", sys));
-  }
-  for (const message of parsed.context.messages) {
-    const section = renderMessageSection(message, collector);
-    if (section !== undefined) sections.push(section);
-  }
+const CODEX_METADATA_TAGS = [
+  "environment_context", "collaboration_mode", "skills_instructions", "plugins_instructions",
+  "apps_instructions", "app-context", "model_switch", "multi_agent_mode", "permissions instructions",
+  "memory_instructions", "codex_internal_context", "recommended_plugins", "system-reminder",
+  "turn_aborted", "user_instructions", "INSTRUCTIONS",
+] as const;
 
-  const pattern = collector.images.length > 0 ? new RegExp(marker + "(\\d+)" + marker, "g") : undefined;
-  let bodyText = sections.length > 0 ? sections.join("\n\n") : "(empty)";
-  const prefixText = options.prefix ? `${options.prefix}\n\n` : "";
-  const fullBudget = Math.max(256, budgetBytes - Buffer.byteLength(prefixText, "utf8"));
-  if (Buffer.byteLength(bodyText, "utf8") > fullBudget) {
-    bodyText = clipBodyPreservingMarkers(bodyText, fullBudget, pattern);
-  }
+const AGENTS_MD_HEADER = "# AGENTS.md instructions";
 
-  if (!pattern) {
-    return prefixText ? [{ type: "text", text: prefixText }, { type: "text", text: bodyText }] : [{ type: "text", text: bodyText }];
+function skipWhitespace(text: string, pos: number): number {
+  while (pos < text.length && /\s/.test(text[pos]!)) pos++;
+  return pos;
+}
+
+function consumeTagBlock(text: string, pos: number, tag: string): number {
+  const afterTagIdx = pos + 1 + tag.length;
+  const afterTag = text[afterTagIdx];
+  if (afterTag !== ">" && afterTag !== "/" && (afterTag === undefined || !/\s/.test(afterTag))) return -1;
+  const gt = text.indexOf(">", afterTagIdx);
+  if (gt < 0) return -1;
+  const nestedLt = text.indexOf("<", pos + 1);
+  if (nestedLt >= 0 && nestedLt < gt) return -1;
+  if (text[gt - 1] === "/") return afterTag === "/" && afterTagIdx !== gt - 1 ? -1 : gt + 1;
+  if (afterTag === "/") return -1;
+  const closeTag = `</${tag}>`;
+  const closeIdx = text.indexOf(closeTag, gt + 1);
+  return closeIdx >= 0 ? closeIdx + closeTag.length : -1;
+}
+
+function consumeCodexMetadataBlock(text: string, pos: number): number {
+  if (text.startsWith(AGENTS_MD_HEADER, pos)) {
+    const nl = text.indexOf("\n", pos);
+    if (nl < 0) return -1;
+    const suffix = text.slice(pos + AGENTS_MD_HEADER.length, nl).replace(/\r$/, "");
+    if (suffix.trim().length > 0 && !suffix.startsWith(" for ")) return -1;
+    const bodyPos = skipWhitespace(text, nl + 1);
+    if (text[bodyPos] === "<" && text.startsWith("INSTRUCTIONS", bodyPos + 1)) {
+      return consumeTagBlock(text, bodyPos, "INSTRUCTIONS");
+    }
+    return -1;
   }
-  return expandImageMarkerBlocks(bodyText, collector.images, pattern, prefixText);
+  if (text[pos] === "<") {
+    for (const tag of CODEX_METADATA_TAGS) {
+      if (text.startsWith(tag, pos + 1)) return consumeTagBlock(text, pos, tag);
+    }
+  }
+  return -1;
+}
+
+/** Return true only when a user message consists solely of Codex metadata envelopes. */
+export function isCodexMetadataUserText(text: string): boolean {
+  let pos = skipWhitespace(text, 0);
+  if (pos >= text.length) return false;
+  let consumed = 0;
+  while (pos < text.length) {
+    const next = consumeCodexMetadataBlock(text, pos);
+    if (next <= pos) return false;
+    consumed++;
+    pos = skipWhitespace(text, next);
+  }
+  return consumed > 0;
 }

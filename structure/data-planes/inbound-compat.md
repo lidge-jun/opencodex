@@ -170,8 +170,8 @@ the Responses-to-client conversion. The client-visible frames are the converter'
 [Protocol Paths](protocol-paths.md#direct-client-encoders) and
 [`responses.md`](../transports/responses.md#direct-client-encoders).
 On its streaming return path, typed `response.heartbeat` events become SSE comment-line
-keepalives. They preserve connection liveness without adding a Chat completion chunk, changing
-usage, or claiming semantic progress; see the
+keepalives. They preserve connection liveness without changing usage or claiming semantic
+progress. A long silence also adds an empty-delta chunk; see the
 [heartbeat contract](../transports/streaming-health.md#heartbeat-and-stall-deadline).
 Chat-to-Responses traffic that lands on `api.meta.ai` inherits the same 64-character tool-name
 aliasing as native Responses; see [`responses.md`](../transports/responses.md). At the final OpenAI-operated Responses serializer only, trusted Chat ingress sets omitted function `strict` to `false` (including legacy `functions`); explicit booleans and parameter schemas survive. The bridge, shared IR, native Responses, hosted tools, Chat destinations, and third-party Responses keep their defaults. Regression: tests/responses/chat-inbound-tool-strict-defaults.test.ts.
@@ -192,8 +192,8 @@ tests/responses/chat-inbound-developer-position.test.ts, which compares the fina
 on the native Chat route, a combo route and the Responses endpoint.
 
 The direct SSE relay accepts CR, LF and CRLF across arbitrary transport chunk boundaries while retaining at most
-one bounded event. EOF with an unterminated event and an event above the translator limit are typed
-upstream failures, never successful partial completions. Provider-controlled structured error
+one bounded event. At EOF a bare `data: [DONE]` line ends the stream normally. Any other unterminated event and an
+event above the translator limit are typed upstream failures, never successful partial completions. Provider-controlled structured error
 messages are redacted before either JSON or SSE reaches the client. The native path uses the same
 request-attempt logging, reset retry, same-key 429 replay, key rotation, usage extraction, and
 request-signal cancellation contracts as routed Responses transport. Native Combo children expose only

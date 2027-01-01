@@ -15,6 +15,9 @@ import {
 import { AcpProfileError, ensurePrivateProfileDir } from "../acp-core/profiles";
 import type { CursorTurnWorkspace } from "./process";
 
+export const CURSOR_SIGN_IN_HINT =
+  "Sign in with Cursor (`cursor-agent login`) or add CURSOR_API_KEY in provider settings.";
+
 const CURSOR_ALLOWED_CREDENTIAL_ENVS = ["CURSOR_API_KEY", "CURSOR_AUTH_TOKEN"] as const;
 const CURSOR_CONFIG_DIR_ENV = "CURSOR_CONFIG_DIR";
 

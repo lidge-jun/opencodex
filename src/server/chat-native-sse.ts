@@ -513,17 +513,17 @@ export function nativeChatSse(
             controller.close();
             return;
           }
-          if (!done) {
-            buffer.append(decoder.decode(value, { stream: true }));
-            continue;
-          }
-          buffer.append(decoder.decode());
+          buffer.append(decoder.decode(value, { stream: !done }));
+          if (!done) continue;
           if (hasPendingToolName()) {
             fail(controller, UNDECLARED_CHAT_TOOL_MESSAGE, UNDECLARED_TOOL_CALL_ERROR_CODE);
             return;
           }
-          if (buffer.tail().trim().length > 0) {
-            fail(controller, "upstream SSE ended with an unterminated event", "upstream_sse_unterminated");
+          const tail = buffer.tail();
+          const bareDone = /^(?:\r\n|\r|\n)?data: ?\[DONE\](?:\r\n|\r|\n)?$/;
+          if (tail.trim().length > 0) {
+            if (bareDone.test(tail)) processBlock(controller, "data: [DONE]", "\n\n");
+            else fail(controller, "upstream SSE ended with an unterminated event", "upstream_sse_unterminated");
             return;
           }
           releaseBuffer();

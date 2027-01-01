@@ -27,7 +27,6 @@
 export {
   streamChat,
   streamChatEvents,
-  allocateCascadeId,
   CloudChatError,
   type CloudChatRequest,
   type ChatHistoryItem,

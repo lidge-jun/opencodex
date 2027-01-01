@@ -64,9 +64,8 @@ The shared `src/adapters/coding-agent/turn.ts` calls the synchronous `IncomingMe
   Retention requires a local Responses WebSocket pinned to its handshake thread. A keyed socket must
   retain its verified admission principal. A keyless loopback socket uses its server-issued connection
   scope for ACP continuation only. Revoking either proof retires the affected generation.
-  HTTP Chat and Responses requests retain a session only for a current API key principal and a nonblank
-  `thread-id` header. Both identify the conversation. A missing or blank header starts a fresh session.
-  A live-config observer retires the principal's sessions on key revocation. A keyless HTTP request, a reconnect, an
+  HTTP Chat and Responses requests follow [HTTP ACP conversation ownership](../providers/acp-parked-tools.md#http-acp-conversation-ownership).
+  A live-config observer retires the principal's sessions on key revocation. A reconnect, an
   unowned turn, or an explicit continuation selector starts a fresh session.
   Closing the socket or switching its conversation retires that generation's retained children and workspaces.
   A frame whose metadata names another thread, or forks away from the handshake thread, also retires the generation and
@@ -98,8 +97,8 @@ The shared `src/adapters/coding-agent/turn.ts` calls the synchronous `IncomingMe
   confirmed against the current complete selector, including after a reply that reuses an opaque model ID.
   Explicit disallowed or contradictory model-family evidence in the model ID or label invalidates the selection. The adapter checks the model and thinking level again after processing all complete frames in the current stdout batch and before spending the dispatch permit.
   Selection rejects duplicate setting IDs, oversized snapshots and nested groups. The adapter ignores updates
-  until it has a session ID and accepts updates only for that session. Permission requests are answered `cancelled`; if a refused non-client permission request causes the prompt to end with `end_turn` and neither assistant text nor a captured client tool call, the adapter fails closed with `agy_acp_cancelled` instead of completing empty.
-  Caller-advertised tools use the capture-only CodeBuddy MCP helper, sorted canonically by tool name so reordered caller catalogs keep the staged catalog, system instruction, and live-child key byte-identical across turns. Each leg captures the first matching call and any
+  until it has a session ID and accepts updates only for that session. Only a verified call to the session’s HTTP bridge can receive one-time permission. Other permission requests are answered `cancelled`. If a refused non-client permission request causes the prompt to end with `end_turn` and neither assistant text nor a captured client tool call, the adapter fails closed with `agy_acp_cancelled` instead of completing empty.
+  Caller tools use the [parked HTTP bridge](../providers/acp-parked-tools.md) on eligible sessions. The fallback uses the capture-only CodeBuddy MCP helper. Both sort the catalog by tool name for stable replay. Each capture-only leg returns the first matching call and any
   sibling calls from the same model step received before the prompt reply (or, on the cancel path, before the 3-second
   cancel wait expires), emitting them in order once the cancelled prompt replies (or after child cleanup on the cold path);
   calls that agy reports as failed or cancelled before OpenCodex cancels the prompt are not emitted, and if the first call
@@ -113,7 +112,7 @@ The shared `src/adapters/coding-agent/turn.ts` calls the synchronous `IncomingMe
   bridge (`src/adapters/agy-acp/client-tools.ts`); every other oversized automatic catalog, and a `required` choice,
   fails with a fixed actionable `agy_acp_tool_catalog` 400. Named and allowed-tools choices keep the bridge's own cap
   and its generic catalog-preparation error.
-  `src/adapters/agy-acp/images.ts` fits retained images to the ACP caps before the prompt is built: images that
+  `src/adapters/acp-core/images.ts` fits retained images to the ACP caps before the prompt is built: images that
   already fit stay byte-identical; oversized ones are re-encoded with the shared image codec behind the normalizer's
   pre-decode guards (never its shared emitted-position store), the oldest are demoted until the total fits, and a valid
   image that still cannot fit becomes a text note. An image that needs fitting but cannot be decoded safely leaves the
@@ -127,14 +126,13 @@ The shared `src/adapters/coding-agent/turn.ts` calls the synchronous `IncomingMe
   encoded byte limits before sending `session/prompt`. System and client-tool instructions travel on
   `session/new` when the server advertises either `sessionCapabilities.systemPrompt` or
   `_meta.antigravity.systemPrompt.append`. Text replay under pressure bounds total prompt text
-  (including any fallback tool-instruction prefix) to 180,000 UTF-8 bytes without splitting surrogate
+  (including any fallback tool-instruction prefix) to the [shared model budget](../providers/grok-acp.md#shared-acp-core-srcadaptersacp-core) without splitting surrogate
   pairs, keeps the latest substantive user request (skipping pure Codex metadata envelopes and empty
   user turns for anchor selection, falling back to the last nonblank user message—including a
   metadata envelope—when no substantive user message exists), preceding proposal and paired tool result,
   reports bounded byte, block-count, image-count and latest-user-preservation facts with the `full-replay` or
   `resume-delta` mode as `prompt-delivery` on every translated prompt, reports pre-clip `ingressBytes` alongside
-  post-clip budget stats as `prompt-budget` on debug clipping diagnostics, and fills older turns
-  contiguously from newest backwards without leaving orphan tool calls.
+  post-clip budget stats as `prompt-budget` on debug clipping diagnostics, and gives early skill and playbook reads priority before filling the remaining space with recent tool batches.
   Every nonblank user block newer than the latest substantive request also stays a priority block even when it looks
   like a metadata envelope, because text alone cannot prove provenance (a real request may consist solely of a supported
   tag); only the substantive request receives the latest-request allowance, so a very long tag-only request can still be
@@ -228,8 +226,8 @@ The shared `src/adapters/coding-agent/turn.ts` calls the synchronous `IncomingMe
   asserts image support or its absence, while an omitted field stays unknown (the #1796
   precedent). `src/adapters/devin/live-models.ts` collapses that tri-state across the
   rows each base model's collapsed UID gathers — the EFFORT_TOKENS suffixes, tier rows
-  like `-1m` included: unmeasured rows abstain, unanimous measured rows advertise
-  `["text"]` or `["text", "image"]`, and measured disagreement stays unadvertised.
+  like `-1m` included: unmeasured rows abstain, any positive `supportsImages: true` vote
+  advertises `["text", "image"]`, and unanimous `false` votes advertise `["text"]`.
   The degraded static roster includes `grok-4-7` with its catalog-measured ladder but
   omits `grok-4-6` until a Devin-specific ladder is measured; live discovery can still
   return 4.6 for an account that offers it.
@@ -401,10 +399,10 @@ an input-kind name, never client content. For the Chat audio path it calls the s
 lossless carrier; the payload is not returned, logged, or included in an error.
 
 Inline WAV/MP3 audio is supported on the effective `openai-chat` wire, in user message content and
-tool output, and in user message content only on the `codex-app-server` wire (see
+tool output. It is also supported in user messages on the `codex-app-server` wire (see
 [native turn input](../providers/codex-app-server.md#native-turn-input-options-and-limits)) and the
-`google` wire, which sends it as `inline_data`. A Claude model on Antigravity is the exception: its
-resolved wire id decides, and its user audio is refused. `src/responses/audio.ts` accepts a data URL, or raw base64 with an
+`google` wire, which sends it as `inline_data` except on Claude models in Cloud Code Assist.
+The `agy-acp` wire forwards inline user audio only after the agent advertises audio support. `src/responses/audio.ts` accepts a data URL, or raw base64 with an
 explicit `wav`/`mp3` format, and produces an `OcxAudioContent` part. The parser in
 `src/responses/parser-content.ts` preserves that part, and
 `src/adapters/openai-chat/messages.ts` emits it as an `input_audio` content part. A tool-result
@@ -421,7 +419,7 @@ top-level `audio` spelling, developer audio, and audio in system or assistant co
 refused. Native Responses, including both Azure aliases, forwards the original body; native Chat
 keeps its existing wire; the separate Chat-to-Responses projection still rejects audio/file
 parts, as described in the inbound compatibility contract, except user audio for a union combo or
-a route that is and stays `codex-app-server` or `google` with a model that carries it.
+a settled route to `codex-app-server`, `agy-acp` or a Google model that carries it.
 
 A document that carries its own base64 bytes is the other lossless carrier, and only in user or
 developer message content: `src/responses/inline-document.ts` decodes it into the
@@ -473,7 +471,7 @@ code (tests/responses/responses-combo-video-hop.test.ts). The Gemini and Chat bu
 write a video text marker.
 
 `src/adapters/input-media-guard.ts` guards adapters created by the registry after effective
-wire selection. It enables the user-audio exemption for `openai-chat`, `codex-app-server` and
+wire selection. It enables the user-audio exemption for `openai-chat`, `codex-app-server`, `agy-acp` and
 `google` (except Claude wire models on Antigravity), and the tool-output exemption for
 `openai-chat` alone. A translated
 `buildRequest` refuses unsupported inputs through the existing 400 error path; `runTurn` emits

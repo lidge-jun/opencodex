@@ -601,7 +601,7 @@ role；`tool_result` 缺少 `tool_use_id`；`tool_use` 缺少 id/name；指定�
 | 終止事件 | `message_delta` → `message_stop` |
 | 在終止事件前 EOF | 502 風格的 `api_error` |
 
-**停止原因對映：**`completed` → `tool_use`（如果有工具呼叫）或 `end_turn`；
+**停止原因對映：**`completed` → `tool_use`（如果有用戶端 `tool_use` 區塊）、`refusal`（如果上游傳回了拒絕文字，[詳情](/reference/proxy-formats/#post-v1messages-and-count_tokens)）或 `end_turn`；
 `incomplete/max_output_tokens` → `max_tokens`；`incomplete/content_filter` → `refusal`。
 
 **錯誤分類：**400 `invalid_request_error`、401 `authentication_error`、

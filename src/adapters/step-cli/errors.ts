@@ -12,6 +12,8 @@ type StepSessionErrorCode =
   | "step_cli_workspace_unavailable"
   | "step_cli_not_logged_in"
   | "step_cli_subscription_cooldown"
+  | "step_cli_invalid_request"
+  | "step_cli_permission_denied"
   | "timeout";
 
 export class StepSessionError extends Error {
@@ -24,17 +26,25 @@ export class StepSessionError extends Error {
 const SESSION_FAILURE = "StepCode could not complete the request.";
 
 /** Child diagnostics are classifier input only. The resulting error is safe to publish. */
-export function classifyStepChildError({ code, message }: StepProtocolErrorPayload): StepSessionError {
-  if (code === "SESSION_BUSY") {
+export function classifyStepChildError({ code, message, details }: StepProtocolErrorPayload): StepSessionError {
+  const status = details?.status ?? details?.statusCode;
+  const kind = code.toUpperCase();
+  if (status === 400 || /^(400|INVALID_ARGUMENT|INVALID_REQUEST|BAD_REQUEST)$/.test(kind)) {
+    return new StepSessionError("StepCode rejected the request.", "step_cli_invalid_request");
+  }
+  if (status === 403 || /^(403|FORBIDDEN|PERMISSION_DENIED)$/.test(kind)) {
+    return new StepSessionError("StepCode denied access to this request.", "step_cli_permission_denied");
+  }
+  if (kind === "SESSION_BUSY") {
     return new StepSessionError("StepCode is still finishing its previous query.", "step_cli_session_busy");
   }
-  if (/not signed in|please run \/login|未登录/i.test(message)) {
+  if (status === 401 || /^(401|UNAUTHENTICATED|UNAUTHORIZED|NOT_LOGGED_IN|AUTH_REQUIRED|AUTHENTICATION_ERROR|TOKEN_EXPIRED)$/.test(kind) || /not signed in|please run \/login|未登录/i.test(message)) {
     return new StepSessionError("StepCode is not signed in. Run `step login` once and retry.", "step_cli_not_logged_in");
   }
-  if (/quota|credit|429|rate limit/i.test(message)) {
+  if (status === 429 || /^(429|RESOURCE_EXHAUSTED|RATE_LIMIT(?:ED|_EXCEEDED)?|QUOTA_EXCEEDED|INSUFFICIENT_QUOTA)$/.test(kind) || /quota|credit|429|rate limit/i.test(message)) {
     return new StepSessionError("StepCode subscription temporarily rate limited or out of quota.", "step_cli_subscription_cooldown");
   }
-  if (/did not answer .* in time|timed out/i.test(message)) {
+  if (status === 504 || /^(408|504|TIMEOUT|REQUEST_TIMEOUT|DEADLINE_EXCEEDED)$/.test(kind) || /did not answer .* in time|timed out/i.test(message)) {
     return new StepSessionError("StepCode timed out while processing the request.", "timeout");
   }
   return new StepSessionError(SESSION_FAILURE);
@@ -56,6 +66,9 @@ export function refusal(
 export function mapSessionFailure(error: unknown): AdapterEvent {
   const failure = error instanceof StepSessionError ? error : new StepSessionError(SESSION_FAILURE);
   switch (failure.code) {
+    case "step_cli_permission_denied":
+      return refusal(failure.message, 403, failure.code, "permission_error");
+    case "step_cli_invalid_request":
     case "step_cli_binary_missing":
     case "step_cli_capability_missing":
       return refusal(failure.message, 400, failure.code);

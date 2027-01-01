@@ -388,8 +388,14 @@ fn new_file(path: &Path, mode: u32) -> Result<fs::File> {
         use std::os::unix::fs::OpenOptionsExt;
         o.mode(mode);
     }
-    #[cfg(not(unix))]
-    let _ = mode;
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // The file inherits the folder's entries until harden_new; a handle opened before then would
+        // keep reading what is written later.
+        o.share_mode(0);
+        let _ = mode;
+    }
     let file = io(o.open(path))?;
     harden_new(path, false)?;
     Ok(file)

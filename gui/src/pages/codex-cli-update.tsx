@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useT, type TFn, type TKey } from "../i18n/translation-context";
 import { SESSION_CHANGED_EVENT } from "../api";
-import { isConnectedRuntime, standaloneApiTargets } from "../api-targets";
+import { isConnectedRuntime, isStandaloneRuntime, standaloneApiTargets } from "../api-targets";
 import { ConnectPairingForm } from "../connect-pairing";
 import { InlineBanner } from "../components/v2-accounts/surface";
 import {
@@ -62,6 +62,47 @@ function sessionLabel(plan: CodexCliUpdatePlanView, t: TFn): string {
 
 type ApplyFailure = { code: string; retryable: boolean };
 type PollFailure = "job_not_found" | "job_state_unavailable";
+type PairingState = "closed" | "open" | "paired";
+
+function localPairingTarget(apiBase: string) {
+  const target = standaloneApiTargets(apiBase).shared;
+  return isStandaloneRuntime() && window.location.protocol === "http:"
+    && ["127.0.0.1", "[::1]"].includes(window.location.hostname)
+    && target.serverOrigin === window.location.origin ? target : null;
+}
+
+function PairingControl({ state, failure, busy, toggle }: {
+  state: PairingState; failure: ApplyFailure | null; busy: boolean; toggle: () => void;
+}) {
+  const t = useT();
+  if (failure && failure.code !== "local_dashboard_confirmation_required") return null;
+  if (state === "paired") return <InlineBanner tone="ok" role="status">{t("codexCliUpdate.paired")}</InlineBanner>;
+  return (
+    <button type="button" className="btn btn-ghost btn-sm" disabled={busy} aria-expanded={state === "open"} onClick={toggle}>
+      {t("connection.pairing.code")}
+    </button>
+  );
+}
+
+function ApplyNotice({ failure, plan, command, canPairLocally }: {
+  failure: ApplyFailure; plan: CodexCliUpdatePlanView | null; command: string; canPairLocally: boolean;
+}) {
+  const t = useT();
+  const needsPairing = failure.code === "local_dashboard_confirmation_required";
+  const showCommand = needsPairing && plan?.terminalApply && plan.planId && /^[a-f0-9]{32}$/.test(plan.planId);
+  const reason = needsPairing ? (canPairLocally ? "codexCliUpdate.errPairHere" : "codexCliUpdate.errLocalOnly")
+    : failure.code === "idempotency_conflict" ? "codexCliUpdate.errIdempotencyConflict"
+      : failure.code === "store_full" ? "codexCliUpdate.errStoreFull"
+        : PERMANENT_STORE.has(failure.code) ? "codexCliUpdate.errStore"
+          : failure.retryable ? "codexCliUpdate.errRetry" : "codexCliUpdate.errApplyFailed";
+  return (
+    <InlineBanner tone="err" role="alert">
+      <p className="m-0">{t(reason)}</p>
+      {showCommand && <p className="m-0">{t("codexCliUpdate.fieldCommand")}: <code style={{ overflowWrap: "anywhere" }}>{command}</code></p>}
+      <p className="m-0 text-[12px] text-fg-muted">{t("codexCliUpdate.reasonLabel")}: <code>{failure.code}</code></p>
+    </InlineBanner>
+  );
+}
 
 function CodexCliUpdatePanel({ apiBase }: { apiBase: string }) {
   const t = useT();
@@ -73,7 +114,9 @@ function CodexCliUpdatePanel({ apiBase }: { apiBase: string }) {
   const [job, setJob] = useState<CodexCliUpdateJobView | null>(null);
   const [applyFailure, setApplyFailure] = useState<ApplyFailure | null>(null);
   const [pollFailure, setPollFailure] = useState<PollFailure | null>(null);
-  const [pairing, setPairing] = useState(false);
+  const [pairing, setPairing] = useState<PairingState>("closed");
+  const pairingTarget = localPairingTarget(apiBase);
+  const canPairLocally = pairingTarget !== null;
   // One generation per Check: a response from an older Check, apply or poll is dropped.
   const generation = useRef(0);
   const controllers = useRef(new Set<AbortController>());
@@ -92,7 +135,10 @@ function CodexCliUpdatePanel({ apiBase }: { apiBase: string }) {
 
   useEffect(() => {
     // A changed session (pairing, sign-out) withdraws the operator's confirmation.
-    const onSession = () => setConfirmed(false);
+    const onSession = () => {
+      setConfirmed(false);
+      setPairing(state => state === "paired" ? "closed" : state);
+    };
     const gen = generation;
     window.addEventListener(SESSION_CHANGED_EVENT, onSession);
     return () => { window.removeEventListener(SESSION_CHANGED_EVENT, onSession); gen.current++; abortAll(); };
@@ -124,7 +170,7 @@ function CodexCliUpdatePanel({ apiBase }: { apiBase: string }) {
     const gen = ++generation.current;
     abortAll();
     setChecking(true); setPlan(null); setPlanError(null); setConfirmed(false); setJob(null);
-    setApplyFailure(null); setPollFailure(null); setPairing(false); setApplying(false);
+    setApplyFailure(null); setPollFailure(null); setPairing("closed"); setApplying(false);
     requestId.current = null;
     const controller = track();
     try {
@@ -145,7 +191,7 @@ function CodexCliUpdatePanel({ apiBase }: { apiBase: string }) {
     const gen = generation.current;
     requestId.current ??= newCodexCliRequestId();
     if (!requestId.current) { setApplyFailure({ code: "request_id_unavailable", retryable: false }); return; }
-    setApplying(true); setApplyFailure(null);
+    setApplying(true); setApplyFailure(null); setPairing("closed");
     const controller = track();
     try {
       const admitted = await applyCodexCliUpdate(apiBase, { requestId: requestId.current, planId: plan.planId! }, controller.signal);
@@ -159,12 +205,15 @@ function CodexCliUpdatePanel({ apiBase }: { apiBase: string }) {
         ? { code: error.code, retryable: error.retryable }
         : { code: "network", retryable: true };
       setApplyFailure(failure);
-      if (failure.code === "local_dashboard_confirmation_required") setPairing(true);
+      if (failure.code === "local_dashboard_confirmation_required") {
+        setConfirmed(false);
+        if (canPairLocally) setPairing("open");
+      }
       setApplying(false);
     } finally {
       controllers.current.delete(controller);
     }
-  }, [apiBase, plan, confirmed, applying, job, poll, track]);
+  }, [apiBase, plan, confirmed, applying, job, poll, track, canPairLocally]);
 
   const refusalKey = plan?.refusal ? REFUSAL[plan.refusal] : undefined;
   const busy = checking || applying;
@@ -178,10 +227,12 @@ function CodexCliUpdatePanel({ apiBase }: { apiBase: string }) {
         <p className="muted text-body">{t("codexCliUpdate.description")}</p>
         <p className="muted text-control">{t("codexCliUpdate.checkHint")}</p>
       </div>
-      <div>
+      <div className="flex flex-wrap gap-2">
         <button type="button" className="btn btn-ghost btn-sm" disabled={busy || (!!job && !settled && !pollFailure)} aria-busy={checking || undefined} onClick={() => void check()}>
           {checking ? t("codexCliUpdate.checking") : t("codexCliUpdate.check")}
         </button>
+        {canPairLocally && !job && <PairingControl state={pairing} busy={busy} failure={applyFailure}
+          toggle={() => { setConfirmed(false); setPairing(pairing === "open" ? "closed" : "open"); }} />}
       </div>
       {planError && (
         <InlineBanner tone="err" role="alert">
@@ -209,7 +260,7 @@ function CodexCliUpdatePanel({ apiBase }: { apiBase: string }) {
         </InlineBanner>
       )}
       {plan?.openUpdate && <InlineBanner tone="warn" role="status"><p className="m-0">{t("codexCliUpdate.openUpdate")}</p></InlineBanner>}
-      {plan && canApply(plan, true) && !job && (
+      {plan && canApply(plan, true) && !job && pairing !== "open" && (
         <fieldset className="acc-desktop__confirm" disabled={busy}>
           <legend>{t("codexCliUpdate.apply")}</legend>
           <p className="m-0">{t("codexCliUpdate.ready")}</p>
@@ -224,24 +275,12 @@ function CodexCliUpdatePanel({ apiBase }: { apiBase: string }) {
           </div>
         </fieldset>
       )}
-      {applyFailure && (
-        <InlineBanner tone="err" role="alert">
-          <p className="m-0">{
-            applyFailure.code === "local_dashboard_confirmation_required" ? t("codexCliUpdate.errLocalOnly")
-              : applyFailure.code === "idempotency_conflict" ? t("codexCliUpdate.errIdempotencyConflict")
-                : applyFailure.code === "store_full" ? t("codexCliUpdate.errStoreFull")
-                : PERMANENT_STORE.has(applyFailure.code) ? t("codexCliUpdate.errStore")
-                  : applyFailure.retryable ? t("codexCliUpdate.errRetry") : t("codexCliUpdate.errApplyFailed")
-          }</p>
-          {applyFailure.code === "local_dashboard_confirmation_required" && <code style={{ overflowWrap: "anywhere" }}>{applyCommand}</code>}
-          <code className="text-[12px] text-fg-muted">{applyFailure.code}</code>
-        </InlineBanner>
-      )}
-      {pairing && (
+      {applyFailure && <ApplyNotice failure={applyFailure} plan={plan} command={applyCommand} canPairLocally={canPairLocally} />}
+      {canPairLocally && pairing === "open" && (
         <div className="acc-desktop__card">
-          <ConnectPairingForm local target={standaloneApiTargets(apiBase).machine}
+          <ConnectPairingForm local focusOnMount target={pairingTarget}
             onConnected={() => undefined}
-            onCommitted={() => { setPairing(false); setApplyFailure(null); setConfirmed(false); }} />
+            onCommitted={() => { setPairing("paired"); setApplyFailure(null); setConfirmed(false); }} />
         </div>
       )}
       {job && (

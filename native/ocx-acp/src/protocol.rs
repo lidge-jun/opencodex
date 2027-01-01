@@ -7,6 +7,8 @@
 //! - Unconditional `cancelled` response for every `session/request_permission`
 //! - Fixed-text failure codes; child-authored error strings never escape
 
+use crate::prompt_blocks::AcpPromptBlock;
+pub use crate::stderr::classify_agy_prompt_error;
 use serde_json::{Value, json};
 
 /// Hard ceiling on a single buffered stdout line (8 MiB).
@@ -235,13 +237,21 @@ pub fn set_config_option_frame(
 }
 
 pub fn session_prompt_frame(id: &JsonRpcId, session_id: &str, prompt_text: &str) -> Value {
+    session_prompt_blocks_frame(id, session_id, &[AcpPromptBlock::document(prompt_text)])
+}
+
+pub fn session_prompt_blocks_frame(
+    id: &JsonRpcId,
+    session_id: &str,
+    blocks: &[AcpPromptBlock],
+) -> Value {
     json!({
         "jsonrpc": "2.0",
         "id": id.to_value(),
         "method": "session/prompt",
         "params": {
             "sessionId": session_id,
-            "prompt": [{ "type": "text", "text": prompt_text }]
+            "prompt": blocks
         }
     })
 }
@@ -277,6 +287,7 @@ pub fn method_not_found_frame(id: &JsonRpcId) -> Value {
 pub struct FrameErrorInfo {
     pub code: Option<i64>,
     pub sign_in_required: bool,
+    pub recovery: Option<AcpFailureCode>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -327,14 +338,15 @@ pub fn classify_frame(frame: &Value) -> ClassifiedFrame {
         if let Some(err_obj) = obj.get("error").and_then(Value::as_object) {
             let code = err_obj.get("code").and_then(Value::as_i64);
             let msg = err_obj.get("message").and_then(Value::as_str).unwrap_or("");
-            let sign_in_required = code == Some(ACP_AUTH_REQUIRED)
-                || (code == Some(-32603) && msg.starts_with("No browser is available here"));
+            let recovery = classify_agy_prompt_error(code, msg, err_obj.get("data"));
+            let sign_in_required = recovery == Some(AcpFailureCode::LoginRequired);
             return ClassifiedFrame::Response {
                 id,
                 result: None,
                 error: Some(FrameErrorInfo {
                     code,
                     sign_in_required,
+                    recovery,
                 }),
             };
         }
@@ -420,6 +432,11 @@ pub fn map_acp_usage_update(
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TurnEvent {
+    ToolCall {
+        id: String,
+        name: String,
+        arguments: Value,
+    },
     TextDelta(String),
     ThinkingDelta(String),
     Heartbeat,
@@ -461,6 +478,10 @@ pub fn acp_update_to_events(update: &serde_json::Map<String, Value>) -> Vec<Turn
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AcpFailureCode {
+    QuotaExhausted,
+    Overloaded,
+    TransientTransportDrop,
+    CorruptedThinkingSignature,
     HarnessFailed,
     TurnLimit,
     Cancelled,
@@ -475,6 +496,10 @@ pub enum AcpFailureCode {
 impl AcpFailureCode {
     pub const fn as_str(self) -> &'static str {
         match self {
+            Self::QuotaExhausted => "agy_acp_quota_exhausted",
+            Self::Overloaded => "agy_acp_overloaded",
+            Self::TransientTransportDrop => "agy_acp_transient_transport_drop",
+            Self::CorruptedThinkingSignature => "agy_acp_corrupted_thinking_signature",
             Self::HarnessFailed => "agy_acp_harness_failed",
             Self::TurnLimit => "agy_acp_turn_limit",
             Self::Cancelled => "agy_acp_cancelled",
@@ -489,6 +514,12 @@ impl AcpFailureCode {
 
     pub const fn fixed_message(self) -> &'static str {
         match self {
+            Self::QuotaExhausted => "The Antigravity CLI account quota is exhausted.",
+            Self::Overloaded => "The Antigravity CLI upstream service is overloaded.",
+            Self::TransientTransportDrop => {
+                "The Antigravity CLI upstream connection was interrupted."
+            }
+            Self::CorruptedThinkingSignature => "The Antigravity CLI rejected the session history.",
             Self::HarnessFailed => "The Antigravity CLI harness failed during the turn.",
             Self::TurnLimit => {
                 "The Antigravity CLI stopped at its turn request limit before finishing the answer."

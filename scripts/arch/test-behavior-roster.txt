@@ -275,13 +275,20 @@
 1	ACL-only release failure deletes only its owned lock and permits a later lease acquisition
 1	ACP continuation authority requires a verified principal and the same thread-bound socket
 1	ACP login prints host sign-in guidance without opening a browser or reading a key
+1	AGY abort interrupts transient startup backoff without retrying
 1	AGY closes bound handles even when the original group reap fails
+1	AGY forwards audio only for an advertised prompt capability
+1	AGY handles startup EOF once but never replays a dispatched prompt on child exit
+1	AGY keeps stdio capture when HTTP is disabled and carries developer notes past a cancelled sibling
 1	AGY never binds below an exited or reused leader
 1	AGY observes a late detached fork during grace and releases the handle after adoption
 1	AGY parallel tool claims require the complete original batch and identical duplicates
+1	AGY parks parallel HTTP calls, scopes permissions and continues the original prompt through a developer reminder
 1	AGY rechecks refused descendants after group teardown and accepts only a proven exit
 1	AGY refuses unproven detached descendants without signalling a replacement
+1	AGY releases parked children on harness loss, owner abort, denied sends and unsupported results
 1	AGY retries a pre-output transient through the send budget and stops on output
+1	AGY retries a transient handshake once before spending the first send
 1	AGY tool wait uses the 150 second park bound without changing end-turn retention
 1	AM-2 record refusal names the record, repair and exact bypass for every issue
 1	AM-8 an executable with a missing interpreter exits 127 without Bun fallback
@@ -515,6 +522,8 @@
 1	Chat: empty session_id does not mask valid session-id over Hermes fallback
 3	ChatGPT labels a short observation with duration %s as %s
 1	ChatGPT multipart rewrite allows SDP-only offers without session
+1	ChatHub returns four parallel inline calls and preserves structured refusals
+1	ChatHub uses admitted HTTP headers and a caller-scoped initial prefix
 1	Child Desktop uses its own port and placeholder, then preserves unrelated edits on restore
 1	Child reads write nothing; enrollment saves the defaults they project
 1	Child route apply and disconnect leave locally owned Copilot Desktop settings alone
@@ -1139,6 +1148,8 @@
 1	SSH user-bus discovery reaches every parent and child systemd probe without env mutation
 1	SSO uses the chosen region and portal; user and profile come from this grant
 1	Stage-1 classifierStage1: native passes through to Anthropic even when modelMap and classifierModel are configured
+1	StepCode fails fast on quiet child exit without hanging and classifies structured child failures safely
+1	StepCode reuses trusted HTTP affinity, supports headerless parallel tool batches with inline images, and enforces required calls
 1	StoreIO limits a growing read to its tighter cap plus one sentinel byte
 1	StrictModes accepts a private home with root-owned sticky /tmp ancestry
 1	StrictModes checks socket type/owner and every ancestor including root
@@ -3560,6 +3571,7 @@
 7	a key-probe report is not published when the provider becomes %s
 1	a keyed caller's bridged search is restored on its next turn
 1	a keyed loopback upgrade issues no connection scope and retains durable replay after close
+1	a keyless local client keeps one ACP owner per session it names
 1	a keyless loopback caller gets its own search back, isolated from keyed callers and other conversations (#9455)
 1	a keyless loopback caller neither restores nor shares a bridged search
 2	a kill after Cursor ended the session keeps the new token and asks for a login, by %s
@@ -4406,6 +4418,7 @@
 1	a request cancelled during the post-decision recheck keeps its usage and sends nothing
 1	a request carrying the header is tagged grok; one without is not
 1	a request refused beside a config file from a later build names the cause, never the server's text
+1	a request that names no conversation of its own stays without an ACP owner
 1	a request-scoped Responses config uses the managed Ultra Fast policy at dispatch
 1	a required publisher key ACL timeout names ETIMEDOUT in its message
 1	a required publisher key SID lookup failure names EACLIDENTITY in its message
@@ -4582,6 +4595,7 @@
 1	a search body that names no model cannot satisfy a model list
 1	a search body that stalls after headers retains the total 504 deadline
 1	a search rate limit leaves a cooled pool account eligible for its next quota probe
+1	a second Chat turn of a named session continues the live ACP child
 1	a second Home write cannot change the policy an admitted apply is reconciling
 1	a second acquisition during a live callback is typed busy, not blocked
 1	a second admitted caller on one credential, account and thread gets a full upload
@@ -9404,6 +9418,7 @@
 1	persistence failure restores both Claude and roster state
 1	persistence failure retains intent and old row after verified observation
 1	persistent 401 is terminal and safe error headers retain numeric Retry-After
+1	persistent AGY handshake drops have fixed 503 retry advice without a send
 1	persistent local off overrides fetched Home intent, inherit removes it
 1	persistent read denial falls back before staging any quota bytes
 1	persistent refusal preserves the published root trusted by an applied profile
@@ -11617,6 +11632,7 @@
 1	the same owner, an unreadable identity or another PID space keeps the lock
 1	the same provider and key in another config home neither reads nor retires this home's rows
 1	the same session marker is isolated by authenticated principal
+1	the same session name never crosses an API key, keyless or forwarded caller
 1	the same when only the access token was replaced
 1	the sandbox pins client homes and hands the real Claude directory to the guard
 1	the saved runtime must still report a compatible ladder at authorization
@@ -15727,6 +15743,7 @@
 # Claude stable replay
 1	URL-image history checkpoints keep stable prefixes and do not validate omitted references
 1	a whole-message checkpoint also omits that message's image bytes
+1	an inline screenshot counts as a fixed size, not as its encoded bytes
 1	an oversized historical message is omitted whole while current input stays intact
 1	checkpoint trims whole messages and keeps its start across several additions
 1	developer instructions retain their system priority
@@ -17847,6 +17864,7 @@
 1	keeps the default model callable when live discovery fails on a fresh config
 1	keeps the generate config to bounded workspace and git metadata
 1	keeps tool results contiguous before buffered image carriers
+1	labels audio parts as audio instead of image or video in user and tool messages
 1	later profile refreshes do not reintroduce a previously rejected effort
 1	lists models through the fixed public discovery endpoint with the bearer key
 1	maps ultra to max, preserves xhigh, and honors legacy alias ids
@@ -18394,6 +18412,9 @@
 1	invalid checkpoint bytes fall back to full replay
 1	missing checkpoint blobs fail closed instead of committing a lease
 1	uses decoded ConversationStateStructure and skips historical root replay
+# Cursor checkpoint reuse with session affinity and principal isolation
+1	keeps same-opening sessions isolated and evicts adopted checkpoints after a failed turn
+1	reuses checkpoints via x-session-affinity, _reasoningReplayScope, and principal-scoped prefix while isolating principals
 # Cursor checkpoint suffix keeps its completed pairs
 1	a full replay still strips a genuinely orphaned leading entry
 1	byte pressure prunes a checkpoint suffix incrementally instead of dropping all of it
@@ -24629,6 +24650,9 @@
 3	admits a complete PNG at the %s raster boundary
 1	admits a real tiny PNG and the exact local decoded-size ceiling
 28	rejects %s with the fixed event before discovery and stdin
+# Qoder CN oversized PNG auto-downscale
+1	downscales >1 MiB metadata-bloated, noisy, and oversized-dimension valid PNGs to fit CN limits
+1	rejects non-PNG, URL, multi-image, and historical image inputs with 400 before spawn
 # Qoder client integration
 1	QODER_CONFIG_DIR relocates both the written settings file and detection
 4	`${clientId}: an unowned opencodex row for an exported model refuses before writing (recorded=%s)`
@@ -33635,6 +33659,9 @@
 1	the requested schema is staged as guidance, not argv or replay input
 1	the shared capture-only MCP flow tells the CLI that built-in tools and user MCP servers are disabled
 1	tool-call events captured before a truncated final frame remain intact
+# claude-cli session continuity, initialize retry, and input validation
+1	initialize retries once on transient failure, returns 400 on invalid image or empty required tools, and resizes oversized images
+1	kept session survives tool_choice changes, delivers later developer reminders once, and resets if withdrawn or reworded
 # claude-cli stages the folded prompt out of argv
 1	keeps caller instructions out of argv and removes the private prompt file
 1	no caller prompt leaves only fixed replay instructions, replacing the harness preset
@@ -34263,6 +34290,9 @@
 1	parses multiple frames delivered in a single chunk
 1	reassembles a JSON frame fragmented across chunk boundaries
 1	reassembles a multi-byte UTF-8 character split across chunks
+# codebuddy tool bridge wire names and scaffold guard child termination
+1	projects tool history to MCP names, accepts declared wire names, and rejects undeclared or ambiguous tools
+1	scaffold guard invokes onRefuse once and kills a parked child immediately on refusal
 # codex WS failure classification
 1	a frame that never left outranks the counters behind it
 1	only an unsent create frame may be sent again
@@ -35356,6 +35386,9 @@
 1	the prelude timeout says which stage ran out of budget
 1	the prelude-timeout response carries the stage as a durable record
 1	times the first response event, not only the first frame of any kind
+# coding-agent conversation input and stream hardening
+1	preserves distinct audio, video, and document placeholders and compacts whole turns with tool pairs
+1	throttles tool-argument heartbeats and resizes oversized images except Qoder CN PNGs
 # coding-agent incremental JSONL framing
 1	decoded-byte limits preserve split UTF-8, BOM, CRLF, blank lines and final frames
 1	invalid UTF-8 is measured after replacement, including decoder EOF
@@ -35545,6 +35578,7 @@
 1	a rung the member has, an unknown ladder, or an empty ladder are left alone
 1	a rung the member lacks snaps to its highest rung at or below
 # combo capabilityPolicy: request filtering
+1	a Google member takes declared user audio, but not tool-output audio or a Claude model
 1	a Messages member's context fit is judged on the audio marker, not the bytes
 1	a member with an unknown adapter does not fail the whole combo
 1	a request without an image never filters
@@ -39066,6 +39100,7 @@
 1	client cancel stops the upstream once and never reports a terminal
 1	hooks: first output once, completed response flagged, terminal once
 1	stall watchdog fails the turn like the bridge
+1	tool arguments buffered for a long time still produce idle chunks and one complete call
 1	wire-silence heartbeats reach the client as the converter's SSE comments
 # direct Chat fold matches bridge + collector (non-stream)
 27	name
@@ -39598,6 +39633,8 @@
 1	rejects an embedding id as a combo target
 # emergency compaction provider allowance matrix
 18	attempts=%s shared cap=%s reset policy=%s allows %s emergency sends
+# emitCursorTurnError structured fields
+1	emits structured status, errorType, code, and retryable for classified Cursor errors
 # empty and absent tool catalogs
 1	a bare tool_choice restores only its unambiguous namespaced exec
 1	a current additional-tools suffix still authorizes after replay
@@ -40530,6 +40567,7 @@
 1	each task size gets its own family, and list order changes nothing
 # family-aware picker
 1	collapses rows to families with their real ladders and default effort
+1	preserves vision modality when family variants cast mixed supportsImages votes
 1	publishes the enabled default when the marked default is disabled
 # family-based wire model resolution
 44	%s @ %s -> %s
@@ -45660,6 +45698,13 @@
 1	matches all three fixed Rust vectors
 1	rejects method, path, query, origin, PID, expiry and replay
 1	verifies original bytes and the cached digest, and rejects encoding
+# local agent failures reach the client
+1	a generic code passes its text only with the proxy's mark
+1	a later failure keeps its code and text in the stream, its status when buffered, and its code in the log
+1	a non-retryable start 503 carries no retry advice
+4	a start 503 keeps its status, code and Retry-After (%s, stream %p)
+1	another provider cannot borrow an agent's code, and operator detail stays out of client text
+1	the default silence budget outlasts the agent's own turn clock and stays finite
 # local bundle builds
 1	a failing format does not destroy the formats that build
 1	a failing format is retried verbosely so the bundler's own stderr surfaces
@@ -51093,9 +51138,11 @@
 1	cancellation after claiming releases the retained trajectory
 1	direct parsed client identity is retained when no parent header is present
 1	explicit sibling own threads never coalesce under a shared parent
+1	honors tool_choice none, allowed_tools, and named tool selection on the wire
 1	internal own and header own select the same qualified trajectory and explicit own wins
 1	internal own identity survives headerless handoffs and outranks session aliases
 1	missing or blank parent leaves own identity standalone with own precedence
+1	never collides on a shared default cascadeId across separate sessions or principals
 1	parent B retains its wire UUID across sequential turns while parent A holds the same child active
 1	parent-only requests with parsed parent identity remain unnamed
 1	resolved credential and tenant host separate adapter trajectories
@@ -54838,6 +54885,9 @@
 # property: the one-pass check is the strict decode
 1	mutated payloads are accepted exactly when they decode and re-encode to themselves
 1	random bytes round-trip: encode -> parse -> decode gives the same bytes
+# proto #10 image normalization guard
+1	drops undecodable base64 images before proto #10 while preserving valid images
+1	shrinks an oversized image before proto #10
 # protocol routes are verbed, not exempt
 1	every protocol route is declared without an exemption and driven by an api capability
 1	the api capabilities are registered commands with a runner, and only policy mutates
@@ -55769,6 +55819,13 @@
 # provider-supplied progress text reaches the terminal escaped (#8436)
 1	ordinary progress text still prints as one prefixed line
 1	the browser flow escapes progress text and keeps the URL it was given intact
+# provider-wide input modalities
+2	%s discovery evidence sits between operator and registry declarations
+1	Aside receives image support and session headers, and never a modality its schema rejects
+1	a Kiro model the registry lists as text-only stays so until the operator declares otherwise
+1	a saved row without modalities publishes the registry default, and noVisionModels keeps a model text-only
+1	operator declarations outrank the registry default, and the narrower one wins
+1	provenance names who declared the provider-wide list
 # provider-wide modality write admission
 1	management rejects malformed value $index
 1	omission and every supported modality remain valid, with editor round-trip
@@ -56092,6 +56149,9 @@
 1	parses the documented plaintext table with validation and dedupe
 1	passes PAT only in scoped env and supports Windows cmd shims
 1	sequential accounts receive only their own PAT and authentication failures are redacted
+# qoder prompt budget, empty required tools, and scaffold child termination
+1	bounds huge system prompts out of env into stdin and returns 400 when required tool catalog is empty
+1	scaffold guard invokes onRefuse once and kills a parked child immediately on refusal
 # quarantine names the credential that failed
 1	a failure that arrives after a new login does not quarantine the login
 1	an error without a generation is logged and quarantines nothing

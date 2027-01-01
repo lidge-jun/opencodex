@@ -1,5 +1,5 @@
 import { applyReplayRefusalClientHeaders, applyTerminalRefusalClientHeaders, isReplayRefusalCode, replayRefusedStatus, REPLAY_REFUSED_STATUS, REPLAY_REFUSAL_MESSAGE, withheldReplayDiagnostic, terminalReplayVetoStatus } from "../lib/upstream-retry";
-import { ownedChatErrorPayload, CLIENT_ERROR_CONTRACTS, proxyMessagePresentation, type ClientErrorContract } from "../lib/client-error-body";
+import { ownedChatErrorPayload, CLIENT_ERROR_CONTRACTS, ownedFailureVerdict, proxyMessagePresentation, type ClientErrorContract } from "../lib/client-error-body";
 import { isDefiniteContextOverflow } from "../lib/context-overflow-verdict";
 import { isThroughputLimitText } from "../claude/outbound";
 import { legacyFailureVerdict, legacyStreamErrorStatus as streamErrorStatus, type ChatReplayVeto, type FailureVerdictSink } from "./failure-verdict";
@@ -86,6 +86,8 @@ export function isChatCompletionsStreamError(err: unknown): err is ChatCompletio
 export interface ChatCompletionsStreamFailure {
   contract?: ClientErrorContract;
   proxyAuthored?: boolean;
+  /** The error this process wrote, with its real status: its type and code are not reclassified. */
+  ownedFailure?: boolean;
   replayVeto?: ChatReplayVeto;
   sourceStatus?: number;
   code?: string | null;
@@ -102,6 +104,9 @@ function legacyChatCompletionsStreamErrorPayload(
   message: string,
   details?: ChatCompletionsStreamFailure,
 ): { payload: Rec; bounded: boolean } {
+  if (details?.ownedFailure) {
+    return { payload: chatCompletionsErrorBody(details.status ?? 502, redactSecretString(message), details.type, details.code), bounded: false };
+  }
   const translatorOverflow = details?.code === "translation_buffer_limit";
   const safeMessage = translatorOverflow ? "upstream translation buffer exceeded the safe limit"
     : details?.code === "invalid_refusal" ? "upstream refusal representations are inconsistent"
@@ -179,7 +184,7 @@ export function chatCompletionsStreamErrorPayload(message: string, details?: Cha
     error.message = CLIENT_ERROR_CONTRACTS.structured_output_not_conforming;
   }
   const verdict = legacyFailureVerdict(legacy.payload);
-  if (details?.replayVeto === "preserve_error" && details.status !== undefined) verdict.status = details.status;
+  if ((details?.replayVeto === "preserve_error" || details?.ownedFailure) && details.status !== undefined) verdict.status = details.status;
   const error = legacy.payload.error as { message: string; type: string; code: string | null };
   const payload: Rec = details?.proxyAuthored ? legacy.payload : ownedChatErrorPayload({
     status: verdict.status, type: error.type, code: error.code, contract: details?.contract,
@@ -225,6 +230,11 @@ export function chatCompletionsFailedResponse(error: Rec, retryable?: unknown, s
   }
   if (isReplayRefusalCode(code)) {
     return { message, details: { code, replayVeto: retryable === false || error.retryable === false } };
+  }
+  const owned = ownedFailureVerdict(proxyErrorContext, message, { type, code });
+  if (owned) {
+    return { message: owned.message, details: { code, type, status: owned.status, ownedFailure: true,
+      ...(retryable === false || error.retryable === false ? { replayVeto: "preserve_error" as const } : {}) } };
   }
   const explicitVeto = (retryable === false || error.retryable === false) && !isTerminalRefusalCode(code) && code !== "translation_buffer_limit";
   const reportedStatus = typeof error.status === "number" ? error.status : sourceStatus;

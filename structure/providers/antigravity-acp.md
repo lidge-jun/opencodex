@@ -155,6 +155,14 @@ starts (`native/ocx-e2e/cases/pool/proxy.ts`), so its cases also run without the
 `OCX_REQUIRE_NETNS=1`, a failed namespace probe fails the suite. Otherwise the cases skip when
 isolation is unavailable, including on CI runners that restrict unprivileged namespaces.
 
+An owned tool turn with a verified login and HTTP MCP support uses the [parked bridge](acp-parked-tools.md).
+The bridge returns tool results to the waiting prompt on the same account. Disabling `parked-mcp` or using
+an agent without HTTP MCP selects the capture bridge. Both leave `search_web` enabled.
+The adapter can retry a transient startup failure once after 1.5 seconds, before any physical send, with a
+current login, a live request and available send budget. A repeated startup drop returns HTTP 503 with
+`Retry-After: 3`. A settled Chat route admits inline user audio. The adapter forwards it only when the
+agent advertises audio in its prompt capabilities and otherwise returns HTTP 400 before dispatch.
+
 The capture bridge cancels the open prompt before handing off tools. For a retained tool turn,
 `src/adapters/agy-acp/tool-wait.ts` checks the full batch before claim and collapses identical duplicates
 by call ID. Without a retained turn the supplied results pass through unchanged. A partial or conflicting

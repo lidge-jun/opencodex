@@ -1,8 +1,119 @@
 use super::*;
-use crate::cli_command_record::{self as record, tests::Temp, Store};
+use crate::cli_command_record::{
+    self as record,
+    tests::{bundle, Temp},
+    Record, Store,
+};
 #[link(name = "advapi32")]
 unsafe extern "system" {
     fn AddAccessAllowedAce(acl: *mut Acl, revision: u32, mask: u32, sid: Ptr) -> i32;
+}
+const ERROR_INVALID_OWNER: u32 = 1307;
+/// Protected DACL with full control for the user and one inheritable entry for BUILTIN\Users.
+fn grant_users(path: &Path, mask: u32) {
+    let user = user().unwrap();
+    let mut users = well_known_sid(27).unwrap(); // WinBuiltinUsersSid
+    let mut buffer = vec![0u32; 64];
+    let acl = buffer.as_mut_ptr().cast::<Acl>();
+    assert_ne!(unsafe { InitializeAcl(acl, 256, ACL_REVISION) }, 0);
+    for (sid, mask) in [
+        (user[0] as Ptr, FULL_CONTROL),
+        (users.as_mut_ptr().cast(), mask),
+    ] {
+        assert_ne!(
+            unsafe { AddAccessAllowedAceEx(acl, ACL_REVISION, 0x3, mask, sid) },
+            0
+        );
+    }
+    let mut name = wide(path).unwrap();
+    assert_eq!(
+        unsafe {
+            SetNamedSecurityInfoW(
+                name.as_mut_ptr(),
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                ptr::null_mut(),
+                ptr::null_mut(),
+                acl,
+                ptr::null_mut(),
+            )
+        },
+        0
+    );
+}
+#[test]
+fn read_only_entry_on_the_root_keeps_the_store_usable_and_out_of_its_files() {
+    let t = Temp::new();
+    let root = t.0.join("root");
+    std::fs::create_dir(&root).unwrap();
+    grant_users(&root, 0x1200a9);
+    let store = Store::open(root.clone(), vec![]).unwrap();
+    store.save(&Record::fresh(bundle())).unwrap();
+    drop(store);
+    Store::open(root.clone(), vec![]).unwrap();
+
+    let file = root.join("cli.json");
+    grant_users(&file, 0x1200a9);
+    let refusal = Store::open(root, vec![]).err().unwrap();
+    assert!(refusal.contains("gives read access to"), "{refusal}");
+}
+#[test]
+fn entry_a_file_inherits_from_the_root_is_refused_with_inheritance_disabled_first() {
+    let t = Temp::new();
+    let root = t.0.join("root");
+    std::fs::create_dir(&root).unwrap();
+    grant_users(&root, 0x1200a9);
+    let lock = root.join("cli.lock");
+    std::fs::write(&lock, b"").unwrap();
+    let refusal = Store::open(root, vec![]).err().unwrap();
+    let lock = lock.display();
+    let removal = format!(
+        "run: icacls \"{lock}\" /inheritance:d and then: icacls \"{lock}\" /remove:g *S-1-5-32-545"
+    );
+    assert!(refusal.ends_with(&removal), "{refusal}");
+}
+#[test]
+fn every_kind_of_write_access_is_refused_with_the_command_that_removes_it() {
+    let t = Temp::new();
+    let root = t.0.join("root");
+    std::fs::create_dir(&root).unwrap();
+    // Add file, add folder, delete child, write attributes, DELETE, WRITE_DAC, WRITE_OWNER,
+    // GENERIC_ALL and GENERIC_WRITE.
+    for write in [
+        0x2, 0x4, 0x40, 0x100, 0x10000, 0x40000, 0x80000, 0x10000000, 0x40000000,
+    ] {
+        grant_users(&root, 0x1200a9 | write);
+        let refusal = verify(&root, true).unwrap_err();
+        let removal = format!("icacls \"{}\" /remove:g *S-1-5-32-545", root.display());
+        assert!(refusal.contains("gives write access to"), "{refusal}");
+        assert!(refusal.ends_with(&removal), "{refusal}");
+    }
+}
+#[test]
+fn store_owned_by_administrators_is_usable() {
+    let t = Temp::new();
+    let root = t.0.join("root");
+    record::private_dir(&root).unwrap();
+    let mut admins = well_known_sid(26).unwrap();
+    let mut name = wide(&root).unwrap();
+    let code = unsafe {
+        SetNamedSecurityInfoW(
+            name.as_mut_ptr(),
+            SE_FILE_OBJECT,
+            1, // OWNER_SECURITY_INFORMATION
+            admins.as_mut_ptr().cast(),
+            ptr::null_mut(),
+            ptr::null_mut(),
+            ptr::null_mut(),
+        )
+    };
+    if code == ERROR_INVALID_OWNER {
+        eprintln!("skipped: only an elevated process can make Administrators the owner");
+        return;
+    }
+    assert_eq!(code, 0);
+    let store = Store::open(root, vec![]).unwrap();
+    store.save(&Record::fresh(bundle())).unwrap();
 }
 #[test]
 fn harden_sets_only_three_full_control_aces_with_directory_inheritance() {
@@ -202,7 +313,8 @@ fn root_without_protection_is_refused_even_without_inherited_aces() {
     }
     // All other child ACL rules pass; the root fails specifically on SE_DACL_PROTECTED.
     verify(&root, false).unwrap();
-    assert_eq!(verify(&root, true).unwrap_err(), UNSAFE);
+    let refusal = verify(&root, true).unwrap_err();
+    assert!(refusal.contains("inherits permissions"), "{refusal}");
 }
 #[test]
 fn explicit_everyone_ace_is_refused_on_root_and_child() {
@@ -229,7 +341,8 @@ fn explicit_everyone_ace_is_refused_on_root_and_child() {
             },
             0
         );
-        assert_eq!(verify(path, root).unwrap_err(), UNSAFE);
+        let refusal = verify(path, root).unwrap_err();
+        assert!(refusal.ends_with("/remove:g *S-1-1-0"), "{refusal}");
     }
 }
 #[test]

@@ -4,6 +4,8 @@ import { isTranslatorBudgetExceededError } from "../../lib/translator-budget";
 import type { IncomingMeta } from "../base";
 import { releaseOpenToolBlocks, toolBridgeInitError, type StreamMessage, type StreamParseState } from "../coding-agent/protocol";
 import type { CodingAgentFailure, CodingAgentToolBridgeInput } from "../coding-agent/turn-contract";
+import { fitConversationImages } from "../coding-agent/turn-images";
+import { CodingAgentInputError, invalidTurnInput } from "../coding-agent/turn-input-error";
 import type { ClaudeCliProfile } from "./profiles";
 import { LiveClaudeProcess } from "./live-session-process";
 import {
@@ -127,10 +129,12 @@ export async function executeTurnOnProcess(ctx: {
   let inputLines: string[] = [];
   try {
     const turnUuid = randomUUID();
-    inputLines = mode.kind === "fresh"
+    const lines = mode.kind === "fresh"
       ? buildStableClaudeConversationInput(parsed, { maxHistoryChars: ctx.historyCharLimit, vendorNameByWire: ctx.vendorNameByWire }).map(line => enrichFreshUserFrame(line, sessionId, turnUuid))
       : buildStableClaudeDeltaInput(mode.deltaMessages, { vendorNameByWire: ctx.vendorNameByWire, sessionId, uuid: turnUuid });
+    inputLines = await fitConversationImages(lines, incoming.abortSignal);
   } catch (error) {
+    if (error instanceof CodingAgentInputError) emitOnce(invalidTurnInput(error.message, error.code));
     turnError = error instanceof Error ? error.message : String(error);
     finishTurn("error");
   }

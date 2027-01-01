@@ -1,3 +1,4 @@
+import { deflateSync } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -670,5 +671,107 @@ describe("adapter surfaces an oversized history as context_length_exceeded", () 
   test("a truncated huge tool description leaves invalid_argument as a plain 400", async () => {
     const events = await turn("hi", [{ name: "long", description: "word ".repeat(200_000), parameters: {} }]);
     expect(events.at(-1)).toMatchObject({ type: "error", status: 400, code: "invalid_argument" });
+  });
+});
+
+describe("proto #10 image normalization guard", () => {
+  const apiKey = "ocx-devin-image-guard-fixture";
+  const host = "https://server.codeium.com";
+  const previousHome = process.env.OPENCODEX_HOME;
+  const previousFetch = globalThis.fetch;
+  let home = "";
+  let sentRequests: Buffer[] = [];
+
+  const VALID_1X1_PNG_B64 =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+  beforeEach(() => {
+    home = mkdtempSync(join(tmpdir(), "ocx-devin-img-"));
+    process.env.OPENCODEX_HOME = home;
+    sentRequests = [];
+    setCachedCatalogForTests(parseCatalogBuffer(encodeMessage(1, Buffer.concat([
+      encodeString(1, "swe-2-high"), encodeString(22, "swe-2-high"), encodeVarintField(18, 262_000), encodeVarintField(4, 0),
+    ])), apiKey, host));
+    const okFrame = (() => {
+      const data = Buffer.concat([encodeString(3, "ok"), encodeVarintField(5, 2)]);
+      const h1 = Buffer.alloc(5);
+      h1.writeUInt32BE(data.length, 1);
+      const eos = Buffer.from("{}");
+      const h2 = Buffer.alloc(5);
+      h2[0] = 2;
+      h2.writeUInt32BE(eos.length, 1);
+      return Buffer.concat([h1, data, h2, eos]);
+    })();
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const framed = Buffer.from(await (init!.body as Blob).arrayBuffer());
+      sentRequests.push(framed.subarray(5));
+      return new Response(okFrame, { status: 200, headers: { "Content-Type": "application/connect+proto" } });
+    }) as typeof fetch;
+  });
+
+  afterEach(() => {
+    globalThis.fetch = previousFetch;
+    setCachedCatalogForTests(null);
+    if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
+    else process.env.OPENCODEX_HOME = previousHome;
+    removeTreeWithRetry(home);
+  });
+
+  async function sendImages(...images: string[]) {
+    const events: AdapterEvent[] = [];
+    await createDevinAdapter({ adapter: "devin", apiKey, baseUrl: host }).runTurn!({
+      modelId: "swe-2-high",
+      stream: true,
+      context: { messages: [{
+        role: "user",
+        content: [{ type: "text", text: "inspect" }, ...images.map(data => ({ type: "image" as const, imageUrl: `data:image/png;base64,${data}` }))],
+        timestamp: 1,
+      }] },
+      options: {},
+    }, { headers: new Headers(), translatorBudget: createTranslatorBudget(), abortSignal: AbortSignal.timeout(15_000) },
+    event => { events.push(event); });
+    expect(events.at(-1)?.type).toBe("done");
+    expect(sentRequests).toHaveLength(1);
+    return prompts(sentRequests[0]!);
+  }
+
+  test("shrinks an oversized image before proto #10", async () => {
+    const width = 2_400;
+    const height = 1_200;
+    const noise = Buffer.alloc((width + 1) * height);
+    for (let i = 0, seed = 1; i < noise.length; i++) {
+      seed = (seed * 48_271) % 2_147_483_647;
+      noise[i] = i % (width + 1) === 0 ? 0 : seed & 0xff;
+    }
+    const chunk = (type: string, data: Buffer) => {
+      const body = Buffer.concat([Buffer.from(type), data]);
+      const out = Buffer.alloc(body.length + 8);
+      out.writeUInt32BE(data.length, 0);
+      body.copy(out, 4);
+      out.writeUInt32BE(Bun.hash.crc32(body), body.length + 4);
+      return out;
+    };
+    const header = Buffer.from([0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 0]);
+    header.writeUInt32BE(width, 0);
+    header.writeUInt32BE(height, 4);
+    const original = Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      chunk("IHDR", header), chunk("IDAT", deflateSync(noise, { level: 1 })), chunk("IEND", Buffer.alloc(0)),
+    ]).toString("base64");
+    expect(original.length).toBeGreaterThan(3 * 1024 * 1024);
+
+    const [prompt] = await sendImages(original);
+    const image = [...iterFields(prompt!.find(f => f.num === 10)!.value as Buffer)];
+    const sent = (image.find(f => f.num === 1)!.value as Buffer).toString();
+    expect(sent.length).toBeGreaterThan(0);
+    expect(sent.length).toBeLessThanOrEqual(2 * 1024 * 1024);
+  });
+
+  test("drops undecodable base64 images before proto #10 while preserving valid images", async () => {
+    const ps = await sendImages("not-a-valid-png-payload", VALID_1X1_PNG_B64);
+    expect(ps).toHaveLength(1);
+    const protoImages = ps[0]!.filter(f => f.num === 10);
+    expect(protoImages).toHaveLength(1);
+    expect(text(ps[0]!)).toContain("[image omitted:");
   });
 });

@@ -41,10 +41,10 @@ export interface StagedCursorTools {
 export async function stageCursorClientTools(
   parsed: OcxParsedRequest,
   tmpDir: string,
-  options: { writeCatalog?: boolean } = {},
+  options: { writeCatalog?: boolean; providerLabel?: string } = {},
 ): Promise<StagedCursorTools> {
   const { request, declared } = reduceCodeModeCatalog(parsed, {
-    providerLabel: "Cursor CLI (ACP)",
+    providerLabel: options.providerLabel ?? "Cursor CLI (ACP)",
     createError: message => new CursorToolCatalogError(message),
   });
   const bridge = buildCodeBuddyToolBridge(request);
@@ -110,6 +110,7 @@ export async function stageCursorClientTools(
   const instruction = byAlias.size > 0
     ? [
       `Use the tools of the "${CODEBUDDY_MCP_SERVER_NAME}" MCP server for project operations. Your own temporary directory is separate.`,
+      ...(bridge.requireToolCall ? ["You must call one of the listed client tools for this request."] : []),
       "Call independent client tools together when appropriate; their results will appear in the conversation history.",
       ...(declared !== undefined
         ? [`The client declared ${declared} tools. Only its code-mode exec tool${bridge.tools.length > 1 ? " and wait" : ""} is listed here: invoke helpers via tools.<name>(...) inside exec.`]

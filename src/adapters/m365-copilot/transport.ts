@@ -1,3 +1,5 @@
+import { markProxyError } from "../../lib/client-error-body";
+import type { AdapterEvent } from "../../types";
 import { m365CopilotClaims } from "../../oauth/m365-copilot";
 import { getToneForModel, m365CopilotScenario, M365_COPILOT_BASE_URL } from "../../providers/m365-copilot-models";
 import { resolveProviderEgress, providerSocketRoute } from "../../lib/provider-egress";
@@ -13,8 +15,22 @@ const RS = "\x1e";
 const MAX_FRAME_BYTES = 2 * 1024 * 1024;
 const MAX_ANSWER_LENGTH = 8 * 1024 * 1024;
 const MAX_THINKING_ENTRIES = 256;
+const turnCodes = new Map([
+  [400, "invalid_request"], [401, "authentication_error"], [403, "permission_denied"],
+  [413, "request_too_large"], [429, "rate_limit_exceeded"], [499, "cancelled"], [503, "service_unavailable"], [504, "timeout"],
+]);
+
 export class M365CopilotTurnError extends Error {
-  constructor(message: string, public status = 502) { super(message); }
+  constructor(message: string, readonly status = 502, readonly code = turnCodes.get(status) ?? "m365_copilot_failure") {
+    super(message);
+    markProxyError(this, undefined, code);
+  }
+
+  event(): AdapterEvent {
+    const errorType = this.status === 429 ? "rate_limit_error" : this.status === 401 ? "authentication_error"
+      : this.status === 403 ? "permission_error" : this.status < 500 ? "invalid_request_error" : "upstream_error";
+    return markProxyError({ type: "error" as const, message: this.message, status: this.status, code: this.code, errorType, retryable: false }, undefined, this.code);
+  }
 }
 
 /** Per-message assembly adapted from cramt/m365-copilot-proxy, MIT; see LICENSE. */
@@ -231,9 +247,7 @@ export function runM365CopilotTurn(options: M365TurnOptions): Promise<string> {
           } else if (frame.type === 2) {
             const item = frame.item;
             if (Array.isArray(item?.messages)) messages(item.messages);
-            if (item?.result?.value === "Throttled" || item?.result?.value === "OutOfCredits") throw new M365CopilotTurnError("Microsoft 365 Copilot account quota or rate limit reached", 429);
-            if (refusal) throw new M365CopilotTurnError("Microsoft 365 Copilot declined this request", 403);
-            if (item?.result?.value && item.result.value !== "Success") throw new M365CopilotTurnError("Microsoft 365 Copilot did not serve this model for the account");
+            checkChatResult(item?.result, refusal);
             if (!composer.text) throw new M365CopilotTurnError("Microsoft 365 Copilot returned no text");
             completed = true; finish();
           } else if ((frame.type === 3 || frame.type === 7) && !completed) throw new M365CopilotTurnError("Microsoft 365 Copilot closed before completing the turn");
@@ -243,4 +257,19 @@ export function runM365CopilotTurn(options: M365TurnOptions): Promise<string> {
     socket.onerror = () => finish(new M365CopilotTurnError("Microsoft 365 Copilot connection failed"));
     socket.onclose = () => { if (!settled) finish(new M365CopilotTurnError("Microsoft 365 Copilot connection closed before completion")); };
   });
+}
+
+
+function checkChatResult(result: { value?: unknown; statusCode?: unknown; status?: unknown } | undefined, refusal: boolean): void {
+  const value = result?.value;
+  const status = result?.statusCode ?? result?.status;
+  if (typeof status === "number" && Number.isInteger(status) && status >= 400 && status < 600) {
+    throw new M365CopilotTurnError("Microsoft 365 Copilot could not complete this request", status);
+  }
+  if (value === "Unauthorized") throw new M365CopilotTurnError("Microsoft 365 Copilot authentication failed", 401);
+  if (value === "Forbidden") throw new M365CopilotTurnError("Microsoft 365 Copilot access denied", 403);
+  if (value === "InvalidRequest") throw new M365CopilotTurnError("Microsoft 365 Copilot rejected this request", 400);
+  if (value === "Throttled" || value === "OutOfCredits") throw new M365CopilotTurnError("Microsoft 365 Copilot account quota or rate limit reached", 429);
+  if (refusal) throw new M365CopilotTurnError("Microsoft 365 Copilot declined this request", 403);
+  if (value && value !== "Success") throw new M365CopilotTurnError("Microsoft 365 Copilot did not serve this model for the account");
 }

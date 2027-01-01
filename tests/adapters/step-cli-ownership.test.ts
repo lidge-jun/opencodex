@@ -1,3 +1,5 @@
+import { classifyStepChildError, mapSessionFailure } from "../../src/adapters/step-cli/errors";
+import type { StepHeldTool } from "../../src/adapters/step-cli/session-pool";
 import { describe, expect, spyOn, test } from "bun:test";
 import { createStepCliAdapter } from "../../src/adapters/step-cli/adapter";
 import { handleReverseRequest, handleRuntimeEvent } from "../../src/adapters/step-cli/events";
@@ -166,3 +168,147 @@ describe("StepCode callback ownership", () => {
     expect(buildStepCliArgs(undefined, undefined)).not.toContain("--model");
   });
 });
+
+test("StepCode reuses trusted HTTP affinity, supports headerless parallel tool batches with inline images, and enforces required calls", async () => {
+  const affinityPool = host();
+  const affinityAdapter = createStepCliAdapter(provider, { openSession: affinityPool });
+  try {
+    for (const principal of [undefined, "A", "B"]) {
+      for (const id of ["one", "one", "two"]) {
+        const input = parsed("");
+        input._reasoningReplayScope = { clientThreadId: "", keylessLoopback: !principal };
+        input._admissionPrincipalId = principal;
+        await affinityAdapter.runTurn!(input, { ...incoming, headers: new Headers({ "x-session-id": id }) }, () => {});
+      }
+    }
+    expect(affinityPool.entries.size).toBe(6);
+    expect([...affinityPool.entries.values()].every(session => !session.closed)).toBe(true);
+  } finally { await affinityPool.closeAll(); }
+
+  const batchPool = host();
+  const holds = new Map<string, StepHeldTool[]>();
+  batchPool.rememberHeldTool = (ref, held) => {
+    const queue = holds.get(ref.handle) ?? [];
+    queue.push(held);
+    holds.set(ref.handle, queue);
+  };
+  batchPool.takeHeldTool = ref => holds.get(ref.handle)?.shift();
+  const open = batchPool.open;
+  let openedSessions = 0;
+  batchPool.open = async ref => {
+    const session = await open(ref) as Session;
+    const base = openedSessions++ * 100;
+    session.sendInput = async () => {
+      for (const id of [base + 10, base + 11]) handleReverseRequest(session, request("req_" + id, {
+        serverName: "ocx", toolName: "shell", toolUseId: "call-" + id,
+      }));
+    };
+    return session;
+  };
+  const input = parsed("A", [{ role: "user", content: "run", timestamp: 0 }]);
+  delete input._reasoningReplayScope;
+  input._admissionPrincipalId = "A";
+  const batchAdapter = createStepCliAdapter(provider, { openSession: batchPool });
+  const meta = { ...incoming, headers: new Headers() };
+  const events: AdapterEvent[] = [];
+  try {
+    await batchAdapter.runTurn!(input, meta, e => events.push(e));
+    expect(events.filter(e => e.type === "tool_call_start").map(e => e.id)).toEqual(["call-10", "call-11"]);
+    expect(events.filter(e => e.type === "done")).toHaveLength(1);
+    const secondOpening = parsed("A", [{ role: "user", content: "run", timestamp: 0 }]);
+    delete secondOpening._reasoningReplayScope;
+    secondOpening._admissionPrincipalId = "A";
+    await batchAdapter.runTurn!(secondOpening, meta, () => {});
+    expect(batchPool.entries.size).toBe(2);
+    const firstSession = [...batchPool.entries.values()][0]!;
+    handleReverseRequest(firstSession, request("req_12", { serverName: "ocx", toolName: "shell", toolUseId: "call-12" }));
+    expect(firstSession.refused).toEqual([]);
+    input.context.messages.push({ role: "toolResult", toolCallId: "call-11", content: "second", timestamp: 1 });
+    await batchAdapter.runTurn!(input, meta, e => events.push(e));
+    expect(firstSession.delivered).toHaveLength(0);
+    input.context.messages.push({ role: "toolResult", toolCallId: "call-10", content: [{ type: "image", imageUrl: "data:image/png;base64,AAAA" }], timestamp: 2 });
+    const lateEvents: AdapterEvent[] = [];
+    await batchAdapter.runTurn!(input, meta, e => lateEvents.push(e));
+    expect(firstSession.delivered).toMatchObject([
+      { frame: { id: "req_10" }, result: { content: [{ type: "image", mimeType: "image/png", data: "AAAA" }] } },
+      { frame: { id: "req_11" }, result: { content: [{ type: "text", text: "second" }] } },
+    ]);
+    expect(lateEvents.filter(e => e.type === "tool_call_start").map(e => e.id)).toEqual(["call-12"]);
+    expect(lateEvents.at(-1)).toMatchObject({ type: "done", stopReason: "tool_use" });
+    input.context.messages.push({ role: "toolResult", toolCallId: "call-12", content: "third", timestamp: 3 });
+    await batchAdapter.runTurn!(input, meta, e => events.push(e));
+    expect(events.at(-1)).toMatchObject({ type: "done", stopReason: "stop" });
+  } finally { await batchPool.closeAll(); }
+
+  const reqPool = host();
+  const reqSession = new Session();
+  reqSession.capture = false;
+  reqPool.open = async () => reqSession;
+  const reqInput = parsed("A");
+  reqInput.options.toolChoice = "required";
+  const reqEvents: AdapterEvent[] = [];
+  await createStepCliAdapter(provider, { openSession: reqPool }).runTurn!(reqInput, incoming, e => reqEvents.push(e));
+  expect(reqEvents).toMatchObject([{ type: "error", code: "required_tool_contract_unsatisfied" }]);
+
+  const stalePool = host();
+  const origOpen = stalePool.open;
+  stalePool.open = async ref => {
+    if (stalePool.entries.has(ref.handle)) return await origOpen(ref);
+    if (stalePool.entries.size >= 1) throw new Error("pool full");
+    const session = await origOpen(ref) as Session;
+    session.capture = false;
+    session.sendInput = async queryId => {
+      handleRuntimeEvent(session, event(queryId, { type: "stream_event", event: { delta: { type: "text_delta", text: "ok" } } }));
+      handleRuntimeEvent(session, event(queryId, { type: "status", status: "turn_complete" }));
+    };
+    return session;
+  };
+  const staleAdapter = createStepCliAdapter(provider, { openSession: stalePool });
+  const headerless = (messages: ReturnType<typeof parsed>["context"]["messages"]) => {
+    const req = parsed("A", messages);
+    delete req._reasoningReplayScope;
+    req._admissionPrincipalId = "A";
+    return req;
+  };
+  try {
+    await staleAdapter.runTurn!(headerless([{ role: "user", content: "open", timestamp: 0 }]), meta, () => {});
+    const followMsgs = [
+      { role: "user" as const, content: "open", timestamp: 0 },
+      { role: "assistant" as const, content: [{ type: "text" as const, text: "ok" }], timestamp: 1 },
+      { role: "user" as const, content: "next", timestamp: 2 },
+    ];
+    const activeEvents: AdapterEvent[] = [];
+    const staleEvents: AdapterEvent[] = [];
+    await Promise.all([
+      staleAdapter.runTurn!(headerless(followMsgs), meta, e => activeEvents.push(e)),
+      staleAdapter.runTurn!(headerless(followMsgs), meta, e => staleEvents.push(e)),
+    ]);
+    expect(activeEvents.at(-1)).toMatchObject({ type: "done", stopReason: "stop" });
+    expect([...stalePool.entries.values()][0]!.closed).toBe(false);
+    expect(staleEvents.at(-1)).toMatchObject({ type: "error" });
+  } finally { await stalePool.closeAll(); }
+});
+
+test("StepCode fails fast on quiet child exit without hanging and classifies structured child failures safely", async () => {
+  const pool = host();
+  let exit: (() => void) | undefined;
+  const session = Object.assign(new Session(), { onExit(fn: () => void) { exit = fn; return () => { exit = undefined; }; } });
+  session.sendInput = async () => {};
+  pool.open = async () => session;
+  const events: AdapterEvent[] = [];
+  const driver = createStepCliAdapter(provider, { openSession: pool });
+  const signal = AbortSignal.timeout(6500);
+  await driver.runTurn!(parsed("A"), { ...incoming, abortSignal: signal }, e => {
+    events.push(e);
+    if (e.type === "heartbeat") exit?.();
+  });
+  expect(events).toMatchObject([{ type: "heartbeat" }, { type: "error", code: "step_cli_session_failed" }]);
+  expect(signal.aborted).toBe(false);
+  expect(exit).toBeUndefined();
+
+  for (const [code, status] of [["UNAUTHENTICATED", 401], ["RESOURCE_EXHAUSTED", 429], ["DEADLINE_EXCEEDED", 504], ["INVALID_ARGUMENT", 400]] as const) {
+    const failure = mapSessionFailure(classifyStepChildError({ code, message: "private diagnostic" }));
+    expect(failure).toMatchObject({ type: "error", status });
+    expect(JSON.stringify(failure)).not.toContain("private diagnostic");
+  }
+}, 8000);

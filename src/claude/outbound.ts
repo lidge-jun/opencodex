@@ -17,7 +17,7 @@ import { isTransientUpstreamStatus } from "../lib/upstream-retry";
 import { TRANSLATOR_MAX_TURN_BYTES, TranslatorBudgetExceededError, type TranslatorBudget } from "../lib/translator-budget";
 import { STRUCTURED_OUTPUT_NOT_CONFORMING_REASON } from "../responses/incomplete-reason";
 import { messagesTerminalErrorPayload, messagesTerminalReplay } from "./failure-verdict";
-import { anthropicIncompleteOutcome, isRec, type Rec } from "./outbound-wire";
+import { anthropicIncompleteOutcome, isRec, type Rec, type RefusalMask } from "./outbound-wire";
 import { translateResponsesJson } from "./responses-message-json";
 import { ResponsesMessageStream, type ResponsesMessageOptions, type StreamFailure } from "./responses-message-stream";
 
@@ -268,6 +268,6 @@ function jsonOutcome(body: Rec, sawToolUse: boolean): string | Rec {
 }
 
 /** Non-streaming: /v1/responses JSON -> Anthropic message JSON. */
-export function responsesJsonToAnthropicMessage(json: unknown, model: string, translatorBudget?: TranslatorBudget, nativeReasoningTagFor?: (blob: string) => string | undefined): Rec {
-  return translateResponsesJson(json, model, translatorBudget, nativeReasoningTagFor, jsonOutcome);
+export function responsesJsonToAnthropicMessage(json: unknown, model: string, translatorBudget?: TranslatorBudget, nativeReasoningTagFor?: (blob: string) => string | undefined, refusalMask?: RefusalMask): Rec {
+  return translateResponsesJson(json, model, translatorBudget, nativeReasoningTagFor, jsonOutcome, refusalMask);
 }

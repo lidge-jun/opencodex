@@ -36,6 +36,15 @@ Cursor OAuth) without cross-provider credential reuse.
   (8 MiB line cap, 64 MiB turn cap, UTF-8 BOM stripping, leading-banner tolerance, unread-tail
   handoff), config-option selection and patching, prompt projection with inline-image validation,
   usage normalization, and stop-reason mapping.
+- `src/adapters/acp-core/budget.ts` derives a UTF-8 replay budget from the routed model window. It starts at
+  256 KiB for unknown windows and windows up to 200,000 tokens, then grows to 1 MiB at 500,000 tokens.
+  `OPENCODEX_ACP_MAX_PROMPT_BYTES` overrides this within 64 KiB and 2 MiB. `replay.ts` retains the system
+  instructions, recent requests and early skill or playbook reads, keeps calls with their results, and names
+  omitted tool history when space permits. `blocks.ts` reserves frame space for media and JSON escaping.
+- `src/adapters/acp-core/images.ts` fits inline images before projection. Each session negotiates image,
+  audio and embedded resource support at initialization. The projection uses document text when the agent
+  lacks embedded context. Unsupported audio and video fail before dispatch. Encoded attachments share a
+  6 MiB budget with a 4 MiB per-item limit and a maximum of 100 items.
 - `src/adapters/acp-core/binary.ts`: canonical executable identity reading (`realpath`, `dev`,
   `ino`, `size`, `mtimeNs`, `ctimeNs`), numeric version parsing, and identity-keyed `--version`
   probe caching with optional pre-cache conflict checks.
@@ -86,7 +95,7 @@ tool calls, their endpoint and the account switch rules are described in [parked
 - `src/adapters/grok-acp/adapter.ts` (delegating turn stdio lifecycle to `turn-driver.ts`,
   JSON-RPC protocol handling to `turn-protocol.ts`, and error formatting to `errors.ts`) implements
   the `runTurn`-only `grok-acp` `ProviderAdapter`
-  with parked/live session reuse, capture-only client-tool interception hooks, `session/cancel`
+  with live session reuse, a staged capture-only MCP server for client tools, tool choice enforcement, `session/cancel`
   on abort, and isolated `--leader-socket` launches for named profiles. Launches pass
   `--permission-mode default` before `agent --no-leader stdio` so capture-only permission
   interception stays active even on profiles with custom approval defaults. On POSIX the

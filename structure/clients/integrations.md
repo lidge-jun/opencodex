@@ -464,7 +464,7 @@ capability-bearing POST, even if the listener keeps sending partial bytes.
 
 Aside discovery projects only registered numeric account IDs, labels and current status. Catalog
 paths derive from the configured root/u/id, never from browser profilePath. Guarded filesystem
-identity and IO apply to status and writes; internal resolved path pairs survive async freezing.
+identity and IO apply to status and writes; internal resolved path pairs survive async freezing. The block carries Pi's two `compat` keys: `sendSessionAffinityHeaders` makes Aside send its session ID as `session_id`, `x-client-request-id` and `x-session-affinity`. Prime omits that key because its support is unverified.
 
 `asideProfileSync` owns desired all-profile defaults and per-profile overrides. The legacy
 connection defaults all profiles on; explicit per-profile changes materialize that default and

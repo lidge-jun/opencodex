@@ -1,5 +1,5 @@
 import { afterEach, expect, jest, test } from "bun:test";
-import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,7 +19,7 @@ async function closeFixture() {
 afterEach(closeFixture);
 
 async function fixture(watch?: ViteDevServer["config"]["server"]["watch"], race?: "entry" | "import") {
-  root = mkdtempSync(join(tmpdir(), "ocx-css-"));
+  root = mkdtempSync(join(realpathSync.native(tmpdir()), "ocx-css-"));
   const src = join(root, "src");
   const nested = join(src, "palette");
   mkdirSync(nested, { recursive: true });
@@ -29,15 +29,26 @@ async function fixture(watch?: ViteDevServer["config"]["server"]["watch"], race?
   writeFileSync(file, css("red"));
   const target = race === "entry" ? normalizePath(join(src, "theme.css")) : file;
   let replaced = false;
+  // A watcher change precedes async watchChange hooks. Vite calls hotUpdate after invalidating the graph.
+  let updated = Promise.withResolvers<void>();
+  async function afterChange() {
+    await updated.promise;
+    updated = Promise.withResolvers<void>();
+  }
   server = await createServer({
-    plugins: race ? [{
+    plugins: [{
+      name: "observe-css-update",
+      hotUpdate({ type, file }) {
+        if (this.environment.name === "client" && type === "update" && file === target) updated.resolve();
+      },
+    }, race && {
       name: "replace-compiled-css",
       transform(code, id) {
         if (replaced || !id.endsWith("/theme.css") || !code.includes("--probe-color: red")) return;
         replaced = true;
         replace("blue");
       },
-    }] : [],
+    }],
     root,
     configFile: fileURLToPath(new URL("../vite.config.ts", import.meta.url)),
     cacheDir: join(root, "cache"),
@@ -66,11 +77,11 @@ async function fixture(watch?: ViteDevServer["config"]["server"]["watch"], race?
     writeFileSync(join(src, "editor.tmp"), css(color));
     renameSync(join(src, "editor.tmp"), target);
   }
-  return { file, src, read, replace, emit, changes, vite, target };
+  return { file, src, read, afterChange, replace, emit, changes, vite, target };
 }
 
 test("an imported CSS replacement refreshes the cached importer when the normal change is lost", async () => {
-  const { file, src, read, replace, emit, changes } = await fixture();
+  const { file, src, read, afterChange, replace, emit, changes } = await fixture();
   jest.useFakeTimers();
   emit("raw", "change", "theme.css", { watchedPath: src });
   emit("raw", "change", "palette/color.css", { watchedPath: src });
@@ -89,7 +100,7 @@ test("an imported CSS replacement refreshes the cached importer when the normal 
   jest.advanceTimersByTime(100);
   jest.useRealTimers();
   expect(changes).toEqual([file]);
-  await new Promise<void>(resolve => setImmediate(resolve));
+  await afterChange();
   expect(await read()).toContain("--probe-color: blue");
   for (const race of ["import", "entry"] as const) {
     await closeFixture();
@@ -99,13 +110,13 @@ test("an imported CSS replacement refreshes the cached importer when the normal 
     jest.advanceTimersByTime(250);
     jest.useRealTimers();
     expect(loaded.changes).toEqual([loaded.target]);
-    await new Promise<void>(resolve => setImmediate(resolve));
+    await loaded.afterChange();
     expect(await loaded.read()).toContain("--probe-color: blue");
   }
 });
 
 test("a handled save is not repeated, but a later write to the same CSS file is recovered", async () => {
-  const { file, read, replace, emit, changes } = await fixture();
+  const { file, read, afterChange, replace, emit, changes } = await fixture();
   jest.useFakeTimers();
   replace("green");
   emit("raw", "moved", file, { event: "moved" });
@@ -113,7 +124,7 @@ test("a handled save is not repeated, but a later write to the same CSS file is 
   jest.advanceTimersByTime(250);
   jest.useRealTimers();
   expect(changes).toEqual([file]);
-  await new Promise<void>(resolve => setImmediate(resolve));
+  await afterChange();
   expect(await read()).toContain("--probe-color: green");
   jest.useFakeTimers();
   writeFileSync(file, ".probe { --probe-color: yellow; }\n");
@@ -121,7 +132,7 @@ test("a handled save is not repeated, but a later write to the same CSS file is 
   jest.advanceTimersByTime(250);
   jest.useRealTimers();
   expect(changes).toEqual([file, file]);
-  await new Promise<void>(resolve => setImmediate(resolve));
+  await afterChange();
   expect(await read()).toContain("--probe-color: yellow");
 });
 

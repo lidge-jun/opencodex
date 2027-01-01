@@ -63,6 +63,7 @@ pub(crate) async fn prepare_turn_process(
     host_env: &BTreeMap<String, String>,
     restrict_to_local_interactive: bool,
     mut taken: Option<TakenSession>,
+    cancel_rx: &mut Option<tokio::sync::watch::Receiver<bool>>,
 ) -> Result<PreparedProcess, AcpError> {
     let reap_opts = config.reap_options();
 
@@ -158,7 +159,11 @@ pub(crate) async fn prepare_turn_process(
         && let Some(mut live) = t.live.take()
     {
         let claimed = match live.stdout_monitor.take() {
-            Some(mon) => Some(mon.claim().await),
+            Some(mon) => tokio::select! {
+                biased;
+                ()=crate::turn_io::wait_cancelled(cancel_rx)=>None,
+                claimed=mon.claim()=>Some(claimed),
+            },
             None => None,
         };
         let post_claim_stderr = live.child.stderr_failure();
@@ -201,6 +206,20 @@ pub(crate) async fn prepare_turn_process(
                 }
             }
         }
+    }
+
+    if cancel_rx.as_ref().is_some_and(|rx| *rx.borrow()) {
+        if let Some((mut child, ..)) = claimed_live {
+            let pid = child.pid();
+            if child.reap_process_tree(reap_opts).await.is_ok() {
+                let _ = workspace.remove();
+            }
+            return Err(AcpError::Cancelled {
+                child_pid: Some(pid),
+            });
+        }
+        let _ = workspace.remove();
+        return Err(AcpError::Cancelled { child_pid: None });
     }
 
     // 5. Return live process or verify fingerprint immediately before spawning fresh (#25).
@@ -264,4 +283,41 @@ pub(crate) async fn prepare_turn_process(
         initial_config_options: None,
         initial_tail: Vec::new(),
     })
+}
+
+fn wire_model_id(model: &str) -> &str {
+    model
+        .rsplit_once('/')
+        .map(|(_, bare)| bare)
+        .unwrap_or(model)
+}
+
+pub(crate) fn selection(
+    request: &crate::TurnRequest,
+) -> Result<(String, Option<&'static [&'static str]>), AcpError> {
+    use crate::options::{effort_labels, is_requested_model_supported_family};
+    // 2. Validate model family and reasoning effort before any spawn.
+    let requested_model = wire_model_id(&request.model).to_string();
+    if !is_requested_model_supported_family(&requested_model) {
+        return Err(AcpError::InvalidRequest {
+            status: 400,
+            code: "agy_acp_model_not_gemini",
+            message: "The Antigravity CLI (ACP) provider serves Gemini and Claude models only.",
+        });
+    }
+    let thought_wanted = match request.reasoning_effort.as_deref() {
+        None | Some("none") | Some("") => None,
+        Some(effort) => match effort_labels(effort) {
+            Some(labels) => Some(labels),
+            None => {
+                return Err(AcpError::InvalidRequest {
+                    status: 400,
+                    code: "agy_acp_effort_not_offered",
+                    message: "This reasoning effort has no Antigravity CLI thinking level.",
+                });
+            }
+        },
+    };
+
+    Ok((requested_model, thought_wanted))
 }

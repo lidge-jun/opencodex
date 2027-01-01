@@ -34,38 +34,30 @@ export function comboIdFromRawBody(body: unknown, config: OcxConfig): string | n
  * `input` tree (message content and function_call_output.output).
  */
 export function comboRequestHasImageInput(body: unknown): boolean {
-  return comboRequestHasMediaInput(body, "input_image");
-}
-
-export function comboRequestHasAudioInput(body: unknown): boolean {
-  return comboRequestHasMediaInput(body, "input_audio");
+  return comboInputNodes(body).some(node => responsesInputNodeHasMedia(node, "input_image"));
 }
 
 /**
- * Audio outside a tool output.
- *
- * A Messages wire has no audio block, but it replays a tool result's clip as a short text
- * marker (anthropic-wire, #10067). The same wire refuses audio the user attached directly,
- * so the combo gate must tell the two apart by where the part sits, the same positional rule
- * the input media guard applies: only `function_call_output` / `custom_tool_call_output`
- * output is describable, every other container keeps its bytes.
+ * Where a request carries audio. Some wires take only the clips a user attached, others only those in a tool result.
+ * As in the input media guard, a tool result is the output of `function_call_output` or `custom_tool_call_output`.
  */
-export function comboRequestHasDirectAudioInput(body: unknown): boolean {
-  if (!body || typeof body !== "object" || Array.isArray(body)) return false;
-  const { input } = body as { input?: unknown };
-  if (!Array.isArray(input)) return false;
-  return input.some(node => {
-    if (!node || typeof node !== "object" || Array.isArray(node)) return responsesInputNodeHasMedia(node, "input_audio");
-    const record = node as Record<string, unknown>;
-    const toolOutput = record.type === "function_call_output" || record.type === "custom_tool_call_output";
-    return responsesInputNodeHasMedia(toolOutput ? record.content : node, "input_audio");
-  });
+export function comboRequestAudio(body: unknown): { direct: boolean; toolOutput: boolean } {
+  const isToolOutput = (node: unknown) => {
+    const type = (node as { type?: unknown } | null)?.type;
+    return type === "function_call_output" || type === "custom_tool_call_output";
+  };
+  return {
+    direct: comboInputNodes(body).some(node =>
+      responsesInputNodeHasMedia(isToolOutput(node) ? (node as { content?: unknown }).content : node, "input_audio")),
+    toolOutput: comboInputNodes(body).some(node =>
+      isToolOutput(node) && responsesInputNodeHasMedia((node as { output?: unknown }).output, "input_audio")),
+  };
 }
 
-function comboRequestHasMediaInput(body: unknown, type: "input_image" | "input_audio"): boolean {
-  if (!body || typeof body !== "object" || Array.isArray(body)) return false;
+function comboInputNodes(body: unknown): unknown[] {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return [];
   const { input } = body as { input?: unknown };
-  return Array.isArray(input) && input.some(node => responsesInputNodeHasMedia(node, type));
+  return Array.isArray(input) ? input : [];
 }
 
 function responsesInputNodeHasMedia(value: unknown, type: "input_image" | "input_audio"): boolean {

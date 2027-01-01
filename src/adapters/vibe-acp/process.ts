@@ -66,3 +66,23 @@ export async function reapVibeProcessTree(
     throw new AcpCleanupError("Mistral Vibe (ACP) could not confirm process tree cleanup.");
   }
 }
+
+// Cleanup controls whether another profile can run. It must never replace an already settled answer.
+export async function cleanupVibeAttempt(
+  reap: (child: AcpChildProcess) => Promise<void>,
+  workspace: AcpTurnWorkspace,
+  child?: AcpChildProcess,
+): Promise<boolean> {
+  let confirmed = true;
+  if (child?.pid !== undefined) {
+    // Windows taskkill needs a live leader; an exited PID cannot prove tree cleanup.
+    if (process.platform === "win32" && (child.exitCode != null || child.signalCode != null)) {
+      confirmed = false;
+    } else {
+      try { await reap(child); } catch { confirmed = false; }
+    }
+  }
+  try { await workspace.remove(); } catch { confirmed = false; }
+  if (!confirmed) console.warn("Mistral Vibe (ACP) cleanup could not be confirmed.");
+  return confirmed;
+}

@@ -6,6 +6,9 @@ import { STRUCTURED_OUTPUT_NOT_CONFORMING_REASON } from "../responses/incomplete
 
 export type Rec = Record<string, unknown>;
 
+/** Carries the serving attempt's credential mask to the Messages translation of its refusal text. */
+export interface RefusalMask { apply?: (text: string) => string }
+
 export function isRec(v: unknown): v is Rec {
   return !!v && typeof v === "object" && !Array.isArray(v);
 }

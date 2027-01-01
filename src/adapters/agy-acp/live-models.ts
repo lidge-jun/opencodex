@@ -1,5 +1,6 @@
 import { getConfigDir } from "../../config/paths";
 import type { OcxProviderConfig } from "../../types";
+import { parseAcpAgentCapabilities } from "../acp-core/framing";
 import { createRawLinePump, writeJsonRpcFrame } from "../acp-core/turn-io";
 import { agyAcpNetworkEnv, agyAcpProbeEnv } from "./env";
 import { ACP_AUTH_REQUIRED, classifyFrame, initializeFrame, methodNotFoundFrame, permissionCancelledFrame, sessionNewFrame, setConfigOptionFrame } from "./acp";
@@ -9,9 +10,10 @@ import { AgyAcpCleanupError, createTurnWorkspace, defaultAgyAcpSpawn, reapProces
 import { agyCatalogSelection, launchForProfile } from "./profiles";
 import { runAgyCommand } from "./usage";
 
-type DiscoveredModel = { id: string; agyThoughtLevels: AgyThoughtLevels };
+type AgyModalities = Array<"text" | "image" | "audio">;
+type DiscoveredModel = { id: string; agyThoughtLevels: AgyThoughtLevels; inputModalities: AgyModalities };
 type AgyDiscoveryResult =
-  | { ok: true; models: DiscoveredModel[] }
+  | { ok: true; models: DiscoveredModel[]; allowsEmbeddedContext?: boolean }
   | { ok: false; reason: "provider" | "network" | "invalid_response"; error: string };
 type AgyDiscoveryProviderEgress = Pick<OcxProviderConfig, "proxy" | "noProxy">;
 interface AgyDiscoveryDeps {
@@ -65,6 +67,8 @@ interface CatalogProbeCtx {
   done: boolean;
   finishing: boolean;
   deleteSupported: boolean;
+  inputModalities: AgyModalities;
+  allowsEmbeddedContext?: boolean;
   stepTimer?: ReturnType<typeof setTimeout>;
   loopTimer?: ReturnType<typeof setTimeout>;
   cleanupTimer?: ReturnType<typeof setTimeout>;
@@ -99,8 +103,11 @@ function finishCatalog(ctx: CatalogProbeCtx, result: AgyDiscoveryResult): void {
 
 function snapshotCatalog(ctx: CatalogProbeCtx): AgyDiscoveryResult {
   // Zero verified models stays a failure so a slow or broken CLI never replaces a good catalog with an empty one.
-  const models = ctx.ids.filter(id => ctx.confirmed.has(id)).map(id => ({ id, agyThoughtLevels: ctx.confirmed.get(id)! }));
-  return models.length ? { ok: true, models } : INVALID_CATALOG_RESULT;
+  const models = ctx.ids.filter(id => ctx.confirmed.has(id)).map(id => ({
+    id, agyThoughtLevels: ctx.confirmed.get(id)!,
+    inputModalities: [...ctx.inputModalities],
+  }));
+  return models.length ? { ok: true, models, ...(ctx.allowsEmbeddedContext ? { allowsEmbeddedContext: true } : {}) } : INVALID_CATALOG_RESULT;
 }
 
 function advanceCatalogProbe(ctx: CatalogProbeCtx, verified = false): void {
@@ -162,6 +169,10 @@ function handleCatalogResult(ctx: CatalogProbeCtx, raw: unknown): void {
   const result = raw as { protocolVersion?: unknown; configOptions?: unknown; sessionId?: unknown; agentCapabilities?: { sessionCapabilities?: { delete?: unknown } } } | null;
   if (ctx.expected === 1) {
     if (result?.protocolVersion !== 1) return finishCatalog(ctx, INVALID_CATALOG_RESULT);
+    const caps = parseAcpAgentCapabilities(result.agentCapabilities);
+    if (caps.allowsImage) ctx.inputModalities.push("image");
+    if (caps.allowsAudio) ctx.inputModalities.push("audio");
+    ctx.allowsEmbeddedContext = caps.allowsEmbeddedContext;
     if (result.agentCapabilities?.sessionCapabilities?.delete === false) ctx.deleteSupported = false;
     writeJsonRpcFrame(ctx.child, sessionNewFrame(++ctx.expected, ctx.cwd));
     return;
@@ -196,7 +207,7 @@ function handleCatalogResult(ctx: CatalogProbeCtx, raw: unknown): void {
 export function readAgyCatalog(child: AgyAcpChild, cwd: string, timings: CatalogTimings = defaultTimings): Promise<AgyDiscoveryResult> {
   return new Promise(resolve => {
     const ctx: CatalogProbeCtx = {
-      child, cwd, timings, expected: 1, sessionId: "", ids: [], pendingId: "", waitingUpdate: false,
+      child, cwd, timings, inputModalities: ["text"], expected: 1, sessionId: "", ids: [], pendingId: "", waitingUpdate: false,
       sawFrame: false, done: false, finishing: false, deleteSupported: true, nextIndex: 0,
       confirmed: new Map(), skipped: new Set(), resolve,
     };

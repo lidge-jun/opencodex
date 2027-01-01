@@ -48,10 +48,15 @@ function canonicalCommandCodeModelId(modelId: string): string {
   return Object.hasOwn(COMMAND_CODE_MODEL_ALIASES, modelId) ? COMMAND_CODE_MODEL_ALIASES[modelId]! : modelId;
 }
 
+/** Text for a part this wire cannot carry natively; an unlabelled audio clip still says what it was. */
+function nonImageText(part: Exclude<OcxContentPart, { type: "image" }>): string {
+  return part.type === "video" ? "[video]" : part.text || (part.type === "audio" ? "[audio]" : "");
+}
+
 /** Flatten tool-result content for the text-only wire output, keeping an `[image]` marker per image part in content order. */
 function toolResultText(content: string | OcxContentPart[]): string {
   if (typeof content === "string") return content;
-  return content.map(part => (part.type === "text" || part.type === "document" ? part.text : "[image]")).join("");
+  return content.map(part => part.type === "image" ? "[image]" : nonImageText(part)).join("");
 }
 
 /** Best-effort media type from a remote https URL extension, e.g. image/png. */
@@ -149,10 +154,8 @@ function wireMessages(messages: OcxMessage[]): Array<Record<string, unknown>> {
     const content: Array<Record<string, unknown>> = [];
     if (typeof message.content === "string") content.push({ type: "text", text: message.content });
     else for (const part of message.content) {
-      if (part.type === "text") content.push({ type: "text", text: part.text });
-      else if (part.type === "image") content.push(wireImagePart(part.imageUrl));
-      else if (part.type === "document") content.push({ type: "text", text: part.text });
-      else content.push({ type: "text", text: "[video]" });
+      if (part.type === "image") content.push(wireImagePart(part.imageUrl));
+      else content.push({ type: "text", text: nonImageText(part) });
     }
     out.push({ role: "user", content });
   }

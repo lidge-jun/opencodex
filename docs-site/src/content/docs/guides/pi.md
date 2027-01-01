@@ -151,8 +151,8 @@ Inline WAV/MP3 audio in a user message or tool result survives translation to Op
 `input_audio` content part; tool-result audio is promoted into a follow-up user message after
 the paired tool results because Chat tool messages are text-only. The Google wire carries only
 the audio of user messages, except for Claude models on Antigravity; audio in a tool result is
-refused there. A Chat Completions request needs a directly selected Google model for this: a
-routing policy or a combo does not send the audio to Google. The Anthropic wire has no audio
+refused there. A Chat Completions request needs a directly selected Google model for this, or a
+[union combo](/guides/combos/) whose Google target declares audio input. The Anthropic wire has no audio
 content, so audio in a tool result becomes a short text marker there and the conversation can
 continue; audio in a user message is still rejected. A document that carries its own base64
 bytes in a user message is also carried: it reaches the Anthropic, OpenAI Chat and

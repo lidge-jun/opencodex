@@ -1,7 +1,10 @@
 import { beforeEach, describe, expect, test } from "bun:test";
+import { EventEmitter } from "node:events";
+import { Readable, Writable } from "node:stream";
+import type { ChildProcess } from "node:child_process";
 import { deflateSync } from "node:zlib";
 import { createQoderAdapter } from "../../src/adapters/qoder/adapter";
-import { qoderCnImageInputSupported } from "../../src/adapters/qoder/image-input";
+import { prepareQoderCnInput } from "../../src/adapters/qoder/image-input";
 import { clearQoderBinaryCache } from "../../src/adapters/qoder/profiles";
 import type { AdapterEvent, OcxParsedRequest, OcxProviderConfig } from "../../src/types";
 import { createTestTranslatorBudget } from "../helpers/translator-budget";
@@ -92,7 +95,7 @@ describe("Qoder CN decoded PNG admission", () => {
     ["invalid compression", dataUrl(changedHeader(26, 1))],
     ["invalid filter", dataUrl(changedHeader(27, 1))],
     ["invalid interlace", dataUrl(changedHeader(28, 2))],
-    ["one byte above ceiling", dataUrl(sizedPng(ceiling + 1))],
+    ["oversized invalid raster", dataUrl(Buffer.concat([changedDimensions(9000, 10), Buffer.alloc(ceiling)]))],
     ["review's 21 MiB payload", dataUrl(sizedPng(21 * 1024 * 1024))],
   ])("rejects %s with the fixed event before discovery and stdin", async (_name, imageUrl) => {
     let discoveries = 0;
@@ -111,19 +114,155 @@ describe("Qoder CN decoded PNG admission", () => {
     }]);
   });
 
-  test("admits a real tiny PNG and the exact local decoded-size ceiling", () => {
-    expect(qoderCnImageInputSupported(request(dataUrl(png)))).toBe(true);
-    expect(qoderCnImageInputSupported(request(dataUrl(sizedPng(ceiling))))).toBe(true);
-    expect(qoderCnImageInputSupported(request(dataUrl(sizedPng(ceiling - 1))))).toBe(true);
+  test("admits a real tiny PNG and the exact local decoded-size ceiling", async () => {
+    for (const bytes of [png, sizedPng(ceiling), sizedPng(ceiling - 1)]) {
+      const original = request(dataUrl(bytes));
+      expect(await prepareQoderCnInput(original)).toBe(original);
+    }
   });
 
   test.each([
     ["pixel ceiling", 8000, 2000],
     ["width ceiling", 8192, 1],
     ["height ceiling", 1, 8192],
-  ] as const)("admits a complete PNG at the %s raster boundary", (_name, width, height) => {
+  ] as const)("admits a complete PNG at the %s raster boundary", async (_name, width, height) => {
     const bytes = rasterPng(width, height);
     expect(bytes.byteLength).toBeLessThanOrEqual(ceiling);
-    expect(qoderCnImageInputSupported(request(dataUrl(bytes)))).toBe(true);
+    const original = request(dataUrl(bytes));
+    expect(await prepareQoderCnInput(original)).toBe(original);
+  });
+});
+
+function noisyRgbPng(width: number, height: number): Buffer {
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header[8] = 8;
+  header[9] = 2;
+  const raw = Buffer.alloc((width * 3 + 1) * height);
+  let seed = 0x12345678;
+  for (let y = 0; y < height; y++) {
+    const row = y * (width * 3 + 1);
+    raw[row] = 0;
+    for (let i = 1; i <= width * 3; i++) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      raw[row + i] = seed >>> 24;
+    }
+  }
+  return Buffer.concat([
+    png.subarray(0, 8),
+    pngChunk("IHDR", header),
+    pngChunk("IDAT", deflateSync(raw)),
+    pngChunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
+function captureStdinChild() {
+  const child = new EventEmitter() as ChildProcess & { stdinData: string };
+  child.stdinData = "";
+  child.stdout = Readable.from([Buffer.from('{"type":"result","subtype":"success","is_error":false}\n')]);
+  child.stderr = Readable.from([]);
+  child.stdin = new Writable({
+    write(chunk, _encoding, cb) {
+      child.stdinData += chunk.toString();
+      cb();
+    },
+  });
+  child.kill = () => true;
+  child.stdout.once("end", () => {
+    (child as unknown as { exitCode: number }).exitCode = 0;
+    child.emit("close", 0);
+  });
+  return child;
+}
+
+describe("Qoder CN oversized PNG auto-downscale", () => {
+  test("downscales >1 MiB metadata-bloated, noisy, and oversized-dimension valid PNGs to fit CN limits", async () => {
+    const oversizedMeta = sizedPng(ceiling + 1);
+    expect(oversizedMeta.byteLength).toBeGreaterThan(ceiling);
+    const metaReq = request(dataUrl(oversizedMeta));
+    const originalUrl = (metaReq.context.messages[0]!.content as Array<{ imageUrl: string }>)[0]!.imageUrl;
+    const metaChild = captureStdinChild();
+    const metaAdapter = createQoderAdapter(
+      { adapter: "qoder", baseUrl: "https://qoder.cn", apiKey: "test-pat" } as OcxProviderConfig,
+      { which: () => "/bin/qoderclicn", spawn: () => metaChild },
+    );
+    const metaEvents: AdapterEvent[] = [];
+    await metaAdapter.runTurn!(metaReq, { headers: new Headers(), translatorBudget: createTestTranslatorBudget() }, e => metaEvents.push(e));
+    expect(metaEvents.at(-1)).toMatchObject({ type: "done" });
+    expect((metaReq.context.messages[0]!.content as Array<{ imageUrl: string }>)[0]!.imageUrl).toBe(originalUrl);
+    const metaBlock = JSON.parse(metaChild.stdinData.trim()).message.content.find((part: { type: string }) => part.type === "image");
+    expect(metaBlock?.source?.media_type).toBe("image/png");
+    const metaForwarded = Buffer.from(metaBlock.source.data, "base64");
+    expect(metaForwarded.byteLength).toBeLessThanOrEqual(ceiling);
+    expect(metaForwarded.subarray(0, 8).equals(png.subarray(0, 8))).toBe(true);
+
+    for (const oversized of [noisyRgbPng(700, 700), rasterPng(8500, 10), rasterPng(4200, 4000)]) {
+      const child = captureStdinChild();
+      const adapter = createQoderAdapter(
+        { adapter: "qoder", baseUrl: "https://qoder.cn", apiKey: "test-pat" } as OcxProviderConfig,
+        { which: () => "/bin/qoderclicn", spawn: () => child },
+      );
+      const events: AdapterEvent[] = [];
+      await adapter.runTurn!(request(dataUrl(oversized)), { headers: new Headers(), translatorBudget: createTestTranslatorBudget() }, e => events.push(e));
+      expect(events.at(-1)).toMatchObject({ type: "done" });
+      const imageBlock = JSON.parse(child.stdinData.trim()).message.content.find((part: { type: string }) => part.type === "image");
+      const forwardedBytes = Buffer.from(imageBlock.source.data, "base64");
+      expect(forwardedBytes.byteLength).toBeLessThanOrEqual(ceiling);
+      const width = forwardedBytes.readUInt32BE(16);
+      const height = forwardedBytes.readUInt32BE(20);
+      expect(width).toBeGreaterThan(0);
+      expect(height).toBeGreaterThan(0);
+      expect(width).toBeLessThanOrEqual(8192);
+      expect(height).toBeLessThanOrEqual(8192);
+      expect(width * height).toBeLessThanOrEqual(16_000_000);
+    }
+  });
+
+  test("rejects non-PNG, URL, multi-image, and historical image inputs with 400 before spawn", async () => {
+    const unsupported: OcxParsedRequest[] = [
+      {
+        modelId: "DeepSeek-Flash",
+        stream: true,
+        options: {},
+        context: { messages: [{ role: "user", content: [{ type: "image", imageUrl: "data:image/jpeg;base64,/9j/4AAQSkZJRg==" }], timestamp: 0 }] },
+      },
+      request("https://example.com/pic.png"),
+      {
+        modelId: "DeepSeek-Flash",
+        stream: true,
+        options: {},
+        context: { messages: [{ role: "user", content: [{ type: "image", imageUrl: dataUrl(png) }, { type: "image", imageUrl: dataUrl(png) }], timestamp: 0 }] },
+      },
+      {
+        modelId: "DeepSeek-Flash",
+        stream: true,
+        options: {},
+        context: {
+          messages: [
+            { role: "user", content: [{ type: "image", imageUrl: dataUrl(png) }], timestamp: 0 },
+            { role: "assistant", content: [{ type: "text", text: "saw it" }], timestamp: 1 },
+            { role: "user", content: "follow up", timestamp: 2 },
+          ],
+        },
+      },
+    ];
+    for (const req of unsupported) {
+      let spawns = 0;
+      const adapter = createQoderAdapter(
+        { adapter: "qoder", baseUrl: "https://qoder.cn", apiKey: "test-pat" } as OcxProviderConfig,
+        { which: () => "/bin/qoderclicn", spawn: () => { spawns++; throw new Error("should not spawn"); } },
+      );
+      const events: AdapterEvent[] = [];
+      await adapter.runTurn!(req, { headers: new Headers(), translatorBudget: createTestTranslatorBudget() }, e => events.push(e));
+      expect(spawns).toBe(0);
+      expect(events).toEqual([expect.objectContaining({
+        type: "error",
+        status: 400,
+        errorType: "invalid_request_error",
+        code: "unsupported_input_modality",
+        retryable: false,
+      })]);
+    }
   });
 });

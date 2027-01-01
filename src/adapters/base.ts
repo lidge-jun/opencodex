@@ -30,6 +30,7 @@ export interface IncomingMeta {
   subagentFallback?: boolean;
   /** A combo's internal decision call (JEV) dispatched this turn. */
   internalDecisionCall?: boolean;
+  policyRoute?: boolean;
   /** Provider-scoped fetch prepared by the Responses router. */
   providerFetch?: typeof globalThis.fetch;
   /** Synchronous selection fence for adapter-owned sends; call after async setup, before dispatch. */

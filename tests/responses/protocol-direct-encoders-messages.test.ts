@@ -5,11 +5,14 @@ import { kiroStructuredOutputFailure } from "../../src/adapters/kiro/structured-
 import {
   anthropicErrorResponse,
   collectAnthropicMessage,
+  responsesJsonToAnthropicMessage,
   responsesSseToAnthropicSse,
 } from "../../src/claude/outbound";
 import { isTranslatorBudgetExceededError } from "../../src/lib/translator-budget";
 import { encodeAnthropicMessageSse, foldAnthropicMessage } from "../../src/protocols/encoders/messages";
-import type { AdapterEvent } from "../../src/types";
+import { handleClaudeMessages } from "../../src/server/claude-messages";
+import type { AdapterEvent, OcxConfig } from "../../src/types";
+import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import { createTestTranslatorBudget } from "../helpers/translator-budget";
 
 
@@ -442,5 +445,191 @@ describe("direct Messages encoder stream lifecycle", () => {
     expect(pings).toHaveLength(3);
     expect(relayed).toHaveLength(direct.length - 2);
     expect(firstOutputs).toBe(1);
+  });
+});
+
+describe("Responses refusal -> Anthropic Messages", () => {
+  type Rec = Record<string, unknown>;
+  const MODEL = "fixture-model";
+  const refusal = (text: string) => ({ type: "refusal", refusal: text });
+  const message = (...content: Rec[]) => ({ type: "message", id: "msg_1", role: "assistant", content });
+  const messageAs = (id: string, ...content: Rec[]) => ({ ...message(...content), id });
+  const call = { type: "function_call", id: "fc_1", call_id: "call_1", name: "lookup", arguments: "{}" };
+  const completed = (...output: Rec[]) => ({ type: "response.completed", response: { status: "completed", output } });
+  const at = (type: string, content_index: number, fields: Rec) =>
+    ({ type, output_index: 0, content_index, item_id: "msg_1", ...fields });
+
+  function upstream(events: Rec[]): ReadableStream<Uint8Array> {
+    return new Response(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join("")).body!;
+  }
+
+  async function translate(events: Rec[]) {
+    const translatorBudget = createTestTranslatorBudget();
+    const stream = responsesSseToAnthropicSse(upstream(events), MODEL, { translatorBudget, pingIntervalMs: 0 });
+    const frames = (await new Response(stream).text()).split("\n\n").filter(Boolean)
+      .map(frame => JSON.parse(frame.slice(frame.indexOf("data: ") + 6)));
+    const blocks: string[] = [];
+    let stopReason: unknown;
+    for (const frame of frames) {
+      if (frame.type === "content_block_start") blocks[frame.index] = frame.content_block.type + ":";
+      else if (frame.type === "content_block_delta") blocks[frame.index] += frame.delta.text ?? frame.delta.partial_json;
+      else if (frame.type === "message_delta") stopReason = frame.delta.stop_reason;
+    }
+    expect(frames.map(frame => frame.type).filter(type => type === "message_stop" || type === "error")).toEqual(["message_stop"]);
+    return { blocks, stopReason };
+  }
+
+  test("stream: the terminal refusal is sent once, or the streamed one if the terminal is cut short", async () => {
+    const delta = (output_index: number, text: string) =>
+      ({ ...at("response.refusal.delta", 0, { delta: text }), output_index, item_id: `msg_${output_index}` });
+    const reasoning = { type: "reasoning", summary: [] };
+    expect(await translate([
+      delta(1, "No."),
+      { ...at("response.refusal.done", 0, { refusal: "No." }), output_index: 1 },
+      delta(2, "No."),
+      completed(messageAs("msg_1", refusal("No.")), reasoning, messageAs("msg_2", refusal("No. More."))),
+    ])).toEqual({ blocks: ["text:No.No. More."], stopReason: "refusal" });
+    expect(await translate([delta(0, "I can"), completed(messageAs("msg_0", refusal("I can't "), refusal("help.")))]))
+      .toEqual({ blocks: ["text:I can't help."], stopReason: "refusal" });
+    expect(await translate([delta(0, "I cannot give details."), completed(messageAs("msg_0", refusal("No.")))]))
+      .toEqual({ blocks: ["text:No."], stopReason: "refusal" });
+    const cutShort = [delta(0, "I can't help."), completed(messageAs("msg_0", refusal("I can't")))];
+    expect(await translate(cutShort)).toEqual({ blocks: ["text:I can't help."], stopReason: "refusal" });
+    const translatorBudget = createTestTranslatorBudget();
+    const stream = responsesSseToAnthropicSse(upstream(cutShort), MODEL, { translatorBudget, pingIntervalMs: 0 });
+    expect(await collectAnthropicMessage(stream, MODEL, translatorBudget))
+      .toMatchObject({ content: [{ type: "text", text: "I can't help." }], stop_reason: "refusal" });
+    expect(await translate([{
+      type: "response.incomplete",
+      response: { output: [message(refusal("No"))], incomplete_details: { reason: "max_output_tokens" } },
+    }])).toEqual({ blocks: ["text:No"], stopReason: "max_tokens" });
+  });
+
+  test("stream: a turn without a refusal never asks for the mask", async () => {
+    const stream = responsesSseToAnthropicSse(upstream([at("response.output_text.delta", 0, { delta: "Hi." }), completed()]), MODEL, {
+      translatorBudget: createTestTranslatorBudget(), pingIntervalMs: 0, refusalMask: { apply: () => "[REDACTED]" },
+    });
+    const text = await new Response(stream).text();
+    expect(text).toContain('"stop_reason":"end_turn"');
+    expect(text).not.toContain("[REDACTED]");
+  });
+
+  test("stream: streamed refusal text is used when the terminal response has none", async () => {
+    expect(await translate([
+      at("response.output_text.delta", 0, { delta: "Hi. " }),
+      at("response.refusal.delta", 1, { delta: "I can't " }),
+      at("response.refusal.delta", 1, { delta: "help." }),
+      completed(),
+    ])).toEqual({ blocks: ["text:Hi. I can't help."], stopReason: "refusal" });
+  });
+
+  test("stream: a refusal during a tool call leaves the arguments whole and tool_use wins", async () => {
+    const tool = { ...call, arguments: '{"q":1}' };
+    const { arguments: _, ...added } = tool;
+    const args = { output_index: 0, item_id: "fc_1" };
+    expect(await translate([
+      { type: "response.output_item.added", output_index: 0, item: added },
+      { type: "response.function_call_arguments.delta", ...args, delta: '{"q":' },
+      { ...at("response.refusal.delta", 0, { delta: "No." }), output_index: 1 },
+      { type: "response.function_call_arguments.delta", ...args, delta: "1}" },
+      { type: "response.function_call_arguments.done", ...args, arguments: tool.arguments },
+      { type: "response.output_item.done", output_index: 0, item: tool },
+      completed(tool, message(refusal("No."))),
+    ])).toEqual({ blocks: ['tool_use:{"q":1}', "text:No."], stopReason: "tool_use" });
+  });
+
+  test("stream: a failed or cancelled turn releases the waiting refusal without sending it", async () => {
+    const delta = at("response.refusal.delta", 0, { delta: "x".repeat(3000) });
+    for (const ending of [{ type: "response.failed", response: { error: { code: "server_error", message: "failed" } } }, undefined]) {
+      const translatorBudget = createTestTranslatorBudget();
+      let source!: ReadableStreamDefaultController<Uint8Array>;
+      const open = new ReadableStream<Uint8Array>({ start(controller) { source = controller; } });
+      const reader = responsesSseToAnthropicSse(open, MODEL, { translatorBudget, pingIntervalMs: 0 }).getReader();
+      const send = (event: Rec) => source.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`));
+      send(at("response.output_text.delta", 0, { delta: "Hi. " }));
+      send(delta);
+      await reader.read();
+      await Bun.sleep(0);
+      expect(translatorBudget.snapshot().currentBytes).toBeGreaterThanOrEqual(3000);
+      if (ending) send(ending);
+      else await reader.cancel();
+      await Bun.sleep(0);
+      // The upstream is still open after a failed terminal, so this is not the end-of-stream cleanup.
+      expect(translatorBudget.snapshot().currentBytes).toBeLessThan(3000);
+      if (!ending) continue;
+      source.close();
+      let rest = "";
+      for (let next = await reader.read(); !next.done; next = await reader.read()) rest += new TextDecoder().decode(next.value);
+      expect(rest).toContain("event: error");
+      expect(rest).not.toContain("xxx");
+    }
+
+    const translatorBudget = createTestTranslatorBudget({ maxTurnBytes: 20_000 });
+    let pending = 10;
+    const chunked = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        if (pending-- === 0) return controller.close();
+        for await (const chunk of upstream([delta])) controller.enqueue(chunk);
+      },
+    });
+    const output = await new Response(responsesSseToAnthropicSse(chunked, MODEL, { translatorBudget, pingIntervalMs: 0 })).text();
+    expect(output.match(/^event: .*$/gm)).toEqual(["event: error"]);
+    expect(output).toContain("translation_buffer_limit");
+    expect(translatorBudget.snapshot().currentBytes).toBeLessThan(3000);
+  });
+
+  test("buffered: adjacent refusal parts are one block in their place and set the stop reason", () => {
+    const item = message({ type: "output_text", text: "Hi. " }, refusal("I can't "), refusal("help."));
+    const content = ["Hi. ", "I can't help."].map(text => ({ type: "text", text }));
+    expect(responsesJsonToAnthropicMessage({ status: "completed", output: [item] }, MODEL))
+      .toMatchObject({ content, stop_reason: "refusal" });
+    expect(responsesJsonToAnthropicMessage({ status: "completed", output: [item, call] }, MODEL))
+      .toMatchObject({ content: [...content, { type: "tool_use", id: "call_1" }], stop_reason: "tool_use" });
+    const apart = [message(refusal("A"), { type: "output_text", text: "B" }, refusal("C")), message(refusal("D"))];
+    expect(responsesJsonToAnthropicMessage({ status: "completed", output: apart }, MODEL))
+      .toMatchObject({ content: ["A", "B", "CD"].map(text => ({ type: "text", text })), stop_reason: "refusal" });
+  });
+
+  describe("route", () => {
+    const key = "demo-mask-80452719";
+    const visible = { type: "output_text", text: `Hi ${key}. ` };
+    const incomplete = { status: "incomplete", incomplete_details: { reason: "max_output_tokens" } };
+    const json = (fields: Rec) => JSON.stringify({ id: "resp_1", object: "response", output: [message(visible, refusal(`No access for ${key}.`))], ...fields });
+    const splitJson = { output: [message(visible, ...["No access for demo-m", "ask-80", "452719."].map(refusal))], status: "completed" };
+    const pieces = ["No access for demo-m", "ask-804", "52719."].map(delta => at("response.refusal.delta", 0, { delta }));
+    const cutShort = (end: string) => completed(message(refusal(`No access for ${end}`)));
+    const sse = (terminal: Rec) => [...pieces, terminal].map(event => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join("");
+
+    test.each([
+      ["a JSON reply", "application/json", json({ status: "completed" }), "refusal"],
+      ["a JSON reply with the key split across parts", "application/json", json(splitJson), "refusal"],
+      ["an incomplete JSON reply", "application/json", json(incomplete), "max_tokens"],
+      ["JSON with another content type", "text/plain", json({ status: "completed" }), "refusal"],
+      ["a key split across deltas", "text/event-stream", sse(completed()), "refusal"],
+      ["a split key and a terminal cut after it", "text/event-stream", sse(cutShort(key)), "refusal"],
+      ["a split key and a terminal cut inside it", "text/event-stream", sse(cutShort("demo-m")), "refusal"],
+      ["SSE with an unusual content type", "text/event-stream-extra", sse(completed()), "refusal"],
+    ])("masks the provider key in the refusal of %s", async (_, contentType, body, stopReason) => {
+      const config = { defaultProvider: "a", providers: { a: {
+        adapter: "openai-responses", authMode: "key", proxy: "direct", baseUrl: "https://responses.example/v1", apiKey: key, models: ["m"],
+      } } } as unknown as OcxConfig;
+      const releaseSpend = acquireOwnedSpendHome();
+      const originalFetch = globalThis.fetch;
+      globalThis.fetch = (async () => new Response(body, { headers: { "content-type": contentType } })) as unknown as typeof fetch;
+      try {
+        for (const stream of [false, true]) {
+          const response = await handleClaudeMessages(new Request("http://localhost/v1/messages", {
+            method: "POST", headers: { "content-type": "application/json" },
+            body: JSON.stringify({ model: "m", max_tokens: 32, stream, messages: [{ role: "user", content: "fixture" }] }),
+          }), config, { model: "", provider: "" });
+          const text = await response.text();
+          expect(response.status, text).toBe(200);
+          expect(text).toContain("No access for [REDACTED].");
+          expect(text).toContain(`"stop_reason":"${stopReason}"`);
+          // The key stays in ordinary text, so only the refusal was masked.
+          expect(text.split(key)).toHaveLength(body.startsWith("{") ? 2 : 1);
+        }
+      } finally { globalThis.fetch = originalFetch; releaseSpend(); }
+    });
   });
 });

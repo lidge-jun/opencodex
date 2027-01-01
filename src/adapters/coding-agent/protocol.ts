@@ -1,5 +1,6 @@
-import { namespacedToolName, type AdapterEvent, type OcxMessage, type OcxParsedRequest, type OcxUsage } from "../../types";
+import { namespacedToolName, type AdapterEvent, type OcxContentPart, type OcxMessage, type OcxParsedRequest, type OcxUsage } from "../../types";
 import type { TranslatorBudget } from "../../lib/translator-budget";
+import { omittedHistoryCount } from "./history-compaction";
 import { isValidCodingAgentToolNamePart } from "./tool-catalog";
 import { anthropicCacheWrite1hTokens } from "../anthropic/cache-retention";
 
@@ -17,6 +18,8 @@ export const MAX_PROJECTED_HISTORY_CHARS = 200_000;
 const PROJECTED_HISTORY_CHARS_PER_TOKEN = 3;
 /** Absolute ceiling on a window-derived history cap, so runaway metadata cannot unbound stdin. */
 const MAX_PROJECTED_HISTORY_DERIVED_CHARS = 4_000_000;
+/** Shortest gap between heartbeats while tool arguments are buffered and nothing else is emitted. */
+const TOOL_ARGUMENT_HEARTBEAT_MS = 1_000;
 
 /**
  * Projected-history character ceiling for a turn, derived from the declared model context window. A
@@ -545,6 +548,8 @@ interface OpenToolBlock {
   indexed: boolean;
   /** Unique budget identity even when upstream reuses a public tool-call ID. */
   budgetCallId?: string;
+  /** When the client last saw activity from this block. */
+  lastActivityAt: number;
 }
 
 let nextBudgetCallOrdinal = 0;
@@ -640,6 +645,15 @@ export function releaseOpenToolBlocks(state: StreamParseState): void {
   state.emittedToolCalls?.clear();
 }
 
+function bufferToolArguments(state: StreamParseState, block: OpenToolBlock, partial: string, events: AdapterEvent[]): void {
+  state.translatorBudget?.chargeRetained(Buffer.byteLength(partial), { kind: "tool_args", callId: block.budgetCallId });
+  block.argParts.push(partial);
+  const now = performance.now();
+  if (now - block.lastActivityAt < TOOL_ARGUMENT_HEARTBEAT_MS) return;
+  block.lastActivityAt = now;
+  events.push({ type: "heartbeat" });
+}
+
 /** Map a raw Anthropic SSE event (carried inside a `stream_event` frame) to AdapterEvents. */
 function mapRawStreamEvent(event: StreamMessage, state: StreamParseState): AdapterEvent[] {
   const events: AdapterEvent[] = [];
@@ -680,10 +694,7 @@ function mapRawStreamEvent(event: StreamMessage, state: StreamParseState): Adapt
           );
         }
         if (block) {
-          state.translatorBudget?.chargeRetained(Buffer.byteLength(partial), {
-            kind: "tool_args", callId: block.budgetCallId,
-          });
-          block.argParts.push(partial);
+          bufferToolArguments(state, block, partial, events);
         }
       }
     }
@@ -745,6 +756,7 @@ function mapRawStreamEvent(event: StreamMessage, state: StreamParseState): Adapt
           argParts: [],
           indexed: typeof event.index === "number" && Number.isInteger(event.index),
           budgetCallId,
+          lastActivityAt: performance.now(),
         });
         state.toolBlockStarts = (state.toolBlockStarts ?? 0) + 1;
         if (state.partialToolCallIds && !state.partialToolCallIds.has(id)) {
@@ -837,15 +849,19 @@ export function imagePart(imageUrl: string): WireContentPart | undefined {
   return undefined;
 }
 
+/** Text that stands in for a part the CLI input cannot carry natively. */
+export function contentPartText(part: OcxContentPart): string {
+  return "text" in part ? part.text : `[${part.type}]`;
+}
+
 /** Render replay prose; only Qoder opts into unsupported-reference history markers. */
 export function formatMessageForHistory(message: OcxMessage, vendorNameByWire?: ReadonlyMap<string, string>, markUnsupportedImages = false): string {
   if (message.role === "user") {
     const text = typeof message.content === "string"
       ? message.content
       : message.content.map(p => {
-        if (p.type === "text" || p.type === "document") return p.text;
         if (markUnsupportedImages && p.type === "image" && !imagePart(p.imageUrl)) return "[image omitted: unsupported reference]";
-        return `[${p.type}]`;
+        return contentPartText(p);
       }).join("\n");
     return `USER:\n${text}`;
   }
@@ -870,9 +886,8 @@ export function formatMessageForHistory(message: OcxMessage, vendorNameByWire?: 
     const text = typeof message.content === "string"
       ? message.content
       : message.content.map(p => {
-        if (p.type === "text" || p.type === "document") return p.text;
         if (markUnsupportedImages && p.type === "image" && !imagePart(p.imageUrl)) return "[image omitted: unsupported reference]";
-        return "[image]";
+        return contentPartText(p);
       }).join("");
     const status = message.isError ? " (error)" : "";
     return `TOOL RESULT (call_id: ${message.toolCallId})${status}:\n${text}`;
@@ -893,15 +908,12 @@ function buildInputLines(
       content.push(textPart(message.content));
     } else {
       for (const part of message.content) {
-        if (part.type === "text") content.push(textPart(part.text));
-        else if (part.type === "image") {
+        if (part.type === "image") {
           const image = imagePart(part.imageUrl);
           if (image) content.push(image);
           else if (options.markUnsupportedImages) content.push(textPart("[image omitted: unsupported reference]"));
-        } else if (part.type === "document") {
-          content.push(textPart(part.text));
         } else {
-          content.push(textPart("[video]"));
+          content.push(textPart(contentPartText(part)));
         }
       }
     }
@@ -913,6 +925,12 @@ function buildInputLines(
   return content.length > 0 ? [JSON.stringify({ type: "user", message: { role: "user", content } })] : [];
 }
 
+export function developerMessageText(message: Extract<OcxMessage, { role: "user" | "developer" }>): string {
+  return typeof message.content === "string"
+    ? message.content
+    : message.content.map(part => (part.type === "text" || part.type === "document" ? part.text : "")).join("");
+}
+
 /** Fold the request's system + developer prompts into one system-prompt string. */
 export function buildSystemPrompt(parsed: OcxParsedRequest): string | undefined {
   const parts: string[] = [];
@@ -921,9 +939,7 @@ export function buildSystemPrompt(parsed: OcxParsedRequest): string | undefined 
   }
   for (const message of parsed.context.messages) {
     if (message.role !== "developer") continue;
-    const text = typeof message.content === "string"
-      ? message.content
-      : message.content.map(part => (part.type === "text" || part.type === "document" ? part.text : "")).join("");
+    const text = developerMessageText(message);
     if (text.trim()) parts.push(text);
   }
   return parts.length > 0 ? parts.join("\n\n") : undefined;
@@ -947,10 +963,13 @@ export function buildConversationInput(
   const historyMessages = nonDev.slice(0, -1);
   const currentMessage = nonDev[nonDev.length - 1]!;
 
+  const historyTexts = historyMessages.map(msg => formatMessageForHistory(msg, options.vendorNameByWire, options.markUnsupportedImages));
+  const omitted = omittedHistoryCount(nonDev, historyTexts.map(text => text.length + 2), options.maxHistoryChars ?? MAX_PROJECTED_HISTORY_CHARS);
+
   // History images are collected BEFORE the current message's so the attached blocks follow conversation
   // order.
   const historyImageBlocks: WireContentPart[] = [];
-  for (const msg of historyMessages) {
+  for (const msg of historyMessages.slice(omitted)) {
     if (!Array.isArray(msg.content)) continue;
     // Tool results carry images too — a screenshot returned by a tool was previously
     // flattened to the literal text "[image]" and the carrier discarded.
@@ -971,15 +990,12 @@ export function buildConversationInput(
     } else {
       const textParts: string[] = [];
       for (const part of currentMessage.content) {
-        if (part.type === "text") textParts.push(part.text);
-        else if (part.type === "image") {
+        if (part.type === "image") {
           const image = imagePart(part.imageUrl);
           if (image) currentImageBlocks.push(image);
           else textParts.push("[image omitted: unsupported reference]");
-        } else if (part.type === "document") {
-          textParts.push(part.text);
         } else {
-          textParts.push("[video]");
+          textParts.push(contentPartText(part));
         }
       }
       currentRequestText = textParts.join("\n");
@@ -989,22 +1005,16 @@ export function buildConversationInput(
     if (typeof currentMessage.content === "string") {
       text = currentMessage.content;
     } else {
-      const segments: string[] = [];
-      for (const part of currentMessage.content) {
-        if (part.type === "text") { segments.push(part.text); continue; }
-        if (part.type === "image") {
-          // Carry the real image instead of flattening it to a marker. The provenance
-          // note stays so the prose still reads coherently and the model can tell which
-          // attachment the tool produced; the bytes travel as an image block, never as text.
-          const image = imagePart(part.imageUrl);
-          if (image) { currentImageBlocks.push(image); segments.push("[image attached below]"); }
-          else segments.push("[image omitted: unsupported reference]");
-          continue;
-        }
-        if (part.type === "document") { segments.push(part.text); continue; }
-        segments.push("[video]");
-      }
-      text = segments.join("");
+      text = currentMessage.content.map(part => {
+        if (part.type !== "image") return contentPartText(part);
+        // Carry the real image instead of flattening it to a marker. The provenance
+        // note stays so the prose still reads coherently and the model can tell which
+        // attachment the tool produced; the bytes travel as an image block, never as text.
+        const image = imagePart(part.imageUrl);
+        if (!image) return "[image omitted: unsupported reference]";
+        currentImageBlocks.push(image);
+        return "[image attached below]";
+      }).join("");
     }
     const status = currentMessage.isError ? " (error)" : "";
     currentRequestText = `TOOL RESULT (call_id: ${currentMessage.toolCallId})${status}:\n${text}\n\nPlease proceed based on the above tool result.`;
@@ -1014,15 +1024,10 @@ export function buildConversationInput(
 
   const imageBlocks: WireContentPart[] = [...historyImageBlocks, ...currentImageBlocks];
 
-  const maxHistoryChars = options.maxHistoryChars ?? MAX_PROJECTED_HISTORY_CHARS;
-  let historyText = historyMessages
-    .map(msg => formatMessageForHistory(msg, options.vendorNameByWire, options.markUnsupportedImages))
-    .filter(Boolean)
-    .join("\n\n");
-  if (historyText.length > maxHistoryChars) {
-    historyText = `[Earlier conversation history truncated for length...]\n\n` +
-      historyText.slice(historyText.length - maxHistoryChars);
-  }
+  const historyText = [
+    ...(omitted ? ["[Earlier conversation history truncated for length...]"] : []),
+    ...historyTexts.slice(omitted).filter(Boolean),
+  ].join("\n\n");
 
   const combinedText = `Prior conversation context:\n\n${historyText}\n\nCurrent user request:\n\n${currentRequestText}`;
 

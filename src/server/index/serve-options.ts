@@ -1189,9 +1189,10 @@ export function createServeOptions(ctx: ServeOptionsContext) {
             );
             throw error;
           }
-          const loggedResponse = responseWithDeferredRequestLog(response, requestId, start, logCtx, label.record);
           return withRequestLogId(
-            withCors(label.decorate(loggedResponse), req, policy),
+            // Buffered native SSE can finalize the request before returning JSON.
+            withCors(label.decorate(logged ? response
+              : responseWithDeferredRequestLog(response, requestId, start, logCtx, label.record)), req, policy),
             requestId, true,
           );
         }, { requestId, start, logCtx });

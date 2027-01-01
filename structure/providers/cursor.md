@@ -248,7 +248,13 @@ only when a remembered Cursor conversation or stable client thread owns the reso
 The stable owner may be the Codex parent-thread header or the existing bounded process-local HMAC of
 the complete Desktop session-id/thread-id pair. The request must also have a covered message prefix
 and system/developer digest that match exactly one snapshot for that same
-conversation. Headerless requests without a stable owner full-replay. Isolated helper/shadow turns
+conversation. Without a thread owner, `src/adapters/cursor/principal-checkpoint.ts` keys the
+checkpoint by the verified caller principal (or an admitted keyless-loopback session), the session
+when one is known, every prior message, and the reply that turn emitted. Each new conversation still
+gets its own random wire id; a later turn adopts the saved id only when exactly one checkpoint has
+the same key, so sessions sharing an opening message cannot read each other's state. A failed turn
+drops the checkpoint it adopted. Requests with no principal, session or stable owner full-replay.
+tests/providers/cursor/cursor-checkpoint-affinity.test.ts covers reuse and isolation. Isolated helper/shadow turns
 never join the parent or sibling conversation. An explicit missing checkpointRef full-replays. Compaction, account or model mismatch, missing refs, decode failures, and
 invalid_argument recovery keep the existing full-replay path. previous_response_id may select a
 branch's opaque checkpointRef; it is never a Cursor conversation ownership key. When newer
@@ -391,7 +397,7 @@ tests/providers/cursor/cursor-protobuf-events.test.ts.
 
 ## Overflow remint boundary
 
-`src/adapters/cursor.ts` surfaces the first bare context overflow before attempting conversation remint on later eligible requests. `cursorClientThreadOwner` recognizes both client thread aliases; `src/adapters/cursor/thread-continuity.ts` limits recovery to three remints per retained identity-scoped owner, with a one-hour idle TTL and 2,048-entry bound. Conversation-only requests have no stable owner and do not automatically remint. Quota/rate errors, tool-result resumes, partial output, local side effects, isolated helper/shadow requests and compaction remain fail-closed. Isolated requests neither consume the parent allowance nor invalidate its checkpoint. Eligible overflow checks refresh existing retention timestamps and LRU position even after the cap is exhausted, without allocating absent scopes. Retention expiry, eviction or process restart resets the in-memory allowance; this is not a persistent lifetime cap or semantic-progress policy.
+`src/adapters/cursor.ts` surfaces the first bare context overflow before attempting conversation remint on later eligible requests. `cursorClientThreadOwner` recognizes both client thread aliases; `src/adapters/cursor/thread-continuity.ts` limits recovery to three remints per retained identity-scoped owner, with a one-hour idle TTL and 2,048-entry bound. Conversation-only and principal-owned requests have no stable thread owner and do not automatically remint. Quota/rate errors, tool-result resumes, partial output, local side effects, isolated helper/shadow requests and compaction remain fail-closed. Isolated requests neither consume the parent allowance nor invalidate its checkpoint. Eligible overflow checks refresh existing retention timestamps and LRU position even after the cap is exhausted, without allocating absent scopes. Retention expiry, eviction or process restart resets the in-memory allowance; this is not a persistent lifetime cap or semantic-progress policy.
 
 An incomplete client-tool stream is fail-closed for the current turn: `finalizeTurnEvents` emits the prefix owned by `CURSOR_INCOMPLETE_TOOL_CALL_MESSAGE_PREFIX` and does not retry that send. After the error is streamed, eligible non-isolated turns remint the Cursor conversation id, persist the thread override, and invalidate the inherited checkpoint so the next turn does not resume a conversation left waiting for `mcpResult`. `src/adapters/cursor/thread-continuity.ts` permits three such rotations per retained identity-scoped thread owner in a separate bounded counter; exhaustion keeps reusing the conversation and records an `incomplete-tool-remint-exhausted` diagnostic, while a clean completed turn clears that scope's counter. This allowance never consumes or replenishes the overflow resend budget. Isolated helper and compaction turns neither remint nor change the parent's allowance or checkpoint. Native Composer replay synthesizes `[missing tool_result for this tool_use in history]` for unpaired `toolCallStep` history; external wire models skip native `mcpToolCall` replay, so conversation remint is their recovery path.
 
@@ -526,6 +532,11 @@ bounded error body (16 KiB) on non-200 `RunSSE` and `BidiAppend` responses to pr
 JSON errors and `ErrorDetails`, and `src/adapters/cursor/stream-pipeline.ts` decodes numeric gRPC trailer statuses
 plus percent-encoded `grpc-message` values. Coverage lives in
 tests/providers/cursor/cursor-error-details.test.ts.
+
+`emitCursorTurnError` in `src/adapters/cursor/turn-recovery.ts` puts status, type, code and retryability
+on the terminal error event, using the same inference the bridge applies to the message. A
+`permission_denied` without an unauthenticated detail is 403, so it does not trigger a 401 credential
+replay. Coverage lives in tests/providers/cursor/cursor-errors.test.ts.
 
 `src/adapters/cursor/connect-decompress.ts` handles `CONNECT_FLAG_COMPRESSED` (`0x01`) frames with
 asynchronous zlib callbacks. Each decode is bounded by `CURSOR_MAX_EFFECTIVE_CONNECT_PAYLOAD_BYTES`,

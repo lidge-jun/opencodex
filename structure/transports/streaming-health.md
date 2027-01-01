@@ -49,13 +49,10 @@ stall budget of one second. The cooldown-ready marker opens SSE before the wait 
 pre-output 429 still reaches the OAuth rotation check before any model output is committed.
 The Anthropic adapter maps both SSE comments and `ping` events to that heartbeat (#5707), so an
 upstream that only pings while a long thinking block is silent still counts as live.
-When the Responses-to-Chat converter receives that typed heartbeat, it emits the same bounded SSE
-comment after ensuring the initial assistant-role chunk. Chat clients therefore keep receiving
-transport bytes during long reasoning without a fabricated content/tool/usage event. The comment
-does not reset a semantic-progress watchdog, and it does not alter the bridge's upstream stall or
-cancellation decisions. Translated streaming Chat Completions add client-facing SSE comments after 15 seconds without output via `src/lib/sse-idle-keepalive.ts`. The pull-driven wrapper emits only between complete events, stops comments after `[DONE]`, preserves one pending source read, and cancels its timer on termination. It sits after translation and request accounting; buffered Chat responses are unaffected. HTTP Responses SSE delivery also applies the wrapper after request logging and CORS, including passthrough and combo routes. WebSocket delivery and buffered JSON are unaffected; partial SSE frames cannot safely receive a comment.
+When the Responses-to-Chat converter receives that typed heartbeat, it emits the same bounded SSE comment. `response.created`, not a heartbeat, opens the assistant-role chunk. Chat clients therefore keep receiving transport bytes during long reasoning without a fabricated content/tool/usage event. After 20 s without a chunk on an opened message, `src/chat/idle-keepalive.ts` adds one chunk with an empty `delta` and a null `finish_reason`, because SDK parsers hide comments from a consumer that times chunks; buffered tool-argument deltas trigger it as well. Neither frame resets a semantic-progress watchdog or counts as output, and neither alters the bridge's upstream stall or cancellation decisions. The direct Chat encoder writes the same frames. Translated streaming Chat Completions add client-facing SSE comments after 15 seconds without output via `src/lib/sse-idle-keepalive.ts`. The pull-driven wrapper emits only between complete events, stops comments after `[DONE]`, preserves one pending source read, and cancels its timer on termination. It sits after translation and request accounting; buffered Chat responses are unaffected. HTTP Responses SSE delivery also applies the wrapper after request logging and CORS, including passthrough and combo routes. WebSocket delivery and buffered JSON are unaffected; partial SSE frames cannot safely receive a comment.
 
 > Decision record: [ADR-5805](../decisions/ADR-5805-chat-completions-heartbeat-relay.md)
+> Decision record: [ADR-9978](../decisions/ADR-9978-chat-idle-chunk.md)
 
 Top-level `emptyCompletionRetry: true` opts translated Responses turns into one identical replay when an
 upstream turn produces neither output text nor a tool call, including a stream that ends before a

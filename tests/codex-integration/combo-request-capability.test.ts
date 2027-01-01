@@ -107,6 +107,22 @@ describe("combo capabilityPolicy: request filtering", () => {
     expect(direct.unservable).toBe("audio");
   });
 
+  test("a Google member takes declared user audio, but not tool-output audio or a Claude model", async () => {
+    const eligible = async (body: unknown, model = "gemini", extra: Partial<OcxProviderConfig> = {}) => {
+      const google: OcxProviderConfig = { adapter: "google", baseUrl: "http://127.0.0.1:9", modelInputModalities: { [model]: ["text", "audio"] }, ...extra };
+      const cfg = config({ providers: { sub: google, key: textOnly } });
+      const combo = { ...union, targets: [{ ...first, model }, { ...second, model: "text-model" }] };
+      return (await comboCapabilityGate(cfg, combo, body, router(cfg))).eligible(combo.targets[0]!);
+    };
+    const antigravity = { googleMode: "cloud-code-assist" } as const;
+    expect(await eligible(audioBody)).toBe(true);
+    expect(await eligible(audioBody, "gemini", { modelInputModalities: {} })).toBe(false);
+    expect(await eligible(toolAudioBody(4))).toBe(false);
+    expect(await eligible({ ...audioBody, input: [...audioBody.input, ...toolAudioBody(4).input] })).toBe(false);
+    expect(await eligible(audioBody, "gemini-3-flash", antigravity)).toBe(true);
+    expect(await eligible(audioBody, "claude-opus-4-6-thinking", antigravity)).toBe(false);
+  });
+
   test("a Messages member's context fit is judged on the audio marker, not the bytes", async () => {
     const messages: OcxProviderConfig = { adapter: "anthropic", baseUrl: "http://127.0.0.1:9", contextWindow: 3_000 };
     const cfg = config({ providers: { sub: messages, key: vision } });

@@ -1,3 +1,4 @@
+import { MAX_ACP_IMAGE_ENCODED_BYTES, MAX_ACP_TOTAL_IMAGE_ENCODED_BYTES } from "../../src/adapters/acp-core/prompt";
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdtempSync, readdirSync, writeFileSync, realpathSync, renameSync, statSync, symlinkSync, utimesSync } from "node:fs";
 import * as fsPromises from "node:fs/promises";
@@ -13,10 +14,8 @@ import { stageClientTools } from "../../src/adapters/agy-acp/client-tools";
 import { CODEBUDDY_TOOL_LIMITS } from "../../src/adapters/codebuddy/tool-bridge";
 import { clearAgyVersionCacheForTests } from "../../src/adapters/agy-acp/binary";
 import {
-  MAX_ACP_IMAGE_ENCODED_BYTES,
   MAX_ACP_LINE_BYTES,
   MAX_ACP_PROMPT_CHARS,
-  MAX_ACP_TOTAL_IMAGE_ENCODED_BYTES,
 } from "../../src/adapters/agy-acp/acp";
 import { AgyAcpTreeCleanupError, createTurnWorkspace, reapProcessTree, type AgyAcpChild } from "../../src/adapters/agy-acp/process";
 import { clientTranscriptTokens, floorTranscriptUsage, withClientTranscriptFloor } from "../../src/adapters/agy-acp/transcript-usage";

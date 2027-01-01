@@ -3,6 +3,8 @@ import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
+import { configureApiTargets, installApiAuthFetch, resetApiAuthFetchForTests } from "../src/api";
+import { standaloneApiTargets } from "../src/api-targets";
 import CodexCliUpdate from "../src/pages/codex-cli-update";
 
 let dom: DomHarness;
@@ -105,15 +107,108 @@ test("a new Check withdraws the confirmation and the old plan", async () => {
 });
 
 test("a dashboard without a paired local session is told how to pair or use the CLI", async () => {
-  serve((url) => url.endsWith("/plan") ? Response.json(plan())
+  document.head.insertAdjacentHTML("beforeend", '<meta name="opencodex-runtime-role" content="standalone">');
+  serve((url) => url.endsWith("/plan") ? Response.json(plan({ terminalApply: true }))
     : Response.json({ error: "local_dashboard_confirmation_required" }, { status: 403 }));
   const host = await mount();
   await click(button(host, "Check for update"));
   await click(checkbox(host));
   await click(button(host, "Update Codex CLI"));
   expect(host.textContent).toContain("Applying needs a paired browser on this computer");
-  expect(host.textContent).toContain(`ocx system codex-cli-update apply --plan-id ${PLAN_ID} --yes`);
+  expect(host.textContent).toContain("enter the one-time code here");
+  expect(host.querySelector("#connect-pairing-code")).not.toBeNull();
+  expect(host.textContent).toContain(`Install command: ocx system codex-cli-update apply --plan-id ${PLAN_ID} --yes`);
+  expect(host.textContent).not.toContain("--yeslocal_dashboard_confirmation_required");
   expect(requests.filter(r => r.method === "POST")).toHaveLength(1);
+});
+
+test("the next confirmed CLI update uses the paired session and leaves the machine session alone", async () => {
+  const origin = window.location.origin;
+  const session = (name: string) => [
+    ["token", "ocx_session_" + name], ["csrf", name + "-csrf"], ["origin", origin], ["server-origin", origin],
+  ].map(([key, value]) => `<meta name="opencodex-session-${key}" content="${value}">`).join("");
+  document.head.insertAdjacentHTML("beforeend", session("local") + '<meta name="opencodex-runtime-role" content="standalone">');
+  const applied: string[] = [];
+  const requestIds: string[] = [];
+  const target = standaloneApiTargets(origin);
+  resetApiAuthFetchForTests();
+  configureApiTargets(target);
+  const server = async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = new URL(String(input), origin).pathname;
+    const headers = new Headers(init?.headers);
+    const token = headers.get("X-OpenCodex-API-Key") ?? "";
+    if (path.endsWith("/plan")) return Response.json(plan());
+    if (path.endsWith("/opencodex-session") && init?.method === "POST") {
+      expect(token).toBe("");
+      return new Response(session("paired"), { headers: { "Content-Type": "text/html" } });
+    }
+    if (path === "/api/machine/status") return new Response(token);
+    if (path.endsWith("/apply")) {
+      applied.push(token);
+      requestIds.push(JSON.parse(String(init?.body)).requestId);
+      if (token !== "ocx_session_paired") return Response.json({ error: "local_dashboard_confirmation_required" }, { status: 403 });
+      expect(headers.get("X-OpenCodex-CSRF-Token")).toBe("paired-csrf");
+      return Response.json({ job: job({ status: "applied", ownerState: "finished" }) }, { status: 202 });
+    }
+    return new Response(null, { status: 404 });
+  };
+  Object.defineProperty(window, "fetch", { value: server, writable: true, configurable: true });
+  try {
+    installApiAuthFetch();
+    globalThis.fetch = window.fetch;
+    const host = await mount();
+    const pair = button(host, "One-time pairing code");
+    expect(pair).toBeDefined();
+    await click(pair);
+    expect(host.querySelector("#connect-pairing-code")).not.toBeNull();
+    expect(applied).toHaveLength(0);
+    await click(pair);
+    await click(button(host, "Check for update"));
+    await click(checkbox(host));
+    await click(button(host, "Update Codex CLI"));
+    const input = host.querySelector<HTMLInputElement>("#connect-pairing-code")!;
+    expect(document.activeElement).toBe(input);
+    expect(host.textContent).not.toContain("--plan-id");
+    const win = dom.window;
+    Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value")!.set!.call(input, "ocx_pair_" + "a".repeat(43));
+    await act(async () => { input.dispatchEvent(new win.Event("input", { bubbles: true })); });
+    await act(async () => { input.form!.dispatchEvent(new win.Event("submit", { bubbles: true, cancelable: true })); });
+    await settle();
+    expect(host.querySelector("#connect-pairing-code")).toBeNull();
+    expect(host.textContent).toContain("Browser paired. No update has started.");
+    expect(button(host, "Update Codex CLI")!.disabled).toBe(true);
+    expect(applied).toEqual(["ocx_session_local"]);
+    expect(checkbox(host)!.checked).toBe(false);
+    await click(checkbox(host));
+    await click(button(host, "Update Codex CLI"));
+    expect(applied).toEqual(["ocx_session_local", "ocx_session_paired"]);
+    expect(requestIds[1]).toBe(requestIds[0]);
+    expect(await (await fetch(origin + "/api/machine/status")).text()).toBe("ocx_session_local");
+    expect(host.textContent).toContain("Updated. The installed version was read back and matches.");
+  } finally {
+    resetApiAuthFetchForTests();
+  }
+});
+
+test("a different browser origin cannot receive a local pairing code", async () => {
+  const role = document.createElement("meta");
+  role.name = "opencodex-runtime-role";
+  role.content = "standalone";
+  document.head.append(role);
+  dom.window.happyDOM.setURL("http://localhost:10100/");
+  const host = await mount();
+  expect(button(host, "One-time pairing code")).toBeUndefined();
+  for (const terminalApply of [false, true]) {
+    serve(url => url.endsWith("/plan") ? Response.json(plan({ terminalApply }))
+      : Response.json({ error: "local_dashboard_confirmation_required" }, { status: 403 }));
+    await click(button(host, "Check for update"));
+    await click(checkbox(host));
+    await click(button(host, "Update Codex CLI"));
+    expect(host.textContent).toContain("configured loopback IP");
+    expect(host.textContent).not.toContain("enter the one-time code here");
+    expect(host.querySelector("#connect-pairing-code")).toBeNull();
+    expect(host.textContent?.includes("--plan-id")).toBe(terminalApply);
+  }
 });
 
 test("a conflicting request is final: no resend, a new Check is needed", async () => {

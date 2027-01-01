@@ -18,6 +18,7 @@ pub const MAX_CATALOG_BYTES: usize = 2 * 1024 * 1024;
 const MAX_TOOLS: usize = 128;
 const MAX_NAME_CHARS: usize = 40;
 const MAX_DESCRIPTION_BYTES: usize = 64 * 1024;
+const MAX_PATTERN_BYTES: usize = 8 * 1024;
 const MAX_SCHEMA_BYTES: usize = 224 * 1024;
 const MAX_TOOL_BYTES: usize = 256 * 1024;
 const MAX_SCHEMA_DEPTH: usize = 32;
@@ -176,6 +177,7 @@ fn check_schema(tool: &CaptureTool) -> Result<(), CatalogError> {
         Err(Excess::Nodes) => return Err(CatalogError::SchemaTooManyNodes),
         Err(Excess::Depth) => return Err(CatalogError::SchemaTooDeep),
     }
+    check_patterns(&schema)?;
     // The limits count the definition without the layout of its text.
     let compact = json!({
         "name": tool.name, "description": tool.description, "inputSchema": schema,
@@ -209,6 +211,52 @@ pub(crate) fn measure(value: &Value, max_depth: usize, max_nodes: usize) -> Resu
             Value::Object(members) => {
                 pending.extend(members.values().map(|member| (depth + 1, member)));
             }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn check_patterns(value: &Value) -> Result<(), CatalogError> {
+    let Some(schema) = value.as_object() else {
+        return Ok(());
+    };
+    for (key, child) in schema {
+        match key.as_str() {
+            "pattern" if child.as_str().is_none_or(|s| s.len() > MAX_PATTERN_BYTES) => {
+                return Err(CatalogError::InvalidDefinition);
+            }
+            "properties" | "patternProperties" | "$defs" | "definitions" | "dependentSchemas"
+            | "dependencies" => {
+                if let Some(map) = child.as_object() {
+                    for (name, inner) in map {
+                        if key == "patternProperties" && name.len() > MAX_PATTERN_BYTES {
+                            return Err(CatalogError::InvalidDefinition);
+                        }
+                        check_patterns(inner)?;
+                    }
+                }
+            }
+            "items" | "prefixItems" | "oneOf" | "allOf" | "anyOf" => {
+                if let Some(items) = child.as_array() {
+                    for inner in items {
+                        check_patterns(inner)?;
+                    }
+                } else {
+                    check_patterns(child)?;
+                }
+            }
+            "if"
+            | "then"
+            | "else"
+            | "not"
+            | "additionalProperties"
+            | "additionalItems"
+            | "propertyNames"
+            | "contains"
+            | "unevaluatedProperties"
+            | "unevaluatedItems"
+            | "contentSchema" => check_patterns(child)?,
             _ => {}
         }
     }

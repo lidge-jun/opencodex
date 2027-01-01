@@ -1,3 +1,4 @@
+import { MAX_ACP_PROMPT_BYTES } from "../../src/adapters/acp-core/prompt";
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -6,7 +7,7 @@ import {
   createAgyAcpAdapter, clearKeptSessionsForTests, keepSessionForTests, takeKeptSession,
 } from "../../src/adapters/agy-acp/adapter";
 import * as agyProfiles from "../../src/adapters/agy-acp/profiles";
-import { ACP_TRUNCATION_NOTICE, MAX_ACP_PROMPT_BYTES } from "../../src/adapters/agy-acp/acp";
+import { ACP_TRUNCATION_NOTICE } from "../../src/adapters/agy-acp/acp";
 import { clearAgyVersionCacheForTests } from "../../src/adapters/agy-acp/binary";
 import { AgyAcpTreeCleanupError, createTurnWorkspace, type AgyAcpChild } from "../../src/adapters/agy-acp/process";
 import { runOptionalShutdownHooks, resetOptionalShutdownHooksForTests } from "../../src/lib/optional-shutdown-hooks";
@@ -20,7 +21,6 @@ import {
   FakeChild, OFFERED, fixtureResumeOwner, methods, modelOption, parsed, provider, run, script, terminal, thoughtOption, type Frame,
 } from "../fixtures/agy-acp/harness";
 import { useAgyDefaultHome } from "../helpers/agy-default-home";
-
 useAgyDefaultHome();
 
 afterEach(() => {
