@@ -11,5 +11,8 @@ export const spendFields = {
     provider: z.string().trim().min(1).max(256),
     period: z.enum(["day", "week", "month", "total"]),
     limitUsd: z.number().min(0.000001).max(1e9),
-  }).strict()).max(128).optional(),
+    reserveUsd: z.number().min(0.000001).max(1e9).optional(),
+  }).strict().refine(rule => (rule.reserveUsd ?? 0) <= rule.limitUsd, {
+    message: "reserveUsd cannot exceed limitUsd",
+  })).max(128).optional(),
 };

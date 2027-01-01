@@ -347,7 +347,7 @@ async function tryCcaImageGeneration(
   signal: AbortSignal,
   endpoint: ImagesEndpoint,
   admission: DataPlaneAdmission | undefined,
-  strictModel: boolean,
+  strictModel: boolean, turn?: AdmissionLease,
 ): Promise<Response | undefined> {
   if (endpoint !== "generations") return undefined;
   const provider = config.providers?.["google-antigravity"];
@@ -368,7 +368,7 @@ async function tryCcaImageGeneration(
   const denial = admissionScopeDenial(config, admission, requestedImageSelector(body), {
     providerName: "google-antigravity",
     modelId: CCA_IMAGE_MODEL,
-  });
+  }, { turn });
   if (denial) return denial;
 
   const prompt = (body as { prompt?: unknown })?.prompt;
@@ -609,7 +609,7 @@ async function handleXaiImageRelay(
   signal: AbortSignal | undefined,
   endpoint: ImagesEndpoint,
   admission: DataPlaneAdmission | undefined,
-  strictModel: boolean,
+  strictModel: boolean, turn?: AdmissionLease,
 ): Promise<Response> {
   const bridgeModel = config.images?.bridgeModel ?? XAI_DEFAULT_IMAGE_MODEL;
   if (strictModel) {
@@ -624,7 +624,7 @@ async function handleXaiImageRelay(
   const denial = admissionScopeDenial(config, admission, requestedImageSelector(body), {
     providerName: found.name,
     modelId: bridgeModel,
-  });
+  }, { turn });
   if (denial) return denial;
   const obj = body && typeof body === "object" && !Array.isArray(body)
     ? body as Record<string, unknown>
@@ -815,7 +815,7 @@ export async function handleImages(
     );
   }
 
-  if (xai) return handleXaiImageRelay(body, config, xai, logCtx, req.signal, endpoint, admission, strictModel);
+  if (xai) return handleXaiImageRelay(body, config, xai, logCtx, req.signal, endpoint, admission, strictModel, turnAdmissionLease);
   const candidates = selectImagesProvider(config);
   if (candidates.unsupported && !candidates.forwardCandidates.length) return providerCapabilityRefusal(candidates.unsupported);
   if (candidates.error && (config.images?.provider !== undefined || !candidates.paused)) {
@@ -855,7 +855,7 @@ export async function handleImages(
 
   if (!canUseOpenAiForward && !candidates.keyed) {
     if (candidates.unsupported) return providerCapabilityRefusal(candidates.unsupported);
-    const ccaResponse = await tryCcaImageGeneration(body, config, logCtx, req.signal, endpoint, admission, strictModel);
+    const ccaResponse = await tryCcaImageGeneration(body, config, logCtx, req.signal, endpoint, admission, strictModel, turnAdmissionLease);
     if (ccaResponse) return ccaResponse;
     if (forwardScopeDenial) return forwardScopeDenial;
     if (candidates.paused) {
@@ -919,7 +919,7 @@ export async function handleImages(
     const denial = admissionScopeDenial(config, admission, relaySelector, {
       providerName: forward.providerName,
       modelId: relaySelector,
-    });
+    }, { turn: turnAdmissionLease });
     if (denial) {
       releaseForwardProbe();
       return denial;
@@ -943,7 +943,7 @@ export async function handleImages(
     if (candidates.unsupported) return providerCapabilityRefusal(candidates.unsupported);
     // Before surfacing the OpenAI auth failure, try CCA — the user may have a
     // valid Google Antigravity login even though their OpenAI pool is broken.
-    const ccaResponse = await tryCcaImageGeneration(body, config, logCtx, req.signal, endpoint, admission, strictModel);
+    const ccaResponse = await tryCcaImageGeneration(body, config, logCtx, req.signal, endpoint, admission, strictModel, turnAdmissionLease);
     if (ccaResponse) return ccaResponse;
     // No CCA either: a configured OpenAI pool mode owns its authentication failure.
     // Do not hide a broken/expired pool behind separately billed API-key image generation.
@@ -953,7 +953,7 @@ export async function handleImages(
     const denial = admissionScopeDenial(config, admission, relaySelector, {
       providerName,
       modelId: relaySelector,
-    });
+    }, { turn: turnAdmissionLease });
     if (denial) return denial;
     // The keyed image path builds its own URL and Authorization header and never enters
     // handleResponses, so the pre-dispatch key pick happens here.
@@ -972,7 +972,7 @@ export async function handleImages(
     } catch (error) {
       if (error instanceof ProviderApiKeyPausedError) {
         if (config.images?.provider === undefined) {
-          const ccaResponse = await tryCcaImageGeneration(body, config, logCtx, req.signal, endpoint, admission, strictModel);
+          const ccaResponse = await tryCcaImageGeneration(body, config, logCtx, req.signal, endpoint, admission, strictModel, turnAdmissionLease);
           if (ccaResponse) return ccaResponse;
         }
         return formatErrorResponse(403, "permission_error", error.message);
@@ -1012,7 +1012,7 @@ export async function handleImages(
   } else {
     if (candidates.unsupported) return providerCapabilityRefusal(candidates.unsupported);
     // No usable OpenAI credential — try CCA before giving up.
-    const ccaResponse = await tryCcaImageGeneration(body, config, logCtx, req.signal, endpoint, admission, strictModel);
+    const ccaResponse = await tryCcaImageGeneration(body, config, logCtx, req.signal, endpoint, admission, strictModel, turnAdmissionLease);
     if (ccaResponse) return ccaResponse;
     if (candidates.paused) {
       return formatErrorResponse(403, "permission_error", candidates.error ?? new ProviderApiKeyPausedError().message);

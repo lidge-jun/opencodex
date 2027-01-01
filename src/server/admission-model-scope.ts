@@ -7,7 +7,8 @@ import type { OcxApiKeyEntry, OcxConfig } from "../types";
 import { markLocalRefusalNonReplayable } from "../lib/upstream-retry";
 import { budgetCoversDestination, type BudgetExclusion } from "./api-key-budgets/policy";
 import { apiKeyBudgetExclusions } from "./api-key-budgets/runtime";
-import { providerSpendExclusions } from "./provider-spend-limits";
+import { providerSpendExclusions, reserveProviderTurn } from "./provider-spend-limits";
+import type { AdmissionLease } from "../lib/admission";
 import { xaiOauthFastLogicalModel } from "../providers/xai-fast-model";
 
 /** Per-admission-key model and provider scope. */
@@ -89,6 +90,11 @@ export function resolveAdmissionModelScope(
   const caller = intersectAdmissionModelScopes(entry ? admissionModelScopeOf(entry, entryOptions) : undefined, admission?.callerPolicy?.modelScope);
   const excluded = options.budgets === false ? undefined : providerSpendExclusions(config.providerSpendLimits);
   return excluded?.length ? intersectAdmissionModelScopes(caller, { providers: [], models: [], excluded }) : caller;
+}
+
+export function providerReservationScope(config: Pick<OcxConfig, "providerSpendLimits">, provider: string, turn?: AdmissionLease): AdmissionModelScope | undefined {
+  const refusal = reserveProviderTurn(config.providerSpendLimits, provider, turn);
+  return refusal && { providers: [], models: [], excluded: [refusal] };
 }
 
 export function intersectAdmissionModelScopes(a: AdmissionModelScope | undefined, b: AdmissionModelScope | undefined): AdmissionModelScope | undefined {
@@ -290,13 +296,18 @@ export function assertRouteAllowedByScope(
 // The refusal a non-routed data-plane surface returns, or undefined when the destination is
 // permitted.
 export function admissionScopeDenial(
-  config: Pick<OcxConfig, "apiKeys">,
+  config: Pick<OcxConfig, "apiKeys" | "providerSpendLimits">,
   admission: DataPlaneAdmission | undefined,
   requestedModel: string | undefined,
   destination: { readonly providerName: string; readonly modelId: string | undefined },
+  reservation?: { turn?: AdmissionLease },
 ): Response | undefined {
-  const scope = resolveAdmissionModelScope(config, admission);
-  if (destinationAllowedByScope(scope, destination)) return undefined;
+  let scope = resolveAdmissionModelScope(config, admission);
+  if (destinationAllowedByScope(scope, destination)) {
+    if (!reservation) return undefined;
+    scope = providerReservationScope(config, destination.providerName, reservation.turn);
+    if (!scope) return undefined;
+  }
   return admissionModelDeniedResponse(new AdmissionModelDeniedError(
     clientFacingModelLabel(requestedModel, requestedModel === undefined ? "unnamed" : "requested"),
     {

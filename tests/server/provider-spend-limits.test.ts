@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { tryAdmitTurn } from "../../src/server/lifecycle";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { configSchema } from "../../src/config/schema/config-schema";
@@ -8,7 +9,7 @@ import { armClaudeCodeBaseline, deleteConfigTopLevelKey, getConfigPath, loadConf
 import { addFinalRequestLog, beginRequestAttempt, recordAttemptCredentialSource } from "../../src/server/request-log";
 import { startServer } from "../../src/server";
 import { destinationAllowedByScope, resolveAdmissionModelScope } from "../../src/server/admission-model-scope";
-import { closeProviderSpend, providerSpendExclusions, recordProviderSpend } from "../../src/server/provider-spend-limits";
+import { closeProviderSpend, providerSpendExclusions, recordProviderSpend, reserveProviderTurn } from "../../src/server/provider-spend-limits";
 import { persistUsageRow } from "../../src/server/request-log-usage-row";
 import type { PersistedUsageEntry } from "../../src/usage/log";
 import { computeEntryCost } from "../../src/usage/summary";
@@ -41,6 +42,92 @@ function row(requestId: string): PersistedUsageEntry {
 }
 const limits = [{ provider: "openai", period: "month" as const, limitUsd: 10 }];
 const db = () => join(home, "provider-spend.sqlite");
+
+function turn() {
+  const releases: Array<{ release(): void }> = [];
+  return {
+    attach(lease: { release(): void }) { releases.push(lease); },
+    release() { for (const lease of releases) lease.release(); },
+  };
+}
+
+test("holds share all windows, allow exact fits and release only once", () => {
+  const rules = [{ ...limits[0], reserveUsd: 1 }, { ...limits[0], period: "day" as const, limitUsd: 2 }];
+  const first = turn(), second = turn(), next = turn();
+  expect(reserveProviderTurn(rules, "openai", first)).toBeUndefined();
+  expect(reserveProviderTurn(rules, "OpenAI", first)).toBeUndefined();
+  expect(reserveProviderTurn(rules, "openai", second)).toBeUndefined();
+  expect(reserveProviderTurn(rules, "openai", next)?.budgetId).toBe("provider-day");
+  expect(reserveProviderTurn(rules, "anthropic", next)).toBeUndefined();
+  first.release();
+  first.release();
+  expect(reserveProviderTurn(rules, "openai", next)).toBeUndefined();
+  expect(reserveProviderTurn(rules, "openai", turn())).toBeDefined();
+  recordProviderSpend(row("billed"));
+  next.release();
+  expect(reserveProviderTurn(rules, "openai", turn())).toBeDefined();
+  second.release();
+  expect(reserveProviderTurn(rules, "openai", undefined)?.unavailable).toBeTrue();
+  expect(reserveProviderTurn(limits, "openai", undefined)).toBeUndefined();
+});
+
+test("a transferred stream holds its slot until cancellation and cannot reclaim it after abort", () => {
+  const rules = [{ ...limits[0], reserveUsd: 10 }];
+  const stream = new AbortController();
+  const lease = tryAdmitTurn()!;
+  const other = turn();
+  try {
+    expect(reserveProviderTurn(rules, "openai", lease)).toBeUndefined();
+    lease.bindAbortController(stream);
+    expect(lease.isTransferred()).toBeTrue();
+    expect(reserveProviderTurn(rules, "openai", other)).toBeDefined();
+    stream.abort();
+    expect(reserveProviderTurn(rules, "openai", lease)?.unavailable).toBeTrue();
+    expect(reserveProviderTurn(rules, "openai", other)).toBeUndefined();
+  } finally {
+    lease.release();
+    other.release();
+  }
+});
+
+test("a pending Chat request blocks concurrent Chat and Responses before dispatch", async () => {
+  const started = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  let sends = 0;
+  const upstream = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch() {
+    sends++;
+    started.resolve();
+    if (sends === 1) await finish.promise;
+    return Response.json({ id: "chatcmpl-test", object: "chat.completion", created: 1, model: "gpt-5.5",
+      choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }],
+      usage: { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 } });
+  } });
+  saveConfig({ port: 0, hostname: "127.0.0.1", defaultProvider: "test", providers: {
+    test: { adapter: "openai-chat", authMode: "key", apiKey: "synthetic", baseUrl: upstream.url + "v1",
+      allowPrivateNetwork: true, models: ["gpt-5.5"] },
+  }, providerSpendLimits: [{ provider: "test", period: "day", limitUsd: 1, reserveUsd: 0.6 }] });
+  const server = startServer(0);
+  const send = (chat: boolean) => fetch(new URL(chat ? "/v1/chat/completions" : "/v1/responses", server.url), {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ model: "test/gpt-5.5", ...(chat ? { messages: [{ role: "user", content: "hi" }] } : { input: "hi" }) }),
+  });
+  try {
+    const first = send(true);
+    await Promise.race([started.promise, first.then(async res => { throw new Error(await res.text()); })]);
+    for (const chat of [true, false]) {
+      const blocked = await send(chat);
+      expect(await blocked.json()).toMatchObject({ error: { code: "key_budget_exceeded" } });
+      expect(blocked.status).toBe(403);
+    }
+    expect(sends).toBe(1);
+    finish.resolve();
+    expect((await first).status).toBe(200);
+  } finally {
+    finish.resolve();
+    await server.stop(true);
+    await upstream.stop(true);
+  }
+});
 
 test("malformed limits preserve the listener and credentials but close admission", () => {
   saveConfig({ port: 12789, defaultProvider: "custom", providers: {
@@ -232,7 +319,7 @@ test("off by default and malformed limits are rejected", () => {
   expect(existsSync(db())).toBeFalse();
   const field = configSchema.shape.providerSpendLimits;
   expect(field.parse(limits)).toEqual(limits);
-  for (const extra of [{ limitUsd: 0 }, { provider: " " }, { period: "rolling" }, { typo: true }]) {
+  for (const extra of [{ reserveUsd: 0 }, { reserveUsd: 11 }, { limitUsd: 0 }, { provider: " " }, { period: "rolling" }, { typo: true }]) {
     expect(field.safeParse([{ ...limits[0], ...extra }]).success).toBeFalse();
   }
 });

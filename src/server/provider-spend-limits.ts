@@ -6,6 +6,7 @@ import { budgetPeriodBounds, budgetProviderKey, utcDayKey, type BudgetExclusion 
 import { pricedUsageIncrements } from "./api-key-budgets/increments";
 import { spentNothing } from "../usage/entry-cost";
 import { ApiKeyBudgetStore } from "./api-key-budgets/store";
+import type { AdmissionLease } from "../lib/admission";
 
 type Limits = OcxConfig["providerSpendLimits"];
 // Copied with an attempt when a combo finalizes, but never serialized into usage or client logs.
@@ -29,7 +30,7 @@ function ledger() {
   return active;
 }
 
-export function providerSpendExclusions(limits: Limits, now = Date.now()): BudgetExclusion[] | undefined {
+export function providerSpendExclusions(limits: Limits, now = Date.now(), additionalMicros = 0): BudgetExclusion[] | undefined {
   if (limits === null) return [{ budgetId: "provider-invalid", resetsAt: null, unavailable: true }];
   if (!limits?.length) {
     if (active) closeProviderSpend();
@@ -48,12 +49,48 @@ export function providerSpendExclusions(limits: Limits, now = Date.now()): Budge
       }
       const rows = store.buckets(key.toLowerCase(), start === null ? null : utcDayKey(start));
       if (rows.some(row => row.unpricedRequests > 0)) excluded.push({ ...rule, unavailable: true });
-      else if (rows.reduce((sum, row) => sum + row.costMicroUsd, 0) / 1e6 >= limitUsd) excluded.push(rule);
+      else {
+        const used = rows.reduce((sum, row) => sum + row.costMicroUsd, 0);
+        if (used / 1e6 >= limitUsd || (used + additionalMicros) / 1e6 > limitUsd) excluded.push(rule);
+      }
     } catch {
       excluded.push({ ...rule, unavailable: true });
     }
   }
   return excluded;
+}
+
+// The active turn owns the hold through streaming, cancellation and exceptional exits.
+// Check and claim synchronously. A re-entry by the same turn is not a second request.
+const held = new Map<string, number>();
+const owners = new WeakMap<AdmissionLease, Set<string>>();
+
+export function reserveProviderTurn(limits: Limits, provider: string, turn: AdmissionLease | undefined) {
+  if (!limits?.some(rule => rule.reserveUsd !== undefined)) return;
+  const key = budgetProviderKey(provider).toLowerCase();
+  const matching = limits.filter(rule => budgetProviderKey(rule.provider).toLowerCase() === key);
+  const amount = Math.ceil(Math.max(0, ...matching.map(rule => rule.reserveUsd ?? 0)) * 1e6);
+  if (!amount) return;
+  const slot = JSON.stringify([getConfigDir(), key]);
+  if (turn && owners.get(turn)?.has(slot)) return;
+  const unavailable = { provider: key, budgetId: "provider-reservation", resetsAt: null, unavailable: true as const };
+  if (!turn || !("attach" in turn) || typeof turn.attach !== "function") return unavailable;
+  const total = (held.get(slot) ?? 0) + amount;
+  const refusal = providerSpendExclusions(matching, Date.now(), total)?.[0];
+  if (refusal) return { ...refusal, resetsAt: null };
+  const claims = owners.get(turn) ?? new Set<string>();
+  owners.set(turn, claims);
+  claims.add(slot);
+  held.set(slot, total);
+  const release = () => {
+    if (!claims.delete(slot)) return;
+    const remaining = (held.get(slot) ?? 0) - amount;
+    if (remaining > 0) held.set(slot, remaining);
+    else held.delete(slot);
+  };
+  try { turn.attach({ release }); }
+  catch { release(); return unavailable; }
+  if (!claims.has(slot)) return unavailable;
 }
 
 // One finalized row, attributed per attempt. Never let a ledger failure skip the usage log.

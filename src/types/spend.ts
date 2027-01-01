@@ -2,7 +2,12 @@ import type { OcxApiKeyBudget } from "./api-key-policy";
 
 export interface ProviderSpendPolicy {
   /** null blocks admission when the original invalid rules cannot be recovered. */
-  providerSpendLimits?: Array<{ provider: string; period: OcxApiKeyBudget["period"]; limitUsd: number }> | null;
+  providerSpendLimits?: Array<{
+    provider: string;
+    period: OcxApiKeyBudget["period"];
+    limitUsd: number;
+    reserveUsd?: number;
+  }> | null;
 }
 
 /** One scope's token ceiling. */

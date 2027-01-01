@@ -74,7 +74,7 @@ provider and UTC day in `provider-spend.sqlite` in the config directory. It does
 older logs. Removing all rules pauses collection and preserves recorded totals.
 
 This is a soft threshold on local cost estimates. A request can cross it, and requests
-already in flight may finish. There is no billing API lookup or reservation of future cost.
+already in flight may finish. There is no billing API lookup.
 Each attempt counts toward its routed provider, including a namespaced account in a combo.
 Unpriced usage or an unresolved search send blocks that provider for the period.
 Malformed rules on disk preserve the listener and credentials but block budget-controlled
@@ -84,6 +84,24 @@ blocked, saving retains a blocking marker. A storage failure blocks configured
 routes. An incomplete write marker persists across restarts and requires reconciliation.
 The existing admission scope returns HTTP 403 with `key_budget_exceeded` or
 `key_budget_usage_unavailable`. Traffic outside the proxy is invisible to these limits.
+
+### Reserving headroom for parallel turns
+
+Set `reserveUsd` on a provider rule to hold a fixed amount per active turn. For example,
+`{"provider":"openai","period":"month","limitUsd":50,"reserveUsd":0.60}` allows one
+more turn when $1 remains. A second simultaneous turn receives HTTP 403 with
+`key_budget_exceeded` before dispatch. It may retry after the first turn finishes if
+the recorded cost leaves enough room. An exact fit is allowed.
+
+The largest configured reservation for a provider must fit all its windows. Each active
+turn holds once per provider, including retries to the same provider. A streamed turn keeps
+the hold until its lease ends. Cancellation releases the hold and does not guarantee that
+the upstream stopped billing. Missing lifecycle ownership fails closed for opted-in routes.
+
+This applies to native Chat, prepared Responses routes and the standalone Images relay.
+Reservations live in one proxy process and disappear on restart. They do not predict the
+bill, cover other endpoints or cap individual requests. Usage accounting still records the
+final estimate independently. Omit `reserveUsd` to retain the original behavior.
 
 ## Budgets
 
