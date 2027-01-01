@@ -424,6 +424,16 @@ A `0.0.0.0` bind exposes the proxy and configured provider access to the LAN. Us
 networks with a strong token.
 :::
 
+If `hostname` is a specific IP address, startup can fail with `address-unavailable` while a VPN is
+connecting. The background service normally checks every 5 seconds during its retry wait. It retries
+early once both the configured and last recorded addresses are available. A scoped IPv6 address must
+return on the specified interface. If the service cannot save its retry count, it waits 15 minutes.
+If the address will not return, change `hostname`. For a stale runtime record, first confirm that no
+OpenCodex proxy is running for this home, then delete the two files named in the message.
+The service reads both addresses once before waiting. Changing `hostname` or deleting a stale record
+takes effect on the next start, after the current wait ends. To retry immediately after either change,
+run `ocx service restart`.
+
 ### Local clients that cannot receive the token
 
 A remote bind requires a credential from every caller, including local ones. That breaks a specific

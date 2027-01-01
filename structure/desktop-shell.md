@@ -453,7 +453,7 @@ app; an opt-out recorded by a later manual upgrade reaches that proxy when the a
 
 ### Linux packaged-shell acceptance
 
-The ordinary hosted Linux lane builds both AppImage and deb bundles with updater artifacts disabled,
+When selected, the Linux packaged check builds AppImage and deb bundles with updater artifacts disabled,
 extracts each payload into a disposable directory, and boots its real application executable under a
 private Xvfb, Openbox, and D-Bus session. Openbox supplies only the window-manager close protocol;
 it does not supply a tray host. `desktop/scripts/linux-packaged-e2e.ts` gives each format fresh
@@ -470,8 +470,8 @@ The lane takes about 15 minutes, so a pull request selects it only through the `
 (`scripts/build-standalone.ts`, `scripts/standalone-targets.ts`, `src/lib/standalone.ts`,
 `src/lib/bun-runtime.ts`), native keyring staging (`scripts/standalone-keyring.ts`,
 `src/lib/keyring-native.ts`), `package.json`, `bun.lock` and `ci.yml` itself. Ordinary `src/**` and
-`gui/**` edits do not run it on a pull request; a manual `workflow_dispatch` on `dev` always does,
-so a packaging regression from such an edit surfaces in the batched full run.
+`gui/**` edits alone skip the packaged check on a pull request. The batched `workflow_dispatch`
+on `dev` with `lane=all` includes it regardless of which paths changed.
 
 Extraction is intentional. A GitHub-hosted runner is disposable but its package database is still a
 shared job resource, and a normal pull request does not need passwordless package installation or GUI
@@ -526,8 +526,8 @@ the first installation.
 
 The Tauri updater public key and endpoint are checked in to
 `desktop/src-tauri/tauri.conf.json`. Private updater and Apple signing credentials are
-provided only as release secrets. Windows certificate signing is not wired yet, so MSI
-users may see a SmartScreen warning.
+provided only as release secrets. SignPath can sign the Windows MSI and its bundled executables.
+The Tauri updater signature must match the final MSI even when Authenticode signing is skipped or fails.
 
 The app's own version comes from `desktop/src-tauri/tauri.conf.json` and `Cargo.toml` (mirrored
 in `Cargo.lock`), not from `package.json`, and the release workflow injects none. Those files move
@@ -561,14 +561,14 @@ It accepts a versioned display-only snapshot and emits UI actions; it owns no ne
 runtime process or application loop. `NativeTrayTests` exercises its decoding and formatting.
 The library is built separately from the WidgetKit extension.
 
-A left click on the tray icon opens a small always-on-top window anchored to the icon, not the
-dashboard. Reading the current numbers is the reason to look at a tray icon at all, and the
+**Show Usage** in the tray menu opens a small always-on-top window anchored to the icon’s center when
+available or to `(0, 0)` otherwise. Reading the current numbers is the reason to look at a tray icon at all, and the
 dashboard is still one menu item away. On Windows/Linux the web popup reuses the dashboard
 session and management endpoints, with no additional IPC capability or admin token. The
 macOS native collector uses the shell's existing authenticated client, described below.
 
-Two platform facts shape it. A Linux tray host may deliver no usable click to the application,
-so the same surface is reachable from a menu item there. And before the startup sequence has
+A left click toggles the popup on Windows. Linux keeps the tray menu on left click, and
+AppKit can open the menu before macOS delivers the click. Before the startup sequence has
 resolved a runtime there is nothing to report, so a click with no proxy falls back to showing
 the main window rather than opening an empty popup.
 

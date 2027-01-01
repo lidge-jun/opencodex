@@ -143,7 +143,8 @@ export function buildAnthropicModelInfos(
   // Operator label for a routed row (`providers.<p>.modelDisplayNames`); undefined keeps the
   // raw-id label. Native rows never consult it, so a configured name cannot rename a native.
   routedDisplayName?: (model: CatalogModel) => string | undefined,
-  nativePersistentEligible?: (slug: string) => boolean,
+  // Judged per base selector: the Fast row and the plain row can each lose their Persistent id to a real one.
+  persistentEligible: (baseId: string) => boolean = () => true,
 ): AnthropicModelInfo[] {
   const out: AnthropicModelInfo[] = [];
   const seen = new Set<string>();
@@ -205,7 +206,7 @@ export function buildAnthropicModelInfos(
   };
   const pushPersistentVariant = (base: AnthropicModelInfo) => {
     const id = persistentSelectorId(base.id);
-    if (realDiscoveryIds.has(id) || seen.has(id)) return;
+    if (realDiscoveryIds.has(id) || seen.has(id) || !persistentEligible(base.id)) return;
     seen.add(id);
     const persistent = {
       ...base,
@@ -230,13 +231,13 @@ export function buildAnthropicModelInfos(
     push1mVariant(info, nativeWindow, nativeMaxInput);
     // Natives too, not only routed rows: gpt-5.6-sol is the flagship Fast model, and
     // omitting it would leave this surface without the model the feature exists for.
-    if (fastRows?.({ provider: "native", id: slug }) === true) {
-      const fast = pushFastVariant(info);
-      if (fast) push1mVariant(fast, nativeWindow, nativeMaxInput);
-    }
-    if (idStyle === "readable" && nativeModelSupportsPersistent(slug) && (nativePersistentEligible?.(slug) ?? true)) {
-      const persistent = pushPersistentVariant(info);
-      if (persistent) push1mVariant(persistent, nativeWindow, nativeMaxInput);
+    const fast = fastRows?.({ provider: "native", id: slug }) === true ? pushFastVariant(info) : undefined;
+    if (fast) push1mVariant(fast, nativeWindow, nativeMaxInput);
+    if (idStyle === "readable" && nativeModelSupportsPersistent(slug)) {
+      for (const base of fast ? [info, fast] : [info]) {
+        const persistent = pushPersistentVariant(base);
+        if (persistent) push1mVariant(persistent, nativeWindow, nativeMaxInput);
+      }
     }
   }
   const nativeEnd = out.length;

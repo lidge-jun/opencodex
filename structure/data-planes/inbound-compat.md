@@ -544,9 +544,9 @@ default and require an explicit `thinking:{type:"disabled"}` to stop.
 
 The native Chat path retains provider-native file/audio blocks. When a request instead needs
 Chat-to-Responses projection, `src/chat/inbound.ts` rejects recognized audio/file content
-before it can become empty text. The one exception is a `file` part carrying inline base64
-bytes in a `user` message: that projection builds an `input_file` block and the bytes survive
-to any wire with a counterpart. `src/responses/inline-document.ts` checks the base64 alphabet
+before it can become empty text. User audio passes only to the routes the [adapter contract](../adapters/registry.md#untranslated-input-media)
+names. The other exception is a `file` part carrying inline base64 bytes in a `user` message: that
+projection builds an `input_file` block and the bytes survive to any wire with a counterpart. `src/responses/inline-document.ts` checks the base64 alphabet
 and quantum/padding lengths without decoding the payload; valid unpadded bytes remain valid,
 while malformed one-character or incomplete padded encodings follow the explicit refusal.
 The same part in a `system`, `developer`, `assistant` or
@@ -556,8 +556,8 @@ also return an explicit error; their call/result pairing is not implemented by t
 Modern `tool` images continue through the existing following-user carrier. These errors state
 an OpenCodex conversion limit, not a provider capability claim. Final Responses-to-adapter
 admission follows the [registry contract](../adapters/registry.md#untranslated-input-media).
-The opposite Responses-to-Chat direction supports inline WAV/MP3 audio under the same
-contract; this Chat-to-Responses projection still has no lossless audio carrier.
+On those routes this projection turns inline WAV/MP3 user audio into an `input_audio` block (Google
+sends it on as `inline_data`); the opposite Responses-to-Chat direction supports it under the same contract.
 Canonical Responses identity sanitation and narrowly scoped pre-output combo recovery follow [request-local target compatibility](../runtime.md#request-local-target-compatibility); other adapter contracts remain unchanged.
 
 Shared response-log retention and native SSE inspection pacing follow the [bounded inspection contract](../transports/byte-accounting.md#response-log-inspection); other subsystem behavior remains unchanged.

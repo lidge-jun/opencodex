@@ -1,6 +1,8 @@
 import { isAnthropicOAuthInstance } from "../../providers/anthropic-instance";
 import { isDeclaredEmbeddingModel } from "../../providers/embedding-models";
-import { captureOAuthAccountSelection } from "../../oauth/store";
+import { getConfigDir } from "../../config/paths";
+import { oauthCredentialSlot } from "../../oauth/credential-siblings";
+import { captureOAuthAccountSelection, peekAuthStore } from "../../oauth/store";
 import {
   canPublishModelDiscovery,
   callerLocalModelDiscoveryRevision,
@@ -47,7 +49,7 @@ export function configuredProviderModelIds(prov: OcxProviderConfig): string[] {
 export function captureDiscoveryPublication(captured: CapturedProviderGather) {
   const { name, provider: prov, metadataConfigDir } = captured;
   // Capture before credential refresh. Newer accepted discoveries fence both result kinds.
-  const cacheGeneration = captureModelCacheGeneration(name);
+  const cacheGeneration = captureModelCacheGeneration(name, captured.discovery);
   const discoveryGeneration = captureModelDiscoveryGeneration();
   const anthropicSelection = isAnthropicOAuthInstance(name) && prov.authMode === "oauth" && mayResolveModelsOAuth(name, prov)
     ? captureOAuthAccountSelection(name) : null;
@@ -64,6 +66,15 @@ export function captureDiscoveryPublication(captured: CapturedProviderGather) {
     contentRevision: current ? observeModelCacheRevision(name) : "superseded",
   });
   const rosterDestination = liveRosterDestination(name, prov);
+  const currentRowsDestination = (accountId: string | undefined) => {
+    if (!rosterDestination || metadataConfigDir !== getConfigDir()) return undefined;
+    if (prov.authMode === "oauth") {
+      try {
+        if (!accountId || peekAuthStore()[oauthCredentialSlot(name)]?.activeAccountId !== accountId) return undefined;
+      } catch { return undefined; }
+    }
+    return rosterDestination === liveRosterDestination(name, prov) ? rosterDestination : undefined;
+  };
   const publishCache = (models: CatalogModel[], authority?: string) => {
     if (!setCached(name, models, Date.now(), cacheGeneration, authority, discoveryGeneration)) return false;
     // A list fetched while the active account changed belongs to neither account for certain.
@@ -78,7 +89,7 @@ export function captureDiscoveryPublication(captured: CapturedProviderGather) {
   });
   return {
     cacheGeneration, anthropicSelection, isCurrentCacheGeneration, canPublish, claimPublication,
-    observed, publishCache, supersededSuccess,
+    observed, publishCache, supersededSuccess, currentRowsDestination,
   };
 }
 

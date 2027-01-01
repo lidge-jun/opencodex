@@ -261,6 +261,7 @@ const CASES: Record<ProviderCompatCarryField, CarryCase> = {
     // The bridge wire this row's video jobs use: the OpenAI wire finishes from /content, not a URL.
     probe: provider => videoWireFor(provider).requireUrl,
   },
+  terminalContinuationGuard: { seed: { terminalContinuationGuard: false }, probe: provider => provider.terminalContinuationGuard },
   messagePhaseInference: {
     seed: { messagePhaseInference: true },
     probe: provider => providerInfersMessagePhase(provider),
@@ -286,11 +287,12 @@ describe("an unrelated POST overwrite keeps each compatibility setting on the ne
     test(field, async () => {
       const { seed, probe } = CASES[field];
       const name = `relay-${field.toLowerCase()}`;
-      await withServer({ [name]: { adapter: "openai-chat", baseUrl: BASE_URL, apiKey: "sk-relay", ...seed } }, async url => {
+      const adapter = field === "terminalContinuationGuard" ? "anthropic" : "openai-chat";
+      await withServer({ [name]: { adapter, baseUrl: BASE_URL, apiKey: "sk-relay", ...seed } }, async url => {
         // An unrelated edit sends none of the compatibility settings.
         const save = await send(url, "/api/providers", "POST", {
           name,
-          provider: { adapter: "openai-chat", baseUrl: BASE_URL, apiKey: "sk-relay", defaultModel: MODEL },
+          provider: { adapter, baseUrl: BASE_URL, apiKey: "sk-relay", defaultModel: MODEL },
         });
         expect(save.status).toBe(200);
 
@@ -495,20 +497,17 @@ describe("PATCH and POST validate the settings they name", () => {
 
   test("PATCH writes and clears promoteAdditionalTools", async () => {
     await withServer({ relay: { adapter: "openai-responses", baseUrl: BASE_URL } }, async url => {
-      const set = await send(url, "/api/providers?name=relay", "PATCH", { promoteAdditionalTools: true });
-      expect(set.status).toBe(200);
-      expect(loadConfig().providers.relay?.promoteAdditionalTools).toBe(true);
-
-      const disable = await send(url, "/api/providers?name=relay", "PATCH", { promoteAdditionalTools: false });
-      expect(disable.status).toBe(200);
-      expect(loadConfig().providers.relay?.promoteAdditionalTools).toBe(false);
-
-      const bad = await send(url, "/api/providers?name=relay", "PATCH", { promoteAdditionalTools: "yes" });
-      expect(bad.status).toBe(400);
-
-      const clear = await send(url, "/api/providers?name=relay", "PATCH", { promoteAdditionalTools: null });
-      expect(clear.status).toBe(200);
-      expect(loadConfig().providers.relay).not.toHaveProperty("promoteAdditionalTools");
+      for (const field of ["promoteAdditionalTools", "terminalContinuationGuard"] as const) {
+        const patch = (value: unknown) => send(url, "/api/providers?name=relay", "PATCH", { [field]: value });
+        for (const value of [true, false]) {
+          expect((await patch(value)).status).toBe(200);
+          expect(loadConfig().providers.relay?.[field]).toBe(value);
+        }
+        expect((await patch("yes")).status).toBe(400);
+        expect(loadConfig().providers.relay?.[field]).toBe(false);
+        expect((await patch(null)).status).toBe(200);
+        expect(loadConfig().providers.relay).not.toHaveProperty(field);
+      }
     });
   });
 
@@ -774,6 +773,7 @@ describe("PATCH and POST validate the settings they name", () => {
       for (const provider of [
         { foldDeveloperRoleToSystem: "yes" },
         { omitImageDetail: "yes" },
+        { terminalContinuationGuard: "false" },
         { reasoningWireFormat: "flat" },
         { preserveReasoningContentModels: "relay-thinker" },
       ]) {

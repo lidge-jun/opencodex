@@ -26,6 +26,9 @@ Orca [initializes the Codex app server](https://github.com/stablyai/orca/blob/33
 with the name `orca_desktop`. That exact originator or a versioned `orca_desktop/` user agent
 identifies `orca` in Logs, Usage and the app filter. Conflicting recognized signatures stay
 `unknown`. Orca has its own app counter, separate from the three native Codex clients.
+Where the picker can read facets, it waits for the proxy to advertise Orca, GOAT
+and T3 Code individually before enabling their filters. The last valid response
+for that proxy and session determines support during a refresh or a failed read.
 Historical `clientName` hints alone cannot establish the original pair of headers and never
 reclassify an old row.
 

@@ -94,7 +94,7 @@ La valeur `apiKey` exportée est `opencodex-loopback`, un marqueur non secret. A
 faisant autorité. Dans le cas contraire, les deux champs sont omis pour ce modèle et Pi applique ses propres valeurs par défaut ;
 `ocx export` affiche le nombre de lignes concernées.
 
-La limite de sortie utilise le maximum connu du modèle dans le catalogue ou les métadonnées générées. La valeur `32000` ne sert que de repli si cette limite est inconnue. La limite est toujours plafonnée à la fenêtre de contexte, et les limites connues inférieures à `32000` sont conservées.
+La limite de sortie utilise le maximum connu du modèle dans le catalogue ou les métadonnées générées. Si la limite est inconnue, on plafonne d’abord `defaultMaxOutputTokens` à la moitié de la fenêtre de contexte (arrondie à l’entier inférieur), puis on retient le maximum entre cette valeur et `32000`. La limite est toujours plafonnée à la fenêtre de contexte, et les limites connues inférieures à `32000` sont conservées.
 
 Le champ `cost` est volontairement absent. Il exige les quatre champs de prix, alors qu’OpenCodex ne possède
 aucune donnée tarifaire pour les modèles routés ; émettre des zéros reviendrait à affirmer que tous les

@@ -19,7 +19,7 @@ import { join } from "node:path";
 import type { OcxConfig } from "../../src/types";
 import { isPassiveRead } from "../../src/lib/passive-read";
 import { saveCodexAccountCredential } from "../../src/codex/account-store";
-import { applyAccountQuotaFromUpstreamHeaders, clearAccountQuota } from "../../src/codex/quota";
+import { applyAccountQuotaFromUpstreamHeaders, clearAccountQuota, settleQuotaPersistenceForTests } from "../../src/codex/quota";
 import { linkStorePath } from "../../src/link/paths";
 import { writeLinkStore } from "../../src/link/store";
 import { linkManagementReadAllowed } from "../../src/link/management-routes";
@@ -153,6 +153,7 @@ beforeEach(async () => {
   // The seeding above persists the quota cache on a 250 ms debounce; let it land before any
   // test takes its durable-state baseline, so only the read is measured.
   await Bun.sleep(600);
+  await settleQuotaPersistenceForTests();
   // Cold report cache: whatever startup published, the pool must not need it.
   setProviderQuotaReportCache(null);
 });

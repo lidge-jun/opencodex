@@ -57,7 +57,7 @@ La comparación de estas tres combinaciones muestra dónde aparece el límite:
 | Combinación | v1 | v2 |
 | --- | --- | --- |
 | Agente ChatGPT a subagente enrutado | funciona | **falla de forma predeterminada**; excepciones: `keepNativeChatGptOnV1` conserva el agente nativo en v1, un destino autorizado usa `allowEncryptedV2AgentTasks: true` o la recuperación experimental `agentTaskRecovery` recupera la tarea |
-| Agente enrutado a subagente enrutado | funciona | funciona |
+| Agente enrutado a subagente enrutado | funciona | depende de si el subagente puede leer la tarea |
 | Agente ChatGPT a subagente ChatGPT | funciona | funciona: el backend puede descifrar lo que generó |
 
 El backend puede leer su propio texto cifrado. El problema aparece al cruzar hacia otro proveedor.
@@ -78,9 +78,9 @@ OpenCodex registró esta consecuencia en [#92](https://github.com/lidge-jun/open
 
 | Modo | Interfaz | Cuándo elegirlo |
 | --- | --- | --- |
-| **v1** (predeterminado) | Todos los modelos anuncian las herramientas clásicas de creación con espacio de nombres. Cada creación puede indicar otro modelo directamente. | Si delega entre proveedores. Es el valor incluido en la instalación. |
+| **v1** (predeterminado) | El agente principal usa las herramientas clásicas de creación con espacio de nombres. Cada creación puede indicar otro modelo directamente. | Si delega entre proveedores. Es el valor incluido en la instalación. |
 | **base** | Respeta la asignación de Codex por modelo: Sol y Terra usan v2, Luna usa v1 y los modelos sin asignación siguen la opción de Codex. | Si desea la interfaz prevista por Codex y delega dentro de un mismo proveedor. |
-| **v2** | Todos los modelos anuncian las herramientas concurrentes sin espacio de nombres. | Si desea las sesiones concurrentes nuevas y ambos agentes están del mismo lado del límite entre proveedores. |
+| **v2** | El agente principal usa las herramientas concurrentes sin espacio de nombres. | Si desea las sesiones concurrentes nuevas y ambos agentes están del mismo lado del límite entre proveedores. |
 | **v2-plaintext** | Asigna V2 a sesiones nuevas con la anulación global desactivada y compila las solicitudes aptas en texto sin cifrar. | Si acepta la conservación del texto y desea usar esta opción experimental. |
 
 base aparece en segundo lugar porque asigna v2 a Sol y Terra, modelos utilizados habitualmente como agentes principales. Para delegar de ChatGPT a un modelo enrutado, base tiene la misma limitación que v2.
@@ -105,7 +105,7 @@ Las asignaciones del catálogo se aplican a las sesiones **nuevas** de Codex; el
 Además de `v2-plaintext`, hay cuatro opciones:
 
 1. **Mantener ChatGPT en v1.** Dentro de v2, `keepNativeChatGptOnV1` conserva Sol y Terra en v1 para que puedan crear subagentes Grok o Claude; los agentes principales enrutados utilizan v2.
-2. **Delegar dentro del mismo proveedor.** Un agente enrutado que crea otro subagente enrutado utiliza texto sin cifrar en v2 y funciona normalmente.
+2. **Compruebe la ruta del agente principal.** Un proveedor de Responses de terceros puede enviar una tarea cifrada que el subagente no pueda leer. Asigne v1 a ese agente principal con `ocx v2 model-mode <modelo> v1`.
 3. **Confiar en un relay directo de Responses con clave API.** Un proveedor marcado explícitamente con `allowEncryptedV2AgentTasks: true` recibe la carga opaca en lugar de HTTP 400. Utilícelo únicamente con un destino que sepa que puede procesarla.
 4. **Activar `agentTaskRecovery`.** Es experimental y está desactivado de forma predeterminada. Recupera los elementos cifrados ilegibles `NEW_TASK`, `MESSAGE`, `FOLLOWUP_TASK` y `FINAL_ANSWER` mediante el backend de ChatGPT, con consumo de cuota, latencia y dependencia de un comportamiento no documentado. La recuperación de Combo sigue limitada a los turnos de subagentes creados; los fragmentos de tokens divididos no son compatibles.
 

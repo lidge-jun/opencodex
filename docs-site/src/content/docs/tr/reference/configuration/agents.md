@@ -11,7 +11,8 @@ kontrol eder.
 
 | Alan | Tip | Varsayılan | Anlamı |
 | --- | --- | --- | --- |
-| `multiAgentMode?` | `"v1" \| "default" \| "v2" \| "v2-plaintext"` | `"default"` | `v1` her katalog modelini v1 olarak damgalar; `v2` her modeli v2 olarak damgalar. `default` yukarı akış sabitlemelerini geri yükler (Sol/Terra v2, Luna v1) ve aksi takdirde yerel `multi_agent_v2` bayrağını takip eder. Katalog sabitlemeleri yeni oturumlara uygulanır. `v2-plaintext` genel zorlamayı kapalı tutarak V2 seçer ve uygun görevleri düz metin iletir; derleme mevcut V2 oturumlarının sonraki uygun isteklerini de etkiler. Giriş için `--acknowledge-plaintext-agent-messages` gerekir. |
+| `multiAgentMode?` | `"v1" \| "default" \| "v2" \| "v2-plaintext"` | `"default"` | `v1` ve `v2`, `multiAgentModeByModel` içinde ayrı ayarı olmayan modeller için varsayılan modu belirler. `default` yukarı akış sabitlemelerini geri yükler (Sol/Terra v2, Luna v1) ve aksi takdirde yerel `multi_agent_v2` bayrağını takip eder. Katalog sabitlemeleri yeni oturumlara uygulanır. `v2-plaintext` genel zorlamayı kapalı tutarak V2 seçer ve uygun görevleri düz metin iletir; derleme mevcut V2 oturumlarının sonraki uygun isteklerini de etkiler. Giriş için `--acknowledge-plaintext-agent-messages` gerekir. |
+| `multiAgentModeByModel?` | `Record<string, "v1" \| "v2" \| "v2-plaintext">` | `{}` | Katalog kimliğine göre seçilen mod, genel ve karma ayarlardan önce gelir. `ocx v2 model-mode` komutunu kullanın. `v1` için genel V2 zorlaması kapalı olmalıdır. `v2-plaintext` seçerken `--acknowledge-plaintext-agent-messages` gerekir. |
 | `subagentModels?` | `string[]` | `gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6-luna` | Alt ajan seçicisinde öne çıkan en fazla 16 yalın yerel, hesap nitelikli `<selector>/<native-openai-model>` veya yönlendirilen `provider/model` kimliği. Kontrol paneli yeni seçimler için yalın yerel ve yönlendirilen kimlikleri sunar. Kaydederken, geçerli katalogda bulunmayanlar dahil, önceden yapılandırılmış tam hesap nitelikli kimlikleri korur. Yeni bir tam hesap nitelikli kimlik eklemek için `ocx agent subagents set` kullanın veya yapılandırmayı düzenleyin. [Tek seferlik Astra yükseltmesinden](/reference/configuration/agents/#astra-roster-upgrade) sonra açıkça boş bırakılan liste korunur. |
 | `injectionModel?` | `string` | — | Proxy kaynaklı v2 yetkilendirme rehberliğinde kullanılan tercih edilen yerel veya yönlendirilen alt ajan modeli. |
 | `injectionEffort?` | `string` | — | Yalnızca `injectionModel` ile anlamlı olan tercih edilen çaba (`low` ile `ultra` arası). |
@@ -69,11 +70,10 @@ Codex CLI güncellemesi kurulumu kullanırken özellik komutu çalıştırılmad
 
 ## Kadro ve rehberlik
 
-Geçerli v2 kadrosu, yapılandırılmış, seçicide görünen, önceliğe göre sıralanmış,
-v2 ile uyumlu ve enjekte edilen katalogda bulunan ilk beş modeldir. V2
-uygunluğu, açık bir `"v2"`, `null` veya bulunmayan yukarı akış sabitlemesini
-uygun olarak değerlendirir; gerçek bir `"v1"` sabitlemesi hariç tutulur. Hariç
-tutulan girdiler daha sonra uygun olabilmeleri için yapılandırmada kalır.
+Etkin v2 kadrosu, `"disabled"` olanlar çıkarıldıktan sonra seçicide görünen ve öncelik sırasına göre
+ilk 16'ya giren modellerden yapılandırdıklarınızı içerir. Yalnızca `"v2"` olan alt ajanlar görevi
+başkasına devredebilir. `"v1"`, `null` veya eksik alan, alt ajanın görevi kendi başına yapmasına
+izin verir. Dışarıda kalan girdiler yapılandırmada saklanır.
 
 Arayüz algılama araç şeklini kullanır. `send_input`, `resume_agent` veya
 `close_agent` içeren ad alanlı bir `spawn_agent` v1'dir. `send_message`,

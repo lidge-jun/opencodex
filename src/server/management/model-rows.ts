@@ -25,12 +25,13 @@ import {
 } from "../../codex/catalog";
 import { SUPPORTED_NATIVE_OPENAI_SLUGS } from "../../codex/catalog/native-models";
 import {
+  exportRequestDefault,
   knownReasoningSupport,
   knownToolsSupport,
   type EffectiveModelExportMetadata,
   type ExportModel,
 } from "../../clients/config-export/contracts";
-import { customRowExportMetadata } from "./model-row-export-metadata";
+import { customRowExportMetadata, providerDefaultMaxOutputTokens } from "./model-row-export-metadata";
 import { attachExportAliasSelectors } from "../../clients/config-export/alias-selectors";
 import { attachNestedSelectors } from "../../clients/config-export/nested-selectors";
 import { resolveExportReasoningAxes } from "../../clients/config-export/reasoning-metadata";
@@ -125,6 +126,8 @@ export type ManagementModelRow = Partial<CatalogModel> & {
   // predicate the request path consults (legacy `noVisionModels`, registry enrichment, explicit
   // declarations, custom rows).
   visionSidecarConsumer?: boolean;
+  /** Output budget ocx requests from this provider when a client names none; not a model limit. */
+  defaultMaxOutputTokens?: number;
   /** Exact stored context override, distinct from the effective catalog window. */
   contextWindowDeclared?: number;
   reasoningOverridden?: boolean;
@@ -539,6 +542,9 @@ export async function listManagementModelRows(
     }
   };
   return rows.map(row => {
+    const defaultMaxOutputTokens = row.native || (row.provider === "combo" && !physicalComboProvider)
+      ? undefined
+      : providerDefaultMaxOutputTokens(config, row.provider);
     const pending = initialModelSelectionPending(config.providers[row.provider]);
     const modelCosts = Object.hasOwn(config.providers, row.provider)
       ? config.providers[row.provider]?.modelCosts : undefined;
@@ -548,11 +554,7 @@ export async function listManagementModelRows(
     // native rows read their own evidence.
     const supportsTools = row.exportMetadata?.supportsTools
       ?? row.supportsTools
-      ?? knownToolsSupport({
-        capabilities: row.capabilities,
-        parallelToolCalls: row.parallelToolCalls,
-        native: row.native,
-      });
+      ?? knownToolsSupport(row);
     const supportsReasoning = row.exportMetadata?.supportsReasoning
       ?? row.supportsReasoning
       ?? knownReasoningSupport(row);
@@ -567,6 +569,7 @@ export async function listManagementModelRows(
       ...(!row.native && modelCosts !== undefined && Object.hasOwn(modelCosts, row.id)
         ? { manualPricing: true } : {}),
       ...(row.provider !== "combo" && price ? { price } : {}),
+      ...(defaultMaxOutputTokens !== undefined ? { defaultMaxOutputTokens } : {}),
       ...(pending ? { disabled: true, initialSelectionPending: true } : {}),
       fastRowAvailable: !row.disabled && !pending
         && !knownIds.has(fastRowId(row.namespaced)) && catalogFastRowEligible(config, row),
@@ -588,13 +591,7 @@ export function toExportModel(row: ManagementModelRow): ExportModel {
   const supportsReasoningSummaries = effective?.supportsReasoningSummaries ?? row.supportsReasoningSummaries;
   // Projection first, then the row's own explicit boolean (an external producer may state
   // false, which is evidence), and only then derivation from positive evidence.
-  const supportsTools = effective?.supportsTools
-    ?? row.supportsTools
-    ?? knownToolsSupport({
-      capabilities: row.capabilities,
-      parallelToolCalls: row.parallelToolCalls,
-      native: row.native,
-    });
+  const supportsTools = effective?.supportsTools ?? row.supportsTools ?? knownToolsSupport(row);
   const supportsReasoning = effective?.supportsReasoning
     ?? row.supportsReasoning
     ?? knownReasoningSupport({ ...row, supportsThinkingToggle, supportsReasoningEffort,
@@ -608,6 +605,7 @@ export function toExportModel(row: ManagementModelRow): ExportModel {
     ...(row.displayName && row.displayNameSource !== "fallback" ? { displayName: row.displayName } : {}),
     ...(contextWindow !== undefined ? { contextWindow } : {}),
     ...(maxTokens !== undefined ? { maxTokens } : {}),
+    ...exportRequestDefault(row.defaultMaxOutputTokens),
     ...(maxInputTokens !== undefined ? { maxInputTokens } : {}),
     ...(inputModalities ? { inputModalities } : {}),
     ...(reasoningEfforts ? { reasoningEfforts } : {}),

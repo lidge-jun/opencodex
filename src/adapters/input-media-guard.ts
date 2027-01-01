@@ -1,4 +1,5 @@
 import type { ProviderAdapter } from "./base";
+import { resolveAntigravityEffortWireModel } from "../providers/antigravity-models";
 import { untranslatedInputMediaMessage, untranslatedResponsesInputMedia } from "../responses/input-media";
 import { unrepresentableDeclaration } from "./declaration-carrier";
 import { unrepresentableVideo } from "./video-input-carrier";
@@ -11,6 +12,25 @@ export class UnsupportedInputModalityError extends Error {
   override readonly name = "UnsupportedInputModalityError";
 }
 
+/**
+ * Gemini takes WAV and MP3 as inline_data. Claude on Antigravity gets an Anthropic message, which
+ * has no audio block; its wire id decides, because a discovered picker id can leave `claude-` out.
+ */
+function googleCarriesUserAudio(provider: OcxProviderConfig | undefined, modelId: string): boolean {
+  return provider?.googleMode !== "cloud-code-assist"
+    || !/^claude-/i.test(resolveAntigravityEffortWireModel(modelId, undefined, provider.baseUrl).wireModelId);
+}
+
+/** The adapter of a settled route with a native input for user audio on a translated Chat turn. */
+export function chatUserAudioAdapter(
+  route: { provider: OcxProviderConfig; modelId: string } | null,
+  mayChangeTarget: boolean,
+): "codex-app-server" | "google" | undefined {
+  if (!route || mayChangeTarget) return undefined;
+  if (route.provider.adapter === "codex-app-server") return "codex-app-server";
+  return route.provider.adapter === "google" && googleCarriesUserAudio(route.provider, route.modelId) ? "google" : undefined;
+}
+
 /** Why this wire cannot hold the request's input, or `undefined` when it can hold all of it. */
 export function inputMediaRefusal(
   parsed: OcxParsedRequest,
@@ -19,7 +39,8 @@ export function inputMediaRefusal(
 ): { message: string; video: boolean } | undefined {
   // Chat Completions has a native input_audio user-content part.
   const kind = untranslatedResponsesInputMedia(parsed._rawBody, {
-    allowUserAudio: wire === "openai-chat" || wire === "codex-app-server",
+    allowUserAudio: wire === "openai-chat" || wire === "codex-app-server"
+      || (wire === "google" && googleCarriesUserAudio(provider, parsed.modelId)),
     allowToolOutputAudio: wire === "openai-chat",
     describeToolOutputAudio: wire === "anthropic",
   });

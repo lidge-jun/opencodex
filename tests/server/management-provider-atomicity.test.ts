@@ -116,6 +116,7 @@ describe("provider PATCH durable atomicity", () => {
     { defaultModel: "other-model" },
     { headers: { "X-New": "new" } },
     { requestPacing: { enabled: true, requestsPerMinute: 30 } },
+    { modelDiscovery: { profile: "codex-catalog", skipInvalidRows: true } },
     { pinnedReasoningEffort: "high" },
     { baseUrl: "https://changed.example/v1", defaultModel: "other-model", headers: { "X-New": "new" } },
   ])("save failure restores the provider and routing for %j", async body => {
@@ -456,13 +457,34 @@ describe("provider POST durable atomicity", () => {
 
   test("a failed save restores the previous provider when the row has no reasoning pin", async () => {
     const config = fixture();
+    const profile = { profile: "codex-catalog", skipInvalidRows: true } as const;
+    config.providers.relay.modelDiscovery = profile;
     const before = structuredClone(config.providers.relay);
-    const h = harness(config, () => { throw failure; });
+    let fail = true;
+    const h = harness(config, saved => {
+      if (fail) throw failure;
+      saveConfig(saved);
+    });
     await expect(h.post(relayBody)).rejects.toBe(failure);
     expect(config.providers.relay).toEqual(before);
     expect(config.defaultProvider).toBe("fallback");
     expect(h.events).toEqual(["save"]);
     expect(routeModel(config, "relay/relay-model").provider.baseUrl).toBe("https://relay.example/v1");
+    fail = false;
+    const same = { ...relayBody, provider: { ...relayBody.provider, baseUrl: before.baseUrl } };
+    expect((await h.post(same))?.status).toBe(200);
+    expect(loadConfig().providers.relay.modelDiscovery).toEqual(profile);
+    for (const modelDiscovery of [{ profile: "other" }, { ...profile, query: {} }, { ...profile, url: before.baseUrl }]) {
+      expect((await h.patch({ modelDiscovery }))?.status).toBe(400);
+      expect((await h.post({ ...same, provider: { ...same.provider, modelDiscovery } }))?.status).toBe(400);
+    }
+    expect(loadConfig().providers.relay.modelDiscovery).toEqual(profile);
+    expect((await h.post(relayBody))?.status).toBe(200);
+    expect(loadConfig().providers.relay.modelDiscovery).toBeUndefined();
+    expect((await h.post({ ...same, provider: { ...same.provider, modelDiscovery: profile } }))?.status).toBe(200);
+    expect(loadConfig().providers.relay.modelDiscovery).toEqual(profile);
+    expect((await h.patch({ modelDiscovery: null }))?.status).toBe(200);
+    expect(loadConfig().providers.relay.modelDiscovery).toBeUndefined();
   });
 
   test("a failed save of a new provider removes the unpublished row and restores discovery lists", async () => {

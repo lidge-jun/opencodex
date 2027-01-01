@@ -1,7 +1,12 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { clearAccountQuota, setAccountQuotaFromParsed, settleQuotaPersistenceForTests } from "../../src/codex/quota";
+import * as quotaPersistence from "../../src/codex/quota-persistence";
+import * as backgroundWork from "../../src/lib/background-work";
+import { setWindowsHardeningForTests } from "../../src/config/atomic-write";
+import { heldHomeId } from "../../src/runtime/home-lease";
 import { saveConfig } from "../../src/config";
 import { flushConfigDirHardening, flushConfigDirHardeningForTests, hardenConfigDir } from "../../src/config/paths";
 import * as windowsAcl from "../../src/lib/windows-secret-acl";
@@ -170,6 +175,74 @@ test("server.stop(true) resolves promptly when no flight is in progress", async 
   const t0 = Date.now();
   await server.stop(true);
   expect(Date.now() - t0).toBeLessThan(2_000);
+
+  const owner = startServer(0);
+  const path = join(testDir, "codex-quota-cache.json");
+  const entered = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const other = mkdtempSync(join(testDir, "remapped-"));
+  const otherPath = join(other, "codex-quota-cache.json");
+  const resumeOther = Promise.withResolvers<void>();
+  const harden = windowsAcl.hardenSecretPathAsync;
+  const spy = spyOn(windowsAcl, "hardenSecretPathAsync").mockImplementation(async (target, options) => {
+    if (target.startsWith(path + ".ocx.")) {
+      entered.resolve();
+      await resume.promise;
+    }
+    if (target.startsWith(otherPath + ".ocx.")) await resumeOther.promise;
+    return harden(target, options);
+  });
+  const drainStarted = Promise.withResolvers<string>();
+  const drain = quotaPersistence.drainQuotaPersistence;
+  const drainSpy = spyOn(quotaPersistence, "drainQuotaPersistence").mockImplementation(dir => {
+    const pending = drain(dir);
+    drainStarted.resolve(dir);
+    return pending;
+  });
+  const track = backgroundWork.trackBackgroundWork;
+  let queued = Promise.withResolvers<void>();
+  const trackSpy = spyOn(backgroundWork, "trackBackgroundWork").mockImplementation((label, work) => {
+    const pending = track(label, work);
+    if (label === "codex-quota-cache-save") queued.resolve();
+    return pending;
+  });
+  setWindowsHardeningForTests(true);
+  try {
+    setAccountQuotaFromParsed("pool-a", { weeklyPercent: 37 });
+    await entered.promise;
+    const queue = async (weeklyPercent: number) => {
+      queued = Promise.withResolvers<void>();
+      const previous = settleQuotaPersistenceForTests();
+      setAccountQuotaFromParsed("pool-a", { weeklyPercent });
+      await queued.promise;
+      expect(settleQuotaPersistenceForTests()).not.toBe(previous);
+    };
+    await queue(48);
+    process.env.OPENCODEX_HOME = other;
+    await queue(59);
+    const stopping = owner.stop(true);
+    expect(await Promise.race([stopping.then(() => "stopped"), drainStarted.promise])).toBe(testDir);
+    expect(heldHomeId(testDir)).not.toBeNull();
+    resume.resolve();
+    await stopping;
+    expect(JSON.parse(readFileSync(path, "utf8")).quotas["pool-a"].weeklyPercent).toBe(48);
+    resumeOther.resolve();
+    await settleQuotaPersistenceForTests();
+    expect(JSON.parse(readFileSync(otherPath, "utf8")).quotas["pool-a"].weeklyPercent).toBe(59);
+    for (const dir of [testDir, other]) expect(readdirSync(dir).filter(name => name.endsWith(".tmp"))).toEqual([]);
+    expect(heldHomeId(testDir)).toBeNull();
+  } finally {
+    resume.resolve();
+    resumeOther.resolve();
+    await settleQuotaPersistenceForTests();
+    await owner.stop(true);
+    process.env.OPENCODEX_HOME = testDir;
+    trackSpy.mockRestore();
+    drainSpy.mockRestore();
+    spy.mockRestore();
+    setWindowsHardeningForTests(null);
+    clearAccountQuota();
+  }
 });
 
 test("a rejected native-lifecycle release still drains the ACL flight before stop() settles", async () => {

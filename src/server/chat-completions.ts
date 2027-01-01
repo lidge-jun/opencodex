@@ -32,6 +32,7 @@ import { antigravityDirectDeclineReason } from "./antigravity-direct-eligibility
 import { normalizeChatImageParts } from "../chat/image-parts";
 import { chatHasInstructionImage } from "../adapters/claude-cli/instruction-images";
 import { codexTurnRawRefusal } from "../adapters/codex-app-server/raw-media";
+import { chatUserAudioAdapter } from "../adapters/input-media-guard";
 import { isCodexAppServerRefusalCode } from "./responses/codex-app-server-refusal";
 import { AGY_ACP_INTERACTIVE_ONLY, AGY_ACP_LOCAL_ONLY, isUnattendedAgyAcpHttpTurn } from "../adapters/agy-acp/policy";
 import { CLAUDE_CLI_INTERACTIVE_ONLY, CLAUDE_CLI_LOCAL_ONLY } from "../adapters/claude-cli/delegation";
@@ -488,12 +489,10 @@ async function handleChatCompletionsWithBudget(
     });
   }
 
-  // Only a route that is and stays codex app-server has a native input for user audio. A combo or
-  // policy route resolves its target later, so it keeps the existing projection rules.
-  const allowCodexAppServerUserAudio = settledRoute !== null && !routeMayChangeCredentialDomain
-    && settledRoute.provider.adapter === "codex-app-server";
+  // A combo or policy route resolves its target later, so it keeps the existing projection rules.
+  const userAudioAdapter = chatUserAudioAdapter(settledRoute, routeMayChangeCredentialDomain);
   // The projection below drops blocks and hosted tools it cannot place, so refuse them from the caller's body.
-  const codexRefusal = allowCodexAppServerUserAudio ? codexTurnRawRefusal(chatBody) : undefined;
+  const codexRefusal = userAudioAdapter === "codex-app-server" ? codexTurnRawRefusal(chatBody) : undefined;
   if (codexRefusal) {
     logCtx.errorCode = codexRefusal.code;
     if (logIds) addFinalRequestLog(logIds.requestId, logIds.start, logCtx, 400, { closeReason: "non_stream" });
@@ -507,7 +506,7 @@ async function handleChatCompletionsWithBudget(
     // The direct lane validates the same boundary while decoding the conversation into the IR,
     // and sends the core only the request settings.
     if (directRoute) {
-      directConversation = chatConversationToIr(chatBody, chatBody.model as string, { allowUserAudio: allowCodexAppServerUserAudio });
+      directConversation = chatConversationToIr(chatBody, chatBody.model as string, { allowUserAudio: !!userAudioAdapter });
       // Unlike the bridge body below, the settings-only projection does not contain the
       // conversation. Account for the retained IR itself before an adapter materializes it
       // again; reasoning placeholders can be larger than the source Chat message.
@@ -518,7 +517,7 @@ async function handleChatCompletionsWithBudget(
       internalBody = chatSettingsBody(chatBody);
     } else {
       internalBody = chatToResponsesBody(chatBody, {
-        allowInlineAudio: allowCodexAppServerUserAudio || (settledRoute?.combo !== undefined
+        allowInlineAudio: !!userAudioAdapter || (settledRoute?.combo !== undefined
           && getCombo(config, settledRoute.combo.comboId)?.capabilityPolicy === "union"),
         // #7429: only a route that is and stays first-party Anthropic may receive signed thinking
         // a Chat client returns; a combo, policy or rewritten route resolves its target later.
@@ -713,9 +712,9 @@ async function handleChatCompletionsWithBudget(
           providerName: directRoute.providerName,
           modelId: directRoute.modelId,
           evidence: chatIrRouteEvidence(directConversation),
-          decode: base => withDirectChatConversation(base, chatBody, directConversation!, { allowUserAudio: allowCodexAppServerUserAudio }),
+          decode: base => withDirectChatConversation(base, chatBody, directConversation!, { allowUserAudio: !!userAudioAdapter }),
           bridgeConversation: () => {
-            const bridge = chatToResponsesBody(chatBody);
+            const bridge = chatToResponsesBody(chatBody, { allowInlineAudio: !!userAudioAdapter });
             return {
               input: bridge.input,
               ...(bridge.instructions !== undefined ? { instructions: bridge.instructions } : {}),
@@ -822,7 +821,7 @@ async function handleChatCompletionsWithBudget(
     ) {
       classified.code = upstreamCode;
       classified.type = "permission_error";
-    } else if (allowCodexAppServerUserAudio && isProxyError(upstream) && isCodexAppServerRefusalCode(upstreamCode)) {
+    } else if (userAudioAdapter === "codex-app-server" && isProxyError(upstream) && isCodexAppServerRefusalCode(upstreamCode)) {
       classified.code = upstreamCode;
     } else if (upstreamCode === UNDECLARED_TOOL_CALL_ERROR_CODE) {
       // The guard's deterministic refusal keeps its wire identity — same code the

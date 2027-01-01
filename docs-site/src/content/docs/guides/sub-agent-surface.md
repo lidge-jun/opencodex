@@ -1,5 +1,5 @@
 ---
-title: Sub-agent Surface (v1 / base / v2)
+title: Sub-agent Surface (v1 / base / v2 / v2-plaintext)
 description: Control how Codex spawns and manages sub-agents across all models.
 ---
 
@@ -17,26 +17,47 @@ Choose the mode for **new sessions**. Existing sessions keep the surface they st
 | Mode | What Codex gets | Who should pick it |
 | --- | --- | --- |
 | **v1** (default) | Classic namespaced `spawn_agent`, `send_input`, `resume_agent`, and `close_agent` tools. A spawn can select another model directly. | Anyone who delegates across providers, especially native-to-routed children. This is what a fresh install ships with. |
-| **base** | Upstream model pins: GPT-5.6 Sol/Terra use v2, Luna uses v1, and unpinned models follow Codex's `multi_agent_v2` feature flag. | Operators who want Codex's per-model pins and whose parent and child models sit on the same side of the provider boundary. Note that its pins put Sol and Terra on v2. |
+| **base** | Upstream model pins. Models without a pin follow the Codex `multi_agent_v2` feature flag. | Operators who want Codex to supply the defaults. |
 | **v2** | Flat `spawn_agent`, `send_message`, `followup_task`, `interrupt_agent`, and agent-list tools, with concurrent sessions. | Users who want the newer concurrent workflow and understand model inheritance and the encrypted-task limitation below. |
+| **v2-plaintext** | The v2 tools with experimental plaintext delivery on eligible routes. | Users who accept that task text can remain in history and provider requests. |
 
-On **v2**, an optional **Keep ChatGPT on v1** switch (`keepNativeChatGptOnV1`) leaves Sol/Terra
-on the v1 surface so they can still spawn Grok or Claude. ChatGPT-native parents encrypt v2
-`NEW_TASK` bodies; routed models cannot read them. Routed parents stay on v2, where child tasks
-are plaintext. OpenCodex disables the global `multi_agent_v2` override for this hybrid because
-Codex applies that override before per-model catalog pins. This is a switch *inside* v2, not a
-fourth catalog mode.
+In **v2**, **Keep ChatGPT on v1** (`keepNativeChatGptOnV1`) sets ChatGPT-native parents to v1
+so they can delegate to routed models. Routed parents default to v2. Some third-party Responses
+routes also produce encrypted tasks that a routed child cannot read. In that case, set the
+affected parent to v1.
 
-A single model can also take its own surface, whatever the mode:
-`ocx v2 model-mode <model> <v1|v2|v2-plaintext>` sets it and `default` removes it. Every model
-without an entry keeps following the mode. The entry decides which tools that model gets when it
-starts a session, and whether it can delegate further when a v2 parent spawns it: a v1 child runs
-as a leaf worker. A v1 entry needs the global override off, like the switch above.
+### Choose a mode for one model
+
+For a routed model, copy the full ID from `ocx models live` while the proxy is running.
+Keep the provider prefix. For example, `ZQ/gpt-6.2-sol` and the native `gpt-6.2-sol` are separate entries.
+
+For a native model tied to one account, copy `<selector>/<model>` from the synced Codex catalog.
+The prefix is the configured account selector. For standard native models, `ocx models live`
+shows only the bare ID, which selects a different entry.
+
+These commands select v1 for the routed parent in new sessions and show the saved settings.
+
+```bash
+ocx v2 model-mode ZQ/gpt-6.2-sol v1
+ocx v2 status
+```
+
+In **base** mode, if the global `multi_agent_v2` override is on, review the effect on other
+unpinned models before running `ocx v2 off`. The CLI refuses the v1 entry until that override
+is off. In the other modes, adding a v1 entry turns the override off automatically.
+
+An entry in `multiAgentModeByModel` takes priority over both the selected mode and **Keep
+ChatGPT on v1**. The same entry applies when that model is a child. The roster has no separate
+mode selector. Use `ocx v2 model-mode ZQ/gpt-6.2-sol default` to remove just this entry.
+
+Choosing `v2-plaintext` for a model requires `--acknowledge-plaintext-agent-messages`.
+It applies to eligible requests, including later requests from existing v2 sessions. It
+does not rewrite stored history or make arbitrary third-party Responses routes compatible.
+See [V2 plaintext agent messages](/reference/configuration/agents/#plaintext-v2-agent-messages).
 
 :::tip[Not sure?]
-Stay on **v1**, the shipped default. Choose **base** or **v2** only when your parent and child models
-sit on the same side of the provider boundary — on both, a task handed from a ChatGPT model to a
-routed one arrives encrypted and fails. The dashboard asks before either, and links to
+Start with **v1**, the default for new installations. On v2, a native ChatGPT parent can send
+an encrypted task that a routed child cannot read. Before choosing **base** or **v2**, see
 [Why v1 is the default](/guides/subagent-v1-default/).
 :::
 
@@ -72,18 +93,19 @@ results keep their required `call_id`; native passthrough and routed (portable) 
 
 ## How it works
 
-The selected mode controls the `multi_agent_version` field in every catalog entry Codex reads:
+For models without their own entry, the selected mode sets `multi_agent_version` in the catalog.
 
-- **v1** stamps `multi_agent_version = "v1"` on every model.
+- **v1** selects `"v1"`.
 - **base** restores upstream pins. Unpinned entries follow the native `multi_agent_v2` feature flag.
-- **v2** stamps `multi_agent_version = "v2"` on every model, except when **Keep ChatGPT on v1** is enabled: ChatGPT-native rows stay `"v1"` and routed or combo rows stay `"v2"`.
+- **v2** selects `"v2"`. With **Keep ChatGPT on v1**, ChatGPT-native rows use `"v1"` instead.
+- **v2-plaintext** selects `"v2"` with the global override off and enables experimental plaintext delivery on eligible routes.
 
 opencodex applies this as the final pass to both the live `/v1/models` catalog and the catalog synced
 to disk. That is why a mode change affects newly created App, CLI, and TUI sessions consistently.
 
-For a v2 roster, eligibility has three states: an entry stamped `"v2"`, explicitly set to `null`, or
-with no `multi_agent_version` field is eligible. A genuine `"v1"` pin is excluded because it states
-that the model belongs to the other collaboration surface.
+A v2 parent can delegate to a model pinned to `"v1"`. The child can finish the task but cannot
+delegate it further. A `null` or missing `multi_agent_version` also allows a leaf worker.
+Only `"v2"` allows further delegation. Codex skips `"disabled"` rows on v2.
 
 ## Which models `spawn_agent` advertises
 
@@ -344,8 +366,8 @@ recovery does not change the encrypted v2 task-delivery restrictions described a
 
 ### GUI
 
-- **Dashboard** → first stat cell: choose **v1**, **base**, or **v2**.
-- **Models** → top-row segmented control: choose the same global mode.
+- **Dashboard** and **Models** offer the global modes **v1**, **base** and **v2**. When supported,
+  **v2-plaintext** requires confirmation. Use the CLI for per-model settings.
 - **Dashboard** → **Sub-agent delegation**: set guidance model/effort and the native-default opt-in.
 - **Subagents**: choose and order the roster and configure the global fallback chain.
 
@@ -415,8 +437,8 @@ a positive partial count before passing a model or effort override.
 
 ### Why is a configured model missing from the v2 roster?
 
-It may be picker-hidden, outside the 16-model display limit, missing from the catalog, or pinned
-to v1. A `"v2"`, `null`, or absent surface value is eligible; a real `"v1"` pin is not.
+Check that the model is in the catalog, visible in the picker and among the first 16 eligible
+rows by priority. On v2, `"disabled"` excludes a row. A `"v1"` pin still allows a leaf worker.
 
 ### Why does `spawn_agent` list models I did not feature?
 
@@ -481,7 +503,7 @@ tier that Codex converts to `max`; opencodex then maps or clamps the value for t
 The model context cap is independent of sub-agent mode. Configure it on the Models page; native
 OpenAI models retain their real context windows.
 
-The experimental `plaintextV2AgentMessages` field is unset in a fresh config. Explicit `true` or the separately selected `v2-plaintext` mode enables the compiler. That mode also selects V2 for new chats without enabling the global override; leaving it preserves the independent field. Compilation follows the current setting on subsequent eligible requests, including existing V2 sessions. Existing ciphertext is not decrypted or stored history rewritten, and disabling does not delete retained copies. The caller must use the Responses wire, and the final destination must use
+The experimental `plaintextV2AgentMessages` field is unset in a fresh config. Setting the field to `true` enables compilation for every eligible sender. Otherwise the sender’s own entry, or the global mode if it has no entry, must be `v2-plaintext`. Changing the mode leaves the independent field intact. Compilation follows the current setting on subsequent eligible requests, including existing V2 sessions. Existing ciphertext is not decrypted or stored history rewritten, and disabling does not delete retained copies. The caller must use the Responses wire, and the final destination must use
 `adapter: "openai-responses"`, `authMode: "forward"`, and the exact base URL
 `https://chatgpt.com/backend-api/codex`. OpenAI API-key providers, custom compatible gateways,
 routes to other providers, and non-Responses callers are excluded by default. The experimental

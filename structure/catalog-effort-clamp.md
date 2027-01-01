@@ -184,6 +184,15 @@ the router's destination for the base (`previewRouteModel`, with the same
 `supportsPersistent`, `noReasoningModels` included. Discovery lists
 the sibling only for readable native ids that the catalog pins with Persistent.
 
+The suffix also composes with a synthetic Fast row, in that order only:
+`<selector>--fast--persistent`. The Persistent decoder judges the route of the Fast row's bare model, model-map entry included, through
+`parseFastOnlyRowId` (`src/server/fast-row.ts`) and returns the base with `--fast` still on it, so
+the ingress Fast parser that runs next applies the tier. A real model named `x--fast` keeps its
+own route even when a model-map entry names `x`, and is judged by its own ladder. `fastRows: false`
+turns the composition off. Discovery lists the combined row only beside a listed native Fast row, and
+only when that exact id decodes, its base still parses as a synthetic Fast row, and no model-map entry sends the bare model elsewhere
+(`persistentRowSelectable`).
+
 The Persistent texts are added per physical attempt, not at ingress. On an Anthropic Messages turn
 (`_anthropicInbound`) bound for the canonical ChatGPT destination,
 `src/adapters/openai-responses/persistent-mode-input.ts` adds the pinned `persistent_instructions`

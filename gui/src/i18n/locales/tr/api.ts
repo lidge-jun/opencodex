@@ -209,6 +209,7 @@ export const api: Record<keyof typeof source, string> = {
   "api.clientConfig.clineDownloaded": "{filename} indirildi. Henüz değişiklik yapılmadı; settings ve catalog ayrı Cline dosyalarına aittir.",
   "api.clientConfig.copilotReferenceWarning": "Bu JSON yalnızca referans içindir. SQLite veritabanına (data.db) asla birleştirmeyin veya veritabanını bu dosyayla değiştirmeyin. Bunun yerine yönetilen entegrasyonu kullanın.",
   "api.clientConfig.copilotDownloaded": "{filename} indirildi. {warning}",
+  "api.clientConfig.dshTuiWarning": "Eski settings.yaml dosyası tek seferlik içe aktarım içindir. Mevcut profil için DSH TUI entegrasyonunu kullanın.",
   "api.clientConfig.copy": "JSON Kopyala",
   "api.clientConfig.download": "İndir",
   "api.clientConfig.loading": "İstemci konfigürasyonu oluşturuluyor…",

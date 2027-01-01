@@ -206,11 +206,10 @@ describe("the client registries cannot drift apart", () => {
   test("source preservation and the restore home rule are registry capabilities", () => {
     expect(INTEGRATION_CLIENTS.omp.sourcePreservingYaml?.path).toEqual(["providers", "opencodex"]);
     expect(INTEGRATION_CLIENTS.hermes.sourcePreservingYaml?.path).toEqual(["providers", "opencodex"]);
-    expect(INTEGRATION_CLIENTS.dsh.sourcePreservingYaml?.path).toEqual([
-      "llm-pi-ai", "providers", "opencodex",
-    ]);
+    for (const id of ["dsh", "dsh-tui"] as const)
+      expect(INTEGRATION_CLIENTS[id].sourcePreservingYaml?.path).toEqual(["llm-pi-ai", "providers", "opencodex"]);
     expect(INTEGRATION_CLIENT_IDS.filter(id => INTEGRATION_CLIENTS[id].restoreRequiresHome))
-      .toEqual(["dsh", "mcode", "commandcode", "cline"]);
+      .toEqual(["dsh", "dsh-tui", "mcode", "commandcode", "cline"]);
   });
 });
 
@@ -265,6 +264,7 @@ describe("every client survives a full lifecycle", () => {
     kimi: '[providers.mine]\napi = "http://keep-me"\n',
     gajae: "providers:\n  mine:\n    api: http://keep-me\n",
     dsh: "llm-pi-ai:\n  providers:\n    mine:\n      api: openai-completions\n",
+    "dsh-tui": "llm-pi-ai:\n  providers:\n    mine:\n      api: openai-completions\n",
     mcode: "custom_provider:\n  mine:\n    name: Keep Me\n",
     zcode: '{\n  "provider": {\n    "builtin:zai-start-plan": { "name": "Keep Me", "kind": "anthropic" }\n  }\n}\n',
     "gentle-shell": '{"providers":{"mine":{"api":"http://keep-me"}}}\n',

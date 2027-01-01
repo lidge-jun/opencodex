@@ -1,8 +1,12 @@
 import { closeSync, constants as fsConstants, existsSync, fstatSync, openSync, readSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
-import { atomicWriteFile, getConfigDir } from "../config";
+import { atomicWriteFileAsync, getConfigDir } from "../config";
+import { createAtomicSnapshotWriter, windowsHardeningApplies } from "../config/atomic-write";
 import { withConfigDirHardeningSettled } from "../config/paths";
+import { trackBackgroundWork } from "../lib/background-work";
+import { recordOwnedConfigPath } from "../lib/config-ownership";
 import { validResetAtToMs, type StoredAccountQuota } from "./quota-types";
+import { MAIN_CODEX_ACCOUNT_ID } from "./account-id";
 import type { CodexQuotaHistory } from "./quota-history";
 import { RESET_AT_FIELDS, withoutInvalidResetTimes, withoutRetiredCodexQuota } from "./quota-parse";
 import {
@@ -17,6 +21,9 @@ const QUOTA_DISK_MAX_AGE_MS = 6 * 60 * 60_000;
 const QUOTA_PERSIST_DEBOUNCE_MS = 250;
 /** Match the reset ledger's maximum deferral under sustained quota observations. */
 const QUOTA_PERSIST_MAX_DEFERRAL_MS = 1_000;
+const quotaSnapshot = createAtomicSnapshotWriter(() => {
+  console.warn("[codex-quota] A private temporary snapshot may remain beside the quota cache. Verify ownership before removal.");
+});
 
 type QuotaDiskFile = {
   version: 1;
@@ -31,10 +38,47 @@ type QuotaDiskFile = {
 let diskHydrated = false;
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
 let persistStartedAt: number | null = null;
-/** The latest admitted snapshot write; settles even when admission times out. */
+/** The chain of snapshot writes, one at a time; settles even when admission times out. */
 let persistWrite: Promise<void> = Promise.resolve();
-/** Bumped by a full clear so a fired callback still waiting for ACL admission writes nothing. */
+interface PendingSnapshot {
+  write: Promise<void>;
+  json: string;
+  generation: number;
+  started?: boolean;
+}
+const pendingByHome = new Map<string, PendingSnapshot>();
+
+export async function drainQuotaPersistence(dir: string): Promise<void> {
+  while (pendingByHome.has(dir)) await pendingByHome.get(dir)?.write;
+}
+
+/** Bumped by every clear so a save that still holds the cleared rows writes nothing. */
 let persistGeneration = 0;
+export function invalidateQuotaSaves(accountId?: string): boolean {
+  const previous = persistGeneration++;
+  if (!accountId) return false;
+  for (const [dir, pending] of pendingByHome) {
+    if (pending.generation !== previous) continue;
+    const file: QuotaDiskFile = JSON.parse(pending.json);
+    delete file.quotas[accountId];
+    delete file.poolShortWindowEvidence?.[accountId];
+    delete file.poolTopologyUnknownAt?.[accountId];
+    delete file.history?.accounts[accountId];
+    if (accountId === MAIN_CODEX_ACCOUNT_ID) delete file.mainPolicyQuota;
+    const json = JSON.stringify(file) + "\n";
+    if (pending.started) queueSnapshot(dir, json);
+    else {
+      pending.json = json;
+      pending.generation = persistGeneration;
+    }
+  }
+  return pendingByHome.get(getConfigDir())?.generation === persistGeneration;
+}
+
+function queueSnapshot(dir: string, json: string): void {
+  pendingByHome.set(dir, { json, generation: persistGeneration, write: enqueueQuotaWrite(dir) });
+}
+
 /** Test seam: wait for a fired persistence callback's admitted write. */
 export function settleQuotaPersistenceForTests(): Promise<void> { return persistWrite; }
 
@@ -126,35 +170,63 @@ export function schedulePersistAccountQuotas(): void {
   persistTimer = setTimeout(() => {
     persistTimer = null;
     persistStartedAt = null;
-    // Admitted after an overlapping optional config-root ACL flight (#7815); the snapshot is
-    // taken inside the callback, and a timed-out admission skips this best-effort write.
     const dir = getConfigDir();
-    const generation = persistGeneration;
-    persistWrite = withConfigDirHardeningSettled(dir, () => {
-      if (generation !== persistGeneration) return;
-      const quotas: Record<string, StoredAccountQuota> = {};
-      const shortEvidence: Record<string, PoolShortWindowEvidence> = {};
-      const topologyUnknownAt: Record<string, number> = {};
-      for (const [accountId, quota] of accountQuota.entries()) {
-        quotas[accountId] = quota;
-        const evidence = poolShortWindowEvidence.get(quota);
-        if (evidence !== undefined) shortEvidence[accountId] = evidence;
-        const unknownAt = poolTopologyUnknownAt.get(quota);
-        if (unknownAt !== undefined) topologyUnknownAt[accountId] = unknownAt;
-      }
-      const body: QuotaDiskFile = {
-        version: 1,
-        quotas,
-        ...(Object.keys(shortEvidence).length > 0 ? { poolShortWindowEvidence: shortEvidence } : {}),
-        ...(Object.keys(topologyUnknownAt).length > 0 ? { poolTopologyUnknownAt: topologyUnknownAt } : {}),
-        ...(mainPolicyQuota ? { mainPolicyQuota } : {}),
-        history: quotaHistory.serialize(),
-      };
-      atomicWriteFile(join(dir, QUOTA_CACHE_FILENAME), `${JSON.stringify(body)}\n`);
-    }).catch(() => {
-      // Best-effort persistence only.
-    });
+    try {
+      queueSnapshot(dir, quotaSnapshotJSON());
+    } catch {
+      // Serialization failures are best-effort just like disk failures.
+    }
   }, delay);
+}
+
+function quotaSnapshotJSON(): string {
+  const quotas: Record<string, StoredAccountQuota> = {};
+  const shortEvidence: Record<string, PoolShortWindowEvidence> = {};
+  const topologyUnknownAt: Record<string, number> = {};
+  for (const [accountId, quota] of accountQuota.entries()) {
+    quotas[accountId] = quota;
+    const evidence = poolShortWindowEvidence.get(quota);
+    if (evidence !== undefined) shortEvidence[accountId] = evidence;
+    const unknownAt = poolTopologyUnknownAt.get(quota);
+    if (unknownAt !== undefined) topologyUnknownAt[accountId] = unknownAt;
+  }
+  const body: QuotaDiskFile = {
+    version: 1,
+    quotas,
+    ...(Object.keys(shortEvidence).length > 0 ? { poolShortWindowEvidence: shortEvidence } : {}),
+    ...(Object.keys(topologyUnknownAt).length > 0 ? { poolTopologyUnknownAt: topologyUnknownAt } : {}),
+    ...(mainPolicyQuota ? { mainPolicyQuota } : {}),
+  };
+  return `{"history":${quotaHistory.diskJSON()},${JSON.stringify(body).slice(1)}\n`;
+}
+
+function enqueueQuotaWrite(dir: string): Promise<void> {
+  const path = join(dir, QUOTA_CACHE_FILENAME);
+  const write: Promise<void> = persistWrite.then(async () => {
+    const pending = pendingByHome.get(dir);
+    if (pending?.write !== write || pending.generation !== persistGeneration) return;
+    pending.started = true;
+    const generation = pending.generation;
+    const asynchronous = await withConfigDirHardeningSettled(dir, () => {
+      if (generation !== persistGeneration) return false;
+      if (!windowsHardeningApplies()) {
+        quotaSnapshot.write(path, pending.json);
+        return false;
+      }
+      recordOwnedConfigPath(dir, path);
+      return true;
+    });
+    if (!asynchronous) return;
+    await atomicWriteFileAsync(path, pending.json, undefined, { validateBeforeRename: () => {
+      if (generation !== persistGeneration) throw new Error("quota cache cleared during its save");
+    } });
+  }).catch(() => {
+    // Best-effort persistence only.
+  }).finally(() => {
+    if (pendingByHome.get(dir)?.write === write) pendingByHome.delete(dir);
+  });
+  persistWrite = trackBackgroundWork("codex-quota-cache-save", write);
+  return write;
 }
 
 export function clearQuotaPersistence(): void {
@@ -164,8 +236,8 @@ export function clearQuotaPersistence(): void {
     persistTimer = null;
   }
   persistStartedAt = null;
-  persistGeneration += 1;
   try {
+    quotaSnapshot.reset();
     const path = join(getConfigDir(), QUOTA_CACHE_FILENAME);
     if (existsSync(path)) unlinkSync(path);
   } catch {

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { gatherRoutedModels } from "../../src/codex/catalog";
 import { clearModelCache } from "../../src/codex/model-cache";
 import type { OcxConfig, OcxProviderConfig } from "../../src/types";
+import { forgetLiveModelRows } from "../helpers/forget-live-model-rows";
 
 // Phase 2 of devlog/model_update/260709_model_refresh: live /models discovery is the
 // authoritative lineup; static config lists are the fallback seed. These tests pin the
@@ -38,6 +39,7 @@ const originalFetch = globalThis.fetch;
 afterEach(() => {
   globalThis.fetch = originalFetch;
   clearModelCache(PROVIDER);
+  forgetLiveModelRows();
   clearModelCache(HY3_PROVIDER);
   clearModelCache(HY3_CONTROL_PROVIDER);
   clearModelCache("xai");
