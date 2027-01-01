@@ -1,7 +1,7 @@
 import { enforceAppOwnedMemoryBudget, type RetainedStoreSnapshot } from "../../lib/app-owned-memory";
 import type { UsageSummary } from "../../usage/summary";
 
-type CachedUsageSummary = UsageSummary & {
+export type CachedUsageSummary = UsageSummary & {
   usageIncomplete?: true;
   usageIncompleteReason?: "oversized_rows";
   historyTruncated: boolean;
@@ -13,6 +13,7 @@ type CachedUsageSummary = UsageSummary & {
 };
 
 interface UsageSummaryCacheEntry {
+  usageInvalidRows?: boolean;
   revisionKey: string;
   /** path/dev/ino/birthtime only; appends keep this stable. */
   identityKey: string;
