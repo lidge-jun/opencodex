@@ -133,7 +133,10 @@ results returns 400 without claiming the batch or starting another child. An ord
 waits for outstanding calls even if it shares their stdout chunk. A transport failure immediately
 retires the turn and releases its slot. Declined calls return empty `contentItems` and `success: false`.
 
-A consumed result can precede a new user message without an intervening assistant reply. The store
+A consumed result can precede a new user message without an intervening assistant reply. For a new
+developer-only turn, a complete echoed batch and a changed note must match a successful completion
+under the same owner. The process keeps digests of up to 1,024 completed batches per owner lifetime.
+The store
 identifies outstanding results by call ID. A fresh turn validates replayed Codex function images
 as native image input under the usual type, size, count and model limits. A resume sends only
 the current results to the child. For an image result the parked child reads `model/list`

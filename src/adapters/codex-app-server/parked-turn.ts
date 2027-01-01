@@ -3,7 +3,7 @@ import type { AdapterEvent } from "../../types";
 import type { IncomingMeta } from "../base";
 import { retainedEventCodeUnits } from "../run-turn-queue";
 import type { CodexAppServerClient } from "./client";
-import { admitToolCall, externalCallId, type DynamicTools, type PendingRpcCall } from "./dynamic-tools";
+import { admitToolCall, completedBatchReceipt, externalCallId, type DynamicTools, type PendingRpcCall } from "./dynamic-tools";
 import { CodexAppServerInputError, modelModalityRefusal } from "./media";
 import type { CodexAppServerProfile } from "./profiles";
 import { buildServerRequestDeclineFrame, MAX_APP_SERVER_FRAME_BYTES, type RpcId } from "./protocol";
@@ -112,6 +112,7 @@ export class CodexTurn {
   private active?: Sink;
   private timer?: ReturnType<typeof setTimeout>;
   private generation = 0;
+  private recordCompletion?: () => void;
   private readonly closed = Promise.withResolvers<void>();
   private readonly ownerAborted = () => this.dispatch({ type: "OwnerAborted" });
 
@@ -340,6 +341,7 @@ export class CodexTurn {
       response.resolve();
       return;
     }
+    this.recordCompletion = completedBatchReceipt(tools);
     this.state = "claiming";
     clearTimeout(this.timer);
     for (const call of this.surfacedCalls.values()) {
@@ -389,6 +391,7 @@ export class CodexTurn {
 
   private close(interrupt: boolean, terminal?: Terminal): void {
     if (this.state === "closed") return;
+    if (!interrupt && terminal?.type === "done") this.recordCompletion?.();
     this.state = "closed";
     parkedTurns.remove(this);
     clearTimeout(this.timer);

@@ -12,7 +12,7 @@ import { CODEX_INPUT_REFUSALS, codexTurnRawMediaRefusal } from "./raw-media";
 import { parkedTurns } from "./parked-turn";
 import { dynamicToolsFor, isCodexCallId, MIXED_INPUT_REFUSAL, type DynamicTools } from "./dynamic-tools";
 import {
-  CodexAppServerInputError, modelModalityRefusal, CodexMediaBudget, MAX_CODEX_IMAGES, refuseInput,
+  CodexAppServerInputError, modelModalityRefusal, CodexMediaBudget, decodedLength, MAX_CODEX_IMAGES, MAX_CODEX_TOTAL_MEDIA_BYTES, refuseInput,
 } from "./media";
 export {
   CodexAppServerInputError, MAX_CODEX_AUDIO_BYTES, MAX_CODEX_IMAGE_BYTES,
@@ -110,6 +110,7 @@ interface InputGroup {
   segments: Segment[];
   atomic: boolean;
   images: number;
+  audioBytes: number;
   members: OcxMessage[];
 }
 
@@ -130,7 +131,10 @@ function groupMessages(messages: readonly OcxMessage[]): InputGroup[] {
       for (const segment of [MESSAGE_SEPARATOR, ...segments]) batch.group.segments.push(segment);
       continue;
     }
-    const group = { role: message.role, segments, images, atomic: ids.length > 0, members: [message] };
+    const audioBytes = message.role === "user" && Array.isArray(message.content)
+      ? message.content.reduce((sum, part) => part.type === "audio" && typeof part.data === "string"
+        ? sum + decodedLength(part.data.replace(/\s+/g, "")) : sum, 0) : 0;
+    const group = { role: message.role, segments, images, audioBytes, atomic: ids.length > 0, members: [message] };
     groups.push(group);
     batch = ids.length ? { group, ids: new Set(ids) } : undefined;
   }
@@ -144,8 +148,10 @@ function retainMessages(groups: InputGroup[], maxTextBytes: number, selected?: S
   const kept = new Map<number, Segment[]>();
   let remaining = maxTextBytes;
   let imageSlots = MAX_CODEX_IMAGES;
+  let audioRoom = MAX_CODEX_TOTAL_MEDIA_BYTES;
   const keep = (index: number, truncate: boolean): boolean => {
-    const { segments, atomic, images } = groups[index]!;
+    const { segments, atomic, images, audioBytes } = groups[index]!;
+    if (!truncate && audioBytes > audioRoom) return false;
     if (images > imageSlots) {
       if (truncate) refuseInput(CODEX_INPUT_REFUSALS.imageCount);
       return false;
@@ -155,6 +161,7 @@ function retainMessages(groups: InputGroup[], maxTextBytes: number, selected?: S
     if (cost <= remaining) {
       kept.set(index, segments);
       imageSlots -= images;
+      audioRoom -= audioBytes;
       remaining -= cost;
       return true;
     }

@@ -7,7 +7,7 @@ import { CODEX_INPUT_REFUSALS } from "./raw-media";
 /** Decoded size caps. Base64 grows them by a third, which still fits the frame. */
 export const MAX_CODEX_IMAGE_BYTES = 3 * 1024 * 1024;
 export const MAX_CODEX_AUDIO_BYTES = 4 * 1024 * 1024;
-const MAX_CODEX_TOTAL_MEDIA_BYTES = 5 * 1024 * 1024;
+export const MAX_CODEX_TOTAL_MEDIA_BYTES = 5 * 1024 * 1024;
 export const MAX_CODEX_IMAGES = 16;
 
 /** An unlisted model follows the CLI default. A listed model must declare the modality. */
@@ -39,7 +39,7 @@ interface NativeMedia {
 /** Largest base64 length that can decode to `maxBytes`. */
 const maxBase64Length = (maxBytes: number): number => Math.ceil(maxBytes / 3) * 4;
 
-function decodedLength(base64: string): number {
+export function decodedLength(base64: string): number {
   const padding = base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0;
   return (base64.length / 4) * 3 - padding;
 }

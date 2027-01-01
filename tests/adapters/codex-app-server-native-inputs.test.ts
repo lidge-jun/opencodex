@@ -633,11 +633,11 @@ describe("codex-app-server input limits", () => {
     expect(build([png(MAX_CODEX_IMAGE_BYTES), wav(twoMiB + 1)])).toThrow("5 MiB in one turn");
     expect(build(Array.from({ length: 16 }, () => image(PNG)))).not.toThrow();
     expect(build(Array.from({ length: 17 }, () => image(PNG)))).toThrow("at most 16 images");
-    const full = user(Array.from({ length: 16 }, () => image(PNG)));
-    const latest = user([image(JPEG)]);
-    expect(buildCodexUserInput([full, user("x".repeat(200)), latest], 80)).toEqual([
-      { type: "text", text: "User:\n", text_elements: [] }, { type: "image", url: JPEG },
-    ]);
+    const replay = (old: unknown[], latest: unknown) => buildCodexUserInput([user(old), user("x".repeat(200)), user([latest])], 80);
+    const label = { type: "text", text: "User:\n", text_elements: [] }, current = wav(3 * 1024 * 1024);
+    expect(replay(Array(16).fill(image(PNG)), image(JPEG))).toEqual([label, { type: "image", url: JPEG }]);
+    for (const old of [wav(twoMiB + 1), current]) expect(replay([old], current)).toEqual([label, { type: "audio", url: "data:audio/wav;base64," + current.data }]);
+    expect(replay([wav(twoMiB)], current).map(item => item.type)).toEqual(["text", "audio", "text", "audio"]);
     const pixel = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=", "base64");
     const note = Buffer.alloc(MAX_CODEX_IMAGE_BYTES, 32);
     note.write("tEXtNote\0", 4);

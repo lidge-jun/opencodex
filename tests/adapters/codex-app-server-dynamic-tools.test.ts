@@ -170,8 +170,7 @@ describe("codex-app-server dynamic tools", () => {
   test("early, mismatched, undeclared and duplicate calls receive failed contentItems replies", async () => {
     const child = peer([call(1), call(2, { turnId: "other" }), call(3, { tool: "unknown" }),
       call(4, { callId: "private-1" })], true, [call(5, { turnId: "other" }), call(6)]);
-    const events = await child.run();
-    const ids = idsOf(events);
+    const ids = idsOf(await child.run());
     expect(ids).toHaveLength(2);
     expect(child.results()).toEqual([5, 2, 3, 4].map(id => ({ id, result: { contentItems: [], success: false } })));
     child.send(terminal());
@@ -188,6 +187,8 @@ describe("codex-app-server dynamic tools", () => {
     expect(readdirSync(spaces)).toHaveLength(1);
     child.stdin.emit("error", new Error("lost pipe"));
     expect(child.interrupts()).toHaveLength(1);
+    const { invocation, result } = continuation(ids[0]!);
+    refused(await child.run(responses([invocation, result, { role: "developer", content: "retry" }])));
     refused(await child.run(request(lifetime, ids)));
     expect(child.results()).toHaveLength(0);
     await child.removed;
@@ -195,8 +196,7 @@ describe("codex-app-server dynamic tools", () => {
   });
   test("a new message following current results cannot start another child", async () => {
     const child = peer();
-    const id = idsOf(await child.run())[0]!;
-    const { invocation, result, user } = continuation(id);
+    const { invocation, result, user } = continuation(idsOf(await child.run())[0]!);
     const next = peer([terminal()]);
     refused(await next.run(responses([invocation, result, user])));
     expect(next.spawns()).toBe(0);
@@ -204,28 +204,31 @@ describe("codex-app-server dynamic tools", () => {
     child.send(terminal());
     expect(await child.run(responses([invocation, result]))).toEqual([{ type: "done" }]);
     expect(child.results()).toHaveLength(1);
-    const history = responses([invocation, result, { role: "assistant", content: "finished" }, user]);
-    expect(await next.run(history)).toEqual([{ type: "done" }]);
+    expect(await next.run(responses([invocation, result, { role: "assistant", content: "finished" }, user]))).toEqual([{ type: "done" }]);
     expect(next.spawns()).toBe(1);
   });
   test("a consumed result immediately followed by a new user message starts a fresh turn", async () => {
     const child = peer();
-    const id = idsOf(await child.run())[0]!;
-    const { invocation, result, user } = continuation(id);
+    const { invocation, result, user } = continuation(idsOf(await child.run())[0]!);
     child.send(terminal());
     expect(await child.run(responses([invocation, result]))).toEqual([{ type: "done" }]);
-    const next = peer([terminal()]);
-    const history = responses([{ role: "user", content: "look up" }, invocation, result, user]);
-    expect(await next.run(history)).toEqual([{ type: "done" }]);
-    expect(next.spawns()).toBe(1);
-    const input = next.frames.find(frame => frame.method === "turn/start")!.params.input;
-    expect(input[0].text).toContain("found");
-    expect(input[0].text).toContain(user.content);
+    const developer = { ...user, role: "developer" };
+    refused(await child.run(responses([result, developer])));
+    refused(await child.run(responses([invocation, result])));
+    refused(await child.run({ ...responses([invocation, result, developer]), _currentInputMessageStart: 1 }));
+    for (const task of [user, developer]) {
+      const next = peer([terminal()]);
+      const history = responses([{ role: "user", content: "look up" }, invocation, result, task]);
+      expect(await next.run(history)).toEqual([{ type: "done" }]);
+      expect(next.spawns()).toBe(1);
+      const input = next.frames.find(frame => frame.method === "turn/start")!.params.input;
+      expect(input[0].text).toContain("found");
+      expect(input[0].text).toContain(task.content);
+    }
   });
   test("a consumed image result is native image history on the next user turn", async () => {
     const child = peer();
-    const id = idsOf(await child.run())[0]!;
-    const { invocation, result, user } = continuation(id);
+    const { invocation, result, user } = continuation(idsOf(await child.run())[0]!);
     const output = { ...result, output: [{ type: "input_image", image_url: png }] };
     child.send(terminal());
     expect(await child.run(responses([invocation, output]))).toEqual([{ type: "done" }]);
@@ -260,8 +263,7 @@ describe("codex-app-server dynamic tools", () => {
   });
   test("live custody refuses a non-trailing pending result even without a later assistant", async () => {
     const child = peer();
-    const id = idsOf(await child.run())[0]!;
-    const { invocation, result, user } = continuation(id);
+    const { invocation, result, user } = continuation(idsOf(await child.run())[0]!);
     const mixed = responses([invocation, result, user]);
     expect(dynamicToolsFor(mixed)?.results.size).toBe(0);
     const next = peer([terminal()]);
@@ -273,8 +275,7 @@ describe("codex-app-server dynamic tools", () => {
   });
   test("conversation input between the echoed call and its result cannot consume the batch", async () => {
     const child = peer();
-    const id = idsOf(await child.run())[0]!;
-    const { invocation, result, user } = continuation(id);
+    const { invocation, result, user } = continuation(idsOf(await child.run())[0]!);
     child.send(terminal());
     refused(await child.run(responses([invocation, user, result])));
     refused(await child.run(responses([invocation, { role: "assistant", content: "new text" }, result])));
@@ -286,8 +287,7 @@ describe("codex-app-server dynamic tools", () => {
   });
   test("a changed conversation prefix cannot masquerade as replayed history without an echoed call", async () => {
     const child = peer();
-    const id = idsOf(await child.run())[0]!;
-    const { result, user } = continuation(id);
+    const { result, user } = continuation(idsOf(await child.run())[0]!);
     child.send(terminal());
     refused(await child.run(responses([user, result])));
     expect(child.results()).toHaveLength(0);
@@ -845,8 +845,8 @@ createInterface({ input: process.stdin }).on("line", line => {
         body: JSON.stringify({ input, stream, model: "codex-app-server/gpt-5.4", tools: [{ type: "function", ...tool }] }),
         signal: AbortSignal.timeout(8_000),
       });
-      for (const stream of [false, true, "chat"] as const) {
-        const streaming = stream === true;
+      for (const stream of [false, true, "chat", "developer"] as const) {
+        const streaming = stream === true || stream === "developer";
         const first = await post("look up", streaming);
         const body = await first.text();
         expect(first.status).toBe(200);
@@ -883,7 +883,7 @@ createInterface({ input: process.stdin }).on("line", line => {
         expect(resumed.status).toBe(200);
         expect(existsSync(cwd)).toBe(false);
         expect(() => process.kill(pid, 0)).toThrow();
-        const fresh = await post([...input, followUp], streaming);
+        const fresh = await post([...input, stream === "developer" ? { ...followUp, role: "developer" } : followUp], streaming);
         expect(await fresh.text()).toContain("replayed image");
         expect(fresh.status).toBe(200);
         const replacement = JSON.parse(readFileSync(marker, "utf8"));

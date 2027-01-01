@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::sync::LazyLock;
 
 use crate::protocol::TurnEvent;
-use goat2_secret_redaction::{max_live_secret_len, redact_text, replacement};
+use goat2_secret_redaction::{is_secret_name, max_live_secret_len, redact_text, replacement};
 use regex::Regex;
 
 static LOCAL: LazyLock<Regex> = LazyLock::new(|| {
@@ -21,7 +21,7 @@ static MULTILINE_FIELD: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 static JSON_FIELD: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#""(?:[^"\\\r\n]|\\[^\r\n]){1,128}"[ \t\r\n]{0,64}:[ \t\r\n]{0,64}"#).unwrap()
+    Regex::new(r#"("(?:[^"\\\r\n]|\\[^\r\n]){1,128}")[ \t\r\n]{0,64}:[ \t\r\n]{0,64}"#).unwrap()
 });
 
 fn redact(raw: &str) -> String {
@@ -70,10 +70,14 @@ impl Channel {
         // Field names can be escaped. Keep their source line when JSON whitespace
         // crosses a newline, including while a long quoted value is still incomplete.
         let boundary = JSON_FIELD
-            .find_iter(raw)
-            .take_while(|field| field.start() < boundary)
-            .find(|field| field.as_str().contains(['\n', '\r']))
-            .map_or(boundary, |field| field.start());
+            .captures_iter(raw)
+            .take_while(|field| field.get(0).unwrap().start() < boundary)
+            .find(|field| {
+                field[0].contains(['\n', '\r'])
+                    && serde_json::from_str::<String>(&field[1])
+                        .map_or(true, |name| is_secret_name(&name))
+            })
+            .map_or(boundary, |field| field.get(0).unwrap().start());
         let prefix = &prefix[..boundary];
         let line = prefix.rfind('\n').map_or(0, |i| i + 1);
         let end = prefix[line..]
@@ -475,7 +479,7 @@ mod tests {
     #[test]
     fn complete_quoted_lines_stream_before_the_end() {
         let mut output = Output::default();
-        let code = "print(\"hello\")\n".repeat(400);
+        let code = "{\"title\":\n\"ok\"}\nprint(\"hello\")\n".repeat(400);
         let mut events = Vec::new();
         for _ in 0..3 {
             let next = output.push(TurnEvent::TextDelta(code.clone()));

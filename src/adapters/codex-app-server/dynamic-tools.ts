@@ -1,4 +1,4 @@
-/** Pure validation at the two boundaries of a client-executed function call. */
+/** Validation at the two boundaries of a client-executed function call. */
 import { createHash, randomBytes } from "node:crypto";
 import { DECLARABLE_HOSTED_TOOL_TYPES } from "../../responses/hosted-tool-policy";
 import type { OcxMessage, OcxParsedRequest, OcxToolResultMessage } from "../../types";
@@ -89,6 +89,25 @@ function followsCodexCall(messages: OcxMessage[], index: number): boolean {
     : before?.role === "assistant" && before.content.some(part => part.type === "toolCall" && isCodexCallId(part.id));
 }
 
+// An absent park alone cannot distinguish a completed batch from an expired or failed one.
+const completed = new WeakMap<AbortSignal, Map<string, string>>();
+const noteDigest = (notes: Iterable<OcxMessage>) =>
+  createHash("sha256").update(JSON.stringify([...notes].map(contextNote))).digest("hex");
+const batchKey = (owner: DynamicTools["owner"], ids: Iterable<string>) =>
+  createHash("sha256").update(JSON.stringify([owner.key, [...ids].sort()])).digest("hex");
+
+export function completedBatchReceipt(tools: DynamicTools): () => void {
+  const { owner } = tools;
+  const key = batchKey(owner, tools.results.keys());
+  const notes = noteDigest(tools.currentNotes);
+  return () => {
+    const batches = completed.get(owner.signal) ?? new Map<string, string>();
+    batches.set(key, notes);
+    if (batches.size > 1024) batches.delete(batches.keys().next().value!);
+    completed.set(owner.signal, batches);
+  };
+}
+
 /** A result-only continuation may include history and the calls the client is answering. */
 function currentResults(parsed: OcxParsedRequest, notes: Map<OcxMessage, string>): OcxToolResultMessage[] {
   const { messages } = parsed.context;
@@ -108,11 +127,17 @@ function currentResults(parsed: OcxParsedRequest, notes: Map<OcxMessage, string>
   const ids = new Set(tail.map(result => result.toolCallId));
   // The store distinguishes consumed history from live calls, even without an assistant reply.
   // Newly supplied text on either side of the result cannot be sent over the original RPC.
+  const unmatched = new Set(ids);
   let laterConversation = false;
   for (let i = first - 1; i >= start; i--) {
     const message = messages[i]!;
     if (message.role === "assistant") {
-      const answers = message.content.some(part => part.type === "toolCall" && ids.has(part.id));
+      let answers = false;
+      for (const part of message.content) {
+        if (part.type !== "toolCall" || !ids.has(part.id)) continue;
+        if (!unmatched.delete(part.id)) mixedInput();
+        answers = true;
+      }
       if (answers && laterConversation) mixedInput();
       if (!answers) laterConversation = true;
     } else if (message.role === "toolResult") {
@@ -120,6 +145,16 @@ function currentResults(parsed: OcxParsedRequest, notes: Map<OcxMessage, string>
         && ids.has(message.toolCallId)) mixedInput();
     } else {
       laterConversation = true;
+    }
+  }
+  const owner = parsed._acpResumeOwner;
+  const last = messages.at(-1);
+  if (owner && parsed._currentInputMessageStart === undefined && tail.length && ids.size === tail.length
+    && !unmatched.size && last && notes.get(last)?.trim()) {
+    const previous = completed.get(owner.signal)?.get(batchKey(owner, ids));
+    if (previous && previous !== noteDigest(notes.keys())) {
+      notes.clear();
+      return [];
     }
   }
   return tail;
