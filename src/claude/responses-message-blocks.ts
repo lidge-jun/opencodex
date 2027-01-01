@@ -3,7 +3,7 @@ import { decodeReasoningEnvelope, encodeReasoningEnvelope, isFutureReasoningEnve
 import { createEmptyReasoningGuard } from "./empty-reasoning-guard";
 import {
   anthropicUsage, boundedReasoningIdentity, isClaudeWebSearchToolName, isRec, messageSnapshot,
-  nativeEncryptedReasoning, parseToolArguments, sanitizeWebSearchInput, uuid, webSearchPairFromItem, type Rec,
+  nativeEncryptedReasoning, parseToolArguments, sanitizeWebSearchInput, uuid, webSearchPairFromItem, type Rec, type RefusalMask,
 } from "./outbound-wire";
 import { appendBufferedText } from "./responses-frame-decoder";
 
@@ -27,13 +27,12 @@ interface ToolBlock {
 
 type OpenBlock = ThinkingBlock | ToolBlock | { kind: "text"; index: number };
 
-const REFUSAL_ENTRY_BYTES = 64;
-
 export interface MessageBlockOptions {
   translatorBudget: TranslatorBudget;
   /** Prompt measurement for message_start when the upstream supplied no confirmed usage. */
   inputTokenFloor?: number;
   nativeReasoningTagFor?: (blob: string) => string | undefined;
+  refusalMask?: RefusalMask;
   /** Called once per visible text delta enqueued for the client, without the text. */
   onTextDelta?: () => void;
 }
@@ -47,9 +46,8 @@ export class ResponsesMessageBlocks {
   private progressMirrorId?: string;
   started = false;
   sawToolUse = false;
-  sawRefusal = false;
-  private readonly refusals = new Map<string, { text: string; bytes: number }>();
   webSearchRequests = 0;
+  private readonly refusal = { text: "", bytes: 0 };
 
   constructor(
     private readonly model: string,
@@ -150,77 +148,33 @@ export class ResponsesMessageBlocks {
     this.opts.onTextDelta?.();
   }
 
-  private refusal(outputIndex: unknown, contentIndex: unknown, value: unknown, delta: boolean) {
+  /** Refusal text waits for the terminal response, which may extend it, and so never closes an open tool call. */
+  bufferRefusal(value: unknown) {
     if (typeof value !== "string" || !value) return;
-    // Without a position a later snapshot cannot be matched; the terminal response supplies one.
-    if (!Number.isSafeInteger(outputIndex) || !Number.isSafeInteger(contentIndex)) return;
-    const key = `${outputIndex}:${contentIndex}`;
-    let part = this.refusals.get(key);
-    if (!part) {
-      this.budget.chargeRetained(REFUSAL_ENTRY_BYTES, { kind: "retained_collectors" });
-      part = { text: "", bytes: 0 };
-      this.refusals.set(key, part);
-    }
-    this.sawRefusal = true;
-    // Delivered text cannot be withdrawn, so a shorter or conflicting snapshot adds nothing.
-    if (!delta && !value.startsWith(part.text)) return;
-    const suffix = delta ? value : value.slice(part.text.length);
-    if (!suffix) return;
-    appendBufferedText(part, suffix, this.budget, { kind: "retained_collectors" });
-    this.text(suffix);
+    appendBufferedText(this.refusal, value, this.budget, { kind: "retained_collectors" });
   }
 
-  refusalEvent(data: Rec, delta: boolean) {
-    this.refusal(data.output_index, data.content_index, delta ? data.delta : data.refusal, delta);
+  releaseRefusal() {
+    this.budget.releaseRetained(this.refusal.bytes, { kind: "retained_collectors" });
+    this.refusal.text = "";
+    this.refusal.bytes = 0;
   }
 
-  refusalPart(outputIndex: unknown, contentIndex: unknown, part: unknown) {
-    if (isRec(part) && part.type === "refusal") this.refusal(outputIndex, contentIndex, part.refusal, false);
-  }
-
-  private refusalItem(outputIndex: unknown, item: Rec) {
-    if (item.type !== "message" || !Array.isArray(item.content)) return;
-    item.content.forEach((part, contentIndex) => this.refusalPart(outputIndex, contentIndex, part));
-  }
-
-  refusalSnapshot(response: Rec) {
-    const output = Array.isArray(response.output) ? response.output : [];
-    const parts = output.flatMap((item, outputIndex) =>
-      isRec(item) && item.type === "message" && Array.isArray(item.content)
-        ? item.content.flatMap((part, contentIndex) => isRec(part) && part.type === "refusal" && typeof part.refusal === "string" && part.refusal
-          ? [{ outputIndex, contentIndex, key: `${outputIndex}:${contentIndex}`, text: part.refusal }] : [])
-        : []);
-    // A terminal response may renumber its output. Each delivered part accounts for one terminal part:
-    // the same text at its own position first, then the same text elsewhere, then a longer text in place.
-    const delivered = new Map(this.refusals);
-    const keysByText = new Map<string, string[]>();
-    for (const [key, { text }] of delivered) {
-      const keys = keysByText.get(text);
-      if (keys) keys.push(key);
-      else keysByText.set(text, [key]);
-    }
-    const missing = parts
-      .filter(({ key, text }) => delivered.get(key)?.text !== text || !delivered.delete(key))
-      .filter(({ text }) => {
-        const keys = keysByText.get(text) ?? [];
-        while (keys.length > 0) if (delivered.delete(keys.pop()!)) return false;
-        return true;
-      });
-    for (const { outputIndex, contentIndex, key, text } of missing) {
-      if (delivered.has(key)) this.refusal(outputIndex, contentIndex, text, false);
-      else {
-        this.sawRefusal = true;
-        this.text(text);
+  /** Emits the terminal refusal text, or the streamed text when the terminal has none or only its beginning. */
+  emitRefusal(response: Rec): boolean {
+    let text = "";
+    for (const item of Array.isArray(response.output) ? response.output : []) {
+      if (!isRec(item) || item.type !== "message" || !Array.isArray(item.content)) continue;
+      for (const part of item.content) {
+        if (isRec(part) && part.type === "refusal" && typeof part.refusal === "string") text += part.refusal;
       }
     }
-    this.releaseRefusals();
-  }
-
-  releaseRefusals() {
-    for (const part of this.refusals.values()) {
-      this.budget.releaseRetained(REFUSAL_ENTRY_BYTES + part.bytes, { kind: "retained_collectors" });
-    }
-    this.refusals.clear();
+    const mask = (value: string) => value && (this.opts.refusalMask?.apply?.(value) ?? value);
+    const held = this.refusal.text;
+    if (held.startsWith(text) || mask(held).startsWith(mask(text))) text = held;
+    this.releaseRefusal();
+    this.text(mask(text));
+    return text.length > 0;
   }
 
   private ensureThinking(): ThinkingBlock {
@@ -331,7 +285,7 @@ export class ResponsesMessageBlocks {
     if (pair.completed && pair.name === "web_search") this.webSearchRequests++;
   }
 
-  finishItem(item: unknown, outputIndex: unknown) {
+  finishItem(item: unknown) {
     if (!isRec(item)) return;
     if (item.type !== "reasoning" && item.type !== "message") this.guard.progress();
     switch (item.type) {
@@ -347,7 +301,6 @@ export class ResponsesMessageBlocks {
         this.close();
         break;
       case "message":
-        this.refusalItem(outputIndex, item);
         if (this.open?.kind === "text") this.close();
         break;
       case "reasoning":

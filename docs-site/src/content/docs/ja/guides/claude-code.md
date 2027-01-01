@@ -584,7 +584,7 @@ role、`tool_use_id` のない `tool_result`、id/name のない `tool_use`、na
 | 終了イベント | `message_delta` → `message_stop` |
 | 終了前に EOF | 502 形式 `api_error` |
 
-**中断理由マッピング:** `completed` → `tool_use`(ツール呼び出しがあるとき)または `end_turn`、
+**中断理由マッピング:** `completed` → `tool_use`(クライアントの `tool_use` ブロックがあるとき)、`refusal`(上流が拒否文を返したとき、[詳細](/reference/proxy-formats/#post-v1messages-and-count_tokens))または `end_turn`、
 `incomplete/max_output_tokens` → `max_tokens`、`incomplete/content_filter` → `refusal` です。
 
 **エラー分類:** 400 `invalid_request_error`、401 `authentication_error`、

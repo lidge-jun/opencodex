@@ -10,7 +10,9 @@ import {
 } from "../../src/claude/outbound";
 import { isTranslatorBudgetExceededError } from "../../src/lib/translator-budget";
 import { encodeAnthropicMessageSse, foldAnthropicMessage } from "../../src/protocols/encoders/messages";
-import type { AdapterEvent } from "../../src/types";
+import { handleClaudeMessages } from "../../src/server/claude-messages";
+import type { AdapterEvent, OcxConfig } from "../../src/types";
+import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import { createTestTranslatorBudget } from "../helpers/translator-budget";
 
 
@@ -451,6 +453,7 @@ describe("Responses refusal -> Anthropic Messages", () => {
   const MODEL = "fixture-model";
   const refusal = (text: string) => ({ type: "refusal", refusal: text });
   const message = (...content: Rec[]) => ({ type: "message", id: "msg_1", role: "assistant", content });
+  const messageAs = (id: string, ...content: Rec[]) => ({ ...message(...content), id });
   const call = { type: "function_call", id: "fc_1", call_id: "call_1", name: "lookup", arguments: "{}" };
   const completed = (...output: Rec[]) => ({ type: "response.completed", response: { status: "completed", output } });
   const at = (type: string, content_index: number, fields: Rec) =>
@@ -460,7 +463,8 @@ describe("Responses refusal -> Anthropic Messages", () => {
     return new Response(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join("")).body!;
   }
 
-  async function translate(events: Rec[], translatorBudget = createTestTranslatorBudget()) {
+  async function translate(events: Rec[]) {
+    const translatorBudget = createTestTranslatorBudget();
     const stream = responsesSseToAnthropicSse(upstream(events), MODEL, { translatorBudget, pingIntervalMs: 0 });
     const frames = (await new Response(stream).text()).split("\n\n").filter(Boolean)
       .map(frame => JSON.parse(frame.slice(frame.indexOf("data: ") + 6)));
@@ -471,99 +475,107 @@ describe("Responses refusal -> Anthropic Messages", () => {
       else if (frame.type === "content_block_delta") blocks[frame.index] += frame.delta.text ?? frame.delta.partial_json;
       else if (frame.type === "message_delta") stopReason = frame.delta.stop_reason;
     }
+    expect(frames.map(frame => frame.type).filter(type => type === "message_stop" || type === "error")).toEqual(["message_stop"]);
     return { blocks, stopReason };
   }
 
-  test("stream: repeated snapshots of two parts add only the missing suffix", async () => {
-    const item = message(refusal("I can't "), refusal("I can't help."));
+  test("stream: the terminal refusal is sent once, or the streamed one if the terminal is cut short", async () => {
+    const delta = (output_index: number, text: string) =>
+      ({ ...at("response.refusal.delta", 0, { delta: text }), output_index, item_id: `msg_${output_index}` });
+    const reasoning = { type: "reasoning", summary: [] };
     expect(await translate([
-      at("response.refusal.delta", 0, { delta: "I " }),
-      at("response.refusal.delta", 0, { delta: "can't " }),
-      at("response.refusal.done", 0, { refusal: "I can't " }),
-      at("response.content_part.done", 0, { part: refusal("I can't ") }),
-      at("response.refusal.delta", 1, { delta: "I can't" }),
-      at("response.refusal.done", 1, { refusal: "I can't help" }),
-      at("response.content_part.done", 1, { part: refusal("I can't help") }),
-      { type: "response.output_item.done", output_index: 0, item },
-      completed(item),
-    ])).toEqual({ blocks: ["text:I can't I can't help."], stopReason: "refusal" });
-  });
-
-  test("stream: a refusal found only in the terminal response is emitted", async () => {
-    expect(await translate([completed(message(refusal("No.")))]))
+      delta(1, "No."),
+      { ...at("response.refusal.done", 0, { refusal: "No." }), output_index: 1 },
+      delta(2, "No."),
+      completed(messageAs("msg_1", refusal("No.")), reasoning, messageAs("msg_2", refusal("No. More."))),
+    ])).toEqual({ blocks: ["text:No.No. More."], stopReason: "refusal" });
+    expect(await translate([delta(0, "I can"), completed(messageAs("msg_0", refusal("I can't "), refusal("help.")))]))
+      .toEqual({ blocks: ["text:I can't help."], stopReason: "refusal" });
+    expect(await translate([delta(0, "I cannot give details."), completed(messageAs("msg_0", refusal("No.")))]))
       .toEqual({ blocks: ["text:No."], stopReason: "refusal" });
-    expect(await translate([completed(message(refusal("No."), refusal("No.")))]))
-      .toEqual({ blocks: ["text:No.No."], stopReason: "refusal" });
+    const cutShort = [delta(0, "I can't help."), completed(messageAs("msg_0", refusal("I can't")))];
+    expect(await translate(cutShort)).toEqual({ blocks: ["text:I can't help."], stopReason: "refusal" });
+    const translatorBudget = createTestTranslatorBudget();
+    const stream = responsesSseToAnthropicSse(upstream(cutShort), MODEL, { translatorBudget, pingIntervalMs: 0 });
+    expect(await collectAnthropicMessage(stream, MODEL, translatorBudget))
+      .toMatchObject({ content: [{ type: "text", text: "I can't help." }], stop_reason: "refusal" });
     expect(await translate([{
       type: "response.incomplete",
       response: { output: [message(refusal("No"))], incomplete_details: { reason: "max_output_tokens" } },
     }])).toEqual({ blocks: ["text:No"], stopReason: "max_tokens" });
   });
 
-  test("stream: a refusal renumbered by the terminal response is emitted once", async () => {
-    const delta = { ...at("response.refusal.delta", 0, { delta: "No." }), output_index: 1 };
-    expect(await translate([delta, completed(message(refusal("No.")))]))
-      .toEqual({ blocks: ["text:No."], stopReason: "refusal" });
-    expect(await translate([delta, completed(message(refusal("No."), refusal("No.")))]))
-      .toEqual({ blocks: ["text:No.No."], stopReason: "refusal" });
-    const shifted = [delta, { ...delta, output_index: 2, delta: "Sorry." }];
-    expect(await translate([...shifted, completed(message(refusal("No.")), message(refusal("Sorry.")), message(refusal("Bye.")))]))
-      .toEqual({ blocks: ["text:No.Sorry.Bye."], stopReason: "refusal" });
+  test("stream: a turn without a refusal never asks for the mask", async () => {
+    const stream = responsesSseToAnthropicSse(upstream([at("response.output_text.delta", 0, { delta: "Hi." }), completed()]), MODEL, {
+      translatorBudget: createTestTranslatorBudget(), pingIntervalMs: 0, refusalMask: { apply: () => "[REDACTED]" },
+    });
+    const text = await new Response(stream).text();
+    expect(text).toContain('"stop_reason":"end_turn"');
+    expect(text).not.toContain("[REDACTED]");
   });
 
-  test("stream: a refusal keeps its place before a tool call and tool_use wins", async () => {
-    const item = message({ type: "output_text", text: "Hi. " }, refusal("No."));
-    const { arguments: _, ...added } = call;
+  test("stream: streamed refusal text is used when the terminal response has none", async () => {
     expect(await translate([
       at("response.output_text.delta", 0, { delta: "Hi. " }),
-      at("response.refusal.delta", 1, { delta: "No." }),
-      { type: "response.output_item.done", output_index: 0, item },
-      { type: "response.output_item.added", output_index: 1, item: added },
-      { type: "response.output_item.done", output_index: 1, item: call },
-      completed(item, call),
-    ])).toEqual({ blocks: ["text:Hi. No.", "tool_use:{}"], stopReason: "tool_use" });
+      at("response.refusal.delta", 1, { delta: "I can't " }),
+      at("response.refusal.delta", 1, { delta: "help." }),
+      completed(),
+    ])).toEqual({ blocks: ["text:Hi. I can't help."], stopReason: "refusal" });
   });
 
-  test("stream: completion, cancellation and overflow release the retained refusal", async () => {
-    // Output frames still queued at close stay charged, so compare with a text turn of equal frames.
-    const residual = async (type: string) => {
-      const budget = createTestTranslatorBudget();
-      const incomplete = { type: "response.incomplete", response: { incomplete_details: { reason: "max_output_tokens" } } };
-      const turn = await translate([at(type, 0, { delta: "x".repeat(3000) }), incomplete], budget);
-      return { turn, bytes: budget.snapshot().currentBytes };
-    };
-    expect(await residual("response.refusal.delta")).toEqual(await residual("response.output_text.delta"));
+  test("stream: a refusal during a tool call leaves the arguments whole and tool_use wins", async () => {
+    const tool = { ...call, arguments: '{"q":1}' };
+    const { arguments: _, ...added } = tool;
+    const args = { output_index: 0, item_id: "fc_1" };
+    expect(await translate([
+      { type: "response.output_item.added", output_index: 0, item: added },
+      { type: "response.function_call_arguments.delta", ...args, delta: '{"q":' },
+      { ...at("response.refusal.delta", 0, { delta: "No." }), output_index: 1 },
+      { type: "response.function_call_arguments.delta", ...args, delta: "1}" },
+      { type: "response.function_call_arguments.done", ...args, arguments: tool.arguments },
+      { type: "response.output_item.done", output_index: 0, item: tool },
+      completed(tool, message(refusal("No."))),
+    ])).toEqual({ blocks: ['tool_use:{"q":1}', "text:No."], stopReason: "tool_use" });
+  });
 
-    const events = [at("response.refusal.delta", 0, { delta: "x".repeat(3000) })];
-    const cancelledBudget = createTestTranslatorBudget();
-    const open = new ReadableStream<Uint8Array>({
-      async start(controller) { for await (const chunk of upstream(events)) controller.enqueue(chunk); },
-    });
-    const reader = responsesSseToAnthropicSse(open, MODEL, { translatorBudget: cancelledBudget, pingIntervalMs: 0 }).getReader();
-    let text = "";
-    while (!text.includes("xxx")) text += new TextDecoder().decode((await reader.read()).value);
-    expect(cancelledBudget.snapshot().currentBytes).toBeGreaterThanOrEqual(3000);
-    await reader.cancel();
-    expect(cancelledBudget.snapshot().currentBytes).toBe(0);
+  test("stream: a failed or cancelled turn releases the waiting refusal without sending it", async () => {
+    const delta = at("response.refusal.delta", 0, { delta: "x".repeat(3000) });
+    for (const ending of [{ type: "response.failed", response: { error: { code: "server_error", message: "failed" } } }, undefined]) {
+      const translatorBudget = createTestTranslatorBudget();
+      let source!: ReadableStreamDefaultController<Uint8Array>;
+      const open = new ReadableStream<Uint8Array>({ start(controller) { source = controller; } });
+      const reader = responsesSseToAnthropicSse(open, MODEL, { translatorBudget, pingIntervalMs: 0 }).getReader();
+      const send = (event: Rec) => source.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`));
+      send(at("response.output_text.delta", 0, { delta: "Hi. " }));
+      send(delta);
+      await reader.read();
+      await Bun.sleep(0);
+      expect(translatorBudget.snapshot().currentBytes).toBeGreaterThanOrEqual(3000);
+      if (ending) send(ending);
+      else await reader.cancel();
+      await Bun.sleep(0);
+      // The upstream is still open after a failed terminal, so this is not the end-of-stream cleanup.
+      expect(translatorBudget.snapshot().currentBytes).toBeLessThan(3000);
+      if (!ending) continue;
+      source.close();
+      let rest = "";
+      for (let next = await reader.read(); !next.done; next = await reader.read()) rest += new TextDecoder().decode(next.value);
+      expect(rest).toContain("event: error");
+      expect(rest).not.toContain("xxx");
+    }
 
     const translatorBudget = createTestTranslatorBudget({ maxTurnBytes: 20_000 });
     let pending = 10;
     const chunked = new ReadableStream<Uint8Array>({
       async pull(controller) {
         if (pending-- === 0) return controller.close();
-        for await (const chunk of upstream(events)) controller.enqueue(chunk);
+        for await (const chunk of upstream([delta])) controller.enqueue(chunk);
       },
     });
-    let output = "";
-    let peak = 0;
-    for await (const chunk of responsesSseToAnthropicSse(chunked, MODEL, { translatorBudget, pingIntervalMs: 0 })) {
-      output += new TextDecoder().decode(chunk);
-      peak = Math.max(peak, translatorBudget.snapshot().currentBytes);
-    }
+    const output = await new Response(responsesSseToAnthropicSse(chunked, MODEL, { translatorBudget, pingIntervalMs: 0 })).text();
+    expect(output.match(/^event: .*$/gm)).toEqual(["event: error"]);
     expect(output).toContain("translation_buffer_limit");
-    // The refusal is retained next to its queued frame, and only the frame stays charged at close.
-    expect(peak).toBeGreaterThan(6000);
-    expect(translatorBudget.snapshot().currentBytes).toBeLessThan(peak - 3000);
+    expect(translatorBudget.snapshot().currentBytes).toBeLessThan(3000);
   });
 
   test("buffered: refusal parts keep their order and set the stop reason", () => {
@@ -573,5 +585,46 @@ describe("Responses refusal -> Anthropic Messages", () => {
       .toMatchObject({ content, stop_reason: "refusal" });
     expect(responsesJsonToAnthropicMessage({ status: "completed", output: [item, call] }, MODEL))
       .toMatchObject({ content: [...content, { type: "tool_use", id: "call_1" }], stop_reason: "tool_use" });
+  });
+
+  describe("route", () => {
+    const key = "demo-mask-80452719";
+    const visible = { type: "output_text", text: `Hi ${key}. ` };
+    const incomplete = { status: "incomplete", incomplete_details: { reason: "max_output_tokens" } };
+    const json = (fields: Rec) => JSON.stringify({ id: "resp_1", object: "response", output: [message(visible, refusal(`No access for ${key}.`))], ...fields });
+    const pieces = ["No access for demo-m", "ask-804", "52719."].map(delta => at("response.refusal.delta", 0, { delta }));
+    const cutShort = (end: string) => completed(message(refusal(`No access for ${end}`)));
+    const sse = (terminal: Rec) => [...pieces, terminal].map(event => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join("");
+
+    test.each([
+      ["a JSON reply", "application/json", json({ status: "completed" }), "refusal"],
+      ["an incomplete JSON reply", "application/json", json(incomplete), "max_tokens"],
+      ["JSON with another content type", "text/plain", json({ status: "completed" }), "refusal"],
+      ["a key split across deltas", "text/event-stream", sse(completed()), "refusal"],
+      ["a split key and a terminal cut after it", "text/event-stream", sse(cutShort(key)), "refusal"],
+      ["a split key and a terminal cut inside it", "text/event-stream", sse(cutShort("demo-m")), "refusal"],
+      ["SSE with an unusual content type", "text/event-stream-extra", sse(completed()), "refusal"],
+    ])("masks the provider key in the refusal of %s", async (_, contentType, body, stopReason) => {
+      const config = { defaultProvider: "a", providers: { a: {
+        adapter: "openai-responses", authMode: "key", proxy: "direct", baseUrl: "https://responses.example/v1", apiKey: key, models: ["m"],
+      } } } as unknown as OcxConfig;
+      const releaseSpend = acquireOwnedSpendHome();
+      const originalFetch = globalThis.fetch;
+      globalThis.fetch = (async () => new Response(body, { headers: { "content-type": contentType } })) as unknown as typeof fetch;
+      try {
+        for (const stream of [false, true]) {
+          const response = await handleClaudeMessages(new Request("http://localhost/v1/messages", {
+            method: "POST", headers: { "content-type": "application/json" },
+            body: JSON.stringify({ model: "m", max_tokens: 32, stream, messages: [{ role: "user", content: "fixture" }] }),
+          }), config, { model: "", provider: "" });
+          const text = await response.text();
+          expect(response.status, text).toBe(200);
+          expect(text).toContain("No access for [REDACTED].");
+          expect(text).toContain(`"stop_reason":"${stopReason}"`);
+          // The key stays in ordinary text, so only the refusal was masked.
+          expect(text.split(key)).toHaveLength(body.startsWith("{") ? 2 : 1);
+        }
+      } finally { globalThis.fetch = originalFetch; releaseSpend(); }
+    });
   });
 });

@@ -3,13 +3,14 @@ import { anthropicProgressEnvelope, isAnthropicProgressMirror } from "../respons
 import { decodeReasoningEnvelope, encodeReasoningEnvelope, isFutureReasoningEnvelope } from "../responses/reasoning-envelope";
 import {
   anthropicUsage, isClaudeWebSearchToolName, isRec, nativeEncryptedReasoning, parseToolArguments,
-  sanitizeWebSearchInput, uuid, webSearchPairFromItem, type Rec,
+  sanitizeWebSearchInput, uuid, webSearchPairFromItem, type Rec, type RefusalMask,
 } from "./outbound-wire";
 
 interface MessageContext {
   model: string;
   translatorBudget?: TranslatorBudget;
   nativeReasoningTagFor?: (blob: string) => string | undefined;
+  refusalMask?: RefusalMask;
   content: Rec[];
   sawToolUse: boolean;
   sawRefusal: boolean;
@@ -51,7 +52,7 @@ function appendItem(ctx: MessageContext, item: Rec) {
           ctx.content.push({ type: "text", text: part.text });
         } else if (part.type === "refusal" && typeof part.refusal === "string" && part.refusal.length > 0) {
           ctx.sawRefusal = true;
-          ctx.content.push({ type: "text", text: part.refusal });
+          ctx.content.push({ type: "text", text: ctx.refusalMask?.apply?.(part.refusal) ?? part.refusal });
         }
       }
       break;
@@ -87,10 +88,11 @@ export function translateResponsesJson(
   translatorBudget: TranslatorBudget | undefined,
   nativeReasoningTagFor: MessageContext["nativeReasoningTagFor"],
   outcome: (body: Rec, sawToolUse: boolean) => string | Rec,
+  refusalMask?: RefusalMask,
 ): Rec {
   const body = isRec(json) ? json : {};
   const output = Array.isArray(body.output) ? body.output : [];
-  const ctx: MessageContext = { model, translatorBudget, nativeReasoningTagFor, content: [], sawToolUse: false, sawRefusal: false, webSearchRequests: 0 };
+  const ctx: MessageContext = { model, translatorBudget, nativeReasoningTagFor, refusalMask, content: [], sawToolUse: false, sawRefusal: false, webSearchRequests: 0 };
   for (const [index, item] of output.entries()) {
     if (index > 0 && isAnthropicProgressMirror(item, anthropicProgressEnvelope(output[index - 1], translatorBudget))) continue;
     if (isRec(item)) appendItem(ctx, item);

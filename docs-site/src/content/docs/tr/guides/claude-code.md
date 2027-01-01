@@ -796,8 +796,8 @@ kimlik/ad içermeyen `tool_use`; ad içermeyen adlandırılmış `tool_choice`.
 | Terminal olayı | `message_delta` → `message_stop` |
 | Terminalden önce EOF | 502 tarzı `api_error` |
 
-**Durdurma nedeni eşlemesi:** `completed` → `tool_use` (herhangi bir araç
-çağrısı varsa) veya `end_turn`; `incomplete/max_output_tokens` → `max_tokens`;
+**Durdurma nedeni eşlemesi:** `completed` → `tool_use` (istemciye ait bir
+`tool_use` bloğu varsa), `refusal` (sağlayıcı ret metni gönderdiyse, [ayrıntı](/reference/proxy-formats/#post-v1messages-and-count_tokens)) veya `end_turn`; `incomplete/max_output_tokens` → `max_tokens`;
 `incomplete/content_filter` → `refusal`.
 
 **Hata taksonomisi:** 400 `invalid_request_error`, 401 `authentication_error`,

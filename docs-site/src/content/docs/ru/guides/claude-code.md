@@ -621,7 +621,7 @@ id/name; именованный `tool_choice` без имени.
 | Завершающее событие | `message_delta` → `message_stop` |
 | EOF до завершающего события | `api_error` в стиле 502 |
 
-**Сопоставление причин остановки:** `completed` → `tool_use` (если был вызов инструмента) или
+**Сопоставление причин остановки:** `completed` → `tool_use` (если есть клиентский блок `tool_use`), `refusal` (если провайдер прислал текст отказа, [подробнее](/reference/proxy-formats/#post-v1messages-and-count_tokens)) или
 `end_turn`; `incomplete/max_output_tokens` → `max_tokens`; `incomplete/content_filter` → `refusal`.
 
 **Таксономия ошибок:** 400 `invalid_request_error`, 401 `authentication_error`,
