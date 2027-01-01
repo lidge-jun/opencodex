@@ -5,6 +5,7 @@ import { kiroStructuredOutputFailure } from "../../src/adapters/kiro/structured-
 import {
   anthropicErrorResponse,
   collectAnthropicMessage,
+  responsesJsonToAnthropicMessage,
   responsesSseToAnthropicSse,
 } from "../../src/claude/outbound";
 import { isTranslatorBudgetExceededError } from "../../src/lib/translator-budget";
@@ -442,5 +443,114 @@ describe("direct Messages encoder stream lifecycle", () => {
     expect(pings).toHaveLength(3);
     expect(relayed).toHaveLength(direct.length - 2);
     expect(firstOutputs).toBe(1);
+  });
+});
+
+describe("Responses refusal -> Anthropic Messages", () => {
+  type Rec = Record<string, unknown>;
+  const MODEL = "fixture-model";
+  const refusal = (text: string) => ({ type: "refusal", refusal: text });
+  const message = (...content: Rec[]) => ({ type: "message", id: "msg_1", role: "assistant", content });
+  const call = { type: "function_call", id: "fc_1", call_id: "call_1", name: "lookup", arguments: "{}" };
+  const completed = (...output: Rec[]) => ({ type: "response.completed", response: { status: "completed", output } });
+  const at = (type: string, content_index: number, fields: Rec) =>
+    ({ type, output_index: 0, content_index, item_id: "msg_1", ...fields });
+
+  function upstream(events: Rec[]): ReadableStream<Uint8Array> {
+    return new Response(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join("")).body!;
+  }
+
+  async function translate(events: Rec[], translatorBudget = createTestTranslatorBudget()) {
+    const stream = responsesSseToAnthropicSse(upstream(events), MODEL, { translatorBudget, pingIntervalMs: 0 });
+    const frames = (await new Response(stream).text()).split("\n\n").filter(Boolean)
+      .map(frame => JSON.parse(frame.slice(frame.indexOf("data: ") + 6)));
+    const blocks: string[] = [];
+    let stopReason: unknown;
+    for (const frame of frames) {
+      if (frame.type === "content_block_start") blocks[frame.index] = frame.content_block.type + ":";
+      else if (frame.type === "content_block_delta") blocks[frame.index] += frame.delta.text ?? frame.delta.partial_json;
+      else if (frame.type === "message_delta") stopReason = frame.delta.stop_reason;
+    }
+    return { blocks, stopReason };
+  }
+
+  test("stream: repeated snapshots of two parts add only the missing suffix", async () => {
+    const item = message(refusal("I can't "), refusal("I can't help."));
+    expect(await translate([
+      at("response.refusal.delta", 0, { delta: "I " }),
+      at("response.refusal.delta", 0, { delta: "can't " }),
+      at("response.refusal.done", 0, { refusal: "I can't " }),
+      at("response.content_part.done", 0, { part: refusal("I can't ") }),
+      at("response.refusal.delta", 1, { delta: "I can't" }),
+      at("response.refusal.done", 1, { refusal: "I can't help" }),
+      at("response.content_part.done", 1, { part: refusal("I can't help") }),
+      { type: "response.output_item.done", output_index: 0, item },
+      completed(item),
+    ])).toEqual({ blocks: ["text:I can't I can't help."], stopReason: "refusal" });
+  });
+
+  test("stream: a refusal found only in the terminal response is emitted", async () => {
+    expect(await translate([completed(message(refusal("No.")))]))
+      .toEqual({ blocks: ["text:No."], stopReason: "refusal" });
+    expect(await translate([{
+      type: "response.incomplete",
+      response: { output: [message(refusal("No"))], incomplete_details: { reason: "max_output_tokens" } },
+    }])).toEqual({ blocks: ["text:No"], stopReason: "max_tokens" });
+  });
+
+  test("stream: a refusal renumbered by the terminal response is emitted once", async () => {
+    const delta = { ...at("response.refusal.delta", 0, { delta: "No." }), output_index: 1 };
+    expect(await translate([delta, completed(message(refusal("No.")))]))
+      .toEqual({ blocks: ["text:No."], stopReason: "refusal" });
+  });
+
+  test("stream: a refusal keeps its place before a tool call and tool_use wins", async () => {
+    const item = message({ type: "output_text", text: "Hi. " }, refusal("No."));
+    const { arguments: _, ...added } = call;
+    expect(await translate([
+      at("response.output_text.delta", 0, { delta: "Hi. " }),
+      at("response.refusal.delta", 1, { delta: "No." }),
+      { type: "response.output_item.done", output_index: 0, item },
+      { type: "response.output_item.added", output_index: 1, item: added },
+      { type: "response.output_item.done", output_index: 1, item: call },
+      completed(item, call),
+    ])).toEqual({ blocks: ["text:Hi. No.", "tool_use:{}"], stopReason: "tool_use" });
+  });
+
+  test("stream: completion, cancellation and overflow release the retained refusal", async () => {
+    // Output frames still queued at close stay charged, so compare with a text turn of equal frames.
+    const residual = async (type: string) => {
+      const budget = createTestTranslatorBudget();
+      const incomplete = { type: "response.incomplete", response: { incomplete_details: { reason: "max_output_tokens" } } };
+      const turn = await translate([at(type, 0, { delta: "x".repeat(3000) }), incomplete], budget);
+      return { turn, bytes: budget.snapshot().currentBytes };
+    };
+    expect(await residual("response.refusal.delta")).toEqual(await residual("response.output_text.delta"));
+
+    const events = [at("response.refusal.delta", 0, { delta: "x".repeat(3000) })];
+    const cancelledBudget = createTestTranslatorBudget();
+    const open = new ReadableStream<Uint8Array>({
+      async start(controller) { for await (const chunk of upstream(events)) controller.enqueue(chunk); },
+    });
+    const reader = responsesSseToAnthropicSse(open, MODEL, { translatorBudget: cancelledBudget, pingIntervalMs: 0 }).getReader();
+    let text = "";
+    while (!text.includes("xxx")) text += new TextDecoder().decode((await reader.read()).value);
+    expect(cancelledBudget.snapshot().currentBytes).toBeGreaterThanOrEqual(3000);
+    await reader.cancel();
+    expect(cancelledBudget.snapshot().currentBytes).toBe(0);
+
+    const translatorBudget = createTestTranslatorBudget({ maxTurnBytes: 20_000 });
+    const stream = responsesSseToAnthropicSse(upstream(Array(10).fill(events[0])), MODEL, { translatorBudget, pingIntervalMs: 0 });
+    expect(await new Response(stream).text()).toContain("translation_buffer_limit");
+    expect(translatorBudget.snapshot().currentBytes).toBe(0);
+  });
+
+  test("buffered: refusal parts keep their order and set the stop reason", () => {
+    const item = message({ type: "output_text", text: "Hi. " }, refusal("I can't "), refusal("help."));
+    const content = ["Hi. ", "I can't ", "help."].map(text => ({ type: "text", text }));
+    expect(responsesJsonToAnthropicMessage({ status: "completed", output: [item] }, MODEL))
+      .toMatchObject({ content, stop_reason: "refusal" });
+    expect(responsesJsonToAnthropicMessage({ status: "completed", output: [item, call] }, MODEL))
+      .toMatchObject({ content: [...content, { type: "tool_use", id: "call_1" }], stop_reason: "tool_use" });
   });
 });

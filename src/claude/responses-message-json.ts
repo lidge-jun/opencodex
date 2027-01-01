@@ -12,6 +12,7 @@ interface MessageContext {
   nativeReasoningTagFor?: (blob: string) => string | undefined;
   content: Rec[];
   sawToolUse: boolean;
+  sawRefusal: boolean;
   webSearchRequests: number;
 }
 
@@ -45,8 +46,12 @@ function appendItem(ctx: MessageContext, item: Rec) {
     case "message":
       if (!Array.isArray(item.content)) return;
       for (const part of item.content) {
-        if (isRec(part) && part.type === "output_text" && typeof part.text === "string" && part.text.length > 0) {
+        if (!isRec(part)) continue;
+        if (part.type === "output_text" && typeof part.text === "string" && part.text.length > 0) {
           ctx.content.push({ type: "text", text: part.text });
+        } else if (part.type === "refusal" && typeof part.refusal === "string" && part.refusal.length > 0) {
+          ctx.sawRefusal = true;
+          ctx.content.push({ type: "text", text: part.refusal });
         }
       }
       break;
@@ -85,13 +90,14 @@ export function translateResponsesJson(
 ): Rec {
   const body = isRec(json) ? json : {};
   const output = Array.isArray(body.output) ? body.output : [];
-  const ctx: MessageContext = { model, translatorBudget, nativeReasoningTagFor, content: [], sawToolUse: false, webSearchRequests: 0 };
+  const ctx: MessageContext = { model, translatorBudget, nativeReasoningTagFor, content: [], sawToolUse: false, sawRefusal: false, webSearchRequests: 0 };
   for (const [index, item] of output.entries()) {
     if (index > 0 && isAnthropicProgressMirror(item, anthropicProgressEnvelope(output[index - 1], translatorBudget))) continue;
     if (isRec(item)) appendItem(ctx, item);
   }
-  const stopReason = outcome(body, ctx.sawToolUse);
-  if (typeof stopReason !== "string") return stopReason;
+  const rawStopReason = outcome(body, ctx.sawToolUse);
+  if (typeof rawStopReason !== "string") return rawStopReason;
+  const stopReason = ctx.sawRefusal && rawStopReason === "end_turn" ? "refusal" : rawStopReason;
   return {
     id: "msg_" + uuid(),
     type: "message",

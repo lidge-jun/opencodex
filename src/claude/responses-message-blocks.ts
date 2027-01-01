@@ -27,6 +27,8 @@ interface ToolBlock {
 
 type OpenBlock = ThinkingBlock | ToolBlock | { kind: "text"; index: number };
 
+const REFUSAL_ENTRY_BYTES = 64;
+
 export interface MessageBlockOptions {
   translatorBudget: TranslatorBudget;
   /** Prompt measurement for message_start when the upstream supplied no confirmed usage. */
@@ -45,6 +47,8 @@ export class ResponsesMessageBlocks {
   private progressMirrorId?: string;
   started = false;
   sawToolUse = false;
+  sawRefusal = false;
+  private readonly refusals = new Map<string, { text: string; bytes: number }>();
   webSearchRequests = 0;
 
   constructor(
@@ -144,6 +148,55 @@ export class ResponsesMessageBlocks {
     this.guard.text(value);
     this.delta(this.open.index, { type: "text_delta", text: value });
     this.opts.onTextDelta?.();
+  }
+
+  private refusal(outputIndex: unknown, contentIndex: unknown, value: unknown, delta: boolean) {
+    if (typeof value !== "string" || !value) return;
+    // Without a position a later snapshot cannot be matched; the terminal response supplies one.
+    if (!Number.isSafeInteger(outputIndex) || !Number.isSafeInteger(contentIndex)) return;
+    const key = `${outputIndex}:${contentIndex}`;
+    let part = this.refusals.get(key);
+    if (!part) {
+      // A terminal response may renumber its output, so delivered text at another position is the same refusal.
+      if (!delta && [...this.refusals.values()].some(({ text }) => text === value)) return;
+      this.budget.chargeRetained(REFUSAL_ENTRY_BYTES, { kind: "retained_collectors" });
+      part = { text: "", bytes: 0 };
+      this.refusals.set(key, part);
+    }
+    this.sawRefusal = true;
+    // Delivered text cannot be withdrawn, so a shorter or conflicting snapshot adds nothing.
+    if (!delta && !value.startsWith(part.text)) return;
+    const suffix = delta ? value : value.slice(part.text.length);
+    if (!suffix) return;
+    appendBufferedText(part, suffix, this.budget, { kind: "retained_collectors" });
+    this.text(suffix);
+  }
+
+  refusalEvent(data: Rec, delta: boolean) {
+    this.refusal(data.output_index, data.content_index, delta ? data.delta : data.refusal, delta);
+  }
+
+  refusalPart(outputIndex: unknown, contentIndex: unknown, part: unknown) {
+    if (isRec(part) && part.type === "refusal") this.refusal(outputIndex, contentIndex, part.refusal, false);
+  }
+
+  private refusalItem(outputIndex: unknown, item: Rec) {
+    if (item.type !== "message" || !Array.isArray(item.content)) return;
+    item.content.forEach((part, contentIndex) => this.refusalPart(outputIndex, contentIndex, part));
+  }
+
+  refusalSnapshot(response: Rec) {
+    if (!Array.isArray(response.output)) return;
+    response.output.forEach((item, outputIndex) => {
+      if (isRec(item)) this.refusalItem(outputIndex, item);
+    });
+  }
+
+  releaseRefusals() {
+    for (const part of this.refusals.values()) {
+      this.budget.releaseRetained(REFUSAL_ENTRY_BYTES + part.bytes, { kind: "retained_collectors" });
+    }
+    this.refusals.clear();
   }
 
   private ensureThinking(): ThinkingBlock {
@@ -254,7 +307,7 @@ export class ResponsesMessageBlocks {
     if (pair.completed && pair.name === "web_search") this.webSearchRequests++;
   }
 
-  finishItem(item: unknown) {
+  finishItem(item: unknown, outputIndex: unknown) {
     if (!isRec(item)) return;
     if (item.type !== "reasoning" && item.type !== "message") this.guard.progress();
     switch (item.type) {
@@ -270,6 +323,7 @@ export class ResponsesMessageBlocks {
         this.close();
         break;
       case "message":
+        this.refusalItem(outputIndex, item);
         if (this.open?.kind === "text") this.close();
         break;
       case "reasoning":
