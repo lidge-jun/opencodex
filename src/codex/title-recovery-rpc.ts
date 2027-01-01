@@ -1,12 +1,13 @@
+import type { TitleCandidate } from "../server/title-recovery-events";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { homedir } from "node:os";
 import { CODEX_HOME } from "./paths";
 
 const binary = "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex";
-type Row = { id: string; thread_name: string; updated_at: string };
+
 type Thread = { id: string; name: string; source: string; preview: string; createdAt: number };
-type Call = (method: string, params: object) => Promise<{ thread: Thread }>;
+type Call = (method: string, params: object) => Promise<{ thread: Thread; data: { id: string; items: { type: string }[] }[] }>;
 
 export async function desktopRpc<T>(signal: AbortSignal, run: (call: Call) => Promise<T>) {
   signal.throwIfAborted();
@@ -44,21 +45,24 @@ export async function desktopRpc<T>(signal: AbortSignal, run: (call: Call) => Pr
   }
 }
 
-async function matches(call: Call, row: Row) {
-  const { thread } = await call("thread/read", { threadId: row.id, includeTurns: false });
-  const age = Date.parse(row.updated_at) - thread.createdAt * 1000;
-  const name = row.thread_name;
+export async function fallbackName(call: Call, candidate: TitleCandidate) {
+  const { threadId, turnId, excerpt } = candidate;
+  const { thread } = await call("thread/read", { threadId, includeTurns: false });
+  if (thread.id !== threadId || thread.source !== "vscode" || !thread.name || !thread.preview
+    || Math.abs(Date.now() - thread.createdAt * 1000) > 180000) return;
   const first = thread.preview.trim();
-  return thread.id === row.id && thread.source === "vscode" && thread.name === name && age >= 0 && age < 120000
-    && (first === name || (name.length >= 20 && name.endsWith("…") && first.startsWith(name.slice(0, -1))));
+  const name = thread.name;
+  if (first.slice(0, 160) !== excerpt || (name !== first && !(name.length >= 20
+    && name.endsWith("…") && first.startsWith(name.slice(0, -1))))) return;
+  const { data } = await call("thread/turns/list", { threadId, limit: 1, sortDirection: "asc" });
+  if (data[0]?.id === turnId && data[0].items[0]?.type === "userMessage") return name;
 }
 
-export function readDesktopTitle(row: Row, signal: AbortSignal) {
-  return desktopRpc(signal, call => matches(call, row));
-}
-
-export function replaceDesktopTitle(row: Row, name: string, signal: AbortSignal, unchanged: () => Promise<boolean>) {
-  return desktopRpc(signal, async call => {
-    if (await matches(call, row) && await unchanged()) await call("thread/name/set", { threadId: row.id, name });
+export async function replaceDesktopTitle(candidate: TitleCandidate, previous: string, name: string, signal: AbortSignal) {
+  await desktopRpc(signal, async call => {
+    const { thread } = await call("thread/read", { threadId: candidate.threadId, includeTurns: false });
+    if (thread.id === candidate.threadId && thread.name === previous) {
+      await call("thread/name/set", { threadId: candidate.threadId, name });
+    }
   });
 }

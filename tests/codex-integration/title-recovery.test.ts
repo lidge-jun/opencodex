@@ -1,32 +1,45 @@
 import { expect, test } from "bun:test";
-import { matchFallback } from "../../src/codex/title-recovery";
+import { fallbackName } from "../../src/codex/title-recovery-rpc";
 import { finishTitleAttempt, observeTitleAttempt, titleListeners } from "../../src/server/title-recovery-events";
 import type { OcxConfig } from "../../src/types";
 
-const end = Date.now();
-const row = { id: "01234567-abcd-1234-9876-123456789abc", thread_name: "First prompt", updated_at: new Date(end + 10).toISOString() };
+const threadId = "01234567-abcd-1234-9876-123456789abc";
+const turnId = "11234567-abcd-1234-9876-123456789abc";
+const excerpt = "First prompt";
+const candidate = { threadId, turnId, excerpt };
+const metadata = { request_kind: "turn", thread_id: threadId, turn_id: turnId };
+const body = { input: [{ role: "user", content: [{ type: "input_text", text: excerpt }] }] };
 
-test("require one new name, one timeout and matching parent when supplied", () => {
-  expect(matchFallback([row], [end], end, row.id)).toEqual(row);
-  expect(matchFallback([row], [end], end, "different")).toBeUndefined();
-  expect(matchFallback([row], [], end)).toBeUndefined();
-  expect(matchFallback([row], [end, end + 1], end)).toBeUndefined();
-  expect(matchFallback([row], [end - 300], end)).toBeUndefined();
-  expect(matchFallback([row, { ...row, id: "other" }], [end], end)).toBeUndefined();
-  expect(matchFallback([row, { ...row, updated_at: new Date(end + 25000).toISOString() }], [end], end)).toBeUndefined();
-});
-
-test("reject contradictory identities and emit only one terminal event", () => {
+test("only successful identified desktop requests can schedule a first-turn check", () => {
   const config = {} as OcxConfig;
   const ctx = { provider: "", model: "", client: "codex_desktop" as const };
-  const events: number[] = [];
-  titleListeners.set(config, status => events.push(status));
-  const headers = new Headers({ "x-codex-parent-thread-id": row.id });
-  observeTitleAttempt(config, ctx, "gpt-6-luna", { parent_thread_id: "other" }, headers);
+  const events: unknown[] = [];
+  titleListeners.set(config, event => events.push(event));
+  for (const invalid of [null, {}, { ...metadata, thread_source: "thread_title" }, { ...metadata, turn_id: undefined }]) {
+    observeTitleAttempt(config, ctx, body, invalid, new Headers());
+    finishTitleAttempt(ctx, 200);
+  }
+  observeTitleAttempt(config, ctx, body, metadata, new Headers({ "thread-id": turnId }));
+  finishTitleAttempt(ctx, 200);
+  observeTitleAttempt(config, ctx, body, metadata, new Headers());
   finishTitleAttempt(ctx, 499);
   expect(events).toEqual([]);
-  observeTitleAttempt(config, ctx, "gpt-6-luna", { parent_thread_id: row.id }, headers);
-  finishTitleAttempt(ctx, 499);
+  observeTitleAttempt(config, ctx, body, metadata, new Headers({ "thread-id": threadId }));
   finishTitleAttempt(ctx, 200);
-  expect(events).toEqual([499]);
+  finishTitleAttempt(ctx, 200);
+  expect(events).toEqual([candidate]);
+});
+
+test("verify the oldest turn even when prompts are identical", async () => {
+  const thread = { id: threadId, source: "vscode", preview: excerpt, name: excerpt, createdAt: Date.now() / 1000 };
+  const data = [{ id: turnId, items: [{ type: "userMessage" }] }];
+  const call = async (method: string, params: object) => {
+    if (method === "thread/turns/list") expect(params).toEqual({ threadId, limit: 1, sortDirection: "asc" });
+    return { thread, data };
+  };
+  expect(await fallbackName(call, candidate)).toBe(excerpt);
+  expect(await fallbackName(call, { ...candidate, turnId: "later" })).toBeUndefined();
+  expect(await fallbackName(call, { ...candidate, threadId: "other" })).toBeUndefined();
+  thread.name = "Manual";
+  expect(await fallbackName(call, candidate)).toBeUndefined();
 });

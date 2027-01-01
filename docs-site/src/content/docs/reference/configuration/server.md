@@ -1257,26 +1257,23 @@ proxy after editing `config.json` by hand. Dashboard saves apply immediately.
 
 ### Recover Desktop titles on macOS
 
-Set `"titleRecovery": { "enabled": true }` in the local proxy configuration and restart
-OpenCodex to opt in. The default is off. This requires an IPv4 loopback listener,
-the ChatGPT app in /Applications with its bundled Codex app server, and access to
-the local Codex session index and Desktop logs. Stop any separate title recovery
-helper before enabling it.
+Set `"titleRecovery": { "enabled": true }` and restart the local IPv4 loopback
+proxy to opt in. The default is off. This requires the bundled app server in
+/Applications/ChatGPT.app. Disable any separate title recovery helper first.
 
-OpenCodex checks for a cancelled Desktop helper request, a matching timeout in
-the Desktop log and a single new fallback name in the session index. A supplied
-parent ID must match. Without a parent ID, the association relies on timing and
-the thread preview. Ambiguous events are skipped. After at least 45 seconds and
-a later successful local Responses request, the proxy submits up to 160 characters
-of the fallback name as a fresh title request through the original helper model.
-Normal routing and costs apply. Only the original model selector is reused, not
-the conversation history or its provider affinity. A pending job expires after
-about 30 minutes or on shutdown.
+After a successful Desktop Responses request with no previous assistant message,
+the proxy waits 45 seconds. It keeps the thread ID, turn ID and up to 160 characters
+of the user message in memory. A short-lived app server checks the current name,
+preview and first recorded turn. Missing or conflicting IDs skip recovery. Only
+recent threads with a name matching the prompt or its truncated form qualify.
+No Desktop logs or session index files are read by the proxy.
 
-The proxy briefly launches the bundled app server to read the name and apply
-the result. It checks for edits again before writing. The app server has no
-conditional rename operation, so a simultaneous edit in the last instant can
-still be overwritten. Changes to Desktop log formats may prevent recovery.
+One fresh request may send up to 160 characters of that name through
+`gpt-6-luna` with normal shadow routing and costs. The original conversation
+and provider affinity are not replayed. A second app-server connection rechecks
+the name before writing. A manual name identical to the fallback is indistinguishable,
+and the app server has no atomic conditional rename. A last-instant edit can still
+be overwritten. Pending checks are discarded on shutdown.
 
 ### Configure helper routing
 

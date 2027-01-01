@@ -115,7 +115,7 @@ async function readIngressBodyAndProvenance(
   recordSessionSelection(hardLockProvenance, config, (body as { model?: unknown } | null)?.model);
   if (config.titleRecovery?.enabled === true && options.admission?.kind === "loopback"
     && typeof originalSelector === "string" && inboundWire === "responses" && !options.comboAttempt) {
-    observeTitleAttempt(config, logCtx, originalSelector,
+    observeTitleAttempt(config, logCtx, body,
       requestTurnMetadata(body, req.headers, options.inboundTransport), req.headers);
   }
   if (!concreteSelection && !options.compactionRoutingOverride && inboundWire === "responses") {
