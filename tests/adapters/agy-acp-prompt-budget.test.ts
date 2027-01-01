@@ -82,6 +82,12 @@ describe("buildAcpPrompt anchor selection and ingress diagnostics", () => {
     expect(replay).toContain("PLAYBOOK_RULE");
     expect(replay).toContain("[call read id=s]");
     expect(replay).toContain("[Omitted tool history: exec.");
+    const reminders = structuredClone(parsed);
+    reminders.context.messages[3] = { role: "toolResult", toolName: "read", toolCallId: "s", timestamp: 0, isError: false, content: "guide".repeat(100_000) };
+    reminders.context.messages.push({ role: "developer", timestamp: 0, content: "trailing reminder" });
+    const answer = buildAcpPrompt(reminders, false);
+    expect(answer).toContain("LAST_TOOL_RESULT");
+    expect(answer).toContain("[call exec id=c_last]");
     const budgetBytes = resolveAcpPromptBudgetBytes({ modelContextWindows: { "gemini-4-neon": 1_048_576 } }, "antigravity-acp/gemini-4-neon");
     expect(budgetBytes).toBe(1024 * 1024);
     const large = acpPromptBlocks(parsed, false, undefined, undefined, undefined, { budgetBytes });

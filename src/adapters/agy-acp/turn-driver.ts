@@ -136,7 +136,7 @@ async function keepAfterAgyCancel(ctx: AgyTurnCtx, callId: string, terminal: Ada
   let cancelledReply = false;
   const settlement = await waitForCancelSettlement({
     child: ctx.child, sessionId: ctx.sessionId!, promptId: ctx.promptIdSent, promptReplied: ctx.promptReplied,
-    initialTail: ctx.pump.takeBuffer(), settleMs: CANCEL_SETTLE_MS, abortSignal: turn.incoming.abortSignal,
+    initialTail: ctx.pump.takeBuffer(), settleMs: ctx.supportsResume ? CANCEL_SETTLE_MS : 250, abortSignal: turn.incoming.abortSignal,
     registerExternalStop: stop => { ctx.stopCancelSettlement = stop; },
     onFrame: frame => {
       if (frame.id === ctx.promptIdSent && frame.result) cancelledReply = true;
@@ -162,7 +162,7 @@ async function keepAfterAgyCancel(ctx: AgyTurnCtx, callId: string, terminal: Ada
     await turn.workspace.remove().catch(() => { /* best-effort workspace removal */ });
     return;
   }
-  if (!ctx.owner || ctx.owner.signal.aborted) return turn.cleanup(turn.workspace, ctx.child);
+  if (!ctx.supportsResume || !ctx.owner || ctx.owner.signal.aborted) return turn.cleanup(turn.workspace, ctx.child);
   const lv = settlement.replied ? goLiveAgy(ctx, settlement.tail) : undefined;
   const prefixHash = prefixHashOf(turn.parsed.context.messages);
   const ids = [callId];
@@ -206,7 +206,7 @@ function finishAgyTurn(
   const { turn } = ctx;
   turn.incoming.abortSignal?.removeEventListener("abort", ctx.onAbort);
   const alive = !aborted && !turn.incoming.abortSignal?.aborted;
-  const first = ctx.supportsResume && terminal?.type === "done" && terminal.stopReason === "tool_use" && ctx.sessionId && alive
+  const first = terminal?.type === "done" && terminal.stopReason === "tool_use" && ctx.sessionId && alive
     ? ctx.batcher.getPending()?.events[0]
     : undefined;
   const keepFor = first?.type === "tool_call_start" ? first.id : undefined;

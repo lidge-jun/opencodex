@@ -432,8 +432,19 @@ async fn large_replay_preserves_the_early_manual_and_atomic_batches() {
     ]);
     runtime.run_turn(req.clone(), None, |_| {}).await.unwrap();
     req.messages[4] = ChatMessage::assistant("b".repeat(2_500_000));
-    runtime.run_turn(req, None, |_| {}).await.unwrap();
+    runtime.run_turn(req.clone(), None, |_| {}).await.unwrap();
+    req.messages.pop();
+    req.messages.push(ChatMessage::tool("r".repeat(1_100_000)));
+    assert!(matches!(
+        runtime.run_turn(req, None, |_| {}).await,
+        Err(ocx_acp::AcpError::InvalidRequest {
+            status: 400,
+            code: "agy_acp_prompt_too_large",
+            ..
+        })
+    ));
     let prompts = frames(&env, "session/prompt");
+    assert_eq!(prompts.len(), 2);
     for (i, frame) in prompts.iter().enumerate() {
         let prompt = frame["params"]["prompt"][0]["text"].as_str().unwrap();
         assert_eq!(prompt.starts_with("[truncated]"), i == 1);

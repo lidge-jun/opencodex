@@ -158,7 +158,24 @@ fn plain_complete(raw: &str) -> bool {
         "stripe",
         "rk",
     ];
-    !last.ends_with("token")
+    const ASSIGNMENT_SUFFIXES: &[&str] = &[
+        "token",
+        "apikey",
+        "secretkey",
+        "secret",
+        "password",
+        "passwd",
+        "passphrase",
+        "credential",
+        "credentials",
+        "privatekey",
+        "accesskey",
+        "signingkey",
+        "authkey",
+    ];
+    !ASSIGNMENT_SUFFIXES
+        .iter()
+        .any(|name| (1..=name.len()).any(|n| last.ends_with(&name[..n])))
         && !PREFIXES
             .iter()
             .any(|p| p.starts_with(last) || last.starts_with(p))
@@ -341,22 +358,29 @@ mod tests {
             format!("ocx_session_{fixture}"),
             format!("access_token: {fixture}"),
             format!("sk-{fixture}"),
+            format!("passphrase={fixture}"),
+            format!("clientCredentials={fixture}"),
+            format!("signingKey={fixture}"),
+            format!("passwd={fixture}"),
         ] {
-            for split in 1..value.len() {
-                let mut output = Output::default();
-                let mut events = output.push(TurnEvent::TextDelta(value[..split].into()));
-                events.extend(output.push(TurnEvent::ThinkingDelta("other channel".into())));
-                events.extend(output.push(TurnEvent::TextDelta(value[split..].into())));
-                events.extend(output.finish());
-                let text = events
-                    .iter()
-                    .filter_map(|ev| match ev {
-                        TurnEvent::TextDelta(t) => Some(t.as_str()),
-                        _ => None,
-                    })
-                    .collect::<String>();
-                assert_eq!(text, redact(&value), "split at {split}");
-                assert!(!text.contains("QQQQ"));
+            for channel in 0..2 {
+                for split in 1..value.len() {
+                    let mut output = Output::default();
+                    let mut events = output.push(Output::event(channel, value[..split].into()));
+                    events.extend(output.push(Output::event(1 - channel, "other channel".into())));
+                    events.extend(output.push(Output::event(channel, value[split..].into())));
+                    events.extend(output.finish());
+                    let text = events
+                        .iter()
+                        .filter_map(|ev| match ev {
+                            TurnEvent::TextDelta(t) if channel == 0 => Some(t.as_str()),
+                            TurnEvent::ThinkingDelta(t) if channel == 1 => Some(t.as_str()),
+                            _ => None,
+                        })
+                        .collect::<String>();
+                    assert_eq!(text, redact(&value), "split at {split}");
+                    assert!(!text.contains("QQQQ"));
+                }
             }
         }
     }

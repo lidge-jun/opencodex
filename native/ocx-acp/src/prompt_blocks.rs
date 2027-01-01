@@ -304,7 +304,7 @@ fn fit(groups: &mut [Group], budget: usize) -> Result<Vec<AcpPromptBlock>, AcpEr
             let room = remaining.saturating_sub(2);
             if group.cost <= room || (group.priority >= 6 && group.clip(room)) {
                 remaining = room - group.cost;
-            } else if group.priority >= 8
+            } else if group.priority >= 7
                 || group
                     .blocks
                     .iter()

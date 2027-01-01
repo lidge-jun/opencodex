@@ -413,6 +413,20 @@ test("AGY keeps stdio capture when HTTP is disabled and carries developer notes 
     expect(terminal(next)).toEqual([{ type: "done" }]);
     expect(next.spawned).toBe(0);
     expect(JSON.stringify(first.sent.at(-1)?.params.prompt)).toContain("stdio note");
+    const cold = await run(script((frame, api) => {
+      if (frame.method === "session/prompt") {
+        prompt = frame.id;
+        api.notify({ ...call, toolCallId: "cold-a" });
+        return true;
+      }
+      if (frame.method === "session/cancel") {
+        api.reply(prompt, { stopReason: "cancelled" });
+        setImmediate(() => api.notify({ ...call, toolCallId: "cold-b", status: "cancelled" }));
+        return true;
+      }
+    }), { parsed: httpToolsRequest(), deps });
+    expect(cold.events.filter(event => event.type === "tool_call_start")).toHaveLength(2);
+    expect(cold.sent.filter(frame => frame.method === "session/cancel")).toHaveLength(1);
   } finally {
     if (before === undefined) delete process.env.OCX_DISABLE_FEATURES;
     else process.env.OCX_DISABLE_FEATURES = before;

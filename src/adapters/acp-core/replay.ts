@@ -137,12 +137,12 @@ function collectPromptBlocks(parsed: OcxParsedRequest, includeSystem: boolean, m
   const before = messages.slice(0, Math.max(latestUser, 0));
   const priorUser = before.findLastIndex(isSubstantiveUser);
   const priorReply = before.findLastIndex(m => m.role === "assistant" && m.content.some(p => p.type === "text"));
+  const anchors = new Set([latestUser, priorUser, priorReply, messages.length - 1, messages.findLastIndex(message => message.role !== "developer")]);
   let latestUserBlock = -1;
 
   let referenceReads = 0;
   for (const [index, message] of messages.entries()) {
-    let priority = index === latestUser || trailingUser(index) || index === priorUser || index === priorReply
-      || index === messages.length - 1;
+    let priority = anchors.has(index) || trailingUser(index);
     if (message.role === "toolResult") {
       const status = message.isError ? " error" : "";
       add(fenceSection("Tool", `[result${status} id=${message.toolCallId}]\n${toolResultText(message.content)}`), priority, { toolCallId: message.toolCallId });
