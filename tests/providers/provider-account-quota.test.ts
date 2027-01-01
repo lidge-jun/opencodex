@@ -620,12 +620,10 @@ describe("explicit OAuth account quota readers", () => {
     let calls = 0;
     let active = 0;
     let peak = 0;
-    globalThis.fetch = (async () => {
-      calls++; active++; peak = Math.max(peak, active);
-      if (calls === 4) fourStarted();
-      await gate;
-      active--;
-      return Response.json({ planUsage: { totalPercentUsed: 20 } });
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      if (!String(input).endsWith("GetCurrentPeriodUsage")) return new Response("not found", { status: 404 });
+      calls++; active++; peak = Math.max(peak, active); if (calls === 4) fourStarted();
+      await gate; active--; return Response.json({ planUsage: { totalPercentUsed: 20 } });
     }) as typeof fetch;
     const pending = fetchProviderAccountQuotas("cursor");
     await entered;
@@ -646,7 +644,7 @@ describe("explicit OAuth account quota readers", () => {
     let started!: () => void;
     const entered = new Promise<void>(resolve => { started = resolve; });
     let calls = 0;
-    globalThis.fetch = (async () => { calls++; started(); await gate; return Response.json({ planUsage: { totalPercentUsed: 20 } }); }) as typeof fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL) => { if (!String(input).endsWith("GetCurrentPeriodUsage")) return new Response("not found", { status: 404 }); calls++; started(); await gate; return Response.json({ planUsage: { totalPercentUsed: 20 } }); }) as typeof fetch;
     const ordinary = fetchProviderAccountQuotas("cursor");
     await entered;
     const force = fetchProviderAccountQuotas("cursor", true);

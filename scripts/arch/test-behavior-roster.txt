@@ -18173,6 +18173,12 @@
 1	explicit Fast model ids use Cursor's published Fast tuples
 1	persisted Cursor Fast tier outcome doubles the request estimate
 1	standard Cursor rows remain at their base rates
+# Cursor GetPlanInfo and legacy SuperGrok subscription probe
+1	degrades gracefully to monthly quota when GetPlanInfo and GetUnificationLegacySuperGrokPlan fail or time out
+1	keeps INCLUDED_USAGE_PERIOD_MONTHLY in monthly slot and surfaces legacySuperGrokPlan when keptLegacyPlanName is absent
+1	maps INCLUDED_USAGE_PERIOD_WEEKLY to weekly slot and surfaces plan + keptLegacyPlanName + supergrok-heavy
+1	preserves distinct legacy labels, sanitizes controls/emails, avoids monthly billingCycleEnd on weekly reset, and catches auth-usage errors
+1	projects weekly window and plan label through unified quotas and quota pool
 # Cursor Grok exec continuation output boundary
 1	does not apply to another model, ordinary functions, or a fresh user turn
 2	keeps output-channel guidance after the current user request on normal/retry continuation %s
@@ -42161,6 +42167,10 @@
 1	retains every raw grpc-status value while preserving legacy trailer fields
 1	round-trips grpc-web data framing and parses trailers
 1	surfaces grpc-status 3 error on invalid token redemption
+# grok-5-beta metadata, visibility, constraints, and pricing
+1	cursor and grok-acp expose grok-5-beta with verified context, maxModeVerified, and effort ladder
+1	pricing applies 50% beta base rates below 256k and whole-request 2x at >=256k prompt tokens
+1	xai and grok-legacy-oauth expose static visibility, 576k/128k limits, efforts, and parameter constraints
 # grok-acp binary discovery, version probe, and multi-profile isolation
 1	isolates named profiles under private GROK_HOME and strips XAI_API_KEY / CURSOR_API_KEY
 1	parses grok version and refuses standalone cursor binary in version and initialize

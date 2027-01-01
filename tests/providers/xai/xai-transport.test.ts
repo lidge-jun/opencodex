@@ -636,7 +636,7 @@ describe("xAI reasoning_content cache preservation", () => {
   test("registry preset exposes multi-agent only on Responses without claiming replay material", () => {
     const entry = getProviderRegistryEntry("xai");
     expect(entry?.preserveReasoningContentModels).toEqual([
-      "grok-4.7",
+      "grok-5-beta", "grok-4.7",
       "grok-4.7-build-fast",
       "grok-4.6",
       "grok-4.5",
@@ -828,7 +828,7 @@ describe("xAI reasoning_content cache preservation", () => {
 // frequency_penalty).
 describe("xAI reasoning models reject penalty parameters", () => {
   const REASONING = [
-    "grok-4.7",
+    "grok-5-beta", "grok-4.7",
     "grok-4.7-build-fast",
     "grok-4.6",
     "grok-4.5",
