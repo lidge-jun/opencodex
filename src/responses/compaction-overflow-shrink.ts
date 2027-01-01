@@ -216,10 +216,13 @@ const MARKER_CHARS = JSON.stringify(omissionMarker(Number.MAX_SAFE_INTEGER)).len
 
 function trimText(text: string, keep: number): { text: string; omitted: number } {
   if (text.length <= keep) return { text, omitted: 0 };
-  const head = Math.ceil(keep * 0.6);
-  const tail = keep - head;
-  const omitted = text.length - head - tail;
-  return { text: text.slice(0, head) + omissionMarker(omitted) + (tail > 0 ? text.slice(text.length - tail) : ""), omitted };
+  let head = Math.ceil(keep * 0.6);
+  let tailStart = text.length - (keep - head);
+  // Move a cut off a lone surrogate half so the kept text stays well-formed.
+  if (text.charCodeAt(head - 1) >= 0xd800 && text.charCodeAt(head - 1) <= 0xdbff) head -= 1;
+  if (text.charCodeAt(tailStart) >= 0xdc00 && text.charCodeAt(tailStart) <= 0xdfff) tailStart += 1;
+  const omitted = tailStart - head;
+  return { text: text.slice(0, head) + omissionMarker(omitted) + text.slice(tailStart), omitted };
 }
 
 /** Trim one tool output to at most `cap` characters of its own text, spread over its text parts. */
