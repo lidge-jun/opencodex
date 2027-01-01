@@ -36,9 +36,9 @@ export function attachStaleAppServerHint<T extends {
  * Rust-style target-triple body on official platform-baked Codex binaries
  * (e.g. `x86_64-unknown-linux-musl`, `aarch64-apple-darwin`,
  * `x86_64-pc-windows-msvc`). Requires arch-vendor-os with an optional env
- * segment — not a broad `codex-*` wildcard.
+ * segment. The browser host and sandbox service also have three words, but neither runs the CLI.
  */
-const CODEX_TARGET_TRIPLE_BODY = "[a-z0-9_]+-[a-z0-9_]+-[a-z0-9_]+(?:-[a-z0-9_]+)?";
+const CODEX_TARGET_TRIPLE_BODY = "(?!(?:chrome-native-host|windows-sandbox-service)\\.exe\\b)[a-z0-9_]+-[a-z0-9_]+-[a-z0-9_]+(?:-[a-z0-9_]+)?";
 
 /**
  * Narrow Win32_Process CommandLine pre-filter (JS + .NET compatible).
