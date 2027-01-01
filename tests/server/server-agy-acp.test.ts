@@ -83,6 +83,7 @@ const memoryMetadata = JSON.stringify({ request_kind: "memory" });
 const spawnMetadata = JSON.stringify({ subagent_kind: "thread_spawn" });
 const compactionMetadata = (trigger: "auto" | "manual") => JSON.stringify({ request_kind: "compaction", compaction: { trigger } });
 const interactiveOnlyError = { error: { type: "permission_error", code: "agy_acp_interactive_only" } };
+const manualRequired = { error: { code: "auto_compaction_manual_required", message: expect.stringContaining("/compact") } };
 
 function recordedLaunches(): string[][] {
   if (!existsSync(argsFile)) return [];
@@ -341,8 +342,9 @@ describe.skipIf(process.platform === "win32")("antigravity-acp through the serve
           body: JSON.stringify({ ...payload, ...(metadata ? { client_metadata: { [turnMetadata]: metadata } } : {}) }),
         });
         const responseBody = await response.text();
-        expect({ status: response.status, launches: recordedLaunches() }).toEqual({ status: 403, launches: [] });
-        expect(JSON.parse(responseBody)).toMatchObject(interactiveOnlyError);
+        const missingLuna = path !== "/v1/responses" && (metadata ?? headers?.[turnMetadata]) === compactionMetadata("auto");
+        expect({ status: response.status, launches: recordedLaunches() }).toEqual({ status: missingLuna ? 503 : 403, launches: [] });
+        expect(JSON.parse(responseBody)).toMatchObject(missingLuna ? manualRequired : interactiveOnlyError);
       } finally {
         await server.stop(true);
       }
@@ -403,8 +405,11 @@ describe.skipIf(process.platform === "win32")("antigravity-acp through the serve
         try {
           const response = await send(server.url, item.body, item.headers);
           const content = await response.text();
-          expect({ status: response.status, launches: recordedLaunches() }).toEqual({ status: item.status, launches: [] });
-          expect(JSON.parse(content)).toEqual(item.refusal);
+          const missingLuna = item.status !== 400 && item.name.startsWith("automatic compaction");
+          const message = "upstream unavailable; retry later";
+          const unavailable = gemini ? { error: { code: 503, message, status: "UNAVAILABLE" } } : { error: message };
+          expect({ status: response.status, launches: recordedLaunches() }).toEqual({ status: missingLuna ? 503 : item.status, launches: [] });
+          expect(JSON.parse(content)).toEqual(missingLuna ? unavailable : item.refusal);
         } finally {
           await server.stop(true);
         }
@@ -481,7 +486,7 @@ describe.skipIf(process.platform === "win32")("antigravity-acp through the serve
         input: [...responsesBody.input, { type: "compaction_trigger" }],
         client_metadata: { [turnMetadata]: compactionMetadata("auto") },
       });
-      expect(terminal).toMatchObject({ type: "error", status: 403, ...interactiveOnlyError });
+      expect(terminal).toMatchObject({ type: "error", status: 503, ...manualRequired });
       expect(recordedLaunches()).toEqual([]);
     } finally {
       await server.stop(true);
@@ -502,8 +507,8 @@ describe.skipIf(process.platform === "win32")("antigravity-acp through the serve
           ...responsesBody.input,
         ] }),
       });
-      expect(response.status).toBe(403);
-      expect(await response.json()).toMatchObject(interactiveOnlyError);
+      expect(response.status).toBe(503);
+      expect(await response.json()).toMatchObject(manualRequired);
       expect(readFileSync(archive, "utf8")).toBe("fixture blocks archive creation");
       expect(recordedLaunches()).toEqual([]);
     } finally {

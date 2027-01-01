@@ -83,6 +83,14 @@ async function assertEmitsGuidanceOnlyWhenAgyDelegationIsEnabledOnACollab() {
     }, { agyDelegation: { enabled: true } });
     expect(comboOnly).toContain("delegate_task_combo");
     expect(comboOnly).not.toContain("delegate_antigravity_task");
+    const qualified = "mcp__opencodex_agy_task__delegate_task_combo";
+    const hint = await agySubagentDelegationGuidance({
+      ...mcpParsed, context: { ...mcpParsed.context, tools: [
+        { name: qualified, parameters: {} }, { name: "mcp__other__delegate_antigravity_task", parameters: {} },
+      ] },
+    }, { agyDelegation: { enabled: true } });
+    expect(hint).toContain(qualified);
+    expect(hint).not.toContain("delegate_antigravity_task");
     expect(comboHint).toContain("sessionId");
   } finally {
     restoreFixture();

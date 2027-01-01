@@ -21,6 +21,7 @@ import { contextPrincipalIdOf, isContextPrincipalCurrent } from "../server/auth-
 import { currentRequestIsLocal } from "../lib/request-peer-scope";
 import { AGY_ACP_DELEGATION } from "../adapters/agy-acp/delegation";
 import { AGY_ACP_LOCAL_ONLY } from "../adapters/agy-acp/policy";
+import { markPolicyCandidateRefusal } from "../server/responses/policy-request-scope";
 import { isToolLoopContinuation } from "../server/responses/combo-tool-loop-pin";
 import { captureSendAdmission } from "../server/responses/send-admission";
 import { recordCurrentPhysicalSendUsage } from "../lib/request-execution-budget";
@@ -179,16 +180,20 @@ export async function executeComboAgyDelegation(
     };
   }
 
-  const remoteRefusal = () => {
+  const remoteRefusal = (allowFallback = false) => {
     if (currentRequestIsLocal()) return undefined;
     const principal = contextPrincipalIdOf(params.admission);
     if (AGY_ACP_DELEGATION && principal && principal === params.ownerPrincipal
       && isContextPrincipalCurrent(principal, params.config)) return undefined;
     return errorResponse(403, "permission_error", AGY_ACP_LOCAL_ONLY,
-      "Remote Antigravity delegation requires explicit ACP opt-in and a current authenticated principal.");
+      "Remote Antigravity delegation requires explicit ACP opt-in and a current authenticated principal.", !allowFallback);
   };
-  const remoteDenied = remoteRefusal();
-  if (remoteDenied) return { ok: false, retryable: false, status: 403, errorCode: AGY_ACP_LOCAL_ONLY, response: remoteDenied };
+  const remoteDenied = remoteRefusal(params.allowLocalPolicyFallback);
+  if (remoteDenied) {
+    const retryable = params.allowLocalPolicyFallback === true;
+    if (retryable) markPolicyCandidateRefusal(remoteDenied);
+    return { ok: false, retryable, status: 403, errorCode: AGY_ACP_LOCAL_ONLY, response: remoteDenied };
+  }
 
   const auth = await authorizeComboAgyWorkspaceAndSession({
     config: params.config,

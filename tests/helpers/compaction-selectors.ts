@@ -104,6 +104,13 @@ function assertPreservesAnUpstreamNoRetryDirectiveWhenReplacingALuna() {
 }
 
 async function assertReleasesTheLunaSSERewriteBudgetOnEOFCancellationAnd() {
+  const broken = new ReadableStream<Uint8Array>({
+    pull(controller) { controller.error(new Error("interrupted JSON body")); },
+  });
+  const failure = wrapAutoCompactionGpt6LunaErrorResponse({ autoGptFallback: true },
+    new Response(broken, { headers: { "content-type": "application/json" } }));
+  expect(await failure.json()).toMatchObject({ status: "failed", error: { code: AUTO_COMPACTION_MANUAL_REQUIRED_CODE } });
+  expect(isNonReplayableResponse(failure)).toBe(true);
   for (const end of ["eof", "cancel", "error"]) {
     const before = translatorLiveBudgetCountForTests();
     const source = new ReadableStream<Uint8Array>({
@@ -292,7 +299,7 @@ function assertGivesAPublicComboAliasPrecedenceOverAnExactConcrete() {
   expect(body.model).toBe("combo/agy-combo");
 }
 
-async function assertDedicatedLunaFallbackBypassesACollidingComboAlias() {
+async function assertDedicatedLunaFallbackBypassesACollidingComboAlias(inboundWire: "responses" | "chat") {
   const config = baseConfig({
     combos: {
       collision: {
@@ -313,13 +320,15 @@ async function assertDedicatedLunaFallbackBypassesACollidingComboAlias() {
           "content-type": "application/json",
           authorization,
           "chatgpt-account-id": "fixture-account",
-          "x-codex-turn-metadata": autoHeaders("auto").get("x-codex-turn-metadata")!,
+          ...(inboundWire === "responses" && { "x-codex-turn-metadata": autoHeaders("auto").get("x-codex-turn-metadata")! }),
         },
-        body: JSON.stringify({ model: "antigravity-acp/gemini-3.8-flash", input: [{ type: "compaction_trigger" }] }),
+        body: JSON.stringify({ model: "antigravity-acp/gemini-3.8-flash", input: inboundWire === "chat"
+          ? [{ role: "user", content: "Summarize the conversation" }] : [{ type: "compaction_trigger" }] }),
       }),
       config,
       logCtx: { model: "", provider: "" },
-      options: { translatorBudget, callerDirectAuth: { authorization, chatgptAccountId: "fixture-account" } },
+      options: { translatorBudget, inboundWire, agyAcpAutoCompactionHttpTurn: inboundWire === "chat",
+        callerDirectAuth: { authorization, chatgptAccountId: "fixture-account" } },
     }, { pendingHostAdmissionLease: null, authCtx: { kind: "main", accountId: null } }, {
       handleComboResponses: () => { comboDispatched = true; return new Response(null, { status: 500 }); },
     } as never);
@@ -368,6 +377,7 @@ export async function assertCompactionSelectors() {
   assertIgnoresAnUnroutableCustomOverrideWhenItsTriggerDoesNot();
   assertUsesTheCarriedAutomaticCompactionFlagAfterChatTranslationDrops();
   assertGivesAPublicComboAliasPrecedenceOverAnExactConcrete();
-  await assertDedicatedLunaFallbackBypassesACollidingComboAlias();
+  await assertDedicatedLunaFallbackBypassesACollidingComboAlias("responses");
+  await assertDedicatedLunaFallbackBypassesACollidingComboAlias("chat");
   assertClassifiesASourceThroughItsPublicComboAliasBeforeIts();
 }

@@ -232,7 +232,9 @@ export async function handleResponsesInner(
     return wrapped;
   } catch (error) {
     retention?.dispose();
-    if (error instanceof InvalidRetainedCompactionSummary) return formatErrorResponse(502, "invalid_compaction_summary", error.message);
+    if (error instanceof InvalidRetainedCompactionSummary) {
+      return compactionSafeResponse(options.compactionRoutingOverride, formatErrorResponse(502, "invalid_compaction_summary", error.message));
+    }
     throw error;
   } finally {
     releasePendingSend();

@@ -61,15 +61,15 @@ export async function agySubagentDelegationGuidance(
 ): Promise<string | null> {
   if (config.agyDelegation?.enabled !== true) return null;
   const declared = new Set(parsed.context.tools?.map(tool => tool.name));
-  const combo = declared.has("delegate_task_combo");
-  const direct = declared.has("delegate_antigravity_task");
-  const implicit = !direct && !combo;
-  if (implicit) return null;
+  const declaredName = (name: string) => [name, `mcp__opencodex_agy_task__${name}`].find(key => declared.has(key));
+  const combo = declaredName("delegate_task_combo");
+  const direct = declaredName("delegate_antigravity_task");
+  if (!direct && !combo) return null;
   const tools = [];
   if (combo) {
-    tools.push("`delegate_task_combo` (GPT-first with JEV fallback to `agy-acp`)");
+    tools.push(`\`${combo}\` (GPT-first with JEV fallback to \`agy-acp\`)`);
   }
-  if (direct) tools.push("`delegate_antigravity_task`");
+  if (direct) tools.push(`\`${direct}\``);
   const toolsText = tools.join(" or ");
   const text =
     `Antigravity whole-task subagent delegation is enabled. For independent tasks in authorized workspaces, `

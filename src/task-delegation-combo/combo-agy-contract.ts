@@ -29,6 +29,7 @@ export interface ExecuteComboAgyDelegationParams {
   platform?: NodeJS.Platform;
   onSuccess?: (info: { model: string; usage?: OcxUsage; responseId: string; sessionId?: string }) => void;
   sendRefusal?: () => Response | undefined;
+  allowLocalPolicyFallback?: boolean;
   dispatchPermit?: SingleUseDispatchPermit;
   sendBudget?: RequestExecutionBudget;
   onPrompt?: () => void;

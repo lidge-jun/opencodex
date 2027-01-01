@@ -157,6 +157,7 @@ export async function executeComboResponses(
           const { attempt, childLog, segmentStartedAt, turnEffort, jevEffortApplies } = child;
           const { target, writerGeneration } = activePick;
           const outcome = await executeComboAgyDelegation({
+            allowLocalPolicyFallback: targetResolvedProvider.provider?.restrictToLocalInteractive,
             req, body: child.childBody, comboId, config: selectionConfig, target, targetRoute, responseModel, lane: toolLoopLane,
             ownerPrincipal: replayPrincipal.clientPrincipalId ?? "anonymous", admission: options.admission,
             effort: jevEffortApplies ? turnEffort?.effort : combo.defaultEffort, replayOwnerKey, replayConnectionScope,

@@ -113,7 +113,8 @@ async function readIngressBodyAndProvenance(
     ? captureSessionProvenance(req, config, options, body) : undefined;
   rememberSessionInspectorIngress(logCtx, req.headers, () => hardLockProvenance?.metadata ?? requestTurnMetadata(body, req.headers, options.inboundTransport), promotedSessionId);
   recordSessionSelection(hardLockProvenance, config, (body as { model?: unknown } | null)?.model);
-  if (!concreteSelection && !options.compactionRoutingOverride && inboundWire === "responses") {
+  const translatedAutoCompaction = inboundWire === "chat" && options.agyAcpAutoCompactionHttpTurn;
+  if (!concreteSelection && !options.compactionRoutingOverride && (inboundWire === "responses" || translatedAutoCompaction)) {
     options.compactionRoutingOverride = applyCompactionRoutingOverride(body, req.headers, config, {
       endpoint: "responses", transport: options.inboundTransport, autoCompactionHttpTurn: options.agyAcpAutoCompactionHttpTurn,
       ownerPrincipal: options.replayPrincipal ? options.replayPrincipal.clientPrincipalId ?? "anonymous" : resolveContextPrincipal(req, config, options.admission) ?? "anonymous",

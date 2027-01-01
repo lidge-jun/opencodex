@@ -24,11 +24,17 @@ export function wrapAutoCompactionGpt6LunaErrorResponse(
         async pull(controller) {
           const budget = createTranslatorBudget();
           try {
-            const { bytes: original, oversized } = await readBoundedResponseBytes(response, {
-              maxBytes: budget.availableTurnBytes(),
-              signal: abort.signal,
-            });
-            if (oversized) {
+            let result;
+            try {
+              result = await readBoundedResponseBytes(response, {
+                maxBytes: budget.availableTurnBytes(),
+                signal: abort.signal,
+              });
+            } catch {
+              // A transport failure before any JSON bytes are delivered needs the same manual recovery as an oversized body.
+            }
+            if (abort.signal.aborted) return;
+            if (!result || result.oversized) {
               if (wrapped) {
                 markProxyError(wrapped);
                 markResponseNonReplayable(wrapped);
@@ -40,6 +46,7 @@ export function wrapAutoCompactionGpt6LunaErrorResponse(
               controller.close();
               return;
             }
+            const original = result.bytes;
             budget.chargeRetained(original.byteLength, { kind: "retained_collectors" });
             let output = original;
             try {
