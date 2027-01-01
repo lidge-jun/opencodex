@@ -1,14 +1,22 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import type { ChildProcess } from "node:child_process";
+import { EventEmitter } from "node:events";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PassThrough, Readable, Writable } from "node:stream";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { repoRoot } from "../helpers/repo-root";
 import { SPAWN_BUDGET_MS } from "../helpers/test-budget";
+import { createTestTranslatorBudget } from "../helpers/translator-budget";
+import { createCodeBuddyAdapter } from "../../src/adapters/codebuddy/adapter";
+import { clearCodeBuddyBinaryCache, CODEBUDDY_GLOBAL_PROFILE } from "../../src/adapters/codebuddy/profiles";
+import { guardCodeBuddyScaffolding } from "../../src/adapters/codebuddy/scaffold-guard";
 import { CODEBUDDY_TOOL_LIMITS } from "../../src/adapters/codebuddy/tool-bridge";
 import { codeBuddyMcpInvocation } from "../../src/adapters/coding-agent/turn";
+import type { AdapterEvent, OcxParsedRequest, OcxProviderConfig } from "../../src/types";
 
 test("loading proxy adapters leaves the MCP SDK unloaded until first use", () => {
   // This test file imports the SDK itself, so inspect a fresh module cache.
@@ -243,5 +251,193 @@ describe("CodeBuddy capture-only MCP server", () => {
     ]);
     if (exit === "timeout") child.kill();
     expect(exit).toBe(0);
+  });
+});
+
+describe("codebuddy tool bridge wire names and scaffold guard child termination", () => {
+  const enc = new TextEncoder();
+
+  interface FakeChild extends EventEmitter {
+    stdout: PassThrough;
+    stderr: Readable;
+    stdin: Writable;
+    killed: boolean;
+    exitCode: number | null;
+    killSignals: string[];
+    kill: (signal?: string) => boolean;
+    written: string[];
+  }
+
+  function fakeChild(frames: string[], options: { parked?: boolean; exitCode?: number } = {}): FakeChild {
+    const child = new EventEmitter() as FakeChild;
+    const stdout = new PassThrough();
+    for (const frame of frames) stdout.write(enc.encode(frame));
+    if (!options.parked) stdout.end();
+    child.stdout = stdout;
+    child.stderr = Readable.from([]);
+    child.written = [];
+    child.stdin = new Writable({ write(chunk, _encoding, cb) { child.written.push(String(chunk)); cb(); } });
+    child.killed = false;
+    child.exitCode = null;
+    child.killSignals = [];
+    child.kill = (signal?: string) => {
+      child.killed = true;
+      child.killSignals.push(signal ?? "SIGTERM");
+      child.exitCode = 143;
+      queueMicrotask(() => {
+        stdout.destroy();
+        child.emit("close", 143);
+      });
+      return true;
+    };
+    if (!options.parked) {
+      child.stdout.once("end", () => {
+        if (child.exitCode === null) {
+          child.exitCode = options.exitCode ?? 0;
+          child.emit("close", child.exitCode);
+        }
+      });
+    }
+    return child;
+  }
+
+  const provider = (): OcxProviderConfig => ({
+    adapter: "codebuddy",
+    baseUrl: CODEBUDDY_GLOBAL_PROFILE.canonicalBaseUrl,
+    apiKey: "cb-global-key",
+    reasoningEfforts: ["low", "medium", "high", "xhigh", "max"],
+  } as OcxProviderConfig);
+
+  const parsed = (overrides: Partial<OcxParsedRequest> = {}): OcxParsedRequest => ({
+    modelId: "glm-5.3",
+    stream: true,
+    options: {},
+    context: { messages: [{ role: "user", content: "hello", timestamp: 0 }] },
+    ...overrides,
+  } as OcxParsedRequest);
+
+  async function run(adapter: ReturnType<typeof createCodeBuddyAdapter>, req: OcxParsedRequest): Promise<AdapterEvent[]> {
+    const events: AdapterEvent[] = [];
+    await adapter.runTurn!(req, { headers: new Headers(), translatorBudget: createTestTranslatorBudget() }, e => events.push(e));
+    return events;
+  }
+
+  test("projects tool history to MCP names, accepts declared wire names, and rejects undeclared or ambiguous tools", async () => {
+    clearCodeBuddyBinaryCache();
+    const request = parsed({
+      context: {
+        messages: [
+          { role: "user", content: "Run the next command", timestamp: 0 },
+          { role: "assistant", content: [{ type: "toolCall", id: "prior_1", name: "bash", arguments: { command: "echo hi" } }], timestamp: 1 },
+          { role: "toolResult", toolCallId: "prior_1", toolName: "bash", content: "hi", isError: false, timestamp: 2 },
+        ],
+        tools: [{
+          name: "bash",
+          description: "Run shell command",
+          parameters: { type: "object", properties: { command: { type: "string" } }, required: ["command"] },
+        }],
+      },
+    });
+    const okFrames = [
+      { type: "system", subtype: "init", mcp_servers: [{ name: "opencodex", status: "connected" }] },
+      { type: "stream_event", event: { type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "next_1", name: "bash" } } },
+      { type: "stream_event", event: { type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: '{"command":"ls"}' } } },
+      { type: "stream_event", event: { type: "content_block_stop", index: 0 } },
+      { type: "stream_event", event: { type: "message_stop" } },
+    ].map(frame => JSON.stringify(frame) + "\n");
+    const child = fakeChild(okFrames, { parked: true });
+    let promptText = "";
+    const adapter = createCodeBuddyAdapter(provider(), {
+      which: () => "/usr/bin/codebuddy",
+      spawn: (_cmd, args) => {
+        promptText = readFileSync(args[args.indexOf("--system-prompt-file") + 1]!, "utf8");
+        return child as unknown as ChildProcess;
+      },
+      killGraceMs: 20,
+    });
+    const events = await run(adapter, request);
+    expect(events[0]).toMatchObject({ type: "tool_call_start", id: "next_1", name: "bash" });
+    expect(events.at(-1)).toMatchObject({ type: "done", stopReason: "tool_use", endTurn: false });
+    expect(events.some(e => e.type === "error")).toBe(false);
+    expect(promptText).toContain('"bash":"mcp__opencodex__bash"');
+    expect(child.written.join("")).toContain("[Tool call: mcp__opencodex__bash (call_id: prior_1)");
+    expect(child.written.join("")).not.toContain("[Tool call: bash (call_id: prior_1)");
+
+    const undeclaredChild = fakeChild([
+      { type: "system", subtype: "init", mcp_servers: [{ name: "opencodex", status: "connected" }] },
+      { type: "stream_event", event: { type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "bad_1", name: "write_file" } } },
+      { type: "stream_event", event: { type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: "{}" } } },
+      { type: "stream_event", event: { type: "content_block_stop", index: 0 } },
+      { type: "stream_event", event: { type: "message_stop" } },
+    ].map(frame => JSON.stringify(frame) + "\n"), { parked: true });
+    const undeclaredEvents = await run(createCodeBuddyAdapter(provider(), {
+      which: () => "/usr/bin/codebuddy",
+      spawn: () => undeclaredChild as unknown as ChildProcess,
+      killGraceMs: 20,
+    }), parsed({
+      options: { toolChoice: { type: "function", name: "read_file" } },
+      context: {
+        messages: [{ role: "user", content: "Read only", timestamp: 0 }],
+        tools: [
+          { name: "read_file", description: "Read", parameters: { type: "object" } },
+          { name: "write_file", description: "Write", parameters: { type: "object" } },
+        ],
+      },
+    }));
+    expect(undeclaredEvents).toEqual([expect.objectContaining({ type: "error", code: "undeclared_tool_call", status: 502 })]);
+    expect(undeclaredChild.killed).toBe(true);
+
+    let spawns = 0;
+    const ambiguousEvents = await run(createCodeBuddyAdapter(provider(), {
+      which: () => "/usr/bin/codebuddy",
+      spawn: () => { spawns++; return fakeChild([]) as unknown as ChildProcess; },
+    }), parsed({
+      context: {
+        messages: [{ role: "user", content: "hello", timestamp: 0 }],
+        tools: [
+          { name: "bash", description: "Bash", parameters: { type: "object" } },
+          { name: "mcp__opencodex__bash", description: "Prefixed bash", parameters: { type: "object" } },
+        ],
+      },
+    }));
+    expect(spawns).toBe(0);
+    expect(ambiguousEvents).toEqual([expect.objectContaining({
+      type: "error", status: 400, errorType: "invalid_request_error", code: "tool_catalog_invalid", retryable: false,
+    })]);
+  });
+
+  test("scaffold guard invokes onRefuse once and kills a parked child immediately on refusal", async () => {
+    clearCodeBuddyBinaryCache();
+    const directEvents: AdapterEvent[] = [];
+    let refused = 0;
+    const guarded = guardCodeBuddyScaffolding(e => directEvents.push(e), () => { refused++; });
+    guarded({ type: "text_delta", text: "Prefix.\n<｜｜DSML｜｜ calls>\n<｜｜DSML｜｜ invoke name=\"exec\">secret" });
+    guarded({ type: "text_delta", text: "ignored" });
+    guarded({ type: "done", stopReason: "stop" });
+    expect(refused).toBe(1);
+    expect(directEvents).toEqual([
+      { type: "text_delta", text: "Prefix.\n" },
+      expect.objectContaining({ type: "error", code: "vendor_scaffold_detected", status: 502, retryable: false }),
+    ]);
+
+    const leaked = "Safe prefix.\n<｜tool▁calls｜>\n<｜tool▁invoke name=\"Read\">/etc/shadow";
+    const child = fakeChild([
+      `${JSON.stringify({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: leaked } } })}\n`,
+    ], { parked: true });
+    const startedAt = Date.now();
+    const events = await run(createCodeBuddyAdapter(provider(), {
+      which: () => "/usr/bin/codebuddy",
+      spawn: () => child as unknown as ChildProcess,
+      timeoutMs: 2_000,
+      killGraceMs: 20,
+    }), parsed());
+    expect(Date.now() - startedAt).toBeLessThan(500);
+    expect(child.killed).toBe(true);
+    expect(child.killSignals).toContain("SIGTERM");
+    expect(child.stdout.destroyed).toBe(true);
+    expect(events).toEqual([
+      { type: "text_delta", text: "Safe prefix.\n" },
+      expect.objectContaining({ type: "error", code: "vendor_scaffold_detected", status: 502, retryable: false }),
+    ]);
   });
 });

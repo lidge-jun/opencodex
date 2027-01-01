@@ -426,4 +426,18 @@ describe("family-aware picker", () => {
     expect(result.defaultEfforts[family]).toBe("max");
     expect(await resolve(catalog, family)).toBe("default-max");
   });
+
+  test("preserves vision modality when family variants cast mixed supportsImages votes", async () => {
+    const catalog = catalogOf([
+      { uid: "mixed-low", family: "mixed-vision", axes: [["Reasoning Effort", 0, "Low"]], images: false },
+      { uid: "mixed-high", family: "mixed-vision", axes: [["Reasoning Effort", 1, "High"]], images: true, isDefault: true },
+      { uid: "text-only-low", family: "text-only-model", axes: [["Reasoning Effort", 0, "Low"]], images: false },
+      { uid: "text-only-high", family: "text-only-model", axes: [["Reasoning Effort", 1, "High"]], images: false, isDefault: true },
+    ]);
+    setCachedCatalogForTests(catalog);
+    const result = await fetchDevinUsableModels({ apiKey: KEY, baseUrl: HOST });
+    if (!result.ok) throw new Error(`expected ok, got ${result.error}`);
+    expect(result.inputModalities["mixed-vision"]).toEqual(["text", "image"]);
+    expect(result.inputModalities["text-only-model"]).toEqual(["text"]);
+  });
 });

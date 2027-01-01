@@ -515,6 +515,8 @@
 1	Chat: empty session_id does not mask valid session-id over Hermes fallback
 3	ChatGPT labels a short observation with duration %s as %s
 1	ChatGPT multipart rewrite allows SDP-only offers without session
+1	ChatHub returns four parallel inline calls and preserves structured refusals
+1	ChatHub uses admitted HTTP headers and a caller-scoped initial prefix
 1	Child Desktop uses its own port and placeholder, then preserves unrelated edits on restore
 1	Child reads write nothing; enrollment saves the defaults they project
 1	Child route apply and disconnect leave locally owned Copilot Desktop settings alone
@@ -1139,6 +1141,8 @@
 1	SSH user-bus discovery reaches every parent and child systemd probe without env mutation
 1	SSO uses the chosen region and portal; user and profile come from this grant
 1	Stage-1 classifierStage1: native passes through to Anthropic even when modelMap and classifierModel are configured
+1	StepCode fails fast on quiet child exit without hanging and classifies structured child failures safely
+1	StepCode reuses trusted HTTP affinity, supports headerless parallel tool batches with inline images, and enforces required calls
 1	StoreIO limits a growing read to its tighter cap plus one sentinel byte
 1	StrictModes accepts a private home with root-owned sticky /tmp ancestry
 1	StrictModes checks socket type/owner and every ancestor including root
@@ -15731,6 +15735,7 @@
 # Claude stable replay
 1	URL-image history checkpoints keep stable prefixes and do not validate omitted references
 1	a whole-message checkpoint also omits that message's image bytes
+1	an inline screenshot counts as a fixed size, not as its encoded bytes
 1	an oversized historical message is omitted whole while current input stays intact
 1	checkpoint trims whole messages and keeps its start across several additions
 1	developer instructions retain their system priority
@@ -17851,6 +17856,7 @@
 1	keeps the default model callable when live discovery fails on a fresh config
 1	keeps the generate config to bounded workspace and git metadata
 1	keeps tool results contiguous before buffered image carriers
+1	labels audio parts as audio instead of image or video in user and tool messages
 1	later profile refreshes do not reintroduce a previously rejected effort
 1	lists models through the fixed public discovery endpoint with the bearer key
 1	maps ultra to max, preserves xhigh, and honors legacy alias ids
@@ -18398,6 +18404,9 @@
 1	invalid checkpoint bytes fall back to full replay
 1	missing checkpoint blobs fail closed instead of committing a lease
 1	uses decoded ConversationStateStructure and skips historical root replay
+# Cursor checkpoint reuse with session affinity and principal isolation
+1	keeps same-opening sessions isolated and evicts adopted checkpoints after a failed turn
+1	reuses checkpoints via x-session-affinity, _reasoningReplayScope, and principal-scoped prefix while isolating principals
 # Cursor checkpoint suffix keeps its completed pairs
 1	a full replay still strips a genuinely orphaned leading entry
 1	byte pressure prunes a checkpoint suffix incrementally instead of dropping all of it
@@ -24633,6 +24642,9 @@
 3	admits a complete PNG at the %s raster boundary
 1	admits a real tiny PNG and the exact local decoded-size ceiling
 28	rejects %s with the fixed event before discovery and stdin
+# Qoder CN oversized PNG auto-downscale
+1	downscales >1 MiB metadata-bloated, noisy, and oversized-dimension valid PNGs to fit CN limits
+1	rejects non-PNG, URL, multi-image, and historical image inputs with 400 before spawn
 # Qoder client integration
 1	QODER_CONFIG_DIR relocates both the written settings file and detection
 4	`${clientId}: an unowned opencodex row for an exported model refuses before writing (recorded=%s)`
@@ -33639,6 +33651,9 @@
 1	the requested schema is staged as guidance, not argv or replay input
 1	the shared capture-only MCP flow tells the CLI that built-in tools and user MCP servers are disabled
 1	tool-call events captured before a truncated final frame remain intact
+# claude-cli session continuity, initialize retry, and input validation
+1	initialize retries once on transient failure, returns 400 on invalid image or empty required tools, and resizes oversized images
+1	kept session survives tool_choice changes, delivers later developer reminders once, and resets if withdrawn or reworded
 # claude-cli stages the folded prompt out of argv
 1	keeps caller instructions out of argv and removes the private prompt file
 1	no caller prompt leaves only fixed replay instructions, replacing the harness preset
@@ -34267,6 +34282,9 @@
 1	parses multiple frames delivered in a single chunk
 1	reassembles a JSON frame fragmented across chunk boundaries
 1	reassembles a multi-byte UTF-8 character split across chunks
+# codebuddy tool bridge wire names and scaffold guard child termination
+1	projects tool history to MCP names, accepts declared wire names, and rejects undeclared or ambiguous tools
+1	scaffold guard invokes onRefuse once and kills a parked child immediately on refusal
 # codex WS failure classification
 1	a frame that never left outranks the counters behind it
 1	only an unsent create frame may be sent again
@@ -35360,6 +35378,9 @@
 1	the prelude timeout says which stage ran out of budget
 1	the prelude-timeout response carries the stage as a durable record
 1	times the first response event, not only the first frame of any kind
+# coding-agent conversation input and stream hardening
+1	preserves distinct audio, video, and document placeholders and compacts whole turns with tool pairs
+1	throttles tool-argument heartbeats and resizes oversized images except Qoder CN PNGs
 # coding-agent incremental JSONL framing
 1	decoded-byte limits preserve split UTF-8, BOM, CRLF, blank lines and final frames
 1	invalid UTF-8 is measured after replacement, including decoder EOF
@@ -39603,6 +39624,8 @@
 1	rejects an embedding id as a combo target
 # emergency compaction provider allowance matrix
 18	attempts=%s shared cap=%s reset policy=%s allows %s emergency sends
+# emitCursorTurnError structured fields
+1	emits structured status, errorType, code, and retryable for classified Cursor errors
 # empty and absent tool catalogs
 1	a bare tool_choice restores only its unambiguous namespaced exec
 1	a current additional-tools suffix still authorizes after replay
@@ -40535,6 +40558,7 @@
 1	each task size gets its own family, and list order changes nothing
 # family-aware picker
 1	collapses rows to families with their real ladders and default effort
+1	preserves vision modality when family variants cast mixed supportsImages votes
 1	publishes the enabled default when the marked default is disabled
 # family-based wire model resolution
 44	%s @ %s -> %s
@@ -51105,9 +51129,11 @@
 1	cancellation after claiming releases the retained trajectory
 1	direct parsed client identity is retained when no parent header is present
 1	explicit sibling own threads never coalesce under a shared parent
+1	honors tool_choice none, allowed_tools, and named tool selection on the wire
 1	internal own and header own select the same qualified trajectory and explicit own wins
 1	internal own identity survives headerless handoffs and outranks session aliases
 1	missing or blank parent leaves own identity standalone with own precedence
+1	never collides on a shared default cascadeId across separate sessions or principals
 1	parent B retains its wire UUID across sequential turns while parent A holds the same child active
 1	parent-only requests with parsed parent identity remain unnamed
 1	resolved credential and tenant host separate adapter trajectories
@@ -54850,6 +54876,9 @@
 # property: the one-pass check is the strict decode
 1	mutated payloads are accepted exactly when they decode and re-encode to themselves
 1	random bytes round-trip: encode -> parse -> decode gives the same bytes
+# proto #10 image normalization guard
+1	drops undecodable base64 images before proto #10 while preserving valid images
+1	shrinks an oversized image before proto #10
 # protocol routes are verbed, not exempt
 1	every protocol route is declared without an exemption and driven by an api capability
 1	the api capabilities are registered commands with a runner, and only policy mutates
@@ -56111,6 +56140,9 @@
 1	parses the documented plaintext table with validation and dedupe
 1	passes PAT only in scoped env and supports Windows cmd shims
 1	sequential accounts receive only their own PAT and authentication failures are redacted
+# qoder prompt budget, empty required tools, and scaffold child termination
+1	bounds huge system prompts out of env into stdin and returns 400 when required tool catalog is empty
+1	scaffold guard invokes onRefuse once and kills a parked child immediately on refusal
 # quarantine names the credential that failed
 1	a failure that arrives after a new login does not quarantine the login
 1	an error without a generation is logged and quarantines nothing

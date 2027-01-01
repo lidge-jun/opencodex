@@ -5,6 +5,7 @@ import { isDebugEnabled } from "../../lib/debug-settings";
 import { estimateTokens } from "../../lib/token-estimate";
 import { isTranslatorBudgetExceededError } from "../../lib/translator-budget";
 import { decodeCursorJwtPayload } from "../../oauth/cursor";
+import { adapterFailureFromMessage } from "../../lib/errors";
 import type { AdapterEvent, OcxParsedRequest, OcxProviderConfig, OcxUsage } from "../../types";
 import { normalizeCursorIdentityScope } from "./bounded-map";
 import { cursorLiveRosterScope } from "./catalog";
@@ -33,6 +34,7 @@ import { CursorMissingCredentialError, resolveCursorToken } from "./live-transpo
 import {
   createCursorRequest,
   cursorClientThreadOwner,
+  cursorConversationIdentityScope,
   cursorCoveredPrefixDigest,
   cursorInstructionDigest,
 } from "./request-builder";
@@ -51,7 +53,9 @@ import {
   shouldSkipCursorOverflowRemint,
   shouldSurfaceCursorOverflowFirst,
 } from "./thread-continuity";
+import { cursorPrincipalCheckpointKey } from "./principal-checkpoint";
 import { CursorTransportDisabledError } from "./transport";
+import { isRetryableCursorError } from "./transport-retry";
 import type { CursorRunRequest } from "./types";
 
 const CURSOR_TRANSPORT_DISABLED_MESSAGE = [
@@ -144,14 +148,19 @@ export function commitCapturedCursorCheckpoint(input: {
   }
   const previousRef = parsed._providerContinuation?.cursor?.checkpointRef;
   const coveredMessageCount = parsed.context.messages.length;
+  const systemDigest = cursorInstructionDigest(parsed);
+  const scopedIdentity = cursorConversationIdentityScope(parsed);
   const checkpointRef = commitCursorCheckpoint({
     conversationId: activeRequest.conversationId,
-    identityScope: parsed._cursorIdentityScope,
+    identityScope: scopedIdentity,
     modelId: cursorCheckpointModelAffinityId(activeRequest.modelId),
     checkpointBytes: captured,
     coveredMessageCount,
     prefixDigest: cursorCoveredPrefixDigest(parsed, coveredMessageCount),
-    systemDigest: cursorInstructionDigest(parsed),
+    systemDigest,
+    principalKey: cursorClientThreadOwner(parsed) || parsed._cursorIsolateConversation === true
+      ? undefined
+      : cursorPrincipalCheckpointKey(parsed, systemDigest, activeRequest._replyFingerprint),
     toolSuspended: toolSuspendedCommit,
   });
   if (!checkpointRef) return;
@@ -194,10 +203,11 @@ export function remintCursorTurnRequest(input: {
   rekeyContextUsage(failedConversationId, next.conversationId);
   parsed._cursorConversationId = next.conversationId;
   const threadOwner = cursorClientThreadOwner(parsed);
+  const scopedIdentity = cursorConversationIdentityScope(parsed);
   if (parsed._cursorIsolateConversation !== true) {
-    rememberCursorConversationRewrite(failedConversationId, next.conversationId, parsed._cursorIdentityScope);
+    rememberCursorConversationRewrite(failedConversationId, next.conversationId, scopedIdentity);
     if (threadOwner) {
-      rememberCursorThreadConversation(threadOwner, next.conversationId, parsed._cursorIdentityScope);
+      rememberCursorThreadConversation(threadOwner, next.conversationId, scopedIdentity);
     }
   }
   return next;
@@ -220,6 +230,7 @@ export function decideCursorTurnRecovery(input: {
   aborted: boolean;
 }): CursorTurnRecoveryDecision {
   const { err, parsed, request, requestSizeContext, lastRawIsToolResult, emittedOutput, replayUnsafe, aborted } = input;
+  if (!aborted) invalidateCursorCheckpoint(request._principalCheckpointRef);
   if (emittedOutput || replayUnsafe || aborted) return { action: "rethrow" };
 
   if (err instanceof CursorToolResultEchoError) {
@@ -231,7 +242,7 @@ export function decideCursorTurnRecovery(input: {
   if (lastRawIsToolResult) return { action: "rethrow" };
 
   const overflowRemintSafe = parsed._cursorIsolateConversation !== true && request.contextUsageStoreCheckpoints !== false;
-  const overflowScopeKey = cursorOverflowRemintScopeKey(cursorClientThreadOwner(parsed), parsed._cursorIdentityScope);
+  const overflowScopeKey = cursorOverflowRemintScopeKey(cursorClientThreadOwner(parsed), cursorConversationIdentityScope(parsed));
   if (overflowScopeKey && overflowRemintSafe && isCursorOverflowRemintCandidate(err, requestSizeContext)) {
     if (shouldSkipCursorOverflowRemint(overflowScopeKey)) return { action: "rethrow" };
     if (shouldSurfaceCursorOverflowFirst(overflowScopeKey)) {
@@ -291,11 +302,12 @@ export function applyPostTurnRemintAndCleanup(input: {
   const { parsed, request, inheritedCheckpointRef, completedNormally, sawIncompleteToolCall, sawMidstreamEnvelopeEcho, remint } = input;
   const nonIsolated = parsed._cursorIsolateConversation !== true && request.contextUsageStoreCheckpoints !== false;
   const threadOwner = cursorClientThreadOwner(parsed);
+  const scopedIdentity = cursorConversationIdentityScope(parsed);
 
   applyNextTurnRemintBudget({
     triggered: sawIncompleteToolCall,
     completedNormally,
-    scopeKey: nonIsolated ? cursorIncompleteToolRemintScopeKey(threadOwner, parsed._cursorIdentityScope) : null,
+    scopeKey: nonIsolated ? cursorIncompleteToolRemintScopeKey(threadOwner, scopedIdentity) : null,
     record: recordCursorIncompleteToolRemint,
     clear: clearCursorIncompleteToolRemint,
     remintDiag: "incomplete-tool-remint",
@@ -308,7 +320,7 @@ export function applyPostTurnRemintAndCleanup(input: {
   applyNextTurnRemintBudget({
     triggered: sawMidstreamEnvelopeEcho && !sawIncompleteToolCall,
     completedNormally: completedNormally && !sawIncompleteToolCall,
-    scopeKey: nonIsolated ? cursorEnvelopeEchoRemintScopeKey(threadOwner, parsed._cursorIdentityScope, request.conversationId) : null,
+    scopeKey: nonIsolated ? cursorEnvelopeEchoRemintScopeKey(threadOwner, scopedIdentity, request.conversationId) : null,
     record: recordCursorEnvelopeEchoRemint,
     clear: clearCursorEnvelopeEchoRemint,
     remintDiag: "midstream-envelope-echo-remint",
@@ -317,6 +329,8 @@ export function applyPostTurnRemintAndCleanup(input: {
     inheritedCheckpointRef,
     remint,
   });
+
+  if (sawIncompleteToolCall || !completedNormally) invalidateCursorCheckpoint(request._principalCheckpointRef);
 
   if (request.checkpointInvalidationReason && request.checkpointInvalidationReason !== "missing_ref") {
     invalidateCursorCheckpoint(inheritedCheckpointRef);
@@ -337,21 +351,49 @@ export function applyPostTurnRemintAndCleanup(input: {
   }
 }
 
+type CursorErrorFields = Partial<Pick<Extract<AdapterEvent, { type: "error" }>, "status" | "errorType" | "code" | "retryable">>;
+
+/** Structured fields for a failed turn, agreeing with what the bridge would infer from the same message. */
+function cursorErrorFields(err: unknown, message: string): CursorErrorFields {
+  if (err instanceof CursorTransportDisabledError) return {};
+  if (isTranslatorBudgetExceededError(err)) return { status: 502, errorType: "upstream_error", code: "translation_buffer_limit" };
+  if (isCursorRootEnvelopeError(err)) {
+    return { status: 400, errorType: "invalid_request_error", code: "cursor_root_envelope_limit", retryable: false };
+  }
+  if (err instanceof CursorMissingCredentialError) {
+    return { status: 401, errorType: "authentication_error", code: err.code, retryable: false };
+  }
+  const { httpStatus, error } = adapterFailureFromMessage(message);
+  // The client-facing prefix says "authentication" for both; only a credential failure merits a 401 replay.
+  if (httpStatus === 401 && /permission[_ ]denied/i.test(message) && !/unauthenticated/i.test(message)) {
+    return { status: 403, errorType: "permission_error", code: "permission_denied", retryable: false };
+  }
+  const own = err as { status?: unknown; code?: unknown } | null | undefined;
+  const ownStatus = typeof own?.status === "number" && own.status >= 400 && own.status <= 599 ? own.status : undefined;
+  const code = ownStatus !== undefined && typeof own?.code === "string" ? own.code : error.code;
+  const status = ownStatus ?? httpStatus;
+  const retryable = status === 429 || status === 503 || status === 504 || isRetryableCursorError(err);
+  return {
+    status,
+    ...(ownStatus === undefined || ownStatus === httpStatus ? { errorType: error.type } : {}),
+    ...(code ? { code } : {}),
+    ...(retryable || status < 500 ? { retryable } : {}),
+  };
+}
+
 export function emitCursorTurnError(
   emit: (event: AdapterEvent) => void,
   err: unknown,
   requestSizeContext?: CursorSizeContext,
 ): void {
   const partialUsage = (err as { partialUsage?: OcxUsage }).partialUsage;
-  const budgetExceeded = isTranslatorBudgetExceededError(err);
-  const envelopeLimit = isCursorRootEnvelopeError(err);
+  const message = isTranslatorBudgetExceededError(err)
+    ? "upstream translation buffer exceeded the safe limit"
+    : safeCursorTransportError(err, requestSizeContext);
   emit({
     type: "error",
-    message: budgetExceeded
-      ? "upstream translation buffer exceeded the safe limit"
-      : safeCursorTransportError(err, requestSizeContext),
-    ...(budgetExceeded ? { status: 502, errorType: "upstream_error", code: "translation_buffer_limit" } : {}),
-    ...(envelopeLimit ? { status: 400, errorType: "invalid_request_error", code: "cursor_root_envelope_limit", retryable: false } : {}),
+    message,
+    ...cursorErrorFields(err, message),
     ...(partialUsage ? { usage: partialUsage } : {}),
   });
 }

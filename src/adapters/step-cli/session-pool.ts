@@ -34,7 +34,7 @@ interface PoolEntry {
   readonly ref: StepConversationRef;
   readonly session: StepCliSession;
   /** Reverse request the pool is currently holding for the next client request. */
-  heldTool: StepHeldTool | undefined;
+  heldTools: Map<string, StepHeldTool>;
 }
 
 /** Conversation-keyed StepCode sessions. */
@@ -50,7 +50,7 @@ export interface StepConversationHost {
 }
 
 /** The session surface `runTurn` uses. */
-export type StepConversationSession = Pick<
+export type StepConversationSession = Partial<Pick<StepCliSession, "onExit">> & Pick<
   StepCliSession,
   "sessionId" | "closed" | "handshake" | "startQuery" | "sendInput" | "endInput" | "interrupt" | "close" | "resolveHeldToolResult" | "allowPermission" | "denyPermission" | "refuseToolCall"
 >;
@@ -132,7 +132,7 @@ export class StepSessionPool implements StepConversationHost {
         await session.close();
         return session;
       }
-      const entry: PoolEntry = { ref, session, heldTool: undefined };
+      const entry: PoolEntry = { ref, session, heldTools: new Map() };
       this.#entries.set(ref.handle, entry);
       session.onExit(() => {
         if (this.#entries.get(ref.handle) === entry) this.#entries.delete(ref.handle);
@@ -151,15 +151,15 @@ export class StepSessionPool implements StepConversationHost {
   /** Remember which reverse request the next client request must answer. */
   rememberHeldTool(ref: StepConversationRef, held: StepHeldTool): void {
     const entry = this.#entries.get(ref.handle);
-    if (entry) entry.heldTool = held;
+    entry?.heldTools.set(held.callId, held);
   }
 
   /** Consume the remembered hold, so one tool result can never be delivered twice. */
   takeHeldTool(ref: StepConversationRef): StepHeldTool | undefined {
     const entry = this.#entries.get(ref.handle);
     if (!entry) return undefined;
-    const held = entry.heldTool;
-    entry.heldTool = undefined;
+    const held = entry.heldTools.values().next().value;
+    if (held) entry.heldTools.delete(held.callId);
     return held;
   }
 

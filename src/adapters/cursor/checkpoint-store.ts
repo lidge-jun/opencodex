@@ -40,6 +40,7 @@ export interface CursorCheckpointSnapshot {
   coveredMessageCount?: number;
   prefixDigest?: string;
   systemDigest?: string;
+  principalKey?: string;
   toolSuspended?: boolean;
 }
 
@@ -142,6 +143,7 @@ function deleteSnapshot(ref: string): void {
   if (!existing) return;
   if (existing.blobLease) releaseCursorBlobRequestScope(existing.blobLease);
   unindexPrefix(existing.prefixDigest, ref);
+  unindexPrefix(existing.principalKey, ref);
   store.snapshots.delete(ref);
   store.totalBytes = Math.max(0, store.totalBytes - existing.checkpointBytes.byteLength);
 }
@@ -212,6 +214,7 @@ export function commitCursorCheckpoint(input: {
   coveredMessageCount?: number;
   prefixDigest?: string;
   systemDigest?: string;
+  principalKey?: string;
   toolSuspended?: boolean;
 }): string | undefined {
   if (!input.conversationId || !input.modelId || input.checkpointBytes.byteLength === 0) return undefined;
@@ -243,6 +246,7 @@ export function commitCursorCheckpoint(input: {
     ...(input.coveredMessageCount !== undefined ? { coveredMessageCount: input.coveredMessageCount } : {}),
     ...(input.prefixDigest ? { prefixDigest: input.prefixDigest } : {}),
     ...(input.systemDigest ? { systemDigest: input.systemDigest } : {}),
+    ...(input.principalKey ? { principalKey: input.principalKey } : {}),
     ...(input.toolSuspended ? { toolSuspended: true } : {}),
   };
   const blobIds = collectCheckpointBlobIds(input.checkpointBytes);
@@ -259,6 +263,7 @@ export function commitCursorCheckpoint(input: {
   store.snapshots.set(ref, snapshot);
   store.totalBytes += snapshot.checkpointBytes.byteLength;
   indexPrefix(snapshot.prefixDigest, ref);
+  indexPrefix(snapshot.principalKey, ref);
   prune(createdAt);
   return store.snapshots.has(ref) ? ref : undefined;
 }
@@ -288,6 +293,20 @@ export function getCursorCheckpointForPrefix(input: {
     foundRef = ref;
   }
   return getCursorCheckpoint(foundRef);
+}
+
+/** The one live snapshot saved under this key, or nothing when two turns cannot be told apart. */
+export function getCursorCheckpointForPrincipal(
+  principalKey: string,
+  identityScope: string,
+  modelId: string,
+): CursorCheckpointSnapshot | undefined {
+  prune();
+  const matches = [...store.prefixIndex.get(principalKey) ?? []].filter(ref => {
+    const snapshot = store.snapshots.get(ref);
+    return snapshot?.principalKey === principalKey && snapshot.identityScope === identityScope && snapshot.modelId === modelId;
+  });
+  return matches.length === 1 ? getCursorCheckpoint(matches[0]) : undefined;
 }
 
 export function getCursorCheckpoint(ref: string | undefined): CursorCheckpointSnapshot | undefined {

@@ -1,3 +1,5 @@
+import { isProxyError } from "../../src/lib/client-error-body";
+import { M365CopilotTurnError } from "../../src/adapters/m365-copilot/transport";
 import { PassThrough } from "node:stream";
 import { EventEmitter } from "node:events";
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
@@ -637,4 +639,62 @@ describe("Microsoft 365 Copilot socket egress", () => {
       if (previousNoProxy === undefined) delete process.env.NO_PROXY; else process.env.NO_PROXY = previousNoProxy;
     }
   });
+});
+
+test("ChatHub returns four parallel inline calls and preserves structured refusals", async () => {
+  const budget = createTranslatorBudget();
+  try {
+    const events: AdapterEvent[] = [];
+    const calls = [1, 2, 3, 4].map(path => JSON.stringify({ tool: "read_file", arguments: { path: String(path) } })).join("\n");
+    for (const turn of [async () => calls, async () => { throw new M365CopilotTurnError("Limited", 429); }]) {
+      await createM365CopilotAdapter(provider(), { turn }).runTurn!(request(), { headers: new Headers(), translatorBudget: budget }, e => events.push(e));
+    }
+    expect(events.filter(e => e.type === "tool_call_start")).toHaveLength(4);
+    expect(events.at(-1)).toMatchObject({ status: 429, code: "rate_limit_exceeded" });
+    expect(isProxyError(events.at(-1)!)).toBe(true);
+    const server = chatLoopback(send => send({ type: 2, item: { result: { value: "ServiceFailure", statusCode: 503 } } }));
+    try {
+      await expect(runM365CopilotTurn({
+        token: token(), model: "Claude_Sonnet", text: "fixture", conversation: createM365Conversation(),
+        onText() {}, createSocket: () => new WebSocket("ws://127.0.0.1:" + server.port),
+      })).rejects.toMatchObject({ status: 503, code: "service_unavailable" });
+    } finally { server.stop(true); }
+    const invalid = createM365CopilotAdapter({ ...provider(), apiKey: "invalid" });
+    await invalid.runTurn!(request(), { headers: new Headers(), translatorBudget: budget }, e => events.push(e));
+    expect(events.at(-1)).toMatchObject({ type: "error", status: 401, code: "authentication_error" });
+    expect(isProxyError(events.at(-1)!)).toBe(true);
+  } finally { budget.dispose(); }
+});
+
+test("ChatHub uses admitted HTTP headers and a caller-scoped initial prefix", async () => {
+  const budget = createTranslatorBudget();
+  const ids: string[] = [];
+  let replyText = "ok";
+  const adapter = createM365CopilotAdapter(provider(), { turn: async o => { ids.push(o.conversation.conversationId); return replyText; } });
+  try {
+    for (const id of ["a", "b", ""]) {
+      const headers = id ? new Headers({ "x-session-id": id }) : new Headers();
+      const input = request();
+      input._admissionPrincipalId = "one";
+      replyText = "ok";
+      await adapter.runTurn!(input, { headers, translatorBudget: budget }, () => {});
+      input.context.messages.push(
+        { role: "assistant", content: [{ type: "text", text: "ok" }], timestamp: 1 },
+        { role: "user", content: "next", timestamp: 2 },
+      );
+      await adapter.runTurn!(input, { headers, translatorBudget: budget }, () => {});
+      input._admissionPrincipalId = "two";
+      await adapter.runTurn!(input, { headers, translatorBudget: budget }, () => {});
+    }
+    const branched = request();
+    branched._admissionPrincipalId = "one";
+    branched.context.messages.push(
+      { role: "assistant", content: [{ type: "text", text: "different-reply" }], timestamp: 1 },
+      { role: "user", content: "next", timestamp: 2 },
+    );
+    await adapter.runTurn!(branched, { headers: new Headers(), translatorBudget: budget }, () => {});
+    expect(new Set(ids).size).toBe(7);
+    for (const offset of [0, 3, 6]) expect(ids[offset]).toBe(ids[offset + 1]);
+    expect(ids[9]).not.toBe(ids[6]);
+  } finally { budget.dispose(); }
 });
