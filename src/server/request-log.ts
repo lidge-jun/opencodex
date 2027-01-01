@@ -1376,8 +1376,7 @@ function writeFinalRequestLog(
     // loggedUsage carries the upstream cache counter by reference all the way from the
     // adapter extraction for the native Responses route, so an undefined read here is a
     // genuinely absent counter rather than a defaulted one.
-    ...(normalizedCacheValue !== undefined ? { rawCacheCounterValue: normalizedCacheValue } : {}),
-    ...(normalizedCacheValue !== undefined ? { normalizedCacheValue } : {}),
+    ...(normalizedCacheValue !== undefined ? { rawCacheCounterValue: normalizedCacheValue, normalizedCacheValue } : {}),
     cacheProvenance,
     ...(logCtx.cacheDiagnosticDraft ? { draft: logCtx.cacheDiagnosticDraft } : {}),
   });

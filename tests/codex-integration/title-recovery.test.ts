@@ -60,12 +60,13 @@ test("HTTP 200 cannot override a failed or incomplete turn", () => {
   titleListeners.set(config, event => events.push(event));
   for (const observedTerminalStatus of ["failed", "incomplete", "completed"] as const) {
     const ctx = { provider: "", model: "", client: "codex_desktop" as const, observedTerminalStatus };
-    observeTitleAttempt(config, ctx, body, metadata, new Headers());
-    finishTitleAttempt(ctx, 200, "completed");
-    observeTitleAttempt(config, ctx, body, metadata, new Headers());
-    finishTitleAttempt(ctx, 200, "failed");
+    for (const terminal of ["completed", "failed"] as const) {
+      events.length = 0;
+      observeTitleAttempt(config, ctx, body, metadata, new Headers());
+      finishTitleAttempt(ctx, 200, terminal);
+      expect(events).toEqual(observedTerminalStatus === "completed" && terminal === "completed" ? [candidate] : []);
+    }
   }
-  expect(events).toEqual([candidate]);
 });
 
 test("a missing Desktop executable releases the pending RPC", async () => {
