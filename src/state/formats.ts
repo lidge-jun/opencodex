@@ -298,6 +298,7 @@ export const STATE_STORE_FORMATS: readonly StateStoreFormat[] = Object.freeze([
   credential("claude-desktop-remote-overwrites", "desktop-remote/overwrites/*.json", "src/claude/desktop-remote-store-artifact.ts"),
 
   // Other client integrations.
+  authoritative("skydive-model", "skydive-model.json", "src/chatgpt/skydive-model.ts"),
   authoritative("integration-records", "integrations/records.json", "src/integrations/ownership.ts"),
   authoritative("integration-journal", "integrations/journal.jsonl", "src/integrations/journal.ts"),
   authoritative("integration-maintenance", "integrations/maintenance.json", "src/integrations/journal.ts"),
