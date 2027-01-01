@@ -246,8 +246,7 @@ export async function handleSearch(
     });
     noteArrivedRejection(upstream.authContext, upstreamResponse.status);
     const observed = await readBoundedResponseBytes(upstreamResponse, {
-      maxBytes: SEARCH_RESPONSE_MAX_BYTES,
-      signal: linkedSignal.signal,
+      maxBytes: SEARCH_RESPONSE_MAX_BYTES, signal: linkedSignal.signal,
     });
 
     // Search has its own rate limit. Only a named usage limit may cool the account down for model turns.
@@ -259,6 +258,7 @@ export async function handleSearch(
     }
 
     if (observed.oversized) {
+      logCtx.standaloneSent = true;
       return formatErrorResponse(502, "upstream_error", `search response too large (exceeded ${SEARCH_RESPONSE_MAX_BYTES} bytes)`);
     }
     const relayHeaders: Record<string, string> = {};

@@ -9,6 +9,14 @@ interface ProviderRewriteResult {
   collisions: string[];
 }
 
+// Both kinds of budget reference providers. Only key budgets also carry a model selector.
+function budgetGroups(keys: NonNullable<OcxConfig["apiKeys"]>, limits: OcxConfig["providerSpendLimits"]) {
+  type Reference = { provider?: string; model?: string };
+  const groups: (Reference[] | null | undefined)[] = keys.map(key => key.budgets);
+  groups.push(limits);
+  return groups;
+}
+
 /** Re-point every config reference from one provider id to another. */
 export function rewriteProviderReferences(config: OcxConfig, from: string, to: string): ProviderRewriteResult {
   const prefix = `${from}/`;
@@ -121,11 +129,11 @@ export function rewriteProviderReferences(config: OcxConfig, from: string, to: s
     }
   }
 
-  // API-key budgets name a bare provider and a `provider/model`, compared the way the runtime
+  // Budgets name a bare provider or a `provider/model`, compared the way the runtime
   // compares them (`budgetCoversDestination`). A budget left on the old id would cover nothing,
   // silently lifting its ceiling.
-  for (const keyEntry of config.apiKeys ?? []) {
-    for (const budget of keyEntry.budgets ?? []) {
+  for (const group of budgetGroups(config.apiKeys ?? [], config.providerSpendLimits)) {
+    for (const budget of group ?? []) {
       if (budget.provider !== undefined && sameBudgetProvider(budget.provider, from)) {
         budget.provider = to;
         changed += 1;

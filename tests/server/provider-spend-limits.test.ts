@@ -13,6 +13,9 @@ import type { PersistedUsageEntry } from "../../src/usage/log";
 import { computeEntryCost } from "../../src/usage/summary";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { fakeChatGptJwt } from "../helpers/fake-chatgpt-jwt";
+import { SEARCH_RESPONSE_MAX_BYTES } from "../../src/server/search";
+import { runDevinProviderMergeStartupMigration } from "../../src/providers/devin-provider-merge-migration";
+import { rewriteProviderReferences } from "../../src/providers/provider-id-rewrite";
 
 const previous = process.env.OPENCODEX_HOME;
 const previousCodex = process.env.CODEX_HOME;
@@ -88,7 +91,22 @@ test("combo attempts charge the resolved route, not a lookalike provider", () =>
   expect(providerSpendExclusions(rules)?.map(rule => rule.provider)).toEqual(["openai", "openai-work"]);
 });
 
-test("a hosted search timeout after dispatch blocks the next call before dispatch", async () => {
+test("shared limits follow a provider migration and preserve the invalid-policy marker", () => {
+  const config = { port: 0, defaultProvider: "devin-cli", providers: {
+    "devin-cli": { adapter: "devin" as const, baseUrl: "https://server.codeium.com", authMode: "oauth" as const },
+  }, providerSpendLimits: [{ ...limits[0], provider: "devin-cli" }, ...limits] };
+  saveConfig(config);
+  const migrated = runDevinProviderMergeStartupMigration(config);
+  expect(loadConfig().providerSpendLimits?.map(rule => rule.provider)).toEqual(["devin", "openai"]);
+  resolveAdmissionModelScope(migrated, undefined);
+  recordProviderSpend({ ...row("unknown"), provider: "devin", model: "unknown-price" });
+  expect(destinationAllowedByScope(resolveAdmissionModelScope(migrated, undefined), { providerName: "devin" })).toBeFalse();
+  migrated.providerSpendLimits = null;
+  rewriteProviderReferences(migrated, "devin", "another");
+  expect(migrated.providerSpendLimits).toBeNull();
+});
+
+test.each([502, 504])("a hosted search returning %i after dispatch blocks the next call", async status => {
   saveConfig({ port: 0, hostname: "127.0.0.1", defaultProvider: "openai", openaiProviderTierVersion: 2,
     providers: { openai: { adapter: "openai-responses", baseUrl: "https://chatgpt.com/backend-api/codex",
       authMode: "forward", codexAccountMode: "direct" } }, providerSpendLimits: limits });
@@ -100,6 +118,7 @@ test("a hosted search timeout after dispatch blocks the next call before dispatc
       const url = new URL(input instanceof Request ? input.url : input);
       if (url.hostname !== "chatgpt.com" || !url.pathname.endsWith("/alpha/search")) return original(input, init);
       sends++;
+      if (status === 502) return new Response(new Uint8Array(SEARCH_RESPONSE_MAX_BYTES + 1));
       throw new DOMException("deadline", "TimeoutError");
     }) as typeof fetch;
     const request = () => original(new URL("/v1/alpha/search", server.url), {
@@ -108,7 +127,7 @@ test("a hosted search timeout after dispatch blocks the next call before dispatc
       body: JSON.stringify({ model: "gpt-test", query: "test" }),
     });
     const first = await request();
-    expect(first.status).toBe(504);
+    expect(first.status).toBe(status);
     await first.body?.cancel();
     expect(providerSpendExclusions(limits)?.[0]?.unavailable).toBeTrue();
     const second = await request();
