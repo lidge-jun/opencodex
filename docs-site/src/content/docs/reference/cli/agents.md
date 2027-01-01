@@ -186,15 +186,15 @@ after a change and distinguish stored settings from new-session behavior.
 | Subcommand | Action |
 | --- | --- |
 | `status` (default) | Report the current v2 flag, multi-agent mode, and thread concurrency. |
-| `on` | Enable the global `multi_agent_v2` feature; local changes resync the catalog. Rejected while the v2 hybrid pin is active because the global override would defeat it. |
+| `on` | Enable the global `multi_agent_v2` override. Local changes resync the catalog. Rejected in hybrid v2, in `v2-plaintext` mode or with any `v1` model entry. |
 | `off` | Disable the `multi_agent_v2` feature and resync the catalog. |
 | `mode v1` | Force every model without its own `model-mode` entry to v1, disable native v2, and preserve the active thread limit. |
 | `mode default` | Respect upstream model surface pins for every model without its own `model-mode` entry. |
-| `mode v2` | Force every model without its own `model-mode` entry to v2 and preserve the active thread limit. With `keep-native-v1` off, enable global native v2; with it on, disable the global override and use catalog pins. |
+| `mode v2` | Select v2 by default and preserve the thread limit. Enable global V2 only if `keep-native-v1` is off and no `v1` model entry exists. Otherwise use catalog pins with the override off. |
 | `mode v2-plaintext` | Force every model without its own `model-mode` entry to v2 through catalog pins with the global override off and enable experimental plaintext task delivery. Requires `--acknowledge-plaintext-agent-messages`. |
-| `model-mode <model> v1\|v2\|v2-plaintext` | Give one catalog model its own surface; every other model keeps following `mode`. `v1` also turns the global V2 override off (refused under `mode default` while that override is on). `v2-plaintext` requires `--acknowledge-plaintext-agent-messages`. |
+| `model-mode <model> v1\|v2\|v2-plaintext` | Set the mode for one catalog ID. Leave other entries unchanged. `v1` also turns the global V2 override off (refused under `mode default` while that override is on). `v2-plaintext` requires `--acknowledge-plaintext-agent-messages`. |
 | `model-mode <model> default` | Remove the model's entry so it follows `mode` again. |
-| `keep-native-v1 on\|off` | Under `mode v2`, keep ChatGPT-native models on v1 and routed models on v2. Enabling it disables the global V2 override before catalog sync. |
+| `keep-native-v1 on\|off` | In v2 mode, default ChatGPT-native models to v1 and routed models to v2. Enabling this setting turns the global override off. Per-model entries still take priority. |
 | `threads <n>` | Set the active v1/v2 thread limit to an integer of at least 1. |
 | `mode-hint <text>` | Set the Proactive delegation hint (Ultra mode) for every model and effort. |
 | `mode-hint --clear` | Remove the hint so the effort-derived policy (ultra = proactive) resumes. |
@@ -221,8 +221,8 @@ pin. The hybrid `keep-native-v1` contract therefore keeps that global override o
 native row stamped `v1` would still start on V2 and produce backend-encrypted child tasks.
 A `model-mode` entry set to `v1` is the same kind of pin and follows the same rule: `on` is rejected
 while one is stored, and `status` lists every entry. Model ids are catalog ids, matched exactly or,
-for a routed id, in its raw or encoded spelling; an id that matches no catalog model is stored and
-reported, since it changes nothing until that model appears.
+for a routed id, in its raw or encoded spelling; an unmatched ID is stored and reported. Its catalog pin applies
+when that model appears. A stored `v1` entry already blocks `ocx v2 on`, even before a match.
 
 `mode-hint` writes `features.multi_agent_v2.multi_agent_mode_hint_text` in Codex's
 `$CODEX_HOME/config.toml` even when `multi_agent_v2` is currently disabled. The
@@ -1257,7 +1257,7 @@ An alias change during Apply or refresh can cause a conflict before any write;
 retry against the current catalog. Removed/renamed aliases migrate at the next successful refresh, with foreign-edit
 refusal. See [the integration guide](/guides/integrations/#opt-in-alias-model-names).
 
-### `ocx export --client <opencode|pi|omp|hermes|openclaw|kimi|gajae|dsh|mcode|zcode|prime|aside|raycast|omo|cline|kilo|commandcode|droid|gemini-cli>`
+### `ocx export --client <opencode|pi|omp|hermes|openclaw|kimi|gajae|dsh|dsh-tui|mcode|zcode|prime|aside|raycast|omo|cline|kilo|commandcode|droid|gemini-cli>`
 
 Print a client config wired to the running proxy. The command serializes the
 `opencodex` provider block — base URL, model list, and the client's credential
@@ -1274,7 +1274,7 @@ See [client integrations](/guides/integrations/) for managed refresh and upgrade
 
 | Flag | Action |
 | --- | --- |
-| `--client <opencode\|pi\|omp\|hermes\|openclaw\|kimi\|gajae\|dsh\|mcode\|zcode\|prime\|aside\|raycast\|omo\|cline\|kilo\|commandcode\|droid\|gemini-cli>` | Required. Selects the client config dialect. |
+| `--client <opencode\|pi\|omp\|hermes\|openclaw\|kimi\|gajae\|dsh\|dsh-tui\|mcode\|zcode\|prime\|aside\|raycast\|omo\|cline\|kilo\|commandcode\|droid\|gemini-cli>` | Required. Selects the client config dialect. |
 | `--json` | Print the generated document as JSON on stdout for scripts. This is JSON even when the selected client's native format is YAML, TOML, or JSON5. |
 | `--out <path>` | Write the client's native config format to `<path>`. Refuses to replace an existing file. |
 | `--force` | Allow `--out` to replace an existing file. |
@@ -1300,6 +1300,7 @@ client applies its own defaults for those).
 | `kimi` | `~/.kimi-code/config.toml` | `kimi-config.toml` | none — loopback placeholder |
 | `gajae` | `~/.gjc/agent/models.yml` | `gajae-models.yaml` | non-secret loopback placeholder |
 | `dsh` | `$DSH_HOME/settings.yaml` (default `~/.dsh/settings.yaml`) | `settings.yaml` | none — non-secret loopback bearer placeholder |
+| `dsh-tui` | `$DSH_HOME/settings.yaml` (default `~/.dsh/settings.yaml`) | `settings.yaml` | none — non-secret loopback bearer placeholder |
 | `mcode` | `~/.minimax/config.yaml` (`MINIMAX_DATA_DIR`, then the legacy `MAVIS_DATA_DIR`, win when set; a relative value is refused) | `mcode-config.yaml` | none — loopback placeholder |
 | `zcode` | `~/.zcode/v2/config.json` (`dataBaseDir` in the default-home `setting.json` relocates the root; `ZCODE_DATA_DIR` wins when set; relative values are refused) | `config.json` | none — loopback placeholder |
 | `prime` | `~/.prime/agent/models.json` (`PRIME_AGENT_CODING_AGENT_DIR` wins when set; a relative value is refused) | `prime-models.json` | none — loopback placeholder |
@@ -1316,12 +1317,13 @@ The Gemini CLI export has no model list and reports 0 models. Choose the model w
 file does not exist and `~/.env` holds variables, copy the ones Gemini CLI needs into the new file, because it reads only the first
 one it finds. See [Gemini CLI](/guides/integrations/#gemini-cli).
 
-The managed DSH export requires DSH 0.1.0-rc.6 or newer and owns only
-`llm-pi-ai.providers.opencodex`. DSH hot reloads that provider; the user's default model and
-`deepseek-official` remain untouched. This export is loopback-only and carries no real credential.
-DSH 0.1.7 and newer import `settings.yaml` once into the first profile that boots and then rename
-it, so the dashboard integration writes the same provider into the `llm-pi-ai` row of the Desktop
-profile's `$DSH_HOME/profiles/desktop/cordis.patch.yml` once that profile exists.
+Both `ocx export --client dsh` and `ocx export --client dsh-tui` emit the legacy
+`settings.yaml` mapping for `llm-pi-ai.providers.opencodex`. They require DSH 0.1.0-rc.6 or newer,
+use loopback only and include no real credentials. DSH 0.1.7+ imports `settings.yaml` once into
+the first profile it starts, then renames the file. For an existing profile, use the
+[managed integration](/guides/integrations/) to update `profiles/desktop/cordis.patch.yml` (`dsh`)
+or `profiles/dsh-tui/cordis.patch.yml` (`dsh-tui`) under `$DSH_HOME`. The default model and
+`deepseek-official` stay unchanged.
 
 opencode interpolates `{env:OPENCODEX_OPENCODE_API_KEY}`. The generated Pi and OMP exports do
 not require an environment variable: each carries the literal `opencodex-loopback` placeholder.

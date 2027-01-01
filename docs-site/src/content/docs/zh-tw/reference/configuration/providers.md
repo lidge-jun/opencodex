@@ -87,7 +87,7 @@ ocx models provider openrouter on
 | `adapter` | `string` | `openai-chat`、`openai-responses`、`anthropic`、`google`、`kiro`、`cursor`、`ollama-native`、`azure-openai`（或別名 `azure`）之一。 |
 | `cacheAffinity?` | `"auto" \| "session" \| "turn" \| "off"` | 優先使用處理上一次成功回合的金鑰，適用於至少有兩個項目的金鑰池，不包括 OAuth/forward。預設值為 `auto`。本機拒絕保留綁定；上游拒絕只釋放與實際提供服務的供應商和項目相符的綁定。請參閱[完整英文契約](/reference/configuration/providers/#provider-entries-ocxproviderconfig)。 |
 | `baseUrl` | `string` | 上游 API base URL。多數內建固定端點忽略不符；碰撞安全的金鑰預設保留較舊的同名自訂目的地。 |
-| `requestPacing?` | `{ enabled, requestsPerMinute?, minIntervalMs?, maxConcurrentRequests?, models?, keySelection?, keys? }` | 選用的用戶端出站請求啟動節流，與上游用量、計費及限流指標彼此獨立。`maxConcurrentRequests` 是限制進行中請求數的正整數，供應商或模型規則都可單獨設定此項。供應商限制適用於所有模型，`models` 依上游模型精確 ID 比對，並可增加延遲或收緊並發限制。排隊等待不計入回應標頭逾時。涵蓋 HTTP 及明確的適配器 `fetchResponse`/`runTurn` 呼叫。設定並行上限時，標準 Responses WebSocket 請求改用 HTTP/SSE，以便在回應本文完成、出錯或取消時釋放並行名額。 對包含 Cursor 的 `runTurn` 適配器，並行上限計算進行中的回合數，而非實體傳送數：同一回合內的 RunSSE 與 BidiAppend 可重疊，其他回合仍須等待。後續傳送仍遵守啟動間隔。 |
+| `requestPacing?` | `{ enabled, requestsPerMinute?, minIntervalMs?, maxConcurrentRequests?, models?, keySelection?, keys? }` | 選用的用戶端出站請求啟動節流，與上游用量、計費及限流指標彼此獨立。`maxConcurrentRequests` 是限制進行中請求數的正整數，供應商或模型規則都可單獨設定此項。供應商限制適用於所有模型，`models` 依上游模型精確 ID 比對，並可增加延遲或收緊並發限制。排隊等待不計入回應標頭逾時。涵蓋 HTTP 及明確的適配器 `fetchResponse`/`runTurn` 呼叫。設定並行上限時，標準 Responses WebSocket 請求改用 HTTP/SSE，以便在回應本文完成、出錯或取消時釋放並行名額。 對包含 Cursor 的 `runTurn` 適配器，並行上限計算進行中的回合數，而非實體傳送數：同一回合內的 RunSSE 與 BidiAppend 可重疊，其他回合仍須等待。後續傳送仍遵守啟動間隔。 傳送至 `jev-decision` 服務的請求（含連線測試）不受此設定限制。 |
 | `requestPacing.keySelection?` | `"active"`, `"round-robin"` | 正常請求的金鑰選擇：預設 `active` 保留已儲存金鑰及既有錯誤切換；`round-robin` 依序分配可用池金鑰，不修改已儲存選擇。均衡的是分配次數，而非權杖或費用。 |
 | `requestPacing.keys?` | `{ requestsPerMinute?, minIntervalMs?, maxConcurrentRequests? }` | 依金鑰參照設定統一 RPM、最小啟動間隔及並行上限，跨模型共享，並同時受供應商及模型上限約束。相同參照共享容量；同一上游專案的不同參照不代表獨立配額。不管理 TPM 或每日配額。 |
 | `connectTimeoutMs?` | `number` | 此供應商等待回應標頭的時限，單位為毫秒。接受 0 到 2147483647 的整數。在支援的路徑上，`0` 會關閉此計時器。未設定時沿用全域值。透過 `PATCH /api/providers?name=<provider>` 傳送 `null` 可清除此覆寫值。 |
@@ -105,7 +105,7 @@ ocx models provider openrouter on
 | `defaultModel?` | `string` | 在未指定明確模型時選擇此供應商所使用的模型。 |
 | `models?` | `string[]` | 初始／後備模型列表。`liveModels: false` 時，非空 `models` 後接 `retainModels`；若 `models` 為空或省略，則按已設定的 `defaultModel`、`retainModels` 順序建立初始列表，重複 ID 僅保留首次出現的位置。 |
 | `liveModels?` | `boolean` | 在啟動／同步時擷取即時目錄（預設 `true`）。自訂供應商使用 `${baseUrl}/models`；內建可能使用 registry URL 並過濾。 |
-| `modelDiscovery?` | `{ skipInvalidRows?: boolean }` | 針對 `/models` 清單含有格式錯誤列的閘道的即時探索相容設定。預設只要有一列無效就拒絕整份清單，警告會列出第一個無效列與無效列數量。設定 `skipInvalidRows: true` 時，非物件列以及 id 缺少、非字串、空白或其他無效的列會被略過，並只發出一次警告回報略過的數量，不含列內容。回應大小與列數上限仍計算收到的所有列；去重、供應商過濾與 id 前綴移除作用於剩餘的列。若略過了列且沒有剩餘列，清單仍會被拒絕，不會被當成空目錄。同一目的地的儲存省略此欄位時會保留，移到其他目的地時會捨棄。與頂層 `modelDiscovery`（新模型政策狀態）無關。 |
+| `modelDiscovery?` | `{ profile?: "codex-catalog", skipInvalidRows?: boolean }` | 自訂 HTTP 供應商選用 `codex-catalog` 後，請求會附帶 `client_version`，並從 `models[]` 讀取 `slug` 和 `context_window`。省略 `profile` 時使用標準格式。 針對 `/models` 清單含有格式錯誤列的閘道的即時探索相容設定。預設只要有一列無效就拒絕整份清單，警告會列出第一個無效列與無效列數量。設定 `skipInvalidRows: true` 時，非物件列以及 id 缺少、非字串、空白或其他無效的列會被略過，並只發出一次警告回報略過的數量，不含列內容。回應大小與列數上限仍計算收到的所有列；去重、供應商過濾與 id 前綴移除作用於剩餘的列。若略過了列且沒有剩餘列，清單仍會被拒絕，不會被當成空目錄。同一目的地的儲存省略此欄位時會保留，移到其他目的地時會捨棄。與頂層 `modelDiscovery`（新模型政策狀態）無關。 |
 | `selectedModels?` | `string[]` | 探索後的目錄允許清單。非空時僅暴露那些 id；空或省略時暴露所有探索的模型。 |
 | `contextWindow?` | `number` | 供應商範圍的 Codex 可見 context 上限。較小的即時中繼資料被保留。 |
 | `modelContextWindows?` | `Record<string, number>` | Per-model context 上限。這些覆寫 `contextWindow` 且永不提高較小的即時中繼資料。 |
@@ -113,9 +113,9 @@ ocx models provider openrouter on
 | `modelInputModalities?` | `Record<string, string[]>` | Per-model 輸入提示，如 `["text"]` 或 `["text", "image"]`。 |
 | `modelMaxInputTokens?` | `Record<string, number>` | 用於目錄自動壓縮提示的正數 per-model max input 限制。 |
 | `modelAutoCompactTokenLimits?` | `Record<string, number>` | Per-model 正安全整數型 soft 自動壓縮預算。此值只能降低「context 或 max input 的 90%」這個有效上限；無法解析出有效 context window 時不會輸出。對 canonical `openai` 而言，key 必須是受支援的精確 native model ID，且不得含 provider 或 account-selector 前綴。Provider PATCH 會合併項目；將單一 key 設為 `null` 會刪除該 key，將整個欄位設為 `null` 會清空 map。這些 `null` tombstone 僅供 PATCH 使用。對於目錄中保留的 OpenAI 原生模型，調高或移除限制後，只有模型、上下文視窗大小及調降後的門檻仍與 opencodex 的紀錄相符時，才會重新計算自動壓縮門檻。原本較低、經外部修改或沒有調降紀錄的較低門檻會保留。上下文視窗大小不變。 |
-| `defaultMaxOutputTokens?` | `number` | 當客戶端省略 `max_output_tokens` 時的供應商範圍 `openai-chat` 後備。 |
+| `defaultMaxOutputTokens?` | `number` | 當客戶端省略 `max_output_tokens` 時的供應商範圍 `openai-chat` 後備。輸出上限未知時，DSH 省略 `maxTokens`。需要輸出預算的用戶端使用 `min(context, max(32000, min(defaultMaxOutputTokens, floor(context / 2))))`。 |
 | `modelMaxOutputTokens?` | `Record<string, number>` | 正數 per-model `openai-chat` 後援預算；精確／模式比對勝過供應商預設。 |
-| `headers?` | `Record<string, string>` | 額外上游標頭。Authorization、cookie、API-key 標頭、內嵌換行與無效名稱被拒絕。 |
+| `headers?` | `Record<string, string>` | 額外上游標頭。Authorization、cookie、API-key 標頭、內嵌換行與無效名稱被拒絕。 傳送至 `jev-decision` 服務的請求（含連線測試）會忽略這些標頭，使用 `User-Agent: opencodex`。 |
 | `openRouterRouting?` | `OpenRouterProviderRouting` | 預設 OpenRouter `order`、`only` 與 `allowFallbacks` 偏好；僅對規範 OpenRouter 搭配 `openai-chat` 有效。 |
 | `modelOpenRouterRouting?` | `Record<string, OpenRouterProviderRouting>` | 取代供應商範圍 OpenRouter 偏好的精確 model-id 覆寫。 |
 | `vercelGatewayRouting?` | `VercelGatewayRouting` | 預設 Vercel AI Gateway `order`、`only` 與 `sort`（`"cost"` \| `"ttft"` \| `"tps"`）偏好；僅對規範 Vercel AI Gateway 搭配 `openai-chat` 有效。 |
@@ -175,9 +175,9 @@ API-key 供應商可持有字面值金鑰或環境參考。OAuth 供應商使用
 
 ### 儲存供應商時會保留什麼
 
-以既有供應商的名稱呼叫 `POST /api/providers`，會以根據請求建立的列取代已儲存的列。儀表板的新增/編輯表單無法傳送所有欄位，因此儲存時會保留請求省略的部分已儲存欄位。其中十七個記錄的是某個上游的行為：`preserveReasoningContentModels`, `preserveResponsesReasoningContent`, `requiresReasoningPlaceholderModels`, `foldDeveloperRoleToSystem`, `singleLeadingSystemMessage`, `omitImageDetail`, `messagePhaseInference`, `reasoningWireFormat`, `omitReasoningEffortWithToolsModels`, `promoteAdditionalTools`, `retryOn429`, `transientRetryOn5xx`, `retryOnReset`, `unsupportedHostedTools`, `unsupportedHostedToolsWithClientTools`, `forwardAdvisorTool`, `videoApi`, `embeddingModels`。
+以既有供應商的名稱呼叫 `POST /api/providers`，會以根據請求建立的列取代已儲存的列。儀表板的新增/編輯表單無法傳送所有欄位，因此儲存時會保留請求省略的部分已儲存欄位。其中十九個記錄的是某個上游的行為：`preserveReasoningContentModels`, `preserveResponsesReasoningContent`, `requiresReasoningPlaceholderModels`, `foldDeveloperRoleToSystem`, `singleLeadingSystemMessage`, `omitImageDetail`, `terminalContinuationGuard`, `messagePhaseInference`, `reasoningWireFormat`, `omitReasoningEffortWithToolsModels`, `promoteAdditionalTools`, `retryOn429`, `transientRetryOn5xx`, `retryOnReset`, `unsupportedHostedTools`, `unsupportedHostedToolsWithClientTools`, `forwardAdvisorTool`, `videoApi`, `embeddingModels`。
 
-| 儲存 | 十七項設定 | 已儲存的 `apiKeyPool` |
+| 儲存 | 十九項設定 | 已儲存的 `apiKeyPool` |
 | --- | --- | --- |
 | 目的地相同，欄位省略 | 保留已儲存的值，包括明確的 `[]` 或 `false` | 保留 |
 | 新目的地，欄位省略 | 不保留；可能套用新目的地的登錄檔預設值 | 不保留 |
@@ -302,6 +302,12 @@ Pool 2 帳號只能透過瀏覽器 OAuth 新增。與 `anthropic` 不同，Pool 
 :::caution[降級]
 不含 Pool 2 的版本無法辨識 `anthropic2` 項目。安裝舊版之前，請停止代理、備份 `config.json` 與 `auth.json`，並從 `config.json` 中移除 `providers.anthropic2`。Pool 2 從不移動或改寫主要帳戶池的憑證。不支援在 Pool 2 啟用時就地降級。
 :::
+
+### `oauthAccountFailover`
+
+在通用 OAuth 帳戶池中，`providers.<name>.oauthAccountFailover.enabled` 優先於全域的 `oauthAccountFailover.enabled`（預設關閉）。主動選擇至少需要兩個未暫停且無須重新驗證的帳戶。除非明確設為 `false`，否則 `pool.kernel` 預設啟用。
+
+只有啟用核心和主動選擇並使用 `strategy: "fill-first"` 時，才會考慮 `providers.<name>.oauthAccountFailover.autoSwitchThreshold`（0 到 100 的整數，預設為 80%）。目前帳戶的實測用量達到閾值時，帳戶池可選擇其他符合條件的帳戶。此閾值不限制用量。明確設為 `0` 會停用依用量切換，用量未知本身不會觸發切換。收到 429 後的輪替與主動選擇設定和閾值無關。
 
 ### 受管記錄結構
 

@@ -258,7 +258,8 @@ function StackedQuotaRow({ row, t, locale, incomplete }: {
       )}
       <div className="quota-stacked-bar-row">
         <Meter className="bar quota-stacked-bar" label={row.displayLabel ?? row.limitLabel} value={meter} />
-        <span className={`quota-stacked-used uq-row-value--${meter.tier}${warn ? " quota-stacked-used--warn" : ""}`}>
+        <span className={`quota-stacked-used uq-row-value--${meter.tier}${warn ? " quota-stacked-used--warn" : ""}`}
+          data-full-label={t("quota.remainingPercent", { pct: 100 })}>
           {meter.text}
           {row.creditPair && <span className="kiro-credit-pair">
             {" · "}{row.creditPair.used.toLocaleString(locale, { maximumFractionDigits: 4 })}

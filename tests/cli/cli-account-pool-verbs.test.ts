@@ -362,6 +362,16 @@ describe("generic OAuth pool-settings contract (#695)", () => {
     };
   }
 
+  async function genericStatus(json: Record<string, unknown>, asJson = false): Promise<string> {
+    const out = capture();
+    try {
+      const args = ["google-antigravity", "status"];
+      if (asJson) args.push("--json");
+      expect(await cmdAutoSwitch(args, genericDeps(() => ({ json }), []))).toBe(0);
+    } finally { out.restore(); }
+    return out.lines.join("\n");
+  }
+
   test("auto-switch on a generic provider writes autoSwitchThreshold through the pool route", async () => {
     const calls: Captured[] = [];
     const out = capture();
@@ -406,6 +416,8 @@ describe("generic OAuth pool-settings contract (#695)", () => {
   });
 
   test("generic missing or malformed capability stays unknown rather than enabled", async () => {
+    expect(await genericStatus({ enabledEffective: true, strategy: "fill-first", autoSwitchThreshold: 90 })).toBe(
+      "auto-switch: unavailable (stored threshold 90%; threshold support is unknown)");
     for (const json of [null, [], { enabled: "true", autoSwitchThreshold: "90", inert: "false" },
       { enabled: true, autoSwitchThreshold: 90 }, { enabled: true, autoSwitchThreshold: 101, inert: false }]) {
       const out = capture();
@@ -418,54 +430,46 @@ describe("generic OAuth pool-settings contract (#695)", () => {
   });
 
   test("a generic pool that reports inert false is live, not unknown", async () => {
-    const out = capture();
-    try {
-      expect(await cmdAutoSwitch(
-        ["google-antigravity", "status", "--json"],
-        genericDeps(() => ({ json: { enabled: true, autoSwitchThreshold: 90, inert: false } }), []),
-      )).toBe(0);
-    } finally { out.restore(); }
-    expect(JSON.parse(out.lines.join("\n"))).toEqual({
+    const saved = { enabled: true, autoSwitchThreshold: 90, inert: false };
+    expect(JSON.parse(await genericStatus(saved, true))).toEqual({
       provider: "google-antigravity", autoSwitchThreshold: 90, enabled: true, poolEnabled: true, inert: false,
+    });
+
+    const inherited = { ...saved, enabled: null, enabledEffective: true, strategy: "fill-first" };
+    for (const strategy of ["quota", "round-robin", null]) {
+      expect(await genericStatus({ ...inherited, strategy })).toBe(
+        "auto-switch: off (stored threshold 90%; requires the fill-first strategy)");
+    }
+    expect(await genericStatus({ ...inherited, enabledEffective: false })).toBe(
+      "auto-switch: off (stored threshold 90%; proactive switching is off)");
+    expect(await genericStatus(inherited)).toBe(
+      "auto-switch: configured (stored threshold 90%; fill-first strategy)");
+    expect(JSON.parse(await genericStatus({ ...inherited, enabledEffective: false }, true))).toEqual({
+      provider: "google-antigravity", autoSwitchThreshold: 90, enabled: true, poolEnabled: null, inert: false,
     });
   });
 
   test("a live generic pool with no stored threshold reports off, not on", async () => {
-    // `inert: false` alone is not enablement: the kernel is consuming settings, but there is
-    // no threshold to consume. Reporting "on" here would invent a value nobody set.
-    const out = capture();
-    try {
-      expect(await cmdAutoSwitch(
-        ["google-antigravity", "status", "--json"],
-        genericDeps(() => ({ json: { enabled: true, inert: false } }), []),
-      )).toBe(0);
-    } finally { out.restore(); }
-    const result = JSON.parse(out.lines.join("\n"));
-    expect(result.enabled).toBe(false);
-    expect(result.inert).toBe(false);
-    expect(result.autoSwitchThreshold).toBeNull();
+    const unset = { enabled: true, inert: false, enabledEffective: true, strategy: "fill-first" };
+    expect(JSON.parse(await genericStatus(unset, true))).toEqual({
+      provider: "google-antigravity", autoSwitchThreshold: null, enabled: false, poolEnabled: true, inert: false,
+    });
+    expect(await genericStatus(unset)).toBe(
+      "auto-switch: configured (stored threshold unset; fill-first defaults to 80%)");
+    expect(await genericStatus({ ...unset, strategy: "quota" })).toBe(
+      "auto-switch: off (stored threshold unset; requires the fill-first strategy)");
   });
 
   test("a live generic pool reports a zero threshold as off", async () => {
-    const out = capture();
-    try {
-      expect(await cmdAutoSwitch(
-        ["google-antigravity", "status", "--json"],
-        genericDeps(() => ({ json: { enabled: true, autoSwitchThreshold: 0, inert: false } }), []),
-      )).toBe(0);
-    } finally { out.restore(); }
-    expect(JSON.parse(out.lines.join("\n"))).toEqual({
+    const zero = { enabled: true, autoSwitchThreshold: 0, inert: false };
+    expect(JSON.parse(await genericStatus(zero, true))).toEqual({
       provider: "google-antigravity", autoSwitchThreshold: 0, enabled: false, poolEnabled: true, inert: false,
     });
 
-    const human = capture();
-    try {
-      expect(await cmdAutoSwitch(
-        ["google-antigravity", "status"],
-        genericDeps(() => ({ json: { enabled: true, autoSwitchThreshold: 0, inert: false } }), []),
-      )).toBe(0);
-    } finally { human.restore(); }
-    expect(human.lines.join("\n")).toContain("auto-switch: off (stored threshold 0%; usage-based switching disabled)");
+    for (const settings of [zero, { ...zero, enabledEffective: true, strategy: "fill-first" }]) {
+      expect(await genericStatus(settings)).toBe(
+        "auto-switch: off (stored threshold 0%; usage-based switching disabled)");
+    }
   });
 
   test("a generic write with a null receipt is unconfirmed", async () => {

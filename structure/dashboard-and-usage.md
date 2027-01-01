@@ -126,7 +126,7 @@ Provider marks remain a name-to-asset projection in `gui/src/provider-icons.ts`.
 maps to the self-hosted multicolor `gui/public/provider-icons/crusoe.svg`; the gradient is rendered
 as an image rather than flattened through the monochrome mask path.
 
-The sidebar exposes eleven rows (`gui/src/nav-groups.ts` `NAV_GROUPS`), grouped into two tiers. The daily tier is Home, Route, Providers, Models, Accounts & limits, Subagents, Usage & Logs, and Remote Link. The advanced tier is Proxy details, Advisor, and All settings. Home includes Startup (`#startup`) in its switcher. The Route group opens the integrations page and its section switcher also reaches Setup. Its tab strip starts with Codex, Orca, Claude, Claude Desktop, and Grok Build after the overview and keys. In the main client grid, a separate Orca card follows Codex and opens the Orca tab (`#integrations/orca`). Both show the [next-launch switch and launch button](clients/orca.md) when supported, or a shared-settings explanation otherwise. Orca has [separate usage attribution](usage-client-attribution.md). Rendering the card outside the client registry keeps it out of installation counts and bulk actions. Claude is marked by `NavGroup.embedded` and has no sub-tabs and renders the Claude Code settings directly; `#claude` and `#claude/code` both open it and the former `#claude/settings` redirects to `#claude/code`. Claude Desktop is a separate Route tab at `#claude/desktop`, containing the status row with Save / Save & apply, mode picker, and model families. Usage & Logs contains Usage (opened first), Logs & Debug, Sessions, and Storage with the pill section switcher. Remote Link groups Remote Link (`#remote`) and Remote Workspace (`#remote-workspace`, only when available) with the pill section switcher. Accounts & limits opens the Codex page and retains `#codex-set`; preserved Claude URLs are `#claude`, `#claude/code`, and `#claude/desktop`. Account management lives only on Providers > Anthropic > Accounts; the former `#claude/account` bookmark redirects to `#providers?provider=anthropic&tab=accounts`. Legacy `#integrations/claude` and `#integrations/claude/desktop` still redirect to `#claude/code` and `#claude/desktop`. Several member pages are workspace shells rather than single forms, and the shell pattern is the part worth keeping stable:
+The sidebar exposes eleven rows (`gui/src/nav-groups.ts` `NAV_GROUPS`), grouped into two tiers. The daily tier is Home, Route, Providers, Models, Accounts & limits, Subagents, Usage & Logs, and Remote Link. The advanced tier is Proxy details, Advisor, and All settings. Home includes Startup (`#startup`) in its switcher. The Route group opens the integrations page and its section switcher also reaches Setup. Its tab strip starts with Codex, Orca, Claude, Claude Desktop, and Grok Build after the overview and keys. In the main client grid, a separate Orca card follows Codex and opens the Orca tab (`#integrations/orca`). Both show the [next-launch switch and launch button](clients/orca.md) where supported, explain shared settings on unsupported hosts and offer a retry if the preference cannot be read. Orca has [separate usage attribution](usage-client-attribution.md). Rendering the card outside the client registry keeps it out of installation counts and bulk actions. Claude is marked by `NavGroup.embedded` and has no sub-tabs and renders the Claude Code settings directly; `#claude` and `#claude/code` both open it and the former `#claude/settings` redirects to `#claude/code`. Claude Desktop is a separate Route tab at `#claude/desktop`, containing the status row with Save / Save & apply, mode picker, and model families. Usage & Logs contains Usage (opened first), Logs & Debug, Sessions, and Storage with the pill section switcher. Remote Link groups Remote Link (`#remote`) and Remote Workspace (`#remote-workspace`, only when available) with the pill section switcher. Accounts & limits opens the Codex page and retains `#codex-set`; preserved Claude URLs are `#claude`, `#claude/code`, and `#claude/desktop`. Account management lives only on Providers > Anthropic > Accounts; the former `#claude/account` bookmark redirects to `#providers?provider=anthropic&tab=accounts`. Legacy `#integrations/claude` and `#integrations/claude/desktop` still redirect to `#claude/code` and `#claude/desktop`. Several member pages are workspace shells rather than single forms, and the shell pattern is the part worth keeping stable:
 
 | Surface | Shape |
 | --- | --- |
@@ -309,10 +309,11 @@ physical sends: `sends` totals every attempt on the row, `settled` counts the se
 reached a terminal status, and `unresolved` holds the rest — an attempt abandoned in flight, or a
 budget charge no attempt row accounted for. Unresolved spend is never folded into settled, because
 an unexplained send is the quantity the record exists to expose. `reserved` and `policyVersion`
-report the request execution budget's final state, and `moveReasons` names every pool-binding move
-that discarded a warmed prompt-cache prefix. `/api/usage` totals these as `sends`,
-`settledSends`, `unresolvedSends` and `spendRequests`; per-attempt `sendCount` remains the
-accounting source, and `attemptCount` is the smaller number because retry layers re-send inside one attempt.
+report the request execution budget's final state. `moveReasons` lists distinct recorded affinity
+reasons. In the absence of an explicit list, it uses the selection reason unless the decision
+was `unbound`. `/api/usage` reports `sends`, `settledSends`, `unresolvedSends` and `spendRequests`.
+It counts sends using each attempt's `sendCount`. Retries within an attempt can make the send
+total higher than `attemptCount`.
 
 Cache detail is qualified by provenance rather than read as a measurement. `cacheProvenance` is
 `observed`, `synthesized` or `unknown`: strict-client normalization emits zero-default
@@ -324,13 +325,12 @@ written before the field existed is reconstructed from its own shape, so histori
 their previous reading. `/api/logs` marks a non-observed detail with `cache_detail_missing` on
 the cost estimate rather than pricing the turn as a measured uncached send.
 
-A pool selection that produced no account reaches no auth context, so its cause is recorded on
-the request that failed for it: reasons are held per (thread, model lane) and consumed by that
-lane alone, because a thread holds one binding per lane and a thread-keyed reason lets one lane
-report a cause that fired on another. The failing row carries `affinity: "cleared"`, its reason
-and `errorCode: "codex_no_account"`; no synthetic row is emitted, since `/api/usage` counts one
-row as one request. Affinity now reaches disk with the rest of the row — the field-by-field
-projection in `addRequestLog` did not name it, so a move survived only until the next restart.
+`src/server/request-log-affinity.ts` copies the Codex selection decision from the auth context
+to `affinity` and `affinityReason` on the request log. Without a decision it leaves both fields
+unchanged. If routing releases a binding and finds no account, `src/codex/routing/thread-affinity.ts`
+keeps the release reason for the thread's next binding. The logger does not infer a decision
+or an error code from an empty pool. `addRequestLog` persists recognized affinity values with
+the request row.
 
 Usage aggregation does not infer confirmed model identity merely from a requested selector. Model
 rows with saved unchanged default-provider route evidence carry `hasUnresolvedRequestedModel`: their tokens stay under
@@ -553,9 +553,10 @@ enabling it takes effect without a restart.
   never throws into the quota write that triggered it. `src/codex/quota.ts` and `src/providers/quota.ts`
   reach it only through a lazy import, because both are statically reachable from `src/server/responses/core.ts`.
   A probe-bound report may carry a private credential digest (`keyReportCredentialIds` in
-  `src/providers/quota/report-cache.ts`); only opted-in producers (today Mistral) bind it, reset identity
-  uses it instead of `apiKeyPoolEntryId`, and cached rows re-validate against the current credential and
-  destination; passive reads use literal or environment keys without publishing evidence and withhold keychain-backed rows. Queued reset observations recheck the report owner, credential, account and global and provider invalidation epochs in a passive read immediately before observation. Others keep identity byte for byte.
+  `src/providers/quota/report-cache.ts`). Producers such as Mistral and Vercel AI Gateway opt in with
+  `bindCredential`. Reset identity uses the digest instead of `apiKeyPoolEntryId`. Publication and cache
+  reuse check the current credential and destination, including key changes behind an unchanged reference.
+  Passive reads use literal or environment keys without publishing evidence and withhold keychain-backed rows. Queued reset observations recheck the report owner, credential, account and global and provider invalidation epochs in a passive read immediately before observation. Others keep identity byte for byte.
 - `src/quota/reset-seen-store.ts` keeps a durable already-notified ledger; the observer claims a reset there
   before dispatch, so each reset is attempted at most once across restarts and racing observers, and a failed
   delivery is not retried. `src/quota/reset-sinks.ts` delivers to a webhook or local command, each best-effort and isolated.

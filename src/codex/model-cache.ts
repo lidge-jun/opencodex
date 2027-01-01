@@ -1,3 +1,5 @@
+import type { ResolvedProviderModelDiscovery } from "../providers/model-discovery";
+import { discoveryProfileIdentity } from "../providers/model-discovery-config";
 import type { CatalogModel } from "./catalog";
 import type { GenerationContext } from "../lib/state-store-sweeper";
 import { enforceAppOwnedMemoryBudget, type RetainedStoreSnapshot } from "../lib/app-owned-memory";
@@ -43,6 +45,7 @@ type ModelCacheClearReason = "authority" | "eviction";
 
 const cache = new Map<string, CacheEntry>();
 let globalCacheGeneration = 0;
+const discoveryProfiles = new Map<string, string>();
 export const providerCacheGenerations = new Map<string, number>();
 let cacheBytes = 0;
 let oldestCachedProvider: string | undefined;
@@ -216,7 +219,14 @@ export function getRoutingCached(
 }
 
 /** Capture the cache generation before an asynchronous provider discovery starts. */
-export function captureModelCacheGeneration(provider: string): string {
+export function captureModelCacheGeneration(provider: string, discovery?: ResolvedProviderModelDiscovery): string {
+  if (discovery) {
+    const identity = discoveryProfileIdentity(discovery);
+    if ((discoveryProfiles.get(provider) ?? "standard") !== identity) {
+      clearModelCache(provider);
+      if (identity !== "standard") discoveryProfiles.set(provider, identity);
+    }
+  }
   if (!providerCacheGenerations.has(provider)) providerCacheGenerations.set(provider, 0);
   return `${globalCacheGeneration}:${providerCacheGenerations.get(provider)!}`;
 }
@@ -327,6 +337,7 @@ export function clearModelCache(
     if (revokesInFlightDiscovery) {
       providerCacheGenerations.set(provider, (providerCacheGenerations.get(provider) ?? 0) + 1);
       publishedDiscoveryGenerations.delete(provider);
+      discoveryProfiles.delete(provider);
     }
     deleteCachedProvider(provider);
     failureAt.delete(provider);
@@ -336,6 +347,7 @@ export function clearModelCache(
     if (revokesInFlightDiscovery) {
       globalCacheGeneration += 1;
       publishedDiscoveryGenerations.clear();
+      discoveryProfiles.clear();
     }
     cache.clear();
     // A wholesale clear changes every provider's content at once, and clearing the map means no
@@ -380,6 +392,7 @@ export function reconcileModelCacheProviders(
     }
     providerCacheGenerations.set(provider, (providerCacheGenerations.get(provider) ?? 0) + 1);
     providerCacheGenerations.delete(provider);
+    discoveryProfiles.delete(provider);
     deleteCachedProvider(provider);
     failureAt.delete(provider);
     discoveryStatus.delete(provider);

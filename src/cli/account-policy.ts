@@ -180,6 +180,13 @@ async function readCodexThresholds(deps: RuntimeApiDeps) {
   return applyPoolPolicy("openai", {}, deps);
 }
 
+function genericThresholdOffReason(dto: Awaited<ReturnType<typeof applyPoolPolicy>>): string | null {
+  if (dto.autoSwitchThreshold === 0) return "usage-based switching disabled";
+  if (!dto.enabledEffective) return "proactive switching is off";
+  if (dto.strategy !== "fill-first") return "requires the fill-first strategy";
+  return null;
+}
+
 /** Keep the two task-specific command receipts while sharing the pool read, write and confirmation. */
 export function cmdPoolThreshold(command: "failover" | "auto-switch", args: string[], deps: RuntimeApiDeps): Promise<number> {
   return runAccountAction(command, args, async () => {
@@ -225,12 +232,12 @@ export function cmdPoolThreshold(command: "failover" | "auto-switch", args: stri
     }
     const dto = await applyPoolPolicy(provider, patch, deps);
     if (dto.kind === "api-key" || !dto.supported.includes("autoSwitchThreshold")) throw new CliUsageError("This pool does not support auto-switch.", syntax);
-    const stored = dto.autoSwitchThreshold;
-    const inert = dto.inert ?? null;
+    const { autoSwitchThreshold: stored, inert = null } = dto;
     const enabled = inert === false && stored !== null && stored > 0;
-    const state = inert === null ? "unavailable" : inert ? "inactive" : enabled ? "on" : "off";
+    const offReason = genericThresholdOffReason(dto);
+    const state = inert === null ? "unavailable" : inert ? "inactive" : offReason ? "off" : "configured";
     const why = inert === null ? "threshold support is unknown" : inert ? "not applied by this pool"
-      : enabled ? "applied by this pool" : stored === 0 ? "usage-based switching disabled" : "no threshold stored";
+      : offReason ?? (stored === null ? "fill-first defaults to 80%" : "fill-first strategy");
     printData({ provider, autoSwitchThreshold: stored, enabled, poolEnabled: dto.enabled, inert }, json,
       [`auto-switch: ${state} (stored threshold ${stored === null ? "unset" : stored + "%"}; ${why})`]);
   }, runCatalogAction);

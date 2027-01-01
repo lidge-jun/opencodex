@@ -37,6 +37,7 @@ export const PROVIDER_COMPAT_CARRY_FIELDS = [
   "foldDeveloperRoleToSystem",
   "singleLeadingSystemMessage",
   "omitImageDetail",
+  "terminalContinuationGuard",
   // Whether this upstream needs Responses phase inference (#7554). The oMLX preset seeds it, so an
   // unrelated same-destination save must keep an explicit choice rather than take the seed again.
   "messagePhaseInference",
@@ -73,8 +74,9 @@ const PROVIDER_DISPLAY_CARRY_FIELDS = [
   ...AGY_ACP_CARRY_FIELDS,
 ] as const satisfies readonly (keyof OcxProviderConfig)[];
 
-/** Display policies that are plain booleans and can share one validation/patch branch. */
-const PROVIDER_BOOLEAN_DISPLAY_FIELDS = ["hideRawReasoning", "rawReasoningAsSummary"] as const satisfies readonly (keyof OcxProviderConfig)[];
+const PROVIDER_BOOLEAN_PATCH_FIELDS = [
+  "terminalContinuationGuard", "hideRawReasoning", "rawReasoningAsSummary",
+] as const satisfies readonly (keyof OcxProviderConfig)[];
 
 export type ProviderCompatCarryField = typeof PROVIDER_COMPAT_CARRY_FIELDS[number];
 type ProviderDisplayCarryField = typeof PROVIDER_DISPLAY_CARRY_FIELDS[number];
@@ -222,7 +224,7 @@ export function providerCompatFieldConfigError(provider: Record<string, unknown>
   if (provider.messagePhaseInference !== undefined && typeof provider.messagePhaseInference !== "boolean") {
     return "messagePhaseInference must be a boolean";
   }
-  for (const field of PROVIDER_BOOLEAN_DISPLAY_FIELDS) {
+  for (const field of PROVIDER_BOOLEAN_PATCH_FIELDS) {
     const value = provider[field];
     if (value !== undefined && typeof value !== "boolean") return `${field} must be a boolean`;
   }
@@ -302,7 +304,7 @@ export function applyProviderCompatPatchFields(
     else return { error: "messagePhaseInference must be a boolean" };
     touched = true;
   }
-  for (const field of PROVIDER_BOOLEAN_DISPLAY_FIELDS) {
+  for (const field of PROVIDER_BOOLEAN_PATCH_FIELDS) {
     if (!Object.hasOwn(rawBody, field)) continue;
     const value = rawBody[field];
     if (value === null) delete next[field];

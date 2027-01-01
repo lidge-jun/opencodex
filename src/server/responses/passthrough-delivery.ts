@@ -19,7 +19,8 @@ import { createGrokUpstreamEnvelopeEchoBlockRewrite, responsesRequestMayReplayTo
 import { sliceChunks, teeWithBoundedInspection } from "../inspection-tee";
 import { registerTurn, trackStreamLifetime, unregisterTurn } from "../lifecycle";
 import { LINK_PACED_SLICE_BYTES, linkTurnPacesReads } from "../link-turn";
-import { consumeForInspection, consumeForResponseLogMetadata, createSseInspector, markEagerRelaySseResponse, markNativePassthroughSseResponse, relaySseWithFailedTail, relayWithAbort, sanitizePassthroughHeaders } from "../relay";
+import { consumeForInspection, consumeForResponseLogMetadata, createSseInspector, markEagerRelaySseResponse, markNativePassthroughSseResponse, relaySseWithFailedTail, relayWithAbort } from "../relay";
+import { sanitizePassthroughHeaders } from "../relay-passthrough-headers";
 import { relaySseEagerBounded } from "../relay-eager";
 import { noteUpstreamRequestId } from "../request-log";
 import { projectLocalModelRefusalLog } from "../request-log-failure-detail";

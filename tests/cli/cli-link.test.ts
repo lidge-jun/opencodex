@@ -2,7 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { runLinkCommand, type LinkStatusPayload } from "../../src/cli/link";
 import type { LinkStore } from "../../src/link/store";
 import { projectLinkStatus } from "../../src/link/status-projection";
-import { CAPABILITIES } from "../../src/cli/capabilities";
+import type { Capability } from "../../src/cli/capabilities";
+import { runCapabilities } from "../../src/cli/capabilities-command";
+import { printSubcommandUsage } from "../../src/cli/help";
 import { DISPATCH_COMMANDS } from "../../src/cli/dispatch";
 import { findCommand } from "../../src/cli/registry";
 
@@ -280,10 +282,16 @@ describe("ocx link", () => {
     }
   });
 
-  test("registers the canonical command and every link capability leaf, in order", () => {
+  test("registers the canonical command and every link capability leaf, in order", async () => {
     expect(findCommand("link")?.name).toBe("link");
     expect(DISPATCH_COMMANDS).toContain("link");
-    expect(CAPABILITIES.filter(cap => cap.command[0] === "link").map(cap => cap.command.join(" "))).toEqual([
+    const output = captureOutput();
+    try {
+      expect(await runCapabilities(["--json"])).toBe(0);
+    } finally { output.restore(); }
+    const { capabilities } = JSON.parse(output.stdout.join("\n")) as { capabilities: Capability[] };
+    const links = capabilities.filter(cap => cap.command[0] === "link");
+    expect(links.map(cap => cap.command.join(" "))).toEqual([
       "link probe",
       "link add",
       "link port",
@@ -298,6 +306,28 @@ describe("ocx link", () => {
       "link capture start", "link capture stop", "link capture status", "link policy",
       "link routes", "link routes add", "link routes remove", "link routes order", "link operations", "link operations resolve", "link activity clear",
     ]);
+    const help = (verb: string) => {
+      const lines: string[] = [];
+      printSubcommandUsage("link", ["link", verb], { write: line => lines.push(line) });
+      return lines.join("\n");
+    };
+    const check = links.find(cap => cap.command[1] === "check")!;
+    const update = links.find(cap => cap.command[1] === "update")!;
+    expect(check.flags.some(flag => flag.name === "--yes")).toBe(false);
+    expect(update.flags).toContainEqual(expect.objectContaining({ name: "--yes", required: true }));
+    expect(help("check")).not.toContain("--yes");
+    expect(help("update")).toContain("--yes (required)");
+    for (const text of [help("check"), check.details!.join("\n")]) {
+      expect(text).toContain("read-only update plan (update --plan)");
+      expect(text).toContain("reads status over SSH");
+      expect(text).toContain("Windows ocx-child and Child-initiated links receive no SSH check");
+    }
+    for (const text of [help("update"), update.details!.join("\n")]) {
+      expect(text).toContain("operator-requested update");
+      expect(text).toContain("Automatic jobs never replant");
+      expect(text).toContain("Windows ocx-child requires owner action");
+      expect(text).toContain("unsupported windows-apply");
+    }
   });
 });
 

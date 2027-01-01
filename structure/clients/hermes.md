@@ -7,7 +7,7 @@ only how a Hermes profile is selected and owned.
 
 Hermes keeps one home per profile. The default profile is the home OpenCodex has always written:
 `HERMES_HOME`, else `%LOCALAPPDATA%\hermes` on Windows, else `~/.hermes` (`hermesHomeDir` in
-`src/clients/config-export.ts`). A named profile is `<root>/profiles/<name>/` with its own
+`src/clients/config-export-paths.ts`). A named profile is `<root>/profiles/<name>/` with its own
 `config.yaml`, and Hermes runs it with `HERMES_HOME` set to that directory.
 
 `src/integrations/hermes-profiles.ts` mirrors Hermes' own rules (NousResearch/hermes-agent

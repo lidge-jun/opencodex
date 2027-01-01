@@ -1,3 +1,4 @@
+import type { CodexSafetyBufferingFilterOptions } from "./relay-passthrough-headers";
 import {
   carryProxyError,
   proxyErrorCode,
@@ -18,7 +19,6 @@ import {
 import { carryReplayRefusal } from "../lib/upstream-retry";
 import { recordSyntheticReplayRefusal } from "./request-log-failure-detail";
 import { isUsageDebugEnabled } from "../usage/debug";
-import { ESTIMATED_USAGE_HEADER } from "./responses/estimated-usage";
 import {
   addRequestLog,
   addFinalRequestLog,
@@ -40,7 +40,6 @@ import {
 import { sseDataPayload } from "./sse-payload-rewrite";
 import { createBoundedResponseLogBody } from "./response-log-body";
 import { clientWireLogOf } from "./inference/client-wire";
-import { knownModelIdentity } from "../lib/model-identity";
 import { recordClientWireRequestLog } from "./inference/client-wire-log";
 import { nativeResponseFingerprint } from "./responses/native-response-json";
 import { nativeResponseOutput } from "./responses/native-response-output";
@@ -1581,75 +1580,4 @@ export function consumeForResponseLogMetadata(
     pinCompletedResponseIdToFirstSeen: options?.pinCompletedResponseIdToFirstSeen,
   });
   startBoundedInspectionPump({ ...options, reader, inspector, signal, onDone });
-}
-
-/**
- * Bun's fetch auto-decompresses the response body but leaves the upstream `content-encoding`
- * (and a now-stale `content-length`) on `response.headers`. Relaying those with the already-decoded
- * body makes the caller (Codex) double-decode / truncate → "stream error" on every gpt passthrough.
- * Drop encoding + hop-by-hop headers; relay everything else (content-type, etc.) verbatim.
- */
-const CODEX_SAFETY_BUFFERING_HEADERS = [
-  "x-codex-safety-buffering-enabled",
-  "x-codex-safety-buffering-faster-model",
-] as const;
-
-const CODEX_SAFETY_BUFFERING_HEADER_SET: ReadonlySet<string> = new Set(CODEX_SAFETY_BUFFERING_HEADERS);
-
-const PASSTHROUGH_DROP_HEADERS: ReadonlySet<string> = new Set([
-  "content-encoding",
-  "content-length",
-  "transfer-encoding",
-  "connection",
-  "keep-alive",
-  "proxy-authenticate",
-  "proxy-authorization",
-  "set-cookie",
-  "set-cookie2",
-  "te",
-  "trailer",
-  "upgrade",
-  ESTIMATED_USAGE_HEADER,
-]);
-
-export interface CodexSafetyBufferingFilterOptions {
-  /**
-   * Drop Codex safety-buffering hints: the `x-codex-safety-buffering-*` response
-   * headers and the `safety_buffering` SSE metadata event / field. Absent and
-   * `false` relay everything unchanged.
-   */
-  dropCodexSafetyBuffering?: boolean;
-}
-
-export function codexSafetyBufferingFilterOptions(
-  config: { dropCodexSafetyBuffering?: boolean },
-): CodexSafetyBufferingFilterOptions {
-  return { dropCodexSafetyBuffering: config.dropCodexSafetyBuffering === true };
-}
-
-/** Model ids a passthrough route knows, for the relayed model headers. */
-interface PassthroughHeaderOptions extends CodexSafetyBufferingFilterOptions {
-  knownModels?: readonly string[];
-  provider?: string;
-}
-
-// Upstream-reported model headers: relayed only as a model id the proxy already knows (the route's
-// own ids, the bundled Codex catalog, or the selected provider's catalog), never as upstream bytes.
-const PASSTHROUGH_MODEL_HEADERS: ReadonlySet<string> = new Set(["openai-model", "x-codex-safety-buffering-faster-model"]);
-
-export function sanitizePassthroughHeaders(upstream: Headers, options?: PassthroughHeaderOptions): Headers {
-  const dropSafetyBuffering = options?.dropCodexSafetyBuffering === true;
-  const out = new Headers();
-  upstream.forEach((value, key) => {
-    const lower = key.toLowerCase();
-    if (PASSTHROUGH_DROP_HEADERS.has(lower)) return;
-    if (dropSafetyBuffering && CODEX_SAFETY_BUFFERING_HEADER_SET.has(lower)) return;
-    if (PASSTHROUGH_MODEL_HEADERS.has(lower)) {
-      const known = knownModelIdentity(value.trim(), options?.knownModels, options?.provider);
-      if (known) out.set(key, known);
-      return;
-    }
-    out.set(key, value);
-  });
-  return out;
 }

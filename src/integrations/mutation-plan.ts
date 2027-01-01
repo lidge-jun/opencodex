@@ -20,7 +20,7 @@ import { canonicalContribution, fingerprint, type OwnershipRecord } from "./owne
 import { ownedRemainder } from "./ownership-policy";
 import { movedEntryRefusal, namesProxy } from "./moved-entry";
 import { ClientPathError } from "../clients/client-path";
-import { EXPORT_CLIENTS, type ExportModel, type ManagedContribution } from "../clients/config-export";
+import { DSH_PROFILE_PROVIDER_PATH, EXPORT_CLIENTS, type ExportModel, type ManagedContribution } from "../clients/config-export";
 import { OPENCODE_PROVIDER_ID } from "../clients/config-export/constants";
 import { resolveModelNames, type ExportModelNames } from "../clients/config-export/model-names";
 import {
@@ -33,16 +33,15 @@ import { parseClineDocument } from "./cline-document";
 import { PARSE_FAILED, defaultIntegrationIO, loadTarget, parseConfig, targetFailureMessage, type IntegrationIO, type IntegrationWriteRefusal } from "./config-io";
 import {
   INTEGRATION_CLIENTS,
-  boundIntegrationConfigPath,
   assertDroidPathsUnambiguous,
   assertDroidRecordedSettingsUnambiguous,
   isLoopbackOnly,
   resolveIntegrationPaths,
   type ResolvedIntegrationPaths,
-  restoreOwnershipCollision,
   type IntegrationClientId,
 } from "./registry";
-import { declaredIntegrationTarget, recordedBlockStillPresent, resolveIntegrationTarget, type IneffectiveWrite, type IneffectiveWriteReason, type IntegrationTarget } from "./target";
+import { readTargetOwnership, restoreOwnershipCollision } from "./target-ownership";
+import { declaredIntegrationTarget, recordedBlockStillPresent, type IneffectiveWrite, type IneffectiveWriteReason, type IntegrationTarget } from "./target";
 import { shouldInjectApiAuthHeader } from "../codex/inject";
 import { buildIntegrationContribution, classifyIntegration, exportContextOf, qoderLegacyCatalogConflict, readPath, type IntegrationState, type StateReason } from "./state";
 import { inspectKiloCandidates } from "./kilo-candidates";
@@ -120,6 +119,7 @@ export interface IntegrationMutationPlan {
 
 /** A position whose observed value is never published, only its presence. */
 export const DYNAMIC_SEGMENT = "*";
+const DSH_MANAGED_PATHS = [["llm-pi-ai", "providers", OPENCODE_PROVIDER_ID], DSH_PROFILE_PROVIDER_PATH] as const;
 
 /**
  * Where each client's managed fragments live, declared rather than inferred.
@@ -150,7 +150,8 @@ const CLIENT_MANAGED_PATHS = {
   openclaw: [["models", "providers", OPENCODE_PROVIDER_ID]],
   kimi: [["providers", OPENCODE_PROVIDER_ID], ["models", DYNAMIC_SEGMENT]],
   gajae: [["providers", OPENCODE_PROVIDER_ID]],
-  dsh: [["llm-pi-ai", "providers", OPENCODE_PROVIDER_ID], ["[id=llm-pi-ai]", "config", "providers", OPENCODE_PROVIDER_ID]],
+  dsh: DSH_MANAGED_PATHS,
+  "dsh-tui": DSH_MANAGED_PATHS,
   mcode: [["custom_provider", OPENCODE_PROVIDER_ID]],
   zcode: [
     ["provider", OPENCODE_PROVIDER_ID],
@@ -290,6 +291,7 @@ export interface PlanFingerprintInput {
   readonly record: OwnershipRecord | null;
   /** The record as it is stored, where "record" is only what is left of it for this operation. */
   readonly storedRecord?: OwnershipRecord | null;
+  readonly sharedOwner?: IntegrationClientId | null;
   readonly models: readonly ExportModel[];
   readonly restore?: {
     readonly opId: string;
@@ -336,6 +338,7 @@ export function planFingerprint(input: PlanFingerprintInput): string {
     input.installKind,
     input.admissionBlocked,
     input.ineffectiveWrite,
+    ...(input.sharedOwner ? [input.sharedOwner] : []),
     input.before === null ? "\u0000absent" : fingerprint(input.before),
     input.contribution === null ? null : fingerprint(canonicalContribution(input.contribution)),
     record === null ? null : fingerprint(JSON.stringify(record)),
@@ -402,7 +405,7 @@ function applyOutcome(input: PlanInput): PlanOutcome {
   // Overwrite exists precisely to proceed through a conflict the operator has been shown.
   // A Qoder legacy-catalog collision is not on a path overwrite replaces, so it still refuses.
   if (input.classified.state === "conflict" && (input.operation !== "overwrite"
-    || qoderLegacyCatalogConflict(input.parsed, input.record, input.contribution))) return deny("conflict");
+    || input.sharedOwner || qoderLegacyCatalogConflict(input.parsed, input.record, input.contribution))) return deny("conflict");
   if (input.classified.state === "unsafe") return deny("unsafe");
   if (input.classified.state === "current"
     && (input.modelNames ?? "routed") === (input.record?.modelNames ?? "routed")) return NOOP;
@@ -675,14 +678,7 @@ function observeRestore(
    * the single record, and committing this row's prior record would orphan the
    * block that candidate still holds. Direct restore asks the same question.
    */
-  const currentOwner = store.readRecords()[clientId] ?? null;
-  const collision = restoreOwnershipCollision({
-    clientId,
-    journaledPath: configPath,
-    currentPath: currentOwner && currentOwner.clientId === clientId ? currentOwner.configPath : null,
-    env: input.env,
-    home: input.home,
-  });
+  const collision = restoreOwnershipCollision(input, store, configPath);
   if (collision !== null) {
     return { failed: observationFailure("conflict", "conflict", collision) } as const;
   }
@@ -763,6 +759,7 @@ export function previewIntegration(input: IntegrationWriteInput, request: Previe
     contribution: observed.contribution,
     record: observed.record,
     storedRecord: observed.storedRecord,
+    sharedOwner: observed.sharedOwner,
     requestedModelNames: input.modelNames,
     modelNames: observed.modelNames,
     models: input.models,
@@ -994,6 +991,7 @@ export function observeIntegration(
   let configPath: string;
   let detectDir: string;
   let effective: IntegrationTarget;
+  let sharedOwner: IntegrationClientId | null;
   let stored: OwnershipRecord | null;
   let resolvedConfigPath: string;
   try {
@@ -1020,20 +1018,7 @@ export function observeIntegration(
      * we wrote from where we wrote it. Matching by path happens after the
      * target is known, because that is the path it has to match.
      */
-    stored = store.readRecords()[clientId] ?? null;
-    const recordedPath = boundIntegrationConfigPath({
-      clientId, record: stored, resolvedPath: resolved.configPath,
-      statKind: io.statKind, env: input.env, home: input.home,
-    });
-    /*
-     * Inside the same guard as resolution, because this resolver can refuse the
-     * same way: the store is named by a client env var, and a relative one is a
-     * misconfiguration to report rather than an exception to leak through the
-     * collection route.
-     */
-    effective = resolveIntegrationTarget({
-      clientId, configPath: recordedPath, io, record: stored, env: input.env, home: input.home, resolvedPaths: resolved,
-    });
+    ({ record: stored, effective, sharedOwner } = readTargetOwnership(input, store).resolve(io, resolved));
     configPath = effective.configPath;
     if (effective.pathError && operation !== "disable") {
       return { failed: observationFailure("unsafe", "unsafe", effective.pathError) } as const;
@@ -1104,7 +1089,7 @@ export function observeIntegration(
   // Without them a record written for another home directory would grant
   // ownership here and disable would delete fragments it never wrote.
   const classify = (owner: OwnershipRecord | null, wanted: ManagedContribution) => classifyIntegration({
-    fileText: before, fileIsRegular: true, parsed, record: owner, contribution: wanted, configPath, clientId,
+    fileText: before, fileIsRegular: true, parsed, sharedOwner, record: owner, contribution: wanted, configPath, clientId,
     format: effective.format, sourcePreserving: effective.sourcePreservingYaml !== null || effective.sourcePreserving,
   });
   let classified = classify(record, contribution);
@@ -1155,7 +1140,7 @@ export function observeIntegration(
     }
   }
   return {
-    failed: undefined, store, io, clientId, spec, exportSpec, target: effective, configPath, detectDir,
+    failed: undefined, store, io, clientId, spec, exportSpec, target: effective, configPath, detectDir, sharedOwner,
     /*
      * One token for the plan, because the location alone is not the input: a
      * store whose schema stops being one we recognise changes the answer while

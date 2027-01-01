@@ -12,7 +12,7 @@ import { advanceCodexCredentialMutationEpoch, codexCredentialMutationEpoch } fro
 import { resetMainCodexAccountIdentityTrackingForTests } from "../../src/codex/account-lifecycle";
 import { clearAccountNeedsReauth } from "../../src/codex/account-runtime-state";
 import { saveCodexAccountCredential } from "../../src/codex/account-store";
-import { clearAccountQuota, getAccountQuota, getMainPolicyQuota, setAccountQuotaFromParsed } from "../../src/codex/quota";
+import { clearAccountQuota, getAccountQuota, getMainPolicyQuota, setAccountQuotaFromParsed, settleQuotaPersistenceForTests } from "../../src/codex/quota";
 import { clearCodexUpstreamHealth, clearThreadAccountMap, getCodexUpstreamHealth } from "../../src/codex/routing";
 import { isReplayRefusalResponse, replayRefusalResponse } from "../../src/lib/upstream-retry";
 import { clearPoolRotationState } from "../../src/oauth/pool-kernel";
@@ -1064,7 +1064,7 @@ describe("credential-bound plain-main Responses quota", () => {
     pendingPersist = undefined;
     clearTimeout(pending.timer);
     pending.run();
-    const body = readFileSync(join(root, "codex-quota-cache.json"), "utf8");
+    const body = await settleQuotaPersistenceForTests().then(() => readFileSync(join(root, "codex-quota-cache.json"), "utf8"));
     const persisted = JSON.parse(body);
     expect(persisted.quotas[MAIN].weeklyPercent).toBe(23);
     expect(persisted.quotas[MAIN].updatedAt).toBeGreaterThanOrEqual(before);

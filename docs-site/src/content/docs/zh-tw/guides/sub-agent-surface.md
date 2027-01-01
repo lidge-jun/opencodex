@@ -26,14 +26,16 @@ opencodex 允許你為目錄中的所有模型選擇多代理協作介面。儀�
 
 ## 運作原理
 
-所選模式會設定 Codex 讀取的每個目錄條目中的 `multi_agent_version` 欄位：
+對於未在 `multiAgentModeByModel` 中個別設定的模型，所選模式會決定目錄中的 `multi_agent_version` 值。
 
-- **v1 模式**：強制所有條目使用 `multi_agent_version = "v1"`，覆蓋上游固定值。
+- **v1 模式**：預設使用 `multi_agent_version = "v1"`，覆蓋上游固定值。
 - **base 模式**：恢復上游預設值。已固定的模型使用快照值；未固定的模型不寫入該欄位，交由 Codex 功能開關決定。
-- **v2-plaintext 模式**：為新工作階段將所有目錄條目固定為 V2，關閉全域強制並啟用合格請求的明文編譯。
-- **v2 模式**：強制所有條目使用 `multi_agent_version = "v2"`，覆蓋上游固定值；但啟用 **讓 ChatGPT 保持 v1** 時例外：ChatGPT 原生條目維持 `"v1"`，路由/組合條目仍為 `"v2"`。
+- **v2-plaintext 模式**：為新工作階段將目錄項目預設為 V2，關閉全域強制並啟用合格請求的明文編譯。
+- **v2 模式**：預設使用 `multi_agent_version = "v2"`，覆蓋上游固定值；但啟用 **讓 ChatGPT 保持 v1** 時例外：ChatGPT 原生條目維持 `"v1"`，路由/組合條目仍為 `"v2"`。
 
 無論是即時 `/v1/models` 目錄回應，還是磁碟目錄同步，這項覆蓋都會作為最後一步執行。因此，無論條目原本如何生成，新會話都會使用一致的模式。
+
+v2 主代理可以將工作交給 `multi_agent_version` 為 `"v1"`、`null` 或沒有這個欄位的模型。這些子代理可以完成工作，只有標為 `"v2"` 的模型能繼續委派。v2 會略過標為 `"disabled"` 的模型。
 
 ## `spawn_agent` 列出哪些模型
 
@@ -169,9 +171,9 @@ opencodex 會安全失敗，而不是轉發空或無法讀取的任務：
 ### CLI
 
 ```bash
-ocx v2 mode v1       # 強制所有模型使用 v1
-ocx v2 mode default  # 恢復上游固定值
-ocx v2 mode v2       # 強制所有模型使用 v2
+ocx v2 mode v1       # 將 v1 設為預設模式，保留個別模型設定
+ocx v2 mode default  # 未個別設定的模型恢復上游固定值
+ocx v2 mode v2       # 將 v2 設為預設模式，保留個別模型設定
 ocx v2 mode v2-plaintext --acknowledge-plaintext-agent-messages # 選用明文任務
 ocx v2 status        # 顯示目前模式和 Codex 功能開關
 ```
@@ -227,8 +229,7 @@ curl -X PUT http://localhost:10100/api/injection-model \
 
 ### 為什麼設定的模型沒有出現在 v2 名冊中？
 
-它可能是 picker 隱藏、超出 16 個模型的顯示上限、不在目錄中，或固定為 v1。值為 `"v2"`、`null` 或缺
-少介面值的項目合格；真正的 `"v1"` 固定值不合格。
+請確認模型已列入目錄、在選擇器中可見，而且依優先順序排在符合條件的前 16 個模型內。v2 會排除標為 `"disabled"` 的模型。標為 `"v1"` 的子代理仍可執行工作，但無法繼續委派。
 
 ### 為什麼 `spawn_agent` 列出了我沒有設定的模型？
 

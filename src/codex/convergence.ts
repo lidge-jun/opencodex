@@ -32,6 +32,7 @@ import { filterCodexCatalogVisibleModels } from "./catalog/model-visibility";
 import { legacyCatalogBackupPath } from "./catalog/parsing";
 import { multiAgentV2EnabledFromConfigText } from "./features";
 import { codexRuntimeStatePath, peekCodexRuntimeProcessCache } from "./runtime";
+import { localDesktopCliManifests } from "./mac-app-bundle";
 import { isCodexModelEntitlementSnapshotCurrent, type CodexModelEntitlementSnapshot } from "./model-entitlements";
 import { resolveAdmittedCodexModelEntitlements } from "./model-entitlement-admission";
 import {
@@ -212,6 +213,9 @@ export async function gatherCodexCatalogCandidate(
     if (Object.keys(snapshot.config.combos ?? {}).length > 0) {
       readCatalogGatherSource(session, "native-catalog-selection");
     }
+    const sources = candidateCatalogSources({
+      activeBytes, cacheBytes, keyedBackupBytes, legacyBackupBytes, hasLegacyBackup: paths.legacyBackup !== undefined, source,
+    }, session);
     const authOutcomes: CatalogGatherProviderAuthOutcome[] = [];
     const providerModelOutcomes: CatalogGatherProviderModelOutcome[] = [];
     const discoveryPolicies: CatalogProviderDiscoveryPolicySnapshot[] = [];
@@ -236,9 +240,6 @@ export async function gatherCodexCatalogCandidate(
       return { kind: "disposition", disposition: { status: "skipped", reason: "stale", retryable: true } };
     }
 
-    const sources = candidateCatalogSources({
-      activeBytes, cacheBytes, keyedBackupBytes, legacyBackupBytes, hasLegacyBackup: paths.legacyBackup !== undefined, source,
-    });
     const discoveryConfig = structuredClone(snapshot.config) as OcxConfig;
     const { changed: discoveryChanged, selectedModels } = capturePolicySelections(discoveryConfig, () =>
       reconcileSuccessfulModelDiscoveries({
@@ -331,6 +332,12 @@ function revalidateCandidate(state: CandidateState): CodexCatalogCommitResult | 
       readCatalogGatherSource(session, observation.role);
     }
     for (const [role, observations] of Object.entries(state.sourceEvidence.conditional)) {
+      if (role === "desktop-cli-manifest" && observations.length) {
+        const paths = localDesktopCliManifests({});
+        if (observations.some((entry, index) => entry.logicalPath !== paths[index])) {
+          return { kind: "stale", reason: "source-observation" };
+        }
+      }
       for (const observation of observations) {
         acceptCatalogGatherSourcePath(session, role as CatalogSourceRole, observation.logicalPath);
         readCatalogGatherSource(session, role as CatalogSourceRole);
