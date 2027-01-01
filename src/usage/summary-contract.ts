@@ -352,7 +352,8 @@ export function localDateKey(ts: number): string {
 export function dayCountForAllRange(oldest: number | null, now: number): number {
   if (oldest === null) return 1;
   const days = Math.round((startOfLocalDay(now) - startOfLocalDay(oldest)) / DAY_MS) + 1;
-  return Math.min(MAX_USAGE_DAY_BUCKETS, Math.max(1, days));
+  // A damaged log row can hold a timestamp outside the Date range.
+  return Number.isFinite(days) ? Math.min(MAX_USAGE_DAY_BUCKETS, Math.max(1, days)) : MAX_USAGE_DAY_BUCKETS;
 }
 
 export function customWindowDates(window: UsageTimeWindow): string[] {

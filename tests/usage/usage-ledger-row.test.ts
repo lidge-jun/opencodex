@@ -321,7 +321,13 @@ test("all-range history has one bucket per local calendar day, including dayligh
   };
   expect(dates(new Date(2027, 0, 1, 12), new Date(2027, 0, 1, 13))).toEqual(["2027-01-01"]);
   expect(dates(new Date(2027, 0, 1, 23, 59), new Date(2027, 0, 2, 0, 1))).toEqual(["2027-01-01", "2027-01-02"]);
-  for (const [month, day] of [[2, 7], [3, 4], [8, 26], [9, 31]] as const) {
-    expect(dates(new Date(2026, month, day, 23, 59), new Date(2026, month, day + 2, 0, 1))).toHaveLength(3);
+  const previousTimeZone = process.env.TZ;
+  process.env.TZ = "America/New_York";
+  try {
+    expect(dates(new Date(2026, 2, 7, 23, 59), new Date(2026, 2, 9, 0, 1))).toEqual(["2026-03-07", "2026-03-08", "2026-03-09"]);
+    expect(dates(new Date(2026, 9, 31, 23, 59), new Date(2026, 10, 2, 0, 1))).toEqual(["2026-10-31", "2026-11-01", "2026-11-02"]);
+  } finally {
+    if (previousTimeZone === undefined) delete process.env.TZ;
+    else process.env.TZ = previousTimeZone;
   }
 });
