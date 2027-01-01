@@ -123,7 +123,12 @@ async function assertReleasesTheLunaSSERewriteBudgetOnEOFCancellationAnd() {
     const wrapped = wrapAutoCompactionGpt6LunaErrorResponse({ autoGptFallback: true },
       new Response(source, { headers: { "content-type": "text/event-stream" } }));
     if (end === "cancel") await wrapped.body!.cancel();
-    else if (end === "error") await expect(wrapped.text()).rejects.toThrow("source failed");
+    else if (end === "error") {
+      const body = await wrapped.text();
+      expect(body).toContain(AUTO_COMPACTION_MANUAL_REQUIRED_CODE);
+      expect(body).toContain("/compact");
+      expect(isNonReplayableResponse(wrapped)).toBe(true);
+    }
     else await wrapped.text();
     expect(translatorLiveBudgetCountForTests()).toBe(before);
   }

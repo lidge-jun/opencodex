@@ -24,6 +24,36 @@ async function assertPreflightFailureUsesThePoolClock() {
   }
 }
 
+async function assertNoProcessSpawnFailureDoesNotReap() {
+  try {
+    const root = createTestRoot("ocx-agy-spawn-denied-");
+    const workspace = join(root, "workspace"), configDir = join(root, "config");
+    mkdirSync(workspace); mkdirSync(configDir);
+    const child = new FakeAgyChild();
+    const processChild = child as unknown as AgyAcpChild;
+    processChild.pid = undefined;
+    child.stdin.once("data", () => {
+      setImmediate(() => child.emit("error", Object.assign(new Error("spawn denied"), { code: "EACCES" })));
+    });
+    let reaps = 0, removed = false;
+    const pool = createAgyDelegationSessionPool();
+    try {
+      const result = await pool.runTurn({ task: "Start", workspace }, {
+        config: resolveAgyDelegationConfig({ enabled: true, allowedWorkspaces: [workspace] }), configDir,
+      }, {
+        resolveBinary: () => process.execPath, probeVersion: async () => ({ ok: true, version: "1.6.4" }),
+        createTempWorkspace: async () => ({ dir: root, tmp: root, remove: async () => { removed = true; } }),
+        spawn: () => processChild, reap: async () => { reaps++; throw new Error("no process to reap"); }, runGit: async () => null,
+        limiter: createAgyDelegationLimiter(),
+      });
+      expect(result.diagnostics.code).toBe("agy_spawn_failed");
+      expect(result.diagnostics.cleanupUnconfirmed).toBeUndefined();
+      expect(reaps).toBe(0);
+      expect(removed).toBe(true);
+    } finally { await pool.closeAll(); }
+  } finally { restoreFixture(); }
+}
+
 async function assertFlushesTheFinalBufferedTextBeforeTheCompletedEvent() {
   try {
     const root = createTestRoot("ocx-agy-completion-flush-");
@@ -274,6 +304,7 @@ async function assertTheSessionPoolBlocksRecursiveDelegationBeforeNewAndRetained
 
 export async function assertAcpPromptGuards() {
   await assertPreflightFailureUsesThePoolClock();
+  await assertNoProcessSpawnFailureDoesNotReap();
   await assertFlushesTheFinalBufferedTextBeforeTheCompletedEvent();
   await assertFlushesBufferedOutputWhenCancellationEndsBy();
   await assertAbortsAnInFlightVersionProbeOn();

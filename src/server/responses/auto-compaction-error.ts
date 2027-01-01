@@ -129,6 +129,13 @@ export function wrapAutoCompactionGpt6LunaErrorResponse(
     });
     const budget = createTranslatorBudget();
     rewrite.dispose = () => budget.dispose();
+    rewrite.onReadError = () => {
+      if (wrapped) {
+        markProxyError(wrapped);
+        markResponseNonReplayable(wrapped);
+      }
+      return `event: error\ndata: ${JSON.stringify({ type: "error", code: AUTO_COMPACTION_MANUAL_REQUIRED_CODE, message })}\n\n`;
+    };
     const body = relaySseWithBlockRewrite(response.body, rewrite, budget);
     const headers = new Headers(response.headers);
     headers.delete("content-length");

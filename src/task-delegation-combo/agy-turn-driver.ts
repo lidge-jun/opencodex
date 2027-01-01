@@ -38,8 +38,9 @@ function createTurnReader(
   };
 
   const onChildError = (error: NodeJS.ErrnoException): void => {
-    const missingBinary = error.code === "ENOENT" && agySpawnCreatedNoProcess(child, error);
-    if (missingBinary) params.onSpawnNoProcess();
+    const noProcess = agySpawnCreatedNoProcess(child, error);
+    const missingBinary = error.code === "ENOENT" && noProcess;
+    if (noProcess) params.onSpawnNoProcess();
     finish("unavailable", "agy_spawn_failed", missingBinary ? AGY_INSTALL_HINT : `Antigravity CLI failed to start (${error.code ?? "unknown error"}).`);
   };
 
